@@ -949,7 +949,7 @@ sites visited, page titles or anything typed. The guide is `docs/guides/thin-cli
 | `rootfs/usr/local/lib/thinclient/tcpersonal-bar`, `sway/config` (`bar personal`) | The "Personal" bar: the notice, the time left, "End Personal" |
 | `rootfs/usr/share/thinclient/pages/start.html` | Work or Personal |
 | `rootfs/usr/share/thinclient/personal/start.html` | The personal browser's first page: the notice |
-| `rootfs/usr/local/sbin/thinclient-web-helper` | `/choose`, `/session/status`, `/session/begin`, `/session/end` |
+| `rootfs/usr/local/sbin/thinclient-web-helper` | `/choose`, `/session/status`, `/session/begin`, `/session/end` (P172: with the one note `other-computer`, the Work session was ended by the person's sign-in on another computer; `thinclient-profile-ctl` keeps it in `/run/thinclient/signin-note` until the next sign-in here, and `thinclient-browser` then opens the Desk with `signed_out=other-computer`, so the sign-in page shows the agreed line; guide `docs/guides/thin-clients.md`, section 25) |
 | `rootfs/usr/local/lib/thinclient/tcwindow.py` | Personal windows on their workspace (tabbed, never full screen); the bar shown and hidden |
 
 Refusals of `/session/begin` for Personal: `not-offered` (409), `busy` (409), `not-available` (409, an image without

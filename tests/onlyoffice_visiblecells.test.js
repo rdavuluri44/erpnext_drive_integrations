@@ -266,8 +266,351 @@ test('sheet keys: the release of Alt after a key of ours is kept from the editor
     assert.equal(fire('keyup', { key: 'Alt' }), true);
 });
 
-test('Alt+; note: "N visible rows selected", one row in the singular', () => {
-    assert.equal(core.visibleRowsNote(1), '1 visible row selected');
-    assert.equal(core.visibleRowsNote(12), '12 visible rows selected');
-    assert.equal(core.visibleRowsNote(0), '0 visible rows selected');
+const tint = require('../integrations/onlyoffice/plugins/visiblecells/scripts/selectiontint.js');
+const key = (k, extra) => ({ type: 'key', event: Object.assign({ key: k, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false }, extra) });
+const ctrl = (k) => key(k, { ctrlKey: true });
+const run = (events, start) => events.reduce((state, ev) => tint.next(state, Object.assign({ now: 1000 }, ev)), start);
+const purple = () => tint.next({ mode: 'off' }, { type: 'selected', now: 0 });
+
+test('Alt+; colour: purple after Alt+;, green after a command, then gone at the next click or key', () => {
+    assert.equal(purple().mode, 'purple');
+    for (const command of [ctrl('c'), ctrl('x'), ctrl('v'), ctrl('d'), key('Delete'), { type: 'copy' }, { type: 'cut' },
+        { type: 'paste' }, key('C', { metaKey: true })]) {
+        assert.equal(run([command], purple()).mode, 'green', JSON.stringify(command));
+    }
+    // owner, 23 December 2026: "doesn't disapper, it stays until other click or some activity"
+    const green = run([ctrl('c')], purple());
+    assert.equal(run([{ type: 'changed' }, { type: 'selection', same: true }, key('Control'), ctrl('c')], green).mode, 'green');
+    assert.equal(run([{ type: 'mousedown', inSheet: true }], green).mode, 'off');
+    assert.equal(run([{ type: 'mousedown', inSheet: false }], green).mode, 'off');
+    assert.equal(run([key('ArrowDown')], green).mode, 'off');
+    assert.equal(run([key('a')], green).mode, 'off');
+    // nothing comes back by itself once it is off
+    assert.equal(run([key('a'), ctrl('c'), { type: 'changed' }], green).mode, 'off');
+});
+
+test('Alt+; colour: without a command it goes at once when the selection changes, on Esc, typing or another sheet', () => {
+    for (const ev of [{ type: 'selection', same: false }, key('Escape'), key('x'), { type: 'sheet' }, { type: 'editing' }]) {
+        assert.equal(run([ev], purple()).mode, 'off', JSON.stringify(ev));
+    }
+    // still the same areas (the editor's own selection event, Enter or Tab inside them, holding a modifier): purple
+    for (const ev of [{ type: 'selection', same: true }, key('Shift'), key('Enter'), key('Alt'),
+        key(';', { altKey: true }), { type: 'mousedown', inSheet: true }]) {
+        assert.equal(run([ev], purple()).mode, 'purple', JSON.stringify(ev));
+    }
+    // typing in a dialog's own field (for example Format cells, opened from the toolbar) is not typing into a cell
+    assert.equal(tint.next(purple(), Object.assign(key('x'), { inField: true, now: 1000 })).mode, 'purple');
+});
+
+test('Alt+; colour: a toolbar or menu click, or another Ctrl key, is a command once the cells change', () => {
+    const now = 5000;
+    const clicked = tint.next(purple(), { type: 'mousedown', inSheet: false, now });
+    assert.equal(clicked.mode, 'purple');
+    assert.equal(tint.next(clicked, { type: 'changed', now: now + 200 }).mode, 'green');
+    // a change long after the click (another person's edit, a save) does not count
+    assert.equal(tint.next(clicked, { type: 'changed', now: now + tint.COMMAND_WINDOW_MS + 1 }).mode, 'purple');
+    // a change with no click or key before it does not count either
+    assert.equal(tint.next(purple(), { type: 'changed', now }).mode, 'purple');
+    const bold = tint.next(purple(), Object.assign(ctrl('b'), { now }));
+    assert.equal(bold.mode, 'purple');
+    assert.equal(tint.next(bold, { type: 'changed', now: now + 100 }).mode, 'green');
+    // the signals of Alt+;'s own selection, right after it, are not a command
+    const early = tint.next(tint.next({ mode: 'off' }, { type: 'selected', now: 0 }), { type: 'mousedown', inSheet: false, now: 10 });
+    assert.equal(tint.next(early, { type: 'changed', now: 20 }).mode, 'purple');
+});
+
+test('Alt+; colour: the colour matrix paints purple and green, fill and borders in one 15% shade', () => {
+    assert.deepEqual(tint.PURPLE, { r: 150, g: 70, b: 220 });
+    assert.equal(tint.FILL_ALPHA, 0.15);
+    assert.equal(tint.matrixValues(tint.PURPLE), '0 0 0 0 0.588  0 0 0 0 0.275  0 0 0 0 0.863  0 0 0 1 0');
+    assert.equal(tint.matrixValues(tint.GREEN), '0 0 0 0 0.157  0 0 0 0 0.686  0 0 0 0 0.353  0 0 0 1 0');
+    const table = tint.alphaTable().split(' ');
+    assert.equal(table.length, 20);
+    assert.equal(table[0], '0');
+    assert.ok(table.slice(1).every((v) => v === '0.15'));
+    assert.equal(tint.isCommandKey({ key: 'Delete' }), true);
+    assert.equal(tint.isCommandKey({ key: 'Backspace' }), false); // it types into the active cell only
+    assert.equal(tint.isCommandKey({ key: 'v', ctrlKey: true, altKey: true }), false);
+});
+
+function fakeSheetPage(selection) {
+    const listeners = {};
+    const callbacks = {};
+    const elements = {};
+    const sheet = { contains: (node) => node && node.inSheet };
+    const canvas = { style: { filter: '' } };
+    const node = (tag) => ({ tag, attrs: {}, children: [], style: {}, setAttribute(k, v) { this.attrs[k] = v; },
+        appendChild(c) { this.children.push(c); if (c.attrs && c.attrs.id) { elements[c.attrs.id] = c; }
+            (c.children || []).forEach((g) => this.appendChild.call(c, g)); } });
+    const register = (n) => { if (n.attrs.id) { elements[n.attrs.id] = n; } n.children.forEach(register); };
+    const doc = {
+        getElementById: (id) => (id === 'ws-canvas-overlay' ? canvas : id === 'ws-canvas-outer' ? sheet : elements[id] || null),
+        createElementNS: (ns, tag) => node(tag),
+        body: { appendChild: (n) => register(n) }
+    };
+    const jsApi = {
+        GetSelection: () => ({ GetAreas: () => ({ GetCount: () => selection.length,
+            GetItem: (i) => ({ GetAddress: () => selection[i - 1] }) }) }),
+        GetActiveSheet: () => ({ GetName: () => 'Sheet1' })
+    };
+    const editor = {
+        document: doc,
+        Asc: { editor: { getJsApi: () => jsApi, asc_registerCallback: (n, fn) => { callbacks[n] = fn; },
+            asc_unregisterCallback: (n) => { delete callbacks[n]; } } },
+        addEventListener: (type, fn) => { (listeners[type] = listeners[type] || []).push(fn); },
+        removeEventListener: (type, fn) => { listeners[type] = (listeners[type] || []).filter((f) => f !== fn); }
+    };
+    const fire = (type, ev) => (listeners[type] || []).forEach((fn) => fn(Object.assign({ type, target: { tagName: 'DIV' } }, ev)));
+    return { editor, canvas, callbacks, listeners, elements, fire };
+}
+
+test('Alt+; colour in the page: only a CSS filter on the editor\'s selection canvas, nothing written to the cells', () => {
+    const selection = ['A2:C2', 'A5:C7'];
+    const page = fakeSheetPage(selection);
+    let clock = 0;
+    const control = tint.attach(page.editor, () => false, () => clock);
+    assert.equal(page.canvas.style.filter, '');
+    assert.equal(control.selected(), true);
+    assert.equal(page.canvas.style.filter, 'url(#visible-cells-tint-purple)');
+    assert.ok(page.elements['visible-cells-tint-purple'] && page.elements['visible-cells-tint-green']);
+    // the editor's own selection event with the same areas keeps it
+    page.callbacks.asc_onSelectionChanged();
+    assert.equal(control.mode(), 'purple');
+    clock = 1000;
+    page.fire('keydown', { key: 'c', ctrlKey: true });
+    assert.equal(page.canvas.style.filter, 'url(#visible-cells-tint-green)');
+    page.fire('keyup', { key: 'Control' });
+    page.callbacks.asc_onCanUndoChanged(true);
+    assert.equal(control.mode(), 'green');
+    page.fire('mousedown', { target: { inSheet: true } });
+    assert.equal(page.canvas.style.filter, '');
+    // a click elsewhere on the sheet: another selection, the colour goes at once
+    control.selected();
+    selection.splice(0, selection.length, 'D9');
+    page.callbacks.asc_onSelectionChanged();
+    assert.equal(page.canvas.style.filter, '');
+    // switched off with the plugin: listeners and callbacks taken away, the canvas as the editor left it
+    control.selected();
+    control.stop();
+    assert.equal(page.canvas.style.filter, '');
+    assert.deepEqual(Object.keys(page.callbacks), []);
+    assert.ok(Object.values(page.listeners).every((list) => list.length === 0));
+});
+
+test('Alt+; colour in the page: another editor version without the canvas shows no colour and breaks nothing', () => {
+    const page = fakeSheetPage(['A2']);
+    page.editor.document.getElementById = () => null;
+    const control = tint.attach(page.editor, () => false);
+    assert.equal(control.selected(), false);
+    page.fire('keydown', { key: 'c', ctrlKey: true });
+    assert.equal(control.mode(), 'off');
+    const broken = fakeSheetPage(['A2']);
+    broken.editor.Asc.editor.getJsApi = () => { throw new Error('gone'); };
+    assert.equal(tint.attach(broken.editor, () => false).selected(), false);
+});
+
+// ---- P275: extra spaces at the start or end of cell text (temporary, until ONLYOFFICE/DocumentServer#4041) ----
+const spaces = require('../integrations/onlyoffice/plugins/visiblecells/scripts/spaces.js');
+
+test('extra spaces: the agreed texts (owner, 24 December 2026)', () => {
+    assert.equal(spaces.foundText(14), '14 cells have extra spaces at the start or end.');
+    assert.equal(spaces.cleanedText(14), '14 cells cleaned. Ctrl+Z brings them back.');
+    assert.equal(spaces.TEXT.none, 'No extra spaces in the selected cells.');
+    assert.equal(spaces.TEXT.failed, 'Nothing was changed. Try again.');
+    assert.equal(spaces.TEXT.title, 'Extra spaces');
+    assert.equal(spaces.lineText({ sheet: 'Sheet1', col: 1, value: 'MS ', cells: 14 }), 'Column A \u00b7 "MS\u00b7" \u2192 "MS" \u00b7 14 cells');
+    // one cell: the same text in the singular
+    assert.equal(spaces.foundText(1), '1 cell has extra spaces at the start or end.');
+    assert.equal(spaces.cleanedText(1), '1 cell cleaned. Ctrl+Z brings them back.');
+    assert.equal(spaces.NOTE_MS, 2000);
+});
+
+test('extra spaces: what the filter trims (String.prototype.trim), formulas and text marks left alone', () => {
+    for (const v of ['MS ', ' MS', '  MS  ', 'MS\t', 'MS\u00a0', 'two words ', '   ']) {
+        assert.equal(spaces.hasExtraSpaces(v), true, JSON.stringify(v));
+    }
+    for (const v of ['MS', 'two words', '', '=A1 ', 42, null, " 'quoted"]) {
+        assert.equal(spaces.hasExtraSpaces(v), false, JSON.stringify(v));
+    }
+    assert.equal(spaces.dotted('MS '), 'MS\u00b7');
+    assert.equal(spaces.dotted('  a b '), '\u00b7\u00b7a b\u00b7');
+    assert.equal(spaces.dotted('   '), '\u00b7\u00b7\u00b7');
+    // typing: only a cell whose text was just changed
+    assert.equal(spaces.shouldTrimTyped('', 'MS '), true);
+    assert.equal(spaces.shouldTrimTyped('MS', 'MS '), true);
+    assert.equal(spaces.shouldTrimTyped('MS ', 'MS '), false); // Esc, or nothing changed
+    assert.equal(spaces.shouldTrimTyped('', 'MS'), false);
+    assert.equal(spaces.shouldTrimTyped('', '=TRIM(A1) '), false);
+    assert.equal(spaces.shouldTrimTyped('', null), false);
+});
+
+test('extra spaces: areas stop at the used part of the sheet and at the cell budget', () => {
+    assert.deepEqual(spaces.areasToScan([{ sheet: 'S', area: 'B:B', used: 'A1:D20' }]),
+        [{ sheet: 'S', address: 'B1:B20', r1: 1, c1: 2 }]);
+    assert.deepEqual(spaces.areasToScan([{ sheet: 'S', area: 'F1:G5', used: 'A1:D20' }]), []);
+    assert.deepEqual(spaces.areasToScan([{ sheet: 'S', area: 'A1:D20', used: 'A1:D20' }, { sheet: 'T', area: 'A1:A9', used: 'A1:A9' }], 10),
+        [{ sheet: 'S', address: 'A1:D2', r1: 1, c1: 1 }, { sheet: 'T', address: 'A1:A2', r1: 1, c1: 1 }]);
+    assert.deepEqual(spaces.areasToScan([{ sheet: 'S', area: 'A1:D20', used: 'A1:D20' }, { sheet: 'T', area: 'A1:A9', used: 'A1:A9' }], 8),
+        [{ sheet: 'S', address: 'A1:D2', r1: 1, c1: 1 }]);
+    const lines = spaces.sortLines([
+        { sheet: 'T', col: 1, value: 'b ', cells: 1 }, { sheet: 'S', col: 2, value: 'a ', cells: 1 },
+        { sheet: 'S', col: 1, value: 'z ', cells: 1 }, { sheet: 'S', col: 1, value: 'c ', cells: 1 }], ['S', 'T']);
+    assert.deepEqual(lines.map((l) => l.sheet + l.col + l.value), ['S1c ', 'S1z ', 'S2a ', 'T1b ']);
+});
+
+/** A small fake of the Office API: cells keep a value, a formula or text; SetValue reads numbers as the editor does. */
+function fakeBook(sheets) {
+    const writes = [];
+    const key = (r, c) => r + ',' + c;
+    const make = (name, data) => {
+        const cells = {};
+        Object.keys(data).filter((k) => k !== 'used' && k !== 'hidden').forEach((addr) => {
+            const a = core.parseArea(addr);
+            cells[key(a.r1, a.c1)] = typeof data[addr] === 'object' ? data[addr] : { value: data[addr] };
+        });
+        const cellApi = (r, c) => ({
+            GetValue: () => (cells[key(r, c)] ? cells[key(r, c)].value : ''),
+            GetFormula: () => (cells[key(r, c)] ? cells[key(r, c)].formula || String(cells[key(r, c)].value) : ''),
+            SetValue: (text) => {
+                writes.push([name, r, c, text]);
+                if (text.charAt(0) === "'") {
+                    cells[key(r, c)] = { value: text.slice(1), mark: true };
+                } else if (/^\d+$/.test(text)) {
+                    cells[key(r, c)] = { value: Number(text) };
+                } else {
+                    cells[key(r, c)] = { value: text };
+                }
+            },
+            ClearContents: () => { writes.push([name, r, c, '']); delete cells[key(r, c)]; },
+            GetAddress: () => core.areaAddress({ r1: r, r2: r, c1: c, c2: c }), GetRow: () => r, GetCol: () => c
+        });
+        return {
+            cells,
+            api: {
+                GetName: () => name,
+                GetVisible: () => !data.hidden,
+                GetUsedRange: () => ({ GetAddress: () => data.used || 'A1:C5' }),
+                GetRangeByNumber: (r, c) => cellApi(r + 1, c + 1),
+                GetRange: (addr) => {
+                    const a = core.parseArea(addr);
+                    if (a.r1 === a.r2 && a.c1 === a.c2) {
+                        return cellApi(a.r1, a.c1);
+                    }
+                    return { GetFormula: () => {
+                        const rows = [];
+                        for (let r = a.r1; r <= a.r2; r++) {
+                            const row = [];
+                            for (let c = a.c1; c <= a.c2; c++) { row.push(cellApi(r, c).GetFormula()); }
+                            rows.push(row);
+                        }
+                        return rows;
+                    } };
+                }
+            }
+        };
+    };
+    const book = {};
+    Object.keys(sheets).forEach((name) => { book[name] = make(name, sheets[name]); });
+    global.Api = {
+        GetSheets: () => Object.values(book).map((s) => s.api),
+        GetSheet: (name) => (book[name] ? book[name].api : null)
+    };
+    return { book, writes };
+}
+
+function inEditor(command, scope) {
+    global.Asc = { scope };
+    // callCommand sends the source text: the command must work without anything from spaces.js around it
+    // eslint-disable-next-line no-new-func
+    return new Function('return (' + command.toString() + ')();')();
+}
+
+test('extra spaces: the commands find one line per value and column, and clean only the ticked lines', () => {
+    const { book, writes } = fakeBook({
+        Sheet1: { used: 'A1:C6', A1: 'Name', A2: 'MS ', A3: 'MS ', A4: 'MS', A5: ' MS', B2: 'MS ', B3: { value: 'x ', formula: '=A2&" "' },
+            C2: 12, C3: '12 ', C4: ' =a', C5: "'b " },
+        Hidden: { hidden: true, used: 'A1:A1', A1: 'skip ' }
+    });
+    const sheets = inEditor(spaces.sheetsCommand, {});
+    assert.deepEqual(sheets, [{ sheet: 'Sheet1', used: 'A1:C6' }]);
+    const areas = spaces.areasToScan(sheets.map((s) => ({ sheet: s.sheet, area: s.used, used: s.used })));
+    const found = inEditor(spaces.scanCommand, { areas, maxLines: spaces.MAX_LINES });
+    // A: "MS " twice and " MS"; B: "MS " (the formula is left alone); C: "12 " and " =a" as text, not "'b "
+    assert.equal(found.cells, 6);
+    const lines = spaces.sortLines(found.lines, ['Sheet1']);
+    assert.deepEqual(lines.map(spaces.lineText), [
+        'Column A \u00b7 "\u00b7MS" \u2192 "MS" \u00b7 1 cell',
+        'Column A \u00b7 "MS\u00b7" \u2192 "MS" \u00b7 2 cells',
+        'Column B \u00b7 "MS\u00b7" \u2192 "MS" \u00b7 1 cell',
+        'Column C \u00b7 "\u00b7=a" \u2192 "=a" \u00b7 1 cell',
+        'Column C \u00b7 "12\u00b7" \u2192 "12" \u00b7 1 cell'
+    ]);
+    // the person unticks column B's line: it keeps its space
+    const ticked = lines.filter((l) => l.col !== 2);
+    const result = inEditor(spaces.cleanCommand, { areas, lines: ticked });
+    assert.deepEqual(result, { cleaned: 5, failed: 0 });
+    const s = book.Sheet1.cells;
+    assert.equal(s['2,1'].value, 'MS');
+    assert.equal(s['3,1'].value, 'MS');
+    assert.equal(s['5,1'].value, 'MS');
+    assert.equal(s['2,2'].value, 'MS ');            // unticked: kept
+    assert.equal(s['3,2'].formula, '=A2&" "');       // a formula: never touched
+    assert.deepEqual(s['3,3'], { value: '12', mark: true }); // stays text, not the number 12
+    assert.deepEqual(s['4,3'], { value: '=a', mark: true }); // stays text, not a formula
+    assert.equal(s['5,3'].value, "'b ");              // a text mark of its own: left alone
+    assert.ok(writes.every((w) => w[0] === 'Sheet1'));
+    // a cell changed by someone else in the meantime is left alone
+    const again = inEditor(spaces.cleanCommand, { areas, lines: ticked });
+    assert.deepEqual(again, { cleaned: 0, failed: 0 });
+});
+
+test('extra spaces: typing "MS " and leaving the cell asks for that one cell only; Esc asks nothing', () => {
+    const callbacks = {};
+    const sheetCells = { A2: 'MS' };
+    const active = { addr: 'A2' };
+    const cell = (addr) => ({ GetFormula: () => sheetCells[addr] || '', GetAddress: () => addr,
+        GetRow: () => core.parseArea(addr).r1, GetCol: () => core.parseArea(addr).c1 });
+    const sheet = { GetName: () => 'Sheet1', GetActiveCell: () => cell(active.addr), GetRange: cell };
+    const editor = { Asc: {
+        c_oAscCellEditorState: { editEnd: 0, editStart: 1, editText: 2 },
+        editor: { getJsApi: () => ({ GetActiveSheet: () => sheet, GetSheet: () => sheet }),
+            asc_registerCallback: (n, fn) => { callbacks[n] = fn; }, asc_unregisterCallback: (n) => { delete callbacks[n]; } } } };
+    const typed = [];
+    const stop = spaces.attachTyping(editor, (c) => typed.push(c));
+    callbacks.asc_onEditCell(1);
+    callbacks.asc_onEditCell(2);
+    sheetCells.A2 = 'MS ';
+    active.addr = 'A3'; // Enter moves on: the cell typed in is the one where typing started
+    callbacks.asc_onEditCell(0);
+    assert.deepEqual(typed, [{ sheet: 'Sheet1', address: 'A2', r1: 2, c1: 1, col: 1, value: 'MS ' }]);
+    // Esc: the text is as before, nothing is asked
+    active.addr = 'A2';
+    callbacks.asc_onEditCell(1);
+    callbacks.asc_onEditCell(0);
+    assert.equal(typed.length, 1);
+    stop();
+    assert.deepEqual(Object.keys(callbacks), []);
+});
+
+test('extra spaces: a view-only file gets no note and no menu item', () => {
+    assert.equal(spaces.isViewOnly({ isViewMode: true }, null), true);
+    assert.equal(spaces.isViewOnly({ isViewMode: false }, null), false);
+    assert.equal(spaces.isViewOnly({}, { Asc: { editor: { getViewMode: () => true } } }), true);
+    assert.equal(spaces.isViewOnly({}, { Asc: { editor: { getViewMode: () => false, isRestrictionView: () => true } } }), true);
+    assert.equal(spaces.isViewOnly({}, { Asc: { editor: { getViewMode: () => false, isRestrictionView: () => false } } }), false);
+});
+
+test('extra spaces: the note after cleaning goes after 2 seconds', () => {
+    const body = { children: [], appendChild(n) { this.children.push(n); n.parentNode = this; }, removeChild(n) { this.children = this.children.filter((c) => c !== n); n.parentNode = null; } };
+    const doc = { body, getElementById: (id) => body.children.find((c) => c.id === id) || null,
+        createElement: () => ({ style: {}, setAttribute() {}, textContent: '' }) };
+    let pending = null;
+    let wait = 0;
+    const timers = { set: (fn, ms) => { pending = fn; wait = ms; return 1; }, clear: () => { pending = null; } };
+    assert.equal(spaces.showPageNote({ document: doc }, spaces.cleanedText(14), spaces.NOTE_MS, timers), true);
+    assert.equal(body.children[0].textContent, '14 cells cleaned. Ctrl+Z brings them back.');
+    assert.equal(wait, 2000);
+    pending();
+    assert.equal(body.children.length, 0);
+    assert.equal(spaces.showPageNote({ document: null }, 'x', 10, timers), false);
 });

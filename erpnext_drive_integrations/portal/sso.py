@@ -1,5 +1,6 @@
 """SSO session enforcement; extends Frappe hooks without editing framework code."""
 import hashlib
+import re
 import json
 import secrets
 import sqlite3
@@ -90,6 +91,10 @@ def init_state():
         for column in ('sub TEXT', 'device TEXT', 'last_seen INTEGER', 'last_address TEXT', 'apple_group INTEGER',
                        'auth_time INTEGER', 'amr TEXT'):
             add_column(db, 'sessions', column)
+        # P172 (one computer session per person): why a browser was ended (ENDED_BY_NEWER_SIGNIN), so the computer it
+        # was on can say so on its sign-in page.
+        add_column(db, 'browsers', 'ended TEXT')
+        add_column(db, 'browsers', 'ended_at INTEGER')   # when: a sign-in there must be newer (fresh passkey)
         # P172: the key phone's last heartbeat (the network rule): where the server saw it, and what it said.
         db.execute('''CREATE TABLE IF NOT EXISTS phone_beats (site TEXT NOT NULL, user TEXT NOT NULL,
             address TEXT NOT NULL, network TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(site, user))''')
@@ -189,6 +194,13 @@ def callback(code, state):
     if bid:
         with registry() as db:
             old = db.execute("SELECT user,revoked FROM browsers WHERE id=?", (bid,)).fetchone()
+        if old and old["revoked"] and ended_by_newer_signin(bid):
+            # P172: this computer was signed out because the person signed in on another one. Its next sign-in must
+            # be a fresh passkey (never the sign-in service's older login on this computer, one click away); then it
+            # starts a new browser id.
+            require_signin_after_end(bid, claims, redirect_to)
+            frappe.flags.cloud_reset_local_browser = True
+        else:
             if old and old["revoked"] and host_only_cookie():
                 # The ERP logout endpoint cannot clear a cookie on a different
                 # hostname. Only a freshly verified OIDC callback may replace it.
@@ -197,6 +209,10 @@ def callback(code, state):
                 redirect(FINISH)
     ensure_app_user(email, info, claims)
     frappe.flags.cloud_oidc_claims = claims
+    # P172: the phone app's own sign-in (it comes back to the business system's OAuth authorize for the app's client)
+    # is never counted as a computer, whatever device claim it carries.
+    frappe.flags.cloud_app_signin = bool(native_app_authorize_target(redirect_to, native_client_id(),
+                                                                     frappe.conf.get("host_name")))
     login_oauth_user(info, provider="authentik", state=create_oauth_state(redirect_to))
     remember_signin_username(email, info)
 
@@ -349,8 +365,12 @@ def on_session_creation(login_manager):
             except sqlite3.OperationalError as error:  # before the migrate that adds `device`: none to end
                 if "no such column" not in str(error).lower():
                     raise
+        # P172 (owner, 24 December 2026): one computer session per person; the phone app is not counted.
+        if computer_signin(claims):
+            end_older_computers(db, login_manager.user, bid)
     cookie(BROWSER_COOKIE, raw)
     cookie(PENDING_COOKIE, "", httponly=False, max_age=0)
+    cookie(ELSEWHERE_COOKIE, "", httponly=False, max_age=0)   # the next sign-in here: the line goes
 
 
 def current_record():
@@ -378,12 +398,164 @@ def session_subject():
 DEVICE_CLAIM = "unformat_device"
 DEVICES = ("phone", "tablet", "qr", "apple")
 SECOND_DEVICES = ("tablet", "qr")
+# P172, one computer session per person (owner, 24 December 2026: "we dont want to keep people signedin in more than
+# one sessions, not counting mobile client"). A computer is a browser sign-in without the device claim (a thin client
+# or a PC browser, signed in by passkey) or by the phone's QR code (`qr`). The phone (`phone`), a tablet with its own
+# key (`tablet`) and an Apple sign-in (`apple`) are not computers, and neither is the phone app's own sign-in.
+COMPUTER_DEVICES = (None, "qr")
+NOT_COMPUTERS = ("phone", "tablet", "apple")
+ENDED_BY_NEWER_SIGNIN = "newer-sign-in"
+# The computer that was signed out shows the agreed line on its sign-in page until the next sign-in there (screens
+# agreed by the owner, 24 December 2026). The mark is a cookie the page may read (no secret in it); the next sign-in
+# on that computer clears it. ELSEWHERE_MAX_AGE only bounds how long an unused mark is kept.
+ELSEWHERE_COOKIE = "cloud_signed_out_elsewhere"
+ELSEWHERE_TEXT = "You signed in on another computer, so you were signed out here."
+ELSEWHERE_MAX_AGE = 30 * 86400
+# A thin client whose kiosk started again after such an end (its browser is new) opens the Desk with this mark.
+ELSEWHERE_PARAM = "signed_out"
+ELSEWHERE_VALUE = "other-computer"
+THINCLIENT_COOKIE = "cloud_thinclient"   # set by the Desk page on a thin client (www/place_holder.html)
 
 
 def claim_device(claims):
     """The device the verified ID token names, or None: a missing, misspelled or other value is no device."""
     value = (claims or {}).get(DEVICE_CLAIM)
     return value if isinstance(value, str) and value in DEVICES else None
+
+
+def computer_signin(claims):
+    """P172: whether this verified sign-in is on a computer (COMPUTER_DEVICES) and not the phone app's own."""
+    return claim_device(claims) in COMPUTER_DEVICES and not frappe.flags.get("cloud_app_signin")
+
+
+def end_older_computers(db, user, keep):
+    """P172: a newer computer sign-in ends this person's older computer browsers on this site. Never ended: the
+    browser signing in now (`keep`: another tab of the same browser, or signing in again on it), a browser that holds a
+    phone, tablet or Apple session, and a browser the phone app's sign-in came from (it holds an app code or token,
+    portal/mobile.py). Each ended browser is marked ENDED_BY_NEWER_SIGNIN. Before the migrate that adds the device
+    column nothing is ended (no session can then be told from the phone's). Answers the browsers ended."""
+    site = frappe.local.site
+    try:
+        rows = db.execute("""SELECT DISTINCT s.browser FROM sessions s JOIN browsers b ON b.id=s.browser
+            WHERE s.site=? AND s.user=? AND b.revoked=0 AND s.browser<>? AND (s.device IS NULL OR s.device='qr')""",
+                          (site, user, keep)).fetchall()
+        marks = ",".join("?" * len(NOT_COMPUTERS))
+        kept = {row["browser"] for row in db.execute(
+            f"SELECT DISTINCT browser FROM sessions WHERE site=? AND user=? AND device IN ({marks})",
+            (site, user, *NOT_COMPUTERS)).fetchall()}
+    except sqlite3.OperationalError as error:
+        if "no such column" not in str(error).lower():
+            raise
+        return []
+    tables = {row["name"] for row in db.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('mobile_codes','mobile_tokens')").fetchall()}
+    for table in sorted(tables):
+        kept |= {row["browser"] for row in db.execute(
+            f"SELECT DISTINCT browser FROM {table} WHERE site=? AND user=?", (site, user)).fetchall()}
+    ended = sorted({row["browser"] for row in rows} - kept)
+    for browser in ended:
+        try:
+            db.execute("UPDATE browsers SET revoked=1, ended=?, ended_at=? WHERE id=?",
+                       (ENDED_BY_NEWER_SIGNIN, int(time.time()), browser))
+        except sqlite3.OperationalError as error:   # before the migrate that adds `ended`: ended without the line
+            if "no such column" not in str(error).lower():
+                raise
+            db.execute("UPDATE browsers SET revoked=1 WHERE id=?", (browser,))
+    return ended
+
+
+def ended_by_newer_signin(bid):
+    """P172: whether this browser was ended because its person signed in on another computer."""
+    if not bid:
+        return False
+    try:
+        with registry() as db:
+            row = db.execute("SELECT revoked, ended FROM browsers WHERE id=?", (bid,)).fetchone()
+    except sqlite3.OperationalError as error:
+        if "no such column" not in str(error).lower():
+            raise
+        return False
+    return bool(row and row["revoked"] and row["ended"] == ENDED_BY_NEWER_SIGNIN)
+
+
+def ended_at(bid):
+    """P172: when this browser was ended by a newer sign-in elsewhere (seconds), or None."""
+    try:
+        with registry() as db:
+            row = db.execute("SELECT ended, ended_at FROM browsers WHERE id=?", (bid,)).fetchone()
+    except sqlite3.OperationalError as error:
+        if "no such column" not in str(error).lower():
+            raise
+        return None
+    return int(row["ended_at"] or 0) if row and row["ended"] == ENDED_BY_NEWER_SIGNIN else None
+
+
+REASK_KEY = "cloud:p172-reask:"
+
+
+def require_signin_after_end(bid, claims, redirect_to):
+    """P172: a sign-in on a computer that a newer sign-in elsewhere ended must have been made after that end (the
+    verified ID token's `auth_time`). An older one (the sign-in service still had this computer's login) is sent back
+    to the sign-in service with `prompt=login`, which asks for the passkey once more (authentik 2026.8 re-asks only
+    until a new login, so never twice). A second old answer is refused, never sent round again."""
+    end = ended_at(bid)
+    if end is None:
+        return
+    try:
+        signed_in = int((claims or {}).get("auth_time") or 0)
+    except (TypeError, ValueError):
+        signed_in = 0
+    key = REASK_KEY + digest(bid)
+    if signed_in > end:
+        frappe.cache.delete_value(key)
+        return
+    if frappe.cache.get_value(key):
+        frappe.cache.delete_value(key)
+        raise frappe.AuthenticationError("Fresh passkey authentication is required. Start sign-in again.")
+    frappe.cache.set_value(key, 1, expires_in_sec=FRESH_WINDOW)
+    url = get_oauth2_authorize_url("authentik", redirect_to or "/place_holder")
+    parts = urlsplit(url)
+    query = dict(parse_qsl(parts.query))
+    query.pop("max_age", None)
+    query["prompt"] = "login"
+    redirect(urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), parts.fragment)))
+
+
+def signed_out_elsewhere():
+    """P172: this browser shows the line on its sign-in page (the mark set now, or already there)."""
+    request = getattr(frappe, "request", None)
+    cookies = getattr(request, "cookies", None) or {}
+    return bool(frappe.flags.get("cloud_signed_out_elsewhere") or cookies.get(ELSEWHERE_COOKIE) == "1")
+
+
+def note_signed_out_elsewhere():
+    """P172: the ended browser keeps its id (its next sign-in must be newer than the end, and then makes a new one,
+    instead of the sign-out every other revoked browser goes through) and the mark that shows the line until then."""
+    cookie(PENDING_COOKIE, "", httponly=False, max_age=0)
+    cookie(ELSEWHERE_COOKIE, "1", httponly=False, max_age=ELSEWHERE_MAX_AGE)
+    frappe.flags.cloud_signed_out_elsewhere = True
+
+
+def signin_page():
+    """P172: the sign-in page an ended computer shows: the business system's own (`/login`), which comes back to
+    the Desk after the sign-in; a thin client keeps its mark through it."""
+    request = getattr(frappe, "request", None)
+    cookies = getattr(request, "cookies", None) or {}
+    thin = cookies.get(THINCLIENT_COOKIE) == "1" or frappe.form_dict.get("thinclient") == "1"
+    return "/login?" + urlencode({"redirect-to": "/place_holder?thinclient=1" if thin else "/place_holder"})
+
+
+ELSEWHERE_HTML = ('<div id="cloud-signed-out-elsewhere" role="status" style="box-sizing:border-box;max-width:440px;'
+                  'margin:24px auto 0;padding:12px 16px;border-radius:8px;background:#1f3a5f;color:#fff;'
+                  'font:15px/1.4 system-ui,sans-serif;text-align:center">' + ELSEWHERE_TEXT + '</div>')
+
+
+def show_elsewhere_line(html):
+    """P172: the sign-in page with the agreed line at its top (once)."""
+    if 'id="cloud-signed-out-elsewhere"' in html:
+        return html
+    found = re.search(r"<body[^>]*>", html, re.IGNORECASE)
+    return html[:found.end()] + ELSEWHERE_HTML + html[found.end():] if found else html
 
 
 def auth_time(claims, now):
@@ -535,9 +707,29 @@ def before_request():
     # discovers the sign-out must show the ERP's own, frameable sign-out page; its
     # Sign in button leaves the frame. Top-level navigations go to the landing page.
     framed = frappe.request.headers.get("Sec-Fetch-Dest") in ("iframe", "frame")
+    # P172: a computer signed out because its person signed in on another one. Its session ends here (only here: the
+    # sign-in service and the other computer are not touched), and a page load goes to the sign-in page with the line;
+    # a call is refused as for any ended session, and the Desk then leaves for /signed-out, which leads to the same.
+    bid = browser_id()
+    if (bid and not path.endswith("/frappe.integrations.oauth2_logins.custom/authentik")
+            and not path.endswith("erpnext_drive_integrations.portal.sso.backchannel")
+            and ended_by_newer_signin(bid)):
+        if frappe.session.user != "Guest":
+            frappe.flags.cloud_local_clear = True
+            frappe.flags.cloud_logout_cleanup = True
+            frappe.local.login_manager.logout()
+            frappe.db.commit()
+        note_signed_out_elsewhere()
+        if path == "/login" and frappe.request.method == "GET":
+            return   # the sign-in page itself, with the line (after_request)
+        if not path.startswith("/api/") and frappe.request.method == "GET":
+            redirect(signin_page())
+        raise frappe.AuthenticationError("Your SSO session has ended. Sign in again.")
     if path == "/signed-out":
         if frappe.session.user != "Guest":
             redirect(FINISH)
+        if not framed and signed_out_elsewhere():
+            redirect(signin_page())
         if not framed:
             redirect(LANDING)
     if path == "/login" and frappe.form_dict.get("logged_out"):
@@ -700,9 +892,14 @@ def after_request(response, request):
         response.headers["Clear-Site-Data"] = '"cache", "storage"'
     if enabled() and response.content_type and "text/html" in response.content_type and not response.direct_passthrough:
         html = response.get_data(as_text=True)
-        script = '<script defer src="/assets/erpnext_drive_integrations/session.js?v=20261224-p198"></script>'
+        script = '<script defer src="/assets/erpnext_drive_integrations/session.js?v=20261224-p172"></script>'
         if "</head>" in html and "/assets/erpnext_drive_integrations/session.js" not in html:
-            response.set_data(html.replace("</head>", script + "</head>", 1))
+            html = html.replace("</head>", script + "</head>", 1)
+        # P172: the sign-in page of a computer signed out by a newer sign-in elsewhere shows the agreed line.
+        if request.path == "/login" and response.status_code == 200 and signed_out_elsewhere():
+            html = show_elsewhere_line(html)
+        if html != response.get_data(as_text=True):
+            response.set_data(html)
     if enabled() and not request.path.startswith("/assets/"):
         response.headers["Cache-Control"] = "no-store, private"
         response.headers["Pragma"] = "no-cache"

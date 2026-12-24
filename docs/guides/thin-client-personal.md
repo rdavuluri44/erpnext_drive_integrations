@@ -155,7 +155,8 @@ the extension lists), `live`, `totals`, `sessions` (log readers). Refusal codes:
 `tc_short_gap`, `tc_bad_ticket`, `tc_old_ticket` (P350: the ticket is older than `ticket_max_hours`), `tc_not_allowed`. Jobs: hourly `close_stale` (30 minutes unheard: `unknown`), daily
 `purge` (retention).
 
-The admin page `/thin-client-sessions` (log readers): who is on Personal now (person, thin client, site, since when);
+The admin page `/thin-client-sessions` (log readers; since P369 step 1 also under Admin, tab **Thin clients**, section
+**Sessions**, the same cards; desk-portal.md, "The Desk's tab row for every application"): who is on Personal now (person, thin client, site, since when);
 time per person for Work and Personal, today and this week; the latest sessions with how they ended.
 
 The Desk page on a thin client (`www/place_holder.html`, block "P236"): asks the helper for the session's id, gets the

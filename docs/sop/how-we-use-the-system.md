@@ -65,7 +65,7 @@ into it. The phone app shows the same content in three places (see the end of th
 | Before onboarding | Remove any fingerprint or face on the phone that is not yours, and confirm it in the app. | Every fingerprint on the phone at that moment can open the key, so this check matters. |
 | Every sign-in | Fingerprint (or a strong face unlock). No PIN. | One match, one sign-in. Needs internet; without it the app opens for a limited time and keeps your captures until you are back online. |
 | On a computer | Open the sign-in page, scan its QR code in the app, Bluetooth on, phone next to the computer. | Signs you in on that computer. Works on every supported Android phone. |
-| How many sessions | One phone and one computer at a time. | A new sign-in ends the older one of the same kind and tells you. |
+| How many sessions | One phone and one computer at a time. | A new sign-in ends the older one of the same kind. On computers (thin clients and PC browsers, by passkey or QR code) this is built (P172, next ERP release): the computer you left shows the sign-in page with "You signed in on another computer, so you were signed out here." The phone app is not counted. |
 | Leaving your desk | Sign out, or close the browser. | You are signed out after 30 minutes without activity anyway. |
 | Signing out in the app | One tap. | Signs you out everywhere: the Desk and every app. |
 | Wrong finger | Dry the finger and the sensor; the app shows how many tries are left. | After 5 misses in a row the key is erased and you onboard again. A successful sign-in resets the count. |

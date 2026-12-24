@@ -53,6 +53,9 @@ when nothing that runs changed: owner, 26 November 2026, P91); never on the oper
    (`mount-record.json` in the runtime folder). **When you replace one mounted file by hand** (a one-file
    promotion, as P97 did), record it right after: `python3 tools/runtime_mounts.py record --runtime RUNTIME
    --mount NAME --commit SHA` (SHA: the main commit the file came from).
+   **When the render refuses with "Refused: this production release would leave the ERP unable to send mail"**
+   (P261): nothing was written. Add the mail server's name with its private address to each role the message
+   names, in the profile's `production_bindings.erp.<role>.extra_hosts`, and render again. Do not deploy without it.
    **When the plan lists the proxy** (the route builder or a route file changed): render production's route files
    (`deployment/production/*.traefik.yaml`, `deployment/config/proxy/`) from main with the production hosts, compare
    them with the files installed on the proxy, and install every difference; a route on test that production lacks is
@@ -61,6 +64,12 @@ when nothing that runs changed: owner, 26 November 2026, P91); never on the oper
    (production-only route files, sign-in). **Every ERP release:** `python3 tools/check_erp_mail.py --site <site>
    --suffix <ERP stack suffix>` on the ERP host must end in `SUMMARY 4 of 4 roles reach the outgoing mail server`
    (P261); a FAIL is a failed step (see "When it goes wrong").
+   **Every ERP release, settings pages (P371):** keep the ERP migrate's output. Copy into the release record its
+   lines `Decided settings (...)` (a value the owner decided for the sites, set once by a release patch: `set`,
+   `already`, `kept` because an admin set another value, or `failed`) and `P371: settings defaults filled: ...` (the
+   boxes stored empty that got their page default). A `failed` line, or an error log entry titled "...could not be
+   set" or "...could not be filled", is a failed step. Then open and save every settings page of ours once, as an
+   administrator: none may refuse. The same on the test site first.
 9. **Drift check.** Run `tools/drift_check.py` on production with its config. Every stack must be clean (exit 0).
    The release is not finished while it reports drift. It also compares the mounted runtime files (P99): a file
    "changed by hand" or "behind" is drift; "not compared" means no record yet (listed, not a failure).

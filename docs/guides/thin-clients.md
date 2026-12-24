@@ -975,7 +975,9 @@ the private settings profile, sign and publish (SOP), then check on one laptop t
 
 **Workflow.** A thin client that waits for an approval shows its code as before, and tells the ERP once a minute that
 it is waiting. The person at the PC phones the admin and reads the code on the screen. The admin opens **Thin clients
-waiting** (`/thinclient-approvals`, in the Desk's application menu), finds the entry with the same code, types the
+waiting** (`/thinclient-approvals`; since P369 step 1 under Admin, tab **Thin clients**, section **Thin clients**, where
+a waiting one shows "Waiting for approval" with **Approve**; see desk-portal.md, "The Desk's tab row for every
+application"), finds the entry with the same code, types the
 code's last six characters as the person spells them, and presses **Approve**; the thin client joins within seconds.
 An entry nobody expected is **Refused**, and the admin checks for a lost stick. The administrator's typed-code command
 (`approve-thinclient.sh` on the control server's host) stays as the fallback. SOP: [Approving a thin
@@ -1043,8 +1045,8 @@ client](../sop/thin-client-approval.md).
 **Setup checklist.**
 1. Install the approval service on the control server's host (SOP, section C): its user, files, key, secret, settings
    and firewall drop-in.
-2. Put `cloud_thinclient_approval` in the site's deployment profile and deploy; check that "Thin clients waiting" is in
-   the admin's application menu.
+2. Put `cloud_thinclient_approval` in the site's deployment profile and deploy; check that Admin has the tab "Thin clients"
+   for the admin (P369 step 1; before, "Thin clients waiting" in the application menu).
 3. Check the thin clients' signed settings name the Desk (`desk_url`): they send their message there.
 4. Try it: approve a waiting thin client on the page, refuse one, and approve one with the typed code.
 
@@ -4835,6 +4837,39 @@ Tests: `tests/test_thinclient_lock.py`; `tests/test_thinclient_sway.py` (the one
 3. After the update, on a real PC (cannot be tested without one): sign in, press Win+L, unlock with the own passkey;
    try another person's passkey; cancel the passkey prompt; leave the lock for 2 minutes on the passkey page; wait 15
    minutes without input; on a PC with two desks, lock one desk and use the other.
+
+### Signed in on another computer: one computer session per person (P172; owner, 24 December 2026)
+
+The owner, 24 December 2026: "we dont want to keep people signedin in more than one sessions, not counting mobile
+client"; the screens agreed the same day ("yes", then "go, record it and build the erp"). The business system's half
+ships with the next ERP release ([sign-in](sign-in.md), "One computer session per person"); the thin client's half
+below (the note for the next start) with the next thin-client update. With the ERP release alone, a thin client in use
+shows the line and a locked one ends its lock, but after the kiosk's restart its sign-in page shows no line.
+
+- **Workflow.** A person signed in on this thin client signs in on another computer (a thin client or a PC browser).
+  This thin client is signed out:
+  - **in use:** the Desk shows the sign-in page with **"You signed in on another computer, so you were signed out
+    here."**; the Web window and the Work session end with it;
+  - **locked:** the lock ends (the session is over, nothing of it is shown), the kiosk starts again and shows the same
+    sign-in page and line;
+  - the line stays until the next sign-in on this thin client; a sign-in here again is a normal sign-in;
+  - downloads in the Web window were saved to Drive as they came; one in its first seconds may be lost. Files open in
+    the editor: edits are sent as they are typed; the last few seconds are checked in the release test.
+- **Logic.** The Desk notices the end within 5 seconds, also while the lock hides it (`public/session.js` checks a thin
+  client's Desk while hidden). As it leaves it ends the Web window (as for any end it did not start; a reload ends
+  nothing) and the Work session, with the note `other-computer` when the business system marked the end so (its cookie
+  `cloud_signed_out_elsewhere`). The lock then sees the session gone and ends as before ("the session ended
+  elsewhere"). The kiosk's browser profile is wiped at every start, so the note is kept by `thinclient-profile-ctl`
+  in `/run/thinclient/signin-note` (cleared by a restart of the PC); the kiosk's browser opens the Desk with
+  `signed_out=other-computer` while it is there, and the Desk then shows the sign-in page with the line. The next
+  sign-in here removes the note.
+- **Code.** `www/place_holder.html` (the pagehide ends, the note); `public/session.js` (`thinDesk`,
+  `__cloudSessionEnded`); `www/place_holder.py` (the mark); `rootfs/usr/local/sbin/thinclient-web-helper`
+  (`/session/end` passes only the note `other-computer`); `thinclient-profile-ctl` (`SIGNIN_NOTE`,
+  `keep_signin_note` at `end`, `forget_signin_note` at a Work `begin`); `templates/thinclient-browser.template` (the
+  mark on the Desk's address). No setting. Tests: `tests/test_one_computer_session.py`.
+- **What only a real PC shows (not checked):** the Desk's checks while sway hides it behind the lock; the lock ending
+  and the kiosk starting again on the sign-in page with the line; an editor's last seconds when the session ends.
 
 Written with AI assistance (Claude).
 

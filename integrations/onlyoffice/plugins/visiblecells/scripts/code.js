@@ -238,56 +238,14 @@
                 return;
             }
             var address = result.blocks.map(core.areaAddress).join(',');
-            var rows = core.rowsOf(result.blocks).length;
             return run(selectCommand, { address: address }).then(function (done) {
-                if (done === 'ok') {
-                    showNote(core.visibleRowsNote(rows));
+                if (done === 'ok' && tint) {
+                    // P275: the selected areas turn purple, green once a command is given (scripts/selectiontint.js)
+                    tint.selected();
                 }
                 return done;
             });
         });
-    }
-
-    /*
-     * A short note in the editor's page for about 3 seconds (P275, owner, 20 December 2026: the selection alone looked
-     * too subtle). Only the page shows it: the file and the cells' formatting are not touched. Only where the plugin
-     * shares the editor's origin (installed on the document server); from the marketplace there is no note.
-     */
-    var NOTE_ID = 'visible-cells-note';
-    var NOTE_MS = 3000;
-    var noteTimer = null;
-
-    function showNote(text) {
-        var editor = editorWindow();
-        if (!editor) {
-            return;
-        }
-        try {
-            var doc = editor.document;
-            var note = doc.getElementById(NOTE_ID);
-            if (!note) {
-                note = doc.createElement('div');
-                note.id = NOTE_ID;
-                note.setAttribute('role', 'status');
-                note.setAttribute('aria-live', 'polite');
-                note.style.cssText = 'position:fixed;left:50%;bottom:56px;transform:translateX(-50%);z-index:10000;' +
-                    'padding:8px 16px;border-radius:4px;background:#1f3a5f;color:#ffffff;font:13px Arial,sans-serif;' +
-                    'box-shadow:0 2px 8px rgba(0,0,0,.3);pointer-events:none;';
-                doc.body.appendChild(note);
-            }
-            note.textContent = text;
-            if (noteTimer) {
-                window.clearTimeout(noteTimer);
-            }
-            noteTimer = window.setTimeout(function () {
-                noteTimer = null;
-                if (note.parentNode) {
-                    note.parentNode.removeChild(note);
-                }
-            }, NOTE_MS);
-        } catch (e) {
-            // the note is a help only: Alt+; has done its work
-        }
     }
 
     /** Paste a table of text into the visible rows, from the first selected cell down. */
@@ -398,7 +356,176 @@
         if (pasteWindow && windowId === pasteWindow.id) {
             closePasteWindow();
         }
+        if (spacesWindow && windowId === spacesWindow.id) {
+            closeSpacesWindow(); // the window's own close (x): as Not now or Cancel
+        }
     };
+
+    // ---- extra spaces at the start or end of cell text (P275; temporary until ONLYOFFICE/DocumentServer#4041) ----
+
+    var spaces = window.VisibleCellsSpaces;
+    var spacesWindow = null;
+    var lastScan = null; // {areas, lines}: what the list shows, for "Clean ticked"
+
+    function viewOnly() {
+        return spaces.isViewOnly(plugin.info, editorWindow());
+    }
+
+    function closeSpacesWindow() {
+        if (spacesWindow) {
+            plugin.executeMethod('CloseWindow', [spacesWindow.id]);
+            spacesWindow = null;
+        }
+    }
+
+    /** The window "Extra spaces": mode 'ask' (the note on opening), 'list' or 'note'. */
+    function openSpacesWindow(payload) {
+        closeSpacesWindow();
+        var win = new window.Asc.PluginWindow();
+        spacesWindow = win;
+        win.attachEvent('visiblecellsSpacesReady', function () {
+            win.command('visiblecellsSpacesShow', payload);
+        });
+        win.attachEvent('visiblecellsSpacesReview', function () {
+            closeSpacesWindow();
+            openSpacesList();
+        });
+        win.attachEvent('visiblecellsSpacesClean', function (lines) {
+            closeSpacesWindow();
+            cleanTicked(lines);
+        });
+        win.attachEvent('visiblecellsSpacesClose', closeSpacesWindow);
+        win.show({
+            url: 'spaces.html',
+            description: spaces.TEXT.title,
+            isVisual: true,
+            isModal: true,
+            isInsideMode: false,
+            EditorsSupport: ['cell'],
+            size: payload.mode === 'list' ? [560, 380] : [420, 110],
+            buttons: []
+        });
+        return win;
+    }
+
+    function openSpacesList() {
+        if (!lastScan) {
+            return;
+        }
+        var sheets = {};
+        lastScan.lines.forEach(function (line) { sheets[line.sheet] = true; });
+        openSpacesWindow({
+            mode: 'list',
+            showSheets: Object.keys(sheets).length > 1,
+            lines: lastScan.lines.map(function (line) { return { sheet: line.sheet, text: spaces.lineText(line) }; })
+        });
+    }
+
+    /** Look at the given parts ([{sheet, area, used}]); resolves to the result or null when it failed. */
+    function scanSpaces(parts) {
+        var areas = spaces.areasToScan(parts, spaces.MAX_SCAN_CELLS);
+        if (!areas.length) {
+            return Promise.resolve({ areas: areas, cells: 0, lines: [] });
+        }
+        return run(spaces.scanCommand, { areas: areas, maxLines: spaces.MAX_LINES }).then(function (found) {
+            if (!found || typeof found.cells !== 'number') {
+                return null;
+            }
+            var order = [];
+            parts.forEach(function (p) { if (order.indexOf(p.sheet) === -1) { order.push(p.sheet); } });
+            return { areas: areas, cells: found.cells, lines: spaces.sortLines(found.lines, order) };
+        });
+    }
+
+    /** On opening a spreadsheet: "N cells have extra spaces at the start or end." Review, Not now. */
+    function checkSpacesOnOpen() {
+        if (viewOnly()) {
+            return Promise.resolve(null);
+        }
+        return run(spaces.sheetsCommand).then(function (sheets) {
+            if (!Array.isArray(sheets)) {
+                return null;
+            }
+            return scanSpaces(sheets.map(function (s) { return { sheet: s.sheet, area: s.used, used: s.used }; }));
+        }).then(function (scan) {
+            if (!scan || !scan.cells || viewOnly()) {
+                return scan; // nothing found, or the check failed: nothing is shown (the person asked for nothing)
+            }
+            lastScan = scan;
+            openSpacesWindow({ mode: 'ask', text: spaces.foundText(scan.cells) });
+            return scan;
+        });
+    }
+
+    /** The cell menu "Extra spaces": the list for the selected cells. */
+    function reviewSelectedSpaces() {
+        return run(selectionCommand).then(function (sel) {
+            if (!sel || !Array.isArray(sel.areas)) {
+                return null; // told below: "Nothing was changed. Try again."
+            }
+            return scanSpaces(sel.areas.map(function (a) { return { sheet: sel.sheet, area: a, used: sel.used }; }));
+        }).then(function (scan) {
+            if (scan === null) {
+                notify(spaces.TEXT.failed);
+                return null;
+            }
+            if (!scan || !scan.cells) {
+                notify(spaces.TEXT.none);
+                return scan;
+            }
+            lastScan = scan;
+            openSpacesList();
+            return scan;
+        });
+    }
+
+    /** "Clean ticked": one command, so one Ctrl+Z brings every cleaned cell back. */
+    function cleanTicked(indexes) {
+        var scan = lastScan;
+        var lines = (indexes || []).map(function (i) { return scan && scan.lines[i]; }).filter(Boolean);
+        if (!lines.length) {
+            return Promise.resolve(null);
+        }
+        return run(spaces.cleanCommand, { areas: scan.areas, lines: lines }, true).then(function (result) {
+            if (!result || !result.cleaned) {
+                notify(spaces.TEXT.failed);
+                return result;
+            }
+            showCleaned(result.cleaned);
+            return result;
+        });
+    }
+
+    /** "N cells cleaned. Ctrl+Z brings them back." for 2 seconds. */
+    function showCleaned(count) {
+        var text = spaces.cleanedText(count);
+        var editor = editorWindow();
+        if (editor && spaces.showPageNote(editor, text, spaces.NOTE_MS)) {
+            return;
+        }
+        // another origin: the note in a small window of its own, closed after the same time
+        var win = openSpacesWindow({ mode: 'note', text: text });
+        window.setTimeout(function () {
+            if (spacesWindow === win) {
+                closeSpacesWindow();
+            }
+        }, spaces.NOTE_MS);
+    }
+
+    /** Typing: the cell just left loses its extra spaces at once; one Ctrl+Z brings them back. No note. */
+    function trimTypedCell(cell) {
+        if (viewOnly()) {
+            return;
+        }
+        run(spaces.cleanCommand, {
+            areas: [{ sheet: cell.sheet, address: cell.address, r1: cell.r1, c1: cell.c1 }],
+            lines: [{ sheet: cell.sheet, col: cell.col, value: cell.value }]
+        }, true).then(function (result) {
+            if ((!result || !result.cleaned) && window.console) {
+                window.console.warn('Visible cells: the typed cell kept its extra spaces');
+            }
+        });
+    }
 
     // ---- keyboard (only where the plugin shares the editor's origin: installed on the document server) ----
 
@@ -425,6 +552,7 @@
     }
 
     var editingCell = false;
+    var tint = null; // P275: the colour of the Alt+; selection (scripts/selectiontint.js), same origin only
 
     function attachKeyboard() {
         var editor = editorWindow();
@@ -440,6 +568,9 @@
         } catch (e) {
             editingCell = false;
         }
+        // P275: first, so it sees Ctrl+D and Ctrl+V before the listeners below take them
+        tint = window.VisibleCellsTint ?
+            window.VisibleCellsTint.attach(editor, function () { return editingCell; }) : null;
         var onKey = function (event) {
             if (editingCell) {
                 return;
@@ -481,6 +612,8 @@
             window.VisibleCellsSheetKeys.attach(editor, function () { return editingCell; }) : null;
         // P272: frozen panes that leave rows above them out of reach (scripts/frozenview.js)
         watchFrozenView(editor);
+        // P275: a typed cell loses its extra spaces at the start or end (scripts/spaces.js; temporary, #4041)
+        var typing = spaces ? spaces.attachTyping(editor, trimTypedCell) : null;
         // the plugin can be switched off while the file stays open: take the shortcut away with it
         window.addEventListener('pagehide', function () {
             editor.removeEventListener('keydown', onKey, true);
@@ -490,6 +623,13 @@
             }
             if (sheetKeys) {
                 sheetKeys();
+            }
+            if (tint) {
+                tint.stop();
+                tint = null;
+            }
+            if (typing) {
+                typing();
             }
         });
         return true;
@@ -577,11 +717,16 @@
     // ---- menus ----
 
     function contextItems() {
-        return [
+        var items = [
             { id: 'visiblecells-select', text: TEXT.select, separator: true },
             { id: 'visiblecells-paste', text: TEXT.paste },
             { id: 'visiblecells-fill', text: TEXT.fill }
         ];
+        if (spaces && !viewOnly()) {
+            // P275: the list "Extra spaces" for the selected cells; no menu item in a view-only file
+            items.push({ id: 'visiblecells-spaces', text: spaces.TEXT.title, separator: true });
+        }
+        return items;
     }
 
     plugin.init = function () {
@@ -593,6 +738,11 @@
         plugin.attachContextMenuClickEvent('visiblecells-select', selectVisible);
         plugin.attachContextMenuClickEvent('visiblecells-paste', openPasteWindow);
         plugin.attachContextMenuClickEvent('visiblecells-fill', fillVisible);
+        plugin.attachContextMenuClickEvent('visiblecells-spaces', reviewSelectedSpaces);
+        // P275: on opening, the note "N cells have extra spaces at the start or end." (asked again at every opening)
+        if (spaces) {
+            window.setTimeout(checkSpacesOnOpen, spaces.OPEN_DELAY_MS);
+        }
     };
 
     plugin.onThemeChanged = function (theme) {
@@ -604,6 +754,8 @@
         selectVisible: selectVisible,
         pasteVisible: pasteVisible,
         fillVisible: fillVisible,
+        checkSpacesOnOpen: checkSpacesOnOpen,
+        reviewSelectedSpaces: reviewSelectedSpaces,
         fixFrozenView: function () { var editor = editorWindow(); return editor ? fixFrozenView(editor) : null; }
     };
 }(window));

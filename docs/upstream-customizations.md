@@ -2392,6 +2392,37 @@ every authentik upgrade.**
   `integrations/authentik/configuration.json`, `tests/test_mailbox_attribute.py`. Which person has which mailbox is
   in the private companion.
 
+### AUTHENTIK-21 The gateway's bare 400 on its return address becomes a page that starts the sign-in again (P252)
+
+- **What and why (owner, 14 December 2026):** the embedded proxy outpost (the sign-in gateway in front of the ERP)
+  sets its session cookie when a sign-in starts, with `Max-Age` = the provider's `access_token_validity` + 1 second
+  (`minutes=5` on production, `configuration.json`, "Workspace ERPNext gateway"). When the sign-in page waits longer
+  (the passkey prompt left open), the browser drops the cookie, and the gateway answers its return address
+  `/outpost.goauthentik.io/callback` with an empty 400 ("auth callback without a valid session cookie"); the browser
+  shows "HTTP ERROR 400" and the person is stuck. The same empty 400 comes when another request of the same site
+  deleted the pending cookie, or when two tabs signed in at once. On that one address only, the proxy replaces the 400
+  with our page `signin-restart.html` (Traefik `errors` middleware, the page served from the ERP's assets). Its
+  script goes to the page the person asked for (the `redirect` claim of the gateway's state token, read but never
+  trusted, used only when it is on the same site and not one of the gateway's own addresses; otherwise `/app`). The
+  sign-in service's own session exists already, so the person lands there without a second passkey. At most 2
+  automatic restarts a minute per tab (session storage), then a "Sign in again" button; without session storage only
+  the button.
+- **Relies on:** the gateway's return address being `/outpost.goauthentik.io/callback`, its failure being a 400 (not a
+  redirect or another status), and its state being a JWT with a `redirect` claim (made against authentik 2026.8.7). If
+  the claim goes, the page still works and opens the Desk.
+- **Upgrade:** **re-check** on an authentik upgrade: on the test site, open
+  `/outpost.goauthentik.io/callback?X-authentik-auth-callback=true&state=x&code=x` without the gateway's cookie; the
+  page must show and lead into a fresh sign-in (`tests/test_signin_restart.py` checks the routes and the page's
+  rules). **Silent** if the gateway changes the status or the address: the old empty 400 is back.
+- **Workaround to retire** once upstream restarts the sign-in itself: goauthentik/authentik
+  [#26447](https://github.com/goauthentik/authentik/issues/26447),
+  [#26642](https://github.com/goauthentik/authentik/issues/26642),
+  [#27723](https://github.com/goauthentik/authentik/issues/27723). The thin client also sends such a tab back to the
+  Desk from its own extension (THINCLIENT-3, P252), for an ERP that does not carry this page yet.
+- **Files:** `deployment/config/proxy/identity-apps.yaml` (`erp-public-auth-callback`, `public-signin-restart`),
+  `tools/prepare_ingress.py` (`outpost-return`, `signin-restart`), `erpnext_drive_integrations/public/signin-restart.html`
+  and `.js`, `docs/guides/sign-in.md`.
+
 ## ownCloud oCIS and ownCloud Web (Drive)
 
 Made against: oCIS 8.2.3, ownCloud Web 12.5.0. Being moved to 9.0 (P126): checked from the source of
@@ -2974,9 +3005,16 @@ on the pinned image 26 November 2026).
     Alt (keyup); one of the editor's own windows open is seen by `.asc-window.modal`. ~~Alt+Home / Alt+End between
     sheets and the `file-tab` message on Alt+PageUp / Alt+PageDown~~ (removed 20 December 2026). **Silent** if it goes:
     the key tips show again after these keys;
-  - **not documented, P275 (20 December 2026), the note after Alt+;:** a `div` (`#visible-cells-note`, `role=status`)
-    is added to the editor page's `body` for 3 seconds; nothing is written into the document. **Silent** if it goes:
-    no note;
+  - ~~**not documented, P275 (20 December 2026), the note after Alt+;**~~ (removed 23 December 2026, replaced by the
+    colour below);
+  - **not documented, P275 (23 December 2026), the colour of the Alt+; selection:** the editor's selection canvas
+    `#ws-canvas-overlay` (sdkjs `cell/api.js`, the element ids the editor writes into its page) gets a CSS
+    `filter: url(#visible-cells-tint-purple)` or `-green` (an SVG `feColorMatrix` added to the page's `body`) while the
+    colour is on; it relies on the editor drawing only the selection and its marks on that canvas, with the fill of a
+    selection of several areas at 15% (`_drawSelectionElement`). The documented Office API reads the selection to
+    tell whether it changed; the editor's events `asc_onSelectionChanged`, `asc_onActiveSheetChanged`,
+    `asc_onCanUndoChanged` and `asc_onEditCell` say when to take it away or turn it green. Nothing is written into
+    the document. **Silent** if it goes: no colour; Alt+; and the rest work as before;
   - **plugin updates and the editor's caches (found 16 December 2026):** the editor serves `sdkjs-plugins/` under
     its versioned path with `Cache-Control: immutable` (one year) and its service worker caches the same files. A
     browser that already opened a spreadsheet keeps the plugin files it had until the editor's version changes or
@@ -2984,7 +3022,7 @@ on the pinned image 26 November 2026).
 - **Upgrade:** **re-check** on the test site with the guide's checklist (filtered test sheet: Alt+;, paste, Ctrl+D,
   Delete, undo, copy to another sheet; P272: the filter window's keys and a file frozen with its view at row 2; P275:
   Alt+PageUp / Alt+PageDown between sheets with no key tips, Alt+↓ on a drop-down cell and on a filter heading, the
-  note after Alt+;).
+  purple and green colour after Alt+;, also after scrolling).
   Retire the filter keys once ONLYOFFICE's filter window has them itself (the upstream request and pull request
   are in the upstream posts list). Retire the plugin once ONLYOFFICE has "select visible cells" and a paste that
   skips hidden rows of its own.
@@ -3046,6 +3084,39 @@ on the pinned image 26 November 2026).
   2026-12-22) shown as 22-Dec-26; with region en-GB the same entries showed 22/12/2026 (unchanged).
 - **Upstream:** none (a choice, not a fault).
 - **Workaround to retire:** no.
+
+### OFFICE-12 "Visible cells": extra spaces at the start or end of cell text (P275, temporary; re-check every upgrade)
+
+- **What and why:** ONLYOFFICE's AutoFilter trims cell text (and ignores capitals) when it builds the list of values and
+  when it filters (sdkjs v10.0.0.169 `cell/model/autofilters.js` lines 1308 and 5161-5163, `Asc.trim`, which is
+  `String.prototype.trim`), while a pivot table compares the text exactly: "MS" and "MS " are one item in the filter
+  and two in the pivot. Our plugin "Visible cells" 1.5.0 works around it (owner, 23 December 2026: "1= go, but if the
+  spaces are deliberate for alignment, let user press 'undo' so the spaces remain / 2= for remove, give selection dots
+  so user can choose whichone to remove and which one to retain / remember this is temporary and when onlyoffice
+  fixes, this will go"; screens agreed 24 December 2026): a typed cell loses the spaces at its ends at once (one Ctrl+Z
+  brings them back); on opening a spreadsheet that has such cells a note offers a list with a tick per value and column
+  to clean them; the same list is in the cell menu ("Extra spaces"). Guide: [visible cells](guides/visible-cells.md).
+- **How:** `integrations/onlyoffice/plugins/visiblecells/scripts/spaces.js` (logic and the two commands),
+  `spaces.html` and `scripts/spaceswindow.js` (the window), wired in `scripts/code.js`. Nothing of ONLYOFFICE's own is
+  changed.
+- **Relies on (re-check at every upgrade):**
+  - the Office API calls `GetSheets`, `GetSheet`, `GetVisible`, `GetUsedRange`, `GetRange(...).GetFormula()` (an array
+    by rows for a range of several cells, the value without format where there is no formula), `GetValue`,
+    `SetValue` (a leading `'` makes the text mark, as in Excel), `ClearContents`, `GetActiveCell`, `GetRow`, `GetCol`
+    (documented); one `callCommand` is one undo step;
+  - **not documented, typing:** `asc_onEditCell` (any state other than `editEnd` while a cell is typed in, `editEnd`
+    once the value is saved, sdkjs `cell/view/CellEditorView.js`), read through `Asc.editor.getJsApi()` in the editor's
+    window (only where the plugin shares the editor's origin). **Silent** if it goes: typed cells keep their spaces;
+    the note on opening and the cell menu still work;
+  - view-only: the plugin's `info.isViewMode`, and in the editor's window `getViewMode()` and `isRestrictionView()`.
+- **Upgrade:** **re-check** with the guide's checklist (P275, extra spaces). On every new ONLYOFFICE version also check
+  whether its filter still merges "MS" and "MS ": when it keeps them apart, **retire** this workaround (remove
+  `spaces.js`, `spaces.html`, `spaceswindow.js` and their wiring, this entry and its tests; say so on the issue).
+- **Tests:** `tests/onlyoffice_visiblecells.test.js` (the texts, what counts as extra spaces, the two commands on a fake
+  Office API, typing, view-only, the note) and `tests/test_onlyoffice_visiblecells.py`.
+- **Upstream:** reported on [ONLYOFFICE/DocumentServer#4041](https://github.com/ONLYOFFICE/DocumentServer/issues/4041)
+  (24 December 2026).
+- **Workaround to retire:** yes, when ONLYOFFICE's filter keeps "MS" and "MS " apart (#4041).
 
 ## Stalwart mail
 
@@ -3841,7 +3912,7 @@ Chromium, cage, CUPS and BlueZ as packaged there, and the dnsmasq in the same De
   ends in 400 (authentik's proxy outpost after its pending cookie expired), and sends that tab to the Desk, at most
   three times a minute per tab. Relies on Chromium firing `webRequest.onCompleted` with `statusCode` for a main-frame
   load in an unpacked MV3 extension with that host permission, and on the outpost's address and status
-  (AUTHENTIK-20). **Silent** if either changes: the person sees "HTTP ERROR 400" again and uses Alt+Home.
+  (AUTHENTIK-21). **Silent** if either changes: the person sees "HTTP ERROR 400" again and uses Alt+Home.
   Tests: `tests/test_thinclient_consent.py` (`SignInCallback`).
 - **How:** `integrations/thinclient/rootfs/usr/share/thinclient/consent-extension/`,
   `rootfs/usr/share/thinclient/in.unformat.thinclient_consent.json` (copied to `/etc/chromium/native-messaging-hosts/`),

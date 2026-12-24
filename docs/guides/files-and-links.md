@@ -322,7 +322,7 @@ records, besides those of the signed-in calls: `recipients_needed`, `too_many_re
 | `erp_mail_links_per_person_day` | 500 | 1 to 10000 | admin |
 | `erp_attachment_max_mb` | 25 | 1 to 2000 | admin |
 | `erp_attachments_per_person_day` | 200 | 1 to 5000 | admin |
-| `erp_mail_print_as_link` | on | on / off | admin |
+| `erp_mail_print_as_link` | on; set to off on sites updated before P371, as it ran (owner, 23 December 2026; release patch `decided_settings_values`) | on / off | admin |
 | `erp_record_types` | empty | at most 200 existing record types | admin |
 | `company_mail_domains` | empty | at most 20 domains | admin |
 | `legal_reasons` | empty | at most 30 lines | admin, with the lawyer |

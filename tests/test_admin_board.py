@@ -186,6 +186,47 @@ class Page(unittest.TestCase):
         desk = importlib.reload(importlib.import_module('erpnext_drive_integrations.admin_board.desk'))
         self.assertEqual(desk.entries(), [])
 
+    def test_admin_with_its_tabs_in_the_agreed_order(self):
+        # P369 step 1 (the agreed screens, table C): Admin and Alerts for the alert-inbox role, Devices for the
+        # private-network role, Thin clients for one of its sections; the icon opens on the first
+        from unittest import mock
+        import importlib
+        site, _ = self.run_site(network=NETWORK, nodes=[])
+        desk = importlib.import_module('erpnext_drive_integrations.admin_board.desk')
+        with mock.patch.object(desk, 'sections', lambda: ['sessions']):
+            entry = desk.entries()[0]
+        self.assertEqual((entry['id'], entry['name'], entry['url']), ('admin', 'Admin', '/admin-board'))
+        self.assertEqual([(t['id'], t['name'], t['url']) for t in entry['tabs']], [
+            ('admin', 'Admin', '/admin-board'), ('alerts', 'Alerts', '/admin-alerts'),
+            ('devices', 'Devices', '/private-network'), ('thin-clients', 'Thin clients', '/thin-clients')])
+        with mock.patch.object(desk, 'sections', lambda: []):
+            self.assertEqual([t['id'] for t in desk.entries()[0]['tabs']], ['admin', 'alerts', 'devices'])
+
+    def test_someone_with_only_some_tabs_sees_only_those(self):
+        from unittest import mock
+        import importlib
+        site, _ = self.run_site(roles=('HR Manager',))
+        desk = importlib.import_module('erpnext_drive_integrations.admin_board.desk')
+        with mock.patch.object(desk, 'sections', lambda: ['sessions']):
+            entry = desk.entries()[0]
+        self.assertEqual(entry['url'], '/thin-clients', 'Admin opens on the first tab this person may open')
+        self.assertEqual([t['id'] for t in entry['tabs']], ['thin-clients'])
+        with mock.patch.object(desk, 'sections', lambda: []):
+            self.assertEqual(desk.entries(), [], 'no tab: no icon')
+
+    def test_the_badges(self):
+        from unittest import mock
+        import importlib
+        site, (api, frappe) = self.run_site()
+        api.alerts.unread_count = lambda user: 4
+        waiting = importlib.import_module('erpnext_drive_integrations.private_network.waiting')
+        with mock.patch.object(waiting, 'waiting_count', lambda: 2):
+            self.assertEqual(api.badges(), {'alerts': 4, 'waiting': 2})
+        site2, (api2, _) = self.run_site(roles=('HR Manager',))
+        api2.alerts.unread_count = lambda user: 4
+        with mock.patch.object(waiting, 'waiting_count', lambda: None):
+            self.assertEqual(api2.badges(), {'alerts': None, 'waiting': None})
+
 
 class Files(unittest.TestCase):
     def test_the_page_and_the_logo_exist_and_the_page_changes_nothing(self):

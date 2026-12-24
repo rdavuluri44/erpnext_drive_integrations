@@ -4,6 +4,102 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### A production render refuses an ERP without a private route to the mail server (P261, owner, 15 and 19 December 2026)
+
+- **Why:** production sent no mail for about a month: the ERP roles resolved the mail server's name to its public
+  address, where the sender port is closed, because the host entry that points the name at a private address was
+  missing from the release's production settings. The after-release check (`tools/check_erp_mail.py`) finds this only
+  after the containers are recreated. The owner listed the renderer refusal as the second proposal on 15 December
+  2026 and gave it its go on 19 December 2026: "build it (small; with its own PR and test)".
+- **Decision (built here):** `tools/prepare_runtime.py` refuses a production render that includes the ERP when any
+  role that sends mail (backend, queue-short, queue-long, scheduler: the roles the after-release check asks) lacks an
+  `extra_hosts` entry in `production_bindings.erp.<role>` for the mail server's name, or when that entry points at an
+  address that is not private (loopback counts as not private: inside a container it is the container itself). The
+  mail server's name is the profile's `erp_mail_host`, or else the deployment's outgoing mail server setting
+  (`CI_IDENTITY_SERVER_AUTHENTIK_EMAIL__HOST`). The check runs before anything is written, so a refused render leaves
+  the runtime as it was. The message names each role, the name and the profile entry to fix; it is for the operator.
+  Test renders and production renders without the ERP are not asked.
+- **Alternatives set aside:** adding the host entry by itself from a fixed address (the private address is the
+  deployment's, not the code's, and a wrong guess would hide the fault); checking that the address is one of the mail
+  stack's own port bindings (the mail server's private listeners need not be Docker bindings).
+- **Where:** guide `docs/guides/operations-release-and-promotion.md` (rule and code table) and
+  `docs/guides/operations-build-and-deploy.md` (setting `erp_mail_host`); SOP `docs/sop/production-release.md` (step 7);
+  code `tools/prepare_runtime.py` (`erp_mail_route_problems`); test `tests/test_rebuild_templates.py`
+  (`test_production_refuses_an_erp_without_a_private_mail_route`). AI-assisted by Claude Code.
+
+### The Desk's tab row for every application; Drive's file tabs on PCs too; Admin with tabs (owner, 22 to 24 December 2026, P369 step 1)
+
+- **Decided (owner):** "editor tabbed view we built for TC / pl make it default on pc too" (22 December 2026), and
+  Admin's pages gathered under Admin as tabs; the screens agreed on 23 December 2026 (tables A, B, C and E; the keys
+  of table E as changed on 24 December 2026 with P198); "go, record it and build the erp" (24 December 2026). One tab
+  row under the Desk bar for every application that has tabs, its own page the fixed first tab. Step 1: Drive with
+  its files on every computer, with "Open in its own window" on a PC; Admin with the tabs Admin, Alerts, Devices and
+  Thin clients (sections Thin clients, Sessions, LocalSend transfers), each for those its page lets in, and badges.
+  **Replaces** answer "A" of 18 December 2026 (P277: file tabs on thin clients only, a PC opening each file in a new
+  browser tab), and the Desk menu entries Devices, "Thin clients waiting", "Thin client sessions" and "LocalSend
+  transfers" (their pages stay where they are).
+- **Why:** one way to keep several things open in every application and on every computer, so a second file no longer
+  covers the first, and the administrator's pages in one place instead of four applications.
+- **How:** the row is drawn once, in the Desk page (`deskTabs`); each application with tabs gives it its tabs. Drive
+  keeps P277's model and messages; the own window is the Desk page again with `?own_window=1` and the file after the
+  `#`, so Drive's address rule (P112) still holds and nothing changes in Drive or the editor. Admin's tabs come from
+  the server (`admin_board/desk.py`), only those the person may open; every call behind them checks the person
+  again. The badges come from one call, `admin_board.api.badges`, once a minute.
+- **Not checked:** the own window and a pop-up blocker, Ctrl+PageUp / Ctrl+PageDown in a PC's browser and in the
+  thin client's kiosk, an Admin page's failure text (read from the browser's navigation timing), "Leave site?" while a
+  file saves: to be seen on the test site and a thin client.
+- **Where:** guide `docs/guides/desk-portal.md` ("The Desk's tab row for every application"; "Files open at once",
+  marked where replaced), `docs/guides/admin-board.md`, `docs/guides/private-network.md`,
+  `docs/guides/thin-clients.md` (P234's page), `docs/guides/thin-client-personal.md`; no manual step and no new
+  setting. AI-assisted by Claude Code.
+
+### One computer session per person: a newer sign-in on a computer ends the older one (owner, 24 December 2026, P172)
+
+- **Decided (owner, 24 December 2026):** "we dont want to keep people signedin in more than one sessions, not counting
+  mobile client"; the screens table agreed the same day ("Do you agree to this table = yes", then "go, record it and
+  build the erp"). Widens the next-build line "One sign-in at a time on thin clients" (a passkey sign-in on a second
+  thin client did not end the first, 23 December 2026) to every computer: thin clients, PC browsers and later the
+  Windows client.
+- **What it does:** a verified sign-in on a computer (no device claim, or `qr`) ends the person's older computer
+  browsers on the site (`portal/sso.py` `end_older_computers`, from `on_session_creation`; the registry marks each
+  `browsers.ended = newer-sign-in`). Never ended: the browser signing in now (another tab, or signing in again on
+  it), a browser holding a `phone`, `tablet` or `apple` session, a browser the phone app's code or token came from,
+  and nothing at all by the phone app's own sign-in (it comes back to the app's OAuth authorize, whatever its claim).
+  The tablet and QR second-device rule stays as built. The ended computer's next page load (or the Desk's next check)
+  ends its session there and goes to the business system's sign-in page (`/login`, which comes back to the Desk) with
+  the one new text "You signed in on another computer, so you were signed out here.", until the next sign-in there
+  (the mark: the cookie `cloud_signed_out_elsewhere`). A PC browser goes there instead of the company website, only
+  in this case. On a thin client the Desk, as it leaves, ends the Web window (as `thin-client-web.md` already said; it
+  was built only for a sign-out the Desk started) and the Work session with the note `other-computer`; a locked
+  screen therefore ends too, and the kiosk's next start opens the Desk with `signed_out=other-computer`
+  (`thinclient-profile-ctl` keeps the note until the next sign-in there; `thinclient-browser` adds the mark), which
+  shows the same page and line. A thin client's Desk is checked while the lock hides it.
+- **The ended computer's next sign-in needs the passkey again** (24 December 2026, on the coordinator's go): the
+  callback refuses a sign-in on that browser whose `auth_time` is not after its end (`browsers.ended_at`) and sends it
+  back to the sign-in service with `prompt=login`; a second old answer is refused with the existing text "Fresh
+  passkey authentication is required. Start sign-in again." The browser keeps its id until then (so the check also
+  covers a computer that was off when it was ended), and a fresh sign-in starts a new one. Why not end that
+  computer's login at the sign-in service: its sessions list (`core/authenticated_sessions/`, authentik 2026.8.7)
+  gives no session id, so that computer's session cannot be told from the newer computer's or the phone's; its
+  end-session works only from that computer's own browser and comes back to our sign-in page only with a new
+  sign-in service setting (a post-logout address on the ERP's provider) and the ID token kept. Why `prompt=login`
+  and not `max_age`: authentik 2026.8.7 re-asks for `prompt=login` only until a new login is made, so the passkey is
+  asked once; a `max_age` small enough to catch an end a few seconds old would ask twice (as P56 found). Not
+  covered: a person who deletes the business system's cookies on that computer by hand.
+- **Why:** the owner's rule: one computer session per person, so a computer left signed in is not used by someone
+  else while its person works elsewhere. The phone app is the person's key and is never pushed out.
+- **Not a setting:** the owner's rule is business logic, with no switch; what counts as a computer, the text and its
+  mark are fixed in code (`COMPUTER_DEVICES`, `NOT_COMPUTERS`, `ELSEWHERE_TEXT`, `ELSEWHERE_MAX_AGE` 30 days unused).
+- **Ships:** the business system's half with the next ERP release (registry column at the migrate); the thin
+  client's note with the next thin-client update. With the ERP release alone a locked thin client ends its lock but
+  its sign-in page after the kiosk's restart shows no line.
+- **Not checked (needs the test site or a real PC):** the Desk's check while sway hides it behind the lock; the
+  lock's end and the kiosk's start on the sign-in page with the line; an open editor file's last seconds when the
+  session ends; the business system's sign-in page (`/login`) as Frappe draws it with the line on top.
+- **Where:** guide `docs/guides/sign-in.md` ("One computer session per person"), `docs/guides/thin-clients.md`
+  (section 25, "Signed in on another computer"), `docs/guides/thin-client-web.md` (exceptions; rules), SOP
+  `docs/sop/how-we-use-the-system.md` ("How many sessions"). AI-assisted by Claude Code.
+
 ### Ctrl+Tab switches the Desk's applications; the Calculator always in the strip; the calendar's months (owner, 24 December 2026, P198)
 
 - **Decided (owner):** the thin client uses the keys agreed for the Windows client: Ctrl+Tab switches between the
@@ -190,6 +286,61 @@ discussion that led to a decision is not repeated here.
   results either. When several merges follow each other within minutes, each cancels main's run before it, so a new
   copy of Gradle's downloads is saved only by the last one.
 - **Where:** guide `docs/guides/operations-build-and-deploy.md` (Checks row); `.github/workflows/check.yml`.
+  AI-assisted by Claude Code.
+
+### Editor: extra spaces at the ends of cell text are cleaned, with Undo and a ticked list; temporary — P275 (owner, 23 and 24 December 2026)
+
+- **Decided (owner),** on "MS" and "MS " shown as one item in the filter but two in the pivot: "1= go, but if the
+  spaces are deliberate for alignment, let user press 'undo' so the spaces remain / 2= for remove, give selection dots
+  so user can choose whichone to remove and which one to retain / remember this is temporary and when onlyoffice
+  fixes, this will go" (23 December 2026); the screens agreed on 24 December 2026.
+- **What it does** (plugin "Visible cells" 1.5.0): a typed cell loses the spaces at its ends as soon as it is left,
+  with no note, and one Ctrl+Z brings them back. On opening a spreadsheet with such cells: "14 cells have extra spaces
+  at the start or end." (Review, Not now; asked again at the next opening). Review: the list "Extra spaces", one ticked
+  line per value and column (Column A · "MS·" → "MS" · 14 cells); "Clean ticked" cleans in one undo step and shows
+  "14 cells cleaned. Ctrl+Z brings them back." for 2 seconds. The same list for the selected cells in the cell menu
+  ("Extra spaces"; "No extra spaces in the selected cells." when none). "Nothing was changed. Try again." on a failure.
+  Nothing of it in a view-only file.
+- **Why this way:** the cause is ONLYOFFICE's filter, which trims the text (sdkjs v10.0.0.169 `cell/model/autofilters.js`,
+  `String.prototype.trim`) while its pivot compares exactly; reported as ONLYOFFICE/DocumentServer#4041. "Spaces" are
+  therefore what the filter ignores (spaces, tabs, line breaks, no-break spaces at the ends). Formulas are never
+  touched, and a cleaned value stays text ("12 " becomes the text "12", not a number), so only the spaces change.
+- **Not in the agreed table, decided in the build** (to confirm with the owner): the menu item's name is the list's
+  agreed name, "Extra spaces"; one cell reads "1 cell has ..." / "1 cell cleaned. ..."; with findings on several sheets
+  the list shows each sheet's name above its lines; hidden sheets are not looked at; at most 300,000 cells are looked
+  at in one go and at most 1,000 lines listed; a failed check on opening shows nothing.
+- **Temporary:** register OFFICE-12 is marked "workaround to retire"; it goes when ONLYOFFICE's filter keeps "MS" and
+  "MS " apart.
+- **Where:** `docs/guides/visible-cells.md` (the extra-spaces table in section 3, the logic in section 4, the limits and
+  checklist item 10 in section 5); `integrations/onlyoffice/plugins/visiblecells/scripts/spaces.js`, `spaces.html`,
+  `scripts/spaceswindow.js`, `scripts/code.js`; tests `tests/onlyoffice_visiblecells.test.js`,
+  `tests/test_onlyoffice_visiblecells.py`; register OFFICE-12. AI-assisted by Claude Code.
+
+### Editor: the Alt+; selection turns purple, and green after the command — P275 (owner, 23 December 2026)
+
+- **Decided (owner):** "i asked the selection to turn some purple color so the user knows instantly to apply the
+  command with confidence. and the color to go away (or turn green for a second before go away) soon after the
+  command is given. ... build it how i asked"; then, on the green: "doesn't disapper, it stays until other click or
+  some activity".
+- **What it does** (plugin "Visible cells" 1.4.0): after Alt+; the selected areas are purple, fill and border in one 15% shade (made lighter on the owner's "if you can make the color shade a bit lighter"
+  and "make it a bit lighter and make the boarders match the same shade", 24 December 2026). A command on them (Ctrl+C, Ctrl+X, Ctrl+V and the paste into visible rows, Ctrl+D, Delete, copy or cut from
+  a menu, or a toolbar, menu or Ctrl key action that changes the cells within 1.5 seconds) turns them green, and green
+  stays until the next click or key. Without a command the colour goes at once when the selection changes, on Esc, on
+  typing into a cell and on another sheet. Backspace is not counted as a command: it empties the active cell only.
+- **How, and why this way:** the editor draws every selection on its own canvas `ws-canvas-overlay`; while the colour
+  is on, the plugin gives that canvas a CSS filter (an SVG colour matrix). Nothing is written into the cells, the
+  file or the undo steps, only this person's screen changes, and no compiled editor name is used. Because the editor
+  keeps drawing the selection, the colour stays on the right cells on scrolling, zoom, resizing and frozen panes
+  (tried in Chrome with the plugin's own script over a canvas drawn as the editor draws it; not yet in the editor).
+- **Replaces:** item 2 of "Editor: sheets with ONLYOFFICE's own Alt+PageUp / Alt+PageDown, a note after Alt+;"
+  (20 December 2026): the note "N visible rows selected" for about 3 seconds. The owner: "its too slow and very
+  confusing. i can nver be sure of what i'm doing."
+- **Set aside:** rectangles of our own over the cells (only the active cell's place on the screen has a public call;
+  adding up rows and columns ourselves could misplace them on scrolling, zoom and frozen panes); changing the editor's
+  selection colour (fixed in its compiled code); a fill in the cells (changes the file).
+- **Where:** `docs/guides/visible-cells.md` (the colour table in section 3, the logic in section 4, the settings in
+  section 5); `integrations/onlyoffice/plugins/visiblecells/scripts/selectiontint.js`, `scripts/code.js`; tests
+  `tests/onlyoffice_visiblecells.test.js`, `tests/test_onlyoffice_visiblecells.py`; register OFFICE-9.
   AI-assisted by Claude Code.
 
 ### Thin clients: the screen lock off until the phone-app unlock exists (owner, 23 December 2026, P373)
@@ -2537,6 +2688,34 @@ Numbered P237 in this pull request; the owner renumbers it if taken.
   `custom_hr/contract.py`, API.md, the module README; tests `tests/test_admin_phone_jobs.py`,
   `tests/test_presence_gates.py`, `tests/test_admin_phone_tools.py`; SOP `docs/sop/block-a-person-now.md`.
   AI-assisted by Claude Code.
+
+### A sign-in that waited too long starts again instead of an empty 400 (P252, owner, 14 December 2026)
+
+- **Decision (owner, 14 December 2026: "build everything in one image"):** when the sign-in gateway in front of the
+  ERP answers its return address with an empty 400 because its cookie expired while the sign-in page waited, the
+  person gets a page that starts the sign-in again by itself, not "HTTP ERROR 400". Built in two parts: the proxy and
+  the ERP (this entry; it ships with the next ERP and proxy release), and the thin client's own extension (the next
+  image), which sends such a tab back to the Desk also while an ERP without the page is running.
+- **Why:** authentik 2026.8.7's embedded proxy outpost sets its session cookie at the start of a sign-in for the
+  provider's `access_token_validity` + 1 second. Production's gateway uses `minutes=5`; a passkey prompt left open
+  longer came back without the cookie and got a bare 400 with an empty body. The test site's gateway used `hours=1`,
+  so test never showed it; the test site now uses `minutes=5` like production (private test-identity set-up).
+  Upstream knows the same dead end from other causes (a request between the start and the return deletes the
+  cookie; several tabs signing in at once): goauthentik/authentik #26447, #26642, #27723.
+- **How:** on the return address `/outpost.goauthentik.io/callback` only, a Traefik `errors` middleware replaces a
+  400 with `signin-restart.html` from the ERP's assets. Its script reads the page asked for from the gateway's state
+  token (read, never trusted), uses it only on the same site and never one of the gateway's own addresses, otherwise
+  `/app`, and goes there. The sign-in service's session still exists, so no second passkey is asked. At most 2
+  automatic restarts a minute per tab, then a "Sign in again" button; nothing is logged (the address carries the
+  sign-in code).
+- **Considered:** a longer access token validity on production (hides the problem for 5 minutes more, and makes the
+  gateway's session longer for every sign-in); changing the outpost (not ours to patch; upstream bugs above). Kept the
+  5 minutes.
+- **The Suite:** no other gateway uses the proxy outpost; the other applications sign in through their own OpenID
+  Connect clients, so only the ERP host gets the route.
+- **Where:** guide `docs/guides/sign-in.md` (exceptions, rules, setup step 10, code); register AUTHENTIK-21;
+  `deployment/config/proxy/identity-apps.yaml`, `tools/prepare_ingress.py`,
+  `erpnext_drive_integrations/public/signin-restart.html` and `.js`, `tests/test_signin_restart.py`.
 
 ### Thin clients: the admin approves a waiting one on a page, after the code is read out over the phone (P234, 13 December 2026)
 
@@ -15626,6 +15805,39 @@ check themselves in keep their existing workflows.
   devices in the support report"); code `rootfs/usr/local/lib/thinclient/tcmedia.py`, `thinclient-support-report`
   (`media_devices`), `tc-diag` (`section_media`); tests `tests/test_thinclient_media.py`,
   `tests/test_thinclient_admin_ssh.py`. AI-assisted by Claude Code.
+
+### Settings pages come with their defaults after every update; the five values decided on 23 December 2026 set by a release patch (P371, 24 December 2026)
+
+- **Decided:** the owner, 23 December 2026: "go, fix production and add the code fix to next build"; for the five
+  values, "yes" to "take the five P371 settings as recommended in the table?", then "go". Built from 24 December 2026
+  ("go, record it and build the erp"). No screen changes.
+- **Why:** Phone App Settings could not be saved on the test site. Frappe 16 writes a settings page's defaults only
+  while the page has no saved values at all (`frappe/model/document.py`), so a box added to a page later stays empty
+  on every site that saved it before; the form shows and sends an empty number as 0, and the range checks refuse 0.
+  On test and production, 112 number boxes on 12 of our 17 settings pages were empty (fixed by hand on 23 December).
+  And readers that read a box directly took empty as 0, so five boxes ran differently from their page defaults.
+- **What:** after every migrate, first of our after-migrate steps, `settings_defaults.fill` gives every number, tick
+  and choice box of every settings page of this app that is stored empty the doctype JSON's `default`, the one place
+  the page defaults are kept; a stored value, 0 included, is never touched. It writes directly and logs on the page
+  (a Version row and a timeline note) and in the migrate output; one page that fails is named in the error log and
+  does not stop the migrate. A test loads every settings page as an old site has it, fills it, and saves it as the
+  form sends it through the page's own checks; it also checks that every page default equals the module's default
+  table in code where one exists, so a fill never changes what runs.
+- **The five values are site values, not code defaults:** a one-time patch (`post_model_sync`, so it runs in the
+  update's migrate before the after-migrate fill; test first, then production) sets `notice_mail` 1,
+  `working_start_hour` 9 and `move_messages_max` 10 while empty or 0, and stores `rekey_auto` 0 and
+  `erp_mail_print_as_link` 0 while empty, as they ran. A value an admin set since is kept and reported. Why a patch
+  and not a bench command at the release: the repository already sets release-time values by one-time patches
+  (P149, P363); a patch runs on every site at the update without a hand step, and it runs before the fill, which
+  would otherwise give the two kept boxes their default 1. Why a direct write and not the page's Save: an owner-only
+  box refuses a save made during a migrate, and a Save runs the checks of every other box.
+- **Replaced:** nothing; the hand fix of 23 December stays as it was written.
+- **Where:** guide `docs/guides/operations-release-and-promotion.md` ("The rules", "In the code"); SOP
+  `docs/sop/production-release.md`, step 8 (the migrate output in the release record, every settings page saved
+  once); guides `docs/guides/sign-in.md` (`rekey_auto`) and `docs/guides/files-and-links.md`
+  (`erp_mail_print_as_link`); `docs/modules/test-refresh.md`; code `erpnext_drive_integrations/operations/settings_defaults.py`,
+  `operations/patches/decided_settings_values.py`, `hooks.py` (`after_migrate`), `patches.txt`; test
+  `tests/test_settings_defaults.py`. AI-assisted by Claude Code.
 
 ### Thin clients: our own build of tpm2-tss 4.1.7 replaces Debian 13's 4.1.3-1.2 (24 December 2026)
 

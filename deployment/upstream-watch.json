@@ -127,7 +127,7 @@
         "name": "goauthentik.io"
       },
       "exposure": "public",
-      "workaround": "docs/upstream-customizations.md AUTHENTIK-1 to -14 and the private companion (invitation and recovery policies, admin template, blueprint copies of default objects)"
+      "workaround": "docs/upstream-customizations.md AUTHENTIK-1 to -21 and the private companion (invitation and recovery policies, admin template, blueprint copies of default objects)"
     },
     "headscale/headscale": {
       "name": "Headscale",
@@ -240,7 +240,7 @@
       "github": "ONLYOFFICE/DocumentServer",
       "nvd": "cpe:2.3:a:onlyoffice:document_server",
       "exposure": "public",
-      "workaround": "docs/upstream-customizations.md OFFICE-1 to -8 (patched WOPI start page editor-wopi.ejs, tools/refresh_editor_original.py, sheet-view guard and sheetview_sanitize.py; OFFICE-8: a new release may fix the date-filter save failure, re-check with tools/onlyoffice_filter_check.py)"
+      "workaround": "docs/upstream-customizations.md OFFICE-1 to -8 (patched WOPI start page editor-wopi.ejs, tools/refresh_editor_original.py, sheet-view guard and sheetview_sanitize.py; OFFICE-8: a new release may fix the date-filter save failure, re-check with tools/onlyoffice_filter_check.py); OFFICE-12: retire the extra-spaces clean-up in the Visible cells plugin once the filter keeps \"MS\" and \"MS \" apart (ONLYOFFICE/DocumentServer#4041))"
     },
     "opencv_zoo": {
       "name": "OpenCV Zoo (face models, P95)",

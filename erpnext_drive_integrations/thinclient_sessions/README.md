@@ -20,8 +20,10 @@ ended. **Never** the sites visited, page titles or anything typed (owner, 13 Dec
   (`offer`, `decide`, `policy`), the ticket, and the session log's arithmetic (events, stale sessions, totals,
   retention). No Frappe; unit-tested.
 - `api.py`: the calls (below) and the two jobs.
-- `desk.py`: the Desk menu entry "Thin client sessions", only for the log's readers; P329: "LocalSend transfers"
-  (`/app/localsend-transfer`), only for System Manager.
+- `desk.py`: the Desk menu entry "Web sites on thin clients" (P374). ~~"Thin client sessions", only for the log's
+  readers; P329: "LocalSend transfers" (`/app/localsend-transfer`), only for System Manager.~~ Since P369 step 1 both
+  are sections of Admin's tab "Thin clients" (`/thin-clients`, `admin_board/desk.py`), each with the same rule;
+  `localsend_api.transfers` (GET, System Manager, newest first, at most 200) fills the LocalSend section.
 - `localsend.py` (no Frappe) and `localsend_api.py`: P329, the LocalSend transfer record (below).
 - `setup.py`: the role "Personal profile on thin clients": given to each new user (User `before_insert`) and, once, to
   everyone at the first migrate (`install`).

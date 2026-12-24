@@ -182,6 +182,8 @@
         "erpnext_drive_integrations/portal/patches/*",
         "tests/test_site_locale.py",
         "erpnext_drive_integrations/public/session.js",
+        "erpnext_drive_integrations/public/signin-restart.*",
+        "tests/test_signin_restart.py",
         "erpnext_drive_integrations/public/push-client.js",
         "erpnext_drive_integrations/public/push-worker.js",
         "erpnext_drive_integrations/public/two-level-menu-*.js",
@@ -207,6 +209,7 @@
         "tests/test_desk_pane_menus.py",
         "tests/test_desk_status_icons.py",
         "tests/test_desk_file_tabs.py",
+        "tests/test_desk_tabs.py",
         "tests/test_desk_app_switch.py",
         "tests/test_desk_tray.py",
         "tests/test_desk_localsend.py",
@@ -223,6 +226,7 @@
       "tests": [
         "tests/test_app_menu_link.py",
         "tests/test_logout_and_signin.py",
+        "tests/test_signin_restart.py",
         "tests/test_desk_signout.py",
         "tests/test_portal_deep_link.py",
         "tests/test_app_signin_return.py",
@@ -231,6 +235,7 @@
         "tests/test_desk_top_bar.py",
         "tests/test_desk_web_app.py",
         "tests/test_desk_file_tabs.py",
+        "tests/test_desk_tabs.py",
         "tests/test_desk_app_switch.py",
         "tests/test_desk_tray.py",
         "tests/test_desk_localsend.py",
@@ -316,6 +321,7 @@
         "tests/attestation/**",
         "tests/test_presence_rules.py",
         "tests/test_kill_switch.py",
+        "tests/test_one_computer_session.py",
         "tests/test_send_token.py",
         "tests/test_decision_windows.py",
         "tests/test_admin_phone_tools.py",
@@ -370,6 +376,7 @@
         "tests/test_custom_hr_no_location.py",
         "tests/test_presence_rules.py",
         "tests/test_kill_switch.py",
+        "tests/test_one_computer_session.py",
         "tests/test_send_token.py",
         "tests/test_decision_windows.py",
         "tests/test_admin_phone_tools.py",
@@ -908,6 +915,8 @@
         "erpnext_drive_integrations/thinclient_sessions/**",
         "erpnext_drive_integrations/www/thin-client-sessions.html",
         "erpnext_drive_integrations/www/thin_client_sessions.py",
+        "erpnext_drive_integrations/www/thin-clients.html",
+        "erpnext_drive_integrations/www/thin_clients.py",
         "erpnext_drive_integrations/www/thin-client-web-sites.html",
         "erpnext_drive_integrations/www/thin_client_web_sites.py",
         "erpnext_drive_integrations/public/thin_client_sessions/**",
@@ -1236,7 +1245,8 @@
         "tests/test_restore_boundaries.py",
         "tests/test_snapshot_archive.py",
         "tests/test_backup_to_snapshot.py",
-        "tests/test_cripple_snapshot.py"
+        "tests/test_cripple_snapshot.py",
+        "tests/test_settings_defaults.py"
       ],
       "depends_on": [
         "deployment",
@@ -1249,7 +1259,8 @@
         "tests/test_test_oauth_clients.py",
         "tests/test_refresh_boundary.py",
         "tests/test_restore_boundaries.py",
-        "tests/test_snapshot_archive.py"
+        "tests/test_snapshot_archive.py",
+        "tests/test_settings_defaults.py"
       ],
       "upstream": []
     },

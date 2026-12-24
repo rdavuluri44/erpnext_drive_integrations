@@ -120,6 +120,46 @@ tested.
   the migrate and restart, `tools/check_erp_mail.py` runs `release_checks.outgoing_mail()` (the noreply sender's own
   TLS session and a NOOP; no message is sent) in each role that sends mail (backend, queue-short, queue-long,
   scheduler); one failing or missing role fails the release step ([SOP](../sop/production-release.md), step 8).
+- **A production render refuses an ERP without a private route to the mail server** (P261; owner, 15 December 2026,
+  built after the go of 19 December 2026). `tools/prepare_runtime.py` stops before writing anything when a mail role
+  (backend, queue-short, queue-long, scheduler) has no `extra_hosts` entry for the mail server's name in
+  `production_bindings.erp.<role>`, or the entry points at an address that is not private. The name is `erp_mail_host`
+  in the profile, or else `CI_IDENTITY_SERVER_AUTHENTIK_EMAIL__HOST`. The refusal starts "Refused: this production
+  release would leave the ERP unable to send mail (P261)" and names each role and the entry to add
+  ([SOP](../sop/production-release.md), step 7).
+
+- **Every settings page of ours comes with its defaults, after every update** (P371; owner, 23 December 2026: "go,
+  fix production and add the code fix to next build"). Found when Phone App Settings could not be saved on the test
+  site: Frappe writes a settings page's defaults only while the page has no saved values at all, so a box added to a
+  page later stays empty on every site that saved the page before. The form shows an empty number as 0 and sends 0,
+  and the page's range check refuses 0; and a reader that reads the box directly takes empty as 0, not as the
+  default. So after every migrate, first of our after-migrate steps, `settings_defaults.fill` gives every number,
+  tick and choice box of every settings page (Single doctype) of this app that is stored empty its default. The
+  default is the doctype JSON's `default`, the one place it is kept; where a module also keeps a default table in
+  code, the two are checked equal by a test, so filling a box never changes what runs. A stored value is never
+  touched, 0 included. What is filled is logged on the page (its history, a Version row, and a note on its timeline)
+  and printed in the migrate output; a page that cannot be filled is named in the error log and does not stop the
+  migrate.
+- **A value the owner decides for the sites is set by a one-time release patch, never as a code default** (P371).
+  The patch (`patches.txt`, `post_model_sync`) runs once per site in the update's migrate, on the test site first
+  and then production, and before the after-migrate fill. It sets each value only while the page still holds what it
+  held before the decision, so a value an admin set since is kept and reported; it writes directly (an owner-only
+  box refuses a page save made during a migrate) and logs as the fill does. A fresh site never runs it: its pages
+  start with their defaults. The first one, `operations/patches/decided_settings_values.py`, sets the five values the
+  owner decided on 23 December 2026 ("yes" to "take the five P371 settings as recommended in the table?", then
+  "go"). Before P371 these boxes were empty or 0 on the sites, and ran as 0:
+
+  | Page | Box | Set to | Default | Replaces |
+  |:--|:--|:--|:--|:--|
+  | Notification Service Settings | `notice_mail` (unread-notice reminder mail) | 1, on | on | empty, 0 |
+  | Outside Chat Settings | `working_start_hour` | 9 | 9 | empty, 0 |
+  | Outside Chat Settings | `move_messages_max` | 10 | 10 | empty, 0 |
+  | Phone Sign-up Settings | `rekey_auto` (automatic re-key; owner only) | 0, off, as it ran | on | empty |
+  | File Link Settings | `erp_mail_print_as_link` | 0, off: the PDF stays attached, as it ran | on | empty |
+
+  The two kept at 0 are stored by the patch before the fill runs, so the fill does not give them their default 1.
+  The release record keeps the migrate's `Decided settings` and `settings defaults filled` lines
+  ([production release SOP](../sop/production-release.md), step 8).
 
 - **Proxy version** (P163): Coolify's proxy runs the Traefik pinned in `deployment/coolify-proxy.json` (3.8.3 since the security round of 20 December 2026); a change
   is applied with `tools/coolify_proxy_image.py --restart` and verified with `--check`.
@@ -133,8 +173,10 @@ tested.
 | Drift states | each stack: clean, **behind**, **not on main**, **unknown**; each mount: equal, **behind**, **changed by hand**, not compared |
 | Outside work | `tools/check_foreign_commits.py`, `.github/our-authors.txt` |
 | Logs | `tools/archive_container_logs.py` |
+| Mail route before a release | `tools/prepare_runtime.py` (`erp_mail_route_problems`; a ValueError starting "Refused: this production release would leave the ERP unable to send mail"); test `tests/test_rebuild_templates.py` |
 | Mail after a release | `tools/check_erp_mail.py --site SITE --suffix STACK` (exit 1: a role cannot reach the mail server or is missing), `erpnext_drive_integrations/operations/release_checks.py` (`outgoing_mail`); test `tests/test_check_erp_mail.py` |
-| Tests | `tests/test_promotion_plan.py`, `tests/test_drift_mounts.py`, `tests/test_foreign_commits.py` |
+| Settings pages' defaults (P371) | `erpnext_drive_integrations/operations/settings_defaults.py` (`fill`, first in `after_migrate` in `hooks.py`; `set_decided`, `plan`, `log`); release patch `operations/patches/decided_settings_values.py` (`DECIDED`); test `tests/test_settings_defaults.py` (every settings page saves as the form sends it after the fill; page defaults equal the code's default tables; the patch then the fill on an old site) |
+| Tests | `tests/test_promotion_plan.py`, `tests/test_drift_mounts.py`, `tests/test_foreign_commits.py`, `tests/test_settings_defaults.py` |
 
 **Settings:**
 
@@ -151,4 +193,4 @@ tested.
   and break glass](../sop/production-approval-and-break-glass.md) (G10, draft until P71).
 - Guides: [building and deploying](operations-build-and-deploy.md), [the test site](operations-test-site.md),
   [upstream changes and posts](operations-upstream-changes-and-posts.md).
-- Work items: P38, P59, P62, P71, P99, P123.
+- Work items: P38, P59, P62, P71, P99, P123, P371.

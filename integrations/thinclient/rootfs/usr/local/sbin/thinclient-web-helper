@@ -37,7 +37,9 @@ P236 (Work and Personal; thinclient-profile-ctl):
                                       is not running
     GET  /session/status              {available, device, tz, chosen, offered, current, next_id}
     POST /session/begin               {"session_id", "ticket", "profile", "user"}: the ERP's ticket for the session
-    POST /session/end                 {"reason": "sign-out"}: the Desk's sign-out ends the Work session
+    POST /session/end                 {"reason": "sign-out"}: the Desk's sign-out ends the Work session; with
+                                      "note": "other-computer" (P172) the session was ended by the person's sign-in on
+                                      another computer, and the next kiosk start shows that on the sign-in page
 Errors are {"error": code, "message": text}. Written with AI assistance (Claude).
 """
 import hmac
@@ -289,7 +291,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, {k: answer.get(k) for k in ('session_id', 'profile')})
             if path == '/session/end':
                 data = self._body_json()
-                answer, _ = self.profile.call('end', {'reason': data.get('reason') or 'sign-out'})
+                end = {'reason': data.get('reason') or 'sign-out'}
+                if data.get('note') == 'other-computer':     # P172: the only note there is
+                    end['note'] = 'other-computer'
+                answer, _ = self.profile.call('end', end)
                 return self._json(200, {'ended': bool(answer.get('ended'))})
             self._body_json()   # read and drop any body, so the connection can be reused
             if len(parts) == 5 and parts[:3] == ['', 'web', 'downloads'] and parts[3] and parts[4] == 'saved':

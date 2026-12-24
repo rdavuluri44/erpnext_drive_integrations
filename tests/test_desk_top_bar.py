@@ -143,7 +143,7 @@ class UniversalSearchAndNotifications(unittest.TestCase):
         self.assertIn("call('erpnext_drive_integrations.portal.desk.notifications')", SCRIPT)
 
     def test_answers_are_taken_only_from_our_own_frames(self):
-        self.assertIn("if((!trusted.has(e.origin)&&e.origin!==location.origin)||![...frames.values()].some(f=>f.contentWindow===e.source))return;", SCRIPT)
+        self.assertIn("if((!trusted.has(e.origin)&&e.origin!==location.origin)||(![...frames.values()].some(f=>f.contentWindow===e.source)&&![...tabFrames].some(f=>f.contentWindow===e.source)))return;", SCRIPT)
         self.assertIn("for(const a of apps)if(a.id==='chat'){try{trusted.add(new URL(a.url).origin);}catch(_){}}", SCRIPT)
         self.assertIn("f.contentWindow.postMessage(Object.assign({source:'cloud-desk',type},extra||{}),o)", SCRIPT)
         self.assertNotIn(",'*')", SCRIPT)

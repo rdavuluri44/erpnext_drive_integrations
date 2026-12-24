@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>Signing you in</title>
+<!-- P252 (owner, 14 December 2026). The sign-in gateway answers its return address with an empty "400" when the
+     sign-in waited longer than its cookie lives (the provider's access token validity, 5 minutes on production). The
+     proxy shows this page instead (deployment/config/proxy/identity-apps.yaml, tools/prepare_ingress.py); its script
+     starts the sign-in again. The sign-in service's own session is still there, so no second passkey is asked.
+     Written with AI assistance (Claude). -->
+<style>
+  body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: #f7f7f8;
+         color: #1f2328; display: flex; min-height: 100vh; align-items: center; justify-content: center; }
+  main { max-width: 26rem; padding: 2rem; text-align: center; }
+  h1 { font-size: 1.25rem; font-weight: 600; margin: 0 0 .75rem; }
+  p { margin: 0 0 1.25rem; line-height: 1.5; }
+  a.button { display: inline-block; padding: .6rem 1.4rem; border-radius: .4rem; background: #1f2328; color: #fff;
+             text-decoration: none; font-weight: 600; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Signing you in</h1>
+  <p id="signin-restart-wait">The sign-in page was open for a while, so the sign-in starts again. One moment.</p>
+  <p id="signin-restart-stop" hidden>The sign-in did not finish. Sign in again to continue.</p>
+  <a id="signin-restart-button" class="button" href="/app" hidden>Sign in again</a>
+  <noscript><p>The sign-in did not finish. <a href="/app">Sign in again</a>.</p></noscript>
+</main>
+<script src="/assets/erpnext_drive_integrations/signin-restart.js"></script>
+</body>
+</html>

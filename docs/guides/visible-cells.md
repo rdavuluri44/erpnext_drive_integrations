@@ -25,10 +25,30 @@ selection write only into the visible rows. The admin installs it once with the 
 2. Select the cells to work on: a block, whole columns, or the whole sheet.
 3. Press **Alt+;**. The selection now holds only the visible cells; hidden rows (and hidden columns) are left out.
    The same command is in the cell menu (right-click): **Select visible cells (Alt+;)**.
-4. A short note at the bottom of the editor says **"N visible rows selected"** ("1 visible row selected" for one) for
-   about 3 seconds, so it is clear the selection worked (P275, owner, 20 December 2026). The note is only on the
-   screen: the file and the cells' formatting are not changed. It does not show when the plugin is installed from
-   the marketplace (another origin, menus only).
+4. The selected cells turn **purple** at once (fill and border in one pale purple shade), so it is clear the
+   selection worked and the next command goes to the visible cells only (P275, owner, 23 December 2026). The colour
+   is only on this person's screen: the file, the cells' formatting and the undo steps are not changed. It does not
+   show when the plugin is installed from the marketplace (another origin, menus only).
+5. ~~A short note at the bottom of the editor says "N visible rows selected" for about 3 seconds~~ (P275, owner,
+   20 December 2026; replaced 23 December 2026, owner: "build it how i asked").
+
+**The colour, situation by situation** (owner, 23 December 2026: "i asked the selection to turn some purple color so
+the user knows instantly to apply the command with confidence", and "doesn't disapper, it stays until other click or
+some activity")
+
+| Situation | The selection looks | What the person can do next |
+|---|---|---|
+| Alt+; (or **Select visible cells** in the cell menu) has selected the visible cells | Purple | Give the command: Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+D, Delete, or a toolbar or menu action |
+| A command on that selection: Ctrl+C, Ctrl+X, Ctrl+V (also the paste into visible rows), Ctrl+D, Delete, copy or cut from a menu, or a toolbar, menu or Ctrl key action (bold, a format) that changes the cells | Green | The same command again keeps it green; anything else ends it |
+| After green: the next click (anywhere in the editor) or key | As usual (the editor's grey) | Carry on as usual |
+| Purple, and the selection changes without a command (a click on other cells, the arrows, Shift+arrows) | As usual, at once | Alt+; again to select the visible cells of the new selection |
+| Purple, and Esc, typing into a cell, or another sheet is chosen | As usual, at once | Alt+; again when needed |
+| Purple, and the sheet is scrolled or zoomed | Still purple, on the same cells (the editor draws the selection itself; the plugin only colours it) | Give the command |
+| Alt+; finds no visible cell, or the editor version has no selection layer the plugin knows | No colour (for no visible cell, the message "The selection has no visible cells.") | As before |
+
+Backspace is not a command on the selection: in ONLYOFFICE, as in Excel, it empties the active cell and starts typing
+in it, so the colour goes. Typing in a field of the editor's own windows (for example Format cells, opened from the
+toolbar) leaves the colour as it is.
 
 **Then, on that selection:**
 
@@ -114,6 +134,31 @@ letters over the toolbar); Alt pressed and released on its own still shows them 
 16 December 2026: until then the key tips showed after Alt+; and over a filter window or list opened with Alt+↓, and
 the next letter typed went to them instead of the filter's search box).
 
+**Extra spaces at the start or end of cell text** (P275; temporary, until ONLYOFFICE fixes
+[DocumentServer#4041](https://github.com/ONLYOFFICE/DocumentServer/issues/4041))
+
+ONLYOFFICE's filter shows "MS" and "MS " as one value, while a pivot table counts them as two. So the plugin takes such
+spaces away, and lets the person keep the ones that are meant (screens agreed by the owner, 24 December 2026):
+
+| Situation | Text shown | What the person can do next |
+|---|---|---|
+| Types "MS " in a cell and leaves it (Enter, Tab, a click) | The cell shows "MS"; no note | Ctrl+Z once: "MS " comes back (spaces meant for alignment stay) |
+| A spreadsheet opens with such cells (on any shown sheet) | A small window: "14 cells have extra spaces at the start or end." | **Review**, **Not now** (asked again the next time the file opens) |
+| Review | The window "Extra spaces": one line per different value in each column, for example Column A · "MS·" → "MS" · 14 cells (a dot shows each space); all lines ticked; with findings on several sheets, each sheet's name above its lines | Untick the lines to keep; **Clean ticked**, **Cancel** |
+| After cleaning | "14 cells cleaned. Ctrl+Z brings them back." at the bottom of the editor, for 2 seconds | Ctrl+Z brings every cleaned cell back in one step |
+| Right-click, **Extra spaces**, and nothing found in the selected cells | "No extra spaces in the selected cells." | OK |
+| Right-click, **Extra spaces**, with findings | The window "Extra spaces" for the selected cells, as under Review | Untick, **Clean ticked**, **Cancel** |
+| Something fails (the cells cannot be read or written) | "Nothing was changed. Try again." | OK |
+| A view-only file | No note, no menu item | None |
+
+- "Spaces" are what the filter itself ignores: spaces, tabs, line breaks and no-break spaces at either end. Spaces in
+  the middle ("two  words") are not touched.
+- Formulas are never touched. A cleaned value stays text: "12 " becomes the text "12" (with the editor's text mark, as
+  Excel does), not the number 12. Text starting with an apostrophe of its own is left out.
+- A cell changed by someone else between the list and **Clean ticked** is left as it is.
+- Typing is cleaned only where the plugin is installed on the document server (as for Alt+;); the note on opening and
+  the cell menu work everywhere.
+
 ## 4. The logic
 
 - **Alt+; as in Excel** (owner, 14 December 2026: "i need the same key combination like how microsoft works.
@@ -138,7 +183,28 @@ the next letter typed went to them instead of the filter's search box).
   the selection ("pl give some other pale color shade so user can be sure of the selection is working"): the editor
   draws a selection of several areas in a fixed grey at 15% and has no setting or public call for its colour, and a
   fill written into the cells would change the file, so a short note "N visible rows selected" was recommended and
-  agreed instead.
+  agreed instead. ~~The note~~ replaced 23 December 2026 (next entry).
+- **A colour on the Alt+; selection, purple, then green after the command** (P275, owner, 23 December 2026). The
+  owner, about the note: "i see this in action but its too slow and very confusing. i can nver be sure of what i'm
+  doing. build it how i asked"; and then, on green for a second: "doesn't disapper, it stays until other click or
+  some activity". The colour is drawn without writing anything into the cells and without the editor's compiled
+  names: the editor draws every selection on a canvas of its own (`ws-canvas-overlay`, above the cells canvas; sdkjs
+  v10.0.0.169 `cell/api.js`); while the colour is on, the plugin gives that canvas a CSS filter (an SVG colour
+  matrix) that paints what is drawn there purple or green and gives every drawn pixel, fill or border, the same 15% shade. Because the editor
+  keeps drawing the selection itself, the colour stays on the right cells when the sheet is scrolled, zoomed, resized
+  or has frozen panes. Set aside: drawing our own rectangles over the cells (no public call gives a cell's place on
+  the screen except the active cell's, so the plugin would have to add up row heights and columns itself and could
+  misplace the colour on scrolling, zoom and frozen panes); changing the editor's selection colour (fixed in its
+  compiled code, `new CColor(110, 110, 110)` in `_drawMultiSelectionRange`); a fill in the cells (changes the file).
+- **Extra spaces: cleaned when typed, a ticked list for existing cells; temporary** (P275, owner, 23 December 2026, on
+  "MS" and "MS " shown as one item in the filter but two in the pivot: "1= go, but if the spaces are deliberate for
+  alignment, let user press 'undo' so the spaces remain / 2= for remove, give selection dots so user can choose
+  whichone to remove and which one to retain / remember this is temporary and when onlyoffice fixes, this will go";
+  screens agreed 24 December 2026). The cause is ONLYOFFICE's: its filter trims the text (sdkjs v10.0.0.169
+  `cell/model/autofilters.js` lines 1308 and 5161-5163, `String.prototype.trim`) and its pivot does not; reported as
+  DocumentServer#4041. Cleaning a typed cell straight away keeps new data clean, and one Ctrl+Z keeps spaces that were
+  meant. Existing cells change only after the person has seen the list and ticked what to clean, in one undo step.
+  The whole of it goes when ONLYOFFICE's filter keeps the two values apart (register OFFICE-12).
 - ~~**Sheets with Alt+Home / Alt+End, files with Alt+PageUp / Alt+PageDown**~~ (replaced 20 December 2026 by the entry
   above) (owner, 16 December 2026, P275): one set
   of keys on every PC and thin client. ~~Alt+↑ / Alt+↓ for sheets~~ (agreed first the same day, replaced: they open
@@ -154,12 +220,22 @@ the next letter typed went to them instead of the filter's search box).
 - **Code:** `integrations/onlyoffice/plugins/visiblecells` (`scripts/core.js`: the logic, no editor needed;
   `scripts/code.js`: the commands, menu and keyboard; `paste.html` and `scripts/paste.js`: the paste window;
   `scripts/filterkeys.js`: the filter window's keys; `scripts/frozenview.js`: frozen panes frozen again from the
-  top; `scripts/sheetkeys.js`: no key tips after Alt with ONLYOFFICE's own sheet, list and filter keys, P275; the note
-  after Alt+; is `showNote` in `scripts/code.js`, its text `visibleRowsNote` in `scripts/core.js`).
-  Register entry OFFICE-9 in `docs/upstream-customizations.md` lists what it relies on.
+  top; `scripts/sheetkeys.js`: no key tips after Alt with ONLYOFFICE's own sheet, list and filter keys, P275;
+  `scripts/selectiontint.js`: the purple and green colour of the Alt+; selection, P275, 23 December 2026;
+  ~~the note after Alt+;, `showNote` and `visibleRowsNote`~~, removed 23 December 2026;
+  `scripts/spaces.js`, `spaces.html` and `scripts/spaceswindow.js`: extra spaces, P275, 24 December 2026, temporary).
+  Register entries OFFICE-9 and OFFICE-12 (extra spaces, a workaround to retire) in `docs/upstream-customizations.md`
+  list what it relies on.
+- **Extra spaces, fixed in the code** (top of `scripts/spaces.js`, no setting): at most 300,000 cells looked at in one
+  go, on opening or for a right-clicked range (`MAX_SCAN_CELLS`; rows beyond are left out); at most 1,000 lines in the
+  list (`MAX_LINES`); the note after cleaning for 2 seconds (`NOTE_MS`, agreed); the check on opening starts 0.8
+  seconds after the plugin (`OPEN_DELAY_MS`). Hidden sheets are not looked at.
 - ~~**The message for the file tabs (P275, for P277)**~~ (replaced 20 December 2026): the plugin no longer posts
   `{source: 'cloud-editor-keys', type: 'file-tab', step}`; the file tabs use Ctrl+PageUp / Ctrl+PageDown (P277).
-- **Settings:** none. The note after Alt+; shows for 3 seconds (`NOTE_MS`, fixed in the code). Two limits are fixed in the code: at most 5,000 separate areas in one selection, and 200,000
+- **Settings:** none. The colours and times are fixed at the top of `scripts/selectiontint.js`: purple
+  `rgb(150, 70, 220)` and green `rgb(40, 175, 90)` (`PURPLE`, `GREEN`), fill and borders in one shade at 15% (`FILL_ALPHA`, an SVG alpha table after the colour matrix; owner, 24 December 2026: "if you can make the color shade a bit lighter", then "make it a bit lighter and make the boarders match the same shade"),
+  a toolbar or menu click or a Ctrl key counts as the command when the cells change within 1.5 seconds
+  (`COMMAND_WINDOW_MS`), and changes in the first 0.3 seconds after Alt+; are its own (`QUIET_MS`). Two limits are fixed in the code: at most 5,000 separate areas in one selection, and 200,000
   rows looked at in one go (a filtered list of 5,000 rows takes about a quarter of a second).
 - **Tests:** `tests/test_onlyoffice_visiblecells.py` and `tests/onlyoffice_visiblecells.test.js`.
 - **Checklist after every editor upgrade** (test site, a filtered sheet with made-up data, a "payments" layout with
@@ -178,5 +254,13 @@ the next letter typed went to them instead of the filter's search box).
   9. (P275) a workbook of four sheets (the second hidden) with a filter and a drop-down list on the first:
      Alt+PageDown goes to the next shown sheet, Alt+PageUp back, with no key tips after Alt; Alt+↓ on the drop-down cell opens its
      list and on the filter heading the filter, typing then goes into the filter's search box, with no key tips;
-     Alt+; shows "N visible rows selected" for about 3 seconds, the file is not marked as changed, and no key tips
-     show; Ctrl+PageUp / Ctrl+PageDown are not stopped by the plugin.
+     Alt+; turns the selection purple, the file is not marked as changed, and no key tips show; scroll down and back:
+     the purple stays on the same cells; Ctrl+C turns it green, and it stays green until the next click or key; Alt+;
+     again, then a click on another cell: the colour goes at once; Alt+; again, then Bold from the toolbar: green; Ctrl+PageUp / Ctrl+PageDown are not stopped by the plugin.
+  10. (P275, extra spaces) type "MS " in a cell and press Enter: it shows "MS"; Ctrl+Z once: "MS " is back. Open a file
+     with "MS " (twice) and " MS" in column A and "12 " in a text cell of column B: the note says "4 cells have extra
+     spaces at the start or end."; Not now closes it, and opening the file again asks again; Review shows three lines,
+     all ticked; untick the " MS" line, Clean ticked: the note "3 cells cleaned. Ctrl+Z brings them back." for 2
+     seconds, " MS" keeps its space, "12" stays text (left-aligned); one Ctrl+Z brings all three back. Right-click an empty range, Extra spaces: "No extra
+     spaces in the selected cells." The same file opened view-only: no note, no menu item. When the filter keeps "MS"
+     and "MS " apart on a new version: retire it (register OFFICE-12).

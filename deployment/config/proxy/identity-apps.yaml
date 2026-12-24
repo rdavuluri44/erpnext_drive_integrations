@@ -17,6 +17,18 @@ http:
       priority: 300
       service: public-authentik
       tls: {}
+    # P252: the sign-in gateway's return address. A return that comes after its cookie has expired (the sign-in page
+    # waited longer than the provider's access token validity) gets an empty 400 from the gateway; the page
+    # signin-restart.html is shown instead and starts the sign-in again. Above erp-public-auth.
+    erp-public-auth-callback:
+      rule: Host(`erp.example.com`) && Path(`/outpost.goauthentik.io/callback`)
+      entryPoints:
+      - https
+      priority: 310
+      service: public-authentik
+      middlewares:
+      - public-signin-restart
+      tls: {}
     erp-public-login:
       rule: Host(`erp.example.com`) && (Path(`/login`) || Path(`/signed-out`) || Path(`/signed-in`) || Path(`/mail-signed-in`) || Path(`/chat-signed-in`) || Path(`/api/method/erpnext_drive_integrations.portal.sso.start_signin`)
         || PathPrefix(`/assets/`) || Path(`/api/method/erpnext_drive_integrations.portal.sso.finish_logout`)
@@ -52,6 +64,12 @@ http:
         - X-authentik-groups
         - X-authentik-email
         - X-authentik-uid
+    public-signin-restart:
+      errors:
+        status:
+        - '400'
+        service: public-erp
+        query: /assets/erpnext_drive_integrations/signin-restart.html
     public-app-https:
       redirectScheme:
         scheme: https
