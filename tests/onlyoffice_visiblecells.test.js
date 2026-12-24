@@ -319,11 +319,11 @@ test('Alt+; colour: a toolbar or menu click, or another Ctrl key, is a command o
     assert.equal(tint.next(early, { type: 'changed', now: 20 }).mode, 'purple');
 });
 
-test('Alt+; colour: the colour matrix paints purple and green and raises the editor fill to 28%', () => {
-    assert.deepEqual(tint.PURPLE, { r: 128, g: 0, b: 200 });
-    assert.equal(tint.FILL_ALPHA, 0.28);
-    assert.equal(tint.matrixValues(tint.PURPLE), '0 0 0 0 0.502  0 0 0 0 0  0 0 0 0 0.784  0 0 0 1.8667 0');
-    assert.equal(tint.matrixValues(tint.GREEN), '0 0 0 0 0  0 0 0 0 0.627  0 0 0 0 0.235  0 0 0 1.8667 0');
+test('Alt+; colour: the colour matrix paints purple and green and raises the editor fill to 20%', () => {
+    assert.deepEqual(tint.PURPLE, { r: 150, g: 70, b: 220 });
+    assert.equal(tint.FILL_ALPHA, 0.20);
+    assert.equal(tint.matrixValues(tint.PURPLE), '0 0 0 0 0.588  0 0 0 0 0.275  0 0 0 0 0.863  0 0 0 1.3333 0');
+    assert.equal(tint.matrixValues(tint.GREEN), '0 0 0 0 0.157  0 0 0 0 0.686  0 0 0 0 0.353  0 0 0 1.3333 0');
     assert.equal(tint.isCommandKey({ key: 'Delete' }), true);
     assert.equal(tint.isCommandKey({ key: 'Backspace' }), false); // it types into the active cell only
     assert.equal(tint.isCommandKey({ key: 'v', ctrlKey: true, altKey: true }), false);

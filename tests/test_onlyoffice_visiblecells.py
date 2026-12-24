@@ -108,8 +108,8 @@ class VisibleCellsPlugin(unittest.TestCase):
         for writes in ('callCommand', 'executeMethod', 'SetFillColor', 'SetValue', 'Select(', 'getContext'):
             self.assertNotIn(writes, tint)
         # colours and times at the top of the file
-        self.assertIn('var PURPLE = { r: 128, g: 0, b: 200 };', tint)
-        self.assertIn('var GREEN = { r: 0, g: 160, b: 60 };', tint)
+        self.assertIn('var PURPLE = { r: 150, g: 70, b: 220 };', tint)
+        self.assertIn('var GREEN = { r: 40, g: 175, b: 90 };', tint)
         keys = (PLUGIN / 'scripts/sheetkeys.js').read_text(encoding='utf-8')
         self.assertNotIn('postMessage', keys)
         self.assertNotIn('asc_showWorksheet', keys)

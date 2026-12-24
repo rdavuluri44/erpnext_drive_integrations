@@ -32,9 +32,9 @@
 
     // ---- colours and times (fixed here; no admin setting) ----
 
-    var PURPLE = { r: 128, g: 0, b: 200 };   // before a command: "apply the command with confidence"
-    var GREEN = { r: 0, g: 160, b: 60 };     // after a command, until the next click or key
-    var FILL_ALPHA = 0.28;                   // the fill inside the selected areas; borders stay solid
+    var PURPLE = { r: 150, g: 70, b: 220 };   // before a command: "apply the command with confidence"
+    var GREEN = { r: 40, g: 175, b: 90 };    // after a command, until the next click or key
+    var FILL_ALPHA = 0.20;                   // the fill inside the selected areas; borders stay solid
     var EDITOR_FILL_ALPHA = 0.15;            // what the editor itself uses (sdkjs cell/view/WorksheetView.js)
     var COMMAND_WINDOW_MS = 1500;            // a toolbar or menu click, then a change within this time: a command
     var QUIET_MS = 300;                      // signals right after Alt+; are the selection's own, not a command

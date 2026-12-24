@@ -165,7 +165,7 @@ the next letter typed went to them instead of the filter's search box).
   some activity". The colour is drawn without writing anything into the cells and without the editor's compiled
   names: the editor draws every selection on a canvas of its own (`ws-canvas-overlay`, above the cells canvas; sdkjs
   v10.0.0.169 `cell/api.js`); while the colour is on, the plugin gives that canvas a CSS filter (an SVG colour
-  matrix) that paints what is drawn there purple or green and raises the editor's 15% fill to 28%. Because the editor
+  matrix) that paints what is drawn there purple or green and raises the editor's 15% fill to 20%. Because the editor
   keeps drawing the selection itself, the colour stays on the right cells when the sheet is scrolled, zoomed, resized
   or has frozen panes. Set aside: drawing our own rectangles over the cells (no public call gives a cell's place on
   the screen except the active cell's, so the plugin would have to add up row heights and columns itself and could
@@ -193,7 +193,7 @@ the next letter typed went to them instead of the filter's search box).
 - ~~**The message for the file tabs (P275, for P277)**~~ (replaced 20 December 2026): the plugin no longer posts
   `{source: 'cloud-editor-keys', type: 'file-tab', step}`; the file tabs use Ctrl+PageUp / Ctrl+PageDown (P277).
 - **Settings:** none. The colours and times are fixed at the top of `scripts/selectiontint.js`: purple
-  `rgb(128, 0, 200)` and green `rgb(0, 160, 60)` (`PURPLE`, `GREEN`), the fill at 28% (`FILL_ALPHA`; borders solid),
+  `rgb(150, 70, 220)` and green `rgb(40, 175, 90)` (`PURPLE`, `GREEN`), the fill at 20% (`FILL_ALPHA`; borders solid; lighter since 24 December 2026, owner: "if you can make the color shade a bit lighter"),
   a toolbar or menu click or a Ctrl key counts as the command when the cells change within 1.5 seconds
   (`COMMAND_WINDOW_MS`), and changes in the first 0.3 seconds after Alt+; are its own (`QUIET_MS`). Two limits are fixed in the code: at most 5,000 separate areas in one selection, and 200,000
   rows looked at in one go (a filtered list of 5,000 rows takes about a quarter of a second).
