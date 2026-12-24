@@ -206,6 +206,16 @@ def click(x, y):
     _send(Input(0, Either(mouse=Mouse(0, 0, 0, 4, 0, None))))
 
 
+def alt_click(x, y):
+    """The engine's own way to download a link straight away."""
+    alt = lambda flags: _send(Input(1, Either(key=Key(0x12, user32.MapVirtualKeyW(0x12, 0), flags, 0, None))))
+    alt(0)
+    kernel32.Sleep(60)
+    click(x, y)
+    kernel32.Sleep(60)
+    alt(2)
+
+
 def tray_icon(window):
     """Whether the window has its icon beside the clock."""
     r, i = w.RECT(), IconId(sizeof(IconId), window, 1)

@@ -294,6 +294,17 @@ def files(wc):
     desk(f"a.href = 'https://other.example.com/{name}-x.csv'; a.download = '{name}-x.csv'; a.click(); a.removeAttribute('download'); 0")
     check("a download from another site is blocked", logged("download: blocked, outside", at) or logged("site: blocked in a page, outside", at, 1), log()[at:])
     check("nothing was asked of it, and no file came", not any(downloads.glob(f"{name}-x*")) and not any(a.startswith("other.") for a in node.asked), node.asked)
+    link = lambda site: desk(f"a.href = 'https://{site}.example.com/{name}-x.csv'; a.textContent = 'x'; a.style = 'position:fixed;left:200px;top:20px;width:200px;height:40px;z-index:9;background:#ddd'; 0")
+    for site in ("other", "desk"):
+        at = len(log())
+        link(site)
+        win.alt_click(300, strip(wc) + 40)
+        if site == "other":
+            check("the same with the engine's own download of a link", logged("download: blocked, outside", at), log()[at:])
+            check("still nothing asked, no file", not any(downloads.glob(f"{name}-x*")) and not any(a.startswith("other.") for a in node.asked), node.asked)
+        else:
+            check("which works for our own site", until((downloads / f"{name}-x.csv").exists), log()[at:])
+    desk("a.style = ''; a.textContent = ''; 0")
     desk(f"a.href = URL.createObjectURL(new Blob(['x'])); a.download = '{name}-b.csv'; a.click(); a.removeAttribute('download'); 0")
     check("a file that the Desk makes itself comes", until((downloads / f"{name}-b.csv").exists))
     time.sleep(1)
