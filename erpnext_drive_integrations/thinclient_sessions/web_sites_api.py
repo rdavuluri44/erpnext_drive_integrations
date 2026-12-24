@@ -19,7 +19,6 @@ import urllib.parse
 import urllib.request
 
 import frappe
-from frappe.rate_limiter import rate_limit
 
 from erpnext_drive_integrations.thinclient_sessions import api as sessions
 from erpnext_drive_integrations.thinclient_sessions import rules, web_sites
@@ -27,6 +26,23 @@ from erpnext_drive_integrations.thinclient_sessions import rules, web_sites
 DOCTYPE = 'Thin Client Web Sites'
 ADMIN_ROLE = 'System Manager'
 TIMEOUT = 30
+BLOCKED_CALLS_PER_MINUTE = 600   # per address: a few hundred thin clients behind one office address, each once a minute
+
+
+def _limited(fn):
+    """Frappe's rate limit per address. Without the rate limiter (an older Frappe) the call is refused and the reason
+    logged: it is open to guests, so it is never served unlimited."""
+    import functools
+    try:
+        from frappe.rate_limiter import rate_limit
+    except ImportError:
+        @functools.wraps(fn)
+        def refused(*args, **kwargs):
+            frappe.log_error(title='Thin client blocked addresses refused: Frappe\'s rate limiter is missing')
+            frappe.local.response['http_status_code'] = 503
+            return {'ok': False, 'error': 'ws_unavailable', 'message': 'not available'}
+        return refused
+    return rate_limit(limit=BLOCKED_CALLS_PER_MINUTE, seconds=60, methods=['POST'], ip_based=True, user_based=False)(fn)
 
 
 def may_manage(user=None):
@@ -174,7 +190,7 @@ def _body():
 
 
 @frappe.whitelist(allow_guest=True, methods=['POST'])
-@rate_limit(limit=600, seconds=60)
+@_limited
 def blocked(**_ignored):
     """A thin client's counts: {ticket, items: [{site, host, count, last}]}. Answers {ok, new}. The ticket proves a
     Work session on one of our thin clients; who it was is not kept."""

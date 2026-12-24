@@ -283,8 +283,7 @@ class ThinClientReport(unittest.TestCase):
         self.assertEqual(tcblocked.API,
                          '/api/method/erpnext_drive_integrations.thinclient_sessions.web_sites_api.blocked')
         api = (ROOT / 'erpnext_drive_integrations/thinclient_sessions/web_sites_api.py').read_text(encoding='utf-8')
-        self.assertIn("@frappe.whitelist(allow_guest=True, methods=['POST'])\n@rate_limit(limit=600, seconds=60)\n"
-                      "def blocked(", api)
+        self.assertIn("@frappe.whitelist(allow_guest=True, methods=['POST'])\n@_limited\ndef blocked(", api)
         self.assertIn('rules.read_ticket(', api)
 
 
