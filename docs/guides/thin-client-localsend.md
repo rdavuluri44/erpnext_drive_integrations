@@ -15,6 +15,19 @@ and LS_broadcast"). Where the text below still speaks of the office network, it 
 **Replaced:** P326's desks announced on the office network by their PC (`DeskRelay`) are gone with it: a desk is its own
 node on the private network and is found there like any thin client.
 
+**With Windows clients too (owner, 24 December 2026, P198; being built, nothing released):** our Windows app
+([guide](desktop-client.md)) speaks the same LocalSend, and files go both ways between Windows clients and thin clients over
+the private network. The person sees the same questions in the same Desk. What differs on the Windows client:
+- received files go to the **PC's Downloads folder**, not to Drive, and the Desk says "The file is in your downloads.";
+- it talks only to devices the control server has tagged `tag:desktopclient` or `tag:thinclient`, and does not listen for
+  LS_broadcast;
+- its limits are fixed: 10 MB, documents and images;
+- its transfers are in the same record on Admin's tab "Thin clients", as "Windows client <name>"; the name is only what the PC
+  says, so they never carry the ✓, and the time is the server's own. The ticket for these reports is
+  `localsend_api.windows_ticket` (one hour, renewed every 30 minutes; refusals `ls_signed_out` 403, `ls_bad_request` 400).
+- A thin client finds Windows clients by their tag and shows them as verified only from its own next update on. Until then a
+  Windows client can send to a thin client, but the thin client does not list Windows clients to send to (P198).
+
 ## 1. What it is for, and who uses it
 
 People on a thin client need to pass a file to someone who is not on a thin client (a phone, a laptop) on the same

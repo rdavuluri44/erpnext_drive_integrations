@@ -446,13 +446,14 @@
         "hosts (mesh)",
         "P194",
         "P198",
-        "thinclient"
+        "thinclient",
+        "desktop-client"
       ],
       "status": "adopted",
       "watch": [
         "tailscale"
       ],
-      "note": "Thin clients (P194): the publisher's static build 1.104.4, pinned by version and the SHA-256 the publisher lists, built into the image. The Windows client's step 0 (P198) tries its Go library, tsnet, at v1.106.4."
+      "note": "Thin clients (P194): the publisher's static build 1.104.4, pinned by version and the SHA-256 the publisher lists, built into the image. The Windows client (P198): its Go library, tsnet, v1.106.4, in our own wc-node.exe"
     },
     {
       "name": "Headscale",
@@ -2068,11 +2069,27 @@
         "P198",
         "desktop-client"
       ],
-      "status": "evaluating",
+      "status": "adopted",
       "also": [
         "https://cef-builds.spotifycdn.com/index.html"
       ],
-      "note": "the Windows client's browser engine, tried in step 0 (P198): phone sign-in, printing, downloads and keys. One main maintainer, accepted by the owner (24 December 2026). A release should follow the extended branch (guide desktop-client.md, section 7). Advisories of its own: two medium, January 2024; Chromium's fixes arrive with each CEF build. Alternatives: plain Chromium; WebView2 set aside (closed source)"
+      "note": "the Windows client's browser engine (P198), used directly from C++ with Chromium's sandbox on: extended stable 156.0.35, Chromium 156.0.8078.149. Not released: Chrome's 156.0.8078.159 fixes CVE-2026-155242 (critical), and no release goes to staff before CEF has it. One main maintainer, accepted by the owner (24 December 2026). Advisories of its own: two medium, January 2024. Our package carries its LICENSE.txt and Chromium's credits. Alternatives: plain Chromium; WebView2 set aside (closed source)",
+      "not_watched": "CEF publishes no GitHub releases, so the daily watch cannot follow it as it is: looked at every working day by hand (docs/sop/windows-client-late-browser-fix.md) until the watch reads the publisher's build list (gap, P198); pinned with checksums in integrations/desktop-client/app/cef.lock.json"
+    },
+    {
+      "name": "golang.org/x/sys (Go)",
+      "repo": "https://github.com/golang/sys",
+      "licence": "BSD-3-Clause (LICENSE, read 24 December 2026)",
+      "used_in": [
+        "P198",
+        "desktop-client"
+      ],
+      "status": "adopted",
+      "also": [
+        "https://pkg.go.dev/golang.org/x/sys"
+      ],
+      "note": "Windows' own calls for the Windows client's setup, updater and node (P198): v0.50.0, the only library of the updater. OSV lists nothing for it (24 December 2026)",
+      "not_watched": "pinned with its checksum in go.mod and go.sum of integrations/desktop-client/update and node; a new version only through a pull request"
     },
     {
       "name": "CefSharp",
@@ -2082,19 +2099,18 @@
         "P198",
         "desktop-client"
       ],
-      "status": "evaluating",
-      "note": "CEF for .NET, tried in step 0 (P198). Its packages come later than CEF's: on 24 December 2026 the newest for the supported extended branch was 156.0.300 of 17 November, and it starts Chromium without its sandbox (fixed in its code), so it serves the trial only and never a release. Advisories: GHSA-85jm-cwp2-mvpv (medium) fixed in 148.0.90; OSV lists none for 158.0.70"
+      "status": "retired",
+      "note": "CEF for .NET, used in the Windows client's trial only (P198, step 0) and set aside on 24 December 2026: it starts Chromium without its sandbox (fixed in its code), and its packages come weeks after CEF's"
     },
     {
       "name": "Velopack",
       "repo": "https://github.com/velopack/velopack",
       "licence": "MIT (LICENSE, read 24 December 2026)",
       "used_in": [
-        "P198",
-        "desktop-client"
+        "P198"
       ],
       "status": "evaluating",
-      "note": "installer and updater for the Windows client (P198), recommended, not chosen yet: installs per user, downloads only what changed. It checks no signature of our own, so we would add that. 1.2.161 (29 September 2026); no advisories listed on GitHub or OSV (24 December 2026)"
+      "note": "considered as installer and updater for the Windows client (P198), recommended after step 0, then set aside on 24 December 2026 for our own small program: at 1.2.161 its helper shows a progress window, asks for administrator rights when it cannot write, switches with two renames that can be cut in half, deletes the old version, and checks no signature. Never in the code"
     },
     {
       "name": "NSIS",
@@ -2104,7 +2120,7 @@
         "P198"
       ],
       "status": "evaluating",
-      "note": "the alternative to Velopack for the Windows client (P198), with a small updater of our own. 3.13 (27 September 2026). Not tried"
+      "note": "considered for the Windows client (P198) as the alternative to Velopack and set aside on 24 December 2026: it would have needed the same updater of our own, which now also does the setup. 3.13 (27 September 2026). Not tried"
     },
     {
       "name": "Inno Setup",
@@ -2134,8 +2150,8 @@
         "P198",
         "desktop-client"
       ],
-      "status": "evaluating",
-      "note": "the Windows client's trial window is written in C# and carries its own .NET 10.0.16, so nothing is installed on the PC (P198, step 0). Whether a release keeps it depends on how CEF is used"
+      "status": "retired",
+      "note": "the Windows client's trial window was written in C# on .NET 10.0.16 (P198, step 0); the first version is C++ and Go"
     },
     {
       "name": "xUnit.net",
@@ -2145,8 +2161,8 @@
         "P198",
         "desktop-client"
       ],
-      "status": "evaluating",
-      "note": "unit tests of the Windows client's trial window (P198), with its runner and Microsoft.NET.Test.Sdk (MIT); not shipped"
+      "status": "retired",
+      "note": "unit tests of the Windows client's trial window (P198, step 0); never shipped"
     }
   ]
 }

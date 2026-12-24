@@ -4,6 +4,56 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### The Windows client's first version: what is in it, its window, its engine and its updates (owner, 24 December 2026, P198)
+
+- **Decided (owner):** "go / build with multiple agents" to the complete list of the first version. **Nothing is
+  released.**
+  - **In it** ("in this build only"): phone sign-in, private network, start with Windows, close to the icon beside the
+    clock, notifications, the Desk's shared tabs and keys, one computer session per person (P172), updates, the
+    last-read Inbox and tasks without a connection, LocalSend and support viewing.
+  - **Left out:** calculator, clock, calendar ("do we really need them on pc?"), volume ("we dont need this either"),
+    the thin client's Web app, Wi-Fi, sticks and start menu.
+  - **Window:** "it starts on full screen with only close button, no minimize / when closed, it minimizes to system
+    tray / pressing Alt+F4 also does the same / clicking on taskbar icon brings it back to full screen / its always
+    available on alt+tab". A window that is only beside the clock leaves Alt+Tab, so Close minimises it **and** adds
+    the icon ("Open", "Quit").
+  - **Install and start with Windows** without asking. Pinning to the taskbar without asking is not possible: Windows
+    asks the person. Starting with Windows, put away, takes its place.
+  - **Notifications** on by default "so the user knows if something is waiting for him": only while the window is put
+    away, no names and no amounts.
+  - **The same experience as the thin client** ("i want experience to be simiar on both platforms"): shared, not
+    copied. Every thin-client screen change also names what happens in the Windows client.
+  - **LocalSend** between Windows clients and thin clients, both ways; received files go to the PC's Downloads.
+    **Support** sees our window only, "Allow" each time, nothing while it is put away.
+  - **Engine:** CEF used directly, Chromium's sandbox on, only our own sites. Security fixes as soon as CEF has them;
+    when a critical one is late, the owner decides. No release to staff before CEF has Chromium 156.0.8078.159 or
+    later.
+- **Settled while building (design, not the owner's words):** our own small setup and update program instead of
+  Velopack. Read at 1.2.161, Velopack shows a progress window, asks for administrator rights when it cannot write,
+  switches with two renames that can be cut in half, deletes the old version and checks no signature. Ours switches
+  with one small file, goes back to the previous version by itself and takes only what our key signed. NSIS, the
+  alternative on record, would have needed the same updater. Every update is a full download (198 MB): sending only the
+  changes saved too little. An approval lasts 30 days, as for a thin client (a setting).
+- **Why CEF directly:** CefSharp runs Chromium without its sandbox and its packages come weeks after CEF's.
+- **Replaces** (all of 24 December 2026, in the entry "The Windows client ("WC")" below, or in the guide of step 0):
+  - "full screen by default with a minimise button": now a Close button only;
+  - the last copy "goes at close": now at Quit, sign-out, restart or after 12 hours, because Close only puts the window
+    away;
+  - "Chromium security fixes within days": now "as soon as CEF has them";
+  - "it reaches the ERP on 443 and nothing else": now LocalSend's port too, and administrators' devices reach the
+    viewing port;
+  - CefSharp and the trial window in `shell/`: now `app/`, in C++ on CEF;
+  - the recommendation of Velopack in the guide's step 0 findings.
+- **Not tried yet:** the finished window with the real node, control server, approval service and ERP; two PCs; the
+  list is in the guide, section 7.
+- **Where:** guide `docs/guides/desktop-client.md`; also `docs/guides/private-network.md`,
+  `docs/guides/thin-client-localsend.md`, `docs/guides/thin-clients.md` (section 27); SOPs
+  `docs/sop/windows-client-install.md`, `docs/sop/windows-client-support-viewing.md`,
+  `docs/sop/windows-client-release.md`, `docs/sop/windows-client-late-browser-fix.md`, and extended:
+  `docs/sop/thin-client-approval.md` (A2), `docs/sop/private-network-devices.md`, `docs/sop/leaver-offboarding.md`;
+  register WINCLIENT-1 to WINCLIENT-4; code `integrations/desktop-client/` (`CONTRACT.md` first). AI-assisted by Claude
+  Code.
+
 ### A production render refuses an ERP without a private route to the mail server (P261, owner, 15 and 19 December 2026)
 
 - **Why:** production sent no mail for about a month: the ERP roles resolved the mail server's name to its public
@@ -299,9 +349,8 @@ discussion that led to a decision is not repeated here.
     running as the same person, and after a restart nobody can sign in offline anyway.
   - Alt+Tab taken by the WC in full screen (24 December 2026). Now Windows keeps it; the owner: "cant take windows
     trusted /widely used shortcuts".
-- **Found in step 0's reading (24 December 2026), not decided:** which CEF branch a release follows and how it uses CEF
-  with the sandbox on, the installer and the signature. Facts and recommendations are in the guide, section 7; the
-  owner decides after the trial.
+- **Partly replaced the same day** by the entry "The Windows client's first version" above: the minimise button, when the
+  last copy goes, "within days", what the tag reaches, and CefSharp. The signature is still open (P198).
 - **Where:** guide `docs/guides/desktop-client.md`; `integrations/desktop-client/` (README; the browser window
   in `shell/`, the node in `node/`); `integrations/headscale/policy.hujson`; `modules.json`;
   `docs/open-source.json`; tests `tests/test_desktop_client.py`, `tests/test_headscale_module.py`.

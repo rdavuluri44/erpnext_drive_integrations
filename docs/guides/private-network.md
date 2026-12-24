@@ -100,10 +100,17 @@ and the settings-signing key (it stays on the production host, root-only).
   reaches `tag:buildvm` on port 22; the VM reaches nothing and the PC reaches nothing else. Decision log, "A build VM
   on the private network, reached only by a developer PC on SSH (P29)". How to add one: the
   [devices SOP](../sop/private-network-devices.md), "A build VM or a developer PC joins".
-- **The Windows client has its own tag** (owner, 24 December 2026, P198; tried on the test network, not on production): `tag:desktopclient`
-  reaches `tag:erp:443` and nothing else: never the thin clients' sign-in gate (so "thin client only" holds), a thin
-  client, another server or another Windows client. Each Windows user of a PC is a node of its own. Its keys are kept
-  on the PC, sealed by Windows for that user; a lost PC's node is removed here. See
+- **The Windows client has its own tag** (owner, 24 December 2026, P198; not on production): `tag:desktopclient` reaches
+  the ERP on 443 and LocalSend (TCP 53317) on Windows clients and thin clients, which reach it there too. It never reaches
+  the thin clients' sign-in gate (so "thin client only" holds) or another server. `tag:admin` devices reach its viewing port
+  (TCP 5900), where the person must allow each session. **Replaced** the same day: "the ERP and nothing else", the trial's
+  rule, before LocalSend and viewing came into the first version. The first rules were tried on the test network; the two
+  new ones are checked by `tests/test_headscale_module.py` only.
+- **A Windows client is approved per Windows user, for 30 days** (`HEADSCALE_DESKTOPCLIENT_EXPIRY_DAYS`, 1 to 365), on the
+  page the thin clients use, by an administrator who types the code's last six characters. Its node is named `wc-` and
+  eight hex digits. The approval service has a call of its own for it, so a Windows client can never be approved as a thin
+  client or the other way round. Its keys are sealed on the PC by Windows for that user; an administrator removes the node of
+  a leaver or a lost PC here ([SOP](../sop/private-network-devices.md)): removing the program does not. See
   [The Windows client](desktop-client.md).
 - **Keys are single-use, expiring and tagged** (6 December 2026): a leaked key is useless after minutes.
 - **The control server stays public** (owner, 7 December 2026, P191): a device enrols, renews and learns its peers
@@ -120,9 +127,11 @@ and the settings-signing key (it stays on the production host, root-only).
 - `integrations/headscale/policy.hujson`: the tags (admin, phone, thin client, server, ERP, sign-in gate, Windows
   client, build VM, developer PC, builder and admin builder) and
   the deny-by-default rules. Thin clients reach each other only on LocalSend's port 53317 (P326; owner, 20 December
-  2026); see [LocalSend on thin clients](thin-client-localsend.md).
+  2026), and since P198 thin clients and Windows clients reach each other there too; see
+  [LocalSend on thin clients](thin-client-localsend.md).
 - `tests/test_headscale_module.py`: the image is pinned, the port is bound to one address, the template holds no
-  secret, the policy is deny-by-default, and the Windows client reaches the ERP only.
+  secret, the policy is deny-by-default, and the Windows client reaches the ERP and LocalSend only, never the sign-in
+  gate.
 
 ## 6. SOPs and related guides
 

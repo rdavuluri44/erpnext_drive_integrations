@@ -5021,6 +5021,11 @@ next to Windows removed from the image".
 
 ### Logic
 
+- **Every change of a thin-client screen also names what happens in the Windows client** (owner, 24 December 2026, P198:
+  "i want experience to be simiar on both platforms"). The Desk's tabs, Admin's tabs, the Ctrl+Tab strip, the session
+  message and the update notice are the Desk's own and come to both by themselves; what only the thin client draws (start,
+  approval, support question) has its own page in the Windows client ([guide](desktop-client.md)). The support question's
+  button "Accept" becomes "Allow" on the thin client at its next update, as on the Windows client.
 - A PC is a thin client alone or a Windows PC with our Windows client (owner, 23 December 2026). The thin client next
   to Windows stays, kept simple: one desk, its updates, its start list and the vault.
 - `tchost.decide`: next to Windows (`tc_route=desktop`) the mode is native, "next to Windows: one desk (desks run only

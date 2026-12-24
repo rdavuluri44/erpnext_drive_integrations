@@ -1,253 +1,303 @@
 # The Windows client ("WC")
 
-**State:** step 0, a trial (P198, 24 December 2026). The browser window and the private-network node exist as trial
-programs. **Nothing is released, on test or on production.** Phone sign-in from the trial window **works**: the owner
-completed it on a Windows 11 PC on 24 December 2026, with a passkey on the phone. What does not exist yet is marked
-"planned". Development of this part is assisted by AI agents (see the repository README).
+**State:** step 1, the first version, is being built (P198, 24 December 2026). **Nothing is released, on test or on
+production.** The parts are written and tested one by one; the whole program with the real private network, server and
+phone has not run yet (section 7). Development of this part is assisted by AI agents (see the repository README).
 
 ## 1. What it is for, and who uses it
 
-A Windows app that opens our apps in its own full-screen window and joins the private network by itself. It is for
-people with an ordinary Windows 11 PC. When it works, they use it for our apps instead of a browser.
+A Windows app that opens the Desk in its own full-screen window and joins the private network by itself. It is for
+people with an ordinary Windows 11 PC. It gives them what a thin client gives: the same Desk, tabs, keys and files
+between colleagues. When it works, they use it for our apps instead of a browser.
 
-- **A user** installs it without administrator rights, signs in with their phone and works.
-- **An administrator** approves each new user of a PC, and can see the WC's window when the person allows it.
-- **The operator** builds, signs and publishes its versions (planned).
-- **The owner** decides each step, every screen text and when browsers are retired.
+| Role | Does |
+|:--|:--|
+| User | installs it without administrator rights, signs in with the phone, works |
+| Administrator | approves each Windows user, removes devices, and can view the window when the person allows it |
+| Operator | builds, signs and publishes versions; keeps the signing key |
+| Owner | decides each step, every screen text, and what happens when a browser fix is late |
 
-The module is `desktop-client`. macOS and Linux come later as other builds of the same module.
+The module is `desktop-client`. macOS and Linux may follow as other builds of it.
+
+**Not in it** (owner, 24 December 2026: "do we really need them on pc?", "we dont need this either"): calculator, clock,
+calendar and volume. Also not: the thin client's Web app, Wi-Fi, sticks and start menu; Windows has its own.
 
 ## 2. Setting it up from scratch
 
-**Planned**, except where marked. The trial's own commands are in the README of each part.
+Operator, once per company:
 
-1. The private network runs ([the guide](private-network.md)), and its policy has the WC's tag,
-   `tag:desktopclient`. Check that a node with this tag cannot reach the thin clients' sign-in gate.
-2. The PC runs Windows 11, 23H2 or newer, with Bluetooth on. A desktop without Bluetooth gets a USB adapter.
-3. The person installs the WC. Windows must not ask for an administrator's password.
-4. The person starts it. It shows a code; an administrator approves this Windows user.
-5. The person signs in with ERP Mobile on their phone. Windows may ask once whether the app may use passkeys: Yes.
-6. Check at the end: the Desk opens; a page prints; a download arrives; the keys in section 4 work; Alt+Tab, the Win
-   key, Ctrl+Alt+Del and Win+L still belong to Windows.
+1. **The private network** runs ([guide](private-network.md)) with this repository's policy: the tag `tag:desktopclient`
+   and its rules. Load the policy, then check that a device with this tag cannot reach the thin clients' sign-in gate.
+2. **The approval service** on the control server is the version with `/approve-desktopclient`, and
+   `desktopclient_approval.py` lies beside `thinclient_approval.py`
+   ([SOP](../sop/thin-client-approval.md), section C).
+3. **The ERP** is the version with the Windows client's calls (section 5). `approval_url` must answer on the ordinary
+   internet: a waiting PC is not on the private network yet.
+4. **The signing key and its spare** are made and kept ([SOP](../sop/windows-client-release.md), section A).
+5. **The settings** (`config.json`, section 5) are written in the private deployment profile. In `hosts`, name every
+   address of ours that must go through the private network. Name the administrators who may view in `support_admins`.
+6. **Build, sign, publish** a version ([SOP](../sop/windows-client-release.md), section B).
 
-## 3. The workflow (planned)
+For each PC:
 
-1. **Start.** The WC joins the private network, checks that it is not too old, and opens the Desk's sign-in.
-2. **Sign-in.** By phone only. No password and no key is kept on the PC.
-3. **Work.** ERPNext's own pages, full screen, with a minimise button. Approvals work as in any browser on the Desk;
-   decisions the phone signs stay on the phone.
-4. **No connection.** The WC says so and tries again by itself. The Inbox and tasks read last can still be read.
-5. **Support.** An administrator asks to see the window; the person taps Allow, each time, and can end it at any time.
-6. **Update.** The WC says that an update is ready. One that is too old does not open the Desk until it is updated.
-7. **Close or sign out.** What was kept in memory is gone.
-8. **A leaver:** the administrator removes that person's node. Another Windows user of the same PC is not affected.
+7. Windows 11, 23H2 or newer, with Bluetooth on. A desktop without Bluetooth gets a USB adapter.
+8. Install and approve ([SOP: installing](../sop/windows-client-install.md), [SOP: approving](../sop/thin-client-approval.md),
+   section A2).
 
-Every screen's text is agreed with the owner before the screen is built.
+Check at the end: the Desk opens after the phone sign-in; a page prints; a download arrives; Ctrl+Tab, Ctrl+PageDown and
+Alt+Home work; the window comes back from the taskbar after Close; Alt+Tab, the Win key, Ctrl+Alt+Del and Win+L still
+belong to Windows.
+
+## 3. The workflow
+
+1. **Install.** The person runs the setup file once. It asks nothing: it adds the Start menu entry, starts with Windows
+   from then on, and opens the window.
+2. **Approval.** The first time, the window shows a code. An administrator approves it as a Windows client. The page goes
+   on by itself. The approval is for this Windows user on this PC, and ends after 30 days unless it is approved again.
+3. **Sign-in** by phone only. No password and no passkey is kept on the PC. A newer sign-in on another computer ends
+   this one, with the Desk's own message (P172).
+4. **Work.** The Desk full screen, with Close as the only window button. Files a page downloads go to the PC's Downloads.
+5. **Close** puts the window away: it stays on the taskbar, in Alt+Tab and as an icon beside the clock ("Open", "Quit").
+   The person stays signed in. Notifications come only now.
+6. **With Windows** it starts put away, ready on the taskbar.
+7. **No connection.** It says so and tries again by itself. The Inbox and tasks read last can still be read.
+8. **LocalSend.** As on a thin client, between Windows clients and thin clients. Received files go to the PC's Downloads.
+9. **Support.** An administrator asks to view; the window comes to the front and the person answers Allow or Decline,
+   each time. A strip with "End now" stays while it runs. While the window is put away, nothing is shown.
+10. **Update.** The Desk says that one is ready: "Restart now" or "Later" (it asks again after 4 hours). A version that
+    is too old does not open the Desk until it is updated.
+11. **Quit, sign-out or restart.** The last copy of the Inbox and tasks is gone. With unsaved work, Quit asks first.
+12. **Removal** from Windows' list of installed apps takes the program and its data away. **The PC's device stays on the
+    private network until an administrator removes it** ([SOP](../sop/private-network-devices.md)).
+
+**The person's screens** (agreed by the owner on 24 December 2026; the texts are in `app/pages/` and the Desk):
+
+| Situation | Text | The person can |
+|:--|:--|:--|
+| Starting; no network after 8 seconds | "Starting"; "Waiting for the network" | wait |
+| Waits for approval | "This PC needs an administrator's approval" "Give this code to an administrator:" "This page goes on by itself once it is approved." | give the code |
+| Sign-in failed | "The sign-in could not be finished and was ended. Sign in again." **The page exists; the window does not show it yet (P198)** | "Sign in again" |
+| Bluetooth is off | "Bluetooth is off. Turn it on to sign in with your phone." | "Open Bluetooth settings" |
+| No Bluetooth | "Phone sign-in is not available on this PC right now. Ask your administrator." | ask |
+| No connection | "No connection. Trying again by itself." With a last copy: "No connection. This is the last copy. Deciding needs a connection." or "… Changing a task needs a connection." | read, wait |
+| Update ready (the Desk's) | "An update is ready. Restart to finish it." | "Restart now", "Later" |
+| Too old | "This version is too old. Update it to go on." Failed: "It did not work. Nothing was changed." | "Update now", "Try again" |
+| Settings missing | "This program is not set up on this PC. Ask your administrator." | "Close" |
+| The engine does not start | "The program could not start. Restart the PC. If it happens again, ask your administrator." | "Close" |
+| A LocalSend file arrived (the Desk's) | "The file is in your downloads." Failed: "Could not save the file. Nothing was saved." | |
+| A page's download | **no message yet; the agreed one is "The file is in your downloads." with "Open" and "Show in folder" (P198)** | |
+| Support asks | "Support wants to see your screen" "<name> asks to see this window. Nothing is shown unless you allow it. You can end it at any time." | "Allow", "Decline" |
+| Support is viewing | "Support (<name>) is seeing this window." | "End now" |
+| Quit with unsaved work | "You have unsaved work in <app>. If you close now, it will be lost." | "Keep working", "Close anyway" |
+| Something waits, window put away | "An approval is waiting for you." "You have new mail." "You have a new chat message." "A task is overdue." | click it |
 
 ## 4. The rules (logic)
 
-All are the owner's decisions of 24 December 2026 (decision log, "The Windows client"), unless a line says otherwise.
+The owner's decisions of 24 December 2026 (decision log: "The Windows client's first version" and "The Windows client"),
+unless a line says otherwise.
 
 | Rule | Why |
 |:--|:--|
+| Same experience as the thin client: tabs, Admin's tabs, the Ctrl+Tab strip, the session message and the update notice are the Desk's own, shared. **Every change of a thin-client screen also names what happens in the Windows client** | Owner: "i want experience to be simiar on both platforms" |
+| Full screen, only a Close button. Close and Alt+F4 put the window away; it stays on the taskbar and in Alt+Tab | Owner: "it starts on full screen with only close button, no minimize", "its always available on alt+tab". A window that is only beside the clock would leave Alt+Tab, so it is minimised too |
+| Installs and starts with Windows without asking | Owner. Pinning to the taskbar cannot be done without Windows asking the person, so starting with Windows takes its place |
+| Notifications on by default, only while the window is put away, no names and no amounts | Owner: "so the user knows if something is waiting for him"; other people can see the screen |
 | Sign-in by phone only | As on thin clients; no secret on the PC |
-| CEF in Chrome style; plain Chromium as the fallback | Open source, and the same engine as the thin client. WebView2 is closed source |
-| ERPNext's own pages; the frame uses only our own calls, with one call list per client | One set of screens and one set of rules on the server |
-| Approval per Windows user | One person cannot use another's node, and a leaver is removed cleanly |
-| The node's port on the PC asks a password made new at each start | Every program on the PC can try that port |
-| The WC has its own tag, never the thin client's | "Thin client only" is enforced by the network and the server, not by a check in a program people can change |
-| Support sees the WC's window only, and the person allows it each time | The rest of a person's screen is theirs |
-| Offline: in memory only, up to 12 hours, counting sleep; no pay, no amounts | A file on a PC can be opened by any program running as the same person |
+| CEF used directly, with Chromium's sandbox on | The sandbox keeps a page that exploits a flaw away from the person's files. CefSharp runs without it |
+| Only our own sites load. Another address the person clicks opens in their own browser; anything else is blocked | A smaller target, and no second browser to manage |
+| Browser security fixes **as soon as CEF has them**; when a critical one is late, the owner decides ([SOP](../sop/windows-client-late-browser-fix.md)) | CEF follows Chrome by days; we cannot be faster than CEF |
+| No release to staff before CEF has Chromium 156.0.8078.159 or later | It fixes a critical flaw (CVE-2026-155242) |
+| Approval per Windows user, for 30 days | One person cannot use another's device; a forgotten device ends by itself |
+| A tag of its own, `tag:desktopclient`, never the thin client's | "Thin client only" (P193) is enforced by the network, not by a check in a program people can change |
+| The private network's port on the PC asks a password made new at each start | Every program on the PC can try that port |
+| Support sees our window only, view only, after Allow each time, and nothing while the window is put away | The rest of a person's screen is theirs |
+| The last copy is in memory only, up to 12 hours with sleep counted; own decisions and own tasks; no line with pay or an amount | A file on a PC can be opened by any program running as the same person |
+| LocalSend only with our own thin clients and Windows clients, over the private network, while signed in | Those devices were approved by an administrator |
 | Copy and paste with other programs allowed | People work with other programs beside it |
-| Chromium security fixes within days; a WC that is too old stops | We ship the browser engine, so its fixes are our job |
-| No paid code signing; without a signature, on test PCs only | Staff should not learn to click past Windows' warning |
+| Every update is checked against our own key. A new version that does not start gives way to the previous one | Whoever takes over the download address cannot give the PCs a program |
+| No paid code signing. Without a signature, test PCs only | Staff should not learn to click past Windows' warning |
 | Windows 11 only | The company has no Windows 10 PCs |
-| CefSharp for the trial only (step 0's finding, not a decision of the owner yet) | It runs Chromium without its sandbox, and its security fixes come weeks late |
+| ~~Full screen with a minimise button~~ | Replaced 24 December 2026 by "only a Close button" |
+| ~~The last copy is gone when the window is closed~~ | Replaced 24 December 2026: closing only puts away; the copy goes at Quit, sign-out, restart or after 12 hours |
+| ~~Security fixes within days~~ | Replaced 24 December 2026 by "as soon as CEF has them" |
+| ~~Velopack as installer and updater~~ (a recommendation of step 0) | Replaced 24 December 2026 by our own small program, section 6 |
+| ~~`tag:desktopclient` reaches the ERP and nothing else~~ | Replaced 24 December 2026: LocalSend's port too, and administrators reach the viewing port |
 | ~~The trial runs on Windows 10 and 11~~ | Replaced 24 December 2026 by "Windows 11 only" |
 | ~~The developer's side builds it~~ | Replaced 24 December 2026: our side builds it |
 | ~~A sealed offline copy on the PC~~ | Replaced 24 December 2026 by "in memory only" |
-| ~~Alt+Tab switches the WC's apps in full screen~~ | Replaced 24 December 2026: Windows keeps Alt+Tab |
+| ~~Alt+Tab switches the WC's apps~~ | Replaced 24 December 2026: Windows keeps Alt+Tab |
 
-**The keys, the same on the WC and the thin client:**
+**The keys, the same as on the thin client:**
 
-| Job | Key |
-|:--|:--|
-| Switch apps | Ctrl+Tab (there is no Ctrl+Shift+Tab) |
-| Switch tabs | Ctrl+PageDown / Ctrl+PageUp |
-| Switch sheets in a spreadsheet | Alt+PageDown / Alt+PageUp |
-| Back to the Desk | Alt+Home |
+| Job | Key | In the window |
+|:--|:--|:--|
+| Switch apps | Ctrl+Tab | goes to the Desk, whichever page has the keyboard |
+| Switch tabs | Ctrl+PageDown / Ctrl+PageUp | the same |
+| Switch sheets in a spreadsheet | Alt+PageDown / Alt+PageUp | the editor's own, untouched |
+| Back to the Desk | Alt+Home | the Desk's Home button |
+| Put the window away | Alt+F4 | in a window that a page opened: closes that one |
 
-Windows keeps Alt+Tab, the Win key, Ctrl+Alt+Del and Win+L. The WC installs no keyboard hook. On the thin client,
-Ctrl+Tab comes with a later update.
-
-**In the trial window** (`shell/src/Wc.Core/KeyRouter.cs`): the window takes the keys above before the page sees them,
-except Alt+PageDown / PageUp, which stay the editor's. Pressing Alt+Home on the Desk opens the Desk's first page. The
-browser's own commands (Ctrl+N, T, W, S, H, J, L, O, U, Ctrl+1 to 9, F11, F12 and the like) go to the page only, so
-Ctrl+S saves in the Desk and Ctrl+W closes nothing. Copy, paste, print, find, zoom and reload work as in a browser. A
-page that asks for Keyboard Lock is refused.
+Windows keeps Alt+Tab, the Win key, Ctrl+Alt+Del and Win+L. There is no keyboard hook, and a page that asks for
+Keyboard Lock is refused. The browser's own commands (Ctrl+N, T, W, S, Ctrl+Shift+Tab, F11, F12 and the like) go to the
+page only, so Ctrl+S saves in the Desk and Ctrl+W closes nothing. Copy, paste, print, find, zoom and reload work as in
+a browser.
 
 ## 5. In the code
 
-| Part | Where | State |
-|:--|:--|:--|
-| Browser window, keys, downloads ([README](../../integrations/desktop-client/shell/README.md)) | `integrations/desktop-client/shell/` | trial program; it has no texts or messages yet |
-| Private-network node, `wc-node.exe` ([README](../../integrations/desktop-client/node/README.md)) | `integrations/desktop-client/node/` | trial program; tried on the test network on 24 December 2026, not yet together with the window |
-| The WC's tag, `tag:desktopclient` | `integrations/headscale/policy.hujson` | tried on the test network, not on production; held by `tests/test_headscale_module.py` |
-| Installer and updater | not started | planned; see section 7 |
-| Server calls and their refusal codes for the WC | not started | planned; none exists yet |
+| Part | Where |
+|:--|:--|
+| How the parts talk to each other | [CONTRACT.md](../../integrations/desktop-client/CONTRACT.md) |
+| The window, on CEF 156 (C++) | [`app/`](../../integrations/desktop-client/app/README.md) |
+| Our own pages: start, approval, no connection and the others | [`app/pages/`](../../integrations/desktop-client/app/pages/README.md) |
+| Private network, LocalSend, support viewing: `wc-node.exe` (Go) | [`node/`](../../integrations/desktop-client/node/README.md) |
+| Setup, updates, removal (Go) | [`update/`](../../integrations/desktop-client/update/README.md) |
+| The trial window of step 0 (C#, CefSharp), replaced by `app/` | [`shell/`](../../integrations/desktop-client/shell/README.md) |
+| The Desk's part: notifications, unsaved work, last copy, update notice, LocalSend | `erpnext_drive_integrations/www/place_holder.html` (`P198-WC`), `public/session.js`; it knows the WC only by `window.desktopClient` |
+| Which lines may be kept for reading without a connection | `erpnext_drive_integrations/team_tasks/offline_copy.py`, asked with `home?offline=1` |
+| Waiting and approval, shared with the thin clients | `erpnext_drive_integrations/private_network/waiting.py`, `thinclient_approval.py`; `integrations/headscale/desktopclient_approval.py` |
+| LocalSend's record | `erpnext_drive_integrations/thinclient_sessions/localsend.py`, `localsend_api.py` |
+| What each device may reach | `integrations/headscale/policy.hujson` |
+| Builds and checks on GitHub's Windows | `.github/workflows/desktop-client.yml`, `desktop-client-update.yml`, `wc-node.yml` |
 
-**The node's contract.** The window starts `wc-node.exe` and writes one line to it: a password made new at this start
-(32 characters or more, in memory only), the control server's `https` address, the node's own folder, the hosts it may
-reach, and, the first time only, a one-time join key. The node answers with the port of its door on this PC
-(127.0.0.1). The browser uses that door for these hosts only, and must give the password. While the node is missing or
-has ended, these hosts fail; they never go out another way. When the window ends, the node ends.
+Installed in `%LOCALAPPDATA%\Programs\<product>\`: the starter `wc.exe`, `versions\<version>\`, and `data\` (browser
+profile, the node's sealed identity, `app.log`, the support record). Nothing of ours is written elsewhere but
+Downloads.
 
-**What the node may reach** is decided by the control server's policy, not by the program: `tag:desktopclient` reaches
-`tag:erp:443` only. LocalSend between our users and support viewing need rules of their own, which are not written yet.
-
-**What protects the node's identity.** Its keys are in one file in the user's own Windows folder, sealed by Windows for
-that Windows user (DPAPI).
-- Protected: another ordinary user of the PC, and a copy of the file on another PC, cannot open it.
-- **Not protected:** any program running as the same person, and an administrator of the PC. If a PC is lost, an
-  administrator removes its node on the control server; the file is then worthless.
-
-**The node's failure codes** (for the log, never on a person's screen): `bad_config`, `needs_key`, `join_timeout`,
-`join_failed`, `state_unreadable`, `already_running`, `listen_failed`. What each means is in the node's README.
-
-**Settings of the trial window** (`config.local.json` beside the program, set by whoever installs the trial; an unknown
-setting is refused):
+**Settings: `config.json`.** Written when the package is built, from the deployment's private profile. Who may change
+them: the operator, with a new version. The person has none. Missing or wrong settings show "This program is not set up
+on this PC"; the log names the rule, never the value.
 
 | Setting | Default | Allowed |
 |:--|:--|:--|
-| `apps` | a neutral example address | `https` addresses, `http` only on this PC; the first is the Desk |
-| `full_screen` | `true` | `true`, `false` |
-| `data_dir` | the user's own Windows folder, `wc-shell` | a full path |
-| `download_dir` | the person's Downloads folder | a full path |
-| `remote_debugging_port` | `0`, off | 1024 to 65535; developers only, whoever reaches it controls the window |
-| `node` | left out: no private network | `path`, `control_url`, `state_dir`, `hosts`, `auth_key_file` (deleted once the node has joined) |
+| `desk` | none, needed | the Desk's `https` address |
+| `sites` | the Desk's own | other sites that may load: `https://name` or `https://name:port`, no path |
+| `control_url` | empty: no private network | the control server, `https` |
+| `approval_url` | none; needed with `control_url` | the ERP's call `…private_network.waiting.announce`, on the Desk's own origin |
+| `hosts` | none; needed with `control_url` | `name:port=100.x.y.z:port`, the Desk's name among them. These go through the private network only |
+| `offline_hours` | 12 | 0 (off) to 12 |
+| `support_admins` | none: only devices tagged `tag:admin` | sign-in names, exactly as the control server gives them |
+| `support_consent_seconds` | 30 | 10 to 120 |
+| `support_session_minutes` | 60 | 5 to 480 |
+| `product` | none, needed to install | 2 to 40 letters, digits, `.`, `_`, `-`; folder, registry and Windows id. **Never change it later** |
+| `name` | none, needed to install | up to 60 characters: Start menu, installed apps, icon beside the clock |
+| `publisher` | none, needed to install | up to 60 characters |
+| `update_url` | none, needed to install | the `https` address of `updates.list`; the package lies beside it |
+| `update_channel` | `stable` | small letters, digits, `-`, up to 20 |
+| `update_key` | none, needed to install | the public half of the signing key, base64 |
+| `update_key_spare` | none | the public half of the spare key |
 
-The program ends with code 2 when the settings are missing or not valid, and 3 when the engine does not start. It shows
-no message yet.
+**Set when a list is signed** (operator): `--expires-days` 60 (1 to 365), `--too-old-after` none (a date),
+`--serial` the clock's seconds (never lower than the last one).
 
-**Settings planned; none exists yet.** Each gets its place, and who may change it, when it is built.
+**Set on the control server** (operator): `HEADSCALE_DESKTOPCLIENT_EXPIRY_DAYS` 30 (1 to 365), in
+`/etc/headscale-thinclient.env`. Waiting time and approvals per day are the thin clients' settings, shared
+([private network README](../../erpnext_drive_integrations/private_network/README.md)).
 
-| Setting | Default | Range |
-|:--|:--|:--|
-| How long the last-read Inbox and tasks stay readable offline | 12 hours | up to 12 hours |
-| Oldest version that may still work | to be set at step 2 | never below a CEF branch that still gets fixes |
+**Fixed in the code:**
 
-## 6. What the office editor does with these keys
+| What | Value |
+|:--|:--|
+| Looks for an update; reads whether one is ready | 2 minutes after the start, then every 4 hours; every 15 minutes |
+| A new version is accepted | when its window stayed 5 seconds, within 90; after two failed starts the previous version is back |
+| "No connection" appears | after 5 seconds without the private network, once the Desk has been open |
+| The Desk is tried again | after 2, 5, 15, then every 30 seconds |
+| The node is started again if it ends | after 1, 2, 5, 15, 30, then every 60 seconds |
+| Waiting for approval: tells the ERP | every minute |
+| LocalSend | 10 MB, documents and images; 60 seconds to answer, 120 for the other device; 20 requests a minute; 3 going out at once; records wait up to 30 days |
+| Support viewing | TCP 5900 on the private network only; ends after 5 minutes with an idle viewer; the last 1000 lines are kept in `support-record.jsonl` |
+| The Desk's part | counts once a minute, unsaved work every 5 seconds, at most 50 decisions and 50 tasks in the last copy |
 
-Read in ONLYOFFICE's source at the newest public 10.0.0 tag, `v10.0.0.176` (repository `ONLYOFFICE/sdkjs`), and in our
-own files. Not tried in the WC with a real document yet.
+**Refused without asking the person:** camera, microphone, location, notifications of pages, Keyboard Lock, client
+certificates, password boxes, wrong certificates. Given: the clipboard, several downloads after one click, and the
+Desk's calls to the node on this PC.
+
+**Refusal and failure codes.** For logs and callers; a person sees only the texts of section 3.
+
+| Where | Codes |
+|:--|:--|
+| Window, exit code | 0 ended normally or already running; 3 the engine did not start |
+| Node | `bad_config`, `join_failed`, `state_unreadable`, `already_running`, `listen_failed` |
+| Node's door for the browser | 407 no or wrong password, 403 not one of `hosts`, 502 not reachable on the private network, 400 |
+| LocalSend helper | the thin client's codes ([guide](thin-client-localsend.md)); new: `old-session` (409), and 500 to the sender when the file could not be saved |
+| Support record | refused before asking: `not an administrator`, `busy`, `nobody` (no window); the answer: accepted, declined, timeout, closed; the end: ended, signed out, quit, time limit, `viewer idle`, protocol error |
+| Update: the list | `list_missing`, `list_too_large`, `list_damaged`, `list_signature`, `list_invalid`, `list_product`, `list_channel`, `list_serial`, `list_expired`, `list_not_yet` |
+| Update: the download | `not_https`, `redirect`, `network`, `package_missing`, `package_size`, `package_checksum`, `disk`, `disk_full` |
+| Update: the package | `package_damaged`, `package_unsafe`, `package_incomplete`, `package_product` |
+| Update: settings | `config_missing`, `config_damaged`, `config_invalid`, `config_key` |
+| Update: switching | `nothing_ready`, `version_incomplete`, `version_damaged`, `older`, `still_running`, `start`, `register`, `busy`, `not_installed`, `windows_too_old`, `unexpected` |
+| Approval service `/approve-desktopclient` | `bad_request` (400), `unauthorised` (401), `not_allowed_from` (403), `unknown_code` (404), `key_mismatch`, `not_a_desktop_client` (409), `daily_limit` (429), `headscale_unreachable` (502), `headscale_refused` |
+| ERP `localsend_api.windows_ticket` | `ls_signed_out` (403), `ls_bad_request` (400); in `report`: `tc_old_ticket` (403), `ls_signed_out` (403), `ls_id_taken` |
+
+What each means is in the part's README.
+
+**What protects the device's identity.** Its keys are in one file, sealed by Windows for that Windows user (DPAPI).
+Another ordinary user, and a copy of the file on another PC, cannot open it. **Not protected:** any program running as
+the same person, and an administrator of the PC. For a lost PC, an administrator removes its device; the file is then
+worthless.
+
+## 6. Why these parts
+
+- **CEF's extended branch** ([kinds of branches](https://chromiumembedded.github.io/cef/branches_and_building)): fixes
+  for about 8 weeks per version. Stable changes every few weeks; long-term leaves out fixes that concern Windows only.
+  Now 156; by CEF's pattern the next is 160. CEF followed the Chrome updates of 1 and 8 December 2026 after four to six
+  days.
+- **CefSharp set aside:** it fixes `no_sandbox = true` in its code
+  ([`CefSettingsBase.h`](https://github.com/cefsharp/CefSharp/blob/v158.0.70/CefSharp.Core.Runtime/CefSettingsBase.h)),
+  and its newest package for 156 was five weeks old on 24 December 2026.
+- **WebView2 set aside:** closed source (decision log).
+- **Our own setup and updater instead of Velopack** (read at version 1.2.161): its helper shows a progress window, asks
+  for administrator rights when it cannot write, switches with two renames that a power cut can leave half done,
+  deletes the old version, and checks no signature. NSIS would have needed the same updater of ours, so it was not
+  needed either. Inno Setup and WiX were set aside for their licence terms.
+- **Every update is a full download** (198 MB). Sending only the changed parts was measured: 79 instead of 111 MB for
+  the largest file, not worth a second way that can fail. On the disk: 408 MB, twice that with the previous version.
+- **Phone sign-in is Windows' own window** on Windows 11 from 23H2
+  ([passkeys.dev](https://passkeys.dev/docs/reference/windows/)); from 24H2 Windows asks once whether the app may use
+  passkeys ([Microsoft](https://learn.microsoft.com/en-us/windows/security/identity-protection/passkeys/)).
+
+**A free signature from SignPath Foundation is looked at later** ([conditions](https://signpath.org/terms.html), read
+24 December 2026). In our favour: an open licence, a public build. Against or open: an unsigned release must exist
+first; the repository is young; the phone app in the same repository uses closed Google parts. Also needed: a signing
+policy with the team's roles, a privacy statement and two-step sign-in for the team. Windows would show **SignPath
+Foundation** as the publisher. Nobody has applied.
+
+**What the office editor does with the keys** (ONLYOFFICE's source, `sdkjs` at `v10.0.0.176`; not tried in the WC with a
+real document):
 
 | Key | Spreadsheet | Text document | Presentation |
 |:--|:--|:--|:--|
-| Ctrl+PageUp / PageDown | previous / next sheet (`cell/model/Shortcuts.js` 108-109) | nothing assigned on Windows | nothing assigned |
-| Alt+PageUp / PageDown | previous / next sheet (same lines) | previous / next page (`word/Editor/Shortcuts.js` 289-290), or the header above / below (116-117) | nothing assigned |
-| Ctrl+Tab | nothing assigned in a browser (`cell/model/Shortcuts.js` 349-351 is for ONLYOFFICE's own desktop app); the Tab code then moves one cell (`cell/view/EventsController.js` 1155) | nothing assigned in a browser (320 onward) | nothing assigned in a browser (264 onward) |
-| Alt+Home | nothing assigned; the Home code then goes to the first column and keeps the key (`EventsController.js` 1302-1303) | nothing assigned | nothing assigned |
+| Ctrl+PageUp / PageDown | previous / next sheet (`cell/model/Shortcuts.js` 108-109); the window takes these keys first | nothing | nothing |
+| Alt+PageUp / PageDown | previous / next sheet (same lines) | previous / next page (`word/Editor/Shortcuts.js` 289-290), or the header above / below (116-117) | nothing |
+| Ctrl+Tab | nothing assigned; the Tab code would move one cell (`cell/view/EventsController.js` 1155); the window takes it first | nothing | nothing |
+| Alt+Home | the Home code would go to the first column (`EventsController.js` 1302-1303); the window takes it first | nothing | nothing |
 
-Our own parts:
-- `integrations/onlyoffice/editor-wopi.ejs` line 230 takes Ctrl+PageUp / PageDown for the Desk's tabs, but only after
-  the Desk has said that it keeps tabs, which it does on a thin client only. In the WC the window takes these keys
-  first, so the editor never sees them.
-- `integrations/onlyoffice/plugins/visiblecells/scripts/sheetkeys.js` lines 46-54 leave Alt+PageUp / PageDown to the
-  editor and only keep its key tips away afterwards.
+## 7. What was tried, and what was not
 
-**So the WC's window takes Ctrl+Tab, Ctrl+PageUp / PageDown and Alt+Home before the page sees them, and leaves
-Alt+PageUp / PageDown alone.** The trial window does this.
+**Seen to work** (24 December 2026):
+- the owner's phone sign-in from the trial window, once, on a Windows 11 PC, with a passkey on the phone;
+- the trial's node on the test control server: joined in 4.7 seconds, back in about 3; the ERP's sign-in page came
+  through with its certificate; the sign-in gate, a thin client and another server could not be reached;
+- on GitHub's Windows: the setup, update, going back and removal with a stand-in app; the node with Tailscale's own test
+  control server, LocalSend both ways against the thin client's code, support viewing of a window.
 
-## 7. Findings of step 0 (24 December 2026; the owner decides after the trial)
-
-**The private network: works on the test network.** On a Windows 11 PC, as a user without administrator rights, the node
-joined in 4.7 seconds and came back in about 3. The test ERP's sign-in page came through it with a valid certificate. No
-password or a wrong one was refused. The thin clients' sign-in gate, a thin client and another server could not be
-reached. The connection went through a relay, never directly. Not tried: the browser window through the node, another PC
-or network, sleep, large downloads, many users at once.
-
-**Phone sign-in: proven once.** The owner completed it from the trial window on a Windows 11 PC on 24 December 2026,
-with a passkey on the phone. A second PC is still to be tried. How it works, from the source: on Windows 11 from 23H2,
-Windows itself handles sign-in by phone for all apps ([passkeys.dev](https://passkeys.dev/docs/reference/windows/)).
-Chromium then leaves it to Windows
-([`fido_discovery_factory.cc`](https://chromium.googlesource.com/chromium/src/+/158.0.8127.108/device/fido/fido_discovery_factory.cc)
-line 82), and CEF has no code of its own for it. From 24H2, Windows asks whether the app may use passkeys
-([Microsoft](https://learn.microsoft.com/en-us/windows/security/identity-protection/passkeys/)).
-
-**Which CEF branch a release follows. Recommendation: the extended branch.** CEF supports
-[three kinds](https://chromiumembedded.github.io/cef/branches_and_building):
-
-| Branch | Fixes | Now |
-|:--|:--|:--|
-| Stable | all, for about 2 weeks | none listed (160 is in beta) |
-| **Extended** | all, for about 8 weeks | 156; its last refresh is planned for 4 January 2027 |
-| Long-term | only fixes that are not specific to one system, for about 9 months | 150; the next is 160 |
-
-- Stable would mean a new browser generation every few weeks. Long-term leaves out fixes that concern Windows only.
-- By CEF's pattern (every fourth version from 152) the next extended branch is **160**, so a first release should
-  start there.
-- **CefSharp does not keep up.** It has published packages for 156 and 150, but the newest for 156 is of
-  17 November (Chromium 156.0.8078.96). Chrome's extended channel has had five updates since, each with critical
-  fixes, and stood at
-  [156.0.8078.159](https://chromereleases.googleblog.com/2026/12/extended-stable-update-for-desktop_01884818848.html)
-  on 17 December. CefSharp's newest package, 158.0.70, is on a branch CEF no longer supports: fine for the trial, not
-  for a release.
-- **CEF itself lags too:** four to six days for the updates of 1 and 8 December; those of 15 and 17 December had no CEF
-  build on 24 December. "Within days" therefore needs our own build on each CEF build, and a decision on what happens
-  when CEF is late.
-
-**CefSharp is for the trial only.** It starts CEF with `no_sandbox = true`, fixed in its code
-([`CefSettingsBase.h`](https://github.com/cefsharp/CefSharp/blob/v158.0.70/CefSharp.Core.Runtime/CefSettingsBase.h)).
-The sandbox is what keeps a page that exploits a flaw in Chromium away from the person's files. So the trial opens our
-own pages only, on test PCs. Recommendation for step 1: CEF used directly, with its sandbox on. The code that names
-CefSharp is one file (`shell/src/Wc.Shell/Engine/CefEngine.cs`), so the rest of the window can stay. What this costs is
-not estimated yet.
-
-**Installer and updater. Recommendation: Velopack, with our own check of the signature.** The alternative is NSIS with
-a small updater of our own.
-
-| | Velopack | NSIS + our updater | Inno Setup | WiX |
-|:--|:--|:--|:--|:--|
-| Licence | MIT | zlib; parts bzip2 and CPL-1.0 | its own; not on the OSI list; commercial users are "requested to purchase" | MS-RL; a fee for the ready-made program when used commercially |
-| Newest stable release | 1.2.161, 29 September 2026 | 3.13, 27 September 2026 | 7.1.1, 28 October 2026 | 7.0.1, 26 October 2026 |
-| Installs without administrator rights | yes, by default | yes, as we write it | yes (`lowest`) | yes (per user) |
-| Downloads only what changed | yes | no | no | no |
-| Checks our own key | **no; we add it** | we write it | signature files, at installation only | no |
-| Uninstall | yes, in Windows' list | as we write it | yes | yes |
-
-- Velopack compares checksums only ("not a security measure",
-  [#105](https://github.com/velopack/velopack/issues/105)). Our own update source must refuse a list that is not signed
-  with our key, and any entry without a SHA-256.
-- The package it rebuilds from the changes is not compared with the signed list again (`UpdateManager.cs`, 1.2.161), so
-  we check the finished package before it is applied.
-- Large files can break its small updates, which then fall back to the full download
-  ([#1176](https://github.com/velopack/velopack/issues/1176)). CEF's main library is that large: measure it.
-- CEF adds about 130 to 180 MB, compressed, to a full download ([CEF
-  builds](https://cef-builds.spotifycdn.com/index.html), the "minimal" files). The whole trial window, with .NET, is
-  529 MB in 460 files, 243 MB as a zip.
-
-**A free signature from SignPath Foundation: possible, not certain.** Its
-[conditions](https://signpath.org/terms.html) (undated; its code of conduct is a draft) and how we stand:
-
-| Condition | Us |
-|:--|:--|
-| Open-source licence, no commercial second licence | AGPL-3.0: yes |
-| No closed-source component | The WC: yes. **The phone app in the same repository uses Google's closed messaging and location parts:** ask whether only the WC counts |
-| Already released in the form to be signed | **No:** an unsigned release must come first |
-| A reputation that can be checked | **Weak:** a repository of five weeks |
-| Only our own files signed; CEF's files may be inside unsigned | possible |
-| Built from the public source by an automatic build; a person approves each release | to build |
-| A "Code signing policy" section with the team roles, and a privacy statement | to write |
-| Two-step sign-in for everyone in the team | to check |
-| An uninstaller | planned |
-
-Windows would show **SignPath Foundation** as the publisher, not our name. The conditions do not mention AI. Nobody has
-applied or written to them.
+**Not tried yet** (P198, step 1's test on two PCs):
+- the finished window with the real node, control server, approval service and ERP;
+- ERP Mobile as the passkey on the phone;
+- a second PC, a clean PC, and a Windows user without administrator rights;
+- a real printer, two monitors, sleep and a changed network;
+- the keys by hand, and in a real document in the office editor;
+- LocalSend between two real PCs, and the UltraVNC viewer;
+- a large download through the private network, and many people at once.
 
 ## 8. SOPs and related guides
 
-- SOPs to be written with the step that needs them (P198): approving a WC user, installing it, removing a leaver,
-  releasing a version, and support viewing.
-- [The private network](private-network.md), [Thin clients](thin-clients.md),
-  [The "thin client only" group](thin-client-only.md), [Sign-in](sign-in.md), [Office editor](office-editor.md).
-- Work items: P198 (this client), P375 (one repository, reusable modules), P193 ("thin client only").
+- [Approving a device, Windows clients included](../sop/thin-client-approval.md), [the private network's devices
+  (removing)](../sop/private-network-devices.md), [a leaver](../sop/leaver-offboarding.md), [installing on a
+  PC](../sop/windows-client-install.md), [viewing a person's window](../sop/windows-client-support-viewing.md),
+  [making, signing and publishing a version](../sop/windows-client-release.md), [a critical browser fix is
+  late](../sop/windows-client-late-browser-fix.md).
+- [The private network](private-network.md), [Thin clients](thin-clients.md), [LocalSend](thin-client-localsend.md),
+  [The "thin client only" group](thin-client-only.md), [Sign-in](sign-in.md), [Office editor](office-editor.md),
+  [The Desk](desk-portal.md).
+- Work items: P198 (this client), P375 (one repository, reusable modules), P193 ("thin client only"), P172 (one computer
+  session).

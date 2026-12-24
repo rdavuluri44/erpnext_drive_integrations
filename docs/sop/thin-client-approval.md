@@ -1,8 +1,8 @@
-# Approving a thin client
+# Approving a thin client or a Windows client
 
 **Status:** draft, applies when built (P234): the admin's page "Thin clients waiting" and the approval service are
 built and tried on the test site; the typed-code command is in use · **Owner of this SOP:** admin ·
-**Last reviewed:** 13 December 2026
+**Last reviewed:** 24 December 2026 (Windows clients added, P198; not tried with the real service yet)
 
 ## Purpose
 
@@ -60,6 +60,23 @@ show the approval page, approve it as above; the reason is in its Activity Log r
 Approve and Refuse follow the rule of every private-network change (P196, owner 7 December 2026): the admin's own
 account (not the built-in Administrator), and the presence rule of an approval (the key phone, a check-in today).
 
+### A2. Approving a Windows client (P198)
+
+The same page and the same steps as A, for our Windows app ([guide](../guides/desktop-client.md)). What differs:
+
+- The PC shows "This PC needs an administrator's approval" and a code. The entry on the page says **Windows client** and the
+  PC's name. The name is only what the PC says of itself: go by the code the person reads out.
+- **One approval is for one Windows user on one PC.** Two people on the same PC are two approvals. Ask who is at the PC and
+  whether they are expected to have the program.
+- Type the code's last six characters and press **Approve**. The device gets `tag:desktopclient`: it reaches the ERP, and
+  LocalSend on other Windows clients and thin clients, never the thin clients' sign-in gate.
+- The approval ends after 30 days (`HEADSCALE_DESKTOPCLIENT_EXPIRY_DAYS`). The PC then shows a new code: approve it again, and
+  remove the old device if it is still in the list.
+- **There is no typed-code fallback:** `approve-thinclient.sh` makes thin clients only and undoes a Windows client's code. When
+  the page or the service is down, the Windows client waits; the person uses a thin client or, while that is allowed, a browser.
+- Record who it is for: the device is named `wc-` and eight characters, which name neither the PC nor the person. A leaver's
+  device can be found only from this record.
+
 ### B. With the typed code (the fallback)
 
 1. Check the move or the new PC is expected, as in A1.
@@ -72,7 +89,8 @@ account (not the built-in Administrator), and the presence rule of an approval (
 1. **The service's Headscale user:** `docker exec <headscale container> headscale users create thinclient-approvals`.
    It owns no device and the access policy gives it no rights; an approved device is owned by `tagged-devices` once
    tagged.
-2. **The service's files:** copy `integrations/headscale/thinclient_approval.py` to `/opt/headscale/`, and
+2. **The service's files:** copy `integrations/headscale/thinclient_approval.py` and `desktopclient_approval.py` (Windows
+   clients, P198) to `/opt/headscale/`, side by side, and
    `integrations/headscale/systemd/headscale-thinclient-approval.service` to `/etc/systemd/system/`.
 3. **The Headscale key, written straight into a root-only file, never shown:**
    `install -d -m 700 /etc/headscale-thinclient-approval`, then

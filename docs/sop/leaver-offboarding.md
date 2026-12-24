@@ -59,6 +59,9 @@ told where that is possible; steps 2 and 3 first.
    service makes the app purge itself. Remove their computers from the allowed list when computer binding exists.
    Where phones join the private network (P241, once switched on): open **Devices** and check that no phone node
    names the person (the server removes them when the user is disabled; remove any that is left).
+   **Windows clients (P198, when in use):** remove each of the person's devices (`wc-...`, from the approval record) as in
+   [the private network's devices](private-network-devices.md). Disabling the user does not do it, and neither does
+   removing the program from the PC.
 8. **Face data (P95, when in use):** it is deleted **automatically when the employee's status is set to Left**
    (resignation or termination), and only then: nobody removes a face by hand, HR and the admin included (owner,
    1 December 2026: "there's no removing a face. It happens only upon resignation or termination"; P159). Inactive
@@ -91,6 +94,7 @@ The same rule applies when a single item is restored for someone other than its 
 - ERP user disabled; no site membership; no workers or approvals still pointing at them.
 - No shared mailbox or send-as right.
 - Where phones join the private network (P241): no phone node in Devices names the person.
+- Windows clients (P198): every device on the person's approval record is gone from Devices.
 - The manager knows the deletion date of the personal files; the legal hold is ticked if there is one.
 - On day 90: the personal files are deleted (unless held).
 

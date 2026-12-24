@@ -1,0 +1,103 @@
+# The Windows client: the signing key, and making, signing and publishing a version
+
+**Status:** draft, applies when built (P198; tried with a stand-in app and test keys only) · **Owner of this SOP:**
+operator · **Last reviewed:** 24 December 2026
+
+## Purpose
+
+Every PC takes an update only when its list is signed with our key. Whoever holds the key can give all PCs a program; when
+the key is lost and there is no spare, no PC takes an update any more and each needs the setup file again. A list that is
+not signed again in time stops updates quietly.
+
+The thin clients' signing key has its own steps ([thin-client image](thin-client-image.md)). These are two different keys:
+never use one for the other.
+
+## Who
+
+The operator makes, keeps and uses the key. The owner says "go" to each release and to every change of the key.
+
+## When
+
+- **A:** once, before the first package; when a key is lost or may have been seen by someone; when the operator leaves.
+- **B:** each release: a new browser engine, a fix, a changed setting.
+- **C:** every 45 days at the latest without a release (the list counts for 60).
+
+## Steps
+
+The commands are explained in the [updater's README](../../integrations/desktop-client/update/README.md). `pack` is built
+from `integrations/desktop-client/update/cmd/pack`.
+
+### A. The key and its spare
+
+1. On the operator's computer, outside every Git checkout: `pack keygen --out <folder 1>` and `pack keygen --out <folder 2>`.
+   Each writes `wc-update.pem` and prints one line with the public half. The tool refuses a folder inside a checkout.
+2. Put the first private key in the operator's protected place for signing keys, and the **spare in another place** that is not
+   opened for a release (the owner's password manager or the offline copy). Delete both working folders. Never by mail or chat.
+3. Put the public halves in the deployment profile: the first as `update_key`, the second as `update_key_spare`. They are not
+   secret.
+4. **Try the spare once a year:** sign a list with it into an empty folder, and do not publish it.
+
+**The first key is lost.** Every PC also takes the spare's signature. Make a new spare (A1). Set `update_key` to the old spare's
+public half and `update_key_spare` to the new one's. Release a version with these settings, signed with the old spare (B).
+
+**A key may have been seen by someone.**
+1. Tell the owner at once. Check who can write to the place where the updates are published, and lock it: the key alone is
+   not enough to reach the PCs.
+2. Make two new keys if you cannot be sure which was seen; otherwise one.
+3. Release a version whose settings no longer name the seen key, signed with the key that is still safe, and with
+   `--too-old-after` in a few days. A PC stops trusting the seen key only when it runs that version.
+4. If a foreign list was published: compare its `serial`. PCs refuse a lower one than they have seen, so sign ours with a higher
+   `--serial`. Its version must be higher too.
+5. Follow [secret exposure](secret-exposure-and-rotation.md).
+
+### B. A release
+
+1. **Checks before:** the advisories of CEF, Chromium, Go, the Tailscale library and `golang.org/x/sys`
+   ([advisories](security-advisories-and-adoption.md)). The first staff release needs CEF with Chromium 156.0.8078.159 or later.
+   To change CEF: `integrations/desktop-client/app/cef.lock.json`, with the publisher's checksum, by pull request.
+2. The checks on GitHub are green for the commit: "Windows client", "Windows client, install and update", "Windows client
+   node". Download the app's package from that run.
+3. Choose the version: always higher than the last (`1.2.3`; two to four numbers).
+4. `build.ps1 -App <package> -Config <private profile>\config.json -Version 1.2.3 -Out <empty folder> -Key <key file>`.
+   Without `-Key` nothing is signed; sign later with `pack sign`. A key that does not fit the settings is refused.
+   Use `-TooOldAfter <date>` only when old versions must stop: people then cannot work until they update.
+5. `pack check --setup setup-1.2.3.exe`: reads the setup file as a PC would.
+6. **Test first:** publish to the test place, and update a test PC from the version staff have now. Sign in, print, download,
+   LocalSend, Close, Quit, restart. The owner says "go".
+7. **Publish in this order:** `wc-1.2.3.zip` first; check from outside that it downloads and its size fits; **`updates.list`
+   last.** The other way round, PCs are told of a package that is not there (`package_missing`).
+8. Put `setup-1.2.3.exe` and its SHA-256 where installers get them ([installing](windows-client-install.md)).
+9. Keep the last two packages in the published place and every package in the release archive.
+
+PCs look every 4 hours. The person is told and restarts when it suits them; otherwise the update is finished at the next start.
+
+### C. Signing the list again
+
+`pack sign --package wc-<the published version>.zip --key <key file> --out <folder>`, then publish `updates.list` only. If
+the published list had a `--too-old-after` date, give it again: a new list without it lets old versions go on. Put the next
+date in the operator's calendar: 45 days from now.
+
+## Checks
+
+- A test PC's `update.log` shows no `list_` code; its installed version is the new one.
+- From outside, `updates.list` and the package answer with `https` and without a redirect to another host.
+- No key is in a checkout, in Downloads or in the release folder.
+
+## Record
+
+The release record: version, commit, CEF and Chromium version, SHA-256 of package and setup file, which key signed (first or
+spare, never the key), the list's serial and end date, the advisories checked, the test PC's result, the previous version.
+
+## When it goes wrong
+
+- **`list_expired`** in the PCs' logs: section C. The program goes on working; it only gets no updates.
+- **A new version does not start:** the PC goes back to the previous one by itself after two starts. Release a higher version;
+  the failed one is not offered again.
+- **A bad version starts but works badly:** there is no way back by the list, which never offers a lower version. Build the
+  previous code with a higher version number and release that.
+- **`list_serial`:** the list is older than one the PC has seen. Sign again; check the signing computer's clock.
+- **`list_not_yet`:** the PC's clock is wrong.
+
+## Private companion
+
+Where the keys and the spare lie, the publishing place and who can write to it, the archive, the calendar entry.
