@@ -79,13 +79,12 @@ def get_context(context):
     # Cameras (P87): only on sites with camera settings, only for people who may watch.
     from erpnext_drive_integrations.cameras import desk as cameras_desk
     apps.extend(cameras_desk.entries())
-    # Devices (P196): the private network's devices, only on sites with its settings, only for administrators.
-    from erpnext_drive_integrations.private_network import desk as devices_desk
-    apps.extend(devices_desk.entries())
-    # Admin (P196): the administrator's first page (a gear), only for administrators of the alert inbox.
+    # Admin (P196) with its tabs (P369 step 1): Admin, Alerts, Devices (P196) and Thin clients (the waiting thin clients
+    # of P234, the session log of P236, LocalSend transfers of P311), each tab for those its page lets in; the icon
+    # shows when the person may open at least one tab.
     from erpnext_drive_integrations.admin_board import desk as admin_desk
     apps.extend(admin_desk.entries())
-    # P236: the thin clients' session log, only for its readers (System Manager and the roles the admin named).
+    # P374: the thin clients' Web sites, only for System Manager.
     from erpnext_drive_integrations.thinclient_sessions import desk as sessions_desk
     apps.extend(sessions_desk.entries())
     # P189: each application only for the roles the admin named in Desk App Access (no row: everyone).
@@ -117,6 +116,9 @@ def get_context(context):
     # changes something, so it carries this session's CSRF token.
     from frappe.sessions import get_csrf_token
     context.thinclient_sessions = {'user': frappe.session.user, 'csrf': get_csrf_token()}
+    # P369 step 1: "Open in its own window" (PCs) opens this page again with ?own_window=1 and the file after the #: the
+    # Desk then shows only Drive's page for that file, without the Desk bar, the tab row or the Inbox.
+    context.own_window = frappe.form_dict.get('own_window') == '1'
     # About (P111): our application under the name the business system installs it, with the version it carries.
     import erpnext_drive_integrations as ours
     context.app_name = 'erpnext_drive_integrations'
