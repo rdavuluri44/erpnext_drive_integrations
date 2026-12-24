@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -77,6 +78,24 @@ func aliasFor(user string) string {
 		return ""
 	}
 	return "LS_" + local[:min(len(local), 40)]
+}
+
+// peerAlias: the name a device gives itself, which never brings a tick of its own: symbols and invisible characters go, by
+// the same rule as the Desk's and the ERP's (thinclient_sessions/localsend.py, alias_shown). "LS_?" when nothing is left.
+func peerAlias(alias string) string {
+	if cleanText(alias, 64) == "" {
+		return ""
+	}
+	alias = cleanText(strings.Map(func(r rune) rune {
+		if unicode.In(r, unicode.So, unicode.Cf) || r == '\u221a' || r == '\ufe0f' {
+			return -1
+		}
+		return r
+	}, alias), 64)
+	if alias == "" {
+		return "LS_?"
+	}
+	return alias
 }
 
 func noControl(s string) string {
@@ -170,7 +189,8 @@ func cleanInfo(raw json.RawMessage) (peerInfo, bool) {
 		return peerInfo{}, false
 	}
 	text := func(key string, limit int) string { s, _ := m[key].(string); return cleanText(s, limit) }
-	p := peerInfo{alias: text("alias", 64), fingerprint: text("fingerprint", 128), deviceType: text("deviceType", 16),
+	alias, _ := m["alias"].(string)
+	p := peerInfo{alias: peerAlias(alias), fingerprint: text("fingerprint", 128), deviceType: text("deviceType", 16),
 		deviceModel: text("deviceModel", 64), fullName: cleanFullName(text("fullName", 80)), port: lsPort}
 	if p.alias == "" || p.fingerprint == "" {
 		return peerInfo{}, false

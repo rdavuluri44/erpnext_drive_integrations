@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
@@ -48,8 +49,10 @@ const (
 	connectionIdle  = 30 * time.Second
 )
 
-// The tags an administrator's approval gives (integrations/headscale); a device cannot give itself one.
-var ourTags = []string{"tag:desktopclient", "tag:thinclient"}
+// The tags an administrator's approval gives (integrations/headscale); a device cannot give itself one. A Windows client
+// is one of our devices, but the PC is in its user's hands: what it says of itself is never shown as checked. A thin
+// client runs our own system from our own image, so the name it gives is.
+const tagWindows, tagThin = "tag:desktopclient", "tag:thinclient"
 
 type lsPeer struct {
 	peerInfo
@@ -80,6 +83,8 @@ type report struct {
 	PeerName    string `json:"peer_full_name"`
 	DrivePath   string `json:"drive_path"`
 	DriveLink   string `json:"drive_link"`
+	// Attempt: another device's offer that came to nothing. For the outbox only, never sent: these never push out the rest.
+	Attempt bool `json:"attempt,omitempty"`
 	// Whose it is: filled in by the outbox.
 	Ticket string `json:"ticket"`
 	User   string `json:"user"`
@@ -129,14 +134,14 @@ type localSend struct {
 	port   int    // where the other devices reach us
 	dial   dialFunc
 	save   func(name string, data []byte) (string, error)
-	record func(report)
+	record func(report) // called with mu held, so it only takes note, in memory: it never waits for a disk
 	now    func() time.Time
 
 	mu       sync.Mutex
 	user     string // the signed-in person's sign-in name; never sent to another device
 	alias    string // LS_ and its first part; "" for nobody: everything is refused
 	fullName string
-	ours     map[string]bool // the addresses of our own devices on the private network
+	ours     map[string]string // the addresses of our own devices on the private network, and each one's tag
 	peers    map[string]*lsPeer
 	offer    *lsOffer
 	session  *lsSession
@@ -151,7 +156,7 @@ type localSend struct {
 
 func newLocalSend(cert tls.Certificate, dial dialFunc, save func(string, []byte) (string, error), record func(report)) *localSend {
 	l := &localSend{set: lsDefaults, cert: cert, port: lsPort, print: sha256Hex(cert.Certificate[0]), dial: dial, save: save, record: record, now: time.Now,
-		ours: map[string]bool{}, rate: map[string][]time.Time{}, refused: map[string][]time.Time{}, skipped: map[string]int{}, refresh: make(chan struct{}, 1)}
+		ours: map[string]string{}, rate: map[string][]time.Time{}, refused: map[string][]time.Time{}, skipped: map[string]int{}, refresh: make(chan struct{}, 1)}
 	l.forget()
 	return l
 }
@@ -166,14 +171,23 @@ func randomHex(n int) string { b := make([]byte, n); rand.Read(b); return hex.En
 func same(a, b string) bool { return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }
 
 // ourDevices: from the node's status, the addresses of our own devices, and those online now (one address each).
-func ourDevices(st *ipnstate.Status) (ours map[string]bool, online []string) {
-	ours = map[string]bool{}
+func ourDevices(st *ipnstate.Status) (ours map[string]string, online []string) {
+	ours = map[string]string{}
 	for _, p := range st.Peer {
-		if p.Tags == nil || !slices.ContainsFunc(ourTags, func(t string) bool { return slices.Contains(p.Tags.AsSlice(), t) }) {
+		if p.Tags == nil {
+			continue
+		}
+		kind := ""
+		for _, t := range []string{tagThin, tagWindows} { // with both tags it counts as a Windows client
+			if slices.Contains(p.Tags.AsSlice(), t) {
+				kind = t
+			}
+		}
+		if kind == "" {
 			continue
 		}
 		for i, ip := range p.TailscaleIPs {
-			ours[ip.String()] = true
+			ours[ip.String()] = kind
 			if i == 0 && p.Online {
 				online = append(online, ip.String())
 			}
@@ -182,10 +196,22 @@ func ourDevices(st *ipnstate.Status) (ours map[string]bool, online []string) {
 	return ours, online
 }
 
-func (l *localSend) setOurs(ours map[string]bool) {
+func (l *localSend) setOurs(ours map[string]string) {
 	l.mu.Lock()
 	l.ours = ours
 	l.mu.Unlock()
+}
+
+// vouched: what this device says of its person may be shown as checked.
+func (l *localSend) vouched(address string) bool { return l.ours[address] == tagThin }
+
+// known is a device's description of itself, less what it is not believed: a Windows client keeps its LocalSend name, but no
+// full name, and what kind of device it is comes from its tag.
+func (l *localSend) known(p peerInfo, address string) peerInfo {
+	if !l.vouched(address) {
+		p.fullName, p.deviceType, p.deviceModel = "", "desktop", lsDeviceModel
+	}
+	return p
 }
 
 // begin: a person is signed in. Whoever was there before is forgotten first.
@@ -231,11 +257,22 @@ func (l *localSend) active() bool { l.mu.Lock(); defer l.mu.Unlock(); return l.a
 // ---------- the record ----------
 
 func (l *localSend) partner(address, print, alias string) partner {
-	p := partner{alias: cleanText(alias, 80), address: address, fingerprint: print, verified: l.ours[address]}
+	p := partner{alias: cleanText(alias, 80), address: address, fingerprint: print, verified: l.vouched(address)}
 	if row := l.peers[print+"@"+address]; row != nil && p.verified {
 		p.fullName = row.fullName
 	}
 	return p
+}
+
+// attempt records an offer that came to nothing without the person here: one record, however many files it names.
+func (l *localSend) attempt(o *lsOffer, result, detail string) {
+	if n := len(o.files); n > 1 {
+		detail += fmt.Sprintf("; %d files offered, the first is named", n)
+	}
+	from := l.partner(o.address, o.info.fingerprint, o.info.alias)
+	l.record(report{ID: randomHex(16), At: l.now().Unix(), Direction: "received", Result: result, FileName: o.files[0].name, FileSize: o.total,
+		Detail: cleanText(detail, 200), PeerAlias: from.alias, PeerAddress: from.address, PeerPrint: from.fingerprint, PeerOurs: from.verified,
+		PeerName: from.fullName, Attempt: true})
 }
 
 func (l *localSend) report(direction, result, name string, size int64, sum string, p partner, detail string) {
@@ -268,11 +305,11 @@ func recent(times []time.Time, now time.Time) []time.Time {
 	return slices.DeleteFunc(times, func(t time.Time) bool { return now.Sub(t) >= time.Minute })
 }
 
-// reportRefused: an offer refused before the person was asked is recorded too, each file of it, at most refusedPerMin
-// offers a minute from one address; the rest are counted, and the count goes into that address's next record.
+// reportRefused: an offer refused before the person was asked is recorded too: one record, however many files it names, at
+// most refusedPerMin a minute from one address; the rest are counted, and the count goes into that address's next
+// record. What the sender wrote is read outside the lock, and over the limit not at all.
 func (l *localSend) reportRefused(why *refusal, raw []byte, address string) {
 	l.mu.Lock()
-	defer l.mu.Unlock()
 	var result, detail string
 	switch {
 	case why.code == "off" && l.alias == "":
@@ -288,8 +325,24 @@ func (l *localSend) reportRefused(why *refusal, raw []byte, address string) {
 	case why.code == "busy":
 		result, detail = "refused-busy", "another transfer under way"
 	default:
+		l.mu.Unlock()
 		return
 	}
+	now := l.now()
+	times := recent(l.refused[address], now)
+	over := len(times) >= refusedPerMin
+	if over {
+		l.skipped[address]++
+		l.unheard++
+	} else {
+		times = append(times, now)
+	}
+	l.refused[address] = times
+	l.mu.Unlock()
+	if over {
+		return
+	}
+
 	var body struct {
 		Info  json.RawMessage `json:"info"`
 		Files map[string]struct {
@@ -300,29 +353,22 @@ func (l *localSend) reportRefused(why *refusal, raw []byte, address string) {
 	if json.Unmarshal(raw, &body) != nil || len(body.Files) == 0 {
 		return
 	}
-	now := l.now()
-	times := recent(l.refused[address], now)
-	if len(times) >= refusedPerMin {
-		l.refused[address] = times
-		l.skipped[address]++
-		l.unheard++
-		return
+	info, _ := cleanInfo(body.Info)
+	o := &lsOffer{address: address}
+	for _, key := range slices.Sorted(maps.Keys(body.Files)) {
+		name, _ := body.Files[key].FileName.(string)
+		size, _ := body.Files[key].Size.(float64)
+		o.files = append(o.files, lsFile{name: safeFileName(name)})
+		o.total = min(o.total+int64(min(max(0, size), 100<<30)), 100<<30) // the sender's word; the ERP takes no larger number
 	}
-	l.refused[address] = append(times, now)
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	if n := l.skipped[address]; n > 0 {
 		detail += fmt.Sprintf("; %d more refused from this address were not recorded", n)
 		delete(l.skipped, address)
 	}
-	info, _ := cleanInfo(body.Info)
-	from, n := l.partner(address, info.fingerprint, info.alias), 0
-	for _, f := range body.Files {
-		if n++; n > lsFilesMax {
-			return
-		}
-		name, _ := f.FileName.(string)
-		size, _ := f.Size.(float64)
-		l.report("received", result, safeFileName(name), max(0, int64(size)), "", from, detail)
-	}
+	o.info = l.known(info, address)
+	l.attempt(o, result, detail)
 }
 
 // counted: false when this address asked too often in the last minute.
@@ -344,17 +390,17 @@ func (l *localSend) info() map[string]any {
 		"fingerprint": l.print, "port": l.port, "protocol": "https", "download": false}
 }
 
-// infoFor: our own devices also get the signed-in person's full name.
+// infoFor: a thin client also gets the signed-in person's full name. A Windows client does not: it would not show it.
 func (l *localSend) infoFor(address string) map[string]any {
 	info := l.info()
-	if l.fullName != "" && l.ours[address] {
+	if l.fullName != "" && l.vouched(address) {
 		info["fullName"] = l.fullName
 	}
 	return info
 }
 
 func (l *localSend) notePeer(p peerInfo, address string) {
-	if p.fingerprint == l.print || !l.ours[address] {
+	if p.fingerprint == l.print || l.ours[address] == "" {
 		return
 	}
 	for key, old := range l.peers { // one device, one address: a new certificate replaces the old row
@@ -362,13 +408,13 @@ func (l *localSend) notePeer(p peerInfo, address string) {
 			delete(l.peers, key)
 		}
 	}
-	l.peers[p.fingerprint+"@"+address] = &lsPeer{p, address, l.now()}
+	l.peers[p.fingerprint+"@"+address] = &lsPeer{l.known(p, address), address, l.now()}
 }
 
 func (l *localSend) register(raw []byte, address string) (map[string]any, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.alias == "" || !l.ours[address] {
+	if l.alias == "" || l.ours[address] == "" {
 		return nil, refuse(403, "off", "")
 	}
 	if !l.counted(address) {
@@ -414,9 +460,9 @@ func (l *localSend) prepareUpload(ctx context.Context, raw []byte, address strin
 		case "decline":
 			l.reportOffer(o, "declined", "declined by the person")
 		case "cancel":
-			l.reportOffer(o, "cancelled", "the sender cancelled")
+			l.attempt(o, "cancelled", "the sender cancelled")
 		case "":
-			l.reportOffer(o, "declined", "no answer in 60 seconds")
+			l.attempt(o, "declined", "no answer in 60 seconds")
 		}
 		return nil, refuse(403, "declined", "the person did not accept")
 	}
@@ -431,19 +477,27 @@ func (l *localSend) prepareUpload(ctx context.Context, raw []byte, address strin
 }
 
 func (l *localSend) newOffer(raw []byte, address string) (*lsOffer, error) {
+	off := func() bool { return l.alias == "" || !l.set.Receive || l.ours[address] == "" }
 	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.alias == "" || !l.set.Receive || !l.ours[address] {
+	closed, person, rules := off(), l.user, l.set
+	often := !closed && !l.counted(address)
+	l.mu.Unlock()
+	if closed {
 		return nil, refuse(403, "off", "not taking files")
 	}
-	if !l.counted(address) {
+	if often {
 		return nil, refuse(429, "too-many", "")
 	}
-	info, files, err := parsePrepare(raw, l.set)
+	info, files, err := parsePrepare(raw, rules) // outside the lock: how long it takes is the sender's choice
 	if err != nil {
 		return nil, err
 	}
-	o := &lsOffer{id: randomHex(8), info: info, address: address, files: files, created: l.now(), answer: make(chan string, 1), alias: l.alias}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if off() || l.user != person { // signed out meanwhile
+		return nil, refuse(403, "off", "not taking files")
+	}
+	o := &lsOffer{id: randomHex(8), info: l.known(info, address), address: address, files: files, created: l.now(), answer: make(chan string, 1), alias: l.alias}
 	for _, f := range files {
 		o.total += f.size
 	}
@@ -587,7 +641,7 @@ func (l *localSend) peerHandler() http.Handler {
 		switch r.Method + " " + r.URL.Path {
 		case "GET " + lsBase + "info":
 			l.mu.Lock()
-			if l.alias == "" || !l.ours[address] {
+			if l.alias == "" || l.ours[address] == "" {
 				err = refuse(403, "off", "")
 			} else {
 				info := l.infoFor(address)
@@ -684,14 +738,14 @@ func (l *localSend) status() map[string]any {
 			files = append(files, map[string]any{"name": f.name, "size": f.size, "type": f.mime})
 		}
 		full := ""
-		if l.ours[o.address] {
+		if l.vouched(o.address) {
 			if full = o.info.fullName; full == "" {
 				full = l.partner(o.address, o.info.fingerprint, "").fullName
 			}
 		}
 		incoming = append(incoming, map[string]any{"id": o.id, "files": files, "total": o.total,
 			"from":       map[string]any{"alias": o.info.alias, "fingerprint": o.info.fingerprint, "address": o.address, "device_type": o.info.deviceType},
-			"expires_in": max(0, int(o.created.Add(offerWait).Sub(l.now()).Seconds())), "verified": l.ours[o.address], "full_name": full})
+			"expires_in": max(0, int(o.created.Add(offerWait).Sub(l.now()).Seconds())), "verified": l.vouched(o.address), "full_name": full})
 	}
 	return map[string]any{"available": true, "signed_in": l.alias != "", "alias": l.alias, "fingerprint": l.print, "receive": l.set.Receive,
 		"send": l.set.Send, "max_mb": l.set.MaxMB, "allowed_types": l.set.Types, "peers": "organization", "full_name": l.fullName, "incoming": incoming,
@@ -707,9 +761,10 @@ func (l *localSend) peerList() []map[string]any {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return rowsOf(l.peers, func(a, b *lsPeer) int { return b.seen.Compare(a.seen) }, func(p *lsPeer) map[string]any {
-		return map[string]any{"to": p.fingerprint + "@" + p.address, "alias": p.alias, "fingerprint": p.fingerprint, "address": p.address, "port": p.port,
-			"protocol": "https", "device_type": p.deviceType, "device_model": p.deviceModel, "source": "private-network", "verified": true,
-			"full_name": p.fullName, "seen": int(l.now().Sub(p.seen).Seconds())}
+		shown := l.known(p.peerInfo, p.address) // by its tag now
+		return map[string]any{"to": p.fingerprint + "@" + p.address, "alias": shown.alias, "fingerprint": p.fingerprint, "address": p.address, "port": p.port,
+			"protocol": "https", "device_type": shown.deviceType, "device_model": shown.deviceModel, "source": "private-network", "verified": l.vouched(p.address),
+			"full_name": shown.fullName, "seen": int(l.now().Sub(p.seen).Seconds())}
 	})
 }
 
@@ -799,12 +854,12 @@ func (l *localSend) canSend(to, name string, size int64) (lsPeer, error) {
 // resolve finds the device for `to`: a row's "to" (fingerprint@address), a fingerprint (the newest row with it), or the
 // address of one of our devices, with an optional port.
 func (l *localSend) resolve(to string) (lsPeer, error) {
-	if p := l.peers[to]; p != nil && l.ours[p.address] {
+	if p := l.peers[to]; p != nil && l.ours[p.address] != "" {
 		return *p, nil
 	}
 	var found *lsPeer
 	for _, p := range l.peers {
-		if p.fingerprint == to && l.ours[p.address] && (found == nil || p.seen.After(found.seen)) {
+		if p.fingerprint == to && l.ours[p.address] != "" && (found == nil || p.seen.After(found.seen)) {
 			found = p
 		}
 	}
@@ -818,7 +873,7 @@ func (l *localSend) resolve(to string) (lsPeer, error) {
 			address, port, err = both.Addr(), int(both.Port()), nil
 		}
 	}
-	if err != nil || !l.ours[address.String()] {
+	if err != nil || l.ours[address.String()] == "" {
 		return lsPeer{}, refuse(404, "unknown-peer", "no such device")
 	}
 	return lsPeer{peerInfo: peerInfo{alias: address.String(), port: port}, address: address.String()}, nil
@@ -952,7 +1007,7 @@ func (l *localSend) ask(ctx context.Context, address string, port int) (lsPeer, 
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.notePeer(info, address)
-	return lsPeer{info, address, l.now()}, nil
+	return lsPeer{l.known(info, address), address, l.now()}, nil
 }
 
 // call sends one request to a device, over the private network only, and gives its status, answer and certificate's
@@ -1031,7 +1086,7 @@ func (l *localSend) tick() {
 		}
 	}
 	for key, p := range l.peers {
-		if now.Sub(p.seen) > peerFor || !l.ours[p.address] {
+		if now.Sub(p.seen) > peerFor || l.ours[p.address] == "" {
 			delete(l.peers, key)
 		}
 	}

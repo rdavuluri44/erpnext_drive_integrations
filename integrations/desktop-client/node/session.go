@@ -33,7 +33,9 @@ import (
 const (
 	reportMethod = "/api/method/erpnext_drive_integrations.thinclient_sessions.localsend_api.report"
 
-	reportsMax = 2000 // the oldest go first
+	reportsMax = 2000 // the oldest go first, others' failed offers before anything else
+	attemptMax = 200  // others' failed offers that wait, in all
+	attemptOne = 40   // and from one address
 	reportDays = 30
 	erpWait    = 10 * time.Second
 )
@@ -62,20 +64,41 @@ type outbox struct {
 	Reports  []report     `json:"reports"` // one without a ticket waits for its person's next
 	failures int
 	nextTry  time.Time
+	changed  bool
+
+	saving sync.Mutex    // one save at a time; never waited for with mu held
+	soon   chan struct{} // there is something to save and send
 }
 
 const outboxKey, certKey, keyKey = "outbox", "certificate", "key"
 
 func openOutbox(store *sealed, device, origin string, post func(string, []byte) (int, []byte, error)) *outbox {
-	o := &outbox{store: store, device: device, origin: origin, post: post, now: time.Now, nextID: randomHex(16)}
+	o := &outbox{store: store, device: device, origin: origin, post: post, now: time.Now, nextID: randomHex(16), soon: make(chan struct{}, 1)}
 	if raw, err := store.ReadState(outboxKey); err == nil {
 		json.Unmarshal(raw, o)
 	}
 	return o
 }
 
-func (o *outbox) keep() {
-	if raw, err := json.Marshal(o); err == nil {
+// touch: there is something new. With mu held.
+func (o *outbox) touch() { o.changed = true; poke(o.soon) }
+
+// save writes what changed since the last time, once, however much it was. Sealing and writing the file hold up nobody:
+// mu is held only while the records are copied.
+func (o *outbox) save() {
+	o.saving.Lock()
+	defer o.saving.Unlock()
+	o.mu.Lock()
+	changed, copied := o.changed, outbox{}
+	if changed {
+		copied.Reports = slices.Clone(o.Reports)
+	}
+	o.changed = false
+	o.mu.Unlock()
+	if !changed {
+		return
+	}
+	if raw, err := json.Marshal(&copied); err == nil {
 		o.store.WriteState(outboxKey, raw) // a full disk loses the record of a transfer, never the transfer
 	}
 }
@@ -119,7 +142,7 @@ func (o *outbox) begin(id, ticket, profile, user string) (map[string]any, error)
 		}
 	}
 	o.nextID, o.nextTry, o.failures = randomHex(16), time.Time{}, 0
-	o.keep()
+	o.touch()
 	return answer, nil
 }
 
@@ -134,7 +157,7 @@ func (o *outbox) end(reason string) (bool, error) {
 	return ended, nil
 }
 
-// add takes a finished transfer of the person signed in. Without one there is nobody to name.
+// add takes note of a finished transfer of the person signed in; save writes it. Without one there is nobody to name.
 func (o *outbox) add(r report) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -143,10 +166,33 @@ func (o *outbox) add(r report) {
 	}
 	r.Ticket, r.User, r.Device = o.open.ticket, o.open.user, o.device
 	o.Reports = append(o.Reports, r)
-	if extra := len(o.Reports) - reportsMax; extra > 0 {
-		o.Reports = o.Reports[extra:]
+	attempt := func(x report) bool { return x.Attempt }
+	if r.Attempt {
+		o.keepNewest(attemptOne, func(x report) bool { return x.Attempt && x.PeerAddress == r.PeerAddress })
+		o.keepNewest(attemptMax, attempt)
 	}
-	o.keep()
+	o.dropOldest(len(o.Reports)-reportsMax, attempt)
+	o.dropOldest(len(o.Reports)-reportsMax, func(report) bool { return true })
+	o.touch()
+}
+
+func (o *outbox) keepNewest(n int, which func(report) bool) {
+	for _, r := range o.Reports {
+		if which(r) {
+			n--
+		}
+	}
+	o.dropOldest(-n, which)
+}
+
+func (o *outbox) dropOldest(n int, which func(report) bool) {
+	o.Reports = slices.DeleteFunc(o.Reports, func(r report) bool {
+		if n <= 0 || !which(r) {
+			return false
+		}
+		n--
+		return true
+	})
 }
 
 // What becomes of a record that was sent.
@@ -160,12 +206,13 @@ const (
 
 // tick sends what waits, in order, until the ERP does not answer. Called by one goroutine.
 func (o *outbox) tick() {
+	defer o.save()
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	cutoff, before := o.now().AddDate(0, 0, -reportDays).Unix(), len(o.Reports)
 	o.Reports = slices.DeleteFunc(o.Reports, func(r report) bool { return r.At < cutoff })
 	if len(o.Reports) != before {
-		o.keep()
+		o.changed = true
 	}
 	for !o.now().Before(o.nextTry) {
 		i := slices.IndexFunc(o.Reports, func(r report) bool { return r.Ticket != "" })
@@ -190,11 +237,12 @@ func (o *outbox) tick() {
 		} else if o.Reports[i].Ticket == r.Ticket { // else a new one came while this was on its way
 			o.Reports[i].Ticket = ""
 		}
-		o.keep()
+		o.changed = true
 	}
 }
 
 func (o *outbox) deliver(r report) outcome {
+	r.Attempt = false // ours only
 	raw, err := json.Marshal(r)
 	if err != nil {
 		return taken

@@ -73,7 +73,8 @@ the app puts no mark in its User-Agent.
 `sign_in`, `bluetooth_settings`, `update_now`, `retry`, `close`, `allow`, `decline`, `end_support`, `keep_working`,
 `close_anyway`. Pages: `start`, `approval`, `signin-failed`, `no-bluetooth`, `offline`, `too-old`, `not-set-up`,
 `support-ask`, `support-bar`, `unsaved`. `support-ask` and
-`support-bar` read `name`; `no-bluetooth` reads the codes `off` and `none`; `too-old` reads `working` and `failed`. If the engine itself cannot start, the app shows Windows' own message box.
+`support-bar` read `name`; `no-bluetooth` reads the codes `off` and `none`; `too-old` reads `working` and `failed`. The page
+`download` (the strip at the bottom) reads `saved` and `failed` and has the actions `open_file` and `show_file`. If the engine itself cannot start, the app shows Windows' own message box.
 
 ## 5. App and updater
 

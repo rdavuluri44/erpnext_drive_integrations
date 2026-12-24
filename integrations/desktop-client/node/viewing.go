@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -59,9 +60,16 @@ const supportRecordFile, supportRecordLines = "support-record.jsonl", 1000
 type supportRecord struct {
 	mu   sync.Mutex
 	path string
+	last map[string]time.Time // when a refused caller was last recorded, by address
 }
 
-// add puts one line at the end and drops the oldest over the limit. The file is replaced whole, so a crash leaves the
+// refusedEvery: a device that is refused again and again is recorded once in this time.
+const refusedEvery = time.Minute
+
+func refusedLine(line []byte) bool { return bytes.Contains(line, []byte(`"answer":"refused`)) }
+
+// add puts one line at the end and drops the oldest over the limit, refused callers first: a device that may not look
+// cannot push out the record of who did. The file is replaced whole, so a crash leaves the
 // old one or the new one.
 func (r *supportRecord) add(e support.Entry) {
 	line, err := json.Marshal(e)
@@ -70,6 +78,15 @@ func (r *supportRecord) add(e support.Entry) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if refusedLine(line) {
+		if at, ok := r.last[e.Address]; ok && e.Time.Sub(at) < refusedEvery {
+			return
+		}
+		if r.last == nil || len(r.last) > 1000 {
+			r.last = map[string]time.Time{}
+		}
+		r.last[e.Address] = e.Time
+	}
 	old, err := os.ReadFile(r.path)
 	if err != nil && !os.IsNotExist(err) {
 		return // in use elsewhere: never replaced by a shorter one
@@ -81,9 +98,15 @@ func (r *supportRecord) add(e support.Entry) {
 		lines = lines[:last]
 	}
 	lines = append(lines, append(line, '\n'))
-	if len(lines) > supportRecordLines {
-		lines = lines[len(lines)-supportRecordLines:]
-	}
+	extra := len(lines) - supportRecordLines
+	lines = slices.DeleteFunc(lines, func(l []byte) bool {
+		if extra <= 0 || !refusedLine(l) {
+			return false
+		}
+		extra--
+		return true
+	})
+	lines = lines[max(0, extra):]
 	tmp := r.path + ".new"
 	if os.WriteFile(tmp, bytes.Join(lines, nil), 0600) == nil {
 		os.Rename(tmp, r.path)

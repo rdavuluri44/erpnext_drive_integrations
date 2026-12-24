@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -422,7 +423,7 @@ func localSendOverTheNetwork(t *testing.T, c *child, control *testcontrol.Server
 	}
 	theirs, theirDir := &reports{}, t.TempDir()
 	peer := newLocalSend(cert, dial, func(name string, data []byte) (string, error) { return saveDownload(theirDir, name, data) }, theirs.add)
-	peer.setOurs(map[string]bool{me: true})
+	peer.setOurs(map[string]string{me: tagWindows})
 	peer.begin("ravi@example.test")
 	peer.setFullName("Ravi Kumar")
 	ln, err := other.Listen("tcp", ":"+strconv.Itoa(lsPort))
@@ -455,7 +456,7 @@ func localSendOverTheNetwork(t *testing.T, c *child, control *testcontrol.Server
 	until(t, "their prompt", func() bool {
 		in := peer.status()["incoming"].([]map[string]any)
 		if len(in) == 1 {
-			if in[0]["full_name"] != "Asha K" {
+			if in[0]["full_name"] != "" || in[0]["verified"] != false { // a Windows client's word is not checked
 				t.Error("their prompt:", in[0])
 			}
 			peer.answer(in[0]["id"].(string), true)
@@ -559,7 +560,17 @@ func supportOverTheNetwork(t *testing.T, c *child, control *testcontrol.Server, 
 		t.Fatal(m)
 	}
 	conn = dial()
+	before := id
 	id = c.next(t, "support_ask", "")["id"].(string)
+	// Allow for the question before this one, or for none, is not Allow for this one.
+	c.say(`{"t":"support_answer","id":"` + before + `","allow":true}`)
+	c.say(`{"t":"support_answer","allow":true}`)
+	conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	var late net.Error
+	if n, err := conn.Read(make([]byte, 1)); n != 0 || !errors.As(err, &late) || !late.Timeout() {
+		t.Fatal("another question's answer counted:", n, err)
+	}
+	conn.SetDeadline(time.Now().Add(30 * time.Second))
 	c.say(`{"t":"support_answer","id":"` + id + `","allow":true}`)
 	c.next(t, "support_started", "")
 	hello := make([]byte, 12)
@@ -586,6 +597,26 @@ func TestSupportRecordIsLimited(t *testing.T) {
 	lines := strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
 	if len(lines) != supportRecordLines || !strings.Contains(lines[0], `"answer":"5"`) || !strings.Contains(lines[len(lines)-1], `"answer":"1004"`) {
 		t.Fatal(len(lines), lines[0], lines[len(lines)-1])
+	}
+}
+
+// A device that may not look calls again and again: one line a minute, and it never pushes out who did look.
+func TestRefusedCallersDoNotFillTheSupportRecord(t *testing.T) {
+	r := &supportRecord{path: filepath.Join(t.TempDir(), supportRecordFile)}
+	now := time.Now()
+	r.add(support.Entry{Time: now, Address: "100.64.0.1", Answer: "accept"})
+	for i := range 50 {
+		r.add(support.Entry{Time: now.Add(time.Duration(i) * time.Second), Address: "100.64.0.9", Answer: "refused: not an administrator"})
+	}
+	if b, _ := os.ReadFile(r.path); strings.Count(string(b), "refused") != 1 {
+		t.Fatal(strings.Count(string(b), "refused"), "lines")
+	}
+	for i := range supportRecordLines + 5 {
+		r.add(support.Entry{Time: now, Address: "a" + strconv.Itoa(i), Answer: "refused: busy"})
+	}
+	b, _ := os.ReadFile(r.path)
+	if n := strings.Count(string(b), "\n"); n != supportRecordLines || !strings.Contains(string(b), `"answer":"accept"`) {
+		t.Fatal(n, "lines; the viewing still there:", strings.Contains(string(b), `"answer":"accept"`))
 	}
 }
 
