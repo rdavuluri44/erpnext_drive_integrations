@@ -1756,7 +1756,12 @@ the next image.
 | `rootfs/usr/local/sbin/thinclient-web-helper` (`/session/status`) | Marks the Desk's status call (`desk: true`) |
 | `rootfs/usr/local/lib/thinclient/tcpower.py` (`decide`, `busy`, `settings`) | The decision; the units and programs that write an update |
 | `rootfs/usr/local/sbin/thinclient-power` (+ `thinclient-power.service`) | Every two seconds: the monitor off (`output * power off`), the notice (`bar power mode overlay`), the power-off (`systemctl poweroff`, checked once more just before); `thinclient-power status` prints what it would do |
-| `rootfs/usr/local/lib/thinclient/tcpower-bar` | The notice's text, from `/run/thinclient/power-notice.json` |
+| `rootfs/usr/local/lib/thinclient/tcpower-bar` (`run`) | The notice's text, from `/run/thinclient/power-notice.json`; it ends quietly (exit 0) when swaybar, which reads it, goes away |
+
+When the kiosk restarts or sway reloads its bars, the old swaybar goes away and the bar's next line meets a closed pipe.
+Until 24 December 2026 that ended in a traceback in the journal at the flush (found 23 December 2026 in a desk VM, at
+the moment its kiosk started; the owner, 23 December 2026: "go" to putting it on the next thin-client update list). Now `tcpower-bar` stops quietly; nothing changes on the
+screen (the new sway starts its own bar).
 
 Its log lines ("no input for N min: monitor off", "monitor on again", "the PC turns off in N s ...", "nobody signed in
 and no input for N min: powering off") are in the support report (`thinclient-power` is one of its units). Tests:
@@ -2091,7 +2096,8 @@ laptop's `install.cmd` stopped at once on a note without "version".
 | `rootfs/etc/systemd/system/thinclient-tailnet.service` | After every join: a report, and SSH restarted on the new address |
 | `rootfs/usr/local/sbin/thinclient-ssh`, `rootfs/etc/systemd/system/thinclient-ssh.service`, `rootfs/etc/ssh/sshd_config.d/thinclient.conf` | sshd on the private-network address only, the nftables rule `inet thinclient_ssh`, the PC's own host keys; key only, root only, `LogLevel VERBOSE` |
 | `customize.sh` | `openssh-server`, `pciutils`, `dmidecode` in every image; `ssh.service`/`ssh.socket` masked; the build's host keys removed |
-| `rootfs/usr/local/sbin/tc-diag` | The bundle; sections `hardware`, `report`, `storage`, `disks`, `boot`, `journal`, `windows` |
+| `rootfs/usr/local/sbin/tc-diag` | The bundle; sections `hardware`, `report`, `storage`, `disks`, `boot`, `journal`, `windows`, `usb` (P309), `media` (the sound and camera devices, 24 December 2026). Every section has its title: `tc-diag` without sections stopped at `usb` with a `KeyError` on v1.13 and v1.14 (found 23 December 2026), fixed 24 December 2026 |
+| `rootfs/usr/local/lib/thinclient/tcmedia.py` (`devices_text`, `KERNEL_LINES`) | Which sound and camera devices the PC has (PCI multimedia class, USB audio and video interfaces), the driver that took each or "(none)", and what the kernel made of them (ALSA cards, video4linux cameras); read from sysfs only, no serial number. In the support report ("Sound and camera devices") and `tc-diag media`. For support only: nothing is shown on the PC's screen |
 | `rootfs/usr/local/lib/thinclient/tcsettings.py` (`admin`, `ADMIN_KEY`, `ADMIN_KEYS_FILE`, `admin_errors`), `thinclient.py`, `rootfs/usr/local/sbin/thinclient-settings` | The setting, its check, `/etc/thinclient/admin_authorized_keys`, a restart on change |
 | `integrations/headscale/policy.hujson` | `tag:admin -> tag:thinclient:22` |
 | `windows/install-thinclient.ps1` (`Note`, `Note-Pc`, `Set-Field`, `Start-Transcript`) | The installer's own notes; safe fields |
@@ -2114,6 +2120,9 @@ Tests: `tests/test_thinclient_admin_ssh.py`, `tests/test_thinclient_tailnet.py` 
 4. A node registered before P287 under the bare prefix: rename it on the control server.
 
 ## 14. The build VM: thin clients as build machines, for the admin only (P279)
+
+The build VM next to Windows (the installer's question, the mark `build-vm` on TC_DATA, below): **Replaced (owner, 23 December 2026; removed from the image in the update after v1.14):** see section 27, "A thin client alone, or Windows with our Windows client". This part is kept as the record of what was built; its code is at the tag `archive/tc-next-to-windows-20261223`. Since then the
+build VM is never offered next to Windows; on a PC that runs the thin client alone nothing changed.
 
 The owner, 16 December 2026: "i want the vm to run even in thinclient session ... this way the admin can make use of
 total fleet of thinclients for build purposes when needed"; then "set switchon as default. admin is the only person
@@ -2294,6 +2303,9 @@ Tests: `tests/test_thinclient_buildvm.py`, `tests/test_thinclient_builder_image.
 Written with AI assistance (Claude Code).
 
 ## 14. Several desks on one PC: each desk its own thin client in a VM (P281)
+
+Desks next to Windows (section 18.4, the stick's desk room in section 21.2, the desks' system in memory in section
+14.1): **Replaced (owner, 23 December 2026; removed from the image in the update after v1.14):** see section 27, "A thin client alone, or Windows with our Windows client". This part is kept as the record of what was built; its code is at the tag `archive/tc-next-to-windows-20261223`. Since then a PC next to Windows runs one desk.
 
 Owner, 16 December 2026: two people share one PC, each with their own monitor, keyboard and mouse; "can we run
 thinclient over kvm?"; "i suggest you get everything into one build one default image"; "we'll always have 8gb min. so
@@ -2788,7 +2800,7 @@ node name. Aim: each desk on its screen about 15 s after the PC's own start. Not
   18 December 2026), so that is the earliest point; the host service itself starts right after the start's mode is
   decided, not after any desktop. While the host screen starts, the host looks every 0.25 s (`SCREEN_TICK`) instead
   of every 2 s (`TICK`).
-- **Next to Windows, the desks' system is copied into memory from the host service's start**, in the background while
+- **(Replaced 23 December 2026: desks next to Windows removed; see section 27.) Next to Windows, the desks' system is copied into memory from the host service's start**, in the background while
   the host screen starts (`Host.system_early`), instead of when desk 1 starts. Only on a PC that is set up (no page of
   its own to show first). A failure is logged and desk 1's start tries again, as before; the copy is checked the same.
 - **A desk's first start, enrolment to node name.** A new desk gives itself a private network only when its first
@@ -2808,11 +2820,23 @@ node name. Aim: each desk on its screen about 15 s after the PC's own start. Not
 **Code**
 
 - `thinclient-settings`: `RESTART` (`kiosk`, `printers`, `tailnet` with `--no-block`), `FIRST`, `restart_order`,
-  `step`.
+  `step`. The kiosk with `try-restart` since 24 December 2026 (below).
 - `thinclient-host`: `SCREEN_TICK`, `Host.round` (`screen_wait`), `Host.loop`, `Host.system_early`.
 - `tchost.py`: `desk_cmdline`, `HOST_ONLY_KEYS`, `qemu_command` (unchanged here).
 - Tests: `tests/test_thinclient_settings.py` (`RestartOrder`), `tests/test_thinclient_host.py` (`DesksStartSooner`),
   `tests/test_thinclient_desks_1221.py` (`FasterStart`).
+
+**A settings change no longer restarts the desks (24 December 2026).** Found 23 December 2026 on a PC with desks: a
+signed settings change that touched the kiosk ("changed: kiosk") ended desk 1 (`thinclient-desk@1` exited with status
+1 and started again), and the open work in it. Cause, from the code (not checked on the PC): on a PC with desks the
+kiosk runs only until the desks are ready; then the host screen has `tty1` and the kiosk is stopped. The kiosk group's
+`systemctl restart thinclient-kiosk.service` started it again; systemd runs its `ExecCondition`
+(`thinclient-host kiosk-allowed`, which refuses on a host) with the kiosk's terminal settings (`TTYVHangup`,
+`TTYVTDisallocate` on `tty1`), and that hung up the host screen, whose windows are the desks. Now the kiosk group uses
+`systemctl --no-block try-restart thinclient-kiosk.service`: the kiosk restarts only while it runs (a PC without desks,
+a desk VM, a host still showing its own page), and under the host screen nothing restarts. The owner: "go" to putting it on the next thin-client update
+list (23 December 2026); the proposal there was "restart only the screen". Test: `tests/test_thinclient_settings.py`
+(`RestartOrder`, the run loop). Not checked on a real PC.
 - Not checked on a real PC yet: every time above. Found, not changed (it is the PC's own start, not the desks'): the
   kiosk waits for `thinclient-profile-ctl`, which waits for the network (`network-online.target`, at most 30 s), so a
   PC without a network shows its first page up to 30 s later.
@@ -3454,6 +3478,8 @@ texts were agreed by the owner on 20 December 2026 and are listed in section 18.
 
 ### 18.4 Desks next to Windows
 
+**Replaced (owner, 23 December 2026; removed from the image in the update after v1.14):** see section 27, "A thin client alone, or Windows with our Windows client". This part is kept as the record of what was built; its code is at the tag `archive/tc-next-to-windows-20261223`.
+
 - **Workflow:**
   - *Setting it up on a new PC (Windows):* `install.cmd` from the stick's installer drive asks, only on a PC that can
     run desks (4 processor cores, virtualization on, 8 GB of memory as sold; `Test-CanRunDesks`) and when the disk
@@ -3825,6 +3851,15 @@ Owner, 20 December 2026: "ALL GOES INTO THIS BUILD ... FULL SPEED". Each change 
   `window.thinclientInfo = {tc_desk, tc_version}` (frozen) and fires the event `thinclient-info` on `window`. The page
   reads `window.thinclientInfo` if set, else waits for the event. The values are display text only, never a
   permission.
+- **Asked again until answered (24 December 2026).** Found 23 December 2026 on a reinstalled laptop: desk 1's first
+  start showed no calculator, clock or version on the Desk bar until the desk restarted. The content script asked once,
+  when the page opened, and the background answered `null` while it had no helper port or did not know the Desk's
+  address yet (cause: a guess, not checked). Now the background answers `{retry: true}` in that case (and to pages
+  waiting when the helper's port closes), and `null` only to a page that is not the Desk; the content script asks again
+  after 1 s, 2 s, 4 s, ... at most every 15 s, until it has an answer, also when no answer comes within 10 s. A page
+  that is not the Desk stops after the first `null`. The page itself already shows the bar items whenever the event
+  comes. Found and listed 23 December 2026 (the owner, 23 December 2026: "go" to putting it on the next thin-client update list). Test: `tests/test_thinclient_desk_info_retry.py` (both
+  files run in node with a fake browser). Not checked on a real PC.
 - **Code:** `rootfs/usr/local/sbin/thinclient-consent-host` (`tc_info`), `rootfs/usr/local/lib/thinclient/tcshort.py`
   (`running`, `kernel_form`), `tchost.py` (`desk_cmdline` `short`, `HOST_ONLY_KEYS`), `thinclient-host`,
   `thinclient-desk` (`label_text`), `rootfs/usr/share/thinclient/consent-extension/` (`background.js`, `content.js`,
@@ -4207,6 +4242,9 @@ P194); the `zram` kernel module is in `drivers/block`, which `drop_module_dirs` 
 (`thinclient.py` `CORE_PACKAGES` unchanged on this update).
 
 ## 21. The stick's start screen from power-on, and desk room made by the stick (update after 20261220-02b4f65)
+
+The desk room made by the stick (section 21.2): **Replaced (owner, 23 December 2026; removed from the image in the update after v1.14):** see section 27, "A thin client alone, or Windows with our Windows client". This part is kept as the record of what was built; its code is at the tag `archive/tc-next-to-windows-20261223`. The line "Set up desks on this PC" and its texts are gone:
+it was only ever offered on a PC installed next to another system.
 
 Two lines of the next-build list (owner, 21 December 2026); their screens were agreed on 22 December 2026 ("agree all
 eight screens and option a": Tables 5 and 7 and Decision 4).
@@ -4700,6 +4738,8 @@ Written with AI assistance (Claude).
 
 ## 26. Windows jobs: a restart into Windows for what only Windows can do, and back (owner, 21 December 2026)
 
+**Replaced (owner, 23 December 2026; removed from the image in the update after v1.14):** see section 27, "A thin client alone, or Windows with our Windows client". This part is kept as the record of what was built; its code is at the tag `archive/tc-next-to-windows-20261223`. They were shipped off by default (v1.14) and never switched on.
+
 The owner, 21 December 2026: "if you ever have to do install or something in booted os, can you automate the process
 like booting into windows, doing what is necessary and rebooting back into TC?", then "yes" to adding it; 22 December
 2026: "in this build. do it now". Only on a PC where the thin client is installed next to Windows (the office desktop
@@ -4813,3 +4853,78 @@ uses the same BootNext); and how long the round trip takes.
 3. With someone signed in to Windows by itself (auto sign-in): the result says "not restarted", the PC stays in Windows.
 
 Written with AI assistance (Claude Code).
+
+## 27. A thin client alone, or Windows with our Windows client (owner, 23 December 2026)
+
+The owner, 23 December 2026: "our focus changed now. we focus on windows app rather than TC installed alongside windows.
+so its either a lone_TC or a windows client (WC) / so we can safely drop (archive) / i) install scripts which involve
+autobooting into windows and coming back to TC / ii) installing buildvm alongside windows / however, lets continue to
+have what we built.. having TC alongside windows in less complicated way for the sake of it"; "ok" to dropping desks
+next to Windows too; then "go". The screens were agreed on 24 December 2026 (the update's screens table, part 1:
+"go"). Removed from the image in the update after v1.14; the code as it was is kept at the tag
+`archive/tc-next-to-windows-20261223`. The decision log's entry: "Thin clients: Windows jobs, desks and the build VM
+next to Windows removed from the image".
+
+### Workflow
+
+- **Setting up a PC with Windows (`install.cmd`):** the thin client next to Windows as before: one question less on a
+  PC that could run desks (no "Desks need 33 GB ..." and no "This PC can also be a build machine ..."), C: gives the
+  thin client's own room only (`-PartitionMB`, 4096 MB by default), and the same version says "This PC already has
+  version X: nothing to do." without offering any room. Updates, the start list, the vault and the start-order guard
+  (P305) are unchanged.
+- **A PC next to Windows that already has desks or the build machine:** after the update it runs one desk, as a PC
+  next to Windows did before 20 December 2026. The room taken from Windows (`TC_DESKS`, `TC_BUILD`, or the room left
+  free for them) stays as it is; nothing is shown. Running `install.cmd` and choosing Remove still deletes them (by
+  the record's `desks_offset` and `build_offset`, their place and type), and C: grows back over them.
+- **Starting such a PC from a stick:** the stick menu no longer offers "Set up desks on this PC", and "Update the
+  installed thin client from this stick" no longer makes room for desks ("Making room for desks…" is gone). Both were
+  only ever offered on a PC installed next to another system; a PC that runs the thin client alone makes `TC_DESKS`
+  itself in free space, as before.
+- **Windows jobs:** gone. The thin client never restarts into Windows for a job; Windows' task (`boot-guard.ps1`)
+  only keeps the start order as P305 made it. A job note an earlier version left on TC_DATA (`windows-job.json`) is not
+  read. A PC whose Windows still has the older task (until `install.cmd` runs again) finds no job: nothing happens.
+- **A PC that runs the thin client alone:** nothing changes (desks, the build VM, the stick's lines).
+
+### Logic
+
+- A PC is a thin client alone or a Windows PC with our Windows client (owner, 23 December 2026). The thin client next
+  to Windows stays, kept simple: one desk, its updates, its start list and the vault.
+- `tchost.decide`: next to Windows (`tc_route=desktop`) the mode is native, "next to Windows: one desk (desks run only
+  on a PC that runs the thin client alone)", whatever is on the disk; checked before the disk is looked for. This is
+  the rule of before 20 December 2026 ("the office desktop option: no desks"), back. A PC installed with the Windows
+  installer whose Windows was removed later ("Remove Windows", P266) keeps that layout and so also runs one desk.
+- `tcbuildvm.decide`: next to Windows the build VM is off, "next to Windows: the build VM runs only on a PC that runs
+  the thin client alone"; its disk is not looked for, and an existing `TC_BUILD` is left as it is.
+- Two signed settings are no longer read but still accepted within their old ranges, so signed settings that name them
+  are not refused (an unknown key refuses the whole file): `update.windows_job_idle_minutes` and
+  `host.desk_room_margin_mb`.
+- The texts that were removed (agreed 22 December 2026, Tables 1, 2 and 7, Decision 4) are not shown anywhere any more.
+  No new text.
+
+### Code
+
+| Where | What changed |
+|:--|:--|
+| `windows/install-thinclient.ps1` | No `-Desks`, `-SwapGB`, `-BuildVm`, `-BuildVmGB`; no `Test-CanRunDesks`, `Ask-Desks`, `Shrink-ForDesks`, `Test-Laptop`, `Ask-BuildVm`, `Shrink-ForBuildVm`, `Write-BuildVmChoice`, `Add-Room`; C: shrinks by `-PartitionMB` only |
+| `windows/uninstall-thinclient.ps1` | Unchanged: still deletes `TC_DESKS` and `TC_BUILD` an earlier version left room for |
+| `windows/boot-guard.ps1` | The P305 guard only (the Windows jobs' part removed) |
+| `rootfs/usr/local/lib/thinclient/tchost.py` | `decide` refuses next to Windows; `desktop_disk`, `desktop_slot_dir`, `desk_system_mb`, `desk_system_commands`, `DESK_SYSTEM_*`, `qemu_command`'s `system_cache` removed |
+| `rootfs/usr/local/sbin/thinclient-host` | `desk_system`, `desk-system`, `Host.system_ready`, `Host.system_early` removed; a desk always starts from the running slot |
+| `rootfs/usr/local/lib/thinclient/tcbuildvm.py`, `rootfs/usr/local/sbin/thinclient-buildvm` | `DESKTOP_CHOICE`, `desktop_chosen` removed; off next to Windows |
+| `rootfs/usr/local/sbin/thinclient-menu` | The desk room and "Set up desks on this PC" removed; `tcdeskroom.py` removed |
+| `thinclient-winjob`, `thinclient-winjob.service`, `.timer`, `tcwinjob.py` | Removed; `customize.sh` no longer enables the timer; the support report has no "Windows jobs" part |
+| `tcsettings.py` | `update.windows_job_idle_minutes` and `host.desk_room_margin_mb` kept, unused |
+| `testing/tccases.py` | `desk-windows` now expects one desk next to Windows |
+
+Tests: `tests/test_thinclient_desks_windows.py`, `tests/test_thinclient_desktop.py` (`WindowsFlows`: no room question
+at a setup or the same version, rooms kept, a job note not read), `tests/test_thinclient_buildvm.py`
+(`Rules21December`, `WindowsInstallerBuildVm`), `tests/test_thinclient_host.py`, `tests/test_thinclient_menu.py`.
+Removed: `tests/test_thinclient_winjob.py`, `tests/test_thinclient_deskroom.py`.
+
+### Setup checklist
+
+1. Nothing to set. A PC next to Windows needs no step after the update.
+2. To give Windows its room back on a PC next to Windows that had desks or the build machine: run `install.cmd`, choose
+   Remove (SOP [thin-client image](../sop/thin-client-image.md), "Office desktop without a stick"); set it up again
+   with `install.cmd` if the thin client should stay.
+3. Not checked on a real PC: a PC next to Windows that ran desks, after the update (one desk, `TC_DESKS` kept).

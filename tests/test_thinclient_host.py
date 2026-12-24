@@ -173,8 +173,9 @@ class Decide(unittest.TestCase):
         self.assertFalse(self.decide(internal=False, monitors=1)[2], 'one monitor: no suggestion')
 
     def test_office_desktop_no_kvm_no_qemu_memory_monitors(self):
-        # Owner, 20 December 2026 ("keep windows, add desks next to windows"): next to Windows is a host too
-        self.assertEqual(self.decide(desktop=True)[0], tchost.HOST)
+        # Owner, 23 December 2026: no desks next to Windows (they were allowed from 20 to 23 December 2026)
+        self.assertEqual(self.decide(desktop=True)[0], tchost.NATIVE)
+        self.assertIn('next to Windows: one desk', self.decide(desktop=True)[1])
         self.assertIn('virtualization', self.decide(kvm=False)[1])
         self.assertIn('QEMU', self.decide(qemu=False)[1])
         self.assertIn('8 GB', self.decide(mem_mb=4000)[1])
@@ -802,7 +803,7 @@ class Units(unittest.TestCase):
 
 class DesksStartSooner(unittest.TestCase):
     """Desks start faster (owner, 21 December 2026): the host looks for its screen every SCREEN_TICK while the desks
-    wait for it, and next to Windows the desks' system is copied into memory from the service's start."""
+    wait for it."""
 
     def host(self, **info):
         host = object.__new__(host_cli.Host)
@@ -824,19 +825,11 @@ class DesksStartSooner(unittest.TestCase):
         self.assertIn("next_round = time.monotonic() + (SCREEN_TICK if getattr(self, 'screen_wait', False) else TICK)",
                       (RFS / 'usr/local/sbin/thinclient-host').read_text(encoding='utf-8'))
 
-    def test_next_to_windows_the_system_copy_begins_at_the_service_start(self):
-        started = []
-        with mock.patch.object(host_cli, 'host_ready', lambda info=None: True):
-            self.assertTrue(self.host(desktop=True).system_early(start=started.append))
-            self.assertFalse(self.host(desktop=False).system_early(start=started.append), 'whole disk: nothing to copy')
-        with mock.patch.object(host_cli, 'host_ready', lambda info=None: False):
-            self.assertFalse(self.host(desktop=True).system_early(start=started.append),
-                             "the PC's own page first: no memory taken yet")
-        self.assertEqual(len(started), 1)
-        failed = mock.Mock(side_effect=RuntimeError('no slot'))
-        with mock.patch.object(host_cli, 'desk_system', failed), mock.patch.object(host_cli, 'log') as said:
-            started[0]()                       # a failure is only logged: desk 1's start tries again
-        self.assertIn('tried again as desk 1 starts', said.call_args.args[0])
+    def test_no_system_copy_any_more(self):
+        # Owner, 23 December 2026: the desks' system copied into memory was for desks next to Windows only.
+        for name in ('system_early', '_system_early', 'system_ready'):
+            self.assertFalse(hasattr(host_cli.Host, name), name)
+        self.assertFalse(hasattr(host_cli, 'desk_system'))
 
 
 class KeyPress(unittest.TestCase):

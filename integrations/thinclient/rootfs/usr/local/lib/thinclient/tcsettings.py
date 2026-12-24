@@ -177,11 +177,9 @@ DEFAULTS = {
     # file.
     'update': {
         'remind_hours': 4,
-        # Windows jobs (owner, 21 December 2026; tcwinjob, thinclient-winjob): on a PC next to Windows, a restart into
-        # Windows for a job it needs happens only with nobody signed in and no input for this long; 0 = never. Read at
-        # every look (nothing restarts). Left out of the signed file at its default, as remind_hours. Shipped off
-        # (owner, 22 December 2026: "go, ship windows jobs off by default"): the admin turns it on in the signed
-        # settings (10 suggested) after one check on a real PC with Windows (firmware one-time start, BitLocker).
+        # No longer used (owner, 23 December 2026: Windows jobs removed from the image; the code is at the tag
+        # archive/tc-next-to-windows-20261223). Still accepted, within its old range, so signed settings that name it
+        # are not refused; nothing reads it.
         'windows_job_idle_minutes': 0,
     },
     # The PC's clock (owner, 21 December 2026: "detect and correct time to local in next update"; approach agreed
@@ -281,9 +279,9 @@ DEFAULTS = {
         # PC's port forwarded to desk 1's LocalSend; desk N uses this + N - 1. The PC announces a desk on the office
         # network with its port only while someone is signed in there. Applies at the next start.
         'localsend_port': 53318,
-        # Desk room on a PC installed next to Windows before v1.13 (owner, 21 December 2026, option A; texts agreed
-        # 22 December 2026, Table 7): the stick makes TC_DESKS from TC_DATA's last 1 GB only when TC_DATA's files and
-        # this much more still fit in what TC_DATA keeps (room for the next version's growth) (tcdeskroom).
+        # No longer used (owner, 23 December 2026: no desks next to Windows; the stick's desk room is removed, its code
+        # at the tag archive/tc-next-to-windows-20261223). Still accepted, within its old range, so signed settings
+        # that name it are not refused; nothing reads it.
         'desk_room_margin_mb': 512,
     },
     # P308 (owner, 20 December 2026: "can you build local send within ts.image and make it a configurable item"; "lets

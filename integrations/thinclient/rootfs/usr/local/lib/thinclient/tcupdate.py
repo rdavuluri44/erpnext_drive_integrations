@@ -56,7 +56,7 @@ def read_ready(path=None):
 
 def settings(path=None):
     """{'remind_hours'}: the file thinclient-settings writes, kept within its range; the default when it is missing."""
-    out = {'remind_hours': tcsettings.DEFAULTS['update']['remind_hours']}   # the group's other key: thinclient-winjob
+    out = {'remind_hours': tcsettings.DEFAULTS['update']['remind_hours']}   # the group's other key is unused
     try:
         with open(path or SETTINGS_FILE, encoding='utf-8') as handle:
             raw = json.load(handle)

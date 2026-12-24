@@ -785,8 +785,8 @@ class ScriptFlows(unittest.TestCase):
 
 
 class Rules21December(unittest.TestCase):
-    """The owner's rules of 21 December 2026: never on a laptop; next to Windows by choice (the installer's mark on
-    TC_DATA); on by default on a thin-client-only PC; the PC never powers itself off while it is offered (the monitor
+    """The owner's rules of 21 December 2026: never on a laptop; never next to Windows (since 23 December 2026; before,
+    by choice); on by default on a thin-client-only PC; the PC never powers itself off while it is offered (the monitor
     still goes off); its memory follows sign-in and never goes to swap or zram."""
 
     def test_never_on_a_laptop(self):
@@ -805,29 +805,24 @@ class Rules21December(unittest.TestCase):
             Path(path).write_text('10\n', encoding='ascii')
             self.assertEqual(tcbuildvm.chassis_type(path), 10)
 
-    def test_next_to_windows_only_by_choice(self):
-        state, reason = tcbuildvm.decide(cfg(), ready_facts(desktop=True))
-        self.assertEqual(state, tcbuildvm.OFF)
-        self.assertIn("installer's question", reason)
-        self.assertFalse(tcbuildvm.wants_partition(cfg(), ready_facts(desktop=True, build_part='', free_bytes=100 * GB)))
-        self.assertEqual(tcbuildvm.decide(cfg(), ready_facts(desktop=True, desktop_chosen=True))[0], tcbuildvm.READY)
-        self.assertTrue(tcbuildvm.wants_partition(cfg(), ready_facts(desktop=True, desktop_chosen=True, build_part='',
-                                                                     free_bytes=61 * GB)))
+    def test_never_next_to_windows(self):
+        # Owner, 23 December 2026: "its either a lone_TC or a windows client (WC)"; the build VM next to Windows dropped.
+        for facts in (ready_facts(desktop=True), ready_facts(desktop=True, desktop_chosen=True)):
+            state, reason = tcbuildvm.decide(cfg(), facts)
+            self.assertEqual(state, tcbuildvm.OFF)
+            self.assertIn('next to Windows', reason)
+            self.assertFalse(tcbuildvm.wants_partition(cfg(), dict(facts, build_part='', free_bytes=100 * GB)))
         # a thin-client-only PC needs no choice (on by default)
         self.assertEqual(tcbuildvm.decide(cfg(), ready_facts(desktop=False))[0], tcbuildvm.READY)
-        with tempfile.TemporaryDirectory() as d:
-            self.assertFalse(tcbuildvm.desktop_chosen(d))
-            Path(d, tcbuildvm.DESKTOP_CHOICE).write_text('no', encoding='ascii')
-            self.assertFalse(tcbuildvm.desktop_chosen(d))
-            Path(d, tcbuildvm.DESKTOP_CHOICE).write_text('yes', encoding='ascii')
-            self.assertTrue(tcbuildvm.desktop_chosen(d))
+        self.assertFalse(hasattr(tcbuildvm, 'DESKTOP_CHOICE'))
+        self.assertFalse(hasattr(tcbuildvm, 'desktop_chosen'))
 
     def test_report_says_laptop_and_choice(self):
         text = tcbuildvm.report(cfg(), ready_facts(chassis=10), tcbuildvm.OFF, 'a laptop', False, False)
         self.assertIn('chassis type: 10 (a laptop: never offered)', text)
         self.assertIn('next to Windows: no', text)
-        text = tcbuildvm.report(cfg(), ready_facts(desktop=True, desktop_chosen=True), tcbuildvm.READY, '', True, False)
-        self.assertIn('next to Windows: yes, chosen at the setup', text)
+        text = tcbuildvm.report(cfg(), ready_facts(desktop=True), tcbuildvm.OFF, 'next to Windows', True, False)
+        self.assertIn('next to Windows: yes (the build VM is never offered there)', text)
         self.assertIn('6400 MB while nobody is', text)
 
     def test_power_off_never_while_offered(self):
@@ -906,23 +901,18 @@ class Rules21DecemberScript(unittest.TestCase):
     setUp = ScriptFlows.setUp
     fake_run = ScriptFlows.fake_run
 
-    def test_facts_next_to_windows_name_the_disk_and_the_choice(self):
-        Path(self.d, tcbuildvm.DESKTOP_CHOICE).write_text('yes', encoding='ascii')
+    def test_facts_next_to_windows_look_at_no_disk(self):
+        # Owner, 23 December 2026: never offered next to Windows, so its disk is not looked for (a TC_BUILD an earlier
+        # version made there stays as it is).
         tchost = self.script.tchost
         with mock.patch.object(tchost, 'cmdline', lambda: 'boot=live toram tc_route=desktop tc_data=1234-ABCD'), \
-                mock.patch.object(tchost, 'desktop_disk', lambda line: '/dev/nvme0n1'), \
-                mock.patch.object(tchost, 'DATA', self.d), \
-                mock.patch.object(self.script.tcown, 'own_disk', lambda: ''), \
+                mock.patch.object(self.script.tcown, 'own_disk', lambda: '/dev/should-not-be-used'), \
                 mock.patch.object(self.script, 'too_small', lambda: ''), \
-                mock.patch.object(tcbuildvm, 'chassis_type', lambda: 3), \
-                mock.patch.object(tcbuildvm, 'disk_internal', lambda disk: True), \
-                mock.patch.object(self.script.tcown, 'sector_size', lambda disk: 512), \
-                mock.patch.object(self.script, 'build_part', lambda disk, sector: ''), \
-                mock.patch.object(tcbuildvm, 'largest_free', lambda disk, sector: 58 * GB):
+                mock.patch.object(tcbuildvm, 'chassis_type', lambda: 3):
             found = self.script.facts(cfg())
-        self.assertEqual((found['disk'], found['desktop'], found['desktop_chosen'], found['chassis']),
-                         ('/dev/nvme0n1', True, True, 3))
-        self.assertEqual(found['free_bytes'], 58 * GB)       # the disk next to Windows, read for TC_BUILD's room
+        self.assertEqual((found['disk'], found['desktop'], found['chassis']), ('', True, 3))
+        self.assertNotIn('desktop_chosen', found)
+        self.assertEqual(tcbuildvm.decide(cfg(), dict(found, selected=True))[0], tcbuildvm.OFF)
 
     def test_check_marks_the_pc_to_stay_on_only_while_offered(self):
         mark = os.path.join(self.d, 'buildvm-on')
@@ -989,54 +979,18 @@ class Rules21DecemberScript(unittest.TestCase):
 
 
 class WindowsInstallerBuildVm(unittest.TestCase):
-    """The Windows installer's question for the build VM (owner, 21 December 2026): asked at a setup and at an upgrade,
-    never on a laptop or a PC that cannot run desks, before Windows is shrunk; its texts as agreed (owner, 22 December
-    2026, Table 2); the mark on TC_DATA; the removal deletes TC_BUILD."""
+    """The Windows installer no longer asks for the build machine (owner, 23 December 2026; its question was agreed on 22
+    December 2026 and is kept at the tag archive/tc-next-to-windows-20261223); the removal still deletes a TC_BUILD an
+    earlier version left room for."""
 
     def setUp(self):
         self.install = (MODULE / 'windows/install-thinclient.ps1').read_text(encoding='utf-8')
         self.uninstall = (MODULE / 'windows/uninstall-thinclient.ps1').read_text(encoding='utf-8')
 
-    def test_the_agreed_texts(self):
-        for name in ('$buildAskText', '$buildNoRoomText', '$buildDoneText'):
-            line = next(l for l in self.install.splitlines() if l.startswith(name + ' ='))
-            self.assertIn('# agreed, 22 December 2026', line)
-        self.assertIn('$buildAskText = "This PC can also be a build machine for your organization when nobody is using '
-                      'it. It needs $BuildVmGB GB on this disk. Take $BuildVmGB GB from Windows (C:) for it? Type 1 for '
-                      'yes, 2 for no"', self.install)
-        self.assertIn('$buildNoRoomText = "Windows (C:) cannot give $BuildVmGB GB for the build machine: it is not set '
-                      'up on this PC."', self.install)
-        self.assertIn("$buildDoneText = 'Done. Restart the PC: the build machine is set up at its next start.'",
-                      self.install)
-        self.assertNotIn('TEXT_PENDING_OWNER', self.install)
-        self.assertEqual(tcsettings.DEFAULTS['builds']['disk_gb'], 60, 'the agreed text names the default')
-
-    def test_asked_before_shrinking_never_on_a_laptop(self):
-        ask = self.install.index('function Ask-BuildVm')
-        self.assertLess(self.install.index('if (Test-Laptop)', ask), self.install.index('Ask-Choice $buildAskText'))
-        self.assertLess(self.install.index('if (-not (Test-CanRunDesks))', ask),
-                        self.install.index('Ask-Choice $buildAskText'))
-        self.assertIn('$laptopChassis = @(8, 9, 10, 11, 14, 30, 31, 32)', self.install)
-        self.assertEqual(sorted(tcbuildvm.LAPTOP_CHASSIS), [8, 9, 10, 11, 14, 30, 31, 32])
-        self.assertLess(self.install.index('$buildWanted = Ask-BuildVm'), self.install.index('Resize-Partition -DriveLetter C -Size $newSize'))
-        self.assertIn('$buildWanted = (-not $upgrade.build_offset) -and (Ask-BuildVm', self.install)
-        self.assertIn("[ValidateSet('Ask', 'Yes', 'No')][string]$BuildVm = 'Ask'", self.install)
-        self.assertIn('[ValidateRange(30, 200)][int]$BuildVmGB = 60', self.install)
-        self.assertEqual(tcsettings.LIMITS['builds.disk_gb'], (30, 200))
-
-    def test_room_matches_the_thin_clients_partition(self):
-        self.assertIn('$buildMB = [int][math]::Ceiling($BuildVmGB * 1e9 / 1MB) + 1', self.install)
-        first, last = tcbuildvm.plan_partition(0, 10 ** 12, 60)
-        room = -(-60 * GB // tcbuildvm.MIB) + 1
-        self.assertLessEqual((last - first + 1) * 512, room * tcbuildvm.MIB)
-        self.assertIsNotNone(tcbuildvm.plan_partition(5 * tcbuildvm.MIB, 5 * tcbuildvm.MIB + room * tcbuildvm.MIB, 60))
-
-    def test_the_mark_on_tc_data(self):
-        self.assertIn("$buildChoiceFile = 'build-vm'", self.install)
-        self.assertEqual(tcbuildvm.DESKTOP_CHOICE, 'build-vm')
-        self.assertIn("Set-Content -LiteralPath \"$dataPath\\$buildChoiceFile\" -Value 'yes'", self.install)
-        self.assertIn('if ($buildWanted) { Write-BuildVmChoice $d }', self.install)
-        self.assertIn('if ($buildWanted) { Shrink-ForBuildVm $upgrade; Write-BuildVmChoice $d }', self.install)
+    def test_no_question_and_no_room(self):
+        for gone in ('can also be a build machine', '$buildAskText', 'Ask-BuildVm', 'Shrink-ForBuildVm', 'Write-BuildVmChoice',
+                     'Test-Laptop', '$BuildVm', "'build-vm'", 'build_offset ='):
+            self.assertNotIn(gone, self.install)
 
     def test_the_removal_deletes_tc_build(self):
         self.assertIn('$s.build_offset', self.uninstall)

@@ -32,6 +32,7 @@ from urllib.parse import urlsplit
 
 sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient'))
 import tcnet  # noqa: E402   (P248: the Wi-Fi adapters, as the Wi-Fi and enrolment pages see them)
+import tcmedia  # noqa: E402   (the sound and camera devices, and whether a driver took each)
 
 SOURCE = os.environ.get('THINCLIENT_SETTINGS_SOURCE', '/etc/thinclient/settings-source.json')
 TAILNET = os.environ.get('THINCLIENT_TAILNET_CONF', '/etc/thinclient/tailnet.json')
@@ -41,8 +42,6 @@ NOTE = 'wifi-start.log'
 MAKE_STICK_NOTE = 'make-stick.log'   # P226: each "Make a new stick" (time, version, the disk, the result)
 CHECK_PC = 'check-pc.txt'              # P293: the last "Check PC compatibility to install Thin Client alongside your OS" full result
 CHECK_PC_LOG = 'check-pc.log'          # P293: one line per check
-WINJOB_LOG = 'windows-job.log'         # Windows jobs (tcwinjob): each result, try and give-up
-WINJOB_NOTE = 'windows-job.json'       # the job note itself (no secret: an ID, the kind, the tries, the result)
 CHECK_PC_MAX = 48 * 1024               # the part of the full result the report carries (the report's end is kept)
 MAX_BYTES = 200 * 1024        # the server takes at most 256 KB
 UNITS = ('thinclient-wifi-restore', 'thinclient-wifi', 'thinclient-vault', 'thinclient-tailnet', 'thinclient-settings',
@@ -55,8 +54,7 @@ UNITS = ('thinclient-wifi-restore', 'thinclient-wifi', 'thinclient-vault', 'thin
          'thinclient-ssh',   # P287: every admin SSH session: the key, the source, the time
          'thinclient-host-mode', 'thinclient-host', 'thinclient-desk@*',   # P281: the mode, the host, each desk
          'thinclient-desk',   # P281: a desk VM's channel to its host
-         'thinclient-usb', 'thinclient-usb-session',   # P309: the USB block applied (what it allowed and blocked)
-         'thinclient-winjob')   # Windows jobs: each look that did something, a restart into Windows for a job
+         'thinclient-usb', 'thinclient-usb-session')   # P309: the USB block applied (what it allowed and blocked)
 NODE = re.compile(r'^[a-z][a-z0-9-]{0,62}$')
 WAIT_SECONDS = 600            # how long one run waits for the node to join, or for a send that failed to go through
 RETRY_SECONDS = 30
@@ -190,6 +188,19 @@ def wifi_adapters():
     return masked('\n'.join([text, '-- kernel lines --', kernel or '(none)', '-- usb_modeswitch --', switch or '(none)']))
 
 
+
+def media_devices():
+    """tcmedia's lines (owner, 22 December 2026: which sound and camera devices the PC has and whether a driver took
+    them), then the kernel's own lines about sound and camera drivers (a missing firmware file shows here)."""
+    try:
+        text = tcmedia.devices_text(SYS)
+    except OSError as exc:
+        text = f'(could not be read: {exc})'
+    kernel = run(['journalctl', '-k', '-b', '--no-pager', '-o', 'short-iso', '--grep',
+                  tcmedia.KERNEL_LINES, '-n', '40']).strip()
+    return '\n'.join([text, '-- kernel lines --', kernel or '(none)'])
+
+
 EFI = os.environ.get('THINCLIENT_EFI_DIR', '/sys/firmware/efi')
 RUN = os.environ.get('THINCLIENT_RUN', '/run/thinclient')
 LOCKS = {   # P221: what binds the stick's saved state to this PC (thinclient-tailnet writes vault-lock)
@@ -300,23 +311,12 @@ def report(name):
             parts.append(handle.read(CHECK_PC_MAX).decode('utf-8', errors='replace').strip() or '(empty)')
     except OSError:
         parts.append('(none)')
-    # Windows jobs (owner, 21 December 2026): a PC next to Windows restarts into Windows for a job only Windows can do
-    # (tcwinjob); each result, and a job given up after its tries, is a line here (a give-up sends this report at once).
-    parts.append('\n== Windows jobs (windows-job.log and the job note) ==')
-    try:
-        with open(os.path.join(DATA, WINJOB_LOG), encoding='utf-8', errors='replace') as handle:
-            parts.append('\n'.join(handle.read().strip().splitlines()[-10:]) or '(empty)')
-    except OSError:
-        parts.append('(none)')
-    try:
-        with open(os.path.join(DATA, WINJOB_NOTE), encoding='utf-8', errors='replace') as handle:
-            parts.append('note: ' + handle.read(2048).strip())
-    except OSError:
-        pass
     parts.append('\n== Bluetooth (for phone sign-in) ==')
     parts.append(bluetooth())
     parts.append('\n== Wi-Fi adapters (P248) ==')
     parts.append(wifi_adapters())
+    parts.append('\n== Sound and camera devices (whether a driver took each) ==')
+    parts.append(media_devices())
     # P281: one desk on this PC or several desk VMs, and why; on a host each desk, its monitor and devices, the slices.
     parts.append('\n== Desks (P281) ==')
     parts.append(run(['/usr/local/sbin/thinclient-host', 'report']).strip() or '(not known)')

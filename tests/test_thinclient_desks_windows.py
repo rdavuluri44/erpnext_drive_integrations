@@ -1,30 +1,26 @@
-"""Desks next to Windows (P281 extension; owner, 20 December 2026: "keep windows, add desks next to windows to next
-update ... add this in next build itself"; "shrink windows by 1 gb").
+"""No desks next to Windows (owner, 23 December 2026: "our focus changed now. we focus on windows app rather than TC
+installed alongside windows. so its either a lone_TC or a windows client (WC)"; "ok" to dropping desks next to Windows
+too; then "go"). Desks next to Windows were built on 20 to 22 December 2026 (P281 extension); their code is kept at the
+tag archive/tc-next-to-windows-20261223.
 
-A PC with the thin client installed next to Windows (the office desktop option, its system on TC_DATA) runs desks as a
-whole-disk PC does: their own disks on TC_DESKS (1 GB, made once in free space), their system a read-only copy of the
-host's running system in the host's memory, never TC_DATA itself. Covered here: the mode decision, the PC's disk found
-from tc_data=, the running slot's folder, the image's size and its commands, QEMU's line for the image in memory, the
-memory share, the desk unit (the copy made outside its own mount namespace), the copy checked against the signed list
-(with the commands faked), and the Windows installer's optional 1 GB (asked first; placeholder texts) and its removal.
+A PC with the thin client next to Windows (the office desktop option) runs one desk directly: tchost.decide refuses the
+host mode there, also on a PC that ran desks before (its TC_DESKS stays as it is: the room taken from Windows stays;
+nothing is shown). The desks' system copied into memory is gone from the image, and so are the Windows installer's
+desks question and the stick menu's "Set up desks on this PC" with its room made from TC_DATA. The Windows removal still
+deletes a TC_DESKS an earlier version made, by its place and type, so C: grows back over it.
 Written with AI assistance (Claude Code)."""
 import configparser
-import hashlib
-import importlib.machinery
-import importlib.util
-import json
 import os
 import sys
-import tempfile
 import unittest
 from pathlib import Path
-from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULE = ROOT / 'integrations' / 'thinclient'
 RFS = MODULE / 'rootfs'
 LIB = RFS / 'usr/local/lib/thinclient'
 UNITS = RFS / 'etc/systemd/system'
+SBIN = RFS / 'usr/local/sbin'
 WINDOWS = MODULE / 'windows'
 sys.path.insert(0, str(LIB))
 sys.dont_write_bytecode = True
@@ -34,236 +30,69 @@ import tcsettings  # noqa: E402
 
 GOOD = dict(line='boot=live toram tc_route=desktop tc_slot=B tc_data=1234-ABCD', own_disk='/dev/nvme0n1',
             internal=True, desktop=True, kvm=True, qemu=True, mem_mb=15800, floor_mb=8 * 1024 * 90 // 100, monitors=3,
-            desks_part='', free_bytes=1100 * tchost.MIB, cores=8, connected=2)
-
-
-def load_host():
-    try:
-        import pwd  # noqa: F401
-    except ImportError:
-        raise unittest.SkipTest('thinclient-host needs a Linux system')
-    loader = importlib.machinery.SourceFileLoader('thinclient_host_windows', str(RFS / 'usr/local/sbin/thinclient-host'))
-    spec = importlib.util.spec_from_loader(loader.name, loader)
-    module = importlib.util.module_from_spec(spec)
-    loader.exec_module(module)
-    return module
+            desks_part='/dev/nvme0n1p6', free_bytes=1100 * tchost.MIB, cores=8, connected=2)
 
 
 class Decide(unittest.TestCase):
     cfg = tcsettings.DEFAULTS['host']
 
-    def test_next_to_windows_is_a_host(self):
-        mode, reason, _ = tchost.decide(self.cfg, GOOD)
-        self.assertEqual(mode, tchost.HOST, reason)
+    def test_next_to_windows_runs_one_desk_even_with_tc_desks_made_before(self):
+        mode, reason, suggest = tchost.decide(self.cfg, GOOD)
+        self.assertEqual(mode, tchost.NATIVE)
+        self.assertIn('next to Windows: one desk', reason)
+        self.assertFalse(suggest, 'nothing is shown')
+        self.assertEqual(tchost.decide(self.cfg, dict(GOOD, own_disk='', desks_part=''))[0], tchost.NATIVE)
 
-    def test_still_needs_room_for_tc_desks(self):
-        for free in (None, 200 * tchost.MIB):
-            mode, reason, _ = tchost.decide(self.cfg, dict(GOOD, free_bytes=free))
-            self.assertEqual(mode, tchost.NATIVE)
-            self.assertIn('TC_DESKS', reason)
-        self.assertEqual(tchost.decide(self.cfg, dict(GOOD, free_bytes=None, desks_part='/dev/nvme0n1p6'))[0],
-                         tchost.HOST, 'TC_DESKS made before')
+    def test_the_same_pc_alone_still_hosts(self):
+        alone = dict(GOOD, line='boot=live tc_slot=B', desktop=False)
+        self.assertEqual(tchost.decide(self.cfg, alone)[0], tchost.HOST)
 
-    def test_a_stick_still_never_hosts(self):
-        self.assertEqual(tchost.decide(self.cfg, dict(GOOD, internal=False))[0], tchost.NATIVE)
-
-
-class TheDisk(unittest.TestCase):
-    def test_the_disk_that_holds_tc_data(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            sys_block = Path(tmp) / 'sys'
-            (sys_block / 'nvme0n1' / 'nvme0n1p5').mkdir(parents=True)
-            (sys_block / 'nvme0n1' / 'nvme0n1p5' / 'partition').write_text('5')
-            os.symlink(sys_block / 'nvme0n1' / 'nvme0n1p5', sys_block / 'nvme0n1p5') if hasattr(os, 'symlink') and \
-                sys.platform != 'win32' else self.skipTest('symlinks')
-            by_uuid = Path(tmp) / 'by-uuid'
-            by_uuid.mkdir()
-            os.symlink('/dev/nvme0n1p5', by_uuid / '1234-ABCD')
-            self.assertEqual(tchost.desktop_disk(GOOD['line'], str(by_uuid), str(sys_block)), '/dev/nvme0n1')
-            self.assertEqual(tchost.desktop_disk('boot=live tc_route=desktop', str(by_uuid), str(sys_block)), '')
-            self.assertEqual(tchost.desktop_disk('tc_data=../../etc', str(by_uuid), str(sys_block)), '')
-
-    def test_the_running_slots_folder(self):
-        self.assertEqual(tchost.desktop_slot_dir(GOOD['line'], '/d'), os.path.join('/d', 'live-b'))
-        self.assertEqual(tchost.desktop_slot_dir('tc_slot=A', '/d'), os.path.join('/d', 'live'))
-        self.assertEqual(tchost.desktop_slot_dir('boot=live', '/d'), '')
+    def test_a_desk_vm_is_still_a_desk(self):
+        self.assertEqual(tchost.decide(self.cfg, dict(GOOD, line=GOOD['line'] + ' tc_desk=1'))[0], tchost.DESK)
 
 
-class TheImage(unittest.TestCase):
-    def test_sizes(self):
-        image, tmpfs = tchost.desk_system_mb(685637632, 12195776, 39951849)
-        self.assertGreaterEqual(image * tchost.MIB, 685637632 * 1.02)
-        self.assertLess(image, 760)
-        self.assertGreater(tmpfs, image + 50)
-        self.assertLessEqual(tmpfs, tchost.DESK_SYSTEM_RESERVE_MB, 'the memory taken off covers it')
+class Removed(unittest.TestCase):
+    def test_the_desks_system_in_memory_is_gone(self):
+        for name in ('desktop_disk', 'desktop_slot_dir', 'desk_system_mb', 'desk_system_commands', 'DESK_SYSTEM_DIR',
+                     'DESK_SYSTEM_RESERVE_MB'):
+            self.assertFalse(hasattr(tchost, name), name)
+        host = (SBIN / 'thinclient-host').read_text(encoding='utf-8')
+        for gone in ('def desk_system', 'desk-system', 'system_ready', 'system_early', "'writeback'"):
+            self.assertNotIn(gone, host)
+        self.assertIn("disk = '' if desktop else tcown.own_disk()", host)
+        cmd = tchost.qemu_command(1, mem_mb=2048, cpus=2, slot_device='/dev/sda3', kernel='/k', initrd='/i',
+                                  line='boot=live', disk='/d', ids=tchost.desk_ids(b'x' * 32, 1), gl=False,
+                                  agent='/a', qmp='/q', audio=False)
+        self.assertIn('file=/dev/sda3,format=raw,if=none,id=system,readonly=on,cache=none', cmd)
 
-    def test_commands(self):
-        cmds = tchost.desk_system_commands('/run/x', 720, 800)
-        self.assertEqual(cmds[0][:3], ['mount', '-t', 'tmpfs'])
-        self.assertIn('size=800M,mode=0700,nodev,nosuid,noexec', cmds[0])
-        self.assertEqual(cmds[1], ['truncate', '-s', '720M', os.path.join('/run/x', 'system.img')])
-        self.assertIn('^has_journal', cmds[2])
-        self.assertIn(tchost.DESK_SYSTEM_LABEL, cmds[2])
-        self.assertEqual(tchost.desk_system_commands('/run/x', 720, 800, mounted=True)[0][0], 'truncate')
-
-    def test_qemu_reads_the_image_in_memory_read_only(self):
-        ids = tchost.desk_ids(b'x' * 32, 1)
-        cmd = tchost.qemu_command(1, mem_mb=2048, cpus=2, slot_device='/run/thinclient/host/system/system.img',
-                                  kernel='/k', initrd='/i', line='boot=live', disk='/d.img', ids=ids, gl=False,
-                                  agent='/a', qmp='/q', audio=False, system_cache='writeback')
-        drive = next(a for a in cmd if a.startswith('file=/run/thinclient/host/system/system.img'))
-        self.assertIn('readonly=on', drive)
-        self.assertIn('cache=writeback', drive)
-        whole = tchost.qemu_command(1, mem_mb=2048, cpus=2, slot_device='/dev/sda3', kernel='/k', initrd='/i',
-                                    line='boot=live', disk='/d.img', ids=ids, gl=False, agent='/a', qmp='/q', audio=False)
-        self.assertIn('file=/dev/sda3,format=raw,if=none,id=system,readonly=on,cache=none', whole)
-
-    def test_the_desk_line_keeps_no_toram_and_no_tc_data(self):
-        line = tchost.desk_cmdline(GOOD['line'], 1, False)
-        for word in ('toram', 'tc_route', 'tc_data', 'tc_slot'):
-            self.assertNotIn(word, line)
-        self.assertIn('live-media=/dev/vda', line)
-
-
-class TheUnit(unittest.TestCase):
-    def test_the_copy_is_made_outside_the_desks_own_namespace(self):
-        # by the host service before it starts the unit (found on the virtual PC, 20 December 2026: made by the unit's
-        # ExecStartPre=+, each desk found it "not ready")
+    def test_the_desk_unit_starts_from_the_running_slot_only(self):
         text = (UNITS / 'thinclient-desk@.service').read_text(encoding='utf-8')
         parser = configparser.ConfigParser(strict=False, interpolation=None)
         parser.read_string(text)
         self.assertNotIn('ExecStartPre', parser['Service'])
-        self.assertIn('PrivateTmp=yes', text)
-        host = (UNITS.parents[2] / 'usr/local/sbin/thinclient-host').read_text(encoding='utf-8')
-        start = host[host.index('    def start(self, desk):'):]
-        self.assertLess(start.index('self.system_ready(desk)'), start.index("'systemctl', '--no-block', 'start'"))
-        ready = host[host.index('    def system_ready(self, desk):'):host.index('    def start(self, desk):')]
-        self.assertIn('desk_system()', ready)
-        self.assertIn("self.set_state(desk, 'failed')", ready)
-        self.assertEqual(parser['Service']['TimeoutStartSec'], '300')
+        self.assertNotIn('Next to Windows', text)
 
-
-class TheCopy(unittest.TestCase):
-    """desk_system with the commands faked: the copy goes into live/ of the image, checked against the signed list;
-    a mismatch stops it; a second call uses the copy made."""
-
-    def setUp(self):
-        self.host = load_host()
-        self.tmp = Path(tempfile.mkdtemp())
-        self.run_dir = self.tmp / 'run'
-        self.data = self.tmp / 'data'
-        slot = self.data / 'live-b'
-        slot.mkdir(parents=True)
-        self.system = b'squashfs' * 1000
-        (slot / 'filesystem.squashfs').write_bytes(self.system)
-        (slot / 'vmlinuz').write_bytes(b'kernel')
-        (slot / 'initrd.img').write_bytes(b'initrd')
-        self.listed = {'version': 'v9', 'files': {'filesystem.squashfs': {
-            'size': len(self.system), 'sha256': hashlib.sha256(self.system).hexdigest()}}}
-        (slot / 'latest.json').write_text(json.dumps(self.listed), encoding='utf-8')
-        self.fill = self.run_dir / 'system-fill'
-        self.calls = []
-
-        def fake_run(cmd, check=False, quiet=False, data=None):
-            self.calls.append(cmd)
-            if cmd[0] == 'truncate':
-                Path(cmd[-1]).write_bytes(b'')
-            return mock.Mock(returncode=0, stdout='', stderr='')
-
-        patches = [mock.patch.object(tchost, 'RUN', str(self.run_dir)),
-                   mock.patch.object(tchost, 'DESK_SYSTEM_DIR', str(self.run_dir / 'system')),
-                   mock.patch.object(tchost, 'DATA', str(self.data)),
-                   mock.patch.object(tchost, 'cmdline', lambda: GOOD['line']),
-                   mock.patch.object(tchost, 'desktop_slot_dir', lambda line, data=None: str(slot)),
-                   mock.patch.object(self.host, 'run', fake_run),
-                   mock.patch.object(self.host.tcown, 'mount_source', lambda folder: '')]
-        for patch in patches:
-            patch.start()
-            self.addCleanup(patch.stop)
-
-    def test_copied_checked_and_marked_ready_once(self):
-        folder = self.host.desk_system()
-        self.assertEqual((self.fill / 'live' / 'filesystem.squashfs').read_bytes(), self.system)
-        self.assertEqual((Path(folder) / 'vmlinuz').read_bytes(), b'kernel')
-        ready = json.loads((Path(folder) / 'ready.json').read_text(encoding='utf-8'))
-        self.assertEqual(ready['version'], 'v9')
-        self.assertEqual(ready['from'], 'live-b')
-        kinds = [c[0] for c in self.calls]
-        self.assertEqual(kinds, ['mount', 'truncate', 'mke2fs', 'mount', 'umount'])
-        self.calls.clear()
-        self.host.desk_system()
-        self.assertEqual(self.calls, [], 'made once per start')
-
-    def test_a_copy_that_does_not_match_its_list_stops(self):
-        self.listed['files']['filesystem.squashfs']['sha256'] = '0' * 64
-        (self.data / 'live-b' / 'latest.json').write_text(json.dumps(self.listed), encoding='utf-8')
-        with self.assertRaises(RuntimeError):
-            self.host.desk_system()
-        self.assertFalse((self.run_dir / 'system' / 'ready.json').exists())
-        self.assertEqual(self.calls[-1][0], 'umount', 'the image is let go')
-
-    def test_a_wrong_size_stops_before_anything_is_made(self):
-        self.listed['files']['filesystem.squashfs']['size'] = 5
-        (self.data / 'live-b' / 'latest.json').write_text(json.dumps(self.listed), encoding='utf-8')
-        with self.assertRaises(RuntimeError):
-            self.host.desk_system()
-        self.assertEqual(self.calls, [])
+    def test_the_stick_menu_has_no_desk_room(self):
+        menu = (SBIN / 'thinclient-menu').read_text(encoding='utf-8')
+        for gone in ('Set up desks on this PC', 'Making room for desks', 'Desks could not be set up', 'tcdeskroom',
+                     'def do_desks', 'def room_wanted'):
+            self.assertNotIn(gone, menu)
+        self.assertFalse((LIB / 'tcdeskroom.py').exists())
 
 
 class WindowsInstaller(unittest.TestCase):
-    """The Windows installer's optional room for the desks (owner, 20 December 2026: "shrink windows by 1 gb"; 33 GB with
-    the disk memory since 22 December 2026, Table 1), asked before Windows is shrunk, only on a PC that can run desks,
-    with the agreed texts; the removal deletes TC_DESKS too."""
-
     def setUp(self):
         self.install = (WINDOWS / 'install-thinclient.ps1').read_text(encoding='utf-8')
         self.uninstall = (WINDOWS / 'uninstall-thinclient.ps1').read_text(encoding='utf-8')
 
-    def test_the_agreed_texts(self):
-        for name in ('$desksAskText', '$desksNoRoomText', '$desksDoneText'):
-            line = next(l for l in self.install.splitlines() if l.startswith(name + ' ='))
-            self.assertIn('# agreed, 22 December 2026', line)
-        self.assertIn('$desksAskText = "Desks need $desksGB GB on this disk. Take $desksGB GB from Windows (C:) for them? '
-                      'Type 1 for yes, 2 for no"', self.install)
-        self.assertIn('$desksNoRoomText = "Windows (C:) cannot give $desksGB GB for desks: the thin client runs without '
-                      'desks."', self.install)
-        self.assertIn("$desksDoneText = 'Done. Restart the PC: the desks are set up at its next start.'", self.install)
-        self.assertIn('$desksGB = 1 + $SwapGB', self.install)
-        self.assertIn('[ValidateRange(0, 64)][int]$SwapGB = 32', self.install)
+    def test_no_desks_question_and_no_room_for_them(self):
+        for gone in ('Desks need', 'desksAskText', 'Ask-Desks', 'Shrink-ForDesks', 'Test-CanRunDesks', '-Desks',
+                     '$SwapGB', 'desks_offset =', 'Add-Room'):
+            self.assertNotIn(gone, self.install)
+        self.assertIn('archive/tc-next-to-windows-20261223', self.install)
 
-    def test_the_room_matches_what_the_thin_client_makes(self):
-        # tchost.desks_part_mb: the desks' disks and host.swap_gb, when the free space holds both
-        cfg = dict(tcsettings.DEFAULTS['host'])
-        self.assertEqual(cfg['swap_gb'], 32)
-        self.assertEqual(tchost.DESKS_PART_MB, 1024)
-        self.assertIn('$desksMB = 1024 + $SwapGB * 1024 + 2', self.install)
-        room_mb = 1024 + cfg['swap_gb'] * 1024 + 2
-        self.assertEqual(tchost.desks_part_mb(cfg, (room_mb - 2) * 1024 ** 2), 1024 + 32 * 1024)
-
-    def test_only_on_a_pc_that_can_run_desks(self):
-        ask = self.install[self.install.index('function Ask-Desks'):]
-        self.assertLess(ask.index('if (-not (Test-CanRunDesks))'), ask.index('Ask-Choice $desksAskText'))
-        self.assertIn('$deskCores = 4', self.install)
-        self.assertIn('$deskMemoryGB = 8', self.install)
-        self.assertIn('$memorySoldShare = 90', self.install)
-        self.assertEqual(tchost.MEMORY_SOLD_SHARE, 90)
-        self.assertEqual((tcsettings.DEFAULTS['host']['min_cpu_cores'], tcsettings.DEFAULTS['host']['min_memory_gb']),
-                         (4, 8))
-
-    def test_asked_before_windows_is_shrunk(self):
-        ask = self.install.index('function Ask-Desks')
-        shrink = self.install.index('Resize-Partition -DriveLetter C -Size ($c.Size - [int64]$desksMB * 1MB)')
-        self.assertLess(ask, shrink)
-        self.assertIn('-Desks', self.install)
-        self.assertIn("ValidateSet('Ask', 'Yes', 'No')", self.install)
-
-    def test_the_space_is_left_free_after_tc_data_for_the_thin_client_to_use(self):
-        self.assertIn('$desksMB = 1024 + $SwapGB * 1024 + 2', self.install)
-        self.assertIn('desks_offset', self.install)
-        self.assertNotIn('New-Partition -DiskNumber $c.DiskNumber -Offset $desksAt', self.install,
-                         'the thin client makes TC_DESKS itself (its ext4); Windows only leaves the space')
-
-    def test_the_removal_deletes_tc_desks_by_its_place_and_type(self):
+    def test_the_removal_still_deletes_tc_desks_by_its_place_and_type(self):
+        # A PC that got the room from an earlier version: Remove gives it back to Windows.
         self.assertIn('desks_offset', self.uninstall)
         self.assertIn('{0fc63daf-8483-4772-8e79-3d69d8477de4}', self.uninstall)
         before_growing = self.uninstall.index("Say 'Growing C: back'")

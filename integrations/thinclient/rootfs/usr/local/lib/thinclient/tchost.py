@@ -10,12 +10,12 @@ One image. At every start thinclient-host decides (decide) whether this PC runs 
   1. the host is switched on (host.enabled, from this PC's own signed settings as last applied; on by default);
   2. this is not a desk VM itself (tc_desk= on the kernel line) and not an install, remove, erase, reset or new-stick
      start (tc_mode=);
-  3. the thin client started from this PC's own disk: installed there with "Erase this PC and install the thin client
-     only" (its own slot partition, P274's own-device lookup), or next to Windows (the office desktop option, its
-     TC_DATA on the PC's own disk; owner, 20 December 2026: "keep windows, add desks next to windows"); never from a
-     stick or a USB disk. Next to Windows the desks never use TC_DATA (the host has it mounted read-write): they run
-     from a read-only copy of the host's running system in the host's memory (desk_system_*), and their own disks are
-     on TC_DESKS as on a whole-disk PC;
+  3. the thin client started from this PC's own disk, installed there with "Erase this PC and install the thin client
+     only" (its own slot partition, P274's own-device lookup); never from a stick or a USB disk, and never next to
+     Windows (the office desktop option): there the PC runs one desk (owner, 23 December 2026: "its either a lone_TC
+     or a windows client (WC)"; "ok" to dropping desks next to Windows). A PC next to Windows that ran desks before
+     keeps its TC_DESKS as it is (the room taken from Windows stays; nothing is shown); the code of desks next to
+     Windows is kept at the tag archive/tc-next-to-windows-20261223;
   4. the PC has virtualization (/dev/kvm) and QEMU is in the image;
   5. the PC has at least host.min_memory_gb of memory (8 by default, as sold: MemTotal is a little less); desk 2 and
      more only from host.second_desk_memory_gb (16; owner, 21 December 2026: "if 8gb, one desk and one buildvm ...
@@ -108,19 +108,6 @@ DESKS_PART_MB = 1024          # made once in the largest free space: 4 desk disk
 DESK_DISK_MB = 192            # each desk's own disk (sparse): TC_DATA and TC_VAULT, as on a stick
 DESK_DATA_MB = 120            # its TC_DATA (ext4), then TC_VAULT (raw; the desk makes its vault at its first start)
 DESK_VAULT_MB = 64
-# Next to Windows (owner, 20 December 2026): the desks' system is a read-only disk image in the host's memory (a tmpfs
-# of its own), holding live/filesystem.squashfs copied from the running slot's folder on TC_DATA and checked against
-# its signed list; the kernel and the start-up image beside it. Never TC_DATA itself: the host has it mounted
-# read-write, and a VM reading a file system another system writes can read it half-changed.
-DESK_SYSTEM_DIR = os.path.join(RUN, 'system')               # the tmpfs
-DESK_SYSTEM_IMAGE = 'system.img'                            # the desks' first disk (ext4, read-only to them)
-DESK_SYSTEM_LABEL = 'TC_DESKSYS'
-DESK_SYSTEM_READY = 'ready.json'                            # written last: version and SHA-256 of what is in the image
-DESK_SYSTEM_RESERVE_MB = 900  # the copy's share of memory, taken off before the desks' memory is shared out (it is
-#                               the system image's size, about 690 MiB in December 2026, with room to grow)
-DESK_SYSTEM_SLACK_MB = 24     # the image's file system and the tmpfs beyond the files themselves
-DESKTOP_DIRS = {'A': 'live', 'B': 'live-b'}                 # a desktop's slot folders on TC_DATA
-DATA = os.environ.get('THINCLIENT_DATA', '/run/thinclient-data')   # TC_DATA, mounted by thinclient-tailnet prepare
 HOST_RESERVE_MB = 1024        # what the host keeps for itself (its screen, QEMU's own memory) when sharing memory out
 DESK_MEMORY_AUTO = (1536, 4096)   # the default share per desk stays within this (owner's sizing: about 3-4 GB a desk)
 MEMORY_SOLD_SHARE = 90        # a PC sold as N GB shows at least this share of it as MemTotal
@@ -353,7 +340,7 @@ def _floor_mb(gb, line, test, test_file):
 
 def shared_mb(meminfo=MEMINFO):
     """What the PC holds in shared memory now (Shmem, MiB): its memory-only file systems, chiefly the running system
-    when it was copied into memory at the start (toram, next to Windows). Found on an 8 GB laptop, 21 December 2026:
+    when it was copied into memory at the start (toram). Found on an 8 GB laptop, 21 December 2026:
     the host used about 2 GB, 1.7 GB of it shared, which the desks' memory split did not count."""
     try:
         with open(meminfo, encoding='ascii', errors='replace') as handle:
@@ -510,7 +497,7 @@ def desk_count(cfg, monitors, mem_mb=None, second_floor_mb=None):
 
 def desk_memory(cfg, mem_mb, desks, used_mb=0):
     """Each desk VM's memory (MiB): host.desk_memory_mb, or (0) the PC's memory less what the PC already holds (used_mb:
-    its shared memory, shared_mb, and next to Windows the desks' system copy still to be made) and less HOST_RESERVE_MB,
+    its shared memory, shared_mb) and less HOST_RESERVE_MB,
     shared out between the desks, within DESK_MEMORY_AUTO. A desk gives unused memory back (balloon free page
     reporting), so the shares may add up to more than the PC has; desk 1's is protected first (MemoryLow)."""
     if cfg['desk_memory_mb']:
@@ -582,7 +569,7 @@ def kvm_present(cpuinfo=None, exists=None, run=None, sleep=time.sleep, clock=tim
 def decide(cfg, facts):
     """(mode, reason, suggest_install). mode: NATIVE (one desk directly on the PC, as before P281), HOST (desk VMs) or
     DESK (this is a desk VM). facts: 'line' (the kernel command line), 'own_disk', 'internal', 'desktop' (the office
-    desktop option), 'kvm', 'qemu', 'mem_mb', 'floor_mb', 'second_floor_mb' (second_desk_floor_mb), 'monitors'
+    desktop option, next to Windows: one desk), 'kvm', 'qemu', 'mem_mb', 'floor_mb', 'second_floor_mb' (second_desk_floor_mb), 'monitors'
     (capacity), 'desks_part' (TC_DESKS or ''),
     'free_bytes' (largest free space on the disk, None: no GPT), 'cores' (cpu_cores), 'connected' (monitors connected,
     connected_monitors). Owner, 19 December 2026: desks only with host.min_cpu_cores cores and host.min_monitors
@@ -599,6 +586,10 @@ def decide(cfg, facts):
              and facts.get('monitors', 0) >= 2 and enough)
     if not cfg['enabled']:
         return NATIVE, 'switched off (host.enabled is false)', False
+    if facts.get('desktop'):
+        # Owner, 23 December 2026: a PC is a thin client alone or a Windows PC with our Windows client. Next to Windows
+        # the thin client runs one desk; a TC_DESKS made by an earlier version stays as it is.
+        return NATIVE, 'next to Windows: one desk (desks run only on a PC that runs the thin client alone)', False
     if not facts.get('own_disk'):
         return NATIVE, 'the device this start came from is not known', False
     if not facts.get('internal'):
@@ -665,41 +656,6 @@ def desks_free(disk, sector):
                 best, best_at = stop - begin, begin // sector
         at = max(at, end + 1)
     return best, best_at
-
-
-def desktop_disk(line, by_uuid='/dev/disk/by-uuid', sys_block=None):
-    """Next to Windows: the PC's disk that holds TC_DATA (named by tc_data= on the kernel line), as '/dev/nvme0n1';
-    '' when it is not known. The running system is in memory (toram), so the slot's mount does not name it."""
-    uuid = cmdline_value(line, 'tc_data') or ''
-    if not re.match(r'^[0-9A-Fa-f-]{9,36}$', uuid):
-        return ''
-    disk = tcown.disk_of(os.path.join(by_uuid, uuid), sys_block or tcown.SYS_BLOCK)
-    return os.path.join(tcown.DEV, disk) if disk else ''
-
-
-def desktop_slot_dir(line, data=DATA):
-    """Next to Windows: the running slot's folder on TC_DATA (live/ for A, live-b/ for B); '' when not known."""
-    folder = DESKTOP_DIRS.get(cmdline_value(line, 'tc_slot') or '')
-    return os.path.join(data, folder) if folder else ''
-
-
-def desk_system_mb(squashfs_bytes, kernel_bytes=0, initrd_bytes=0):
-    """(image MiB, tmpfs MiB) for the desks' system next to Windows: the system image with room for ext4's own
-    structures, and the tmpfs holding the image, the kernel and the start-up image."""
-    image = -(-squashfs_bytes // MIB) * 102 // 100 + DESK_SYSTEM_SLACK_MB
-    files = -(-(kernel_bytes + initrd_bytes) // MIB)
-    return image, image + files + DESK_SYSTEM_SLACK_MB
-
-
-def desk_system_commands(folder, image_mb, tmpfs_mb, mounted=False):
-    """The commands that prepare the tmpfs and an empty image (the caller copies the system into it through a loop
-    mount, checks it, and writes DESK_SYSTEM_READY last). No journal (nothing writes it once made), few inodes."""
-    image = os.path.join(folder, DESK_SYSTEM_IMAGE)
-    out = [] if mounted else [['mount', '-t', 'tmpfs', '-o', f'size={tmpfs_mb}M,mode=0700,nodev,nosuid,noexec',
-                               'tcdesks-system', folder]]
-    return out + [['truncate', '-s', f'{image_mb}M', image],
-                  ['mke2fs', '-q', '-F', '-t', 'ext4', '-O', '^has_journal', '-m', '0', '-N', '64',
-                   '-L', DESK_SYSTEM_LABEL, image]]
 
 
 def desks_part_mb(cfg, free_bytes):
@@ -836,7 +792,7 @@ def localsend_ports(cfg, desks):
 
 
 def qemu_command(desk, *, mem_mb, cpus, slot_device, kernel, initrd, line, disk, ids, gl, agent, qmp, audio,
-                 bt='', qemu=QEMU, console_log='', system_cache='none', touchpads=(), localsend_port=0):
+                 bt='', qemu=QEMU, console_log='', touchpads=(), localsend_port=0):
     """QEMU for desk N. KVM; its memory with a balloon that gives free memory back; its system read-only (the slot this
     PC runs) and its own disk; virtio graphics shown full screen on the host screen (window title "QEMU (desk-N)", put
     on desk N's monitor by the host screen's rules); virtio keyboard and mouse (the seat's devices are added while it
@@ -849,8 +805,7 @@ def qemu_command(desk, *, mem_mb, cpus, slot_device, kernel, initrd, line, disk,
     and runs under its seccomp sandbox. Nothing else: -nodefaults leaves out every device not named here (no 9p file
     sharing, SD card, smart card, QXL or sound but desk 1's), VAPIC is off and there is no guest agent. console_log: a virtual PC's test image only (TEST_MARK), the desk's console into
     a file on the host, so a test round reads its log; never on a real thin client (no serial port at all there).
-    system_cache: 'none' for a partition; 'writeback' for the system image in memory next to Windows (a tmpfs takes
-    no direct I/O, and its pages are the image itself). touchpads: the PC's own touchpads, for the desk that has its
+    touchpads: the PC's own touchpads, for the desk that has its
     own keyboard (builtin_touchpads, touchpad_desk)."""
     display = f"gtk,gl={'on' if gl else 'off'},full-screen=on,show-menubar=off,window-close=off,show-cursor=off"
     cmd = [qemu, '-name', f'desk-{desk},process=thinclient-desk-{desk}', '-machine', 'q35,accel=kvm', '-cpu', 'host',
@@ -860,7 +815,7 @@ def qemu_command(desk, *, mem_mb, cpus, slot_device, kernel, initrd, line, disk,
            '-smbios', f"type=1,manufacturer=Unformat,product=Thin client desk {desk},serial={ids['system_serial']}",
            '-smbios', f"type=2,manufacturer=Unformat,serial={ids['board_serial']}",
            '-kernel', kernel, '-initrd', initrd, '-append', line,
-           '-drive', f'file={slot_device},format=raw,if=none,id=system,readonly=on,cache={system_cache}',
+           '-drive', f'file={slot_device},format=raw,if=none,id=system,readonly=on,cache=none',
            '-device', 'virtio-blk-pci,drive=system',
            '-drive', f'file={disk},format=raw,if=none,id=data,cache=none,discard=unmap',
            '-device', f"virtio-blk-pci,drive=data,serial={ids['disk_serial']}",

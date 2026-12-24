@@ -313,6 +313,25 @@ class NoticeBar(unittest.TestCase):
         self.assertIn('move the mouse to keep it on', block['full_text'])
         self.assertEqual(bar_mod.blocks(90, 100)[0]['full_text'].strip(), tcpower.notice_text(0))
 
+    def test_reader_gone_ends_quietly(self):
+        """A desk VM, 23 December 2026: a traceback at the flush when the kiosk restarted and swaybar went away."""
+        class Pipe:
+            def __init__(self, lines):
+                self.lines, self.text = lines, ''
+
+            def write(self, text):
+                self.text += text
+
+            def flush(self):
+                if self.text.count('\n') > self.lines:
+                    raise BrokenPipeError(32, 'Broken pipe')
+
+        pipe, sleeps = Pipe(4), []
+        self.assertEqual(bar_mod.run(pipe, sleep=sleeps.append, clock=lambda: 100, read=lambda: 160), 0)
+        self.assertTrue(pipe.text.startswith('{"version": 1}\n[\n[{'))
+        self.assertIn('This PC turns off in 60 s', pipe.text)
+        self.assertEqual(sleeps, [1, 1])   # two lines went out, the third flush found the pipe closed
+
     def test_notice_file(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, 'sub', 'n.json')

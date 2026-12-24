@@ -62,12 +62,31 @@ chrome.runtime.sendMessage({type: 'web-token'}, (reply) => {
 // the thin client's short number, for the Desk's own page (the background answers the Desk's origin only). They reach
 // the page through web-token.js, as the token does: window.thinclientInfo = {tc_desk, tc_version}, and the event
 // "thinclient-info".
-chrome.runtime.sendMessage({type: 'tc-info'}, (reply) => {
-  void chrome.runtime.lastError;
-  if (reply && typeof reply.tc_desk === 'string' && typeof reply.tc_version === 'string') {
-    window.postMessage({type: 'thinclient-info', tc_desk: reply.tc_desk, tc_version: reply.tc_version}, location.origin);
-  }
-});
+// Asked again until answered (23 December 2026: a desk's first start showed no calculator, clock or version until the
+// desk restarted; the page had asked once, before the extension had its helper or the Desk's address). The background
+// answers {retry: true} while it cannot answer yet, and nothing (null) to a page that is not the Desk, which then stops
+// asking. No answer at all (the background was restarting) is asked again too. The waits grow from 1 s to 15 s.
+(function askInfo(wait) {
+  let done = false;
+  const again = () => {
+    if (done) return;
+    done = true;
+    setTimeout(() => askInfo(Math.min(wait * 2, 15000)), wait);
+  };
+  const timer = setTimeout(again, 10000);   // no answer within 10 s: ask again
+  chrome.runtime.sendMessage({type: 'tc-info'}, (reply) => {
+    const failed = !!chrome.runtime.lastError;
+    if (done) return;
+    clearTimeout(timer);
+    if (reply && typeof reply.tc_desk === 'string' && typeof reply.tc_version === 'string') {
+      done = true;
+      window.postMessage({type: 'thinclient-info', tc_desk: reply.tc_desk, tc_version: reply.tc_version}, location.origin);
+      return;
+    }
+    if (failed || (reply && reply.retry === true)) { again(); return; }
+    done = true;   // null: not the Desk's page
+  });
+})(1000);
 
 // 22 December 2026 (owner: "give speaker icon to left of time / with dropdown volume ctrl with zero as mute"): the Desk
 // page asks for the sound level, or sets it, with window.postMessage({type: 'thinclient-volume-ask', id, level?}); the

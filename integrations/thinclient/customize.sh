@@ -96,10 +96,6 @@ echo "== the monitor off and the power-off when idle (P251)"
 chmod 755 "$root/usr/local/sbin/thinclient-power" "$root/usr/local/lib/thinclient/tcpower-bar"
 in_root systemctl enable thinclient-power.service
 
-echo "== Windows jobs (owner, 21 December 2026): a job only Windows can do, by a restart into Windows and back"
-chmod 755 "$root/usr/local/sbin/thinclient-winjob"
-in_root systemctl enable thinclient-winjob.timer
-
 echo "== the host for desk VMs (P281): the host screen's user and each desk's QEMU user"
 chmod 755 "$root/usr/local/sbin/thinclient-host" "$root/usr/local/sbin/thinclient-desk"
 in_root useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin \

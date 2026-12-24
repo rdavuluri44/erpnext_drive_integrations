@@ -12,8 +12,8 @@ in RAID mode, Intel VMD, NVMe, IDE; the kernel's lines about disks), disks (lsbl
 journal (the thin client's own services and SSH sessions, never iwd's), windows (on the PC's own disks, never a USB
 disk: the Windows installer's files in C:\\ProgramData\\ThinClient and the EFI partition's boot record, mounted
 read-only in a mount space of its own and unmounted at once), usb (P309: the USB block, the system stick, what was
-blocked in this start, and every USB device with its interfaces' classes and whether each is allowed). It changes
-nothing. Written with AI assistance (Claude).
+blocked in this start, and every USB device with its interfaces' classes and whether each is allowed), media (the
+sound and camera devices and whether a driver took each, tcmedia; the kernel's lines about them). It changes nothing. Written with AI assistance (Claude).
 """
 import importlib.machinery
 import importlib.util
@@ -30,8 +30,9 @@ SYS = os.environ.get('THINCLIENT_SYS', '/sys')
 REPORT = os.environ.get('THINCLIENT_SUPPORT_REPORT', '/usr/local/sbin/thinclient-support-report')
 TAILSCALE = '/usr/bin/tailscale'
 SOCKET = '/run/tailscale/tailscaled.sock'
-SECTIONS = ('hardware', 'report', 'storage', 'disks', 'boot', 'journal', 'windows', 'usb')
+SECTIONS = ('hardware', 'report', 'storage', 'disks', 'boot', 'journal', 'windows', 'usb', 'media')
 USB_TOOL = os.environ.get('THINCLIENT_USB_TOOL', '/usr/local/sbin/thinclient-usb')
+LIB = os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient')
 LINES = (20, 3000, 400)        # the log lines: least, most, default
 MAX_FILE = 128 * 1024          # the end of each Windows file read
 MAX_ANSWER = 8 * 1024 * 1024
@@ -224,6 +225,15 @@ def section_usb():
     return '\n'.join(out)
 
 
+def section_media():
+    """The sound and camera devices and whether a driver took each (tcmedia), then the kernel's lines about them."""
+    sys.path.insert(0, LIB)
+    import tcmedia
+    kernel = run(['journalctl', '-k', '-b', '--no-pager', '-o', 'short-iso', '--grep',
+                  tcmedia.KERNEL_LINES, '-n', '80']).strip()
+    return '\n'.join([tcmedia.devices_text(SYS), '-- kernel lines --', kernel or '(none)'])
+
+
 def blockdevs():
     """Every partition, with its disk ('_disk'). lsblk prints a flat list when NAME is not asked for, so the disk is
     found by the partition's parent (PKNAME), not by the tree (17 December 2026: the stick's EFI partition was taken
@@ -362,17 +372,20 @@ def collect(sections, lines=LINES[2]):
              + ', '.join(sections)]
     makers = {'hardware': section_hardware, 'report': section_report, 'storage': section_storage,
               'disks': section_disks, 'boot': section_boot,
-              'journal': lambda: section_journal(lines), 'windows': section_windows, 'usb': section_usb}
+              'journal': lambda: section_journal(lines), 'windows': section_windows, 'usb': section_usb,
+              'media': section_media}
     titles = {'hardware': 'the PC: model, board, firmware', 'report': 'support report (fresh)',
               'storage': 'disk controllers and storage mode',
               'disks': 'disks and partitions', 'boot': 'firmware boot entries',
-              'journal': f'the thin client\'s services, the last {lines} lines', 'windows': 'Windows installer files'}
+              'journal': f'the thin client\'s services, the last {lines} lines', 'windows': 'Windows installer files',
+              'usb': 'USB devices and the USB block', 'media': 'sound and camera devices'}
     for name in sections:
         try:
             text = makers[name]()
         except Exception as exc:   # one section that fails must not hide the others
             text = f'(this section failed: {exc.__class__.__name__}: {exc})'
-        parts.append(f'\n===== {titles[name]} =====\n{text}')
+        # every section has its title (TITLES): a missing one stopped the whole bundle (KeyError 'usb', v1.13 and v1.14)
+        parts.append(f'\n===== {titles.get(name, name)} =====\n{text}')
     data = ('\n'.join(parts) + '\n').encode('utf-8', errors='replace')
     return data[:MAX_ANSWER]
 

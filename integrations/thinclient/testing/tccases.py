@@ -969,11 +969,10 @@ DESKWIN_SHELL = (# the test shell can be up before thinclient-host-mode.service 
                  'echo "mode=$(cat /run/thinclient/host/mode.json 2>/dev/null | tr -d \'\\n\')"; '
                  'thinclient-host is-host && echo host=yes || echo host=no; thinclient-host report 2>&1 | head -30')
 # What the PC sees now, after the start settled, against what thinclient-host-mode.service saw early in the start: the
-# disk named by tc_data=, the cores and the connected monitors (a "native" mode is explained by which of them differs)
+# cores and the connected monitors (a "native" mode is explained by which of them differs)
 DESKWIN_DIAG = ('echo "--- now"; ls -l /dev/disk/by-uuid/ 2>&1 | tail -n +2; '
                 'python3 -c "import sys; sys.path.insert(0, \'/usr/local/lib/thinclient\'); import tchost; '
                 'line = tchost.cmdline(); found = tchost.outputs(); '
-                'print(\'desktop_disk_now=\' + tchost.desktop_disk(line)); '
                 'print(\'cores_now=%d threads_now=%d\' % (tchost.cpu_cores(), tchost.threads())); '
                 'print(\'outputs_now=\' + repr([(o.get(\'name\'), o.get(\'connected\')) for o in found]))" 2>&1; '
                 'journalctl -b --no-pager -o short-monotonic -u thinclient-host-mode.service 2>&1 | tail -8; '
@@ -982,16 +981,12 @@ DESKWIN_DIAG = ('echo "--- now"; ls -l /dev/disk/by-uuid/ 2>&1 | tail -n +2; '
 
 # The desks start only once the PC itself is set up (its own enrolment and approval; tchost.host_ready). A virtual PC
 # has no company server, so the case stands in for that, in memory only: the enrolment and approval flags go and the
-# "joined at this start" file is written. Then the host screen takes monitor 1 and the desks start from the checked
-# copy of the system in memory (next to Windows).
+# "joined at this start" file is written. Then the host screen takes monitor 1 and the desks start.
 DESKWIN_SETUP = ('rm -f /run/thinclient/enrol-needed /run/thinclient/approval-needed; '
                  'echo stand-in > /run/thinclient/tailnet-ip; echo stand-in done')
 DESKWIN_STATE = ('thinclient-host report 2>&1 | grep -E "^(desk [0-9]|this PC set up)"; '
                  'systemctl is-active thinclient-desk@1.service thinclient-desk@2.service thinclient-host-screen.service '
-                 '2>&1 | tr "\\n" " "; echo; echo "qemu=$(pgrep -c -f qemu-system || true)"; '
-                 # next to Windows: the desks' system in memory, as the host's own mount namespace sees it
-                 'echo "system: $(findmnt -n -o FSTYPE,SIZE /run/thinclient/host/system 2>/dev/null || echo not mounted)'
-                 ' $(ls /run/thinclient/host/system 2>/dev/null | tr "\\n" " ")"')
+                 '2>&1 | tr "\\n" " "; echo; echo "qemu=$(pgrep -c -f qemu-system || true)"')
 DESKWIN_UP_S = 480
 # When the desks do not come up: can this virtual PC run a VM of its own at all (a third level of virtualisation)? The
 # desks' own kernel, started for 45 s with KVM and then without it (software only), prints its first lines on a serial
@@ -1104,11 +1099,11 @@ def _desks_results(run, case, out, up, state):
 
 
 def desk_windows(run, case='desk-windows'):
-    """Desks on a PC with Windows and the thin client (UEFI, Secure Boot, TPM, 8 GB, 4 processors, graphics with two
-    outputs): install next to (stand-in) Windows, then start the installed thin client from the PC's own disk
+    """A PC with Windows and the thin client that could run desks (UEFI, Secure Boot, TPM, 8 GB, 4 processors, graphics
+    with two outputs): install next to (stand-in) Windows, then start the installed thin client from the PC's own disk
     (systemd-boot; its entries and slots on TC_DATA, the XBOOTLDR partition, where the add-on is laid on too). Checks
-    the start (the desktop route, systemd-boot, the add-on), then what the PC decides about desks (thinclient-host:
-    host or native, and why). The desks themselves start only on a host."""
+    the start (the desktop route, systemd-boot, the add-on), then that the PC runs one desk (owner, 23 December 2026:
+    no desks next to Windows; thinclient-host: native, "next to Windows: one desk")."""
     mem = int(run.cfg.get('TC_DESKWIN_MEMORY_MB', 8192))
     p = run.pc(case, case, 'uefi', 'stick', f'{case}-disk', memory_mb=mem)
     p.pc.cpus, p.pc.heads, p.kind, p.extra_kind = 4, 2, 'win', '-'
@@ -1144,7 +1139,12 @@ def desk_windows(run, case='desk-windows'):
                f"next to Windows ({' '.join(labels)}): " + ('started from TC_DATA through systemd-boot with the add-on'
                                                              if started else 'start not as expected')
                + f'; {case}.txt')
-    _desks_results(run, case, out, up, state)
+    host = re.search(r'^host=yes', out, re.M)
+    why = re.search(r'"reason":\s*"([^"]*)"', out)
+    one = not host and why and why.group(1).startswith('next to Windows: one desk')
+    run.result(f'{case} desks', PASS if one else FAIL,
+               ('one desk, as agreed: ' if one else 'not the agreed one desk: ')
+               + (f"{'host' if host else 'native'}{': ' + why.group(1) if why else ''}"))
 
 
 def hpc_pc(run, case='hpc'):

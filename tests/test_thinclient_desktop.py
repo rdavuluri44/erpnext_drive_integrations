@@ -240,8 +240,9 @@ $out -join '|'
         self.assertIn("-ne 'TC_DATA'", up, 'only our own partition is written to')
         self.assertNotIn('vault.img', up, 'the vault, so the approval, is kept')
         self.assertNotIn('Resize-Partition', up)
-        # Desks next to Windows (owner, 20 December 2026): C: gives 1 GB only when the person said yes, asked first
-        self.assertIn('if ($desksWanted) { Shrink-ForDesks $upgrade }', up)
+        # Owner, 23 December 2026: no room for desks or a build machine next to Windows (C: never shrinks for them)
+        self.assertNotIn('desksWanted', self.install)
+        self.assertNotIn('buildWanted', self.install)
         self.assertNotIn('New-Partition', up)
         self.assertNotIn('Format-Volume', up)
         # the trial is written last: until then the PC starts the version it had
@@ -713,10 +714,10 @@ function Get-ItemProperty { param($Path, $Name, $ErrorAction) [pscustomobject]@{
 function Set-ItemProperty { param($Path, $Name, $Value, $Type) Fake "Set-ItemProperty $Name $Value" }
 function Remove-ItemProperty { param($Path, $Name, $ErrorAction) Fake "Remove-ItemProperty $Name" }
 function Confirm-SecureBootUEFI { $true }
-# The PC (Table 1, 22 December 2026): 2 cores and no virtualization unless a test gives cores, virt and memoryGB (a PC
-# that can run desks); a desktop unless it gives chassis.
+# The PC: 2 cores and no virtualization unless a test gives cores, virt and memoryGB (a PC that could run desks: since
+# 23 December 2026 nothing is offered for it next to Windows); a desktop unless it gives chassis.
 function Get-CimInstance { param($ClassName, $Filter, $ErrorAction)
-  # Windows jobs: someone signed in to Windows (an explorer.exe) only when a test says so
+  # someone signed in to Windows (an explorer.exe) only when a test says so
   if ($ClassName -eq 'Win32_Process') { if ($global:TF.signedIn) { return [pscustomobject]@{ Name = 'explorer.exe' } }; return }
   if ($ClassName -eq 'Win32_LogicalDisk') { return [pscustomobject]@{ VolumeSerialNumber = 'ABCD1234' } }
   if ($ClassName -eq 'Win32_Processor') { return [pscustomobject]@{ NumberOfCores = $(if ($global:TF.cores) { [int]$global:TF.cores } else { 2 }); VirtualizationFirmwareEnabled = [bool]$global:TF.virt } }
@@ -1056,96 +1057,49 @@ Write-Host '---- end'
         self.assertIn('Register-ScheduledTask', calls)
         self.assertTrue((self.pf / 'ThinClient' / 'boot-guard.ps1').exists(), 'the guard is in Program Files')
 
-    # Owner, 22 December 2026 (Tables 1 and 2 of the next thin-client update): the desks' room is 33 GB (1 GB for the
-    # desks and 32 GB of disk memory), offered only on a PC that can run desks, and at the same version too when the
-    # room is missing; the build machine's 60 GB after it, on desktops only.
-    DESKS_ASK = ('Desks need 33 GB on this disk. Take 33 GB from Windows (C:) for them? Type 1 for yes, 2 for no')
-    BUILD_ASK = ('This PC can also be a build machine for your organization when nobody is using it. It needs 60 GB on '
-                 'this disk. Take 60 GB from Windows (C:) for it? Type 1 for yes, 2 for no')
-    CAN = {'cores': 4, 'virt': True, 'memoryGB': 8}
+    # Owner, 23 December 2026 ("its either a lone_TC or a windows client (WC)"; "ok" to dropping desks next to
+    # Windows): the installer no longer asks for the desks' room or the build machine's, on any PC, at a setup, an
+    # upgrade or the same version; C: never shrinks for them. A record that has the rooms keeps them as they are.
+    CAN = {'cores': 4, 'virt': True, 'memoryGB': 16}
 
-    def same_version(self):
-        self.record(stage='done', version='v2')
+    def same_version(self, **fields):
+        self.record(stage='done', version='v2', **fields)
         self.grubenv(slot='B', trial='', tries='0', version_a='v1', version_b='v2', sdboot='on')
 
-    def test_same_version_offers_the_desks_room_when_it_is_missing(self):
+    def assert_no_room_question(self, screen, calls):
+        text = '\n'.join(screen)
+        for gone in ('Desks need', 'desks', 'build machine', 'Take 33 GB', 'Take 60 GB'):
+            self.assertNotIn(gone, text)
+
+    def test_same_version_on_a_pc_that_could_run_desks_asks_nothing(self):
         self.same_version()
-        screen, code_, calls, log = self.install(answers=['1', '1', '2'], tcType=self.XBOOTLDR, **self.CAN)
+        screen, code_, calls, log = self.install(answers=['1'], tcType=self.XBOOTLDR, **self.CAN)
         self.assertEqual(code_, 0, screen)
-        self.assertIn(f'{self.DESKS_ASK}: 1', screen)
-        self.assertIn(f'{self.BUILD_ASK}: 2', screen)
-        self.assertEqual(screen[-2:], ['[thin client] Shrinking C: by 33794 MB',
-                                       '[thin client] Done. Restart the PC: the desks are set up at its next start.'])
+        self.assert_no_room_question(screen, calls)
+        self.assertEqual(screen[-1], '[thin client] This PC already has version v2: nothing to do.')
+        self.assertFalse([c for c in calls if c.startswith('Resize-Partition')], 'C: is not shrunk')
+        self.assertFalse((self.data / 'build-vm').exists(), 'no build machine mark')
+
+    def test_rooms_an_earlier_version_took_stay_as_they_are(self):
+        self.same_version(desks_offset=self.tc_offset + 4096 * self.MB, desks_mb=33794,
+                          build_offset=self.tc_offset + (4096 + 33794) * self.MB, build_mb=57222)
+        screen, code_, calls, log = self.install(answers=['1'], tcType=self.XBOOTLDR, **self.CAN)
+        self.assertEqual(code_, 0, screen)
+        self.assertEqual(screen[-1], '[thin client] This PC already has version v2: nothing to do.')
         rec = json.loads(self.state.read_text(encoding='utf-8-sig'))
-        self.assertEqual(rec['desks_mb'], 33794)
+        self.assertEqual((rec['desks_mb'], rec['build_mb']), (33794, 57222), 'the record keeps them for Remove')
+        self.assertFalse([c for c in calls if c.startswith(('Resize-Partition', 'Remove-Partition'))])
+
+    def test_a_setup_on_a_pc_that_could_run_desks_takes_tc_data_only(self):
+        self.bundle_efi()
+        screen, code_, calls, log = self.install(noTc=True, **self.CAN)
+        self.assertEqual(code_, 0, screen + [log])
+        self.assert_no_room_question(screen, calls)
+        self.assertIn('[thin client] Shrinking C: by 4096 MB', screen)
+        rec = json.loads(self.state.read_text(encoding='utf-8-sig'))
+        self.assertNotIn('desks_offset', rec)
         self.assertNotIn('build_offset', rec)
-        self.assertEqual([c for c in calls if c.startswith('Resize-Partition')],
-                         [f'Resize-Partition {(self.tc_offset - 116 * self.MB) // self.MB - 33794}'])
-        self.assertFalse((self.data / 'live-b' / 'vmlinuz').exists(), 'the system is not touched')
-        # The room is there now: the next run has nothing to do.
-        screen, code_, calls, log = self.install(answers=['1', '2'], tcType=self.XBOOTLDR, **self.CAN)
-        self.assertNotIn(f'{self.DESKS_ASK}: 2', screen)
-        self.assertEqual(screen[-1], '[thin client] This PC already has version v2: nothing to do.')
-
-    def test_same_version_answer_2_changes_nothing(self):
-        self.same_version()
-        screen, code_, calls, log = self.install(answers=['1', '2', '2'], tcType=self.XBOOTLDR, **self.CAN)
-        self.assertEqual(code_, 0, screen)
-        self.assertEqual(screen[-1], '[thin client] This PC already has version v2: nothing to do.')
-        self.assertFalse([c for c in calls if c.startswith('Resize-Partition')])
-
-    def test_a_pc_that_cannot_run_desks_is_not_asked(self):
-        self.same_version()
-        for pc in ({'cores': 2, 'virt': True, 'memoryGB': 8}, {'cores': 4, 'virt': False, 'memoryGB': 8},
-                   {'cores': 4, 'virt': True, 'memoryGB': 4}):
-            screen, code_, calls, log = self.install(answers=['1'], tcType=self.XBOOTLDR, **pc)
-            self.assertEqual(code_, 0, screen)
-            self.assertNotIn('Desks need', '\n'.join(screen), pc)
-            self.assertNotIn('build machine', '\n'.join(screen), pc)
-            self.assertEqual(screen[-1], '[thin client] This PC already has version v2: nothing to do.')
-
-    def test_c_cannot_give_the_room(self):
-        self.same_version()
-        c_mb = (self.tc_offset - 116 * self.MB) // self.MB
-        screen, code_, calls, log = self.install(answers=['1'], tcType=self.XBOOTLDR, cMinMB=c_mb - 1000, **self.CAN)
-        self.assertEqual(code_, 0, screen)
-        self.assertEqual(screen[-3:], [
-            '[thin client] Windows (C:) cannot give 33 GB for desks: the thin client runs without desks.',
-            '[thin client] Windows (C:) cannot give 60 GB for the build machine: it is not set up on this PC.',
-            '[thin client] This PC already has version v2: nothing to do.'])
-
-    def test_same_version_build_machine_and_never_on_a_laptop(self):
-        self.same_version()
-        screen, code_, calls, log = self.install(answers=['1', '2', '1'], tcType=self.XBOOTLDR, **self.CAN)
-        self.assertEqual(code_, 0, screen)
-        self.assertEqual(screen[-2:], ['[thin client] Shrinking C: by 57222 MB',
-                                       '[thin client] Done. Restart the PC: the build machine is set up at its next start.'])
-        self.assertEqual((self.data / 'build-vm').read_text(encoding='ascii'), 'yes')
-        self.assertIn('build_offset', json.loads(self.state.read_text(encoding='utf-8-sig')))
-        self.same_version()
-        (self.data / 'build-vm').unlink()
-        screen, code_, calls, log = self.install(answers=['1', '2'], tcType=self.XBOOTLDR, chassis=10, **self.CAN)
-        self.assertNotIn('build machine', '\n'.join(screen), 'a laptop')
-        self.assertEqual(screen[-1], '[thin client] This PC already has version v2: nothing to do.')
-
-    def test_both_rooms_in_one_shrink(self):
-        self.same_version()
-        screen, code_, calls, log = self.install(answers=['1', '1', '1'], tcType=self.XBOOTLDR, **self.CAN)
-        self.assertEqual(code_, 0, screen)
-        self.assertEqual(screen[-3:], ['[thin client] Shrinking C: by 91016 MB',
-                                       '[thin client] Done. Restart the PC: the desks are set up at its next start.',
-                                       '[thin client] Done. Restart the PC: the build machine is set up at its next start.'])
-        rec = json.loads(self.state.read_text(encoding='utf-8-sig'))
-        self.assertEqual(rec['build_offset'], rec['desks_offset'] + 33794 * self.MB, 'the build room after the desks\'')
-
-    def test_a_failed_shrink_says_nothing_was_changed(self):
-        self.same_version()
-        screen, code_, calls, log = self.install(answers=['1', '1', '2'], tcType=self.XBOOTLDR, resizeFails=True,
-                                                 **self.CAN)
-        self.assertEqual(code_, 2, screen)
-        self.assertEqual(screen[-2:], ['[thin client] It did not work. Nothing was changed.',
-                                       '[thin client] Run install.cmd again, or tell IT.'])
-        self.assertNotIn('desks_offset', json.loads(self.state.read_text(encoding='utf-8-sig')))
+        self.assertFalse((self.data / 'build-vm').exists())
 
     def bundle_efi(self):
         efi = self.here / 'efi'
@@ -1219,82 +1173,22 @@ Write-Host '---- end'
         screen, code_, calls, log = self.guard(tcType=self.XBOOTLDR, tcEncrypted=True)
         self.assertFalse([c for c in calls if c.startswith('bcdedit')], calls)
 
-    # Windows jobs (owner, 21 December 2026: "booting into windows, doing what is necessary and rebooting back into
-    # TC"): the task does a waiting job of a kind on its own list, writes the result back for the thin client, and
-    # restarts into the thin client only when nobody is signed in to Windows. Nothing on the screen.
-    JOB_ID = '0123456789abcdef'
-
-    def job_setup(self, **fields):
+    # Windows jobs removed (owner, 23 December 2026): a job note an earlier thin client left on TC_DATA is not read, and
+    # the guard never restarts the PC or renames the boot entry; it only keeps the start order, as P305 made it.
+    def test_a_job_note_left_by_an_earlier_version_is_not_read(self):
         entry = '{11111111-2222-3333-4444-555555555555}'
         self.record(stage='done', entry=entry)
-        note = {'format': 1, 'id': self.JOB_ID, 'kind': 'entry-name', 'created': '2026-12-22T08:00:00Z', 'tries': 1,
-                'state': 'waiting', 'result': '', 'finished': '', 'reported': False}
-        note.update(fields)
+        note = {'format': 1, 'id': '0123456789abcdef', 'kind': 'entry-name', 'created': '2026-12-22T08:00:00Z',
+                'tries': 1, 'state': 'waiting', 'result': '', 'finished': '', 'reported': False}
         (self.data / 'windows-job.json').write_text(json.dumps(note) + '\n', encoding='ascii')
-        return entry
-
-    def job_note(self):
-        sys.path.insert(0, str(MODULE / 'rootfs/usr/local/lib/thinclient'))
-        import tcwinjob
-        return tcwinjob.parse((self.data / 'windows-job.json').read_text(encoding='ascii'))
-
-    def test_a_waiting_job_is_done_and_the_pc_restarts_into_the_thin_client(self):
-        entry = self.job_setup()
         screen, code_, calls, log = self.guard(tcType=self.XBOOTLDR)
         self.assertEqual((code_, screen), (0, []), 'nothing on the screen')
-        self.assertIn(f'bcdedit /set {entry} description Thin Client', calls)
-        self.assertLess(calls.index(f'bcdedit /set {entry} description Thin Client'),
-                        calls.index(f'bcdedit /set {{fwbootmgr}} bootsequence {entry}'))
-        self.assertEqual(calls[-1], 'shutdown /r /t 0 /d p:4:1', 'the restart comes last, after the result is written')
-        note = self.job_note()   # read back by the thin client's own parser
-        self.assertEqual((note['state'], note['reported'], note['tries']), ('done', False, 1))
-        self.assertEqual(note['result'], 'the boot entry is named Thin Client; restarting into the thin client')
-        self.assertRegex(note['finished'], r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$')
-        ready = json.loads((self.data / 'windows-jobs-ready.json').read_text(encoding='ascii'))
-        self.assertEqual(ready, {'format': 1, 'kinds': ['entry-name', 'boot-order']})
-        self.assertIn(f'Windows job {self.JOB_ID} (entry-name): done', log)
-        # the task runs again (every 15 minutes): the job is not done twice and nothing restarts
-        screen, code_, calls, log = self.guard(tcType=self.XBOOTLDR)
-        self.assertFalse([c for c in calls if 'description' in c or c.startswith('shutdown')], calls)
-
-    def test_boot_order_is_the_guards_own_step_and_someone_signed_in_stops_the_restart(self):
-        entry = self.job_setup(kind='boot-order', tries=2)
-        screen, code_, calls, log = self.guard(tcType=self.XBOOTLDR, signedIn=True)
-        self.assertEqual((code_, screen), (0, []))
         self.assertIn(f'bcdedit /set {{fwbootmgr}} displayorder {entry} /addfirst', calls)
-        self.assertFalse([c for c in calls if c.startswith('shutdown') or 'bootsequence' in c], calls)
-        note = self.job_note()
-        self.assertEqual((note['state'], note['tries']), ('done', 2))
-        self.assertEqual(note['result'], 'the thin client is first in the start order; not restarted: someone is '
-                                         'signed in to Windows')
-
-    def test_a_kind_not_on_the_list_is_refused_and_nothing_from_the_note_is_run(self):
-        self.job_setup(kind='run', result='')
-        screen, code_, calls, log = self.guard(tcType=self.XBOOTLDR)
-        self.assertEqual(code_, 0)
-        self.assertFalse([c for c in calls if 'description' in c], calls)
-        written = json.loads((self.data / 'windows-job.json').read_text(encoding='ascii'))
-        self.assertEqual(written['state'], 'failed')
-        self.assertTrue(written['result'].startswith("refused by Windows: kind 'run' is not on this PC's list"))
-        self.assertIn('shutdown /r /t 0 /d p:4:1', calls, 'back to the thin client all the same, which counts the try')
-
-    def test_no_job_while_tc_data_is_not_well_or_the_setup_is_not_finished(self):
-        self.job_setup()
-        screen, code_, calls, log = self.guard(tcType=self.XBOOTLDR, tcEncrypted=True)
-        self.assertFalse([c for c in calls if c.startswith('shutdown') or 'description' in c], calls)
-        self.assertFalse((self.data / 'windows-jobs-ready.json').exists())
+        self.assertFalse([c for c in calls if c.startswith('shutdown') or 'bootsequence' in c or 'description' in c],
+                         calls)
         self.assertEqual(json.loads((self.data / 'windows-job.json').read_text(encoding='ascii'))['state'], 'waiting')
-        self.record(stage='efi', entry='{11111111-2222-3333-4444-555555555555}')
-        screen, code_, calls, log = self.guard(tcType=self.XBOOTLDR)
-        self.assertFalse([c for c in calls if c.startswith(('shutdown', 'bcdedit'))], calls)
-
-    def test_without_a_job_the_task_only_says_what_it_can_do(self):
-        entry = '{11111111-2222-3333-4444-555555555555}'
-        self.record(stage='done', entry=entry)
-        screen, code_, calls, log = self.guard(tcType=self.XBOOTLDR)
-        self.assertEqual((code_, screen), (0, []))
-        self.assertTrue((self.data / 'windows-jobs-ready.json').exists())
-        self.assertFalse([c for c in calls if c.startswith('shutdown') or 'bootsequence' in c], calls)
+        self.assertFalse((self.data / 'windows-jobs-ready.json').exists())
+        self.assertNotIn('Windows job', log)
 
     def test_an_upgrade_of_an_encrypted_tc_data_stops_and_keeps_windows_reachable(self):
         # P305 follow-up: a PC set up before P305 whose TC_DATA Windows encrypted (the laptop of 20 December 2026). The

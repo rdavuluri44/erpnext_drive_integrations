@@ -22,15 +22,33 @@ def blocks(at, now):
              'background': '#b3261e', 'urgent': True, 'separator': False}]
 
 
+def run(out, sleep=time.sleep, clock=time.time, read=None):
+    """Write the header and a line every second until nothing reads them any more. The bar's reader goes away when the
+    kiosk restarts or sway reloads its bars: the next flush then fails with a broken pipe. Until 24 December 2026 that
+    ended in a traceback at the flush (seen in a desk VM on 23 December 2026, at the moment its kiosk started); now it
+    ends quietly, with exit code 0."""
+    read = read or tcpower.read_notice
+    try:
+        out.write(json.dumps({'version': 1}) + '\n[\n')
+        first = True
+        while True:
+            out.write(('' if first else ',') + json.dumps(blocks(read(), int(clock()))) + '\n')
+            out.flush()
+            first = False
+            sleep(1)
+    except (BrokenPipeError, ConnectionResetError):
+        return 0
+
+
 def main():
-    sys.stdout.write(json.dumps({'version': 1}) + '\n[\n')
-    first = True
-    while True:
-        sys.stdout.write(('' if first else ',') + json.dumps(blocks(tcpower.read_notice(), int(time.time()))) + '\n')
-        sys.stdout.flush()
-        first = False
-        time.sleep(1)
+    code = run(sys.stdout)
+    # Python flushes stdout once more at exit: point it at /dev/null so that flush cannot fail on the closed pipe again.
+    try:
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+    except (OSError, ValueError):
+        pass
+    return code
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())

@@ -65,67 +65,21 @@
 .PARAMETER SumsSha256
   The SHA-256 of the bundle's SHA256SUMS, as published in the release record. When given, a bundle whose list differs
   is refused; without it the fingerprint is shown for the person to compare.
-.PARAMETER Desks
-  Room for desks (several people on one PC, each with their own monitor and keyboard; owner, 20 December 2026: "keep
-  windows, add desks next to windows"): the thin client needs 33 GB more on the disk (owner, 21 December 2026: "keep
-  swap at 32gb"; texts agreed 22 December 2026): 1 GB for the desks' own disks and -SwapGB for its disk memory, which
-  it makes itself (TC_DESKS) at its first start that can run desks. Only on a PC that can run desks (4 processor cores,
-  virtualization on, 8 GB of memory). When the disk has no such room free, C: gives it, once: Ask (default: asked on
-  screen before Windows is shrunk, at a setup and at an upgrade, also at the same version when the room is missing),
-  Yes or No. Nothing is shrunk without the answer.
-.PARAMETER SwapGB
-  The desks' disk memory in GB, as the thin client's host.swap_gb (default 32, 0 to 64): part of the desks' room.
-.PARAMETER BuildVm
-  The build VM next to Windows (P279; owner, 21 December 2026: "on desktops, it gives us choice and if opted, it makes
-  space"; "buildvm not available on laptops"): Ask (default: asked on screen before Windows is shrunk, at a setup and
-  at an upgrade that does not have it yet, also at the same version), Yes or No. Never asked, and never given room, on
-  a laptop (the firmware's chassis type) or on a PC that cannot run desks (the same processor and memory checks). On yes, C: gives -BuildVmGB (the thin client's builds.disk_gb) more, left free next to the thin
-  client's room; the thin client makes its build VM disk (TC_BUILD) there itself, and the mark "build-vm" on TC_DATA
-  tells it the build VM was chosen. Without that mark the build VM stays off on this PC.
-.PARAMETER BuildVmGB
-  The room for the build VM in GB of 1000^3 bytes, as the thin client's builds.disk_gb (default 60, 30 to 200).
 .PARAMETER WhatIf
   Show what would be done; change nothing.
 #>
 [CmdletBinding(SupportsShouldProcess = $true)]
 param([ValidateRange(1024, 8192)][int]$PartitionMB = 4096,
       [ValidatePattern('^[0-9a-fA-F]{64}$')][string]$SumsSha256,
-      [ValidateSet('Ask', 'Upgrade', 'Remove')][string]$Action = 'Ask',
-      [ValidateSet('Ask', 'Yes', 'No')][string]$Desks = 'Ask',
-      [ValidateSet('Ask', 'Yes', 'No')][string]$BuildVm = 'Ask',
-      [ValidateRange(30, 200)][int]$BuildVmGB = 60,
-      [ValidateRange(0, 64)][int]$SwapGB = 32)
+      [ValidateSet('Ask', 'Upgrade', 'Remove')][string]$Action = 'Ask')
 $partitionGiven = $PSBoundParameters.ContainsKey('PartitionMB')
 $growToMB = 4096      # P222: an upgrade makes a smaller TC_DATA this large when C: can give the room
 $floorMB = 2048       # a new setup on a C: that cannot give $PartitionMB gets this, when PartitionMB was not given
-# Desks next to Windows (owner, 20 December 2026: "shrink windows by 1 gb"; 21 December 2026: "keep swap at 32gb"): the
-# room the thin client makes TC_DESKS in, left unallocated; the thin client makes the partition itself. Its size is
-# tchost.desks_part_mb's: the desks' disks (tchost.DESKS_PART_MB, 1024 MiB) and the swap file (host.swap_gb, -SwapGB),
-# plus whole-MiB alignment: 33 GB by default. Asked before Windows is shrunk, only on a PC that can run desks. The texts
-# are agreed (owner, 22 December 2026, Table 1 of the next thin-client update: "agree all eight screens and option a";
-# they replace the 1 GB texts agreed on 20 December 2026).
-$desksGB = 1 + $SwapGB
-$desksMB = 1024 + $SwapGB * 1024 + 2
-$desksAskText = "Desks need $desksGB GB on this disk. Take $desksGB GB from Windows (C:) for them? Type 1 for yes, 2 for no"   # agreed, 22 December 2026
-$desksNoRoomText = "Windows (C:) cannot give $desksGB GB for desks: the thin client runs without desks."   # agreed, 22 December 2026
-$desksDoneText = 'Done. Restart the PC: the desks are set up at its next start.'   # agreed, 22 December 2026 (same version)
-# A PC that can run desks (tcsettings host.min_cpu_cores, host.min_memory_gb as sold: tchost.MEMORY_SOLD_SHARE of it;
-# virtualization on). The thin client checks again at its every start; this only decides whether the room is offered.
-$deskCores = 4
-$deskMemoryGB = 8
-$memorySoldShare = 90
-# The build VM next to Windows (P279; owner, 21 December 2026): the room the thin client makes TC_BUILD in, exactly
-# builds.disk_gb (GB of 1000^3 bytes, whole MiB; tcbuildvm.plan_partition) plus 1 MiB for alignment, left unallocated.
-# Asked after the desks' question, on desktops only. The texts are agreed (owner, 22 December 2026, Table 2 of the next
-# thin-client update); 60 GB is builds.disk_gb's default (-BuildVmGB).
-$buildMB = [int][math]::Ceiling($BuildVmGB * 1e9 / 1MB) + 1
-$buildAskText = "This PC can also be a build machine for your organization when nobody is using it. It needs $BuildVmGB GB on this disk. Take $BuildVmGB GB from Windows (C:) for it? Type 1 for yes, 2 for no"   # agreed, 22 December 2026
-$buildNoRoomText = "Windows (C:) cannot give $BuildVmGB GB for the build machine: it is not set up on this PC."   # agreed, 22 December 2026
-$buildDoneText = 'Done. Restart the PC: the build machine is set up at its next start.'   # agreed, 22 December 2026 (same version)
-$buildChoiceFile = 'build-vm'   # on TC_DATA: "yes" (tcbuildvm.DESKTOP_CHOICE)
-# The firmware's chassis types of a laptop (SMBIOS: portable, laptop, notebook, hand held, sub notebook, tablet,
-# convertible, detachable), as tcbuildvm.LAPTOP_CHASSIS.
-$laptopChassis = @(8, 9, 10, 11, 14, 30, 31, 32)
+# Next to Windows the thin client runs one desk and nothing else (owner, 23 December 2026: "its either a lone_TC or a
+# windows client (WC)"; "ok" to dropping desks next to Windows): this installer no longer asks for room for desks or
+# for a build machine, and never shrinks C: for them. The room an earlier version took for them (the record's
+# desks_offset and build_offset) stays as it is; Remove still deletes it, so C: grows back over it. The code as it was
+# is kept at the tag archive/tc-next-to-windows-20261223.
 # P305: the thin client's data was encrypted by Windows BitLocker (found when install.cmd runs on a PC with the thin client).
 $lockedText = 'Windows BitLocker has locked the thin client''s data, so the thin client cannot start. This PC now starts Windows.'   # agreed, 20 December 2026
 $lockedUpgradeText = 'The update cannot go on locked data. To use the thin client again: run install.cmd, choose 2 (Remove), then run install.cmd again.'   # agreed, 20 December 2026
@@ -189,7 +143,7 @@ function Log-Failure($err, $where) {
 function Show-Failure {
   # A larger TC_DATA being made (P222) that stopped after the old one was deleted: the version before does not start
   # until install.cmd is run again, so it is not said (owner's text, 18 December 2026). Also when this run stopped
-  # before its upgrade began (the checks, the desks' question): "Nothing was changed" would be false to the person.
+  # before its upgrade began (the checks): "Nothing was changed" would be false to the person.
   if ($phase -in @('check', 'upgrade')) {
     $stage = try { [string](([IO.File]::ReadAllText($state)) | ConvertFrom-Json).stage } catch { '' }
     if ($stage -in @('regrow-deleted', 'regrow-made')) { Say 'The update did not finish. Run install.cmd again, or tell IT.'; return }
@@ -725,112 +679,6 @@ function Ask-PartWay {
   if ($choice -eq 'Cancel') { Say 'Stopped. Nothing was changed.'; return $false }
   return $true
 }
-# Whether this PC can run desks (and so the build VM too): $deskCores processor cores, virtualization on in the
-# firmware (or Windows' own hypervisor running, which needs it), $deskMemoryGB GB of memory as sold. Read once; $false
-# when it cannot be read (nothing is offered then).
-$script:canRunDesks = $null
-function Test-CanRunDesks {
-  if ($null -ne $script:canRunDesks) { return $script:canRunDesks }
-  try {
-    $cpus = @(Get-CimInstance Win32_Processor -ErrorAction Stop)
-    $cs = Get-CimInstance Win32_ComputerSystem -ErrorAction Stop
-    $cores = [int](($cpus | Measure-Object -Sum NumberOfCores).Sum)
-    $virt = [bool]$cs.HypervisorPresent -or [bool]($cpus | Where-Object { $_.VirtualizationFirmwareEnabled })
-    $memory = [int64](@(Get-CimInstance Win32_PhysicalMemory -ErrorAction SilentlyContinue) | Measure-Object -Sum Capacity).Sum
-    if (-not $memory) { $memory = [int64]$cs.TotalPhysicalMemory }
-  } catch { Note "desks: the processor or memory could not be read: $_"; $script:canRunDesks = $false; return $false }
-  $enough = $memory -ge ([int64]$deskMemoryGB * 1GB * $memorySoldShare / 100)
-  $script:canRunDesks = ($cores -ge $deskCores) -and $virt -and $enough
-  Note "desks: $cores processor cores, virtualization $(if ($virt) { 'on' } else { 'off' }), $([math]::Round($memory / 1GB, 1)) GB of memory: $(if ($script:canRunDesks) { 'can run desks' } else { 'cannot run desks' })"
-  return $script:canRunDesks
-}
-# Desks next to Windows: $true when C: is to give $desksMB for the desks. Not asked on a PC that cannot run desks (no
-# text), when the disk already has that room free (the thin client makes TC_DESKS there), or when C: cannot give it
-# ($desksNoRoomText says so).
-function Ask-Desks([int]$diskNumber, [int64]$alsoTaken) {
-  if ($Desks -eq 'No') { return $false }
-  if (-not (Test-CanRunDesks)) { Note 'desks: this PC cannot run desks; not offered'; return $false }
-  $room = (Get-Disk -Number $diskNumber).LargestFreeExtent
-  if ($room -ge ([int64]($desksMB - 2) * 1MB)) { Note "desks: $([math]::Round($room / 1MB)) MB free on the disk already: C: is not shrunk for them"; return $false }
-  $cNow = Get-Partition -DriveLetter C
-  if (($cNow.Size - $alsoTaken - [int64]$desksMB * 1MB) -lt (Get-PartitionSupportedSize -DriveLetter C).SizeMin) {
-    Say $desksNoRoomText; Note 'desks: C: cannot give the room'; return $false
-  }
-  if ($Desks -eq 'Yes') { return $true }
-  return (Ask-Choice $desksAskText @('1', '2')) -eq '1'
-}
-# An upgrade with the desks' room asked for: C: gives it, left free right after C: (the thin client makes TC_DESKS
-# there). The record keeps where, so a removal deletes TC_DESKS and C: grows back over it.
-function Shrink-ForDesks($r) {
-  Note "desks: shrinking C: by $desksMB MB"
-  $c = Get-Partition -DriveLetter C
-  Resize-Partition -DriveLetter C -Size ($c.Size - [int64]$desksMB * 1MB)
-  $c = Get-Partition -DriveLetter C
-  $r | Add-Member -Force desks_offset ([int64]($c.Offset + $c.Size))
-  $r | Add-Member -Force desks_mb $desksMB
-  Note "desks: C: shrunk by $desksMB MB; the room starts at $($r.desks_offset)"
-}
-# The build VM is never offered on a laptop (owner, 21 December 2026): the firmware's chassis type says so. $false when
-# it cannot be read.
-function Test-Laptop {
-  try {
-    $types = @((Get-CimInstance Win32_SystemEnclosure -ErrorAction Stop).ChassisTypes)
-  } catch { Note "build VM: the chassis type could not be read: $_"; return $false }
-  return [bool]($types | Where-Object { $laptopChassis -contains [int]$_ })
-}
-# The build VM next to Windows: $true when C: is to give $buildMB for it. Not asked on a laptop or on a PC that cannot
-# run desks (no text), or when C: cannot give it after $alsoTaken ($buildNoRoomText says so).
-function Ask-BuildVm([int64]$alsoTaken) {
-  if ($BuildVm -eq 'No') { return $false }
-  if (Test-Laptop) { Note 'build VM: a laptop; not offered'; return $false }
-  if (-not (Test-CanRunDesks)) { Note 'build VM: this PC cannot run desks; not offered'; return $false }
-  $cNow = Get-Partition -DriveLetter C
-  if (($cNow.Size - $alsoTaken - [int64]$buildMB * 1MB) -lt (Get-PartitionSupportedSize -DriveLetter C).SizeMin) {
-    Say $buildNoRoomText; Note 'build VM: C: cannot give the room'; return $false
-  }
-  if ($BuildVm -eq 'Yes') { return $true }
-  return (Ask-Choice $buildAskText @('1', '2')) -eq '1'
-}
-# An upgrade with the build VM chosen: C: gives its room, left free right after C: (next to the desks' room, if any;
-# the thin client makes TC_BUILD there). The record keeps where, so a removal deletes TC_BUILD and C: grows back.
-function Shrink-ForBuildVm($r) {
-  Note "build VM: shrinking C: by $buildMB MB"
-  $c = Get-Partition -DriveLetter C
-  Resize-Partition -DriveLetter C -Size ($c.Size - [int64]$buildMB * 1MB)
-  $c = Get-Partition -DriveLetter C
-  $r | Add-Member -Force build_offset ([int64]($c.Offset + $c.Size))
-  $r | Add-Member -Force build_mb $buildMB
-  Note "build VM: C: shrunk by $buildMB MB; the room starts at $($r.build_offset)"
-}
-# The choice, on TC_DATA (written through its partition device, P305), where the thin client reads it.
-function Write-BuildVmChoice([string]$dataPath) {
-  Set-Content -LiteralPath "$dataPath\$buildChoiceFile" -Value 'yes' -NoNewline
-  Note 'build VM: chosen (its mark is on TC_DATA)'
-}
-# At the same version (owner, 22 December 2026, Tables 1 and 2): the rooms chosen, in one shrink of C:, the desks' room
-# first and the build machine's after it, as at a setup. The build machine's mark goes on TC_DATA before C: changes (a
-# mark without its room does nothing: the thin client finds no room for TC_BUILD and leaves the build VM off), and the
-# record is saved right after the shrink, so a failure leaves the PC as it was (the trap then says "It did not work.
-# Nothing was changed." and "Run install.cmd again, or tell IT.", Table 1's last row).
-function Add-Room($r, [bool]$desks, [bool]$build) {
-  if ($build) {
-    Set-TcDataType $r $xbootldrType   # P305: a TC_DATA made before it becomes XBOOTLDR first, as at an upgrade
-    Write-BuildVmChoice (TcData-Path $r.disk ([int64]$r.partition_offset))
-  }
-  $roomMB = $(if ($desks) { $desksMB } else { 0 }) + $(if ($build) { $buildMB } else { 0 })
-  Say "Shrinking C: by $roomMB MB"
-  $c = Get-Partition -DriveLetter C
-  Resize-Partition -DriveLetter C -Size ($c.Size - [int64]$roomMB * 1MB)
-  $c = Get-Partition -DriveLetter C
-  $end = [int64]($c.Offset + $c.Size)
-  if ($desks) { $r | Add-Member -Force desks_offset $end; $r | Add-Member -Force desks_mb $desksMB }
-  if ($build) {
-    $r | Add-Member -Force build_offset ($end + $(if ($desks) { [int64]$desksMB * 1MB } else { 0 }))
-    $r | Add-Member -Force build_mb $buildMB
-  }
-  Save-Upgrade $r
-  Note "room: C: shrunk by $roomMB MB at $end (desks: $desks, build VM: $build)"
-}
 # uninstall-thinclient.ps1, run from here: its failure comes back to this script (-FromInstaller), which shows the text.
 function Run-Uninstall { & (Join-Path $here 'uninstall-thinclient.ps1') -FromInstaller }
 
@@ -962,16 +810,7 @@ if ($upgrade) {
   if ($upgrade.version -eq $version -and -not $regrowing) {
     if ($running -and $running -eq $version) { $upgrade | ConvertTo-Json | Set-Content $state }   # the record matches what starts
     Run-Guard   # P305 follow-up: a PC brought to this version by the thin client's own update gets the guard too
-    # Owner, 22 December 2026 (Tables 1 and 2): at the same version the desks' room and the build machine's room are
-    # still offered when this PC has not got them (a PC that reached this version over the network): the same
-    # questions, then only C: shrinks; the system is not touched.
-    $desksWanted = (-not $upgrade.desks_offset) -and (Ask-Desks $upgrade.disk 0)
-    $buildWanted = (-not $upgrade.build_offset) -and (Ask-BuildVm $(if ($desksWanted) { [int64]$desksMB * 1MB } else { 0 }))
-    if (-not ($desksWanted -or $buildWanted)) { Say "This PC already has version ${version}: nothing to do."; return }
-    if (-not $PSCmdlet.ShouldProcess('this PC', 'make room for desks or the build machine')) { return }
-    Add-Room $upgrade $desksWanted $buildWanted
-    if ($desksWanted) { Say $desksDoneText }
-    if ($buildWanted) { Say $buildDoneText }
+    Say "This PC already has version ${version}: nothing to do."
     return
   }
   if (-not $regrowing) {
@@ -979,8 +818,6 @@ if ($upgrade) {
     if (-not $part) { throw 'The TC_DATA partition is not at the place the record names: not touched.' }
   }
   if (-not $PSCmdlet.ShouldProcess('this PC', "upgrade the thin client from $($upgrade.version) to $version")) { return }
-  $desksWanted = (-not $upgrade.desks_offset) -and (Ask-Desks $upgrade.disk 0)
-  $buildWanted = (-not $upgrade.build_offset) -and (Ask-BuildVm $(if ($desksWanted) { [int64]$desksMB * 1MB } else { 0 }))
   $phase = 'upgrade'   # P296: from here a failure says the update did not finish
   Run-Guard   # P305 follow-up: the guard first, so a step below that stops still leaves the start order guarded
   $bl = Get-BitLockerVolume -MountPoint 'C:' -ErrorAction SilentlyContinue
@@ -1078,8 +915,6 @@ if ($upgrade) {
     $upgrade | Add-Member -Force hiberboot_before $(if ($null -eq $before) { 'unset' } else { [int]$before })
     if ($before -ne 0) { Say 'Turning off Fast startup'; Set-ItemProperty -Path $power -Name HiberbootEnabled -Value 0 -Type DWord }
   }
-  if ($desksWanted) { Shrink-ForDesks $upgrade }   # last, once the new version is in place
-  if ($buildWanted) { Shrink-ForBuildVm $upgrade; Write-BuildVmChoice $d }   # the room first, then the mark
   $upgrade | Add-Member -Force upgraded_from $upgrade.version
   $upgrade | Add-Member -Force upgraded (Get-Date).ToString('s')
   $upgrade | Add-Member -Force data_uuid $uuid
@@ -1112,13 +947,6 @@ if ($newSize -lt $supported.SizeMin) {
 }
 $esp = Get-Partition -DiskNumber $c.DiskNumber | Where-Object { $_.GptType -eq $espType } | Select-Object -First 1
 if (-not $esp) { throw 'No EFI system partition on the system disk.' }
-# Desks next to Windows: asked here, before anything changes. Yes: C: gives $desksMB more, left free after TC_DATA.
-$desksWanted = Ask-Desks $c.DiskNumber ([int64]$PartitionMB * 1MB)
-if ($desksWanted) { $newSize -= [int64]$desksMB * 1MB }
-# The build VM next to Windows: asked here too, before anything changes. Yes: C: gives $buildMB more, left free after
-# the desks' room (or TC_DATA).
-$buildWanted = Ask-BuildVm ([int64]$PartitionMB * 1MB + $(if ($desksWanted) { [int64]$desksMB * 1MB } else { 0 }))
-if ($buildWanted) { $newSize -= [int64]$buildMB * 1MB }
 
 $letter = Free-Letter
 & mountvol "$($letter):" /S
@@ -1163,7 +991,7 @@ try {
   }
 
   # ---- 3. the thin client's partition ----
-  Say "Shrinking C: by $($PartitionMB + $(if ($desksWanted) { $desksMB } else { 0 }) + $(if ($buildWanted) { $buildMB } else { 0 })) MB"
+  Say "Shrinking C: by $PartitionMB MB"
   Resize-Partition -DriveLetter C -Size $newSize
   $rec.stage = 'shrunk'; Save-Record
   $c = Get-Partition -DriveLetter C
@@ -1176,11 +1004,6 @@ try {
   $layout = Get-Layout $c.DiskNumber
   $part = New-Partition -DiskNumber $c.DiskNumber -Offset $offset -Size ([int64]($PartitionMB - 1) * 1MB) -GptType $xbootldrType
   $rec.partition_offset = $part.Offset; $rec.partition_size = $part.Size; $rec.stage = 'partition'
-  if ($desksWanted) { $rec.desks_offset = [int64]($part.Offset + $part.Size); $rec.desks_mb = $desksMB }   # left free
-  if ($buildWanted) {   # left free, after the desks' room
-    $rec.build_offset = [int64]($part.Offset + $part.Size) + $(if ($desksWanted) { [int64]$desksMB * 1MB } else { 0 })
-    $rec.build_mb = $buildMB
-  }
   Save-Record
   $tcAt = [int64]$part.Offset
   Assert-Layout $layout @(Get-Layout $c.DiskNumber | Where-Object { $_.Offset -ne $tcAt }) 0 @{}
@@ -1207,7 +1030,6 @@ try {
   & fsutil file createnew "$d\vault.img" 67108864 | Out-Null
   if ($LASTEXITCODE) { throw 'Could not make the vault file on the TC_DATA partition.' }
   Set-Content -LiteralPath "$d\wifi-name" -Value '' -NoNewline
-  if ($buildWanted) { Write-BuildVmChoice $d }
 
   # ---- 4. boot files on the EFI partition ----
   $letter = Free-Letter

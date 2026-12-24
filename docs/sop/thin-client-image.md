@@ -798,30 +798,27 @@ the one `headscale nodes list` shows. A thin client that has not joined, or has 
 
 ### A Windows job given up (owner, 21 December 2026)
 
-On a PC with the thin client next to Windows, the thin client restarts once into Windows for a job only Windows can do
-(rename its firmware entry "Thin Client", put the thin client first in the start order) and Windows' task
-`ThinClientBootOrder` restarts it back. How it works: guide `docs/guides/thin-clients.md`, section 26. A job that did
-not work after 2 tries is given up and the support report is sent at once.
+**Replaced (owner, 23 December 2026):** the Windows jobs were removed from the image in the update after v1.14 (guide
+`docs/guides/thin-clients.md`, section 27). No PC restarts into Windows for a job any more and the support report has no
+"Windows jobs" section, so this procedure has nothing left to do. A PC that ran an earlier version may still hold a job
+note on TC_DATA (`windows-job.json`): it is not read and can stay. The procedure as it was is kept at the tag
+`archive/tc-next-to-windows-20261223`.
 
-**Who:** the administrator who reads the support reports. **When:** a report's section "Windows jobs (windows-job.log
-and the job note)" has a line "given up" or "the job note cannot be read".
-1. Read the lines above it: the tries' results.
-   - "no result from Windows": Windows' task did not do the job. Is the PC's task older than this version (set up
-     before it)? Run `install.cmd` from a current stick on the PC (Upgrade, or "nothing to do" at the same version),
-     which renews the task. Otherwise start Windows on the PC and read `C:\ProgramData\ThinClient\install-errors.log`
-     for "boot-guard" lines.
-   - "not restarted: someone is signed in to Windows": Windows signs someone in by itself (auto sign-in), or a person
-     was using it. The job itself was done; the next restart returns to the thin client.
-   - "failed: bcdedit ...": Windows refused the change; send `install-errors.log` with a work item.
-   - "done" twice and still needed: the PC's firmware undoes the change at each start (some put Windows first by
-     themselves). Set the start order in the PC's firmware setup, or note the PC in a work item.
-2. Once the cause is fixed, nothing else is needed: the given-up job is cleared when the PC no longer needs it.
-3. **"The job note cannot be read":** over the admins' SSH, look at it (`thinclient-winjob status`), then remove it
-   (`rm /run/thinclient-data/windows-job.json`); the next look starts afresh. Keep a copy with the work item if it
-   looks damaged rather than old.
-4. **Turn the restarts off for a company:** `"update": {"windows_job_idle_minutes": 0}` in its settings profile, then
-   sign the settings again.
-5. Record the PC, the job, what was done and the date with the device record.
+### Sound and camera devices in the support report (24 December 2026)
+
+**Who:** the administrator who reads the support reports. **When:** a person says the speaker, the microphone or the
+camera does not work on a thin client. Nothing about it is shown on the PC's screen.
+1. Open the PC's latest support report, section "Sound and camera devices (whether a driver took each)", or run
+   `ssh root@<its address> tc-diag media` (SOP [Looking inside a thin client](thin-client-look-inside.md)).
+2. Read the `summary:` line first:
+   - "N WITHOUT A DRIVER": a device was found but the image has no driver for it (`driver (none)` on its line). Note
+     the device's line (bus, address, vendor:product ID) in a work item for the image; nothing can be fixed at the PC.
+   - all with a driver but "sound cards made: 0" or "cameras made: 0": the driver took the device and failed to start
+     it. Read the kernel lines below the list (the sound and camera driver messages) and add them to the work item.
+   - "no sound or camera device found on the PCI or USB bus": the PC has none, it is switched off in the PC's firmware
+     setup, or it is on a bus the report does not read (such as some laptops' built-in cameras); check the firmware
+     setup before a work item.
+3. Record the PC, what the report said and the work item with the device record.
 
 ### The Web app's sites (P219)
 
