@@ -19,8 +19,29 @@
 // The browser's policy is the wall for where a page may go; this extension decides only which windows stay.
 // Written with AI assistance (Claude).
 let cfg = {hosts: [], tiles: '', sites: [], strip: '', desk: ''};
-const loaded = fetch(chrome.runtime.getURL('sites.json')).then((r) => r.json())
-  .then((d) => { cfg = Object.assign(cfg, d || {}); }).catch(() => {});
+let cfgText = '';
+const loaded = fetch(chrome.runtime.getURL('sites.json'), {cache: 'no-store'}).then((r) => r.text())
+  .then((text) => { cfgText = text; cfg = Object.assign(cfg, JSON.parse(text) || {}); }).catch(() => {});
+
+// P374 (owner, 24 December 2026: "Saved. Thin clients use it within a minute."): the sites can change while the Web
+// window is open (thinclient-settings writes sites.json again). Read it again every 30 seconds; when it changed, the
+// new sites and addresses count at once, and an open page of the old tiles (tiles.html, before P257's strip) is loaded
+// again so it shows them; the strip draws its tiles again by itself (tabs.js). A site's own pages are never reloaded.
+// Chromium reads its policy files again by itself.
+const SITES_SECONDS = 30;
+function reloadSites() {
+  fetch(chrome.runtime.getURL('sites.json'), {cache: 'no-store'}).then((r) => r.text()).then((text) => {
+    if (!text || text === cfgText) return;
+    const fresh = JSON.parse(text) || {};
+    cfgText = text;
+    cfg = Object.assign({hosts: [], tiles: '', sites: [], strip: '', desk: ''}, fresh);
+    if (!cfg.tiles) return;
+    chrome.tabs.query({}, (tabs) => {
+      for (const tab of tabs || []) if (tab.url && tab.url.startsWith(cfg.tiles)) chrome.tabs.reload(tab.id);
+    });
+  }).catch(() => {});
+}
+setInterval(reloadSites, SITES_SECONDS * 1000);
 
 function stripUrl() { return cfg.strip || chrome.runtime.getURL('tabs.html'); }
 

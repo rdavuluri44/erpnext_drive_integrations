@@ -177,7 +177,6 @@ class Settings(unittest.TestCase):
         self.assertEqual(web, {'etc/thinclient-web/flags', 'etc/thinclient-web/policy/web.json',
                                'etc/thinclient-web/web.json',
                                'etc/systemd/system/thinclient-web.service.d/memory.conf',
-                               'etc/systemd/system/thinclient-web.service.d/media.conf',
                                'usr/share/thinclient/web/config.js', 'usr/share/thinclient/web-extension/sites.json'})
         self.assertEqual(files['etc/systemd/system/thinclient-web.service.d/media.conf'][0], '')   # no tick: no devices
         self.assertIn('MemoryMax=900M', files['etc/systemd/system/thinclient-web.service.d/memory.conf'][0])
@@ -220,9 +219,21 @@ class CameraAndMicrophone(unittest.TestCase):
         self.assertEqual(policy['AudioCaptureAllowedUrls'], want)
         self.assertEqual(policy['VideoCaptureAllowedUrls'], want)
         self.assertIs(policy['AudioCaptureAllowed'], False, 'every other site: refused without a question')
-        drop = tcsettings.files(s)['etc/systemd/system/thinclient-web.service.d/media.conf'][0]
-        for line in ('DeviceAllow=char-alsa rw', 'DeviceAllow=char-video4linux rw', 'SupplementaryGroups=audio video'):
+        rel = 'etc/systemd/system/thinclient-web.service.d/media.conf'
+        drop, group = tcsettings.files(s)[rel]
+        self.assertEqual(group, 'webmedia')
+        for line in ('DeviceAllow=char-alsa rw', 'DeviceAllow=char-video4linux rw'):
             self.assertIn(line, drop)
+        # an open Web window gets them at once, without a restart, and loses them again when the tick goes
+        self.assertEqual(tcsettings.web_media_command(s), [
+            'systemctl', 'set-property', '--runtime', 'thinclient-web.service', 'DeviceAllow=',
+            'DeviceAllow=char-drm rw', 'DeviceAllow=char-alsa rw', 'DeviceAllow=char-video4linux rw'])
+        self.assertEqual(tcsettings.web_media_command(settings())[-2:], ['DeviceAllow=', 'DeviceAllow=char-drm rw'])
+        unit = (RFS / 'etc/systemd/system/thinclient-web.service').read_text(encoding='utf-8')
+        self.assertEqual(re.findall(r'^DeviceAllow=(.+)$', unit, re.M), list(tcsettings.WEB_DEVICES_BASE),
+                         "web_media_command puts back exactly the unit's own devices")
+        self.assertIn('\nDevicePolicy=closed\n', unit, 'the groups open nothing by themselves')
+        self.assertIn('\nSupplementaryGroups=audio video\n', unit)
         self.assertEqual(tcsettings.web_policy(settings())['AudioCaptureAllowedUrls'], [])
 
     def test_the_ticks_are_checked(self):
@@ -1070,10 +1081,12 @@ const SITES = {hosts: ['tax.example.org', 'pay.example.net', 'sales.example.net'
   sites: [{id: 'tax', name: 'Tax', url: 'https://www.tax.example.org/login', hosts: ['tax.example.org']},
           {id: 'gst', name: 'GST', url: 'https://sales.example.net/', hosts: ['sales.example.net']}]};
 
+const SITES_NOW = {text: JSON.stringify(SITES)};   // what sites.json holds now (P374: it can change while open)
+
 function world(store, tabs, types) {
   const ev = () => { const l = []; return {addListener: (f) => l.push(f), fire: (...a) => l.forEach((f) => f(...a))}; };
   const T = new Map(), W = new Map();
-  const removed = [], closedWins = [], native = [], intervals = [];
+  const removed = [], closedWins = [], native = [], intervals = [], reloaded = [];
   const dropWin = (id) => { if (!W.has(id)) return; W.get(id).tabs.forEach((t) => { T.delete(t); removed.push(t); });
     W.delete(id); closedWins.push(id); chrome.windows.onRemoved.fire(id); };
   const chrome = {runtime: {id: 'x', lastError: undefined, getURL: (p) => 'chrome-extension://x/' + p, onMessage: ev()},
@@ -1085,6 +1098,7 @@ function world(store, tabs, types) {
         chrome.windows.onRemoved.fire(w.id); } }
         cb && cb(); },
       update: (id, o, cb) => { if (T.has(id)) Object.assign(T.get(id), o); cb && cb(); },
+      reload: (id) => reloaded.push(id),
       query: (q, cb) => setImmediate(() => cb([...T.values()])),
       goBack: (id, cb) => { chrome.runtime.lastError = {message: 'no history'}; cb && cb(); chrome.runtime.lastError = undefined; }},
     windows: {WINDOW_ID_NONE: -1, onRemoved: ev(), onFocusChanged: ev(),
@@ -1102,12 +1116,13 @@ function world(store, tabs, types) {
   const open = (t, type) => { add(t, type); chrome.tabs.onCreated.fire(Object.assign({}, t, {pendingUrl: t.url})); };
   const say = (msg) => new Promise((r) => chrome.runtime.onMessage.fire(msg, {id: 'x'}, r));
   const setInterval = (fn) => { intervals.push(fn); return intervals.length; };
-  const ctx = {chrome, fetch: async () => ({json: async () => SITES}), URL, setImmediate, setTimeout, setInterval, Date,
+  const ctx = {chrome, fetch: async () => ({json: async () => JSON.parse(SITES_NOW.text), text: async () => SITES_NOW.text}),
+               URL, setImmediate, setTimeout, setInterval, Date,
                Map, Set, Promise, JSON, Math, Array};
   vm.createContext(ctx);
   vm.runInContext(code, ctx);
   const tick = () => intervals.forEach((f) => f());
-  return {chrome, T, W, removed, closedWins, open, store, say, native, tick};
+  return {chrome, T, W, removed, closedWins, open, store, say, native, tick, reloaded};
 }
 const settle = () => new Promise((r) => setTimeout(r, 30));
 const summary = (st) => ({tabs: st.tabs.map((t) => [t.site, t.win]), active: st.active, second: st.second, open: st.open});
@@ -1223,6 +1238,26 @@ const summary = (st) => ({tabs: st.tabs.map((t) => [t.site, t.win]), active: st.
     out.native = w.native;
     w.tick();
     out.again = w.native.length;
+  } else if (scenario === 'sites-change') {
+    // P374: sites.json written again while the Web window is open: read within 30 seconds, an old tiles page loaded
+    // again, a site's own page never.
+    const st = {strip: {win: 1, tab: 1}, tabs: [{site: 'tax', win: 2, tab: 2}], active: 'tax', second: null, open: null, seq: 0};
+    const w = world({st}, [STRIPTAB, {id: 2, windowId: 2, url: 'https://www.tax.example.org/x'},
+                           {id: 4, windowId: 4, url: 'file:///usr/share/thinclient/web/tiles.html'}], {1: 'app', 2: 'app', 4: 'app'});
+    await settle();
+    w.tick();
+    await settle();
+    out.same = w.reloaded.slice();
+    const changed = JSON.parse(JSON.stringify(SITES));
+    changed.sites[0].hosts.push('taxcdn.example');
+    changed.hosts.push('taxcdn.example');
+    SITES_NOW.text = JSON.stringify(changed);
+    w.tick();
+    await settle();
+    out.changed = w.reloaded.slice();
+    w.tick();
+    await settle();
+    out.after = w.reloaded.slice();
   } else {
     // Ctrl+W in the strip: every window goes, so the Web browser ends (thinclient-web-ctl wipes the session).
     const st = {strip: {win: 1, tab: 1}, tabs: [{site: 'tax', win: 2, tab: 2}], active: 'tax', second: null, open: null, seq: 0};
@@ -1253,6 +1288,15 @@ class WebExtensionWindows(unittest.TestCase):
                                   timeout=60)
         self.assertEqual(done.returncode, 0, done.stderr[:600])
         return json.loads(done.stdout.strip().splitlines()[-1])
+
+    def test_p374_sites_changed_while_open_count_within_30_seconds(self):
+        out = self.run_scenario('sites-change')
+        self.assertEqual(out['same'], [], 'unchanged: nothing is loaded again')
+        self.assertEqual(out['changed'], [4], "the old tiles page is loaded again; the site's page never")
+        self.assertEqual(out['after'], [4], 'once per change')
+        tabs = (RFS / 'usr/share/thinclient/web-extension/tabs.js').read_text(encoding='utf-8')
+        self.assertIn("setInterval(() => {\n    fetch(chrome.runtime.getURL('sites.json'), {cache: 'no-store'})", tabs)
+        self.assertIn('renderTiles();\n      render();', tabs, 'the strip draws its tiles again, nothing reloaded')
 
     def test_p374_a_sites_refused_addresses_are_counted_and_nothing_else(self):
         out = self.run_scenario('blocked')

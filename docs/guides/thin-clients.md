@@ -4579,9 +4579,21 @@ now, Later; section 10) stays. With nobody signed in, the PC switches at its nex
   `background.js` (`noteBlocked`; flushed every 30 s, at most 200 addresses) and `manifest.json` (`webRequest`,
   `host_permissions`), `thinclient-web-bt-host` (`blocked`), `tcblocked.py`, `thinclient-web-ctl` (`blocked_reports`,
   every 60 s).
-- A changed list is on the PC within a minute of the save. Chromium reads its policy files again while it runs, so
-  new addresses should apply in an open Web window (not yet checked on a PC); the camera and microphone devices of the
-  Web browser's unit apply at the Web window's next start.
+- **An open Web window takes a change within a minute, and is never closed for it** (the agreed "Saved. Thin clients
+  use it within a minute."). New addresses and the capture lists: Chromium on Linux watches its managed policy folder
+  and reads it again about 5 seconds after a change (`ConfigDirPolicyLoader`, and every 15 minutes in any case); the URL
+  filter and both capture lists are policies Chromium applies while it runs (`dynamic_refresh`). The Web sandbox sees
+  `/etc/thinclient-web/policy` as that folder (a folder bind, so the replaced file is seen). The sites themselves: the
+  Web extension and the tab strip read `sites.json` again every 30 seconds and draw the tiles again (`reloadSites`,
+  `tabs.js`); the Desk's Web menu reads `web.json` at each call. The camera and microphone: the unit always has the
+  audio and video groups, which open nothing by themselves (`DevicePolicy=closed`); the settings round that changes the
+  tick runs `systemctl set-property --runtime thinclient-web.service DeviceAllow=...`
+  (`tcsettings.web_media_command`), which systemd applies to the running Web browser at once; `media.conf` decides at
+  the next start. Checked by unit tests and in Chromium's source; on a PC still to check: an address added while a site
+  is open, and a camera ticked while the Web window is open.
+- **Until the settings server can reach the thin clients over the private network** (it is not a node there yet, 24
+  December 2026), there is no nudge: a PC takes a saved list at its next start or its next safety fetch
+  (`settings_safety_minutes`, 60). How the server reaches them is the owner's decision.
 - Tests: `tests/test_thinclient_web_sites.py`, `tests/test_thinclient_web.py` (`CameraAndMicrophone`, the blocked
   scenario), `tests/test_thinclient_localsend.py` (`Nudge`, the firewall rule).
 

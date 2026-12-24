@@ -54,6 +54,9 @@ RESTART = {                # what each group of changed files needs
     'report': [['systemctl', 'daemon-reload'], ['systemctl', 'try-restart', 'thinclient-support-report.timer']],
     # P219: the Web app reads its files at its next start; an open Web window is never restarted under the person.
     'web': [['systemctl', 'daemon-reload']],
+    # P374: the camera and microphone tick reaches an open Web window at once (step: tcsettings.web_media_command), and
+    # media.conf the next start; the window is not restarted.
+    'webmedia': [['systemctl', 'daemon-reload']],
     # P236: the personal profile reads its files at its next start (a running one is never restarted under the person).
     'personal': [['systemctl', 'daemon-reload']],
     # P247: the touchpad is set in the running sway at once ("input type:touchpad ..."), never by a kiosk restart.
@@ -301,6 +304,8 @@ def step(source, folder, current, restart=True):
             for group in restart_order(changed):
                 for command in RESTART.get(group, []):
                     run_command(command)
+                if group == 'webmedia':
+                    run_command(tcsettings.web_media_command(candidate))
     return candidate
 
 

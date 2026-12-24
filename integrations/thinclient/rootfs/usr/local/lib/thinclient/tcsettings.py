@@ -1115,15 +1115,30 @@ def web_media_urls(s):
     return out
 
 
+WEB_DEVICES_BASE = ('char-drm rw',)                              # the unit's own DeviceAllow lines (thinclient-web.service)
+WEB_DEVICES_MEDIA = ('char-alsa rw', 'char-video4linux rw')       # the sound cards and the cameras
+
+
 def web_media_dropin(s):
     """The Web browser unit's devices for the camera and the microphone (thinclient-web.service.d/media.conf): the
-    sound cards (ALSA, for the microphone and the site's sound) and the cameras, and the audio group for tcweb, only
-    while at least one site has the tick. Without one: an empty file, the unit as before (DevicePolicy=closed, the
-    screen only)."""
+    sound cards (ALSA, for the microphone and the site's sound) and the cameras, only while at least one site has the
+    tick. Without one: an empty file, the unit as before (DevicePolicy=closed, the screen only). The unit's audio and
+    video groups give tcweb no device by themselves: systemd's device policy shuts every device not listed here. This
+    file is for the next start; web_media_command changes a running Web browser at once."""
     if not web_media_urls(s):
         return ''
     return ('# Written by thinclient-settings from web.media_sites (the ERP page "Web sites on thin clients").\n'
-            '[Service]\nDeviceAllow=char-alsa rw\nDeviceAllow=char-video4linux rw\nSupplementaryGroups=audio video\n')
+            '[Service]\n' + ''.join(f'DeviceAllow={d}\n' for d in WEB_DEVICES_MEDIA))
+
+
+def web_media_command(s):
+    """P374 (owner, 24 December 2026: "Saved. Thin clients use it within a minute."): the same devices for a Web
+    browser that is already running, without restarting it (its windows and pages stay): systemd applies a unit's
+    device policy to its running processes at once. `--runtime` keeps it until the next start of the PC, when
+    media.conf decides. DeviceAllow= first empties the list, then the unit's own lines come back."""
+    allow = WEB_DEVICES_BASE + (WEB_DEVICES_MEDIA if web_media_urls(s) else ())
+    return (['systemctl', 'set-property', '--runtime', 'thinclient-web.service', 'DeviceAllow=']
+            + [f'DeviceAllow={d}' for d in allow])
 
 
 def web_flags(s):
@@ -1327,7 +1342,7 @@ def files(s, build=None):
         'etc/systemd/system/thinclient-web.service.d/memory.conf':
             (f"[Service]\nMemoryMax={s['web']['memory_max_mb']}M\nMemorySwapMax=0\n", 'web'),
         # The camera and the microphone for the sites with the tick (web.media_sites); empty without one.
-        'etc/systemd/system/thinclient-web.service.d/media.conf': (web_media_dropin(s), 'web'),
+        'etc/systemd/system/thinclient-web.service.d/media.conf': (web_media_dropin(s), 'webmedia'),
         WEB_PAGES_DIR.lstrip('/') + '/config.js': ('window.TCWEB = ' + json.dumps(
             {'sites': [{k: site[k] for k in ('id', 'name', 'url', 'icon')} for site in s['web']['sites']]}) + ';\n',
             'web'),

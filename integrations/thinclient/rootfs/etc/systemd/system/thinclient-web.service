@@ -51,6 +51,10 @@ RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 PrivateDevices=no
 DevicePolicy=closed
 DeviceAllow=char-drm rw
+# P374: the groups of the sound cards and the cameras. They open nothing by themselves: DevicePolicy=closed shuts every
+# device not listed. A site with the "Camera and microphone" tick adds them (media.conf for the next start, and
+# `systemctl set-property --runtime` for a running Web browser; tcsettings.web_media_command).
+SupplementaryGroups=audio video
 BindPaths=/run/thinclient-web/session/files:/home/tcweb/Files
 BindPaths=/run/thinclient-web/session/profile:/home/tcweb/.profile-web
 BindPaths=/run/thinclient-web/session/run:/home/tcweb/.run

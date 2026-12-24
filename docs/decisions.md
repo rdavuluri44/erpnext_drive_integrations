@@ -18,6 +18,12 @@ discussion that led to a decision is not repeated here.
   nudge, sent after an update is published, makes the PC download it straight away; it switches at the next start.
 - **Camera and microphone:** Chromium's capture lists for the ticked sites only, no question; the rest refused with no
   question. The tick is a key of the `web` group so older images ignore it.
+- **An open Web window takes the change within a minute and is not closed:** Chromium reads its policy folder again by
+  itself, the Web extension and the tab strip read their sites again every 30 seconds, and a changed tick sets the
+  running Web browser's devices with `systemctl set-property --runtime` (the unit's audio and video groups open nothing
+  while its device policy lists no such device). Until the settings server is on the private network there is no nudge,
+  and a PC takes the list at its next start or safety fetch; how the server reaches the thin clients is the owner's
+  decision (24 December 2026).
 - **Blocked addresses:** the Web window's own extension counts what a listed site's own page asked for and the policy
   refused (host, site, count, time; never what the person typed or followed, never a person's name), sends it with the
   Work session's ticket (the path the session beats and LocalSend reports already use), and the ERP shows it beneath

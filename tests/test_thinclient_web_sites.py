@@ -279,6 +279,24 @@ class ThinClientReport(unittest.TestCase):
             self.assertEqual(host.blocked({'type': 'blocked', 'items': []}, os.path.join(run, 'gone')),
                              {'type': 'blocked', 'ok': False})
 
+    def test_a_changed_tick_reaches_an_open_web_window_at_once(self):
+        """The settings round that changes media.conf also sets the running Web browser's devices (no restart)."""
+        loader = importlib.machinery.SourceFileLoader('tc_settings_media', str(LIB.parents[1] / 'sbin/thinclient-settings'))
+        spec = importlib.util.spec_from_loader('tc_settings_media', loader)
+        svc = importlib.util.module_from_spec(spec)
+        loader.exec_module(svc)
+        candidate = tcsettings.check({'desk_url': DESK, 'serial': 2, 'web': {'sites': [
+            {'id': 'zoom', 'name': 'Zoom', 'url': 'https://zoom.us/', 'hosts': ['zoom.us']}], 'media_sites': ['zoom']}})
+        ran = []
+        with mock.patch.object(svc, 'fetch', lambda _u: (b'x', b'y')), mock.patch.object(svc, 'load', lambda *_: candidate), \
+                mock.patch.object(svc, 'keep', lambda *_: None), mock.patch.object(svc, 'install_logo', lambda *_: False), \
+                mock.patch.object(svc, 'log', lambda *_: None), mock.patch.object(svc, 'run_command', ran.append), \
+                mock.patch.object(svc.tcsettings, 'apply', lambda *a, **k: {'webmedia'}), \
+                mock.patch.object(svc.tcsettings, 'newer', lambda *_: True):
+            svc.step({'url': 'https://x.example/'}, '/nonexistent', None)
+        self.assertEqual(ran, [['systemctl', 'daemon-reload'], tcsettings.web_media_command(candidate)])
+        self.assertNotIn('restart', ' '.join(' '.join(c) for c in ran), 'the Web window is never restarted')
+
     def test_the_erp_call_is_the_one_the_thin_client_posts_to(self):
         self.assertEqual(tcblocked.API,
                          '/api/method/erpnext_drive_integrations.thinclient_sessions.web_sites_api.blocked')
