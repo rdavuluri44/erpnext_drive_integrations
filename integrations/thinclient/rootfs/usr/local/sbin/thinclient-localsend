@@ -4,23 +4,25 @@
   thinclient-localsend serve    the service (thinclient-localsend.service)
   thinclient-localsend close    the firewall rule closed (the unit's ExecStopPost)
 
-While a person is signed in to the Desk (a Work session, from thinclient-profile-ctl), it announces this thin client as
-LS_<name> on the office network (multicast 224.0.0.167:53317), answers LocalSend's HTTPS API on TCP 53317, asks the
-private network's other thin clients (they cannot hear multicast), and serves the Desk page on 127.0.0.1:8770 (the
-guide's "local API"). Nobody signed in, a Personal session, or both switches off: it announces nothing, refuses
-everything and its port is closed by the firewall rule. The certificate is the PC's own, made at its first start and
+While a person is signed in to the Desk (a Work session, from thinclient-profile-ctl), it answers LocalSend's HTTPS API
+on TCP 53317 on the private network, asks the private network's other thin clients (register), and serves the Desk page
+on 127.0.0.1:8770 (the guide's "local API"). Nothing on the office network since 24 December 2026 (owner: "TC sessions
+not showing users on lan. i see this as a security risk anyway. lets stop this"): no multicast announcement there and its
+interfaces closed by the firewall rule. Nobody signed in, a Personal session, or both switches off: it announces nothing,
+refuses everything and its TCP port is closed by the firewall rule. In every state it listens on UDP 53317 of the
+private network for the server's signed nudge, LS_broadcast (P374): a good one makes the PC fetch its settings or its
+update at once (tclocalsend.nudge_parts, NudgeGate; /run/thinclient/settings-nudge and update-nudge). The certificate is the PC's own, made at its first start and
 kept in the vault; received files stay in memory until the Desk has saved them in Drive. See tclocalsend.py and
 docs/guides/thin-client-localsend.md. P311: every finished send and receive is reported to the ERP with the Work
 session's ticket (thinclient-profile-ctl's "work-ticket"), kept on TC_DATA until the ERP has it (Reporter, ls.Journal).
-On a PC that runs desks (P281), the PC announces each desk that is announcing on the office network and opens that
-desk's own port to it; a desk does not announce itself (ls.DeskRelay). Written with AI assistance (Claude).
+Written with AI assistance (Claude).
 """
 import copy
 import json
 import os
 import socket
+import tempfile
 import ssl
-import struct
 import subprocess
 import sys
 import threading
@@ -42,6 +44,7 @@ DATA = os.environ.get('THINCLIENT_DATA', '/run/thinclient-data')   # TC_DATA (P3
 TICK_SECONDS = 2
 HOST_MODE_FILE = os.environ.get('THINCLIENT_HOST_MODE_FILE', '/run/thinclient/host/mode.json')   # tchost.MODE_FILE
 CMDLINE = os.environ.get('THINCLIENT_CMDLINE', '/proc/cmdline')
+KEYRING = os.environ.get('THINCLIENT_SETTINGS_KEYRING', '/etc/thinclient/settings-keyring.gpg')   # P374: the nudge's key
 
 
 def log(text):
@@ -178,72 +181,80 @@ def host_desk_ports():
         return {}
 
 
-def firewall(mode, desk_ports=(), desks_open=()):
+def firewall(mode, desk_ports=()):
     try:
-        subprocess.run(['nft', '-f', '-'], input=ls.firewall_rules(mode, desk_ports, desks_open).encode(), check=True,
-                       timeout=20)
+        subprocess.run(['nft', '-f', '-'], input=ls.firewall_rules(mode, desk_ports).encode(), check=True, timeout=20)
         return True
     except (OSError, subprocess.SubprocessError) as exc:
         log(f'firewall rule not set ({mode}): {type(exc).__name__}')
         return False
 
 
-# ---------- multicast ----------
+# ---------- datagrams: LS_broadcast (P374) and the protocol's own on the private network ----------
 
-def lan_indexes():
-    try:
-        return {i: n for i, n in socket.if_nameindex() if n.startswith(('en', 'eth', 'wl'))}
-    except OSError:
-        return {}
+def nudge_signed(payload, signature, keyring=None):
+    """True when gpgv accepts the nudge's detached signature with the settings keyring (the key that signs the
+    settings file). The two go to this service's own temporary folder (PrivateTmp), which is also gpgv's home (the
+    unit hides /root), and are deleted at once."""
+    keyring = keyring or KEYRING
+    if not os.path.exists(keyring):
+        return False
+    with tempfile.TemporaryDirectory(prefix='nudge-') as work:
+        data_path, sig_path = os.path.join(work, 'nudge'), os.path.join(work, 'nudge.sig')
+        for path, blob in ((data_path, payload), (sig_path, signature)):
+            with open(path, 'wb') as handle:
+                handle.write(blob)
+        try:
+            done = subprocess.run(['gpgv', '--homedir', work, '--keyring', keyring, sig_path, data_path],
+                                  capture_output=True, timeout=20)
+        except (OSError, subprocess.SubprocessError):
+            return False
+        return done.returncode == 0
 
 
-def mreqn(index):
-    return struct.pack('4s4si', socket.inet_aton(ls.MULTICAST), socket.inet_aton('0.0.0.0'), index)
+def on_nudge(parts, address, gate, run=RUN, signed=nudge_signed):
+    """A datagram that is an LS_broadcast nudge: from the private network only, with a good signature; then the
+    fetchers of what it names are told (at most once per kind every NUDGE_GAP_SECONDS). Returns the kinds acted on."""
+    if not ls.in_tailnet(address) or not signed(*parts):
+        return []
+    kinds = gate.accept(ls.nudge_message(parts[0]))
+    for kind in kinds:
+        try:
+            ls.touch_nudge(run, kind)
+        except OSError:
+            return []
+    if kinds:
+        log('LS_broadcast: fetching ' + ', '.join(kinds))
+    return kinds
 
 
-class Multicast:
-    def __init__(self, core, relay=None):
-        self.core, self.relay = core, relay
+class Datagrams:
+    """UDP 53317: bound on every address, but the firewall rule lets datagrams in from the private network only. No
+    multicast group is joined and nothing is announced by multicast (24 December 2026)."""
+
+    def __init__(self, core):
+        self.core = core
+        self.gate = ls.NudgeGate()
         self.pool = ls.Pool()
         self.pool.ensure()
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
         self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self.sock.bind(('', ls.PORT))
-        self.sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 1)
-        self.sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_LOOP, 0)
-        self.joined = set()
-
-    def join(self):
-        """Join the group on every office-network interface (Wi-Fi may come up later: asked again at every tick)."""
-        indexes = lan_indexes()
-        for index in set(indexes) - self.joined:
-            try:
-                self.sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, mreqn(index))
-                self.joined.add(index)
-            except OSError:
-                pass
-        self.joined &= set(indexes)
 
     def send(self, data):
-        for index in sorted(self.joined):
-            try:
-                self.sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, mreqn(index))
-                self.sock.sendto(data, (ls.MULTICAST, ls.PORT))
-            except OSError:
-                pass
-
-    def announce(self):
-        if self.core.active():
-            self.send(json.dumps(self.core.info(announce=True)).encode('utf-8'))
+        """The protocol's multicast answer has nowhere to go: the office network is not served."""
+        return None
 
     def listen(self):
         """Each message goes to the worker pool (a flood is dropped there); nothing here can end the loop."""
         while True:
             try:
                 raw, (address, _port) = self.sock.recvfrom(65535)
+                parts = ls.nudge_parts(raw)
+                if parts is not None:
+                    self.pool.submit(on_nudge, parts, address, self.gate)
+                    continue
                 self.pool.submit(self.core.on_datagram, raw[:16384], address, self.core.register_with, self.send)
-                if self.relay is not None:
-                    self.pool.submit(self.relay.on_datagram, raw[:16384], address, self.send)
             except Exception:   # noqa: BLE001
                 time.sleep(1)
 
@@ -320,13 +331,12 @@ def serve():
         core, lambda: read_text(ORIGIN_FILE), lambda: kiosk, peer_uid, lambda: tcweb.read_token()))
     TLSServer.tls = server_ctx
     lan = TLSServer(('0.0.0.0', ls.PORT), ls.lan_handler(core))
-    relay = ls.DeskRelay()
-    multicast = Multicast(core, relay)
+    datagrams = Datagrams(core)
     threads = {}
 
     def keep_running():
         """The two servers and the multicast listener: started, and started again if one has stopped."""
-        for name, target in (('api', api.serve_forever), ('lan', lan.serve_forever), ('multicast', multicast.listen)):
+        for name, target in (('api', api.serve_forever), ('lan', lan.serve_forever), ('datagrams', datagrams.listen)):
             if name not in threads or not threads[name].is_alive():
                 thread = threading.Thread(target=target, daemon=True)
                 try:
@@ -336,23 +346,22 @@ def serve():
                 if name in threads:
                     log(f'{name} started again')
                 threads[name] = thread
-        multicast.pool.ensure()
+        datagrams.pool.ensure()
 
-    state = {'mode': None, 'announce': 0.0, 'probe': 0.0, 'probing': None, 'desk': ls.is_desk(read_text(CMDLINE)),
-             'desks_check': 0.0, 'checking': None, 'desks_announce': 0.0, 'desks_shown': None}
-    log('ready' + (' (a desk: its PC announces it)' if state['desk'] else ''))
+    state = {'mode': None, 'probe': 0.0, 'probing': None}
+    log('ready (the private network only)' + (' (a desk)' if ls.is_desk(read_text(CMDLINE)) else ''))
     while True:
         try:
             keep_running()
-            tick(core, profile, multicast, state, reporter, relay)
+            tick(core, profile, state, reporter)
         except Exception as exc:   # noqa: BLE001 - the loop never ends; what is held stays held
             log(f'tick failed: {type(exc).__name__}')
         time.sleep(TICK_SECONDS)
 
 
-def tick(core, profile, multicast, state, reporter, relay=None):
-    """One round: the settings, who is signed in, the desks this PC announces, the firewall, the transfer reports
-    (P311), the announcements and the private network's list."""
+def tick(core, profile, state, reporter):
+    """One round: the settings, who is signed in, the firewall, the transfer reports (P311) and the private network's
+    list."""
     core.settings = read_settings()
     user = signed_in_user(profile)
     alias = ls.alias_for(user)
@@ -360,31 +369,16 @@ def tick(core, profile, multicast, state, reporter, relay=None):
         if core.alias:
             core.end()          # (its reports still carry the session that just ended)
         core.alias = alias
-        state['announce'] = state['probe'] = 0.0
-        log('signed in: announcing' if alias else 'nobody signed in: silent')
-    ports = host_desk_ports() if relay is not None else {}
-    if not ports and relay is not None:
-        relay.clear()
-    elif ports:
-        desks_round(relay, ports, core, state)
-    desks = relay.snapshot() if ports else {}
-    desks_open = tuple(sorted(d['port'] for d in desks.values()))
-    want = (ls.firewall_mode(core.settings, bool(alias)), tuple(sorted(ports.values())), desks_open)
+        state['probe'] = 0.0
+        log('signed in: announcing on the private network' if alias else 'nobody signed in: silent')
+    want = (ls.firewall_mode(core.settings, bool(alias)), tuple(sorted(host_desk_ports().values())))
     if want != state['mode'] and firewall(*want):
         state['mode'] = want
     reporter.update(work_ticket(profile) if user else {}, user)
     core.tick()
     reporter.tick()
-    multicast.join()
     now = time.monotonic()
-    if ports and state['mode'] == want:
-        announce_desks(multicast, state, now, desks)
     if core.active():
-        if state.get('desk'):
-            pass            # a desk: its PC announces it on the office network (ls.DeskRelay)
-        elif core.refresh.is_set() or now - state['announce'] >= ls.ANNOUNCE_SECONDS:
-            multicast.announce()
-            state['announce'] = now
         probing = state['probing']
         if (core.refresh.is_set() or now - state['probe'] >= ls.PROBE_SECONDS) and \
                 (probing is None or not probing.is_alive()):
@@ -399,34 +393,6 @@ def tick(core, profile, multicast, state, reporter, relay=None):
         core.tailnet, core.thin_clients = addresses, {p['address'] for p in thin}
         state['probe'] = now
     core.refresh.clear()
-
-
-def desks_round(relay, ports, core, state):
-    """Every DESK_CHECK_SECONDS, in a thread of its own: ask each desk through its port whether it is announcing."""
-    now = time.monotonic()
-    checking = state['checking']
-    if now - state['desks_check'] < ls.DESK_CHECK_SECONDS or (checking is not None and checking.is_alive()):
-        return
-    checking = threading.Thread(target=relay.check, args=(ports, lambda port: ls.desk_info(port, core.ctx)),
-                                daemon=True)
-    try:
-        checking.start()
-        state['checking'], state['desks_check'] = checking, now
-    except RuntimeError:
-        pass
-
-
-def announce_desks(multicast, state, now, desks):
-    """The announced desks (this round's snapshot, whose ports the firewall has just opened) on the office network: at
-    once when one comes, goes or changes name, then every ANNOUNCE_SECONDS."""
-    changed = desks != state['desks_shown']
-    if changed:
-        log(f'desks announced on the office network: {len(desks)}')
-        state['desks_shown'] = desks
-    if desks and (changed or now - state['desks_announce'] >= ls.ANNOUNCE_SECONDS):
-        for message in ls.DeskRelay.messages(desks, True):
-            multicast.send(message)
-        state['desks_announce'] = now
 
 
 def main(argv):

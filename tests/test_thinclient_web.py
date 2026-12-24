@@ -177,7 +177,9 @@ class Settings(unittest.TestCase):
         self.assertEqual(web, {'etc/thinclient-web/flags', 'etc/thinclient-web/policy/web.json',
                                'etc/thinclient-web/web.json',
                                'etc/systemd/system/thinclient-web.service.d/memory.conf',
+                               'etc/systemd/system/thinclient-web.service.d/media.conf',
                                'usr/share/thinclient/web/config.js', 'usr/share/thinclient/web-extension/sites.json'})
+        self.assertEqual(files['etc/systemd/system/thinclient-web.service.d/media.conf'][0], '')   # no tick: no devices
         self.assertIn('MemoryMax=900M', files['etc/systemd/system/thinclient-web.service.d/memory.conf'][0])
         ctl_settings = json.loads(files['etc/thinclient-web/web.json'][0])
         self.assertEqual([s['id'] for s in ctl_settings['sites']], ['tax', 'gst'])
@@ -193,6 +195,50 @@ class Settings(unittest.TestCase):
         self.assertTrue(tcwindow.for_build({'compositor': 'sway'}).supports_web)
         self.assertFalse(tcwindow.for_build({'compositor': 'cage'}).supports_web)
         self.assertFalse(tcwindow.for_build({}).supports_web)      # an image from before P219
+
+
+class CameraAndMicrophone(unittest.TestCase):
+    """Camera and microphone for the sites the admin ticks (owner, 23 and 24 December 2026): those sites and their
+    addresses get them with no question; every other site is refused with no question."""
+
+    def test_off_by_default_no_question_for_anyone(self):
+        s = settings()
+        policy = tcsettings.web_policy(s)
+        self.assertEqual(s['web']['media_sites'], [])
+        self.assertIs(policy['AudioCaptureAllowed'], False)
+        self.assertIs(policy['VideoCaptureAllowed'], False)
+        self.assertEqual(policy['AudioCaptureAllowedUrls'], [])
+        self.assertEqual(policy['VideoCaptureAllowedUrls'], [])
+        self.assertEqual(tcsettings.files(s)['etc/systemd/system/thinclient-web.service.d/media.conf'][0], '')
+        self.assertNotIn('media_sites', tc.settings_file(tc.check_profile(
+            {'desk_url': DESK, 'web': {'sites': SITES}}), 1).get('web', {}))
+
+    def test_a_ticked_site_and_its_addresses(self):
+        s = settings(media_sites=['gst'])
+        policy = tcsettings.web_policy(s)
+        want = ['https://[*.]sales.example.net', 'https://[*.]pay.example.net']
+        self.assertEqual(policy['AudioCaptureAllowedUrls'], want)
+        self.assertEqual(policy['VideoCaptureAllowedUrls'], want)
+        self.assertIs(policy['AudioCaptureAllowed'], False, 'every other site: refused without a question')
+        drop = tcsettings.files(s)['etc/systemd/system/thinclient-web.service.d/media.conf'][0]
+        for line in ('DeviceAllow=char-alsa rw', 'DeviceAllow=char-video4linux rw', 'SupplementaryGroups=audio video'):
+            self.assertIn(line, drop)
+        self.assertEqual(tcsettings.web_policy(settings())['AudioCaptureAllowedUrls'], [])
+
+    def test_the_ticks_are_checked(self):
+        for bad in (['nope'], ['gst', 'gst'], 'gst', [1], ['gst'] * 21):
+            with self.assertRaises(tcsettings.SettingsError, msg=repr(bad)):
+                settings(media_sites=bad)
+        self.assertEqual(tcsettings.LIMITS['web.media_sites'], (0, 20))
+
+    def test_the_tick_is_a_key_of_the_group_not_of_each_site(self):
+        """An image that does not know a key of a group leaves it out and takes the file (P222); a key it does not
+        know inside a site refuses the whole file. So the ticks are web.media_sites, not a key of each site."""
+        ignored = []
+        tcsettings.merged({'web': {'sites': [], 'media_sites': [], 'newer_key': 1}}, ignored)
+        self.assertEqual(ignored, ['web.newer_key'])
+        with self.assertRaises(tcsettings.SettingsError):
+            settings(sites=[dict(SITES[0], media=True)])
 
 
 class DeskMark(unittest.TestCase):
@@ -993,7 +1039,9 @@ class Definitions(unittest.TestCase):
         self.assertEqual(policy['NativeMessagingAllowlist'], ['in.unformat.thinclient_webbt'])
         self.assertEqual(policy['NativeMessagingBlocklist'], ['*'])
         background = (ext / 'background.js').read_text()
-        self.assertEqual(background.count('sendNativeMessage('), 1)
+        # the passkey's ask (P310) and the counts of refused addresses (P374), both to that one helper
+        self.assertEqual(background.count('sendNativeMessage('), 2)
+        self.assertEqual(background.count("sendNativeMessage('in.unformat.thinclient_webbt'"), 2)
         self.assertNotIn('connectNative', background)
         self.assertFalse((ext / 'sites.json').exists())        # written from the signed settings only
 
@@ -1025,7 +1073,7 @@ const SITES = {hosts: ['tax.example.org', 'pay.example.net', 'sales.example.net'
 function world(store, tabs, types) {
   const ev = () => { const l = []; return {addListener: (f) => l.push(f), fire: (...a) => l.forEach((f) => f(...a))}; };
   const T = new Map(), W = new Map();
-  const removed = [], closedWins = [];
+  const removed = [], closedWins = [], native = [], intervals = [];
   const dropWin = (id) => { if (!W.has(id)) return; W.get(id).tabs.forEach((t) => { T.delete(t); removed.push(t); });
     W.delete(id); closedWins.push(id); chrome.windows.onRemoved.fire(id); };
   const chrome = {runtime: {id: 'x', lastError: undefined, getURL: (p) => 'chrome-extension://x/' + p, onMessage: ev()},
@@ -1046,16 +1094,20 @@ function world(store, tabs, types) {
       update: (id, o, cb) => { cb && cb(); },
       create: (o, cb) => { const id = 100 + W.size; const t = T.get(o.tabId); const old = W.get(t.windowId);
         old.tabs = old.tabs.filter((x) => x !== t.id); W.set(id, {id, type: 'popup', tabs: [t.id]}); t.windowId = id; cb && cb({id}); }},
-    webNavigation: {onErrorOccurred: ev()}, commands: {onCommand: ev()}};
+    webNavigation: {onErrorOccurred: ev()}, webRequest: {onErrorOccurred: ev()}, commands: {onCommand: ev()}};
+  chrome.runtime.sendNativeMessage = (host, msg, cb) => { native.push([host, msg]); cb && cb({ok: true}); };
   const add = (t, type) => { T.set(t.id, t); if (!W.has(t.windowId)) W.set(t.windowId, {id: t.windowId, type: type || 'normal', tabs: []});
     W.get(t.windowId).tabs.push(t.id); };
   tabs.forEach((t) => add(t, (types || {})[t.windowId]));
   const open = (t, type) => { add(t, type); chrome.tabs.onCreated.fire(Object.assign({}, t, {pendingUrl: t.url})); };
   const say = (msg) => new Promise((r) => chrome.runtime.onMessage.fire(msg, {id: 'x'}, r));
-  const ctx = {chrome, fetch: async () => ({json: async () => SITES}), URL, setImmediate, setTimeout, Date, Map, Set, Promise, JSON};
+  const setInterval = (fn) => { intervals.push(fn); return intervals.length; };
+  const ctx = {chrome, fetch: async () => ({json: async () => SITES}), URL, setImmediate, setTimeout, setInterval, Date,
+               Map, Set, Promise, JSON, Math, Array};
   vm.createContext(ctx);
   vm.runInContext(code, ctx);
-  return {chrome, T, W, removed, closedWins, open, store, say};
+  const tick = () => intervals.forEach((f) => f());
+  return {chrome, T, W, removed, closedWins, open, store, say, native, tick};
 }
 const settle = () => new Promise((r) => setTimeout(r, 30));
 const summary = (st) => ({tabs: st.tabs.map((t) => [t.site, t.win]), active: st.active, second: st.second, open: st.open});
@@ -1146,6 +1198,31 @@ const summary = (st) => ({tabs: st.tabs.map((t) => [t.site, t.win]), active: st.
                                                  error: 'net::ERR_BLOCKED_BY_ADMINISTRATOR'});
     await settle();
     out.desk3 = w.store.st.desk;
+  } else if (scenario === 'blocked') {
+    // P374: what a listed site's own page asked for and the policy refused is counted; nothing else.
+    const st = {strip: {win: 1, tab: 1}, tabs: [{site: 'tax', win: 2, tab: 2}], active: 'tax',
+                second: {win: 3, tab: 3, site: 'tax'}, open: null, seq: 0};
+    const w = world({st}, [STRIPTAB, {id: 2, windowId: 2, url: 'https://www.tax.example.org/x'},
+                           {id: 3, windowId: 3, url: 'https://pay.example.net/p'}], {1: 'app', 2: 'app', 3: 'popup'});
+    await settle();
+    const no = 'net::ERR_BLOCKED_BY_ADMINISTRATOR';
+    const fire = (d) => w.chrome.webRequest.onErrorOccurred.fire(Object.assign({error: no, frameId: 0}, d));
+    fire({tabId: 2, type: 'script', url: 'https://cdn.taxcdn.example/a.js?u=1', initiator: 'https://www.tax.example.org'});
+    fire({tabId: 2, type: 'image', url: 'https://cdn.taxcdn.example/b.png', initiator: 'https://www.tax.example.org'});
+    fire({tabId: 2, type: 'websocket', url: 'wss://live.taxcdn.example/ws', initiator: 'https://www.tax.example.org'});
+    fire({tabId: 2, type: 'main_frame', url: 'https://typed.example/', initiator: 'https://www.tax.example.org'});
+    fire({tabId: 2, type: 'script', url: 'https://other.example/x.js', initiator: 'https://ads.example'});
+    fire({tabId: 2, type: 'script', url: 'https://other2.example/x.js', initiator: 'https://www.tax.example.org',
+          error: 'net::ERR_NAME_NOT_RESOLVED'});
+    fire({tabId: 2, type: 'image', url: 'https://10.0.0.1/x.png', initiator: 'https://www.tax.example.org'});
+    fire({tabId: 2, type: 'image', url: 'https://erp.example.com/x.png', initiator: 'https://www.tax.example.org'});
+    fire({tabId: 9, type: 'image', url: 'https://nosite.example/x.png', initiator: 'https://www.tax.example.org'});
+    fire({tabId: 3, type: 'xmlhttprequest', url: 'https://api.pay.example.com/x', initiator: 'https://pay.example.net'});
+    await settle();
+    w.tick();
+    out.native = w.native;
+    w.tick();
+    out.again = w.native.length;
   } else {
     // Ctrl+W in the strip: every window goes, so the Web browser ends (thinclient-web-ctl wipes the session).
     const st = {strip: {win: 1, tab: 1}, tabs: [{site: 'tax', win: 2, tab: 2}], active: 'tax', second: null, open: null, seq: 0};
@@ -1176,6 +1253,19 @@ class WebExtensionWindows(unittest.TestCase):
                                   timeout=60)
         self.assertEqual(done.returncode, 0, done.stderr[:600])
         return json.loads(done.stdout.strip().splitlines()[-1])
+
+    def test_p374_a_sites_refused_addresses_are_counted_and_nothing_else(self):
+        out = self.run_scenario('blocked')
+        [[host, msg]] = out['native']
+        self.assertEqual(host, 'in.unformat.thinclient_webbt')
+        self.assertEqual(msg['type'], 'blocked')
+        got = {(i['site'], i['host']): i['count'] for i in msg['items']}
+        # the site's own page's refused requests, by host name only; the payment window belongs to its site. Never a
+        # page the person opened, a request from another host's page, another error, an address, our own Desk, or a
+        # tab that is not a site's.
+        self.assertEqual(got, {('tax', 'cdn.taxcdn.example'): 2, ('tax', 'live.taxcdn.example'): 1})
+        self.assertTrue(all(set(i) == {'site', 'host', 'count', 'last'} for i in msg['items']))
+        self.assertEqual(out['again'], 1, 'nothing new: nothing sent')
 
     def test_one_tab_per_site_and_only_the_windows_a_site_opens_stay(self):
         out = self.run_scenario('awake')

@@ -1,0 +1,22 @@
+{
+  "doctype": "DocType",
+  "name": "Thin Client Web Sites",
+  "module": "Cloud Integrations",
+  "issingle": 1,
+  "custom": 0,
+  "field_order": ["help", "sites", "addresses", "seeded"],
+  "fields": [
+    {"fieldname": "help", "fieldtype": "HTML",
+     "options": "<p>The sites the thin clients' Web window may open. Change them on the page <a href=\"/thin-client-web-sites\">Web sites on thin clients</a>: a save there is signed and sent to the thin clients at once (P374).</p>"},
+    {"fieldname": "sites", "fieldtype": "Table", "label": "Sites", "options": "Thin Client Web Site", "read_only": 1},
+    {"fieldname": "addresses", "fieldtype": "Table", "label": "Addresses", "options": "Thin Client Web Address",
+     "read_only": 1},
+    {"fieldname": "seeded", "fieldtype": "Check", "label": "Taken from the settings in force", "read_only": 1,
+     "hidden": 1, "default": "0",
+     "description": "Set when the page first read the list in force from the settings publisher."}
+  ],
+  "permissions": [
+    {"role": "System Manager", "read": 1, "write": 1, "create": 1}
+  ],
+  "track_changes": 1
+}

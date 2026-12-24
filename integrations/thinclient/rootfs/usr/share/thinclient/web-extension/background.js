@@ -325,3 +325,59 @@ chrome.webNavigation.onErrorOccurred.addListener((e) => ready.then(() => {
     if (chrome.runtime.lastError && site) chrome.tabs.update(e.tabId, {url: site.url});
   });
 }));
+
+// P374 (owner, 24 December 2026: "if the site is blocked on user for want of dependent site, its captured and shown on
+// admin panel so admin can add it", then "go"): an address a listed site's own page asked for (a picture, a script, a
+// frame, a connection) and the browser's policy refused (net::ERR_BLOCKED_BY_ADMINISTRATOR) is counted here: the
+// address's host name, the site, how many times and when, nothing else (no path, no page, no person). Never a page the
+// person typed or followed (main_frame), never a request from a page that is not the site's own (another host). The
+// person sees nothing new. Every BLOCKED_SECONDS the counts go to the one native helper (thinclient-web-bt-host), which
+// leaves them for thinclient-web-ctl; the ERP's page "Web sites on thin clients" shows them to the admin.
+const BLOCKED_SECONDS = 30;
+const BLOCKED_MAX = 200;           // addresses counted between two hand-overs; more are dropped
+const blocked = new Map();         // "site host" -> {site, host, count, last}
+
+function httpsHost(url) {
+  try {
+    const u = new URL(url);
+    return (u.protocol === 'https:' || u.protocol === 'wss:') ? u.hostname.toLowerCase() : '';
+  } catch (e) {
+    return '';
+  }
+}
+
+function siteCovers(site, host) {
+  const s = (cfg.sites || []).find((x) => x.id === site);
+  return !!s && (s.hosts || []).some((d) => host === d || host.endsWith('.' + d));
+}
+
+// The site whose window (or second window) the request came from, or ''.
+function siteOfTab(tabId) {
+  const entry = st.tabs.find((t) => t.tab === tabId);
+  if (entry) return entry.site;
+  return st.second && st.second.tab === tabId ? st.second.site : '';
+}
+
+function noteBlocked(d) {
+  if (d.error !== 'net::ERR_BLOCKED_BY_ADMINISTRATOR' || d.type === 'main_frame' || d.tabId < 0) return;
+  const site = siteOfTab(d.tabId);
+  const from = httpsHost(d.initiator || d.documentUrl || '');
+  if (!site || !from || !siteCovers(site, from)) return;      // only the listed site's own page
+  const host = httpsHost(d.url);
+  if (!host || !host.includes('.') || /^[0-9.]+$/.test(host) || host.includes(':')) return;   // names, no addresses
+  if (allowed('https://' + host) || deskPath(d.url)) return;  // allowed after all, or our own Desk (P276)
+  const key = site + ' ' + host;
+  const got = blocked.get(key);
+  if (got) { got.count += 1; got.last = Math.floor(Date.now() / 1000); return; }
+  if (blocked.size >= BLOCKED_MAX) return;
+  blocked.set(key, {site, host, count: 1, last: Math.floor(Date.now() / 1000)});
+}
+
+chrome.webRequest.onErrorOccurred.addListener((d) => ready.then(() => noteBlocked(d)), {urls: ['<all_urls>']});
+
+setInterval(() => {
+  if (!blocked.size) return;
+  const items = Array.from(blocked.values());
+  blocked.clear();
+  chrome.runtime.sendNativeMessage('in.unformat.thinclient_webbt', {type: 'blocked', items}, () => void chrome.runtime.lastError);
+}, BLOCKED_SECONDS * 1000);

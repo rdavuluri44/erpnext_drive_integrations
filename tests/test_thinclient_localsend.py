@@ -163,45 +163,44 @@ class Firewall(unittest.TestCase):
         self.assertEqual(ls.firewall_mode(settings(peers='organization', receive=False), True), 'org-udp')
 
     def test_rules(self):
+        """The private network only (owner, 24 December 2026): TCP 53317 there while receiving is on; UDP 53317 there in
+        every mode, for the server's signed nudge (P374); nothing on the office network's interfaces, ever."""
         closed = ls.firewall_rules('closed')
-        self.assertNotIn('accept\n', closed.replace('policy accept;', ''))
+        self.assertEqual(closed.replace('policy accept;', '').count('accept\n'), 1)
+        self.assertIn('iifname "tailscale0" udp dport 53317 accept', closed)
+        self.assertNotIn('tcp dport 53317 accept', closed)
         self.assertIn('tcp dport 53317 drop', closed)
         self.assertIn('udp dport 53317 drop', closed)
         opened = ls.firewall_rules('open')
-        for iface in ('en*', 'eth*', 'wl*', 'tailscale0'):
-            self.assertIn(f'iifname "{iface}" tcp dport 53317 accept', opened)
-            self.assertIn(f'iifname "{iface}" udp dport 53317 accept', opened)
+        self.assertIn('iifname "tailscale0" tcp dport 53317 accept', opened)
+        self.assertIn('iifname "tailscale0" udp dport 53317 accept', opened)
         self.assertLess(opened.index('accept', opened.index('policy accept;') + 14), opened.index('tcp dport 53317 drop'))
         udp = ls.firewall_rules('udp')
         self.assertNotIn('tcp dport 53317 accept', udp)
-        self.assertIn('iifname "wl*" udp dport 53317 accept', udp)
         org = ls.firewall_rules('org-open')
         self.assertIn('iifname "tailscale0" tcp dport 53317 accept', org)
-        self.assertNotIn('en*', org)
         for mode in ('closed', 'udp', 'open', 'org-udp', 'org-open'):
             rules = ls.firewall_rules(mode)
             self.assertTrue(rules.startswith('table inet thinclient_localsend\ndelete table inet thinclient_localsend'))
+            for iface in ('en*', 'eth*', 'wl*'):
+                self.assertNotIn(f'"{iface}"', rules, mode)
+        self.assertFalse(hasattr(ls, 'LAN_IFACES'))
 
     def test_desks_ports(self):
-        """P326 with P281: each desk's port open to the PC itself always, to the office network only while that desk is
-        announced, never from the private network; UDP 53317 on the office network while a desk is announced."""
-        rules = ls.firewall_rules('closed', (53318, 53319), (53319,))
+        """P281: each desk's port on the PC is open to the PC itself only, never to the office network (24 December
+        2026) or the private network (a desk is on it by itself)."""
+        rules = ls.firewall_rules('closed', (53318, 53319))
         for port in (53318, 53319):
             self.assertIn(f'iifname "lo" tcp dport {port} accept', rules)
             self.assertIn(f'tcp dport {port} drop', rules)
             self.assertNotIn(f'iifname "tailscale0" tcp dport {port}', rules)
-        self.assertNotIn('iifname "en*" tcp dport 53318 accept', rules)
-        self.assertIn('iifname "en*" tcp dport 53319 accept', rules)
-        self.assertIn('iifname "wl*" tcp dport 53319 accept', rules)
-        self.assertLess(rules.index('iifname "wl*" tcp dport 53319 accept'), rules.index('tcp dport 53319 drop'))
-        for iface in ls.LAN_IFACES:
-            self.assertIn(f'iifname "{iface}" udp dport 53317 accept', rules)
-        self.assertNotIn('iifname "tailscale0" udp dport 53317 accept', rules)
-        none_open = ls.firewall_rules('closed', (53318, 53319), ())
-        self.assertNotIn('udp dport 53317 accept', none_open)
-        self.assertNotIn('tcp dport 53319 accept', none_open.replace('iifname "lo" tcp dport 53319 accept', ''))
-        self.assertEqual(ls.firewall_rules('open', (), ()), ls.firewall_rules('open'))
-        self.assertEqual(ls.firewall_rules('open', (53318,), (53318,)).count('iifname "en*" udp dport 53317 accept'), 1)
+            self.assertLess(rules.index(f'iifname "lo" tcp dport {port} accept'), rules.index(f'tcp dport {port} drop'))
+        self.assertEqual(ls.firewall_rules('open', ()), ls.firewall_rules('open'))
+
+    def test_the_service_never_announces_on_the_office_network(self):
+        text = SERVICE.read_text(encoding='utf-8')
+        for gone in ('IP_ADD_MEMBERSHIP', 'IP_MULTICAST_IF', 'ls.MULTICAST', 'announce_desks', 'DeskRelay', 'lan_indexes'):
+            self.assertNotIn(gone, text)
 
     def test_the_unit_closes_the_port_when_it_stops(self):
         unit = (RFS / 'etc/systemd/system/thinclient-localsend.service').read_text(encoding='utf-8')
@@ -356,8 +355,8 @@ class Discovery(unittest.TestCase):
 
 
 class Desks(unittest.TestCase):
-    """LocalSend for desks (P326 with P281; owner, 21 December 2026): the PC announces each desk that is announcing,
-    with the PC's port for it, and answers other devices' announcements for it; a desk does not announce itself."""
+    """Desks (P281): a desk knows it is one; the desks' ports come from the host's mode file (the firewall closes
+    them to all but the PC). The PC no longer announces desks on the office network (24 December 2026)."""
 
     DESK = {'alias': 'LS_ravi', 'fingerprint': 'd' * 64}
 
@@ -380,55 +379,6 @@ class Desks(unittest.TestCase):
         self.assertEqual(ls.desk_ports(None), {})
         self.assertEqual(ls.desk_ports({'mode': 'host', 'localsend_ports': {
             '1': 53317, '2': True, '3': '53320', '5': 53322, 'x': 53323, '4': 1024}}), {})
-
-    def test_only_desks_that_answer_are_announced(self):
-        relay = ls.DeskRelay()
-        found = relay.check({1: 53318, 2: 53319}, lambda port: dict(self.DESK) if port == 53319 else None)
-        self.assertEqual(found, {2: dict(self.DESK, port=53319)})
-        [message] = ls.DeskRelay.messages(relay.snapshot(), True)
-        info = json.loads(message)
-        self.assertEqual((info['alias'], info['fingerprint'], info['port'], info['protocol'], info['announce']),
-                         ('LS_ravi', 'd' * 64, 53319, 'https', True))
-        self.assertNotIn('fullName', info, 'never a full name on the office network')
-        relay.check({1: 53318, 2: 53319}, lambda port: None)
-        self.assertEqual(relay.snapshot(), {}, 'signed out there: no longer announced')
-
-    def test_other_devices_announcements_are_answered_for_the_desks(self):
-        relay, replies = ls.DeskRelay(), []
-        relay.on_datagram(self.announcement(), '192.168.1.20', replies.append)
-        self.assertEqual(replies, [], 'no desk announced: nothing to answer')
-        relay.check({1: 53318}, lambda port: dict(self.DESK))
-        relay.on_datagram(self.announcement(), '192.168.1.20', replies.append)
-        answer = json.loads(replies[0])
-        self.assertEqual((answer['alias'], answer['port'], answer['announce']), ('LS_ravi', 53318, False))
-        replies.clear()
-        relay.on_datagram(self.announcement(announce=False), '192.168.1.20', replies.append)
-        relay.on_datagram(self.announcement(fingerprint='d' * 64), '192.168.1.20', replies.append)
-        relay.on_datagram(b'not json', '192.168.1.20', replies.append)
-        self.assertEqual(replies, [], 'a reply, our own desk and noise are not answered')
-        for _ in range(ls.RATE_PER_MINUTE + 5):
-            relay.on_datagram(self.announcement(), '192.168.1.21', replies.append)
-        self.assertEqual(len(replies), ls.RATE_PER_MINUTE)
-
-    def test_the_service_announces_the_desks_once_their_ports_are_open(self):
-        service = load_service()
-        sent = []
-        multicast = type('M', (), {'send': lambda _self, data: sent.append(json.loads(data))})()
-        state = {'desks_shown': None, 'desks_announce': 0.0}
-        desks = {1: dict(self.DESK, port=53318)}
-        service.announce_desks(multicast, state, 1000.0, desks)
-        self.assertEqual([(m['alias'], m['port'], m['announce']) for m in sent], [('LS_ravi', 53318, True)])
-        service.announce_desks(multicast, state, 1001.0, desks)
-        self.assertEqual(len(sent), 1, 'not again until ANNOUNCE_SECONDS')
-        service.announce_desks(multicast, state, 1000.0 + ls.ANNOUNCE_SECONDS, desks)
-        self.assertEqual(len(sent), 2)
-        service.announce_desks(multicast, state, 1001.0 + ls.ANNOUNCE_SECONDS, {})
-        self.assertEqual(len(sent), 2, 'nobody left to announce')
-        text = SERVICE.read_text(encoding='utf-8')
-        self.assertIn("pass            # a desk: its PC announces it on the office network", text)
-        self.assertIn("if ports and state['mode'] == want:", text, 'announced only once the firewall has the port')
-        self.assertIn("firewall('closed', host_desk_ports().values())", text)
-
 
 @unittest.skipUnless(OPENSSL, 'needs openssl for the certificates')
 class Protocol(unittest.TestCase):
@@ -524,20 +474,6 @@ class Protocol(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertNotIn('port', json.loads(raw))
         self.assertEqual([p['alias'] for p in a.peer_list()], ['Laptop'])
-
-    def test_the_pc_asks_a_desk_through_its_port(self):
-        """P326 with P281: the PC's check of a desk (GET /info through the desk's port) names it while someone is
-        signed in there, with the fingerprint its certificate has, and nothing otherwise."""
-        a = self.start('a')
-        self.assertEqual(ls.desk_info(a.port), {'alias': 'LS_a', 'fingerprint': a.fp})
-        a.alias = ''
-        self.assertIsNone(ls.desk_info(a.port), 'nobody signed in on the desk')
-        a.alias = 'LS_a'
-        a.settings = settings(receive=False, send=False)
-        self.assertIsNone(ls.desk_info(a.port), 'both switches off on the desk')
-        a.settings = settings()
-        a.fp = 'e' * 64
-        self.assertIsNone(ls.desk_info(a.port), 'a fingerprint its certificate does not have')
 
     def test_receive_after_accept(self):
         a = self.start('a')
@@ -1103,3 +1039,111 @@ class Limits(unittest.TestCase):
         unit = (RFS / 'etc/systemd/system/thinclient-localsend.service').read_text(encoding='utf-8')
         need = ls.LAN_CONNECTIONS_MAX + ls.API_CONNECTIONS_MAX + ls.DATAGRAM_WORKERS + ls.SENDS_MAX + 10
         self.assertLessEqual(need, int(re.search(r'TasksMax=(\d+)', unit).group(1)))
+
+
+class Nudge(unittest.TestCase):
+    """LS_broadcast (P374; owner, 23 December 2026: "can we send some sort of custom trigger using local send which
+    initiates pulling latest websites list"): the server's signed nudge on UDP 53317 of the private network makes the
+    thin client fetch its settings or its update at once; anything else is ignored."""
+
+    def payload(self, what=('settings',), at=None, nid='a' * 32):
+        return ls.make_nudge(list(what), int(time.time()) if at is None else at, nid)
+
+    def test_the_datagram_round_trip(self):
+        payload = self.payload(('update', 'settings'))
+        raw = ls.nudge_datagram(payload, b'SIG')
+        self.assertLess(len(raw), ls.NUDGE_MAX_BYTES)
+        self.assertEqual(ls.nudge_parts(raw), (payload, b'SIG'))
+        message = ls.nudge_message(payload)
+        self.assertEqual(message['what'], ['settings', 'update'])
+        self.assertEqual(json.loads(payload)['type'], 'ls_broadcast')
+
+    def test_ordinary_localsend_messages_are_not_nudges(self):
+        for raw in (b'{"alias": "x", "announce": true}', b'', b'not json', b'{"ls_broadcast": 2, "nudge": "", "sig": ""}',
+                    b'{"ls_broadcast": 1, "nudge": "@@", "sig": "AA=="}', b'{"ls_broadcast": 1}' + b' ' * 5000):
+            self.assertIsNone(ls.nudge_parts(raw), raw[:40])
+        for bad in (b'{"type": "ls_broadcast", "what": ["reboot"], "at": 1, "id": "' + b'a' * 32 + b'"}',
+                    b'{"type": "ls_broadcast", "what": [], "at": 1, "id": "' + b'a' * 32 + b'"}',
+                    b'{"type": "ls_broadcast", "what": ["settings"], "at": true, "id": "' + b'a' * 32 + b'"}',
+                    b'{"type": "ls_broadcast", "what": ["settings"], "at": 1, "id": "short"}', b'[]'):
+            self.assertIsNone(ls.nudge_message(bad))
+        with self.assertRaises(ValueError):
+            ls.make_nudge(['reboot'], 1, 'a' * 32)
+
+    def test_the_gate_age_replay_and_gap(self):
+        wall, mono = [1_000_000.0], [50.0]
+        gate = ls.NudgeGate(wall=lambda: wall[0], clock=lambda: mono[0])
+        m = lambda at, nid, what=('settings',): ls.nudge_message(ls.make_nudge(list(what), at, nid))  # noqa: E731
+        self.assertEqual(gate.accept(m(1_000_000 - ls.NUDGE_AGE_SECONDS - 1, 'b' * 32)), [], 'too old')
+        self.assertEqual(gate.accept(m(1_000_000 + ls.NUDGE_AGE_SECONDS + 1, 'c' * 32)), [], 'from the future')
+        self.assertEqual(gate.accept(m(1_000_000, 'd' * 32, ('settings', 'update'))), ['settings', 'update'])
+        self.assertEqual(gate.accept(m(1_000_000, 'd' * 32)), [], 'the same nudge again')
+        mono[0] += ls.NUDGE_GAP_SECONDS - 1
+        self.assertEqual(gate.accept(m(1_000_000, 'e' * 32)), [], 'within the gap')
+        mono[0] += 2
+        self.assertEqual(gate.accept(m(1_000_000, 'f' * 32)), ['settings'])
+        self.assertEqual(gate.accept(None), [])
+
+    def test_the_service_acts_only_on_a_signed_nudge_from_the_private_network(self):
+        service = load_service()
+        with tempfile.TemporaryDirectory() as run:
+            parts = (self.payload(('update',)), b'SIG')
+            gate = ls.NudgeGate()
+            self.assertEqual(service.on_nudge(parts, '192.168.1.20', gate, run, signed=lambda *_: True), [],
+                             'the office network')
+            self.assertEqual(service.on_nudge(parts, '100.64.0.9', gate, run, signed=lambda *_: False), [], 'unsigned')
+            self.assertFalse(os.listdir(run))
+            self.assertEqual(service.on_nudge(parts, '100.64.0.9', gate, run, signed=lambda *_: True), ['update'])
+            self.assertEqual(os.listdir(run), ['update-nudge'])
+        self.assertIn("parts = ls.nudge_parts(raw)", SERVICE.read_text(encoding='utf-8'))
+
+    @unittest.skipUnless(shutil.which('gpg') and shutil.which('gpgv') and os.name != 'nt', 'needs gpg and gpgv')
+    def test_a_real_signature_with_the_settings_key(self):
+        service = load_service()
+        with tempfile.TemporaryDirectory() as home:
+            env = dict(os.environ, GNUPGHOME=home)
+            subprocess.run(['gpg', '--batch', '--passphrase', '', '--quick-gen-key', 'nudge-test', 'ed25519', 'sign',
+                            'never'], env=env, check=True, capture_output=True)
+            keyring = os.path.join(home, 'k.gpg')
+            subprocess.run(['gpg', '--batch', '--output', keyring, '--export', 'nudge-test'], env=env, check=True,
+                           capture_output=True)
+            payload = self.payload()
+            sig = subprocess.run(['gpg', '--batch', '--detach-sign', '--output', '-'], input=payload, env=env,
+                                 check=True, capture_output=True).stdout
+            self.assertTrue(service.nudge_signed(payload, sig, keyring))
+            self.assertFalse(service.nudge_signed(payload.replace(b'settings', b'update  '), sig, keyring))
+            self.assertFalse(service.nudge_signed(payload, sig, os.path.join(home, 'missing.gpg')))
+
+    def test_the_settings_watcher_wakes_on_the_nudge(self):
+        loader = importlib.machinery.SourceFileLoader('tc_settings_nudge', str(RFS / 'usr/local/sbin/thinclient-settings'))
+        spec = importlib.util.spec_from_loader('tc_settings_nudge', loader)
+        mod = importlib.util.module_from_spec(spec)
+        loader.exec_module(mod)
+        with tempfile.TemporaryDirectory() as run:
+            path = os.path.join(run, 'settings-nudge')
+            clock, sleeps = [0.0], []
+
+            def sleep(seconds):
+                sleeps.append(seconds)
+                clock[0] += seconds
+                if len(sleeps) == 3:
+                    ls.touch_nudge(run, 'settings')
+            nudged, mark = mod.wait(3600, 0, clock=lambda: clock[0], sleep=sleep, path=path)
+            self.assertTrue(nudged)
+            self.assertEqual(len(sleeps), 3)
+            self.assertNotEqual(mark, 0)
+            clock[0] = 0.0
+
+            def quiet(seconds):
+                clock[0] += seconds
+            self.assertEqual(mod.wait(10, mark, clock=lambda: clock[0], sleep=quiet, path=path), (False, mark))
+        self.assertEqual(mod.interval_seconds({'settings_safety_minutes': 60}), 3600)
+        self.assertEqual(mod.interval_seconds(None), 30)
+
+    def test_the_update_starts_at_once_on_the_nudge(self):
+        unit = (RFS / 'etc/systemd/system/thinclient-update-nudge.path').read_text(encoding='utf-8')
+        self.assertIn('PathChanged=/run/thinclient/update-nudge', unit)
+        self.assertIn('Unit=thinclient-stick-update.service', unit)
+        self.assertIn('in_root systemctl enable thinclient-update-nudge.path',
+                      (MODULE / 'customize.sh').read_text(encoding='utf-8'))
+        self.assertEqual(ls.NUDGE_FILES, {'settings': 'settings-nudge', 'update': 'update-nudge'})
