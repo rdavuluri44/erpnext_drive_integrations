@@ -27,6 +27,7 @@ Account: `rdavuluri44`.
 | 2026-12-16 | [ONLYOFFICE/DocumentServer#4013](https://github.com/ONLYOFFICE/DocumentServer/issues/4013) | Spreadsheet AutoFilter window with the keyboard: Tab reaches the menu, arrows and Enter work there, C clears the column's filter (our plugin does this until upstream has it) | P272 | waiting | 2026-12-16: posted; no existing request found (searched autofilter, filter keyboard, accessibility) |
 | 2026-12-16 | [ONLYOFFICE/web-apps#3241](https://github.com/ONLYOFFICE/web-apps/pull/3241) | Draft pull request to web-apps AutoFilterDialog.js implementing the keyboard request (not built from source; the same logic tested as our plugin); the CLA is for the account owner to sign | P272 | waiting | 2026-12-16: opened as a draft from the fork; CLA assistant check pending |
 | 2026-12-24 | [ONLYOFFICE/DocumentServer#4041](https://github.com/ONLYOFFICE/DocumentServer/issues/4041) | Spreadsheet AutoFilter merges values that differ only by spaces at the start or end (it trims and ignores capitals), while the pivot table keeps them apart; we asked that both agree (our plugin lists such cells to clean until upstream fixes it) | P275 | waiting | 2026-12-24: posted; no existing report found |
+| 2026-12-24 | [ONLYOFFICE/DocumentServer#4042](https://github.com/ONLYOFFICE/DocumentServer/issues/4042) | Spreadsheet: a column width change refused by sheet protection or by a co-editor's sheet lock gives no message (a protected range does); we asked for a message in both cases | P275 | waiting | 2026-12-24: posted; no existing report found |
 
 ## Log
 
@@ -144,5 +145,9 @@ Register: OFFICE-9.
 - 2026-12-16: opened as a draft from the fork; CLA assistant check pending
 
 ### ONLYOFFICE/DocumentServer#4041: Spreadsheet AutoFilter merges values that differ only by spaces at the start or end (it trims and ignores capitals), while the pivot table keeps them apart; we asked that both agree (our plugin lists such cells to clean until upstream fixes it)
+
+- 2026-12-24: posted; no existing report found
+
+### ONLYOFFICE/DocumentServer#4042: Spreadsheet: a column width change refused by sheet protection or by a co-editor's sheet lock gives no message (a protected range does); we asked for a message in both cases
 
 - 2026-12-24: posted; no existing report found

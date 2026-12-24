@@ -497,6 +497,27 @@
           "result": "posted; no existing report found"
         }
       ]
+    },
+    {
+      "id": "onlyoffice-colwidth-silent-refusal",
+      "url": "https://github.com/ONLYOFFICE/DocumentServer/issues/4042",
+      "kind": "issue",
+      "posted": "2026-12-24",
+      "summary": "Spreadsheet: a column width change refused by sheet protection or by a co-editor's sheet lock gives no message (a protected range does); we asked for a message in both cases",
+      "p_items": [
+        "P275"
+      ],
+      "register": [],
+      "status": "waiting",
+      "watch": true,
+      "last_seen": "2026-12-24T00:00:00Z",
+      "thread_state": "open",
+      "checks": [
+        {
+          "date": "2026-12-24",
+          "result": "posted; no existing report found"
+        }
+      ]
     }
   ]
 }
