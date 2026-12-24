@@ -289,6 +289,43 @@ class UpstreamWatchTests(unittest.TestCase):
         for path in self.out.iterdir():
             self.assertNotIn(TOKEN, path.read_text())
 
+    def with_cef(self, builds, pinned='156.0.35+gee5e2fa+chromium-156.0.8078.149'):
+        """The sample checkout with the Windows client's browser pinned, and the publisher's list of builds."""
+        lock = self.source / 'integrations/desktop-client/app/cef.lock.json'
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        lock.write_text(json.dumps({'version': pinned}))
+        path = self.source / 'deployment/upstream-watch.json'
+        catalog = json.loads(path.read_text())
+        real = json.loads((ROOT / 'deployment/upstream-watch.json').read_text(encoding='utf-8'))
+        catalog['sources']['cef'] = real['sources']['cef']
+        path.write_text(json.dumps(catalog))
+        rows = [{'cef_version': '%s+g0000000+chromium-%s' % (cef, chromium), 'chromium_version': chromium, 'channel': channel}
+                for cef, chromium, channel in builds]
+        self.run_watch(FakeHTTP({'cef-builds.spotifycdn.com/index.json': {'windows64': {'versions': rows}}, **answers()}))
+        return (self.out / '2026-11-23-baseline.md').read_text(encoding='utf-8')
+
+    CEF = [('156.0.35', '156.0.8078.149', 'stable'), ('156.0.34', '156.0.8078.129', 'stable'),
+           ('150.0.26', '150.0.7871.323', 'stable'), ('160.1.0', '160.0.8195.19', 'beta')]
+
+    def test_the_windows_clients_browser_is_held_until_the_fix_is_in(self):
+        text = self.with_cef(self.CEF)
+        self.assertIn('Chromium 156.0.8078.149 is below 156.0.8078.159: no release to people', text)
+        self.assertIn('CEF has no build of our branch with it yet', text)
+        self.assertIn('CVE-2026-155242', text)
+        self.assertNotIn(':cef@156.0.35:160', text, 'a beta is no newer branch')
+        self.assertNotIn('newer build of our branch', text)
+
+    def test_a_newer_build_of_the_branch_is_named_with_its_chromium(self):
+        text = self.with_cef(self.CEF + [('156.0.36', '156.0.8078.159', 'stable'), ('158.0.7', '158.0.8127.108', 'stable')])
+        self.assertIn('newer build of our branch: 156.0.36 with Chromium 156.0.8078.159 (ours 156.0.8078.149)', text)
+        self.assertIn('CEF has it: 156.0.36', text)
+        self.assertIn('newer branch: 158.0.7 with Chromium 158.0.8127.108', text)
+
+    def test_the_hold_ends_when_our_pin_has_the_fix_and_a_missing_build_is_said(self):
+        text = self.with_cef(self.CEF, pinned='156.0.36+g0000000+chromium-156.0.8078.159')
+        self.assertNotIn('no release to people', text)
+        self.assertIn('our build 156.0.36 is not listed', text)
+
     def test_output_inside_the_checkout_is_refused(self):
         with self.assertRaises(ValueError):
             uw.run(self.source, self.source / 'docs/upstream-watch', self.profile)
@@ -310,6 +347,11 @@ class RepositoryInventoryTests(unittest.TestCase):
                     'prom/prometheus', 'grafana/grafana', 'grafana/loki', 'grafana/alloy', 'prom/node-exporter',
                     'ghcr.io/google/cadvisor']:
             self.assertIn(key, names)
+        # P198: the Windows client's browser, from its lock, with the Chromium inside it.
+        lock = json.loads((ROOT / 'integrations/desktop-client/app/cef.lock.json').read_text(encoding='utf-8'))
+        cef = next(c for c in items if c['key'] == 'cef')
+        self.assertTrue(lock['version'].startswith(cef['version'] + '+'))
+        self.assertTrue(lock['version'].endswith('chromium-' + cef['chromium']))
         # P135: the build-only tools of the MiniFASNet LiteRT files take their versions from the pinned requirements.
         build = {c['key']: c for c in items if c.get('requirements')}
         self.assertEqual({k: build[k]['version'] for k in build},

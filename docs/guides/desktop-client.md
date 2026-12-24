@@ -175,7 +175,7 @@ on this PC"; the log names the rule, never the value.
 | `approval_url` | none; needed with `control_url` | the ERP's call `…private_network.waiting.announce`, on the Desk's own origin |
 | `hosts` | none; needed with `control_url` | `name:port=100.x.y.z:port`, the Desk's name among them. These go through the private network only |
 | `offline_hours` | 12 | 0 (off) to 12 |
-| `support_admins` | none: only devices tagged `tag:admin` | sign-in names, exactly as the control server gives them |
+| `support_admins` | none: only devices tagged `tag:admin` | sign-in names, exactly as the control server gives them. **A new administrator needs a new release** (below) |
 | `support_consent_seconds` | 30 | 10 to 120 |
 | `support_session_minutes` | 60 | 5 to 480 |
 | `product` | none, needed to install | 2 to 40 letters, digits, `.`, `_`, `-`; folder, registry and Windows id. **Never change it later** |
@@ -185,6 +185,13 @@ on this PC"; the log names the rule, never the value.
 | `update_channel` | `stable` | small letters, digits, `-`, up to 20 |
 | `update_key` | none, needed to install | the public half of the signing key, base64 |
 | `update_key_spare` | none | the public half of the spare key |
+
+**A new administrator for support viewing needs a new release today.** `support_admins` is part of the package, so a name
+is added or taken out only with a new version, which each PC has after its next update. Until then the program refuses the
+new administrator (`not an administrator` in the support record) without asking the person, and still accepts the name of
+one who has left: take that person's account and devices out of the private network at once
+([leavers](../sop/leaver-offboarding.md)). Without a release: a computer tagged `tag:admin` on the control server may ask,
+whoever is on the list.
 
 **Set when a list is signed** (operator): `--expires-days` 60 (1 to 365), `--too-old-after` none (a date),
 `--serial` the clock's seconds (never lower than the last one).

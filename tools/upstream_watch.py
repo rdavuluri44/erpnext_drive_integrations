@@ -4,7 +4,7 @@
 Reads the pinned inventory from a checkout of this repository (the locks, every image digest in the
 stack files, build lock and Dockerfiles, and deployment/upstream-watch.json) plus the versions of host
 components from a private profile. Asks public sources only: GitHub (releases, tags, repository
-advisories, licence), OSV.dev, NVD, endoflife.date and the CISA list of actively exploited flaws.
+advisories, licence), OSV.dev, NVD, endoflife.date, CEF's own build list and the CISA list of actively exploited flaws.
 Writes into the given output folder only: a baseline on the first run, a daily digest when something
 is new, a weekly roll-up, state.json and status.json. It never upgrades, commits, pushes or sends
 anything. Signals: the exit code (0 fine, 1 a source failed, 2 an urgent finding is open), status.json
@@ -229,6 +229,12 @@ def inventory(source, profile):
             if models.get('watch'):  # Hugging Face sources have no feed the watch reads (watch: null)
                 add(models['watch'], github=repo(models['repository']), commit=models['commit'])
 
+    # The Windows client's browser engine (P198): CEF has no GitHub releases, its publisher keeps a list of builds.
+    for key, spec in sorted(sources.items()):
+        if spec.get('builds'):
+            pin = re.fullmatch(r'([\d.]+)\+g[0-9a-f]+\+chromium-([\d.]+)', read(spec['builds']['lock'])['version'])
+            add(key, version=pin[1], chromium=pin[2], used_in=[spec['builds']['lock']])
+
     # Build-only tools pinned with hashes in a pip requirements file (P135: the MiniFASNet LiteRT build).
     for key, spec in sorted(sources.items()):
         if not spec.get('requirements'):
@@ -342,6 +348,34 @@ def check(watch, c, today, kev, licences, licence_due, policy=None):
             top = max(newer)
             retires(finding('major', top[1], title='new release line: ' + top[1], recommendation='ignore',
                             reason='a new major line is its own planned upgrade, with related P items', url=top[2]))
+
+    def builds():
+        """CEF's build list (P198): newer stable builds of the branch we pin, with the Chromium in each; a newer
+        branch; and the lowest Chromium that may go to people (`chromium_minimum`), for as long as our pin is below it."""
+        page = 'https://cef-builds.spotifycdn.com/index.html'
+        rows = {(vkey(r['cef_version']), r['cef_version'].split('+')[0], r['chromium_version'])
+                for r in fetch(c['builds']['list'])[c['builds']['platform']]['versions'] if r['channel'] == 'stable'}
+        branch = [r for r in rows if r[0][0] == ours[0]]
+        if not any(r[0] == ours for r in branch):
+            watch.errors.append(c['name'] + ' (build list): our build ' + version + ' is not listed')
+        newer = [r for r in branch if r[0] > ours]
+        if newer:
+            top = max(newer)
+            finding('release', top[1], title='newer build of our branch: %s with Chromium %s (ours %s)' % (
+                top[1], top[2], c['chromium']), severity='high', recommendation='upgrade now', url=page,
+                reason="Chromium's updates within a branch carry its security fixes; read the Chrome release notes")
+        later = [r for r in rows if r[0][0] > ours[0]]
+        if later:
+            top = max(later)
+            finding('major', top[1], title='newer branch: %s with Chromium %s' % top[1:], recommendation='ignore',
+                    reason='a newer branch is its own planned upgrade, before ours gets no more builds', url=page)
+        least = c.get('chromium_minimum')
+        if least and vkey(c['chromium']) < vkey(least['version']):
+            ready = [r for r in branch if vkey(r[2]) >= vkey(least['version'])]
+            item = finding('minimum', least['version'], title='Chromium %s is below %s: no release to people' % (
+                c['chromium'], least['version']), severity='critical', affected=True, fixed='Chromium ' + least['version'],
+                recommendation='upgrade now', reason=least['why'], url=page)
+            item['notes'].append('CEF has it: ' + min(ready)[1] if ready else 'CEF has no build of our branch with it yet')
 
     def endoflife():
         cycles = fetch(EOL + c['endoflife'] + '.json')
@@ -469,7 +503,9 @@ def check(watch, c, today, kev, licences, licence_due, policy=None):
                     title='licence on the ' + where + ' is ' + found + '; our version is under ' + ours_spdx,
                     recommendation=recommendation, reason=reason, urgent=urgent)
 
-    if c.get('github') and ours:
+    if c.get('builds'):
+        step('build list', builds)
+    elif c.get('github') and ours:
         step('GitHub releases', releases)
     if c.get('endoflife') and ours:
         step('endoflife.date', endoflife)

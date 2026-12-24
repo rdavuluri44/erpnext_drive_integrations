@@ -822,6 +822,15 @@
       "item": "P361",
       "checked": "release notes v1.3.2 (github.com/stalwartlabs/stalwart/releases/tag/v1.3.2); licence files: AGPL-3.0-only.txt identical to 1.3.1, LicenseRef-SEL.txt (the enterprise licence, not ours) changed; image provenance verified against ci.yml at tag v1.3.2",
       "reason": "the five advisories above; the same image variant (Debian 13 with curl)"
+    },
+    {
+      "finding": "minimum:cef@156.0.35:156.0.8078.159",
+      "decided": "2026-12-24",
+      "disposition": "wait",
+      "item": "P198",
+      "until": "2027-01-07",
+      "checked": "CEF's build list (cef-builds.spotifycdn.com/index.json, 24 December 2026): the newest stable build of branch 156 is 156.0.35 with Chromium 156.0.8078.149, the one we pin",
+      "reason": "the Windows client is with no staff member yet, and goes to none before CEF has Chromium 156.0.8078.159 or later (docs/sop/windows-client-release.md, B1)"
     }
   ]
 }

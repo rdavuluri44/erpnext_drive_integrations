@@ -53,7 +53,9 @@ public half and `update_key_spare` to the new one's. Release a version with thes
 ### B. A release
 
 1. **Checks before:** the advisories of CEF, Chromium, Go, the Tailscale library and `golang.org/x/sys`
-   ([advisories](security-advisories-and-adoption.md)). The first staff release needs CEF with Chromium 156.0.8078.159 or later.
+   ([advisories](security-advisories-and-adoption.md)). The first staff release needs CEF with Chromium 156.0.8078.159 or later;
+   the daily watch reports "no release to people" until the version we pin has it (`chromium_minimum`,
+   `deployment/upstream-watch.json`).
    To change CEF: `integrations/desktop-client/app/cef.lock.json`, with the publisher's checksum, by pull request.
 2. The checks on GitHub are green for the commit: "Windows client", "Windows client, install and update", "Windows client
    node". Download the app's package from that run.
