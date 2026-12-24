@@ -226,11 +226,11 @@ class Signed(unittest.TestCase):
         self.assertEqual(self.desk(), 'https://desk.example.org/')
 
     def test_a_changed_desk_address_reaches_a_running_client_within_the_interval(self):
-        """P374: the next fetch comes after settings_safety_minutes (this image hears the nudge; it looks for it every
-        2 seconds meanwhile). settings_interval_minutes stays in the file for older images."""
-        self.publish(10, settings_safety_minutes=5)
+        """The next fetch comes after settings_interval_minutes while no nudge was heard (P374: "Until LS_broadcast
+        ships, the fetch stays every 5 minutes"); the PC looks for a nudge every 2 seconds meanwhile."""
+        self.publish(10, settings_interval_minutes=5)
         current, _ = self.step(None)
-        self.publish(11, desk='https://desk2.example.org/', settings_safety_minutes=5)
+        self.publish(11, desk='https://desk2.example.org/', settings_interval_minutes=5)
         sleeps, clock = [], [0.0]
 
         def sleep(seconds):
@@ -247,7 +247,7 @@ class Signed(unittest.TestCase):
             with self.assertRaises(KeyboardInterrupt):
                 self.svc.main(['thinclient-settings', 'run'])
         self.assertEqual(set(sleeps), {self.svc.NUDGE_LOOK_SECONDS})
-        self.assertEqual(sum(sleeps[:-1]), 300, 'the next fetch comes after settings_safety_minutes')
+        self.assertEqual(sum(sleeps[:-1]), 300, 'the next fetch comes after settings_interval_minutes')
         self.assertEqual(self.desk(), 'https://desk2.example.org/')
         self.assertIn(['systemctl', '--no-block', 'restart', 'thinclient-kiosk.service'],
                       [c.args[0] for c in run.call_args_list])

@@ -262,8 +262,8 @@ default (in `thinclient.py`, `DEFAULTS`) and a range checked before anything is 
 | `settings.url` | `""` | **The image's only operational address** (P194, owner, 7 December 2026): where the thin client fetches its signed settings file (`http://` or `https://`; the signature is the check, so plain HTTP would do too). With it, the Desk address, hosts, printers, control server, consent rules and update address are **not** in the image but in the file (see "The signed settings file"). `""` (development only) writes the profile's values into the image. |
 | `settings.keyring_b64` | `""` | Base64 of the public gpg keyring that signs the settings file (a public key, not a secret). Required with `settings.url`. |
 | `settings.spare_keyring_b64` | `""` | P222: the same for the settings file: a spare public key, private half offline, in the same keyring as `settings.keyring_b64`. Needs `settings.keyring_b64`. |
-| `settings_interval_minutes` | `5` | 1 to 60: how often a running thin client fetches the settings file again (in the file). Images from the update after 20261222-b91c841 use `settings_safety_minutes` instead and keep this one for older images. |
-| `settings_safety_minutes` | `60` | 5 to 240 (P374, 24 December 2026): images that listen for the server's signed nudge (LS_broadcast) fetch at start, at once on the nudge, and every this many minutes as a safety net, in case a nudge was missed (in the file; older images ignore it). |
+| `settings_interval_minutes` | `5` | 1 to 60: how often a running thin client fetches the settings file again (in the file). Also on images with P374 until the PC has heard a nudge since it started. |
+| `settings_safety_minutes` | `60` | 5 to 240 (P374, 24 December 2026): once a PC has heard the server's signed nudge (LS_broadcast) since it started, it fetches at once on each nudge and every this many minutes as a safety net instead (in the file; older images ignore it). |
 | `support.consent_timeout_seconds` | `30` | 10 to 120: a support request the person has not answered by then is refused (in the file). |
 | `support.max_session_minutes` | `60` | 5 to 480: a support session ends by itself after this (in the file). |
 | `support.report_minutes` | `60` | 0 to 1440: how often the support report is sent (see "Support report"); 0 = never. Left out of the signed file while it is the default, so images built before 10 December 2026 still take the file. |
@@ -646,10 +646,9 @@ switch** (owner: "i decided against switchable"). They are off until the profile
   11 December 2026); the Desk's own pop-up windows and links stay. It needs no further permission.
 - **The signed settings file** (owner, 7 December 2026): the image holds only `settings.url` and the key that signs
   it. `thinclient-settings once` (before the kiosk and the private network) applies the last good copy and fetches;
-  `thinclient-settings-watch` fetches again every `settings_safety_minutes` (60), and at once when the server's
+  `thinclient-settings-watch` fetches again every `settings_interval_minutes` (5), and at once when the server's
   signed nudge (LS_broadcast, on LocalSend's UDP port of the private network; P374) touches
-  `/run/thinclient/settings-nudge` (images before the update after 20261222-b91c841: every
-  `settings_interval_minutes`). A nudge carries no settings: the file it makes the PC fetch is checked as always. A file is applied only when gpgv accepts
+  `/run/thinclient/settings-nudge`; once a nudge has been heard since the start, every `settings_safety_minutes` (60). A nudge carries no settings: the file it makes the PC fetch is checked as always. A file is applied only when gpgv accepts
   its signature, every setting passes the same checks as here (`rootfs/usr/local/lib/thinclient/tcsettings.py`), and
   its `serial` is not lower than the one in force; only the services whose files changed are restarted (a new Desk
   address restarts the kiosk). The last good copy (file and signature, checked again when read) is kept on `TC_DATA`,

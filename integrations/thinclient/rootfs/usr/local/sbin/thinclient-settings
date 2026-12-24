@@ -329,10 +329,15 @@ def wait(seconds, mark, clock=None, sleep=None, path=None):
     return False, mark
 
 
-def interval_seconds(current):
-    """The wait between fetches: settings_safety_minutes (this image listens for the nudge), 30 seconds while there
-    are no settings yet (no network at start, a Wi-Fi password not typed yet)."""
-    return current['settings_safety_minutes'] * 60 if current else 30
+def interval_seconds(current, heard=None):
+    """The wait between fetches: settings_interval_minutes (5) as before, and settings_safety_minutes (60) only once
+    this PC has heard a good nudge since it started (P374: "Until LS_broadcast ships, the fetch stays every 5
+    minutes"), so a PC the server cannot reach keeps today's fetch; 30 seconds while there are no settings yet (no
+    network at start, a Wi-Fi password not typed yet)."""
+    if not current:
+        return 30
+    heard = os.path.exists(NUDGE) if heard is None else heard
+    return (current['settings_safety_minutes'] if heard else current['settings_interval_minutes']) * 60
 
 
 def main(argv):

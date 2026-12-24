@@ -1141,7 +1141,9 @@ class Nudge(unittest.TestCase):
             def quiet(seconds):
                 clock[0] += seconds
             self.assertEqual(mod.wait(10, mark, clock=lambda: clock[0], sleep=quiet, path=path), (False, mark))
-        self.assertEqual(mod.interval_seconds({'settings_safety_minutes': 60}), 3600)
+        both = {'settings_safety_minutes': 60, 'settings_interval_minutes': 5}
+        self.assertEqual(mod.interval_seconds(both, heard=False), 300, 'no nudge heard yet: every 5 minutes, as before')
+        self.assertEqual(mod.interval_seconds(both, heard=True), 3600, 'nudges arrive: the safety interval')
         self.assertEqual(mod.interval_seconds(None), 30)
 
     def test_the_update_starts_at_once_on_the_nudge(self):

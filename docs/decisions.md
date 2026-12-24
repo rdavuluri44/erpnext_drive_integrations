@@ -14,7 +14,8 @@ discussion that led to a decision is not repeated here.
   addresses (indented beneath it) and a "Camera and microphone" tick. A save goes to a small publisher on the settings
   server, which checks it as the thin client will, signs it with the same key and tool as every settings file and
   publishes it, then sends each online thin client a signed nudge (LS_broadcast) on LocalSend's UDP port of the private
-  network. The PC fetches at once (and at start, and every `settings_safety_minutes`, 60, as a safety net). The same
+  network. The PC fetches at once (and at start, and every `settings_interval_minutes`, 5, as today; once it has heard
+  a nudge since it started, every `settings_safety_minutes`, 60, as a safety net). The same
   nudge, sent after an update is published, makes the PC download it straight away; it switches at the next start.
 - **Camera and microphone:** Chromium's capture lists for the ticked sites only, no question; the rest refused with no
   question. The tick is a key of the `web` group so older images ignore it.
@@ -22,7 +23,7 @@ discussion that led to a decision is not repeated here.
   itself, the Web extension and the tab strip read their sites again every 30 seconds, and a changed tick sets the
   running Web browser's devices with `systemctl set-property --runtime` (the unit's audio and video groups open nothing
   while its device policy lists no such device). Until the settings server is on the private network there is no nudge,
-  and a PC takes the list at its next start or safety fetch; how the server reaches the thin clients is the owner's
+  and a PC takes the list at its next start or its 5-minute fetch; how the server reaches the thin clients is the owner's
   decision (24 December 2026).
 - **Blocked addresses:** the Web window's own extension counts what a listed site's own page asked for and the policy
   refused (host, site, count, time; never what the person typed or followed, never a person's name), sends it with the
