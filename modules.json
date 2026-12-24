@@ -902,15 +902,19 @@
         "erpnext_drive_integrations/thinclient_sessions/**",
         "erpnext_drive_integrations/www/thin-client-sessions.html",
         "erpnext_drive_integrations/www/thin_client_sessions.py",
+        "erpnext_drive_integrations/www/thin-client-web-sites.html",
+        "erpnext_drive_integrations/www/thin_client_web_sites.py",
         "erpnext_drive_integrations/public/thin_client_sessions/**",
-        "tests/test_thinclient_sessions.py"
+        "tests/test_thinclient_sessions.py",
+        "tests/test_thinclient_web_sites.py"
       ],
       "depends_on": [
         "erp-addon-shell",
         "portal-sso"
       ],
       "tests": [
-        "tests/test_thinclient_sessions.py"
+        "tests/test_thinclient_sessions.py",
+        "tests/test_thinclient_web_sites.py"
       ],
       "upstream": []
     },
