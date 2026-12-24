@@ -1,56 +1,87 @@
 # wc-node: the Windows client's place on the private network
 
-Written with AI assistance (Claude). **State: a trial (P198, step 0). Nothing here is released or deployed.**
+Written with AI assistance (Claude). **State: the first version being built (P198). Nothing here is released or deployed.**
 
 `wc-node.exe` is a small program the Windows client (WC) starts for itself. It joins the private network as its own
-device, one per Windows user, and gives the WC one local door to it: an HTTP proxy on `127.0.0.1` that asks a password
-and reaches only the hosts it was given. It runs as the signed-in user, needs no administrator rights and installs no
-driver or service: the network part is a library inside the program (`tsnet`, from Tailscale's open source), used
-with our own control server (`integrations/headscale/`), never the vendor's.
+device, one per Windows user, once an administrator has approved it, and gives the WC two local doors: an HTTP proxy on
+`127.0.0.1` that asks a password and reaches only the hosts it was given, and a helper the Desk's page asks for
+LocalSend. It runs as the signed-in user, needs no administrator rights and installs no driver or service: the network
+part is a library inside the program (`tsnet`, from Tailscale's open source), used with our own control server
+(`integrations/headscale/`), never the vendor's.
 
-## The contract with the WC's shell
+## The contract with the app
 
-1. The shell makes a new random password (at least 32 characters), starts `wc-node.exe` with redirected stdin, stdout
-   and stderr, no arguments, and writes **one JSON line** to stdin:
+`../CONTRACT.md`, sections 1 and 2: JSON lines on stdin and stdout. What is not said there:
 
-   | Field | What |
-   |:--|:--|
-   | `proxy_password` | new at every start, 32 characters or more, kept in memory only |
-   | `control_url` | `https://` address of our control server |
-   | `auth_key` | the one-time join key, only for the first enrolment; otherwise left out or empty |
-   | `state_dir` | the node's own folder, inside `%LOCALAPPDATA%` (refused elsewhere) |
-   | `hosts` | list of `"name:port=100.x.y.z:port"`: the name the browser asks for, and the private address it is sent to |
+- `control_url` and `approval_url` must be `https://`; the vendor's control server is refused. `state_dir` must be a
+  folder of its own inside `%LOCALAPPDATA%`; `downloads_dir` an absolute path. The origin of `approval_url` is taken as
+  the Desk's: the helper answers only that origin, and the session's messages go there, through the private network.
+- `hosts` is a list of `"name:port=100.x.y.z:port"`: the name the browser asks for, and the private address it is sent
+  to. The address comes with the name because the control server gives out no names (`magic_dns: false`), and looking
+  the name up would lead to its public address. The Desk's own name must be among them.
+- `ports` comes right after the start, before the approval: until the node is connected the proxy answers 502.
+- The browser uses the proxy **for these hosts only** and answers its question (407, `Basic realm="wc"`) with the user
+  `wc` and the password. Other answers: 403 (not on the list), 502 (not reachable on the private network), 400.
+- The app keeps stdin open. When stdin closes, `wc-node` ends with status 0. No other child of the app may inherit that
+  pipe. If `wc-node` ends by itself, the app stops using the ports at once: another program could take them over.
 
-   An unknown field is refused. The address comes with the name because the control server gives out no names
-   (`magic_dns: false`), and looking the name up would lead to its public address.
-2. When the node is connected, stdout gets **one JSON line**: `{"port": 51234}`. It can take up to 60 seconds.
-3. The browser uses `127.0.0.1:<port>` as its HTTP proxy **for these hosts only**, and answers the proxy's question
-   (407, `Basic realm="wc"`) with the user `wc` and the password. CONNECT (https) and plain http both work.
-4. The shell keeps stdin open. When stdin closes, because the shell ended or crashed, `wc-node` ends with status 0. No
-   other child of the shell may inherit that pipe, or the node outlives the shell.
-5. If `wc-node` ends by itself, the shell stops using the port at once: another program could take it over and be
-   offered the password.
-
-A failure ends the program with status 1 and one line on stderr, `wc-node: <code>`. It never says more, so no address,
-key or password can be in it:
+A failure is the message `{"t":"state","state":"failed","code":...}`, the same code on stderr (`wc-node: <code>`), and an
+exit with status 1. It never says more, so no address, key or password can be in it:
 
 | Code | Meaning |
 |:--|:--|
-| `bad_config` | the line on stdin is missing, damaged or not allowed |
-| `needs_key` | not enrolled, or no longer (removed, expired), or the key was refused: a new one-time key is needed |
-| `join_timeout` | no connection within 60 seconds, for example the control server cannot be reached |
-| `join_failed` | the node could not start |
-| `state_unreadable` | the kept state is damaged, or belongs to another Windows user or PC: delete the folder and enrol again |
+| `bad_config` | the first line is missing, damaged or not allowed |
+| `join_failed` | the network part could not start |
+| `state_unreadable` | the kept state is damaged, or belongs to another Windows user or PC: delete the folder, then a new approval |
 | `already_running` | another `wc-node` uses this folder |
 | `listen_failed` | no port on 127.0.0.1 |
 
-The proxy answers 407 (no or wrong password), 403 (host or port not on the list), 502 (the host is not reachable on the
-private network) and 400 (not a proxy request). These codes are for the shell's log, not for a person's screen.
+## Approval
+
+The node asks the control server to be let in and gets a code (`needs_approval`). The app shows it; the person gives it to
+an administrator, who approves it as a **Windows client** (`tag:desktopclient`): `integrations/headscale/README.md`, `POST
+/approve-desktopclient`. There is no time limit on the wait and no join key. Once a minute, and at once for a new code,
+the node also tells the ERP (`approval_url`, over the ordinary internet): `code`, `machine_key` (32 hex digits of the
+public machine key), `name` (`wc-` and eight hex digits, naming neither the PC nor the person) and `device` (the PC's
+name, so an administrator can tell two waiting PCs apart). That message is not trusted: what a device becomes is decided
+by what the administrator approves.
+
+When an administrator removes the device, or its time runs out (30 days by default), the node goes back to
+`needs_approval` with a new code by itself. When the control server cannot be reached it says `lost`, and `connected`
+when it is back.
+
+## LocalSend
+
+The thin client's rules and calls (`docs/guides/thin-client-localsend.md`), written again in Go. Different here:
+
+- **Only our own devices:** devices the private network's server has tagged `tag:desktopclient` or `tag:thinclient`. Any
+  other device is refused and never listed. Its port (TCP 53317, on the private network only, never on the PC's own
+  network) is open only while a person is signed in to the Desk. No multicast.
+- **Received files go to the PC's Downloads folder** as soon as the person accepted and the bytes are checked. The name is
+  made safe for Windows, an existing file is never overwritten (`name (1).pdf`), the file carries Windows' "from another
+  computer" mark, and nothing opens it. A folder that cannot hold the mark (a FAT disk) counts as "not saved". The
+  Desk's page gets no bytes: `status` lists the file under `received` (`failed: true` when it could not be saved) until the
+  page answers `received/<id>/saved` or `/failed`; `GET received/<id>` answers 404.
+- **Sent files** come from the page as bytes with a name; a path in the name is refused.
+
+The helper's calls: `/ping`; `/localsend/...` as the thin client's service on 8770; and `/session/status`, `/session/begin`,
+`/session/end` as its helper on 8768, Work only. **The page must call `/session/begin` after the sign-in**, with a ticket from
+the ERP, as on a thin client: without it nobody is signed in for LocalSend, and the ERP would not know whose transfers it
+is told about. The node then writes the session's start, a beat every 5 minutes and its end, and a record of each
+transfer. What the ERP has not taken waits in `localsend.sealed` for up to 30 days. Refusals are the thin client's codes;
+new: `old-session` (409, the session id is not the one just given out) and, to another device, 500 when the file could
+not be saved.
+
+## Support viewing
+
+`main.go` has one place for it: `newSupport`. Until it is set there is no support viewing, and the app's messages about it
+are ignored.
 
 ## What protects the kept state, and what does not
 
 The node's identity (its private keys) is in `node.sealed` in the state folder, sealed with Windows' data protection
-(DPAPI) for this Windows user.
+(DPAPI) for this Windows user. `localsend.sealed`, sealed the same way, holds LocalSend's certificate and the messages for
+the ERP that still wait, with their tickets. Accepted files are in memory until they are written to Downloads.
 
 - **Protected:** another ordinary user of the PC cannot open the folder; a copy of the file on another PC, in a backup
   or on a stolen disk cannot be read without the user's Windows sign-in; a second `wc-node` cannot use it.
@@ -64,44 +95,59 @@ one UDP port on the PC's network, as every WireGuard program does, to talk to th
 was set to ask about new programs, but no question was seen in the trial below, and the node connected through a relay. The relays are Tailscale's public ones, as for the phones (`integrations/headscale/config.yaml.template`); they
 carry only encrypted traffic.
 
-What it may reach on the private network is decided by the control server's policy, not here: `tag:desktopclient`
-reaches the ERP on 443 and nothing else, never the thin clients' sign-in gate (`integrations/headscale/policy.hujson`).
+What it may reach on the private network, and who reaches it, is decided by the control server's policy, not here:
+`integrations/headscale/policy.hujson`. Never the thin clients' sign-in gate.
 
 ## Building
 
 Go 1.27.5 or newer; the exact library versions are in `go.mod` and `go.sum`. The build tags are the phone's vetted set
-(`mobile-native/pn/tags.txt`: no log upload, no features we do not use). The library versions
+(`mobile-native/pn/tags.txt`: no log upload, no features we do not use) less one, `ts_omit_health`: without that part the
+library cannot say whether the node is connected (a build that keeps the tag fails on purpose). The library versions
 are the phone's too, except `golang.org/x/net` v0.64.0 and `golang.org/x/crypto` v0.60.0 (fixes GO-2026-7051 and
 GO-2026-7052); Go 1.27.5 fixes six flaws of 1.27.4 (checked on osv.dev, 24 December 2026). In Git Bash, in this folder:
 
     export CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-mod=readonly
-    go build -p 2 -trimpath -tags "$(cat ../../../mobile-native/pn/tags.txt)" -ldflags "-s -w -H windowsgui" -o wc-node.exe .
+    go build -p 2 -trimpath -tags "$(sed s/,ts_omit_health// ../../../mobile-native/pn/tags.txt)" -ldflags "-s -w -H windowsgui" -o wc-node.exe .
 
 `-H windowsgui` keeps a console window from appearing. The program is not signed. Never commit it.
 
 ## Tests
 
-    go test -p 2 -tags "$(sed s/,ts_omit_tailnetlock// ../../../mobile-native/pn/tags.txt)" .
+    go test -p 2 -tags "$(sed 's/,ts_omit_health//;s/,ts_omit_tailnetlock//' ../../../mobile-native/pn/tags.txt)" .
 
-(The one tag less is needed by the test control server.) They need no server and no administrator rights: the program runs as a real child process against Tailscale's own test
-control server and relay, all on 127.0.0.1. Covered: no, wrong and right password; a host or port not on the list; an address
-no device has; listening on 127.0.0.1 only; the end when stdin closes, also while joining; a refused key; coming back with the kept state
-and no key; no key or password readable in the folder.
+(The second tag less is needed by the test control server.) They need no server and no administrator rights: the program
+runs as a real child process against Tailscale's own test control server and relay, all on 127.0.0.1. Covered: the code, the
+message to the ERP, the approval; expiry and removal with a new approval; a lost control server; the proxy's refusals;
+listening on 127.0.0.1 only; the end when stdin closes; the next start with the kept state; no key, password, ticket or
+person readable in the folder; a file each way over the private network; LocalSend's port closed while nobody is signed in.
 
-**Tried on the test network, 24 December 2026** (Headscale v0.29.8 with this branch's policy; Windows 11, a user without
+`TestWithTheThinClientsCode` sends both ways against the thin client's real `tclocalsend.py` (needs Python). It takes the file
+from `WC_TEST_TCLOCALSEND`, else from the branch `origin/erp/next-1224`, else from this checkout, and says which; without
+Python or the file it is skipped and says so.
+
+**Tried on the test network, 24 December 2026, with the trial version (a join key, no LocalSend)** (Headscale v0.29.8 with this branch's policy; Windows 11, a user without
 administrator rights, a PC that also runs Tailscale's own client; temporary stand-in devices, all removed afterwards):
 first join 4.7 seconds, later starts without a key about 3; the test ERP's sign-in page came through the proxy in 0.3 to 0.7
 seconds with its certificate valid; no or a wrong password 407; the sign-in gate, a thin client and another server 502, as
 the control server does not even tell the node that they exist. The connection stayed on a relay for the minute it was
 watched, never direct.
 
-**Not covered:** the browser shell, a direct connection, another PC or network, sleep and network changes, large downloads,
+**Not covered:** approval by our real control server and approval service, LocalSend between two real PCs, the app, a direct connection, another PC or network, sleep and network changes, large downloads,
 many users at once.
 
 ## Settings
 
-None for a person or an administrator yet. Fixed in the code: joining 60 seconds, opening a connection 15, a request's header 10,
-an idle connection 60.
+None for an administrator yet; the app gives the node none. Fixed in the code:
+
+| What | Value | Where |
+|:--|:--|:--|
+| LocalSend: receive, send | on, on | `lsrules.go`, `lsDefaults` |
+| LocalSend: largest transfer, kinds of file | 10 MB, documents and images | the same |
+| LocalSend: the person's answer; the other device's | 60 s; 120 s | `localsend.go` |
+| LocalSend: requests from one device; transfers going out | 20 a minute; 3 at once | the same |
+| Messages to the ERP: beat; kept | 5 minutes; 30 days, 2000 records | `session.go` |
+| Telling the ERP that it waits | every minute | `approval.go` |
+| Proxy: opening a connection; a request's header; idle | 15 s; 10 s; 60 s | `proxy.go` |
 
 ## Licences
 

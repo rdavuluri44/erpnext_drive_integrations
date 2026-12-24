@@ -55,6 +55,9 @@ func lockFolder(dir string) (*folderLock, error) {
 
 func (l *folderLock) release() { windows.CloseHandle(l.h) }
 
+// nodeFile holds the node's identity, localSendFile LocalSend's certificate and what waits to be sent to the ERP.
+const nodeFile, localSendFile = "node.sealed", "localsend.sealed"
+
 // sealed keeps the node's state (its private keys among it) in one file, sealed with Windows' data protection (DPAPI)
 // for this Windows user. See the README for what that protects against and what not.
 type sealed struct {
@@ -63,8 +66,8 @@ type sealed struct {
 	m    map[ipn.StateKey][]byte
 }
 
-func openSealed(dir string) (*sealed, error) {
-	s := &sealed{path: filepath.Join(dir, "node.sealed"), m: map[ipn.StateKey][]byte{}}
+func openSealed(dir, name string) (*sealed, error) {
+	s := &sealed{path: filepath.Join(dir, name), m: map[ipn.StateKey][]byte{}}
 	raw, err := os.ReadFile(s.path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return s, nil
@@ -77,12 +80,6 @@ func openSealed(dir string) (*sealed, error) {
 		return nil, errState // another user's or another PC's file, or a damaged one: never silently a new node
 	}
 	return s, nil
-}
-
-func (s *sealed) empty() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return len(s.m) == 0
 }
 
 func (s *sealed) ReadState(id ipn.StateKey) ([]byte, error) {
