@@ -1,4 +1,4 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Cloud</title>{% if test_refresh_enabled %}<meta name="test-refresh-csrf" content="{{ test_refresh_csrf | e }}"><link rel="stylesheet" href="/assets/erpnext_drive_integrations/test-refresh.css"><script defer src="/assets/erpnext_drive_integrations/test-refresh.js"></script>{% endif %}<link rel="icon" type="image/svg+xml" href="/assets/erpnext_drive_integrations/company-favicon.svg"><link rel="icon" type="image/png" sizes="32x32" href="/assets/erpnext_drive_integrations/company-favicon-32.png"><link rel="apple-touch-icon" href="/assets/erpnext_drive_integrations/company-favicon-180.png"><style>{% raw %}
+<!doctype html><html lang="en"{% if own_window %} class="ph-own"{% endif %}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Cloud</title>{% if test_refresh_enabled %}<meta name="test-refresh-csrf" content="{{ test_refresh_csrf | e }}"><link rel="stylesheet" href="/assets/erpnext_drive_integrations/test-refresh.css"><script defer src="/assets/erpnext_drive_integrations/test-refresh.js"></script>{% endif %}<link rel="icon" type="image/svg+xml" href="/assets/erpnext_drive_integrations/company-favicon.svg"><link rel="icon" type="image/png" sizes="32x32" href="/assets/erpnext_drive_integrations/company-favicon-32.png"><link rel="apple-touch-icon" href="/assets/erpnext_drive_integrations/company-favicon-180.png"><style>{% raw %}
 /* P111: one always-visible top bar. From the left: the brand icon (full screen), the applications (a strip that
    scrolls inside its own space), on the test site the refresh button, then search, notifications and the person. */
 :root{--ph-bar:44px;--ph-bg:#f3f6fa;--ph-fg:#26364b;--ph-line:#d5dee8;--ph-hover:#dbe7f5;--ph-card:#fff;--ph-muted:#5d6b7e;--ph-accent:#28558b;font:14px system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--ph-fg);background:#f8fafc}
@@ -37,6 +37,9 @@
 #ph-user-menu .ph-set div{display:flex;gap:2px}#ph-user-menu .ph-set button{min-width:30px;height:28px;padding:0 7px;border:1px solid var(--ph-line);border-radius:6px;background:transparent;color:inherit}
 #ph-user-menu .ph-set button[aria-pressed=true]{background:var(--ph-accent);border-color:var(--ph-accent);color:#fff}
 #ph-frames{display:none;position:fixed;inset:var(--ph-bar) 0 0 0;background:#fff}
+/* P369 step 1 (owner, 23 December 2026, the agreed screens, table B): a file opened in its own window shows Drive's page
+   for it alone, without the Desk bar or the tab row. */
+.ph-own{--ph-bar:0px}.ph-own #ph-top,.ph-own #ph-filetabs{display:none!important}
 /* P277 (owner, 16 December 2026; changed 20 December 2026): while Drive is in front on a thin client, a row of tabs
    under the Desk bar: Drive (fixed, first), then one tab per open file with its ×. The applications' area starts under
    the row. */
@@ -51,6 +54,15 @@
 .ph-ftab-drive{flex:none}
 .ph-ftab[data-closing]{opacity:.6}
 .ph-ftab-note{flex:none;align-self:center;margin-left:auto;padding:0 8px;color:var(--ph-muted);white-space:nowrap}
+/* P369 step 1 (owner, 22 and 23 December 2026, the agreed screens, tables A to C): the same row for every application
+   with tabs (Drive and its files, on PCs too; Admin and its tabs). On a PC a file's tab has a small button "Open in
+   its own window" (greyed while the file is saving), and the same on a right-click of the tab; a badge on a tab is
+   its number. A tab of our own pages that did not open says so in the tab's place, with "Try again". */
+.ph-ftab-own{flex:none;width:24px;padding:0!important;display:grid;place-items:center;border-radius:4px}.ph-ftab-own:hover{background:var(--ph-line)}.ph-ftab-own svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}.ph-ftab-own[aria-disabled=true]{opacity:.4;cursor:default}.ph-ftab-own[aria-disabled=true]:hover{background:transparent}
+.ph-ftab-badge{display:inline-block;min-width:16px;margin-left:6px;padding:0 4px;border-radius:8px;background:#c92a2a;color:#fff;font:600 10px/16px system-ui,sans-serif;text-align:center;vertical-align:1px}
+#ph-apps a{position:relative}#ph-apps a>b{position:absolute;top:2px;right:2px;min-width:16px;padding:0 4px;border-radius:8px;background:#c92a2a;color:#fff;font:600 10px/16px system-ui,sans-serif;text-align:center}#ph-apps a>b[hidden]{display:none}
+#ph-tab-menu{width:auto;min-width:200px;right:auto}#ph-tab-menu .ph-row[aria-disabled=true]{opacity:.5;cursor:default}
+.ph-tab-fail{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:14px;padding:24px;background:var(--ph-card);color:var(--ph-fg);text-align:center}.ph-tab-fail[hidden]{display:none}.ph-tab-fail p{margin:0}.ph-tab-fail button{padding:8px 16px;border:1px solid var(--ph-accent);border-radius:8px;background:var(--ph-accent);color:#fff}
 .ph-frame{display:block;border:0;width:100%;height:100%}.ph-active #ph-frames{display:block} /* P154 (owner, 1 December 2026): while an app signs in, one plain cover with a turning ring, no logo, the same for every app. */ .ph-loading{position:absolute;inset:0;display:grid;place-items:center;background:#fff}.ph-loading[hidden]{display:none}.ph-loading::after{content:"";width:34px;height:34px;border-radius:50%;border:3px solid rgba(128,128,128,.22);border-top-color:var(--ph-accent);animation:ph-spin .8s linear infinite}html[data-theme=dark] .ph-loading{background:var(--ph-bg)}@media (prefers-reduced-motion:reduce){.ph-loading::after{animation-duration:2.4s}}@keyframes ph-spin{to{transform:rotate(360deg)}}
 #ph-homeview{position:fixed;inset:var(--ph-bar) 0 0 0;display:grid;place-items:center;padding:24px;color:var(--ph-accent);font-size:18px;text-align:center}.ph-active #ph-homeview{display:none}
 .ph-test-refresh{position:fixed!important;top:calc(var(--ph-bar) + 4px)!important;left:auto!important;right:8px;z-index:75!important;max-width:min(420px,calc(100vw - 16px))!important;padding:12px;border:1px solid var(--ph-line);border-radius:10px;background:var(--ph-card);box-shadow:0 12px 36px #10264030}
@@ -101,6 +113,8 @@ dialog#ph-calc{position:fixed;inset:calc(var(--ph-bar) + 8px) 8px auto auto;marg
 {% endraw %}</style></head><body><header id="ph-top" role="toolbar" aria-label="Workspace"><a href="/place_holder" id="ph-home" title="Home" aria-label="Home"><img src="{{ entity_logo | e }}" alt=""></a><div id="ph-status" role="group" aria-label="Waiting for you"><button type="button" data-status="mail" title="Mail" aria-label="Mail"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg><b hidden></b></button><button type="button" data-status="chat" title="Chat" aria-label="Chat"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><b hidden></b></button><button type="button" data-status="approvals" title="Approvals" aria-label="Approvals"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg><b hidden></b></button><button type="button" data-status="tasks" title="Tasks" aria-label="Tasks"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 6h10M10 12h10M10 18h10"/><path d="m3 6 1 1 2-2M3 12l1 1 2-2M3 18l1 1 2-2"/></svg><b hidden></b></button></div><span id="ph-divider" aria-hidden="true"></span><button id="ph-strip-prev" class="ph-strip-arrow" type="button" title="Earlier applications" aria-label="Earlier applications" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg></button><nav id="ph-apps" aria-label="Applications">{% for app in portal_apps if app.id not in ('mail', 'chat') %}<a href="{{ app.url | e }}" {% if app.external %}data-external target="_blank" rel="noopener noreferrer"{% else %}data-app-id="{{ app.id | e }}"{% endif %} title="{{ app.name | e }}" aria-label="{{ app.name | e }}">{% if app.logo %}<img src="{{ app.logo | e }}" alt="">{% else %}<span aria-hidden="true">{{ app.name[0] | e }}</span>{% endif %}</a>{% endfor %}{% if web_app %}<button id="ph-web" type="button" title="Web (press again for its sites and Add a file from Drive)" aria-label="Web: government sites" aria-haspopup="menu" aria-expanded="false" aria-controls="ph-web-menu" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg></button>{% endif %}</nav><button id="ph-strip-next" class="ph-strip-arrow" type="button" title="More applications" aria-label="More applications" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button><div id="ph-desk-tools" role="group" aria-label="Desk controls" hidden></div>{% if test_refresh_enabled %}<button id="ph-refresh-toggle" type="button" title="Test site refresh" aria-label="Test site refresh" aria-expanded="false" aria-controls="ph-test-refresh"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9 9 0 0 1 6.7 3"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9 9 0 0 1-6.7-3"/><path d="M3 21v-5h5"/></svg></button>{% endif %}<div id="ph-tray" hidden><button id="ph-calc-open" type="button" title="Calculator" aria-label="Calculator" aria-pressed="false"></button><button id="ph-vol" type="button" title="Volume" aria-label="Volume" aria-haspopup="true" aria-expanded="false" aria-controls="ph-vol-menu" hidden></button><button id="ph-clock" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="ph-cal"><span id="ph-clock-time"></span><span id="ph-clock-date"></span></button></div><button id="ph-user" type="button" title="{{ user_name | e }}" aria-label="{{ user_name | e }}: account menu" aria-haspopup="menu" aria-expanded="false" aria-controls="ph-user-menu">{{ user_short[:1] | e }}</button></header><div id="ph-vol-menu" class="ph-pop" hidden><input id="ph-vol-range" type="range" min="0" max="100" step="1" aria-label="Volume"><output id="ph-vol-n" for="ph-vol-range"></output></div><div id="ph-cal" class="ph-pop" role="dialog" aria-labelledby="ph-cal-month" tabindex="-1" hidden><p id="ph-cal-title"><button id="ph-cal-prev" type="button">‹</button><span id="ph-cal-month"></span><button id="ph-cal-next" type="button">›</button></p><table id="ph-cal-grid"></table></div><dialog id="ph-calc" aria-label="Calculator" tabindex="-1"><div id="ph-calc-head"><button id="ph-calc-close" type="button" aria-label="Close">×</button></div><div id="ph-calc-show"><button id="ph-calc-copy" type="button" aria-label="Copy" title="Copy"></button><div id="ph-calc-expr"></div><button id="ph-calc-value" type="button" tabindex="-1" aria-live="polite">0</button></div><div id="ph-calc-keys"></div></dialog><div id="ph-user-menu" class="ph-pop" role="menu" hidden><p class="ph-tc" id="ph-tc-line" hidden></p><p class="ph-who">{{ user_name | e }}</p><button class="ph-row" id="ph-about-open" type="button" role="menuitem">About</button><div class="ph-set"><span id="ph-font-label">Font size</span><div role="group" aria-labelledby="ph-font-label"><button type="button" data-font="0.9" aria-label="Smaller text">A−</button><button type="button" data-font="1" aria-label="Normal text">A</button><button type="button" data-font="1.15" aria-label="Larger text">A+</button></div></div><div class="ph-set"><span id="ph-theme-label">Mode</span><div role="group" aria-labelledby="ph-theme-label"><button type="button" data-theme-choice="light">Light</button><button type="button" data-theme-choice="dark">Dark</button><button type="button" data-theme-choice="auto">Auto</button></div></div><button class="ph-row" id="ph-signout" type="button" role="menuitem">Sign out</button></div><dialog id="ph-about" class="ph-dialog" aria-labelledby="ph-about-name"><header>{# The Unformat mark is written here and not read from the assets folder: it stays whatever branding a deployment sets (P111). #}<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Unformat"><rect width="64" height="64" rx="14" fill="#1F3A5F"/><g fill="#FFFFFF" transform="translate(8 9) scale(.098360656 .101051402) translate(-42 -42)"><g transform="translate(0 42) scale(1 .8) translate(0 -42)"><path d="M42 42h76v282c0 49 25 76 70 76s70-27 70-76V42h76v282c0 93-57 146-146 146S42 417 42 324Z" transform="translate(42 0) scale(0.773972602740 1) translate(-42 0)"/><path d="M372 470V42h78l142 285V42h74v428h-78L446 185v285Z" transform="translate(306 0) scale(0.761904761905 1) translate(-372 0)"/></g></g><rect x="8" y="48" width="48" height="6" rx="3" fill="#E8731A"/></svg><div><strong id="ph-about-name">{{ app_name | e }}</strong><span id="ph-about-version">{{ app_version | e }}</span><br><a class="ph-repo" id="ph-about-repo" href="{{ app_repository | e }}" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.36-3.88-1.36-.52-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.18 1.18a11 11 0 0 1 5.78 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.12 3.05.74.81 1.18 1.83 1.18 3.09 0 4.41-2.69 5.38-5.25 5.67.41.36.78 1.06.78 2.13v3.16c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z"/></svg>Source on GitHub</a></div></header><h3>Frappe applications</h3><ul id="ph-about-frappe"><li><span>Loading…</span><span></span></li></ul><h3>Other applications</h3><ul id="ph-about-others"></ul><footer><span>Open-source software; made with AI assistance.</span><button id="ph-about-close" type="button">Close</button></footer></dialog><dialog id="ph-leave" class="ph-dialog" aria-labelledby="ph-leave-title"><h2 id="ph-leave-title">Unsaved work</h2><p id="ph-leave-text"></p><form method="dialog"><button value="stay" autofocus>Stay signed in</button><button value="leave">Sign out anyway</button></form></dialog>{% if web_app %}<div id="ph-web-menu" class="ph-pop" role="menu" aria-label="Web" hidden><div id="ph-web-sites" role="group" aria-label="Sites"></div><hr><button class="ph-row" id="ph-web-add" type="button" role="menuitem"><i aria-hidden="true">+</i><span>Add a file from Drive…<small>To upload it on a site</small></span></button><p class="ph-empty" id="ph-web-state" role="status"></p></div><dialog id="ph-web-pick" class="ph-dialog" aria-labelledby="ph-web-pick-title"><h2 id="ph-web-pick-title">Add a file from Drive</h2><p id="ph-web-pick-where"></p><div id="ph-web-pick-list" role="list"></div><p id="ph-web-pick-note" role="status"></p><div class="ph-actions"><button type="button" id="ph-web-pick-close">Close</button></div></dialog><dialog id="ph-web-leave" class="ph-dialog" aria-labelledby="ph-web-leave-title"><h2 id="ph-web-leave-title">Your downloads are not saved yet</h2><p id="ph-web-leave-text"></p><ul id="ph-web-leave-files"></ul><div class="ph-actions" id="ph-web-leave-ask"><button type="button" data-choice="stay">Stay signed in</button><button type="button" data-choice="delete" class="ph-danger">Delete them</button><button type="button" data-choice="save" class="ph-main" autofocus>Save to my Drive → Downloads</button></div><div class="ph-actions" id="ph-web-leave-confirm" hidden><button type="button" data-choice="back">Back</button><button type="button" data-choice="delete-confirmed" class="ph-danger ph-main">Yes, delete them</button></div></dialog>{% endif %}{% if test_refresh_enabled %}<section id="ph-test-refresh" class="ph-test-refresh" aria-label="Test site refresh" hidden>{% if test_refresh_can_request %}<div class="ph-refresh-item"><button type="button" data-kind="data">Refresh data</button><time data-last-refresh>Checking…</time></div>{% else %}<div class="ph-refresh-item"><span>Data</span><time data-last-refresh>Checking…</time></div>{% endif %}<p data-progress role="status" hidden>Checking refresh status…</p></section>{% endif %}<div id="ph-filetabs" role="tablist" aria-label="Open files" hidden></div><main id="ph-frames" aria-label="Application"></main><div id="ph-switcher" role="listbox" aria-label="Applications" hidden></div><section id="ph-homeview" aria-label="Home">{% if entity_name %}<span>{{ entity_name | e }}</span>{% endif %}</section><span id="ph-status" role="status" class="sr-only"></span><script id="ph-app-data" type="application/json">{{ portal_apps | tojson }}</script><script id="ph-web-data" type="application/json">{{ (web_app or {}) | tojson }}</script><dialog id="ph-ls-send" class="ph-dialog" aria-labelledby="ph-ls-title"><h2 id="ph-ls-title">Send to…</h2><input id="ph-ls-find" type="search" placeholder="Type a name" aria-label="Type a name" autocomplete="off" spellcheck="false"><div id="ph-ls-list" role="listbox" aria-label="Type a name"></div><p id="ph-ls-note" role="status"></p><div class="ph-actions"><button type="button" id="ph-ls-cancel">Cancel</button><button type="button" id="ph-ls-retry" class="ph-main" hidden>Try again</button></div></dialog><dialog id="ph-ls-ask" class="ph-dialog" aria-describedby="ph-ls-ask-text"><p id="ph-ls-ask-text"></p><div class="ph-actions"><button type="button" id="ph-ls-decline">Decline</button><button type="button" id="ph-ls-accept" class="ph-main" autofocus>Accept</button></div></dialog><script id="ph-filetab-data" type="application/json">{{ (file_tabs or {}) | tojson }}</script><script id="ph-tc-data" type="application/json">{{ (thinclient_sessions or {}) | tojson }}</script><script id="ph-locale-data" type="application/json">{{ (locale or {}) | tojson }}</script><script>{% raw %}
 (()=>{'use strict';
 const $=id=>document.getElementById(id),root=document.documentElement,body=document.body;
+/* P369 step 1: this page opened as a file's own window (PCs; see "Open in its own window" below). */
+const ownWindow=root.classList.contains('ph-own');
 /* P219: a thin client opens the Desk with "?thinclient=1". The mark is kept in this browser: in localStorage (as
    agreed with the thin client) and in a cookie, because every sign-out clears this site's storage. It is taken out of
    the address; "?thinclient=0" removes it. Only a marked browser ever calls the thin client's helper (127.0.0.1):
@@ -139,7 +153,7 @@ function uncover(id){const c=covers.get(id);if(!c||c.done)return;c.done=true;c.e
 function showCovers(){const on=body.classList.contains('ph-active');for(const [key,c]of covers)if(!c.done)c.el.hidden=!on||frames.get(key)?.hidden!==false;}
 /* P231: told whenever an app or Home comes in front (the Web window then hides). */
 const appShown=[];
-function show(id,push=true){const app=manifest.get(id);if(!app){body.classList.remove('ph-active');for(const f of frames.values())f.hidden=true;showCovers();document.title='Cloud';}else{if(!(fileTabs&&fileTabs.holds(id)))frameFor(id);for(const [key,f]of frames)f.hidden=key!==id;body.classList.add('ph-active');showCovers();document.title=app.name+' · Cloud';}closePops();for(const link of strip.querySelectorAll('a')){const current=app?link.dataset.appId===id:link.id==='ph-home';if(current){link.setAttribute('aria-current','page');link.scrollIntoView({block:'nearest',inline:'nearest'});}else link.removeAttribute('aria-current');}wake(id);markStatus(id);activeTool=manifest.get(id)?id:null;renderTools();if(push)history.pushState({app:id},'',location.pathname+(id?'#'+encodeURIComponent(id):''));if(fileTabs)fileTabs.shown(id);for(const h of appShown)try{h(id);}catch(_){}}
+function show(id,push=true){const app=manifest.get(id);if(!app){body.classList.remove('ph-active');for(const f of frames.values())f.hidden=true;showCovers();document.title='Cloud';}else{if(!(deskTabs&&deskTabs.holds(id)))frameFor(id);for(const [key,f]of frames)f.hidden=key!==id;body.classList.add('ph-active');showCovers();document.title=app.name+' · Cloud';}closePops();for(const link of strip.querySelectorAll('a')){const current=app?link.dataset.appId===id:link.id==='ph-home';if(current){link.setAttribute('aria-current','page');link.scrollIntoView({block:'nearest',inline:'nearest'});}else link.removeAttribute('aria-current');}wake(id);markStatus(id);activeTool=manifest.get(id)?id:null;renderTools();if(push)history.pushState({app:id},'',location.pathname+(id?'#'+encodeURIComponent(id):''));if(deskTabs)deskTabs.shown(id);for(const h of appShown)try{h(id);}catch(_){}}
 const plain=e=>e.button===0&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&!e.altKey;
 for(const link of strip.querySelectorAll('[data-app-id]'))link.addEventListener('click',e=>{if(!plain(e))return;e.preventDefault();show(link.dataset.appId);});
 $('ph-home').addEventListener('click',e=>{if(!plain(e))return;e.preventDefault();show('');});
@@ -165,19 +179,22 @@ addEventListener('blur',()=>{if(Date.now()-poppedAt>400&&document.activeElement&
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closePops();});
 /* Messages between the Desk and the applications it shows. Only the known addresses, and only our own frames. */
 let asking=null,leaving=null;const finish=()=>{if(window.__cloudSigningOut)return;window.__cloudSigningOut=true;setTimeout(()=>{window.__cloudSigningOut=false;},20000);location.assign('/api/method/erpnext_drive_integrations.portal.sso.finish_logout');};const trusted=new Set(['https://erp.example.com','https://drive.example.com','https://mail.example.com','https://dms.example.com']);for(const a of apps)if(a.id==='chat'){try{trusted.add(new URL(a.url).origin);}catch(_){}}
-const idOf=w=>{for(const[id,f]of frames)if(f.contentWindow===w)return id;return'';};const nameOf=w=>manifest.get(idOf(w))?.name||idOf(w);
+const idOf=w=>{for(const[id,f]of frames)if(f.contentWindow===w)return id;return'';};
+/* P369: the frames of Admin's tabs (our own pages), kept by the Admin block below. */
+const tabFrames=new Set();const nameOf=w=>manifest.get(idOf(w))?.name||idOf(w);
 const tell=(f,type,extra)=>{const o=originOf(f);if((!trusted.has(o)&&o!==location.origin)||!f.contentWindow)return false;try{f.contentWindow.postMessage(Object.assign({source:'cloud-desk',type},extra||{}),o);return true;}catch(_){return false;}};
 const answers={search:new Map(),notes:new Map()};let searchRound=0;
 const clean=items=>Array.isArray(items)?items.slice(0,10).filter(x=>x&&typeof x.title==='string').map(x=>({title:x.title.slice(0,200),detail:typeof x.detail==='string'?x.detail.slice(0,200):'',path:typeof x.path==='string'?x.path:''})):[];
 /* Mail's own sign-in request, checked here: only the sign-in service, Mail's client and Mail's return address. */
 function signInMail(asked){try{const u=new URL(asked),r=new URL(u.searchParams.get('redirect_uri'));if(u.origin==='https://sso.example.com'&&u.pathname==='/application/o/authorize/'&&u.searchParams.get('client_id')==='office-mail'&&r.origin==='https://mail.example.com'&&r.pathname.endsWith('/auth/callback'))location.assign(u.href);}catch(_){}}
-addEventListener('message',e=>{if((!trusted.has(e.origin)&&e.origin!==location.origin)||![...frames.values()].some(f=>f.contentWindow===e.source))return;if(e.origin==='https://mail.example.com'&&e.data?.source==='cloud-auth'&&e.data.type==='authorize'){if([...frames.values()].find(f=>f.contentWindow===e.source)?.hidden){mailAsked=e.data.url;return;}signInMail(e.data.url);return;}if(e.data?.source==='cloud-session'&&e.data.type==='unsaved'){if(asking&&e.data.value===true)asking.add(e.source);return;}if(e.data?.source==='cloud-session'&&e.data.type==='ready')appReady(idOf(e.source),e.data.signedIn);if(e.data?.source==='cloud-session'&&e.data.type==='ready'){const id=idOf(e.source);if(id){sendLook(frames.get(id));if(e.data.signedIn!==false)uncover(id);}return;}if(e.data?.source==='cloud-session'&&e.data.type==='desk-tools'){const tid=idOf(e.source);if(tid){deskTools.set(tid,Array.isArray(e.data.tools)?e.data.tools:[]);renderTools();}return;}if(e.data?.source==='cloud-session'&&e.data.type==='notifications'){answers.notes.set(idOf(e.source),clean(e.data.items));appCount(idOf(e.source),e.data);return;}if((e.data?.source==='cloud-session'&&e.data.type==='logout')||(e.data?.source==='bulwark'&&e.data.type==='sso:logout')){if(leaving){leaving.delete(e.source);if(!leaving.size)finish();}else finish();}});
+addEventListener('message',e=>{if((!trusted.has(e.origin)&&e.origin!==location.origin)||(![...frames.values()].some(f=>f.contentWindow===e.source)&&![...tabFrames].some(f=>f.contentWindow===e.source)))return;if(e.origin==='https://mail.example.com'&&e.data?.source==='cloud-auth'&&e.data.type==='authorize'){if([...frames.values()].find(f=>f.contentWindow===e.source)?.hidden){mailAsked=e.data.url;return;}signInMail(e.data.url);return;}if(e.data?.source==='cloud-session'&&e.data.type==='unsaved'){if(asking&&e.data.value===true)asking.add(e.source);return;}if(e.data?.source==='cloud-session'&&e.data.type==='ready')appReady(idOf(e.source),e.data.signedIn);if(e.data?.source==='cloud-session'&&e.data.type==='ready'){const id=idOf(e.source);if(id){sendLook(frames.get(id));if(e.data.signedIn!==false)uncover(id);}return;}if(e.data?.source==='cloud-session'&&e.data.type==='desk-tools'){const tid=idOf(e.source);if(tid){deskTools.set(tid,Array.isArray(e.data.tools)?e.data.tools:[]);renderTools();}return;}if(e.data?.source==='cloud-session'&&e.data.type==='notifications'){answers.notes.set(idOf(e.source),clean(e.data.items));appCount(idOf(e.source),e.data);return;}if((e.data?.source==='cloud-session'&&e.data.type==='logout')||(e.data?.source==='bulwark'&&e.data.type==='sso:logout')){if(leaving){leaving.delete(e.source);if(!leaving.size)finish();}else finish();}});
 /* P53: the one sign-out for every application. The Desk first asks each open application whether it holds
    unsaved work, then tells each one to end its own session, and only then ends the single sign-on session.
    An application that does not answer (an older script, or its own sign-in page) is not waited for. */
 /* P219: checks that run before (signoutChecks: false keeps the person signed in) and as the sign-out goes ahead (signoutEnds). */
 const signoutChecks=[],signoutEnds=[];
-const askUnsaved=()=>new Promise(resolve=>{asking=new Set();let sent=0;for(const f of[...frames.values(),...openFileFrames()])if(tell(f,'unsaved?'))sent++;setTimeout(()=>{const found=asking;asking=null;resolve([...new Set([...found].map(nameOf).filter(Boolean))]);},sent?450:0);});const leave=()=>{if(leaving)return;for(const h of signoutEnds)try{h();}catch(_){}leaving=new Set();for(const f of[...frames.values(),...openFileFrames()])if(tell(f,'signout'))leaving.add(f.contentWindow);if(!leaving.size){finish();return;}setTimeout(finish,2500);};const leaveDialog=$('ph-leave');$('ph-signout').addEventListener('click',async()=>{closePops();if(leaving||asking)return;for(const check of signoutChecks)if(!(await check()))return;const dirty=await askUnsaved();if(!dirty.length){leave();return;}$('ph-leave-text').textContent='You have unsaved work in '+dirty.join(', ')+'. If you sign out now, it will be lost.';leaveDialog.returnValue='stay';leaveDialog.showModal();});leaveDialog.addEventListener('close',()=>{if(leaveDialog.returnValue==='leave')leave();});
+const talks=f=>{try{return f.contentWindow.location.origin!==location.origin||!!f.contentWindow.__cloudSessionGuard;}catch(_){return true;}};
+const askUnsaved=()=>new Promise(resolve=>{asking=new Set();let sent=0;for(const f of[...frames.values(),...openFileFrames()])if(talks(f)&&tell(f,'unsaved?'))sent++;setTimeout(()=>{const found=asking;asking=null;resolve([...new Set([...found].map(nameOf).filter(Boolean))]);},sent?450:0);});const leave=()=>{if(leaving)return;for(const h of signoutEnds)try{h();}catch(_){}leaving=new Set();for(const f of[...frames.values(),...openFileFrames()])if(talks(f)&&tell(f,'signout'))leaving.add(f.contentWindow);if(!leaving.size){finish();return;}setTimeout(finish,2500);};const leaveDialog=$('ph-leave');$('ph-signout').addEventListener('click',async()=>{closePops();if(leaving||asking)return;for(const check of signoutChecks)if(!(await check()))return;const dirty=await askUnsaved();if(!dirty.length){leave();return;}$('ph-leave-text').textContent='You have unsaved work in '+dirty.join(', ')+'. If you sign out now, it will be lost.';leaveDialog.returnValue='stay';leaveDialog.showModal();});leaveDialog.addEventListener('close',()=>{if(leaveDialog.returnValue==='leave')leave();});
 /* Font size and mode: kept in this browser, applied to the bar, and told to every application; each applies
    what it supports. */
 const look={font:1,theme:'auto'};try{const saved=JSON.parse(localStorage.getItem('cloud-desk-look')||'{}');if([0.9,1,1.15].includes(saved.font))look.font=saved.font;if(['light','dark','auto'].includes(saved.theme))look.theme=saved.theme;}catch(_){}
@@ -195,7 +212,7 @@ const about=$('ph-about');$('ph-about-open').addEventListener('click',async()=>{
 /* Opening something an application found: show the application and hand it the path. */
 /* The Inbox on the home page (P121) asks the Desk to open what a line points to. */
 document.addEventListener('ph:open',e=>{const d=e.detail||{};if(typeof d.path!=='string')return;e.preventDefault();openIn(d.app==='erp'?erpId():String(d.app||''),d.path);});
-function openIn(id,path){if(fileTabs&&fileTabs.openIn(id,path)){show(id);return;}const app=manifest.get(id),href=inside(app,path);if(!app)return;const known=frames.get(id);if(href&&known){if(originOf(known)===location.origin||!tell(known,'open',{path}))known.src=href;}else if(href)pendingOpen={id,path:href};show(id);}
+function openIn(id,path){if(deskTabs&&deskTabs.openIn(id,path)){show(id);return;}const app=manifest.get(id),href=inside(app,path);if(!app)return;const known=frames.get(id);if(href&&known){if(originOf(known)===location.origin||!tell(known,'open',{path}))known.src=href;}else if(href)pendingOpen={id,path:href};show(id);}
 const row=(title,detail,act)=>{const b=document.createElement('button');b.type='button';b.className='ph-row';b.textContent=title;if(detail){const s=document.createElement('small');s.textContent=detail;b.append(s);}b.addEventListener('click',act);return b;};
 /* Universal search: the business system is asked directly; every other application searches in its own page
    with the person's own session and sends back titles and paths. Applications not opened yet are loaded,
@@ -206,8 +223,8 @@ let erpHome=null;
 const erpId=()=>erpHome||(erpHome=(manifest.get('erpnext')||apps.find(a=>a.url.startsWith('/desk/'))||{}).id||'');
 /* Notifications, asked the same two ways. The bell is gone (owner, 29 November 2026): they are collected for the
    Inbox, which becomes the Desk's home (P121). */
-async function refreshNotes(){for(const f of frames.values())tell(f,'notifications?');if(!frames.has('drive')&&openFileFrames().length)tell(openFileFrames()[0],'notifications?');try{const d=await call('erpnext_drive_integrations.portal.desk.notifications');answers.notes.set(erpId(),clean((d.items||[]).map(i=>({title:i.title,detail:i.time?String(i.time).slice(0,16):'',path:i.path}))));}catch(_){}}
-setInterval(()=>{if(!document.hidden)void refreshNotes();},60000);void refreshNotes();
+async function refreshNotes(){for(const f of frames.values())tell(f,'notifications?');if(!frames.has('drive')&&fileTabs&&fileTabs.frames().length)tell(fileTabs.frames()[0],'notifications?');try{const d=await call('erpnext_drive_integrations.portal.desk.notifications');answers.notes.set(erpId(),clean((d.items||[]).map(i=>({title:i.title,detail:i.time?String(i.time).slice(0,16):'',path:i.path}))));}catch(_){}}
+if(!ownWindow){setInterval(()=>{if(!document.hidden)void refreshNotes();},60000);void refreshNotes();}
 /* P180 (owner, 4 December 2026: "change other icons to new style by removing color"): one plain outline per
    application, drawn with DOM calls. An application without one here keeps its own picture, in grey. */
 function markStatus(id){for(const b of $('ph-status').querySelectorAll('button')){if(b.dataset.status===id)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');}}
@@ -237,8 +254,56 @@ function wake(id){if(id==='mail'&&mailAsked){const asked=mailAsked;mailAsked=nul
 async function ownCounts(){try{const d=await call('erpnext_drive_integrations.portal.desk.counts');paint('approvals',d.approvals);paint('tasks',d.overdue||d.tasks,!d.overdue);if(d.overdue){const b=statusButton('tasks');b.title='Tasks: '+d.overdue+' overdue of '+d.tasks+' open';b.setAttribute('aria-label',b.title);}}catch(_){paint('approvals',null);paint('tasks',null);}}
 const toInbox=part=>{show('');setTimeout(()=>document.querySelector('.ph-ib-section[data-part="'+part+'"]')?.scrollIntoView({behavior:'smooth',block:'start'}),150);};
 for(const[key,go]of[['mail',()=>show('mail')],['chat',()=>show('chat')],['approvals',()=>toInbox('decide')],['tasks',()=>toInbox('work')]])statusButton(key).addEventListener('click',go);
-setInterval(()=>{if(!document.hidden)void ownCounts();},60000);void ownCounts();
-if(matchMedia('(min-width:768px)').matches)setTimeout(()=>{for(const id of['mail','chat'])if(manifest.has(id)&&!frames.has(id)){frameFor(id);quietly.add(id);}},4000);
+if(!ownWindow){setInterval(()=>{if(!document.hidden)void ownCounts();},60000);void ownCounts();}
+if(!ownWindow&&matchMedia('(min-width:768px)').matches)setTimeout(()=>{for(const id of['mail','chat'])if(manifest.has(id)&&!frames.has(id)){frameFor(id);quietly.add(id);}},4000);
+/* P369 step 1 (owner, 22 and 23 December 2026: "editor tabbed view we built for TC / pl make it default on pc too";
+   the agreed screens, tables A, B, C and E; 24 December 2026, P198: Ctrl+PageUp / Ctrl+PageDown between tabs). One tab
+   row for every application that has tabs: while it is in front, a row under the Desk bar, its own page the fixed first
+   tab (the application's name, no ×). In step 1 that is Drive with its files (P277, now on PCs too) and Admin with its
+   tabs; an application with only its own page shows no row. Each application with tabs gives the row its tabs; the row
+   is drawn here, the same for all. Going Home or to another application keeps the tabs as they were; coming back shows
+   the same tab. Nothing is kept for the next sign-in or a reload (answer 4, 22 December 2026: nothing reopens).
+   On a PC (never on a thin client, P276) a file's tab has the button "Open in its own window", and the same on a
+   right-click of the tab: the file opens in a new window of the same browser, Drive's own page without the Desk bar
+   (this page again with ?own_window=1 and the file after the #), and its tab leaves the row; while the file is saving
+   it is greyed. A browser that blocks the new window leaves the file here and the row says so. No "Copy link" and no
+   other browser (answer 1, 22 December 2026: "it shouldn't work. passkey limited").
+   Ctrl+PageUp / Ctrl+PageDown move between the tabs of the application in front, round the end (the thin client; a
+   PC's browser keeps these keys), from the Desk itself and from the pages in front, which pass them on (Drive, the
+   editor, P277; our own pages under Admin, read here, below). */
+var deskTabs=null;
+{const row=$('ph-filetabs'),owners=new Map(),NS='http://www.w3.org/2000/svg';
+let front=body.classList.contains('ph-active')?fromHash().id:'';
+const OWN='Open in its own window. The file reloads there.',OWN_WAIT='Wait until it\'s saved, then open it in its own window.',OWN_LABEL='Open in its own window';
+const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!=null)n.textContent=text;return n;};
+const ownIcon=()=>{const svg=document.createElementNS(NS,'svg');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');for(const d of['M14 4h6v6','M20 4l-8 8','M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5']){const p=document.createElementNS(NS,'path');p.setAttribute('d',d);svg.append(p);}return svg;};
+/* The right-click menu of a file's tab (PCs): one row, "Open in its own window". */
+let menu=null;const closeMenu=()=>{if(menu)menu.hidden=true;};
+function openMenu(t,x,y){if(!menu){menu=el('div','ph-pop');menu.id='ph-tab-menu';menu.setAttribute('role','menu');menu.hidden=true;document.body.append(menu);
+  document.addEventListener('pointerdown',e=>{if(menu&&!menu.hidden&&!menu.contains(e.target))closeMenu();},true);document.addEventListener('keydown',e=>{if(e.key==='Escape')closeMenu();});addEventListener('blur',closeMenu);}
+ const b=el('button','ph-row',OWN_LABEL);b.type='button';b.setAttribute('role','menuitem');if(t.saving){b.setAttribute('aria-disabled','true');b.title=OWN_WAIT;}else b.title=OWN;
+ b.addEventListener('click',()=>{if(t.saving)return;closeMenu();t.own();});menu.replaceChildren(b);menu.hidden=false;
+ menu.style.top=Math.max(4,Math.min(y,innerHeight-menu.offsetHeight-8))+'px';menu.style.left=Math.max(4,Math.min(x,innerWidth-menu.offsetWidth-8))+'px';b.focus();}
+/* The row for the application in front: its tabs (key, label, current, closable, closing, saving, badge, select(),
+   close(), own()) and its note. */
+function draw(o,focus){row.replaceChildren();row.setAttribute('aria-label',o.label);
+ for(const t of o.tabs()){const tab=el('div','ph-ftab'+(t.closable?'':' ph-ftab-drive')),name=el('button','ph-ftab-name',t.label);name.type='button';name.setAttribute('role','tab');name.setAttribute('aria-selected',String(!!t.current));if(t.current)tab.dataset.current='';if(t.closing)tab.dataset.closing='';
+  if(Number.isInteger(t.badge)&&t.badge>0)name.append(el('b','ph-ftab-badge',t.badge>99?'99+':String(t.badge)));
+  name.addEventListener('click',()=>t.select());tab.append(name);
+  if(t.closable&&t.own&&!thinClient){const w=el('button','ph-ftab-own');w.type='button';w.title=t.saving?OWN_WAIT:OWN;w.setAttribute('aria-label',w.title);if(t.saving)w.setAttribute('aria-disabled','true');w.append(ownIcon());
+   w.addEventListener('click',e=>{e.stopPropagation();if(!t.saving)t.own();});tab.append(w);
+   tab.addEventListener('contextmenu',e=>{e.preventDefault();openMenu(t,e.clientX,e.clientY);});}
+  if(t.closable){const x=el('button','ph-ftab-close','×');x.type='button';x.setAttribute('aria-label','Close '+t.label);x.addEventListener('click',e=>{e.stopPropagation();t.close();});tab.append(x);}
+  row.append(tab);}
+ const note=el('span','ph-ftab-note',o.note()||'');note.setAttribute('role','status');row.append(note);
+ const cur=row.querySelector('[data-current]');if(cur)cur.scrollIntoView({block:'nearest',inline:'nearest'});}
+function paint(focus){const o=owners.get(front),on=!!o&&body.classList.contains('ph-active');row.hidden=!on;body.classList.toggle('ph-filetabs-on',on);
+ for(const[id,x]of owners)if(!on||id!==front)x.away();if(on){draw(o);o.present(!!focus);}else closeMenu();showCovers();}
+deskTabs={add(id,o){owners.set(id,o);paint(false);},holds:id=>!!owners.get(id)?.holds(),shown:id=>{front=manifest.has(id)?id:'';closeMenu();paint(false);},paint,
+ front:()=>front,frames:()=>[...owners.values()].flatMap(o=>o.frames()),openIn:(id,path)=>{const o=owners.get(id);return!!(o&&o.openIn&&o.openIn(path));},
+ /* Ctrl+PageUp (-1) / Ctrl+PageDown (1) for the application in front: true when it has tabs to move between. */
+ step:dir=>{const o=owners.get(front);return!!(o&&body.classList.contains('ph-active')&&o.step(dir));}};
+if(row&&!ownWindow)document.addEventListener('keydown',e=>{if(!e.ctrlKey||e.altKey||e.metaKey||e.shiftKey||(e.key!=='PageUp'&&e.key!=='PageDown'))return;if(deskTabs.step(e.key==='PageUp'?-1:1))e.preventDefault();});}
 /* Deep links. "/?open=/desk/…" and "#open:/desk/…" open a page of the business system inside the Desk;
    "#drive:/files/…" opens a path of another application (P112: applications are not opened on their own). */
 {const first=fromHash();let open=new URLSearchParams(location.search).get('open');if(first.id==='open'){open=first.path;first.id='';}
@@ -320,29 +385,35 @@ return{fileOf,linkOf,max:MAX,
  step(dir){const keys=['browser',...shown().map(f=>f.key)];if(keys.length<2)return[];const i=keys.indexOf(view);const n=i<0?0:(i+dir+keys.length)%keys.length;view=keys[n];full=false;return[{do:'show',focus:true}];}};}
 /* P277-MODEL-END */
 var fileTabs=null;
-function openFileFrames(){return fileTabs?fileTabs.frames():[];}
+function openFileFrames(){return deskTabs?deskTabs.frames():[];}
 {const app=manifest.get('drive');let DRIVE_AT='';try{DRIVE_AT=app?new URL(app.url,location.href).origin:'';}catch(_){}
-if(thinClient&&app&&DRIVE_AT&&$('ph-filetabs')){
+/* P369 step 1 (owner, 22 December 2026: "editor tabbed view we built for TC / pl make it default on pc too"; replaces
+   the answer "A" of 18 December 2026, where a PC opened each file in a new browser tab): the file tabs on every
+   computer, in the Desk's shared tab row (deskTabs, above). Not in a file's own window. */
+if(!ownWindow&&app&&DRIVE_AT&&$('ph-filetabs')&&deskTabs){
 let F={};try{F=JSON.parse(($('ph-filetab-data')||{}).textContent||'{}')||{};}catch(_){}
-const model=fileTabsModel(F.files_open_max),row=$('ph-filetabs'),NOTE='Saving… the file closes when it\'s saved.';
-/* The application in front when this block starts (the Desk showed one already, from its address). */
-let front=body.classList.contains('ph-active')?(strip.querySelector('[data-app-id][aria-current=page]')?.dataset.appId||''):'';
+const model=fileTabsModel(F.files_open_max),NOTE='Saving… the file closes when it\'s saved.';
+/* "Open in its own window" (PCs), when the browser blocked the new window (the agreed screens, table B). */
+const BLOCKED='The window did not open: the browser blocked it. The file stays here. Allow pop-ups for this site, then try again.';let blocked=false;
 const browser=()=>frames.get('drive')||null;
 const make=f=>{const frame=document.createElement('iframe');frame.className='ph-frame';frame.title=app.name;frame.name='place-holder-drive-file-'+f.id;frame.hidden=true;frame.src=inside(app,f.path)||app.url;frame.setAttribute('allow','fullscreen; clipboard-read; clipboard-write');frame.setAttribute('sandbox',SANDBOX);frame.addEventListener('load',()=>{sendLook(frame);for(const ms of[1500,5000])setTimeout(()=>sendLook(frame),ms);});container.append(frame);return frame;};
-const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!=null)n.textContent=text;return n;};
 const shownFrame=()=>{const v=model.view;return v==='browser'?browser():(model.all().find(f=>f.key===v)||{}).ref||null;};
-function paint(focus){const list=model.list(),v=model.view,inFront=front==='drive'&&body.classList.contains('ph-active');
- row.replaceChildren();
- /* Drive is the fixed first tab: always there, no × (owner, 20 December 2026). */
- {const tab=el('div','ph-ftab ph-ftab-drive'),b=el('button','ph-ftab-name',app.name||'Drive');b.type='button';b.setAttribute('role','tab');b.setAttribute('aria-selected',String(v==='browser'));if(v==='browser')tab.dataset.current='';b.addEventListener('click',()=>run(model.select('browser')));tab.append(b);row.append(tab);
-  for(const f of list){const tab=el('div','ph-ftab'),name=el('button','ph-ftab-name',f.name),x=el('button','ph-ftab-close','×');name.type=x.type='button';name.setAttribute('role','tab');name.setAttribute('aria-selected',String(v===f.key));if(v===f.key)tab.dataset.current='';if(f.closing)tab.dataset.closing='';x.setAttribute('aria-label','Close '+f.name);
-   name.addEventListener('click',()=>run(model.select(f.key)));x.addEventListener('click',e=>{e.stopPropagation();run(model.close(f.key));});tab.append(name,x);row.append(tab);}
-  const note=el('span','ph-ftab-note',model.full()?'Close a file first: up to '+model.max+' files can be open at once.':model.closing()?NOTE:'');note.setAttribute('role','status');row.append(note);}
- row.hidden=!inFront;body.classList.toggle('ph-filetabs-on',inFront);
- if(inFront){let b=browser();if(model.view==='browser'&&!b)b=frameFor('drive');if(b)b.hidden=model.view!=='browser';for(const f of model.all())if(f.ref)f.ref.hidden=f.key!==v;
-  const cur=row.querySelector('[data-current]');if(cur)cur.scrollIntoView({block:'nearest',inline:'nearest'});if(focus)shownFrame()?.focus();}
- else{for(const f of model.all())if(f.ref)f.ref.hidden=true;}
- showCovers();}
+/* The file opens in a new window of the same browser and its tab leaves the row; the page here goes, the file reloads
+   there. Opened from the person's click, so a pop-up blocker lets it through; a window the browser gave back is cut off
+   from this page. */
+function own(f){if(f.saving||f.closing)return;let w=null;const url=location.pathname+'?own_window=1#drive:'+f.path;
+ try{w=window.open(url,'_blank','popup,width='+Math.max(640,Math.round(outerWidth*.9))+',height='+Math.max(480,Math.round(outerHeight*.9)));}catch(_){w=null;}
+ if(!w){blocked=true;deskTabs.paint(false);return;}try{w.opener=null;}catch(_){}blocked=false;run(model.close(f.key));}
+/* Drive is the fixed first tab: always there, no × (owner, 20 December 2026). */
+const owner={label:'Open files',holds:()=>model.holds(),frames:()=>model.frames(),
+ tabs:()=>{const v=model.view;return[{key:'browser',label:app.name||'Drive',current:v==='browser',closable:false,select:()=>{blocked=false;run(model.select('browser'));}},
+  ...model.list().map(f=>({key:f.key,label:f.name,current:v===f.key,closable:true,closing:f.closing,saving:f.saving||f.closing,
+   select:()=>{blocked=false;run(model.select(f.key));},close:()=>{blocked=false;run(model.close(f.key));},own:()=>own(f)}))];},
+ note:()=>blocked?BLOCKED:model.full()?'Close a file first: up to '+model.max+' files can be open at once.':model.closing()?NOTE:'',
+ present(focus){const v=model.view;let b=browser();if(v==='browser'&&!b)b=frameFor('drive');if(b)b.hidden=v!=='browser';for(const f of model.all())if(f.ref)f.ref.hidden=f.key!==v;if(focus)shownFrame()?.focus();},
+ away(){for(const f of model.all())if(f.ref)f.ref.hidden=true;},
+ step(dir){if(!model.list().length)return false;blocked=false;run(model.step(dir));return true;},
+ openIn(path){const effects=model.open(path);if(!effects)return false;run(effects);return true;}};
 function run(effects){let again=false,focus=false;for(const x of effects||[]){
  if(x.do==='here')tell(x.ref,'open-here',{path:x.path});
  else if(x.do==='elsewhere')tell(x.ref,'open-elsewhere',{path:x.path});
@@ -354,31 +425,68 @@ function run(effects){let again=false,focus=false;for(const x of effects||[]){
  else if(x.do==='remove'){if(x.ref&&frames.get('drive')!==x.ref)x.ref.remove();}
  else if(x.do==='browse'){const b=browser();if(b)tell(b,'open',{path:x.path});}
  else if(x.do==='show'){again=true;focus=focus||!!x.focus;}}
- if(again)paint(focus);}
-fileTabs={frames:()=>model.frames(),holds:id=>id==='drive'&&model.holds(),shown:id=>{front=id;paint(false);},
- openIn:(id,path)=>{if(id!=='drive')return false;const effects=model.open(path);if(!effects)return false;run(effects);return true;}};
+ if(again)deskTabs.paint(focus);}
+fileTabs={frames:()=>model.frames()};deskTabs.add('drive',owner);
+const inFront=ref=>deskTabs.front()==='drive'&&!ref.hidden;
 /* Drive's pages: what each shows, its questions before opening a file, and the keys pressed in it. */
 addEventListener('message',e=>{if(e.origin!==DRIVE_AT||e.data?.source!=='cloud-session')return;const b=browser(),ref=[b,...model.frames()].find(f=>f&&f.contentWindow===e.source);if(!ref)return;const d=e.data,isBrowser=ref===b;
  if(d.type==='ready')tell(ref,'file-tabs');
  else if(d.type==='file')run(model.report(ref,isBrowser,!isBrowser&&!!b,{open:d.open===true,path:typeof d.path==='string'?d.path:'',at:typeof d.at==='string'&&inside(app,d.at)?d.at:'',saving:d.saving===true}));
  else if(d.type==='open-file'&&typeof d.path==='string')run(model.ask(ref,isBrowser,d.path,d.link===true));
- else if(d.type==='file-tab'&&(d.step===1||d.step===-1)){if(front==='drive'&&!ref.hidden)run(model.step(d.step));}
+ else if(d.type==='file-tab'&&(d.step===1||d.step===-1)){if(inFront(ref))owner.step(d.step);}
  else if(!isBrowser&&d.type==='notifications'){answers.notes.set('drive',clean(d.items));appCount('drive',d);}
  else if(!isBrowser&&d.type==='unsaved'){if(asking&&d.value===true)asking.add(e.source);}
  else if(!isBrowser&&d.type==='logout'){if(leaving){leaving.delete(e.source);if(!leaving.size)finish();}else finish();}});
 /* Ctrl+PageUp / Ctrl+PageDown move between Drive and its files (owner, 20 December 2026: "these both will change with
-   my present request Ctrl+Pg.up/down"; replaces Alt+PageUp / Alt+PageDown of 16 December 2026). */
-document.addEventListener('keydown',e=>{if(!e.ctrlKey||e.altKey||e.metaKey||e.shiftKey||(e.key!=='PageUp'&&e.key!=='PageDown'))return;if(front!=='drive'||!model.list().length)return;e.preventDefault();run(model.step(e.key==='PageUp'?-1:1));});
-/* The keys pressed in the editor (P275): only from a window inside one of Drive's pages, the one shown. */
+   my present request Ctrl+Pg.up/down"; replaces Alt+PageUp / Alt+PageDown of 16 December 2026): pressed on the Desk
+   itself, the shared row's keys (deskTabs.step). The keys pressed in the editor (P275): only from a window inside one of
+   Drive's pages, the one shown. */
 addEventListener('message',e=>{const d=e.data;if(d?.source!=='cloud-editor-keys'||d.type!=='file-tab'||(d.step!==1&&d.step!==-1))return;let w=e.source;
- for(let i=0;w&&i<8;i++){const f=[browser(),...model.frames()].find(x=>x&&x.contentWindow===w);if(f){if(front==='drive'&&!f.hidden)run(model.step(d.step));return;}let p=null;try{p=w.parent;}catch(_){return;}if(!p||p===w)return;w=p;}});
-}else if(app&&DRIVE_AT){
-/* P277 on a PC (owner, 18 December 2026, answer "A"): no file tabs and no Ctrl+PageUp / Ctrl+PageDown here.
-   Each file Drive opens goes to a new browser tab and the browser's own tabs do the switching. The Desk tells Drive's
-   page so once, as soon as it is ready ("new-tabs"); Drive then opens the file itself, from the person's click, so a
-   pop-up blocker lets it through, and its page stays where it was. Drive asks the Desk nothing and waits for nothing. */
-addEventListener('message',e=>{if(e.origin!==DRIVE_AT||e.data?.source!=='cloud-session'||e.data.type!=='ready')return;const b=frames.get('drive');if(b&&b.contentWindow===e.source)tell(b,'new-tabs');});
+ for(let i=0;w&&i<8;i++){const f=[browser(),...model.frames()].find(x=>x&&x.contentWindow===w);if(f){if(inFront(f))owner.step(d.step);return;}let p=null;try{p=w.parent;}catch(_){return;}if(!p||p===w)return;w=p;}});
+/* Closing the browser's tab or window while a file is saving: the browser's own "Leave site?" question (the agreed
+   screens, table A; its text is the browser's). Not while the Desk signs out. */
+addEventListener('beforeunload',e=>{if(window.__cloudSigningOut)return;if(model.all().some(f=>f.saving)){e.preventDefault();e.returnValue='';}});
 }}
+/* P369 step 1 (the agreed screens, table C): Admin with tabs, in this order: Admin (the board), Alerts, Devices, Thin
+   clients (sections Thin clients, Sessions, LocalSend transfers). The server lists only the tabs this person may open
+   (admin_board/desk.py); Admin opens on the first one. Each tab is one of our own pages, made the first time it is
+   chosen and then kept. A tab whose page did not open (no answer in 20 seconds, the server's error page, or a page
+   that is not there) says so in its place, with "Try again"; a page that refuses the person shows its own refusal.
+   Badges: the Admin icon and the Alerts tab show the open alerts this person has not seen yet, the Thin clients tab how
+   many thin clients wait (admin_board.api.badges, every minute, and again once the Alerts tab has loaded, which marks
+   them seen); 0 or unknown: no badge; over 99: "99+". Keys pressed in these pages reach the Desk: Ctrl+PageUp /
+   Ctrl+PageDown between the tabs, and on a thin client Ctrl+Tab for a page without the shared session script, which
+   passes it on itself. */
+const deskKeys={};
+{const app=manifest.get('admin'),list=(app&&Array.isArray(app.tabs)?app.tabs:[]).filter(t=>t&&typeof t.id==='string'&&typeof t.name==='string'&&typeof t.url==='string'&&/^\/(?!\/)[^\s\\]*$/.test(t.url));
+if(!ownWindow&&app&&list.length&&deskTabs){
+const FAIL='This page did not open. Nothing was changed.',AGAIN='Try again',made=new Map(),failed=new Set(),timers=new Map(),badges={alerts:null,waiting:null};let view=list[0].id;
+const stray=frames.get('admin');if(stray){stray.remove();frames.delete('admin');uncover('admin');}
+const panel=document.createElement('div'),again=document.createElement('button'),say=document.createElement('p');panel.className='ph-tab-fail';panel.hidden=true;panel.setAttribute('role','status');say.textContent=FAIL;again.type='button';again.textContent=AGAIN;panel.append(say,again);container.append(panel);
+again.addEventListener('click',()=>{const f=made.get(view);if(f){tabFrames.delete(f);f.remove();made.delete(view);}failed.delete(view);deskTabs.paint(true);});
+const tabOf=id=>list.find(t=>t.id===id);
+/* Keys in our own page (same address as the Desk, so read here). */
+function keys(w){w.addEventListener('keydown',e=>{if(e.ctrlKey&&!e.altKey&&!e.metaKey&&!e.shiftKey&&(e.key==='PageUp'||e.key==='PageDown')){if(deskTabs.step(e.key==='PageUp'?-1:1))e.preventDefault();return;}
+  if(!w.__cloudSessionGuard&&e.key==='Tab'&&e.ctrlKey&&!e.shiftKey&&!e.altKey&&!e.metaKey&&deskKeys.tab){e.preventDefault();deskKeys.tab();}},true);
+ w.addEventListener('keyup',e=>{if(!w.__cloudSessionGuard&&e.key==='Control'&&deskKeys.up)deskKeys.up();},true);}
+function loaded(id,frame){clearTimeout(timers.get(id));let ok=true;try{const d=frame.contentDocument,nav=frame.contentWindow.performance.getEntriesByType('navigation')[0],code=nav&&nav.responseStatus;if(!d||d.URL==='about:blank'||code===404||code>=500)ok=false;else keys(frame.contentWindow);}catch(_){ok=false;}
+ if(ok)failed.delete(id);else failed.add(id);sendLook(frame);if(id==='alerts')void counts();if(deskTabs.front()==='admin')deskTabs.paint(false);}
+function make(t){const frame=document.createElement('iframe');frame.className='ph-frame';frame.title=t.name;frame.name='place-holder-admin-'+t.id;frame.hidden=true;frame.src=t.url;frame.setAttribute('allow','fullscreen; clipboard-read; clipboard-write');frame.setAttribute('sandbox',SANDBOX);
+ frame.addEventListener('load',()=>loaded(t.id,frame));timers.set(t.id,setTimeout(()=>{failed.add(t.id);if(deskTabs.front()==='admin')deskTabs.paint(false);},20000));container.append(frame);made.set(t.id,frame);tabFrames.add(frame);return frame;}
+const choose=id=>{view=id;deskTabs.paint(true);};
+const owner={label:app.name,holds:()=>true,frames:()=>[...made.values()],note:()=>'',
+ tabs:()=>list.map(t=>({key:t.id,label:t.name,current:t.id===view,closable:false,badge:t.id==='alerts'?badges.alerts:t.id==='thin-clients'?badges.waiting:null,select:()=>choose(t.id)})),
+ present(focus){if(!made.has(view))make(tabOf(view));for(const[id,f]of made)f.hidden=id!==view||failed.has(id);panel.hidden=!failed.has(view);if(focus)(failed.has(view)?again:made.get(view))?.focus();},
+ away(){for(const f of made.values())f.hidden=true;panel.hidden=true;},
+ step(dir){if(list.length<2)return false;const i=Math.max(0,list.findIndex(t=>t.id===view));choose(list[(i+dir+list.length)%list.length].id);return true;},
+ /* A link to one of these pages opens its tab. */
+ openIn(path){let p='';try{p=new URL(path,location.href).pathname;}catch(_){return false;}const t=list.find(x=>x.url===p);if(!t)return false;view=t.id;return true;}};
+deskTabs.add('admin',owner);
+const icon=strip.querySelector('[data-app-id="admin"]');
+function paintIcon(){if(!icon)return;let b=icon.querySelector(':scope>b');if(!b){b=document.createElement('b');icon.append(b);}const n=badges.alerts;b.hidden=!(Number.isInteger(n)&&n>0);b.textContent=Number.isInteger(n)?(n>99?'99+':String(n)):'';}
+async function counts(){try{const d=await call('erpnext_drive_integrations.admin_board.api.badges');badges.alerts=Number.isInteger(d.alerts)&&d.alerts>=0?d.alerts:null;badges.waiting=Number.isInteger(d.waiting)&&d.waiting>=0?d.waiting:null;}catch(_){badges.alerts=badges.waiting=null;}
+ paintIcon();if(deskTabs.front()==='admin')deskTabs.paint(false);}
+setInterval(()=>{if(!document.hidden)void counts();},60000);void counts();}}
 /* The Calculator window (owner, 22 December 2026: "give calculator to the left of speaker / bring it in Alt+tab rotation
    along with other apps"; 24 December 2026: "i asked calculator included in alt+tab rotation"): the tray block at the
    end fills calcForSwitch with listed(), front(), show() and hide(); the switcher below tells shown(). The calculator
@@ -428,6 +536,7 @@ const front=()=>calcForSwitch.front&&calcForSwitch.front()?'calc':webFront()?'we
 switcher.known(ids());if(manifest.has(current))switcher.used(current);
 appShown.push(id=>{current=manifest.has(id)?id:'';switcher.used(current);});
 webForSwitch.shown=()=>switcher.used('web');calcForSwitch.shown=()=>switcher.used('calc');
+deskKeys.tab=()=>stepSwitch(false);deskKeys.up=()=>{if(switcher.open)finishSwitch();};
 const nameOf=id=>id==='web'?'Web':id==='calc'?'Calculator':(manifest.get(id)?.name||id);
 const iconOf=id=>{const q=CSS.escape(id),own=id==='web'?$('ph-web')?.querySelector('svg'):id==='calc'?$('ph-calc-open')?.querySelector('svg'):(strip.querySelector('[data-app-id="'+q+'"] svg, [data-app-id="'+q+'"] img')||$('ph-status').querySelector('[data-status="'+q+'"] svg'));if(own)return own.cloneNode(true);const i=document.createElement('i');i.setAttribute('aria-hidden','true');i.textContent=(nameOf(id).trim()[0]||'?').toUpperCase();return i;};
 function paintSwitch(){const st=switcher.open;if(!st){box.hidden=true;box.replaceChildren();return;}box.replaceChildren();
@@ -963,4 +1072,4 @@ Object.assign(calcForSwitch,{listed:()=>shown,front:()=>inFront,show:showCalc,hi
 paintCalc();
 appear();addEventListener('thinclient-info',appear);}}
 })();{% endraw %}</script><script>(function(){try{if(window.top!==window||!/^test[.-]/.test(location.hostname)||document.getElementById('cloud-test-marker'))return;}catch(e){return;}var add=function(){if(document.getElementById('cloud-test-marker'))return;var s=document.createElement('style');s.textContent='#cloud-test-marker{position:fixed;top:0;left:0;right:0;height:3px;background:repeating-linear-gradient(135deg,#e8590c 0 12px,#f59f00 12px 24px);z-index:2147483647;pointer-events:none}#cloud-test-marker span{position:absolute;top:3px;left:50%;transform:translateX(-50%);background:#e8590c;color:#fff;font:600 10px/14px system-ui,sans-serif;letter-spacing:.08em;padding:0 8px;border-radius:0 0 4px 4px;opacity:.92}';var d=document.createElement('div');d.id='cloud-test-marker';d.setAttribute('aria-hidden','true');d.innerHTML='<span>TEST SITE</span>';document.head.appendChild(s);document.body.appendChild(d);};if(document.body)add();else document.addEventListener('DOMContentLoaded',add);})();</script>{% if portal_clean_root %}<script>/* Site setting: this host serves the portal at its root too (P63), so show the clean address. */if(location.pathname==='/place_holder')history.replaceState(history.state,'','/'+location.search+location.hash);</script>{% endif %}</body></html>
-<script defer src="/assets/erpnext_drive_integrations/team_tasks/inbox.js"></script>
+{% if not own_window %}<script defer src="/assets/erpnext_drive_integrations/team_tasks/inbox.js"></script>{% endif %}
