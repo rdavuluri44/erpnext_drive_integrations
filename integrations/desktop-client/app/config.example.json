@@ -1,0 +1,16 @@
+{
+  "desk": "https://erp.example.com/app",
+  "sites": ["https://erp.example.com", "https://sso.example.com", "https://files.example.com", "https://mail.example.com"],
+  "control_url": "https://net.example.com",
+  "approval_url": "https://erp.example.com/api/method/erpnext_drive_integrations.private_network.waiting.announce",
+  "hosts": ["erp.example.com:443=100.64.0.1:443", "files.example.com:443=100.64.0.1:443"],
+  "support_admins": ["support@example.com"],
+  "support_consent_seconds": 30,
+  "support_session_minutes": 60,
+  "offline_hours": 12,
+  "product": "WindowsClient",
+  "name": "Windows client",
+  "publisher": "Example",
+  "update_url": "https://updates.example.com/windows/updates.list",
+  "update_key": ""
+}

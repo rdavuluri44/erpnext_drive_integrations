@@ -1,0 +1,501 @@
+#include "core/core.h"
+
+#include <algorithm>
+#include <cctype>
+
+namespace wc {
+namespace {
+
+char Lower(char c) { return c >= 'A' && c <= 'Z' ? char(c + 32) : c; }
+std::string Lower(std::string_view s) { std::string out(s); for (char& c : out) c = Lower(c); return out; }
+bool Digits(std::string_view s) { return !s.empty() && std::all_of(s.begin(), s.end(), [](char c) { return c >= '0' && c <= '9'; }); }
+int PortOf(std::string_view s) {
+  if (!Digits(s) || s.size() > 5) return 0;
+  int n = 0;
+  for (char c : s) n = n * 10 + (c - '0');
+  return n <= 65535 ? n : 0;
+}
+bool IsHostName(std::string_view s) {
+  return !s.empty() && s.size() <= 253 && s.front() != '.' && s.front() != '-' &&
+         std::all_of(s.begin(), s.end(), [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '.'; });
+}
+bool IsLoopback(std::string_view host) { return host == "localhost" || host == "127.0.0.1"; }
+
+// 100.64.0.0/10, the private network's own addresses.
+bool IsPrivateNetwork(std::string_view s) {
+  int part[4], n = 0;
+  while (n < 4) {
+    size_t dot = s.find('.');
+    auto piece = s.substr(0, dot);
+    if (!Digits(piece) || piece.size() > 3 || (piece.size() > 1 && piece[0] == '0')) return false;
+    part[n] = 0;
+    for (char c : piece) part[n] = part[n] * 10 + (c - '0');
+    if (part[n++] > 255) return false;
+    if (dot == s.npos) { s = {}; break; }
+    s = s.substr(dot + 1);
+  }
+  return n == 4 && s.empty() && part[0] == 100 && part[1] >= 64 && part[1] <= 127;
+}
+
+// Cut on a sign, never inside one.
+std::string Cut(std::string s, size_t most) {
+  if (s.size() <= most) return s;
+  while (most > 0 && ((unsigned char)s[most] & 0xC0) == 0x80) most--;
+  s.resize(most);
+  return s;
+}
+
+bool Texts(const Json& list, size_t most, size_t length, std::vector<std::string>& out) {
+  if (list.kind != Json::kArray || list.array.size() > most) return false;
+  for (auto& v : list.array) {
+    if (v.kind != Json::kString || v.string.size() > length * 4) return false;
+    if (!v.string.empty()) out.push_back(Cut(v.string, length));
+  }
+  return true;
+}
+
+// How long a web page finds a text: characters outside the usual range count twice.
+size_t PageLength(std::string_view s) {
+  size_t n = 0;
+  for (unsigned char c : s) n += (c & 0xC0) == 0x80 ? 0 : c >= 0xF0 ? 2 : 1;
+  return n;
+}
+
+bool Lines(const Json& list, std::vector<Line>& out) {
+  if (list.kind != Json::kArray || list.array.size() > 50) return false;
+  for (auto& v : list.array) {
+    auto title = v.Text("title"), detail = v.Text("detail");
+    if (!title || PageLength(*title) > 200 || (v.Find("detail") && !detail) || (detail && PageLength(*detail) > 200)) return false;
+    out.push_back({*title, detail.value_or("")});
+  }
+  return true;
+}
+
+void Wipe(std::string& s) {
+  volatile char* p = s.data();
+  for (size_t i = 0; i < s.size(); i++) p[i] = 0;
+  s.clear();
+}
+
+}  // namespace
+
+// ---- addresses ------------------------------------------------------------------------------------------------------
+
+std::string Address::Origin() const {
+  bool usual = (scheme == "https" && port == 443) || (scheme == "http" && port == 80);
+  return scheme + "://" + host + (usual ? "" : ":" + std::to_string(port));
+}
+
+std::optional<Address> ParseAddress(std::string_view s) {
+  Address a;
+  for (std::string_view scheme : {"https", "http"})
+    if (s.size() > scheme.size() + 3 && Lower(s.substr(0, scheme.size() + 3)) == std::string(scheme) + "://") a.scheme = scheme;
+  if (a.scheme.empty() || s.size() > 65536) return std::nullopt;
+  s.remove_prefix(a.scheme.size() + 3);
+  size_t end = s.find_first_of("/?#\\");
+  auto authority = s.substr(0, end);
+  auto rest = end == s.npos ? std::string_view() : s.substr(end);
+  if (!rest.empty() && rest[0] == '\\') return std::nullopt;
+  size_t colon = authority.find(':');
+  a.host = Lower(authority.substr(0, colon));
+  if (!IsHostName(a.host)) return std::nullopt;
+  a.port = colon == authority.npos ? (a.scheme == "https" ? 443 : 80) : PortOf(authority.substr(colon + 1));
+  if (!a.port) return std::nullopt;
+  a.path = std::string(rest.substr(0, rest.find_first_of("?#")));
+  if (a.path.empty()) a.path = "/";
+  return a;
+}
+
+bool IsAppAddress(std::string_view s) {
+  auto a = ParseAddress(s);
+  return a && (a->scheme == "https" || IsLoopback(a->host));
+}
+
+std::string Place(std::string_view s) {
+  auto a = ParseAddress(s);
+  return a ? a->host + Cut(a->path, 200) : "(other)";
+}
+
+// ---- settings -------------------------------------------------------------------------------------------------------
+
+std::string Config::DeskOrigin() const { auto a = ParseAddress(desk); return a ? a->Origin() : ""; }
+
+std::vector<std::string> Config::HostNames() const {
+  std::vector<std::string> names;
+  for (auto& h : hosts) {
+    auto host = Lower(std::string_view(h).substr(0, h.find(':')));
+    if (std::find(names.begin(), names.end(), host) == names.end()) names.push_back(host);
+  }
+  return names;
+}
+
+std::optional<Config> ParseConfig(std::string_view text, std::string& problem) {
+  if (text.starts_with("\xEF\xBB\xBF")) text.remove_prefix(3);
+  auto json = Json::Read(text);
+  auto no = [&](const char* why) { problem = why; return std::nullopt; };
+  if (!json || json->kind != Json::kObject) return no("not valid JSON");
+  Config c;
+  auto take = [&](const char* name, std::string& out) {
+    auto v = json->Find(name);
+    if (!v) return true;
+    if (v->kind != Json::kString) return false;
+    out = v->string;
+    return true;
+  };
+  auto list = [&](const char* name, std::vector<std::string>& out) { auto v = json->Find(name); return !v || Texts(*v, 100, 500, out); };
+  if (!take("desk", c.desk) || !take("control_url", c.control_url) || !take("approval_url", c.approval_url) ||
+      !take("product", c.product) || !take("name", c.name) || !list("sites", c.sites) || !list("hosts", c.hosts) ||
+      !list("support_admins", c.support_admins))
+    return no("a setting is not of the right kind");
+  if (!IsAppAddress(c.desk)) return no("desk is not an https address");
+  for (auto& s : c.sites) {
+    auto a = ParseAddress(s);
+    if (!a || !IsAppAddress(s) || a->path != "/" || s.find_first_of("?#") != s.npos) return no("sites holds something that is not https://name");
+    s = a->Origin();
+  }
+  c.sites.push_back(c.DeskOrigin());
+  auto number = [&](const char* name, int least, int most, int& out) {
+    auto v = json->Find(name);
+    auto n = v ? v->Whole(least, most) : out;
+    if (n) out = *n;
+    return n.has_value();
+  };
+  if (!number("offline_hours", 0, 12, c.offline_hours)) return no("offline_hours is not 0 to 12");
+  if (!number("support_consent_seconds", 10, 120, c.support_consent_seconds)) return no("support_consent_seconds is not 10 to 120");
+  if (!number("support_session_minutes", 5, 480, c.support_session_minutes)) return no("support_session_minutes is not 5 to 480");
+  if (!c.HasNode()) {
+    if (!c.hosts.empty()) return no("hosts without control_url");
+    return c;
+  }
+  if (!IsAppAddress(c.control_url)) return no("control_url is not https");
+  // The node takes the Desk's place on the network from these two, and refuses to start without them.
+  auto approval = ParseAddress(c.approval_url);
+  if (!approval || !IsAppAddress(c.approval_url) || approval->Origin() != c.DeskOrigin()) return no("approval_url is not an address of the Desk");
+  if (c.hosts.empty()) return no("control_url without hosts");
+  for (auto& h : c.hosts) {
+    size_t equal = h.find('='), a = h.find(':'), b = h.rfind(':');
+    if (equal == h.npos || a == h.npos || a > equal || b < equal || !IsHostName(Lower(h.substr(0, a))) || !PortOf(h.substr(a + 1, equal - a - 1)) ||
+        !PortOf(h.substr(b + 1)) || !IsPrivateNetwork(std::string_view(h).substr(equal + 1, b - equal - 1)))
+      return no("hosts holds an entry that is not name:port=100.x.y.z:port");
+  }
+  auto names = c.HostNames();
+  if (std::find(names.begin(), names.end(), ParseAddress(c.desk)->host) == names.end()) return no("hosts does not hold the Desk's name");
+  return c;
+}
+
+// ---- where the window may go ----------------------------------------------------------------------------------------
+
+Go Decide(const Config& config, const Move& move) {
+  std::string_view s = move.address;
+  if (s == "about:blank" || s == "about:blank#blocked" || (move.frame && s == "about:srcdoc")) return Go::kLoad;
+  // The engine's own PDF reader, inside a page.
+  if (move.frame && s.starts_with("chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/")) return Go::kLoad;
+  bool blob = s.starts_with("blob:");
+  auto a = ParseAddress(blob ? s.substr(5) : s);
+  if (!a) return Go::kBlock;
+  if (std::find(config.sites.begin(), config.sites.end(), a->Origin()) != config.sites.end()) return Go::kLoad;
+  if (blob || !move.click || move.redirect || IsLoopback(a->host) || a->host == "wc.invalid") return Go::kBlock;
+  return Go::kOutside;
+}
+
+// ---- keys -----------------------------------------------------------------------------------------------------------
+
+namespace {
+constexpr int kTab = 0x09, kEscape = 0x1B, kPageUp = 0x21, kPageDown = 0x22, kHomeKey = 0x24, kDelete = 0x2E, kF1 = 0x70, kF4 = 0x73,
+              kF6 = 0x75, kF10 = 0x79, kF11 = 0x7A, kF12 = 0x7B, kControl = 0x11;
+bool In(int key, std::string_view keys) { return key < 128 && keys.find(char(key)) != keys.npos; }
+}  // namespace
+
+KeyAction Route(const Key& k) {
+  // Ctrl+Alt is AltGr on many keyboards: it types characters.
+  if (k.ctrl && k.alt) return KeyAction::kDefault;
+  if (k.ctrl) {
+    if (k.code == kTab) return k.shift ? KeyAction::kPageOnly : KeyAction::kDesk;
+    if ((k.code == kPageUp || k.code == kPageDown)) return k.shift ? KeyAction::kPageOnly : KeyAction::kDesk;
+    if (k.code == kF4 || (k.code == kDelete && k.shift) || In(k.code, "123456789")) return KeyAction::kPageOnly;
+    // The browser's new window, tab, close, history, downloads, bookmark, address box, source, open and save. A page may
+    // want any of them: Ctrl+S saves in the Desk.
+    if (In(k.code, "NTWHJDLKEUOS")) return KeyAction::kPageOnly;
+    if (k.shift && In(k.code, "ABCIM")) return KeyAction::kPageOnly;
+    return KeyAction::kDefault;
+  }
+  if (k.alt) {
+    if (k.code == kF4) return KeyAction::kAway;
+    if (k.code == kHomeKey && !k.shift) return KeyAction::kHome;
+    // Alt+PageUp / Alt+PageDown are the editor's (sheets): untouched.
+    return In(k.code, "DEF") ? KeyAction::kPageOnly : KeyAction::kDefault;
+  }
+  if (k.code == kF1 || k.code == kF6 || k.code == kF10 || k.code == kF11 || k.code == kF12 || (k.shift && k.code == kEscape)) return KeyAction::kPageOnly;
+  return KeyAction::kDefault;
+}
+
+KeyNames NamesOf(const Key& k) {
+  if (k.code >= 'A' && k.code <= 'Z') return {std::string(1, char(k.shift ? k.code : k.code + 32)), std::string("Key") + char(k.code)};
+  if (k.code >= '0' && k.code <= '9') return {std::string(1, char(k.code)), std::string("Digit") + char(k.code)};
+  if (k.code >= kF1 && k.code <= kF12) { auto f = "F" + std::to_string(k.code - kF1 + 1); return {f, f}; }
+  switch (k.code) {
+    case kTab: return {"Tab", "Tab"};
+    case kEscape: return {"Escape", "Escape"};
+    case kDelete: return {"Delete", "Delete"};
+    case kPageUp: return {"PageUp", "PageUp"};
+    case kPageDown: return {"PageDown", "PageDown"};
+    case kControl: return {"Control", "ControlLeft"};
+  }
+  return {"Unidentified", ""};
+}
+
+std::string DeskKeyScript(const Key& k, bool down) {
+  auto names = NamesOf(k);
+  Json init = Json::Object();
+  init.Set("key", names.key).Set("code", names.code).Set("ctrlKey", k.ctrl).Set("bubbles", true).Set("cancelable", true);
+  return std::string("document.dispatchEvent(new KeyboardEvent('") + (down ? "keydown" : "keyup") + "'," + init.Write() + "));";
+}
+
+// ---- the proxy to the node -----------------------------------------------------------------------------------------
+
+bool ProxyRule::Covers(std::string_view host) const {
+  if (host.ends_with('.')) host.remove_suffix(1);
+  return std::find(hosts_.begin(), hosts_.end(), Lower(host)) != hosts_.end();
+}
+
+std::string ProxyRule::Script() const {
+  Json list = Json::Object();
+  for (auto& h : hosts_) list.Set(h, 1);
+  return "function FindProxyForURL(url, host) { var h = " + list.Write() + "; host = host.toLowerCase().replace(/\\.$/, '');" +
+         " return h.hasOwnProperty(host) ? 'PROXY 127.0.0.1:" + std::to_string(open() ? port_ : kDeadPort) + "' : 'DIRECT'; }";
+}
+
+std::string ProxyRule::ScriptAddress() const { return "data:application/x-ns-proxy-autoconfig;base64," + Base64(Script()); }
+
+std::optional<std::string> ProxyRule::Answer(bool is_proxy, std::string_view host, int port, std::string_view realm, std::string_view scheme) {
+  if (!open() || !is_proxy || host != "127.0.0.1" || port != port_ || realm != "wc" || Lower(scheme) != "basic" || ++answers_ > 200) return std::nullopt;
+  return password_;
+}
+
+std::string Base64(std::string_view in) {
+  static constexpr char kSigns[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  std::string out;
+  for (size_t i = 0; i < in.size(); i += 3) {
+    unsigned n = (unsigned char)in[i] << 16;
+    if (i + 1 < in.size()) n |= (unsigned char)in[i + 1] << 8;
+    if (i + 2 < in.size()) n |= (unsigned char)in[i + 2];
+    out += kSigns[n >> 18];
+    out += kSigns[n >> 12 & 63];
+    out += i + 1 < in.size() ? kSigns[n >> 6 & 63] : '=';
+    out += i + 2 < in.size() ? kSigns[n & 63] : '=';
+  }
+  return out;
+}
+
+// ---- the node's lines ----------------------------------------------------------------------------------------------
+
+std::string NodeHello(const Config& config, const NodeStart& start) {
+  Json j = Json::Object();
+  j.Set("t", "config").Set("v", 1).Set("proxy_password", start.proxy_password).Set("helper_token", start.helper_token);
+  j.Set("control_url", config.control_url).Set("state_dir", start.state_dir).Set("hosts", Json::Strings(config.hosts));
+  j.Set("device_name", start.device_name).Set("downloads_dir", start.downloads_dir).Set("approval_url", config.approval_url);
+  j.Set("support_admins", Json::Strings(config.support_admins)).Set("support_consent_seconds", config.support_consent_seconds);
+  j.Set("support_session_minutes", config.support_session_minutes);
+  return j.Write();
+}
+
+NodeSays ParseNodeLine(std::string_view line) {
+  NodeSays s;
+  if (line.size() > 64 * 1024) return s;
+  auto j = Json::Read(line);
+  if (!j || j->kind != Json::kObject) return s;
+  auto t = j->Text("t").value_or("");
+  auto text = [&](const char* name, size_t most) { return Cut(j->Text(name).value_or(""), most); };
+  if (t == "state") {
+    s.state = text("state", 40);
+    s.code = text("code", 80);
+    if (s.state == "starting" || s.state == "needs_approval" || s.state == "connected" || s.state == "lost" || s.state == "failed") s.what = NodeSays::kState;
+  } else if (t == "ports") {
+    auto a = j->Find("proxy"), b = j->Find("helper");
+    s.proxy = a ? a->Whole(1024, 65535).value_or(0) : 0;
+    s.helper = b ? b->Whole(1024, 65535).value_or(0) : 0;
+    if (s.proxy) s.what = NodeSays::kPorts;
+  } else if (t == "support_ask" || t == "support_started" || t == "support_ended") {
+    s.id = text("id", 200);
+    s.name = text("name", 200);
+    if (!s.id.empty()) s.what = t == "support_ask" ? NodeSays::kSupportAsk : t == "support_started" ? NodeSays::kSupportStarted : NodeSays::kSupportEnded;
+  }
+  return s;
+}
+
+int RestartPause(int failures) {
+  static constexpr int kPauses[] = {1, 2, 5, 15, 30, 60};
+  return kPauses[std::clamp(failures, 0, 5)];
+}
+
+// ---- what the Desk and our pages may say ---------------------------------------------------------------------------
+
+const wchar_t* NoticeText(std::string_view kind) {
+  if (kind == "approval") return L"An approval is waiting for you.";
+  if (kind == "mail") return L"You have new mail.";
+  if (kind == "chat") return L"You have a new chat message.";
+  if (kind == "task") return L"A task is overdue.";
+  return nullptr;
+}
+
+Call ParseDeskCall(std::string_view name, std::string_view args) {
+  Call bad, c;
+  if (args.size() > kCallMost) return bad;
+  auto j = Json::Read(args);
+  if (!j || j->kind != Json::kArray) return bad;
+  auto& a = j->array;
+  if (name == "hello" && a.empty()) { c.what = Call::kHello; return c; }
+  if (name == "signedOut" && a.empty()) { c.what = Call::kSignedOut; return c; }
+  if (name == "restartForUpdate" && a.empty()) { c.what = Call::kRestart; return c; }
+  if (name == "notify" && a.size() == 2 && a[0].kind == Json::kString && NoticeText(a[0].string)) {
+    auto n = a[1].Whole(0, 1000000);
+    if (!n) return bad;
+    c.what = Call::kNotify;
+    c.text = a[0].string;
+    c.count = *n;
+    return c;
+  }
+  if (name == "unsaved" && a.size() == 1 && Texts(a[0], 50, 80, c.names)) { c.what = Call::kUnsaved; return c; }
+  if (name == "keepOffline" && a.size() == 2 && Lines(a[0], c.inbox) && Lines(a[1], c.tasks)) { c.what = Call::kKeepOffline; return c; }
+  return bad;
+}
+
+namespace {
+struct PageActs { std::string_view page, acts; };
+constexpr PageActs kPages[] = {
+    {"start", ""}, {"approval", ""}, {"signin-failed", " sign_in "}, {"no-bluetooth", " bluetooth_settings "}, {"offline", ""},
+    {"too-old", " update_now retry "}, {"not-set-up", " close "}, {"support-ask", " allow decline "}, {"support-bar", " end_support "},
+    {"unsaved", " keep_working close_anyway "}};
+}  // namespace
+
+bool IsPage(std::string_view name) {
+  return std::any_of(std::begin(kPages), std::end(kPages), [&](auto& p) { return p.page == name; });
+}
+
+Call ParsePageCall(std::string_view page, std::string_view name, std::string_view args) {
+  Call bad, c;
+  if (args.size() > 200) return bad;
+  auto j = Json::Read(args);
+  if (!j || j->kind != Json::kArray) return bad;
+  if (name == "hello" && j->array.empty()) { c.what = Call::kHello; return c; }
+  if (name != "act" || j->array.size() != 1 || j->array[0].kind != Json::kString || j->array[0].string.empty() ||
+      j->array[0].string.find(' ') != std::string::npos)
+    return bad;
+  for (auto& p : kPages)
+    if (p.page == page && p.acts.find(" " + j->array[0].string + " ") != p.acts.npos) {
+      c.what = Call::kAct;
+      c.text = j->array[0].string;
+      return c;
+    }
+  return bad;
+}
+
+std::string PageFileType(std::string_view file) {
+  size_t dot = file.rfind('.');
+  if (dot == file.npos || dot == 0 || file.size() > 60) return "";
+  auto stem = file.substr(0, dot), end = file.substr(dot);
+  if (!std::all_of(stem.begin(), stem.end(), [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-'; })) return "";
+  return end == ".html" ? "text/html" : end == ".css" ? "text/css" : end == ".js" ? "text/javascript" : end == ".svg" ? "image/svg+xml" : "";
+}
+
+bool Notices::Tell(const std::string& kind, int count, bool away) {
+  for (auto& [k, n] : seen_)
+    if (k == kind) {
+      bool grew = count > n;
+      n = count;
+      return grew && away;
+    }
+  seen_.emplace_back(kind, count);
+  return count > 0 && away;
+}
+
+// ---- the last copy ---------------------------------------------------------------------------------------------------
+
+void OfflineCopy::Keep(std::vector<Line> inbox, std::vector<Line> tasks, uint64_t now) {
+  Clear();
+  inbox_ = std::move(inbox);
+  tasks_ = std::move(tasks);
+  at_ = now;
+}
+
+void OfflineCopy::Clear() {
+  for (auto* list : {&inbox_, &tasks_}) {
+    for (auto& l : *list) { Wipe(l.title); Wipe(l.detail); }
+    list->clear();
+  }
+}
+
+void OfflineCopy::Check(uint64_t now, int hours) {
+  if (now < at_ || now - at_ >= uint64_t(hours) * 3600 * 1000) Clear();
+}
+
+Json OfflineCopy::Items() const {
+  auto list = [](const std::vector<Line>& lines) {
+    Json out = Json::Array();
+    for (auto& l : lines) { Json o = Json::Object(); o.Set("title", l.title).Set("detail", l.detail); out.array.push_back(std::move(o)); }
+    return out;
+  };
+  Json out = Json::Object();
+  out.Set("inbox", list(inbox_)).Set("tasks", list(tasks_));
+  return out;
+}
+
+// ---- files and versions ----------------------------------------------------------------------------------------------
+
+std::wstring DownloadTarget(const std::wstring& folder, std::wstring_view suggested, const std::function<bool(const std::wstring&)>& taken) {
+  size_t slash = suggested.find_last_of(L"/\\");
+  std::wstring name(slash == suggested.npos ? suggested : suggested.substr(slash + 1));
+  for (auto& c : name)
+    if (c < 32 || std::wstring_view(L"<>:\"|?*").find(c) != std::wstring_view::npos || (c >= 0x202A && c <= 0x202E) || (c >= 0x2066 && c <= 0x2069)) c = L'_';
+  while (!name.empty() && (name.back() == L'.' || name.back() == L' ')) name.pop_back();
+  while (!name.empty() && name.front() == L' ') name.erase(0, 1);
+  if (name.find_first_not_of(L"_.") == name.npos) name = L"download";
+  std::wstring first = name.substr(0, name.find(L'.'));
+  while (!first.empty() && first.back() == L' ') first.pop_back();
+  for (auto& c : first) if (c >= L'a' && c <= L'z') c -= 32;
+  bool numbered = first.size() == 4 && (first.starts_with(L"COM") || first.starts_with(L"LPT")) &&
+                  ((first[3] >= L'0' && first[3] <= L'9') || first[3] == 0xB9 || first[3] == 0xB2 || first[3] == 0xB3);
+  if (numbered || first == L"CON" || first == L"PRN" || first == L"AUX" || first == L"NUL" || first == L"CONIN$" || first == L"CONOUT$") name.insert(0, 1, L'_');
+  size_t dot = name.rfind(L'.');
+  std::wstring stem = name, end;
+  if (dot != name.npos && dot > 0 && name.size() - dot <= 20) { stem = name.substr(0, dot); end = name.substr(dot); }
+  if (stem.size() > 120) stem.resize(120);
+  for (int i = 0;; i++) {
+    auto path = folder + L"\\" + stem + (i ? L" (" + std::to_wstring(i) + L")" : L"") + end;
+    if (!taken(path)) return path;
+  }
+}
+
+int CompareVersions(std::string_view a, std::string_view b) {
+  auto next = [](std::string_view& s) {
+    long long n = 0;
+    size_t i = 0;
+    while (i < s.size() && s[i] >= '0' && s[i] <= '9' && i < 9) n = n * 10 + (s[i++] - '0');
+    s.remove_prefix(std::min(s.size(), i + 1));
+    return n;
+  };
+  if (a.starts_with('v')) a.remove_prefix(1);
+  if (b.starts_with('v')) b.remove_prefix(1);
+  while (!a.empty() || !b.empty()) {
+    auto x = next(a), y = next(b);
+    if (x != y) return x < y ? -1 : 1;
+  }
+  return 0;
+}
+
+bool IsTooOld(std::string_view json, std::string_view version, std::string_view today) {
+  auto j = Json::Read(json);
+  if (!j) return false;
+  auto least = j->Text("version"), after = j->Text("after");
+  if (!least || least->empty() || !after || after->size() != 10 || (*after)[4] != '-' || (*after)[7] != '-') return false;
+  return CompareVersions(version, *least) < 0 && today > *after;
+}
+
+std::optional<std::string> ReadyVersion(std::string_view json, std::string_view version) {
+  auto j = Json::Read(json);
+  auto v = j ? j->Text("version") : std::nullopt;
+  if (!v || v->empty() || v->size() > 24 || !std::all_of(v->begin(), v->end(), [](char c) { return c == '.' || (c >= '0' && c <= '9'); })) return std::nullopt;
+  return CompareVersions(*v, version) > 0 ? v : std::nullopt;
+}
+
+}  // namespace wc

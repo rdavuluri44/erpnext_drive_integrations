@@ -1,0 +1,799 @@
+#include "app.h"
+
+#include <shellapi.h>
+#include <shlobj.h>
+
+#include <algorithm>
+#include <thread>
+#include <utility>
+
+#include "include/cef_app.h"
+#include "resource.h"
+
+namespace wc {
+namespace {
+
+App* g_app = nullptr;
+constexpr wchar_t kMainClass[] = L"wc-window", kViewClass[] = L"wc-view";
+constexpr UINT kTrayId = 1, kCloseId = 10, kOpenItem = 100, kQuitItem = 101;
+constexpr int kStrip = 22, kStripButton = 46, kBarHeight = 44;
+constexpr uint64_t kMinute = 60 * 1000;
+
+int Scaled(HWND w, int logical) { return MulDiv(logical, GetDpiForWindow(w), 96); }
+RECT MonitorRect(HMONITOR m) {
+  MONITORINFO i{sizeof i};
+  GetMonitorInfoW(m, &i);
+  return i.rcMonitor;
+}
+
+}  // namespace
+
+App* App::Get() { return g_app; }
+
+App::App(HINSTANCE instance, std::optional<Config> config, std::wstring root, std::string version, bool put_away)
+    : instance_(instance), configured_(config.has_value()), config_(config.value_or(Config())), root_(std::move(root)), version_(std::move(version)) {
+  g_app = this;
+  MakeWindow(put_away);
+}
+
+// ---- the window ------------------------------------------------------------------------------------------------------
+
+void App::MakeWindow(bool put_away) {
+  taskbar_created_ = RegisterWindowMessageW(L"TaskbarCreated");
+  icon_ = LoadIconW(instance_, MAKEINTRESOURCEW(IDI_WC));
+  small_icon_ = static_cast<HICON>(LoadImageW(instance_, MAKEINTRESOURCEW(IDI_WC), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0));
+  WNDCLASSEXW c{sizeof c};
+  c.hInstance = instance_;
+  c.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+  c.hIcon = icon_;
+  c.hIconSm = small_icon_;
+  c.hbrBackground = static_cast<HBRUSH>(GetStockObject(WHITE_BRUSH));
+  c.lpfnWndProc = MainProc;
+  c.lpszClassName = kMainClass;
+  RegisterClassExW(&c);
+  c.lpfnWndProc = ViewProc;
+  c.lpszClassName = kViewClass;
+  RegisterClassExW(&c);
+
+  POINT at{};
+  GetCursorPos(&at);
+  RECT r = MonitorRect(MonitorFromPoint(at, MONITOR_DEFAULTTOPRIMARY));
+  // The taskbar's click can minimise it although it has no border.
+  window_ = CreateWindowExW(WS_EX_APPWINDOW, kMainClass, Wide(config_.name).c_str(), WS_POPUP | WS_CLIPCHILDREN | WS_MINIMIZEBOX | WS_SYSMENU, r.left, r.top,
+                            r.right - r.left, r.bottom - r.top, nullptr, nullptr, instance_, nullptr);
+  HMENU menu = GetSystemMenu(window_, FALSE);
+  for (UINT id : {SC_MOVE, SC_SIZE, SC_MAXIMIZE}) DeleteMenu(menu, id, MF_BYCOMMAND);
+  // Its text is what a screen reader says; the button draws an x.
+  close_ = CreateWindowExW(0, L"BUTTON", L"Close", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 0, 0, 10, 10, window_, reinterpret_cast<HMENU>(UINT_PTR(kCloseId)), instance_, nullptr);
+  Layout();
+  ShowWindow(window_, put_away ? SW_SHOWMINNOACTIVE : SW_SHOWNORMAL);
+  if (!put_away) SetForegroundWindow(window_);
+  SetTimer(window_, 1, 1000, nullptr);
+}
+
+void App::FitMonitor(HMONITOR monitor) {
+  if (IsIconic(window_)) return;
+  RECT r = MonitorRect(monitor), now;
+  GetWindowRect(window_, &now);
+  if (!EqualRect(&r, &now)) SetWindowPos(window_, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+void App::Layout() {
+  RECT r;
+  GetClientRect(window_, &r);
+  if (r.bottom <= 0 || IsIconic(window_)) return;
+  int strip = Scaled(window_, kStrip), button = Scaled(window_, kStripButton), top = strip;
+  SetWindowPos(close_, nullptr, r.right - button, 0, button, strip, SWP_NOZORDER | SWP_NOACTIVATE);
+  if (bar_) {
+    int height = Scaled(window_, kBarHeight);
+    SetWindowPos(bar_->host, nullptr, 0, top, r.right, height, SWP_NOZORDER | SWP_NOACTIVATE);
+    top += height;
+  }
+  for (auto& v : {desk_, page_}) if (v) SetWindowPos(v->host, nullptr, 0, top, r.right, r.bottom - top, SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+void App::DrawClose(const DRAWITEMSTRUCT& d) {
+  bool pressed = d.itemState & ODS_SELECTED;
+  COLORREF back = pressed ? RGB(200, 200, 200) : close_hot_ ? RGB(215, 215, 215) : RGB(240, 240, 240);
+  HBRUSH brush = CreateSolidBrush(back);
+  FillRect(d.hDC, &d.rcItem, brush);
+  DeleteObject(brush);
+  int size = (d.rcItem.bottom - d.rcItem.top) * 2 / 5, x = (d.rcItem.right + d.rcItem.left - size) / 2, y = (d.rcItem.bottom + d.rcItem.top - size) / 2;
+  HPEN pen = CreatePen(PS_SOLID, std::max(1, size / 7), RGB(40, 40, 40));
+  auto old = SelectObject(d.hDC, pen);
+  MoveToEx(d.hDC, x, y, nullptr);
+  LineTo(d.hDC, x + size + 1, y + size + 1);
+  MoveToEx(d.hDC, x + size, y, nullptr);
+  LineTo(d.hDC, x - 1, y + size + 1);
+  SelectObject(d.hDC, old);
+  DeleteObject(pen);
+}
+
+void App::Focus() {
+  auto& v = page_ && IsWindowVisible(page_->host) ? page_ : desk_;
+  if (v && v->browser) v->browser->GetHost()->SetFocus(true);
+}
+
+LRESULT CALLBACK App::MainProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+  if (!g_app || !g_app->window_ || g_app->window_ != h) return DefWindowProcW(h, m, w, l);
+  return g_app->OnMain(m, w, l);
+}
+
+LRESULT App::OnMain(UINT m, WPARAM w, LPARAM l) {
+  if (m == taskbar_created_ && m) { tray_ = false; Tray(away_); return 0; }
+  switch (m) {
+    case WM_COMMAND:
+      if (LOWORD(w) == kCloseId) PutAway();
+      return 0;
+    case WM_CLOSE: PutAway(); return 0;
+    case WM_SIZE:
+      if (w != SIZE_MINIMIZED) { FitMonitor(MonitorFromWindow(window_, MONITOR_DEFAULTTONEAREST)); Layout(); }
+      AwayChanged(w == SIZE_MINIMIZED);
+      return 0;
+    case WM_DISPLAYCHANGE:
+    case WM_DPICHANGED: FitMonitor(MonitorFromWindow(window_, MONITOR_DEFAULTTONEAREST)); Layout(); return 0;
+    case WM_ACTIVATE:
+      if (LOWORD(w) == WA_INACTIVE && ctrl_tab_) { ctrl_tab_ = false; RunOnDesk(DeskKeyScript({VK_CONTROL}, false)); }
+      break;
+    case WM_SETFOCUS: Focus(); return 0;
+    case WM_DRAWITEM: DrawClose(*reinterpret_cast<DRAWITEMSTRUCT*>(l)); return TRUE;
+    case WM_SETCURSOR: {
+      // The only thing under our own strip is the button: light it up while the pointer is there.
+      bool hot = reinterpret_cast<HWND>(w) == close_;
+      if (hot != close_hot_) { close_hot_ = hot; InvalidateRect(close_, nullptr, FALSE); }
+      break;
+    }
+    case WM_TIMER: Tick(); return 0;
+    case kShowMessage: Bring(); return 0;
+    case kTrayMessage:
+      switch (LOWORD(l)) {
+        case WM_LBUTTONUP: case NIN_KEYSELECT: Bring(); break;
+        case NIN_BALLOONUSERCLICK: {
+          auto kind = notice_kind_;
+          Bring();
+          if (!kind.empty()) TellDesk("open", kind);
+          break;
+        }
+        case WM_CONTEXTMENU: TrayMenu(); break;
+      }
+      return 0;
+    case WM_QUERYENDSESSION: return TRUE;
+    case WM_ENDSESSION:
+      if (w) { Log("window: Windows ends the session"); End(); }
+      return 0;
+  }
+  return DefWindowProcW(window_, m, w, l);
+}
+
+LRESULT CALLBACK App::ViewProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+  View* v = nullptr;
+  if (g_app) for (auto& x : g_app->all_) if (x->host == h) v = x.get();
+  if (v) switch (m) {
+    case WM_SIZE:
+      if (v->browser && w != SIZE_MINIMIZED) SetWindowPos(v->browser->GetHost()->GetWindowHandle(), nullptr, 0, 0, LOWORD(l), HIWORD(l), SWP_NOZORDER | SWP_NOACTIVATE);
+      return 0;
+    case WM_SETFOCUS:
+      if (v->browser) v->browser->GetHost()->SetFocus(true);
+      return 0;
+    case WM_CLOSE:   // a window a page opened; the page may still ask about unsaved work
+      if (v->browser) v->browser->GetHost()->CloseBrowser(false);
+      return 0;
+    case kEndViewMessage: DestroyWindow(h); return 0;
+  }
+  return DefWindowProcW(h, m, w, l);
+}
+
+void App::PutAway() { if (!ending_) ShowWindow(window_, SW_MINIMIZE); }
+
+void App::Bring() {
+  if (ending_) return;
+  if (IsIconic(window_)) ShowWindow(window_, SW_RESTORE);
+  FitMonitor(MonitorFromWindow(window_, MONITOR_DEFAULTTONEAREST));
+  SetForegroundWindow(window_);
+  Focus();
+}
+
+void App::AwayChanged(bool away) {
+  if (away == away_) { if (!away) Tray(false); return; }
+  away_ = away;
+  Tray(away);
+  if (!away) notice_kind_.clear();
+  Log(away ? "window: put away" : "window: in front");
+  TellDesk("visible", !away);
+  if (node_) node_->Send(Json::Object().Set("t", "window").Set("hwnd", std::to_string(reinterpret_cast<uintptr_t>(window_))).Set("visible", !away));
+  if (!away) OnWindowThread([] { if (g_app) g_app->Focus(); });
+}
+
+// ---- the icon beside the clock, and notifications -------------------------------------------------------------------
+
+void App::Tray(bool show) {
+  if (show == tray_) return;
+  NOTIFYICONDATAW n{sizeof n};
+  n.hWnd = window_;
+  n.uID = kTrayId;
+  if (!show) { Shell_NotifyIconW(NIM_DELETE, &n); tray_ = false; return; }
+  n.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP;
+  n.uCallbackMessage = kTrayMessage;
+  n.hIcon = small_icon_;
+  lstrcpynW(n.szTip, Wide(config_.name).c_str(), ARRAYSIZE(n.szTip));
+  n.uVersion = NOTIFYICON_VERSION_4;
+  tray_ = Shell_NotifyIconW(NIM_ADD, &n);     // the taskbar may not be there yet at sign-in: Tick tries again
+  if (tray_) Shell_NotifyIconW(NIM_SETVERSION, &n);
+}
+
+void App::TrayMenu() {
+  HMENU menu = CreatePopupMenu();
+  AppendMenuW(menu, MF_STRING, kOpenItem, L"Open");
+  AppendMenuW(menu, MF_STRING, kQuitItem, L"Quit");
+  SetMenuDefaultItem(menu, kOpenItem, FALSE);
+  POINT at;
+  GetCursorPos(&at);
+  // Windows closes the menu at a click elsewhere only when our window is the front one. It stays minimised.
+  SetForegroundWindow(window_);
+  int chosen = TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, at.x, at.y, window_, nullptr);
+  PostMessageW(window_, WM_NULL, 0, 0);
+  DestroyMenu(menu);
+  if (chosen == kOpenItem) Bring();
+  if (chosen == kQuitItem) Quit(true, false);
+}
+
+void App::Notice(const std::string& kind) {
+  auto text = NoticeText(kind);
+  if (!text || !tray_) return;
+  notice_kind_ = kind;
+  NOTIFYICONDATAW n{sizeof n};
+  n.hWnd = window_;
+  n.uID = kTrayId;
+  n.uFlags = NIF_INFO;
+  n.dwInfoFlags = NIIF_NONE | NIIF_RESPECT_QUIET_TIME;
+  lstrcpynW(n.szInfo, text, ARRAYSIZE(n.szInfo));
+  Log(Shell_NotifyIconW(NIM_MODIFY, &n) ? "notice: " + kind : "notice: Windows did not take it");
+}
+
+// ---- views -----------------------------------------------------------------------------------------------------------
+
+std::shared_ptr<View> App::MakeView(View::Role role) {
+  auto v = std::make_shared<View>();
+  v->role = role;
+  // Before the window exists, so that its first messages find it.
+  all_.push_back(v);
+  if (role != View::kPopup) {
+    v->host = CreateWindowExW(0, kViewClass, L"", WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, 0, 0, 10, 10, window_, nullptr, instance_, nullptr);
+  }
+  return v;
+}
+
+void App::Browse(View& view, const std::string& address) {
+  if (view.browser) { view.browser->GetMainFrame()->LoadURL(address); return; }
+  std::shared_ptr<View> shared;
+  for (auto& v : all_) if (v.get() == &view) shared = v;
+  RECT r;
+  GetClientRect(view.host, &r);
+  CefWindowInfo info;
+  info.SetAsChild(view.host, CefRect(0, 0, r.right, r.bottom));
+  info.runtime_style = CEF_RUNTIME_STYLE_CHROME;
+  CefBrowserSettings settings;
+  settings.chrome_status_bubble = STATE_DISABLED;
+  auto extra = CefDictionaryValue::Create();
+  if (view.role != View::kPopup) {
+    extra->SetString("role", view.role == View::kDesk ? "desk" : "page");
+    extra->SetString("origin", view.role == View::kDesk ? config_.DeskOrigin() : kPagesOrigin);
+    extra->SetString("version", "v" + version_);
+  }
+  if (!CefBrowserHost::CreateBrowser(info, NewClient(shared), address, settings, extra, nullptr)) Log("engine: a page area was not made");
+}
+
+void App::Created(View& view) {
+  RECT r;
+  GetClientRect(view.host, &r);
+  SetWindowPos(view.browser->GetHost()->GetWindowHandle(), nullptr, 0, 0, r.right, r.bottom, SWP_NOZORDER | SWP_NOACTIVATE);
+  if (ending_) view.browser->GetHost()->CloseBrowser(true);
+  else if (view.role != View::kPopup && GetForegroundWindow() == window_) Focus();
+}
+
+void App::AskedToClose(View& view) { PostMessageW(view.host, kEndViewMessage, 0, 0); }
+
+void App::Closed(View& view) {
+  std::shared_ptr<View> keep;
+  for (auto& v : all_) if (v.get() == &view) keep = v;
+  if (!keep) return;
+  keep->browser = nullptr;
+  HWND host = std::exchange(keep->host, nullptr);
+  std::erase(all_, keep);
+  std::erase(popups_, keep);
+  if (host && IsWindow(host)) DestroyWindow(host);
+  bool was_desk = keep == desk_;
+  if (was_desk) desk_ = nullptr;
+  if (keep == page_) page_ = nullptr;
+  if (keep == bar_) bar_ = nullptr;
+  if (ending_) {
+    if (all_.empty()) CefQuitMessageLoop();
+    return;
+  }
+  if (keep->role == View::kPopup) { if (!away_) SetForegroundWindow(window_); return; }
+  if (was_desk) { desk_loaded_ = desk_trying_ = false; retry_at_ = GetTickCount64() + 1000; }
+  Layout();
+  Refresh();
+}
+
+std::shared_ptr<View> App::NewPopup(int width, int height) {
+  auto v = MakeView(View::kPopup);
+  RECT r = MonitorRect(MonitorFromWindow(window_, MONITOR_DEFAULTTONEAREST));
+  int most_w = (r.right - r.left) * 9 / 10, most_h = (r.bottom - r.top) * 9 / 10;
+  int w = width > 0 ? std::clamp(Scaled(window_, width), std::min(400, most_w), most_w) : most_w;
+  int h = height > 0 ? std::clamp(Scaled(window_, height), std::min(300, most_h), most_h) : most_h;
+  // Our window owns it: it stays in front of it, and is put away and brought back with it.
+  v->host = CreateWindowExW(0, kViewClass, L"", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, (r.left + r.right - w) / 2, (r.top + r.bottom - h) / 2, w, h, window_, nullptr, instance_, nullptr);
+  popups_.push_back(v);
+  // Shown a moment later: a window that only starts a download closes itself before.
+  std::weak_ptr<View> weak = v;
+  OnWindowThread([weak] { if (auto v = weak.lock(); v && g_app) g_app->ShowPopup(*v); }, 1000);
+  return v;
+}
+
+void App::ShowPopup(View& view) {
+  if (view.role != View::kPopup || view.shown || !view.host || ending_) return;
+  view.shown = true;
+  ShowWindow(view.host, away_ ? SW_SHOWNOACTIVATE : SW_SHOW);
+  if (view.browser && !away_) view.browser->GetHost()->SetFocus(true);
+}
+
+void App::OpenWindow(const std::string& address) { Browse(*NewPopup(0, 0), address); }
+
+void App::Title(View& view, const std::wstring& title) {
+  if (view.role == View::kDesk) SetWindowTextW(window_, title.c_str());
+  if (view.role == View::kPopup && view.host) SetWindowTextW(view.host, title.c_str());
+}
+
+bool App::DeskInFront() const {
+  return desk_ && desk_->browser && !(page_ && IsWindowVisible(page_->host));
+}
+
+// ---- what is in front -----------------------------------------------------------------------------------------------
+
+void App::EngineReady() {
+  if (!configured_) { Refresh(); return; }
+  if (config_.HasNode()) { UseProxy(0, ""); StartNode(); }
+  Refresh();
+  Tick();
+}
+
+void App::LoadDesk() {
+  desk_trying_ = true;
+  desk_failed_ = false;
+  retry_at_ = 0;
+  if (!desk_) {
+    desk_ = MakeView(View::kDesk);
+    ShowWindow(desk_->host, SW_SHOWNA);
+    Layout();
+  }
+  Browse(*desk_, config_.desk);
+}
+
+std::string App::PageNow(Json& s) {
+  if (!configured_) return "not-set-up";
+  if (too_old_) { s.Set("code", update_state_); return "too-old"; }
+  if (asking_) { s.Set("app", Json::Strings(unsaved_)); return "unsaved"; }
+  if (!ask_id_.empty()) { s.Set("name", ask_name_); return "support-ask"; }
+  if (needs_approval_) { s.Set("code", approval_code_); return "approval"; }
+  bool lost = desk_failed_ || (lost_at_ && GetTickCount64() - lost_at_ > 5000);
+  if (lost && desk_ever_) {
+    offline_.Check(GetTickCount64(), config_.offline_hours);
+    s.Set("items", offline_.Items());
+    return "offline";
+  }
+  if (!desk_loaded_) return "start";
+  if (sign_in_ && (bluetooth_ == Bluetooth::kOff || bluetooth_ == Bluetooth::kNone)) {
+    s.Set("code", bluetooth_ == Bluetooth::kOff ? "off" : "none");
+    return "no-bluetooth";
+  }
+  return "";
+}
+
+void App::Refresh() {
+  if (ending_) return;
+  Json state = Json::Object();
+  auto page = PageNow(state);
+  if (page.empty()) {
+    if (page_ && IsWindowVisible(page_->host)) {
+      ShowWindow(page_->host, SW_HIDE);
+      page_->page.clear();
+      page_->state.clear();     // the last copy does not stay in a page nobody sees
+      page_->ready = false;
+      if (page_->browser) page_->browser->GetMainFrame()->LoadURL("about:blank");
+      if (GetForegroundWindow() == window_) Focus();
+    }
+  } else {
+    ShowPage(page_, View::kPage, page, state);
+  }
+  if (on_id_.empty()) {
+    if (bar_ && bar_->browser) bar_->browser->GetHost()->CloseBrowser(true);
+  } else {
+    ShowPage(bar_, View::kBar, "support-bar", Json::Object().Set("name", on_name_));
+  }
+}
+
+void App::ShowPage(std::shared_ptr<View>& slot, View::Role role, const std::string& page, const Json& more) {
+  Json state = Json::Object();
+  state.Set("page", page);
+  for (auto& [name, value] : more.object) state.Set(name, value);
+  auto text = state.Write();
+  bool made = !slot;
+  if (made) { slot = MakeView(role); Layout(); }
+  if (slot->page != page) {
+    Log("page: " + page);
+    slot->page = page;
+    slot->state = text;
+    slot->ready = false;
+    Browse(*slot, std::string(kPagesOrigin) + "/" + page + ".html");
+  } else if (slot->state != text) {
+    slot->state = text;
+    if (slot->ready) Tell(*slot, "state", text);
+  }
+  if (!IsWindowVisible(slot->host)) {
+    SetWindowPos(slot->host, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    if (role == View::kPage && GetForegroundWindow() == window_) Focus();
+  }
+  if (made) Layout();
+}
+
+void App::Moved(View& view, const std::string& address) {
+  if (view.role != View::kDesk) return;
+  auto a = ParseAddress(address);
+  bool sign_in = a && (a->Origin() != config_.DeskOrigin() || a->path == "/login" || a->path.starts_with("/login/"));
+  if (sign_in != sign_in_) {
+    sign_in_ = sign_in;
+    bluetooth_ = Bluetooth::kUnknown;
+    bluetooth_at_ = 0;
+    // A session that ended elsewhere leaves the Desk without a word, or with one that comes too late.
+    if (sign_in && desk_ever_) SignedOut(); else Refresh();
+  }
+}
+
+void App::Loaded(View& view, int status) {
+  if (view.role != View::kDesk) return;
+  // The way in to the server is down: as good as no connection.
+  if (status == 502 || status == 503 || status == 504) { LoadFailed(view, -status, ""); return; }
+  if (status < 100) return;     // the engine's own error page
+  desk_trying_ = false;
+  desk_loaded_ = desk_ever_ = true;
+  desk_failed_ = false;
+  retries_ = 0;
+  { std::lock_guard hold(proxy_lock_); if (status != 407) proxy_.Accepted(); }
+  Refresh();
+}
+
+void App::LoadFailed(View& view, int code, const std::string& address) {
+  Log("page: did not load, " + std::to_string(code) + (address.empty() ? "" : " at " + Place(address)));
+  if (view.role != View::kDesk) return;
+  desk_trying_ = desk_loaded_ = false;
+  desk_failed_ = true;
+  retry_at_ = GetTickCount64() + RestartPause(1 + std::min(retries_++, 3)) * 1000ull;    // 2, 5, 15, then 30 seconds
+  Refresh();
+}
+
+void App::Ended(View& view) {
+  if (view.role != View::kDesk || desk_loaded_) return;
+  desk_trying_ = false;
+  retry_at_ = GetTickCount64() + 30000;     // unless what came instead loads
+}
+
+void App::PageProcessEnded(View& view) {
+  Log("page: its process ended by itself");
+  if (view.role == View::kDesk) LoadFailed(view, 0, "");
+  else if (view.role != View::kPopup) { view.page.clear(); OnWindowThread([] { if (g_app) g_app->Refresh(); }, 1000); }
+}
+
+// ---- what the pages say ----------------------------------------------------------------------------------------------
+
+void App::Tell(View& view, const std::string& name, const std::string& json) {
+  if (!view.browser) return;
+  auto m = CefProcessMessage::Create("wc");
+  m->GetArgumentList()->SetString(0, name);
+  m->GetArgumentList()->SetString(1, json);
+  view.browser->GetMainFrame()->SendProcessMessage(PID_RENDERER, m);
+}
+
+void App::TellDesk(const std::string& name, const Json& value) {
+  if (!desk_ || !desk_->browser || !desk_->ready) return;
+  auto a = ParseAddress(desk_->browser->GetMainFrame()->GetURL().ToString());
+  if (a && a->Origin() == config_.DeskOrigin()) Tell(*desk_, name, value.Write());
+}
+
+void App::RunOnDesk(const std::string& script) {
+  if (!desk_ || !desk_->browser) return;
+  auto frame = desk_->browser->GetMainFrame();
+  auto a = ParseAddress(frame->GetURL().ToString());
+  if (a && a->Origin() == config_.DeskOrigin()) frame->ExecuteJavaScript(script, "", 0);
+}
+
+void App::Said(View& view, const std::string& name, const std::string& args) {
+  if (ending_) return;
+  if (view.role == View::kPage || view.role == View::kBar) {
+    auto call = ParsePageCall(view.page, name, args);
+    if (call.what == Call::kHello) { view.ready = true; Tell(view, "state", view.state.empty() ? "{}" : view.state); }
+    else if (call.what == Call::kAct) Act(call.text);
+    else Log("bridge: a page's call was refused");
+    return;
+  }
+  if (view.role != View::kDesk) return;
+  auto call = ParseDeskCall(name, args);
+  switch (call.what) {
+    case Call::kHello:
+      view.ready = true;
+      unsaved_.clear();
+      TellDesk("helper", helper_port_ ? Json::Object().Set("base", "http://127.0.0.1:" + std::to_string(helper_port_)).Set("token", helper_token_) : Json());
+      if (!ready_version_.empty()) TellDesk("update", Json::Object().Set("version", ready_version_));
+      break;
+    case Call::kNotify:
+      if (notices_.Tell(call.text, call.count, away_)) Notice(call.text);
+      break;
+    case Call::kUnsaved: unsaved_ = call.names; if (asking_) Refresh(); break;
+    case Call::kKeepOffline: offline_.Keep(std::move(call.inbox), std::move(call.tasks), GetTickCount64()); break;
+    case Call::kSignedOut: SignedOut(); break;
+    case Call::kRestart: if (!ready_version_.empty()) Quit(true, true); break;
+    default: Log("bridge: a call was refused");
+  }
+}
+
+void App::SignedOut() {
+  offline_.Clear();
+  notices_.Clear();
+  unsaved_.clear();
+  ask_id_.clear();
+  if (node_) node_->Send(Json::Object().Set("t", "signed_out"));
+  Refresh();
+}
+
+void App::Act(const std::string& action) {
+  if (action == "sign_in") LoadDesk();
+  else if (action == "bluetooth_settings") OpenBluetoothSettings();
+  else if (action == "update_now" || action == "retry") Update(false);
+  else if (action == "close") End();
+  else if (action == "allow" || action == "decline") {
+    if (node_ && !ask_id_.empty()) node_->Send(Json::Object().Set("t", "support_answer").Set("id", ask_id_).Set("allow", action == "allow"));
+    ask_id_.clear();
+    Refresh();
+  } else if (action == "end_support") {
+    if (node_) node_->Send(Json::Object().Set("t", "support_end").Set("id", on_id_));
+    on_id_.clear();
+    Refresh();
+  } else if (action == "keep_working") { asking_ = false; Refresh(); }
+  else if (action == "close_anyway") { asking_ = false; unsaved_.clear(); Quit(false, then_update_); }
+}
+
+void App::Do(View& view, KeyAction action, const Key& key, bool down) {
+  if (view.role == View::kPopup) {
+    if (action == KeyAction::kAway && view.browser) view.browser->GetHost()->CloseBrowser(false);
+    if (action != KeyAction::kHome) return;
+    SetForegroundWindow(window_);
+  }
+  if (action == KeyAction::kAway) { PutAway(); return; }
+  if (!DeskInFront()) return;
+  if (action == KeyAction::kDesk) {
+    if (down && key.code == VK_TAB) ctrl_tab_ = true;
+    if (!down) { if (!ctrl_tab_) return; ctrl_tab_ = false; }
+    RunOnDesk(DeskKeyScript(key, down));
+  } else if (action == KeyAction::kHome) {
+    // The Desk's own Home button keeps the open apps. On another page, or a Desk without the button: its address.
+    auto a = ParseAddress(desk_->browser->GetMainFrame()->GetURL().ToString());
+    if (a && a->Origin() == config_.DeskOrigin() && desk_->ready)
+      RunOnDesk("(()=>{const h=document.getElementById('ph-home');if(h)h.click();else location.assign(" + Json(config_.desk).Write() + ");})()");
+    else LoadDesk();
+  }
+}
+
+// ---- where the pages may go ------------------------------------------------------------------------------------------
+
+bool App::MayGo(const Move& move, const char* what) {
+  auto go = Decide(config_, move);
+  if (go == Go::kLoad) return true;
+  if (go == Go::kBlock) { Log(std::string("site: blocked in a ") + what + ", " + Place(move.address)); return false; }
+  if (GetTickCount64() - outside_at_ > 700) {
+    outside_at_ = GetTickCount64();
+    Log("site: opened outside");
+    OpenOutside(move.address);
+  }
+  return false;
+}
+
+std::wstring App::DownloadPlace(const std::wstring& suggested) {
+  auto path = DownloadTarget(DownloadsFolder(), suggested, [&](const std::wstring& p) { return given_.contains(p) || Exists(p); });
+  given_.insert(path);
+  return path;
+}
+
+void App::DownloadEnded(const std::wstring& file, bool complete) {
+  given_.erase(file);
+  if (complete) Log(MarkForeign(file) ? "download: saved" : "download: saved, without Windows' mark");
+  else Log("download: did not finish");
+}
+
+// ---- the node --------------------------------------------------------------------------------------------------------
+
+void App::StartNode() {
+  if (!node_) {
+    Node::Events e;
+    e.post = [](std::function<void()> act) { OnWindowThread(std::move(act)); };
+    e.proxy = [this](int port, const std::string& password) { UseProxy(port, password); };
+    e.helper = [this](int port, const std::string& token) {
+      helper_port_ = port;
+      helper_token_ = token;
+      TellDesk("helper", port ? Json::Object().Set("base", "http://127.0.0.1:" + std::to_string(port)).Set("token", token) : Json());
+    };
+    e.says = [this](const NodeSays& s) { NodeSaid(s); };
+    e.ended = [this](int seconds) {
+      node_connected_ = false;
+      ask_id_.clear();
+      on_id_.clear();
+      if (!lost_at_) lost_at_ = GetTickCount64();
+      Refresh();
+      OnWindowThread([] { if (g_app && !g_app->ending_ && g_app->node_) g_app->StartNode(); }, seconds * 1000);
+    };
+    node_ = std::make_unique<Node>(config_, ProgramFolder() + L"\\wc-node.exe", root_ + L"\\data\\node", std::move(e));
+  }
+  node_->Start();
+  node_->Send(Json::Object().Set("t", "window").Set("hwnd", std::to_string(reinterpret_cast<uintptr_t>(window_))).Set("visible", !away_));
+}
+
+void App::NodeSaid(const NodeSays& s) {
+  if (s.what == NodeSays::kState) {
+    bool plain = !s.code.empty() && s.code.size() <= 40 && std::all_of(s.code.begin(), s.code.end(), [](char c) { return (c >= 'a' && c <= 'z') || c == '_'; });
+    Log("node: " + s.state + (s.state != "needs_approval" && plain ? " " + s.code : ""));
+    needs_approval_ = s.state == "needs_approval";
+    approval_code_ = needs_approval_ ? s.code : "";
+    node_connected_ = s.state == "connected";
+    if (node_connected_) { lost_at_ = 0; retry_at_ = 0; }
+    else if (!lost_at_) lost_at_ = GetTickCount64();
+    if (node_connected_ && !desk_loaded_ && !desk_trying_) { if (node_open_ && !too_old_) LoadDesk(); }
+  } else if (s.what == NodeSays::kSupportAsk) {
+    if (ask_id_.empty() && on_id_.empty()) { ask_id_ = s.id; ask_name_ = s.name; if (away_) Bring(); }
+  } else if (s.what == NodeSays::kSupportStarted) {
+    if (ask_id_ == s.id) ask_id_.clear();
+    on_id_ = s.id;
+    on_name_ = s.name;
+  } else if (s.what == NodeSays::kSupportEnded) {
+    if (ask_id_ == s.id) ask_id_.clear();
+    if (on_id_ == s.id) on_id_.clear();
+  }
+  Refresh();
+}
+
+void App::UseProxy(int port, const std::string& password) {
+  std::string script;
+  {
+    std::lock_guard hold(proxy_lock_);
+    proxy_ = ProxyRule(config_.HostNames(), port, password);
+    script = proxy_.ScriptAddress();
+  }
+  node_open_ = port > 0;
+  SetProxyScript(script);
+  if (node_open_ && node_connected_ && !desk_loaded_ && !desk_trying_ && !too_old_) LoadDesk();
+}
+
+std::optional<std::string> App::ProxyAnswer(bool is_proxy, const std::string& host, int port, const std::string& realm, const std::string& scheme) {
+  std::lock_guard hold(proxy_lock_);
+  return proxy_.Answer(is_proxy, host, port, realm, scheme);
+}
+
+// ---- once a second ---------------------------------------------------------------------------------------------------
+
+void App::Tick() {
+  uint64_t now = GetTickCount64();
+  if (ending_) {
+    if (now > end_by_) { Log("window: the engine took too long to end"); CefQuitMessageLoop(); }
+    return;
+  }
+  if (away_ && !tray_) Tray(true);
+  if (!configured_) return;
+  offline_.Check(now, config_.offline_hours);
+  if (now >= files_at_) { files_at_ = now + 15 * kMinute; ReadUpdateFiles(); }
+  if (!check_at_) check_at_ = now + 2 * kMinute;
+  if (now >= check_at_) {
+    check_at_ = now + 4 * 60 * kMinute;
+    auto program = ProgramFolder() + L"\\update.exe";
+    if (Exists(program)) RunQuietly(program, L"check", [](int code) { OnWindowThread([code] {
+      Log("update: looked, " + std::to_string(code));
+      if (g_app) g_app->ReadUpdateFiles();
+    }); });
+  }
+  bool may = !config_.HasNode() || (node_connected_ && node_open_);
+  if (may && !too_old_ && !desk_loaded_ && !desk_trying_ && now >= retry_at_) LoadDesk();
+  if (sign_in_ && !bluetooth_asked_ && now >= bluetooth_at_) {
+    bluetooth_asked_ = true;
+    std::thread([] {
+      auto found = ReadBluetooth();
+      OnWindowThread([found] {
+        if (!g_app) return;
+        g_app->bluetooth_asked_ = false;
+        g_app->bluetooth_at_ = GetTickCount64() + 2000;
+        g_app->bluetooth_ = found;
+        g_app->Refresh();
+      });
+    }).detach();
+  }
+  if (desk_failed_ || lost_at_) Refresh();      // the copy may have become too old, or the wait is over
+}
+
+// ---- updates, and the end --------------------------------------------------------------------------------------------
+
+void App::ReadUpdateFiles() {
+  auto old = ReadWhole(root_ + L"\\too-old.json", 4096), ready = ReadWhole(root_ + L"\\update-ready.json", 4096);
+  bool too_old = old && IsTooOld(*old, version_, Today());
+  auto version = ready ? ReadyVersion(*ready, version_).value_or("") : "";
+  if (version != ready_version_) {
+    ready_version_ = version;
+    if (!version.empty()) TellDesk("update", Json::Object().Set("version", version));
+  }
+  if (too_old != too_old_) {
+    too_old_ = too_old;
+    Log(too_old ? "update: this version is too old" : "update: this version may go on");
+    if (too_old && desk_ && desk_->browser) { desk_loaded_ = false; desk_->ready = false; desk_->browser->GetMainFrame()->LoadURL("about:blank"); }
+    Refresh();
+  }
+}
+
+// Gets the update if need be, then lets the updater switch: it waits for this program to end and starts the new one.
+void App::Update(bool ready) {
+  if (update_state_ == "working" && !ready) return;
+  update_state_ = "working";
+  Refresh();
+  auto program = ProgramFolder() + L"\\update.exe";
+  auto failed = [] {
+    if (!g_app) return;
+    Log("update: did not work");
+    g_app->update_state_ = "failed";
+    g_app->Refresh();
+  };
+  if (!ready) {
+    RunQuietly(program, L"check", [failed](int) { OnWindowThread([failed] {
+      if (!g_app) return;
+      g_app->ReadUpdateFiles();
+      if (g_app->ready_version_.empty()) failed(); else g_app->Update(true);
+    }); });
+    return;
+  }
+  auto over = std::make_shared<bool>(false);
+  RunQuietly(program, L"apply", [failed, over](int) { OnWindowThread([failed, over] { *over = true; failed(); }); });
+  // It says no within a moment (nothing ready, a damaged file); otherwise it is waiting for us.
+  OnWindowThread([over] { if (g_app && !*over) g_app->End(); }, 2000);
+}
+
+void App::Quit(bool ask, bool update) {
+  if (ending_) return;
+  then_update_ = update;
+  if (ask && !unsaved_.empty()) {
+    asking_ = true;
+    Refresh();
+    Bring();
+    return;
+  }
+  if (update) Update(true); else End();
+}
+
+void App::End() {
+  if (ending_) return;
+  ending_ = true;
+  end_by_ = GetTickCount64() + 8000;
+  Log("window: ends");
+  offline_.Clear();
+  FlushSignIn();
+  Tray(false);
+  ShowWindow(window_, SW_HIDE);
+  node_ = nullptr;      // closes its stdin and waits for it
+  auto views = all_;
+  for (auto& v : views) if (v->browser) v->browser->GetHost()->CloseBrowser(true);
+  if (std::none_of(views.begin(), views.end(), [](auto& v) { return bool(v->browser); })) CefQuitMessageLoop();
+}
+
+void App::Gone() {
+  KillTimer(window_, 1);
+  Tray(false);
+  g_app = nullptr;
+  desk_ = page_ = bar_ = nullptr;
+  popups_.clear();
+  all_.clear();
+  DestroyWindow(window_);
+}
+
+}  // namespace wc

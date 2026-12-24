@@ -1,0 +1,276 @@
+// Unit tests of the app's rules, without CEF. Ends with 1 when any is wrong.
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <set>
+
+#include "core/core.h"
+#include "win/win.h"
+
+using namespace wc;
+
+namespace wc { Bluetooth ReadBluetooth() { return Bluetooth::kUnknown; } }
+
+static int g_done = 0, g_wrong = 0;
+#define CHECK(x) do { g_done++; if (!(x)) { g_wrong++; printf("WRONG line %d: %s\n", __LINE__, #x); } } while (0)
+
+static KeyAction R(int key, std::string_view held) {
+  return Route({key, held.find('c') != held.npos, held.find('a') != held.npos, held.find('s') != held.npos});
+}
+
+static void Keys() {
+  constexpr int kTab = 9, kUp = 0x21, kDown = 0x22, kHome = 0x24, kF4 = 0x73;
+  // The Desk's own keys.
+  for (int k : {kTab, kUp, kDown}) { CHECK(R(k, "c") == KeyAction::kDesk); CHECK(R(k, "cs") == KeyAction::kPageOnly); }
+  CHECK(R(kHome, "a") == KeyAction::kHome);
+  CHECK(R(kF4, "a") == KeyAction::kAway);
+  // The editor's own keys, plain typing and Windows' own keys stay as they are.
+  CHECK(R(kDown, "a") == KeyAction::kDefault);
+  CHECK(R(kUp, "a") == KeyAction::kDefault);
+  for (int k : {kTab, kHome, kDown, int('N'), 0x5B}) CHECK(R(k, "") == KeyAction::kDefault);
+  CHECK(R(kHome, "c") == KeyAction::kDefault);
+  CHECK(R(kTab, "a") == KeyAction::kDefault);
+  // The page's, never the browser's.
+  for (char k : std::string("NTWSHJDLOU")) CHECK(R(k, "c") == KeyAction::kPageOnly);
+  for (char k : std::string("NTWIJC")) CHECK(R(k, "cs") == KeyAction::kPageOnly);
+  for (int k : {0x7B, 0x7A, 0x70}) CHECK(R(k, "") == KeyAction::kPageOnly);
+  // Copy, paste, select all, print, find, bold, italic, undo.
+  for (char k : std::string("CVXAPFBIZY")) CHECK(R(k, "c") == KeyAction::kDefault);
+  CHECK(R('V', "cs") == KeyAction::kDefault);
+  // AltGr types characters.
+  for (int k : {int('E'), kTab, kF4, kHome}) CHECK(R(k, "ca") == KeyAction::kDefault);
+  // Every key passed on has a name.
+  for (int k = 1; k < 255; k++)
+    for (auto held : {"c", "cs", "a", "", "s"})
+      if (R(k, held) == KeyAction::kPageOnly) CHECK(NamesOf({k, false, false, false}).key != "Unidentified");
+  CHECK(DeskKeyScript({kTab, true}, true) ==
+        "document.dispatchEvent(new KeyboardEvent('keydown',{\"key\":\"Tab\",\"code\":\"Tab\",\"ctrlKey\":true,\"bubbles\":true,\"cancelable\":true}));");
+  CHECK(DeskKeyScript({0x11}, false).find("'keyup',{\"key\":\"Control\"") != std::string::npos);
+}
+
+static void NoHooks() {
+  int files = 0;
+  for (auto& f : std::filesystem::recursive_directory_iterator(std::string(WC_APP_FOLDER) + "/src")) {
+    if (!f.is_regular_file()) continue;
+    std::ifstream in(f.path(), std::ios::binary);
+    std::string text((std::istreambuf_iterator<char>(in)), {});
+    files++;
+    for (auto word : {"SetWindowsHook", "RegisterHotKey", "RegisterRawInputDevices", "GetAsyncKeyState", "remote_debugging_port", "no_sandbox"})
+      CHECK(text.find(word) == std::string::npos);
+  }
+  CHECK(files > 8);
+}
+
+static void Addresses() {
+  CHECK(ParseAddress("https://ERP.example.com:443/app?x=1#y")->Origin() == "https://erp.example.com");
+  CHECK(ParseAddress("https://a.example:444")->Origin() == "https://a.example:444");
+  CHECK(ParseAddress("https://a.example")->path == "/");
+  for (auto s : {"", "a.example", "https://", "https://u:p@a.example/", "https://a.example:0/", "https://a.example:x/", "https://a.example:70000/", "file:///C:/x",
+                 "javascript:alert(1)", "https://a b/", "https://a.example\\@b.example/", "https:/a.example/"})
+    CHECK(!ParseAddress(s));
+  CHECK(IsAppAddress("http://localhost:8080/"));
+  CHECK(!IsAppAddress("http://a.example/"));
+  CHECK(Place("https://erp.example.com/app?code=1#token=2") == "erp.example.com/app");
+  CHECK(Place("data:text/html,private") == "(other)");
+}
+
+static std::string With(const char* more) { return std::string("{\"desk\":\"https://erp.example.com/app\"") + more + "}"; }
+
+static void Settings() {
+  std::string why;
+  std::ifstream in(std::string(WC_APP_FOLDER) + "/config.example.json", std::ios::binary);
+  auto example = ParseConfig(std::string((std::istreambuf_iterator<char>(in)), {}), why);
+  CHECK(example && example->HasNode() && example->offline_hours == 12 && example->support_admins.size() == 1 && example->HostNames().size() == 2);
+  auto c = ParseConfig(With(",\"update_url\":\"https://x.example\""), why);     // the updater's own settings are in the same file
+  CHECK(c && !c->HasNode() && c->offline_hours == 12 && c->sites == std::vector<std::string>{"https://erp.example.com"});
+  CHECK(ParseConfig("\xEF\xBB\xBF" + With(""), why));
+  for (auto s : {"", "not json", "[]", "{}", "{\"desk\":5}", "{\"desk\":\"http://private.example\"}", "{\"desk\":\"https://user:pw@erp.example.com\"}"}) {
+    why.clear();
+    CHECK(!ParseConfig(s, why));
+    CHECK(!why.empty() && why.find("private") == why.npos);
+  }
+  for (auto s : {",\"sites\":[\"https://a.example/x\"]", ",\"sites\":[\"http://a.example\"]", ",\"sites\":[null]", ",\"sites\":\"https://a.example\"", ",\"offline_hours\":13",
+                 ",\"offline_hours\":-1", ",\"offline_hours\":\"12\"", ",\"offline_hours\":1.5", ",\"support_consent_seconds\":9", ",\"support_session_minutes\":481", ",\"support_admins\":\"x\"", ",\"hosts\":[\"a.example:443=100.64.0.1:443\"]",
+                 ",\"control_url\":\"https://net.example.com\"", ",\"control_url\":\"http://net.example.com\",\"hosts\":[\"a.example:443=100.64.0.1:443\"]",
+                 ",\"desk\":\"https://b.example\""})
+    CHECK(!ParseConfig(With(s), why));
+  struct { const char* entry; bool good; } hosts[] = {
+      {"ERP.example.com:443=100.64.0.1:443", true}, {"erp.example.com=100.64.0.1:443", false}, {"erp.example.com", false}, {"erp.example.com:443=192.0.2.1:443", false},
+      {"erp.example.com:443=100.64.0.1", false}, {"erp.example.com:0=100.64.0.1:443", false}, {"erp.example.com:443=other.example.com:443", false},
+      {"a b:443=100.64.0.1:443", false}, {"erp.example.com:443=100.128.0.1:443", false}, {"erp.example.com:443=100.64.0.01:443", false},
+      {"erp.example.com:443=100.64.0.1.1:443", false}, {"other.example.com:443=100.64.0.1:443", false}};      // the last: not the Desk
+  auto node = [&](const std::string& entry, const char* approval) {
+    return ParseConfig(With((",\"control_url\":\"https://net.example.com\",\"approval_url\":\"" + std::string(approval) + "\",\"hosts\":[\"" + entry + "\"]").c_str()), why).has_value();
+  };
+  for (auto& h : hosts) CHECK(node(h.entry, "https://erp.example.com/announce") == h.good);
+  for (auto approval : {"", "https://other.example.com/announce", "http://erp.example.com/announce"}) CHECK(!node(hosts[0].entry, approval));
+}
+
+static void Sites() {
+  std::string why;
+  auto c = *ParseConfig(With(",\"sites\":[\"https://sso.example.com\"]"), why);
+  auto go = [&](const char* a, bool frame, bool click, bool redirect) { return Decide(c, {a, frame, click, redirect}); };
+  CHECK(go("https://erp.example.com/x?y", false, false, false) == Go::kLoad);
+  CHECK(go("https://sso.example.com/", true, false, true) == Go::kLoad);
+  CHECK(go("blob:https://erp.example.com/1", false, false, false) == Go::kLoad);
+  CHECK(go("about:blank", false, false, false) == Go::kLoad);
+  CHECK(go("https://out.example/", false, true, false) == Go::kOutside);
+  CHECK(go("http://out.example/", true, true, false) == Go::kOutside);
+  CHECK(go("https://out.example/", false, false, false) == Go::kBlock);     // no click
+  CHECK(go("https://out.example/", false, true, true) == Go::kBlock);       // the server sent it on
+  for (auto s : {"http://erp.example.com/", "https://erp.example.com:444/", "https://erp.example.com.evil.example/", "https://erp.example.com@evil.example/"})
+    CHECK(go(s, false, false, false) == Go::kBlock);
+  for (auto s : {"file:///C:/x", "chrome://settings", "data:text/html,x", "javascript:1", "ms-settings:x", "http://127.0.0.1:9/", "https://wc.invalid/start.html",
+                 "blob:https://out.example/1", "chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/index.html", "devtools://devtools/x"})
+    CHECK(go(s, false, true, false) == Go::kBlock);
+}
+
+static void Proxy() {
+  ProxyRule rule({"erp.example.com"}, 50000, "pw"), closed({"erp.example.com"}, 0, "");
+  CHECK(rule.Script().find("PROXY 127.0.0.1:50000'") != std::string::npos);
+  CHECK(rule.Script().find("PROXY 127.0.0.1:50000;") == std::string::npos);     // no "or else directly"
+  CHECK(rule.Script().find("pw") == std::string::npos);
+  CHECK(closed.Script().find("PROXY 127.0.0.1:9'") != std::string::npos);
+  CHECK(rule.Covers("ERP.example.com.") && !rule.Covers("example.com"));
+  CHECK(rule.Answer(true, "127.0.0.1", 50000, "wc", "Basic") == "pw");
+  CHECK(!rule.Answer(false, "127.0.0.1", 50000, "wc", "basic"));
+  CHECK(!rule.Answer(true, "192.0.2.1", 50000, "wc", "basic"));
+  CHECK(!rule.Answer(true, "127.0.0.1", 50001, "wc", "basic"));
+  CHECK(!rule.Answer(true, "127.0.0.1", 50000, "other", "basic"));
+  CHECK(!rule.Answer(true, "127.0.0.1", 50000, "wc", "digest"));
+  CHECK(!closed.Answer(true, "127.0.0.1", 0, "wc", "basic"));
+  for (int i = 0; i < 1000; i++) { CHECK(rule.Answer(true, "127.0.0.1", 50000, "wc", "basic")); rule.Accepted(); }
+  bool stopped = false;
+  for (int i = 0; i < 1000; i++) stopped |= !rule.Answer(true, "127.0.0.1", 50000, "wc", "basic");
+  CHECK(stopped);
+  CHECK(Base64("a") == "YQ==" && Base64("ab") == "YWI=" && Base64("abc") == "YWJj");
+}
+
+static void NodeLines() {
+  Config c;
+  c.control_url = "https://net.example.com";
+  c.hosts = {"erp.example.com:443=100.64.0.1:443"};
+  auto line = NodeHello(c, {"p", "h", "C:\\s", "PC \"1\"\n", "C:\\d"});
+  CHECK(line.find('\n') == line.npos);
+  std::set<std::string> names;
+  auto sent = Json::Read(line);
+  for (auto& [n, v] : sent->object) names.insert(n);
+  CHECK((names == std::set<std::string>{"t", "v", "proxy_password", "helper_token", "control_url", "state_dir", "hosts", "device_name", "downloads_dir", "approval_url",
+                                         "support_admins", "support_consent_seconds", "support_session_minutes"}));
+  auto p = ParseNodeLine("{\"t\":\"ports\",\"proxy\":51234,\"helper\":51235}");
+  CHECK(p.what == NodeSays::kPorts && p.proxy == 51234 && p.helper == 51235);
+  for (auto s : {"{\"t\":\"ports\",\"proxy\":80}", "{\"t\":\"ports\",\"proxy\":\"51234\"}", "{\"t\":\"ports\",\"proxy\":70000}", "[1]", "nonsense", "", "{\"t\":\"new\"}",
+                 "{\"t\":\"state\",\"state\":\"odd\"}", "{\"t\":\"support_ask\",\"name\":\"x\"}"})
+    CHECK(ParseNodeLine(s).what == NodeSays::kOther);
+  auto s = ParseNodeLine("{\"t\":\"state\",\"state\":\"needs_approval\",\"code\":\"AB12\"}");
+  CHECK(s.what == NodeSays::kState && s.code == "AB12");
+  CHECK(RestartPause(0) == 1 && RestartPause(3) == 15 && RestartPause(99) == 60);
+}
+
+static void Calls() {
+  auto what = [](const char* n, const char* a) { return ParseDeskCall(n, a).what; };
+  auto n = ParseDeskCall("notify", "[\"mail\",3]");
+  CHECK(n.what == Call::kNotify && n.text == "mail" && n.count == 3);
+  for (auto a : {"[\"mail\",-1]", "[\"mail\",\"3\"]", "[\"mail\",1.5]", "[\"mail\"]", "[\"other\",1]", "[1,1]", "{}", "x", "[\"mail\",1,1]"}) CHECK(what("notify", a) == Call::kBad);
+  CHECK(ParseDeskCall("unsaved", "[[\"Mail\",\"\"]]").names == std::vector<std::string>{"Mail"});
+  CHECK(what("unsaved", "[\"Mail\"]") == Call::kBad);
+  CHECK(what("unsaved", "[[1]]") == Call::kBad);
+  auto k = ParseDeskCall("keepOffline", "[[{\"title\":\"a\",\"detail\":\"b\"}],[{\"title\":\"c\"}]]");
+  CHECK(k.what == Call::kKeepOffline && k.inbox.size() == 1 && k.tasks[0].title == "c");
+  CHECK(what("keepOffline", "[[{\"detail\":\"b\"}],[]]") == Call::kBad);
+  CHECK(what("keepOffline", "[[]]") == Call::kBad);
+  auto lines = [](size_t n, const std::string& title) {
+    Json list = Json::Array();
+    for (size_t i = 0; i < n; i++) { Json line = Json::Object(); line.Set("title", title); list.array.push_back(line); }
+    return ParseDeskCall("keepOffline", "[" + list.Write() + ",[]]").what;
+  };
+  std::string euros;
+  for (int i = 0; i < 200; i++) euros += "\xE2\x82\xAC";
+  CHECK(lines(50, euros) == Call::kKeepOffline);
+  CHECK(lines(51, "a") == Call::kBad);
+  CHECK(lines(1, euros + "a") == Call::kBad);
+  CHECK(lines(0, "") == Call::kKeepOffline);
+  CHECK(what("signedOut", "[]") == Call::kSignedOut);
+  CHECK(what("run", "[]") == Call::kBad);
+  CHECK(ParseDeskCall("unsaved", std::string(kCallMost + 1, ' ')).what == Call::kBad);
+
+  CHECK(ParsePageCall("support-ask", "act", "[\"allow\"]").text == "allow");
+  CHECK(ParsePageCall("start", "act", "[\"allow\"]").what == Call::kBad);        // only what the page in front can say
+  CHECK(ParsePageCall("unsaved", "act", "[\"keep_working close_anyway\"]").what == Call::kBad);
+  CHECK(ParsePageCall("start", "hello", "[]").what == Call::kHello);
+  CHECK(PageFileType("start.html") == "text/html");
+  for (auto f : {"", ".html", "../config.json", "config.json", "a/b.html", "A.html", "a.html/", "a..html", "README.md"}) CHECK(PageFileType(f).empty());
+
+  Notices t;
+  CHECK(!t.Tell("mail", 2, false));
+  CHECK(!t.Tell("mail", 2, true));
+  CHECK(t.Tell("mail", 3, true));
+  CHECK(!t.Tell("mail", 1, true));
+  CHECK(t.Tell("task", 1, true));
+  CHECK(!t.Tell("chat", 0, true));
+  for (auto kind : {"approval", "mail", "chat", "task"}) CHECK(NoticeText(kind));
+}
+
+static void Offline() {
+  constexpr uint64_t kHour = 3600 * 1000;
+  OfflineCopy o;
+  o.Keep({{"a", "b"}}, {}, 5);
+  o.Check(5 + 12 * kHour - 1, 12);
+  CHECK(!o.empty() && o.Items().Write() == "{\"inbox\":[{\"title\":\"a\",\"detail\":\"b\"}],\"tasks\":[]}");
+  o.Check(5 + 12 * kHour, 12);
+  CHECK(o.empty());
+  o.Keep({{"a", ""}}, {}, 5);
+  o.Check(5, 0);
+  CHECK(o.empty());
+}
+
+static void Files() {
+  auto none = [](const std::wstring&) { return false; };
+  struct { const wchar_t *given, *want; } names[] = {
+      {L"invoice.pdf", L"invoice.pdf"}, {L"..\\..\\evil.exe", L"evil.exe"}, {L"../../evil.exe", L"evil.exe"}, {L"C:\\Windows\\x.dll", L"x.dll"}, {L"a:b?.txt", L"a_b_.txt"},
+      {L"NUL.txt", L"_NUL.txt"}, {L"com1", L"_com1"}, {L"name.txt. . ", L"name.txt"}, {L"..", L"download"}, {L"", L"download"}, {L"a\x202Egpj.exe", L"a_gpj.exe"}};
+  for (auto& n : names) CHECK(DownloadTarget(L"C:\\d", n.given, none) == std::wstring(L"C:\\d\\") + n.want);
+  std::set<std::wstring> taken{L"C:\\d\\a.pdf", L"C:\\d\\a (1).pdf"};
+  CHECK(DownloadTarget(L"C:\\d", L"a.pdf", [&](auto& p) { return taken.contains(p); }) == L"C:\\d\\a (2).pdf");
+  CHECK(DownloadTarget(L"C:\\d", std::wstring(500, L'x') + L".pdf", none).size() < 140);
+
+  auto file = std::filesystem::temp_directory_path() / "wc-unit-mark.txt";
+  std::ofstream(file) << "a,b";
+  CHECK(MarkForeign(file.wstring()));
+  CHECK(ReadWhole(file.wstring(), 100) == "a,b");
+  CHECK(ReadWhole(file.wstring() + L":Zone.Identifier", 100)->find("ZoneId=3") != std::string::npos);
+  CHECK(!ReadWhole(file.wstring(), 2));
+  std::filesystem::remove(file);
+  CHECK(RandomHex(32).size() == 64 && RandomHex(32) != RandomHex(32));
+}
+
+static void Versions() {
+  CHECK(CompareVersions("0.10", "0.9") > 0);
+  CHECK(CompareVersions("v1.0", "1.0.0") == 0);
+  CHECK(CompareVersions("1.2.3", "1.3") < 0);
+  const char* old = "{\"version\":\"0.3.0\",\"after\":\"2026-12-24\"}";
+  CHECK(IsTooOld(old, "0.2.9", "2026-12-25"));
+  CHECK(!IsTooOld(old, "0.2.9", "2026-12-24"));
+  CHECK(!IsTooOld(old, "0.3.0", "2027-01-01"));
+  CHECK(!IsTooOld("{\"version\":\"9\"}", "0.1", "2027-01-01"));
+  CHECK(!IsTooOld("x", "0.1", "2027-01-01"));
+  CHECK(ReadyVersion("{\"version\":\"0.3.0\"}", "0.2.0") == "0.3.0");
+  CHECK(!ReadyVersion("{\"version\":\"0.2.0\"}", "0.2.0"));
+  CHECK(!ReadyVersion("{\"version\":\"<b>9\"}", "0.2.0"));
+}
+
+static void JsonText() {
+  for (auto s : {"{\"a\":1,\"a\":2}", "[1,]", "{a:1}", "[01]", "\"\\x\"", "[1] 2", "\"\n\"", "nul", "[1"}) CHECK(!Json::Read(s));
+  CHECK(!Json::Read(std::string(40, '[') + std::string(40, ']')));
+  CHECK(Json::Read("\"\\u20ac\\ud83d\\ude00\"")->string == "\xE2\x82\xAC\xF0\x9F\x98\x80");
+  auto text = Json("</script>\"\\\n").Write();
+  CHECK(Json::Read(text)->string == "</script>\"\\\n");
+}
+
+int main() {
+  setvbuf(stdout, nullptr, _IONBF, 0);
+  Keys(); NoHooks(); Addresses(); Settings(); Sites(); Proxy(); NodeLines(); Calls(); Offline(); Files(); Versions(); JsonText();
+  printf("%d checks, %d wrong\n", g_done, g_wrong);
+  return g_wrong != 0;
+}
