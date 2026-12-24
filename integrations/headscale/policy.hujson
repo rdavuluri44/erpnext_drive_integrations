@@ -16,7 +16,8 @@
     "tag:builddev": ["group:admins"],
     "tag:signin-gate": ["group:admins"],
     "tag:admin-builder": ["group:admins"],
-    "tag:builder": ["group:admins"]
+    "tag:builder": ["group:admins"],
+    "tag:desktopclient": ["group:admins"]
   },
   "acls": [
     // Administrators signed in through the sign-in service (group:admins; names from the profile) reach every node
@@ -52,6 +53,10 @@
     // The build VMs themselves (P279): each joins as its own machine (tag:builder, from the single-use key the admin
     // makes for it; never the thin client's identity). Only the admin's build machines reach their SSH; a build VM
     // reaches no node (it has no rule as a source), so a VM is never a way into the private network.
-    {"action": "accept", "src": ["tag:admin-builder"], "dst": ["tag:builder:22"]}
+    {"action": "accept", "src": ["tag:admin-builder"], "dst": ["tag:builder:22"]},
+    // The Windows client (P198, step 0, a trial): its own node, one per Windows user, reaches the ERP only, on 443, as
+    // the phones. It has no rule to the sign-in gate, so "thin client only" stays (owner, 24 December 2026), nor to a
+    // thin client, an admin device, another server or another Windows client; and only administrators (above) reach it.
+    {"action": "accept", "src": ["tag:desktopclient"], "dst": ["tag:erp:443"]}
   ]
 }
