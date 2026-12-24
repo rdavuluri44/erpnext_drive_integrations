@@ -1236,7 +1236,8 @@
         "tests/test_restore_boundaries.py",
         "tests/test_snapshot_archive.py",
         "tests/test_backup_to_snapshot.py",
-        "tests/test_cripple_snapshot.py"
+        "tests/test_cripple_snapshot.py",
+        "tests/test_settings_defaults.py"
       ],
       "depends_on": [
         "deployment",
@@ -1249,7 +1250,8 @@
         "tests/test_test_oauth_clients.py",
         "tests/test_refresh_boundary.py",
         "tests/test_restore_boundaries.py",
-        "tests/test_snapshot_archive.py"
+        "tests/test_snapshot_archive.py",
+        "tests/test_settings_defaults.py"
       ],
       "upstream": []
     },
