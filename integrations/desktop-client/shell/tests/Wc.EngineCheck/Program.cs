@@ -62,6 +62,8 @@ static class Program
         Report("Chrome style", CefSharpSettings.RuntimeStyle == CefRuntimeStyle.Chrome);
         Report("remote debugging is off", !File.Exists(Path.Combine(dir, "data", "profile", "DevToolsActivePort"))
             && !(await Children()).Contains("--remote-debugging-port"));
+        var programs = (await Children()).Split('\n').Where(l => l.Contains("--type=")).ToList();
+        Report("the engine's helper processes are our own program", programs.Count > 1 && programs.All(l => l.Contains(Environment.ProcessPath!, StringComparison.OrdinalIgnoreCase)), programs.Count);
         Note("child processes run with --no-sandbox", (await Children()).Contains("--no-sandbox"));
         foreach (var f in new[] { "isUserVerifyingPlatformAuthenticatorAvailable", "isConditionalMediationAvailable" })
             Note(f, await Js($"PublicKeyCredential.{f}()"));
