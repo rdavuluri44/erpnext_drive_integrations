@@ -62,7 +62,8 @@ class Clock:
 
 class Settings(unittest.TestCase):
     def test_default_in_one_place_and_range(self):
-        # the group also holds the Windows jobs' idle time (owner, 21 December 2026; tests/test_thinclient_winjob.py)
+        # the group also holds the Windows jobs' idle time: unused since 23 December 2026 (Windows jobs removed), still
+        # accepted so signed settings that name it are not refused
         self.assertEqual(tcsettings.DEFAULTS['update'], {'remind_hours': 4, 'windows_job_idle_minutes': 0})
         self.assertEqual(tc.DEFAULTS['update'], {'remind_hours': 4, 'windows_job_idle_minutes': 0})
         self.assertEqual(tcsettings.LIMITS['update.remind_hours'], (1, 24))

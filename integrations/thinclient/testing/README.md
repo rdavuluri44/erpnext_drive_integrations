@@ -96,16 +96,15 @@ menu, Down and Enter start no thin client), no placeholder TLS key in the runnin
 disk, its own, and the report lists the other as blocked mass storage), installing next to Windows (`installfull`),
 the BIOS install title, erase and its heading, the second ERASE answered wrongly, the installer's texts, the office
 desktop through GRUB (`grub`), the own-device step (`owndev`), the release state (`addon-off`: the same test
-stick with the add-on taken off must refuse the test-signed list, start nothing and open no test shell), desks next
+stick with the add-on taken off must refuse the test-signed list, start nothing and open no test shell), one desk next
 to Windows (`desk-windows`: a UEFI PC with 8 GB (`TC_DESKWIN_MEMORY_MB`), 4 processors and graphics with two outputs;
 install next to stand-in Windows, then start the installed thin client from its own disk through systemd-boot with
-TC_DATA as XBOOTLDR; result lines for the start and for what `thinclient-host` decided about desks, host or native and
-why), the desk cases, the multi-desk PC (8 GB) and the Windows 11 PC with BitLocker. The desk cases (`TC_DESKCASE`, the
+TC_DATA as XBOOTLDR; result lines for the start and that `thinclient-host` runs one desk there, native with "next to
+Windows: one desk", since desks next to Windows were removed on 23 December 2026), the desk cases, the multi-desk PC (8 GB) and the Windows 11 PC with BitLocker. The desk cases (`TC_DESKCASE`, the
 private case script run in a chroot of the image) and the Windows PC (`TC_WINDOWS_CMD`) run from the settings; without
 them they FAIL, naming the setting (see "No silent skips"). The multi-desk PC (`hpc`) runs `TC_HPC_CMD` when it is given;
 without it, the built-in full-size PC: only the thin client, UEFI, 8 GB (`TC_DESKWIN_MEMORY_MB`), 4 processors, two
-outputs, started from its own disk with this version installed, with the same start, host-or-native and desks-up lines
-as `desk-windows` (desks three virtual-PC levels deep are "not run" here and checked on a real PC).
+outputs, started from its own disk with this version installed, with a start line and the host-or-native and desks-up lines (desks three virtual-PC levels deep are "not run" here and checked on a real PC).
 
 The nightly runner (`tc-nightly.sh`) builds `TC_NIGHTLY_REF` with a fresh base and runs the full round on it.
 

@@ -15414,3 +15414,65 @@ check themselves in keep their existing workflows.
 - **Where:** `mobile-native` `ServerChatScreen.kt` (`ServerChatScreen`), `ServerMailScreen.kt` (`ServerMailScreen`);
   guide `docs/guides/phone-app.md`; tests `chatIsHiddenAtOnceWhenTheLimitEnds...` in `ChatLinkTest`,
   `mailIsHiddenAtOnceWhenTheLimitEnds...` in `ServerMailScreenTest`. AI-assisted by Claude Code.
+
+### Thin clients: Windows jobs, desks and the build VM next to Windows removed from the image (24 December 2026)
+
+- **Decided:** the owner, 23 December 2026: "our focus changed now. we focus on windows app rather than TC installed
+  alongside windows. so its either a lone_TC or a windows client (WC) / so we can safely drop (archive) / i) install
+  scripts which involve autobooting into windows and coming back to TC / ii) installing buildvm alongside windows /
+  however, lets continue to have what we built.. having TC alongside windows in less complicated way for the sake of
+  it"; "ok" to dropping desks next to Windows too; then "go". Built from 24 December 2026 ("can you start building
+  tc?"). It carries out the entry "Thin clients: a PC is a thin client alone or a Windows PC with our Windows client"
+  in the image; the screens as agreed on 24 December 2026 (no new text).
+- **Removed:** the Windows jobs (`thinclient-winjob`, its service and timer, `tcwinjob.py`, the job part of
+  `windows/boot-guard.ps1`; entry of 21 December 2026, replaced); the desks next to Windows (the installer's question
+  and room, the stick's "Set up desks on this PC" and "Making room for desks…", the desks' system in memory; entries of
+  20 to 22 December 2026, replaced); the build VM next to Windows (the installer's question and room, the mark
+  `build-vm` on TC_DATA; entry of 21 December 2026, replaced). The code as it was is at the tag
+  `archive/tc-next-to-windows-20261223`.
+- **Kept:** the thin client next to Windows: its start list, updates, the vault and the P305 start-order guard in
+  `boot-guard.ps1`. A PC next to Windows runs one desk; the build VM is not offered there. A PC that already has
+  `TC_DESKS` or `TC_BUILD` keeps them as they are and shows nothing; Remove still deletes them and grows C: back.
+  Nothing changes on a PC that runs the thin client alone.
+- **Settings:** `update.windows_job_idle_minutes` and `host.desk_room_margin_mb` are no longer read but still accepted,
+  because a signed file with an unknown key is refused whole.
+- **Where:** guide `docs/guides/thin-clients.md`, section 27 (and the replaced sections 14, 18.4, 21.2 and 26);
+  SOP `docs/sop/thin-client-image.md` ("A Windows job given up", replaced); `integrations/thinclient/README.md`;
+  code `windows/install-thinclient.ps1`, `windows/boot-guard.ps1`, `tchost.py` (`decide`), `thinclient-host`,
+  `tcbuildvm.py`, `thinclient-buildvm`, `thinclient-menu`, `customize.sh`, `thinclient-support-report`; tests
+  `tests/test_thinclient_desks_windows.py`, `tests/test_thinclient_desktop.py`, `tests/test_thinclient_buildvm.py`,
+  `tests/test_thinclient_host.py`, `tests/test_thinclient_menu.py`. AI-assisted by Claude Code.
+
+### Thin clients: four faults found on 23 December 2026 fixed (24 December 2026)
+
+- **Decided:** the owner, 23 December 2026: "go" to putting the first three on the next thin-client update list, and
+  "go" to the support report fix; built from 24 December 2026. No screen changes (the update's screens table, part 7).
+- **A settings change no longer restarts the desks.** A signed settings change that touched the kiosk ended desk 1 on a
+  PC with desks. The kiosk group now uses `systemctl --no-block try-restart`, so a kiosk that was stopped (on a PC with
+  desks, once they are ready) is not started again, and starting it no longer hangs up the host screen's terminal.
+  The cause is from the code and systemd's source, not checked on the PC.
+- **The Desk bar's items on a desk's first start.** The consent extension asks for `tc-info` again until it has an
+  answer (1 s, 2 s, 4 s, ... at most 15 s apart; again when 10 s pass without an answer); its background answers
+  "ask again" while it has no helper port or Desk address yet, and "not the Desk" only to other pages. Cause: a guess,
+  not checked.
+- **The power notice's bar** (`tcpower-bar`) ends quietly when swaybar goes away (a kiosk restart) instead of a
+  traceback.
+- **`tc-diag` without sections** no longer stops at `usb` (its title was missing: `KeyError`).
+- **Where:** guide `docs/guides/thin-clients.md`, sections 9, 13, 14.2 and 18.12 (`tc-info`); SOP
+  `docs/sop/thin-client-look-inside.md`; code `thinclient-settings` (`RESTART`), `consent-extension/content.js`,
+  `consent-extension/background.js`, `tcpower-bar` (`run`), `tc-diag`; tests `tests/test_thinclient_settings.py`,
+  `tests/test_thinclient_desk_info_retry.py`, `tests/test_thinclient_power.py`, `tests/test_thinclient_admin_ssh.py`.
+  AI-assisted by Claude Code.
+
+### Thin clients: the support report names the sound and camera devices and their drivers (24 December 2026)
+
+- **Decided:** the owner, 22 December 2026: "go as recommended", for a later update; built from 24 December 2026. For
+  support only: nothing is shown on the PC's screen.
+- **What:** the support report's section "Sound and camera devices (whether a driver took each)" and `tc-diag media`
+  list each sound and camera device on the PCI and USB buses (by class: PCI audio and video classes, USB audio and video
+  interfaces), its vendor and product ID, the driver that took it or "(none)", the sound cards and cameras the kernel
+  made, a one-line summary, and the kernel's sound and camera lines. Read from sysfs; no serial number is read.
+- **Where:** guide `docs/guides/thin-clients.md`, section 13; SOP `docs/sop/thin-client-image.md` ("Sound and camera
+  devices in the support report"); code `rootfs/usr/local/lib/thinclient/tcmedia.py`, `thinclient-support-report`
+  (`media_devices`), `tc-diag` (`section_media`); tests `tests/test_thinclient_media.py`,
+  `tests/test_thinclient_admin_ssh.py`. AI-assisted by Claude Code.

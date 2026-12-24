@@ -16,8 +16,6 @@
                                  desk at a time, tcbt.py), shows the agreed texts, keeps the PC's own host settings for the next start,
                                  powers the PC off when every desk has gone to sleep
   thinclient-host desk N         thinclient-desk@N.service: desk N's own disk (made once), then QEMU
-  thinclient-host desk-system    next to Windows (by hand; the host service does it before a desk starts): the desks' system, a
-                                 read-only copy of the running system in memory, made once per start (desk_system)
   thinclient-host desk-stop N    desk N shuts down cleanly (ACPI power button), at most 60 seconds
   thinclient-host desk-ended N   after desk N ended: a desk that failed at once with 3D graphics starts without next time
   thinclient-host bar N WIDTH    desk N's bar on the host screen (sway's status command): the agreed text, if any
@@ -39,8 +37,6 @@
 Nothing here writes to a person's screen except the agreed texts (tchost.TEXT_*). Written with AI assistance (Claude
 Code).
 """
-import fcntl
-import hashlib
 import json
 import os
 import pwd
@@ -51,7 +47,6 @@ import socket
 import struct
 import subprocess
 import sys
-import threading
 import time
 
 sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient'))
@@ -130,9 +125,9 @@ def disk_internal(disk):
 
 def facts():
     line = tchost.cmdline()
-    # Next to Windows the running system is in memory (toram): the PC's disk is the one that holds TC_DATA
+    # Next to Windows the PC runs one desk (tchost.decide; owner, 23 December 2026): its disk is not looked for.
     desktop = tchost.cmdline_value(line, 'tc_route') == 'desktop'
-    disk = tchost.desktop_disk(line) if desktop else tcown.own_disk()
+    disk = '' if desktop else tcown.own_disk()
     cfg_path = os.path.join(tchost.DESKS_MOUNT, SETTINGS_KEPT)
     out = {'line': line, 'own_disk': disk, 'internal': disk_internal(disk),
            'desktop': desktop,
@@ -263,14 +258,11 @@ def cmd_mode():
                     # desk 1 alone because of the memory: a monitor on another port gets TEXT_NO_SECOND_DESK
                     memory_held=desks < tchost.desk_count(cfg, f['monitors']),
                     # What the PC already holds comes off first (owner, 21 December 2026: the split counts what the
-                    # PC really uses): its shared memory now (the running system in memory, next to Windows) and,
-                    # next to Windows, the desks' system copy it is still to make.
-                    desk_memory_mb=tchost.desk_memory(
-                        cfg, f['mem_mb'], desks,
-                        f['shared_mb'] + (tchost.DESK_SYSTEM_RESERVE_MB if f['desktop'] else 0)),
+                    # PC really uses): its shared memory now.
+                    desk_memory_mb=tchost.desk_memory(cfg, f['mem_mb'], desks, f['shared_mb']),
                     # LocalSend for desks (P326 with P281): the PC's port for each desk, read by thinclient-localsend
                     localsend_ports=tchost.localsend_ports(cfg, desks),
-                    desktop=f['desktop'], threads=tchost.threads(),
+                    threads=tchost.threads(),
                     # the PC's own approval was done at an earlier start (its node joined): the host screen starts at
                     # once; otherwise monitor 1 shows the PC's own page first ("This PC")
                     joined_before=os.path.exists(os.path.join(tchost.DESKS_MOUNT, tchost.JOINED_MARK)))
@@ -391,18 +383,8 @@ def cmd_desk(desk):
     for name in ('agent', 'qmp', 'bt'):
         if os.path.exists(paths[name]):
             os.unlink(paths[name])
-    kernel, initrd, cache = os.path.join(tchost.MEDIUM, 'vmlinuz'), os.path.join(tchost.MEDIUM, 'initrd.img'), 'none'
-    if info.get('desktop'):
-        # made by the host service before it starts this unit (Host.system_ready, in the PC's own mount namespace,
-        # so every desk uses the one copy)
-        folder = tchost.DESK_SYSTEM_DIR
-        if not tchost.read_json(os.path.join(folder, tchost.DESK_SYSTEM_READY), None):
-            log(f'desk {desk}: the desks\' system is not ready in memory')
-            return 1
-        slot = os.path.join(folder, tchost.DESK_SYSTEM_IMAGE)
-        kernel, initrd, cache = os.path.join(folder, 'vmlinuz'), os.path.join(folder, 'initrd.img'), 'writeback'
-    else:
-        slot = tcown.mount_source(tchost.MEDIUM)
+    kernel, initrd = os.path.join(tchost.MEDIUM, 'vmlinuz'), os.path.join(tchost.MEDIUM, 'initrd.img')
+    slot = tcown.mount_source(tchost.MEDIUM)
     if not slot:
         log('the running slot is not known')
         return 1
@@ -414,7 +396,7 @@ def cmd_desk(desk):
     secret = open(os.path.join(tchost.DESKS_MOUNT, SECRET), 'rb').read()
     cmd = tchost.qemu_command(
         desk, mem_mb=info['desk_memory_mb'], cpus=tchost.desk_cpus(info.get('threads', 2), desk), slot_device=slot,
-        kernel=kernel, initrd=initrd, system_cache=cache,
+        kernel=kernel, initrd=initrd,
         line=tchost.desk_cmdline(tchost.cmdline(), desk, gl, info.get('desks', 2), tcshort.running()),
         disk=paths['disk'],
         ids=tchost.desk_ids(secret, desk),
@@ -434,94 +416,6 @@ def cmd_desk(desk):
     log(f"desk {desk}: starting ({info['desk_memory_mb']} MiB, 3D graphics {'on' if gl else 'off'}"
         + (f", the PC's own touchpad {', '.join(touchpads)}" if touchpads else '') + ')')
     os.execve(cmd[0], cmd, env)
-
-
-def sha256_file(path, out=None):
-    """The file's SHA-256; with out, the bytes are copied there as they are read (one read for both)."""
-    digest = hashlib.sha256()
-    with open(path, 'rb') as source:
-        target = open(out, 'wb') if out else None
-        try:
-            for block in iter(lambda: source.read(1 << 20), b''):
-                digest.update(block)
-                if target:
-                    target.write(block)
-            if target:
-                target.flush()
-                os.fsync(target.fileno())
-        finally:
-            if target:
-                target.close()
-    return digest.hexdigest()
-
-
-def desk_system():
-    """Next to Windows (owner, 20 December 2026): the desks' system, a read-only disk image in the host's memory, made
-    once per start by the first desk that starts (the others wait on the lock and use it). From the running slot's
-    folder on TC_DATA, read through the host's own mount: the system image, checked against the slot's signed list
-    (the start-up image checked that list at this start), into live/ of a small ext4 image; the kernel and the start-up
-    image beside it. Returns the tmpfs folder. Raises when anything does not match: the desk then does not start, and
-    the host shows the agreed "could not start" text on its monitor."""
-    folder = tchost.DESK_SYSTEM_DIR
-    os.makedirs(tchost.RUN, mode=0o755, exist_ok=True)
-    with open(os.path.join(tchost.RUN, 'system.lock'), 'w') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        ready = tchost.read_json(os.path.join(folder, tchost.DESK_SYSTEM_READY), None)
-        if ready and os.path.isfile(os.path.join(folder, tchost.DESK_SYSTEM_IMAGE)):
-            return folder
-        source = tchost.desktop_slot_dir(tchost.cmdline())
-        listed = tchost.read_json(os.path.join(source, 'latest.json'), {}) if source else {}
-        want = ((listed or {}).get('files') or {}).get('filesystem.squashfs') or {}
-        squashfs = os.path.join(source, 'filesystem.squashfs') if source else ''
-        if not squashfs or not os.path.isfile(squashfs):
-            raise RuntimeError(f'the running slot\'s system image was not found ({squashfs or "no tc_slot"})')
-        size = os.path.getsize(squashfs)
-        if want.get('size') not in (None, size):
-            raise RuntimeError('the running slot\'s system image is not the size its signed list says')
-        image_mb, tmpfs_mb = tchost.desk_system_mb(size, os.path.getsize(os.path.join(source, 'vmlinuz')),
-                                                   os.path.getsize(os.path.join(source, 'initrd.img')))
-        os.makedirs(folder, mode=0o700, exist_ok=True)
-        mounted = bool(tcown.mount_source(folder))
-        if mounted:   # a copy that stopped half-way at this start: start again from an empty tmpfs
-            for name in os.listdir(folder):
-                os.unlink(os.path.join(folder, name))
-        for cmd in tchost.desk_system_commands(folder, image_mb, tmpfs_mb, mounted):
-            run(cmd, check=True)
-        for name in ('vmlinuz', 'initrd.img'):
-            sha256_file(os.path.join(source, name), os.path.join(folder, name))
-        inner = os.path.join(tchost.RUN, 'system-fill')
-        os.makedirs(inner, mode=0o700, exist_ok=True)
-        run(['mount', '-o', 'loop,nodev,nosuid,noexec', os.path.join(folder, tchost.DESK_SYSTEM_IMAGE), inner],
-            check=True)
-        try:
-            os.makedirs(os.path.join(inner, 'live'), exist_ok=True)
-            got = sha256_file(squashfs, os.path.join(inner, 'live', 'filesystem.squashfs'))
-            if want.get('sha256') and got != want['sha256']:
-                raise RuntimeError('the copy of the system image does not match its signed list')
-            if sha256_file(os.path.join(inner, 'live', 'filesystem.squashfs')) != got:
-                raise RuntimeError('the copy of the system image did not read back as written')
-        finally:
-            run(['umount', inner])
-        tchost.write_json(os.path.join(folder, tchost.DESK_SYSTEM_READY),
-                          {'version': (listed or {}).get('version', ''), 'sha256': got, 'image_mb': image_mb,
-                           'from': os.path.basename(source)})
-        log(f'the desks\' system is ready in memory ({image_mb} MiB, from {os.path.basename(source)} on TC_DATA, '
-            f'{"checked against its signed list" if want.get("sha256") else "no signed list: copy read back"})')
-        return folder
-
-
-def cmd_desk_system():
-    """thinclient-host desk-system (by hand; the host service makes it itself before a desk starts,
-    Host.system_ready): next to Windows, make the desks' system in memory once (desk_system); nothing on a whole-disk
-    PC."""
-    if not mode_info().get('desktop'):
-        return 0
-    try:
-        desk_system()
-    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
-        log(f'the desks\' system could not be prepared in memory: {exc}')
-        return 1
-    return 0
 
 
 def cmd_desk_stop(desk):
@@ -767,27 +661,7 @@ class Host:
             self.pids[desk] = pid
         return values[0], values[1]
 
-    def system_ready(self, desk):
-        """Next to Windows: the desks' system in memory, made here, in the host service (the PC's own mount
-        namespace), before a desk's unit starts. Found on the virtual PC, 20 December 2026: made by the desk unit's
-        ExecStartPre=+, the copy's tmpfs did not stay where the desk's QEMU looks for it, so each desk found "not ready",
-        made a new copy at its next try and failed three times. False (the desk is marked failed and its monitor shows
-        the agreed "could not start" text) when the copy cannot be made or does not match its signed list."""
-        if not self.info.get('desktop'):
-            return True
-        try:
-            desk_system()
-            return True
-        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
-            log(f'desk {desk}: the desks\' system could not be prepared in memory: {exc}')
-            self.failed.add(desk)
-            self.want[desk] = 'off'
-            self.set_state(desk, 'failed')
-            return False
-
     def start(self, desk):
-        if not self.system_ready(desk):
-            return
         mem = self.info.get('desk_memory_mb', 0)
         run(['systemctl', 'set-property', '--runtime', tchost.DESK_SLICE.format(desk)]
             + tchost.slice_properties(desk, mem), quiet=True)
@@ -1377,30 +1251,12 @@ class Host:
             handle.write(text + '\n')
         return text
 
-    def system_early(self, start=None):
-        """Next to Windows (desks start faster, 21 December 2026): the desks' system is copied into memory and checked
-        (desk_system) in the background from the host service's start, while the host screen starts, instead of only
-        when desk 1 starts after it. Only on a PC that is set up (its desks will start); a desk's start waits on the
-        same lock and then uses the copy. A failure is logged here; desk 1's start tries again and, failing, shows the
-        agreed "could not start" text as before. Returns whether it began."""
-        if not self.info.get('desktop') or not host_ready(self.info):
-            return False
-        (start or (lambda f: threading.Thread(target=f, name='desk-system', daemon=True).start()))(self._system_early)
-        return True
-
-    def _system_early(self):
-        try:
-            desk_system()
-        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
-            log(f'the desks\' system could not be prepared in memory early: {exc} (tried again as desk 1 starts)')
-
     def loop(self):
         uids = [u.pw_uid for u in self.uids.values()]
         run(['nft', '-f', '-'], data=tchost.firewall_rules(uids))
         for desk in range(1, self.desks + 1):
             write_state(desk, 'off')
             write_prompt(desk, '')
-        self.system_early()
         next_round = 0.0
         while True:
             if time.monotonic() >= next_round:
@@ -1518,8 +1374,6 @@ def main(argv):
         return cmd_screen_allowed()
     if cmd == 'run':
         return cmd_run()
-    if cmd == 'desk-system':
-        return cmd_desk_system()
     if cmd in ('desk', 'desk-stop', 'desk-ended') and rest and rest[0].isdigit():
         desk = int(rest[0])
         return {'desk': cmd_desk, 'desk-stop': cmd_desk_stop, 'desk-ended': cmd_desk_ended}[cmd](desk)

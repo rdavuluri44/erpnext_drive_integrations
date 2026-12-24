@@ -64,15 +64,10 @@ PC) (v1.11)", and offers at most one of:
 Neither when both have the same version. A number that cannot be told is left out (the line without its brackets);
 the new line needs the installed thin client's number, for its "done" text.
 
-Desk room (owner, 21 December 2026: "no. add this functionality to stick updates instead", then "A it is"; the texts
-agreed 22 December 2026, Table 7 and Decision 4). On a PC installed next to Windows (TC_DATA, FAT32) that can run desks
-(processor cores, memory, virtualization, graphics for two monitors; the monitors connected are not counted) but has no
-TC_DESKS and no 1 GB free for it, "Update the installed thin client from this stick" then shows "Making room for
-desks…" and makes TC_DESKS from TC_DATA's last 1 GB (tcdeskroom; Windows untouched); done, the usual end text; not
-done, "The thin client is updated. Desks could not be set up on this PC; it runs one desk. Press Enter to restart.". At
-the same version the menu offers "Set up desks on this PC" instead, which does only that step, with its own end texts
-(owner, 22 December 2026, "yes, agree all four texts"): "Done. The desks are set up at the next restart. Press Enter to
-restart." and "Desks could not be set up on this PC; it runs one desk. Press Enter to restart."
+No desk room (owner, 23 December 2026: "its either a lone_TC or a windows client (WC)"; "ok" to dropping desks next to
+Windows): the stick no longer makes room for desks on a PC installed next to Windows, and its line "Set up desks on
+this PC" is gone (it was only ever offered there; a PC that runs the thin client alone makes TC_DESKS itself, in free
+space, at its start). The code as it was is kept at the tag archive/tc-next-to-windows-20261223.
 
 Written with AI assistance (Claude Code).
 """
@@ -91,8 +86,6 @@ LIB = os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient')
 sys.path.insert(0, LIB)
 import tcfwentry  # noqa: E402
 import tcothers  # noqa: E402
-import tcdeskroom  # noqa: E402  (desk room made from TC_DATA, Table 7)
-import tchost  # noqa: E402
 import tcown  # noqa: E402
 import tcsdboot  # noqa: E402
 import tcshort  # noqa: E402  (P296 follow-up: the short numbers, v1.N)
@@ -148,15 +141,6 @@ UPDATE_STICK = 'Update this stick from the installed thin client'
 UPDATING_STICK = 'Updating this stick from the installed thin client… Don\'t remove the stick.'
 UPDATED_STICK = 'Done. This stick now has {}, the same as this PC. Press Enter to restart.'
 UPDATE_STICK_FAILED = 'The stick could not be updated. Nothing was changed. Press Enter to go back.'
-# Desk room (agreed, owner, 22 December 2026: Table 7 with "Press Enter to restart." added, and Decision 4)
-SETUP_DESKS = 'Set up desks on this PC'
-MAKING_ROOM = 'Making room for desks…'
-ROOM_FAILED = ('The thin client is updated. Desks could not be set up on this PC; it runs one desk. Press Enter to '
-               'restart.')
-# "Set up desks on this PC" (the same version) ends with its own texts (owner, 22 December 2026: "yes, agree all four
-# texts"); the update's path above keeps Table 7's.
-DESKS_DONE = 'Done. The desks are set up at the next restart. Press Enter to restart.'
-DESKS_FAILED = 'Desks could not be set up on this PC; it runs one desk. Press Enter to restart.'
 
 
 class Failed(Exception):
@@ -449,7 +433,6 @@ def facts():
         mine, theirs = stick_version(), installed_version(out['state'])
         out['newer'] = newer(mine, theirs)
         out['same'] = bool(mine and theirs and VERSION.match(mine) and mine == theirs)
-        out['room'] = room_wanted(setup) if (out['newer'] or out['same']) else False
         out['older'] = newer(theirs, mine) if VERSION.match(mine or '') else False   # the installed one is newer
         try:
             out['theirs_short'] = installed_short(setup, out['state'], table)
@@ -486,8 +469,6 @@ def lines(found):
         out.append((arrow(UPDATE, theirs, mine), ('update',)))
     elif found.get('older') and stick_takes(found):   # P296 follow-up: never both, neither when the same
         out.append((arrow(UPDATE_STICK, mine, theirs), ('update-stick',)))
-    elif found.get('same') and found.get('room'):   # Decision 4: the desk room alone, at the same version
-        out.append((SETUP_DESKS, ('desks',)))
     out += [(RESET_INSTALLED, ('tool', 'reset-installed')), (REMOVE_TC, ('tool', 'remove'))]
     out += [(REMOVE_OS.format(s['name']), ('tool', 'remove-os', s)) for s in found['others']]
     # No "Erase this PC and install the thin client only" here (owner, 20 December 2026: "just remove 2nd lane from
@@ -1014,84 +995,10 @@ def do_update(found, heading):
         wait_enter(heading, UPDATE_FAILED)
         return 'back'
     done = UPDATED_TWICE if found.get('way') == 'sealed' else UPDATED
-    if found.get('room'):
-        show(heading, MAKING_ROOM)
-        if not make_desk_room(found):
-            done = ROOM_FAILED
     wait_enter(heading, done)
     start_installed_next(found)
     subprocess.run(['systemctl', 'reboot'])
     return 0
-
-
-def do_desks(found, heading):
-    """"Set up desks on this PC" (Decision 4): only the desk room, with its own end texts (owner, 22 December 2026)."""
-    show(heading, MAKING_ROOM)
-    wait_enter(heading, DESKS_DONE if make_desk_room(found) else DESKS_FAILED)
-    start_installed_next(found)
-    subprocess.run(['systemctl', 'reboot'])
-    return 0
-
-
-# ---------- desk room (Table 7, Decision 4) ----------
-
-def can_run_desks():
-    """(True, '') when this PC can run desks by the host settings' defaults (or this image's applied ones): the
-    switch, processor cores, memory, virtualization and graphics that drive two monitors; the monitors connected now
-    are not counted (a host starts with one). (False, why) otherwise."""
-    cfg = tchost.settings(tchost.tcsettings.HOST_FILE)
-    if not cfg['enabled']:
-        return False, 'desks are switched off (host.enabled)'
-    cores = tchost.cpu_cores()
-    if cores < cfg['min_cpu_cores']:
-        return False, f'{cores} processor core(s), under host.min_cpu_cores'
-    memory, floor = tchost.memory_mb(), tchost.memory_floor_mb(cfg)
-    if memory < floor:
-        return False, f'{memory} MiB of memory, under {floor} MiB'
-    if not os.access(tchost.QEMU, os.X_OK):
-        return False, 'QEMU is not in this image'
-    if not tchost.kvm_present():
-        return False, 'no virtualization (VT-x/AMD-V off in the firmware, or none)'
-    monitors = tchost.capacity(tchost.outputs())
-    if tchost.desk_count(cfg, monitors) < 2:
-        return False, f'the graphics drive {monitors} monitor(s) at once'
-    return True, ''
-
-
-def room_wanted(setup):
-    """True when the installed thin client (next to Windows) lacks the desks' room and this PC can run desks."""
-    if setup['layout'] != 'desktop':
-        return False
-    disk = setup['disk'].get('path') or ''
-    try:
-        if not tcdeskroom.needed(disk):
-            return False
-    except (tcdeskroom.Refused, OSError, ValueError) as exc:
-        log(f'the desks\' room could not be looked at: {exc}')
-        return False
-    ok, why = can_run_desks()
-    log('desk room: missing; this PC can run desks' if ok else f'desk room: missing, not offered: {why}')
-    return ok
-
-
-def make_desk_room(found):
-    """TC_DESKS made from TC_DATA's last 1 GB (tcdeskroom). True when made (or already there)."""
-    setup = found['installed']
-    part = setup['parts'].get('TC_DATA') or {}
-    if (part.get('fstype') or '') != 'vfat':
-        log(f'desk room not made: TC_DATA is {part.get("fstype") or "of an unknown type"}, not FAT32')
-        return False
-    cfg = tchost.settings(tchost.tcsettings.HOST_FILE)
-    try:
-        result = tcdeskroom.make_room(setup['disk']['path'], part['path'], cfg['desk_room_margin_mb'], log)
-    except tcdeskroom.Refused as exc:
-        log(f'desk room not made, nothing was changed: {exc}')
-        return False
-    except (tcdeskroom.Failed, OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
-        log(f'desk room not made (TC_DATA\'s files are kept): {exc}')
-        return False
-    log(f'desk room: {result}')
-    return True
 
 
 def start_installed_next(found):
@@ -1145,8 +1052,6 @@ def act(found, action, heading):
         return do_update(found, heading)
     if action[0] == 'update-stick':
         return do_update_stick(found, heading)
-    if action[0] == 'desks':
-        return do_desks(found, heading)
     return run_tool(found, action)
 
 

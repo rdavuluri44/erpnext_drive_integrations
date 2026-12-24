@@ -20,10 +20,6 @@ What it does
   whenever BitLocker does something. It puts the thin client first in the start order only while its data can be
   started from. If not (for example a TC_DATA that Windows encrypted before this version), it puts Windows first, so
   the PC keeps starting Windows by itself, and notes why in C:\ProgramData\ThinClient\install-errors.log.
-- The same task does the thin client's Windows jobs: when the thin client needs something only Windows can do (the
-  boot entry's name, the start order), it restarts once into Windows while nobody uses it; the task does that job
-  only, notes the result for the thin client and restarts back, unless someone is signed in to Windows. Nothing is
-  shown on the screen. A PC set up before this version gets this when install.cmd is run again.
 
 Before you start
 1. Back up anything important on the PC. Have the BitLocker recovery key at hand (Microsoft account or IT record).

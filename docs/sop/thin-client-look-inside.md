@@ -43,6 +43,10 @@ is needed. internal policy is what should be the limit".
    address of the node just approved).
 4. **Look inside**, from the admin machine: `ssh root@100.x.y.z tc-diag > pc.txt` (everything), or
    `ssh root@100.x.y.z tc-diag storage,windows`; more log lines: `ssh root@100.x.y.z TC_DIAG_LINES=2000 tc-diag journal`.
+   The sections: `hardware`, `report`, `storage`, `disks`, `boot`, `journal`, `windows`, `usb` (the USB devices and the
+   USB block), `media` (the sound and camera devices and whether a driver took each, from the update after v1.14).
+   On v1.13 and v1.14 `tc-diag` without sections stops at `usb` with a `KeyError`: name the sections there, for
+   example `tc-diag hardware,report,storage,disks,boot,journal,windows,usb`.
    The first connection asks to trust the PC's host key: it is the PC's own and stays the same while its vault does.
    **Earlier starts** (P296, from the update that carries it): the log is kept across restarts where the PC's TC_DATA
    has room. `ssh root@100.x.y.z journalctl -D /var/log/journal --list-boots` lists the starts kept;

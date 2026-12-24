@@ -241,6 +241,46 @@ class Bundle(unittest.TestCase):
         self.assertIn('Kernel driver in use: vmd', text)
         self.assertNotIn('i915', text)
 
+    def test_the_whole_bundle_runs_every_section_with_its_title(self):
+        """23 December 2026, v1.13 and v1.14: tc-diag without sections stopped at "usb" (KeyError: no title)."""
+        fake = {name: (lambda n=name: f'BODY-{n}') for name in self.mod.SECTIONS}
+        patches = [mock.patch.object(self.mod, f'section_{name}', fake[name]) for name in self.mod.SECTIONS
+                   if name != 'journal']
+        patches.append(mock.patch.object(self.mod, 'section_journal', lambda lines: 'BODY-journal'))
+        patches.append(mock.patch.object(self.mod, 'node_name', return_value='tc-test'))
+        for p in patches:
+            p.start()
+        try:
+            text = self.mod.collect(list(self.mod.SECTIONS)).decode('utf-8')
+        finally:
+            for p in patches:
+                p.stop()
+        for name in self.mod.SECTIONS:
+            self.assertIn(f'BODY-{name}', text)
+        self.assertIn('===== USB devices and the USB block =====', text)
+        self.assertIn('===== sound and camera devices =====', text)
+        self.assertNotIn('===== usb =====', text, 'every section has a written title')
+        with mock.patch.object(self.mod, 'private_mounts', return_value=None), \
+                mock.patch.object(self.mod, 'collect', return_value=b'ALL') as collect, \
+                mock.patch.object(self.mod.sys, 'stdout') as out:
+            self.assertEqual(self.mod.main(['tc-diag']), 0)
+        self.assertEqual(collect.call_args[0][0], list(self.mod.SECTIONS))
+        out.write.assert_called_once_with('ALL')
+
+    @unittest.skipIf(os.name == 'nt', 'sysfs names hold colons: Linux only (CI)')
+    def test_the_media_section_names_each_device_and_its_driver(self):
+        with tempfile.TemporaryDirectory() as root:
+            card = Path(root, 'bus/pci/devices/0000:00:1f.3')
+            card.mkdir(parents=True)
+            for name, value in (('class', '0x040300'), ('vendor', '0x8086'), ('device', '0x51c8')):
+                (card / name).write_text(value + '\n', encoding='utf-8')
+            self.mod.SYS = root
+            with mock.patch.object(self.mod, 'run', return_value='kernel: sof firmware missing'):
+                text = self.mod.section_media()
+        self.assertIn('pci 0000:00:1f.3 8086:51c8: sound, driver (none)', text)
+        self.assertIn('1 WITHOUT A DRIVER', text)
+        self.assertIn('kernel: sof firmware missing', text)
+
     def test_unknown_sections_are_refused(self):
         self.assertEqual(self.mod.main(['tc-diag', 'shell']), 2)
 

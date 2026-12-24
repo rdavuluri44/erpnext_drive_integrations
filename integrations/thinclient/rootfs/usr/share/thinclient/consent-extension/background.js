@@ -68,7 +68,7 @@ function connect() {
     port = null;
     last = null;
     tokenWaiters.splice(0).forEach((reply) => reply(null));
-    infoWaiters.splice(0).forEach((reply) => reply(null));
+    infoWaiters.splice(0).forEach((reply) => reply({retry: true}));   // the page asks again
     restartWaiters.splice(0).forEach((reply) => reply(null));
     btWaiters.splice(0).forEach((reply) => reply(null));
     volumeWaiters.splice(0).forEach((reply) => reply(null));
@@ -110,7 +110,9 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     let origin = sender.origin || '';
     try { origin = origin || new URL(sender.url).origin; } catch (e) { origin = ''; }
     deskReady.then(() => {
-      if (!port || !deskOrigin || origin !== deskOrigin) { reply(null); return; }
+      // Not answerable yet (no helper, or the Desk's address not known): the page asks again (content.js).
+      if (!port || !deskOrigin) { reply({retry: true}); return; }
+      if (origin !== deskOrigin) { reply(null); return; }
       infoWaiters.push(reply);
       port.postMessage({type: 'tc-info'});
     });

@@ -94,7 +94,7 @@ class Memory(unittest.TestCase):
         self.assertEqual(tchost.desk_memory(cfg(), 7670, 2, 900), 2873)
         self.assertEqual(tchost.desk_memory(cfg(), 7670, 1, 900 + 700), 4096)
         self.assertEqual(tchost.desk_memory(cfg(), 7670, 2, 900 + 1700), 2023)
-        self.assertIn("f['shared_mb'] + (tchost.DESK_SYSTEM_RESERVE_MB if f['desktop'] else 0)", HOST_SOURCE)
+        self.assertIn("desk_memory_mb=tchost.desk_memory(cfg, f['mem_mb'], desks, f['shared_mb'])", HOST_SOURCE)
 
 
 class Swap(unittest.TestCase):

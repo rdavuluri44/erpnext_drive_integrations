@@ -541,8 +541,7 @@ class DeskLabel(unittest.TestCase):
             self.assertEqual(host.tc_info('boot=live tc_slot=A tc_short=bogus', tmp)['tc_version'], '')
         ext = RFS / 'usr/share/thinclient/consent-extension'
         background = (ext / 'background.js').read_text(encoding='utf-8')
-        self.assertIn("if (!port || !deskOrigin || origin !== deskOrigin) { reply(null); return; }\n      infoWaiters",
-                      background)
+        self.assertIn("if (origin !== deskOrigin) { reply(null); return; }\n      infoWaiters", background)
         self.assertIn('window.thinclientInfo = Object.freeze({tc_desk: desk, tc_version: version});',
                       (ext / 'web-token.js').read_text(encoding='utf-8'))
         self.assertIn("{type: 'thinclient-info', tc_desk: reply.tc_desk, tc_version: reply.tc_version}",

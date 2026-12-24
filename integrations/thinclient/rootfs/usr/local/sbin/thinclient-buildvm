@@ -71,16 +71,16 @@ def facts(cfg, mount=False):
     service's own mount namespace (PrivateMounts) to read image.json."""
     name, short = tcbuildvm.machine()
     line = tchost.cmdline()
-    # Next to Windows the running system is in memory (toram): the PC's disk is the one that holds TC_DATA (as P281's
-    # desks find it); the slot's mount does not name it ("the device this thin client started from is not known")
+    # Next to Windows the build VM is never offered (tcbuildvm.decide; owner, 23 December 2026): its disk is not looked
+    # for, and a TC_BUILD an earlier version made there is left as it is.
     desktop = tchost.cmdline_value(line, 'tc_route') == 'desktop'
     out = {'selected': tcbuildvm.selected(cfg, name, short), 'name': name,
            'kvm': os.path.exists(tcbuildvm.KVM), 'qemu': os.access(tcbuildvm.QEMU, os.X_OK),
            'mem_mb': tcbuildvm.memory_mb(), 'threads': tcbuildvm.threads(), 'chassis': tcbuildvm.chassis_type(),
-           'desktop': desktop, 'desktop_chosen': desktop and tcbuildvm.desktop_chosen(tchost.DATA),
+           'desktop': desktop,
            'disk': '', 'internal': False, 'build_part': '', 'build_bytes': 0, 'free_bytes': None, 'image': None}
     out['too_small'] = too_small()
-    disk = tchost.desktop_disk(line) if desktop else tcown.own_disk()
+    disk = '' if desktop else tcown.own_disk()
     out['disk'] = disk
     out['short'] = short
     if not disk:

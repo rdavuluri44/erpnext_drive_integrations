@@ -40,8 +40,15 @@ FETCH_TIMEOUT = 20
 # order of the group names: on a desk's first start the private network (its node name) came only after the kiosk had
 # stopped and every printer had answered or taken its 45 s (thinclient-printers), a measured 1 min 35 s; and a join
 # that waits for its approval held every group after it (touchpad, usb, web) until an administrator approved.
+# The kiosk: try-restart, never restart (23 December 2026: a signed settings change restarted a desk PC's desk VMs and
+# ended the open work in them). On a PC that runs desks the kiosk runs only until its desks are ready; then the host
+# screen has tty1 and the kiosk is stopped. A plain restart started the kiosk again there: systemd runs its
+# ExecCondition (thinclient-host kiosk-allowed, which refuses) with the kiosk's terminal settings (TTYVHangup,
+# TTYVTDisallocate on tty1), which hung up the host screen, and every desk's window with it. try-restart restarts the
+# kiosk only while it runs, so on a PC without desks, and in a desk VM, the screen restarts as before; under the host
+# screen nothing restarts.
 RESTART = {                # what each group of changed files needs
-    'kiosk': [['systemctl', '--no-block', 'restart', 'thinclient-kiosk.service']],
+    'kiosk': [['systemctl', '--no-block', 'try-restart', 'thinclient-kiosk.service']],
     'printers': [['systemctl', 'daemon-reload'], ['systemctl', '--no-block', 'restart', 'thinclient-printers.service']],
     'tailnet': [['systemctl', '--no-block', 'restart', 'thinclient-tailnet.service'],
                 ['systemctl', '--no-block', 'try-restart', 'thinclient-vnc.service']],

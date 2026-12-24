@@ -10,12 +10,12 @@ signed settings, thinclient-buildvm check decides (decide), in this order:
   1. the settings are on for this thin client (builds.enabled, builds.machines, builds.skip_machines);
   1a. never on a laptop (owner, 21 December 2026: "buildvm not available on laptops"): the firmware's chassis type
      (DMI; portable, laptop, notebook, convertible and the like: LAPTOP_CHASSIS) refuses it;
-  1b. next to Windows only by choice (owner, 21 December 2026: "on desktops, it gives us choice and if opted, it makes
-     space"): the Windows installer asks, and on yes leaves room for builds.disk_gb after C: and writes the mark
-     DESKTOP_CHOICE ("yes") on TC_DATA; without that mark the build VM is off on such a PC. A thin-client-only PC needs
-     no choice (owner: "its default on TC only systems subject to processor /memory compatibility");
-  2. the thin client started from this PC's own disk (an erase-installed disk, or next to Windows the disk that holds
-     TC_DATA, named by tc_data= on the kernel line: tchost.desktop_disk), never from a stick or another USB disk
+  1b. never next to Windows (owner, 23 December 2026: "its either a lone_TC or a windows client (WC)", and the build
+     VM next to Windows dropped): a PC that runs the thin client alone needs no choice (owner, 21 December 2026: "its
+     default on TC only systems subject to processor /memory compatibility"). A TC_BUILD that an earlier version made
+     next to Windows stays as it is (the room taken from Windows stays; nothing is shown); the code as it was is kept at
+     the tag archive/tc-next-to-windows-20261223;
+  2. the thin client started from this PC's own disk (an erase-installed disk), never from a stick or another USB disk
      (P274's own-device lookup: tcown.own_disk);
   3. the PC has virtualization (/dev/kvm) and QEMU is in the image;
   4. its disk, a partition of our own named TC_BUILD on that same disk, is there and at least builds.disk_gb big. When
@@ -129,7 +129,6 @@ GB = 1000 ** 3
 # convertible, detachable. A Lenovo V15 reports 10. Unknown or any other type: not a laptop.
 LAPTOP_CHASSIS = frozenset({8, 9, 10, 11, 14, 30, 31, 32})
 CHASSIS_FILE = os.environ.get('THINCLIENT_CHASSIS', '/sys/class/dmi/id/chassis_type')
-DESKTOP_CHOICE = 'build-vm'   # on TC_DATA next to Windows: "yes" when the installer's question was answered yes
 MEMORY_FILE = os.path.join(RUN, 'memory.json')   # memory_step's state while the VM runs
 GIVE_BACK_SLACK_MB = 64    # the balloon counts as done within this much of its target
 
@@ -241,15 +240,6 @@ def chassis_type(path=None):
 
 def is_laptop(chassis):
     return chassis in LAPTOP_CHASSIS
-
-
-def desktop_chosen(data_dir):
-    """Next to Windows: True when the installer's question for the build VM was answered yes (its mark on TC_DATA)."""
-    try:
-        with open(os.path.join(data_dir, DESKTOP_CHOICE), encoding='ascii') as handle:
-            return handle.read().strip() == 'yes'
-    except (OSError, UnicodeDecodeError):
-        return False
 
 
 def threads():
@@ -489,16 +479,15 @@ def decide(cfg, facts):
     disk, ''), 'build_bytes', 'free_bytes' (None: not a GPT disk), 'image' (image_info or None), 'mem_mb', 'threads',
     'too_small' (why the PC is under host.min_cpu_cores or host.min_monitors, tchost.minimums_met; '' when it is not:
     owner, 19 December 2026, the build VM stays only on PCs that could run desks), 'chassis' (chassis_type),
-    'desktop' (next to Windows), 'desktop_chosen' (the installer's mark, desktop_chosen)."""
+    'desktop' (next to Windows: never)."""
     if not cfg['enabled']:
         return OFF, 'builds are switched off (builds.enabled is false)'
     if not facts.get('selected'):
         return OFF, 'builds are on, but not for this thin client (builds.machines or builds.skip_machines)'
     if is_laptop(facts.get('chassis', 0)):
         return OFF, f"a laptop (chassis type {facts['chassis']}): the build VM is never offered on laptops"
-    if facts.get('desktop') and not facts.get('desktop_chosen'):
-        return OFF, ('next to Windows, and the build VM was not chosen when the thin client was set up or updated '
-                     "(the installer's question)")
+    if facts.get('desktop'):
+        return OFF, ('next to Windows: the build VM runs only on a PC that runs the thin client alone')
     if not facts.get('disk'):
         return REFUSED, 'the device this thin client started from is not known'
     if not facts.get('internal'):
@@ -739,8 +728,7 @@ def report(cfg, facts, state, reason, listening, active, since=''):
     lines = [
         f'switched on: {switch}',
         f"chassis type: {chassis or '(not known)'}" + (' (a laptop: never offered)' if is_laptop(chassis) else ''),
-        'next to Windows: ' + (('yes, chosen at the setup' if facts.get('desktop_chosen') else 'yes, not chosen at the '
-                                'setup') if facts.get('desktop') else 'no'),
+        'next to Windows: ' + ('yes (the build VM is never offered there)' if facts.get('desktop') else 'no'),
         f"virtualization (/dev/kvm): {'present' if facts.get('kvm') else 'missing'}",
         f'started from: {started} ({disk})',
         f"disk: {space} ({cfg['disk_gb']} GB needed)",
