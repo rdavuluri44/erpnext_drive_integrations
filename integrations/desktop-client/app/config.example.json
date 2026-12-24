@@ -4,6 +4,9 @@
   "control_url": "https://net.example.com",
   "approval_url": "https://erp.example.com",
   "hosts": ["erp.example.com:443=100.64.0.1:443", "files.example.com:443=100.64.0.1:443"],
+  "support_admins": ["support@example.com"],
+  "support_consent_seconds": 30,
+  "support_session_minutes": 60,
   "offline_hours": 12,
   "product": "WindowsClient",
   "name": "Windows client"

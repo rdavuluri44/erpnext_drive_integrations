@@ -644,7 +644,7 @@ void App::NodeSaid(const NodeSays& s) {
     else if (!lost_at_) lost_at_ = GetTickCount64();
     if (node_connected_ && !desk_loaded_ && !desk_trying_) { if (node_open_ && !too_old_) LoadDesk(); }
   } else if (s.what == NodeSays::kSupportAsk) {
-    if (ask_id_.empty() && on_id_.empty()) { ask_id_ = s.id; ask_name_ = s.name; }
+    if (ask_id_.empty() && on_id_.empty()) { ask_id_ = s.id; ask_name_ = s.name; if (away_) Bring(); }
   } else if (s.what == NodeSays::kSupportStarted) {
     if (ask_id_ == s.id) ask_id_.clear();
     on_id_ = s.id;

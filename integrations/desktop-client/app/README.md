@@ -45,6 +45,9 @@ Missing or not valid: the page "not set up" and nothing else; the log says which
 | `approval_url` | empty | `https` |
 | `hosts` | none; needed with `control_url` | `name:port=100.x.y.z:port`: these go through the node only, never directly |
 | `offline_hours` | 12 | 0 (off) to 12: how long the last copy may be shown without a connection |
+| `support_admins` | none: only devices tagged for administrators may view | sign-in names, exactly as the control server gives them |
+| `support_consent_seconds` | 30 | 10 to 120: how long the question waits for an answer |
+| `support_session_minutes` | 60 | 5 to 480 |
 | `product` | empty | Windows' app id; the updater's setting too |
 | `name` | empty | the program's name beside the clock; the updater's setting too |
 

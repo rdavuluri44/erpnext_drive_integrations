@@ -81,7 +81,7 @@ static void Settings() {
   std::string why;
   std::ifstream in(std::string(WC_APP_FOLDER) + "/config.example.json", std::ios::binary);
   auto example = ParseConfig(std::string((std::istreambuf_iterator<char>(in)), {}), why);
-  CHECK(example && example->HasNode() && example->offline_hours == 12 && example->HostNames().size() == 2);
+  CHECK(example && example->HasNode() && example->offline_hours == 12 && example->support_admins.size() == 1 && example->HostNames().size() == 2);
   auto c = ParseConfig(With(",\"update_url\":\"https://x.example\""), why);     // the updater's own settings are in the same file
   CHECK(c && !c->HasNode() && c->offline_hours == 12 && c->sites == std::vector<std::string>{"https://erp.example.com"});
   CHECK(ParseConfig("\xEF\xBB\xBF" + With(""), why));
@@ -91,7 +91,7 @@ static void Settings() {
     CHECK(!why.empty() && why.find("private") == why.npos);
   }
   for (auto s : {",\"sites\":[\"https://a.example/x\"]", ",\"sites\":[\"http://a.example\"]", ",\"sites\":[null]", ",\"sites\":\"https://a.example\"", ",\"offline_hours\":13",
-                 ",\"offline_hours\":-1", ",\"offline_hours\":\"12\"", ",\"offline_hours\":1.5", ",\"hosts\":[\"a.example:443=100.64.0.1:443\"]",
+                 ",\"offline_hours\":-1", ",\"offline_hours\":\"12\"", ",\"offline_hours\":1.5", ",\"support_consent_seconds\":9", ",\"support_session_minutes\":481", ",\"support_admins\":\"x\"", ",\"hosts\":[\"a.example:443=100.64.0.1:443\"]",
                  ",\"control_url\":\"https://net.example.com\"", ",\"control_url\":\"http://net.example.com\",\"hosts\":[\"a.example:443=100.64.0.1:443\"]",
                  ",\"desk\":\"https://b.example\""})
     CHECK(!ParseConfig(With(s), why));
@@ -152,7 +152,8 @@ static void NodeLines() {
   std::set<std::string> names;
   auto sent = Json::Read(line);
   for (auto& [n, v] : sent->object) names.insert(n);
-  CHECK((names == std::set<std::string>{"t", "v", "proxy_password", "helper_token", "control_url", "state_dir", "hosts", "device_name", "downloads_dir", "approval_url"}));
+  CHECK((names == std::set<std::string>{"t", "v", "proxy_password", "helper_token", "control_url", "state_dir", "hosts", "device_name", "downloads_dir", "approval_url",
+                                         "support_admins", "support_consent_seconds", "support_session_minutes"}));
   auto p = ParseNodeLine("{\"t\":\"ports\",\"proxy\":51234,\"helper\":51235}");
   CHECK(p.what == NodeSays::kPorts && p.proxy == 51234 && p.helper == 51235);
   for (auto s : {"{\"t\":\"ports\",\"proxy\":80}", "{\"t\":\"ports\",\"proxy\":\"51234\"}", "{\"t\":\"ports\",\"proxy\":70000}", "[1]", "nonsense", "", "{\"t\":\"new\"}",

@@ -310,8 +310,11 @@ def node_ends(wc):
 
 def support(wc):
     at = len(log())
+    win.user32.PostMessageW(wc.window, 0x10, 0, 0)
+    until(wc.away, 5)
     node.say(t="support_ask", id="s1", name="Support person")
     check("support asks", logged("page: support-ask", at))
+    check("and that brings the window back", until(lambda: not wc.away(), 5))
     time.sleep(1.5)
     picture("9-support-ask")
     check("Allow goes to the node", wc.press_button("Allow") and until(lambda: {"t": "support_answer", "id": "s1", "allow": True} in node.said("support_answer")), node.said("support_answer"))

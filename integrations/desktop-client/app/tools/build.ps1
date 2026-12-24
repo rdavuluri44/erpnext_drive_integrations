@@ -26,7 +26,7 @@ if ($LASTEXITCODE) { throw 'cmake failed' }
 cmake --build "$Work\build"
 if ($LASTEXITCODE) { throw 'the build failed' }
 & "$Work\build\unit.exe"
-if ($LASTEXITCODE) { throw 'a unit test failed' }
+if ($LASTEXITCODE) { throw "a unit test failed ($LASTEXITCODE)" }
 
 $out = New-Item -ItemType Directory -Force "$Work\package"
 Copy-Item "$cef\Release\bootstrap.exe" "$out\wc.exe"

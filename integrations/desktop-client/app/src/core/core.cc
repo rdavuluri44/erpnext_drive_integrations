@@ -137,7 +137,8 @@ std::optional<Config> ParseConfig(std::string_view text, std::string& problem) {
   };
   auto list = [&](const char* name, std::vector<std::string>& out) { auto v = json->Find(name); return !v || Texts(*v, 100, 500, out); };
   if (!take("desk", c.desk) || !take("control_url", c.control_url) || !take("approval_url", c.approval_url) ||
-      !take("product", c.product) || !take("name", c.name) || !list("sites", c.sites) || !list("hosts", c.hosts))
+      !take("product", c.product) || !take("name", c.name) || !list("sites", c.sites) || !list("hosts", c.hosts) ||
+      !list("support_admins", c.support_admins))
     return no("a setting is not of the right kind");
   if (!IsAppAddress(c.desk)) return no("desk is not an https address");
   for (auto& s : c.sites) {
@@ -146,11 +147,15 @@ std::optional<Config> ParseConfig(std::string_view text, std::string& problem) {
     s = a->Origin();
   }
   c.sites.push_back(c.DeskOrigin());
-  if (auto v = json->Find("offline_hours")) {
-    auto n = v->Whole(0, 12);
-    if (!n) return no("offline_hours is not 0 to 12");
-    c.offline_hours = *n;
-  }
+  auto number = [&](const char* name, int least, int most, int& out) {
+    auto v = json->Find(name);
+    auto n = v ? v->Whole(least, most) : out;
+    if (n) out = *n;
+    return n.has_value();
+  };
+  if (!number("offline_hours", 0, 12, c.offline_hours)) return no("offline_hours is not 0 to 12");
+  if (!number("support_consent_seconds", 10, 120, c.support_consent_seconds)) return no("support_consent_seconds is not 10 to 120");
+  if (!number("support_session_minutes", 5, 480, c.support_session_minutes)) return no("support_session_minutes is not 5 to 480");
   if (!c.HasNode()) {
     if (!c.hosts.empty()) return no("hosts without control_url");
     return c;
@@ -278,6 +283,8 @@ std::string NodeHello(const Config& config, const NodeStart& start) {
   j.Set("t", "config").Set("v", 1).Set("proxy_password", start.proxy_password).Set("helper_token", start.helper_token);
   j.Set("control_url", config.control_url).Set("state_dir", start.state_dir).Set("hosts", Json::Strings(config.hosts));
   j.Set("device_name", start.device_name).Set("downloads_dir", start.downloads_dir).Set("approval_url", config.approval_url);
+  j.Set("support_admins", Json::Strings(config.support_admins)).Set("support_consent_seconds", config.support_consent_seconds);
+  j.Set("support_session_minutes", config.support_session_minutes);
   return j.Write();
 }
 

@@ -36,6 +36,9 @@ struct Config {
   std::vector<std::string> hosts;   // "name:port=100.x.y.z:port": these go through the node only
   std::string product, name;        // the updater's too: Windows' app id, and the program's name
   int offline_hours = 12;           // 0 to 12
+  std::vector<std::string> support_admins;   // sign-in names, for the node
+  int support_consent_seconds = 30;          // 10 to 120
+  int support_session_minutes = 60;          // 5 to 480
 
   std::string DeskOrigin() const;
   bool HasNode() const { return !control_url.empty(); }
