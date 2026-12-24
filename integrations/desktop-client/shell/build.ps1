@@ -1,7 +1,7 @@
 # Builds the Windows client's shell into out\app: one folder with everything in it, .NET included, that runs from anywhere.
 # It opens no window. Needs the .NET SDK named in global.json; no administrator rights.
-#   powershell -ExecutionPolicy Bypass -File build.ps1 [-Dotnet C:\path\dotnet.exe] [-Node C:\path\wc-node.exe]
-param([string]$Dotnet = "$env:USERPROFILE\.dotnet\dotnet.exe", [string]$Node = '')
+#   powershell -ExecutionPolicy Bypass -File build.ps1 [-Dotnet C:\path\dotnet.exe] [-Node C:\path\wc-node.exe] [-VcRuntime C:\path\Microsoft.VC145.CRT]
+param([string]$Dotnet = "$env:USERPROFILE\.dotnet\dotnet.exe", [string]$Node = '', [string]$VcRuntime = '')
 $ErrorActionPreference = 'Stop'
 $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'; $env:DOTNET_NOLOGO = '1'
 $out = Join-Path $PSScriptRoot 'out\app'
@@ -25,6 +25,19 @@ foreach ($id in 'cefsharp.common.netcore', 'chromiumembeddedframework.runtime.wi
     Get-ChildItem $folder.FullName -File -Recurse | Where-Object { $_.Name -match '^(LICENSE|CREDITS)' } | ForEach-Object { Copy-Item $_.FullName (Join-Path $notices "$id-$($_.Name)") -Force }
 }
 if (-not (Get-ChildItem $notices)) { throw 'no licence text found' }
+
+# Microsoft's C++ runtime, which CefSharp needs, beside the program. Only Microsoft's own unchanged files; see the README
+# for who may hand them on.
+$vc = 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll'
+if ($VcRuntime) {
+    foreach ($f in $vc) {
+        $from = Join-Path $VcRuntime $f
+        $signature = Get-AuthenticodeSignature $from
+        if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') { throw "$f is not Microsoft's" }
+        Copy-Item $from $out
+    }
+}
+else { Write-Warning "without Microsoft's C++ runtime: the program starts only where it is installed" }
 if ($Node) { Copy-Item $Node (Join-Path $out 'wc-node.exe') }
 
 # What must hold for a person's PC, where no .NET is installed.

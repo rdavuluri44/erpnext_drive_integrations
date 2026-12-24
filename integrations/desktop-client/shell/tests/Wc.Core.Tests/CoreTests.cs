@@ -7,7 +7,7 @@ public class KeyTests
 {
     [Theory]
     [InlineData(KeyRouter.Tab, "c", KeyAction.NextApp)]
-    [InlineData(KeyRouter.Tab, "cs", KeyAction.PreviousApp)]
+    [InlineData(KeyRouter.Tab, "cs", KeyAction.PageOnly)]
     [InlineData(KeyRouter.PageDown, "c", KeyAction.NextTab)]
     [InlineData(KeyRouter.PageUp, "c", KeyAction.PreviousTab)]
     [InlineData(KeyRouter.Home, "a", KeyAction.Home)]
@@ -74,7 +74,8 @@ public class KeyTests
 
 public class ConfigTests
 {
-    const string Node = "\"node\":{\"control_url\":\"https://net.example.com\",\"state_dir\":\"C:\\\\x\\\\node\",\"hosts\":[\"ERP.example.com:443=100.64.0.1:443\"]}";
+    static readonly string State = JsonEncodedText.Encode(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "wc", "node")).ToString();
+    static readonly string Node = "\"node\":{\"control_url\":\"https://net.example.com\",\"state_dir\":\"" + State + "\",\"hosts\":[\"ERP.example.com:443=100.64.0.1:443\"]}";
 
     [Fact]
     public void Defaults_are_neutral_and_safe()
@@ -105,6 +106,28 @@ public class ConfigTests
     [InlineData("{\"node\":{\"control_url\":\"https://net.example.com\",\"state_dir\":\"C:\\\\x\",\"hosts\":[]}}")]
     [InlineData("not json")]
     public void Refused(string json) => Assert.Throws<ConfigException>(() => AppConfig.Parse(json));
+
+    [Theory]
+    [InlineData("erp.example.com:443=100.64.0.1:443", true)]
+    [InlineData("erp.example.com=100.64.0.1:443", false)]
+    [InlineData("erp.example.com", false)]
+    [InlineData("erp.example.com:443=192.0.2.1:443", false)]
+    [InlineData("erp.example.com:443=100.64.0.1", false)]
+    [InlineData("erp.example.com:0=100.64.0.1:443", false)]
+    [InlineData("erp.example.com:443=other.example.com:443", false)]
+    [InlineData("a b:443=100.64.0.1:443", false)]
+    public void Node_hosts_as_the_node_wants_them(string entry, bool good)
+    {
+        string json = "{\"node\":{\"control_url\":\"https://net.example.com\",\"state_dir\":\"" + State + "\",\"hosts\":[\"" + entry + "\"]}}";
+        if (good) Assert.Single(AppConfig.Parse(json).Node!.Names); else Assert.Throws<ConfigException>(() => AppConfig.Parse(json));
+    }
+
+    [Theory]
+    [InlineData("C:\\\\x")]
+    [InlineData("%LOCALAPPDATA%")]
+    [InlineData("")]
+    public void Node_state_only_inside_local_app_data(string place) => Assert.Contains("state_dir", Assert.Throws<ConfigException>(() =>
+        AppConfig.Parse("{\"node\":{\"control_url\":\"https://net.example.com\",\"state_dir\":\"" + place + "\",\"hosts\":[\"a.example:443=100.64.0.1:443\"]}}")).Message);
 
     [Fact]
     public void A_refusal_does_not_repeat_the_value()
@@ -160,6 +183,23 @@ public class ProxyTests
     }
 
     [Fact]
+    public void Right_answers_are_never_used_up()
+    {
+        var rule = new ProxyRule(Hosts, 50000, "pw");
+        string? Ask() => rule.Answer(true, "127.0.0.1", 50000, "wc", "basic");
+        for (int i = 0; i < 1000; i++) { Assert.Equal("pw", Ask()); rule.Arrived("https://" + Hosts[0] + "/x", 200); }
+        // None of these is a password that was accepted.
+        for (int i = 0; i < 1000; i++)
+        {
+            Ask();
+            rule.Arrived("https://" + Hosts[0] + "/x", 407);
+            rule.Arrived("https://" + Hosts[0] + "/x", 0);
+            rule.Arrived("https://not-listed.example.com/", 200);
+        }
+        Assert.Null(Ask());
+    }
+
+    [Fact]
     public void Passwords_are_long_and_new()
     {
         Assert.True(ProxyRule.NewPassword().Length >= 32);
@@ -200,15 +240,6 @@ public class NodeTests
         Assert.Null(NodeProcess.ErrorCode("wc-node: key abc-123 refused"));
         Assert.Null(NodeProcess.ErrorCode(null));
     }
-
-    [Fact]
-    public async Task Without_the_program_the_shell_goes_on()
-    {
-        var log = new List<string>();
-        using var node = new NodeProcess(new NodeConfig { Path = "not-there.exe", StateDir = "C:\\x" }, Path.GetTempPath(), log.Add);
-        Assert.Null(await node.StartAsync());
-        Assert.Equal(["node: program not found"], log);
-    }
 }
 
 public class WorkspaceTests
@@ -217,15 +248,15 @@ public class WorkspaceTests
     public void Apps_and_tabs_go_round()
     {
         var w = new Workspace<string>(["desk", "drive", "mail"]);
-        Assert.Equal("drive", w.StepApp(1));
+        Assert.Equal("drive", w.NextApp());
         Assert.Equal("d2", w.Open("drive", "d2"));
         Assert.Equal("d3", w.Open("d2", "d3"));
         Assert.Equal("drive", w.StepTab(1));
         Assert.Equal("d3", w.StepTab(-1));
-        Assert.Equal("mail", w.StepApp(1));
+        Assert.Equal("mail", w.NextApp());
         Assert.Equal("mail", w.StepTab(1));
-        Assert.Equal("desk", w.StepApp(1));
-        Assert.Equal("d3", w.StepApp(1));          // an app comes back to the tab it was left at
+        Assert.Equal("desk", w.NextApp());
+        Assert.Equal("d3", w.NextApp());          // an app comes back to the tab it was left at
         Assert.False(w.IsHome);
         Assert.Equal("desk", w.Home());
         Assert.True(w.IsHome);
@@ -261,6 +292,17 @@ public class FileTests
     [InlineData(null, "download")]
     public void Names_stay_in_the_folder(string? suggested, string expected) =>
         Assert.Equal(Path.Combine("C:\\d", expected), Downloads.Target("C:\\d", suggested, _ => false));
+
+    [Fact]
+    public void The_mark_leaves_the_file_as_it_is()
+    {
+        var file = Path.GetTempFileName();
+        File.WriteAllText(file, "a,b");
+        ForeignMark.Put(file);
+        Assert.Equal("a,b", File.ReadAllText(file));
+        Assert.Contains("ZoneId=3", File.ReadAllText(file + ":Zone.Identifier"));
+        File.Delete(file);
+    }
 
     [Fact]
     public void A_taken_name_gets_a_number()

@@ -27,8 +27,11 @@ sealed class CefEngine : IEngine
             BrowserSubprocessPath = Environment.ProcessPath, PersistSessionCookies = false, LogSeverity = LogSeverity.Disable,
         };
         if (o.RemoteDebuggingPort > 0) s.RemoteDebuggingPort = o.RemoteDebuggingPort;
-        // The two parts of Chromium that would listen to keys outside our window.
-        s.CefCommandLineArgs["disable-features"] = "SystemKeyboardLock,HardwareMediaKeyHandling";
+        // Chromium listens to keys outside our window in two cases. Media keys: off. Keyboard Lock (a keyboard hook while a
+        // page is full screen): in this version it is given without asking unless its question is on; with the question
+        // on, the Block below is the answer.
+        s.CefCommandLineArgs["disable-features"] = "HardwareMediaKeyHandling";
+        s.CefCommandLineArgs["enable-features"] = "KeyboardLockPrompt";
         if (!Cef.Initialize(s, performDependencyCheck: false)) { o.Log("engine: did not start"); return false; }
         OnEngine(context =>
         {
@@ -49,8 +52,9 @@ sealed class CefEngine : IEngine
         OnEngine(context =>
         {
             PutProxy(context, rule);
-            context.ClearHttpAuthCredentials();
-            context.CloseAllConnections(null);
+            // Never without a callback: CEF 158.0.7 crashes on a missing one, although it is documented as optional.
+            context.ClearHttpAuthCredentials(new TaskCompletionCallback());
+            context.CloseAllConnections(new TaskCompletionCallback());
         });
     }
 
@@ -89,6 +93,7 @@ sealed class CefEngine : IEngine
             };
             browser.JavascriptObjectRepository.Settings.JavascriptBindingApiEnabled = false;   // nothing of ours inside a page
             browser.TitleChanged += (_, e) => { Title = e.Title; TitleChanged?.Invoke(); };
+            browser.FrameLoadEnd += (_, e) => engine.proxy?.Arrived(e.Url, e.HttpStatusCode);
             browser.LoadError += (_, e) => { if (e.ErrorCode != CefErrorCode.Aborted) log($"page: {e.ErrorCode} at {LogFile.Place(e.FailedUrl)}"); };
         }
 
@@ -152,7 +157,11 @@ sealed class CefEngine : IEngine
         protected override bool GetAuthCredentials(IWebBrowser w, IBrowser b, string origin, bool isProxy, string host, int port, string realm, string scheme, IAuthCallback callback)
         {
             if (!isProxy) return base.GetAuthCredentials(w, b, origin, isProxy, host, port, realm, scheme, callback);
-            if (engine.proxy?.Answer(isProxy, host, port, realm, scheme) is { } password) { callback.Continue(ProxyRule.User, password); return true; }
+            if (engine.proxy?.Answer(isProxy, host, port, realm, scheme) is { } password)
+            {
+                callback.Continue(ProxyRule.User, password);
+                return true;
+            }
             engine.options.Log("proxy: a question that is not our node's was refused");
             callback.Cancel();
             return true;
@@ -187,7 +196,11 @@ sealed class CefEngine : IEngine
 
         protected override void OnDownloadUpdated(IWebBrowser w, IBrowser b, DownloadItem item, IDownloadItemCallback callback)
         {
-            if (item.IsComplete) engine.options.Log("download: saved");
+            if (item.IsComplete)
+            {
+                try { ForeignMark.Put(item.FullPath); engine.options.Log("download: saved"); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { engine.options.Log("download: saved, without Windows' mark"); }
+            }
             else if (item.IsCancelled) engine.options.Log("download: did not finish");
         }
     }

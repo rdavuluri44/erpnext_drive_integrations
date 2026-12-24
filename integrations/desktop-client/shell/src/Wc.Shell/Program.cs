@@ -34,20 +34,23 @@ static class Program
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
         Application.ThreadException += (_, e) => log.Write("error: " + e.Exception.GetType().Name + " in " + e.Exception.TargetSite?.Name);
 
+        // Before the engine: its helper processes must not exist yet while the node's stdin is made.
+        using var node = config.Node is { } nc ? new NodeProcess(nc, AppContext.BaseDirectory, log.Write) : null;
+        node?.Start();
+
         var engine = new CefEngine();
         var closed = config.Node is { } n ? ProxyRule.Closed(n.Names) : null;
         string Folder() => config.DownloadDir != "" ? config.DownloadDir : DownloadsFolder();
         if (!engine.Start(new(Path.Combine(data, "profile"), Folder, config.RemoteDebuggingPort, closed, log.Write))) return 3;
 
-        using (var node = config.Node is { } nc ? new NodeProcess(nc, AppContext.BaseDirectory, log.Write) : null)
         using (var form = new MainForm(engine, config))
         {
             if (node != null)
             {
-                node.Ended += () => engine.Use(closed!);
                 form.Shown += async (_, _) =>
                 {
-                    if (await node.StartAsync() is not { } open) return;
+                    node.Ended += () => engine.Use(closed!);
+                    if (await node.Ready() is not { } open) return;
                     engine.Use(open);
                     if (!node.IsRunning) engine.Use(closed!);      // it ended in between
                 };
@@ -60,6 +63,7 @@ static class Program
             Application.Run(form);
             wait.Unregister(null);
         }
+        node?.Dispose();
         engine.Stop();
         return 0;
     }

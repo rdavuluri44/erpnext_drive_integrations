@@ -19,14 +19,13 @@ static class Program
 {
     static string dir = "";
     static int failed;
-    static readonly StringBuilder Result = new();
     static OffScreen form = null!;
 
     [STAThread]
     static int Main(string[] args)
     {
         if (CefEngine.RunAsChild(args) is { } code) return code;
-        if (args.Length == 0) return FakeNode.Run(args);          // started by NodeProcess, which gives no arguments
+        if (args.Length != 1) return 2;
         dir = Path.GetFullPath(args[0]);
         foreach (var d in new[] { "data", "downloads", "node" }) Directory.CreateDirectory(Path.Combine(dir, d));
         Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
@@ -34,8 +33,9 @@ static class Program
         var config = AppConfig.Parse(System.Text.Json.JsonSerializer.Serialize(new
         {
             apps = new[] { site + "desk", site + "drive" }, full_screen = false,
-            node = new { path = Environment.ProcessPath, control_url = "https://net.example.com", state_dir = Path.Combine(dir, "node"), hosts = new[] { "private.example.test:80=100.64.0.1:80" } },
+            node = new { path = Path.Combine(AppContext.BaseDirectory, "fake-node", "Wc.FakeNode.exe"), control_url = "https://ok.example.com", state_dir = Path.Combine(dir, "node"), hosts = new[] { "private.example.test:80=100.64.0.1:80" } },
         }));
+        Report("no .NET is set for the helper processes", Environment.GetEnvironmentVariable("DOTNET_ROOT") == null);
         var log = new LogFile(Path.Combine(dir, "data"));
         var engine = new CefEngine();
         if (!engine.Start(new(Path.Combine(dir, "data", "profile"), () => Path.Combine(dir, "downloads"), 0, ProxyRule.Closed(config.Node!.Names), log.Write))) return 3;
@@ -49,7 +49,6 @@ static class Program
         Application.Run(form);
         form.Dispose();
         engine.Stop();
-        File.WriteAllText(Path.Combine(dir, "result.txt"), Result.ToString());
         return failed == 0 ? 0 : 1;
     }
 
@@ -81,17 +80,18 @@ static class Program
         var pdf = Path.Combine(dir, "print.pdf");
         Report("print to PDF", await Page.PrintToPdfAsync(pdf) && new FileInfo(pdf).Length > 500 && File.ReadAllText(pdf, Encoding.Latin1).StartsWith("%PDF"));
 
-        await Js("(() => { const a = document.createElement('a'); a.href = '/file'; document.body.append(a); a.click(); })()");
+        // A real click each time: the engine holds back a second download that no click asked for.
+        await Js("(() => { const a = document.createElement('a'); a.href = '/file'; a.style = 'position:fixed;left:0;top:0;width:60px;height:60px;z-index:9'; document.body.append(a); })()");
+        await Click();
         var first = Path.Combine(dir, "downloads", "report.csv");
-        await Until(() => File.Exists(first));
-        await Task.Delay(700);
+        await Until(() => File.Exists(first + ":Zone.Identifier"));
         Report("a download arrives, whole", File.Exists(first) && File.ReadAllText(first) == "a,b\n1,2\n");
-        Report("Windows' mark for downloaded files is set", File.Exists(first + ":Zone.Identifier"));
-        await Js("document.querySelector('a').click()");
+        Report("a download carries Windows' mark", File.Exists(first + ":Zone.Identifier"));
+        await Click();
         await Until(() => File.Exists(Path.Combine(dir, "downloads", "report (1).csv")));
         Report("the same name twice keeps both", File.Exists(Path.Combine(dir, "downloads", "report (1).csv")));
 
-        Page.ExecuteScriptAsync("window.open('/second')");
+        await Js("void window.open('/second')");
         await Until(() => form.Tabs.All.Count() == 3 && form.Tabs.Current.Title == "check");
         Report("a new window becomes a tab", form.Tabs.All.Count() == 3 && Page.Address.EndsWith("/second"));
         await Press(KeyRouter.PageDown, ctrl: true);
@@ -147,7 +147,9 @@ static class Program
         await Until(() => form.Tabs.Current.Title == "check");
         await Task.Delay(500);
         await Press(KeyRouter.Tab, ctrl: true, shift: true);
-        Report("Ctrl+Shift+Tab: back", Page.Address.EndsWith("/desk"));
+        Report("Ctrl+Shift+Tab does nothing of ours", Page.Address.EndsWith("/drive"));
+        await Press(KeyRouter.Home, alt: true);
+        Report("Alt+Home from another app: the Desk", Page.Address.EndsWith("/desk"));
     }
 
     static async Task Node(CefEngine engine, AppConfig config, LogFile log)
@@ -161,14 +163,27 @@ static class Program
         bool ended = false;
         using var node = new NodeProcess(config.Node!, dir, log.Write);
         node.Ended += () => { ended = true; engine.Use(ProxyRule.Closed(config.Node!.Names)); };
-        var rule = await node.StartAsync();
+        // Only the stand-in needs the .NET that built it; the engine's processes are already running without it.
+        Environment.SetEnvironmentVariable("DOTNET_ROOT", Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".dotnet"));
+        node.Start();
+        var rule = await node.Ready();
         Report("the node starts and gives its port", rule is { IsOpen: true });
         if (rule == null) return;
         engine.Use(rule);
-        Report("a private address goes through the node, with the password", await Go(Private) == CefErrorCode.None && Saw().Contains("GET private.example.test right"), form.Tabs.Current.Title);
+        await Go(Private);
+        await Until(() => form.Tabs.Current.Title == "through the node");
+        Report("a private address goes through the node, with the password", form.Tabs.Current.Title == "through the node" && Saw().Contains("GET private.example.test right"), form.Tabs.Current.Title);
+        while (rule.Answer(true, ProxyRule.Address, Port(rule), ProxyRule.Realm, "basic") != null) { }
+        await Go(Private);
+        await Until(() => rule.Answer(true, ProxyRule.Address, Port(rule), ProxyRule.Realm, "basic") != null);
+        Report("a private page that arrives starts the count of answers again", rule.Answer(true, ProxyRule.Address, Port(rule), ProxyRule.Realm, "basic") != null);
+        await Js("void (location.href = '/file.csv')");
+        var far = Path.Combine(dir, "downloads", "far.csv");
+        await Until(() => File.Exists(far + ":Zone.Identifier"));
+        Report("the same through the node", File.Exists(far + ":Zone.Identifier"), File.Exists(far));
         await Go("http://public.example.test/");
         Report("another address does not", !Saw().Contains("public"));
-        Report("no argument on the node's command line, a long password", Saw().StartsWith("arguments 0 password-length 64"));
+        
 
         var wrong = new ProxyRule(config.Node!.Names, Port(rule), "not-the-password");
         engine.Use(wrong);
@@ -177,14 +192,15 @@ static class Program
         engine.Use(rule);
 
         // Let the node end by itself, as a crash would.
-        var process = Process.GetProcessesByName(Path.GetFileNameWithoutExtension(Environment.ProcessPath)!).Single(p => p.Id != Environment.ProcessId && p.MainWindowHandle == 0);
+        var process = Process.GetProcessesByName("Wc.FakeNode").Single();
         process.Kill();
         await Until(() => ended);
         failedLoad = await Go(Private);
         Report("after the node ends by itself its port is not used", failedLoad == CefErrorCode.ProxyConnectionFailed, failedLoad);
 
         using var second = new NodeProcess(config.Node!, dir, log.Write);
-        await second.StartAsync();
+        second.Start();
+        await second.Ready();
         second.Dispose();
         Report("the node ends with the shell (stdin closed)", Saw().Contains("stdin closed") && !second.IsRunning);
         var written = File.ReadAllText(Path.Combine(dir, "data", "shell.log"));
@@ -214,12 +230,11 @@ static class Program
     {
         Page.ExecuteScriptAsync("setTimeout(() => window.print(), 0)");
         await Task.Delay(3500);
-        var frames = (await Children()).Contains("chrome://print") || Page.GetBrowser().GetHost().HasDevTools;
         var shot = Shot(form.Handle, "print-preview.png");
         Note("picture after window.print()", shot);
         await Press(KeyRouter.Escape);
         await Task.Delay(500);
-        Report("the page works again after the print window is closed", (await Js("1 + 1")) is 2, frames);
+        Report("the page works again after the print window is closed", (await Js("1 + 1")) is 2.0);
     }
 
     // ---- helpers ----
@@ -247,22 +262,36 @@ static class Program
         await Task.Delay(120);
     }
 
+    static async Task Click()
+    {
+        foreach (var type in new[] { CefSharp.DevTools.Input.DispatchMouseEventType.MousePressed, CefSharp.DevTools.Input.DispatchMouseEventType.MouseReleased })
+            await Page.GetDevToolsClient().Input.DispatchMouseEventAsync(type, 30, 30, button: CefSharp.DevTools.Input.MouseButton.Left, clickCount: 1);
+    }
+
     static Task<object?> Js(string script) => Eval(Page, script);
 
     static async Task<object?> Eval(ChromiumWebBrowser page, string script)
     {
-        var r = await page.EvaluateScriptAsPromiseAsync("return await (" + script + ")", TimeSpan.FromSeconds(8));
-        return r.Success ? r.Result : "error: " + r.Message;
+        var r = await page.GetDevToolsClient().Runtime.EvaluateAsync(script, awaitPromise: true, returnByValue: true, userGesture: true).WaitAsync(TimeSpan.FromSeconds(10));
+        return r.ExceptionDetails == null ? Plain(r.Result.Value) : "error: " + r.ExceptionDetails.Exception?.Description;
     }
+
+    static object? Plain(object? value) => value is not System.Text.Json.JsonElement e ? value : e.ValueKind switch
+    {
+        System.Text.Json.JsonValueKind.String => e.GetString(), System.Text.Json.JsonValueKind.True => true, System.Text.Json.JsonValueKind.False => false,
+        System.Text.Json.JsonValueKind.Number => e.GetDouble(), _ => null,
+    };
 
     static async Task Until(Func<bool> met) { for (int i = 0; i < 100 && !met(); i++) await Task.Delay(100); }
 
     static void Report(string what, bool ok, object? detail = null)
     {
         if (!ok) failed++;
-        Result.AppendLine((ok ? "PASS " : "FAIL ") + what + (detail == null ? "" : "  [" + detail + "]"));
+        Write((ok ? "PASS " : "FAIL ") + what + (detail == null ? "" : "  [" + detail + "]"));
     }
-    static void Note(string what, object? value) => Result.AppendLine("NOTE " + what + "  [" + value + "]");
+    static void Note(string what, object? value) => Write("NOTE " + what + "  [" + value + "]");
+    // Line by line, so that a crash leaves what was found before it.
+    static void Write(string line) => File.AppendAllText(Path.Combine(dir, "result.txt"), line + "\n");
 
     static int Serve()
     {

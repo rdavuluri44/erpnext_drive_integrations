@@ -6,7 +6,7 @@ public enum KeyAction
     Default,
     /// <summary>The page gets it and the engine never does.</summary>
     PageOnly,
-    NextApp, PreviousApp, NextTab, PreviousTab, Home,
+    NextApp, NextTab, PreviousTab, Home,
 }
 
 /// <summary>
@@ -26,7 +26,7 @@ public static class KeyRouter
         {
             switch (key)
             {
-                case Tab: return shift ? KeyAction.PreviousApp : KeyAction.NextApp;
+                case Tab: return shift ? KeyAction.PageOnly : KeyAction.NextApp;
                 case PageDown when !shift: return KeyAction.NextTab;
                 case PageUp when !shift: return KeyAction.PreviousTab;
                 case F4: return KeyAction.PageOnly;
@@ -55,6 +55,7 @@ public static class KeyRouter
         >= 'A' and <= 'Z' => (((char)(shift ? key : key + 32)).ToString(), "Key" + (char)key),
         >= '0' and <= '9' => (((char)key).ToString(), "Digit" + (char)key),
         >= 0x70 and <= 0x7B => ("F" + (key - 0x6F), "F" + (key - 0x6F)),
+        Tab => ("Tab", "Tab"),
         Delete => ("Delete", "Delete"),
         Escape => ("Escape", "Escape"),
         _ => ("Unidentified", ""),

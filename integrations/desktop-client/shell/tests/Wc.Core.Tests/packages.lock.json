@@ -89,6 +89,9 @@
       },
       "wc.core": {
         "type": "Project"
+      },
+      "wc.fakenode": {
+        "type": "Project"
       }
     }
   }
