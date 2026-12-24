@@ -287,10 +287,12 @@ real document):
 - on GitHub's Windows: the setup, update, going back and removal with a stand-in app; the node with Tailscale's own test
   control server, LocalSend both ways against the thin client's code, support viewing of a window.
 
-**Does not work yet** (its check on GitHub's Windows, 24 December 2026, commit `6dad931f7`; P198): the window of the first
-version starts, shows its start and approval pages and runs with the sandbox on, but **it does not load the Desk through
-the private network's port** (the engine reports -338, the port's password not accepted), so keys, bridge and sites could not be
-checked. Its "Close" on the page "not set up" ended the program with an error.
+**The window's own check** (on GitHub's Windows with a stand-in node and Desk, 24 December 2026, commit `c3e11938c`; P198):
+64 of 90 points pass. Seen to work: the approval page, the Desk loading through the private network's port, sandbox and
+bridge, the keys into the Desk and out of an app's frame, the last copy without a connection, support's question with Allow
+and End now, a version that is too old. **Does not work yet, or could not be checked because an earlier point failed:**
+ending the program (closing on "not set up" and with unsaved work ends with an error; processes stay), a link to another site
+opening outside, downloads, the print window, putting the window away with its icon, and letting go of Ctrl after switching.
 
 **Not tried yet** (P198, step 1's test on two PCs):
 - the finished window with the real node, control server, approval service and ERP;
