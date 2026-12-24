@@ -362,7 +362,7 @@ func TestCaptureChromium(t *testing.T) {
 					}
 				}
 			}
-			colours[at(f, f.w/2+20, f.h/2+20)] = true
+			colours[at(f, f.w/2+150, f.h/2+150)] = true // well inside the square, whatever the title bar takes
 			time.Sleep(30 * time.Millisecond)
 		}
 		t.Logf("%s: moving part %x, %v a picture", name, slices.Collect(maps.Keys(colours)), spent/rounds)
