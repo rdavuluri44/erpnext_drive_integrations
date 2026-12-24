@@ -150,7 +150,8 @@ static void NodeLines() {
   auto line = NodeHello(c, {"p", "h", "C:\\s", "PC \"1\"\n", "C:\\d"});
   CHECK(line.find('\n') == line.npos);
   std::set<std::string> names;
-  for (auto& [n, v] : Json::Read(line)->object) names.insert(n);
+  auto sent = Json::Read(line);
+  for (auto& [n, v] : sent->object) names.insert(n);
   CHECK((names == std::set<std::string>{"t", "v", "proxy_password", "helper_token", "control_url", "state_dir", "hosts", "device_name", "downloads_dir", "approval_url"}));
   auto p = ParseNodeLine("{\"t\":\"ports\",\"proxy\":51234,\"helper\":51235}");
   CHECK(p.what == NodeSays::kPorts && p.proxy == 51234 && p.helper == 51235);
@@ -252,6 +253,7 @@ static void JsonText() {
 }
 
 int main() {
+  setvbuf(stdout, nullptr, _IONBF, 0);
   Keys(); NoHooks(); Addresses(); Settings(); Sites(); Proxy(); NodeLines(); Calls(); Offline(); Files(); Versions(); JsonText();
   printf("%d checks, %d wrong\n", g_done, g_wrong);
   return g_wrong != 0;

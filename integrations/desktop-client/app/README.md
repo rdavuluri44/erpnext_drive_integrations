@@ -1,0 +1,108 @@
+# The Windows client's window
+
+Written with AI assistance (Claude). **Being built (P198, step 1). Nothing here is released or signed.** The agreed
+behaviour is in [the guide](../../../docs/guides/desktop-client.md); how the parts talk to each other is in
+[CONTRACT.md](../CONTRACT.md).
+
+`wc.exe` shows the Desk full screen on CEF (Chromium) in Chrome style, **with Chromium's sandbox on**. It runs as the
+signed-in person, needs no administrator rights and no other program on the PC (the C++ runtime is linked in).
+
+`wc.exe` is CEF's own `bootstrap.exe` with our name and icon: it holds the sandbox. Our code is `wc.dll` beside it.
+
+## Before a release
+
+**Chromium 156.0.8078.149 is behind.** Chrome's 156.0.8078.159 fixes CVE-2026-155242 (critical). No release before CEF
+has a build with that fix: change `cef.lock.json` and let the checks run.
+
+## Pinned versions
+
+| What | Version | Licence |
+|:--|:--|:--|
+| CEF, extended stable, "minimal" package | 156.0.35 (`cef.lock.json`: address, size, SHA-1 of the publisher, SHA-256) | BSD-3-Clause |
+| Chromium in it | 156.0.8078.149 | BSD-3-Clause and others (`CEF-CREDITS.html` in the package) |
+
+## Build
+
+On GitHub: `.github/workflows/desktop-client.yml` builds it, runs all checks and keeps the package for five days. On a
+Windows PC with Visual Studio's C++ tools, CMake, Ninja and Python:
+
+    tools\build.ps1 -Work C:\an\empty\folder [-Version 1.2.3] [-Name "Our client"] [-Icons a16.png,a256.png] [-Config config.json]
+
+It checks CEF against its checksums, runs the unit tests and writes `<Work>\package`. The name and icon that Windows shows
+come from `-Name` and `-Icons` (default: `branding/unformat`): replace them, and the pages' logo, before you ship it as
+your own.
+
+## Settings
+
+`config.json` beside the program, written when the package is built for a deployment. Start from `config.example.json`.
+Missing or not valid: the page "not set up" and nothing else; the log says which rule failed, never the value.
+
+| Setting | Default | Allowed |
+|:--|:--|:--|
+| `desk` | none, needed | the Desk's address, `https` (`http` only on this PC, for tests) |
+| `sites` | the Desk's own | other sites that may load, each `https://name` or `https://name:port`, without a path |
+| `control_url` | empty: no private network | the control server, `https` |
+| `approval_url` | empty | `https` |
+| `hosts` | none; needed with `control_url` | `name:port=100.x.y.z:port`: these go through the node only, never directly |
+| `offline_hours` | 12 | 0 (off) to 12: how long the last copy may be shown without a connection |
+| `product` | empty | Windows' app id; the updater's setting too |
+| `name` | empty | the program's name beside the clock; the updater's setting too |
+
+Other names are left alone: the updater has its settings in the same file.
+
+`wc.exe --autostart` starts put away. It takes no other argument, and none for the engine. Exit codes: 0 ended by the
+person, by Windows or because another copy runs; 3 the engine did not start (Windows' message box says so).
+
+Its files are in `data\` of the product's folder (`%LOCALAPPDATA%\wc\data` when it was not installed): the engine's
+`profile`, `node`, and `app.log` (1 MB, the one before is kept). The log never holds an address's query, a
+password, a key, a person or a page's text.
+
+## How it works
+
+- **Window** (`src/app.cc`). Full screen on the monitor with the pointer; a strip with Close only. Close and Alt+F4 put it
+  away: minimised, with an icon beside the clock (Open, Quit). The taskbar, the icon, a notification or a second start
+  bring it back. It ends by Quit, by an update or with Windows.
+- **Keys** (`Route` in `src/core/core.cc`). The window sees a key only when Windows gives it to our window. There is no
+  keyboard hook, and a test looks for one.
+
+  | Key | Goes to |
+  |:--|:--|
+  | Ctrl+Tab, Ctrl+PageDown, Ctrl+PageUp | the Desk's page, whichever frame has the keyboard |
+  | Alt+Home | the Desk's Home button; from another page, the Desk's address |
+  | Alt+F4 | puts the window away; in a window a page opened, closes that one |
+  | Alt+PageDown, Alt+PageUp | the page (the editor's sheets), untouched |
+  | Ctrl+N, T, W, S, Ctrl+Shift+Tab, F11, F12 and the browser's other commands | the page only |
+  | Copy, paste, print, find, zoom, reload | the page, then the engine |
+
+- **Own sites** (`Decide`). Only `desk` and `sites` load, in the page, a frame or a new window. Another web address opens
+  in the person's own browser when they clicked it themselves; everything else is blocked and logged.
+- **Bridge** (`src/bridge.cc`). `window.desktopClient` exists only in the top page of the Desk's own origin,
+  `window.wcPage` only in our own pages. The page's process is not trusted: `src/client.cc` checks again which page speaks
+  and `ParseDeskCall` / `ParsePageCall` check every value.
+- **Private network** (`src/win/node.cc`, `ProxyRule`). Both secrets are new at each start and go to the node on stdin. It
+  inherits only its pipes and ends with the app. While it is absent its hosts fail; they never go another way. The
+  password answers only the node's own question. It is started again after 1, 2, 5, 15, 30, then 60 seconds.
+- **Last copy** (`OfflineCopy`). In memory only; gone after `offline_hours` (sleep counts), at sign-out and at the end.
+- **Notifications.** Only while put away and only the four agreed texts. They come from the icon beside the clock, so
+  Windows needs no package and no shortcut for them.
+- **Downloads** go to the Downloads folder under a cleaned name that never replaces a file, with Windows' mark for files
+  from another computer; CEF does not set it, and Office's protected view depends on it.
+- **Refused without a question:** camera, microphone, location, notifications of pages, Keyboard Lock, client
+  certificates, password boxes of sites, wrong certificates. Given: the clipboard, several downloads after one click,
+  and the Desk's calls to the node's helper on this PC.
+- **Remote debugging cannot be switched on:** the engine reads no command line from outside.
+
+### Lessons worth keeping
+
+- Chromium gives Keyboard Lock to any page without asking unless its `KeyboardLockPrompt` feature is on; so it is
+  switched on and the answer is set to no.
+- Clearing passwords or closing connections with an empty callback ended CEF 158.0.7 at once: always give one.
+- Chrome keeps some keys for itself. `OnPreKeyEvent` sees them first; the page gets them through the engine's own
+  developer interface, inside the process.
+
+## Tests
+
+- **Unit tests** (`tests/unit`): every rule in `src/core`, and the file mark. `build.ps1` runs them.
+- **End to end** (`tests/e2e/check.py`): the real window, keys and mouse against TLS sites, a proxy and a stand-in node on
+  the same machine. For the build machine only: it trusts a test certificate and uses the mouse. It leaves pictures.
+- **By hand:** phone sign-in, a real printer, Windows' own keys, two monitors, the real node.
