@@ -88,7 +88,7 @@ func person(login string) *apitype.WhoIsResponse {
 	return &apitype.WhoIsResponse{Node: &tailcfg.Node{ComputedName: "laptop"}, UserProfile: &tailcfg.UserProfile{LoginName: login}}
 }
 
-func newRig(t *testing.T, change func(*Options)) *rig {
+func newRig(t *testing.T, change func(*Options), more ...func(*Support)) *rig {
 	r := &rig{t: t, win: &fakeWindow{ok: true}, msgs: make(chan Message, 100), who: admin()}
 	r.win.size(300, 200)
 	o := Options{Admins: []string{"boss@example.com"}, Title: "Windows client",
@@ -108,6 +108,9 @@ func newRig(t *testing.T, change func(*Options)) *rig {
 	s, err := newSupport(o, func() (source, error) { return r.win, nil })
 	if err != nil {
 		t.Fatal(err)
+	}
+	for _, f := range more {
+		f(s)
 	}
 	r.Support = s
 	if r.ln, err = net.Listen("tcp", "127.0.0.1:0"); err != nil {
@@ -237,12 +240,14 @@ func (v *viewer) blank() bool {
 	return true
 }
 
-func faster(t *testing.T) {
-	a, b, c, d, e, f, g := fastest, slowest, refresh, idleWait, grabWait, messageWait, handshakeWait
-	fastest, slowest = 5*time.Millisecond, 10*time.Millisecond
-	t.Cleanup(func() {
-		fastest, slowest, refresh, idleWait, grabWait, messageWait, handshakeWait = a, b, c, d, e, f, g
-	})
+// faster is the timing for the tests that wait for pictures.
+func faster(change func(*timing)) func(*Support) {
+	return func(s *Support) {
+		s.time.fastest, s.time.slowest = 5*time.Millisecond, 10*time.Millisecond
+		if change != nil {
+			change(&s.time)
+		}
+	}
 }
 
 func TestWhoMayAsk(t *testing.T) {
@@ -400,10 +405,9 @@ func TestNoWindowNobodyToAsk(t *testing.T) {
 }
 
 func TestPictureInBothEncodings(t *testing.T) {
-	faster(t)
 	for name, enc := range map[string][]int32{"raw": {0}, "zrle": {7, 16, 0, -223}} {
 		t.Run(name, func(t *testing.T) {
-			r := newRig(t, nil)
+			r := newRig(t, nil, faster(nil))
 			v, _ := r.open(enc...)
 			v.request(false)
 			if err := v.update(5 * time.Second); err != nil {
@@ -432,8 +436,7 @@ func TestPictureInBothEncodings(t *testing.T) {
 }
 
 func TestPutAwayIsBlank(t *testing.T) {
-	faster(t)
-	r := newRig(t, nil)
+	r := newRig(t, nil, faster(nil))
 	v, _ := r.open(16, -223)
 	v.request(false)
 	if err := v.update(5 * time.Second); err != nil || !v.same(r.win) {
@@ -445,8 +448,6 @@ func TestPutAwayIsBlank(t *testing.T) {
 		t.Fatal("not blank", err)
 	}
 	r.win.paint(rect{0, 0, 300, 200}, 0xFF0000)
-	r.mu.Lock()
-	r.mu.Unlock()
 	v.request(true)
 	if err := v.update(200 * time.Millisecond); err == nil {
 		t.Fatal("something was sent while the window is put away")
@@ -479,8 +480,7 @@ func TestStartsPutAway(t *testing.T) {
 
 // A window that hangs holds up neither the blank picture nor the end.
 func TestHangingWindow(t *testing.T) {
-	faster(t)
-	r := newRig(t, nil)
+	r := newRig(t, nil, faster(nil))
 	v, id := r.open(16, -223)
 	v.request(false)
 	if err := v.update(5 * time.Second); err != nil || !v.same(r.win) {
@@ -504,8 +504,7 @@ func TestHangingWindow(t *testing.T) {
 }
 
 func TestWindowChangesSize(t *testing.T) {
-	faster(t)
-	r := newRig(t, nil)
+	r := newRig(t, nil, faster(nil))
 	v, _ := r.open(16, -223)
 	v.request(false)
 	if err := v.update(5 * time.Second); err != nil {
@@ -523,8 +522,7 @@ func TestWindowChangesSize(t *testing.T) {
 }
 
 func TestSizeChangeWithoutTheViewersHelp(t *testing.T) {
-	faster(t)
-	r := newRig(t, nil)
+	r := newRig(t, nil, faster(nil))
 	v, _ := r.open(16)
 	for _, size := range [][2]int{{300, 200}, {517, 131}, {100, 400}} {
 		r.win.size(size[0], size[1])
@@ -537,8 +535,7 @@ func TestSizeChangeWithoutTheViewersHelp(t *testing.T) {
 
 // Keys, clicks, clipboard, UltraVNC's own messages: taken, without effect, and the session goes on.
 func TestViewOnly(t *testing.T) {
-	faster(t)
-	r := newRig(t, nil)
+	r := newRig(t, nil, faster(nil))
 	v, _ := r.open(16)
 	cut := func(n int32, body int) []byte {
 		return append(binary.BigEndian.AppendUint32([]byte{6, 0, 0, 0}, uint32(n)), make([]byte, body)...)
@@ -591,9 +588,7 @@ func TestHostileMessagesEndTheSession(t *testing.T) {
 }
 
 func TestSlowMessageAndSlowHandshakeEnd(t *testing.T) {
-	faster(t)
-	messageWait, handshakeWait = 100*time.Millisecond, 150*time.Millisecond
-	r := newRig(t, nil)
+	r := newRig(t, nil, faster(func(w *timing) { w.messageWait, w.handshakeWait = 100*time.Millisecond, 150*time.Millisecond }))
 	v, _ := r.open(16)
 	v.c.Write([]byte{4, 1})
 	v.ends(t)
@@ -621,9 +616,8 @@ func TestBadHandshake(t *testing.T) {
 }
 
 func TestLimits(t *testing.T) {
-	faster(t)
 	t.Run("time limit", func(t *testing.T) {
-		r := newRig(t, nil)
+		r := newRig(t, nil, faster(nil))
 		r.o.SessionLimit = 300 * time.Millisecond
 		v, _ := r.open(16)
 		v.ends(t)
@@ -631,16 +625,14 @@ func TestLimits(t *testing.T) {
 		r.wantLog("accept, session over (time limit)")
 	})
 	t.Run("a viewer that asks for nothing", func(t *testing.T) {
-		idleWait = 200 * time.Millisecond
-		r := newRig(t, nil)
+		r := newRig(t, nil, faster(func(w *timing) { w.idleWait = 200 * time.Millisecond }))
 		v, _ := r.open(16)
 		v.ends(t)
 		r.next("support_ended")
 		r.wantLog("accept, session over (viewer idle)")
 	})
 	t.Run("still there", func(t *testing.T) {
-		idleWait, refresh = 5*time.Second, 100*time.Millisecond
-		r := newRig(t, nil)
+		r := newRig(t, nil, faster(func(w *timing) { w.refresh = 100 * time.Millisecond }))
 		v, _ := r.open(16)
 		v.request(false)
 		for range 3 {
@@ -703,11 +695,11 @@ func FuzzViewerMessages(f *testing.F) {
 	f.Add([]byte{2, 0, 0, 2, 0, 0, 0, 16, 0xFF, 0xFF, 0xFF, 0x21, 3, 1, 0, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF})
 	f.Add(append([]byte{0, 0, 0, 0}, ownFormat.bytes()...))
 	f.Add([]byte{6, 0, 0, 0, 0, 0, 0, 3, 'a', 'b', 'c', 4, 1, 0, 0, 0, 0, 0, 1})
-	fastest, slowest = time.Millisecond, time.Millisecond
 	win := &fakeWindow{ok: true}
 	win.size(130, 70)
 	s, _ := newSupport(Options{Send: func(Message) {}, WhoIs: func(context.Context, string) (*apitype.WhoIsResponse, error) { return nil, nil }},
 		func() (source, error) { return win, nil })
+	s.time.fastest, s.time.slowest = time.Millisecond, time.Millisecond
 	s.Window(7, true)
 	f.Fuzz(func(t *testing.T, in []byte) {
 		a, b := net.Pipe()

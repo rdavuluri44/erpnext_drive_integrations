@@ -2,12 +2,14 @@ package support
 
 import (
 	"context"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -99,7 +101,7 @@ func newWindow(t *testing.T, name string, x, y, w, h int, color, inner uint32) (
 		t.Fatal("no test window")
 	}
 	t.Cleanup(func() { tPost.Call(two[0], wmClose, 0, 0); <-ended })
-	time.Sleep(200 * time.Millisecond) // painted
+	painted(t, two[0], w, h, color)
 	return two[0], two[1]
 }
 
@@ -108,6 +110,40 @@ func unlocked(t *testing.T, is bool) {
 	real := locked
 	t.Cleanup(func() { locked = real })
 	locked = func() bool { return !is }
+}
+
+// painted waits until Windows has the window's picture; before that it is black.
+func painted(t *testing.T, hwnd uintptr, w, h int, color uint32) {
+	t.Helper()
+	open, err := windowSource(uint32(os.Getpid()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan bool)
+	go func() {
+		src, err := open()
+		if err != nil {
+			done <- false
+			return
+		}
+		defer src.close()
+		s := src.(*winSource)
+		for range 100 {
+			if s.resize(w, h) {
+				pPrintWindow.Call(hwnd, s.dc, pwClientOnly|pwFullContent)
+				pFlush.Call()
+				if at(frame{w, h, s.pix}, w-1, h-1) == color {
+					done <- true
+					return
+				}
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		done <- false
+	}()
+	if !<-done {
+		t.Fatal("the test window was not painted")
+	}
 }
 
 func openSource(t *testing.T, pid uint32) source {
@@ -157,7 +193,7 @@ func TestCaptureShowsOnlyTheWindow(t *testing.T) {
 		t.Error("no window was shown")
 	}
 	tSetPos.Call(hwnd, 0, 0, 0, 333, 222, 0x0002|0x0004|0x0010) // another size; not moved, not raised, not activated
-	time.Sleep(200 * time.Millisecond)
+	painted(t, hwnd, 333, 222, 0x1144AA)
 	if f, ok := s.grab(hwnd); !ok || f.w != 333 || f.h != 222 || at(f, 332, 221) != 0x1144AA {
 		t.Error("the new size", ok, f.w, f.h)
 	}
@@ -253,8 +289,8 @@ func TestSessionWithARealWindow(t *testing.T) {
 
 const chromiumPage = `<title>wc-chromium-test</title><body style="margin:0;background:#1144aa">
 <canvas id=c width=300 height=300 style="position:fixed;left:50%;top:50%;will-change:transform"></canvas>
-<script>const g=document.getElementById('c').getContext('webgl');let n=0;
-(function f(){if(g){g.clearColor(n++%2?0:1,1,0,1);g.clear(g.COLOR_BUFFER_BIT)}requestAnimationFrame(f)})()</script>`
+<script>const g=document.getElementById('c').getContext('2d');let n=0;
+(function f(){g.fillStyle=n++%2?'#00ff00':'#ffff00';g.fillRect(0,0,300,300);requestAnimationFrame(f)})()</script>`
 
 // A window Chromium draws with its compositor, covered by another one. It opens a visible browser window, so it runs
 // only where it is asked for (GitHub's Windows runner): WC_SUPPORT_CHROMIUM is the browser's path.
@@ -274,7 +310,7 @@ func TestCaptureChromium(t *testing.T) {
 	}
 	defer os.RemoveAll(dir)
 	cmd := exec.Command(browser, "--app="+page.URL, "--user-data-dir="+dir, "--no-first-run", "--no-default-browser-check",
-		"--force-device-scale-factor=1.5", "--window-position=0,0", "--window-size=900,700")
+		"--disable-features=msEdgeSidebarV2", "--force-device-scale-factor=1.5", "--window-position=0,0", "--window-size=900,700")
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -304,35 +340,48 @@ func TestCaptureChromium(t *testing.T) {
 		t.Fatal("the browser showed no window")
 	}
 	time.Sleep(3 * time.Second)
-	newWindow(t, "wc-test-over", 0, 0, 2000, 2000, 0xFF0000, 0xFF0000)
 	s := openSource(t, pid)
-	colours := map[uint32]bool{}
-	var spent time.Duration
-	const rounds = 40
-	for range rounds {
-		start := time.Now()
-		f, ok := s.grab(hwnd)
-		spent += time.Since(start)
-		if !ok {
-			t.Fatal("not shown")
-		}
-		if got := at(f, f.w/4, f.h*3/4); got != 0x1144AA {
-			t.Fatalf("the page is %06x in a %dx%d picture", got, f.w, f.h)
-		}
-		for y := 0; y < f.h; y += 7 {
-			for x := 0; x < f.w; x += 7 {
-				if at(f, x, y) == 0xFF0000 {
-					t.Fatalf("the window on top is in the picture at %d,%d", x, y)
+	look := func(name string) int {
+		colours := map[uint32]bool{}
+		var spent time.Duration
+		const rounds = 40
+		for range rounds {
+			start := time.Now()
+			f, ok := s.grab(hwnd)
+			spent += time.Since(start)
+			if !ok {
+				t.Fatal(name, "not shown")
+			}
+			if got := at(f, f.w/4, f.h*3/4); got != 0x1144AA {
+				t.Fatalf("%s: the page is %06x in a %dx%d picture", name, got, f.w, f.h)
+			}
+			for y := 0; y < f.h; y += 7 {
+				for x := 0; x < f.w; x += 7 {
+					if at(f, x, y) == 0xFF0000 {
+						t.Fatalf("%s: the window on top is in the picture at %d,%d", name, x, y)
+					}
 				}
 			}
+			colours[at(f, f.w/2+20, f.h/2+20)] = true
+			time.Sleep(30 * time.Millisecond)
 		}
-		colours[at(f, f.w/2+20, f.h/2+20)] = true
-		time.Sleep(30 * time.Millisecond)
+		t.Logf("%s: moving part %x, %v a picture", name, slices.Collect(maps.Keys(colours)), spent/rounds)
+		if colours[0x1144AA] {
+			t.Error(name, "the moving part is missing")
+		}
+		return len(colours)
 	}
-	t.Logf("moving part: %v; %v a picture", colours, spent/rounds)
-	if len(colours) < 2 {
+	if look("alone") < 2 {
 		t.Error("the moving part of the page stands still")
 	}
+	newWindow(t, "wc-test-part", 0, 0, 500, 2000, 0xFF0000, 0xFF0000)
+	if look("half covered") < 2 {
+		t.Error("the moving part of the page stands still")
+	}
+	// Under a window that covers all of it Chromium itself may stop painting; the last picture then stays.
+	newWindow(t, "wc-test-all", 0, 0, 3000, 3000, 0xFF0000, 0xFF0000)
+	time.Sleep(2 * time.Second)
+	t.Log("colours of the moving part when covered:", look("covered"))
 }
 
 func BenchmarkPictureFullHD(b *testing.B) { benchmarkPicture(b, 1920, 1080) }

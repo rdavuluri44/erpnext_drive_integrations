@@ -37,17 +37,21 @@ var ultraMessages = map[byte]int{
 	100: 7, // HighResolutionWheel
 }
 
-// Changed only by the tests.
-var (
-	handshakeWait = 60 * time.Second // the viewer asks the administrator whether to trust a server without a password
-	messageWait   = 10 * time.Second // from a message's first byte to its last
-	writeWait     = 20 * time.Second // for one piece of a picture
-	grabWait      = 2 * time.Second  // a window that takes longer is shown as blank
-	fastest       = 200 * time.Millisecond
-	slowest       = 500 * time.Millisecond // while nothing changes
-	refresh       = 15 * time.Second       // one tile is sent again, so a viewer that is gone is noticed
-	idleWait      = 5 * time.Minute        // a viewer that asks for no picture (minimised, or gone) this long is ended
-)
+// timing is a value of each Support, so the tests can shorten it.
+type timing struct {
+	handshakeWait, messageWait, writeWait, grabWait, fastest, slowest, refresh, idleWait time.Duration
+}
+
+var usual = timing{
+	handshakeWait: 60 * time.Second, // the viewer asks the administrator whether to trust a server without a password
+	messageWait:   10 * time.Second, // from a message's first byte to its last
+	writeWait:     20 * time.Second, // for one piece of a picture
+	grabWait:      2 * time.Second,  // a window that takes longer is shown as blank
+	fastest:       200 * time.Millisecond,
+	slowest:       500 * time.Millisecond, // while nothing changes
+	refresh:       15 * time.Second,       // one tile is sent again, so a viewer that is gone is noticed
+	idleWait:      5 * time.Minute,        // a viewer that asks for no picture (minimised, or gone) this long is ended
+}
 
 const defaultW, defaultH = 1280, 720 // until the window has been seen once
 
@@ -86,7 +90,7 @@ func (s *Support) session(parent context.Context, c net.Conn) error {
 	first := v.picture(g, w, h)
 	w, h = first.w, first.h
 
-	c.SetDeadline(time.Now().Add(handshakeWait))
+	c.SetDeadline(time.Now().Add(v.s.time.handshakeWait))
 	r := bufio.NewReaderSize(c, 4096)
 	if err := v.handshake(r, w, h); err != nil {
 		return v.why(err)
@@ -151,7 +155,7 @@ func (v *session) read(r *bufio.Reader) error {
 		if err != nil {
 			return err
 		}
-		v.c.SetReadDeadline(time.Now().Add(messageWait))
+		v.c.SetReadDeadline(time.Now().Add(v.s.time.messageWait))
 		if err := v.message(t, r); err != nil {
 			return err
 		}
@@ -262,7 +266,7 @@ func (v *session) send(g *grabber, w, h int) error {
 	defer v.enc.close()
 	shown := make([]byte, w*h*4) // what the viewer has: at first nothing, which is black
 	lastSent := time.Now()
-	idle := fastest
+	idle := v.s.time.fastest
 	var want, full rect // asked for and not yet answered
 	for {
 		// Wait for a request; the viewer that sends none for long is gone or not looking.
@@ -271,7 +275,7 @@ func (v *session) send(g *grabber, w, h int) error {
 		pf, zrle, resize, asked := v.pf, v.zrle, v.resize, v.asked
 		v.mu.Unlock()
 		if want.empty() {
-			left := idleWait - time.Since(asked)
+			left := v.s.time.idleWait - time.Since(asked)
 			if left <= 0 {
 				return errIdle
 			}
@@ -297,20 +301,20 @@ func (v *session) send(g *grabber, w, h int) error {
 		}
 
 		rects := changedRects(f, shown, w, h, want, full)
-		if len(rects) == 0 && time.Since(lastSent) >= refresh {
+		if len(rects) == 0 && time.Since(lastSent) >= v.s.time.refresh {
 			rects = changedRects(f, shown, w, h, want, rect{want.x0, want.y0, want.x0 + 1, want.y0 + 1})
 		}
 		if len(rects) == 0 {
 			if visible {
-				idle = min(idle*5/4, slowest)
+				idle = min(idle*5/4, v.s.time.slowest)
 			} else {
-				idle = refresh // blank stays blank: nothing to look at until the window is back
+				idle = v.s.time.refresh // blank stays blank: nothing to look at until the window is back
 			}
 			if err := v.wait(changed, max(idle, 4*time.Since(start))); err != nil {
 				return err
 			}
 			if !visible {
-				idle = fastest
+				idle = v.s.time.fastest
 			}
 			continue
 		}
@@ -330,9 +334,9 @@ func (v *session) send(g *grabber, w, h int) error {
 				return err
 			}
 		}
-		lastSent, idle = time.Now(), fastest
+		lastSent, idle = time.Now(), v.s.time.fastest
 		// At most five pictures a second, and at most a fifth of one processor core.
-		if err := v.wait(changed, max(fastest, 4*time.Since(start))-time.Since(start)); err != nil {
+		if err := v.wait(changed, max(v.s.time.fastest, 4*time.Since(start))-time.Since(start)); err != nil {
 			return err
 		}
 	}
@@ -354,7 +358,7 @@ func (v *session) wait(sooner <-chan struct{}, d time.Duration) error {
 func (v *session) write(b []byte) error {
 	for len(b) > 0 {
 		n := min(len(b), writePiece)
-		v.c.SetWriteDeadline(time.Now().Add(writeWait))
+		v.c.SetWriteDeadline(time.Now().Add(v.s.time.writeWait))
 		if _, err := v.c.Write(b[:n]); err != nil {
 			return err
 		}
@@ -381,7 +385,7 @@ func (v *session) picture(g *grabber, w, h int) frame {
 	}
 	g.ask <- hwnd
 	g.waiting = true
-	t := time.NewTimer(grabWait)
+	t := time.NewTimer(v.s.time.grabWait)
 	defer t.Stop()
 	select {
 	case <-v.ctx.Done():

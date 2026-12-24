@@ -103,6 +103,7 @@ type source interface {
 // Support is the whole of support viewing for one node.
 type Support struct {
 	o         Options
+	time      timing
 	newSource func() (source, error)
 	busy      chan struct{} // holds one token while a request or a session is open
 	callers   chan struct{}
@@ -140,7 +141,7 @@ func newSupport(o Options, open func() (source, error)) (*Support, error) {
 	if o.Record == nil {
 		o.Record = func(Entry) {}
 	}
-	s := &Support{o: o, newSource: open, busy: make(chan struct{}, 1), callers: make(chan struct{}, maxCallers),
+	s := &Support{o: o, time: usual, newSource: open, busy: make(chan struct{}, 1), callers: make(chan struct{}, maxCallers),
 		changed: make(chan struct{})}
 	s.ctx, s.stop = context.WithCancelCause(context.Background())
 	return s, nil
