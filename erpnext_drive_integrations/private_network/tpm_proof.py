@@ -54,7 +54,11 @@ import struct
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
-from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms
+try:   # CFB moved to the "decrepit" modes in cryptography 47 and leaves the old place in 49; the TPM's KDFa needs it
+    from cryptography.hazmat.decrepit.ciphers.modes import CFB
+except ImportError:   # an older cryptography (the ERP's pinned one may be)
+    from cryptography.hazmat.primitives.ciphers.modes import CFB
 
 TPM_ALG_RSA, TPM_ALG_SHA256, TPM_ALG_NULL = 0x0001, 0x000B, 0x0010
 TPM_ALG_AES, TPM_ALG_CFB, TPM_ALG_RSASSA, TPM_ALG_ECC = 0x0006, 0x0043, 0x0014, 0x0023
@@ -152,6 +156,18 @@ def name(area):
     return struct.pack('>H', TPM_ALG_SHA256) + hashlib.sha256(area['bytes']).digest()
 
 
+TPM_RH_ENDORSEMENT = 0x4000000B
+
+
+def qualified_name(ek_name, ak_name):
+    """The AK's qualified name, which a quote carries as its signer (TPM 2.0 Part 1, 16: QN(child) = nameAlg ||
+    H(QN(parent) || Name(child)); a hierarchy's QN is its handle). tpm2_createak makes the AK under the EK, a primary
+    key of the endorsement hierarchy. Found by the swtpm test of 24 December 2026: the plain name is not the signer."""
+    def child(parent_qn, child_name):
+        return struct.pack('>H', TPM_ALG_SHA256) + hashlib.sha256(parent_qn + child_name).digest()
+    return child(child(struct.pack('>I', TPM_RH_ENDORSEMENT), ek_name), ak_name)
+
+
 def rsa_key(area, code):
     try:
         return rsa.RSAPublicNumbers(area['exponent'], int.from_bytes(area['modulus'], 'big')).public_key()
@@ -213,7 +229,7 @@ def make_credential(ek_area, ak_name, secret, seed=None):
     encrypted_seed = rsa_key(ek_area, 'ek_malformed').encrypt(seed, padding.OAEP(
         mgf=padding.MGF1(hashes.SHA256()), algorithm=hashes.SHA256(), label=b'IDENTITY\0'))
     sym = kdfa(seed, b'STORAGE', ak_name, b'', 128)
-    encryptor = Cipher(algorithms.AES(sym), modes.CFB(b'\0' * 16)).encryptor()
+    encryptor = Cipher(algorithms.AES(sym), CFB(b'\0' * 16)).encryptor()
     enc_identity = encryptor.update(struct.pack('>H', len(secret)) + secret) + encryptor.finalize()
     hmac_key = kdfa(seed, b'INTEGRITY', b'', b'', 256)
     outer = hmac.new(hmac_key, enc_identity + ak_name, hashlib.sha256).digest()
@@ -379,8 +395,8 @@ def released_start(start, cmdline, released, firmware_ok):
 
 
 def verify(challenge, secret, quote, signature, log, cmdline, released, firmware_ok=(), now=None):
-    """The proof, checked in the order above. challenge: what `start_challenge` kept ({secret_sha256, ak, code,
-    machine_key, name, at}); returns {'start': ..., 'secure_boot': True} or raises Refused with its code. The start-log
+    """The proof, checked in the order above. challenge: what `start_challenge` kept ({secret_sha256, ak, ek_name,
+    code, machine_key, name, at}); returns {'start': ..., 'secure_boot': True} or raises Refused with its code. The start-log
     check (start_*) runs only when `released` is given (None: the proof only, as for recording a new TPM)."""
     import time
     now = time.time() if now is None else now
@@ -390,7 +406,11 @@ def verify(challenge, secret, quote, signature, log, cmdline, released, firmware
         raise Refused('secret_mismatch')
     ak_area = public_area(base64.b64decode(challenge['ak']), 'ak_malformed')
     attest, raw_signature = parse_attest(quote), parse_signature(signature)
-    if attest['signer'] != name(ak_area):
+    try:
+        signer = qualified_name(bytes.fromhex(challenge.get('ek_name') or ''), name(ak_area))
+    except ValueError:
+        raise Refused('challenge_unknown') from None
+    if not hmac.compare_digest(attest['signer'], signer):
         raise Refused('quote_signer')
     try:
         rsa_key(ak_area, 'ak_malformed').verify(raw_signature, quote, padding.PKCS1v15(), hashes.SHA256())

@@ -168,7 +168,7 @@ def challenge(name=None, machine_key=None, code=None, ek=None, ak=None, ek_cert=
             cert = b''
     frappe.cache.hset(CHALLENGES, challenge_id, {
         'secret_sha256': hashlib.sha256(secret).hexdigest(), 'ak': base64.b64encode(ak_raw).decode(),
-        'ek_id': proof.tpm_id(ek_area), 'six': proof.tpm_code(ek_area), 'code': code, 'machine_key': machine_key,
+        'ek_name': proof.name(ek_area).hex(), 'ek_id': proof.tpm_id(ek_area), 'six': proof.tpm_code(ek_area), 'code': code, 'machine_key': machine_key,
         'name': name, 'at': now, 'ek_cert': bool(cert), 'facts': _facts(facts), 'address': _address()})
     return {'ok': True, 'id': challenge_id, 'seconds': proof.CHALLENGE_SECONDS,
             'credential': base64.b64encode(proof.credential_file(id_object, encrypted_seed)).decode()}

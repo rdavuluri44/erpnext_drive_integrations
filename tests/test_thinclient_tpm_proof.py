@@ -33,7 +33,11 @@ from unittest import mock
 
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
-from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms
+try:
+    from cryptography.hazmat.decrepit.ciphers.modes import CFB
+except ImportError:
+    from cryptography.hazmat.primitives.ciphers.modes import CFB
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -82,6 +86,16 @@ class SoftTpm:
     def ak_name(self):
         return struct.pack('>H', P.TPM_ALG_SHA256) + hashlib.sha256(self.ak).digest()
 
+    def ek_name(self):
+        return struct.pack('>H', P.TPM_ALG_SHA256) + hashlib.sha256(self.ek).digest()
+
+    def signer(self):
+        """What a TPM puts in a quote as its signer: the AK's qualified name (under the EK, endorsement hierarchy)."""
+        qn = struct.pack('>I', 0x4000000B)
+        for child in (self.ek_name(), self.ak_name()):
+            qn = struct.pack('>H', P.TPM_ALG_SHA256) + hashlib.sha256(qn + child).digest()
+        return qn
+
     def activate(self, credential_file, ak_name=None):
         magic, version = struct.unpack('>II', credential_file[:8])
         assert (magic, version) == (P.CREDENTIAL_MAGIC, 1)
@@ -98,7 +112,7 @@ class SoftTpm:
         if not hmac.compare_digest(hmac.new(hmac_key, enc_identity + name, hashlib.sha256).digest(), outer):
             raise ValueError('TPM_RC_INTEGRITY')
         sym = P.kdfa(seed, b'STORAGE', name, b'', 128)
-        plain = Cipher(algorithms.AES(sym), modes.CFB(b'\0' * 16)).decryptor().update(enc_identity)
+        plain = Cipher(algorithms.AES(sym), CFB(b'\0' * 16)).decryptor().update(enc_identity)
         return plain[2:2 + struct.unpack('>H', plain[:2])[0]]
 
     def quote(self, extra, pcr_values, pcrs=P.QUOTED_PCRS, key=None, signer=None):
@@ -106,7 +120,7 @@ class SoftTpm:
         for pcr in pcrs:
             bits[pcr // 8] |= 1 << (pcr % 8)
         digest = hashlib.sha256(b''.join(pcr_values[p] for p in pcrs)).digest()
-        attest = struct.pack('>IH', P.TPM_GENERATED, P.TPM_ST_ATTEST_QUOTE) + self.tpm2b(signer or self.ak_name())
+        attest = struct.pack('>IH', P.TPM_GENERATED, P.TPM_ST_ATTEST_QUOTE) + self.tpm2b(signer or self.signer())
         attest += self.tpm2b(extra) + struct.pack('>QIIB', 1, 2, 3, 1) + struct.pack('>Q', 7)
         attest += struct.pack('>I', 1) + struct.pack('>HB', P.TPM_ALG_SHA256, 3) + bytes(bits) + self.tpm2b(digest)
         signature = (key or self.ak_key).sign(attest, padding.PKCS1v15(), hashes.SHA256())
@@ -157,6 +171,7 @@ class Fixture:
         self.secret = os.urandom(32)
         self.challenge = {'secret_sha256': hashlib.sha256(self.secret).hexdigest(),
                           'ak': base64.b64encode(self.tpm.tpm2b(self.tpm.ak)).decode(), 'code': code,
+                          'ek_name': self.tpm.ek_name().hex(),
                           'machine_key': MKEY, 'name': NAME, 'at': 1000.0}
         self.log = start_log(h('shim'), h('sdboot'), h('kernel'), P.cmdline_digest(CMDLINE), h('initrd'))
 
@@ -256,6 +271,9 @@ class Verify(unittest.TestCase):
     def test_quote_signer(self):
         f = Fixture()
         self.refused('quote_signer', fixture=f, quote=f.quote(signer=b'\x00\x0b' + b'\x22' * 32))
+        # a quote names its signer by the AK's qualified name (under the EK), never by its plain name (swtpm, 24 Dec)
+        f = Fixture()
+        self.refused('quote_signer', fixture=f, quote=f.quote(signer=f.tpm.ak_name()))
 
     def test_quote_signature(self):
         f = Fixture()
@@ -379,7 +397,7 @@ class ThinClientProve(unittest.TestCase):
         self.sent.append((request.full_url, fields))
         if request.full_url.endswith('.challenge'):
             ek_area, ak_area = P.check_ek(base64.b64decode(fields['ek'])), P.check_ak(base64.b64decode(fields['ak']))
-            self.f.challenge.update(code=fields['code'], ak=fields['ak'])
+            self.f.challenge.update(code=fields['code'], ak=fields['ak'], ek_name=P.name(ek_area).hex())
             id_object, seed = P.make_credential(ek_area, P.name(ak_area), self.f.secret)
             return Answer({'message': {'ok': True, 'id': 'c' * 32,
                                        'credential': base64.b64encode(P.credential_file(id_object, seed)).decode()}})
@@ -648,6 +666,7 @@ class SoftwareTpm(unittest.TestCase):
             if pcr in P.QUOTED_PCRS and kind != P.EV_NO_ACTION:
                 tctpm.tool('tpm2_pcrextend', f'{pcr}:sha256={digest.hex()}')
         challenge = {'secret_sha256': hashlib.sha256(secret).hexdigest(), 'ak': base64.b64encode(ak).decode(),
+                     'ek_name': P.name(ek_area).hex(),
                      'code': CODE, 'machine_key': MKEY, 'name': NAME, 'at': time.time()}
         attest, signature = tctpm.quote(tctpm.nonce(secret, CODE, MKEY, NAME))
         got = P.verify(challenge, secret, attest, signature, log, CMDLINE, RELEASED)
