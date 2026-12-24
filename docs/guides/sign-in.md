@@ -327,7 +327,7 @@ works end to end on the test site and the owner decides. Steps for people: SOP
 | `rekey_window_days` | 90 | 7 to 365 |
 | `rekey_fallback_hours` (owner only) | 24 | 1 to 72 |
 | `link_refetch_minutes` (owner only) | 10 | 1 to 30 |
-| `rekey_auto` (owner only) | 1 (on) | 0 to 1 |
+| `rekey_auto` (owner only) | 1 (on); set to 0 (off) on sites updated before P371, as it ran (owner, 23 December 2026; release patch `decided_settings_values`) | 0 to 1 |
 | `rekey_auto_match_percent` (owner only) | `rekey_match_percent` + 5 (60) | 50 to 100, never below `rekey_match_percent` |
 | `rekey_undo_hours` (owner only) | 72 | 1 to 168 |
 | `rekey_signin_minutes` (owner only) | 10 | 1 to 30 |

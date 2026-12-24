@@ -15732,3 +15732,36 @@ check themselves in keep their existing workflows.
   devices in the support report"); code `rootfs/usr/local/lib/thinclient/tcmedia.py`, `thinclient-support-report`
   (`media_devices`), `tc-diag` (`section_media`); tests `tests/test_thinclient_media.py`,
   `tests/test_thinclient_admin_ssh.py`. AI-assisted by Claude Code.
+
+### Settings pages come with their defaults after every update; the five values decided on 23 December 2026 set by a release patch (P371, 24 December 2026)
+
+- **Decided:** the owner, 23 December 2026: "go, fix production and add the code fix to next build"; for the five
+  values, "yes" to "take the five P371 settings as recommended in the table?", then "go". Built from 24 December 2026
+  ("go, record it and build the erp"). No screen changes.
+- **Why:** Phone App Settings could not be saved on the test site. Frappe 16 writes a settings page's defaults only
+  while the page has no saved values at all (`frappe/model/document.py`), so a box added to a page later stays empty
+  on every site that saved it before; the form shows and sends an empty number as 0, and the range checks refuse 0.
+  On test and production, 112 number boxes on 12 of our 17 settings pages were empty (fixed by hand on 23 December).
+  And readers that read a box directly took empty as 0, so five boxes ran differently from their page defaults.
+- **What:** after every migrate, first of our after-migrate steps, `settings_defaults.fill` gives every number, tick
+  and choice box of every settings page of this app that is stored empty the doctype JSON's `default`, the one place
+  the page defaults are kept; a stored value, 0 included, is never touched. It writes directly and logs on the page
+  (a Version row and a timeline note) and in the migrate output; one page that fails is named in the error log and
+  does not stop the migrate. A test loads every settings page as an old site has it, fills it, and saves it as the
+  form sends it through the page's own checks; it also checks that every page default equals the module's default
+  table in code where one exists, so a fill never changes what runs.
+- **The five values are site values, not code defaults:** a one-time patch (`post_model_sync`, so it runs in the
+  update's migrate before the after-migrate fill; test first, then production) sets `notice_mail` 1,
+  `working_start_hour` 9 and `move_messages_max` 10 while empty or 0, and stores `rekey_auto` 0 and
+  `erp_mail_print_as_link` 0 while empty, as they ran. A value an admin set since is kept and reported. Why a patch
+  and not a bench command at the release: the repository already sets release-time values by one-time patches
+  (P149, P363); a patch runs on every site at the update without a hand step, and it runs before the fill, which
+  would otherwise give the two kept boxes their default 1. Why a direct write and not the page's Save: an owner-only
+  box refuses a save made during a migrate, and a Save runs the checks of every other box.
+- **Replaced:** nothing; the hand fix of 23 December stays as it was written.
+- **Where:** guide `docs/guides/operations-release-and-promotion.md` ("The rules", "In the code"); SOP
+  `docs/sop/production-release.md`, step 8 (the migrate output in the release record, every settings page saved
+  once); guides `docs/guides/sign-in.md` (`rekey_auto`) and `docs/guides/files-and-links.md`
+  (`erp_mail_print_as_link`); `docs/modules/test-refresh.md`; code `erpnext_drive_integrations/operations/settings_defaults.py`,
+  `operations/patches/decided_settings_values.py`, `hooks.py` (`after_migrate`), `patches.txt`; test
+  `tests/test_settings_defaults.py`. AI-assisted by Claude Code.
