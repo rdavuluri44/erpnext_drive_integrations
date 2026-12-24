@@ -2,6 +2,7 @@
 certificate, opens windows and uses the mouse.
    check.py <package folder> <build folder> <empty work folder>
 Where the package has no pages of ours yet, plain ones with the agreed button texts stand in."""
+import faulthandler
 import json
 import os
 import pathlib
@@ -10,7 +11,9 @@ import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
+import traceback
 
 import servers
 import win
@@ -220,6 +223,8 @@ def pop_up(wc):
         win.press("alt+f4")
         check("Alt+F4 closes it, and only it", until(lambda: len(win.windows(wc.process.pid)) == 1, 10) and not wc.away())
     sites.jobs.pop("page", None)
+    if not check("the Desk still answers", desk("1 + 1") == 2):
+        return
     desk("location.href = 'https://app.example.com/page'")
     until(lambda: "page" in sites.jobs)
     check("another site in the same window has no bridge", sites.run("page", "typeof window.desktopClient") == "undefined")
@@ -398,7 +403,18 @@ def too_old():
     check("it ends", wc.ended() == 0)
 
 
+def too_long():
+    """A check that hangs says where, instead of holding the build machine."""
+    faulthandler.dump_traceback()
+    picture("hangs")
+    print(log(), flush=True)
+    os._exit(2)
+
+
 work.mkdir(parents=True, exist_ok=True)
+watch = threading.Timer(900, too_long)
+watch.daemon = True
+watch.start()
 sites = servers.Sites(work)
 node = servers.Node(sites)
 lay_out()
@@ -407,9 +423,15 @@ not_set_up()
 running = None
 try:
     running = first_start()
+    if "desk" not in sites.jobs:
+        raise SystemExit("without the Desk nothing else can be checked")
     for part in (bridge, keys, sites_rule, pop_up, files, printing, away_and_back, node_ends, support, update_ready, outside_link, quit_it):
         print("--", part.__name__, flush=True)
-        part(running)
+        try:
+            part(running)
+        except Exception as e:      # the other parts still say what they find
+            check(f"{part.__name__} went through", False, f"{type(e).__name__} {e}")
+            traceback.print_exc()
     if running.process.poll() is None:
         win.user32.SendMessageW(running.window, 0x16, 1, 0)
         running.ended()

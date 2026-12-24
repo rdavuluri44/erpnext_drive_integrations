@@ -28,6 +28,8 @@ struct View {
   std::string state;       // kPage and kBar: what wcPage.state() gives, as JSON
   bool ready = false;      // the page has asked for its state
   bool shown = false;      // kPopup
+  bool asked = false;      // the engine is making it
+  std::string next;        // where to go once it is made
 };
 
 class App {

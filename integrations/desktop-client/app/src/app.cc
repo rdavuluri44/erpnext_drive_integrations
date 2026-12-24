@@ -178,7 +178,7 @@ LRESULT CALLBACK App::ViewProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_CLOSE:   // a window a page opened; the page may still ask about unsaved work
       if (v->browser) v->browser->GetHost()->CloseBrowser(false);
       return 0;
-    case kEndViewMessage: DestroyWindow(h); return 0;
+    case kEndViewMessage: v->host = nullptr; DestroyWindow(h); return 0;
   }
   return DefWindowProcW(h, m, w, l);
 }
@@ -265,6 +265,8 @@ std::shared_ptr<View> App::MakeView(View::Role role) {
 
 void App::Browse(View& view, const std::string& address) {
   if (view.browser) { view.browser->GetMainFrame()->LoadURL(address); return; }
+  if (view.asked) { view.next = address; return; }
+  view.asked = true;
   std::shared_ptr<View> shared;
   for (auto& v : all_) if (v.get() == &view) shared = v;
   RECT r;
@@ -287,8 +289,9 @@ void App::Created(View& view) {
   RECT r;
   GetClientRect(view.host, &r);
   SetWindowPos(view.browser->GetHost()->GetWindowHandle(), nullptr, 0, 0, r.right, r.bottom, SWP_NOZORDER | SWP_NOACTIVATE);
-  if (ending_) view.browser->GetHost()->CloseBrowser(true);
-  else if (view.role != View::kPopup && GetForegroundWindow() == window_) Focus();
+  if (ending_) { view.browser->GetHost()->CloseBrowser(true); return; }
+  if (auto next = std::exchange(view.next, ""); !next.empty()) view.browser->GetMainFrame()->LoadURL(next);
+  if (view.role != View::kPopup && GetForegroundWindow() == window_) Focus();
 }
 
 void App::AskedToClose(View& view) { PostMessageW(view.host, kEndViewMessage, 0, 0); }
@@ -453,13 +456,13 @@ void App::Moved(View& view, const std::string& address) {
 void App::Loaded(View& view, int status) {
   if (view.role != View::kDesk) return;
   // The way in to the server is down: as good as no connection.
-  if (status == 502 || status == 503 || status == 504) { LoadFailed(view, -status, ""); return; }
+  if (status == 407 || status == 502 || status == 503 || status == 504) { LoadFailed(view, -status, ""); return; }
   if (status < 100) return;     // the engine's own error page
   desk_trying_ = false;
   desk_loaded_ = desk_ever_ = true;
   desk_failed_ = false;
   retries_ = 0;
-  { std::lock_guard hold(proxy_lock_); if (status != 407) proxy_.Accepted(); }
+  { std::lock_guard hold(proxy_lock_); proxy_.Accepted(); }
   Refresh();
 }
 
@@ -549,7 +552,7 @@ void App::Act(const std::string& action) {
   if (action == "sign_in") LoadDesk();
   else if (action == "bluetooth_settings") OpenBluetoothSettings();
   else if (action == "update_now" || action == "retry") Update(false);
-  else if (action == "close") End();
+  else if (action == "close") OnWindowThread([] { if (g_app) g_app->End(); });    // not from inside the page's own message
   else if (action == "allow" || action == "decline") {
     if (node_ && !ask_id_.empty()) node_->Send(Json::Object().Set("t", "support_answer").Set("id", ask_id_).Set("allow", action == "allow"));
     ask_id_.clear();

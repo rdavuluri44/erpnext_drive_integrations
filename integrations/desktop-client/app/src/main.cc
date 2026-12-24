@@ -22,6 +22,8 @@ class BrowserSide : public CefApp, public CefBrowserProcessHandler {
                           "disable-breakpad", "disable-crash-reporter", "no-pings", "hide-crash-restore-bubble",
                           // No experiments of Chromium's developers: a release behaves as it was tested.
                           "disable-field-trial-config",
+                          // Password questions (the node's proxy) come to us, never as a box of Chrome's.
+                          "disable-chrome-login-prompt",
                           // The Desk goes on reading its counts while the window is put away.
                           "disable-background-timer-throttling", "disable-renderer-backgrounding"})
       line->AppendSwitch(s);
