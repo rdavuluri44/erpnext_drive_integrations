@@ -46,8 +46,9 @@ saves and recovers stuck files.
    **Esc** or **Cancel** closes the window (Esc first closes one of Drive's own menus if one is open in it).
 7. **Keys in spreadsheets** (P275, 20 December 2026; the same on a PC and a thin client): Alt+PageUp / Alt+PageDown
    previous and next sheet (ONLYOFFICE's own); Alt+↑ / Alt+↓ as before (drop-down lists, pick from list, a column's
-   filter). ~~Alt+Home / Alt+End~~ (16 December 2026) replaced: Chrome takes Alt+Home. After Alt+; a note says
-   "N visible rows selected" for about 3 seconds. **Ctrl+PageUp / Ctrl+PageDown** move between the Desk's tabs (Drive
+   filter). ~~Alt+Home / Alt+End~~ (16 December 2026) replaced: Chrome takes Alt+Home. After Alt+; the selected
+   cells turn purple, and green once a command (copy, paste, fill, Delete) is given, until the next click or key
+   (P275, 23 December 2026; ~~a note "N visible rows selected" for about 3 seconds~~, replaced 23 December 2026). **Ctrl+PageUp / Ctrl+PageDown** move between the Desk's tabs (Drive
    and its open files; thin clients only), in every editor, taken by the editor's start page before ONLYOFFICE; in
    spreadsheets the tab switch wins over ONLYOFFICE's own Ctrl sheet keys (owner, 20 December 2026, P277: "these both
    will change with my present request Ctrl+Pg.up/down"; on a PC Chrome keeps these keys for its own tabs).

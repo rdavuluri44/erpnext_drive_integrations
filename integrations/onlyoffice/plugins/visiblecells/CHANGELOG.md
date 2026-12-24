@@ -1,5 +1,27 @@
 # Change log
 
+## 1.5.0
+
+- Extra spaces at the start or end of cell text, a temporary workaround until ONLYOFFICE's filter stops merging "MS"
+  and "MS " (ONLYOFFICE/DocumentServer#4041; its pivot counts them apart) (P275):
+  - a typed cell loses them as soon as it is left; one Ctrl+Z brings them back (no note);
+  - on opening a spreadsheet with such cells: "14 cells have extra spaces at the start or end." with Review and Not
+    now; Review lists one ticked line per value and column (Column A · "MS·" → "MS" · 14 cells), and "Clean ticked"
+    cleans the ticked ones in one undo step: "14 cells cleaned. Ctrl+Z brings them back." for 2 seconds;
+  - the same list for the selected cells in the cell menu, **Extra spaces** ("No extra spaces in the selected cells."
+    when there are none); "Nothing was changed. Try again." when it fails; nothing of it in a view-only file.
+  - Formulas are not touched, and a cleaned value stays text.
+
+## 1.4.0
+
+- After Alt+; the selected cells turn purple at once. When a command is given on them (Ctrl+C, Ctrl+X, Ctrl+V, the
+  paste into visible rows, Ctrl+D, Delete, or a toolbar, menu or Ctrl key change that changes the cells) they turn
+  green, and stay green until the next click or key. Without a command the colour goes as soon as the selection
+  changes, on Esc, on typing into a cell, or when another sheet is chosen. Only this person's screen is coloured
+  (a CSS filter on the editor's own selection canvas); nothing is written into the cells (P275).
+- The note "N visible rows selected" after Alt+; is gone (replaced by the colour) (P275).
+- A lighter purple and green, fill and borders in one 15% shade (was a 28% fill with solid borders), after trying it on the test site (P275).
+
 ## 1.3.0
 
 - Alt+PageUp / Alt+PageDown are ONLYOFFICE's own previous / next sheet again; the plugin no longer takes Alt+Home /

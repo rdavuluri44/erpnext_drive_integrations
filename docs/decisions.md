@@ -192,6 +192,61 @@ discussion that led to a decision is not repeated here.
 - **Where:** guide `docs/guides/operations-build-and-deploy.md` (Checks row); `.github/workflows/check.yml`.
   AI-assisted by Claude Code.
 
+### Editor: extra spaces at the ends of cell text are cleaned, with Undo and a ticked list; temporary — P275 (owner, 23 and 24 December 2026)
+
+- **Decided (owner),** on "MS" and "MS " shown as one item in the filter but two in the pivot: "1= go, but if the
+  spaces are deliberate for alignment, let user press 'undo' so the spaces remain / 2= for remove, give selection dots
+  so user can choose whichone to remove and which one to retain / remember this is temporary and when onlyoffice
+  fixes, this will go" (23 December 2026); the screens agreed on 24 December 2026.
+- **What it does** (plugin "Visible cells" 1.5.0): a typed cell loses the spaces at its ends as soon as it is left,
+  with no note, and one Ctrl+Z brings them back. On opening a spreadsheet with such cells: "14 cells have extra spaces
+  at the start or end." (Review, Not now; asked again at the next opening). Review: the list "Extra spaces", one ticked
+  line per value and column (Column A · "MS·" → "MS" · 14 cells); "Clean ticked" cleans in one undo step and shows
+  "14 cells cleaned. Ctrl+Z brings them back." for 2 seconds. The same list for the selected cells in the cell menu
+  ("Extra spaces"; "No extra spaces in the selected cells." when none). "Nothing was changed. Try again." on a failure.
+  Nothing of it in a view-only file.
+- **Why this way:** the cause is ONLYOFFICE's filter, which trims the text (sdkjs v10.0.0.169 `cell/model/autofilters.js`,
+  `String.prototype.trim`) while its pivot compares exactly; reported as ONLYOFFICE/DocumentServer#4041. "Spaces" are
+  therefore what the filter ignores (spaces, tabs, line breaks, no-break spaces at the ends). Formulas are never
+  touched, and a cleaned value stays text ("12 " becomes the text "12", not a number), so only the spaces change.
+- **Not in the agreed table, decided in the build** (to confirm with the owner): the menu item's name is the list's
+  agreed name, "Extra spaces"; one cell reads "1 cell has ..." / "1 cell cleaned. ..."; with findings on several sheets
+  the list shows each sheet's name above its lines; hidden sheets are not looked at; at most 300,000 cells are looked
+  at in one go and at most 1,000 lines listed; a failed check on opening shows nothing.
+- **Temporary:** register OFFICE-12 is marked "workaround to retire"; it goes when ONLYOFFICE's filter keeps "MS" and
+  "MS " apart.
+- **Where:** `docs/guides/visible-cells.md` (the extra-spaces table in section 3, the logic in section 4, the limits and
+  checklist item 10 in section 5); `integrations/onlyoffice/plugins/visiblecells/scripts/spaces.js`, `spaces.html`,
+  `scripts/spaceswindow.js`, `scripts/code.js`; tests `tests/onlyoffice_visiblecells.test.js`,
+  `tests/test_onlyoffice_visiblecells.py`; register OFFICE-12. AI-assisted by Claude Code.
+
+### Editor: the Alt+; selection turns purple, and green after the command — P275 (owner, 23 December 2026)
+
+- **Decided (owner):** "i asked the selection to turn some purple color so the user knows instantly to apply the
+  command with confidence. and the color to go away (or turn green for a second before go away) soon after the
+  command is given. ... build it how i asked"; then, on the green: "doesn't disapper, it stays until other click or
+  some activity".
+- **What it does** (plugin "Visible cells" 1.4.0): after Alt+; the selected areas are purple, fill and border in one 15% shade (made lighter on the owner's "if you can make the color shade a bit lighter"
+  and "make it a bit lighter and make the boarders match the same shade", 24 December 2026). A command on them (Ctrl+C, Ctrl+X, Ctrl+V and the paste into visible rows, Ctrl+D, Delete, copy or cut from
+  a menu, or a toolbar, menu or Ctrl key action that changes the cells within 1.5 seconds) turns them green, and green
+  stays until the next click or key. Without a command the colour goes at once when the selection changes, on Esc, on
+  typing into a cell and on another sheet. Backspace is not counted as a command: it empties the active cell only.
+- **How, and why this way:** the editor draws every selection on its own canvas `ws-canvas-overlay`; while the colour
+  is on, the plugin gives that canvas a CSS filter (an SVG colour matrix). Nothing is written into the cells, the
+  file or the undo steps, only this person's screen changes, and no compiled editor name is used. Because the editor
+  keeps drawing the selection, the colour stays on the right cells on scrolling, zoom, resizing and frozen panes
+  (tried in Chrome with the plugin's own script over a canvas drawn as the editor draws it; not yet in the editor).
+- **Replaces:** item 2 of "Editor: sheets with ONLYOFFICE's own Alt+PageUp / Alt+PageDown, a note after Alt+;"
+  (20 December 2026): the note "N visible rows selected" for about 3 seconds. The owner: "its too slow and very
+  confusing. i can nver be sure of what i'm doing."
+- **Set aside:** rectangles of our own over the cells (only the active cell's place on the screen has a public call;
+  adding up rows and columns ourselves could misplace them on scrolling, zoom and frozen panes); changing the editor's
+  selection colour (fixed in its compiled code); a fill in the cells (changes the file).
+- **Where:** `docs/guides/visible-cells.md` (the colour table in section 3, the logic in section 4, the settings in
+  section 5); `integrations/onlyoffice/plugins/visiblecells/scripts/selectiontint.js`, `scripts/code.js`; tests
+  `tests/onlyoffice_visiblecells.test.js`, `tests/test_onlyoffice_visiblecells.py`; register OFFICE-9.
+  AI-assisted by Claude Code.
+
 ### Thin clients: the screen lock off until the phone-app unlock exists (owner, 23 December 2026, P373)
 
 - **Decided (owner):** "disable the lock until phone unlock comes through", with no new switch in a build: the

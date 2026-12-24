@@ -2974,9 +2974,16 @@ on the pinned image 26 November 2026).
     Alt (keyup); one of the editor's own windows open is seen by `.asc-window.modal`. ~~Alt+Home / Alt+End between
     sheets and the `file-tab` message on Alt+PageUp / Alt+PageDown~~ (removed 20 December 2026). **Silent** if it goes:
     the key tips show again after these keys;
-  - **not documented, P275 (20 December 2026), the note after Alt+;:** a `div` (`#visible-cells-note`, `role=status`)
-    is added to the editor page's `body` for 3 seconds; nothing is written into the document. **Silent** if it goes:
-    no note;
+  - ~~**not documented, P275 (20 December 2026), the note after Alt+;**~~ (removed 23 December 2026, replaced by the
+    colour below);
+  - **not documented, P275 (23 December 2026), the colour of the Alt+; selection:** the editor's selection canvas
+    `#ws-canvas-overlay` (sdkjs `cell/api.js`, the element ids the editor writes into its page) gets a CSS
+    `filter: url(#visible-cells-tint-purple)` or `-green` (an SVG `feColorMatrix` added to the page's `body`) while the
+    colour is on; it relies on the editor drawing only the selection and its marks on that canvas, with the fill of a
+    selection of several areas at 15% (`_drawSelectionElement`). The documented Office API reads the selection to
+    tell whether it changed; the editor's events `asc_onSelectionChanged`, `asc_onActiveSheetChanged`,
+    `asc_onCanUndoChanged` and `asc_onEditCell` say when to take it away or turn it green. Nothing is written into
+    the document. **Silent** if it goes: no colour; Alt+; and the rest work as before;
   - **plugin updates and the editor's caches (found 16 December 2026):** the editor serves `sdkjs-plugins/` under
     its versioned path with `Cache-Control: immutable` (one year) and its service worker caches the same files. A
     browser that already opened a spreadsheet keeps the plugin files it had until the editor's version changes or
@@ -2984,7 +2991,7 @@ on the pinned image 26 November 2026).
 - **Upgrade:** **re-check** on the test site with the guide's checklist (filtered test sheet: Alt+;, paste, Ctrl+D,
   Delete, undo, copy to another sheet; P272: the filter window's keys and a file frozen with its view at row 2; P275:
   Alt+PageUp / Alt+PageDown between sheets with no key tips, Alt+↓ on a drop-down cell and on a filter heading, the
-  note after Alt+;).
+  purple and green colour after Alt+;, also after scrolling).
   Retire the filter keys once ONLYOFFICE's filter window has them itself (the upstream request and pull request
   are in the upstream posts list). Retire the plugin once ONLYOFFICE has "select visible cells" and a paste that
   skips hidden rows of its own.
@@ -3046,6 +3053,39 @@ on the pinned image 26 November 2026).
   2026-12-22) shown as 22-Dec-26; with region en-GB the same entries showed 22/12/2026 (unchanged).
 - **Upstream:** none (a choice, not a fault).
 - **Workaround to retire:** no.
+
+### OFFICE-12 "Visible cells": extra spaces at the start or end of cell text (P275, temporary; re-check every upgrade)
+
+- **What and why:** ONLYOFFICE's AutoFilter trims cell text (and ignores capitals) when it builds the list of values and
+  when it filters (sdkjs v10.0.0.169 `cell/model/autofilters.js` lines 1308 and 5161-5163, `Asc.trim`, which is
+  `String.prototype.trim`), while a pivot table compares the text exactly: "MS" and "MS " are one item in the filter
+  and two in the pivot. Our plugin "Visible cells" 1.5.0 works around it (owner, 23 December 2026: "1= go, but if the
+  spaces are deliberate for alignment, let user press 'undo' so the spaces remain / 2= for remove, give selection dots
+  so user can choose whichone to remove and which one to retain / remember this is temporary and when onlyoffice
+  fixes, this will go"; screens agreed 24 December 2026): a typed cell loses the spaces at its ends at once (one Ctrl+Z
+  brings them back); on opening a spreadsheet that has such cells a note offers a list with a tick per value and column
+  to clean them; the same list is in the cell menu ("Extra spaces"). Guide: [visible cells](guides/visible-cells.md).
+- **How:** `integrations/onlyoffice/plugins/visiblecells/scripts/spaces.js` (logic and the two commands),
+  `spaces.html` and `scripts/spaceswindow.js` (the window), wired in `scripts/code.js`. Nothing of ONLYOFFICE's own is
+  changed.
+- **Relies on (re-check at every upgrade):**
+  - the Office API calls `GetSheets`, `GetSheet`, `GetVisible`, `GetUsedRange`, `GetRange(...).GetFormula()` (an array
+    by rows for a range of several cells, the value without format where there is no formula), `GetValue`,
+    `SetValue` (a leading `'` makes the text mark, as in Excel), `ClearContents`, `GetActiveCell`, `GetRow`, `GetCol`
+    (documented); one `callCommand` is one undo step;
+  - **not documented, typing:** `asc_onEditCell` (any state other than `editEnd` while a cell is typed in, `editEnd`
+    once the value is saved, sdkjs `cell/view/CellEditorView.js`), read through `Asc.editor.getJsApi()` in the editor's
+    window (only where the plugin shares the editor's origin). **Silent** if it goes: typed cells keep their spaces;
+    the note on opening and the cell menu still work;
+  - view-only: the plugin's `info.isViewMode`, and in the editor's window `getViewMode()` and `isRestrictionView()`.
+- **Upgrade:** **re-check** with the guide's checklist (P275, extra spaces). On every new ONLYOFFICE version also check
+  whether its filter still merges "MS" and "MS ": when it keeps them apart, **retire** this workaround (remove
+  `spaces.js`, `spaces.html`, `spaceswindow.js` and their wiring, this entry and its tests; say so on the issue).
+- **Tests:** `tests/onlyoffice_visiblecells.test.js` (the texts, what counts as extra spaces, the two commands on a fake
+  Office API, typing, view-only, the note) and `tests/test_onlyoffice_visiblecells.py`.
+- **Upstream:** reported on [ONLYOFFICE/DocumentServer#4041](https://github.com/ONLYOFFICE/DocumentServer/issues/4041)
+  (24 December 2026).
+- **Workaround to retire:** yes, when ONLYOFFICE's filter keeps "MS" and "MS " apart (#4041).
 
 ## Stalwart mail
 
