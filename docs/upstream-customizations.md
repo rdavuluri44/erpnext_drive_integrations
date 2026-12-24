@@ -4478,7 +4478,10 @@ read from the trial server that day).
   folder; their SHA-256s are pinned in `thinclient.py` (`OWN_DEBS`) and part of the base's key (`tcbase.py`).
   `customize-base.sh` checks each .deb, installs it over the package of the same name, and stops the build when any
   installed package of the source tpm2-tss has another version. Our copy of the publisher's files:
-  `deployment/thinclient-tpm2-tss/build-files.json` (read by `tools/upstream_copies.py`).
+  `deployment/thinclient-tpm2-tss/build-files.json` (read by `tools/upstream_copies.py`). The daily upstream watch
+  follows it as `tpm2-tss` (`deployment/upstream-watch.json`): upstream's releases, advisories and licence at the
+  version that list pins, and Debian 13's own tpm2-tss (madison: trixie, -security, -updates, -proposed-updates), so
+  a Debian version other than 4.1.3-1.2 is reported the day it appears.
 - **Upstream version:** tpm2-tss 4.1.7 (tag `4.1.7`, commit `382aa4e3930382f31288aa299833565e351585fb`); Debian
   packaging 4.1.3-1.2 (snapshot 20261221T000000Z).
 - **Upgrade:** **re-check**: drop our build when Debian 13 ships 4.1.4 or later (take the entry out of `OWN_DEBS`,
@@ -4492,7 +4495,8 @@ read from the trial server that day).
   `tpm2_*` calls). On a real PC: a start that unseals the vault, and a TPM proof against the approval service.
 - **Upstream issue:** none (we use upstream's own release; the request for a Debian 13 update is Debian's to answer,
   not posted).
-- **Workaround to retire:** yes, when Debian 13 has tpm2-tss 4.1.4 or later.
+- **Workaround to retire:** yes, when Debian 13 has tpm2-tss 4.1.4 or later, or a trixie security update that carries
+  the fixes (Debian often backports them into 4.1.3; the watch reports any new version and its reason says which).
 
 ## FusionPBX and FreeSWITCH (office phone system)
 

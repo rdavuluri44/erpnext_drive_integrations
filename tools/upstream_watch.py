@@ -4,7 +4,8 @@
 Reads the pinned inventory from a checkout of this repository (the locks, every image digest in the
 stack files, build lock and Dockerfiles, and deployment/upstream-watch.json) plus the versions of host
 components from a private profile. Asks public sources only: GitHub (releases, tags, repository
-advisories, licence), OSV.dev, NVD, endoflife.date and the CISA list of actively exploited flaws.
+advisories, licence), OSV.dev, NVD, endoflife.date, Debian's madison (for a Debian package we replaced with our own
+build) and the CISA list of actively exploited flaws.
 Writes into the given output folder only: a baseline on the first run, a daily digest when something
 is new, a weekly roll-up, state.json and status.json. It never upgrades, commits, pushes or sends
 anything. Signals: the exit code (0 fine, 1 a source failed, 2 an urgent finding is open), status.json
@@ -25,6 +26,7 @@ GITHUB = 'https://api.github.com'
 OSV = 'https://api.osv.dev/v1/query'
 NVD = 'https://services.nvd.nist.gov/rest/json/cves/2.0'
 EOL = 'https://endoflife.date/api/'
+MADISON = 'https://qa.debian.org/madison.php'  # every Debian suite, the security archive included
 KEV = 'https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json'
 NVD_DELAY = 6.5  # NVD allows five requests per 30 seconds without an API key
 PRE = re.compile(r'rc|beta|alpha|dev|preview|nightly', re.I)
@@ -47,6 +49,13 @@ def fetch(url, data=None, headers=None):
         **({'Content-Type': 'application/json'} if body else {}), **(headers or {})})
     with urllib.request.urlopen(request, timeout=60) as response:
         return json.load(response)
+
+
+def fetch_text(url):
+    """GET one public URL and return its text (Debian's madison answers in plain text). Tests replace this function."""
+    request = urllib.request.Request(url, headers={'User-Agent': 'upstream-watch'})
+    with urllib.request.urlopen(request, timeout=60) as response:
+        return response.read().decode('utf-8', 'replace')
 
 
 def nums(text):
@@ -246,6 +255,19 @@ def inventory(source, profile):
         else:
             notices.append(spec.get('name', key) + ': no pin in ' + spec['requirements'])
 
+    # Our own builds of an upstream, pinned in a build-files list (THINCLIENT-24: tpm2-tss for the thin-client image):
+    # the version is the tag of the upstream GitHub release file the list names.
+    for key, spec in sorted(sources.items()):
+        if not spec.get('pins'):
+            continue
+        prefix = 'https://github.com/' + spec.get('github', '') + '/releases/download/'
+        files = read(spec['pins'])['files'] if (source / spec['pins']).is_file() else []
+        tags = sorted({f['url'][len(prefix):].split('/', 1)[0] for f in files if f.get('url', '').startswith(prefix)})
+        if len(tags) == 1:
+            add(key, version=tags[0], used_in=[spec['pins']])
+        else:
+            notices.append(spec.get('name', key) + ': not one release of ' + spec.get('github', '?') + ' in ' + spec['pins'])
+
     files = sorted((source / 'deployment/stacks').glob('*.json')) + [source / 'deployment/build-lock.json']
     files += sorted(p for d in ('deployment', 'integrations') for p in (source / d).rglob('Dockerfile*'))
     # Module compose files (monitoring, identity support): pinned images run there too (P91).
@@ -436,8 +458,30 @@ def check(watch, c, today, kev, licences, licence_due, policy=None):
                     recommendation='schedule', reason='pinned to a branch commit; review the new commits with '
                     'the next update of this component', url=result.get('html_url'))
 
+    def debian():
+        """Our own build replaces a Debian package (THINCLIENT-24): report each version Debian's suites carry other
+        than the one we replaced; one at or past retire_at, or a security update with the fixes, retires our build."""
+        d = c['debian']
+        answer = fetch_text(MADISON + '?' + urllib.parse.urlencode(
+            {'package': d['source'], 'a': 'source', 's': ','.join(d['suites']), 'text': 'on'}))
+        rows = [[x.strip() for x in r.split('|')] for r in answer.splitlines() if r.count('|') >= 3]
+        found = sorted({(r[1], r[2]) for r in rows if r[0] == d['source']})
+        if not found:
+            watch.errors.append(c['name'] + ' (Debian madison): no ' + d['source'] + ' in ' + ', '.join(d['suites']))
+            return
+        for version, suite in found:
+            if version == d['known']:
+                continue
+            past = vkey(re.sub(r'^\d+:', '', version).rsplit('-', 1)[0]) >= vkey(d['retire_at'])
+            retires(finding('debian', suite + ':' + version, url='https://tracker.debian.org/pkg/' + d['source'],
+                            title='Debian ' + suite + ' has ' + d['source'] + ' ' + version + ' (we replaced ' +
+                            d['known'] + ')', recommendation='schedule',
+                            reason=('at or past ' + d['retire_at'] + ': drop our own build and take Debian\'s' if past
+                                    else 'read its changelog: if it carries the fixes we built ' + shown +
+                                    ' for, drop our own build and take Debian\'s')))
+
     def licence():
-        spdx = (watch.github('/repos/' + c['github']).get('license') or {}).get('spdx_id') or 'none'
+        spdx =(watch.github('/repos/' + c['github']).get('license') or {}).get('spdx_id') or 'none'
         old, licences[c['github']] = licences.get(c['github']), spdx
         if not policy:
             if old and old != spdx:
@@ -481,6 +525,8 @@ def check(watch, c, today, kev, licences, licence_due, policy=None):
         step('NVD', nvd)
     if c.get('github') and c.get('commit') and c.get('branch') and not ours:
         step('GitHub compare', branch)
+    if c.get('debian'):
+        step('Debian', debian)
     if c.get('github') and licence_due:
         step('GitHub licence', licence)
     if hold:  # a recorded licence hold: newer releases are not for us (P124)

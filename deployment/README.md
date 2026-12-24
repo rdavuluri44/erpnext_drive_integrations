@@ -152,10 +152,14 @@ test, merge and production change that the owner takes up.
   component publishes releases and advisories. Components that are not in the
   repository (Coolify, Traefik, Docker, Tailscale, TrueNAS, Ubuntu, the kernel,
   restic, RustFS) take their versions from the private profile
-  (`upstream-watch.example.json`).
+  (`upstream-watch.example.json`). Our own builds of an upstream take their version from the build-files list a
+  source names in `pins` (tpm2-tss for the thin-client image: `thinclient-tpm2-tss/build-files.json`).
 - **Public sources only:** GitHub releases (tags where a project has none),
   repository advisories and licence; OSV.dev; NVD (product name plus our
-  version, spaced to NVD's limit); endoflife.date; the CISA list of actively
+  version, spaced to NVD's limit); endoflife.date; Debian's madison, for a
+  Debian package we replaced with our own build (`debian`: it reports every
+  version Debian 13's suites carry other than the one we replaced, so we can
+  drop our build); the CISA list of actively
   exploited flaws. Optional read-only GitHub token from a root-only file
   (without one GitHub allows 60 requests an hour, which a full run nearly uses up).
 - **Each finding:** component and our version, what changed, severity,

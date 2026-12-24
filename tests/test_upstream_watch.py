@@ -236,6 +236,43 @@ class UpstreamWatchTests(unittest.TestCase):
         self.assertIn('## Ignored (false-positive list)', text)
         self.assertIn('`advisory:frappe@v16.1.0:GHSA-crit-0001-aaaa`: feature not enabled here', text)
 
+    def test_debian_versions_of_a_package_we_replaced_are_reported(self):
+        """THINCLIENT-24: every Debian version other than the one we replaced is a finding; at retire_at or later the
+        reason says to drop our build, below it to read the changelog (Debian backports fixes)."""
+        c = {'key': 'tpm2-tss', 'name': 'tpm2-tss', 'version': '4.1.7', 'exposure': 'internal', 'workaround': 'REG-1',
+             'debian': {'source': 'tpm2-tss', 'suites': ['trixie', 'trixie-security'], 'known': '4.1.3-1.2',
+                        'retire_at': '4.1.4'}}
+        asked, real = [], uw.fetch_text
+
+        def madison(text):
+            def answer(url):
+                asked.append(url)
+                return text
+            return answer
+        try:
+            uw.fetch_text = madison(' tpm2-tss | 4.1.3-1.2 | trixie | source\n')
+            self.assertEqual(uw.check(uw.Watch(), c, TODAY, set(), {}, False), [])
+            self.assertIn('package=tpm2-tss', asked[0])
+            self.assertIn('s=trixie%2Ctrixie-security', asked[0])
+            uw.fetch_text = madison(' tpm2-tss | 4.1.3-1.2 | trixie | source\n'
+                                    ' tpm2-tss | 4.1.3-1.2+deb13u1 | trixie-security | source\n'
+                                    ' tpm2-tss | 4.1.5-1~deb13u1 | trixie-security | source\n'
+                                    ' other | 9.9 | trixie | source\n')
+            found = {f['id']: f for f in uw.check(uw.Watch(), c, TODAY, set(), {}, False)}
+            self.assertEqual(sorted(found), ['debian:tpm2-tss@4.1.7:trixie-security:4.1.3-1.2+deb13u1',
+                                             'debian:tpm2-tss@4.1.7:trixie-security:4.1.5-1~deb13u1'])
+            self.assertIn('read its changelog', found['debian:tpm2-tss@4.1.7:trixie-security:4.1.3-1.2+deb13u1']['reason'])
+            late = found['debian:tpm2-tss@4.1.7:trixie-security:4.1.5-1~deb13u1']
+            self.assertIn('drop our own build', late['reason'])
+            self.assertEqual(late['recommendation'], 'schedule')
+            self.assertIn('REG-1', ' '.join(late['notes']))
+            uw.fetch_text = madison('')
+            watch = uw.Watch()
+            self.assertEqual(uw.check(watch, c, TODAY, set(), {}, False), [])
+            self.assertTrue(any('Debian madison' in e for e in watch.errors), watch.errors)
+        finally:
+            uw.fetch_text = real
+
     def test_dry_run_writes_nothing(self):
         code, printed = self.run_watch(FakeHTTP(answers()), dry_run=True)
         self.assertFalse(self.out.exists())
@@ -318,6 +355,14 @@ class RepositoryInventoryTests(unittest.TestCase):
         for c in build.values():
             self.assertEqual(c['exposure'], 'build', c['key'])
             self.assertEqual(c['osv']['ecosystem'], 'PyPI', c['key'])
+        # THINCLIENT-24: our own build of tpm2-tss takes its version from the release file in its build-files list,
+        # the version thinclient.py's OWN_DEBS builds, and watches Debian 13's package it replaces.
+        tss = next(c for c in items if c['key'] == 'tpm2-tss')
+        self.assertEqual((tss['version'], tss['used_in']), ('4.1.7', ['deployment/thinclient-tpm2-tss/build-files.json']))
+        sys.path.insert(0, str(ROOT / 'integrations/thinclient'))
+        import thinclient
+        self.assertTrue(thinclient.OWN_DEBS['tpm2-tss']['version'].startswith(tss['version'] + '-'))
+        self.assertEqual(tss['debian']['suites'][0], 'trixie')
         # P91: every app with a workaround in docs/upstream-customizations.md points to its entries there.
         for key in ['insights', 'bulwark-webmail', 'onlyoffice/documentserver', 'ghcr.io/goauthentik/server',
                     'owncloud/ocis', 'stalwartlabs/stalwart', 'ghcr.io/paperless-ngx/paperless-ngx', 'coolify',

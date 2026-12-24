@@ -15858,7 +15858,13 @@ check themselves in keep their existing workflows.
 - **Alternative on record:** accept the three high flaws in writing until Debian ships a fix (in our use two are
   FAPI-only and one needs write access to a TPM context file); not chosen. Retire our build when Debian 13 ships
   4.1.4 or later (register THINCLIENT-24).
+- **Tracked daily** (the rule: a project we adopt is tracked in the same change): the upstream watch follows
+  `tpm2-tss` (`deployment/upstream-watch.json`) at the version the build-files list pins (`pins`): upstream's
+  releases, advisories and licence; and Debian 13's own tpm2-tss (`debian`, asked of Debian's madison in trixie,
+  -security, -updates and -proposed-updates), reporting any version other than 4.1.3-1.2, because Debian often
+  backports fixes without moving to 4.1.4; the finding says when our build can go.
 - **Where:** guide `docs/guides/thin-clients.md`, section 16 (stage 1 and the base's key); register
   `docs/upstream-customizations.md` THINCLIENT-24; code `integrations/thinclient/packages/tpm2-tss/build-debs.sh`,
   `thinclient.py` (`OWN_DEBS`, `build_env`), `tcbase.py` (`BASE_ENV_KEYS`, `key_document`), `build.sh`,
-  `customize-base.sh`; tests `tests/test_thinclient_base.py`, `tests/test_thinclient.py`. AI-assisted by Claude Code.
+  `customize-base.sh`, `tools/upstream_watch.py` (`pins`, `debian`); tests `tests/test_thinclient_base.py`,
+  `tests/test_thinclient.py`, `tests/test_upstream_watch.py`. AI-assisted by Claude Code.
