@@ -24,6 +24,7 @@ import (
 	"testing"
 	"time"
 
+	"example.com/erp/wc-node/support"
 	"tailscale.com/derp/derpserver"
 	"tailscale.com/envknob"
 	"tailscale.com/ipn"
@@ -237,6 +238,7 @@ func TestEndToEnd(t *testing.T) {
 
 	dir, downloads := filepath.Join(t.TempDir(), "node"), t.TempDir()
 	in := config{T: "config", V: 1, ProxyPassword: testPassword, HelperToken: testToken, ControlURL: control.HTTPTestServer.URL, StateDir: dir, DeviceName: "Front office",
+		SupportAdmins: []string{"admin@example.test"}, SupportConsentSeconds: 20,
 		DownloadsDir: downloads, ApprovalURL: desk.URL + "/announce", Hosts: []string{
 			"erp.example.test:443=" + serverIP + ":443",
 			"gone.example.test:443=100.127.255.250:443", // an address no peer has: never tried over the PC's own network
@@ -289,6 +291,7 @@ func TestEndToEnd(t *testing.T) {
 	loopbackOnly(t, uint32(c.cmd.Process.Pid), addr)
 
 	localSendOverTheNetwork(t, c, control, server, desk.URL, helperAddr, downloads)
+	supportOverTheNetwork(t, c, control, server, filepath.Join(dir, supportRecordFile))
 
 	// A second one on the same state folder.
 	twin := startChild(t, asLine(t, in))
@@ -509,6 +512,96 @@ func loopbackOnly(t *testing.T, pid uint32, addr string) {
 	}
 }
 
+// supportOverTheNetwork: the running program asks the person before a viewer gets a byte, and hears administrators only.
+// No real window: what a viewer sees is tested in support/.
+func supportOverTheNetwork(t *testing.T, c *child, control *testcontrol.Server, viewer *tsnet.Server, record string) {
+	me := ""
+	for _, n := range control.AllNodes() {
+		if n.Hostinfo.Hostname() == hostname() {
+			me = n.Addresses[0].Addr().String()
+		}
+	}
+	dial := func() net.Conn {
+		t.Helper()
+		conn, err := viewer.Dial(t.Context(), "tcp", net.JoinHostPort(me, strconv.Itoa(support.Port)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		conn.SetDeadline(time.Now().Add(30 * time.Second))
+		return conn
+	}
+	c.say(`{"t":"window","hwnd":"1","visible":true}`)
+	conn := dial() // a thin client
+	if b, _ := io.ReadAll(conn); len(b) != 0 {
+		t.Fatalf("a thin client got %q", b)
+	}
+	if b, _ := os.ReadFile(record); !strings.Contains(string(b), "not an administrator") {
+		t.Fatalf("the record: %q", b)
+	}
+	for _, n := range control.AllNodes() {
+		if n.Hostinfo.Hostname() != hostname() {
+			n.Tags = []string{"tag:admin"}
+			control.UpdateNode(n)
+		}
+	}
+	time.Sleep(time.Second) // until the node has heard of it
+	conn = dial()
+	id := c.next(t, "support_ask", "")["id"].(string)
+	c.say(`{"t":"support_answer","id":"` + id + `","allow":false}`)
+	if b, _ := io.ReadAll(conn); len(b) != 0 {
+		t.Fatalf("after Decline the viewer got %q", b)
+	}
+	if m := c.next(t, "support_ended", ""); m["id"] != id {
+		t.Fatal(m)
+	}
+	conn = dial()
+	id = c.next(t, "support_ask", "")["id"].(string)
+	c.say(`{"t":"support_answer","id":"` + id + `","allow":true}`)
+	c.next(t, "support_started", "")
+	hello := make([]byte, 12)
+	if _, err := io.ReadFull(conn, hello); err != nil || !strings.HasPrefix(string(hello), "RFB 003.") {
+		t.Fatalf("after Allow: %q %v", hello, err)
+	}
+	c.say(`{"t":"signed_out"}`)
+	if m := c.next(t, "support_ended", ""); m["id"] != id {
+		t.Fatal(m)
+	}
+	io.ReadAll(conn)
+	until(t, "the record", func() bool {
+		b, _ := os.ReadFile(record)
+		return strings.Contains(string(b), `"decline"`) && strings.Contains(string(b), `"accept"`) && strings.Contains(string(b), "session over (signed out)")
+	})
+}
+
+func TestSupportRecordIsLimited(t *testing.T) {
+	r := &supportRecord{path: filepath.Join(t.TempDir(), supportRecordFile)}
+	for i := range supportRecordLines + 5 {
+		r.add(support.Entry{Answer: strconv.Itoa(i)})
+	}
+	b, _ := os.ReadFile(r.path)
+	lines := strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
+	if len(lines) != supportRecordLines || !strings.Contains(lines[0], `"answer":"5"`) || !strings.Contains(lines[len(lines)-1], `"answer":"1004"`) {
+		t.Fatal(len(lines), lines[0], lines[len(lines)-1])
+	}
+}
+
+// slow is an app that does not read.
+type slow struct{ gate chan struct{} }
+
+func (s slow) Write(b []byte) (int, error) { <-s.gate; return len(b), nil }
+
+func TestSendNeverWaits(t *testing.T) {
+	s := slow{make(chan struct{})}
+	defer close(s.gate)
+	a, start := newApp(s), time.Now()
+	for range 10000 {
+		a.state(stateStarting, "")
+	}
+	if d := time.Since(start); d > 2*time.Second {
+		t.Fatal(d)
+	}
+}
+
 func TestEndsWhenStdinClosesWhileStarting(t *testing.T) {
 	silent, err := net.Listen("tcp", "127.0.0.1:0") // a control server that never answers
 	if err != nil {
@@ -563,6 +656,8 @@ func TestBadInput(t *testing.T) {
 }
 
 type fakeSupport struct{ said []string }
+
+func (f *fakeSupport) Close() {}
 
 func (f *fakeSupport) Window(h uintptr, visible bool) {
 	f.said = append(f.said, "window "+strconv.Itoa(int(h))+" "+strconv.FormatBool(visible))

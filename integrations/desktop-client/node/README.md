@@ -74,8 +74,13 @@ not be saved.
 
 ## Support viewing
 
-`main.go` has one place for it: `newSupport`. Until it is set there is no support viewing, and the app's messages about it
-are ignored.
+The package `support/` (its rules are at the top of `support.go`), plugged in at one place, `viewing.go`. It listens on
+TCP 5900 on the private network only, hears administrators only (devices tagged `tag:admin`, or the sign-in names in
+`support_admins`), asks the person each time, and shows only the app's own window, view-only. If it cannot start, the node
+runs without it.
+
+Each request, answer and end goes into `support-record.jsonl` in `state_dir`, the newest 1000 lines. It names the
+administrator's device and sign-in name in clear, on purpose (`../CONTRACT.md`, section 6).
 
 ## What protects the kept state, and what does not
 
@@ -113,13 +118,13 @@ GO-2026-7052); Go 1.27.5 fixes six flaws of 1.27.4 (checked on osv.dev, 24 Decem
 
 ## Tests
 
-    go test -p 2 -tags "$(sed 's/,ts_omit_health//;s/,ts_omit_tailnetlock//' ../../../mobile-native/pn/tags.txt)" .
+    go test -p 2 -tags "$(sed 's/,ts_omit_health//;s/,ts_omit_tailnetlock//' ../../../mobile-native/pn/tags.txt)" ./...
 
 (The second tag less is needed by the test control server.) They need no server and no administrator rights: the program
 runs as a real child process against Tailscale's own test control server and relay, all on 127.0.0.1. Covered: the code, the
 message to the ERP, the approval; expiry and removal with a new approval; a lost control server; the proxy's refusals;
 listening on 127.0.0.1 only; the end when stdin closes; the next start with the kept state; no key, password, ticket or
-person readable in the folder; a file each way over the private network; LocalSend's port closed while nobody is signed in.
+signed-in person readable in the folder; a file each way over the private network; support viewing heard from an administrator only, asked, declined, allowed; LocalSend's port closed while nobody is signed in.
 
 `TestWithTheThinClientsCode` sends both ways against the thin client's real `tclocalsend.py` (needs Python). It takes the file
 from `WC_TEST_TCLOCALSEND`, else from the branch `origin/erp/next-1224`, else from this checkout, and says which; without
@@ -137,7 +142,8 @@ many users at once.
 
 ## Settings
 
-None for an administrator yet; the app gives the node none. Fixed in the code:
+From the app, in `config`: `support_consent_seconds` (30; 10 to 120) and `support_session_minutes` (60; 5 to 480); a value
+out of range counts as the default. Fixed in the code:
 
 | What | Value | Where |
 |:--|:--|:--|

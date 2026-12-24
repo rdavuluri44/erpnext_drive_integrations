@@ -28,7 +28,6 @@ import (
 
 	"tailscale.com/envknob"
 	"tailscale.com/net/dnsfallback/fallbacknames"
-	"tailscale.com/tsnet"
 )
 
 // The only things wc-node ever says about a failure: fixed words, so no address, key or password can be among them.
@@ -58,21 +57,11 @@ type config struct {
 	DeviceName    string   `json:"device_name"`
 	DownloadsDir  string   `json:"downloads_dir"`
 	ApprovalURL   string   `json:"approval_url"` // where a waiting node says so; its origin is the Desk's
-}
 
-// supporter is support viewing: an administrator looks at the client's window. The package support/ is it; what it says
-// to the person (support_ask, support_started, support_ended) goes to the app through the send given to newSupport.
-type supporter interface {
-	Window(hwnd uintptr, visible bool)
-	Answer(id string, allow bool)
-	End(id string)
-	SignedOut()
+	SupportAdmins         []string `json:"support_admins"`          // sign-in names, as the control server gives them
+	SupportConsentSeconds int      `json:"support_consent_seconds"` // missing or out of range: the default (support/)
+	SupportSessionMinutes int      `json:"support_session_minutes"`
 }
-
-// newSupport is the one place where support viewing plugs in; nil: there is none. It is called once, when the node has
-// started, and listens on srv itself (support.Port). send takes one message for the app and is safe to use from
-// anywhere. An error means no support viewing in this run, never a failed start.
-var newSupport func(srv *tsnet.Server, send func(message any)) (supporter, error)
 
 // checks are replaced only by the tests, whose servers have no certificate.
 type checks struct{ control, approval func(string) error }
@@ -90,7 +79,8 @@ func main() {
 }
 
 func run(stdin io.Reader, stdout, stderr io.Writer, ok checks) int {
-	a := &app{out: stdout}
+	a := newApp(stdout)
+	defer a.flush()
 	if err := a.serve(stdin, ok); err != nil {
 		a.state(stateFailed, err.Error())
 		fmt.Fprintf(stderr, "wc-node: %v\n", err)
@@ -101,8 +91,8 @@ func run(stdin io.Reader, stdout, stderr io.Writer, ok checks) int {
 
 // app is the other end of the pipes.
 type app struct {
-	outMu sync.Mutex
-	out   io.Writer
+	lines   chan []byte   // what waits to be written; one goroutine writes, so nobody waits for an app that is slow to read
+	written chan struct{} // closed when the last line is out
 
 	mu      sync.Mutex
 	support supporter
@@ -111,15 +101,44 @@ type app struct {
 	signOut func()
 }
 
-// send writes one line to the app.
+func newApp(out io.Writer) *app {
+	a := &app{lines: make(chan []byte, 4096), written: make(chan struct{})}
+	go func() {
+		defer close(a.written)
+		for line := range a.lines {
+			if line == nil {
+				return
+			}
+			out.Write(line)
+		}
+	}()
+	return a
+}
+
+// flush waits until all is written, but not for an app that no longer reads.
+func (a *app) flush() {
+	late := time.After(closeWait)
+	select {
+	case a.lines <- nil:
+	case <-late:
+		return
+	}
+	select {
+	case <-a.written:
+	case <-late:
+	}
+}
+
+// send gives one line to the app, in order, and never waits. An app that left thousands unread is gone; they are dropped.
 func (a *app) send(message any) {
 	line, err := json.Marshal(message)
 	if err != nil {
 		return
 	}
-	a.outMu.Lock()
-	defer a.outMu.Unlock()
-	a.out.Write(append(line, '\n'))
+	select {
+	case a.lines <- append(line, '\n'):
+	default:
+	}
 }
 
 func (a *app) state(state, code string) {
@@ -253,11 +272,10 @@ func (a *app) serve(stdin io.Reader, ok checks) error {
 
 	a.mu.Lock()
 	a.signOut = func() { h.signOut("sign-out") }
-	if newSupport != nil {
-		if s, err := newSupport(n.srv, a.send); err == nil {
-			a.support = s
-			s.Window(a.hwnd, a.visible) // what the app said before this was ready
-		}
+	if s, err := startSupport(n, in, a.send); err == nil {
+		defer s.Close()
+		a.support = s
+		s.Window(a.hwnd, a.visible) // what the app said before this was ready
 	}
 	a.mu.Unlock()
 	a.send(struct {
