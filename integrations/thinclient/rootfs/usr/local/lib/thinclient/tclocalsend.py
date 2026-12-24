@@ -2,13 +2,18 @@
 configurable item ... i think this is useful for sharing files on lan with other non-TS users / they're on vpn so remote
 sharing also possible?").
 
-Our own small implementation of LocalSend's open protocol, version 2 (https://github.com/localsend/protocol): multicast
-discovery on 224.0.0.167:53317 and the HTTPS upload API on TCP 53317, so ordinary LocalSend apps find a thin client,
-send to it and receive from it. No LocalSend code is copied. This module holds the protocol's messages, names and file
+Our own small implementation of LocalSend's open protocol, version 2 (https://github.com/localsend/protocol): the HTTPS
+upload API on TCP 53317, so ordinary LocalSend apps on the private network find a thin client, send to it and receive
+from it. No LocalSend code is copied. Since 24 December 2026 (owner, 23 December 2026: "TC sessions not showing users on
+lan. i see this as a security risk anyway. lets stop this"; "yes to 13,14,16,17", 24 December 2026) only on the private
+network: nothing is announced or answered on the office network (no multicast there, its interfaces closed by the
+firewall rule). The same UDP port on the private network carries the server's signed nudge, LS_broadcast (P374,
+nudge_parts and NudgeGate below). This module holds the protocol's messages, names and file
 types, the peer list, the transfers in both directions, the two HTTP handlers (the office network's, and the Desk
 page's on 127.0.0.1:8770) and the firewall rule; thinclient-localsend runs them. Received files are kept in memory only,
 until the Desk has saved them in the person's Drive. Written with AI assistance (Claude).
 """
+import base64
 import hashlib
 import hmac
 import http.client
@@ -55,7 +60,6 @@ BODY_MAX = 256 * 1024           # a protocol JSON body
 FILES_MAX = 100                 # files in one incoming transfer
 CHUNK = 256 * 1024
 TABLE = 'thinclient_localsend'
-LAN_IFACES = ('en*', 'eth*', 'wl*')
 TAILNET_IFACE = 'tailscale0'
 TAILNET_NETS = (ipaddress.ip_network('100.64.0.0/10'), ipaddress.ip_network('fd7a:115c:a1e0::/48'))
 CONTROL = re.compile(r'[\x00-\x1f\x7f]')
@@ -272,30 +276,24 @@ def tailnet_peers(status):
 # ---------- the firewall ----------
 
 def firewall_mode(settings, signed_in, running=True):
-    """closed: nothing; udp: discovery only (receive off, send on); open: both; org-*: the private network only."""
+    """closed: nothing; udp: discovery only (receive off, send on); open: both; org-*: our thin clients only (the same
+    rule: the private network is the only one either way since 24 December 2026)."""
     if not running or not signed_in or not (settings.get('receive') or settings.get('send')):
         return 'closed'
     org = settings.get('peers') == 'organization'
     return ('org-' if org else '') + ('open' if settings.get('receive') else 'udp')
 
 
-def firewall_rules(mode, desk_ports=(), desks_open=()):
-    """The nftables table (nft -f -): TCP and UDP 53317 accepted on the office network's interfaces and the private
-    network as the mode allows, dropped everywhere else. On a PC that runs desks (P281): each desk's own port
-    (desk_ports) is accepted from the PC itself (its check of the desk) and, while that desk is announced (desks_open),
-    from the office network; dropped everywhere else, the private network included (a desk is on it by itself). While
-    any desk is announced, UDP 53317 is accepted on the office network too, so the PC hears other devices' announcements
-    and answers them for the desks."""
-    ifaces = [TAILNET_IFACE] if mode.startswith('org-') else list(LAN_IFACES) + [TAILNET_IFACE]
-    protos = {'closed': (), 'udp': ('udp',), 'open': ('tcp', 'udp'), 'org-udp': ('udp',),
-              'org-open': ('tcp', 'udp')}[mode]
-    lines = [f'    iifname "{i}" {p} dport {PORT} accept' for p in protos for i in ifaces]
-    if desks_open and mode not in ('udp', 'open'):
-        lines += [f'    iifname "{i}" udp dport {PORT} accept' for i in LAN_IFACES]
+def firewall_rules(mode, desk_ports=()):
+    """The nftables table (nft -f -): TCP 53317 accepted on the private network while the mode allows it (open,
+    org-open), UDP 53317 on the private network in every mode (the server's signed nudge, LS_broadcast, P374; and the
+    protocol's own messages there), both dropped everywhere else: the office network's interfaces are never opened
+    (owner, 24 December 2026). On a PC that runs desks (P281): each desk's own port (desk_ports) is accepted from the PC
+    itself only and dropped everywhere else (a desk is on the private network by itself)."""
+    protos = {'closed': (), 'udp': (), 'open': ('tcp',), 'org-udp': (), 'org-open': ('tcp',)}[mode]
+    lines = [f'    iifname "{TAILNET_IFACE}" {p} dport {PORT} accept' for p in protos + ('udp',)]
     for port in sorted(set(desk_ports)):
         lines.append(f'    iifname "lo" tcp dport {port} accept')
-        if port in desks_open:
-            lines += [f'    iifname "{i}" tcp dport {port} accept' for i in LAN_IFACES]
         lines.append(f'    tcp dport {port} drop')
     return '\n'.join([
         f'table inet {TABLE}',
@@ -312,29 +310,17 @@ def firewall_rules(mode, desk_ports=(), desks_open=()):
     ])
 
 
-# ---------- desks: the PC announces them and passes their transfers through (P326 with P281) ----------
+# ---------- desks (P281): their ports on the PC ----------
 #
-# Owner, 21 December 2026 ("i dont see v15 on my windows localsend. why?", then "1= yes" to the next-build line): on a
-# PC that runs desks, each desk's own LocalSend cannot be found on the office network: a desk is behind the PC on
-# QEMU's user network, which carries neither multicast nor incoming connections. So the desk's QEMU forwards one port
-# of the PC to the desk's 53317 (tchost.qemu_command, hostfwd; the port is host.localsend_port + desk - 1), and the
-# PC's own thinclient-localsend asks each desk through that port, every DESK_CHECK_SECONDS, whether it is announcing
-# (GET /info answers only while a person is signed in there and its settings let it take files from the office
-# network). Each desk that answers is announced by the PC on the office network under the desk's own name and
-# fingerprint, with that port; the PC's firewall opens the port to the office network only then. The transfer itself
-# is between the other device and the desk (TLS end to end: the PC sees only encrypted bytes), and the desk sees the
-# other device's own address, so it can answer and send back to it. Not chosen: bridging the desks onto the office
-# network (does not work over Wi-Fi), and a relay of our own on the PC (a second copy of every byte, for nothing the
-# forward does not already do).
+# Until 24 December 2026 the PC announced each desk on the office network (P326, DeskRelay) and opened the desk's port
+# there. That ended with LocalSend on the office network (owner, 24 December 2026): a desk is on the private network by
+# itself, so it is found there as every thin client is. Its port on the PC stays closed to everything but the PC.
 
-DESK_CHECK_SECONDS = 10         # how often the PC asks each desk whether it is announcing
-DESK_CHECK_TIMEOUT = 3          # a desk that does not answer within this is not announced
 DESKS_MAX = 4                   # tchost.DESKS_LIMIT
 
 
 def is_desk(cmdline):
-    """This thin client is a desk VM (tc_desk= on its kernel line): its PC announces it, it does not announce itself
-    (its own multicast cannot reach the office network, and would carry the wrong port)."""
+    """This thin client is a desk VM (tc_desk= on its kernel line)."""
     return any(w.startswith('tc_desk=') for w in (cmdline or '').split())
 
 
@@ -352,95 +338,6 @@ def desk_ports(mode_info):
             continue
         out[int(key)] = port
     return out
-
-
-def desk_info(port, ctx=None, timeout=DESK_CHECK_TIMEOUT):
-    """Ask the desk behind this PC port for its LocalSend info: {'alias', 'fingerprint'} while it is announcing, else
-    None (nobody signed in there, both switches off, peers "organization", receive off, or not running). The
-    fingerprint is the one its certificate has, and must be the one it gives."""
-    try:
-        status, raw, seen = call(Peer('127.0.0.1', port, 'https', ''), 'GET', BASE + 'info', ctx=ctx, timeout=timeout,
-                                 check_fp=False)
-    except (OSError, Refusal, http.client.HTTPException):
-        return None
-    if status != 200 or not seen:
-        return None
-    try:
-        info = clean_info(json.loads(raw.decode('utf-8')))
-    except (UnicodeDecodeError, ValueError):
-        return None
-    if not info or not info['alias'].startswith('LS_') or \
-            not hmac.compare_digest(info['fingerprint'].lower().encode(), seen.encode()):
-        return None
-    return {'alias': info['alias'], 'fingerprint': seen}
-
-
-class DeskRelay:
-    """The desks this PC announces: {desk: {'alias', 'fingerprint', 'port'}}, refreshed by check(). Thread-safe."""
-
-    def __init__(self, clock=time.monotonic):
-        self.clock = clock
-        self.lock = threading.Lock()
-        self.desks = {}
-        self.rate = {}              # address -> answered announcements in the last minute
-
-    def check(self, ports, ask=desk_info):
-        """Ask each desk (ports: {desk: port}); the ones that answer are announced from now on."""
-        found = {}
-        for desk, port in sorted(ports.items()):
-            got = ask(port)
-            if got:
-                found[desk] = dict(got, port=port)
-        with self.lock:
-            self.desks = found
-        return found
-
-    def clear(self):
-        with self.lock:
-            self.desks = {}
-
-    def snapshot(self):
-        """The announced desks now; one round's firewall and announcements both use the same snapshot."""
-        with self.lock:
-            return {k: dict(v) for k, v in self.desks.items()}
-
-    @staticmethod
-    def messages(desks, announce):
-        """One multicast message per announced desk: its own name and fingerprint, the PC's port for it."""
-        return [json.dumps(our_info(d['alias'], d['fingerprint'], d['port'], announce)).encode('utf-8')
-                for _k, d in sorted(desks.items())]
-
-    def counted(self, address):
-        now = self.clock()
-        with self.lock:
-            times = [t for t in self.rate.get(address, []) if now - t < 60]
-            if len(times) >= RATE_PER_MINUTE:
-                self.rate[address] = times
-                return False
-            times.append(now)
-            self.rate[address] = times
-            if len(self.rate) > 1000:
-                self.rate = {a: t for a, t in self.rate.items() if t and now - t[-1] < 60}
-            return True
-
-    def on_datagram(self, raw, address, reply):
-        """Another device's announcement on the office network: each announced desk answers it, by a multicast reply
-        with announce false (the protocol's answer without HTTP), so the device lists the desk at once."""
-        desks = self.snapshot()
-        if not desks:
-            return
-        try:
-            data = json.loads(raw.decode('utf-8'))
-        except (UnicodeDecodeError, ValueError):
-            return
-        info = clean_info(data)
-        if info is None or data.get('announce') is not True or \
-                info['fingerprint'] in {d['fingerprint'] for d in desks.values()}:
-            return
-        if not self.counted(address):
-            return
-        for message in self.messages(desks, False):
-            reply(message)
 
 
 # ---------- talking to another device ----------
@@ -1212,6 +1109,111 @@ class Pool:
 
 
 # ---------- the office network's HTTP handler ----------
+
+# ---------- LS_broadcast: the server's signed nudge (P374) ----------
+#
+# Owner, 23 December 2026: "instead of adding one more listening, can we send some sort of custom trigger using local
+# send which initiates pulling latest websites list / like we create some kind of broadcast handle LS_broadcast". After
+# the server has signed and published new settings or a new update, it sends every online thin client one UDP datagram
+# on the private network, to this port: {"ls_broadcast": 1, "nudge": <base64 payload>, "sig": <base64 detached
+# signature>}. The payload is {"type": "ls_broadcast", "what": ["settings"] and/or ["update"], "at": <unix seconds>,
+# "id": <32 hex>}, signed with the key that signs the settings file. A thin client acts only on a good signature
+# (gpgv, the settings keyring), a time within NUDGE_AGE_SECONDS of its own clock, an id it has not seen, and at most once
+# per kind every NUDGE_GAP_SECONDS. Acting is only fetching what is published (the settings file, the update list),
+# which is itself signed: a nudge can make a thin client look sooner, never take anything else.
+
+NUDGE_KINDS = ('settings', 'update')
+NUDGE_MAX_BYTES = 4096          # a datagram larger than this is not a nudge
+NUDGE_AGE_SECONDS = 600         # a nudge this much older or newer than the thin client's clock is ignored
+NUDGE_GAP_SECONDS = 20          # at most one fetch per kind this often, however many nudges arrive
+NUDGE_SEEN = 64                 # ids remembered (a nudge sent again is ignored)
+NUDGE_FILES = {'settings': 'settings-nudge', 'update': 'update-nudge'}   # in /run/thinclient: what the nudge touches
+NUDGE_ID = re.compile(r'^[0-9a-f]{32}$')
+
+
+def make_nudge(what, at, nudge_id):
+    """The payload the server signs (canonical JSON). what: a list of NUDGE_KINDS."""
+    what = [w for w in NUDGE_KINDS if w in set(what)]
+    if not what or not isinstance(at, int) or not NUDGE_ID.match(nudge_id or ''):
+        raise ValueError('a nudge needs what, at and an id')
+    return json.dumps({'type': 'ls_broadcast', 'what': what, 'at': at, 'id': nudge_id},
+                      sort_keys=True, separators=(',', ':')).encode('ascii')
+
+
+def nudge_datagram(payload, signature):
+    """The datagram the server sends: the payload and its detached signature, both base64."""
+    return json.dumps({'ls_broadcast': 1, 'nudge': base64.b64encode(payload).decode('ascii'),
+                       'sig': base64.b64encode(signature).decode('ascii')}, separators=(',', ':')).encode('ascii')
+
+
+def nudge_parts(raw):
+    """(payload, signature) of an LS_broadcast datagram, or None when the datagram is not one (then it is an ordinary
+    LocalSend message)."""
+    if not isinstance(raw, bytes) or len(raw) > NUDGE_MAX_BYTES or not raw.startswith(b'{"ls_broadcast"'):
+        return None
+    try:
+        data = json.loads(raw.decode('ascii'))
+        if not isinstance(data, dict) or data.get('ls_broadcast') != 1:
+            return None
+        payload = base64.b64decode(data['nudge'], validate=True)
+        signature = base64.b64decode(data['sig'], validate=True)
+    except (UnicodeDecodeError, ValueError, KeyError, TypeError):
+        return None
+    return (payload, signature) if payload and signature else None
+
+
+def nudge_message(payload):
+    """The checked payload {'what', 'at', 'id'}, or None."""
+    try:
+        data = json.loads(payload.decode('ascii'))
+    except (UnicodeDecodeError, ValueError):
+        return None
+    if not isinstance(data, dict) or data.get('type') != 'ls_broadcast':
+        return None
+    what, at, nid = data.get('what'), data.get('at'), data.get('id')
+    if not isinstance(what, list) or not what or any(w not in NUDGE_KINDS for w in what):
+        return None
+    if isinstance(at, bool) or not isinstance(at, int) or not isinstance(nid, str) or not NUDGE_ID.match(nid):
+        return None
+    return {'what': sorted(set(what)), 'at': at, 'id': nid}
+
+
+class NudgeGate:
+    """Which kinds a checked nudge (signature already good) makes this thin client fetch now."""
+
+    def __init__(self, wall=time.time, clock=time.monotonic):
+        self.wall, self.clock = wall, clock
+        self.lock = threading.Lock()
+        self.seen = []
+        self.last = {}
+
+    def accept(self, message):
+        if message is None or abs(self.wall() - message['at']) > NUDGE_AGE_SECONDS:
+            return []
+        now = self.clock()
+        with self.lock:
+            if message['id'] in self.seen:
+                return []
+            self.seen = (self.seen + [message['id']])[-NUDGE_SEEN:]
+            out = []
+            for kind in message['what']:
+                if kind in self.last and now - self.last[kind] < NUDGE_GAP_SECONDS:
+                    continue
+                self.last[kind] = now
+                out.append(kind)
+            return out
+
+
+def touch_nudge(run, kind, wall=time.time):
+    """Tell the fetcher of `kind`: /run/thinclient/settings-nudge (thinclient-settings run looks at it every few
+    seconds) or update-nudge (thinclient-update-nudge.path starts the update's download)."""
+    path = os.path.join(run, NUDGE_FILES[kind])
+    with open(path + '.new', 'w', encoding='ascii') as handle:
+        handle.write(f'{int(wall())}\n')
+    os.chmod(path + '.new', 0o644)
+    os.replace(path + '.new', path)
+    return path
+
 
 def lan_handler(core):
     gate = threading.BoundedSemaphore(LAN_REQUESTS_MAX)

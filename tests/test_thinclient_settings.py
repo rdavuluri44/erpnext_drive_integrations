@@ -227,22 +227,28 @@ class Signed(unittest.TestCase):
         self.assertEqual(self.desk(), 'https://desk.example.org/')
 
     def test_a_changed_desk_address_reaches_a_running_client_within_the_interval(self):
-        self.publish(10, settings_interval_minutes=2)
+        """The next fetch comes after settings_interval_minutes while no nudge was heard (P374: "Until LS_broadcast
+        ships, the fetch stays every 5 minutes"); the PC looks for a nudge every 2 seconds meanwhile."""
+        self.publish(10, settings_interval_minutes=5)
         current, _ = self.step(None)
-        self.publish(11, desk='https://desk2.example.org/', settings_interval_minutes=2)
-        sleeps = []
+        self.publish(11, desk='https://desk2.example.org/', settings_interval_minutes=5)
+        sleeps, clock = [], [0.0]
 
         def sleep(seconds):
             sleeps.append(seconds)
-            if len(sleeps) > 1:
+            clock[0] += seconds
+            if sum(sleeps) > 300:
                 raise KeyboardInterrupt
 
         with mock.patch.object(self.svc, 'fetch', self.fetch), mock.patch.object(self.svc, 'run_command') as run, \
                 mock.patch.object(self.svc.time, 'sleep', sleep), \
+                mock.patch.object(self.svc.time, 'monotonic', lambda: clock[0]), \
+                mock.patch.object(self.svc, 'NUDGE', os.path.join(self.tmp, 'no-nudge')), \
                 mock.patch.object(self.svc, 'last_good', lambda _f: current):
             with self.assertRaises(KeyboardInterrupt):
                 self.svc.main(['thinclient-settings', 'run'])
-        self.assertEqual(sleeps[0], 120, 'the next fetch comes after settings_interval_minutes')
+        self.assertEqual(set(sleeps), {self.svc.NUDGE_LOOK_SECONDS})
+        self.assertEqual(sum(sleeps[:-1]), 300, 'the next fetch comes after settings_interval_minutes')
         self.assertEqual(self.desk(), 'https://desk2.example.org/')
         commands = [c.args[0] for c in run.call_args_list]
         self.assertIn(['systemctl', '--no-block', 'try-restart', 'thinclient-kiosk.service'], commands)

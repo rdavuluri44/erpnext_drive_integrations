@@ -4353,6 +4353,39 @@ read from the trial server that day).
 - **Tests:** `tests/test_thinclient_clock.py`; on a real PC next to Windows, see the guide `docs/guides/thin-clients.md`,
   section 22.
 
+### THINCLIENT-23 The web sites list from the ERP relies on Chromium's capture policies and its extension API for refused requests, and on LocalSend's port for the nudge (P374)
+
+- **What and why (owner, 23 and 24 December 2026):** the admin keeps the Web window's sites on an ERP page, ticks the
+  camera and microphone per site, and sees the addresses a listed site needed and the policy refused. It relies on:
+  Chromium's `AudioCaptureAllowed` and `VideoCaptureAllowed` false with `AudioCaptureAllowedUrls` and
+  `VideoCaptureAllowedUrls` (patterns `https://[*.]host`) granting the devices to the listed origins with no question and
+  refusing every other origin with no question; Chromium on Linux watching its managed policy folder and reading it
+  again about 5 seconds after a change (`ConfigDirPolicyLoader` with a `FilePathWatcher`; every 15 minutes in any case),
+  with `URLAllowlist`, `URLBlocklist`, `AudioCaptureAllowedUrls` and `VideoCaptureAllowedUrls` applied while it runs
+  (`dynamic_refresh: true` in their definitions; read 24 December 2026), also through the sandbox's folder bind; `chrome.webRequest.onErrorOccurred` reporting a subresource the URL filter refused
+  with `net::ERR_BLOCKED_BY_ADMINISTRATOR`, with its `tabId` and `initiator`, to an unpacked extension that has the
+  `webRequest` permission and `<all_urls>` host access (the extension only reads; it blocks nothing); native messaging
+  for the counts (`thinclient-web-bt-host`). On our side, not upstream's: the LocalSend v2 port (UDP 53317) also carries
+  our signed nudge, a datagram starting `{"ls_broadcast"` that LocalSend apps do not send; LocalSend apps that receive it
+  ignore it as a message that is not theirs (not checked against every LocalSend version: it is sent only to our thin
+  clients, by their private-network address). On the systemd side: `DeviceAllow=char-alsa` and `char-video4linux` with
+  `SupplementaryGroups=audio video` in the Web browser's unit (opening nothing while `DevicePolicy=closed` lists no
+  such device), and `systemctl set-property --runtime ... DeviceAllow=` applying to the running Web browser at once
+  (systemd's device controller; a tick reaches an open Web window without a restart).
+- **How:** `tcsettings.web_policy`, `web_media_urls`, `web_media_dropin` (`thinclient-web.service.d/media.conf`),
+  `rootfs/usr/share/thinclient/web-extension/background.js` (`noteBlocked`) and `manifest.json`, `tclocalsend.py`
+  (`nudge_parts`, `NudgeGate`), `thinclient-localsend` (`Datagrams.listen`, `on_nudge`), `thinclient-settings`,
+  `thinclient-update-nudge.path`; on the server `integrations/thinclient/settings_publisher.py`.
+- **Upgrade:** **re-check** after every Chromium update, on the virtual PC with a test camera: a ticked site gets the
+  camera with no question; an unticked site gets no question and no camera; ticking a site while the Web window is
+  open gives it the camera within a minute without closing the window, and an address added while the site is open
+  loads within a minute; `chrome://policy` shows both lists; a site
+  whose page loads a picture from an address not in the list shows that address on the ERP page within two minutes,
+  and an address typed by the person does not. **Silent** if Chromium stops reporting refused subresources to
+  `webRequest` (the page then shows no blocked addresses; nothing else breaks) or starts asking about capture again.
+- **Not tried on a PC yet** (24 December 2026: unit tests only). Upstream issue: none.
+- **Workaround to retire:** no.
+
 ## FusionPBX and FreeSWITCH (office phone system)
 
 ### PBX-1 FusionPBX's installer, pinned and changed on the VM (P167)

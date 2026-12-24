@@ -70,7 +70,12 @@ DEFAULTS = {
         # out of reach). 0 = never. Sent only when the gate is set (tailnet.signin_address).
         'report_minutes': 60,
     },
-    'settings_interval_minutes': 5,  # how often the thin client fetches this file again
+    'settings_interval_minutes': 5,  # how often the thin client fetches this file again (images without LS_broadcast)
+    # P374 (owner, 23 December 2026: "keep 5 minutes now, and go to fetch-on-broadcast plus an hourly safety fetch once
+    # LS_broadcast ships"): an image that listens for the server's signed nudge (LS_broadcast, on the LocalSend port of
+    # the private network) fetches at its start, at once on a nudge, and then every this many minutes. Older images do
+    # not know it and keep settings_interval_minutes. Left out of the signed file at its default.
+    'settings_safety_minutes': 60,
     # The first screen at every start (owner, 7 December 2026): the logo comes together from small square tiles, then
     # the Desk opens. The logo is not in the image: it is published next to this file (logo.svg or logo.png) and this
     # file carries its SHA-256, so it is changed like any other setting. '' = the logo built into the image (ours).
@@ -121,6 +126,12 @@ DEFAULTS = {
         'memory_max_mb': 1200,       # the Web browser's memory ceiling, so it can never push the Desk out
         'ports': [80, 443],          # the outside ports the Web browser may reach (443 also over UDP, for HTTP/3)
         'pdf_download': True,        # PDFs are downloaded (and saved to Drive), not opened in the browser
+        # Camera and microphone in the Web window (owner, 23 and 24 December 2026: the "Camera and microphone" tick per
+        # site on the ERP's page "Web sites on thin clients"): the ids of the sites whose pages use them without a
+        # question (Chromium's VideoCaptureAllowedUrls and AudioCaptureAllowedUrls, each site's hosts with their
+        # subdomains). Every other site is refused with no question, as before. [] = none. A key of the group, not of
+        # each site, so images that do not know it leave it out and still take the file (P222).
+        'media_sites': [],
     },
     # P236 (owner, 13 December 2026): the personal profile, a full and sealed browser in memory. Whether it is offered,
     # to whom, when, its idle time and the extension lists are the company's admin settings in the ERP (Thin Client
@@ -331,7 +342,7 @@ LIMITS = {
     'grid': (4, 120), 'seconds': (1, 10), 'signin_hosts': (0, 10), 'menu_seconds': (0, 30), 'stick_seconds': (0, 10),
     'web.sites': (0, 20), 'web.site_hosts': (1, 20), 'web.hosts_total': (0, 100), 'web.idle_minutes': (5, 240),
     'web.save_seconds': (10, 300), 'web.handover_mb': (32, 1024), 'web.memory_max_mb': (400, 3000),
-    'web.ports': (1, 10), 'web.port': (1, 65535),
+    'web.ports': (1, 10), 'web.port': (1, 65535), 'web.media_sites': (0, 20), 'settings_safety_minutes': (5, 240),
     'personal.memory_max_mb': (400, 4000), 'personal.session_mb': (256, 4096), 'personal.ports': (1, 10),
     'personal.extension_sources': (0, 10), 'personal.offer_wait_seconds': (0, 60),
     'power.screen_off_minutes': (0, 120), 'power.poweroff_minutes': (0, 1440),
@@ -637,6 +648,7 @@ def check(raw, ignored=None):
     _int(errors, 'support.max_session_minutes', s['support']['max_session_minutes'], 'max_session_minutes')
     _int(errors, 'support.report_minutes', s['support']['report_minutes'], 'report_minutes')
     _int(errors, 'settings_interval_minutes', s['settings_interval_minutes'])
+    _int(errors, 'settings_safety_minutes', s['settings_safety_minutes'])     # P374
     ss = s['start_screen']
     if ss['logo'] not in ('',) + LOGO_NAMES:
         errors.append('start_screen.logo: "", "logo.svg" or "logo.png"')
@@ -925,6 +937,13 @@ def web_errors(s):
             errors.append(f'{where}.icon: "" or a data:image/png, svg+xml, jpeg or webp base64 address up to 16 KB')
     if total > LIMITS['web.hosts_total'][1]:
         errors.append('web.sites: at most 100 host names together')
+    media = w['media_sites']
+    if _list(errors, 'web.media_sites', media):
+        for sid in media:
+            if not isinstance(sid, str) or sid not in ids:
+                errors.append(f'web.media_sites: {sid!r} is not the id of one of web.sites')
+        if len(set(m for m in media if isinstance(m, str))) != len(media):
+            errors.append('web.media_sites: each site once')
     return errors
 
 
@@ -1079,6 +1098,47 @@ def web_hosts(s):
     return out
 
 
+def web_media_urls(s):
+    """The Web window's camera and microphone entries (Chromium's VideoCaptureAllowedUrls and AudioCaptureAllowedUrls):
+    every host of each site in web.media_sites, with its subdomains, over https. With VideoCaptureAllowed and
+    AudioCaptureAllowed false, these pages use them without a question and every other page is refused without one."""
+    media = set(s['web'].get('media_sites') or [])
+    out = []
+    for site in s['web']['sites']:
+        if site['id'] in media:
+            for h in site['hosts']:
+                entry = 'https://[*.]' + h.lower()
+                if entry not in out:
+                    out.append(entry)
+    return out
+
+
+WEB_DEVICES_BASE = ('char-drm rw',)                              # the unit's own DeviceAllow lines (thinclient-web.service)
+WEB_DEVICES_MEDIA = ('char-alsa rw', 'char-video4linux rw')       # the sound cards and the cameras
+
+
+def web_media_dropin(s):
+    """The Web browser unit's devices for the camera and the microphone (thinclient-web.service.d/media.conf): the
+    sound cards (ALSA, for the microphone and the site's sound) and the cameras, only while at least one site has the
+    tick. Without one: an empty file, the unit as before (DevicePolicy=closed, the screen only). The unit's audio and
+    video groups give tcweb no device by themselves: systemd's device policy shuts every device not listed here. This
+    file is for the next start; web_media_command changes a running Web browser at once."""
+    if not web_media_urls(s):
+        return ''
+    return ('# Written by thinclient-settings from web.media_sites (the ERP page "Web sites on thin clients").\n'
+            '[Service]\n' + ''.join(f'DeviceAllow={d}\n' for d in WEB_DEVICES_MEDIA))
+
+
+def web_media_command(s):
+    """P374 (owner, 24 December 2026: "Saved. Thin clients use it within a minute."): the same devices for a Web
+    browser that is already running, without restarting it (its windows and pages stay): systemd applies a unit's
+    device policy to its running processes at once. `--runtime` keeps it until the next start of the PC, when
+    media.conf decides. DeviceAllow= first empties the list, then the unit's own lines come back."""
+    allow = WEB_DEVICES_BASE + (WEB_DEVICES_MEDIA if web_media_urls(s) else ())
+    return (['systemctl', 'set-property', '--runtime', 'thinclient-web.service', 'DeviceAllow=']
+            + [f'DeviceAllow={d}' for d in allow])
+
+
 def web_flags(s):
     """The Web browser's flags (P219). --app gives windows with no address bar and no tabs of Chromium's own (P257:
     one window per open site, and our tab strip above them, all placed by tcwindow); the policy folder is its own (the sandbox shows WEB_ETC/policy in place of the kiosk's); the profile is in memory and wiped."""
@@ -1157,8 +1217,13 @@ def web_policy(s):
         'AuthSchemes': 'negotiate',
         'DnsOverHttpsMode': 'off',
         'ScreenCaptureAllowed': False,
+        # Camera and microphone (owner, 23 and 24 December 2026): no question to the person, ever. The sites the admin
+        # ticked on the ERP's page (web.media_sites) get them; every other page is refused (with Allowed false,
+        # Chromium refuses without asking and lets only the allowed URLs through).
         'AudioCaptureAllowed': False,
         'VideoCaptureAllowed': False,
+        'AudioCaptureAllowedUrls': web_media_urls(s),
+        'VideoCaptureAllowedUrls': web_media_urls(s),
         'DefaultGeolocationSetting': 2,
         # P310 review (20 December 2026): no page may use Web Bluetooth (the system bus is visible for passkeys by
         # phone). Passkeys by phone do not need it: Chromium's device/fido asks the adapter directly
@@ -1274,6 +1339,8 @@ def files(s, build=None):
         WEB_ETC.lstrip('/') + '/web.json': (json.dumps(web_settings(s), indent=2) + '\n', 'web'),
         'etc/systemd/system/thinclient-web.service.d/memory.conf':
             (f"[Service]\nMemoryMax={s['web']['memory_max_mb']}M\nMemorySwapMax=0\n", 'web'),
+        # The camera and the microphone for the sites with the tick (web.media_sites); empty without one.
+        'etc/systemd/system/thinclient-web.service.d/media.conf': (web_media_dropin(s), 'webmedia'),
         WEB_PAGES_DIR.lstrip('/') + '/config.js': ('window.TCWEB = ' + json.dumps(
             {'sites': [{k: site[k] for k in ('id', 'name', 'url', 'icon')} for site in s['web']['sites']]}) + ';\n',
             'web'),

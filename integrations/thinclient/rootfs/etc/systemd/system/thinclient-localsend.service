@@ -1,8 +1,10 @@
-# LocalSend (P308; owner, 20 December 2026): files to and from ordinary LocalSend apps on the office network and the
-# private network, while a person is signed in to the Desk. Silent, refusing and with its port closed otherwise. The
-# Desk page's calls on 127.0.0.1:8770. See /usr/local/sbin/thinclient-localsend and the guide thin-client-localsend.md.
+# LocalSend (P308; owner, 20 December 2026): files to and from ordinary LocalSend apps on the private network (since
+# 24 December 2026 never the office network), while a person is signed in to the Desk. Silent, refusing and with its TCP
+# port closed otherwise. Always: the server's signed nudge, LS_broadcast, on UDP 53317 of the private network (P374;
+# it writes /run/thinclient/settings-nudge and update-nudge). The Desk page's calls on 127.0.0.1:8770. See
+# /usr/local/sbin/thinclient-localsend and the guide thin-client-localsend.md.
 [Unit]
-Description=LocalSend for the signed-in person (office and private network)
+Description=LocalSend for the signed-in person (private network) and the server's nudge
 After=thinclient-settings.service thinclient-vault.service thinclient-profile-ctl.service thinclient-web-ctl.service
 # Never in the stick's install and other one-off modes (P218).
 ConditionKernelCommandLine=!tc_mode=install

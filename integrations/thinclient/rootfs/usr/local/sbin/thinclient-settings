@@ -2,8 +2,9 @@
 """The thin client's settings from a signed file (P194; owner, 7 December 2026).
 
   thinclient-settings once   at start, before the kiosk: the last good copy (if any); no network needed
-  thinclient-settings run    at once, then every settings_interval_minutes: fetch, check, apply, restart only
-                             what changed
+  thinclient-settings run    at once, then every settings_safety_minutes (P374: hourly by default) and at once on
+                             the server's signed nudge (LS_broadcast, which thinclient-localsend turns into
+                             /run/thinclient/settings-nudge): fetch, check, apply, restart only what changed
 
 The image carries only the file's address (/etc/thinclient/settings-source.json) and the public key that signs it
 (/etc/thinclient/settings-keyring.gpg). A file is applied only when gpgv accepts its signature, its settings pass
@@ -34,6 +35,8 @@ ENROL_NEEDED = os.path.join(RUN, 'enrol-needed')   # P235: a Universal Client no
 DATA_LABEL = ''   # set below from the kernel command line (data_device)
 KEEP = 'settings'          # the folder on TC_DATA with the last good copy
 FETCH_TIMEOUT = 20
+NUDGE = os.path.join(RUN, 'settings-nudge')   # P374: thinclient-localsend writes it on a good LS_broadcast nudge
+NUDGE_LOOK_SECONDS = 2                       # how often the wait between fetches looks at it
 # Desks start faster (owner, 21 December 2026: "anyway to decrease the time? ... like instantly"). The kiosk, the
 # printers and the private network are restarted without waiting for them (--no-block): systemd still keeps each unit's
 # own order (the support screen after the private network). Before, each restart waited for the one before, in the
@@ -58,6 +61,9 @@ RESTART = {                # what each group of changed files needs
     'report': [['systemctl', 'daemon-reload'], ['systemctl', 'try-restart', 'thinclient-support-report.timer']],
     # P219: the Web app reads its files at its next start; an open Web window is never restarted under the person.
     'web': [['systemctl', 'daemon-reload']],
+    # P374: the camera and microphone tick reaches an open Web window at once (step: tcsettings.web_media_command), and
+    # media.conf the next start; the window is not restarted.
+    'webmedia': [['systemctl', 'daemon-reload']],
     # P236: the personal profile reads its files at its next start (a running one is never restarted under the person).
     'personal': [['systemctl', 'daemon-reload']],
     # P247: the touchpad is set in the running sway at once ("input type:touchpad ..."), never by a kiosk restart.
@@ -305,7 +311,40 @@ def step(source, folder, current, restart=True):
             for group in restart_order(changed):
                 for command in RESTART.get(group, []):
                     run_command(command)
+                if group == 'webmedia':
+                    run_command(tcsettings.web_media_command(candidate))
     return candidate
+
+
+def nudge_mark(path=None):
+    """The nudge file's modification time (0 when there is none)."""
+    try:
+        return os.stat(path or NUDGE).st_mtime_ns
+    except OSError:
+        return 0
+
+
+def wait(seconds, mark, clock=None, sleep=None, path=None):
+    """Wait up to `seconds`, ending early when the nudge file changes (P374). Returns (nudged, the file's mark now)."""
+    clock, sleep = clock or time.monotonic, sleep or time.sleep      # looked up at each call (the tests set their own)
+    end = clock() + seconds
+    while clock() < end:
+        sleep(min(NUDGE_LOOK_SECONDS, max(end - clock(), 0)))
+        now = nudge_mark(path)
+        if now != mark:
+            return True, now
+    return False, mark
+
+
+def interval_seconds(current, heard=None):
+    """The wait between fetches: settings_interval_minutes (5) as before, and settings_safety_minutes (60) only once
+    this PC has heard a good nudge since it started (P374: "Until LS_broadcast ships, the fetch stays every 5
+    minutes"), so a PC the server cannot reach keeps today's fetch; 30 seconds while there are no settings yet (no
+    network at start, a Wi-Fi password not typed yet)."""
+    if not current:
+        return 30
+    heard = os.path.exists(NUDGE) if heard is None else heard
+    return (current['settings_safety_minutes'] if heard else current['settings_interval_minutes']) * 60
 
 
 def main(argv):
@@ -336,10 +375,12 @@ def main(argv):
         return 0
     if command == 'run':
         current = last_good(folder)
+        mark = nudge_mark()
         while True:
             current = step(source, folder, current)
-            # No settings yet (no network at start, a Wi-Fi password not typed yet): try again every 30 seconds.
-            time.sleep(current['settings_interval_minutes'] * 60 if current else 30)
+            nudged, mark = wait(interval_seconds(current), mark)
+            if nudged:
+                log('fetching at once: the server said new settings are published')
     print(__doc__)
     return 2
 

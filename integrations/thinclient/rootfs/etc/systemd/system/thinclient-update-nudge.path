@@ -1,0 +1,16 @@
+# P374 (owner, 24 December 2026: "can use LS_broadcast to push updates instantly (seamless to user)"): when the server's
+# signed nudge names a new update, thinclient-localsend writes /run/thinclient/update-nudge, and the update's download
+# starts at once (thinclient-stick-update.service, the same as the six-hourly timer: a signed list, slow and at idle
+# priority, written into the spare slot). Nothing is shown while it downloads; once written, the notice "An update is
+# ready. Restart to finish it." shows as before, and the PC switches to it at its next start.
+[Unit]
+Description=Download a published update at once when the server says so
+ConditionKernelCommandLine=tc_slot
+ConditionPathExists=!/run/thinclient-menu
+
+[Path]
+PathChanged=/run/thinclient/update-nudge
+Unit=thinclient-stick-update.service
+
+[Install]
+WantedBy=paths.target

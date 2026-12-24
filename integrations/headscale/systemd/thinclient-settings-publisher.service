@@ -1,0 +1,55 @@
+# The thin clients' settings publisher (P374; owner, 23 December 2026: "make the allow-list in admin configuration ...
+# like almost immediately"): the ERP's page "Web sites on thin clients" sends its list here; this service signs and
+# publishes the settings file with the key that stays on this host, then sends the thin clients the signed nudge
+# (LS_broadcast, UDP 53317 on the private network). Install (docs/sop/thin-client-image.md, "The web sites list from
+# the ERP"): a checkout of integrations/thinclient at /opt/thinclient-tools, a system user thinclient-publisher that owns
+# the key store (GNUPGHOME, 0700) and may write the settings folder, /etc/thinclient-settings-publisher.env (no secret
+# in it), the root-only credential file erp-token-sha256, and the drop-in allow.conf with IPAddressAllow= (the ERP's
+# address), then `systemctl enable --now thinclient-settings-publisher.service`.
+[Unit]
+Description=Thin clients: sign and publish the ERP's web sites list, then tell the thin clients
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=thinclient-publisher
+Group=thinclient-publisher
+EnvironmentFile=/etc/thinclient-settings-publisher.env
+Environment=THINCLIENT_TOOLS=/opt/thinclient-tools
+ExecStart=/usr/bin/python3 /opt/thinclient-tools/settings_publisher.py serve
+Restart=on-failure
+RestartSec=5
+# The SHA-256 of the ERP's token (the token itself is only in the ERP's site config). The signing key is in GNUPGHOME,
+# readable only by this service's user; it never leaves this host.
+LoadCredential=erp-token-sha256:/etc/thinclient-settings-publisher/erp-token-sha256
+StateDirectory=thinclient-settings-publisher
+# Network: the ERP's address in (the drop-in), the private network out (the nudges), tailscaled's socket for the list.
+IPAddressDeny=any
+IPAddressAllow=localhost 100.64.0.0/10
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+AmbientCapabilities=
+NoNewPrivileges=yes
+ProtectSystem=strict
+# The key store and the settings folder are named in the env file; ReadWritePaths in the drop-in allow.conf.
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+UMask=0022
+MemoryMax=256M
+TasksMax=32
+
+[Install]
+WantedBy=multi-user.target

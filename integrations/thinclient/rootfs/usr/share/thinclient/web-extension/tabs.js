@@ -129,8 +129,24 @@
   });
   window.addEventListener('resize', title);
 
-  fetch(chrome.runtime.getURL('sites.json')).then((r) => r.json()).catch(() => ({})).then((d) => {
-    cfg = Object.assign(cfg, d || {});
+  // P374: the sites can change while the Web window is open; every 30 seconds the tiles and the strip are drawn again
+  // from sites.json when it changed (nothing is reloaded: the open sites and the strip's state stay).
+  let cfgText = '';
+  setInterval(() => {
+    fetch(chrome.runtime.getURL('sites.json'), {cache: 'no-store'}).then((r) => r.text()).then((text) => {
+      if (!text || text === cfgText) return;
+      cfgText = text;
+      cfg = Object.assign({sites: []}, JSON.parse(text) || {});
+      renderTiles();
+      render();
+    }).catch(() => {});
+  }, 30000);
+
+  fetch(chrome.runtime.getURL('sites.json'), {cache: 'no-store'}).then((r) => r.text()).catch(() => '{}').then((text) => {
+    cfgText = text;
+    let d = {};
+    try { d = JSON.parse(text) || {}; } catch (e) { /* none yet */ }
+    cfg = Object.assign(cfg, d);
     renderTiles();
     chrome.storage.session.get(['st'], (got) => {
       if (got && got.st) st = got.st;

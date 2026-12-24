@@ -108,6 +108,9 @@ ahead, the Desk tells the thin client to end the web session (the window closes,
 | **Web** pressed while the web window is in front opens its menu (the sites, "Add a file from Drive"). | Design (P231): the menu needs a place, and the button already shows the window. | same |
 | Open sites are tabs in the web window (a row like the Desk bar, an × on each); switching keeps every site loaded. A site from the Desk's menu opens as a tab, or comes to the front when open. Replaces switching sites with the menu alone, which reloaded the one window. Built on the thin client only: the Desk's calls and menu are unchanged. | Owner, 15 December 2026 (P257): "can you keep the tabbed view so a user can switch tabs? pl add this in your next delta". | "Thin client: the Web app's tabs (P257)" |
 | The web window is hidden while a Desk menu or dialog is open. | Design (P231): it would cover them. | same |
+| The sites and the addresses each needs are kept by the admin on the ERP page **Web sites on thin clients** (System Manager), not in a file by hand; a save reaches the thin clients within a minute (signed on the settings server, then the LS_broadcast nudge). | Owner, 23 December 2026 (P374): "make the allow-list in admin configuration. so they can hand managed. and make the change quicker. like almost immediately"; 24 December 2026: "1-9, go as recommended". | "Thin clients: the web sites list in the admin panel, signed within seconds, sent at once (P374)" |
+| A site's other addresses are shown indented beneath it. An address a listed site's own page asked for and the policy refused is counted by the Web window's own extension and shown beneath that site, marked "Blocked", with Add and Ignore; the alert inbox gets one line per new address. Only the address, the site, how many times and when: never a page the person typed or followed off the site, never a person's name. The person sees nothing new. | Owner, 24 December 2026: "sites need to be added because of dependance will be shown beneath the main site with an indent"; "if the site is blocked on user for want of dependent site, its captured and shown on admin panel so admin can add it", then "go". | same |
+| Camera and microphone: a "Camera and microphone" tick per site. A ticked site and its addresses get them with no question from us; every other site is refused with no question, as before. | Owner, 23 December 2026: "yes" to the Zoom camera and microphone proposal; texts agreed 24 December 2026. | same |
 
 ## 5. In the code
 
@@ -123,6 +126,17 @@ ahead, the Desk tells the thin client to end the web session (the window closes,
 - **Desk App Access Rule**: the application **Web**;
 - `integrations/drive/workspace.js`: the Drive page answers `web-files` (spaces and folders) and `web-file` (a file's
   bytes) with the person's own sign-in, reading only; downloads use P190's `save-download`.
+
+**The sites list, the camera tick and the blocked addresses (P374):** the ERP page `/thin-client-web-sites`
+(`www/thin-client-web-sites.html`, `public/thin_client_sessions/web_sites.js`; calls in
+`thinclient_sessions/web_sites_api.py`, rules in `thinclient_sessions/web_sites.py`); on the thin client,
+`web.media_sites` (`tcsettings.web_media_urls`: Chromium's `AudioCaptureAllowedUrls` and `VideoCaptureAllowedUrls`
+with `AudioCaptureAllowed` and `VideoCaptureAllowed` false; `web_media_dropin`: the unit's sound and camera devices and
+the audio group, only while a site has the tick), and the Web extension's `noteBlocked` (requests refused with
+`net::ERR_BLOCKED_BY_ADMINISTRATOR` that the site's own page made, never `main_frame`), handed every 30 s to
+`thinclient-web-bt-host` (`blocked.json` in the Web browser's runtime folder) and sent by `thinclient-web-ctl`
+(`tcblocked.py`) with the Work session's ticket. The whole flow is in the guide [Thin clients](thin-clients.md),
+"Web sites from the admin panel and LS_broadcast".
 
 **The mark:** the thin client opens the Desk with `?thinclient=1`. The Desk keeps `localStorage['thinclient'] = '1'`
 (as agreed) and a cookie `cloud_thinclient=1`, because every sign-out clears the site's storage (`Clear-Site-Data`) and

@@ -29,6 +29,11 @@
     // LocalSend between thin clients only (owner, 20 December 2026): a thin client reaches another thin client's
     // LocalSend port (53317) and nothing else of it; phones, servers and other nodes have no rule for it (P308).
     {"action": "accept", "src": ["tag:thinclient"], "dst": ["tag:thinclient:53317"]},
+    // P374 (owner, 23 December 2026: LS_broadcast): the settings server tells the thin clients that new settings or an
+    // update are published, by one signed datagram to their LocalSend port; the thin client acts only on the settings
+    // key's signature and only fetches what is published. UDP only ("proto", Headscale 0.29): a server never reaches
+    // the thin client's LocalSend file server (TCP 53317) or anything else of it.
+    {"action": "accept", "src": ["tag:server"], "proto": "udp", "dst": ["tag:thinclient:53317"]},
     // Phones reach the ERP only, on 443 (P241; owner, 14 December 2026: "the ERP only, no other server"). Only the
     // ERP's node carries tag:erp (beside tag:server); phones never reach another server, each other or admin devices.
     {"action": "accept", "src": ["tag:phone"], "dst": ["tag:erp:443"]},

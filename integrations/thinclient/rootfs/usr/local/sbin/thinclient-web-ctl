@@ -20,6 +20,10 @@ handover folder and the internet. This service owns everything around it:
   refuses the Desk's host); when a Web page tries, the Web extension asks for it through the strip's title, and it
   opens in the Desk instead: the Web window is hidden and the address is handed to the kiosk browser, whose extension
   loads it in the Desk's own window;
+- P374 (owner, 24 December 2026): the addresses a listed site's own page asked for and the policy refused, which the
+  Web extension counts (host name, site, count, time; never a person's name): taken from the Web browser's runtime
+  folder every few seconds and sent to the ERP with the Work session's ticket (tcblocked.py), for the admin's page
+  "Web sites on thin clients";
 - the end: the Desk's sign-out, idle (no input in the Web window for web.idle_minutes), the Web browser ending by
   itself (its last window closed), and every kiosk start. There is no Close button (owner, 12 December 2026).
 
@@ -50,6 +54,7 @@ import time
 
 sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient'))
 sys.dont_write_bytecode = True
+import tcblocked  # noqa: E402  P374
 import tcsettings  # noqa: E402
 import tcweb  # noqa: E402
 import tcwindow  # noqa: E402
@@ -63,6 +68,7 @@ WEB_USER, KIOSK_USER = 'tcweb', 'kiosk'
 SETTLE_SECONDS = 2          # a download must not have changed for this long to count as finished
 TICK_SECONDS = 5
 DESK_ORIGIN = os.environ.get('THINCLIENT_DESK_ORIGIN', '/etc/thinclient/desk-origin')    # thinclient-settings
+PROFILE_SOCK = os.environ.get('THINCLIENT_PROFILE_SOCK', '/run/thinclient/profile-ctl.sock')   # P374: the Work ticket
 KIOSK_FLAGS = os.environ.get('THINCLIENT_KIOSK_FLAGS', '/etc/thinclient/browser-flags')
 SEAT_SECONDS_MAX = 600      # the idle hook says how long the seat had been idle already (swayidle's timeout)
 ROOT_ONLY = {'kiosk-start', 'wipe'}
@@ -324,6 +330,7 @@ class Ctl:
         self.switched = 0           # how many times; /web/status "switched", for the Desk page
         self.window.on_switch = self.switch_to_desk
         self.desk_origin = desk_origin
+        self.blocked = tcblocked.Reporter(threading.Lock())    # P374: what a site's page needed and was refused
 
     def _reset(self):
         self.ledger = {}            # id -> {'name', 'ino', 'mtime_ns', 'kind' ('in' or 'download'), 'size', 'time',
@@ -379,8 +386,10 @@ class Ctl:
 
     def wipe(self, show_desk=True):
         """Everything of the session goes: the browser (its whole control group), any process of the Web user, both
-        folders in memory, the record of the files. Nothing is kept anywhere."""
+        folders in memory, the record of the files. Nothing is kept anywhere (P374: the counts of refused addresses
+        are taken first; they hold no person's name)."""
         with self.lock:
+            self.blocked.collect(os.path.join(self.session, 'run'))
             # First the Web socket: sway stops accepting on it and lets go of its file, which otherwise keeps the
             # session's folder busy (seen in the virtual PC, 11 December 2026: "umount: target is busy").
             if self.sandbox is not None:
@@ -622,6 +631,7 @@ class Ctl:
         with self.lock:
             if not self.has_session():
                 return
+            self.blocked.collect(os.path.join(self.session, 'run'))    # P374
             now = self.clock()
             if self.browser and not self.system.unit_active():
                 self.browser = False           # its last window was closed (Ctrl+W), or the browser stopped
@@ -742,6 +752,24 @@ def serve(ctl, system):
                 log(f'tick failed: {type(exc).__name__}')
 
     threading.Thread(target=ticks, daemon=True).start()
+
+    def blocked_reports():
+        """P374: every tcblocked.SEND_SECONDS, the waiting counts to the ERP with the Work session's ticket (none while
+        nobody is signed in to Work: they wait, in memory)."""
+        profile = tcweb.Client(PROFILE_SOCK)
+        while True:
+            time.sleep(tcblocked.SEND_SECONDS)
+            try:
+                if not ctl.blocked.pending:
+                    continue
+                answer, _ = profile.call('work-ticket')
+                ticket = answer.get('ticket') if isinstance(answer, dict) else ''
+                if ticket:
+                    ctl.blocked.send(ticket, desk_origin())
+            except Exception as exc:   # noqa: BLE001 - the counts wait for the next round
+                log(f'blocked addresses not sent: {type(exc).__name__}')
+
+    threading.Thread(target=blocked_reports, daemon=True).start()
     ctl.window.users(system.web.pw_uid, system.kiosk.pw_uid)
     # Every new window where it belongs, by the user its program runs as (tcwindow; nothing to do with cage).
     threading.Thread(target=ctl.window.watch, args=(system.web.pw_uid, system.kiosk.pw_uid, threading.Event()),

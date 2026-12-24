@@ -1,0 +1,19 @@
+{
+  "doctype": "DocType",
+  "name": "Thin Client Web Address",
+  "module": "Cloud Integrations",
+  "istable": 1,
+  "custom": 0,
+  "editable_grid": 0,
+  "field_order": ["site_id", "host", "state", "times", "last_seen"],
+  "fields": [
+    {"fieldname": "site_id", "fieldtype": "Data", "label": "Site", "reqd": 1, "length": 32, "in_list_view": 1},
+    {"fieldname": "host", "fieldtype": "Data", "label": "Address", "reqd": 1, "length": 253, "in_list_view": 1},
+    {"fieldname": "state", "fieldtype": "Select", "label": "State", "options": "Address\nBlocked\nIgnored",
+     "default": "Address", "in_list_view": 1,
+     "description": "Address: one the site needs, allowed. Blocked: a site's page asked for it and the thin client refused it. Ignored: the admin chose not to see it again."},
+    {"fieldname": "times", "fieldtype": "Int", "label": "Times", "default": "0"},
+    {"fieldname": "last_seen", "fieldtype": "Datetime", "label": "Last"}
+  ],
+  "permissions": []
+}

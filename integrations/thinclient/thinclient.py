@@ -140,6 +140,7 @@ DEFAULTS = {
         'report_minutes': 60,            # how often the support report is sent (0 = never; see tcsettings)
     },
     'settings_interval_minutes': 5,  # how often the thin client fetches its settings file again
+    'settings_safety_minutes': 60,   # P374: the same with the LS_broadcast nudge (see tcsettings); 5 to 240
     # The first screen (owner, 7 December 2026). logo_file: the logo to publish with the signed settings (a path on the
     # signing computer, relative to the profile; an .svg or .png up to 2 MB); '' = the built-in logo. sign_settings.py
     # copies it next to settings.json and signs its SHA-256 into the file, so a new logo needs no new image.
@@ -620,6 +621,7 @@ def operational(s):
         'update_url': s['update_url'], 'update_max_kbps': s['update_max_kbps'], 'boot_server': '',
         'tailnet': dict(s['tailnet']), 'support': dict(s['support']),
         'settings_interval_minutes': s['settings_interval_minutes'],
+        'settings_safety_minutes': s['settings_safety_minutes'],
         'start_screen': {'logo': '', 'logo_sha256': '', 'style': s['start_screen']['style'],
                          'grid': s['start_screen']['grid'], 'seconds': s['start_screen']['seconds'],
                          'repeat': s['start_screen']['repeat']},
@@ -781,6 +783,10 @@ def leave_out_defaults(out):
             out['boot_menu'] = menu
         else:
             del out['boot_menu']
+    # P374 (24 December 2026): the safety fetch's interval only when it is not the default, so images built before it
+    # (and before P222, which refuse names they do not know) still take the file.
+    if out.get('settings_safety_minutes') == tcsettings.DEFAULTS['settings_safety_minutes']:
+        del out['settings_safety_minutes']
     # The Web app (P219, 10 December 2026): only the keys that are not at their defaults, and no group at all while
     # every key holds its default (no sites: the Web app is off), so images built before it still take the file.
     if 'web' in out:

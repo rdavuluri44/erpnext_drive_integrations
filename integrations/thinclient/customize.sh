@@ -170,6 +170,8 @@ if [ "$TC_WIFI" = yes ]; then
   in_root systemctl enable iwd.service thinclient-wifi-restore.service thinclient-wifi.service
 fi
 in_root systemctl enable thinclient-stick-good.timer thinclient-stick-update.timer thinclient-support-report.timer
+# P374: a published update is downloaded at once when the server's signed nudge says so (thinclient-localsend)
+in_root systemctl enable thinclient-update-nudge.path
 # P218: the stick's install drive follows the good slot (a timer); the install mode is a target the boot menu names.
 in_root systemctl enable thinclient-stick-install.timer
 # P222: the boot files follow the good slot too (a timer, after the install drive), on sticks and desktops.

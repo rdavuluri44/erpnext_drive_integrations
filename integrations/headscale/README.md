@@ -14,7 +14,12 @@ stands up the server and its policy.
 
 - `compose.yml`: one container, the image pinned by version and digest, bound to one host address only.
 - `config.yaml.template`: the server's settings; every `__NAME__` comes from the deployment profile. No secret.
-- `policy.hujson`: the access policy (deny by default; tags decide who reaches what).
+- `policy.hujson`: the access policy (deny by default; tags decide who reaches what). P374: `tag:server` reaches a
+  thin client only on UDP 53317 (`"proto": "udp"`), for the signed nudge.
+- `systemd/thinclient-settings-publisher.service` (P374): the settings publisher (`integrations/thinclient/settings_publisher.py`)
+  on the settings server: the ERP's web sites list is signed there with the settings key, which never leaves the host,
+  then the thin clients are nudged. Its own user, the ERP token's SHA-256 as a systemd credential, private network
+  only. Install: SOP "Thin client images and sticks", "The web sites list from the ERP".
 - `expire_thinclients.py` and `systemd/headscale-thinclient-expiry.*`: an hourly job that gives every `tag:thinclient`
   node without an expiry one of now + `HEADSCALE_THINCLIENT_EXPIRY_DAYS` (Headscale gives a node joined with a key
   none). Install: copy the script to `/opt/headscale/`, the two units to `/etc/systemd/system/`, then
