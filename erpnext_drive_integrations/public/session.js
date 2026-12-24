@@ -51,11 +51,12 @@
   // Logout row and answers the Desk's two questions. It grants nothing: the Desk ends the session.
   if (window.self !== window.top) {
     const DESK = 'https://erp.example.com';
-    // P277 (owner, 20 December 2026): Alt+Tab, Alt+Shift+Tab and the release of Alt go to the Desk's application
-    // switcher (thin clients; on a PC the computer keeps Alt+Tab and the Desk ignores these).
+    // P277 (owner, 20 December 2026), P198 (24 December 2026: Ctrl+Tab replaces Alt+Tab, the same keys as the Windows
+    // client): Ctrl+Tab and the release of Ctrl go to the Desk's application switcher (thin clients;
+    // on a PC the browser keeps Ctrl+Tab and the Desk ignores these). Alt+Tab is no longer taken.
     const toDesk = extra => { try { window.top.postMessage(Object.assign({ source: 'cloud-desk-keys', type: 'app-switch' }, extra), DESK); } catch (_) {} };
-    addEventListener('keydown', e => { if (e.key === 'Tab' && e.altKey && !e.ctrlKey && !e.metaKey) { e.preventDefault(); e.stopImmediatePropagation(); toDesk({ key: 'tab', back: e.shiftKey }); } }, true);
-    addEventListener('keyup', e => { if (e.key === 'Alt') toDesk({ key: 'alt-up' }); }, true);
+    addEventListener('keydown', e => { if (e.key === 'Tab' && e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey) { e.preventDefault(); e.stopImmediatePropagation(); toDesk({ key: 'ctrl-tab' }); } }, true);
+    addEventListener('keyup', e => { if (e.key === 'Control') toDesk({ key: 'ctrl-up' }); }, true);
     const dropLogoutRow = () => {
       const proto = window.frappe?.ui?.Sidebar?.prototype;
       if (!proto?.user_menu_options || proto.user_menu_options.cloudDesk) return !!proto?.user_menu_options;

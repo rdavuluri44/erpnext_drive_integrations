@@ -39,7 +39,7 @@ Render the example domain and deploy these public files through the native oCIS 
 | config/app-registry.yaml | Office MIME registry (default app ONLYOFFICE); DOCX/XLSX/PPTX creation enabled, ODF creation disabled |
 | config/csp.yaml | Native Web CSP; only the retained portal origin is included in the example |
 | config/apps.yaml | Native external-app registry |
-| workspace.js | Serve as `/assets/apps/cloud-workspace/workspace-20261222-erp.js` |
+| workspace.js | Serve as `/assets/apps/cloud-workspace/workspace-20261224-erp.js` |
 | mail-picker.js | Serve as `/assets/apps/office-mail-picker/bridge.js` |
 
 The native oCIS Web config and app-registry environment variables must point to these mounted files. Preserve upstream CSP directives when adapting hosts; frame ancestors, WOPI hosts and cross-window message origins must match the intended installation.
@@ -52,7 +52,7 @@ File tabs (P277): inside the Desk the workspace adapter tells the Desk what its 
 editor, whether its changes are still saving, or the place it is at) and, once the Desk keeps file tabs, offers a
 file about to open in a page that already holds another file to the Desk first (through ownCloud Web's router), so
 every open file keeps its own page and editor; a file Drive would open in a new window (its Open dialog, a link)
-becomes a file tab too. Ctrl+PageUp / Ctrl+PageDown (Alt+PageUp / Alt+PageDown until 20 December 2026) and Alt+Tab pressed in Drive go to the Desk. File tabs are for thin clients
+becomes a file tab too. Ctrl+PageUp / Ctrl+PageDown (Alt+PageUp / Alt+PageDown until 20 December 2026) and Ctrl+Tab (Alt+Tab until 24 December 2026, P198) pressed in Drive go to the Desk. File tabs are for thin clients
 only (owner, 18 December 2026): on a PC the Desk says "new-tabs" instead, and a file about to open in Drive's page in
 the Desk opens in a new browser tab from the person's click; the page stays where it was. See `docs/guides/desk-portal.md`, "Files open at once", and register DRIVE-1.
 

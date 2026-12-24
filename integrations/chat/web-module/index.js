@@ -85,16 +85,17 @@ async function until(test, ms) {
 const tell = (message) => {
     if (FRAMED) window.parent.postMessage({ source: 'cloud-session', ...message }, DESK);
 };
-// P277 (owner, 20 December 2026): Alt+Tab, Alt+Shift+Tab and the release of Alt go to the Desk's application switcher
-// (thin clients; on a PC the computer keeps Alt+Tab and the Desk ignores these).
+// P277 (owner, 20 December 2026), P198 (24 December 2026: Ctrl+Tab replaces Alt+Tab, the same keys as the Windows
+// client): Ctrl+Tab and the release of Ctrl go to the Desk's application switcher (thin clients; on a
+// PC the browser keeps Ctrl+Tab and the Desk ignores these).
 if (FRAMED) {
     const toDesk = (extra) => { try { window.top.postMessage({ source: 'cloud-desk-keys', type: 'app-switch', ...extra }, DESK); } catch (_) { /* no Desk */ } };
     window.addEventListener('keydown', (event) => {
-        if (event.key === 'Tab' && event.altKey && !event.ctrlKey && !event.metaKey) {
-            event.preventDefault(); event.stopImmediatePropagation(); toDesk({ key: 'tab', back: event.shiftKey });
+        if (event.key === 'Tab' && event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey) {
+            event.preventDefault(); event.stopImmediatePropagation(); toDesk({ key: 'ctrl-tab' });
         }
     }, true);
-    window.addEventListener('keyup', (event) => { if (event.key === 'Alt') toDesk({ key: 'alt-up' }); }, true);
+    window.addEventListener('keyup', (event) => { if (event.key === 'Control') toDesk({ key: 'ctrl-up' }); }, true);
 }
 const byName = (a, b) => (a.name || '').localeCompare(b.name || '', undefined, { sensitivity: 'base' });
 const joinedOrInvited = (room) => ['join', 'invite'].includes(room.getMyMembership());

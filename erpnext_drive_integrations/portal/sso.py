@@ -700,7 +700,7 @@ def after_request(response, request):
         response.headers["Clear-Site-Data"] = '"cache", "storage"'
     if enabled() and response.content_type and "text/html" in response.content_type and not response.direct_passthrough:
         html = response.get_data(as_text=True)
-        script = '<script defer src="/assets/erpnext_drive_integrations/session.js?v=20261220-p277"></script>'
+        script = '<script defer src="/assets/erpnext_drive_integrations/session.js?v=20261224-p198"></script>'
         if "</head>" in html and "/assets/erpnext_drive_integrations/session.js" not in html:
             response.set_data(html.replace("</head>", script + "</head>", 1))
     if enabled() and not request.path.startswith("/assets/"):

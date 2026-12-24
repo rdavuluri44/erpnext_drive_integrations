@@ -513,8 +513,9 @@ class TabStrip(unittest.TestCase):
         self.assertEqual(self.sway.groups, {9: 'tax'})
         self.assertEqual(self.opened, ['tax'])
 
-    def test_alt_tab_in_a_web_window_asks_for_the_desk_once_per_press(self):
-        # 20 December 2026: the strip's sixth word counts Alt+Tab presses (keys.js); a new number is handed on once
+    def test_ctrl_tab_in_a_web_window_asks_for_the_desk_once_per_press(self):
+        # 20 December 2026: the strip's sixth word counts Ctrl+Tab presses (keys.js; Alt+Tab until 24 December 2026);
+        # a new number is handed on once
         switches = []
         self.sway.on_switch = lambda: switches.append(1)
         self.sway.shown = True

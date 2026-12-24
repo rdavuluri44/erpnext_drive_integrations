@@ -51,7 +51,9 @@ saves and recovers stuck files.
    and its open files; thin clients only), in every editor, taken by the editor's start page before ONLYOFFICE; in
    spreadsheets the tab switch wins over ONLYOFFICE's own Ctrl sheet keys (owner, 20 December 2026, P277: "these both
    will change with my present request Ctrl+Pg.up/down"; on a PC Chrome keeps these keys for its own tabs).
-   **Alt+Tab** in any editor goes to the Desk's application switcher on a thin client. Details:
+   **Ctrl+Tab** in any editor goes to the Desk's application switcher on a thin client (Alt+Tab until 24 December
+   2026, P198; ONLYOFFICE itself uses Ctrl+Tab only as the browser's next tab, so nothing of the editor's is lost).
+   **Alt+PageUp / Alt+PageDown** stay ONLYOFFICE's own: the previous / next sheet in spreadsheets. Details:
    [visible cells](visible-cells.md), [Desk](desk-portal.md).
 
 **Exceptions:**

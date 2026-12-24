@@ -6,11 +6,12 @@
 | Closing a file with changes still saving | "Saving… the file closes when it's saved." | Wait |
 | One file more than files_open_max (default 8; Drive does not count) | "Close a file first: up to <n> files can be open at once." | Close a tab |
 | Ctrl+PageUp / Ctrl+PageDown | Moves between the tabs (Drive and its files) | — |
-| Alt+Tab (Shift+Tab back) | The applications, most recent first, in a strip in the middle; Alt let go switches | — |
+| Ctrl+Tab (no step back) | The applications, most recent first, in a strip in the middle; Ctrl let go switches | — |
 
 20 December 2026 (owner: "ALL GOES INTO THIS BUILD"): Drive became the fixed first tab, the ▦ tiles went, the limit's
 default went from 4 to 8, and Ctrl+PageUp / Ctrl+PageDown replaced Alt+PageUp / Alt+PageDown ("these both will change
-with my present request Ctrl+Pg.up/down"); Alt+Tab between the Desk's applications is new.
+with my present request Ctrl+Pg.up/down"); Alt+Tab between the Desk's applications is new. Ctrl+Tab replaced Alt+Tab
+on 24 December 2026 (P198, the same keys as the Windows client).
 
 On thin clients only (owner, 18 December 2026: "tabbed editor i asked only in thinstation. looks like
 miscommunication. on OS browser dont need it"; answer "A"). On a PC each file opens in a new browser tab: no tab row,
@@ -455,7 +456,7 @@ const out={};
         out = self.probe(
             "desk({type:'new-tabs'});sent.length=0;let stopped=0;"
             "docListeners.keydown({ctrlKey:true,key:'PageDown',preventDefault(){stopped++;},stopPropagation(){}});"
-            "docListeners.keydown({altKey:true,key:'Tab',preventDefault(){stopped++;},stopPropagation(){}});"
+            "docListeners.keydown({ctrlKey:true,key:'Tab',preventDefault(){stopped++;},stopPropagation(){}});"
             "window.open('/f/abc','_blank');"
             "out.sent=sent.map(s=>s[0]);out.stopped=stopped;out.opened=opened;out.helper=window.__ufOpenFile('/f/abc');")
         self.assertEqual(out['sent'], [])
@@ -463,18 +464,19 @@ const out={};
         self.assertEqual(out['opened'], ['/f/abc'])
         self.assertFalse(out['helper'])
 
-    def test_alt_tab_in_drive_goes_to_the_desks_switcher(self):
+    def test_ctrl_tab_in_drive_goes_to_the_desks_switcher(self):
+        # P198, 24 December 2026: Ctrl+Tab replaces Alt+Tab; Alt+Tab is left alone
         out = self.probe(
             "desk({type:'file-tabs'});let stopped=0;"
+            "docListeners.keydown({ctrlKey:true,key:'Tab',preventDefault(){stopped++;},stopPropagation(){}});"
+            "docListeners.keydown({ctrlKey:true,shiftKey:true,key:'Tab',preventDefault(){stopped++;},stopPropagation(){}});"
             "docListeners.keydown({altKey:true,key:'Tab',preventDefault(){stopped++;},stopPropagation(){}});"
-            "docListeners.keydown({altKey:true,shiftKey:true,key:'Tab',preventDefault(){stopped++;},stopPropagation(){}});"
-            "docListeners.keyup({key:'Alt'});docListeners.keyup({key:'Shift'});"
+            "docListeners.keyup({key:'Control'});docListeners.keyup({key:'Shift'});docListeners.keyup({key:'Alt'});"
             "out.tops=tops;out.stopped=stopped;", before="const tops=[];window.top.postMessage=(m,o)=>tops.push([m,o]);")
         self.assertEqual(out['tops'], [
-            [{'source': 'cloud-desk-keys', 'type': 'app-switch', 'key': 'tab', 'back': False}, 'https://erp.example.com'],
-            [{'source': 'cloud-desk-keys', 'type': 'app-switch', 'key': 'tab', 'back': True}, 'https://erp.example.com'],
-            [{'source': 'cloud-desk-keys', 'type': 'app-switch', 'key': 'alt-up'}, 'https://erp.example.com']])
-        self.assertEqual(out['stopped'], 2)
+            [{'source': 'cloud-desk-keys', 'type': 'app-switch', 'key': 'ctrl-tab'}, 'https://erp.example.com'],
+            [{'source': 'cloud-desk-keys', 'type': 'app-switch', 'key': 'ctrl-up'}, 'https://erp.example.com']])
+        self.assertEqual(out['stopped'], 1, 'Ctrl+Shift+Tab and Alt+Tab are not taken')
 
     def test_file_tabs_win_over_new_tabs(self):
         out = self.probe(f"desk({{type:'file-tabs'}});desk({{type:'new-tabs'}});sent.length=0;out.held=nav({json.dumps(A)},true);"
@@ -589,11 +591,13 @@ class DeskGlue(unittest.TestCase):
         self.assertIn("if (!cloudDeskTabs || !e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || (e.key !== 'PageUp' && e.key !== 'PageDown')) return;", body)
         self.assertIn("tell({ source: 'cloud-editor-keys', type: 'file-tab', step: e.key === 'PageUp' ? -1 : 1 });", body)
         self.assertNotIn('!e.altKey ||', body)
-        # Alt+Tab in every editor (spreadsheets too) goes to the Desk's switcher, with the release of Alt
-        self.assertIn("if (e.key === 'Tab' && e.altKey && !e.ctrlKey && !e.metaKey) {", body)
-        self.assertIn("tell({ source: 'cloud-desk-keys', type: 'app-switch', key: 'tab', back: e.shiftKey });", body)
-        self.assertIn("if (swallow && (e.key === 'Alt' || e.keyCode === 18)) {", body)
-        self.assertIn("tell({ source: 'cloud-desk-keys', type: 'app-switch', key: 'alt-up' });", body)
+        # Ctrl+Tab (Alt+Tab until 24 December 2026, P198) in every editor (spreadsheets too) goes to the Desk's
+        # switcher, with the release of Ctrl
+        self.assertIn("if (e.key === 'Tab' && e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey) {", body)
+        self.assertIn("tell({ source: 'cloud-desk-keys', type: 'app-switch', key: 'ctrl-tab' });", body)
+        self.assertIn("if (swallow && (e.key === 'Control' || e.keyCode === 17)) {", body)
+        self.assertIn("tell({ source: 'cloud-desk-keys', type: 'app-switch', key: 'ctrl-up' });", body)
+        self.assertNotIn("e.key === 'Tab' && e.altKey", body)
 
     @unittest.skipUnless(shutil.which('node'), 'needs node')
     def test_editor_keys_in_every_editor_spreadsheets_too_only_on_a_thin_client(self):
@@ -614,8 +618,8 @@ out.pc={posted:pc.posted.length,prevented:a.prevented};
 mine.message({source:{},data:{source:'cloud-desk-tabs',on:true}});out.strangerIgnored=cloudDeskTabs;
 mine.message({source:parentWin,data:{source:'cloud-desk-tabs',on:true}});
 for(const [name,path] of [['sheet','/spreadsheeteditor/main/index.html'],['text','/documenteditor/main/index.html']]){const r=run(path);
- const e=r.fire('keydown',{key:'PageUp',ctrlKey:true});r.fire('keydown',{key:'PageDown',altKey:true});r.fire('keydown',{key:'Tab',altKey:true});r.fire('keyup',{key:'Alt'});
- out[name]={posted:r.posted,prevented:e.prevented,stopped:e.stopped};}
+ const e=r.fire('keydown',{key:'PageUp',ctrlKey:true});r.fire('keydown',{key:'PageDown',altKey:true});const alt=r.fire('keydown',{key:'Tab',altKey:true});r.fire('keyup',{key:'Alt'});r.fire('keydown',{key:'Tab',ctrlKey:true});r.fire('keyup',{key:'Control'});
+ out[name]={posted:r.posted,prevented:e.prevented,stopped:e.stopped,alt:alt.prevented};}
 console.log(JSON.stringify(out));""".replace('PART', json.dumps(part))
         out = node(code)
         # a PC: the keys stay ONLYOFFICE's (sheets) and the browser's
@@ -624,8 +628,9 @@ console.log(JSON.stringify(out));""".replace('PART', json.dumps(part))
         for name in ('sheet', 'text'):
             self.assertEqual(out[name]['posted'], [
                 {'source': 'cloud-editor-keys', 'type': 'file-tab', 'step': -1},
-                {'source': 'cloud-desk-keys', 'type': 'app-switch', 'key': 'tab', 'back': False},
-                {'source': 'cloud-desk-keys', 'type': 'app-switch', 'key': 'alt-up'}], name)
+                {'source': 'cloud-desk-keys', 'type': 'app-switch', 'key': 'ctrl-tab'},
+                {'source': 'cloud-desk-keys', 'type': 'app-switch', 'key': 'ctrl-up'}], name)
+            self.assertEqual(out[name]['alt'], 0, 'Alt+Tab stays with the browser and the computer')
             self.assertEqual(out[name]['prevented'], 1)
             self.assertGreaterEqual(out[name]['stopped'], 1)
 

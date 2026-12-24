@@ -190,7 +190,7 @@ On thin clients only (owner, 18 December 2026: "tabbed editor i asked only in th
 opens goes to a new browser tab and Drive's page in the Desk stays where it was; no tab row, no ▦, and
 Alt+PageUp / Alt+PageDown do nothing in the Desk. On a thin client: with two or more files open in the editor, a row of file tabs under the Desk bar: ▦ (every open file as a tile),
 then one tab per file; a click switches, × closes that file (after its changes are saved:
-"Saving… the file closes when it's saved."); Ctrl+PageUp / Ctrl+PageDown move between the tabs (Alt+PageUp / Alt+PageDown until 20 December 2026; see docs/guides/desk-portal.md for Drive as the fixed first tab and Alt+Tab). Each open file keeps
+"Saving… the file closes when it's saved."); Ctrl+PageUp / Ctrl+PageDown move between the tabs (Alt+PageUp / Alt+PageDown until 20 December 2026; see docs/guides/desk-portal.md for Drive as the fixed first tab and Ctrl+Tab, which replaced Alt+Tab on 24 December 2026). Each open file keeps
 its own Drive page and editor alive. At most `files_open_max` files are open at once (default 4); one more is refused
 with "Close a file first: up to 4 files can be open at once." (the number is the setting's). Workflow, rules, messages
 and code: `docs/guides/desk-portal.md`, "Files open at once"; tests `tests/test_desk_file_tabs.py`.
