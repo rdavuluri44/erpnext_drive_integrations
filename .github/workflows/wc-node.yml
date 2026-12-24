@@ -1,12 +1,18 @@
 # The Windows client's node (P198): all its tests, with a look for data races, and what a computer in use cannot test:
-# support viewing opens a real browser window under another window.
+# support viewing opens a real browser window under another window. Read-only, nothing private.
 name: Windows client node
 on:
   push:
-    branches: ['p198/**']
-    paths: ['integrations/desktop-client/node/**', 'mobile-native/pn/tags.txt', '.github/workflows/wc-node.yml']
+    branches: ['p198/**', main]
+    # with the thin client's and the ERP's own LocalSend code, which the node is tested against
+    paths: &paths ['integrations/desktop-client/node/**', 'mobile-native/pn/tags.txt', 'integrations/thinclient/rootfs/usr/local/lib/thinclient/tclocalsend.py', 'erpnext_drive_integrations/thinclient_sessions/rules.py', 'erpnext_drive_integrations/thinclient_sessions/localsend.py', '.github/workflows/wc-node.yml']
+  pull_request:
+    paths: *paths
 permissions:
   contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   test:
     runs-on: windows-latest
@@ -16,15 +22,23 @@ jobs:
         shell: bash
         working-directory: integrations/desktop-client/node
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          go-version: '1.27.5'
-          cache-dependency-path: integrations/desktop-client/node/go.sum
+          persist-credentials: false
+      - name: Go, the version of go.mod, checksum checked
+        shell: pwsh
+        working-directory: .
+        run: |
+          $sum = 'd32fac0b088b92c35df5c230fd5e8a71f3b68c5196c5c53dd349cbcb989e1847'
+          Invoke-WebRequest https://go.dev/dl/go1.27.5.windows-amd64.zip -OutFile "$env:RUNNER_TEMP\go.zip"
+          if ((Get-FileHash "$env:RUNNER_TEMP\go.zip").Hash -ne $sum) { throw 'checksum' }
+          Expand-Archive "$env:RUNNER_TEMP\go.zip" "$env:RUNNER_TEMP\sdk"
+          "$env:RUNNER_TEMP\sdk\go\bin" >> $env:GITHUB_PATH
       # The program's own build tags, less the two the README names
       - run: echo "TAGS=$(sed 's/,ts_omit_health//;s/,ts_omit_tailnetlock//' ../../../mobile-native/pn/tags.txt)" >> "$GITHUB_ENV"
       - run: go vet -tags "$TAGS" ./...
       - run: go test -race -count=1 -v -tags "$TAGS" ./...
         env:
+          WC_TEST_SOURCES: ${{ github.workspace }}
           WC_SUPPORT_CHROMIUM: 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe'
       - run: go test -tags "$TAGS" -run xxx -fuzz FuzzViewerMessages -fuzztime 60s ./support/
