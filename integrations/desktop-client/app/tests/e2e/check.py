@@ -419,10 +419,12 @@ def outside_link(wc):
 
     top, at = strip(wc) + 40, len(log())
     desk("document.getElementById('do').outerHTML = '<button id=do style=\"position:fixed;left:200px;top:20px;width:200px;height:40px\">x</button>';"
-         "document.getElementById('do').onclick = () => { for (const n of [0, 1, 2, 3]) setTimeout(() => { location.href = 'https://other.example.com/n' + n }, n * 1000) }; 0")
+         "document.getElementById('do').onclick = () => { window.clicked = 1; for (const n of [0, 1, 2, 3]) setTimeout(() => { location.href = 'https://other.example.com/n' + n }, n * 1000) }; 0")
+    back()      # the browser from before may have come in front late
     win.click(300, top)
     logged("site: opened outside", at)
     time.sleep(5)
+    check("the click arrived", desk("window.clicked") == 1)
     new = log()[at:]
     check("one click opens one, however long a script goes on", new.count("site: opened outside") == 1 and "site: a click opens one, not a second in a page" in new, new)
     back()
