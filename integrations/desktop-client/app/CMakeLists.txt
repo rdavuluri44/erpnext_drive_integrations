@@ -1,0 +1,15 @@
+cmake_minimum_required(VERSION 3.21)
+project(wc LANGUAGES C CXX)
+
+if(NOT EXISTS "${CEF_ROOT}/cmake/FindCEF.cmake")
+  message(FATAL_ERROR "Give -DCEF_ROOT=<the folder tools/get_cef.py prints>")
+endif()
+list(APPEND CMAKE_MODULE_PATH "${CEF_ROOT}/cmake")
+set(USE_ATL OFF CACHE BOOL "" FORCE)
+find_package(CEF REQUIRED)
+add_subdirectory("${CEF_LIBCEF_DLL_WRAPPER_PATH}" libcef_dll_wrapper)
+add_logical_target(libcef_lib "${CEF_LIB_DEBUG}" "${CEF_LIB_RELEASE}")
+
+add_library(wc MODULE src/main.cc)
+set_library_target_properties(wc)
+target_link_libraries(wc PRIVATE libcef_lib libcef_dll_wrapper ${CEF_STANDARD_LIBS})

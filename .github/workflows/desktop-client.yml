@@ -1,0 +1,27 @@
+name: Windows client
+# P198: the Windows client's app is C++ and is built only here. Read-only, nothing private.
+on:
+  push:
+    branches: ['p198/**', main]
+    paths: ['integrations/desktop-client/app/**', '.github/workflows/desktop-client.yml']
+  pull_request:
+    paths: ['integrations/desktop-client/app/**', '.github/workflows/desktop-client.yml']
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  app:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build
+        shell: pwsh
+        run: integrations/desktop-client/app/tools/build.ps1 -Work "$env:RUNNER_TEMP\wc"
+      - name: End-to-end check with the real window
+        shell: pwsh
+        run: python integrations/desktop-client/app/tests/e2e/check.py "$env:RUNNER_TEMP\wc\package" "$env:RUNNER_TEMP\wc\e2e"
