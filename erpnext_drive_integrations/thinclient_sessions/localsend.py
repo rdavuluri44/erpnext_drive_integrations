@@ -15,6 +15,7 @@ import hashlib
 import hmac
 import json
 import re
+import unicodedata
 
 from erpnext_drive_integrations.thinclient_sessions import rules
 
@@ -88,7 +89,8 @@ def _flag(value):
 
 
 def alias_shown(alias):
-    alias = _text(alias, ALIAS_MAX)
+    # P198: a name a device gives itself never brings a tick of its own (symbols and invisible characters go)
+    alias = ''.join(c for c in _text(alias, ALIAS_MAX) if unicodedata.category(c) not in ('So', 'Cf') and c not in '√\ufe0f').strip()
     return alias if alias.startswith('LS_') else 'LS_' + alias if alias else 'LS_?'
 
 

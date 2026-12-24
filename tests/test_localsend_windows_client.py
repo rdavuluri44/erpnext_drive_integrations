@@ -91,6 +91,10 @@ class WindowsClient(one.Rule):
         self.assertEqual(row['from_party'], 'LS_john ? (100.64.0.7)')
         self.assertEqual((row['other_verified'], row['other_full_name'], row['drive_path'], row['drive_link']), (0, '', '', ''))
 
+    def test_a_name_never_brings_its_own_tick(self):
+        self.assertEqual(localsend.alias_shown('Asha Rao \u2714\ufe0f'), 'LS_Asha Rao')
+        self.assertEqual((localsend.alias_shown('LS_asha'), localsend.alias_shown('\u2713')), ('LS_asha', 'LS_?'))
+
     def test_a_report_about_someone_else_is_refused(self):
         self.on('', None)
         ticket = self.ticket()['ticket']

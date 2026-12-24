@@ -774,7 +774,8 @@ const KINDS={documents:['pdf','txt','csv','rtf','md','doc','docx','odt','xls','x
  audio:['mp3','m4a','aac','wav','ogg','opus','flac'],video:['mp4','m4v','mov','webm','mkv','3gp'],archives:['zip','7z','tar','gz']};
 const plain=s=>String(s==null?'':s).replace(/[\u0000-\u001f\u007f]/g,'').trim();
 /* A LocalSend name as shown: always "LS_<name>". */
-const who=alias=>{const s=plain(alias).slice(0,80);return/^LS_/.test(s)?s:'LS_'+s;};
+/* P198: a name a device gives itself never brings a tick of its own (symbols and invisible characters go). */
+const who=alias=>{const s=plain(String(alias==null?'':alias).replace(/[\p{So}\p{Cf}√\uFE0F]/gu,'')).slice(0,80);return/^LS_/.test(s)?s:'LS_'+s;};
 const size=n=>{n=Math.max(0,Number(n)||0);return n>=MB?(n/MB).toFixed(1)+' MB':n>=1024?Math.round(n/1024)+' KB':n+' B';};
 const fold=s=>plain(s).normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
 /* The lookup (owner, 20 December 2026): a verified peer (verified: true from the service) shows its full name with a
