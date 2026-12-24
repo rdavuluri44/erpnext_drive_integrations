@@ -312,8 +312,9 @@ def nudge_mark(path=None):
         return 0
 
 
-def wait(seconds, mark, clock=time.monotonic, sleep=time.sleep, path=None):
+def wait(seconds, mark, clock=None, sleep=None, path=None):
     """Wait up to `seconds`, ending early when the nudge file changes (P374). Returns (nudged, the file's mark now)."""
+    clock, sleep = clock or time.monotonic, sleep or time.sleep      # looked up at each call (the tests set their own)
     end = clock() + seconds
     while clock() < end:
         sleep(min(NUDGE_LOOK_SECONDS, max(end - clock(), 0)))

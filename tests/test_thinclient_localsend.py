@@ -1101,18 +1101,22 @@ class Nudge(unittest.TestCase):
     def test_a_real_signature_with_the_settings_key(self):
         service = load_service()
         with tempfile.TemporaryDirectory() as home:
+            os.chmod(home, 0o700)
             env = dict(os.environ, GNUPGHOME=home)
-            subprocess.run(['gpg', '--batch', '--passphrase', '', '--quick-gen-key', 'nudge-test', 'ed25519', 'sign',
-                            'never'], env=env, check=True, capture_output=True)
+            subprocess.run(['gpg', '--batch', '--pinentry-mode', 'loopback', '--passphrase', '', '--quick-gen-key',
+                            'nudge-test', 'ed25519', 'sign', 'never'], env=env, check=True, capture_output=True,
+                           timeout=60)
             keyring = os.path.join(home, 'k.gpg')
-            subprocess.run(['gpg', '--batch', '--output', keyring, '--export', 'nudge-test'], env=env, check=True,
-                           capture_output=True)
+            subprocess.run(['gpg', '--batch', '--yes', '--output', keyring, '--export', 'nudge-test'], env=env,
+                           check=True, capture_output=True, timeout=30)
             payload = self.payload()
-            sig = subprocess.run(['gpg', '--batch', '--detach-sign', '--output', '-'], input=payload, env=env,
-                                 check=True, capture_output=True).stdout
+            sig = subprocess.run(['gpg', '--batch', '--yes', '--pinentry-mode', 'loopback', '--passphrase', '',
+                                  '--local-user', 'nudge-test', '--detach-sign', '--output', '-'], input=payload,
+                                 env=env, check=True, capture_output=True, timeout=30).stdout
             self.assertTrue(service.nudge_signed(payload, sig, keyring))
             self.assertFalse(service.nudge_signed(payload.replace(b'settings', b'update  '), sig, keyring))
             self.assertFalse(service.nudge_signed(payload, sig, os.path.join(home, 'missing.gpg')))
+            subprocess.run(['gpgconf', '--kill', 'gpg-agent'], env=env, capture_output=True, timeout=20)
 
     def test_the_settings_watcher_wakes_on_the_nudge(self):
         loader = importlib.machinery.SourceFileLoader('tc_settings_nudge', str(RFS / 'usr/local/sbin/thinclient-settings'))
