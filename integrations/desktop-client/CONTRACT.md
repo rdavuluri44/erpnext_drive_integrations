@@ -45,6 +45,8 @@ LocalSend is on only between `/session/begin` and the sign-out, as on the thin c
 gets a ticket for transfer reports only (`localsend_api.windows_ticket`, one hour, renewed every 30 minutes) and hands it
 over with `/session/begin`. A report refused with `tc_old_ticket` or `ls_signed_out` is kept and sent with the same
 person's next ticket, never another person's. The node sends no Work session events with this ticket.
+`verified` and `full_name` are only ever set for thin clients; a Windows client's peer is listed without them, because any
+program of that PC's user can claim a name. The person's own full name is sent to thin clients only.
 
 ## 3. App and Desk: `window.desktopClient`
 
@@ -73,20 +75,24 @@ the app puts no mark in its User-Agent.
 `sign_in`, `bluetooth_settings`, `update_now`, `retry`, `close`, `allow`, `decline`, `end_support`, `keep_working`,
 `close_anyway`. Pages: `start`, `approval`, `signin-failed`, `no-bluetooth`, `offline`, `too-old`, `not-set-up`,
 `support-ask`, `support-bar`, `unsaved`. `support-ask` and
-`support-bar` read `name`; `no-bluetooth` reads the codes `off` and `none`; `too-old` reads `working` and `failed`. The page
+`support-bar` read `name` (the question also has an `id`, which the bridge adds to the answer by itself); `no-bluetooth` reads the codes `off` and `none`; `too-old` reads `working` and `failed`. The page
 `download` (the strip at the bottom) reads `saved` and `failed` and has the actions `open_file` and `show_file`. If the engine itself cannot start, the app shows Windows' own message box.
 
 ## 5. App and updater
 
 - Settings: `config.json` beside the program, written when the package is built for a deployment: server address, own
   sites, control server, product name, `publisher`, `update_url`, `update_key` (public half), optional `update_channel`
-  and `update_key_spare`. The repository holds only `config.example.json`.
+  and `update_key_spare`. `sign_in_site` (`https://name`, one of `hosts`): only over it do the no-Bluetooth and
+  sign-in-failed pages appear. The repository holds only `config.example.json`.
 - The updater writes `update-ready.json` (`{"version"}`) when a checked update is ready; the app reads it at start and
   every 15 minutes. `update.exe apply` ends the app, switches and starts it again. `update.exe check` looks for one.
 - Installed in `%LOCALAPPDATA%\Programs\<product>\`: versions in `versions\<version>\`, app and node data in `data\`,
   a small starter `wc.exe` (the one autostart and the Start menu use), `update-ready.json` and `too-old.json`
   (`{"version","after"}`) at the top. A waiting update is also finished at the next start.
 - The app runs `update.exe check` every 4 hours, outside any job object that ends with the app.
+- `update-status.json` at the top: the running version, the last good check and the reason of the last failure.
+- `chromium_min` in `app/cef.lock.json`: a release with an older engine is refused. A trial build (`-Trial`) has its own
+  channel `trial` and file names, and never mixes with the release.
 - `too_old_after` (a date) in the signed update list stops an old version: the app shows `too-old`.
 - Autostart: `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, `wc.exe --autostart`, which starts minimised.
 
