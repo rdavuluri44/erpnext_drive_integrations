@@ -26,6 +26,7 @@ discussion that led to a decision is not repeated here.
     443 and nothing else. It never reaches the thin clients' sign-in gate, so "thin client only" (P193) still holds. An
     administrator approves each Windows user, not each PC. The node's port on the PC asks a password made new at each
     start. Its keys are sealed by Windows for that user; a program running as the same person can still open them.
+    Tried on the test network in step 0.
   - **Support** sees the WC's own window only, after the person taps Allow, each time.
   - **Offline:** a "No connection" screen. The last-read Inbox and tasks stay in the running WC's memory only, up to 12
     hours by a clock that counts sleep, and go at close, sign-out or restart. No pay and no amounts.

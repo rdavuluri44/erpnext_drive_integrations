@@ -100,7 +100,7 @@ and the settings-signing key (it stays on the production host, root-only).
   reaches `tag:buildvm` on port 22; the VM reaches nothing and the PC reaches nothing else. Decision log, "A build VM
   on the private network, reached only by a developer PC on SSH (P29)". How to add one: the
   [devices SOP](../sop/private-network-devices.md), "A build VM or a developer PC joins".
-- **The Windows client has its own tag** (owner, 24 December 2026, P198; a trial, not deployed): `tag:desktopclient`
+- **The Windows client has its own tag** (owner, 24 December 2026, P198; tried on the test network, not on production): `tag:desktopclient`
   reaches `tag:erp:443` and nothing else: never the thin clients' sign-in gate (so "thin client only" holds), a thin
   client, another server or another Windows client. Each Windows user of a PC is a node of its own. Its keys are kept
   on the PC, sealed by Windows for that user; a lost PC's node is removed here. See

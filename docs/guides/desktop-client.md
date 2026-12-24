@@ -91,8 +91,8 @@ page that asks for Keyboard Lock is refused.
 | Part | Where | State |
 |:--|:--|:--|
 | Browser window, keys, downloads ([README](../../integrations/desktop-client/shell/README.md)) | `integrations/desktop-client/shell/` | trial program; it has no texts or messages yet |
-| Private-network node, `wc-node.exe` ([README](../../integrations/desktop-client/node/README.md)) | `integrations/desktop-client/node/` | trial program; not yet tried against our own control server |
-| The WC's tag, `tag:desktopclient` | `integrations/headscale/policy.hujson` | in the repository, not deployed; held by `tests/test_headscale_module.py` |
+| Private-network node, `wc-node.exe` ([README](../../integrations/desktop-client/node/README.md)) | `integrations/desktop-client/node/` | trial program; tried on the test network on 24 December 2026, not yet together with the window |
+| The WC's tag, `tag:desktopclient` | `integrations/headscale/policy.hujson` | tried on the test network, not on production; held by `tests/test_headscale_module.py` |
 | Installer and updater | not started | planned; see section 7 |
 | Server calls and their refusal codes for the WC | not started | planned; none exists yet |
 
@@ -159,6 +159,12 @@ Our own parts:
 Alt+PageUp / PageDown alone.** The trial window does this.
 
 ## 7. Findings of step 0 (24 December 2026; the owner decides after the trial)
+
+**The private network: works on the test network.** On a Windows 11 PC, as a user without administrator rights, the node
+joined in 4.7 seconds and came back in about 3. The test ERP's sign-in page came through it with a valid certificate. No
+password or a wrong one was refused. The thin clients' sign-in gate, a thin client and another server could not be
+reached. The connection went through a relay, never directly. Not tried: the browser window through the node, another PC
+or network, sleep, large downloads, many users at once.
 
 **Phone sign-in: proven once.** The owner completed it from the trial window on a Windows 11 PC on 24 December 2026,
 with a passkey on the phone. A second PC is still to be tried. How it works, from the source: on Windows 11 from 23H2,
