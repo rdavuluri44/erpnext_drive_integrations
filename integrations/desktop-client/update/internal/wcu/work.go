@@ -204,8 +204,6 @@ func (s *Store) launchOnce(args []string) (again bool, err error) {
 		if v, err := s.waiting(); err == nil {
 			if err := s.switchTo(v); err != nil {
 				s.Log("finish", err) // the version that is there still starts
-			} else if p, ok := s.pointer(); ok {
-				s.registerAgain(p.Current)
 			}
 		}
 	}
@@ -222,6 +220,9 @@ func (s *Store) launchOnce(args []string) (again bool, err error) {
 			s.registerAgain(p.Previous)
 			s.Log("went back", nil)
 			return true, nil
+		}
+		if p.Starts == 0 {
+			s.registerAgain(p.Current) // Windows' list shows the new version
 		}
 		p.Starts++
 		if err := s.writeJSON(pointerIn, p); err != nil {

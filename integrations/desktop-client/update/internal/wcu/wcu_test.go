@@ -259,7 +259,7 @@ func TestAnUpdate(t *testing.T) {
 		t.Fatal("a check does more or less than getting the version ready")
 	}
 	w.must("check", "apply", "launch")
-	if p := w.current(); p != (pointer{Current: "1.1.0", Previous: "1.0.0"}) || w.starts() != "starter,1.1.0" || w.has(readyIn) {
+	if p := w.current(); p != (pointer{Current: "1.1.0", Previous: "1.0.0"}) || w.starts() != "starter,1.1.0" || w.has(readyIn) || !w.registered("1.1.0") {
 		t.Fatalf("%+v", p)
 	}
 	w.publish("1.2.0", "good")
