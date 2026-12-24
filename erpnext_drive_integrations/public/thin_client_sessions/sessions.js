@@ -8,12 +8,18 @@
   const REASONS = {'sign-out': 'sign-out', idle: 'idle', restart: 'restart', 'short-session': 'short session ended',
     'restricted-hours': 'restricted hours', unknown: 'unknown'};
 
+  // A list that did not load (P369 step 1, the agreed screens, table C; replaces "The request failed."). A network that
+  // does not answer at all says the same.
+  const LIST_FAILED = 'The list did not load. Nothing was changed. Press Refresh to try again.';
   async function call(method, params) {
-    const answer = await fetch(base + method + (params ? '?' + new URLSearchParams(params) : ''),
-                               {credentials: 'same-origin', headers: {Accept: 'application/json'}});
+    let answer;
+    try {
+      answer = await fetch(base + method + (params ? '?' + new URLSearchParams(params) : ''),
+                           {credentials: 'same-origin', headers: {Accept: 'application/json'}});
+    } catch (e) { throw new Error(LIST_FAILED); }
     let data = {};
     try { data = await answer.json(); } catch (e) { /* not JSON */ }
-    if (!answer.ok) throw new Error(answer.status === 403 ? 'You may not read the session log.' : 'The request failed.');
+    if (!answer.ok) throw new Error(answer.status === 403 ? 'You may not read the session log.' : LIST_FAILED);
     return data.message || {};
   }
   // Dates as dd-MMM-yy (22-Dec-26), the site's date format on our own pages (owner, 22 December 2026).

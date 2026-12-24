@@ -62,6 +62,8 @@ class Store:
         out = [dict(d) for d in rows.values() if _match(d, filters)]
         if order_by == 'started_at desc':
             out.sort(key=lambda d: d['started_at'], reverse=True)
+        if order_by == 'at desc':
+            out.sort(key=lambda d: d['at'], reverse=True)
         if limit_page_length:
             out = out[limit_start:limit_start + limit_page_length]
         if limit:
@@ -1096,13 +1098,21 @@ class LocalSendRecord(CallsBase):
         self.assertEqual(self.report(t), {'ok': True})
         self.assertFalse(FRAPPE.local.flags.localsend_report)            # set only around the insert
 
-    def test_the_menu_entry_only_for_system_manager(self):
+    def test_the_sections_of_the_admin_tab_only_for_their_readers(self):
+        # P369 step 1: Sessions and LocalSend transfers are sections of the Admin tab "Thin clients", no longer
+        # entries of their own; each with its rule as before
+        from unittest import mock
+        from erpnext_drive_integrations.admin_board import desk as admin_desk
+        self.enterContext(mock.patch.object(FRAPPE, 'conf', {}, create=True))   # no approval service on this site
         FRAPPE.session.user = 'boss@example.com'
-        self.assertIn('/app/localsend-transfer', [e['url'] for e in desk.entries()])
+        self.assertEqual(admin_desk.sections(), ['sessions', 'localsend'])
+        self.assertNotIn('/app/localsend-transfer', [e['url'] for e in desk.entries()])
         FRAPPE.session.user = 'reader@example.com'
         FRAPPE.single['log_reader_roles'] = 'HR Manager'
-        self.assertEqual([e['url'] for e in desk.entries()], ['/thin-client-sessions'])
+        self.assertEqual(admin_desk.sections(), ['sessions'])
+        self.assertEqual(desk.entries(), [])
         FRAPPE.session.user = 'ann@example.com'
+        self.assertEqual(admin_desk.sections(), [])
         self.assertEqual(desk.entries(), [])
 
     def test_every_refusal_code_and_the_setting_are_in_the_readme(self):
@@ -1112,6 +1122,102 @@ class LocalSendRecord(CallsBase):
         for code in sorted(set(re.findall(r"'(ls_[a-z_]+)'", source))):
             self.assertIn(code, readme, code)
         self.assertIn('localsend_retention_days', readme)
+
+
+class LocalSendTransfersSection(CallsBase):
+    """P369 step 1: the section LocalSend transfers of the Admin tab "Thin clients", newest first, System Manager
+    only."""
+    report = LocalSendRecord.report
+
+    def test_the_newest_first_with_the_lists_columns(self):
+        t = self.ticket('work')['ticket']
+        self.report(t)
+        self.report(t, id='d' * 32, at=self.T0 + 90, file_name='Later.pdf')
+        FRAPPE.session.user = 'boss@example.com'
+        out = localsend_api.transfers()['transfers']
+        self.assertEqual([r['file'] for r in out], ['Later.pdf', 'Quote.pdf'])
+        self.assertEqual(set(out[0]), {'at', 'from', 'to', 'file', 'result'})
+        self.assertEqual(out[1]['from'], 'Ann Example \u2713 (thinclient-a1b2c3)')
+        self.assertEqual(len(localsend_api.transfers(limit='1')['transfers']), 1)
+        self.assertEqual(len(localsend_api.transfers(limit='x')['transfers']), 2)
+
+    def test_only_system_manager(self):
+        FRAPPE.session.user = 'reader@example.com'
+        FRAPPE.single['log_reader_roles'] = 'HR Manager'
+        with self.assertRaises(PermissionError_):
+            localsend_api.transfers()
+
+
+THIN_PAGE = (ROOT / 'erpnext_drive_integrations/www/thin-clients.html').read_text(encoding='utf-8')
+THIN_JS = (ROOT / 'erpnext_drive_integrations/public/thin_client_sessions/thin-clients.js').read_text(encoding='utf-8')
+LIST_FAILED = 'The list did not load. Nothing was changed. Press Refresh to try again.'
+
+
+class ThinClientsPage(unittest.TestCase):
+    """P369 step 1 (the agreed screens, table C): the Admin tab "Thin clients" with its three sections."""
+
+    def test_each_section_only_for_its_readers(self):
+        code = (ROOT / 'erpnext_drive_integrations/www/thin_clients.py').read_text(encoding='utf-8')
+        self.assertIn('context.sections = desk.sections()\n    if not context.sections:\n        raise frappe.PermissionError',
+                      code)
+        for part in ("{% if 'thin-clients' in sections %}<h2 class=\"tl-part\" id=\"tl-part\">Thin clients</h2>",
+                     "{% if 'sessions' in sections %}<h2 class=\"tl-part\">Sessions</h2>",
+                     "{% if 'localsend' in sections %}<h2 class=\"tl-part\" id=\"ls-part\">LocalSend transfers</h2>"):
+            self.assertIn(part, THIN_PAGE)
+        self.assertIn('<script defer src="/assets/erpnext_drive_integrations/session.js"></script>', THIN_PAGE)
+
+    def test_the_agreed_texts(self):
+        for text in ('> Waiting for approval</label>', '> Online</label>', '> Offline</label>'):
+            self.assertIn(text, THIN_PAGE)
+        self.assertIn("const STATUS = {waiting: 'Waiting for approval', online: 'Online', offline: 'Offline'};", THIN_JS)
+        self.assertIn("'Offline, last seen ' + when(row.last_seen)", THIN_JS)
+        self.assertIn("'No files sent yet.'", THIN_JS)
+        self.assertIn("'Approve'", THIN_JS)
+        for path in ('public/thin_client_sessions/thin-clients.js', 'public/thin_client_sessions/sessions.js',
+                     'public/private_network/devices.js'):
+            text = (ROOT / 'erpnext_drive_integrations' / path).read_text(encoding='utf-8')
+            self.assertIn(LIST_FAILED, text, path)
+        self.assertNotIn("'The request failed.'", (ROOT / 'erpnext_drive_integrations/public/thin_client_sessions/'
+                                                   'sessions.js').read_text(encoding='utf-8'))
+
+    def test_the_sessions_section_is_the_sessions_page(self):
+        old = (ROOT / 'erpnext_drive_integrations/www/thin-client-sessions.html').read_text(encoding='utf-8')
+        for card in re.findall(r'<section class="pn-card"[^>]*>.*?</section>', old, re.S):
+            self.assertIn(card, THIN_PAGE)
+        self.assertIn('sessions.js?v=2', old)
+
+    @unittest.skipUnless(shutil.which('node'), 'needs node')
+    def test_sorted_filtered_and_each_pc_with_its_desks(self):
+        model = THIN_JS[THIN_JS.index('/* TL-MODEL-BEGIN */'):THIN_JS.index('/* TL-MODEL-END */')]
+        rows = [{'name': 'b', 'pc': 'b', 'desk': 0, 'status': 'online'},
+                {'name': 'a-d2', 'pc': 'a', 'desk': 2, 'status': 'offline', 'last_seen': ''},
+                {'name': 'a', 'pc': 'a', 'desk': 0, 'status': 'offline', 'last_seen': ''},
+                {'name': 'a-d1', 'pc': 'a', 'desk': 1, 'status': 'online'},
+                {'name': 'c', 'pc': 'c', 'desk': 0, 'status': 'waiting'}]
+        code = ('const when=v=>v||"—";' + model + 'const R=' + json.dumps(rows) + ';const all=["waiting","online","offline"];'
+                'console.log(JSON.stringify({name:arrange(R,"name",false,all).map(r=>r.name),'
+                'down:arrange(R,"name",true,all).map(r=>r.name),status:arrange(R,"status",false,all).map(r=>r.name),'
+                'online:arrange(R,"name",false,["online"]).map(r=>r.name),texts:R.map(statusText)}));')
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'probe.js'
+            path.write_text(code, encoding='utf-8')
+            done = subprocess.run(['node', str(path)], capture_output=True, text=True, encoding='utf-8')
+        self.assertEqual(done.returncode, 0, done.stderr[:800])
+        out = json.loads(done.stdout)
+        self.assertEqual(out['name'], ['a', 'a-d1', 'a-d2', 'b', 'c'])
+        self.assertEqual(out['down'], ['c', 'b', 'a', 'a-d1', 'a-d2'], 'the desks stay under their PC')
+        self.assertEqual(out['status'], ['c', 'b', 'a', 'a-d1', 'a-d2'])
+        self.assertEqual(out['online'], ['a-d1', 'b'])
+        self.assertEqual(out['texts'], ['Online', 'Offline, last seen —', 'Offline, last seen —', 'Online',
+                                        'Waiting for approval'])
+
+    @unittest.skipUnless(shutil.which('node'), 'needs node')
+    def test_the_script_parses(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'thin-clients.js'
+            path.write_text(THIN_JS, encoding='utf-8')
+            done = subprocess.run(['node', '--check', str(path)], capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr[:400])
 
 
 class DeskPage(unittest.TestCase):

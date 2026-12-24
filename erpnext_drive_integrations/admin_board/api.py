@@ -55,3 +55,16 @@ def collect():
 @frappe.whitelist(methods=['GET'])
 def board():
     return collect()
+
+
+@frappe.whitelist(methods=['GET'])
+def badges():
+    """P369 step 1 (the agreed screens, table C, "Badges"): the numbers on the Admin icon and its tabs. `alerts`: the
+    open alerts this person has not seen yet (the Admin icon and the Alerts tab); `waiting`: the thin clients waiting
+    for an approval (the Thin clients tab). None where the person may not see it: the Desk then shows no badge."""
+    out = {'alerts': None, 'waiting': None}
+    if allowed():
+        out['alerts'] = alerts.unread_count(frappe.session.user)
+    from erpnext_drive_integrations.private_network import waiting
+    out['waiting'] = waiting.waiting_count()
+    return out

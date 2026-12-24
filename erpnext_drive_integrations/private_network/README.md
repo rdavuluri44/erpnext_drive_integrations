@@ -1,6 +1,7 @@
 # Devices on the Desk (P196)
 
-A **Devices** application in the Desk menu, for administrators: the private network's devices (the Headscale
+A **Devices** page for administrators (since P369 step 1 a tab of Admin in the Desk; before, an application of its
+own in the Desk menu): the private network's devices (the Headscale
 control server's nodes), and the four things an administrator does with them, without a terminal on the server.
 Development is assisted by AI agents (Claude Code).
 
@@ -28,7 +29,8 @@ Development is assisted by AI agents (Claude Code).
 - `api.py`: the page's calls (`devices`, `approve`, `remove`, `expire`, `one_time_key`), checked on every call; the four
   that change something also call the presence guard of an HR approval (the key phone, a check-in today), and refuse the built-in `Administrator`
   account in a web request (`_settings_for_a_change`), which the guard would skip as system work.
-- `desk.py`: the Desk menu entry, only for administrators on sites with the settings.
+- `desk.py`: no Desk menu entry any more (P369 step 1: Devices and "Thin clients waiting" are tabs of Admin,
+  `admin_board/desk.py`).
 - `phone.py` (P241, built ahead and merged off; the owner decides the switch-on date): the key phone's single-use join key, made
   only by the narrow key service (`thinclient_approval.Service.phone_key`, never with the API key below), the call `custom_hr.api.pn_join`
   (signed by the phone key, as a decision); `people`, which names the person each phone node in the list was made for
@@ -60,7 +62,9 @@ Development is assisted by AI agents (Claude Code).
   the admin's first approval: the record says "Maker certificate" or "Pinned by key". Guide `docs/guides/thin-clients.md`,
   section 28; SOP `docs/sop/thin-client-tpm.md`.
 - `../www/thinclient-approvals.html`, `../www/thinclient_approvals.py`, `../public/private_network/waiting.js`: the
-  page "Thin clients waiting" (`/thinclient-approvals`), in the Desk menu for the admin on sites with the service.
+  page "Thin clients waiting" (`/thinclient-approvals`), still reachable; in the Desk it is the section Thin clients of
+  Admin's tab "Thin clients" (P369 step 1: `waiting.thin_clients`, `waiting.waiting_count`,
+  `thinclient_approval.thin_client_rows`).
 - `../www/private-network.html`, `../www/private_network.py`: the page (`/private-network`).
   `../public/private_network/`: its script and style.
 

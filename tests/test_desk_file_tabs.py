@@ -13,9 +13,11 @@ default went from 4 to 8, and Ctrl+PageUp / Ctrl+PageDown replaced Alt+PageUp / 
 with my present request Ctrl+Pg.up/down"); Alt+Tab between the Desk's applications is new. Ctrl+Tab replaced Alt+Tab
 on 24 December 2026 (P198, the same keys as the Windows client).
 
-On thin clients only (owner, 18 December 2026: "tabbed editor i asked only in thinstation. looks like
+~~On thin clients only (owner, 18 December 2026: "tabbed editor i asked only in thinstation. looks like
 miscommunication. on OS browser dont need it"; answer "A"). On a PC each file opens in a new browser tab: no tab row,
-and the keys do nothing in the Desk.
+and the keys do nothing in the Desk.~~ Replaced 22 December 2026 (P369 step 1, owner: "editor tabbed view we built for
+TC / pl make it default on pc too"): the same tabs on every computer, in the Desk's shared tab row
+(tests/test_desk_tabs.py: the row, "Open in its own window" on PCs, Admin's tabs).
 
 The Desk's file-tab model is run in node (the block between P277-MODEL-BEGIN and -END of the Desk page); Drive's half
 (integrations/drive/workspace.js) is run in node with a stand-in router; the rest is pinned as text.
@@ -35,6 +37,8 @@ MODEL = SCRIPT[SCRIPT.index('/* P277-MODEL-BEGIN */'):SCRIPT.index('/* P277-MODE
 GLUE = SCRIPT[SCRIPT.index('/* P277-MODEL-END */'):SCRIPT.index('/* P277-SWITCH-BEGIN */')]
 SWITCH_MODEL = SCRIPT[SCRIPT.index('/* P277-SWITCH-BEGIN */'):SCRIPT.index('/* P277-SWITCH-END */')]
 SWITCH = SCRIPT[SCRIPT.index('/* P277-SWITCH-END */'):SCRIPT.index('/* P236 (owner, 13 December 2026)')]
+# P369 step 1: the tab row shared by every application with tabs (drawn there for Drive too)
+SHARED = SCRIPT[SCRIPT.index('/* P369 step 1 (owner, 22 and 23 December 2026: "editor tabbed view'):SCRIPT.index('/* Deep links.')]
 DRIVE = (ROOT / 'integrations/drive/workspace.js').read_text(encoding='utf-8')
 _AT = DRIVE.index('/* P277 (owner, 16 December 2026)')
 DRIVE_TABS = DRIVE[_AT:DRIVE.index('\n})();', _AT) + 6]  # this block only (other blocks may follow)
@@ -492,30 +496,26 @@ const out={};
 
 
 class DeskGlue(unittest.TestCase):
-    def test_file_tabs_only_on_a_thin_client(self):
-        # owner, 18 December 2026: "tabbed editor i asked only in thinstation ... on OS browser dont need it".
-        # The thin client's own mark (P219, "?thinclient=1", kept in the browser) decides; no new mark.
-        self.assertIn("if(thinClient&&app&&DRIVE_AT&&$('ph-filetabs')){", GLUE)
-        self.assertLess(SCRIPT.index('const thinClient=(()=>{'), SCRIPT.index("if(thinClient&&app&&DRIVE_AT&&$('ph-filetabs')){"))
+    def test_file_tabs_on_every_computer(self):
+        # P369 step 1 (owner, 22 December 2026: "editor tabbed view we built for TC / pl make it default on pc too");
+        # replaces the thin-client-only rule of 18 December 2026 (answer "A"). Not in a file's own window.
+        self.assertIn("if(!ownWindow&&app&&DRIVE_AT&&$('ph-filetabs')&&deskTabs){", GLUE)
         self.assertEqual(GLUE.count('var fileTabs=null;'), 1)
-        tabs = GLUE[GLUE.index("if(thinClient&&app&&DRIVE_AT"):GLUE.index('}else if(app&&DRIVE_AT){')]
-        # everything of the tabs (row, tiles, keys, the answers to Drive) sits inside the thin-client branch
-        for part in ("fileTabs={frames:", "document.addEventListener('keydown'", "if(d.type==='ready')tell(ref,'file-tabs');",
+        tabs = GLUE[GLUE.index("if(!ownWindow&&app&&DRIVE_AT"):GLUE.index('/* P369 step 1 (the agreed screens, table C)')]
+        for part in ("fileTabs={frames:", "deskTabs.add('drive',owner);", "if(d.type==='ready')tell(ref,'file-tabs');",
                      "d?.source!=='cloud-editor-keys'"):
             self.assertIn(part, tabs)
 
-    def test_on_a_pc_drive_is_told_once_to_open_files_in_new_browser_tabs(self):
-        pc = GLUE[GLUE.index('}else if(app&&DRIVE_AT){'):]
-        self.assertIn("addEventListener('message',e=>{if(e.origin!==DRIVE_AT||e.data?.source!=='cloud-session'||e.data.type!=='ready')return;const b=frames.get('drive');if(b&&b.contentWindow===e.source)tell(b,'new-tabs');});", pc)
-        # nothing else on a PC: no keys, no row, no new text
-        self.assertNotIn('keydown', pc)
-        self.assertNotIn('textContent', pc)
-        self.assertNotIn("el('", pc)
-        # the frame may open a new browser tab of its own
+    def test_a_pc_is_no_longer_told_to_open_files_in_new_browser_tabs(self):
+        # the PC's "new-tabs" (18 December 2026) is replaced; Drive's page still understands it (an older Desk)
+        self.assertNotIn("'new-tabs'", SCRIPT)
+        self.assertNotIn('}else if(app&&DRIVE_AT){', GLUE)
+        # the frame may still open a window of its own
         self.assertIn('allow-popups allow-popups-to-escape-sandbox', SCRIPT)
 
     def test_the_owner_agreed_text_at_the_limit_with_the_number_from_the_setting(self):
-        self.assertIn("const note=el('span','ph-ftab-note',model.full()?'Close a file first: up to '+model.max+' files can be open at once.':model.closing()?NOTE:'');", GLUE)
+        self.assertIn("note:()=>blocked?BLOCKED:model.full()?'Close a file first: up to '+model.max+' files can be open at once.':model.closing()?NOTE:'',", GLUE)
+        self.assertIn("const note=el('span','ph-ftab-note',o.note()||'');", SHARED)
         self.assertIn("const model=fileTabsModel(F.files_open_max)", GLUE)
         self.assertIn('<script id="ph-filetab-data" type="application/json">{{ (file_tabs or {}) | tojson }}</script>', PAGE)
         code = (ROOT / 'erpnext_drive_integrations/www/place_holder.py').read_text(encoding='utf-8')
@@ -523,42 +523,47 @@ class DeskGlue(unittest.TestCase):
 
     def test_the_agreed_texts_and_nothing_else_shown(self):
         self.assertIn("NOTE='Saving… the file closes when it\\'s saved.'", GLUE)
-        self.assertIn("el('button','ph-ftab-close','×')", GLUE)  # ×
+        self.assertIn("el('button','ph-ftab-close','×')", SHARED)  # ×
         # Drive's fixed tab: the application's own name, no ×
-        self.assertIn("b=el('button','ph-ftab-name',app.name||'Drive');", GLUE)
-        self.assertIn("b.addEventListener('click',()=>run(model.select('browser')));tab.append(b);row.append(tab);", GLUE)
+        self.assertIn("{key:'browser',label:app.name||'Drive',current:v==='browser',closable:false,", GLUE)
+        self.assertIn("if(t.closable){const x=el('button','ph-ftab-close','×');", SHARED)
         # labels read out by screen readers only
-        self.assertIn("x.setAttribute('aria-label','Close '+f.name)", GLUE)
+        self.assertIn("x.setAttribute('aria-label','Close '+t.label)", SHARED)
+        self.assertIn("const owner={label:'Open files',", GLUE)
         self.assertNotIn('innerHTML', GLUE)
+        self.assertNotIn('innerHTML', SHARED)
         # the ▦ button and its tiles are gone (owner, 20 December 2026)
         self.assertNotIn("'▦'", SCRIPT)
         self.assertNotIn('ph-filetiles', PAGE)
         self.assertNotIn("'all'", MODEL)
 
     def test_the_row_shows_whenever_drive_is_in_front(self):
-        self.assertIn("inFront=front==='drive'&&body.classList.contains('ph-active');", GLUE)
-        self.assertIn("row.hidden=!inFront;body.classList.toggle('ph-filetabs-on',inFront);", GLUE)
+        self.assertIn("const o=owners.get(front),on=!!o&&body.classList.contains('ph-active');row.hidden=!on;body.classList.toggle('ph-filetabs-on',on);", SHARED)
         self.assertIn('.ph-filetabs-on #ph-frames{top:calc(var(--ph-bar) + var(--ph-tabs))}', PAGE)
         self.assertIn('<div id="ph-filetabs" role="tablist" aria-label="Open files" hidden></div>', PAGE)
 
     def test_the_app_already_in_front_is_known_from_the_start(self):
         # found on the test site (16 December 2026): the Desk opened at "#drive" shows Drive before this block runs;
         # without this the first file's page was hidden as soon as it reported its file
-        self.assertIn("let front=body.classList.contains('ph-active')?(strip.querySelector('[data-app-id][aria-current=page]')?.dataset.appId||''):'';", GLUE)
+        # P369: the shared row is made before the deep links show an application, and an application that registers
+        # its tabs later is painted at once
+        self.assertLess(SCRIPT.index('var deskTabs=null;'), SCRIPT.index('/* Deep links.'))
+        self.assertIn("deskTabs={add(id,o){owners.set(id,o);paint(false);}", SHARED)
 
     def test_the_desk_shows_files_through_its_one_show(self):
-        self.assertIn("else{if(!(fileTabs&&fileTabs.holds(id)))frameFor(id);", SCRIPT)
-        self.assertIn("if(fileTabs)fileTabs.shown(id);for(const h of appShown)", SCRIPT)
-        self.assertIn("function openIn(id,path){if(fileTabs&&fileTabs.openIn(id,path)){show(id);return;}", SCRIPT)
+        self.assertIn("else{if(!(deskTabs&&deskTabs.holds(id)))frameFor(id);", SCRIPT)
+        self.assertIn("if(deskTabs)deskTabs.shown(id);for(const h of appShown)", SCRIPT)
+        self.assertIn("function openIn(id,path){if(deskTabs&&deskTabs.openIn(id,path)){show(id);return;}", SCRIPT)
 
     def test_sign_out_and_look_reach_every_files_page(self):
-        self.assertIn("for(const f of[...frames.values(),...openFileFrames()])if(tell(f,'unsaved?'))sent++;", SCRIPT)
-        self.assertIn("for(const f of[...frames.values(),...openFileFrames()])if(tell(f,'signout'))leaving.add(f.contentWindow);", SCRIPT)
+        self.assertIn("for(const f of[...frames.values(),...openFileFrames()])if(talks(f)&&tell(f,'unsaved?'))sent++;", SCRIPT)
+        self.assertIn("for(const f of[...frames.values(),...openFileFrames()])if(talks(f)&&tell(f,'signout'))leaving.add(f.contentWindow);", SCRIPT)
+        self.assertIn("function openFileFrames(){return deskTabs?deskTabs.frames():[];}", GLUE)
         self.assertIn("for(const f of[...frames.values(),...openFileFrames()])sendLook(f);", SCRIPT)
         self.assertIn("else if(!isBrowser&&d.type==='logout'){if(leaving){leaving.delete(e.source);", GLUE)
 
     def test_drives_notifications_still_reach_the_inbox_while_its_page_holds_a_file(self):
-        self.assertIn("if(!frames.has('drive')&&openFileFrames().length)tell(openFileFrames()[0],'notifications?');", SCRIPT)
+        self.assertIn("if(!frames.has('drive')&&fileTabs&&fileTabs.frames().length)tell(fileTabs.frames()[0],'notifications?');", SCRIPT)
         self.assertIn("else if(!isBrowser&&d.type==='notifications'){answers.notes.set('drive',clean(d.items));appCount('drive',d);}", GLUE)
 
     def test_only_drives_own_pages_are_listened_to(self):
@@ -570,10 +575,12 @@ class DeskGlue(unittest.TestCase):
         # P275 (branch p275/editor-dialog-keys, scripts/sheetkeys.js): editor.top.postMessage({source:'cloud-editor-keys',
         # type:'file-tab',step},'*'). Taken only from a window inside the Drive page that is shown.
         self.assertIn("if(d?.source!=='cloud-editor-keys'||d.type!=='file-tab'||(d.step!==1&&d.step!==-1))return;let w=e.source;", GLUE)
-        self.assertIn("const f=[browser(),...model.frames()].find(x=>x&&x.contentWindow===w);if(f){if(front==='drive'&&!f.hidden)run(model.step(d.step));return;}let p=null;try{p=w.parent;}catch(_){return;}", GLUE)
+        self.assertIn("const f=[browser(),...model.frames()].find(x=>x&&x.contentWindow===w);if(f){if(inFront(f))owner.step(d.step);return;}let p=null;try{p=w.parent;}catch(_){return;}", GLUE)
+        self.assertIn("const inFront=ref=>deskTabs.front()==='drive'&&!ref.hidden;", GLUE)
 
     def test_keys_on_the_desk_itself(self):
-        self.assertIn("document.addEventListener('keydown',e=>{if(!e.ctrlKey||e.altKey||e.metaKey||e.shiftKey||(e.key!=='PageUp'&&e.key!=='PageDown'))return;if(front!=='drive'||!model.list().length)return;", GLUE)
+        self.assertIn("document.addEventListener('keydown',e=>{if(!e.ctrlKey||e.altKey||e.metaKey||e.shiftKey||(e.key!=='PageUp'&&e.key!=='PageDown'))return;if(deskTabs.step(e.key==='PageUp'?-1:1))e.preventDefault();});", SHARED)
+        self.assertIn("step(dir){if(!model.list().length)return false;blocked=false;run(model.step(dir));return true;},", GLUE)
         self.assertNotIn('e.altKey||e.ctrlKey', GLUE)
 
     def test_the_editor_says_when_changes_are_saving(self):

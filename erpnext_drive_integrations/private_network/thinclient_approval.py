@@ -142,6 +142,37 @@ def pending(entries, now, minutes):
     return sorted(rows, key=lambda e: (e['first_seen'], e['name']))
 
 
+DESK_NAME = re.compile(r'^(.+)-d([1-9])$')   # a desk of a multi-desk PC is named <PC's node name>-d<N> (P281)
+THIN_CLIENT_TAG = 'tag:thinclient'          # an approved thin client's tag (private_network.rules.APPROVE_TAG)
+
+
+def pc_of(name):
+    """(the PC's name, the desk's number or 0) for a node name: "office-7-d2" is desk 2 of "office-7"."""
+    found = DESK_NAME.fullmatch(name or '')
+    return (found.group(1), int(found.group(2))) if found else (name or '', 0)
+
+
+def thin_client_rows(waiting_rows, devices):
+    """P369 step 1 (the Admin tab "Thin clients", section Thin clients): every thin client and its desks, the waiting ones
+    (rows of `row`) with status "waiting", the approved ones (the private network's devices with the thin-client tag)
+    "online" or "offline" with when they were last seen. A desk is told by its name: its PC's name and "-d<N>"; the page
+    shows it under its PC. No keys, no addresses of the approved ones."""
+    out = []
+    for entry in waiting_rows or []:
+        if isinstance(entry, dict) and entry.get('name'):
+            pc, desk = pc_of(entry['name'])
+            out.append(dict(entry, status='waiting', pc=pc, desk=desk, last_seen=''))
+    for device in devices or []:
+        if not isinstance(device, dict) or THIN_CLIENT_TAG not in (device.get('tags') or []) or not device.get('name'):
+            continue
+        pc, desk = pc_of(device['name'])
+        out.append({'name': device['name'], 'pc': pc, 'desk': desk,
+                    'status': 'online' if device.get('online') else 'offline',
+                    'last_seen': '' if str(device.get('last_seen') or '').startswith('0001-') else
+                    str(device.get('last_seen') or '')})
+    return out
+
+
 def row(entry, now, minutes):
     """One entry for the page: never the machine key."""
     left = int((entry['first_seen'] + minutes * 60 - now) // 60)

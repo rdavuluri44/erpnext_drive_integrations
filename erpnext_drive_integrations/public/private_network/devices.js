@@ -4,6 +4,9 @@
   const base = '/api/method/erpnext_drive_integrations.private_network.api.';
   const status = document.getElementById('pn-status');
   const say = (text, bad) => { status.textContent = text || ''; status.classList.toggle('pn-bad', !!bad); };
+  // The list that did not load (P369 step 1, the agreed screens, table C; it replaces "The request failed." there). The
+  // server's own refusal is still shown as it is; the actions keep their texts.
+  const LIST_FAILED = 'The list did not load. Nothing was changed. Press Refresh to try again.';
 
   async function call(method, body) {
     const options = {credentials: 'same-origin', headers: {Accept: 'application/json'}};
@@ -17,9 +20,11 @@
     let data = {};
     try { data = await answer.json(); } catch (e) { /* not JSON */ }
     if (!answer.ok) {
-      let message = 'The request failed.';
-      try { message = JSON.parse(JSON.parse(data._server_messages || '[]')[0] || '{}').message || message; } catch (e) { /* keep */ }
-      throw new Error(message);
+      let message = '';
+      try { message = JSON.parse(JSON.parse(data._server_messages || '[]')[0] || '{}').message || ''; } catch (e) { /* keep */ }
+      const error = new Error(message || 'The request failed.');
+      error.server = !!message;
+      throw error;
     }
     return data.message || {};
   }
@@ -92,7 +97,7 @@
         tools.appendChild(act(device, 'remove', 'Remove'));
         body.appendChild(row);
       }
-    } catch (error) { say(error.message, true); }
+    } catch (error) { say(error.server ? error.message : LIST_FAILED, true); }
   }
 
   document.getElementById('pn-approve').addEventListener('submit', async (event) => {

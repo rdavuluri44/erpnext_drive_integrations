@@ -444,7 +444,10 @@ class Page(unittest.TestCase):
     def test_the_page_and_its_menu_entry_exist(self):
         www = ROOT / 'erpnext_drive_integrations/www'
         self.assertTrue((www / 'private-network.html').exists())
-        self.assertIn('private_network import desk', (www / 'place_holder.py').read_text())
+        # P369 step 1: Devices is a tab of Admin (admin_board/desk.py), no longer an entry of its own
+        self.assertIn('admin_board import desk', (www / 'place_holder.py').read_text())
+        self.assertIn("{'id': 'devices', 'name': 'Devices', 'url': '/private-network'}",
+                      (ROOT / 'erpnext_drive_integrations/admin_board/desk.py').read_text())
         script = (ROOT / 'erpnext_drive_integrations/public/private_network/devices.js').read_text()
         self.assertNotIn('innerHTML', script, 'device names are shown as text only')
 

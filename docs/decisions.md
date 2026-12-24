@@ -27,6 +27,32 @@ discussion that led to a decision is not repeated here.
   code `tools/prepare_runtime.py` (`erp_mail_route_problems`); test `tests/test_rebuild_templates.py`
   (`test_production_refuses_an_erp_without_a_private_mail_route`). AI-assisted by Claude Code.
 
+### The Desk's tab row for every application; Drive's file tabs on PCs too; Admin with tabs (owner, 22 to 24 December 2026, P369 step 1)
+
+- **Decided (owner):** "editor tabbed view we built for TC / pl make it default on pc too" (22 December 2026), and
+  Admin's pages gathered under Admin as tabs; the screens agreed on 23 December 2026 (tables A, B, C and E; the keys
+  of table E as changed on 24 December 2026 with P198); "go, record it and build the erp" (24 December 2026). One tab
+  row under the Desk bar for every application that has tabs, its own page the fixed first tab. Step 1: Drive with
+  its files on every computer, with "Open in its own window" on a PC; Admin with the tabs Admin, Alerts, Devices and
+  Thin clients (sections Thin clients, Sessions, LocalSend transfers), each for those its page lets in, and badges.
+  **Replaces** answer "A" of 18 December 2026 (P277: file tabs on thin clients only, a PC opening each file in a new
+  browser tab), and the Desk menu entries Devices, "Thin clients waiting", "Thin client sessions" and "LocalSend
+  transfers" (their pages stay where they are).
+- **Why:** one way to keep several things open in every application and on every computer, so a second file no longer
+  covers the first, and the administrator's pages in one place instead of four applications.
+- **How:** the row is drawn once, in the Desk page (`deskTabs`); each application with tabs gives it its tabs. Drive
+  keeps P277's model and messages; the own window is the Desk page again with `?own_window=1` and the file after the
+  `#`, so Drive's address rule (P112) still holds and nothing changes in Drive or the editor. Admin's tabs come from
+  the server (`admin_board/desk.py`), only those the person may open; every call behind them checks the person
+  again. The badges come from one call, `admin_board.api.badges`, once a minute.
+- **Not checked:** the own window and a pop-up blocker, Ctrl+PageUp / Ctrl+PageDown in a PC's browser and in the
+  thin client's kiosk, an Admin page's failure text (read from the browser's navigation timing), "Leave site?" while a
+  file saves: to be seen on the test site and a thin client.
+- **Where:** guide `docs/guides/desk-portal.md` ("The Desk's tab row for every application"; "Files open at once",
+  marked where replaced), `docs/guides/admin-board.md`, `docs/guides/private-network.md`,
+  `docs/guides/thin-clients.md` (P234's page), `docs/guides/thin-client-personal.md`; no manual step and no new
+  setting. AI-assisted by Claude Code.
+
 ### Ctrl+Tab switches the Desk's applications; the Calculator always in the strip; the calendar's months (owner, 24 December 2026, P198)
 
 - **Decided (owner):** the thin client uses the keys agreed for the Windows client: Ctrl+Tab switches between the

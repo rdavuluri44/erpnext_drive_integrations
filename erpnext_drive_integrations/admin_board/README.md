@@ -18,7 +18,13 @@ is assisted by AI agents (Claude Code).
   unit-tested).
 - `api.py`: who may see it (the alert inbox's admin role, checked on every call), the reads, and `board` (the same
   data as a call).
-- `desk.py`: the Desk menu entry, only for those administrators.
+- `desk.py`: the Desk menu entry and, since P369 step 1, its tabs: Admin and Alerts (the alert inbox's admin role),
+  Devices (the private network's rule), Thin clients (`sections`: Thin clients, Sessions, LocalSend transfers, each
+  with its page's rule). The entry exists when the person may open at least one tab; it opens on the first.
+- `api.py` `badges` (GET, P369): the open alerts this person has not seen yet and the thin clients waiting, for the
+  badges on the icon and the tabs; `None` where the person may not see them.
+- `../www/thin-clients.html`, `../www/thin_clients.py`, `../public/thin_client_sessions/thin-clients.js`: the tab
+  "Thin clients" (`/thin-clients`), P369.
 - `../www/admin-board.html`, `../www/admin_board.py`: the page (`/admin-board`), with no form and no script.
 - `../public/app-logos/admin.svg`: the gear.
 

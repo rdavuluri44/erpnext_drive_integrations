@@ -94,3 +94,22 @@ def may_read(user=None):
     user = user or frappe.session.user
     return bool(user) and user != 'Guest' and 'System Manager' in frappe.get_roles(user)
 
+
+
+TRANSFER_FIELDS = ['name', 'at', 'from_party', 'to_party', 'file_name', 'result']   # the doctype's list columns
+TRANSFERS_MAX = 200
+
+
+@frappe.whitelist(methods=['GET'])
+def transfers(limit=None):
+    """P369 step 1: the section LocalSend transfers of the Admin tab "Thin clients", the newest first: Time, From, To,
+    File and Result, the doctype's own list columns. System Manager only, as the records."""
+    if not may_read():
+        frappe.throw('Not permitted', frappe.PermissionError)
+    try:
+        count = max(1, min(TRANSFERS_MAX, int(limit or TRANSFERS_MAX)))
+    except (TypeError, ValueError):
+        count = TRANSFERS_MAX
+    rows = frappe.get_all(DOCTYPE, fields=TRANSFER_FIELDS, order_by='at desc', limit=count)
+    return {'transfers': [{'at': str(r.get('at') or ''), 'from': r.get('from_party') or '', 'to': r.get('to_party') or '',
+                           'file': r.get('file_name') or '', 'result': r.get('result') or ''} for r in rows]}

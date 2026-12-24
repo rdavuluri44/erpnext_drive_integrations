@@ -231,6 +231,108 @@ There is no full-screen button, no bell and no search box. Each application keep
   Code: `www/place_holder.html` (block "P219": `tokenReady`, `tick`; the strip's arrows: `edges`); tests
   `tests/test_desk_web_app.py` (`WebButtonAtSignIn`).
 
+## The Desk's tab row for every application (P369 step 1; owner, 22, 23 and 24 December 2026)
+
+**Why:** the owner, 22 December 2026: "editor tabbed view we built for TC / pl make it default on pc too", and Admin's
+pages (Alerts, Devices, the thin clients) gathered under Admin as tabs instead of each being an application of its own.
+The screens were agreed on 23 December 2026 (tables A, B, C and E; the keys of table E as changed on 24 December 2026
+with P198). Step 1 is Drive and Admin; the other applications (Mail, Chat, Paperless, the Web app) follow in later
+steps, each with its own agreed screens.
+
+**This changes** (marked in "Files open at once" below): the file tabs were on thin clients only (answer "A",
+18 December 2026); they are now on every computer, and a PC no longer opens each file in a new browser tab. Devices,
+"Thin clients waiting", "Thin client sessions" and "LocalSend transfers" are no longer applications of their own in the
+Desk menu; their pages stay where they are, so links and bookmarks still open them.
+
+**What a person sees** (the agreed screens; texts exactly as agreed):
+
+| Situation | What shows | Choices |
+| --- | --- | --- |
+| An application with tabs in front (Drive or Admin) | A tab row under the Desk bar; the application's own page is the fixed first tab, with the application's name and no × | Click a tab; × closes a file's tab |
+| Drive, a file closed while saving | "Saving… the file closes when it's saved." (unchanged) | Wait |
+| Drive, one file more than the limit | "Close a file first: up to 8 files can be open at once." (unchanged; 8 is the setting) | Close a tab |
+| A file's tab on a PC | A small button after the name, tooltip "Open in its own window. The file reloads there."; the same as "Open in its own window" on a right-click of the tab | Click it |
+| The file is still saving | The button greyed, tooltip "Wait until it's saved, then open it in its own window." | Wait |
+| Opened in its own window | The tab leaves the row; the file opens in a new window of the same browser: Drive's own page, without the Desk bar, the file reloaded there | Work there |
+| The browser blocked the new window | The row says "The window did not open: the browser blocked it. The file stays here. Allow pop-ups for this site, then try again." | Allow pop-ups; try again |
+| The file's own window closed | The file is closed; no tab comes back | — |
+| A thin client | No "Open in its own window" (P276: one window) | — |
+| Admin in front | Tabs Admin · Alerts · Devices · Thin clients, only those this person may open; Admin opens on the first | Click a tab |
+| One of Admin's pages did not open (no answer in 20 seconds, an error page, or no page) | "This page did not open. Nothing was changed." and a button "Try again" | Try again |
+| A page refuses the person (access removed) | The page's own refusal, as before | — |
+| A list inside a page did not load (Devices, Sessions, Thin clients, LocalSend transfers) | "The list did not load. Nothing was changed. Press Refresh to try again." (was "The request failed.") | Refresh |
+| Badges | The Admin icon and the Alerts tab: open alerts this person has not seen yet; the Thin clients tab: thin clients waiting for approval; 0 or unknown: no badge; over 99: "99+" | — |
+| Going Home or to another application, and back | The tabs as they were, the same tab shown | — |
+| Sign-out with unsaved work | The existing sign-out dialog | As before |
+| Closing the browser while a file is saving | The browser's own "Leave site?" | Stay or leave |
+| Signing in again, or reloading | Nothing reopens | — |
+| Ctrl+PageUp / Ctrl+PageDown | The previous / next tab of the application in front, round the end (thin client; a PC's browser keeps these keys for its own tabs) | — |
+| Ctrl+Tab | The Desk's applications (P198, unchanged) | — |
+
+**The Admin tab "Thin clients"** (`/thin-clients`), up to three sections, each for those the page it replaces let in:
+
+| Section | What shows | Who |
+| --- | --- | --- |
+| Thin clients | Every thin client and its desks (a desk right under its PC), status "Waiting for approval", "Online" or "Offline, last seen <time>"; each column sorts (click its heading, again for the other way); ticks filter by status; Approve and Refuse on a waiting one, as on "Thin clients waiting" | System Manager, on a site with the approval service (P234) |
+| Sessions | The session log, as on `/thin-client-sessions` (P236) | Its readers (P236's setting) |
+| LocalSend transfers | Time, From, To, File, Result, the newest first; empty: "No files sent yet." | System Manager (P311) |
+
+**Workflow:**
+1. A person opens Drive: the row shows Drive's tab; each file opened from Drive gets a tab after it (P277's rules, now
+   on every computer).
+2. On a PC, a file can go to its own window: the button on its tab or "Open in its own window" on a right-click. The
+   window shows Drive's own page for the file, without the Desk bar; it opens at the Desk's address with
+   `?own_window=1` and the file after the `#`, so Drive's address rule (a visit to Drive's pages goes to the Desk,
+   P112) still holds. Closing that window closes the file.
+3. An administrator opens Admin: the row shows the tabs this person may open, in the agreed order. Each page is made
+   the first time its tab is chosen and then kept while the person goes elsewhere.
+4. The badges are read every minute and once the Alerts tab has loaded (the Alerts page marks its alerts seen).
+
+**Rules:**
+- Each Admin tab keeps its page's own access rule; the server lists only the tabs the person may open
+  (`admin_board/desk.py`), and every call behind a page checks the person again. Desk App Access (P189, application
+  "Admin") still applies to the icon. The icon shows when the person may open at least one tab.
+- An application with only its own page shows no row. Admin with one tab still shows its row, as Drive does.
+- Nothing about the tabs is kept for the next sign-in or a reload.
+- A file in its own window no longer counts against the limit of open files in the Desk; it is a separate page.
+- The Admin pages are our own pages at the Desk's address: the Desk reads Ctrl+PageUp / Ctrl+PageDown pressed in them
+  itself, and Ctrl+Tab for a page without the shared session script (`session.js`), which passes it on itself.
+- Sign-out waits only for pages that answer (another application's page, or one of ours with `session.js`).
+
+**Not decided by the screens, done this way** (to be confirmed by the owner): "Web sites on thin clients" (P374) stays
+an application of its own (table C does not list it); the column heading "Status" in the Thin clients section; when
+the ticks hide every row the list is empty without a text, and "No thin client is waiting." shows only when there is
+no thin client at all; an unknown time shows "Offline, last seen —"; when the control server does not answer, the
+waiting ones are still listed and the line under the list says "The list did not load. Nothing was changed. Press
+Refresh to try again."
+
+**In the code:**
+- Desk: `www/place_holder.html`. The shared row (`deskTabs`, block "P369 step 1 ... One tab row for every application
+  that has tabs"): each application with tabs registers an owner (`deskTabs.add(id, owner)`: its tabs, what is shown,
+  its note, how to step and how to open a link inside it); the row, the × and "Open in its own window" (with its
+  right-click menu `#ph-tab-menu`) are drawn there. Drive's owner is P277's block, now on every computer; Admin's is
+  the block "Admin with tabs". `show()` and `openIn()` ask `deskTabs` first. `?own_window=1` (`www/place_holder.py`:
+  `context.own_window`) hides the Desk bar and the row and shows only Drive's page.
+- Admin: `admin_board/desk.py` (`tabs()`, `sections()`, `entries()`), `admin_board/api.py` (`badges`, GET: the
+  numbers, `None` where the person may not see them).
+- Thin clients tab: `www/thin-clients.html`, `www/thin_clients.py`, `public/thin_client_sessions/thin-clients.js`
+  (sorting and filtering between `TL-MODEL-BEGIN` and `-END`); `private_network/waiting.py` (`thin_clients`, GET,
+  System Manager; `waiting_count` for the badge); `private_network/thinclient_approval.py` (`thin_client_rows`,
+  `pc_of`: a desk is `<PC's name>-d<N>`, P281); `thinclient_sessions/localsend_api.py` (`transfers`, GET, System
+  Manager, at most 200, newest first).
+- No new setting: the limit of open files is P277's `files_open_max`.
+- Tests: `tests/test_desk_tabs.py` (the row, the own window, Admin's tabs, the failure text and the badges, in node
+  with a stand-in page), `tests/test_desk_file_tabs.py` (P277), `tests/test_admin_board.py`,
+  `tests/test_thinclient_approval.py`, `tests/test_thinclient_sessions.py`.
+
+**Needs a real browser or thin client to test:** the own window and a pop-up blocker; whether a PC's browser and the
+thin client's kiosk hand Ctrl+PageUp / Ctrl+PageDown to the page; the failure text for an Admin page (it reads the
+page's answer from the browser's navigation timing); the browser's "Leave site?" while a file saves; the right-click
+menu; the badges.
+
+**Setup checklist:** nothing to set up. Deploy the ERP image; Drive's script and the editor's start page need no change
+(Drive's page already understands "file-tabs").
+
 ## Files open at once: the file tabs (P277; owner, 16 December 2026)
 
 **Why:** a second file opened in the editor covered the first one, and the only way back was to close it (owner,
@@ -262,13 +364,13 @@ more: a file opened from it always gets a page of its own.
 ordinary Chrome window they switch the browser's tabs and never reach a page); to be checked on a thin client.
 
 
-**Where:** on thin clients only (owner, 18 December 2026, answer "A": "tabbed editor i asked only in thinstation. looks like miscommunication. on OS browser dont need it"). ~~The same on a PC and on a thin
+**Where:** on every computer since P369 step 1 (owner, 22 December 2026: "editor tabbed view we built for TC / pl make it default on pc too"; see "The Desk's tab row for every application" above). ~~On thin clients only (owner, 18 December 2026, answer "A": "tabbed editor i asked only in thinstation. looks like miscommunication. on OS browser dont need it").~~ *Replaced* 22 December 2026. ~~The same on a PC and on a thin
 client.~~ (16 December 2026; *replaced* 18 December 2026 by the owner's correction: the file tabs were meant for the
 thin client only.) A thin client is the browser the Desk knows by its mark (P219: opened once with `?thinclient=1`,
 kept in that browser), the same mark the Web button uses; no new mark. Everything below, from the table to the
 keys, is the thin client's.
 
-**On a PC** (any other browser): no tab row, no new text. Each file Drive opens from its page in the
+~~**On a PC** (any other browser): no tab row, no new text. Each file Drive opens from its page in the
 Desk goes to a new browser tab, at Drive's own address for that file; Drive's page in the Desk stays where it was,
 and the browser's own tabs do the switching. Ctrl+PageUp / Ctrl+PageDown do nothing in the Desk. A file Drive asks to
 open in a new window (the editor's Open dialog, its "Files changed recently", Drive's "Recent" list in its left pane
@@ -276,7 +378,9 @@ open in a new window (the editor's Open dialog, its "Files changed recently", Dr
 Drive's page in the Desk, as before P277.
 How: when Drive's page says it is ready, the Desk tells it once "new-tabs"; Drive then opens the new tab itself, in
 the router's check that runs on the person's click, so a pop-up blocker lets it through (a tab opened by the Desk
-after a round of messages could be blocked). Nothing waits: Drive asks the Desk nothing.
+after a round of messages could be blocked). Nothing waits: Drive asks the Desk nothing.~~ *Replaced* by P369 step 1
+(22 December 2026): a PC has the same file tabs, and "Open in its own window" on a file's tab. Drive's page still
+understands "new-tabs" (an older Desk), but the Desk no longer sends it.
 
 **What a person sees on a thin client** (the agreed table, owner: "agreed, go", 16 December 2026; *replaced in part* on 20 December 2026, see above):
 
@@ -341,7 +445,8 @@ the limit, default 4 (owner, 16 December 2026), for 4 GB thin clients.
 - Desk: `www/place_holder.html`, block "P277", run only when `thinClient` is set (P219's mark): the model `fileTabsModel()` (between `P277-MODEL-BEGIN` and `-END`:
   which page holds which file, what is shown, what Drive is told) and its glue (`fileTabs`, `paint`, `run`); the
   markup `#ph-filetabs` (the row) and `#ph-filetiles` (the ▦ tiles); `show()` and `openIn()` ask `fileTabs` first.
-  On a PC `fileTabs` stays `null` and the block's last part only tells Drive's page "new-tabs" when it is ready.
+  ~~On a PC `fileTabs` stays `null` and the block's last part only tells Drive's page "new-tabs" when it is ready.~~
+  Since P369 step 1 the block runs on every computer (not in a file's own window) and draws through the shared row.
 - Drive: `integrations/drive/workspace.js`, block "P277": reports what the page shows, asks the Desk before a file
   opens (through ownCloud Web's router, `beforeEach`; the first page the router shows is never held back; without an
   answer in two seconds the file opens in place), passes on the keys pressed in Drive and the editor's saving state.
@@ -362,8 +467,8 @@ the limit, default 4 (owner, 16 December 2026), for 4 GB thin clients.
 | Drive → Desk | `{source:'cloud-session', type:'open-file', path}` | a file is about to open in this page |
 | Drive → Desk | `{source:'cloud-session', type:'open-file', path, link:true}` | a file (an editor address or Drive's link `/f/<id>`) asked for in a new window: it gets a tab, never opens in the asking page |
 | Desk → Drive | `{source:'cloud-desk', type:'open-here' \| 'open-elsewhere', path}` | the answer: open it here, or not (shown elsewhere) |
-| Desk → Drive | `{source:'cloud-desk', type:'file-tabs'}` | the Desk keeps file tabs (thin client; sent when Drive says it is ready); until then Drive holds nothing back |
-| Desk → Drive | `{source:'cloud-desk', type:'new-tabs'}` | a PC: open each file in a new browser tab (sent when Drive's page for browsing says it is ready); ignored after `file-tabs` |
+| Desk → Drive | `{source:'cloud-desk', type:'file-tabs'}` | the Desk keeps file tabs (every computer since P369 step 1; sent when Drive says it is ready); until then Drive holds nothing back |
+| ~~Desk → Drive~~ | ~~`{source:'cloud-desk', type:'new-tabs'}`~~ | ~~a PC: open each file in a new browser tab~~; no longer sent since P369 step 1 (Drive still understands it; ignored after `file-tabs`) |
 | Desk → Drive | `{source:'cloud-desk', type:'leave-file'}` / `'save-now'` | go back from a file already open elsewhere / save the text editor before closing |
 | Editor → Drive | `{source:'cloud-editor-ui', type:'saving', value}` | changes are saving (true) or saved (false) |
 | Editor → Desk (to `window.top`; spreadsheets: P275's add-on; other editors: the start page) | `{source:'cloud-editor-keys', type:'file-tab', step: -1 \| 1}` | Ctrl+PageUp (-1) / Ctrl+PageDown (1) pressed in the editor (Alt+PageUp / Alt+PageDown until 20 December 2026); the Desk takes it only from a window inside the Drive page that is shown |
@@ -636,7 +741,8 @@ requried", "only admin", then "go, add it to this build".
   `{"result": "accepted", "drive_path": "Personal/Downloads/<name>", "drive_link": "<Drive>/f/<id>"}`; the link only
   when Drive gave the file's id), or that Drive found a virus (`{"result": "virus"}`). The service puts that into the
   record of that file.
-- **Admins** (System Manager only) read the record in the Desk's menu, **LocalSend transfers** (`/app/localsend-transfer`):
+- **Admins** (System Manager only) read the record under Admin, tab **Thin clients**, section **LocalSend transfers**
+  (P369 step 1; before, an application of its own in the Desk's menu), and in full in the list `/app/localsend-transfer`:
   time, from, to, file (name, size, SHA-256 fingerprint), result, and the receiver's copy in Drive; filters by person,
   thin client, file name, result and time. Read only; never a copy of the file. SOP:
   [Looking up a LocalSend transfer](../sop/localsend-transfer-lookup.md).

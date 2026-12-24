@@ -975,7 +975,9 @@ the private settings profile, sign and publish (SOP), then check on one laptop t
 
 **Workflow.** A thin client that waits for an approval shows its code as before, and tells the ERP once a minute that
 it is waiting. The person at the PC phones the admin and reads the code on the screen. The admin opens **Thin clients
-waiting** (`/thinclient-approvals`, in the Desk's application menu), finds the entry with the same code, types the
+waiting** (`/thinclient-approvals`; since P369 step 1 under Admin, tab **Thin clients**, section **Thin clients**, where
+a waiting one shows "Waiting for approval" with **Approve**; see desk-portal.md, "The Desk's tab row for every
+application"), finds the entry with the same code, types the
 code's last six characters as the person spells them, and presses **Approve**; the thin client joins within seconds.
 An entry nobody expected is **Refused**, and the admin checks for a lost stick. The administrator's typed-code command
 (`approve-thinclient.sh` on the control server's host) stays as the fallback. SOP: [Approving a thin
@@ -1043,8 +1045,8 @@ client](../sop/thin-client-approval.md).
 **Setup checklist.**
 1. Install the approval service on the control server's host (SOP, section C): its user, files, key, secret, settings
    and firewall drop-in.
-2. Put `cloud_thinclient_approval` in the site's deployment profile and deploy; check that "Thin clients waiting" is in
-   the admin's application menu.
+2. Put `cloud_thinclient_approval` in the site's deployment profile and deploy; check that Admin has the tab "Thin clients"
+   for the admin (P369 step 1; before, "Thin clients waiting" in the application menu).
 3. Check the thin clients' signed settings name the Desk (`desk_url`): they send their message there.
 4. Try it: approve a waiting thin client on the page, refuse one, and approve one with the typed code.
 

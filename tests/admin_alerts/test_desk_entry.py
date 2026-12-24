@@ -27,6 +27,7 @@ frappe.Redirect, frappe.PermissionError, frappe.ValidationError = Redirect, type
 frappe.whitelist = lambda **kw: (lambda f: f)
 frappe.session = types.SimpleNamespace(user='admin@example.com')
 frappe.local = types.SimpleNamespace(response={})
+frappe.form_dict = {}   # the Desk page reads ?thinclient and ?own_window (P369)
 frappe.get_roles = lambda user=None: STATE['roles'].get(user or frappe.session.user, [])
 frappe.get_all = lambda doctype, **kw: STATE['get_all'](doctype, **kw)
 frappe.defaults = types.SimpleNamespace(get_user_default=lambda key: 'Example Company')

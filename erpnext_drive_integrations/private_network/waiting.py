@@ -183,6 +183,42 @@ def waiting_list():
             'minutes': minutes, 'typed': rules.TYPED, 'configured': configured}
 
 
+def waiting_count():
+    """P369: how many thin clients wait, for the badge on the Admin tab "Thin clients"; None when this person is not the
+    admin or the page is not set up."""
+    if not is_admin() or not frappe.conf.get('cloud_thinclient_approval'):
+        return None
+    now, minutes = time.time(), _minutes()
+    return len(rules.pending([e for e in _entries().values() if e.get('status') == 'waiting'], now, minutes))
+
+
+@_whitelist(methods=['GET'])
+def thin_clients():
+    """P369 step 1: the section Thin clients of the Admin tab "Thin clients": every thin client and its desks, waiting,
+    online or offline (`rules.thin_client_rows`). The waiting ones come from this module; the approved ones from the
+    private network's control server, when this site has its settings and the person may read them. `devices` says
+    how that part went: "ok", "none" (no settings, or not this person's) or "failed" (the control server did not
+    answer; the waiting ones are still listed)."""
+    _require_admin()
+    configured = bool(frappe.conf.get('cloud_thinclient_approval'))
+    now, minutes = time.time(), _minutes()
+    live = [e for e in _entries().values() if e.get('status') == 'waiting']
+    waiting_rows = [rules.row(e, now, minutes) for e in rules.pending(live, now, minutes)]
+    from erpnext_drive_integrations.private_network import api as network, headscale, rules as network_rules
+    devices, state = [], 'none'
+    try:
+        settings = network.config()
+    except network_rules.SettingsError:
+        settings = None
+    if settings and network.allowed(settings):
+        try:
+            devices, state = network_rules.devices(headscale.Headscale(settings).nodes()), 'ok'
+        except headscale.HeadscaleError:
+            state = 'failed'
+    return {'rows': rules.thin_client_rows(waiting_rows, devices), 'devices': state, 'minutes': minutes,
+            'typed': rules.TYPED, 'configured': configured}
+
+
 @_whitelist(methods=['POST'])
 def approve(entry=None, last6=None):
     """Approve one waiting thin client after the admin typed the last six characters of its code, as the person at
