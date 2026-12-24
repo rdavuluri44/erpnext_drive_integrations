@@ -58,7 +58,7 @@ try {
 
   runas /machine:amd64 /trustlevel:0x20000 "`"$setup`" --quiet"   # an ordinary user's rights
   Await 'installed and started' { (Apps).Count -eq 1 -and (Starts).Count -eq 1 }
-  Check "it runs without administrator rights ($((Starts)[0]))" ((Starts)[0] -eq '1.0.0 [not elevated]')
+  Check "it runs without administrator rights ($(@(Starts)[0]))" (@(Starts)[0] -eq '1.0.0 [not elevated]')
   Await 'the entry in the list of installed apps' { (Get-ItemProperty $entry -ErrorAction SilentlyContinue).DisplayVersion -eq '1.0.0' }
   $e = Get-ItemProperty $entry
   Check 'its name, place and removal' ($e.DisplayName -eq $name -and $e.InstallLocation -eq $root -and $e.UninstallString -eq "`"$root\wc.exe`" --remove")
@@ -73,14 +73,14 @@ try {
   Updater '1.0.0' 'check'; Check 'the update is ready' ($answer.result -eq 'ready' -and $answer.version -eq '1.1.0')
   Check 'the app still runs' ((Apps).Count -eq 1)
   Updater '1.0.0' 'apply'
-  Await 'the new version runs, the old one is kept' { $p = Pointer; $p.current -eq '1.1.0' -and $p.previous -eq '1.0.0' -and (Starts)[-1] -like '1.1.0*' -and (Apps).Count -eq 1 }
+  Await 'the new version runs, the old one is kept' { $p = Pointer; $p.current -eq '1.1.0' -and $p.previous -eq '1.0.0' -and @(Starts)[-1] -like '1.1.0*' -and (Apps).Count -eq 1 }
   Await 'it came up: no longer on trial' { -not (Pointer).trial }
   Check 'the list of installed apps follows' ((Get-ItemProperty $entry).DisplayVersion -eq '1.1.0')
 
   Release '1.2.0' 'bad'
   Updater '1.1.0' 'check'
   Updater '1.1.0' 'apply'
-  Await 'after two starts that failed the previous version is back' { (Pointer).current -eq '1.1.0' -and (Starts)[-1] -like '1.1.0*' -and (Apps).Count -eq 1 }
+  Await 'after two starts that failed the previous version is back' { (Pointer).current -eq '1.1.0' -and @(Starts)[-1] -like '1.1.0*' -and (Apps).Count -eq 1 }
   Check 'exactly two tries' (@(Starts | Where-Object { $_ -like '1.2.0*' }).Count -eq 2)
   Updater '1.1.0' 'check'; Check 'it is not offered again' ($answer.result -eq 'none')
 
@@ -93,7 +93,7 @@ try {
   Apps | Stop-Process -Force
   Await 'the app has ended' { (Apps).Count -eq 0 }
   cmd /c (Get-ItemProperty $run).$product      # what Windows does after the sign-in
-  Await 'the autostart finishes the update' { (Starts)[-1] -like '1.3.0*--autostart' -and (Pointer).previous -eq '1.1.0' }
+  Await 'the autostart finishes the update' { @(Starts)[-1] -like '1.3.0*--autostart' -and (Pointer).previous -eq '1.1.0' }
   Await 'only two versions are kept' { Updater '1.3.0' 'check' | Out-Null; @(Get-ChildItem "$root\versions").Count -eq 2 }
 
   Start-Process $setup '--quiet' -Wait
