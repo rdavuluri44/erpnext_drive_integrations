@@ -72,14 +72,20 @@ the app puts no mark in its User-Agent.
 `wcPage.state()` gives `{page, code, app, items, ...}`; `wcPage.on("state", fn)`; `wcPage.act(name)` with `name` one of
 `sign_in`, `bluetooth_settings`, `update_now`, `retry`, `close`, `allow`, `decline`, `end_support`, `keep_working`,
 `close_anyway`. Pages: `start`, `approval`, `signin-failed`, `no-bluetooth`, `offline`, `too-old`, `not-set-up`,
-`support-ask`, `support-bar`, `unsaved`. If the engine itself cannot start, the app shows Windows' own message box.
+`support-ask`, `support-bar`, `unsaved`. `support-ask` and
+`support-bar` read `name`; `no-bluetooth` reads the codes `off` and `none`; `too-old` reads `working` and `failed`. If the engine itself cannot start, the app shows Windows' own message box.
 
 ## 5. App and updater
 
 - Settings: `config.json` beside the program, written when the package is built for a deployment: server address, own
-  sites, control server, update address, update key (public half). The repository holds only `config.example.json`.
+  sites, control server, product name, `publisher`, `update_url`, `update_key` (public half), optional `update_channel`
+  and `update_key_spare`. The repository holds only `config.example.json`.
 - The updater writes `update-ready.json` (`{"version"}`) when a checked update is ready; the app reads it at start and
   every 15 minutes. `update.exe apply` ends the app, switches and starts it again. `update.exe check` looks for one.
+- Installed in `%LOCALAPPDATA%\Programs\<product>\`: versions in `versions\<version>\`, app and node data in `data\`,
+  a small starter `wc.exe` (the one autostart and the Start menu use), `update-ready.json` and `too-old.json`
+  (`{"version","after"}`) at the top. A waiting update is also finished at the next start.
+- The app runs `update.exe check` every 4 hours, outside any job object that ends with the app.
 - `too_old_after` (a date) in the signed update list stops an old version: the app shows `too-old`.
 - Autostart: `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, `wc.exe --autostart`, which starts minimised.
 
