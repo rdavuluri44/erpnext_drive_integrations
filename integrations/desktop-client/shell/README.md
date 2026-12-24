@@ -12,8 +12,10 @@ administrator rights and no installed .NET.
   exploits a flaw in Chromium has all the rights of the Windows user. Open only our own test pages with it.
 - **Chromium 158.0.8127.108 is behind.** Later security fixes are not in it, among them the critical CVE-2026-155242
   ([Chrome, 17 December 2026](https://chromereleases.googleblog.com/2026/12/)).
-- **Microsoft's Visual C++ runtime** (`msvcp140.dll`, `vcruntime140.dll`, `vcruntime140_1.dll`) must already be on the PC.
-  CefSharp needs it and the folder does not carry it.
+- **Microsoft's Visual C++ runtime** (`msvcp140.dll`, `vcruntime140.dll`, `vcruntime140_1.dll`): CefSharp needs it. A build
+  without `-VcRuntime` runs only where it is installed; see "Build".
+- A page that saves several files after one click: Chromium asks its own question before the second. Its text is
+  Chromium's, not agreed yet.
 - No texts, no messages, no way to close a tab from the keyboard, no list of tabs. Each needs the owner's agreement.
 - Hosts outside the private network go directly when `node` is set; Windows' own proxy setting is then not used.
 
@@ -36,7 +38,15 @@ processes, with the .NET in the folder. `build.ps1` fails if their program is th
 
 The .NET SDK in a user folder is enough (Microsoft's `dotnet-install` or zip, checked against its published hash).
 
-    powershell -ExecutionPolicy Bypass -File build.ps1 [-Dotnet C:\path\dotnet.exe] [-Node C:\path\wc-node.exe]
+    powershell -ExecutionPolicy Bypass -File build.ps1 [-Dotnet C:\path\dotnet.exe] [-Node C:\path\wc-node.exe] [-VcRuntime C:\path\Microsoft.VC145.CRT]
+
+`-VcRuntime` puts Microsoft's three C++ runtime files beside the program, where Windows takes them first; nothing is
+installed and no administrator is needed. Microsoft allows files beside the program but does not recommend it: its
+updates then come only with ours ([Microsoft](https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files)).
+**Only licensed Visual Studio users may hand these files on**, from `VC\Redist` of their installation
+([list](https://learn.microsoft.com/en-us/visualstudio/releases/2022/redistribution)). Linking them in is not possible with
+CefSharp: its libraries are C++/CLI, which cannot use the static runtime
+([/clr](https://learn.microsoft.com/en-us/cpp/build/reference/clr-restrictions)). `libcef.dll` does not need them.
 
 It restores the pinned packages, runs the unit tests and writes `out\app`: 529 MB in 460 files, 243 MB as a zip. It opens
 no window. Never commit what it makes.
@@ -57,7 +67,7 @@ replaces the first app. A second start brings the first window forward.
 | `remote_debugging_port` | `0`, off | 1024 to 65535, for a developer only: whoever reaches it controls the window |
 | `node` | left out: no private network | the object below |
 | `node.path` | `wc-node.exe` | beside the program, or a full path |
-| `node.control_url`, `node.state_dir`, `node.hosts` | none | see [the node's contract](../node/README.md) |
+| `node.control_url`, `node.state_dir`, `node.hosts` | none | see [the node's contract](../node/README.md). `state_dir` is inside `%LOCALAPPDATA%`; a host is `name:port=100.x.y.z:port` |
 | `node.auth_key_file` | empty | a file with the one-time join key, for the first start; deleted once the node has joined |
 
 An unknown setting is refused. Exit codes: 2 the settings are not valid, 3 the engine did not start; the reason is in
@@ -70,18 +80,20 @@ An unknown setting is refused. Exit codes: 2 the settings are not valid, 3 the e
 
   | Key | Goes to |
   |:--|:--|
-  | Ctrl+Tab, Ctrl+Shift+Tab | the next / previous app, before the page sees it |
+  | Ctrl+Tab | the next app, before the page sees it |
   | Ctrl+PageDown, Ctrl+PageUp | the next / previous tab, before the page sees it |
   | Alt+Home | the Desk, before the page sees it; on the Desk, its first page |
   | Alt+PageDown, Alt+PageUp | the page (the editor's sheets), untouched |
-  | Ctrl+N, Ctrl+T, Ctrl+W, Ctrl+S, F11, F12 and the browser's other commands | the page only; the engine never acts on them |
+  | Ctrl+N, Ctrl+T, Ctrl+W, Ctrl+S, Ctrl+Shift+Tab, F11, F12 and the browser's other commands | the page only; the engine never acts on them |
   | Copy, paste, print, find, zoom, reload | the page, then the engine |
 
   Chrome keeps some keys for itself, and CefSharp has no way to say no to its commands. So such a key is taken from the
   engine and handed to the page through the engine's own developer interface, inside the process.
-- **Keyboard Lock** is refused, by the engine's content setting and again when a page asks.
+- **Keyboard Lock** is refused. This Chromium gives it to any page without asking unless its `KeyboardLockPrompt` feature
+  is on, so that is switched on and the answer is set to no.
 - **New windows** become a tab of the same app. The page that opened it gets no handle to it.
 - **Downloads** go to the Downloads folder without a question, under a cleaned name that never replaces a file.
+  Each gets Windows' mark for files from another computer; CEF does not set it, and Office's protected view depends on it.
 - **Private network** (`ProxyRule.cs`, `NodeProcess.cs`). Only the hosts in `node.hosts` go through the node. While it
   is absent, starting or gone they fail; they never go out another way. The password is new at each start, goes to the node
   on stdin and is given only to `127.0.0.1`, that port and the realm `wc`.

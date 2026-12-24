@@ -10,6 +10,12 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/Wc.Shell/Wc.Shell.csproj" />
+    <ProjectReference Include="../Wc.FakeNode/Wc.FakeNode.csproj" ReferenceOutputAssembly="false" SkipGetTargetFrameworkProperties="true" GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained" />
     <Content Include="pages/**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+  <!-- A folder of its own: beside our .NET files it would look for its .NET there and not find it. -->
+  <Target Name="PutFakeNode" AfterTargets="Build">
+    <ItemGroup><FakeNodeFiles Include="../Wc.FakeNode/bin/$(Configuration)/net10.0/*.*" /></ItemGroup>
+    <Copy SourceFiles="@(FakeNodeFiles)" DestinationFolder="$(OutDir)fake-node" />
+  </Target>
 </Project>

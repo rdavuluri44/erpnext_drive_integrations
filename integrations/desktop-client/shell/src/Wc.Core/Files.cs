@@ -24,6 +24,15 @@ public static class Downloads
     }
 }
 
+/// <summary>
+/// Windows' mark for files that came from another computer. Browsers set it; CEF does not. Office's protected view and
+/// Windows' warning before a program is started depend on it. The address is left out: it can hold private parts.
+/// </summary>
+public static class ForeignMark
+{
+    public static void Put(string file) => File.WriteAllText(file + ":Zone.Identifier", "[ZoneTransfer]\r\nZoneId=3\r\n");
+}
+
 /// <summary>Errors go here and not to the screen. Never an address's query or fragment, a password, a key or page text.</summary>
 public sealed class LogFile
 {

@@ -32,12 +32,20 @@ public sealed class ProxyRule(IReadOnlyList<string> hosts, int port, string pass
     public string ScriptAddress() => "data:application/x-ns-proxy-autoconfig;base64," + Convert.ToBase64String(Encoding.UTF8.GetBytes(Script()));
 
     /// <summary>
-    /// The password, only for our own node's question. The count stops an endless loop with a proxy that keeps refusing.
+    /// The password, only for our own node's question. The count stops an endless loop with a proxy that keeps refusing;
+    /// it starts again whenever the password was accepted, so a long day of right answers never uses it up.
     /// </summary>
     public string? Answer(bool isProxy, string host, int askedPort, string realm, string scheme) =>
         IsOpen && isProxy && host == Address && askedPort == port && realm == Realm
         && scheme.Equals("basic", StringComparison.OrdinalIgnoreCase) && Interlocked.Increment(ref answers) <= MaxAnswers
             ? password : null;
+
+    /// <summary>A page arrived. From a listed host that proves the node took the password; 407 is its refusal.</summary>
+    public void Arrived(string address, int status)
+    {
+        if (IsOpen && status is >= 200 and < 600 and not 407 && Uri.TryCreate(address, UriKind.Absolute, out var u) && Covers(u.Host))
+            Interlocked.Exchange(ref answers, 0);
+    }
 
     public static string NewPassword() => Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
 }

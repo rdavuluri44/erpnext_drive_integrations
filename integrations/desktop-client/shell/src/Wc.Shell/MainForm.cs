@@ -53,8 +53,7 @@ class MainForm : Form
         bool wasHome = Tabs.IsHome;
         switch (action)
         {
-            case KeyAction.NextApp: Bring(Tabs.StepApp(1)); break;
-            case KeyAction.PreviousApp: Bring(Tabs.StepApp(-1)); break;
+            case KeyAction.NextApp: Bring(Tabs.NextApp()); break;
             case KeyAction.NextTab: Bring(Tabs.StepTab(1)); break;
             case KeyAction.PreviousTab: Bring(Tabs.StepTab(-1)); break;
             case KeyAction.Home:

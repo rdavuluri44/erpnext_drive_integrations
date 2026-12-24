@@ -11,49 +11,85 @@ namespace Wc.Core;
 public sealed class NodeProcess(NodeConfig config, string baseDir, Action<string> log) : IDisposable
 {
     static readonly TimeSpan ReadyLimit = TimeSpan.FromSeconds(75);   // the node itself gives up after 60
+    readonly string password = ProxyRule.NewPassword();
     Process? process;
     volatile bool stopping;
 
-    /// <summary>The node ended by itself: its port must not be used or answered any more.</summary>
+    /// <summary>The node ended by itself after it was ready: its port must not be used or answered any more.</summary>
     public event Action? Ended;
 
-    public bool IsRunning => process is { HasExited: false };
+    public bool IsRunning { get { try { return process is { HasExited: false }; } catch (InvalidOperationException) { return false; } } }
 
-    /// <summary>Null when the node did not start; the reason is in the log.</summary>
-    public async Task<ProxyRule?> StartAsync()
+    /// <summary>
+    /// Only starts it; Ready waits for it. Called before the engine starts its own helper processes: another child that
+    /// inherited our end of the node's stdin would keep the node alive after us.
+    /// </summary>
+    public bool Start()
     {
         var path = Path.GetFullPath(config.Path, baseDir);
-        if (!File.Exists(path)) { log("node: program not found"); return null; }
-        var password = ProxyRule.NewPassword();
-        string? key;
-        try { key = config.AuthKeyFile != "" && File.Exists(config.AuthKeyFile) ? File.ReadAllText(config.AuthKeyFile).Trim() : null; }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { log("node: join key file not readable"); return null; }
+        if (!File.Exists(path)) { log("node: program not found"); return false; }
         try
         {
-            process = Process.Start(new ProcessStartInfo(path)
+            var key = config.AuthKeyFile != "" && File.Exists(config.AuthKeyFile) ? File.ReadAllText(config.AuthKeyFile).Trim() : null;
+            process = new Process
             {
-                RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
-                UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Path.GetDirectoryName(path)!,
-            })!;
-            process.EnableRaisingEvents = true;
-            process.Exited += (_, _) => { if (!stopping) { log("node: ended by itself, code " + process.ExitCode); Ended?.Invoke(); } };
+                EnableRaisingEvents = true,
+                StartInfo = new ProcessStartInfo(path)
+                {
+                    RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
+                    UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Path.GetDirectoryName(path)!,
+                },
+            };
             process.ErrorDataReceived += (_, e) => { if (ErrorCode(e.Data) is { } code) log("node: " + code); };
+            process.Start();
             process.BeginErrorReadLine();
-            await process.StandardInput.WriteLineAsync(Hello(config, password, key));
-            await process.StandardInput.FlushAsync();
-            var line = await process.StandardOutput.ReadLineAsync().WaitAsync(ReadyLimit);
-            if (ParsePort(line) is not { } port) { log("node: no port"); Dispose(); return null; }
-            if (process.HasExited) return null;
-            if (key != null) File.Delete(config.AuthKeyFile);
-            log("node: ready");
-            return new ProxyRule(config.Names, port, password);
+            process.StandardInput.WriteLine(Hello(config, password, key));
+            process.StandardInput.Flush();
+            return true;
         }
-        catch (Exception e) when (e is IOException or TimeoutException or System.ComponentModel.Win32Exception or InvalidOperationException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
         {
             log("node: did not start, " + e.GetType().Name);
             Dispose();
+            return false;
+        }
+    }
+
+    /// <summary>Null when the node did not get ready; its reason is in the log.</summary>
+    public async Task<ProxyRule?> Ready()
+    {
+        if (process is not { } p) return null;
+        try
+        {
+            var line = await p.StandardOutput.ReadLineAsync().WaitAsync(ReadyLimit).ConfigureAwait(false);
+            if (ParsePort(line) is not { } port)
+            {
+                // Its reason is still on the way when it has just ended.
+                if (p.WaitForExit(3000)) p.WaitForExit();
+                log("node: not ready" + (IsRunning ? "" : ", code " + p.ExitCode));
+                Dispose();
+                return null;
+            }
+            p.Exited += (_, _) => Gone();
+            if (!IsRunning) { Gone(); return null; }
+            if (config.AuthKeyFile != "") File.Delete(config.AuthKeyFile);      // it worked, and works only once
+            log("node: ready");
+            return new ProxyRule(config.Names, port, password);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or TimeoutException or InvalidOperationException)
+        {
+            log("node: not ready, " + e.GetType().Name);
+            Dispose();
             return null;
         }
+    }
+
+    int gone;
+    void Gone()
+    {
+        if (stopping || Interlocked.Exchange(ref gone, 1) != 0) return;
+        log("node: ended by itself");
+        Ended?.Invoke();
     }
 
     public static string Hello(NodeConfig config, string password, string? key)
@@ -86,7 +122,7 @@ public sealed class NodeProcess(NodeConfig config, string baseDir, Action<string
         try
         {
             p.StandardInput.Close();                        // the contract's way to end it
-            if (!p.WaitForExit(3000)) p.Kill();
+            if (!p.WaitForExit(5000)) p.Kill();
         }
         catch (Exception e) when (e is InvalidOperationException or IOException or System.ComponentModel.Win32Exception) { }
     }

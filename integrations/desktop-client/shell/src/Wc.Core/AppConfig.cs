@@ -69,16 +69,26 @@ public sealed class NodeConfig
 
     public IReadOnlyList<string> Names => [.. Hosts.Select(h => h[..h.IndexOf(':')].ToLowerInvariant()).Distinct()];
 
+    static readonly System.Net.IPNetwork Private = System.Net.IPNetwork.Parse("100.64.0.0/10");
+    static bool IsPort(string s) => ushort.TryParse(s, System.Globalization.NumberStyles.None, null, out var n) && n > 0;
+
     internal void Validate()
     {
         if (!Uri.TryCreate(ControlUrl, UriKind.Absolute, out var u) || u.Scheme != Uri.UriSchemeHttps) throw new ConfigException("node.control_url is not https");
-        if (!System.IO.Path.IsPathFullyQualified(StateDir)) throw new ConfigException("node.state_dir is not a full path");
+        // The node refuses any other place: Windows opens this one to this user only and never copies it to another PC.
+        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData) + System.IO.Path.DirectorySeparatorChar;
+        if (!System.IO.Path.IsPathFullyQualified(StateDir) || !System.IO.Path.GetFullPath(StateDir).StartsWith(local, StringComparison.OrdinalIgnoreCase)
+            || System.IO.Path.GetFullPath(StateDir).Length == local.Length)
+            throw new ConfigException("node.state_dir is not inside %LOCALAPPDATA%");
         if (Hosts.Count == 0) throw new ConfigException("node.hosts is empty");
         foreach (var h in Hosts)
         {
-            var name = h.Split('=')[0].Split(':');
-            if (h.Count(c => c == '=') != 1 || name.Length != 2 || Uri.CheckHostName(name[0]) != UriHostNameType.Dns || !ushort.TryParse(name[1], out _))
-                throw new ConfigException("node.hosts holds an entry that is not name:port=address:port");
+            var halves = (h ?? "").Split('=');
+            var name = halves[0].Split(':');
+            if (halves.Length != 2 || name.Length != 2 || Uri.CheckHostName(name[0]) != UriHostNameType.Dns || !IsPort(name[1])
+                || halves[1].Split(':') is not [var address, var port] || !IsPort(port)
+                || !System.Net.IPAddress.TryParse(address, out var ip) || !Private.Contains(ip))
+                throw new ConfigException("node.hosts holds an entry that is not name:port=100.x.y.z:port");
         }
     }
 }

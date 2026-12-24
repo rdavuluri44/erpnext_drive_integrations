@@ -18,7 +18,7 @@ public sealed class Workspace<T> where T : class
     public IEnumerable<T> All => apps.SelectMany(a => a.Tabs);
     public bool IsHome => at == 0 && apps[0].At == 0;
 
-    public T StepApp(int by) { at = Round(at + by, apps.Count); return Current; }
+    public T NextApp() { at = Round(at + 1, apps.Count); return Current; }
     public T StepTab(int by) { apps[at].At = Round(apps[at].At + by, apps[at].Tabs.Count); return Current; }
     public T Home() { at = 0; apps[0].At = 0; return Current; }
 
