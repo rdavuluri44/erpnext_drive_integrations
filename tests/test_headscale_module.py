@@ -45,7 +45,7 @@ class HeadscaleModuleTest(unittest.TestCase):
         self.assertFalse([d for r in policy["acls"] if r["src"] in (["tag:phone"], ["tag:server"], ["tag:erp"])
                           for d in r["dst"] if d.startswith("tag:thinclient")])
         self.assertEqual(sorted(d for r in policy["acls"] if r["src"] == ["tag:thinclient"] for d in r["dst"]),
-                         ["tag:server:443", "tag:signin-gate:443", "tag:thinclient:53317"])
+                         ["tag:desktopclient:53317", "tag:server:443", "tag:signin-gate:443", "tag:thinclient:53317"])
         for tag in ("tag:admin", "tag:phone", "tag:thinclient", "tag:server", "tag:erp"):
             self.assertIn(tag, policy["tagOwners"])
 
@@ -111,19 +111,29 @@ class RenderTest(unittest.TestCase):
         others = [r for r in policy["acls"] if r["src"] not in (["group:admins"], ["tag:admin"], ["tag:builddev"])]
         self.assertFalse([d for r in others for d in r["dst"] if d.startswith("tag:buildvm") or d.startswith("*")])
 
-    def test_the_windows_client_reaches_the_erp_only_and_never_the_signin_gate(self):
-        # P198 step 0 (owner, 24 December 2026): the WC's own tag, never the thin clients' sign-in gate.
+    def test_the_windows_client_reaches_the_erp_and_localsend_and_never_the_signin_gate(self):
+        # P198 (owner, 24 December 2026): the WC's own tag, never the thin clients' sign-in gate.
         policy = _policy((MODULE / "policy.hujson").read_text(encoding="utf-8"))
         self.assertEqual(policy["tagOwners"]["tag:desktopclient"], ["group:admins"])
         mine = [r for r in policy["acls"] if any("desktopclient" in s or s == "*" for s in r["src"])]
-        self.assertEqual(mine, [{"action": "accept", "src": ["tag:desktopclient"], "dst": ["tag:erp:443"]}])
+        self.assertEqual(mine, [
+            {"action": "accept", "src": ["tag:desktopclient"], "dst": ["tag:erp:443"]},
+            {"action": "accept", "src": ["tag:desktopclient"], "proto": "tcp",
+             "dst": ["tag:desktopclient:53317", "tag:thinclient:53317"]}])
         # The gate: thin clients only, besides the administrators' rule for every node.
         everything = (["group:admins"], ["tag:admin"])
         self.assertEqual([r for r in policy["acls"] if any(d.startswith("tag:signin-gate") for d in r["dst"])],
                          [{"action": "accept", "src": ["tag:thinclient"], "dst": ["tag:signin-gate:443"]}])
         self.assertEqual([r["src"] for r in policy["acls"] if any(d.startswith("*") for d in r["dst"])], list(everything))
-        # Nobody but the administrators reaches a Windows client, another Windows client included.
-        self.assertFalse([r for r in policy["acls"] if any(d.startswith("tag:desktopclient") for d in r["dst"])])
+
+    def test_who_reaches_a_windows_client(self):
+        # LocalSend from Windows clients and thin clients; support viewing from the administrators' devices only.
+        policy = _policy((MODULE / "policy.hujson").read_text(encoding="utf-8"))
+        got = sorted((s, r.get("proto"), d) for r in policy["acls"] for s in r["src"] for d in r["dst"]
+                     if d.startswith("tag:desktopclient"))
+        self.assertEqual(got, [("tag:admin", "tcp", "tag:desktopclient:5900"),
+                               ("tag:desktopclient", "tcp", "tag:desktopclient:53317"),
+                               ("tag:thinclient", "tcp", "tag:desktopclient:53317")])
 
     def test_the_repository_policy_names_nobody(self):
         policy = _policy((MODULE / "policy.hujson").read_text(encoding="utf-8"))

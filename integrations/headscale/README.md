@@ -14,7 +14,9 @@ stands up the server and its policy.
 
 - `compose.yml`: one container, the image pinned by version and digest, bound to one host address only.
 - `config.yaml.template`: the server's settings; every `__NAME__` comes from the deployment profile. No secret.
-- `policy.hujson`: the access policy (deny by default; tags decide who reaches what).
+- `policy.hujson`: the access policy (deny by default; tags decide who reaches what). The Windows clients
+  (`tag:desktopclient`, P198) reach the ERP on 443 and, with the thin clients, each other's LocalSend port (TCP 53317);
+  only `tag:admin` reaches their viewing port (TCP 5900); they never reach the sign-in gate.
 - `expire_thinclients.py` and `systemd/headscale-thinclient-expiry.*`: an hourly job that gives every `tag:thinclient`
   node without an expiry one of now + `HEADSCALE_THINCLIENT_EXPIRY_DAYS` (Headscale gives a node joined with a key
   none). Install: copy the script to `/opt/headscale/`, the two units to `/etc/systemd/system/`, then
@@ -115,7 +117,7 @@ profile's names; the repository's `policy.hujson` names nobody, and lets `group:
 The admin approves a waiting thin client on the ERP's page "Thin clients waiting", after the person at the PC reads
 the code out over the phone (guide `docs/guides/thin-clients.md`, section 4; SOP `docs/sop/thin-client-approval.md`).
 Headscale 0.29.8 has no scoped API keys: every key may do everything. So the ERP gets no key; this service on the
-Headscale host holds one and does two things. Headscale 0.29.8 also cannot list waiting requests, so the list on the
+Headscale host holds one and does three things (the third, approving a Windows client, since P198). Headscale 0.29.8 also cannot list waiting requests, so the list on the
 ERP's page comes from the thin clients themselves (each tells the ERP its code, name and machine key while it waits);
 this service only acts on a code the ERP sends.
 
@@ -133,6 +135,12 @@ this service only acts on a code the ERP sends.
   `not_a_thin_client` (409), `daily_limit` (429), `headscale_unreachable` (502), or `headscale_refused` with
   Headscale's own status. Should tagging fail after the register, the device stays under `HEADSCALE_USER`, which the
   policy gives no rights: it reaches nothing until an administrator tags or deletes it.
+- `POST /approve-desktopclient` with exactly the same three fields (P198): the same steps for a **Windows client**,
+  with `tag:desktopclient` and `HEADSCALE_DESKTOPCLIENT_EXPIRY_DAYS`. The path the ERP calls decides the tag, so what
+  the administrator approves decides it, not what the device says of itself. The name must be a Windows client's
+  (`wc-` and eight hex digits), and a device that already has another tag is refused: `not_a_desktop_client` (409),
+  undone as above. A Windows client's name is refused by `/approve`. Its values are in `desktopclient_approval.py`,
+  installed beside `thinclient_approval.py`. The ERP does not call this path yet.
 - `POST /reject` with exactly `{"code"}`: `POST /api/v1/auth/reject`, so the waiting request is turned down; it
   registers nothing. A code Headscale no longer has: `unknown_code` (404).
 - `GET /healthz`: `{"ok": true}`. Nothing else is served.
@@ -152,6 +160,7 @@ this service only acts on a code the ERP sends.
 | `THINCLIENT_NAME_PREFIX` | same | `thinclient` | lower-case letters, digits and `-` |
 | `APPROVALS_PER_DAY_MAX` | same | 100 | 1 to 100 (the ERP's own `thinclient_approvals_per_day` is usually lower) |
 | `HEADSCALE_THINCLIENT_EXPIRY_DAYS` | `/etc/headscale-thinclient.env` (shared with the expiry job) | 30 | 1 to 365 |
+| `HEADSCALE_DESKTOPCLIENT_EXPIRY_DAYS` | same (shared with the expiry job) | 30 | 1 to 365; the Windows clients' (P198) |
 | `headscale-api-key`, `erp-token-sha256` | root-only files in `/etc/headscale-thinclient-approval/`, passed with `LoadCredential=` | none | a Headscale API key; the SHA-256 (hex) of the ERP's token |
 
 **Tried on the test VM, 13 December 2026** (Headscale `v0.29.8`, Tailscale `v1.104.4` stand-ins in userspace
@@ -192,7 +201,7 @@ database in the restore drill; the server's health address is in the outside pro
 digest, that the one published port is bound to a required single address, that the template holds no secret, and that
 the policy denies by default and lets phones reach only the servers' web port, and that a build VM (`tag:buildvm`) is reached only by a developer PC (`tag:builddev`) on
 SSH, and reaches nothing itself (owner, 8 December 2026), and that the Windows client (`tag:desktopclient`, P198, a
-trial) reaches only the ERP on 443, never the sign-in gate. The behaviour of the running server
+trial) reaches only the ERP on 443 and the LocalSend port of Windows clients and thin clients, never the sign-in gate. The behaviour of the running server
 (health, a node joining, the policy applied) is tried on the test VM, not by this test.
 
 `python3 -m unittest tests.test_thinclient_approval` checks the approval service (only `tag:thinclient`, the
