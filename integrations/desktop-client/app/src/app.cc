@@ -1,5 +1,6 @@
 #include "app.h"
 
+#include <commctrl.h>
 #include <shellapi.h>
 #include <shlobj.h>
 
@@ -16,7 +17,7 @@ namespace {
 App* g_app = nullptr;
 constexpr wchar_t kMainClass[] = L"wc-window", kViewClass[] = L"wc-view";
 constexpr UINT kTrayId = 1, kCloseId = 10, kOpenItem = 100, kQuitItem = 101;
-constexpr int kStrip = 22, kStripButton = 46, kBarHeight = 44;
+constexpr int kStrip = 22, kStripButton = 46, kBarHeight = 44, kNoteSeconds = 20;
 constexpr uint64_t kMinute = 60 * 1000;
 
 int Scaled(HWND w, int logical) { return MulDiv(logical, GetDpiForWindow(w), 96); }
@@ -63,8 +64,8 @@ void App::MakeWindow(bool put_away) {
                             r.right - r.left, r.bottom - r.top, nullptr, nullptr, instance_, nullptr);
   HMENU menu = GetSystemMenu(window_, FALSE);
   for (UINT id : {SC_MOVE, SC_SIZE, SC_MAXIMIZE}) DeleteMenu(menu, id, MF_BYCOMMAND);
-  // Its text is what a screen reader says; the button draws an x.
-  close_ = CreateWindowExW(0, L"BUTTON", L"Close", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 0, 0, 10, 10, window_, reinterpret_cast<HMENU>(UINT_PTR(kCloseId)), instance_, nullptr);
+  // Its text is what a screen reader says; we draw an x. Not BS_OWNERDRAW: Windows tells screen readers that is no button.
+  close_ = CreateWindowExW(0, L"BUTTON", L"Close", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON, 0, 0, 10, 10, window_, reinterpret_cast<HMENU>(UINT_PTR(kCloseId)), instance_, nullptr);
   Layout();
   ShowWindow(window_, put_away ? SW_SHOWMINNOACTIVE : SW_SHOWNORMAL);
   if (!put_away) SetForegroundWindow(window_);
@@ -89,23 +90,26 @@ void App::Layout() {
     SetWindowPos(bar_->host, nullptr, 0, top, r.right, height, SWP_NOZORDER | SWP_NOACTIVATE);
     top += height;
   }
-  for (auto& v : {desk_, page_}) if (v) SetWindowPos(v->host, nullptr, 0, top, r.right, r.bottom - top, SWP_NOZORDER | SWP_NOACTIVATE);
+  int bottom = r.bottom;
+  if (note_) {
+    bottom -= Scaled(window_, kBarHeight);
+    SetWindowPos(note_->host, nullptr, 0, bottom, r.right, r.bottom - bottom, SWP_NOZORDER | SWP_NOACTIVATE);
+  }
+  for (auto& v : {desk_, page_}) if (v) SetWindowPos(v->host, nullptr, 0, top, r.right, bottom - top, SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
-void App::DrawClose(const DRAWITEMSTRUCT& d) {
-  bool pressed = d.itemState & ODS_SELECTED;
-  COLORREF back = pressed ? RGB(200, 200, 200) : close_hot_ ? RGB(215, 215, 215) : RGB(240, 240, 240);
-  HBRUSH brush = CreateSolidBrush(back);
-  FillRect(d.hDC, &d.rcItem, brush);
+void App::DrawClose(HDC dc, const RECT& r, bool pressed, bool hot) {
+  HBRUSH brush = CreateSolidBrush(pressed ? RGB(200, 200, 200) : hot ? RGB(215, 215, 215) : RGB(240, 240, 240));
+  FillRect(dc, &r, brush);
   DeleteObject(brush);
-  int size = (d.rcItem.bottom - d.rcItem.top) * 2 / 5, x = (d.rcItem.right + d.rcItem.left - size) / 2, y = (d.rcItem.bottom + d.rcItem.top - size) / 2;
+  int size = (r.bottom - r.top) * 2 / 5, x = (r.right + r.left - size) / 2, y = (r.bottom + r.top - size) / 2;
   HPEN pen = CreatePen(PS_SOLID, std::max(1, size / 7), RGB(40, 40, 40));
-  auto old = SelectObject(d.hDC, pen);
-  MoveToEx(d.hDC, x, y, nullptr);
-  LineTo(d.hDC, x + size + 1, y + size + 1);
-  MoveToEx(d.hDC, x + size, y, nullptr);
-  LineTo(d.hDC, x - 1, y + size + 1);
-  SelectObject(d.hDC, old);
+  auto old = SelectObject(dc, pen);
+  MoveToEx(dc, x, y, nullptr);
+  LineTo(dc, x + size + 1, y + size + 1);
+  MoveToEx(dc, x + size, y, nullptr);
+  LineTo(dc, x - 1, y + size + 1);
+  SelectObject(dc, old);
   DeleteObject(pen);
 }
 
@@ -136,12 +140,11 @@ LRESULT App::OnMain(UINT m, WPARAM w, LPARAM l) {
       if (LOWORD(w) == WA_INACTIVE && ctrl_tab_) { ctrl_tab_ = false; RunOnDesk(DeskKeyScript({VK_CONTROL}, false)); }
       break;
     case WM_SETFOCUS: Focus(); return 0;
-    case WM_DRAWITEM: DrawClose(*reinterpret_cast<DRAWITEMSTRUCT*>(l)); return TRUE;
-    case WM_SETCURSOR: {
-      // The only thing under our own strip is the button: light it up while the pointer is there.
-      bool hot = reinterpret_cast<HWND>(w) == close_;
-      if (hot != close_hot_) { close_hot_ = hot; InvalidateRect(close_, nullptr, FALSE); }
-      break;
+    case WM_NOTIFY: {
+      auto n = reinterpret_cast<NMCUSTOMDRAW*>(l);
+      if (n->hdr.hwndFrom != close_ || n->hdr.code != NM_CUSTOMDRAW || n->dwDrawStage != CDDS_PREPAINT) break;
+      DrawClose(n->hdc, n->rc, n->uItemState & CDIS_SELECTED, n->uItemState & CDIS_HOT);
+      return CDRF_SKIPDEFAULT;
     }
     case WM_TIMER: Tick(); return 0;
     case kShowMessage: Bring(); return 0;
@@ -178,7 +181,6 @@ LRESULT CALLBACK App::ViewProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_CLOSE:   // a window a page opened; the page may still ask about unsaved work
       if (v->browser) v->browser->GetHost()->CloseBrowser(false);
       return 0;
-    case kEndViewMessage: v->host = nullptr; DestroyWindow(h); return 0;
   }
   return DefWindowProcW(h, m, w, l);
 }
@@ -292,9 +294,8 @@ void App::Created(View& view) {
   if (ending_) { view.browser->GetHost()->CloseBrowser(true); return; }
   if (auto next = std::exchange(view.next, ""); !next.empty()) view.browser->GetMainFrame()->LoadURL(next);
   if (view.role != View::kPopup && GetForegroundWindow() == window_) Focus();
+  if (view.role == View::kBar) OnWindowThread([] { if (g_app) g_app->Refresh(); });    // it may no longer be wanted
 }
-
-void App::AskedToClose(View& view) { PostMessageW(view.host, kEndViewMessage, 0, 0); }
 
 void App::Closed(View& view) {
   std::shared_ptr<View> keep;
@@ -304,13 +305,15 @@ void App::Closed(View& view) {
   HWND host = std::exchange(keep->host, nullptr);
   std::erase(all_, keep);
   std::erase(popups_, keep);
-  if (host && IsWindow(host)) DestroyWindow(host);
+  // Never now: the engine is still closing the tab and uses its own window, inside ours, once more.
+  if (host) OnWindowThread([host] { if (IsWindow(host)) DestroyWindow(host); });
   bool was_desk = keep == desk_;
   if (was_desk) desk_ = nullptr;
   if (keep == page_) page_ = nullptr;
   if (keep == bar_) bar_ = nullptr;
+  if (keep == note_) note_ = nullptr;
   if (ending_) {
-    if (all_.empty()) CefQuitMessageLoop();
+    if (all_.empty()) OnWindowThread([] { OnWindowThread([] { CefQuitMessageLoop(); }); });   // after the windows, and what the engine put in line
     return;
   }
   if (keep->role == View::kPopup) { if (!away_) SetForegroundWindow(window_); return; }
@@ -363,7 +366,7 @@ void App::EngineReady() {
 
 void App::LoadDesk() {
   desk_trying_ = true;
-  desk_failed_ = false;
+  desk_failed_ = sign_in_failed_ = false;
   retry_at_ = 0;
   if (!desk_) {
     desk_ = MakeView(View::kDesk);
@@ -386,6 +389,7 @@ std::string App::PageNow(Json& s) {
     return "offline";
   }
   if (!desk_loaded_) return "start";
+  if (sign_in_failed_) return "signin-failed";
   if (sign_in_ && (bluetooth_ == Bluetooth::kOff || bluetooth_ == Bluetooth::kNone)) {
     s.Set("code", bluetooth_ == Bluetooth::kOff ? "off" : "none");
     return "no-bluetooth";
@@ -413,6 +417,11 @@ void App::Refresh() {
     if (bar_ && bar_->browser) bar_->browser->GetHost()->CloseBrowser(true);
   } else {
     ShowPage(bar_, View::kBar, "support-bar", Json::Object().Set("name", on_name_));
+  }
+  if (!note_left_) {
+    if (note_ && note_->browser) note_->browser->GetHost()->CloseBrowser(true);
+  } else {
+    ShowPage(note_, View::kBar, "download", Json::Object().Set("code", note_saved_ ? "saved" : "failed"));
   }
 }
 
@@ -453,7 +462,7 @@ void App::Moved(View& view, const std::string& address) {
   }
 }
 
-void App::Loaded(View& view, int status) {
+void App::Loaded(View& view, int status, const std::string& address) {
   if (view.role != View::kDesk) return;
   // The way in to the server is down: as good as no connection.
   if (status == 407 || status == 502 || status == 503 || status == 504) { LoadFailed(view, -status, ""); return; }
@@ -463,6 +472,8 @@ void App::Loaded(View& view, int status) {
   desk_failed_ = false;
   retries_ = 0;
   { std::lock_guard hold(proxy_lock_); proxy_.Accepted(); }
+  sign_in_failed_ = SignInFailed(config_, address, status);
+  if (sign_in_failed_) Log("page: the sign-in failed, " + std::to_string(status));
   Refresh();
 }
 
@@ -549,7 +560,15 @@ void App::SignedOut() {
 }
 
 void App::Act(const std::string& action) {
-  if (action == "sign_in") LoadDesk();
+  if (action == "sign_in") { desk_loaded_ = false; LoadDesk(); Refresh(); }
+  else if (action == "open_file" || action == "show_file") {
+    // The page only says which button: the file is the one we saved. Without Windows' mark it is shown, not opened.
+    if (note_file_.empty()) return;
+    if (action == "open_file" && note_marked_) OpenFile(note_file_); else ShowInFolder(note_file_);
+    note_left_ = 0;
+    note_file_.clear();
+    Refresh();
+  }
   else if (action == "bluetooth_settings") OpenBluetoothSettings();
   else if (action == "update_now" || action == "retry") Update(false);
   else if (action == "close") OnWindowThread([] { if (g_app) g_app->End(); });    // not from inside the page's own message
@@ -572,9 +591,11 @@ void App::Do(View& view, KeyAction action, const Key& key, bool down) {
     SetForegroundWindow(window_);
   }
   if (action == KeyAction::kAway) { PutAway(); return; }
+  // The page about Bluetooth lies over the sign-in: Home goes back to the start of it.
+  if (action == KeyAction::kHome && page_ && page_->page == "no-bluetooth") { LoadDesk(); return; }
   if (!DeskInFront()) return;
   if (action == KeyAction::kDesk) {
-    if (down && key.code == VK_TAB) ctrl_tab_ = true;
+    if (down && key.code == VK_TAB && !std::exchange(ctrl_tab_, true)) WatchCtrl();
     if (!down) { if (!ctrl_tab_) return; ctrl_tab_ = false; }
     RunOnDesk(DeskKeyScript(key, down));
   } else if (action == KeyAction::kHome) {
@@ -584,6 +605,14 @@ void App::Do(View& view, KeyAction action, const Key& key, bool down) {
       RunOnDesk("(()=>{const h=document.getElementById('ph-home');if(h)h.click();else location.assign(" + Json(config_.desk).Write() + ");})()");
     else LoadDesk();
   }
+}
+
+// After a key the engine did not get, it keeps the next releases to itself, so the end of a Ctrl+Tab switch is looked for.
+void App::WatchCtrl() {
+  OnWindowThread([] {
+    if (!g_app || !g_app->ctrl_tab_ || !g_app->desk_) return;
+    if (GetAsyncKeyState(VK_CONTROL) < 0) g_app->WatchCtrl(); else g_app->Do(*g_app->desk_, KeyAction::kDesk, {VK_CONTROL}, false);
+  }, 30);
 }
 
 // ---- where the pages may go ------------------------------------------------------------------------------------------
@@ -608,8 +637,13 @@ std::wstring App::DownloadPlace(const std::wstring& suggested) {
 
 void App::DownloadEnded(const std::wstring& file, bool complete) {
   given_.erase(file);
-  if (complete) Log(MarkForeign(file) ? "download: saved" : "download: saved, without Windows' mark");
-  else Log("download: did not finish");
+  if (ending_) return;
+  note_marked_ = complete && MarkForeign(file);
+  note_saved_ = complete;
+  note_file_ = complete ? file : L"";
+  note_left_ = kNoteSeconds;
+  Log(!complete ? "download: did not finish" : note_marked_ ? "download: saved" : "download: saved, without Windows' mark");
+  Refresh();
 }
 
 // ---- the node --------------------------------------------------------------------------------------------------------
@@ -688,6 +722,7 @@ void App::Tick() {
     return;
   }
   if (away_ && !tray_) Tray(true);
+  if (note_left_ && !away_ && !--note_left_) { note_file_.clear(); Refresh(); }     // it waits for a person who is away
   if (!configured_) return;
   offline_.Check(now, config_.offline_hours);
   if (now >= files_at_) { files_at_ = now + 15 * kMinute; ReadUpdateFiles(); }
@@ -793,7 +828,7 @@ void App::Gone() {
   KillTimer(window_, 1);
   Tray(false);
   g_app = nullptr;
-  desk_ = page_ = bar_ = nullptr;
+  desk_ = page_ = bar_ = note_ = nullptr;
   popups_.clear();
   all_.clear();
   DestroyWindow(window_);

@@ -68,6 +68,10 @@ class Sites:
                         self.give(200, json.dumps(sites.jobs[who].get(timeout=15)).encode(), "application/json")
                     except queue.Empty:
                         self.give(204)
+                elif "oauth2_logins" in url.path:
+                    self.give(403, b"refused")
+                elif url.path.endswith(".txt"):
+                    self.give(200, b"text\r\n", "application/octet-stream", Content_Disposition=f'attachment; filename="{url.path[1:]}"')
                 elif url.path == "/away":
                     self.give(302, Location="https://other.example.com/")
                 elif url.path.endswith(".csv"):

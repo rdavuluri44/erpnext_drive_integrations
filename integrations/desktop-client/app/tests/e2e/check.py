@@ -31,7 +31,8 @@ CONFIG = {
     "hosts": ["desk.example.com:443=100.64.0.1:443", "app.example.com:443=100.64.0.1:443"], "product": "WcCheck", "name": "WC check"}
 BUTTONS = {"not-set-up": [("close", "Close")], "too-old": [("update_now", "Update now")], "unsaved": [("keep_working", "Keep working"), ("close_anyway", "Close anyway")],
            "support-ask": [("allow", "Allow"), ("decline", "Decline")], "support-bar": [("end_support", "End now")],
-           "start": [], "approval": [], "offline": [], "signin-failed": [], "no-bluetooth": []}
+           "start": [], "approval": [], "offline": [], "signin-failed": [("sign_in", "Sign in again")], "no-bluetooth": [],
+           "download": [("open_file", "Open"), ("show_file", "Show in folder")]}
 
 
 def check(name, ok, detail=""):
@@ -197,6 +198,8 @@ def keys(wc):
 
 
 def sites_rule(wc):
+    # For 5 seconds after a click or a key the engine counts what a page's script does as the person's: this is without one.
+    time.sleep(6)
     at = len(log())
     desk("void setTimeout(() => { location.href = 'https://other.example.com/x?secret=1' })")
     check("another site is blocked in the page", logged("site: blocked in a page, other.example.com/x", at))
@@ -227,11 +230,24 @@ def pop_up(wc):
         return
     desk("location.href = 'https://app.example.com/page'")
     until(lambda: "page" in sites.jobs)
+    check("no Bluetooth on this PC: the page that says so", logged("page: no-bluetooth"))
     check("another site in the same window has no bridge", sites.run("page", "typeof window.desktopClient") == "undefined")
     sites.jobs.pop("desk")
     win.click(700, top + 500)
     win.press("alt+home")
     check("Alt+Home brings the Desk back", until(lambda: "desk" in sites.jobs))
+
+
+def sign_in_failed(wc):
+    at = len(log())
+    # The sign-in service sends the person back with a no.
+    desk("setTimeout(() => { location.href = '/api/method/frappe.integrations.oauth2_logins.custom/authentik?error=access_denied&state=x' }, 500); 0")
+    sites.jobs.pop("desk")
+    check("a refused sign-in: the page that says so", logged("page: signin-failed", at), log()[at:])
+    check("the log has no query", "access_denied" not in log())
+    time.sleep(1.5)
+    picture("4-signin-failed")
+    check("Sign in again starts it anew", wc.press_button("Sign in again") and until(lambda: "desk" in sites.jobs))
 
 
 def files(wc):
@@ -248,6 +264,21 @@ def files(wc):
         mark = str(e)
     check("with Windows' mark, without the address", "ZoneId=3" in mark and "example" not in mark, mark)
     check("the page is still there", desk("1 + 1") == 2)
+    time.sleep(1)
+    picture("4-download")
+    at = len(log())
+    check("Show in folder shows it", wc.press_button("Show in folder") and until(lambda: any(win.class_of(h) == "CabinetWClass" for h in win.windows())))
+    check("and the strip goes", until(lambda: not win.named(wc.window, "Show in folder"), 5))
+    subprocess.run([program / "wc.exe"], timeout=30)
+    desk(f"a.href = 'https://desk.example.com/{name}.txt'; a.click(); 0")
+    check("a second kind of file", until((downloads / f"{name}.txt").exists) and logged("download: saved", at))
+    time.sleep(1.5)
+    check("Open opens it in the person's own program", wc.press_button("Open") and until(lambda: any(name in win.text_of(h) and win.owner_pid(h) != wc.process.pid for h in win.windows())),
+          [win.text_of(h) for h in win.windows()])
+    picture("4-opened")
+    check("still with Windows' mark", "ZoneId=3" in open(f"{downloads / name}.txt:Zone.Identifier", encoding="utf-8").read())
+    subprocess.run([program / "wc.exe"], timeout=30)
+    time.sleep(1)
 
 
 def printing(wc):
@@ -425,7 +456,7 @@ try:
     running = first_start()
     if "desk" not in sites.jobs:
         raise SystemExit("without the Desk nothing else can be checked")
-    for part in (bridge, keys, sites_rule, pop_up, files, printing, away_and_back, node_ends, support, update_ready, outside_link, quit_it):
+    for part in (bridge, keys, sites_rule, pop_up, sign_in_failed, files, printing, away_and_back, node_ends, support, update_ready, outside_link, quit_it):
         print("--", part.__name__, flush=True)
         try:
             part(running)

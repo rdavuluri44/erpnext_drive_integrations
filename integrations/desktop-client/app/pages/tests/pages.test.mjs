@@ -89,6 +89,7 @@ async function open(name, state, {width = 1920, height = 1080, dark = false} = {
     close: () => send('Target.closeTarget', {targetId})};
 }
 
+const STRIPS = ['support-bar', 'download'];
 const LAST = 'No connection. This is the last copy.';
 // page, state, the exact text shown, the buttons and what each one says to the app
 const table = [
@@ -106,12 +107,14 @@ const table = [
   ['not-set-up', {}, 'This program is not set up on this PC. Ask your administrator.\nClose', {Close: 'close'}],
   ['support-ask', {name: 'A. Person'}, 'Support wants to see your screen\nA. Person asks to see this window. Nothing is shown unless you allow it. You can end it at any time.\nAllow\nDecline', {Allow: 'allow', Decline: 'decline'}],
   ['support-bar', {name: 'A. Person'}, 'Support (A. Person) is seeing this window.\nEnd now', {'End now': 'end_support'}],
+  ['download', {code: 'saved'}, 'The file is in your downloads.\nOpen\nShow in folder', {Open: 'open_file', 'Show in folder': 'show_file'}],
+  ['download', {code: 'failed'}, 'The file was not downloaded. Try again.', {}],
   ['unsaved', {app: ['Document', 'Sheet']}, 'You have unsaved work in Document, Sheet. If you close now, it will be lost.\nKeep working\nClose anyway', {'Keep working': 'keep_working', 'Close anyway': 'close_anyway'}],
 ];
 
 test('every situation shows the agreed text, and each button says its own word', async () => {
   for (const [name, state, text, buttons] of table) {
-    const p = await open(name, state, name === 'support-bar' ? {height: 44} : {});
+    const p = await open(name, state, STRIPS.includes(name) ? {height: 44} : {});
     assert.equal(await p.texts(), text, name);
     assert.deepEqual(await p.run(`[...document.querySelectorAll('button')].filter(b=>b.offsetParent).map(b=>b.innerText)`), Object.keys(buttons), name);
     for (const [label, word] of Object.entries(buttons)) {
@@ -130,7 +133,7 @@ test('every situation shows the agreed text, and each button says its own word',
 test('nothing sticks out, light and dark, on a small and a large screen', async () => {
   const long = 'A very long name '.repeat(6);
   for (const [name, state] of table) for (const size of [{width: 1024, height: 700}, {width: 2560, height: 1440, dark: true}]) {
-    const p = await open(name, {...state, ...(state.name && {name: long})}, name === 'support-bar' ? {...size, height: 44} : size);
+    const p = await open(name, {...state, ...(state.name && {name: long})}, STRIPS.includes(name) ? {...size, height: 44} : size);
     const box = await p.run(`(()=>{const d=document.documentElement;return {w:d.scrollWidth-d.clientWidth,h:d.scrollHeight-d.clientHeight}})()`);
     assert.ok(box.w <= 0, `${name} is ${box.w} px too wide`);
     if (name !== 'offline') assert.ok(box.h <= 0, `${name} is ${box.h} px too high at ${size.width}`);

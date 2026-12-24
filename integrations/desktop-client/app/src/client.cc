@@ -76,7 +76,6 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefRequestHan
     if (auto found = popups_.find(popup_id); found != popups_.end()) { auto v = found->second; popups_.erase(found); if (!v->browser) App::Get()->Closed(*v); }
   }
   void OnAfterCreated(CefRefPtr<CefBrowser> browser) override { view_->browser = browser; App::Get()->Created(*view_); }
-  bool DoClose(CefRefPtr<CefBrowser>) override { App::Get()->AskedToClose(*view_); return true; }
   void OnBeforeClose(CefRefPtr<CefBrowser>) override { App::Get()->Closed(*view_); }
 
   // ---- where it may go ----
@@ -114,7 +113,7 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefRequestHan
   void OnLoadStart(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, TransitionType) override {
     if (frame->IsMain() && frame->GetURL().ToString() != "about:blank") App::Get()->ShowPopup(*view_);
   }
-  void OnLoadEnd(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, int status) override { if (frame->IsMain()) App::Get()->Loaded(*view_, status); }
+  void OnLoadEnd(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, int status) override { if (frame->IsMain()) App::Get()->Loaded(*view_, status, frame->GetURL().ToString()); }
   void OnLoadError(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, ErrorCode code, const CefString&, const CefString& url) override {
     if (frame->IsMain() && code == ERR_ABORTED) App::Get()->Ended(*view_);
     if (frame->IsMain() && code != ERR_ABORTED) App::Get()->LoadFailed(*view_, code, url.ToString());

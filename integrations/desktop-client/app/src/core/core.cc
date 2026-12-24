@@ -365,11 +365,23 @@ struct PageActs { std::string_view page, acts; };
 constexpr PageActs kPages[] = {
     {"start", ""}, {"approval", ""}, {"signin-failed", " sign_in "}, {"no-bluetooth", " bluetooth_settings "}, {"offline", ""},
     {"too-old", " update_now retry "}, {"not-set-up", " close "}, {"support-ask", " allow decline "}, {"support-bar", " end_support "},
-    {"unsaved", " keep_working close_anyway "}};
+    {"unsaved", " keep_working close_anyway "}, {"download", " open_file show_file "}};
 }  // namespace
 
 bool IsPage(std::string_view name) {
   return std::any_of(std::begin(kPages), std::end(kPages), [&](auto& p) { return p.page == name; });
+}
+
+bool SignInFailed(const Config& config, std::string_view address, int status) {
+  auto a = ParseAddress(address);
+  if (!a) return false;
+  bool refused = status >= 400 && status < 500;
+  if (a->Origin() != config.DeskOrigin()) return refused;      // in the Desk's place, another site is the sign-in
+  if (a->path == "/login" || a->path.starts_with("/login/")) return refused;
+  // Where the sign-in service sends the person back to; it says so in the address when it was refused or cancelled.
+  if (!a->path.starts_with("/api/method/") || a->path.find(".oauth2_logins.") == a->path.npos) return false;
+  auto end = address.substr(0, address.find('#'));
+  return refused || end.find("?error=") != end.npos || end.find("&error=") != end.npos;
 }
 
 Call ParsePageCall(std::string_view page, std::string_view name, std::string_view args) {
