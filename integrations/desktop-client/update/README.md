@@ -1,0 +1,96 @@
+# Installing, updating and removing the Windows client (P198)
+
+One small Go program does four jobs: the setup file, the starter, the updater and the remover. For one Windows user,
+without administrator rights, and it asks nothing. Written with AI assistance (Claude).
+
+**Why not Velopack** (looked at on 24 December 2026, version 1.2.161, `src/bins/src/commands/apply_windows_impl.rs`): its
+helper shows a progress window, asks Windows for administrator rights when it cannot write, and switches with two
+renames; between them there is no program folder, and its own message for a failure there is "the app was left in a
+broken state". It then deletes the old version, so nothing can go back by itself, and it checks no signature. The one
+library used here is `golang.org/x/sys` (BSD-3-Clause), at the node's version.
+
+## What it does
+
+- **Setup file:** checks its package, unpacks it, adds autostart, the Start menu entry and the entry in Windows' list of
+  installed apps, and starts the app. Run again, it repairs; a newer one updates, and while the app is open it only gets
+  the update ready; an older one changes nothing.
+- **Update:** list, signature, date, product, channel, serial; then the package's size and SHA-256; then every name in the
+  archive; then it is unpacked beside the running version, each file flushed to the disk. At the switch every file is
+  read again, and one small file (`current.json`) is replaced in one step. So the power may go at any moment.
+- **A new version is on trial** until its window has shown and stayed for 5 seconds (90 seconds at most). After two starts
+  without that, the previous version is back by itself. The failed one is offered again only when a newer one is
+  published, or when the running one is too old to go on.
+- **A waiting update** is also finished when the program starts next time, for example after a restart of the PC.
+- **Removal** takes away the programs, the app's data in `data\`, the autostart and the entries. Files in the person's
+  Downloads stay.
+
+## The program's folder, and what the app reads
+
+`%LOCALAPPDATA%\Programs\<product>\`:
+
+| Name | What |
+|:--|:--|
+| `wc.exe` | the starter. Autostart (`wc.exe --autostart`) and the Start menu point here; it hands its words on to the app |
+| `versions\<version>\` | the app: `wc.exe`, `wc.dll`, `pages\`, `wc-node.exe`, `update.exe`, `config.json`. Never write here |
+| `data\` | **for the app and the node** (browser profile, node state). Anything put elsewhere is not removed |
+| `update-ready.json` | `{"version":"1.2.3"}`: a checked update waits for a restart |
+| `too-old.json` | `{"version":"1.2.3","after":"2027-01-31"}`: from the day after `after`, versions older than `version` stop |
+| `current.json`, `state.json`, `update.log` | the updater's own; the log holds times, versions and codes only |
+
+From `versions\<version>\` the app finds the others at `..\..\`. The app:
+- calls its neighbour `update.exe check` now and then. It answers with one line, `{"result":"none"}`,
+  `{"result":"ready","version":"1.2.3"}` or `{"result":"failed","code":"..."}`, and ends with 0, or 1 for failed;
+- calls `update.exe apply` after its own question about unsaved work, and then ends itself. After 10 seconds what is left
+  is ended. A `failed` within 2 seconds means that nothing was changed; a later one starts the app again by itself;
+- starts both outside any job object that ends them together with the app;
+- sets its Windows id (`SetCurrentProcessExplicitAppUserModelID`) to `product`: notifications and a taskbar pin need it.
+
+## Settings (`config.json`, from the deployment's private profile)
+
+| Setting | Default | Allowed |
+|:--|:--|:--|
+| `product` | none | 2 to 40 letters, digits, `.`, `_`, `-`; the folder, the registry entries and the Windows id. Never change it later |
+| `name` | none | up to 60 characters; the name in the Start menu and in the list of installed apps |
+| `publisher` | none | up to 60 characters |
+| `update_url` | none | the `https` address of `updates.list`; the package lies beside it |
+| `update_channel` | `stable` | small letters, digits, `-`, up to 20 |
+| `update_key` | none | the public half of the signing key, base64 |
+| `update_key_spare` | none | a second one, whose private half is kept apart for the day the first is lost |
+
+When signing: `--expires-days` 60 (1 to 365), after which PCs refuse the list until it is signed again;
+`--too-old-after` none (a day); `--serial` the clock's seconds (never lower than the last).
+
+## Making a release
+
+1. Once: `pack keygen --out <folder outside every checkout>`. The private key stays with the operator, as the thin
+   clients' signing key does; the line it prints goes into the settings. Make the spare one the same way, and keep it apart.
+2. `build.ps1 -App <the app's package> -Config <config.json> -Version 1.2.3 -Out <folder> -Key <key file>`
+   (`-Logo` and `-Icons` for a client's own). It refuses a key that does not fit the settings.
+3. Publish `wc-1.2.3.zip` first and `updates.list` last. `setup-1.2.3.exe` is for new PCs.
+4. Before 60 days are over, sign again: `pack sign --package wc-1.2.3.zip --key <key file> --out <folder>`.
+
+**Size** (measured with CEF 156.0.35): 198 MB package, 205 MB setup file, 408 MB on the disk, twice that with the kept
+previous version. Every update is a full download. Sending only the changed parts was measured between two neighbouring
+CEF builds: 79 MB instead of 111 MB for the browser library (zstd 1.6.0, level 9), so it is not worth a second way that
+can fail.
+
+## Codes (log only, never on a screen)
+
+- **List:** `list_missing`, `list_too_large`, `list_damaged`, `list_signature`, `list_invalid`, `list_product`,
+  `list_channel`, `list_serial` (older than one already seen), `list_expired`, `list_not_yet` (or the PC's clock is wrong)
+- **Download:** `not_https`, `redirect` (to another host), `network`, `package_missing`, `package_size`,
+  `package_checksum`, `disk`, `disk_full`
+- **Package:** `package_damaged`, `package_unsafe`, `package_incomplete`, `package_product`
+- **Settings:** `config_missing`, `config_damaged`, `config_invalid`, `config_key`
+- **Switching:** `nothing_ready`, `version_incomplete`, `version_damaged`, `older`, `still_running`, `start`, `register`,
+  `busy`, `not_installed`, `windows_too_old` (Windows 11 23H2 is needed), `unexpected`
+
+## Tests
+
+- `go test ./...`: everything above with small stand-ins, in a temporary folder. For each job the program is ended at every
+  single step and the work goes on afterwards. It changes nothing on the PC and shows nothing. Not covered: a disk that
+  loses what it said it had written.
+- `tests/e2e.ps1`: a real installation with a stand-in app, on GitHub's Windows only (`desktop-client-update.yml`).
+
+**What it does not protect against:** a program that runs as the same person can change this folder, as it can change
+anything of that person. And the setup file itself is not signed for Windows, which may warn about it.

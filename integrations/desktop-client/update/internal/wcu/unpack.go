@@ -1,0 +1,157 @@
+package wcu
+
+import (
+	"archive/zip"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+)
+
+const (
+	filesMax    = 5000
+	unpackedMax = 2 << 30
+	manifest    = "files.json" // written last into a version's folder: without it the version does not count
+)
+
+var reservedRE = regexp.MustCompile(`(?i)^(con|prn|aux|nul|conin\$|conout\$|clock\$|com[0-9¹²³]|lpt[0-9¹²³])(\..*)?$`)
+
+func reserved(name string) bool { return reservedRE.MatchString(name) }
+
+// safeName: a plain relative path that means the same file to Windows as it does to us.
+func safeName(name string) bool {
+	if name == "" || len(name) > 200 || !fs.ValidPath(name) || strings.ContainsAny(name, "\\:*?\"<>|") {
+		return false
+	}
+	for _, part := range strings.Split(name, "/") {
+		if strings.TrimRight(part, " .") != part || strings.HasPrefix(part, " ") || reserved(part) || part == "" {
+			return false
+		}
+	}
+	for _, r := range name {
+		if r < ' ' || r > '~' { // our own files have plain names; nothing here can be mistaken for something else
+			return false
+		}
+	}
+	return true
+}
+
+type fileInfo struct {
+	Size   int64  `json:"size"`
+	SHA256 string `json:"sha256"`
+}
+
+type contents struct {
+	Version string              `json:"version"`
+	Files   map[string]fileInfo `json:"files"`
+}
+
+// CheckZip refuses an archive with anything in it that is not an ordinary file with a safe name.
+func CheckZip(r io.ReaderAt, size int64) (*zip.Reader, uint64, error) {
+	z, err := zip.NewReader(r, size)
+	if err != nil {
+		return nil, 0, Error("package_damaged")
+	}
+	seen, total := map[string]bool{}, uint64(0)
+	for _, f := range z.File {
+		low := strings.ToLower(f.Name)
+		if !safeName(f.Name) || !f.Mode().IsRegular() || f.Flags&1 != 0 || seen[low] || low == manifest {
+			return nil, 0, Error("package_unsafe")
+		}
+		seen[low] = true
+		if f.UncompressedSize64 > unpackedMax || len(seen) > filesMax {
+			return nil, 0, Error("package_unsafe")
+		}
+		if total += f.UncompressedSize64; total > unpackedMax {
+			return nil, 0, Error("package_unsafe")
+		}
+	}
+	for low := range seen { // a file whose name is another file's folder
+		for dir := low; ; {
+			i := strings.LastIndexByte(dir, '/')
+			if i < 0 {
+				break
+			}
+			if dir = dir[:i]; seen[dir] {
+				return nil, 0, Error("package_unsafe")
+			}
+		}
+	}
+	for _, need := range []string{"wc.exe", "update.exe", "config.json"} {
+		if !seen[need] {
+			return nil, 0, Error("package_incomplete")
+		}
+	}
+	return z, total, nil
+}
+
+// unpack writes a checked archive into dir, which must not exist, every file flushed to the disk, the manifest last.
+func (s *Store) unpack(z *zip.Reader, version, dir string) error {
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		return Error("disk")
+	}
+	c := contents{Version: version, Files: map[string]fileInfo{}}
+	for _, f := range z.File {
+		s.step("unpack a file")
+		path := filepath.Join(dir, filepath.FromSlash(f.Name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			return Error("disk")
+		}
+		in, err := f.Open()
+		if err != nil {
+			return Error("package_damaged")
+		}
+		out, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err != nil {
+			in.Close()
+			return Error("disk")
+		}
+		h := sha256.New()
+		n, err := io.Copy(io.MultiWriter(out, h), io.LimitReader(in, int64(f.UncompressedSize64)+1))
+		in.Close()
+		serr, cerr := out.Sync(), out.Close()
+		if serr != nil || cerr != nil {
+			return Error("disk")
+		}
+		if err != nil || n != int64(f.UncompressedSize64) {
+			return Error("package_damaged")
+		}
+		c.Files[f.Name] = fileInfo{n, hex.EncodeToString(h.Sum(nil))}
+	}
+	data, err := json.Marshal(c)
+	if err != nil {
+		return err
+	}
+	return s.write(filepath.Join(dir, manifest), data)
+}
+
+// verify reads every file of a version again and compares it with its manifest.
+func (s *Store) verify(version string) error {
+	dir := s.version(version)
+	var c contents
+	data, err := os.ReadFile(filepath.Join(dir, manifest))
+	if err != nil || json.Unmarshal(data, &c) != nil || c.Version != version || len(c.Files) == 0 {
+		return Error("version_incomplete")
+	}
+	for name, want := range c.Files {
+		if !safeName(name) {
+			return Error("version_damaged")
+		}
+		f, err := os.Open(filepath.Join(dir, filepath.FromSlash(name)))
+		if err != nil {
+			return Error("version_damaged")
+		}
+		h := sha256.New()
+		n, err := io.Copy(h, f)
+		f.Close()
+		if err != nil || n != want.Size || hex.EncodeToString(h.Sum(nil)) != want.SHA256 {
+			return Error("version_damaged")
+		}
+	}
+	return nil
+}

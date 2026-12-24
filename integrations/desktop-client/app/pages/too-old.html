@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width">
+<title>This version is too old</title>
+<link rel="stylesheet" href="pages.css">
+</head>
+<body>
+<div class="logo"><img src="logo.svg" alt=""></div>
+<main>
+<p role="status">This version is too old. Update it to go on.</p>
+<p role="alert" data-when="failed" hidden>It did not work. Nothing was changed.</p>
+<div class="buttons" data-when="- working" hidden><button type="button" data-act="update_now" data-focus>Update now</button></div>
+<div class="buttons" data-when="failed" hidden><button type="button" data-act="retry" data-focus>Try again</button></div>
+</main>
+<script src="pages.js"></script>
+</body>
+</html>
