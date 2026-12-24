@@ -181,6 +181,7 @@ class Consent(unittest.TestCase):
 
     def test_only_a_real_click_answers_and_only_our_extension_reaches_the_gate(self):
         content = (EXTENSION / 'content.js').read_text(encoding='utf-8')
+        self.assertIn("button('yes', 'Allow', () => answer('accept')), button('no', 'Decline',", content)   # owner, 24 December 2026
         self.assertIn('e.isTrusted', content)
         self.assertIn("attachShadow({mode: 'closed'})", content)
         manifest = json.loads((EXTENSION / 'manifest.json').read_text(encoding='utf-8'))

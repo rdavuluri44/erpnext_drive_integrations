@@ -5,7 +5,7 @@ The VNC server (wayvnc) has no prompt of its own, so this small gate holds the s
 address (and nowhere else; a firewall rule also drops the port on every other interface). For each connection:
 
 1. It names who is asking (the connecting node's name and user, from the private network) and asks the person at the
-   thin client through the browser's consent prompt ("Support wants to see your screen: Accept / Decline"), over a
+   thin client through the browser's consent prompt ("Support wants to see your screen: Allow / Decline"), over a
    socket only the kiosk user can open (/run/thinclient/consent.sock).
 2. Declined, unanswered within consent_timeout_seconds, nobody at the screen to ask, or a session already running:
    refused, and the connection is closed.

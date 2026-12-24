@@ -334,9 +334,14 @@ class Discovery(unittest.TestCase):
             # a member's own device that calls itself a thin client: no tag, so not one of ours
             'k4': {'HostName': 'thinclient-1a2b3c', 'Online': True, 'TailscaleIPs': ['100.64.0.10']},
             'k5': {'HostName': 'thinclient-4d4d4d', 'Online': True, 'Tags': ['tag:phone'],
-                   'TailscaleIPs': ['100.64.0.11']}}}
+                   'TailscaleIPs': ['100.64.0.11']},
+            # P198: a Windows client an administrator approved is one of ours; one that only calls itself so is not
+            'k6': {'HostName': 'wc-0a1b2c3d', 'Online': True, 'Tags': ['tag:desktopclient'],
+                   'TailscaleIPs': ['100.64.0.12', 'fd7a:115c:a1e0::12']},
+            'k7': {'HostName': 'wc-ffffffff', 'Online': True, 'TailscaleIPs': ['100.64.0.13']}}}
         addresses, thin = ls.tailnet_peers(status)
-        self.assertEqual(thin, [{'name': 'pc-at-desk', 'address': '100.64.0.5'}])
+        self.assertEqual(thin, [{'name': 'pc-at-desk', 'address': '100.64.0.5'},
+                                {'name': 'wc-0a1b2c3d', 'address': '100.64.0.12'}])
         self.assertIn('100.64.0.9', addresses)
         core = self.core()
         core.tailnet, core.thin_clients = addresses, {p['address'] for p in thin}
@@ -344,6 +349,13 @@ class Discovery(unittest.TestCase):
         core.note_peer(ls.clean_info(fake), '100.64.0.10', 'private-network')
         row = core.peer_list()[0]
         self.assertEqual((row['verified'], row['full_name']), (False, ''), 'a name it gives itself proves nothing')
+        for address, want in (('100.64.0.12', (True, 'Asha Rao')), ('100.64.0.13', (False, ''))):
+            core = self.core()
+            core.tailnet, core.thin_clients = addresses, {p['address'] for p in thin}
+            core.note_peer(ls.clean_info({'alias': 'LS_asha', 'fingerprint': 'a' * 64, 'fullName': 'Asha Rao'}), address,
+                           'private-network')
+            row = core.peer_list()[0]
+            self.assertEqual((row['verified'], row['full_name']), want, address)
 
     def test_a_multicast_source_is_never_the_private_network(self):
         core = self.core()

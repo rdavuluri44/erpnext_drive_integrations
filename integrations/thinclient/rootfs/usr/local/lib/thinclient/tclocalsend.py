@@ -53,7 +53,9 @@ CONNECTION_SECONDS = 30         # a connection that sends nothing for this long 
 DATAGRAM_WORKERS = 4            # threads that handle multicast messages; the rest wait in a queue
 DATAGRAM_QUEUE = 64             # multicast messages waiting; more are dropped
 MEMORY_BUDGET = 160 * 1024 * 1024   # file bytes in memory at once (incoming, held, going out); the unit has 400 MB
-THIN_CLIENT_TAG = 'tag:thinclient'  # given only by an administrator's approval on the private network's server
+# Our own devices: thin clients and, since P198, Windows clients, which run the same LocalSend. Only an administrator's
+# approval on the private network's server gives either tag.
+OUR_TAGS = ('tag:thinclient', 'tag:desktopclient')
 SEND_ANSWER_SECONDS = 120       # how long the other device's person may take to answer
 SENDS_MAX = 3                   # transfers going out at once
 BODY_MAX = 256 * 1024           # a protocol JSON body
@@ -255,9 +257,9 @@ def in_tailnet(address):
 
 
 def tailnet_peers(status):
-    """From `tailscale status --json`: every peer's addresses, and the online thin clients to ask. A thin client is a
-    peer with the tag tag:thinclient, which only an administrator's approval gives (the private network's server
-    sets it; a device cannot give itself a tag). The name a device reports for itself proves nothing."""
+    """From `tailscale status --json`: every peer's addresses, and the online thin clients to ask, Windows clients (P198)
+    among them. Each is a peer with one of OUR_TAGS, which only an administrator's approval gives (the private network's
+    server sets it; a device cannot give itself a tag). The name a device reports for itself proves nothing."""
     addresses, thin = set(), []
     peers = (status or {}).get('Peer') or {}
     for peer in peers.values() if isinstance(peers, dict) else ():
@@ -268,7 +270,7 @@ def tailnet_peers(status):
         host = peer.get('HostName') or ''
         v4 = [ip for ip in ips if ':' not in ip]
         tags = peer.get('Tags') or []
-        if peer.get('Online') and isinstance(tags, list) and THIN_CLIENT_TAG in tags and v4:
+        if peer.get('Online') and isinstance(tags, list) and any(t in tags for t in OUR_TAGS) and v4:
             thin.append({'name': host, 'address': v4[0]})
     return addresses, thin
 
