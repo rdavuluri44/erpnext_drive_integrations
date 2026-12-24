@@ -287,7 +287,7 @@ def probe_tailnet(core):
     status = tailnet_status()
     addresses, thin = ls.tailnet_peers(status)
     core.tailnet = addresses
-    core.thin_clients = {p['address'] for p in thin}
+    core.thin_clients = {p['address'] for p in thin if p['thin_client']}
     own = read_text(os.path.join(RUN, 'tailnet-ip'))
     for peer in thin[:200]:
         if peer['address'] == own or not core.active():
@@ -390,7 +390,7 @@ def tick(core, profile, state, reporter):
                 pass
     elif core.settings.get('peers') == 'organization' and now - state['probe'] >= ls.PROBE_SECONDS:
         addresses, thin = ls.tailnet_peers(tailnet_status())
-        core.tailnet, core.thin_clients = addresses, {p['address'] for p in thin}
+        core.tailnet, core.thin_clients = addresses, {p['address'] for p in thin if p['thin_client']}
         state['probe'] = now
     core.refresh.clear()
 

@@ -1183,7 +1183,7 @@ open protocol, version 2 (no LocalSend code is copied): `thinclient-localsend` (
 
 - **While a person is signed in** (a Work session, from `thinclient-profile-ctl`), the thin client is `LS_<sign-in name
   up to "@">`: it announces itself by multicast (224.0.0.167:53317), answers LocalSend's HTTPS API on TCP 53317, and
-  asks the private network's other thin clients (peers tagged `tag:thinclient`, and Windows clients, `tag:desktopclient`, P198, in `tailscale status --json`) every 2 minutes,
+  asks the private network's other thin clients (peers tagged `tag:thinclient`, and Windows clients, `tag:desktopclient`, P198, which are listed but never verified, in `tailscale status --json`) every 2 minutes,
   since multicast does not cross the private network. Nobody signed in, a Personal session, or both switches off:
   silent, refusing, port closed.
 - **Receiving:** the Desk asks the person Accept or Decline (60 s); only then are the bytes taken, into memory only,

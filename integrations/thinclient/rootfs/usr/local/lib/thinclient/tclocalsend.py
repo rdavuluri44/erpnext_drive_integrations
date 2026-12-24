@@ -53,9 +53,10 @@ CONNECTION_SECONDS = 30         # a connection that sends nothing for this long 
 DATAGRAM_WORKERS = 4            # threads that handle multicast messages; the rest wait in a queue
 DATAGRAM_QUEUE = 64             # multicast messages waiting; more are dropped
 MEMORY_BUDGET = 160 * 1024 * 1024   # file bytes in memory at once (incoming, held, going out); the unit has 400 MB
-# Our own devices: thin clients and, since P198, Windows clients, which run the same LocalSend. Only an administrator's
-# approval on the private network's server gives either tag.
-OUR_TAGS = ('tag:thinclient', 'tag:desktopclient')
+# Only an administrator's approval on the private network's server gives either tag. A Windows client (P198) is found and
+# listed like a thin client, but never verified: on a PC any program of its user can speak for the app and claim any name.
+THIN_CLIENT_TAG = 'tag:thinclient'
+WINDOWS_CLIENT_TAG = 'tag:desktopclient'
 SEND_ANSWER_SECONDS = 120       # how long the other device's person may take to answer
 SENDS_MAX = 3                   # transfers going out at once
 BODY_MAX = 256 * 1024           # a protocol JSON body
@@ -257,9 +258,9 @@ def in_tailnet(address):
 
 
 def tailnet_peers(status):
-    """From `tailscale status --json`: every peer's addresses, and the online thin clients to ask, Windows clients (P198)
-    among them. Each is a peer with one of OUR_TAGS, which only an administrator's approval gives (the private network's
-    server sets it; a device cannot give itself a tag). The name a device reports for itself proves nothing."""
+    """From `tailscale status --json`: every peer's addresses, and the online devices to ask: thin clients and Windows
+    clients (P198), by the tag only an administrator's approval gives (the private network's server sets it; a device
+    cannot give itself a tag). `thin_client` says which may be verified: a thin client, never a Windows client. The name a device reports for itself proves nothing."""
     addresses, thin = set(), []
     peers = (status or {}).get('Peer') or {}
     for peer in peers.values() if isinstance(peers, dict) else ():
@@ -270,8 +271,9 @@ def tailnet_peers(status):
         host = peer.get('HostName') or ''
         v4 = [ip for ip in ips if ':' not in ip]
         tags = peer.get('Tags') or []
-        if peer.get('Online') and isinstance(tags, list) and any(t in tags for t in OUR_TAGS) and v4:
-            thin.append({'name': host, 'address': v4[0]})
+        if peer.get('Online') and isinstance(tags, list) and v4 and (THIN_CLIENT_TAG in tags or WINDOWS_CLIENT_TAG in tags):
+            thin.append({'name': host, 'address': v4[0],
+                         'thin_client': THIN_CLIENT_TAG in tags and WINDOWS_CLIENT_TAG not in tags})
     return addresses, thin
 
 
@@ -547,7 +549,8 @@ class Core:
 
     def verified(self, address):
         """One of our thin clients, reached over the private network: its address is a thin client's in the private
-        network's peer list (owner, 20 December 2026: a green tick only for a colleague on one of our thin clients)."""
+        network's peer list (owner, 20 December 2026: a green tick only for a colleague on one of our thin clients).
+        Never a Windows client (P198): it is listed, unverified and without the full name it claims."""
         return in_tailnet(address) and address in self.thin_clients
 
     def private_caller(self, address):
