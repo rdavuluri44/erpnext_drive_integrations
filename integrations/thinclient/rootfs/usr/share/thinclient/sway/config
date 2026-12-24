@@ -124,8 +124,9 @@ exec /usr/local/sbin/thinclient-desk show-label
 # Owner, 22 December 2026 (Table 3 of the next thin-client update, option B): on a PC that runs one desk directly, a
 # second monitor shows "This PC can run one desk only." over the whole monitor. This bar starts on no monitor (the
 # output named here never exists); thinclient-host onedesk-watch adds every monitor but the Desk's to it at run time
-# and shows it ("mode overlay": over the screen, taking no room and no input). On a host, in a desk VM and at an install
-# or other special start the watcher ends at once and the bar stays on no monitor.
+# and shows it ("mode overlay": over the screen, taking no room and no input). On a host, in a desk VM, next to Windows
+# (the desktop option: nothing is shown there, screens table of 24 December 2026) and at an install or other special
+# start the watcher ends at once and the bar stays on no monitor.
 bar {
   id onedesk
   output thinclient-no-output

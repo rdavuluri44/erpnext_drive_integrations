@@ -2713,7 +2713,9 @@ user-menu button.
   monitor shows **"This PC already runs all the desks it can."** (`tchost.TEXT_ALL_DESKS`).
 - **A PC that runs one desk directly** (no virtualization, under 4 cores, under 8 GB, graphics for one monitor, a stick
   start, or `host.enabled: false`): a second monitor shows **"This PC can run one desk only."** (`tchost.TEXT_ONE_DESK`).
-  The person does nothing (unplug the monitor, or ask IT). Memory added later and a restart: no text, desk 2 starts.
+  The person does nothing (unplug the monitor, or ask IT). **Next to Windows** (the desktop option) the PC also runs
+  one desk, but its other monitors show nothing (screens table of 24 December 2026: "runs one desk; ... nothing is
+  shown"; `tchost.onedesk_wanted`). Memory added later and a restart: no text, desk 2 starts.
 - **16 GB and up:** desk 2 as before. The PC may start with one monitor; desk 2 starts when a monitor is plugged into
   any free port, asks for its keyboard on its own monitor ("Desk 2: press any key on the keyboard for this screen.",
   the agreed text of 18 December 2026) and shows its own sign-in page; desk 1 is not touched.
@@ -4240,6 +4242,7 @@ the `TEXT_PENDING_OWNER` markers of 21 December 2026 (none is left).
 | Windows installer (Tables 1, 2) | shrinking fails | "It did not work. Nothing was changed." + "Run install.cmd again, or tell IT." | run again, or tell IT |
 | Second monitor (Table 3) | 8 to 15 GB, the PC otherwise runs desks | "A second desk needs 16 GB of memory in this PC. Ask IT." | unplug the monitor, or ask IT |
 | Second monitor (Table 3) | the PC cannot run desks at all | "This PC can run one desk only." | nothing |
+| Second monitor (Table 3) | next to Windows (24 December 2026) | no text | nothing |
 | Second monitor (Table 3) | the PC already runs its most desks | "This PC already runs all the desks it can." | nothing |
 | Second desk (Table 4) | unchanged, agreed 17 to 19 December 2026 | "Desk 2: press any key on the keyboard for this screen.", "Then this desk shows its approval code.", "Desk 2: plug in a keyboard and mouse for this screen.", "Desk 2 is starting…", "Desk 2 could not start. The other desks keep working. Restart the PC, or tell IT." | as before |
 | Sign-in page (Table 8) | a part fails to load the first time | nothing: the page reloads itself once | wait |

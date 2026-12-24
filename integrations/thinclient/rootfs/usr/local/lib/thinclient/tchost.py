@@ -168,7 +168,8 @@ TEXT_NO_SECOND_DESK = 'A second desk needs {gb} GB of memory in this PC. Ask IT.
 # On a host that already runs its most desks (host.desks_max, or as many monitors as its graphics drive), the same bar:
 TEXT_ALL_DESKS = 'This PC already runs all the desks it can.'
 # On a PC that runs one desk directly (native: virtualization off, too few cores, too little memory, graphics for one
-# monitor, a stick start, host.enabled off), on every monitor but the Desk's (the kiosk's "onedesk" bar, onedesk_plan):
+# monitor, a stick start, host.enabled off), on every monitor but the Desk's (the kiosk's "onedesk" bar, onedesk_plan).
+# Not next to Windows: there the other monitors show nothing (screens table of 24 December 2026).
 TEXT_ONE_DESK = 'This PC can run one desk only.'
 SPARE_MEMORY, SPARE_FULL = 'memory', 'full'   # why a host's monitor port has no desk (the spare bar's argument)
 HINT_LINE_GAP = 1.5           # the hint's line sits this many line heights below the prompt's
@@ -985,9 +986,11 @@ ONEDESK_SECONDS = 2.0          # how often the kiosk's outputs are looked at
 
 def onedesk_wanted(info, line):
     """True when this start runs the thin client directly on the PC (not a host, not a desk VM, not an install, remove,
-    erase, reset or new-stick start): a monitor other than the Desk's then shows TEXT_ONE_DESK. info: the mode file."""
+    erase, reset or new-stick start) on its own: a monitor other than the Desk's then shows TEXT_ONE_DESK. info: the mode
+    file. Next to Windows (the desktop option, tc_route=desktop) it runs one desk and shows nothing on the other monitors
+    (screens table of the next update, 24 December 2026: "runs one desk; ... nothing is shown")."""
     return (info.get('mode', NATIVE) != HOST and cmdline_value(line, 'tc_desk') is None
-            and cmdline_value(line, 'tc_mode') is None)
+            and cmdline_value(line, 'tc_mode') is None and cmdline_value(line, 'tc_route') != 'desktop')
 
 
 def onedesk_plan(sway_outputs, workspaces, added=()):
