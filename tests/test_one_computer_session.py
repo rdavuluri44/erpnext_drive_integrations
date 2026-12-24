@@ -68,8 +68,8 @@ class Rule(gates.Site):
 
     def live(self, user='pm@x', site='site1'):
         with sso.registry() as db:
-            return sorted((row['hash'][:0] + (row['device'] or 'none')) for row in db.execute(
-                'SELECT s.hash, s.device FROM sessions s JOIN browsers b ON b.id=s.browser '
+            return sorted((row['device'] or 'none') for row in db.execute(
+                'SELECT s.device FROM sessions s JOIN browsers b ON b.id=s.browser '
                 'WHERE s.user=? AND s.site=? AND b.revoked=0', (user, site)).fetchall())
 
     def ended(self, raw):
