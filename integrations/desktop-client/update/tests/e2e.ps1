@@ -30,6 +30,8 @@ function Updater($version, $word) {   # the updater has no console window: its a
 Push-Location $update
 $env:CGO_ENABLED = '0'
 foreach ($n in 'testserver', 'pack') { go build -o "$work\$n.exe" "./cmd/$n"; if ($LASTEXITCODE) { throw $n } }
+go build -trimpath -ldflags '-s -w -H=windowsgui' -o "$work\update.exe" ./cmd/update; if ($LASTEXITCODE) { throw 'update' }
+go build -tags standin -ldflags '-H=windowsgui' -o "$work\node.exe" ./cmd/standin; if ($LASTEXITCODE) { throw 'node' }
 foreach ($n in 'app', 'bad') {
   New-Item -ItemType Directory "$work\$n" | Out-Null
   go build -ldflags '-H=windowsgui' -o "$work\$n\wc.exe" ./cmd/standin; if ($LASTEXITCODE) { throw 'standin' }
@@ -43,11 +45,14 @@ $server = Start-Process "$work\testserver.exe" $pub, "$work\server.cer", 18443 -
 Await 'the server is there' { Test-Path "$work\server.cer" } | Out-Host
 Import-Certificate "$work\server.cer" -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
 $public = (& "$work\pack.exe" keygen --out "$work\keys") -replace '.*"([^"]+)"$', '$1'
-@{ product = $product; name = $name; publisher = 'Test'; update_url = 'https://localhost:18443/updates.list'; update_key = $public } |
+@{ product = $product; name = $name; publisher = 'Test'; update_url = 'https://localhost:18443/updates.list'; update_key = $public
+  desk = 'https://erp.example.com/app'; approval_url = 'https://erp.example.com/api/method/x.y'; hosts = @('erp.example.com:443=100.64.0.1:443') } |
   ConvertTo-Json | Set-Content "$work\config.json"
-[IO.File]::WriteAllText("$work\node.exe", 'a stand-in for the node')
-function Release($version, $app = 'app', $more = @{}) {
-  & "$update\build.ps1" -App "$work\$app" -Config "$work\config.json" -Version $version -Out $pub -Node "$work\node.exe" -Key "$work\keys\wc-update.pem" @more
+function Release($version, $app = 'app', $more = @()) {
+  & "$work\pack.exe" build --app "$work\$app" --pages "$update\..\app\pages" --node "$work\node.exe" --node-tags standin --update "$work\update.exe" --config "$work\config.json" --version $version --icons "$update\..\..\..\branding\unformat" --out $pub
+  if ($LASTEXITCODE) { throw 'build' }
+  & "$work\pack.exe" sign --package "$pub\wc-$version.zip" --key "$work\keys\wc-update.pem" --out $pub @more
+  if ($LASTEXITCODE) { throw 'sign' }
 }
 try {
   Release '1.0.0'
@@ -88,7 +93,7 @@ try {
   Add-Content "$pub\updates.list" ' '
   Updater '1.1.0' 'check'; Check 'a changed list is refused' ($answer.code -eq 'list_signature')
 
-  Release '1.3.0' 'app' @{ TooOldAfter = '2020-01-31' }
+  Release '1.3.0' 'app' @('--too-old-after', '2020-01-31')
   Updater '1.1.0' 'check'
   Check 'too-old.json names the day' ((Get-Content "$root\too-old.json" -Raw | ConvertFrom-Json).after -eq '2020-01-31')
   Apps | Stop-Process -Force

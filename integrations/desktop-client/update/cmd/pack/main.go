@@ -1,7 +1,7 @@
 // Puts a release of the Windows client together (P198). Runs on Windows, on the operator's computer or on a build machine:
 //
 //	pack keygen --out DIR                 a new signing key, outside every repository; prints the public half
-//	pack build  --app DIR --pages DIR --node FILE --update FILE --config FILE --version 1.2.3 --out DIR
+//	pack build  --app DIR --pages DIR --node FILE --node-tags TAGS --update FILE --config FILE --version 1.2.3 --out DIR
 //	            [--logo FILE] [--icons DIR]   -> DIR\wc-1.2.3.zip
 //	pack sign   --package ZIP --key FILE --out DIR [--expires-days 60] [--too-old-after 2027-01-31] [--serial N]
 //	                                      -> DIR\updates.list and DIR\setup-1.2.3.exe
@@ -149,13 +149,14 @@ func build(f *flag.FlagSet, args []string) error {
 	app := f.String("app", "", "the app's package folder (wc.exe, wc.dll, CEF's files)")
 	pages := f.String("pages", "", "app/pages")
 	node := f.String("node", "", "wc-node.exe")
+	nodeTags := f.String("node-tags", "", "the build tags wc-node.exe must have")
 	update := f.String("update", "", "update.exe")
 	config := f.String("config", "", "the deployment's config.json, from its private profile")
 	version := f.String("version", "", "like 1.2.3")
 	out := f.String("out", "", "folder for the result")
 	logo := f.String("logo", "", "the deployment's logo.svg (else the one in pages)")
 	icons := f.String("icons", "", "folder with favicon-16/32/48/192.png for the programs' icon")
-	if err := need(f, args, "app", "pages", "node", "update", "config", "version", "out"); err != nil {
+	if err := need(f, args, "app", "pages", "node", "node-tags", "update", "config", "version", "out"); err != nil {
 		return err
 	}
 	if !wcu.GoodVersion(*version) {
@@ -168,6 +169,9 @@ func build(f *flag.FlagSet, args []string) error {
 	c, err := wcu.ParseConfig(settings)
 	if err != nil {
 		return err // a code, never a value
+	}
+	if err := errors.Join(checkNetwork(settings), checkNode(*node, *nodeTags)); err != nil {
+		return err
 	}
 	// name in the package -> file, or bytes
 	files, texts := map[string]string{}, map[string][]byte{"config.json": settings}
@@ -324,6 +328,9 @@ func sign(f *flag.FlagSet, args []string) error {
 	}
 	c, err := wcu.ParseConfig(settings)
 	if err != nil {
+		return err
+	}
+	if err := checkNetwork(settings); err != nil {
 		return err
 	}
 	private, err := readKey(*keyFile)
