@@ -22,6 +22,8 @@ import (
 //	versions\1.2.3\    a whole version, never written to again; its files.json comes last
 //	state.json         the newest list's serial, and the versions that did not come up
 //	update-ready.json  a checked version waits for a restart (for the app)
+//	waiting.list       the signed list that offered it: read again before the switch
+//	update-status.json what runs, when the last good check was, and why the last one failed (for the app and the Desk)
 //	too-old.json       from which date the running version stops (for the app)
 //	download\          the package being fetched
 //	data\              the app's and the node's own files
@@ -70,6 +72,8 @@ const (
 	pointerIn  = "current.json"
 	stateIn    = "state.json"
 	readyIn    = "update-ready.json"
+	offerIn    = "waiting.list"
+	statusIn   = "update-status.json"
 	tooOldIn   = "too-old.json"
 	downloadIn = "download"
 	partMark   = ".part-"
@@ -222,7 +226,7 @@ func (s *Store) stage(file io.ReaderAt, l List, c Config) error {
 	if err != nil {
 		return err
 	}
-	if s.verify(l.Version) == nil {
+	if s.verify(l.Version, l.Package.SHA256) == nil {
 		return nil // an earlier try had finished this part
 	}
 	if s.Host.Free(s.Root) < total+100<<20 {
@@ -233,7 +237,7 @@ func (s *Store) stage(file io.ReaderAt, l List, c Config) error {
 		return Error("disk")
 	}
 	part := dir + partMark + mark()
-	if err := s.unpack(z, l.Version, part); err != nil {
+	if err := s.unpack(z, l.Version, l.Package.SHA256, part); err != nil {
 		os.RemoveAll(part)
 		return err
 	}
@@ -242,13 +246,15 @@ func (s *Store) stage(file io.ReaderAt, l List, c Config) error {
 		var in Config
 		if in, err = ParseConfig(data); err == nil && in.Product != c.Product {
 			err = Error("package_product")
+		} else if err == nil && in.Channel != c.Channel { // a trial never comes to a PC of a release, whoever signed it
+			err = Error("package_channel")
 		}
 	}
 	if err != nil {
 		os.RemoveAll(part)
 		return err
 	}
-	if _, err := os.Stat(dir); err == nil { // a damaged copy of the same version
+	if _, err := os.Stat(dir); err == nil { // a damaged copy of the same version, or one from another package
 		if s.Host.Running(dir) > 0 {
 			s.Host.Stop(dir, 0)
 		}
@@ -267,9 +273,10 @@ func (s *Store) stage(file io.ReaderAt, l List, c Config) error {
 	return nil
 }
 
-// switchTo makes a staged version the current one. Every file of it is read again first.
-func (s *Store) switchTo(v string) error {
-	if err := s.verify(v); err != nil {
+// switchTo makes a staged version the current one. Every file of it is read again first; sum is the package's SHA-256
+// in the signed list.
+func (s *Store) switchTo(v, sum string) error {
+	if err := s.verify(v, sum); err != nil {
 		return err
 	}
 	old, had := s.pointer()
@@ -340,7 +347,11 @@ func (s *Store) clean(keepPackage string) {
 		return
 	}
 	var r ready
-	s.readJSON(readyIn, &r)
+	if !s.readJSON(readyIn, &r) {
+		if _, err := os.Stat(s.path(offerIn)); err == nil {
+			s.removeFile(offerIn)
+		}
+	}
 	entries, _ := os.ReadDir(s.path("versions"))
 	for _, e := range entries {
 		v, dir := e.Name(), filepath.Join(s.path("versions"), e.Name())

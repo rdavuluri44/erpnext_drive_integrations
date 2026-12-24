@@ -223,6 +223,13 @@ func (w *world) starts() string {
 	return strings.Join(strings.Split(strings.TrimSpace(string(data)), "\n"), ",")
 }
 
+func (w *world) whole(v string) bool {
+	c, _ := w.store.contents(v)
+	return w.store.verify(v, c.Package) == nil
+}
+
+func (w *world) status() (st Status) { w.store.readJSON(statusIn, &st); return st }
+
 func (w *world) current() pointer { p, _ := w.store.pointer(); return p }
 
 func (w *world) registered(v string) bool {

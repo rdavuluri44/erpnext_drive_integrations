@@ -57,6 +57,9 @@ type Config struct {
 	SpareKey  string `json:"update_key_spare"` // optional; its private half is kept apart, for the day the first is lost
 }
 
+// TrialChannel is the channel of trial builds and of nothing else: "pack" gives it, and refuses it for a release.
+const TrialChannel = "trial"
+
 var (
 	versionRE = regexp.MustCompile(`^(0|[1-9]\d{0,4})(\.(0|[1-9]\d{0,4})){1,3}$`)
 	productRE = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,38}[A-Za-z0-9])$`)

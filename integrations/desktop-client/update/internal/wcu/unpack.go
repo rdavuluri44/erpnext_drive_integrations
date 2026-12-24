@@ -48,6 +48,7 @@ type fileInfo struct {
 
 type contents struct {
 	Version string              `json:"version"`
+	Package string              `json:"package"` // the SHA-256 of the signed package it was unpacked from
 	Files   map[string]fileInfo `json:"files"`
 }
 
@@ -91,11 +92,11 @@ func CheckZip(r io.ReaderAt, size int64) (*zip.Reader, uint64, error) {
 }
 
 // unpack writes a checked archive into dir, which must not exist, every file flushed to the disk, the manifest last.
-func (s *Store) unpack(z *zip.Reader, version, dir string) error {
+func (s *Store) unpack(z *zip.Reader, version, sum, dir string) error {
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		return Error("disk")
 	}
-	c := contents{Version: version, Files: map[string]fileInfo{}}
+	c := contents{Version: version, Package: sum, Files: map[string]fileInfo{}}
 	for _, f := range z.File {
 		s.step("unpack a file")
 		path := filepath.Join(dir, filepath.FromSlash(f.Name))
@@ -130,13 +131,27 @@ func (s *Store) unpack(z *zip.Reader, version, dir string) error {
 	return s.write(filepath.Join(dir, manifest), data)
 }
 
-// verify reads every file of a version again and compares it with its manifest.
-func (s *Store) verify(version string) error {
+// from tells whether a version's folder is whole and came out of the package with this SHA-256 (from a signed list).
+func (s *Store) from(version, sum string) bool {
+	c, ok := s.contents(version)
+	return ok && s.usable(version) && sum != "" && c.Package == sum
+}
+
+func (s *Store) contents(version string) (c contents, ok bool) {
+	data, err := os.ReadFile(filepath.Join(s.version(version), manifest))
+	return c, err == nil && json.Unmarshal(data, &c) == nil && c.Version == version && len(c.Files) > 0
+}
+
+// verify reads every file of a version again and compares it with its manifest, and the manifest's package with the
+// one that the signed list names: a folder is not trusted because it agrees with itself.
+func (s *Store) verify(version, sum string) error {
 	dir := s.version(version)
-	var c contents
-	data, err := os.ReadFile(filepath.Join(dir, manifest))
-	if err != nil || json.Unmarshal(data, &c) != nil || c.Version != version || len(c.Files) == 0 {
+	c, ok := s.contents(version)
+	if !ok {
 		return Error("version_incomplete")
+	}
+	if sum == "" || c.Package != sum {
+		return Error("version_unsigned")
 	}
 	for name, want := range c.Files {
 		if !safeName(name) {
