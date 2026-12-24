@@ -76,7 +76,12 @@ class PageSide : public CefApp, public CefRenderProcessHandler {
   CefRefPtr<CefRenderProcessHandler> GetRenderProcessHandler() override { return this; }
 
   void OnBrowserCreated(CefRefPtr<CefBrowser> browser, CefRefPtr<CefDictionaryValue> extra) override {
-    if (extra && extra->HasKey("role")) pages_[browser->GetIdentifier()] = {extra->GetString("role"), extra->GetString("origin"), extra->GetString("version"), {}};
+    // It may come again for the same number, after its page has opened: what is open stays.
+    if (!extra || !extra->HasKey("role")) return;
+    auto& page = pages_[browser->GetIdentifier()];
+    page.role = extra->GetString("role");
+    page.origin = extra->GetString("origin");
+    page.version = extra->GetString("version");
   }
   // Nothing at OnBrowserDestroyed: it comes for a page that is gone, under the number of the one that took its place.
 

@@ -66,6 +66,7 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefRequestHan
     GetClientRect(popup->host, &r);
     info.SetAsChild(popup->host, CefRect(0, 0, r.right, r.bottom));
     info.runtime_style = CEF_RUNTIME_STYLE_CHROME;
+    info.ex_style = WS_EX_NOACTIVATE;
     settings.chrome_status_bubble = STATE_DISABLED;
     client = new Client(popup);
     extra = CefDictionaryValue::Create();   // nothing of the Desk's goes with it

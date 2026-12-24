@@ -276,7 +276,11 @@ def files(wc):
     at = len(log())
     check("Show in folder shows it", wc.press_button("Show in folder") and until(lambda: any(win.class_of(h) == "CabinetWClass" for h in win.windows())))
     check("and the strip goes, not the window", until(lambda: not win.named(wc.window, "Show in folder"), 5) and not wc.away())
-    subprocess.run([program / "wc.exe"], timeout=30)
+    for h in win.windows():
+        if win.class_of(h) == "CabinetWClass":
+            win.user32.PostMessageW(h, 0x10, 0, 0)
+    time.sleep(1)
+    win.click(500, 10)      # on our strip
     # A kind of file that only this check knows, with a program that notes what it was given.
     opened, note = work / "opened.txt", work / "note.py"
     note.write_text(f"import sys; open({str(opened)!r}, 'w').write(sys.argv[1])", "utf-8")

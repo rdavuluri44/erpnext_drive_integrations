@@ -276,6 +276,7 @@ void App::Browse(View& view, const std::string& address) {
   CefWindowInfo info;
   info.SetAsChild(view.host, CefRect(0, 0, r.right, r.bottom));
   info.runtime_style = CEF_RUNTIME_STYLE_CHROME;
+  info.ex_style = WS_EX_NOACTIVATE;     // it would take the keyboard, even while we are put away; Created gives it when it is due
   CefBrowserSettings settings;
   settings.chrome_status_bubble = STATE_DISABLED;
   auto extra = CefDictionaryValue::Create();
