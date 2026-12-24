@@ -48,7 +48,7 @@ try {
   $settings.sign_in_site = 'https://sso.example.com'
   $settings | ConvertTo-Json | Set-Content "$work\config.json"
   $refused = $false
-  try { & "$update\build.ps1" -App "$work\app" -Config "$work\config.json" -Version 1.0.1 -Out "$work\out" -Node "$work\pack.exe" } catch { $refused = $true }
+  try { & "$update\build.ps1" -App "$work\app" -Config "$work\config.json" -Version 1.0.1 -Out "$work\out" -Node $node } catch { $refused = $true }
   if (-not $refused -or (Test-Path "$work\out\wc-1.0.1.zip")) { throw 'a sign_in_site outside hosts was taken' }
   $settings.sign_in_site = 'https://erp.example.com'
   $settings | ConvertTo-Json | Set-Content "$work\config.json"
