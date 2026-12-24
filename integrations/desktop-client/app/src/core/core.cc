@@ -116,8 +116,8 @@ std::string Config::DeskOrigin() const { auto a = ParseAddress(desk); return a ?
 std::vector<std::string> Config::HostNames() const {
   std::vector<std::string> names;
   for (auto& h : hosts) {
-    auto name = Lower(std::string_view(h).substr(0, h.find(':')));
-    if (std::find(names.begin(), names.end(), name) == names.end()) names.push_back(name);
+    auto host = Lower(std::string_view(h).substr(0, h.find(':')));
+    if (std::find(names.begin(), names.end(), host) == names.end()) names.push_back(host);
   }
   return names;
 }

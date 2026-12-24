@@ -7,8 +7,7 @@
 #include "include/cef_command_ids.h"
 #include "include/cef_cookie.h"
 #include "include/cef_scheme.h"
-#include "include/wrapper/cef_closure_task.h"
-#include "include/wrapper/cef_helpers.h"
+#include "include/cef_task.h"
 
 namespace wc {
 namespace {
@@ -16,6 +15,16 @@ namespace {
 class Done : public CefCompletionCallback {
   void OnComplete() override {}
   IMPLEMENT_REFCOUNTING(Done);
+};
+
+class Act : public CefTask {
+ public:
+  explicit Act(std::function<void()> act) : act_(std::move(act)) {}
+  void Execute() override { act_(); }
+
+ private:
+  std::function<void()> act_;
+  IMPLEMENT_REFCOUNTING(Act);
 };
 
 // The engine's own commands that may run, from a key or its menu. Every other one (new window, tab, history, downloads,
@@ -46,7 +55,7 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefRequestHan
 
   // ---- windows ----
 
-  bool OnBeforePopup(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, int popup_id, const CefString& url, const CefString&, WindowOpenDisposition, bool gesture,
+  bool OnBeforePopup(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, int popup_id, const CefString& url, const CefString&, cef_window_open_disposition_t, bool gesture,
                      const CefPopupFeatures& features, CefWindowInfo& info, CefRefPtr<CefClient>& client, CefBrowserSettings& settings,
                      CefRefPtr<CefDictionaryValue>& extra, bool*) override {
     std::string address = url.ToString();
@@ -78,7 +87,7 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefRequestHan
       return address != "about:blank" && !(frame->IsMain() && address.starts_with(std::string(kPagesOrigin) + "/"));
     return !App::Get()->MayGo({address, !frame->IsMain(), gesture, redirect}, frame->IsMain() ? "page" : "frame");
   }
-  bool OnOpenURLFromTab(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, const CefString& url, WindowOpenDisposition, bool gesture) override {
+  bool OnOpenURLFromTab(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, const CefString& url, cef_window_open_disposition_t, bool gesture) override {
     std::string address = url.ToString();
     if (view_->role != View::kPage && view_->role != View::kBar && App::Get()->MayGo({address, false, gesture, false}, "new window")) App::Get()->OpenWindow(address);
     return true;
@@ -181,7 +190,7 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefRequestHan
     bool desk = ours && from->Origin() == config.DeskOrigin();
     // Copy and paste, several files after one click, and the Desk's calls to the node's helper on this PC.
     uint32_t allowed = (ours ? CEF_PERMISSION_TYPE_CLIPBOARD | CEF_PERMISSION_TYPE_MULTIPLE_DOWNLOADS : 0) |
-                       (desk ? CEF_PERMISSION_TYPE_LOOPBACK_NETWORK | CEF_PERMISSION_TYPE_LOCAL_NETWORK_ACCESS : 0);
+                       (desk ? CEF_PERMISSION_TYPE_LOOPBACK_NETWORK : 0);
     bool yes = asked && !(asked & ~allowed);
     if (!yes) Log("permission: refused, " + std::to_string(asked));
     callback->Continue(yes ? CEF_PERMISSION_RESULT_ACCEPT : CEF_PERMISSION_RESULT_DENY);
@@ -269,8 +278,8 @@ CefRefPtr<CefValue> Number(int v) { auto out = CefValue::Create(); out->SetInt(v
 CefRefPtr<CefClient> NewClient(std::shared_ptr<View> view) { return new Client(std::move(view)); }
 
 void OnWindowThread(std::function<void()> act, int wait_ms) {
-  auto task = base::BindOnce([](std::function<void()> f) { f(); }, std::move(act));
-  if (wait_ms) CefPostDelayedTask(TID_UI, std::move(task), wait_ms); else CefPostTask(TID_UI, std::move(task));
+  CefRefPtr<CefTask> task = new Act(std::move(act));
+  if (wait_ms) CefPostDelayedTask(TID_UI, task, wait_ms); else CefPostTask(TID_UI, task);
 }
 
 void SetPreferences(const Config& config) {
@@ -285,8 +294,7 @@ void SetPreferences(const Config& config) {
   for (auto type : {CEF_CONTENT_SETTING_TYPE_GEOLOCATION, CEF_CONTENT_SETTING_TYPE_NOTIFICATIONS, CEF_CONTENT_SETTING_TYPE_MEDIASTREAM_MIC, CEF_CONTENT_SETTING_TYPE_MEDIASTREAM_CAMERA})
     context->SetContentSetting("", "", type, CEF_CONTENT_SETTING_VALUE_BLOCK);
   if (auto desk = config.DeskOrigin(); !desk.empty())
-    for (auto type : {CEF_CONTENT_SETTING_TYPE_LOOPBACK_NETWORK, CEF_CONTENT_SETTING_TYPE_LOCAL_NETWORK_ACCESS})
-      context->SetContentSetting(desk, desk, type, CEF_CONTENT_SETTING_VALUE_ALLOW);
+    context->SetContentSetting(desk, desk, CEF_CONTENT_SETTING_TYPE_LOOPBACK_NETWORK, CEF_CONTENT_SETTING_VALUE_ALLOW);
 }
 
 void SetProxyScript(const std::string& script_address) {
