@@ -120,6 +120,11 @@
           "url": "https://github.com/cefsharp/CefSharp"
         },
         {
+          "name": ".NET",
+          "license": "MIT",
+          "url": "https://github.com/dotnet/runtime"
+        },
+        {
           "name": "Velopack",
           "license": "MIT",
           "url": "https://github.com/velopack/velopack"

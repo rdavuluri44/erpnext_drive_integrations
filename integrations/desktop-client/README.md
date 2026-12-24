@@ -10,10 +10,10 @@ its own, installed without administrator rights. macOS and Linux may follow as o
 
 ## Contents
 
-- `shell/`: the browser window, on CEF (step 0, being built).
-- `node/`: the private-network node (step 0, being built).
+- [`shell/`](shell/README.md): the browser window, on CEF (C#, a trial).
+- [`node/`](node/README.md): the private-network node, `wc-node.exe` (Go, a trial).
 
-Each part gets its own README with the commands to build and try it.
+Each part's README has the commands to build and try it.
 
 ## Requirements
 
@@ -27,15 +27,15 @@ Replace our name and logo before you ship it as your own product (`branding/`).
 
 ## Configuration
 
-None is final yet. No address, name or key of an installation belongs in this folder; they come from the deployment
+The trial's settings are in the two READMEs; none is final. No address, name or key of an installation belongs in this folder; they come from the deployment
 profile.
 
 ## Tests
 
 `tests/test_desktop_client.py` checks that no address or key is committed here and that WebView2 is not used. Each part
-adds its own tests.
+has its own tests, run by hand (`dotnet`, `go test`); CI does not run them yet.
 
 ## Licenses
 
-Our code: AGPL-3.0-or-later. Being evaluated: CEF and CefSharp (BSD-3-Clause), Velopack (MIT), Tailscale (BSD-3-Clause).
+Our code: AGPL-3.0-or-later. Being evaluated: CEF and CefSharp (BSD-3-Clause), .NET (MIT), Velopack (MIT), Tailscale (BSD-3-Clause).
 See `docs/open-source.md`.

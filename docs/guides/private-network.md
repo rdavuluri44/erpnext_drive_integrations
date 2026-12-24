@@ -100,6 +100,11 @@ and the settings-signing key (it stays on the production host, root-only).
   reaches `tag:buildvm` on port 22; the VM reaches nothing and the PC reaches nothing else. Decision log, "A build VM
   on the private network, reached only by a developer PC on SSH (P29)". How to add one: the
   [devices SOP](../sop/private-network-devices.md), "A build VM or a developer PC joins".
+- **The Windows client has its own tag** (owner, 24 December 2026, P198; a trial, not deployed): `tag:desktopclient`
+  reaches `tag:erp:443` and nothing else: never the thin clients' sign-in gate (so "thin client only" holds), a thin
+  client, another server or another Windows client. Each Windows user of a PC is a node of its own. Its keys are kept
+  on the PC, sealed by Windows for that user; a lost PC's node is removed here. See
+  [The Windows client](desktop-client.md).
 - **Keys are single-use, expiring and tagged** (6 December 2026): a leaked key is useless after minutes.
 - **The control server stays public** (owner, 7 December 2026, P191): a device enrols, renews and learns its peers
   through it. Everything else can close in stages, after the node release is in every phone.
@@ -112,11 +117,12 @@ and the settings-signing key (it stays on the production host, root-only).
   ephemeral devices expire after 30 minutes of silence; the policy comes from a file; the public relay list is used
   (no own relay yet); the sign-in client secret is read from a file and never written in the template. These are
   deployment settings, set by the operator; they are not admin-panel settings.
-- `integrations/headscale/policy.hujson`: the six tags (phone, thin client, server, admin, build VM, developer PC) and
+- `integrations/headscale/policy.hujson`: the tags (admin, phone, thin client, server, ERP, sign-in gate, Windows
+  client, build VM, developer PC, builder and admin builder) and
   the deny-by-default rules. Thin clients reach each other only on LocalSend's port 53317 (P326; owner, 20 December
   2026); see [LocalSend on thin clients](thin-client-localsend.md).
 - `tests/test_headscale_module.py`: the image is pinned, the port is bound to one address, the template holds no
-  secret, the policy is deny-by-default.
+  secret, the policy is deny-by-default, and the Windows client reaches the ERP only.
 
 ## 6. SOPs and related guides
 

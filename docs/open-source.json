@@ -452,7 +452,7 @@
       "watch": [
         "tailscale"
       ],
-      "note": "Thin clients (P194): the publisher's static build 1.104.4, pinned by version and the SHA-256 the publisher lists, built into the image. The Windows client's step 0 (P198) tries its Go library, tsnet."
+      "note": "Thin clients (P194): the publisher's static build 1.104.4, pinned by version and the SHA-256 the publisher lists, built into the image. The Windows client's step 0 (P198) tries its Go library, tsnet, at v1.106.4."
     },
     {
       "name": "Headscale",
@@ -2049,7 +2049,7 @@
         "desktop-client"
       ],
       "status": "evaluating",
-      "note": "CEF for .NET, tried in step 0 (P198). Its packages come later than CEF's: on 24 December 2026 the newest for the supported extended branch was 156.0.300 of 17 November, so a release needs our own build of it. Advisories: GHSA-85jm-cwp2-mvpv (medium) fixed in 148.0.90; OSV lists none for 158.0.70"
+      "note": "CEF for .NET, tried in step 0 (P198). Its packages come later than CEF's: on 24 December 2026 the newest for the supported extended branch was 156.0.300 of 17 November, and it starts Chromium without its sandbox (fixed in its code), so it serves the trial only and never a release. Advisories: GHSA-85jm-cwp2-mvpv (medium) fixed in 148.0.90; OSV lists none for 158.0.70"
     },
     {
       "name": "Velopack",
@@ -2091,6 +2091,28 @@
       ],
       "status": "evaluating",
       "note": "considered for the Windows client (P198) and set aside in the comparison of 24 December 2026: a fee for commercial use of its ready-made program, and no updater. Not tried"
+    },
+    {
+      "name": ".NET",
+      "repo": "https://github.com/dotnet/runtime",
+      "licence": "MIT (LICENSE.TXT, read 24 December 2026)",
+      "used_in": [
+        "P198",
+        "desktop-client"
+      ],
+      "status": "evaluating",
+      "note": "the Windows client's trial window is written in C# and carries its own .NET 10.0.16, so nothing is installed on the PC (P198, step 0). Whether a release keeps it depends on how CEF is used"
+    },
+    {
+      "name": "xUnit.net",
+      "repo": "https://github.com/xunit/xunit",
+      "licence": "Apache-2.0 (LICENSE, read 24 December 2026)",
+      "used_in": [
+        "P198",
+        "desktop-client"
+      ],
+      "status": "evaluating",
+      "note": "unit tests of the Windows client's trial window (P198), with its runner and Microsoft.NET.Test.Sdk (MIT); not shipped"
     }
   ]
 }

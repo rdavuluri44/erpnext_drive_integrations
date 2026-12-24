@@ -1,9 +1,9 @@
 # The Windows client ("WC")
 
-**State:** step 0, a trial, is being built (P198, 24 December 2026). **Nothing is released, on test or on
-production.** Phone sign-in inside this app is **expected from the source, not yet proven**. This guide says what is
-agreed; what does not exist yet is marked "planned" or "step 0, being built". Development of this part is assisted by
-AI agents (see the repository README).
+**State:** step 0, a trial (P198, 24 December 2026). The browser window and the private-network node exist as trial
+programs. **Nothing is released, on test or on production.** Phone sign-in from the trial window **works**: the owner
+completed it on a Windows 11 PC on 24 December 2026, with a passkey on the phone. What does not exist yet is marked
+"planned". Development of this part is assisted by AI agents (see the repository README).
 
 ## 1. What it is for, and who uses it
 
@@ -21,8 +21,8 @@ The module is `desktop-client`. macOS and Linux come later as other builds of th
 
 **Planned**, except where marked. The trial's own commands are in the README of each part.
 
-1. The private network runs ([the guide](private-network.md)), and its policy has the WC's tag (step 0, being built).
-   Check that a node with this tag cannot reach the thin clients' sign-in gate.
+1. The private network runs ([the guide](private-network.md)), and its policy has the WC's tag,
+   `tag:desktopclient`. Check that a node with this tag cannot reach the thin clients' sign-in gate.
 2. The PC runs Windows 11, 23H2 or newer, with Bluetooth on. A desktop without Bluetooth gets a USB adapter.
 3. The person installs the WC. Windows must not ask for an administrator's password.
 4. The person starts it. It shows a code; an administrator approves this Windows user.
@@ -62,6 +62,7 @@ All are the owner's decisions of 24 December 2026 (decision log, "The Windows cl
 | Chromium security fixes within days; a WC that is too old stops | We ship the browser engine, so its fixes are our job |
 | No paid code signing; without a signature, on test PCs only | Staff should not learn to click past Windows' warning |
 | Windows 11 only | The company has no Windows 10 PCs |
+| CefSharp for the trial only (step 0's finding, not a decision of the owner yet) | It runs Chromium without its sandbox, and its security fixes come weeks late |
 | ~~The trial runs on Windows 10 and 11~~ | Replaced 24 December 2026 by "Windows 11 only" |
 | ~~The developer's side builds it~~ | Replaced 24 December 2026: our side builds it |
 | ~~A sealed offline copy on the PC~~ | Replaced 24 December 2026 by "in memory only" |
@@ -71,7 +72,7 @@ All are the owner's decisions of 24 December 2026 (decision log, "The Windows cl
 
 | Job | Key |
 |:--|:--|
-| Switch apps | Ctrl+Tab |
+| Switch apps | Ctrl+Tab (there is no Ctrl+Shift+Tab) |
 | Switch tabs | Ctrl+PageDown / Ctrl+PageUp |
 | Switch sheets in a spreadsheet | Alt+PageDown / Alt+PageUp |
 | Back to the Desk | Alt+Home |
@@ -79,17 +80,56 @@ All are the owner's decisions of 24 December 2026 (decision log, "The Windows cl
 Windows keeps Alt+Tab, the Win key, Ctrl+Alt+Del and Win+L. The WC installs no keyboard hook. On the thin client,
 Ctrl+Tab comes with a later update.
 
+**In the trial window** (`shell/src/Wc.Core/KeyRouter.cs`): the window takes the keys above before the page sees them,
+except Alt+PageDown / PageUp, which stay the editor's. Pressing Alt+Home on the Desk opens the Desk's first page. The
+browser's own commands (Ctrl+N, T, W, S, H, J, L, O, U, Ctrl+1 to 9, F11, F12 and the like) go to the page only, so
+Ctrl+S saves in the Desk and Ctrl+W closes nothing. Copy, paste, print, find, zoom and reload work as in a browser. A
+page that asks for Keyboard Lock is refused.
+
 ## 5. In the code
 
 | Part | Where | State |
 |:--|:--|:--|
-| Browser window, keys, printing, downloads | `integrations/desktop-client/shell/` | step 0, being built |
-| Private-network node | `integrations/desktop-client/node/` | step 0, being built |
-| The WC's tag in the network's policy | `integrations/headscale/policy.hujson` | step 0, being built |
+| Browser window, keys, downloads ([README](../../integrations/desktop-client/shell/README.md)) | `integrations/desktop-client/shell/` | trial program; it has no texts or messages yet |
+| Private-network node, `wc-node.exe` ([README](../../integrations/desktop-client/node/README.md)) | `integrations/desktop-client/node/` | trial program; not yet tried against our own control server |
+| The WC's tag, `tag:desktopclient` | `integrations/headscale/policy.hujson` | in the repository, not deployed; held by `tests/test_headscale_module.py` |
 | Installer and updater | not started | planned; see section 7 |
 | Server calls and their refusal codes for the WC | not started | planned; none exists yet |
 
-**Settings (planned; none exists yet).** Each gets its place, and who may change it, when it is built.
+**The node's contract.** The window starts `wc-node.exe` and writes one line to it: a password made new at this start (32
+characters or more, in memory only), the control server's `https` address, the node's own folder, the hosts it may
+reach, and, the first time only, a one-time join key. The node answers with the port of its door on this PC
+(127.0.0.1). The browser uses that door for these hosts only, and must give the password. While the node is missing or
+has ended, these hosts fail; they never go out another way. When the window ends, the node ends.
+
+**What the node may reach** is decided by the control server's policy, not by the program: `tag:desktopclient` reaches
+`tag:erp:443` only. LocalSend between our users and support viewing need rules of their own, which are not written yet.
+
+**What protects the node's identity.** Its keys are in one file in the user's own Windows folder, sealed by Windows for
+that Windows user (DPAPI).
+- Protected: another ordinary user of the PC, and a copy of the file on another PC, cannot open it.
+- **Not protected:** any program running as the same person, and an administrator of the PC. If a PC is lost, an
+  administrator removes its node on the control server; the file is then worthless.
+
+**The node's failure codes** (for the log, never on a person's screen): `bad_config`, `needs_key`, `join_timeout`,
+`join_failed`, `state_unreadable`, `already_running`, `listen_failed`. What each means is in the node's README.
+
+**Settings of the trial window** (`config.local.json` beside the program, set by whoever installs the trial; an unknown
+setting is refused):
+
+| Setting | Default | Allowed |
+|:--|:--|:--|
+| `apps` | a neutral example address | `https` addresses, `http` only on this PC; the first is the Desk |
+| `full_screen` | `true` | `true`, `false` |
+| `data_dir` | the user's own Windows folder, `wc-shell` | a full path |
+| `download_dir` | the person's Downloads folder | a full path |
+| `remote_debugging_port` | `0`, off | 1024 to 65535; developers only, whoever reaches it controls the window |
+| `node` | left out: no private network | `path`, `control_url`, `state_dir`, `hosts`, `auth_key_file` (deleted once the node has joined) |
+
+The program ends with code 2 when the settings are missing or not valid, and 3 when the engine does not start. It shows
+no message yet.
+
+**Settings planned; none exists yet.** Each gets its place, and who may change it, when it is built.
 
 | Setting | Default | Range |
 |:--|:--|:--|
@@ -99,7 +139,7 @@ Ctrl+Tab comes with a later update.
 ## 6. What the office editor does with these keys
 
 Read in ONLYOFFICE's source at the newest public 10.0.0 tag, `v10.0.0.176` (repository `ONLYOFFICE/sdkjs`), and in our
-own files. Not tried in a WC yet.
+own files. Not tried in the WC with a real document yet.
 
 | Key | Spreadsheet | Text document | Presentation |
 |:--|:--|:--|:--|
@@ -110,20 +150,21 @@ own files. Not tried in a WC yet.
 
 Our own parts:
 - `integrations/onlyoffice/editor-wopi.ejs` line 230 takes Ctrl+PageUp / PageDown for the Desk's tabs, but only after
-  the Desk has said that it keeps tabs, which it does on a thin client only. **The WC must say so too**; otherwise these
-  keys switch sheets in a spreadsheet.
+  the Desk has said that it keeps tabs, which it does on a thin client only. In the WC the window takes these keys first,
+  so the editor never sees them.
 - `integrations/onlyoffice/plugins/visiblecells/scripts/sheetkeys.js` lines 46-54 leave Alt+PageUp / PageDown to the
   editor and only keep its key tips away afterwards.
 
-**So the WC's window must take Ctrl+Tab, Ctrl+PageUp / PageDown and Alt+Home before the page sees them, and leave
-Alt+PageUp / PageDown alone.**
+**So the WC's window takes Ctrl+Tab, Ctrl+PageUp / PageDown and Alt+Home before the page sees them, and leaves
+Alt+PageUp / PageDown alone.** The trial window does this.
 
 ## 7. Findings of step 0 (24 December 2026; the owner decides after the trial)
 
-**Phone sign-in: expected from the source, not yet proven.** On Windows 11 from 23H2, Windows itself handles sign-in
+**Phone sign-in: proven once.** The owner completed it from the trial window on a Windows 11 PC on 24 December 2026, with
+a passkey on the phone. A second PC is still to be tried. How it works, from the source: on Windows 11 from 23H2, Windows itself handles sign-in
 by phone for all apps ([passkeys.dev](https://passkeys.dev/docs/reference/windows/)). Chromium then leaves it to Windows
 ([`fido_discovery_factory.cc`](https://chromium.googlesource.com/chromium/src/+/158.0.8127.108/device/fido/fido_discovery_factory.cc)
-line 82), and CEF has no code of its own for it. No report of a completed phone sign-in in CEF was found. From 24H2,
+line 82), and CEF has no code of its own for it. From 24H2,
 Windows asks whether the app may use passkeys
 ([Microsoft](https://learn.microsoft.com/en-us/windows/security/identity-protection/passkeys/)).
 
@@ -139,15 +180,22 @@ Windows asks whether the app may use passkeys
 - Stable would mean a new browser generation every few weeks. Long-term leaves out fixes that concern Windows only.
 - By CEF's pattern (every fourth version from 152) the next extended branch is **160**, so a first release should
   start there.
-- **CefSharp alone does not keep up.** It has published packages for 156 and 150, but the newest for 156 is of
+- **CefSharp does not keep up.** It has published packages for 156 and 150, but the newest for 156 is of
   17 November (Chromium 156.0.8078.96). Chrome's extended channel has had five updates since, each with critical
   fixes, and stood at
   [156.0.8078.159](https://chromereleases.googleblog.com/2026/12/extended-stable-update-for-desktop_01884818848.html)
   on 17 December. CefSharp's newest package, 158.0.70, is on a branch CEF no longer supports: fine for the trial, not
   for a release.
 - **CEF itself lags too:** four to six days for the updates of 1 and 8 December; those of 15 and 17 December had no
-  CEF build on 24 December. "Within days" therefore needs our own CefSharp build on each CEF build, and a decision on
-  what happens when CEF is late.
+  CEF build on 24 December. "Within days" therefore needs our own build on each CEF build, and a decision on what happens when
+  CEF is late.
+
+**CefSharp is for the trial only.** It starts CEF with `no_sandbox = true`, fixed in its code
+([`CefSettingsBase.h`](https://github.com/cefsharp/CefSharp/blob/v158.0.70/CefSharp.Core.Runtime/CefSettingsBase.h)). The
+sandbox is what keeps a page that exploits a flaw in Chromium away from the person's files. So the trial opens our own
+pages only, on test PCs. Recommendation for step 1: CEF used directly, with its sandbox on. The code that names CefSharp
+is one file (`shell/src/Wc.Shell/Engine/CefEngine.cs`), so the rest of the window can stay. What this costs is not
+estimated yet.
 
 **Installer and updater. Recommendation: Velopack, with our own check of the signature.** The alternative is NSIS with
 a small updater of our own.
@@ -169,7 +217,7 @@ a small updater of our own.
 - Large files can break its small updates, which then fall back to the full download
   ([#1176](https://github.com/velopack/velopack/issues/1176)). CEF's main library is that large: measure it.
 - CEF adds about 130 to 180 MB, compressed, to a full download ([CEF builds](https://cef-builds.spotifycdn.com/index.html),
-  the "minimal" files).
+  the "minimal" files). The whole trial window, with .NET, is 529 MB in 460 files, 243 MB as a zip.
 
 **A free signature from SignPath Foundation: possible, not certain.** Its
 [conditions](https://signpath.org/terms.html) (undated; its code of conduct is a draft) and how we stand:
