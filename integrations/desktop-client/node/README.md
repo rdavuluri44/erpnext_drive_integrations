@@ -60,9 +60,8 @@ The node's identity (its private keys) is in `node.sealed` in the state folder, 
 - If a PC is lost, an administrator removes its node on the control server; the file is then worthless.
 
 The proxy listens on 127.0.0.1, which every user of the same PC can reach; the password keeps them out. The node also opens
-one UDP port on the PC's network, as every WireGuard program does, to talk to the server directly. **Windows' firewall
-may ask about it at the first start; not tried yet.** Refusing should do no harm, as the node then connects outwards or through a
-relay. The relays are Tailscale's public ones, as for the phones (`integrations/headscale/config.yaml.template`); they
+one UDP port on the PC's network, as every WireGuard program does, to talk to the server directly. Windows' firewall
+was set to ask about new programs, but no question was seen in the trial below, and the node connected through a relay. The relays are Tailscale's public ones, as for the phones (`integrations/headscale/config.yaml.template`); they
 carry only encrypted traffic.
 
 What it may reach on the private network is decided by the control server's policy, not here: `tag:desktopclient`
@@ -89,8 +88,15 @@ control server and relay, all on 127.0.0.1. Covered: no, wrong and right passwor
 no device has; listening on 127.0.0.1 only; the end when stdin closes, also while joining; a refused key; coming back with the kept state
 and no key; no key or password readable in the folder.
 
-**Not covered:** our real control server and its policy, a real network (direct UDP, relays), the firewall question, the browser
-shell, Windows 10, a PC that already runs Tailscale's own client.
+**Tried on the test network, 24 December 2026** (Headscale v0.29.8 with this branch's policy; Windows 11, a user without
+administrator rights, a PC that also runs Tailscale's own client; temporary stand-in devices, all removed afterwards):
+first join 4.7 seconds, later starts without a key about 3; the test ERP's sign-in page came through the proxy in 0.3 to 0.7
+seconds with its certificate valid; no or a wrong password 407; the sign-in gate, a thin client and another server 502, as
+the control server does not even tell the node that they exist. The connection stayed on a relay for the minute it was
+watched, never direct.
+
+**Not covered:** the browser shell, a direct connection, another PC or network, sleep and network changes, large downloads,
+many users at once.
 
 ## Settings
 
