@@ -29,9 +29,6 @@ Push-Location "$module\update"
 $env:CGO_ENABLED = '0'
 foreach ($n in 'testserver', 'pack') { go build -o "$Work\$n.exe" "./cmd/$n"; if ($LASTEXITCODE) { throw $n } }
 Pop-Location
-Push-Location "$module\node"
-go build -mod=readonly -trimpath -ldflags '-s -w' -o "$Work\wc-node.exe" .; if ($LASTEXITCODE) { throw 'the node' }
-Pop-Location
 $server = Start-Process "$Work\testserver.exe" "$Work\pub", "$Work\server.cer", 18443 -PassThru
 try {
   Await 'the update server is there' { Test-Path "$Work\server.cer" }
@@ -43,7 +40,7 @@ try {
   $config.update_url = 'https://localhost:18443/updates.list'; $config.control_url = 'https://localhost:9'
   $config | ConvertTo-Json | Set-Content "$Work\config.json"
   function Release($version) {
-    & "$module\update\build.ps1" -App $App -Config "$Work\config.json" -Version $version -Out "$Work\pub" -Node "$Work\wc-node.exe" -Key "$Work\keys\wc-update.pem"
+    & "$module\update\build.ps1" -App $App -Config "$Work\config.json" -Version $version -Out "$Work\pub" -Key "$Work\keys\wc-update.pem"
   }
   Release '1.0.0'
   Get-ChildItem "$Work\pub" | ForEach-Object { "{0}  {1:N1} MB  sha256 {2}" -f $_.Name, ($_.Length / 1MB), (Get-FileHash $_).Hash.ToLower() }
