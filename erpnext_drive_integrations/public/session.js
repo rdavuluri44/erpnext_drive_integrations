@@ -141,6 +141,12 @@
   const initialEpoch = epoch();
   const changed = () => epoch() !== initialEpoch;
   const pending = () => document.cookie.split(';').some(v => v.trim() === 'cloud_logout_pending=1');
+  // P172: the top page of a thin client's Desk (its mark: localStorage 'thinclient' or the cookie cloud_thinclient).
+  const thinDesk = () => {
+    if (window.self !== window.top) return false;
+    try { if (localStorage.getItem('thinclient') === '1') return true; } catch (_) { /* no storage */ }
+    return document.cookie.split(';').some(v => v.trim() === 'cloud_thinclient=1');
+  };
   const check = async () => {
     // P133: while this page is itself leaving for the sign-out (the Desk sets the flag before it navigates), the
     // new logout cookie must not send it to /signed-out: that would cancel the sign-in service's sign-out page
@@ -155,13 +161,19 @@
     if (document.getElementById('ph-test-refresh')?.dataset.refreshActive === 'true') return;
     // The server checks every authenticated request. This refreshes an open tab
     // promptly after logout in another application, and on browser back/restore.
-    if (document.visibilityState !== 'visible' || location.pathname === '/login' || checking) return;
+    // P172: a thin client's Desk is checked while hidden too (the session lock covers it), so a session ended by a
+    // sign-in on another computer ends the lock as well (the Desk leaving ends the thin client's Work session).
+    if ((document.visibilityState !== 'visible' && !thinDesk()) || location.pathname === '/login' || checking) return;
     checking = true;
     try {
       const r = await timedFetch('/api/method/erpnext_drive_integrations.portal.sso.session_status', { credentials: 'same-origin', cache: 'no-store' });
       const body = await r.json();
       if (r.status === 401 || r.status === 403 || body.message?.authenticated === false) {
         busy = true;
+        // P172: the Desk leaves because its session ended without its own sign-out; it ends the Web window and the
+        // thin client's Work session as it goes (www/place_holder.html, pagehide). /signed-out leads to the website,
+        // or, for a computer signed out by a newer sign-in elsewhere, to the sign-in page with the agreed line.
+        window.__cloudSessionEnded = true;
         location.replace('/signed-out');
       }
     } catch (_) { /* Never treat a failed check as authentication. */ }

@@ -83,6 +83,11 @@ OFFER_SIGN = os.path.join(os.environ.get('THINCLIENT_PAGES', tcsettings.PAGES_DI
 BUILD = os.environ.get('THINCLIENT_BUILD_INFO', '/etc/thinclient/build.json')
 UNIT, DNS_UNIT, KIOSK_UNIT = 'thinclient-personal.service', 'thinclient-personal-dns.service', 'thinclient-kiosk.service'
 KIOSK_USER = 'kiosk'
+# P172 (owner, 24 December 2026): a Work session the ERP ended because the person signed in on another computer leaves
+# this note; the kiosk's browser (thinclient-browser) then opens the Desk with signed_out=other-computer, so the sign-in
+# page shows "You signed in on another computer, so you were signed out here." The next sign-in here removes it.
+SIGNIN_NOTE = os.environ.get('THINCLIENT_SIGNIN_NOTE', os.path.join(tcweb.RUN, 'signin-note'))
+SIGNIN_NOTES = ('other-computer',)
 ROOT_ONLY = {'kiosk-start', 'stop', 'work-ticket'}
 TICK_SECONDS = 5
 OFFER_SECONDS = 60
@@ -134,6 +139,27 @@ def clamp_idle(value):
     if isinstance(value, bool) or not isinstance(value, int):
         return IDLE_DEFAULT
     return max(IDLE_RANGE[0], min(IDLE_RANGE[1], value))
+
+
+def keep_signin_note(note):
+    """P172: the note for the next kiosk start, readable by the kiosk (written whole, then moved in place)."""
+    try:
+        tmp = SIGNIN_NOTE + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as handle:
+            handle.write(note + '\n')
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, SIGNIN_NOTE)
+    except OSError as error:
+        log(f'the sign-in note was not kept: {error}')
+
+
+def forget_signin_note():
+    try:
+        os.unlink(SIGNIN_NOTE)
+    except FileNotFoundError:
+        pass
+    except OSError as error:
+        log(f'the sign-in note was not removed: {error}')
 
 
 class System:
@@ -364,6 +390,7 @@ class Ctl:
             for other in list(self.log_.open):      # a session nobody signed out of (the Desk ended elsewhere)
                 self.log_.end(other, 'unknown')
             self.log_.begin(sid, ticket, 'work', user)
+            forget_signin_note()                    # P172: signed in here again: the line goes
             self.next_id = tcsession.new_id()
             self.chosen = 'work'
             self.late = False                       # signed in to Work: a late offer never interrupts it
@@ -468,10 +495,15 @@ class Ctl:
                 pass
         os.chmod(path, mode)
 
-    def end(self, reason):
-        """The Desk's sign-out (Work), or "End Personal" on the bar."""
+    def end(self, reason, note=None):
+        """The Desk's sign-out (Work), or "End Personal" on the bar. P172: `note` "other-computer" (the ERP ended the
+        Work session because the person signed in on another computer) is kept for the next kiosk start."""
         if reason not in tcsession.REASONS:
             raise CtlError('bad-request', 'reason: ' + ', '.join(tcsession.REASONS), 400)
+        if note is not None and note not in SIGNIN_NOTES:
+            raise CtlError('bad-request', 'note: ' + ', '.join(SIGNIN_NOTES), 400)
+        if note and not self.personal:
+            keep_signin_note(note)
         with self.lock:
             if self.personal:
                 self.wipe(reason)
@@ -643,7 +675,7 @@ class Ctl:
         if verb == 'begin':
             return self.begin(args.get('session_id'), args.get('ticket'), args.get('profile'), args.get('user', ''))
         if verb == 'end':
-            return self.end(args.get('reason', 'sign-out'))
+            return self.end(args.get('reason', 'sign-out'), args.get('note'))
         if verb == 'personal-end':          # "End Personal" on the bar
             with self.lock:
                 if not self.personal:

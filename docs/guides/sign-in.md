@@ -98,6 +98,24 @@ Desk and every application behind it (the business system, Drive, the DMS, mail,
 - Every sign-out ends on the company website.
 - A back-channel sign-out from the sign-in service also ends the business system's session.
 
+**One computer session per person (P172; owner, 24 December 2026, built in the next ERP release):** "we dont want to
+keep people signedin in more than one sessions, not counting mobile client".
+- A sign-in on a computer (a thin client or a PC browser, by passkey or by the phone's QR code; later the Windows
+  client) ends the person's older computer sessions on the business system. The computer signed in now is not touched
+  and shows a normal sign-in, with no extra text.
+- The computer that was signed out shows the sign-in page with the one line **"You signed in on another computer, so
+  you were signed out here."** until the next sign-in there. A PC browser goes there instead of the company website,
+  only in this case; any other sign-out still ends on the website.
+- Another tab of the same browser, or signing in again on the same computer, ends nothing.
+- The ended computer's next sign-in needs the passkey again: one made before the end (the sign-in service still had
+  that computer's login, one click away) is sent back to the sign-in service, which asks for the passkey once. This
+  also holds for a computer that was off or closed when it was ended.
+- Not counted, and never ended by it: the phone app (its own sign-in, and the phone browser its sign-in came from), a
+  tablet with its own key and an Apple sign-in. The rule for second devices (one tablet or QR laptop at a time) stays
+  as before.
+- On a thin client the Web window and the Work session end with it, and a locked screen ends and shows the same
+  sign-in page and line (see [thin clients](thin-clients.md), section 25, "Signed in on another computer").
+
 **Signing up a phone (P82; built on test, the business system's half):** the phone becomes the key, and getting
 it takes two people besides the person.
 1. **The person asks in the app** ("Request access"): their name as on their identity document, work mail address,
@@ -230,6 +248,8 @@ works end to end on the test site and the owner decides. Steps for people: SOP
 
 | Rule | Who decided, when, why | Decision log |
 |:--|:--|:--|
+| The ended computer's next sign-in must be newer than its end (the ID token's `auth_time` after `browsers.ended_at`); an older one is sent back with `prompt=login` once, and refused ("Fresh passkey authentication is required. Start sign-in again.") if it comes back old again. | Owner's agent, 24 December 2026, on the coordinator's go: closes the one-click return to the sign-in service's older login on the ended computer. Chosen over ending that login at the sign-in service: its sessions list cannot tell which session is that computer's (no session id), and its end-session works only in that computer's browser and returns to our page only with a new sign-in service setting (a post-logout address on the provider) and the ID token kept. `prompt=login` rather than `max_age`: authentik 2026.8 re-asks for `prompt=login` only until a new login (never twice), while a `max_age` short enough to catch a recent end would ask twice (P56). | "One computer session per person (P172)" |
+| One computer session per person: a newer computer sign-in (no device claim, or `qr`) ends the person's older computer browsers on the site; never the browser signing in now, nor one holding a `phone`, `tablet` or `apple` session, nor one the phone app's code or token came from, nor the phone app's own sign-in. The ended computer shows the sign-in page with "You signed in on another computer, so you were signed out here." until its next sign-in. | Owner, 24 December 2026 (P172): "we dont want to keep people signedin in more than one sessions, not counting mobile client"; the screens table agreed the same day ("yes", then "go, record it and build the erp"). Replaces: computers were not limited (only the tablet and QR second devices were, one at a time). | "One computer session per person (P172)" |
 | Sign-in goes only through the sign-in service, with a passkey; a password sign-in on the business system is refused. | The owner, from the first move to single sign-on; enforced by `cloud_sso_enforced`. | "Sign-in settings the ERP depends on are one setting each" |
 | The business system admits only an identity whose approval claim is a literal `true` (active, and in the approved-user group). | Owner and agent, 20 November 2026 (P49): production's mapping sent an older name and new sign-ins failed for days, so the name is one setting and a test compares the two sides. | "Sign-in settings the ERP depends on are one setting each, and tested against authentik (P49)" |
 | Only approved passkey providers: Apple Passwords, Bitwarden (also with Vaultwarden), Google Password Manager, Chrome on Mac. Anything else is refused, including providers that report no identity. | Owner, 25 November 2026 (P79): phones on Android 13 or older need Google Password Manager; Chrome on Mac keeps the key on that Mac only, so a lost Mac needs a recovery invitation. | "Approved passkey providers are one setting (P79)" |
@@ -273,6 +293,12 @@ works end to end on the test site and the owner decides. Steps for people: SOP
   `. _ ( ) + -`, up to 32), `texts` (per kind, 1 to 80 characters; defaults "Log in to continue", "Set up your
   passkey", "Replace your passkeys"), `hide_application_line` (default on); set by the operator in the private profile;
 - `erpnext_drive_integrations/portal/sso.py`: the sign-in callback, browser binding, global sign-out and landing page;
+  one computer session per person (P172): `computer_signin` and `end_older_computers` (called from
+  `on_session_creation`; the registry's `browsers.ended` says `newer-sign-in`, `browsers.ended_at` when),
+  `require_signin_after_end` (in `callback`: the fresh passkey after the end), `ended_by_newer_signin`,
+  `note_signed_out_elsewhere` and `signin_page` (in `before_request`, and for `/signed-out`), `show_elsewhere_line`
+  (in `after_request`, on `/login`); `www/place_holder.py` sends a signed-out Desk with the mark, or with
+  `signed_out=other-computer` from a thin client's restarted kiosk, to the same sign-in page;
 - `portal/mobile.py`: the phone app route;
 - `portal/sso.py` `native_app_authorize_target`, `native_client_id`, `remember_signin_username` and
   `portal/signin_name.py` `signin_user`: the phone app's sign-in coming back to the app and its sign-in username (P284);
@@ -350,6 +376,10 @@ and the re-key's (P172): `rekey_reason_needed`, `rekey_tries_exceeded`, `cue_exp
 - the fresh-sign-in window, 600 s (`FRESH_WINDOW`);
 - the restart page (P252): at most 2 automatic restarts a minute per browser tab (`MAX_TRIES`, `WINDOW_MS` in
   `signin-restart.js`), a safety limit against a loop, not an operational choice; the fallback address `/app`;
+- P172: what counts as a computer (`COMPUTER_DEVICES`: no device claim, or `qr`) and what never does
+  (`NOT_COMPUTERS`: `phone`, `tablet`, `apple`); the line's text (`ELSEWHERE_TEXT`); its mark, the cookie
+  `cloud_signed_out_elsewhere` (no secret in it; cleared at the next sign-in, and kept at most 30 days unused,
+  `ELSEWHERE_MAX_AGE`). Business logic, not a setting: the owner's rule has no switch.
 - a phone code expires after 600 s;
 - a back-channel sign-out event must be less than 300 s old.
 
@@ -387,6 +417,8 @@ and the re-key's (P172): `rekey_reason_needed`, `rekey_tries_exceeded`, `cue_exp
 **Tests:**
 - `tests/test_signin_settings.py` (the claim on both sides; branding; tuning);
 - `tests/test_logout_and_signin.py`;
+- `tests/test_one_computer_session.py` (P172: which sign-ins end which computers, the phone app never ended, the
+  ended computer's sign-in page and its line, the Desk's and the thin client's halves);
 - `tests/test_passkey_providers.py`;
 - `tests/portal/test_mobile.py`;
 - `tests/test_first_admin.py`;

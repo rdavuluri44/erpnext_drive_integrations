@@ -53,6 +53,53 @@ discussion that led to a decision is not repeated here.
   `docs/guides/thin-clients.md` (P234's page), `docs/guides/thin-client-personal.md`; no manual step and no new
   setting. AI-assisted by Claude Code.
 
+### One computer session per person: a newer sign-in on a computer ends the older one (owner, 24 December 2026, P172)
+
+- **Decided (owner, 24 December 2026):** "we dont want to keep people signedin in more than one sessions, not counting
+  mobile client"; the screens table agreed the same day ("Do you agree to this table = yes", then "go, record it and
+  build the erp"). Widens the next-build line "One sign-in at a time on thin clients" (a passkey sign-in on a second
+  thin client did not end the first, 23 December 2026) to every computer: thin clients, PC browsers and later the
+  Windows client.
+- **What it does:** a verified sign-in on a computer (no device claim, or `qr`) ends the person's older computer
+  browsers on the site (`portal/sso.py` `end_older_computers`, from `on_session_creation`; the registry marks each
+  `browsers.ended = newer-sign-in`). Never ended: the browser signing in now (another tab, or signing in again on
+  it), a browser holding a `phone`, `tablet` or `apple` session, a browser the phone app's code or token came from,
+  and nothing at all by the phone app's own sign-in (it comes back to the app's OAuth authorize, whatever its claim).
+  The tablet and QR second-device rule stays as built. The ended computer's next page load (or the Desk's next check)
+  ends its session there and goes to the business system's sign-in page (`/login`, which comes back to the Desk) with
+  the one new text "You signed in on another computer, so you were signed out here.", until the next sign-in there
+  (the mark: the cookie `cloud_signed_out_elsewhere`). A PC browser goes there instead of the company website, only
+  in this case. On a thin client the Desk, as it leaves, ends the Web window (as `thin-client-web.md` already said; it
+  was built only for a sign-out the Desk started) and the Work session with the note `other-computer`; a locked
+  screen therefore ends too, and the kiosk's next start opens the Desk with `signed_out=other-computer`
+  (`thinclient-profile-ctl` keeps the note until the next sign-in there; `thinclient-browser` adds the mark), which
+  shows the same page and line. A thin client's Desk is checked while the lock hides it.
+- **The ended computer's next sign-in needs the passkey again** (24 December 2026, on the coordinator's go): the
+  callback refuses a sign-in on that browser whose `auth_time` is not after its end (`browsers.ended_at`) and sends it
+  back to the sign-in service with `prompt=login`; a second old answer is refused with the existing text "Fresh
+  passkey authentication is required. Start sign-in again." The browser keeps its id until then (so the check also
+  covers a computer that was off when it was ended), and a fresh sign-in starts a new one. Why not end that
+  computer's login at the sign-in service: its sessions list (`core/authenticated_sessions/`, authentik 2026.8.7)
+  gives no session id, so that computer's session cannot be told from the newer computer's or the phone's; its
+  end-session works only from that computer's own browser and comes back to our sign-in page only with a new
+  sign-in service setting (a post-logout address on the ERP's provider) and the ID token kept. Why `prompt=login`
+  and not `max_age`: authentik 2026.8.7 re-asks for `prompt=login` only until a new login is made, so the passkey is
+  asked once; a `max_age` small enough to catch an end a few seconds old would ask twice (as P56 found). Not
+  covered: a person who deletes the business system's cookies on that computer by hand.
+- **Why:** the owner's rule: one computer session per person, so a computer left signed in is not used by someone
+  else while its person works elsewhere. The phone app is the person's key and is never pushed out.
+- **Not a setting:** the owner's rule is business logic, with no switch; what counts as a computer, the text and its
+  mark are fixed in code (`COMPUTER_DEVICES`, `NOT_COMPUTERS`, `ELSEWHERE_TEXT`, `ELSEWHERE_MAX_AGE` 30 days unused).
+- **Ships:** the business system's half with the next ERP release (registry column at the migrate); the thin
+  client's note with the next thin-client update. With the ERP release alone a locked thin client ends its lock but
+  its sign-in page after the kiosk's restart shows no line.
+- **Not checked (needs the test site or a real PC):** the Desk's check while sway hides it behind the lock; the
+  lock's end and the kiosk's start on the sign-in page with the line; an open editor file's last seconds when the
+  session ends; the business system's sign-in page (`/login`) as Frappe draws it with the line on top.
+- **Where:** guide `docs/guides/sign-in.md` ("One computer session per person"), `docs/guides/thin-clients.md`
+  (section 25, "Signed in on another computer"), `docs/guides/thin-client-web.md` (exceptions; rules), SOP
+  `docs/sop/how-we-use-the-system.md` ("How many sessions"). AI-assisted by Claude Code.
+
 ### Ctrl+Tab switches the Desk's applications; the Calculator always in the strip; the calendar's months (owner, 24 December 2026, P198)
 
 - **Decided (owner):** the thin client uses the keys agreed for the Windows client: Ctrl+Tab switches between the

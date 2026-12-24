@@ -83,8 +83,11 @@ Then the usual sign-out follows (unsaved work in the applications, see [The Desk
 ahead, the Desk tells the thin client to end the web session (the window closes, the handed-over files are emptied).
 
 **Exceptions:**
-- **A sign-out the Desk did not start** (the session ended elsewhere): the web session ends too, as the Desk page
-  leaves. Downloads were saved as they came; one in its first seconds may be lost.
+- **A sign-out the Desk did not start** (the session ended elsewhere, for example by the person's sign-in on another
+  computer, P172): the web session ends too, as the Desk page leaves. Downloads were saved as they came; one in its
+  first seconds may be lost. Built so in the next ERP release: before, the Desk ended it only when the Desk itself
+  had started a sign-out, so a session ended elsewhere left the web window open until the kiosk restarted. A reload of
+  the Desk ends nothing.
 - **No idle sign-out:** the Desk has none of its own; downloads are saved as they come, so nothing waits for one.
 - **The helper does not answer:** the Web button stays hidden; the Desk asks again every 30 seconds.
 - **The web window closes by itself** (its last window closed, Ctrl+W): the app it covered is in front again; its
@@ -108,6 +111,7 @@ ahead, the Desk tells the thin client to end the web session (the window closes,
 | **Web** pressed while the web window is in front opens its menu (the sites, "Add a file from Drive"). | Design (P231): the menu needs a place, and the button already shows the window. | same |
 | Open sites are tabs in the web window (a row like the Desk bar, an × on each); switching keeps every site loaded. A site from the Desk's menu opens as a tab, or comes to the front when open. Replaces switching sites with the menu alone, which reloaded the one window. Built on the thin client only: the Desk's calls and menu are unchanged. | Owner, 15 December 2026 (P257): "can you keep the tabbed view so a user can switch tabs? pl add this in your next delta". | "Thin client: the Web app's tabs (P257)" |
 | The web window is hidden while a Desk menu or dialog is open. | Design (P231): it would cover them. | same |
+| A session that ends without the Desk's own sign-out ends the web window as the Desk page leaves (`public/session.js` marks that leave with `__cloudSessionEnded`); a reload of the Desk ends nothing. | P172 (owner, 24 December 2026, one computer session per person): what this guide already said, built; before, only a sign-out the Desk started ended it. | "One computer session per person (P172)" |
 | The sites and the addresses each needs are kept by the admin on the ERP page **Web sites on thin clients** (System Manager), not in a file by hand; a save reaches the thin clients within a minute (signed on the settings server, then the LS_broadcast nudge). | Owner, 23 December 2026 (P374): "make the allow-list in admin configuration. so they can hand managed. and make the change quicker. like almost immediately"; 24 December 2026: "1-9, go as recommended". | "Thin clients: the web sites list in the admin panel, signed within seconds, sent at once (P374)" |
 | A site's other addresses are shown indented beneath it. An address a listed site's own page asked for and the policy refused is counted by the Web window's own extension and shown beneath that site, marked "Blocked", with Add and Ignore; the alert inbox gets one line per new address. Only the address, the site, how many times and when: never a page the person typed or followed off the site, never a person's name. The person sees nothing new. | Owner, 24 December 2026: "sites need to be added because of dependance will be shown beneath the main site with an indent"; "if the site is blocked on user for want of dependent site, its captured and shown on admin panel so admin can add it", then "go". | same |
 | Camera and microphone: a "Camera and microphone" tick per site. A ticked site and its addresses get them with no question from us; every other site is refused with no question, as before. | Owner, 23 December 2026: "yes" to the Zoom camera and microphone proposal; texts agreed 24 December 2026. | same |
