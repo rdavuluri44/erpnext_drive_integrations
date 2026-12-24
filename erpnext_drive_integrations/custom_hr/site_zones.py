@@ -54,7 +54,7 @@ RECORD = 'site-zone'  # the Activity Log subject of zone decisions
 OFF_LOGGED = 'custom_hr:drawing-off'  # why drawing is off, already in the Error Log; cleared once the limits read again
 OFF_LOGGED_SECONDS = 30 * 24 * 3600  # about as long as an Error Log entry is kept
 # Guard refusals that only mean "not approvable now" (_may_approve_now). `signature_needed`: no signed decision came with
-# it (the phone app signs a drawing or a walk, not the approval); one that came and does not hold refuses everything.
+# it, and no approval statement either (`statement`); one that came and does not hold refuses everything.
 NOT_NOW = ('no_check_in', 'send_only', 'signature_needed')
 
 
@@ -259,10 +259,29 @@ def check_new_label(site, label):
     return label
 
 
-def _guard():
+def _guard(*, by_statement=False):
     """P172: a zone decision is an approval under the key-phone rule (raises the guard's refusals)."""
     from erpnext_drive_integrations.custom_hr import presence, presence_rules
-    presence.guard(presence_rules.APPROVE)
+    presence.guard(presence_rules.APPROVE, by_statement=by_statement)
+
+
+def statement(payload, label, reason):
+    """One fingerprint for a new zone and its approval (owner, 24 December 2026, #225): `payload` is a drawing or a walk
+    the phone key signed as an approval too (`site_boundary.verify_recording_or_approval`). Refused `signature_mismatch`
+    when its name or reason is not what was sent. Answers what `add_zone` takes: (the reason, True) when it was signed
+    within `decision_signature_seconds` of now, by the corrected phone clock, as a signed decision; else, also when its
+    time cannot be used, (None, False): the zone waits, and the guard is not asked, so a kept drawing sent on a day away
+    ends nobody's sessions. Used once: it names the drawing's request ID or the walk's session."""
+    site_boundary.matches_approval(payload, label, reason)
+    from erpnext_drive_integrations.custom_hr import late_save, presence, presence_rules
+    try:
+        signed_at = presence_rules.signed_moment(payload, late_save._zone())
+    except OverflowError:  # the year 9999 and a clock ahead, or a number too large
+        signed_at = None
+    if signed_at is None or abs((now_datetime() - signed_at).total_seconds()) > int(
+            presence.setting('decision_signature_seconds')):
+        return None, False
+    return reason, True
 
 
 def _on_key_phone(reason):
@@ -276,7 +295,7 @@ def _on_key_phone(reason):
     return why
 
 
-def _may_approve_now(reason):
+def _may_approve_now(reason, *, by_statement=False):
     """Whether this request meets the key-phone rule for an approval at once (`add_zone`). Only "not approvable now"
     (`NOT_NOW`: no check-in yet, a send-only token, no signed decision) leaves the zone waiting as `Proposed`, so
     proposing from a computer still works; any other refusal (`away_today`, which has already ended the sessions,
@@ -285,7 +304,7 @@ def _may_approve_now(reason):
     if presence.request_device() != presence_rules.PHONE or presence_rules.reason_problem(str(reason or '').strip()):
         return False  # checked first: the guard is asked only for a request that could pass
     try:
-        _guard()
+        _guard(by_statement=by_statement)
     except (frappe.PermissionError, frappe.AuthenticationError, frappe.ValidationError):
         if frappe.local.response.get('code') not in NOT_NOW:
             raise
@@ -344,10 +363,12 @@ def _closed(zone):
         frappe.log_error(title='Site zones: the waiting notice was not closed')
 
 
-def add_zone(site, label, user, shape, points=(), circle=None, area=0.0, session=None, reason=None, source=None):
+def add_zone(site, label, user, shape, points=(), circle=None, area=0.0, session=None, reason=None, source=None,
+             *, by_statement=False):
     """Keep a proposed zone; approved at once when its proposer may decide it and the request meets the key-phone
     rule (the guard, the key phone, a reason). Answers the zone. `source` (P298): walked, circle or drawn; a walked
-    zone is confirmed on site by its walk, a drawn one starts unconfirmed."""
+    zone is confirmed on site by its walk, a drawn one starts unconfirmed. `by_statement`: the phone key signed the
+    approval with the drawing or the walk (`statement`)."""
     source = source or ('circle' if shape == 'Circle' else 'walked')
     zone = frappe.get_doc(dict(doctype=ZONE, site=site, zone_label=label, shape=shape, status='Proposed',
                                area_m2=round(area, 1), proposed_by=user, proposed_on=now_datetime(), session=session,
@@ -359,7 +380,7 @@ def add_zone(site, label, user, shape, points=(), circle=None, area=0.0, session
     for lat, lon, acc, *offset in points:  # P302: a corner computed from a typed distance keeps it and its direction
         zone.append('points', dict(latitude=lat, longitude=lon, accuracy_m=acc,
                                    **dict(zip(('offset_m', 'offset_bearing', 'offset_by'), offset))))
-    if may_decide(site, user) and _may_approve_now(reason):
+    if may_decide(site, user) and _may_approve_now(reason, by_statement=by_statement):
         zone.status, zone.decided_by, zone.decided_on = 'Approved', user, now_datetime()
         zone.decision_remarks = str(reason).strip()
     _saved(zone).insert(ignore_permissions=True)
@@ -413,7 +434,8 @@ def zones(site):
             row[field + '_role_word'] = role_word(row.get(field), site, cache)
     main = points_for(site) or []
     return {'ok': True, 'site': site, 'main_boundary': main, 'zones': rows, **settings,
-            'may_decide': may_decide(site, user), 'margin_m': values()['margin_m'], 'max_zones': values()['max_zones']}
+            'may_decide': may_decide(site, user), 'approve_signed': True, 'margin_m': values()['margin_m'],
+            'max_zones': values()['max_zones']}
 
 
 @frappe.whitelist(methods=['POST'])
@@ -490,7 +512,9 @@ def propose_drawn(site, label, points, signed=None, signature=None, request_id=N
     key phone (`signed`, `signature`: as a walk's, context `unformat-drawn-zone-v1`, over {user, site, label,
     request_id, points: [[seq, latitude, longitude], ...]}), and kept once per `request_id`: a resend gets the first
     answer. It goes to the site's zone approver as any proposal (approved at once only for someone who may decide it,
-    on the key phone with `reason`); it starts not confirmed on site. An invitation is used up by it."""
+    on the key phone with `reason`); it starts not confirmed on site. An invitation is used up by it. Signed as an
+    approval too (context `unformat-drawn-zone-approve-v1`, also over `reason`, `signed_at` and `clock_offset_s`;
+    `statement`), that one fingerprint approves it. `may_decide` in the answer: the person may approve this zone."""
     user = _signed_in()
     from erpnext_drive_integrations.custom_hr import request_log
     request_id = request_log.clean(request_log.given(request_id))
@@ -523,18 +547,21 @@ def propose_drawn(site, label, points, signed=None, signature=None, request_id=N
             check_distance(site, *centroid(kept))
             if not signed or not signature:
                 raise RuleError('Sign the drawing with your phone key to send it.', 'signature_needed')
-            payload = site_boundary.verify_recording(walk.phone_key_spki(user), signed, signature,
-                                                     site_boundary.DRAWN_CONTEXT)
+            payload, approves = site_boundary.verify_recording_or_approval(
+                walk.phone_key_spki(user), signed, signature, site_boundary.DRAWN_CONTEXT,
+                site_boundary.DRAWN_APPROVE_CONTEXT)
             site_boundary.matches_drawn(payload, user, site, label, request_id, sent)
+            why, by_statement = statement(payload, label, reason) if approves else (reason, False)
         except RuleError as error:
             raise _Refused(error)
-        zone = add_zone(site, name, user, 'Polygon', points=kept, area=area, reason=reason, source='drawn')
+        zone = add_zone(site, name, user, 'Polygon', points=kept, area=area, reason=why, source='drawn',
+                        by_statement=by_statement)
         if invitation:  # single use, as a walk's
             invitation.status = 'Used'
             walk._saved(invitation).save(ignore_permissions=True)
             walk._tell(invitation, False)
         answer = _answer(zone)
-        answer.update(state(zone, site_settings(site)))
+        answer.update(state(zone, site_settings(site)), may_decide=may_decide(site, user))
         return answer
 
     frappe.db.savepoint('site_zone_drawn')

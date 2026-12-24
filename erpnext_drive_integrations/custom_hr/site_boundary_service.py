@@ -468,7 +468,9 @@ def close(session, signed=None, signature=None, zone=None, reason=None):
     """Verify the recording's one signature by the person's phone key (N16), validate the walked points and save
     them as the site's boundary, keeping the previous one in the session. A zone walk (P215) whose name was taken
     meanwhile stays open: close again with a new `zone` name. `reason`: a zone walk's approval at once needs it (the
-    key-phone rule, site_zones.add_zone)."""
+    key-phone rule, site_zones.add_zone). Signed as an approval too (site_boundary.WALK_APPROVE_CONTEXT, also over the
+    zone's `label`, `reason`, `signed_at` and `clock_offset_s`; site_zones.statement), one fingerprint approves a new
+    zone; for the site's edge or a confirming walk such a signature is refused."""
     require_signed_in()
     try:
         doc = _own_open(session)
@@ -490,11 +492,18 @@ def close(session, signed=None, signature=None, zone=None, reason=None):
                 return refuse(RuleError(why, 'too_few_stood'), least=least)
         if not signed or not signature:
             raise RuleError('Sign the recording with your phone key to close it.', 'signature_needed')
-        payload = site_boundary.verify_recording(phone_key_spki(frappe.session.user), signed, signature,
-                                                 site_boundary.SIGNATURE_CONTEXT)  # a walk's, never a drawing's
+        payload, approves = site_boundary.verify_recording_or_approval(
+            phone_key_spki(frappe.session.user), signed, signature, site_boundary.SIGNATURE_CONTEXT,
+            site_boundary.WALK_APPROVE_CONTEXT)  # a walk's, never a drawing's
         site_boundary.matches_signed(payload, frappe.session.user, doc.site, doc.name,
                                      [(p.latitude, p.longitude, p.accuracy_m, p.device_captured_at or '') +
                                       (_typed(p) or ()) for p in doc.points])
+        by_statement = False
+        if approves:
+            from erpnext_drive_integrations.custom_hr import site_zones
+            if doc.get('confirms_zone') or not doc.get('zone_label'):
+                raise RuleError('Only a walk for a new zone is approved with its signature.', 'signature_mismatch')
+            reason, by_statement = site_zones.statement(payload, doc.zone_label, reason)
     except RuleError as error:
         return refuse(error)
     except request_log._busy():
@@ -519,7 +528,7 @@ def close(session, signed=None, signature=None, zone=None, reason=None):
     if doc.get('confirms_zone'):
         return _close_confirm(doc, kept, area, reason, invitation)
     if doc.get('zone_label'):
-        return _close_zone(doc, kept, area, reason, invitation)
+        return _close_zone(doc, kept, area, reason, invitation, by_statement=by_statement)
     previous = points_for(doc.site)
     name = frappe.db.get_value(BOUNDARY, {'site': doc.site}, 'name')
     boundary = frappe.get_doc(BOUNDARY, name) if name else frappe.get_doc(dict(doctype=BOUNDARY, site=doc.site))
@@ -540,11 +549,12 @@ def close(session, signed=None, signature=None, zone=None, reason=None):
     return {'ok': True, 'site': doc.site, 'points': len(kept), 'area_m2': round(area, 1)}
 
 
-def _close_zone(doc, kept, area, reason=None, invitation=None):
+def _close_zone(doc, kept, area, reason=None, invitation=None, *, by_statement=False):
     """P215: a walk for a new zone becomes a zone of the site (proposed, or approved at once for a proposer who may
     decide it); the site's boundary is not touched. Its name is checked again under the site's lock: a name taken or
     a site full meanwhile keeps the walk open (`zone_label_taken`, `zone_limit_reached`, `zone_label_invalid`), so the
-    walker closes again with a new name; a zone too far from the site (`zone_too_far`) refuses the walk."""
+    walker closes again with a new name; a zone too far from the site (`zone_too_far`) refuses the walk.
+    `may_decide` in the answer: the person may approve this zone."""
     from erpnext_drive_integrations.custom_hr import site_zones
     frappe.db.get_value('Field Site', doc.site, 'name', for_update=True)
     try:
@@ -561,7 +571,7 @@ def _close_zone(doc, kept, area, reason=None, invitation=None):
         _saved(doc).save(ignore_permissions=True)
         return refuse(error)
     zone = site_zones.add_zone(doc.site, label, frappe.session.user, 'Polygon', points=kept, area=area,
-                               session=doc.name, reason=reason)
+                               session=doc.name, reason=reason, by_statement=by_statement)
     doc.status, doc.closed_at, doc.area_m2 = 'Accepted', now_datetime(), round(area, 1)
     _saved(doc).save(ignore_permissions=True)
     if invitation:  # S5 with S8 (test join, 11 December 2026): an accepted zone walk uses its invitation up too
@@ -569,7 +579,7 @@ def _close_zone(doc, kept, area, reason=None, invitation=None):
         _saved(invitation).save(ignore_permissions=True)
         _tell(invitation, False)
     return {'ok': True, 'site': doc.site, 'points': len(kept), 'area_m2': round(area, 1), 'zone': zone.name,
-            'zone_status': zone.status}
+            'zone_status': zone.status, 'may_decide': site_zones.may_decide(doc.site, frappe.session.user)}
 
 
 def _close_confirm(doc, kept, area, reason=None, invitation=None):

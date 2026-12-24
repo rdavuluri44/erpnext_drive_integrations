@@ -36,8 +36,9 @@ import kotlin.math.cos
  * |     |                                                            | [[seq, latitude, longitude]], drawn_at}` as base64url      |
  * | F12 | the proposal's arguments                                   | site, label, request_id, points (JSON, in order), signed,  |
  * |     |                                                            | signature; `reason` only when typed                        |
- * | F13 | the answer                                                 | the zone's state in words (Zones.answered); `repeated`     |
- * |     |                                                            | the same; a refusal in words; damaged: "could not be read" |
+ * | F13 | the answer                                                 | the zone's state in words (Zones.approveIt, answered);     |
+ * |     |                                                            | `repeated` the same; a refusal in words; damaged: "could   |
+ * |     |                                                            | not be read"                                               |
  * | F14 | no answer, unsafe, a server failure, `busy`, `in_progress` | the same signed proposal again by itself (same request_id)  |
  * |     | 429, 408, a 409 without a code, a 404 outside Frappe      |                                                            |
  * | F15 | a zone's `source` and `site_confirmed`                     | drawn, false: "Drawn on the map, not yet confirmed on      |
@@ -316,15 +317,16 @@ object DrawnFence {
     /**
      * F11: `signed`: base64url without padding of the UTF-8 JSON `{user, site, request_id, label, source: "drawn", points:
      * [[seq, latitude, longitude], ...], drawn_at}`, seq 1..n in drawing order. [drawing] is the one ID of this
-     * proposal (the server keeps it once, so the same proposal sent again is never a second zone).
+     * proposal (the server keeps it once, so the same proposal sent again is never a second zone). With [approval] (Z14,
+     * signed under its own first line) the fields of the zone's approval follow; its name is [label].
      */
-    fun signed(user: String, site: String, drawing: String, label: String, corners: List<FenceShape.Corner>, drawnAt: String): String {
+    fun signed(user: String, site: String, drawing: String, label: String, corners: List<FenceShape.Corner>, drawnAt: String, approval: ZoneApproval? = null): String {
         val rows = corners.mapIndexed { i, c -> listOf(i + 1, c.latitude, c.longitude) }
-        val json = Attendance.json(mapOf("user" to user, "site" to site, "request_id" to drawing, "label" to label, "source" to "drawn", "points" to rows, "drawn_at" to drawnAt))
+        val json = Attendance.json(mapOf("user" to user, "site" to site, "request_id" to drawing, "label" to label, "source" to "drawn", "points" to rows, "drawn_at" to drawnAt) + approval?.fields.orEmpty())
         return java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(json.toByteArray(Charsets.UTF_8))
     }
 
-    /** F12: the proposal's arguments (the server's names); the reason is never signed. */
+    /** F12: the proposal's arguments (the server's names); the reason is signed only in an approval (Z14). */
     fun proposeArgs(site: String, label: String, drawing: String, corners: List<FenceShape.Corner>, signed: String, signature: String, reason: String): Map<String, String?> =
         mapOf(
             "site" to site, "label" to label, "request_id" to drawing,
@@ -352,7 +354,7 @@ object DrawnFence {
         reply is Reply.Answer && (reply.status == 429 || reply.status == 408 || (reply.status == 409 && reply.fields["code"] == null) ||
             (reply.status == 404 && !reply.frappe)) -> Sent.Again
         reply is Reply.Answer && reply.status in 200..299 && reply.fields["ok"] != "false" ->
-            Sent.Done(Zones.answered(reply.fields) ?: Zones.ANSWER_UNREADABLE)
+            Sent.Done(Zones.approveIt(reply.fields["status"], reply.fields["may_decide"]) ?: Zones.answered(reply.fields) ?: Zones.ANSWER_UNREADABLE)
         // F6: the limit may be lower than when the page opened: the server's own number. Without it, the general refusal.
         reply is Reply.Answer && reply.fields["code"] == "area_too_large" ->
             Sent.Refused(reply.fields["max_area_m2"]?.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0 }?.let(FenceShape::drawnTooLarge) ?: REFUSED)

@@ -1,8 +1,6 @@
 package com.example.erp.app
 
-import android.content.ComponentName
 import android.content.Context
-import android.content.pm.PackageManager
 import com.example.erp.core.Grant
 import com.example.erp.core.Heard
 import com.example.erp.core.NumberReceiver
@@ -29,8 +27,8 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 /**
- * The receiver's SMS side (S6 option A, b88): the listener switched on only by a start answer that lists the receiver
- * and off at every other one and at every wipe; only our message kept, sealed while the app is open; each hand-over
+ * The receiver's SMS side (S6 option A, b88): on only by a start answer that lists the receiver and off at every other
+ * one and at every wipe; only our message kept, sealed while the app is open; each hand-over
  * signed over exactly what is sent under the message's own request ID, the same ID after no answer, a key set up again
  * and the same message sent again, a refusal no resend mends dropped; a check-in hands over too.
  */
@@ -38,7 +36,6 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class ReceiverInboxTest {
     private val app: Context get() = RuntimeEnvironment.getApplication()
-    private val listener get() = app.packageManager.getComponentEnabledSetting(ComponentName(app, SmsIn::class.java))
     private val sends = java.util.concurrent.atomic.AtomicInteger()
 
     @Before
@@ -56,17 +53,14 @@ class ReceiverInboxTest {
     }
 
     @Test
-    fun theListenerFollowsTheServersAnswersAndEveryWipe() {
-        assertFalse(listener == PackageManager.COMPONENT_ENABLED_STATE_ENABLED) // off from the install
+    fun itFollowsTheServersAnswersAndEveryWipe() {
         ReceiverInbox.follow(app, listOf(Grant.NumberReceiver("testing")))
-        assertEquals(PackageManager.COMPONENT_ENABLED_STATE_ENABLED, listener)
         assertTrue(ReceiverInbox.on)
         ReceiverInbox.follow(app, emptyList())
-        assertEquals(PackageManager.COMPONENT_ENABLED_STATE_DISABLED, listener)
         assertFalse(ReceiverInbox.on)
         ReceiverInbox.follow(app, listOf(Grant.NumberReceiver("confirmed")))
         ReceiverChip.forget(app) // sign-out, another person, the erase
-        assertEquals(PackageManager.COMPONENT_ENABLED_STATE_DISABLED, listener)
+        assertFalse(ReceiverInbox.on)
     }
 
     @Test

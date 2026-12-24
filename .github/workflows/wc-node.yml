@@ -1,0 +1,30 @@
+# The Windows client's node (P198): all its tests, with a look for data races, and what a computer in use cannot test:
+# support viewing opens a real browser window under another window.
+name: Windows client node
+on:
+  push:
+    branches: ['p198/**']
+    paths: ['integrations/desktop-client/node/**', 'mobile-native/pn/tags.txt', '.github/workflows/wc-node.yml']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+        working-directory: integrations/desktop-client/node
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.5'
+          cache-dependency-path: integrations/desktop-client/node/go.sum
+      # The program's own build tags, less the two the README names
+      - run: echo "TAGS=$(sed 's/,ts_omit_health//;s/,ts_omit_tailnetlock//' ../../../mobile-native/pn/tags.txt)" >> "$GITHUB_ENV"
+      - run: go vet -tags "$TAGS" ./...
+      - run: go test -race -count=1 -v -tags "$TAGS" ./...
+        env:
+          WC_SUPPORT_CHROMIUM: 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe'
+      - run: go test -tags "$TAGS" -run xxx -fuzz FuzzViewerMessages -fuzztime 60s ./support/

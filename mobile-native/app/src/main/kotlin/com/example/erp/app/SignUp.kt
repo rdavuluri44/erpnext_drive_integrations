@@ -1030,7 +1030,10 @@ class SignupDesk internal constructor(
         const val NOT_ASKED = "That link is not for a request sent from this phone, so it was not used."
         const val ALREADY_HOLDS = "This phone already holds your sign-in key."
         const val NOT_GIVEN_UP = "The old key could not be removed from this phone. Try again; if it stays, ask your admin."
-        const val NOT_MADE = "No key was made. Tap Make my key and touch the sensor."
+        /** No key was made: the page's own [button] and Android's box are the way on (P386). */
+        fun notMade(button: String) = "No key was made. Tap \"$button\", then use your finger when the fingerprint box opens."
+
+        val NOT_MADE = notMade("Make my key")
 
         /** b122: taps closer than this to a key's question opening are one tap. */
         const val DOUBLE_TAP_MS = 1500L

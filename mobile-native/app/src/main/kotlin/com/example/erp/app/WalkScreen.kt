@@ -36,6 +36,7 @@ import com.example.erp.core.Saver
 import com.example.erp.core.Tracer
 import com.example.erp.core.Transport
 import com.example.erp.core.Why
+import com.example.erp.core.ZoneApproval
 import com.example.erp.core.Zones
 import java.time.LocalDateTime
 import java.util.UUID
@@ -86,6 +87,11 @@ class ServerWalk(
     // The same review: held over every read and change of the kept fences. The app gives the lock the sign-out's wipe
     // takes ([Account]), so no sign-out's wipe fits between a read and its write.
     private val drawnLock: Any = Any(),
+    // #225: one fingerprint for a new zone and its approval: whether it is a drawing (else a walk), what the question
+    // says (core ZoneApproval.question), the document. Not wired: nothing is signed.
+    val signApproval: (FragmentActivity?, Boolean, String, String, (KeyOutcome<ByteArray>) -> Unit) -> Unit = { _, _, _, _, done -> done(KeyOutcome.Trouble("This screen cannot ask for the fingerprint.")) },
+    // The server's clock less the phone's, as every signed decision carries it; null: not known.
+    val clockOffsetS: () -> Long? = { null },
 ) {
     /** One step, traced; the server's own reply, for the rules. */
     fun post(label: String, method: String, args: Map<String, String?>, id: String = UUID.randomUUID().toString(), by: Transport = writer): Reply {
@@ -199,7 +205,7 @@ class ServerWalk(
                     continue
                 }
                 val reply = proposed(args, by)
-                if (reply is Reply.Answer && (reply.status == 401 || reply.status in 300..399)) break
+                if (signedOutAnswer(reply)) break
                 when (val sent = DrawnFence.afterPropose(reply)) {
                     DrawnFence.Sent.Again -> break
                     is DrawnFence.Sent.Done -> dropDrawn(id)
@@ -253,6 +259,16 @@ class ServerWalk(
         }
     }
 }
+
+/** #225: these two refusals of the key-phone rule come as 401 (Frappe's AuthenticationError), yet the person is signed in. */
+private val NOT_SIGNED_OUT = setOf("key_suspended", "away_today")
+
+/** A drawn fence's answer that means signed out: the fence is kept for the next sign-in. */
+internal fun signedOutAnswer(reply: Reply): Boolean =
+    reply is Reply.Answer && ((reply.status == 401 && reply.fields["code"] !in NOT_SIGNED_OUT) || reply.status in 300..399)
+
+/** #225: the title of the one fingerprint question for a new zone and its approval. */
+internal const val SIGN_APPROVE = "Sign and approve the zone"
 
 /** The fingerprint question of the walk's close (N16). */
 internal const val SIGN_WALK = "Sign the walk"
@@ -337,6 +353,24 @@ internal class WalkRun(private val server: ServerWalk, private val scope: Corout
     private var heldSession: String? = null
     private var seq: Boolean? = null
     private var closing: Pair<String, String>? = null
+
+    /**
+     * Z14 (#225): the name and the reason a kept signature approves, read from what was signed (null: a plain walk), so
+     * every send carries exactly these, also after the app was stopped and whatever the fields hold by then.
+     */
+    private val approved: Pair<String, String>?
+        get() = closing?.let { (signed, _) ->
+            try {
+                JSONObject(String(java.util.Base64.getUrlDecoder().decode(signed), Charsets.UTF_8)).let { if (it.has("signed_at")) it.getString("label") to it.getString("reason") else null }
+            } catch (e: JSONException) {
+                null
+            } catch (e: IllegalArgumentException) {
+                null
+            }
+        }
+
+    /** Z14: a new name (W20) needs a new fingerprint: the last one approved the zone under its old name, or none is held. */
+    val signsNewName: Boolean get() = closing == null || approved != null
     private var how = BoundaryWalk.CloseSend.FIRST
     private var again: (() -> Unit)? = null
 
@@ -464,22 +498,31 @@ internal class WalkRun(private val server: ServerWalk, private val scope: Corout
         if (points.size >= 3 && redo.isEmpty()) finishing = true
     }
 
-    fun signAndClose(activity: FragmentActivity?) {
+    /**
+     * One fingerprint for the walk; [approves] (Z14): with a reason, a new zone's approval too. The name, the reason and
+     * the time are taken once, before the question: a field changed while it is open changes nothing.
+     */
+    fun signAndClose(activity: FragmentActivity?, approves: Boolean = false) {
         val s = session ?: return
         if (busy || !allSent || closing != null) return
         // W26: a reason typed too short is said before the fingerprint, and nothing is signed or sent.
-        if (zoneWalk) Zones.optionalReasonProblem(reason)?.let { told = it; return }
+        val why = reason.trim()
+        if (zoneWalk) Zones.optionalReasonProblem(why)?.let { told = it; return }
         val user = server.user() ?: return run { told = WALK_NO_USER }
         told = null
-        val signed = BoundaryWalk.signed(user, site, s, points, Attendance.serverTime(LocalDateTime.now(), 0))
+        val name = zone
+        val approval = if (approves && zoneWalk && name != null && why.isNotEmpty()) ZoneApproval(name, why, System.currentTimeMillis(), java.time.ZoneId.systemDefault(), server.clockOffsetS()) else null
+        val signed = BoundaryWalk.signed(user, site, s, points, Attendance.serverTime(LocalDateTime.now(), 0), approval)
         keyAsking = true
-        server.sign(activity, signed) { outcome ->
+        val answered: (KeyOutcome<ByteArray>) -> Unit = { outcome ->
             keyAsking = false
             when (outcome) {
                 is KeyOutcome.Done -> {
                     closing = signed to java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(outcome.value)
                     signedClose = true
                     how = BoundaryWalk.CloseSend.FIRST
+                    zone = name
+                    reason = why
                     keep()
                     close()
                 }
@@ -489,12 +532,23 @@ internal class WalkRun(private val server: ServerWalk, private val scope: Corout
                 else -> told = WALK_NOT_SIGNED
             }
         }
+        if (approval == null) server.sign(activity, signed, answered)
+        else server.signApproval(activity, false, approval.question(label, FenceShape.areaM2(FenceShape.kept(points.map { FenceShape.Corner(it.latitude, it.longitude) }))), signed, answered)
     }
 
-    /** W20: a new name for a zone walk kept open; the same signed close goes again with it. */
-    fun rename(name: String) {
-        if (busy || next !is Next.NewName) return
+    /**
+     * W20: a new name for a zone walk kept open; the same signed close goes again with it, or ([signsNewName], Z14) the
+     * old signature is dropped and the walk is signed once more with the new name and the same reason.
+     */
+    fun rename(name: String, activity: FragmentActivity?, approves: Boolean) {
+        if (busy || keyAsking || next !is Next.NewName) return
         zone = Zones.label(name).takeIf { it.isNotEmpty() } ?: return
+        if (signsNewName) {
+            closing = null
+            signedClose = false
+            keep()
+            return signAndClose(activity, approves)
+        }
         keep()
         how = BoundaryWalk.CloseSend.FIRST
         close()
@@ -606,7 +660,8 @@ internal class WalkRun(private val server: ServerWalk, private val scope: Corout
         val (signed, signature) = closing ?: return
         if (busy) return
         val sentAs = how
-        call({ server.post("Save a walk", BoundaryWalk.CLOSE, BoundaryWalk.closeArgs(s, signed, signature, zone = if (zoneWalk) zone else null, reason = reason)) }) { reply ->
+        val (name, why) = approved ?: (zone to reason)
+        call({ server.post("Save a walk", BoundaryWalk.CLOSE, BoundaryWalk.closeArgs(s, signed, signature, zone = if (zoneWalk) name else null, reason = why)) }) { reply ->
             val n = BoundaryWalk.afterClose(reply, s, sentAs, zoneWalk, corners)
             // b91 review 3: a refused close (a signature refusal leaves the walk open) offers to cancel it and walk again.
             // Recheck C (W19): a close sent again refused `session_closed` may have been accepted the first time: no cancel.
@@ -810,9 +865,10 @@ internal const val WALK_WHAT = "Walk or ride along the edge with the walk page o
  * phone's place while this page is open, sent in order by themselves, the walk kept on the phone so it goes on after
  * the app was stopped, finish with one fingerprint, cancel. No map (cleanup 3.56 e). [mayDecide]: the person may approve
  * the site's zones (`zones`' `may_decide`), so a zone walk asks for its optional reason (W26); others see it waits.
+ * [approveSigned]: the server's `approve_signed`: with a reason, the one fingerprint approves the zone too (Z14).
  */
 @Composable
-internal fun WalkPage(server: ServerWalk, site: String, label: String, zoneWalk: Boolean, place: PlaceReader, mayDecide: Boolean = false, onBack: () -> Unit) {
+internal fun WalkPage(server: ServerWalk, site: String, label: String, zoneWalk: Boolean, place: PlaceReader, mayDecide: Boolean = false, approveSigned: Boolean = false, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     val activity = LocalActivity.current as? FragmentActivity
     val run = remember(site, zoneWalk) { WalkRun(server, scope, site, label, zoneWalk) }
@@ -897,7 +953,7 @@ internal fun WalkPage(server: ServerWalk, site: String, label: String, zoneWalk:
                 Field("New name of the zone", name, { name = it.take(Zones.LABEL_MAX + 10) })
                 if (run.busy) Status(StatusKind.WAIT, "Saving. Wait for the answer.")
                 else {
-                    MainButton("Save with this name", { run.rename(name) }, enabled = Zones.label(name).isNotEmpty())
+                    MainButton(if (run.signsNewName) "Save with your fingerprint" else "Save with this name", { run.rename(name, activity, mayDecide && approveSigned) }, enabled = Zones.label(name).isNotEmpty())
                     // b91 review 3: or give the walk up.
                     run.openWalk?.let { open -> OutlineButton("Cancel this walk", { run.cancel(open) }, danger = true) }
                 }
@@ -960,7 +1016,7 @@ internal fun WalkPage(server: ServerWalk, site: String, label: String, zoneWalk:
             // W26 (b92): with a reason, a walker who may approve zones has the zone in use at once; otherwise it waits.
             if (zoneWalk && mayDecide) ReasonField(run.reason, { run.reason = Presence.limit(it) }, Zones.REASON_OPTIONAL)
             else if (zoneWalk) Text(Zones.WAITS, style = MaterialTheme.typography.bodyMedium, color = Look.Muted)
-            MainButton("Save with your fingerprint", { run.signAndClose(activity) })
+            MainButton("Save with your fingerprint", { run.signAndClose(activity, mayDecide && approveSigned) })
             OutlineButton("Record more points", { run.finishing = false })
         } else {
             Status(StatusKind.WAIT, "The last points are being sent. Then sign to save the walk.")

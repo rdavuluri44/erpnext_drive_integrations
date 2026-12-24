@@ -309,6 +309,23 @@ class AutoRecoverTest {
         assertEquals(2, runs)
     }
 
+    /** One that must not be lost (an unlock's) goes once, as soon as the running one ended; one that threw frees the place. */
+    @Test
+    fun aStartThatMustGoRunsOnceAfterTheRunningOne() {
+        val waiting = mutableListOf<() -> Unit>()
+        val starting = OneAtATime { waiting += it }
+        val runs = mutableListOf<String>()
+        assertTrue(starting { runs += "own" })
+        assertFalse(starting(must = true) { runs += "unlock" })
+        assertFalse(starting(must = true) { runs += "unlock again" })
+        assertFalse(starting { runs += "pass" })
+        waiting.removeAt(0)()
+        assertEquals(listOf("own", "unlock again"), runs)
+        assertTrue("the place is free", starting { error("broken") })
+        assertTrue(runCatching { waiting.removeAt(0)() }.isFailure)
+        assertTrue("also after one that threw", starting { runs += "last" })
+    }
+
     /**
      * Opus M2: `face_people` refused (a code, not the connection): re-reads of My team at the passes do not ask it again,
      * so the face part is withdrawn once, not at every pass.

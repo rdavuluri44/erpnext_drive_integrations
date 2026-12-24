@@ -573,6 +573,29 @@ androidComponents {
     }
 }
 
+// Google Play Protect blocks installing an app from a web page once its manifest declares any of these, also when a library brings it in.
+val blockedByPlayProtect = setOf("RECEIVE_SMS", "READ_SMS", "SEND_SMS", "RECEIVE_MMS", "RECEIVE_WAP_PUSH", "BIND_NOTIFICATION_LISTENER_SERVICE", "BIND_ACCESSIBILITY_SERVICE")
+    .map { "android.permission.$it" } + listOf("android.service.notification.NotificationListenerService", "android.accessibilityservice.AccessibilityService")
+androidComponents {
+    onVariants { variant ->
+        val name = variant.name.replaceFirstChar(Char::uppercase)
+        val merged = variant.artifacts.get(com.android.build.api.artifact.SingleArtifact.MERGED_MANIFEST)
+        val check = tasks.register("check${name}InstallsFromTheWeb") {
+            group = "verification"
+            description = "Checks the merged manifest of the ${variant.name} build: nothing that Play Protect blocks."
+            inputs.file(merged)
+            doLast {
+                val all = javax.xml.parsers.DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(merged.get().asFile).getElementsByTagName("*")
+                val found = (0 until all.length).map { all.item(it) as org.w3c.dom.Element }
+                    .flatMap { listOf(it.getAttribute("android:name"), it.getAttribute("android:permission")) }.filter { it in blockedByPlayProtect }.toSortedSet()
+                check(found.isEmpty()) { "Play Protect would block installing this ${variant.name} build from a web page: $found" }
+            }
+        }
+        // Before the task that writes the APK and the one that writes the bundle, so neither file is made without it.
+        tasks.matching { it.name == "package$name" || it.name == "package${name}Bundle" }.configureEach { dependsOn(check) }
+    }
+}
+
 /** Where a zip file's end record starts. */
 fun zipEnd(bytes: ByteArray, b: ByteBuffer): Int = (bytes.size - 22 downTo maxOf(0, bytes.size - 65557)).first { b.getInt(it) == 0x06054b50 }
 
@@ -746,8 +769,6 @@ tasks.register("checkReleaseContents") {
             .associate { it.getAttributeNS(android, "name") to it.getAttributeNS(android, "permission") }
         val allowed = mapOf(
             "com.example.erp.app.MainActivity" to "",
-            // S6 (b88): the number-check receiver's SMS listener, off unless the server lists the phone; telephony only.
-            "com.example.erp.app.SmsIn" to "android.permission.BROADCAST_SMS",
             "com.google.firebase.iid.FirebaseInstanceIdReceiver" to "com.google.android.c2dm.permission.SEND",
             "androidx.profileinstaller.ProfileInstallReceiver" to "android.permission.DUMP",
         )

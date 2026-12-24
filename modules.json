@@ -94,6 +94,49 @@
       ]
     },
     {
+      "id": "desktop-client",
+      "title": "Desktop client (Windows)",
+      "summary": "A Windows 11 app that opens the workspace in its own full-screen browser window and joins the private network with a node of its own, without administrator rights (P198; step 0, a trial, nothing released).",
+      "readme": "integrations/desktop-client/README.md",
+      "paths": [
+        "integrations/desktop-client/**",
+        "tests/test_desktop_client*.py"
+      ],
+      "depends_on": [
+        "headscale"
+      ],
+      "tests": [
+        "tests/test_desktop_client.py"
+      ],
+      "upstream": [
+        {
+          "name": "Chromium Embedded Framework (CEF)",
+          "license": "BSD-3-Clause",
+          "url": "https://github.com/chromiumembedded/cef"
+        },
+        {
+          "name": "CefSharp",
+          "license": "BSD-3-Clause",
+          "url": "https://github.com/cefsharp/CefSharp"
+        },
+        {
+          "name": ".NET",
+          "license": "MIT",
+          "url": "https://github.com/dotnet/runtime"
+        },
+        {
+          "name": "Velopack",
+          "license": "MIT",
+          "url": "https://github.com/velopack/velopack"
+        },
+        {
+          "name": "Tailscale",
+          "license": "BSD-3-Clause",
+          "url": "https://github.com/tailscale/tailscale"
+        }
+      ]
+    },
+    {
       "id": "pbx",
       "title": "Office phone system (FusionPBX on FreeSWITCH)",
       "summary": "A pinned install of FusionPBX and FreeSWITCH on its own Debian VM, reachable only from the office network and the tailnet, with the administrator's password kept off the screen (P167 trial).",

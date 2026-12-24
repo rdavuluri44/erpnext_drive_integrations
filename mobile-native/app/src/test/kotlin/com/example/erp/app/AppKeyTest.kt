@@ -154,6 +154,8 @@ class AppKeyTest {
                 "unformat-late-self-correct-v1\n", "unformat-late-self-check-out-v1\n", "unformat-late-task-add-v1\n", "unformat-late-task-act-v1\n",
                 // S10: the decision's.
                 "unformat-decision-v1\n",
+                // #225: a drawing or a walk that is its own zone's approval too (the server's *_APPROVE_CONTEXT).
+                "unformat-drawn-zone-approve-v1\n", "unformat-boundary-approve-v1\n",
             ),
             AppKey.Purpose.entries.map { it.prefix },
         )

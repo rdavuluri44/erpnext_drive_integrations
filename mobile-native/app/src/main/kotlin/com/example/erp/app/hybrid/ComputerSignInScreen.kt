@@ -47,14 +47,14 @@ internal object ComputerWords {
     const val STEPS = "1. Switch Bluetooth on, on this phone and on the computer.\n" +
         "2. On the computer, choose to sign in with a phone. A code appears.\n" +
         "3. Tap \"Scan the computer's code\" and point the camera at it.\n" +
-        "4. Keep this phone near the computer and touch the fingerprint sensor when asked."
+        "4. Keep this phone near the computer. When your phone's fingerprint box pops up, confirm with your finger."
     const val NEAR = "Only scan a code shown by a computer next to you. The phone and the computer find each other over Bluetooth, so a code sent to you from somewhere else cannot sign anyone in."
     const val SCAN = "Scan the computer's code"
     const val AGAIN = "Scan a new code"
     const val CONNECTING = "Connecting…"
     const val WAITING = "Waiting for the computer. Keep the phone near it."
     const val CONNECTED = "Connected to the computer. Waiting for its request."
-    const val FINGERPRINT = "Touch the fingerprint sensor to answer the computer."
+    const val FINGERPRINT = "When your phone's fingerprint box pops up, confirm with your finger. That answers the computer."
     const val ANSWERED = "Your answer went to the computer. Finish there."
     const val ASKING = "Asking for \"Nearby devices\" (Bluetooth)."
     const val BLUETOOTH_SETTINGS = "Open Bluetooth settings"

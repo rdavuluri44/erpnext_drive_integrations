@@ -1,14 +1,6 @@
 package com.example.erp.app
 
-import android.Manifest
 import android.content.Context
-import android.content.Intent
-import android.net.Uri
-import android.provider.Settings
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.ui.platform.LocalContext
-import androidx.lifecycle.compose.LifecycleEventEffect
 import android.content.pm.PackageManager
 import android.os.BatteryManager
 import android.os.Build
@@ -34,6 +26,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -119,7 +112,7 @@ internal class ReceiverChip(context: Context) : ReceiverKey {
         /** Its own name: never the lock's, the sign-in key's (`passkey-`) or the face key's (`face-phone`). */
         const val ALIAS = "number-receiver"
 
-        /** Sign-out, a different person, the lock's erase: the receiver key goes too (rule 7), with the SMS listener and what waits. P323: false while the key is still in the chip or what waits is still kept. */
+        /** Sign-out, a different person, the lock's erase: the receiver key goes too (rule 7), with what waits. P323: false while the key is still in the chip or what waits is still kept. */
         fun forget(context: Context): Boolean {
             val inbox = runCatching { ReceiverInbox.forget(context) }
             val gone = ChipKey.gone(ALIAS) // whatever the inbox did
@@ -277,7 +270,7 @@ class ServerReceiver internal constructor(
         private var one: ServerReceiver? = null
 
         /**
-         * The one receiver of the app (the page, the SMS listener and the start answers share it, so its calls never run
+         * The one receiver of the app (the page and the start answers share it, so its calls never run
          * together), on the signed-in connection and the server's time.
          */
         fun of(context: Context): ServerReceiver = one ?: synchronized(this) {
@@ -305,23 +298,19 @@ class ServerReceiver internal constructor(
  * `number_receiver`) and someone is signed in: on opening, the receiver key is set up where needed and the phone
  * checks in, then again by itself every `every_s` while the page is in front. What happened is said in plain words
  * with its mark; nothing to retry by hand where the app retries itself.
- * The SMS permission is asked only here, by a tap on "Allow messages", with Android 13's restricted-settings steps
- * while it is missing; how many messages wait is said, never which.
+ * How many messages wait is said, never which.
+ * [hears]: whether this app hears number-check messages at all. This version does not, so the page only says that and
+ * never checks in: the server would take a check-in as "this phone works" and send people's messages to it.
  * ponytail: check-ins only while this page is open, hand-overs only while the app is open (a message, a start answer,
  * a check-in); the background job, the send-only token and the wake-up message are cleanup row 3.58.
  */
 @Composable
-fun ReceiverScreen(server: ServerReceiver, onLeave: () -> Unit, allowedNow: (Context) -> Boolean = ::smsAllowed) {
+fun ReceiverScreen(server: ServerReceiver, onLeave: () -> Unit, hears: Boolean = false) {
     val context = LocalContext.current
-    var allowed by remember { mutableStateOf(allowedNow(context)) }
-    // Back from the phone's settings: what was allowed there counts here at once.
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { allowed = allowedNow(context) }
-    // Asked only here, by the person's tap (plan section 3): never at install or start.
-    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { yes -> allowed = yes }
     var said by remember { mutableStateOf<ReceiverSaid?>(null) }
     var version by remember { mutableIntStateOf(0) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(version) {
+    if (hears) LaunchedEffect(version) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             // "Check again" reads `bootstrap` again first: a phone that is no longer a receiver leaves the page.
             if (version > 0 && !withContext(Dispatchers.IO) { server.reread() }) return@repeatOnLifecycle onLeave()
@@ -346,48 +335,37 @@ fun ReceiverScreen(server: ServerReceiver, onLeave: () -> Unit, allowedNow: (Con
         Column(Modifier.widthIn(max = 640.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             TopBar(onBack = onLeave)
             Text(RECEIVER_TITLE, style = MaterialTheme.typography.headlineMedium, color = Look.Ink)
-            Text(
-                "The admin chose this phone to receive the company's number-check messages. The app hands over only those " +
-                    "messages, signed by this phone's own key; your other messages never leave the phone.",
-                style = MaterialTheme.typography.bodyMedium, color = Look.Muted,
-            )
-            when (val now = said) {
-                null -> Status(StatusKind.WAIT, "Checking in.")
-                else -> {
-                    Status(if (now.ok) StatusKind.OK else if (now.next == ReceiverNext.LATER || now.next == ReceiverNext.REGISTER) StatusKind.WAIT else StatusKind.BAD, now.words)
-                    if (now.next == ReceiverNext.STOP || now.next == ReceiverNext.REREAD) OutlineButton("Check again", onClick = { said = null; version++ })
+            if (!hears) Notice(StatusKind.INFO, RECEIVER_OFF) else {
+                Text(
+                    "The admin chose this phone to receive the company's number-check messages. The app hands over only those " +
+                        "messages, signed by this phone's own key; your other messages never leave the phone.",
+                    style = MaterialTheme.typography.bodyMedium, color = Look.Muted,
+                )
+                when (val now = said) {
+                    null -> Status(StatusKind.WAIT, "Checking in.")
+                    else -> {
+                        Status(if (now.ok) StatusKind.OK else if (now.next == ReceiverNext.LATER || now.next == ReceiverNext.REGISTER) StatusKind.WAIT else StatusKind.BAD, now.words)
+                        if (now.next == ReceiverNext.STOP || now.next == ReceiverNext.REREAD) OutlineButton("Check again", onClick = { said = null; version++ })
+                    }
                 }
             }
             NumberReceiver.waitingWords(ReceiverInbox.count)?.let { Status(StatusKind.WAIT, it) }
             if (ReceiverInbox.unreadable) {
                 var removing by remember { mutableStateOf(false) }
-                Notice(StatusKind.WARN, if (removing) NumberReceiver.REMOVE_UNREADABLE else NumberReceiver.unreadableWords(allowed))
+                Notice(StatusKind.WARN, if (removing) NumberReceiver.REMOVE_UNREADABLE else NumberReceiver.unreadableWords(hears))
                 if (removing) {
                     OutlineButton("Yes, remove them", { removing = false; ReceiverInbox.dropUnreadable(context) }, danger = true)
                     OutlineButton("No, keep them", { removing = false })
                 } else OutlineButton("Remove them from this phone", { removing = true }, danger = true)
-            }
-            if (!allowed) {
-                Status(StatusKind.BAD, NumberReceiver.NOT_ALLOWED)
-                Text(NumberReceiver.ANDROID_WORDS, style = MaterialTheme.typography.bodyMedium, color = Look.Muted)
-                MainButton(NumberReceiver.ALLOW, { ask.launch(Manifest.permission.RECEIVE_SMS) })
-                // Android 13 and newer, an app from the download page: the question is refused until restricted
-                // settings are allowed (plan section 3a). The app cannot tell that from a refusal, so the steps stay.
-                Panel {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(NumberReceiver.RESTRICTED_TITLE, style = MaterialTheme.typography.titleMedium, color = Look.Ink)
-                        NumberReceiver.RESTRICTED_STEPS.forEachIndexed { i, step -> Text("${i + 1}. $step", style = MaterialTheme.typography.bodyMedium, color = Look.Ink) }
-                        OutlineButton(NumberReceiver.OPEN_SETTINGS, onClick = {
-                            context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
-                        })
-                    }
-                }
             }
         }
     }
 }
 
 const val RECEIVER_TITLE = "Receive number checks"
+
+/** Said on the page and under its title in More: the app hears no SMS (ReceiverInbox). */
+const val RECEIVER_OFF = "This version of the app cannot receive number checks."
 
 /** Seconds until the page checks in again after no answer (the server's own default gap). */
 private const val RETRY_S = 300L

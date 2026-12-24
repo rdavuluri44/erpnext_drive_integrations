@@ -30,6 +30,7 @@ Exceptions: staff: an in-person or video call check; vendors: Telegram sharing (
 | No vendor record from the public QR until accepted | agent proposal, owner "go" |
 | It proves control of the number only | agent |
 | A message the receiver phone hands over late still counts for `number_check_late_hours` (owner only, default 24, from 1 to 72); the receiver phone keeps a waiting message as long (P310) | owner and MD, 20 December 2026 |
+| The phone app declares no SMS permission, because Play Protect then blocks its install from the download page. This version cannot receive number checks: a receiver phone says so and does not check in. A way without the permission is being looked at | owner, 23 December 2026 (#225, comment 7988372028) |
 
 ## 5. In the code
 

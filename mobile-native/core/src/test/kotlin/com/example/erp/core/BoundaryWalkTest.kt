@@ -235,6 +235,9 @@ class BoundaryWalkTest {
         }
         assertEquals("too far: the walk is refused", Next.Stop(Zones.refusal("zone_too_far")!!), BoundaryWalk.afterClose(refused("zone_too_far"), "S", zoneWalk = true))
         assertEquals(Next.Done(BoundaryWalk.ZONE_PROPOSED), BoundaryWalk.afterClose(ok("zone" to "FSZ-1", "zone_status" to "Proposed"), "S", zoneWalk = true))
+        for (no in listOf("false", null)) assertEquals("$no", Next.Done(BoundaryWalk.ZONE_PROPOSED), BoundaryWalk.afterClose(ok("zone_status" to "Proposed", "may_decide" to no), "S", zoneWalk = true))
+        assertEquals("may approve it: where to do it", Next.Done(Zones.APPROVE_IT), BoundaryWalk.afterClose(ok("zone_status" to "Proposed", "may_decide" to "true"), "S", zoneWalk = true))
+        assertEquals(Next.Done(BoundaryWalk.ZONE_APPROVED), BoundaryWalk.afterClose(ok("zone_status" to "Approved", "may_decide" to "true"), "S", zoneWalk = true))
         assertEquals(Next.Done(BoundaryWalk.ZONE_APPROVED), BoundaryWalk.afterClose(ok("zone" to "FSZ-1", "zone_status" to "Approved"), "S", zoneWalk = true))
         assertEquals("a state not known: never claimed in use", Next.Done(BoundaryWalk.ZONE_SAVED), BoundaryWalk.afterClose(ok("zone" to "FSZ-1", "zone_status" to "Other"), "S", zoneWalk = true))
     }
@@ -357,6 +360,10 @@ class BoundaryWalkTest {
         assertFalse("base64url without padding", '=' in signed || '+' in signed || '/' in signed)
         // What the key signs: the boundary prefix and these JSON bytes (AppKey's Purpose.BOUNDARY).
         assertEquals("unformat-boundary-v1\n$json", String(Attendance.signatureInput(signed, "unformat-boundary-v1\n")!!, Charsets.UTF_8))
+        // One fingerprint for the walk of a new zone and its approval (#225): today's fields, then the approval's.
+        val approval = ZoneApproval("Camp", "New camp opened", 1_798_087_500_000, java.time.ZoneId.of("Asia/Kolkata"), null)
+        val both = String(java.util.Base64.getUrlDecoder().decode(BoundaryWalk.signed("walker@example.com", "SITE-A", "FSBS-1", listOf(p1, p2), "2026-12-10 09:10:00", approval)), Charsets.UTF_8)
+        assertEquals(json.dropLast(1) + ",\"label\":\"Camp\",\"reason\":\"New camp opened\",\"signed_at\":\"2026-12-24T10:15:00+05:30\"}", both)
     }
 
     // ---- P302: corner points.

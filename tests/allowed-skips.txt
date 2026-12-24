@@ -4,6 +4,7 @@ test_custom_hr_face.CrowdFile.test_closest_stranger_and_another_model_ignored | 
 test_custom_hr_face.CrowdFile.test_the_repository_crowd_fits_the_pinned_model | numpy is not installed in CI (proposed with P312)
 test_custom_hr_face_addon.StrangersAndRegistration.test_the_strangers_are_measured_on_every_site | numpy is not installed in CI (proposed with P312)
 test_custom_hr_face_engine.LiveEngine | needs OpenCV and the face models (265 MB), which are not in the repository
+test_site_map_maker.Heights.test_closely_spaced_houses_get_their_own_height_or_none | rasterio is not installed in CI (P298)
 test_thinclient_desktop.WindowsFlows | Windows only: Windows PowerShell and its file locks
 test_thinclient_desktop.FirstStartList.test_windows_a_new_setup_writes_the_whole_list | Windows only: the installer writes paths with a backslash
 test_thinclient_desktop.FirstStartList.test_windows_an_upgrade_points_the_tools_at_the_good_slot_b | Windows only: the installer writes paths with a backslash

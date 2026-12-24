@@ -479,6 +479,15 @@ object Session {
     private val lockLater = Runnable { lock() }
     private var leftAt: Long? = null
 
+    /** [slept] when the app was last in front. */
+    private var sleptInFront = slept()
+
+    /** How long the phone has slept since it started: only the first of these two clocks counts sleep, and nobody can set either. */
+    private fun slept() = SystemClock.elapsedRealtime() - SystemClock.uptimeMillis()
+
+    /** The sleep since the app was last in front; it belongs to the time away. */
+    private fun asleep() = (slept() - sleptInFront).coerceAtLeast(0)
+
     var dataKey: ByteArray? by mutableStateOf(null)
         private set
 
@@ -516,16 +525,25 @@ object Session {
 
     /**
      * The app went out of sight. The timer drops the key while the app stays away and the phone is awake; a
-     * sleeping phone pauses it, and [back] then decides by the clock that keeps running.
+     * sleeping phone pauses it, and [back] then decides by the clock that keeps running. The time away is measured
+     * with the clock that also counts sleep (the MD, 24 December 2026).
      */
     fun left() {
-        leftAt = SystemClock.elapsedRealtime()
+        val asleep = asleep()
+        leftAt = SystemClock.elapsedRealtime() - asleep
         handler.removeCallbacks(lockLater)
-        handler.postDelayed(lockLater, LockRules.awayMs(SettingsInUse.now.lockAwayMinutes))
+        handler.postDelayed(lockLater, (LockRules.awayMs(SettingsInUse.now.lockAwayMinutes) - asleep).coerceAtLeast(0))
+    }
+
+    /** The app is in front ([MainActivity.onResume]); after a start [back] has looked already. */
+    fun front() {
+        if (leftAt == null) back()
     }
 
     fun back() {
         handler.removeCallbacks(lockLater)
+        leftAt = leftAt ?: (SystemClock.elapsedRealtime() - asleep())
+        sleptInFront = slept()
         if (LockRules.mustLock(leftAt, SystemClock.elapsedRealtime(), LockRules.awayMs(SettingsInUse.now.lockAwayMinutes))) lock()
         leftAt = null
     }

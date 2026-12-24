@@ -15,6 +15,8 @@ the same request ID makes a second zone or a refusal keeps the ID, if an unconfi
 the site requires confirmation, if a check-in by someone other than the drawer or a project manager, outside, or
 inaccurate confirms it, or if a corner walk's new shape counts without the approver; if a drawing larger than
 `drawn_max_area_m2` is taken or a walk of that size is not, or if a zone stays confirmed by a check-in that was rejected.
+One fingerprint (24 December 2026): they fail if a plain drawing or walk signature approves, if an approval statement
+counts out of time, twice, or for anything but what was sent, or if anyone else may pass one to the guard.
 """
 import importlib
 import importlib.util
@@ -344,7 +346,7 @@ def stand_ins(boundary):
         frappe.local.response['code'] = code
         raise (frappe.AuthenticationError if code in ('away_today', 'key_suspended') else frappe.PermissionError)(code)
 
-    def guard(action, *_):
+    def guard(action, *_, **__):
         World.guarded.append(action)
         if World.guard_code:
             refuse(World.guard_code)
@@ -1267,6 +1269,326 @@ class Drawn(Faked):
             with self.subTest(code=code), self.assertRaises(self.frappe.PermissionError):
                 self.draw(reason=WHY)
             self.assertEqual((World.zones, World.activity, World.notices), ({}, [], []), code)
+
+    # One fingerprint for a new zone and its approval (owner, 24 December 2026, #225): the approval statement.
+
+    DRAW, WALK = b'unformat-drawn-zone-approve-v1', b'unformat-boundary-approve-v1'
+    IN_TIME = '2026-12-10T08:59:00'  # a minute before NOW
+
+    def fresh(self):
+        self.log.response.clear()
+        self.frappe.local.response = self.log.response  # one response per request, as in Frappe
+
+    def drawing(self, request_id='draw-approve-000001', context=DRAW, sent=None, **signed):
+        """A drawing sent with its approval statement; `signed` and `sent` change what was signed and what is sent."""
+        body = {'user': self.frappe.session.user, 'site': 'S1', 'label': 'Plant', 'request_id': request_id, 'source': 'drawn',
+                'points': [[i, p['latitude'], p['longitude']] for i, p in enumerate(corners(), 1)],
+                'reason': WHY, 'signed_at': self.IN_TIME, **signed}
+        call = {'site': 'S1', 'label': 'Plant', 'points': json.dumps(corners()), 'reason': WHY, 'request_id': request_id,
+                **(sent or {})}
+        document, signature = self.sign(body, context)
+        self.fresh()
+        return self.z.propose_drawn(**{'signed': document, 'signature': signature, **call})
+
+    def walked(self, **start):
+        started = self.walk.start('S1', **start)
+        self.assertTrue(started['ok'], started)
+        self.walk.add_points(started['session'], square(17.4452, 78.4001))
+        return started['session']
+
+    def closing(self, session, /, context=WALK, sent=None, **signed):
+        """A walk closed with its approval statement, as `drawing`."""
+        body = {'user': self.frappe.session.user, 'site': 'S1', 'session': session, 'label': 'Portal', 'reason': WHY,
+                'signed_at': self.IN_TIME, 'closed_at': '2026-12-10 08:59:00',
+                'points': [[i, p['latitude'], p['longitude'], p['accuracy_m'], p['device_captured_at']]
+                           for i, p in enumerate(square(17.4452, 78.4001), 1)], **signed}
+        document, signature = self.sign(body, context)
+        self.fresh()
+        return self.walk.close(session, **{'signed': document, 'signature': signature, 'reason': WHY, 'zone': 'Portal',
+                                           **(sent or {})})
+
+    def nothing_kept(self):
+        self.assertEqual((World.zones, World.notices, World.activity, self.log.rows), ({}, [], [], {}))
+
+    def test_one_fingerprint_draws_and_approves(self):
+        guard = self.real_guard()
+        answer = self.drawing()
+        self.assertEqual((answer['ok'], answer['status'], answer['may_decide']), (True, 'Approved', True), answer)
+        zone = World.zones[answer['zone']]
+        self.assertEqual((zone.decided_by, zone.decided_on, zone.decision_remarks), (ADMIN, NOW, WHY))
+        self.assertEqual(len(World.zones), 1)
+        self.fresh()
+        with self.assertRaises(self.frappe.ValidationError):  # nothing else in the same request is signed by it
+            guard.guard('approve')
+        self.assertEqual(self.log.response['code'], 'signature_needed')
+
+    def test_one_fingerprint_walks_and_approves(self):
+        self.real_guard()
+        session = self.walked(zone='Portal')
+        answer = self.closing(session)
+        self.assertEqual((answer['ok'], answer['zone_status'], answer['may_decide']), (True, 'Approved', True), answer)
+        self.assertEqual((World.zones[answer['zone']].decision_remarks, World.sessions[session].status), (WHY, 'Accepted'))
+
+    def test_a_plain_signature_never_approves_whatever_it_says(self):
+        # F1 of the plan's review: with the real guard; the fields of a statement under the plain first line change nothing.
+        self.real_guard()
+        self.waits(self.draw(reason=WHY), 'status')
+        self.waits(self.drawing(context=b'unformat-drawn-zone-v1', sent={'label': 'Yard'}, label='Yard'), 'status')
+        session = self.walked(zone='Portal')
+        self.waits(self.closing(session, context=b'unformat-boundary-v1'), 'zone_status')
+
+    def test_a_statement_passes_for_nothing_else(self):
+        guard = self.real_guard()
+        for context in (self.WALK, b'unformat-boundary-v1', b'unformat-decision-v1', b'unformat-check-in-v1'):
+            with self.subTest(context=context):
+                self.refused(self.drawing(context=context), 'signature_invalid')
+        self.nothing_kept()
+        session = self.walked(zone='Portal')
+        for context in (self.DRAW, b'unformat-drawn-zone-v1', b'unformat-decision-v1'):
+            with self.subTest(context=context):
+                self.refused(self.closing(session, context=context), 'signature_invalid')
+        self.assertEqual((World.sessions[session].status, World.zones), ('Open', {}))
+        document, signature = self.sign({'user': ADMIN, 'method': '/api/method/x', 'request_id': 'draw-approve-000001',
+                                         'body_sha256': 'x', 'signed_at': self.IN_TIME}, self.DRAW)
+        with mock.patch.object(guard, '_key_of', lambda user: {'spki': self.walk.phone_key_spki(user)}), \
+                mock.patch.object(self.frappe, 'get_request_header', lambda key, default=None: (
+                    f'{document}.{signature}' if key == 'X-Signed-Decision' else default)):
+            with self.assertRaises(self.frappe.ValidationError):
+                self.draw(reason=WHY)
+        self.assertEqual((self.log.response['code'], World.zones), ('signature_invalid', {}))
+
+    def test_another_person_s_key_signs_nothing_for_this_one(self):
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric import ec
+        import base64
+        self.real_guard()
+        keys = {ADMIN: self.key, PM: ec.generate_private_key(ec.SECP256R1())}
+        session = self.walked(zone='Portal')
+        with mock.patch.object(self.walk, 'phone_key_spki', lambda user: base64.b64encode(keys[user].public_key().public_bytes(
+                serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)).decode()):
+            self.key = keys[PM]
+            for named in (ADMIN, PM):
+                with self.subTest(named=named):
+                    self.refused(self.drawing(user=named), 'signature_invalid')
+                    self.refused(self.closing(session, user=named), 'signature_invalid')
+                    self.assertEqual((World.sessions[session].status, World.zones), ('Open', {}))
+            self.key = keys[ADMIN]
+            self.assertEqual(self.drawing()['status'], 'Approved', 'the person\'s own key counts')
+
+    def test_a_drawing_s_statement_must_match_what_was_sent(self):
+        self.real_guard()
+        other = json.dumps(corners(lat=17.4451))
+        for change in (dict(sent={'reason': 'Another reason'}), dict(sent={'reason': None}), dict(sent={'label': 'Yard'}),
+                       dict(sent={'points': other}), dict(sent={'request_id': 'draw-approve-000002'}),
+                       dict(user=PM), dict(site='S2'), dict(reason=None), dict(reason=[WHY])):
+            with self.subTest(change=change):
+                self.refused(self.drawing(**change), 'signature_mismatch')
+                self.nothing_kept()
+        document, signature = self.sign({'user': ADMIN}, self.DRAW)
+        self.refused(self.drawing(sent={'signed': document + 'x', 'signature': signature}), 'signature_invalid')
+        self.nothing_kept()
+
+    def test_a_walk_s_statement_must_match_what_was_sent(self):
+        self.real_guard()
+        session = self.walked(zone='Portal')
+        for change in (dict(sent={'reason': 'Another reason'}), dict(sent={'reason': None}), dict(sent={'zone': 'Yard'}),
+                       dict(label='Yard'), dict(label=None), dict(user=PM), dict(site='S2'), dict(session='SBS9'),
+                       dict(points=[])):
+            with self.subTest(change=change):
+                self.refused(self.closing(session, **change), 'signature_mismatch')
+                self.assertEqual((World.sessions[session].status, World.zones, World.activity), ('Open', {}, []))
+                World.sessions[session].zone_label = 'Portal'  # Frappe reads the session again for every request
+
+    def test_the_reason_counts_as_typed(self):
+        self.real_guard()
+        for n, reason in enumerate(('  Two lines\nand "quotes", it\'s \\ fine  ', 'Camp \U0001F3D7\uFE0F ready now', 'x' * 1000)):
+            with self.subTest(reason=reason[:12]):
+                answer = self.drawing(f'draw-approve-{n:06d}', reason=reason.strip(), label=f'Z {n}',
+                                      sent={'reason': reason, 'label': f' Z  {n} '})
+                self.assertEqual((answer['status'], World.zones[answer['zone']].decision_remarks), ('Approved', reason.strip()))
+
+    def test_a_statement_out_of_time_waits_and_the_guard_is_never_asked(self):
+        # F2, F3 of the plan's review: also a time that cannot be used; never a refusal, never an error, and a kept drawing
+        # sent on a leave day ends nobody's sessions.
+        guard = self.real_guard()
+        times = (dict(signed_at='2026-12-10T08:57:59'), dict(signed_at='2026-12-10T09:02:01'),
+                 dict(signed_at='2026-12-10T08:59:00', clock_offset_s=-3600), dict(signed_at=None), dict(signed_at='soon'),
+                 dict(signed_at=1765357140), dict(clock_offset_s='x'), dict(clock_offset_s=86401), dict(clock_offset_s=True),
+                 dict(clock_offset_s=10 ** 400),
+                 dict(signed_at='9999-12-31T23:59:59', clock_offset_s=86400), dict(signed_at='0001-01-01T00:00:00',
+                                                                                  clock_offset_s=-86400))
+        with mock.patch.object(guard, 'guard', side_effect=AssertionError('the guard was asked')):
+            for n, when in enumerate(times):
+                with self.subTest(when=when):
+                    answer = self.drawing(f'draw-approve-{n:06d}', label=f'Z {n}', sent={'label': f'Z {n}'}, **when)
+                    self.waits(answer, 'status')
+                    self.assertIs(answer['may_decide'], True)
+            session = self.walked(zone='Portal')
+            self.waits(self.closing(session, signed_at='2026-12-10T08:57:59'), 'zone_status')
+
+    def test_a_statement_in_time_to_the_second_and_by_the_corrected_clock(self):
+        self.real_guard()
+        for n, when in enumerate((dict(signed_at='2026-12-10T08:58:00'), dict(signed_at='2026-12-10T09:02:00'),
+                                  dict(signed_at='2026-12-10T07:59:30', clock_offset_s=3600),
+                                  dict(signed_at='2026-12-10T10:59:00', clock_offset_s='-7200'))):
+            with self.subTest(when=when):
+                answer = self.drawing(f'draw-approve-{n:06d}', label=f'Z {n}', sent={'label': f'Z {n}'}, **when)
+                self.assertEqual(answer['status'], 'Approved', answer)
+        from erpnext_drive_integrations.custom_hr import late_save
+        with mock.patch.object(late_save, '_zone', lambda: 'Asia/Kolkata'):
+            answer = self.drawing('draw-approve-zone01', label='Far', sent={'label': 'Far'}, signed_at='2026-12-10T03:29:30Z')
+        self.assertEqual(answer['status'], 'Approved', answer)
+
+    def test_the_owner_s_switch_changes_nothing_for_a_statement(self):
+        guard = self.real_guard()
+        real = guard.setting
+        with mock.patch.object(guard, 'setting', lambda key: 'no' if key == 'decision_signature' else real(key)):
+            self.waits(self.drawing(signed_at='2026-12-10T08:57:59'), 'status')
+            self.assertEqual(self.drawing('draw-approve-000002', label='Yard', sent={'label': 'Yard'})['status'], 'Approved')
+
+    def test_a_statement_is_used_once(self):
+        self.real_guard()
+        first = self.drawing()
+        for signed_at in (self.IN_TIME, '2026-12-01T08:00:00'):  # also when its time is over by now
+            again = self.drawing(signed_at=signed_at)
+            self.assertEqual((again['zone'], again['status'], again['repeated']), (first['zone'], 'Approved', True))
+        again = self.drawing(sent={'reason': 'Another reason'})
+        self.assertEqual((again['zone'], again['repeated'], World.zones[first['zone']].decision_remarks),
+                         (first['zone'], True, WHY), 'the first answer, and nothing changes')
+        session = self.walked(zone='Portal')
+        self.assertTrue(self.closing(session)['ok'])
+        self.refused(self.closing(session), 'session_closed')
+        self.assertEqual((len(World.zones), len(World.activity)), (2, 2))
+
+    def test_a_drawing_kept_as_proposed_is_not_approved_by_sending_it_again(self):
+        guard = self.real_guard()
+        with mock.patch.object(guard, 'checked_in', lambda *a: False), \
+                mock.patch.object(guard, 'employee_of', lambda user: 'EMP-1'), \
+                mock.patch.object(guard, 'away_today', lambda *a: None), \
+                mock.patch.object(guard, 'exempt', lambda user: False), \
+                mock.patch.object(guard, 'day_started_at', lambda *a: (NOW.date(), NOW - timedelta(hours=3))):
+            self.waits(self.drawing(), 'status')
+        again = self.drawing()
+        self.assertEqual((again['status'], again['repeated'], len(World.zones)), ('Proposed', True, 1))
+
+    def test_two_identical_drawings_at_once_make_one_zone(self):
+        # The second call read the log before the first one's row was committed: the unique request ID stops it.
+        from erpnext_drive_integrations.custom_hr import request_log
+        self.real_guard()
+        first, real = self.drawing(), request_log._earlier
+        with mock.patch.object(request_log, '_earlier', lambda *a, current=False, **k: (
+                real(*a, current=True, **k) if current else None)):
+            second = self.drawing()
+        self.assertEqual((second['zone'], second['repeated']), (first['zone'], True))
+        self.assertEqual((len(World.zones), len(World.activity)), (1, 1))
+
+    def test_two_identical_walks_at_once_make_one_zone(self):
+        # The session is read with a lock, so the second call waits for the first and finds it closed.
+        self.real_guard()
+        session = self.walked(zone='Portal')
+        locks, real = [], self.frappe.get_doc
+
+        def get_doc(doctype, name=None, for_update=False):
+            if doctype == SESSION:
+                locks.append(for_update)
+            return real(doctype, name, for_update)
+        with mock.patch.object(self.frappe, 'get_doc', get_doc):
+            self.assertEqual(self.closing(session)['zone_status'], 'Approved')
+            self.refused(self.closing(session), 'session_closed')
+        self.assertEqual((locks, len(World.zones)), ([True, True], 1))
+
+    def test_a_suspended_key_or_a_day_away_refuses_the_whole_statement(self):
+        guard = self.real_guard()
+        ended = []
+        for code, patches in (('key_suspended', dict(suspended=lambda user: True)),
+                              ('away_today', dict(exempt=lambda user: False, employee_of=lambda user: 'EMP-1',
+                                                  away_today=lambda *a: 'On Leave', cleared_today=lambda *a: False,
+                                                  open_incident=lambda *a: ended.append(a[0])))):
+            with self.subTest(code=code), mock.patch.multiple(guard, **patches):
+                with self.assertRaises(self.frappe.AuthenticationError):
+                    self.drawing()
+                self.assertEqual((self.log.response['code'], World.zones, World.notices), (code, {}, []))
+                self.log.rows.clear()  # Frappe rolls the refused request back
+        self.assertEqual(ended, [ADMIN])
+
+    def test_a_statement_from_elsewhere_than_the_app_s_key_phone_waits(self):
+        guard = self.real_guard()
+        from erpnext_drive_integrations.portal import mobile
+        with mock.patch.object(mobile, 'token_binding_now', lambda: None):  # a web page on the phone
+            self.waits(self.drawing(), 'status')
+        self.frappe.local.p172_device = 'qr'
+        with mock.patch.object(guard, 'guard', side_effect=AssertionError('asked')):
+            self.waits(self.drawing('draw-approve-000002', label='Yard', sent={'label': 'Yard'}), 'status')
+
+    def test_a_right_lost_meanwhile_leaves_the_zone_waiting(self):
+        self.real_guard()
+        self.as_user(ADMIN)
+        self.walk.issue_token('S1', PM)
+        self.as_user(PM)
+        World.sites['S1'].zone_approver = 'admin'
+        answer = self.drawing()
+        self.waits(answer, 'status')
+        self.assertIs(answer['may_decide'], False)
+
+    def test_an_invited_project_manager_is_told_he_may_approve(self):
+        self.real_guard()
+        self.walk.issue_token('S1', PM)
+        self.as_user(PM)
+        self.assertIs(self.draw()['may_decide'], True)
+        self.assertNotIn('may_decide', self.z.propose_circle('S1', 'Camp', 17.445, 78.4, 150), 'a circle\'s answer is as before')
+
+    def test_a_name_taken_needs_a_new_statement(self):
+        self.real_guard()
+        session = self.walked(zone='Portal')
+        World.zones['Z0'] = Doc(doctype=ZONE, name='Z0', site='S1', zone_label='portal', status='Approved')
+        answer = self.closing(session)
+        self.refused(answer, 'zone_label_taken')
+        self.assertIs(answer['walk_open'], True)
+        self.refused(self.closing(session, sent={'zone': 'Portal 2'}), 'signature_mismatch')
+        answer = self.closing(session, label='Portal 2', sent={'zone': 'Portal 2'})
+        self.assertEqual((answer['zone_status'], World.zones[answer['zone']].zone_label), ('Approved', 'Portal 2'))
+
+    def test_a_statement_for_the_site_s_edge_or_a_confirming_walk_is_refused(self):
+        self.real_guard()
+        session = self.walked()
+        self.refused(self.closing(session), 'signature_mismatch')
+        self.assertEqual((World.sessions[session].status, World.sessions[session].get('signature_verified'), World.zones),
+                         ('Open', None, {}))
+        self.assertTrue(self.walk.cancel(session)['ok'])
+        zone = self.draw()['zone']
+        before = json.dumps(World.zones[zone], default=str)
+        session = self.walked(confirm=zone)
+        self.refused(self.closing(session), 'signature_mismatch')
+        self.assertEqual((World.sessions[session].status, World.sessions[session].get('signature_verified')), ('Open', None))
+        self.assertEqual(json.dumps(World.zones[zone], default=str), before)
+
+    def test_the_app_learns_that_a_statement_counts_here(self):
+        self.assertIs(self.z.zones('S1')['approve_signed'], True)
+
+    def test_only_the_zones_pass_a_statement_to_the_guard_and_only_true_counts(self):
+        import ast
+        passed = {}
+        for path in sorted((ROOT / 'erpnext_drive_integrations').rglob('*.py')):
+            for node in ast.walk(ast.parse(path.read_text(encoding='utf-8'))):
+                if isinstance(node, ast.Call) and any(k.arg == 'by_statement' for k in node.keywords):
+                    passed.setdefault(getattr(node.func, 'attr', getattr(node.func, 'id', None)), set()).add(path.name)
+                self.assertNotEqual(getattr(node, 'value', None), 'by_statement', f'{path.name}: never through **')
+        self.assertEqual(passed, {'guard': {'site_zones.py'}, '_guard': {'site_zones.py'}, '_may_approve_now': {'site_zones.py'},
+                                  'add_zone': {'site_zones.py', 'site_boundary_service.py'},
+                                  '_close_zone': {'site_boundary_service.py'}})
+        guard = self.real_guard()
+        for value in ('eyJ1c2VyIjoi', 1, 'True', [True]):
+            with self.subTest(value=value), self.assertRaises(self.frappe.ValidationError):
+                guard.guard('approve', by_statement=value)
+        for action in ('verify', 'pay'):
+            with self.subTest(action=action):
+                self.fresh()
+                with self.assertRaises(self.frappe.ValidationError):
+                    guard.guard(action, by_statement=True)
+                self.assertEqual(self.log.response['code'], 'signature_needed')
+        with self.assertRaises(TypeError):
+            guard.guard('approve', None, None, None, True, True)
+        guard.guard('approve', by_statement=True)
 
 
 class Stopped(Exception):

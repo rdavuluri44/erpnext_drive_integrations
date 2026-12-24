@@ -55,6 +55,39 @@ class ZonesTest {
         assertEquals("a mail address is never a name", null, Zones.site(fields, listOf(zone("proposed_by_name" to "pm@example.com")))!!.zones.single().proposedBy)
     }
 
+    /** 2026-12-24 10:15:00 at +05:30. */
+    private fun approval(reason: String = " New camp opened ", offset: Long? = -3) =
+        ZoneApproval("  Camp   north ", reason, 1_798_087_500_000, java.time.ZoneId.of("Asia/Kolkata"), offset)
+
+    @Test
+    fun z14OneFingerprintForANewZoneAndItsApproval() {
+        assertEquals(
+            "the name with its spaces joined, the reason trimmed, the time with its zone",
+            listOf("label" to "Camp north", "reason" to "New camp opened", "signed_at" to "2026-12-24T10:15:00+05:30", "clock_offset_s" to -3L),
+            approval().fields.toList(),
+        )
+        assertFalse("no difference known: left out, as in a signed decision", "clock_offset_s" in approval(offset = null).fields)
+        // The question names all of it, the area before the approval, the whole reason last and never shortened.
+        val long = "Line one\nline \"two\" " + "x".repeat(970)
+        val asked = approval(long).question("Site A", 24_000.0).lines()
+        assertEquals(listOf("Zone \"Camp north\" at Site A", "Area: About 2.4 hectares", "You approve it now."), asked.take(3))
+        assertTrue(asked[3], asked[3].startsWith("Time: ") && asked[3].endsWith(Format.time(java.time.LocalTime.of(10, 15))) && Format.date(java.time.LocalDate.of(2026, 12, 24)) in asked[3])
+        assertEquals("Why: $long", asked.drop(4).joinToString("\n"))
+        // Only a server that says so takes such a signature; one that does not say: false, never unreadable.
+        assertTrue(Zones.site(fields + ("approve_signed" to "true"), emptyList<Any>())!!.approveSigned)
+        assertFalse(Zones.site(fields, emptyList<Any>())!!.approveSigned)
+        assertFalse(Zones.site(fields + ("approve_signed" to "perhaps"), emptyList<Any>())!!.approveSigned)
+    }
+
+    @Test
+    fun z15TheSentenceForAZoneOnlySavedByAPersonWhoMayApproveIt() {
+        assertEquals("Saved. The zone is not in use yet. Approve it in the list of zones.", Zones.APPROVE_IT)
+        for (yes in listOf("true", "1")) assertEquals(Zones.APPROVE_IT, Zones.approveIt("Proposed", yes))
+        for (no in listOf("false", "0", null, "", "perhaps")) assertNull("$no", Zones.approveIt("Proposed", no))
+        for (state in listOf("Approved", "Rejected", "Retired", "Other", null)) assertNull("$state", Zones.approveIt(state, "true"))
+        assertEquals("the circle's words stay", "Saved. The zone waits for approval.", Zones.answered(mapOf("status" to "Proposed", "may_decide" to "true")))
+    }
+
     @Test
     fun z2AZonesState() {
         assertEquals(ZoneState.PROPOSED to Tone.WAITING, ZoneState.of("Proposed").let { it to it.tone })

@@ -32,7 +32,6 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -334,14 +333,13 @@ fun Eyebrow(text: String, modifier: Modifier = Modifier) {
     Text(text.uppercase(), modifier, color = Look.Accent, style = MaterialTheme.typography.labelMedium, letterSpacing = 1.sp)
 }
 
-/** The large fingerprint mark in soft rings. A picture only: the phone shows its own fingerprint box. */
+/**
+ * A page's picture (P386): small and plain, never on a filled square, so nobody takes it for a button. A fingerprint is
+ * never drawn as a page's picture: Android's own box shows where the sensor is.
+ */
 @Composable
-fun FingerprintMark(modifier: Modifier = Modifier) {
-    Box(modifier.size(196.dp).background(Look.Soft.copy(alpha = 0.45f), CircleShape), contentAlignment = Alignment.Center) {
-        Box(Modifier.size(150.dp).background(Look.Soft, CircleShape), contentAlignment = Alignment.Center) {
-            Icon(painterResource(R.drawable.ic_fingerprint), contentDescription = null, modifier = Modifier.size(92.dp), tint = Look.Accent)
-        }
-    }
+fun PageMark(icon: Int, modifier: Modifier = Modifier) {
+    Icon(painterResource(icon), contentDescription = null, modifier = modifier.size(32.dp), tint = Look.Accent)
 }
 
 /** A setting with its explanation. The whole row is the switch, so it is easy to hit and is read out as one thing. */

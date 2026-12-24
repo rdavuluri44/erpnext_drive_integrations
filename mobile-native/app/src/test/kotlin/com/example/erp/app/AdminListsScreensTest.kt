@@ -139,8 +139,9 @@ class AdminListsScreensTest {
         ErpTheme(palette) { PhonesScreen(server, { what, done -> signed += what; done(fingerprint, if (fingerprint) null else "Not recognised.") }, onLeave = {}) }
     }
 
-    private fun showReceivers(palette: Palette = Palettes.LIGHT) = compose.setContent {
-        ErpTheme(palette) { ReceiversScreen(server, { what, done -> signed += what; done(fingerprint, if (fingerprint) null else "Not recognised.") }, onLeave = {}) }
+    /** [hears] true: the page of a version that hears the messages, whose steps are kept for it. */
+    private fun showReceivers(palette: Palette = Palettes.LIGHT, hears: Boolean = true) = compose.setContent {
+        ErpTheme(palette) { ReceiversScreen(server, { what, done -> signed += what; done(fingerprint, if (fingerprint) null else "Not recognised.") }, onLeave = {}, hears = hears) }
     }
 
     private fun waitFor(text: String) = compose.waitUntil(WAIT_MS) { compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
@@ -533,6 +534,26 @@ class AdminListsScreensTest {
         compose.waitUntil(WAIT_MS) { reads.get() > before }
     }
 
+    /** This version hears no number checks: the page says so, promises nothing and offers only Switch off, which still works. */
+    @Test
+    fun whileTheAppCannotHear_onlySwitchOffIsOffered() {
+        answers += Reply.Answer(200, fields = mapOf("code" to "done", "receiver" to "NCR-1", "number" to "xxxxxxxx4321", "enabled" to "false", "state" to "confirmed"))
+        showReceivers(hears = false)
+        shown(RECEIVER_OFF)
+        shown("Switch off Receiver Two")
+        shown("Receiver Three")
+        for (gone in listOf("Add a receiver phone", "Send the test message", "send the test message", "Switch on Receiver", "in use", "In use", "Silent", "Phones that receive")) absent(gone)
+        checkLayout("receivers, cannot hear")
+        tap("Switch off Receiver One")
+        shown("Its number is no longer given to people.")
+        absent("It stops receiving")
+        absent("switch it on again")
+        reason("No number checks now")
+        tap("Switch off the receiver with your fingerprint")
+        shown("Switched off.")
+        assertEquals(AdminLists.RECEIVER_REMOVE, sent.single().method)
+    }
+
     /** S6 (MD-2): a new receiver, signed with the fingerprint and sent once with its reason and request ID. */
     @Test
     fun addAReceiver_isSignedAndSentOnce() {
@@ -665,6 +686,8 @@ class AdminListsScreensTest {
         shown(Tool.RECEIVERS.title)
         tap(Tool.RECEIVERS.title)
         shown("Number ending 4321")
+        shown(RECEIVER_OFF) // as the app opens it: it cannot hear
+        absent("Add a receiver phone")
         reach(compose.onNodeWithContentDescription("Back")).performClick()
         compose.waitForIdle()
         compose.waitForIdle()

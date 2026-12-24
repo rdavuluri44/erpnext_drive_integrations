@@ -150,7 +150,7 @@ class MobileNativeTests(unittest.TestCase):
         manifest = (APP / 'AndroidManifest.xml').read_text(encoding='utf-8')
         # b144: MapLibre's Wi-Fi state permission is removed from the merged manifest (the fence map reads only a file).
         self.assertEqual(re.findall(r'uses-permission android:name="android\.permission\.(\w+)" tools:node="remove"', manifest), ['ACCESS_WIFI_STATE'])
-        self.assertEqual(re.findall(r'uses-permission android:name="android\.permission\.(\w+)"(?! tools:node="remove")', manifest), ['INTERNET', 'ACCESS_NETWORK_STATE', 'POST_NOTIFICATIONS', 'USE_FULL_SCREEN_INTENT', 'SYSTEM_ALERT_WINDOW', 'REQUEST_IGNORE_BATTERY_OPTIMIZATIONS', 'RECEIVE_BOOT_COMPLETED', 'USE_BIOMETRIC', 'ACCESS_FINE_LOCATION', 'ACCESS_COARSE_LOCATION', 'ACCESS_BACKGROUND_LOCATION', 'CAMERA', 'BLUETOOTH', 'BLUETOOTH_ADMIN', 'BLUETOOTH_ADVERTISE', 'RECEIVE_SMS'])
+        self.assertEqual(re.findall(r'uses-permission android:name="android\.permission\.(\w+)"(?! tools:node="remove")', manifest), ['INTERNET', 'ACCESS_NETWORK_STATE', 'POST_NOTIFICATIONS', 'USE_FULL_SCREEN_INTENT', 'SYSTEM_ALERT_WINDOW', 'REQUEST_IGNORE_BATTERY_OPTIMIZATIONS', 'RECEIVE_BOOT_COMPLETED', 'USE_BIOMETRIC', 'ACCESS_FINE_LOCATION', 'ACCESS_COARSE_LOCATION', 'ACCESS_BACKGROUND_LOCATION', 'CAMERA', 'BLUETOOTH', 'BLUETOOTH_ADMIN', 'BLUETOOTH_ADVERTISE'])
         # Photos stay in memory; the one provider removed is a library's. The one provider of our own hands a project
         # file opened from Drive to another app (test_drive_files_never_leave_the_apps_private_storage).
         # b120: Firebase's automatic start (no settings file here) goes too; the alerts start their own FirebaseApp.
@@ -168,34 +168,43 @@ class MobileNativeTests(unittest.TestCase):
         self.assertIn('<pin digest="SHA-256">AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=</pin>', security)
         senses = (KOTLIN / 'PhoneSenses.kt').read_text(encoding='utf-8')
         self.assertIn('securePolicy = SecureFlagPolicy.SecureOn', senses)
-        # The launcher screen, and the number-check receiver's SMS listener, which only the phone's telephony can reach.
-        self.assertEqual(manifest.count('android:exported="true"'), 2, 'only the launcher screen and the SMS listener are open')
+        self.assertEqual(manifest.count('android:exported="true"'), 1, 'only the launcher screen is open')
 
-    def test_the_number_receiver_hears_only_through_the_system_and_keeps_nothing_else(self):
-        # S6 (b88): RECEIVE_SMS only; never reading older
-        # messages, never sending one, never the default SMS app; the listener is off unless the server lists the phone,
-        # only telephony reaches it, and the action is checked in code.
+    def test_the_app_declares_nothing_that_play_protect_blocks_from_a_web_page(self):
+        # Google Play Protect blocks installing an app from a web page once it declares any of these. The merged
+        # manifest (libraries included) is checked in app/build.gradle.kts before every APK; this keeps that check whole.
+        gradle = (NATIVE / 'app/build.gradle.kts').read_text(encoding='utf-8')
+        blocked = gradle.split('val blockedByPlayProtect = ')[1].split('androidComponents')[0]
+        sources = [p for p in (NATIVE / 'app/src').rglob('AndroidManifest.xml')]
+        for name in ('RECEIVE_SMS', 'READ_SMS', 'SEND_SMS', 'RECEIVE_MMS', 'RECEIVE_WAP_PUSH', 'BIND_NOTIFICATION_LISTENER_SERVICE', 'BIND_ACCESSIBILITY_SERVICE',
+                     'android.service.notification.NotificationListenerService', 'android.accessibilityservice.AccessibilityService'):
+            self.assertIn(f'"{name}"', blocked)
+            for path in sources:
+                self.assertNotIn(name, path.read_text(encoding='utf-8'), path)
+        self.assertIn('it.name == "package$name" || it.name == "package${name}Bundle" }.configureEach { dependsOn(check) }', gradle)
+
+    def test_the_number_receiver_hears_nothing_and_keeps_nothing_else(self):
+        # S6 (b88), without the SMS permission: no listener, never reading older messages, never sending one, never the
+        # default SMS app. An updated phone may still have the old listener switched on in its settings: the app must
+        # not name it, since Android throws for a component that is not in the manifest.
         manifest = (APP / 'AndroidManifest.xml').read_text(encoding='utf-8')
-        for never in ('READ_SMS', 'SEND_SMS', 'RECEIVE_MMS', 'RECEIVE_WAP_PUSH', 'WRITE_SMS', 'BROADCAST_SMS"', 'READ_PHONE_NUMBERS', 'READ_PHONE_STATE', 'READ_CALL_LOG'):
-            self.assertNotIn(f'uses-permission android:name="android.permission.{never}', manifest)
-        for role in ('android.provider.Telephony.SMS_DELIVER', 'android.intent.action.SENDTO', 'WAP_PUSH_DELIVER', 'RESPOND_VIA_MESSAGE'):
-            self.assertNotIn(role, manifest, 'never the default SMS app')
-        self.assertIn('<receiver\n            android:name=".SmsIn"\n            android:enabled="false"\n            android:exported="true"\n            android:permission="android.permission.BROADCAST_SMS">', manifest)
+        for never in ('_SMS', 'READ_PHONE_NUMBERS', 'READ_PHONE_STATE', 'READ_CALL_LOG', 'android.provider.Telephony', 'android.intent.action.SENDTO', 'WAP_PUSH_DELIVER', 'RESPOND_VIA_MESSAGE'):
+            self.assertNotIn(never, manifest)
+        for path in (APP / 'kotlin').rglob('*.kt'):
+            for gone in ('RECEIVE_SMS', 'SmsIn', 'setComponentEnabledSetting', 'provider.Telephony'):
+                self.assertNotIn(gone, path.read_text(encoding='utf-8'), path.name)
+        # The app opens the receiver page without `hears`, so it never checks in as a phone that works.
+        self.assertIn('state.receiver?.let { ReceiverScreen(it, onLeave = { onTool(null) }) }', (KOTLIN / 'AppFrame.kt').read_text(encoding='utf-8'))
         inbox = (KOTLIN / 'ReceiverInbox.kt').read_text(encoding='utf-8')
-        self.assertIn('if (intent.action != Telephony.Sms.Intents.SMS_RECEIVED_ACTION) return', inbox)
         # No log, no trace, no plain file: a message is sealed in the safe or in memory, until the server's ok.
         for word in ('Log.', 'Tracer', 'tracer', 'getSharedPreferences', 'openFileOutput', 'File(', 'println', 'SmsManager', 'Telephony.Sms.Inbox', 'contentResolver', 'RoleManager'):
             self.assertNotIn(word, inbox, word)
         self.assertIn('Safe(context, FILE).put(if (to == null) emptyMap() else mapOf(to to encode(items)), ', inbox)
         self.assertEqual(inbox.count('encode(items)'), 1)
-        # Switched by the server's answers only: every assignment of `granted` tells the listener; every wipe turns it off.
+        # Switched by the server's answers only: every assignment of `granted` tells the inbox; every wipe empties it.
         self.assertIn('ReceiverInbox.follow(app, value)', (KOTLIN / 'Account.kt').read_text(encoding='utf-8'))
         self.assertIn('ReceiverInbox.forget(context)', (KOTLIN / 'ReceiverScreen.kt').read_text(encoding='utf-8'))
         self.assertEqual((KOTLIN / 'PhoneLock.kt').read_text(encoding='utf-8').count('ReceiverChip.forget(app)'), 2)
-        # Asked only on the receiver screen, by a tap.
-        for path in (APP / 'kotlin').rglob('*.kt'):
-            if 'RECEIVE_SMS' in path.read_text(encoding='utf-8'):
-                self.assertIn(path.name, ('ReceiverScreen.kt', 'ReceiverInbox.kt'), path.name)
 
     def test_drive_files_never_leave_the_apps_private_storage(self):
         # Drive door A (core DriveFiles DF9 to DF15): a file opened lives in a random folder of the app's private
@@ -894,6 +903,7 @@ class MobileNativeTests(unittest.TestCase):
         self.assertLess(screen.index('door is Door.Update ->'), screen.index('-> null'))
         self.assertLess(screen.index('key == KeyState.PRESENT -> Welcome.Unlock'), screen.index('-> Welcome.MakeKey'))
         self.assertIn('Session.left()', main.split('override fun onStop()')[1].split('}')[0])
+        self.assertTrue(main.split('override fun onResume()')[1].split('super.onResume()\n')[1].lstrip().startswith('Session.front()'))
         # The numbers are settings: 5 misses, 3 minutes away and 12 hours (one site shift) without a connection by
         # default, the owner's numbers of 27 November 2026. A setting
         # is used only within hard limits that are logic (3 to 10 misses, at most 30 minutes, at most 24 hours), so
@@ -1043,7 +1053,7 @@ class MobileNativeTests(unittest.TestCase):
         # And (P321, #473) the site's time zone name from the start answer: the closed app's check reads `seq` in it and
         # cannot open the safe. It names no person and no server.
         self.assertEqual(re.findall(r'put(?:String|Int|Long|Boolean|StringSet)\((\w+),', account),
-                         ['REPORTS_NOTICE', 'SPEED_NOTICE', 'ERASE_DUE', 'LAST_USED', 'LAST_USED_WALL', 'LAST_USED_SINCE_BOOT', 'LAST_USED_BOOT', 'ALERTS_TOLD', 'ALERTS_FOR', 'USER', 'NAME', 'ANSWER_SERVER', 'ANSWER_SINCE_BOOT', 'ANSWER_BOOT', 'SITE_ZONE', 'AWAY', 'MISSES', 'OFFLINE', 'UNUSED_DAYS', 'SIGNOUT_ON_UNAUTHORIZED_CLIENT', 'SIGN_OUT_DUE', 'WIPE_STARTED', 'SIGN_OUT_DUE', 'WIPE_STARTED', 'FAILED_STARTS'])
+                         ['REPORTS_NOTICE', 'SPEED_NOTICE', 'ERASE_DUE', 'LAST_USED', 'LAST_USED_WALL', 'LAST_USED_SINCE_BOOT', 'LAST_USED_BOOT', 'ALERTS_TOLD', 'ALERTS_FOR', 'USER', 'NAME', 'ANSWER_SERVER', 'ANSWER_WALL', 'ANSWER_SINCE_BOOT', 'ANSWER_BOOT', 'SITE_ZONE', 'AWAY', 'MISSES', 'OFFLINE', 'UNUSED_DAYS', 'SIGNOUT_ON_UNAUTHORIZED_CLIENT', 'SIGN_OUT_DUE', 'WIPE_STARTED', 'SIGN_OUT_DUE', 'WIPE_STARTED', 'FAILED_STARTS'])
         # P323 (Opus review, finding 1): the note is written and removed at once (commit = true), never later (apply).
         self.assertIn('fun note() = written(true) { wiping(app).edit().putBoolean(WIPE_STARTED, true).commit() }\n        var noted = note() || note()', account)
         # P323 (owner's review of 3086bd617): the note's removal is checked too; a note the storage keeps holds this run.
@@ -1483,6 +1493,10 @@ class MobileNativeTests(unittest.TestCase):
         self.assertIn('checkIn = { signed, done -> keySigned(SIGN_CHECK_IN, null, AppKey.Purpose.CHECK_IN, signed, plainIfNoKey = false)', main)
         self.assertIn('else keySigned(SIGN_WALK, null, AppKey.Purpose.BOUNDARY, signed, plainIfNoKey = false)', main)
         self.assertIn('keySigned(PhoneLock.CONFIRM, what, AppKey.Purpose.of(late), document, plainIfNoKey = true)', main)
+        # #225: a new zone approved with the same fingerprint: always asked with the words of what is approved.
+        self.assertIn('else keySigned(SIGN_APPROVE, what, if (drawn) AppKey.Purpose.DRAWN_ZONE_APPROVE else AppKey.Purpose.BOUNDARY_APPROVE, signed, plainIfNoKey = false)', main)
+        # Both pages, the walk's and the drawing's, are told what the server's `zones` said.
+        self.assertEqual((KOTLIN / 'ZonesScreen.kt').read_text(encoding='utf-8').count('mayDecide = zones.mayDecide, approveSigned = zones.approveSigned'), 2)
         self.assertIn('keys = keyQuestions,', main)
         self.assertEqual(main.count('appKey.sign('), 1)  # only inside keySigned
         self.assertNotIn('appKey.sign(activity, AppKey.Purpose.CHECK_IN', (KOTLIN / 'ServerAttendance.kt').read_text(encoding='utf-8'))
@@ -2102,7 +2116,13 @@ class MobileNativeTests(unittest.TestCase):
             prefix = late.lower().replace('_', '-')
             self.assertIn(f'LATE_{late}("unformat-late-{prefix}-v1\\n")', key)
         self.assertIn(r'DECISION("unformat-decision-v1\n")', key)
-        self.assertEqual(key.count('-v1\\n"),'), 8)
+        # #225 (owner, 24 Dec 2026): a new zone its signer approves with the same fingerprint; the lines the server checks.
+        rules = (ROOT / 'erpnext_drive_integrations/custom_hr/site_boundary.py').read_text(encoding='utf-8')
+        for purpose, line, server in (('DRAWN_ZONE_APPROVE', 'unformat-drawn-zone-approve-v1', 'DRAWN_APPROVE_CONTEXT'),
+                                      ('BOUNDARY_APPROVE', 'unformat-boundary-approve-v1', 'WALK_APPROVE_CONTEXT')):
+            self.assertIn(f'{purpose}("{line}\\n")', key)
+            self.assertIn(f"{server} = b'{line}'", rules)
+        self.assertEqual(key.count('-v1\\n"),'), 10)
         self.assertNotIn('fun signBytes', key)
         # CI-2 (the owner, 6 Dec): every purpose signs its prefix and the JSON bytes `signed` decodes to, never its ASCII.
         self.assertIn('val bytes = Attendance.signatureInput(document, purpose.prefix) ?: return done(KeyOutcome.Trouble(NOT_A_DOCUMENT))', key)
@@ -2428,7 +2448,7 @@ class MobileNativeTests(unittest.TestCase):
         self.assertIn('if (lockView?.key == KeyState.LOST) desk.lockLost()', main)
         self.assertIn('desk.checkCue()', main.split('override fun onResume()')[1].split('\n    }\n')[0])
         # P334: Android's battery pop-up only pauses the app, so the return is seen here; asked only of a signed-in person.
-        self.assertIn('super.onResume()\n        battery.back()\n', main.split('override fun onResume()')[1].split('\n    }\n')[0])
+        self.assertIn('Session.front() // first: what follows asks whether the app is open\n        battery.back()\n', main.split('override fun onResume()')[1].split('\n    }\n')[0])
         self.assertIn('battery = if (now is Door.In) battery.step(alerts) else null,', main)
         self.assertIn('desk.left()', main.split('override fun onStop()')[1].split('\n    }\n')[0])
 
@@ -2947,6 +2967,30 @@ class MobileNativeTests(unittest.TestCase):
         self.assertIn('if (door is Door.In && Session.isOpen) SendJob.issue(app, me, transport)', account)
         self.assertIn('http.callWithSendToken(it.token, com.example.erp.core.BackgroundSend.REVOKE, emptyMap(), id())', account)
         self.assertIn('private val UNSIGNED = setOf("signed", "signature", LATE_SIGNED, LATE_SIGNATURE, "photo")', rules)
+
+    def test_no_picture_looks_like_a_button_or_a_sensor(self):
+        # P386 (MD and owner, 24 December 2026): people tapped a large fingerprint drawing instead of the button. A picture
+        # that is not a button is 48 dp at most, a fingerprint stands only small beside words, and no page sends the
+        # finger to a sensor before Android's own box is open.
+        sentences = []
+        for path in sorted(KOTLIN.parent.rglob('*.kt')):
+            for line in path.read_text(encoding='utf-8').splitlines():
+                for size in re.findall(r'\bIcon\(.*?\bsize\((\d+)\.dp\)', line):
+                    self.assertLessEqual(int(size), 24 if 'ic_fingerprint' in line else 48, f'{path.name}: {line.strip()}')
+                if re.search(r'"[^"]*[Tt]ouch the (fingerprint )?sensor', line):
+                    sentences.append(path.name)
+        # AppKey's one stands inside Android's box.
+        self.assertEqual(sentences, ['AppKey.kt'])
+        welcome = (KOTLIN / 'WelcomeScreen.kt').read_text(encoding='utf-8')
+        self.assertNotIn('FingerprintMark', welcome)
+        self.assertNotIn('KeyMark', welcome)
+        self.assertEqual(re.findall(r'PageMark\(R\.drawable\.(\w+)', welcome), ['ic_key'] * 5)
+        # "No key was made" names the button of the page it stands on: the access request's own, and the invitation's.
+        activity = (KOTLIN / 'MainActivity.kt').read_text(encoding='utf-8')
+        self.assertIn('confirm(what: String, done: (Boolean, String?) -> Unit) = withLockKey(SignupDesk.notMade(CONFIRM_AND_SEND))', activity)
+        self.assertEqual(activity.count('withLockKey(SignupDesk.NOT_MADE)'), 1)
+        self.assertEqual(welcome.count('MainButton("Make my key"'), 2, 'the steps name this button')
+        self.assertEqual(welcome.count('MainButton("Open with fingerprint"'), 1)
 
 
 if __name__ == '__main__':

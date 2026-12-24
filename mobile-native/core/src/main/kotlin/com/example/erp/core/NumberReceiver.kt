@@ -272,22 +272,10 @@ object NumberReceiver {
     /** P370: messages sealed on this phone that cannot be read, and the question before they are removed. */
     const val UNREADABLE = "Older messages saved on this phone cannot be read, so they cannot be handed over."
 
-    /** [UNREADABLE]; that new ones still go only while the app may receive them ([allowed]). */
-    fun unreadableWords(allowed: Boolean): String = if (allowed) "$UNREADABLE New messages are still handed over." else UNREADABLE
+    /** [UNREADABLE]; that new ones still go only while the app hears them ([hears]). */
+    fun unreadableWords(hears: Boolean): String = if (hears) "$UNREADABLE New messages are still handed over." else UNREADABLE
 
     const val REMOVE_UNREADABLE = "Remove the older messages from this phone? They will not be handed over."
-
-    const val ANDROID_WORDS = "Android's question says \"send and view SMS messages\". This app never sends a message and never reads your older ones."
-    const val ALLOW = "Allow messages"
-    const val NOT_ALLOWED = "This phone cannot hand over any message yet: the app may not receive text messages."
-    const val RESTRICTED_TITLE = "If Android says \"Restricted setting\""
-    val RESTRICTED_STEPS = listOf(
-        "Tap Allow messages once. If Android says \"Restricted setting\", tap OK.",
-        "Tap Open this app's settings.",
-        "Tap the three dots at the top right, then Allow restricted settings, and confirm with your PIN or fingerprint.",
-        "Come back here and tap Allow messages again. Tap Allow.",
-    )
-    const val OPEN_SETTINGS = "Open this app's settings"
 
     // Plain truth until the background check-in exists (cleanup 3.58 b): nothing goes while the app is closed or locked.
     const val ON = "Switched on. Keep this app open on this phone: messages are handed over while it is open."

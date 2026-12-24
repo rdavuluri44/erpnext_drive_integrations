@@ -36,7 +36,7 @@ enum class AdminJob(val title: String, val text: String, val ready: Boolean = tr
     DELEGATION("Handing over approvals", "Someone else approves while you are on leave."),
     FACE_PHONES("Phones", "Phones that hold workers' faces: remove or lift."),
     SESSIONS("Sign out other devices", "Your other sign-ins, and a tablet to allow again."),
-    RECEIVERS("Number-check receivers", "The phones that receive number-check messages."),
+    RECEIVERS("Number-check receivers", "Phones set up for number checks. In this version you can only switch them off."),
     NETWORK("Company network devices", "Computers and sticks that may join the company network.", ready = false),
     FACES("Faces of the team", "Register the faces of the workers, with their consent."),
     FACE_CHECKS("Faces to check", "New faces and team photos to confirm."),

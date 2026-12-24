@@ -788,6 +788,30 @@ class ServerMailScreenTest {
         compose.waitUntil(WAIT_MS) { calls.size > read }
     }
 
+    /** The owner and the MD, 24 Dec 2026: with the offline sentence shown, Mail looks again after each recovery pass, long before its own minute. */
+    @Test
+    fun mailHiddenByTheLimitLooksAgainAtAPass() {
+        offline = true
+        signedIn()
+        Recover.reset()
+        try {
+            show()
+            shown(MailGate.OFFLINE_TOO_LONG.sentence!!)
+            passNow()
+            compose.waitForIdle()
+            shown(MailGate.OFFLINE_TOO_LONG.sentence!!)
+            assertEquals("nothing read while it is hidden", 0, calls.size)
+            offline = false
+            val before = compose.mainClock.currentTime
+            passNow()
+            shown("Pour checklist")
+            assertTrue("not its own minute", compose.mainClock.currentTime - before < 30_000)
+        } finally {
+            Recover.reset()
+            Recover.clock = android.os.SystemClock::elapsedRealtime
+        }
+    }
+
     @Test
     fun lockedOrSignedOutTheMailGoesFromTheScreen() {
         signedIn()

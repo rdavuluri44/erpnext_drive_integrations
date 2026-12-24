@@ -31,6 +31,11 @@ import java.time.LocalDateTime
  * | Z13 | a step's reason (S8   | approve, decline, stop using, settings: `reason` 5 to 1,000   | shorter, longer or blank: not sent, its problem in |
  * |     | owner review, P172)   | (Presence's count), trimmed; a circle's reason optional       | words; a circle's reason typed but too short: not  |
  * |     |                       | (with it a decider's zone is in use at once)                  | sent; the key-phone codes in Presence's words      |
+ * | Z14 | one fingerprint for a | [ZoneApproval]: name, reason and time once, for the question, | `approve_signed` missing or not true: the plain    |
+ * |     | new zone and its      | the signature and what is sent; the question names the zone,  | signature, never an approval's                     |
+ * |     | approval (#225)       | the site, the area, that it approves, the time, the reason    |                                                    |
+ * | Z15 | a new zone only saved | Proposed and `may_decide` true (a drawing, a zone walk):      | false or missing, or a circle: today's words       |
+ * |     | (#225)                | [Zones.APPROVE_IT]                                            |                                                    |
  */
 
 enum class ZoneState(val server: String?, val word: String, val tone: Tone) {
@@ -91,7 +96,28 @@ data class Zone(
 data class ZoneSettings(val approver: ZoneApprover?, val outside: OutsideRule?, val maxKm: BigDecimal?)
 
 /** [walked]: the site has a walked boundary (`main_boundary`), which counts as one approved zone. */
-data class SiteZones(val site: String, val zones: List<Zone>, val settings: ZoneSettings, val mayDecide: Boolean, val maxZones: Int?, val walked: Boolean = false)
+data class SiteZones(val site: String, val zones: List<Zone>, val settings: ZoneSettings, val mayDecide: Boolean, val maxZones: Int?, val walked: Boolean = false, val approveSigned: Boolean = false)
+
+/**
+ * Z14 (owner, 24 December 2026, #225): what one fingerprint signs beside a drawn or walked new zone, so that it approves
+ * the zone too: its name and the typed reason as they are sent, and when. Taken once, before the question, and used for
+ * the question, the signature and what is sent. Its own first line on the key (`Purpose.DRAWN_ZONE_APPROVE`,
+ * `BOUNDARY_APPROVE`) makes it an approval; the server checks every field and the time again.
+ */
+data class ZoneApproval(private val name: String, private val why: String, private val atMs: Long, private val zone: java.time.ZoneId, private val clockOffsetS: Long?) {
+    val label: String = Zones.label(name)
+    val reason: String = why.trim()
+
+    /** The signed fields, after the drawing's or the walk's own; the time as in a signed decision (SD2). */
+    val fields: Map<String, Any?>
+        get() = mapOf("label" to label, "reason" to reason, "signed_at" to SignedDecision.signedAt(atMs, zone)) + (clockOffsetS?.let { mapOf("clock_offset_s" to it) } ?: emptyMap())
+
+    /** The question at the fingerprint: the name, the site, the area, that it approves, the time, the whole reason last. */
+    fun question(siteLabel: String, areaM2: Double): String {
+        val at = java.time.Instant.ofEpochMilli(atMs).atZone(zone).toLocalDateTime()
+        return "Zone \"$label\" at $siteLabel\nArea: ${FenceShape.areaWords(areaM2)}\nYou approve it now.\nTime: ${Format.date(at.toLocalDate())}, ${Format.time(at)}\nWhy: $reason"
+    }
+}
 
 /** A zone step of the approver. [decision] is what `decide_zone` takes; Stop using is `retire_zone`. */
 enum class ZoneStep(val button: String, val decision: String?) {
@@ -187,7 +213,7 @@ object Zones {
         val km = fields["zone_max_distance_km"]?.trim()?.takeIf { it.isNotEmpty() }?.let { it.toBigDecimalOrNull() ?: return null }
         val max = fields["max_zones"]?.trim()?.takeIf { it.isNotEmpty() }?.let { it.toBigDecimalOrNull()?.toInt() ?: return null }
         val decide = flag(fields["may_decide"]) ?: return null
-        return SiteZones(site, rows, ZoneSettings(ZoneApprover.of(fields["zone_approver"]), OutsideRule.of(fields["outside_zones"]), km), decide, max, (main as? List<*>).orEmpty().isNotEmpty())
+        return SiteZones(site, rows, ZoneSettings(ZoneApprover.of(fields["zone_approver"]), OutsideRule.of(fields["outside_zones"]), km), decide, max, (main as? List<*>).orEmpty().isNotEmpty(), flag(fields["approve_signed"]) == true)
     }
 
     /** Z1: what the zone is, in a line: its kind, size and who proposed and decided it. */
@@ -319,6 +345,12 @@ object Zones {
         ZoneState.UNKNOWN -> null
     }
 
+    /** Z15 (owner, 24 December 2026, #225): a new zone only saved, said to a person who may approve it. */
+    const val APPROVE_IT = "Saved. The zone is not in use yet. Approve it in the list of zones."
+
+    /** Z15: [APPROVE_IT] when the server says that this person may approve the waiting zone; null: today's words. */
+    fun approveIt(status: String?, mayDecide: String?): String? = APPROVE_IT.takeIf { ZoneState.of(status) == ZoneState.PROPOSED && flag(mayDecide) == true }
+
     const val ANSWER_UNREADABLE = "The answer could not be read. Read the list again to see what was saved."
 
     /** Z7: each refusal code of API.md in plain words; an unknown one: null. */
@@ -359,7 +391,7 @@ object Zones {
      * whose contract is known and not one of these has no zones, so a missing `outside_zones` there means "not outside";
      * an unknown or missing contract may be newer and stays strict.
      */
-    val ZONE_CONTRACTS = setOf("dc161e3d7a9a", "5e492f859333", "89bdaff6678a", "d0428a2c64e4", "669353f820fe", "ec963aa6c1ef", "2fcbbe845df8", "bf73e5977e28", "11477f79132f", "b0a2a89e096e", "b584ec7f6d4e", "fa6ff30a58d0", "3d64c8d6d057", "29d3a1b6e527", "215c6c8cbc7d", "ca1b57b0b8a3", "a3beb9083b9d", "04853b047267", "e364eb40225b", "4eb884e227ec", "3048e22cb2b4", "70f315748538", "b00727192a23", "0a9857c26983", "fd05fb30087d", "d594da4ad1f9", "db4e6b1afd16", "8ae66ec98b64", "3e67820e6eab", "272004e00d84", "fedeecfdd66f", "ca564738c547", "84283ae39460", "fc2bda881496", "16a549d1e82a", "0fa4b2bb04ff", "2f58301064fe", "c6c9bc675119", "020a21ee72f5", "cd5d3d2ab7ee", "8e95269e8bd6", "2d87382645f9", "fe2180b24980", "1311a1388d16", "6798e23f5201", "490ec160f0ec", "b1d0ba18307e", "72a591ce189d", "b931936690b6", "cf96263c3e3f", "98e28489cc68", "45c1662f4a50", "6fb98e0d2abf", "274a0b14753c", "3318ed07602a", "1c7fd88a7909", "bfb2db5c9d8d", "dc89fc661a31", "e3f44921a022", "6dbc54010b83", "21970997e75f", "3140ae79b584", "18bc581c5304", "5612f99a564c", "95a2582b83b6", "29eb5338091d", "b71032abb88e", "132a8f3b2130", "253800c10e1c", "0286ab0788c0", "38d2e50222a1", "d9f69f66ef7c", "cbed8e6f3223", "a425e6c41bbe", "dd07727b38fe", "329b15b3ff9e", "89153dbb3a2b", "6b84afbca833", "015040a7ec2c", "e48a71ca195e", "43c4b34fe2cb", "0d1b73eaf3e8", "e793d4c20318", "670cb2b9816b", "af5aaa1d110a", "fc477f994ced", "adeba4b6ab75", "f23f9c9640d5")
+    val ZONE_CONTRACTS = setOf("dc161e3d7a9a", "5e492f859333", "89bdaff6678a", "d0428a2c64e4", "669353f820fe", "ec963aa6c1ef", "2fcbbe845df8", "bf73e5977e28", "11477f79132f", "b0a2a89e096e", "b584ec7f6d4e", "fa6ff30a58d0", "3d64c8d6d057", "29d3a1b6e527", "215c6c8cbc7d", "ca1b57b0b8a3", "a3beb9083b9d", "04853b047267", "e364eb40225b", "4eb884e227ec", "3048e22cb2b4", "70f315748538", "b00727192a23", "0a9857c26983", "fd05fb30087d", "d594da4ad1f9", "db4e6b1afd16", "8ae66ec98b64", "3e67820e6eab", "272004e00d84", "fedeecfdd66f", "ca564738c547", "84283ae39460", "fc2bda881496", "16a549d1e82a", "0fa4b2bb04ff", "2f58301064fe", "c6c9bc675119", "020a21ee72f5", "cd5d3d2ab7ee", "8e95269e8bd6", "2d87382645f9", "fe2180b24980", "1311a1388d16", "6798e23f5201", "490ec160f0ec", "b1d0ba18307e", "72a591ce189d", "b931936690b6", "cf96263c3e3f", "98e28489cc68", "45c1662f4a50", "6fb98e0d2abf", "274a0b14753c", "3318ed07602a", "1c7fd88a7909", "bfb2db5c9d8d", "dc89fc661a31", "e3f44921a022", "6dbc54010b83", "21970997e75f", "3140ae79b584", "18bc581c5304", "5612f99a564c", "95a2582b83b6", "29eb5338091d", "b71032abb88e", "132a8f3b2130", "253800c10e1c", "0286ab0788c0", "38d2e50222a1", "d9f69f66ef7c", "cbed8e6f3223", "a425e6c41bbe", "dd07727b38fe", "329b15b3ff9e", "89153dbb3a2b", "6b84afbca833", "015040a7ec2c", "e48a71ca195e", "43c4b34fe2cb", "0d1b73eaf3e8", "e793d4c20318", "670cb2b9816b", "af5aaa1d110a", "fc477f994ced", "adeba4b6ab75", "f23f9c9640d5", "dae1d1feaab7")
 
     fun zonesServer(contract: String?): Boolean = contract !in SignIn.KNOWN_CONTRACTS - ZONE_CONTRACTS
 

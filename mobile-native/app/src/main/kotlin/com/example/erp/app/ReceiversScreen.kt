@@ -25,6 +25,7 @@ import com.example.erp.core.ReceiverRow
 import com.example.erp.core.ReceiverStep
 import com.example.erp.core.Requests
 import com.example.erp.core.SAVED_BEFORE
+import com.example.erp.core.Tone
 import java.time.LocalDateTime
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Dispatchers
@@ -49,9 +50,11 @@ private class ReceiverOpened(val step: ReceiverStep, val row: ReceiverRow?)
  * mark (S6, NP-16); only the number's last four digits. "Send the test message" for one that waits for it opens the
  * messaging app with the text ready (the admin presses Send there), then the list is read again. S6 (MD-2): add a
  * receiver, switch one off or on again, each with a reason, signed with the fingerprint and sent once.
+ * [hears] as on [ReceiverScreen]: this version hears no number checks, so the page says so and offers only Switch off (a
+ * receiver left on is still named to people, whose messages nobody would read).
  */
 @Composable
-fun ReceiversScreen(server: ServerAdminLists, sign: (String, (Boolean, String?) -> Unit) -> Unit, onLeave: () -> Unit) {
+fun ReceiversScreen(server: ServerAdminLists, sign: (String, (Boolean, String?) -> Unit) -> Unit, onLeave: () -> Unit, hears: Boolean = false) {
     val scope = rememberCoroutineScope()
     var version by remember { mutableIntStateOf(0) }
     val read = rememberListed(version) { server.receivers() }
@@ -63,7 +66,7 @@ fun ReceiversScreen(server: ServerAdminLists, sign: (String, (Boolean, String?) 
     val again: () -> Unit = { answer = null; opened = false; version++ }
 
     step?.let { open ->
-        ReceiverPage(server, open, sign, onBack = { step = null }, onFresh = { step = null; again() })
+        ReceiverPage(server, open, sign, hears, onBack = { step = null }, onFresh = { step = null; again() })
         return
     }
 
@@ -96,20 +99,22 @@ fun ReceiversScreen(server: ServerAdminLists, sign: (String, (Boolean, String?) 
                 if (read.problem != null) ActionMessage(StatusKind.NONE, read.problem, "Try again", onAct = again)
                 val list = read.value
                 val fresh = read.problem == null && !AdminListIds.sending
-                Notice(if (AdminLists.inUse(list) == 0) StatusKind.WARN else StatusKind.OK, AdminLists.header(list))
-                Text("Phones that receive the text messages of number checks.", style = MaterialTheme.typography.bodyMedium, color = Look.Muted)
+                if (!hears) Notice(StatusKind.WARN, RECEIVER_OFF) else {
+                    Notice(if (AdminLists.inUse(list) == 0) StatusKind.WARN else StatusKind.OK, AdminLists.header(list))
+                    Text("Phones that receive the text messages of number checks.", style = MaterialTheme.typography.bodyMedium, color = Look.Muted)
+                }
                 answer?.let { (kind, words) -> Notice(kind, words) }
                 if (opened) MainButton("Read again", again)
-                if (fresh) OutlineButton("Add a receiver phone", { step = ReceiverOpened(ReceiverStep.ADD, null) })
+                if (fresh && hears) OutlineButton("Add a receiver phone", { step = ReceiverOpened(ReceiverStep.ADD, null) })
                 for (row in list.items) {
-                    val (tone, words) = AdminLists.stateWords(row)
+                    val (tone, words) = if (!hears && row.enabled) Tone.CARE to "Switched on" else AdminLists.stateWords(row)
                     RowCard(R.drawable.ic_phone, row.person, details(row), pill = adminTone(tone) to words)
-                    AdminLists.silentWords(row, list)?.let { Status(StatusKind.WARN, it) }
-                    if (AdminLists.canTest(row) && read.problem == null) {
+                    if (hears) AdminLists.silentWords(row, list)?.let { Status(StatusKind.WARN, it) }
+                    if (hears && AdminLists.canTest(row) && read.problem == null) {
                         if (asking == row.name) Status(StatusKind.WAIT, "Asking for the test message.")
                         else OutlineButton("Send the test message to ${row.person}", { test(row) })
                     }
-                    if (fresh) for (each in AdminLists.receiverSteps(row)) {
+                    if (fresh) for (each in AdminLists.receiverSteps(row).filter { hears || it == ReceiverStep.REMOVE }) {
                         val label = if (each == ReceiverStep.REMOVE) "Switch off ${row.person}" else "Switch on ${row.person} again"
                         OutlineButton(label, { step = ReceiverOpened(each, row) }, danger = each == ReceiverStep.REMOVE)
                     }
@@ -129,7 +134,7 @@ private fun LineField(label: String, value: String, onChange: (String) -> Unit, 
 
 /** One receiver step (S6, MD-2): its fields, signed with the fingerprint, sent once; Try again with the same request. */
 @Composable
-private fun ReceiverPage(server: ServerAdminLists, open: ReceiverOpened, sign: (String, (Boolean, String?) -> Unit) -> Unit, onBack: () -> Unit, onFresh: () -> Unit) {
+private fun ReceiverPage(server: ServerAdminLists, open: ReceiverOpened, sign: (String, (Boolean, String?) -> Unit) -> Unit, hears: Boolean, onBack: () -> Unit, onFresh: () -> Unit) {
     val scope = rememberCoroutineScope()
     val row = open.row
     val step = open.step
@@ -231,7 +236,7 @@ private fun ReceiverPage(server: ServerAdminLists, open: ReceiverOpened, sign: (
                 MainButton("Try again", { send(keptStep.first, keptStep.second) })
             }
             else -> {
-                if (step == ReceiverStep.REMOVE) Notice(StatusKind.WARN, "It stops receiving the text messages of number checks. You can switch it on again later.")
+                if (step == ReceiverStep.REMOVE) Notice(StatusKind.WARN, if (hears) "It stops receiving the text messages of number checks. You can switch it on again later." else "Its number is no longer given to people.")
                 else Text("The SIM must be in the person's own Android key phone. It waits for its test message after this.", style = MaterialTheme.typography.bodyMedium, color = Look.Muted)
                 if (step == ReceiverStep.ADD && row == null) LineField("Their sign-in mail address", user, { user = it.take(AdminLists.USER_MAX) }, KeyboardType.Email)
                 if (step == ReceiverStep.ADD) LineField("Number of the SIM in their phone", number, { number = it.take(AdminLists.NUMBER_MAX) }, KeyboardType.Phone)

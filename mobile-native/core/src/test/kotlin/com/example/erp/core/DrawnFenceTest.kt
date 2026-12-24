@@ -164,6 +164,10 @@ class DrawnFenceTest {
             json,
         )
         assertFalse("no padding", '=' in signed)
+        // One fingerprint for the fence and its approval (#225): today's fields, then the approval's.
+        val approval = ZoneApproval("Camp", " Agreed on site ", 1_798_087_500_000, java.time.ZoneId.of("Asia/Kolkata"), 4)
+        val both = String(java.util.Base64.getUrlDecoder().decode(DrawnFence.signed("admin@example.com", "SITE-A", "D-1", "Camp", corners, "2026-12-19 10:00:00", approval)), Charsets.UTF_8)
+        assertEquals(json.dropLast(1) + ",\"reason\":\"Agreed on site\",\"signed_at\":\"2026-12-24T10:15:00+05:30\",\"clock_offset_s\":4}", both)
     }
 
     @Test
@@ -183,6 +187,10 @@ class DrawnFenceTest {
     @Test
     fun f13TheAnswer() {
         assertEquals(DrawnFence.Sent.Done("Saved. The zone waits for approval."), DrawnFence.afterPropose(Reply.Answer(200, fields = mapOf("ok" to "true", "status" to "Proposed"))))
+        for (no in listOf("false", null)) assertEquals("$no", DrawnFence.Sent.Done("Saved. The zone waits for approval."), DrawnFence.afterPropose(Reply.Answer(200, fields = mapOf("ok" to "true", "status" to "Proposed", "may_decide" to no))))
+        assertEquals("may approve it: where to do it", DrawnFence.Sent.Done(Zones.APPROVE_IT), DrawnFence.afterPropose(Reply.Answer(200, fields = mapOf("ok" to "true", "status" to "Proposed", "may_decide" to "true"))))
+        assertEquals("in use: nothing left to approve", DrawnFence.Sent.Done("Saved. The zone is in use now."), DrawnFence.afterPropose(Reply.Answer(200, fields = mapOf("ok" to "true", "status" to "Approved", "may_decide" to "true"))))
+        for (code in listOf("away_today", "key_suspended")) assertEquals(DrawnFence.Sent.Refused(Presence.refusal(code)!!), DrawnFence.afterPropose(Reply.Answer(401, fields = mapOf("ok" to "false", "code" to code))))
         assertEquals(DrawnFence.Sent.Done("Saved. The zone is in use now."), DrawnFence.afterPropose(Reply.Answer(200, fields = mapOf("ok" to "true", "status" to "Approved", "repeated" to "true"))))
         assertEquals(DrawnFence.Sent.Done(Zones.ANSWER_UNREADABLE), DrawnFence.afterPropose(Reply.Answer(200, fields = mapOf("ok" to "true"))))
         assertEquals(DrawnFence.Sent.Refused(FenceShape.CROSSES), DrawnFence.afterPropose(Reply.Answer(409, fields = mapOf("ok" to "false", "code" to "boundary_crosses"))))

@@ -1,17 +1,10 @@
 package com.example.erp.app
 
-import android.Manifest
-import android.content.BroadcastReceiver
-import android.content.ComponentName
 import android.content.Context
-import android.content.Intent
-import android.content.pm.PackageManager
-import android.provider.Telephony
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.core.content.ContextCompat
 import com.example.erp.core.Grant
 import com.example.erp.core.Heard
 import com.example.erp.core.NumberReceiver
@@ -39,12 +32,12 @@ internal interface HeardQueue {
 }
 
 /**
- * The number-check receiver's SMS side (S6 option A, b88,
- * with RV-S2's narrower match). The listener [SmsIn] is a manifest component that is off on every phone; it is switched
- * on only by a fresh start answer that lists `number_receiver` ([follow], from `Account.granted`), and off by every
- * answer that does not, by every wipe and sign-out ([forget]). A process start changes nothing: the setting is the
- * phone's. Each SMS is looked at once, in memory: only ours (core `NumberReceiver.heard`) is kept, every other one is
- * dropped on the spot, never written, logged or counted. What is kept is sealed in its own file of the safe whenever
+ * The number-check receiver's SMS side (S6 option A, b88, with RV-S2's narrower match). This version of the app hears no
+ * SMS: Google Play Protect blocks an app from a web page that declares the SMS permission, so the listener is gone and
+ * nothing calls [heard]; a way without that permission is being looked at. What an earlier version kept is still handed over; it
+ * goes with every start answer without `number_receiver` ([follow], from `Account.granted`) and at every wipe and
+ * sign-out ([forget]). An SMS is looked at once, in memory: only ours (core `NumberReceiver.heard`) is kept, every other
+ * one is dropped on the spot, never written, logged or counted. What is kept is sealed in its own file of the safe whenever
  * the app is open (in memory only while it is locked: the safe cannot be written then), until the server answered;
  * then it goes. The screen shows only how many wait ([count]). Sending: [ServerReceiver.handOver], one call at a time
  * with the check-ins, only while the app is open (the session's token).
@@ -117,7 +110,6 @@ object ReceiverInbox : HeardQueue {
         app = a
         val now = granted.any { it is Grant.NumberReceiver }
         on = now
-        listen(a, now)
         if (!now) {
             clear(a)
             return
@@ -126,14 +118,13 @@ object ReceiverInbox : HeardQueue {
         if (canSend(a) && synchronized(this) { load(a); items.isNotEmpty() }) send(a)
     }
 
-    /** Sign-out, a different person, the lock's erase: the listener off and nothing kept. P323: false when the file could not be emptied. */
+    /** Sign-out, a different person, the lock's erase: nothing kept. P323: false when the file could not be emptied. */
     fun forget(context: Context): Boolean {
         on = false
-        listen(context.applicationContext, false)
         return clear(context.applicationContext)
     }
 
-    /** One SMS from [SmsIn]: kept only when it is ours, then handed over when the app may send. */
+    /** One SMS as it arrived: kept only when it is ours, then handed over when the app may send. */
     fun heard(context: Context, sender: String?, parts: List<String?>) {
         val a = context.applicationContext
         if (Account.wipeDue(a)) return // P323: the sign-out is not finished: kept for nobody, and the wipe may hold the account
@@ -160,13 +151,6 @@ object ReceiverInbox : HeardQueue {
             items = items.filterNot { it.requestId == item.requestId }
             app?.let(::keep)
         }
-    }
-
-    private fun listen(context: Context, on: Boolean) {
-        val name = ComponentName(context, SmsIn::class.java)
-        val want = if (on) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED
-        val pm = context.packageManager
-        if (pm.getComponentEnabledSetting(name) != want) pm.setComponentEnabledSetting(name, want, PackageManager.DONT_KILL_APP)
     }
 
     /** The sealed copy merged in once the app is open (messages heard while locked stay too). */
@@ -239,24 +223,5 @@ object ReceiverInbox : HeardQueue {
         }.takeIf { it.isNotEmpty() || rows.length() == 0 }
     } catch (e: JSONException) {
         null
-    }
-}
-
-/** Whether this app may receive text messages now. */
-internal fun smsAllowed(context: Context): Boolean =
-    ContextCompat.checkSelfPermission(context, Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED
-
-/**
- * The SMS listener (plan section 3). Off in the manifest; on only while [ReceiverInbox.follow] says so. Only the phone's
- * telephony reaches it (`android.permission.BROADCAST_SMS` in the manifest), and the action is checked here too. One
- * broadcast is one message from one sender, in its parts; anything else is not handed over.
- */
-class SmsIn : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != Telephony.Sms.Intents.SMS_RECEIVED_ACTION) return
-        val parts = Telephony.Sms.Intents.getMessagesFromIntent(intent)?.toList().orEmpty()
-        val senders = parts.map { it?.displayOriginatingAddress }.distinct()
-        if (senders.size != 1) return
-        ReceiverInbox.heard(context, senders.single(), parts.map { it?.messageBody })
     }
 }

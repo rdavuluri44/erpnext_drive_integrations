@@ -1,9 +1,7 @@
 package com.example.erp.app
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -11,12 +9,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -27,7 +23,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.text.KeyboardOptions
@@ -181,13 +176,6 @@ fun WelcomeScreen(welcome: Welcome, facts: WelcomeFacts, actions: WelcomeActions
 }
 
 @Composable
-private fun KeyMark(modifier: Modifier = Modifier) {
-    Box(modifier.size(72.dp).background(Look.Accent, RoundedCornerShape(20.dp)), contentAlignment = Alignment.Center) {
-        Icon(painterResource(R.drawable.ic_key), contentDescription = null, modifier = Modifier.size(38.dp), tint = Look.Ground)
-    }
-}
-
-@Composable
 private fun NeedsSignIn(welcome: Welcome.NeedsSignIn, facts: WelcomeFacts, actions: WelcomeActions) {
     var confirm by rememberSaveable { mutableStateOf(false) }
     // The offer went: the question is closed for good, so it cannot open by itself when an offer comes again.
@@ -195,7 +183,7 @@ private fun NeedsSignIn(welcome: Welcome.NeedsSignIn, facts: WelcomeFacts, actio
     Page(
         content = {
             TopBar()
-            KeyMark(Modifier.align(Alignment.CenterHorizontally))
+            PageMark(R.drawable.ic_key, Modifier.align(Alignment.CenterHorizontally))
             Title(facts.appName, centre = true)
             Lead("Sign in with your fingerprint. This phone's key does it: no password.", centre = true)
             when {
@@ -265,7 +253,7 @@ fun EraseScreen(onErase: () -> Boolean) {
     Page(
         content = {
             TopBar()
-            KeyMark(Modifier.align(Alignment.CenterHorizontally))
+            PageMark(R.drawable.ic_key, Modifier.align(Alignment.CenterHorizontally))
             Notice(StatusKind.BAD, if (refused) EraseWords.REFUSED else EraseWords.LEAD)
         },
         buttons = { if (!refused) OutlineButton(EraseWords.BUTTON, { confirm = true }, danger = true) },
@@ -288,7 +276,7 @@ private fun Working(checking: Boolean, gateLine: String?) {
     Page(
         content = {
             TopBar()
-            KeyMark(Modifier.align(Alignment.CenterHorizontally))
+            PageMark(R.drawable.ic_key, Modifier.align(Alignment.CenterHorizontally))
             // A signed-in person opening the app (after a restart, past the offline hours) is checked, not signed in.
             Title(if (checking) "Checking who you are…" else "Signing you in", centre = true)
             Lead("The company system is asked who you are and what you may do. This takes a few seconds.", centre = true)
@@ -309,7 +297,7 @@ internal fun SigningOut() {
     Page(
         content = {
             TopBar()
-            KeyMark(Modifier.align(Alignment.CenterHorizontally))
+            PageMark(R.drawable.ic_key, Modifier.align(Alignment.CenterHorizontally))
             Title("Signing you out…", centre = true)
         },
         buttons = {},
@@ -414,7 +402,7 @@ private fun RequestAccess(facts: WelcomeFacts, actions: WelcomeActions, onHelp: 
     Page(
         content = {
             TopBar(onHelp = onHelp)
-            KeyMark(Modifier.align(Alignment.CenterHorizontally))
+            PageMark(R.drawable.ic_key, Modifier.align(Alignment.CenterHorizontally))
             Title(facts.appName, centre = true)
             Lead("Your phone becomes your key.", centre = true)
             RowCard(R.drawable.ic_fingerprint, "Opens with your fingerprint", "No password to remember or share.")
@@ -462,7 +450,7 @@ private fun SignUpForm(facts: WelcomeFacts, actions: WelcomeActions) {
             facts.trouble?.let { Notice(StatusKind.WARN, it) }
         },
         buttons = {
-            MainButton("Confirm with fingerprint and send", { actions.send(SignupForm(email, mobile, first, surname, photo)) }, forward = true, enabled = facts.busy == null)
+            MainButton(CONFIRM_AND_SEND, { actions.send(SignupForm(email, mobile, first, surname, photo)) }, forward = true, enabled = facts.busy == null)
         },
     )
 }
@@ -494,7 +482,7 @@ private fun ReKeyForm(rekey: Welcome.ReKey, facts: WelcomeFacts, actions: Welcom
             facts.trouble?.let { Notice(StatusKind.WARN, it) }
         },
         buttons = {
-            MainButton("Confirm with fingerprint and send", { actions.sendRekey(RekeyForm(email, mobile, reason)) }, forward = true, enabled = facts.busy == null)
+            MainButton(CONFIRM_AND_SEND, { actions.sendRekey(RekeyForm(email, mobile, reason)) }, forward = true, enabled = facts.busy == null)
         },
     )
 }
@@ -588,6 +576,8 @@ private fun Asked(asked: Welcome.Asked, facts: WelcomeFacts, actions: WelcomeAct
     )
 }
 
+private const val TAP_MAKE_MY_KEY = "1. Tap \"Make my key\" below."
+
 /** Approved: the app makes its sign-in key on the invitation (P82 enrolment). */
 @Composable
 private fun MakeAppKey(facts: WelcomeFacts, actions: WelcomeActions, onHelp: () -> Unit) {
@@ -596,8 +586,10 @@ private fun MakeAppKey(facts: WelcomeFacts, actions: WelcomeActions, onHelp: () 
             TopBar(onHelp = onHelp)
             Eyebrow("Approved")
             Title("Make your sign-in key")
-            Lead("Touch the fingerprint sensor. The key is made in this phone's secure chip and never leaves it.")
-            FingerprintMark(Modifier.align(Alignment.CenterHorizontally).padding(vertical = 8.dp))
+            Lead(TAP_MAKE_MY_KEY)
+            // Twice: once for the key, once to sign in with it (SignUp.kt, KeyFlow.Step.Enrolled).
+            Lead("2. Your phone's fingerprint box will then pop up. Confirm with your finger. It opens a second time to sign you in.")
+            Small("Your key stays inside this phone and never leaves it.")
             facts.keyFor?.let { Small("The key is for $it.") }
             facts.erases?.let { Notice(StatusKind.WARN, "This phone holds the work of $it. The new key is for ${facts.keyFor ?: "another account"}. Making this key erases everything of $it on this phone, also anything not sent yet. Go on only if that is right.") }
             facts.busy?.let { Notice(StatusKind.WAIT, it) }
@@ -614,8 +606,10 @@ private fun MakeKey(facts: WelcomeFacts, actions: WelcomeActions, onHelp: () -> 
             TopBar(onHelp = onHelp)
             Eyebrow("This phone")
             Title("Make your key")
-            Lead("Touch the fingerprint sensor once. The key is made in this phone's secure chip and never leaves it.")
-            FingerprintMark(Modifier.align(Alignment.CenterHorizontally).padding(vertical = 8.dp))
+            if (facts.keyProblem == null) { // else no button is shown: the notice below says why
+                Lead(TAP_MAKE_MY_KEY)
+                Lead("2. Your phone's fingerprint box will then pop up. Confirm once with your finger.")
+            }
             RowCard(R.drawable.ic_lock, "Stays in this phone", "It cannot be copied, backed up or moved.")
             if (facts.standIn) Notice(StatusKind.INFO, "Test build without the company system: nobody signs in, and everything inside is made up.")
             else if (facts.account.isNotBlank()) Small("Signed in as ${facts.account}.")
@@ -632,8 +626,7 @@ private fun Unlock(facts: WelcomeFacts, actions: WelcomeActions, onHelp: () -> U
         content = {
             TopBar(onHelp = onHelp)
             Title("Welcome back", centre = true)
-            Lead("Open the app with your fingerprint.", centre = true)
-            FingerprintMark(Modifier.align(Alignment.CenterHorizontally).padding(vertical = 16.dp))
+            Lead("Tap \"Open with fingerprint\" below. Your phone's fingerprint box will then pop up.", centre = true)
             if (facts.triesLeft != null) {
                 val tries = if (facts.triesLeft == 1) "1 try left" else "${facts.triesLeft} tries left"
                 Notice(StatusKind.WARN, "Not recognised. $tries. Dry your finger and the sensor. After 5 misses in a row the key is erased.")
@@ -649,6 +642,9 @@ private fun Unlock(facts: WelcomeFacts, actions: WelcomeActions, onHelp: () -> U
         },
     )
 }
+
+/** The button of the access request and of the request for a new key. */
+internal const val CONFIRM_AND_SEND = "Confirm with fingerprint and send"
 
 const val KEY_GONE_LEAD = "What you already sent is safe in the company system. To use the app on this phone again, ask for a new key."
 const val KEY_GONE_OLD_KEY = "To use a new phone, show your face to the camera and your manager will confirm."

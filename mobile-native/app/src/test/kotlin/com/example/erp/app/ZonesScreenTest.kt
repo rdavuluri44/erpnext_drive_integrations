@@ -66,6 +66,19 @@ class ZonesScreenTest {
     @Volatile
     private var mayDecide = "true"
 
+    /** #225: whether this server takes one fingerprint for a new zone and its approval; null: it does not say. */
+    @Volatile
+    private var approveSigned: String? = null
+
+    @Volatile
+    private var contract: String? = null
+
+    /** #225: the walk kept on the phone, and the walk's questions: with the approval in it, or the plain one. */
+    @Volatile
+    private var keptWalk: String? = null
+    private val approvals = CopyOnWriteArrayList<String>()
+    private var plainSigned = 0
+
     private val zones = """[
         {"name": "FSZ-1", "zone_label": "North camp", "shape": "Circle", "status": "Proposed", "center_latitude": 12.97, "center_longitude": 77.59,
          "radius_m": 150.0, "area_m2": 70685.8, "points": [], "proposed_by": "pm@example.com", "proposed_by_name": "Meena", "proposed_by_role_word": "Project manager",
@@ -77,12 +90,12 @@ class ZonesScreenTest {
 
     private val reader = Transport { method, args, _ ->
         when (method) {
-            ServerAttendance.BOOTSTRAP -> Reply.Answer(200, fields = mapOf("user" to "admin@example.com", "sites" to BOOT))
+            ServerAttendance.BOOTSTRAP -> Reply.Answer(200, fields = mapOf("user" to "admin@example.com", "sites" to BOOT, "contract" to contract))
             Zones.ZONES -> Reply.Answer(
                 200,
                 fields = mapOf(
                     "ok" to "true", "site" to args["site"], "main_boundary" to "[]", "zones" to zones, "zone_approver" to "project_manager",
-                    "outside_zones" to "refuse", "zone_max_distance_km" to "30.0", "may_decide" to mayDecide, "margin_m" to "10", "max_zones" to "8",
+                    "outside_zones" to "refuse", "zone_max_distance_km" to "30.0", "may_decide" to mayDecide, "margin_m" to "10", "max_zones" to "8", "approve_signed" to approveSigned,
                 ),
             )
             Zones.INVITATIONS -> Reply.Answer(
@@ -110,7 +123,7 @@ class ZonesScreenTest {
     }
 
     private val server = ServerZones(reader, writer, Tracer(), isAdmin = { admin })
-    private val walk = ServerWalk(reader, writer, Tracer(), { "admin@example.com" }, { emptyList() }, { null }, { true }, { _, _, done -> done(KeyOutcome.Cancelled) })
+    private val walk = ServerWalk(reader, writer, Tracer(), { "admin@example.com" }, { emptyList() }, { keptWalk }, { true }, { _, _, done -> plainSigned++; done(KeyOutcome.Cancelled) }, signApproval = { _, _, what, _, done -> approvals += what; done(KeyOutcome.Cancelled) })
 
     @Volatile
     private var accuracyM = 6.0
@@ -427,5 +440,35 @@ class ZonesScreenTest {
         tap("Walk a new zone")
         shown("Walk a new zone: Site A")
         shown("Name of the zone")
+    }
+
+    // #225: one fingerprint approves too only where the server's `zones` says `approve_signed`.
+    // The last kept point is where the phone stands ([here]), so no new point is recorded on the way to the question.
+    private fun signAWalkFromTheZones() {
+        contract = "015040a7ec2c"
+        keptWalk = """{"site": "SITE-A", "label": "Site A", "zone_walk": true, "zone": "Camp", "reason": "New camp opened", "session": "FSBS-1", "accuracy_m": 20.0, "max_points": 500,
+            "points": [[12.97, 77.59, 5.0, "2026-12-10 09:00:00"], [12.971, 77.59, 5.0, "2026-12-10 09:00:10"], [12.9715987, 77.5945627, 5.0, "2026-12-10 09:00:20"]], "signed": null, "signature": null}"""
+        answers += Reply.Answer(409, "open", mapOf("ok" to "false", "code" to "session_open", "yours" to "true", "session" to "FSBS-1", "count" to "3"))
+        show()
+        tap("Walk a new zone")
+        tap("Go on with the walk")
+        tap("Finish the walk")
+        tap("Save with your fingerprint")
+        shown(WALK_NOT_SIGNED)
+    }
+
+    @Test
+    fun aServerThatTakesItIsAskedForTheApprovalWithTheWalk() {
+        approveSigned = "true"
+        signAWalkFromTheZones()
+        assertTrue(approvals.single(), approvals.single().startsWith("Zone \"Camp\" at Site A\n"))
+        assertEquals(0, plainSigned)
+    }
+
+    @Test
+    fun anOlderServerIsNeverSentAnApprovalWithTheWalk() {
+        signAWalkFromTheZones()
+        assertEquals(1, plainSigned)
+        assertTrue(approvals.isEmpty())
     }
 }

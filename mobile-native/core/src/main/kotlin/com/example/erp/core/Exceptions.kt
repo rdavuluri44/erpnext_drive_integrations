@@ -209,7 +209,7 @@ object Exceptions {
     private const val NO_FOLLOW_UP = "Supervisor"
 
     /** X18: the servers that take `cause` with Reject (P316); any other refuses an unknown argument. */
-    val CAUSE_CONTRACTS = setOf("cd5d3d2ab7ee", "8e95269e8bd6", "6798e23f5201", "b931936690b6", "98e28489cc68", "dc89fc661a31", "e3f44921a022", "3140ae79b584", "18bc581c5304", "5612f99a564c", "95a2582b83b6", "29eb5338091d", "b71032abb88e", "132a8f3b2130", "253800c10e1c", "0286ab0788c0", "38d2e50222a1", "d9f69f66ef7c", "cbed8e6f3223", "a425e6c41bbe", "dd07727b38fe", "329b15b3ff9e", "89153dbb3a2b", "6b84afbca833", "015040a7ec2c", "af5aaa1d110a", "fc477f994ced", "adeba4b6ab75", "f23f9c9640d5")
+    val CAUSE_CONTRACTS = setOf("cd5d3d2ab7ee", "8e95269e8bd6", "6798e23f5201", "b931936690b6", "98e28489cc68", "dc89fc661a31", "e3f44921a022", "3140ae79b584", "18bc581c5304", "5612f99a564c", "95a2582b83b6", "29eb5338091d", "b71032abb88e", "132a8f3b2130", "253800c10e1c", "0286ab0788c0", "38d2e50222a1", "d9f69f66ef7c", "cbed8e6f3223", "a425e6c41bbe", "dd07727b38fe", "329b15b3ff9e", "89153dbb3a2b", "6b84afbca833", "015040a7ec2c", "af5aaa1d110a", "fc477f994ced", "adeba4b6ab75", "f23f9c9640d5", "dae1d1feaab7")
 
     fun takesCause(contract: String?): Boolean = contract != null && contract !in SignIn.KNOWN_CONTRACTS - CAUSE_CONTRACTS
 

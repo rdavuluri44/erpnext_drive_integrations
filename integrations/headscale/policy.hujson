@@ -16,7 +16,8 @@
     "tag:builddev": ["group:admins"],
     "tag:signin-gate": ["group:admins"],
     "tag:admin-builder": ["group:admins"],
-    "tag:builder": ["group:admins"]
+    "tag:builder": ["group:admins"],
+    "tag:desktopclient": ["group:admins"]
   },
   "acls": [
     // Administrators signed in through the sign-in service (group:admins; names from the profile) reach every node
@@ -57,6 +58,18 @@
     // The build VMs themselves (P279): each joins as its own machine (tag:builder, from the single-use key the admin
     // makes for it; never the thin client's identity). Only the admin's build machines reach their SSH; a build VM
     // reaches no node (it has no rule as a source), so a VM is never a way into the private network.
-    {"action": "accept", "src": ["tag:admin-builder"], "dst": ["tag:builder:22"]}
+    {"action": "accept", "src": ["tag:admin-builder"], "dst": ["tag:builder:22"]},
+    // The Windows client (P198): its own node, one per Windows user, reaches the ERP on 443, as the phones. It has no
+    // rule to the sign-in gate, so "thin client only" stays (owner, 24 December 2026), nor to an admin device or
+    // another server.
+    {"action": "accept", "src": ["tag:desktopclient"], "dst": ["tag:erp:443"]},
+    // LocalSend between Windows clients and thin clients, both ways (P198; owner, 24 December 2026): the LocalSend port
+    // (TCP 53317) and nothing else of either. Phones and servers have no rule for a Windows client.
+    {"action": "accept", "src": ["tag:desktopclient"], "proto": "tcp", "dst": ["tag:desktopclient:53317", "tag:thinclient:53317"]},
+    {"action": "accept", "src": ["tag:thinclient"], "proto": "tcp", "dst": ["tag:desktopclient:53317"]},
+    // Support viewing (P198): only the administrators' devices reach a Windows client's viewing port (5900, as the thin
+    // clients' tailnet.vnc_port), and the person allows it each time. They reach every node already (the first two
+    // rules); this line keeps the port theirs if those rules are ever narrowed.
+    {"action": "accept", "src": ["tag:admin"], "proto": "tcp", "dst": ["tag:desktopclient:5900"]}
   ]
 }

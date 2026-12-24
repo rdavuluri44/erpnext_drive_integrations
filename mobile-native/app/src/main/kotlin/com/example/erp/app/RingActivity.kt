@@ -21,13 +21,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -36,7 +33,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.erp.core.Alerts
@@ -184,9 +180,7 @@ fun RingPage(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Column(Modifier.padding(top = 32.dp), verticalArrangement = Arrangement.spacedBy(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(Modifier.size(96.dp).background(Look.Accent, RoundedCornerShape(24.dp)), contentAlignment = Alignment.Center) {
-                    Icon(painterResource(R.drawable.ic_key), contentDescription = null, modifier = Modifier.size(52.dp), tint = Look.Ground)
-                }
+                PageMark(R.drawable.ic_bell)
                 Eyebrow("Approvals")
                 Text(words, Modifier.fillMaxWidth(), style = MaterialTheme.typography.headlineMedium, color = Look.Ink, textAlign = TextAlign.Center)
                 val how = if (oneThing) "Approve, Reject and Delegate open it in the app, behind its lock. You see it before you decide." else "Open the app to see it, behind its lock."

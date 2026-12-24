@@ -224,6 +224,8 @@ fun ServerMailScreen(here: MailHere, settings: AppSettings, asked: String?, onOp
             auto = true
         }
     }
+    // Hidden by the offline limit: the app asks the server again at the recovery's passes, and this place looks after each.
+    AutoRecover(gate == MailGate.OFFLINE_TOO_LONG) { tick++ }
     // An alert for one mail opens it once the list is there.
     LaunchedEffect(asked, session != null) {
         if (asked != null && session != null) {

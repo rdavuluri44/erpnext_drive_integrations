@@ -88,18 +88,19 @@ hexgrad (Apache-2.0), ONNX by onnx-community, misaki by hexgrad (Apache-2.0), IC
 for Creative Technologies (MIT), Chromium (FIDO hybrid test vectors), sway, UltraVNC Viewer, TPM makers'
 certificates (Microsoft's TrustedTpm.cab), QEMU, StevenBlack/hosts, ClamAV, Eclipse Temurin (OpenJDK builds by
 Adoptium), Podman, rasterio, GDAL, NumPy, Pillow, PMTiles (format specification v3), Sentinel-2 Level-2A
-(Copernicus), through Earth Search, Copernicus DEM GLO-30, Microsoft Global ML Building Footprints and
-LocalSend (its open file-sharing protocol). Used before: Raven (removed from the ERP image in P108 (owner, 27
-November 2026); Matrix replaces it as the internal chat (P73)), Collabora Online (used until November 2026,
-replaced by ONLYOFFICE Docs, P42), cage (thin clients (P166): the Wayland kiosk compositor that showed one
-full-screen browser; retired 11 December 2026 (P219): it shows one window only, so the Web app needs sway, and
-its Debian package pulls in Xwayland), iPXE (thin clients (P166): the network boot loader served over TFTP by
-the branch router. Built and tried out in a virtual office network, then retired on 7 December 2026: the USB
-stick and the desktop option boot the thin client without a boot server), dnsmasq (thin clients (P166):
-proxy-DHCP and TFTP on the boot server for the network boot; never a normal DHCP server. Built and tried out
-in the virtual office network on the test VM, then retired on 7 December 2026 with network boot). Thank you to
-their communities. Each remains under its own licence; the full list with licences, where each is used, how we
-track it and what we are evaluating is in [docs/open-source.md](docs/open-source.md) (see also LICENSES.md).
+(Copernicus), through Earth Search, Copernicus DEM GLO-30, Microsoft Global ML Building Footprints,
+OpenStreetMap, Protomaps basemap (daily vector file), go-pmtiles (the pmtiles program) and LocalSend (its open
+file-sharing protocol). Used before: Raven (removed from the ERP image in P108 (owner, 27 November 2026);
+Matrix replaces it as the internal chat (P73)), Collabora Online (used until November 2026, replaced by
+ONLYOFFICE Docs, P42), cage (thin clients (P166): the Wayland kiosk compositor that showed one full-screen
+browser; retired 11 December 2026 (P219): it shows one window only, so the Web app needs sway, and its Debian
+package pulls in Xwayland), iPXE (thin clients (P166): the network boot loader served over TFTP by the branch
+router. Built and tried out in a virtual office network, then retired on 7 December 2026: the USB stick and
+the desktop option boot the thin client without a boot server), dnsmasq (thin clients (P166): proxy-DHCP and
+TFTP on the boot server for the network boot; never a normal DHCP server. Built and tried out in the virtual
+office network on the test VM, then retired on 7 December 2026 with network boot). Thank you to their
+communities. Each remains under its own licence; the full list with licences, where each is used, how we track
+it and what we are evaluating is in [docs/open-source.md](docs/open-source.md) (see also LICENSES.md).
 <!-- OPEN-SOURCE:END -->
 
 ## AI-assisted development

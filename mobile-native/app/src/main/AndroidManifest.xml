@@ -42,11 +42,6 @@
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
-    <!-- The number-check receiver (S6): only on a phone the admin chose, and asked only on its receiver screen by a tap.
-         The app hears each new text message once and hands over only the company's number-check messages; every other
-         message stays on the phone. It never reads older messages and never sends one. -->
-    <uses-permission android:name="android.permission.RECEIVE_SMS" />
-    <uses-feature android:name="android.hardware.telephony" android:required="false" />
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
 
     <!-- The phone's own voice (the face guide's fallback, copied from the face trial): Android 11 and newer show the
@@ -163,17 +158,6 @@
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
-            </intent-filter>
-        </receiver>
-        <!-- The number-check receiver's SMS listener (S6): off on every phone; on only while the server lists this phone as
-             a receiver (ReceiverInbox). Only the phone's telephony can reach it (BROADCAST_SMS). -->
-        <receiver
-            android:name=".SmsIn"
-            android:enabled="false"
-            android:exported="true"
-            android:permission="android.permission.BROADCAST_SMS">
-            <intent-filter>
-                <action android:name="android.provider.Telephony.SMS_RECEIVED" />
             </intent-filter>
         </receiver>
         <!-- Receives alert signals from Google, also while the app is closed. Not open to other apps. -->

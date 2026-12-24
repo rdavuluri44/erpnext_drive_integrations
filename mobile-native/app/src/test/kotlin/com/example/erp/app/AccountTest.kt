@@ -1137,7 +1137,7 @@ class AccountTest {
         // S34: the server's `key_unused_days` and the last opening, plain beside the lock numbers (no secrets); S35: B70's
         // last word, yes or no. P321: the site's time zone name, for the closed app's check.
         assertEquals(setOf("user", "name", "lock-away-minutes", "lock-misses", "lock-offline-hours", "key-unused-days", "last-used", "last-used-phone-clock", "last-used-since-boot", "last-used-boot",
-            "last-answer-server", "last-answer-since-boot", "last-answer-boot", "last-answer-time-zone", "signout-on-unauthorized-client"), plain(Account.FILE).keys)
+            "last-answer-server", "last-answer-phone-clock", "last-answer-since-boot", "last-answer-boot", "last-answer-time-zone", "signout-on-unauthorized-client"), plain(Account.FILE).keys)
         assertNull("the app itself is shown", screen(KeyState.PRESENT, true, account))
         // A locked app has no token: nothing is sent.
         Session.lock()
@@ -3177,11 +3177,11 @@ class AccountTest {
     }
 
     /** A's start answer that comes after A signed out and B signed in: held at the server until B is in. */
-    private fun lateStartOfA(server: Pretend, account: Account, then: () -> Unit) {
+    private fun lateStartOfA(server: Pretend, account: Account, byItself: Boolean = false, then: () -> Unit) {
         val gate = java.util.concurrent.CountDownLatch(1)
         val before = server.gateWaits.get()
         server.gate = SignIn.BOOTSTRAP to gate
-        val late = thread { account.start() }
+        val late = thread { account.start(byItself) }
         val until = System.currentTimeMillis() + 5_000
         while (server.gateWaits.get() == before && System.currentTimeMillis() < until) Thread.sleep(10)
         assertEquals("A's start waits at the server", before + 1, server.gateWaits.get())
@@ -3238,6 +3238,27 @@ class AccountTest {
         assertTrue("B's sign-in stays", account.signedIn)
         // Nothing follows from the dropped answer (alerts, crash reports, the face files' decision).
         assertTrue("the face files were not decided again", java.io.File(faces, "kept").exists())
+    }
+
+    /** The open app's own question of A, answered after A signed out and B signed in: nothing of B changes. */
+    @Test
+    fun aLateAnswerOfTheOpenAppsOwnQuestionChangesNothingForTheNextPerson() {
+        for (status in listOf(200, 403, 503)) Pretend().use { server ->
+            OutboxStoreTest.newStore()
+            val account = signedInAndOpen(server)
+            lateStartOfA(server, account, byItself = true) {
+                open(account)
+                assertTrue(OutboxStore.of(app).keep(waitingCheckIn("b@example.com")))
+                server.user = "a@example.com"
+                server.bootstrapStatus = status
+                server.bootstrapCode = "no_access"
+            }
+            assertEquals("$status", "b@example.com", person(account.door))
+            assertEquals("$status", "b@example.com", account.user)
+            assertTrue("$status: B's sign-in stays", account.signedIn)
+            assertEquals("$status: B's unsent work stays", 1, OutboxStore.of(app).waiting.size)
+            account.signOut(null)
+        }
     }
 
     /** Re-check of 5faf1f44 (rule 7): an account refusal takes what was granted and the workers' faces at once. */
@@ -4023,6 +4044,380 @@ class AccountTest {
         account.start()
         assertEquals(offlineStuck, account.door)
         assertNotNull("the sign-in stays for the next answer", stored(Account.TOKENS))
+    }
+
+    /** The owner and the MD, 24 Dec 2026: only a start answer ends the hiding; one the open app asks for by itself changes nothing when it fails. */
+    @Test
+    fun theOpenAppsOwnQuestionEndsTheHidingAndAFailedOneChangesNothing() = Pretend().use { server ->
+        server.settings = """{"offline_lock_hours": 3}"""
+        boot = 1
+        val account = signedInAndOpen(server)
+        until("the start answer is used") { account.door is Door.In && !account.copiesHidden() }
+        val answered = running
+        assertEquals(answered, account.answeredAt())
+        assertEquals(3 * 3_600_000L, account.offlineMs)
+        val shown = account.door
+        server.bootstrapStatus = 503
+        running += 3 * 3_600_000L
+        account.start(byItself = true)
+        assertTrue("the hours exactly, no answer: the same screen", shown === account.door)
+        assertFalse(account.copiesHidden())
+        running += 1
+        assertTrue(account.copiesHidden())
+        account.start(byItself = true)
+        assertTrue("past the hours: still the same screen", shown === account.door)
+        assertTrue("and still hidden", account.copiesHidden())
+        assertEquals(answered, account.answeredAt())
+        server.bootstrapStatus = 200
+        account.start(byItself = true)
+        assertTrue(account.door is Door.In)
+        assertFalse(account.copiesHidden())
+        assertEquals(running, account.answeredAt())
+        // The unlock's question past the hours: as before.
+        running += 3 * 3_600_000L + 1
+        server.bootstrapStatus = 503
+        account.start()
+        assertEquals(offlineStuck, account.door)
+        account.start(byItself = true)
+        assertEquals("not in: as before too", offlineStuck, account.door)
+    }
+
+    /** An answer that refuses the person works as at every unlock. */
+    @Test
+    fun aRefusalOfTheOpenAppsOwnQuestionWorksAsAtAnUnlock() = Pretend().use { server ->
+        val account = signedInAndOpen(server)
+        until("the start answer is used") { account.door is Door.In }
+        server.bootstrapStatus = 403
+        server.bootstrapCode = "no_access"
+        account.start(byItself = true)
+        assertTrue("${account.door}", (account.door as Door.Stuck).sentence.startsWith(SignInFailure.NOT_ALLOWED.sentence))
+        assertNull("the kept start went", stored(Account.START))
+    }
+
+    /** After a restart of the phone the last answer's time comes from the server's time at that answer. */
+    @Test
+    fun theLastAnswersTimeAfterARestart() = Pretend().use { server ->
+        val account = offlineAfterAnAnswer(server)
+        val before = account.copiesHiddenInMs()
+        boot = 2
+        running = 1_000L
+        wall += 3_600_000L
+        val at = account.answeredAt()!!
+        assertEquals("an hour later: ${running - at} ms", (before - 3_600_000L).toDouble(), (3 * 3_600_000L - (running - at)).toDouble(), 60_000.0)
+    }
+
+    /** The app's own screen ([MainActivity]), open and signed in, with three hours set; the test holds the clocks. */
+    private inner class OpenScreen(val server: Pretend, val account: Account, private val tracer: Tracer) {
+        val minute = 60_000L
+        val token = Any()
+        lateinit var screen: org.robolectric.android.controller.ActivityController<MainActivity>
+
+        /** The account's own questions only: the attendance pages read the same function for themselves. */
+        fun asked() = tracer.all().count { it.action == "Start" }
+
+        /** A question is not over with its answer: the answer is still used, and the screen told ([OneAtATime]). */
+        private fun onItsWay(): Boolean {
+            val starting = MainActivity::class.java.getDeclaredMethod("getStarting").apply { isAccessible = true }.invoke(screen.get())
+            return synchronized(starting) { OneAtATime::class.java.getDeclaredField("busy").apply { isAccessible = true }.getBoolean(starting) }
+        }
+
+        fun idle() = org.robolectric.shadows.ShadowLooper.idleMainLooper()
+
+        fun later(ms: Long) {
+            var left = ms
+            while (left > 0) {
+                val step = minOf(left, 1_000L)
+                running += step
+                org.robolectric.shadows.ShadowLooper.idleMainLooper(step, java.util.concurrent.TimeUnit.MILLISECONDS)
+                left -= step
+            }
+        }
+
+        /** [ms] pass at once, with no tick in between. */
+        fun jump(ms: Long) {
+            running += ms
+            org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(ms))
+            idle()
+        }
+
+        /** The question went, and its end reached the main thread. */
+        fun until(count: Int, what: String) {
+            until(what) { idle(); asked() >= count && !onItsWay() }
+            Thread.sleep(200)
+            later(1)
+            assertEquals(what, count, asked())
+        }
+
+        /** The person's fingerprint matched: the app's own way after an unlock. */
+        fun unlock() {
+            app.getSharedPreferences("lock", Context.MODE_PRIVATE).edit().putString(PhoneLock.WRAPPED, "a-locked-data-key").commit()
+            val ask: (androidx.fragment.app.FragmentActivity, (LockResult) -> Unit) -> Unit = { _, done -> done(LockResult.Opened(ByteArray(32) { 7 })) }
+            MainActivity::class.java.getDeclaredMethod("touch", Function2::class.java).apply { isAccessible = true }.invoke(screen.get(), ask)
+        }
+    }
+
+    private fun onTheOpenScreen(test: OpenScreen.() -> Unit) = Pretend().use { server ->
+        server.settings = """{"offline_lock_hours": 3}"""
+        boot = 1
+        running = android.os.SystemClock.elapsedRealtime()
+        val tracer = Tracer(limit = 1_000)
+        val account = signedInAndOpen(server, tracer)
+        until("the start answer is used") { account.door is Door.In }
+        val desk = SignupDesk(app, account, null, null, null, "erp.example.invalid", main = { it() }, worker = { it() })
+        val one = listOf(Account::class.java to account, SignupDesk::class.java to desk).map { (type, made) -> type.getDeclaredField("one").apply { isAccessible = true } to made }
+        val earlier = one.map { (field, _) -> field.get(null) }
+        Recover.reset()
+        val open = OpenScreen(server, account, tracer)
+        try {
+            one.forEach { (field, made) -> field.set(null, made) }
+            open.screen = org.robolectric.Robolectric.buildActivity(MainActivity::class.java).setup()
+            open.test()
+        } finally {
+            Recover.mark(open.token, false)
+            runCatching { open.screen.pause().stop().destroy() }
+            Session.back() // its "left at" is of this test's clock: the next test starts earlier and would be locked
+            Recover.reset()
+            Session.askOnArrival = true
+            one.forEachIndexed { i, (field, _) -> field.set(null, earlier[i]) }
+        }
+    }
+
+    /** It asks when the network is back, at half of the hours and past them at the recovery's passes, never while it is locked or not in front. */
+    @Test
+    fun theOpenScreenAsksForTheStartAnswerByItself() = onTheOpenScreen {
+        val first = asked()
+        fun versions() = listOf("getChatVersion", "getMailVersion").map { MainActivity::class.java.getDeclaredMethod(it).apply { isAccessible = true }.invoke(screen.get()) as Int }
+        Recover.network(true)
+        Recover.network(false)
+        later(10 * minute)
+        assertEquals("no signal, long before half: nothing", first, asked())
+        // The network comes back, twice in a minute.
+        Recover.network(true)
+        later(3_000)
+        until(first + 1, "the network is back: one question")
+        Recover.network(false)
+        Recover.network(true)
+        later(4 * minute)
+        assertEquals("again within five minutes: it waits", first + 1, asked())
+        later(2 * minute)
+        until(first + 2, "and goes then")
+        // Half of the three hours.
+        later(88 * minute)
+        assertEquals(first + 2, asked())
+        server.bootstrapStatus = 503
+        val shown = account.door
+        later(3 * minute)
+        until(first + 3, "half of the hours")
+        assertTrue("no answer before the limit: the same screen", shown === account.door)
+        later(6 * minute)
+        until(first + 4, "five minutes later once more")
+        // Past the hours: not in front, nothing is asked; locked neither.
+        screen.pause().stop()
+        later(minute)
+        running += 100 * minute
+        org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(100 * minute))
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        assertTrue(account.copiesHidden())
+        assertEquals("not in front", first + 4, asked())
+        Session.lock()
+        Session.askOnArrival = false
+        screen.restart().resume() // as the phone does: after a bare start() the next stop() would not reach the app
+        later(minute)
+        assertEquals("locked", first + 4, asked())
+        assertTrue(shown === account.door)
+        Session.open(ByteArray(32) { 7 })
+        Recover.known(true) // the return to the front read the test phone's own network, which is never validated (Recovery R7)
+        Recover.mark(token, true) // as Chat or Mail with the offline sentence
+        Recover.arrived()
+        later(1_000)
+        until(first + 5, "past the hours: at the pass")
+        assertTrue("no answer: the same screen", shown === account.door)
+        later(7_000)
+        until(first + 6, "about 5 seconds")
+        val versions = versions()
+        server.bootstrapStatus = 200
+        later(17_000)
+        until(first + 7, "about 15 seconds")
+        assertFalse("open again", account.copiesHidden())
+        assertEquals("Chat and Mail look at once", versions.map { it + 1 }, versions())
+    }
+
+    /** Recovery R7: a network known to be lost gets no question, so a long time without it never slows the first one after it. */
+    @Test
+    fun aReturnLongPastTheHoursAsksAtItsOwnPass() = onTheOpenScreen {
+        val first = asked()
+        Recover.network(true)
+        Recover.network(false)
+        server.bootstrapStatus = 503 // no answer, as without a network
+        Recover.mark(token, true)
+        jump(180 * minute + 1)
+        assertTrue(account.copiesHidden())
+        repeat(6) {
+            later(5 * minute)
+            Recover.arrived() // the app left and came back: a pass also without a network
+            later(1_000)
+            Thread.sleep(50)
+        }
+        idle()
+        assertEquals("30 minutes past the hours without a network: nothing is asked", first, asked())
+        server.bootstrapStatus = 200
+        Recover.network(true)
+        later(3_000)
+        until(first + 1, "the network is back: at that pass")
+        assertFalse(account.copiesHidden())
+    }
+
+    /** Past the hours, a network that comes and goes: its real questions without an answer still slow the next ones. */
+    @Test
+    fun aNetworkThatComesAndGoesPastTheHoursIsStillSlowedDown() = onTheOpenScreen {
+        val first = asked()
+        server.bootstrapStatus = 503
+        Recover.network(true)
+        Recover.network(false)
+        jump(180 * minute + 1)
+        assertTrue(account.copiesHidden())
+        fun back() {
+            Recover.network(false)
+            later(2_000)
+            Recover.network(true)
+            later(3_000)
+        }
+        back()
+        until(first + 1, "the first return")
+        back()
+        until(first + 2, "about 5 seconds later")
+        back()
+        Thread.sleep(200)
+        idle()
+        assertEquals("5 seconds after the second: it waits", first + 2, asked())
+        later(6_000)
+        back()
+        until(first + 3, "about 15 seconds after the second")
+        repeat(6) { back() }
+        Thread.sleep(200)
+        idle()
+        assertEquals("half a minute of coming and going: nothing", first + 3, asked())
+    }
+
+    /** An unlock's own question is not lost to one the open app asked for by itself: it goes when that one ended. */
+    private fun unlockWhileOneIsHeld(pastTheHours: Boolean) = onTheOpenScreen {
+        Recover.network(true)
+        Recover.network(false)
+        jump((if (pastTheHours) 181 else 10) * minute)
+        assertEquals(pastTheHours, account.copiesHidden())
+        val first = asked()
+        val used = app.getSharedPreferences(Account.FILE, Context.MODE_PRIVATE).getLong(Account.LAST_USED_SINCE_BOOT, -1)
+        val held = java.util.concurrent.CountDownLatch(1)
+        server.gateS = 30
+        server.gate = SignIn.BOOTSTRAP to held
+        val before = server.gateWaits.get()
+        Recover.network(true)
+        later(3_000)
+        until("the app's own question waits at the server") { idle(); server.gateWaits.get() > before }
+        Session.lock()
+        later(1_000)
+        unlock()
+        later(1_000)
+        assertEquals("one is on its way, the unlock's waits", first + 1, asked())
+        held.countDown()
+        until(first + 2, "the unlock's question went too")
+        assertTrue("${account.door}", account.door is Door.In)
+        assertFalse(account.copiesHidden())
+        assertTrue("and it was a normal one: a use", app.getSharedPreferences(Account.FILE, Context.MODE_PRIVATE).getLong(Account.LAST_USED_SINCE_BOOT, -1) > used)
+    }
+
+    @Test
+    fun anUnlocksQuestionIsNotLostWithinTheHours() = unlockWhileOneIsHeld(pastTheHours = false)
+
+    @Test
+    fun anUnlocksQuestionIsNotLostPastTheHours() = unlockWhileOneIsHeld(pastTheHours = true)
+
+    /** S34: only the person's opening is a use. A tablet left open does not renew its days by the questions it asks itself. */
+    @Test
+    fun theOpenAppsOwnQuestionIsNoUse() = Pretend().use { server ->
+        boot = 1
+        server.settings = """{"key_unused_days": 3}"""
+        val account = signedInAndOpen(server)
+        until("the start answer is used") { account.door is Door.In }
+        val prefs = app.getSharedPreferences(Account.FILE, Context.MODE_PRIVATE)
+        fun use() = listOf(Account.LAST_USED, Account.LAST_USED_WALL, Account.LAST_USED_SINCE_BOOT).map { prefs.getLong(it, -1) }
+        val opened = use()
+        repeat(4) { day ->
+            running += 86_400_000L
+            wall += 86_400_000L
+            server.bootstrapStatus = if (day == 1 || day == 3) 503 else 200
+            account.start(byItself = true)
+            assertEquals("day ${day + 1}: not a use", opened, use())
+        }
+        assertTrue("still open: the fourth day brought no answer", account.door is Door.In)
+        assertEquals(running - 86_400_000L, account.answeredAt())
+        Session.lock()
+        assertFalse("the next opening, 4 days after the last one", open(account))
+        assertEquals(Door.Out(SignInFailure.UNUSED.sentence), account.door)
+    }
+
+    /** S34: an answer the open app asked for checks the days all the same: past them the sign-in ends as at an unlock. */
+    @Test
+    fun theOpenAppsOwnAnswerEndsAKeyUnusedForTooLong() = Pretend().use { server ->
+        boot = 1
+        server.settings = """{"key_unused_days": 3}"""
+        val account = signedInAndOpen(server)
+        until("the start answer is used") { account.door is Door.In }
+        running += 3 * 86_400_000L
+        wall += 3 * 86_400_000L
+        account.start(byItself = true)
+        assertTrue("the third day is within them", account.door is Door.In)
+        running += 1
+        wall += 1
+        account.start(byItself = true)
+        assertEquals(Door.Out(SignInFailure.UNUSED.sentence), account.door)
+        assertNull("the tokens go", stored(Account.TOKENS))
+        until("the server is told, as at a sign-out") { server.revoked > 0 }
+    }
+
+    /**
+     * S34 (the owner's review of #548): the phone restarted with a clock days behind and was unlocked without signal, so by
+     * its own clock the key was still within its days. The answer the open app then asks for brings the server's time.
+     */
+    @Test
+    fun afterARestartWithAWrongClockTheOpenAppsOwnAnswerDecides() = Pretend().use { server ->
+        boot = 1
+        server.settings = """{"key_unused_days": 3}"""
+        signedInAndOpen(server).let { first -> until("the start answer is used") { first.door is Door.In } }
+        Session.lock()
+        // Four days later; the phone's clock says one hour.
+        val day4 = wall + 4 * 86_400_000L
+        server.serverNow = { day4 }
+        boot = 2
+        running = 1_000L
+        wall += 3_600_000L
+        val account = account(server)
+        server.bootstrapStatus = 503
+        assertTrue(open(account))
+        account.start()
+        assertTrue("without signal, by the phone's clock: the kept start", account.door is Door.In)
+        server.bootstrapStatus = 200
+        account.start(byItself = true)
+        assertEquals(Door.Out(SignInFailure.UNUSED.sentence), account.door)
+    }
+
+    /** B46 with S34: after a restart the clock is not believed before the last answer, also one that was no use. */
+    @Test
+    fun aClockSetBackBehindTheOpenAppsOwnAnswerIsNotBelieved() = Pretend().use { server ->
+        boot = 1
+        server.settings = """{"offline_lock_hours": 3}"""
+        val account = signedInAndOpen(server)
+        until("the start answer is used") { account.door is Door.In }
+        running += 2 * 86_400_000L
+        wall += 2 * 86_400_000L
+        account.start(byItself = true)
+        assertFalse(account.copiesHidden())
+        boot = 2
+        running = 1_000L
+        wall += 3_600_000L
+        assertFalse("an honest restart an hour later", account.copiesHidden())
+        wall -= 86_400_000L // after the last opening, before the last answer
+        assertTrue(account.copiesHidden())
     }
 
     /** b74 (review 6): the time until nothing kept is shown agrees with [Account.copiesHidden], in one start and after a restart. */

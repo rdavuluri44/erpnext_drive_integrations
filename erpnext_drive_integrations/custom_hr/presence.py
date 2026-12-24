@@ -371,12 +371,21 @@ def cleared_today(user, day):
 
 # ---------- the guard ----------
 
-def guard(action, doctype=None, name=None, amount=None, check_in=True):
+def _app_token():
+    """Whether this request came with our app's own checked token (a web page on the phone has a cookie session)."""
+    from erpnext_drive_integrations.portal import mobile
+    return mobile.token_binding_now() is not None
+
+
+def guard(action, doctype=None, name=None, amount=None, check_in=True, *, by_statement=False):
     """Every verify, approve, pay and submit of a person's request: the key not suspended; not away today (else the
     day is flagged and their sessions end); the key phone for verify, approve and pay; a check-in today after the
     grace window. Each action is checked once per request. `check_in` False (P290, only `face_registration_decide` on
     a first registration while the person deciding has no confirmed face of their own) leaves out only the check-in
-    today; every other rule and the signature stay, and the pass is not remembered for the rest of the request."""
+    today; every other rule and the signature stay, and the pass is not remembered for the rest of the request.
+    `by_statement` True (owner, 24 December 2026, #225; only `site_zones`, only an approve): the phone key signed this
+    approval together with the drawing or the walk, and `site_zones.statement` found it matching and in time, so from
+    the app's own token no second signature is asked for. Every other rule stays, and this pass is not remembered either."""
     if not applies():
         return
     from erpnext_drive_integrations.custom_hr import send_token
@@ -414,12 +423,13 @@ def guard(action, doctype=None, name=None, amount=None, check_in=True):
                                                    'pay. Ask HR.'), 'no_check_in')
     else:
         require_phone(action, doctype, name, amount)
-    require_signed_decision(action, doctype, name)
+    if not (by_statement is True and action == rules.APPROVE and _app_token()):
+        require_signed_decision(action, doctype, name)
     if action in rules.PHONE_ONLY_ACTIONS and doctype and name and request_device() == rules.PHONE:
         # P183: decided on the phone: a request the person started on a computer for this document is done.
         from erpnext_drive_integrations.custom_hr import phone_requests
         phone_requests.done(user, doctype, name)
-    if check_in:
+    if check_in and by_statement is not True:
         done.add(action)
         _set_local('p172_passed', done)
 

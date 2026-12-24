@@ -249,6 +249,14 @@ class AppKey internal constructor(
 
         /** S10 (core `SignedDecision`): a verify, approve or pay, signed through [arm]. */
         DECISION("unformat-decision-v1\n"),
+
+        /**
+         * #225 (owner, 24 December 2026): a drawn or walked new zone that its signer approves with the same fingerprint
+         * (core `ZoneApproval`; the server's site_boundary.DRAWN_APPROVE_CONTEXT and WALK_APPROVE_CONTEXT). The question
+         * says that it approves; a plain drawing or walk never passes for it.
+         */
+        DRAWN_ZONE_APPROVE("unformat-drawn-zone-approve-v1\n"),
+        BOUNDARY_APPROVE("unformat-boundary-approve-v1\n"),
         ;
 
         companion object {

@@ -7,6 +7,11 @@ company. AI-assisted by Claude Code.
 **Who:** the **purchase team** (the staff who invite vendors and review their requests) and the **admin** (who keeps
 the receivers working, see [the receiver phones](number-check-receiver-phone.md)).
 
+**Not with the present phone app (23 December 2026):** no receiver phone can hear the vendor's SMS with it. The admin
+switches every receiver off ([the receiver phones](number-check-receiver-phone.md)); the page then says it is not
+available right now. While a confirmed receiver stays on, the page still names its number, and the vendor's SMS is lost.
+Use the call described under "When it goes wrong" meanwhile, and do not hand out the QR code.
+
 **When:** when a vendor is invited, when the public QR code is printed or shown, and when a vendor says the check
 does not work.
 

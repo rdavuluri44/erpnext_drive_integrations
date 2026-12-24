@@ -115,6 +115,11 @@ class WalkScreenTest {
         }
     }
 
+    /** #225: the questions that also ask for the approval; with [hold] one stays open until [open] is called. */
+    private val questions = CopyOnWriteArrayList<String>()
+    private var hold = false
+    private var open: () -> Unit = {}
+
     /** b97: what the key's question answers; null: signed. */
     private var keyAnswer: KeyOutcome<ByteArray>? = null
 
@@ -122,6 +127,13 @@ class WalkScreenTest {
         reader, writer, Tracer(), user = { "walker@example.com" }, grants = { grants },
         load = { stored }, save = { stored = it; true },
         sign = { _, signed, done -> signedDocs += signed; done(keyAnswer ?: KeyOutcome.Done(byteArrayOf(1, 2, 3))) },
+        signApproval = { _, drawn, what, signed, done ->
+            assertTrue("the walk's own first line", !drawn)
+            questions += what
+            signedDocs += signed
+            open = { done(keyAnswer ?: KeyOutcome.Done(byteArrayOf(4, 5, 6))) }
+            if (!hold) open()
+        },
     )
 
     /** The fixes the phone gives, one per reading; none left: the reading waits. */
@@ -156,8 +168,24 @@ class WalkScreenTest {
         Recover.clock = android.os.SystemClock::elapsedRealtime
     }
 
-    private fun show(zone: Boolean = false, mayDecide: Boolean = false) = compose.setContent {
-        ErpTheme(Palettes.LIGHT) { WalkPage(server, "SITE-A", "Site A", zone, place, mayDecide = mayDecide, onBack = {}) }
+    private fun show(zone: Boolean = false, mayDecide: Boolean = false, approveSigned: Boolean = false) = compose.setContent {
+        ErpTheme(Palettes.LIGHT) { WalkPage(server, "SITE-A", "Site A", zone, place, mayDecide = mayDecide, approveSigned = approveSigned, onBack = {}) }
+    }
+
+    private fun doc(i: Int) = JSONObject(String(java.util.Base64.getUrlDecoder().decode(signedDocs[i]), Charsets.UTF_8))
+    private fun closes() = sent.filter { it.method == BoundaryWalk.CLOSE }
+
+    /** #225: a zone walk finished by a person who may approve zones, on a server that takes the approval's signature. */
+    private fun walkedZone(reason: String?, mayDecide: Boolean = true, approveSigned: Boolean = true) {
+        contract = "89bdaff6678a"
+        show(zone = true, mayDecide = mayDecide, approveSigned = approveSigned)
+        type("Name of the zone", "Camp")
+        fixes += listOf(fix(0), fix(1), fix(2).copy(longitude = 77.5956))
+        tap("Start the walk")
+        shown("Points: 3")
+        shown("All points are sent.")
+        tap("Finish the walk")
+        reason?.let { type("Why?", it) }
     }
 
     private fun waitFor(text: String) = compose.waitUntil(WAIT_MS) { compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
@@ -420,6 +448,83 @@ class WalkScreenTest {
         tap("Save with your fingerprint")
         shown(Why.SIGNED_OUT.sentence)
     }
+
+    // #225: one fingerprint for the walk and the zone's approval; F4: a field changed at the question changes nothing.
+    @Test
+    fun aTypedReasonAsksOnceAndSignsTheApprovalToo() {
+        walkedZone(" New camp opened ")
+        answers += Reply.NoConnection("timeout", sent = true)
+        answers += Reply.Answer(200, fields = mapOf("ok" to "true", "zone" to "FSZ-3", "zone_status" to "Approved", "may_decide" to "true"))
+        hold = true
+        tap("Save with your fingerprint")
+        type("Why?", "Something else")
+        compose.runOnUiThread { open() }
+        shown("No answer yet.")
+        passNow()
+        shown(BoundaryWalk.ZONE_APPROVED)
+        val asked = questions.single().lines()
+        assertEquals("Zone \"Camp\" at Site A", asked[0])
+        assertTrue(asked[1], asked[1].startsWith("Area: About ") && asked[1] != "Area: About 0 m²")
+        assertEquals("You approve it now.", asked[2])
+        assertEquals("Why: New camp opened", asked.last())
+        assertEquals("one signature", listOf("Camp", "New camp opened"), signedDocs.single().let { listOf(doc(0).getString("label"), doc(0).getString("reason")) })
+        assertEquals("sent again unchanged", closes()[0].args, closes()[1].args)
+        assertEquals(listOf("Camp", "New camp opened", "BAUG", signedDocs.single()), listOf("zone", "reason", "signature", "signed").map { closes()[0].args[it] })
+    }
+
+    // #225: the name is signed with the approval, so a new name asks for one new fingerprint; the old signature is not sent again.
+    @Test
+    fun aNewNameForAnApprovedWalkAsksAgain() {
+        walkedZone("New camp opened")
+        answers += Reply.Answer(409, "taken", mapOf("ok" to "false", "code" to "zone_label_taken", "walk_open" to "true"))
+        tap("Save with your fingerprint")
+        type("New name of the zone", "Camp 2")
+        keyAnswer = KeyOutcome.Cancelled
+        tap("Save with your fingerprint")
+        shown(WALK_NOT_SIGNED)
+        assertEquals("not signed: nothing sent", 1, closes().size)
+        keyAnswer = null
+        answers += Reply.Answer(200, fields = mapOf("ok" to "true", "zone" to "FSZ-3", "zone_status" to "Approved", "may_decide" to "true"))
+        tap("Save with your fingerprint")
+        shown(BoundaryWalk.ZONE_APPROVED)
+        assertEquals(listOf("Camp", "Camp 2"), closes().map { it.args["zone"] })
+        assertEquals(signedDocs.last(), closes()[1].args["signed"])
+        assertEquals("Camp 2", doc(2).getString("label"))
+        assertEquals("New camp opened", doc(2).getString("reason"))
+        assertTrue("\"Camp 2\"" in questions.last())
+    }
+
+    // #225: after the app was stopped, the signed name and reason go again, whatever the page's fields hold by then.
+    @Test
+    fun aKeptApprovalGoesAgainAsItWasSigned() {
+        contract = "89bdaff6678a"
+        keptWalk(signed = true, zone = "Camp")
+        val signed = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString("""{"label":"Camp","reason":"New camp opened","signed_at":"2026-12-24T10:15:00+05:30"}""".toByteArray())
+        stored = JSONObject(stored!!).put("reason", "New camp opened").put("signed", signed).toString()
+        answers += Reply.Answer(200, fields = mapOf("ok" to "true", "zone" to "FSZ-3", "zone_status" to "Proposed", "may_decide" to "true"))
+        show(zone = true, mayDecide = true, approveSigned = true)
+        type("Name of the zone", "Another name")
+        tap("Go on with the walk")
+        shown(Zones.APPROVE_IT)
+        assertEquals(listOf("Camp", "New camp opened", signed), listOf("zone", "reason", "signed").map { closes().single().args[it] })
+        assertTrue("no second fingerprint", signedDocs.isEmpty())
+    }
+
+    /** #225: without a reason, and on an older server: today's signature and question. */
+    private fun plain(approveSigned: Boolean, reason: String?) {
+        walkedZone(reason, approveSigned = approveSigned)
+        tap("Save with your fingerprint")
+        compose.waitUntil(WAIT_MS) { closes().isNotEmpty() }
+        assertTrue(questions.isEmpty())
+        assertEquals(setOf("user", "site", "session", "points", "closed_at"), doc(0).keys().asSequence().toSet())
+        assertEquals(reason, closes().single().args["reason"])
+    }
+
+    @Test
+    fun withoutAReasonOnlyTheWalkIsSigned() = plain(approveSigned = true, reason = null)
+
+    @Test
+    fun onAnOlderServerOnlyTheWalkIsSigned() = plain(approveSigned = false, reason = "New camp opened")
 
     @Test
     fun aKeptZoneWalksReasonGoesAgainWithTheSignedClose() {

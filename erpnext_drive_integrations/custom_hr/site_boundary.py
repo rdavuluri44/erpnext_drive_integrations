@@ -295,6 +295,10 @@ def validate(raw_points, values, corners=False, drawn=False):
 
 SIGNATURE_CONTEXT = b'unformat-boundary-v1'
 DRAWN_CONTEXT = b'unformat-drawn-zone-v1'  # P298: a zone drawn on the map; a walk's signature never passes for it
+# One fingerprint for a new zone and its approval (owner, 24 December 2026, #225): the first line alone says that the
+# signed drawing or walk is an approval too; a field under one of the two above never does.
+DRAWN_APPROVE_CONTEXT = b'unformat-drawn-zone-approve-v1'
+WALK_APPROVE_CONTEXT = b'unformat-boundary-approve-v1'
 
 
 def _b64url(text):
@@ -331,6 +335,27 @@ def verify_recording(spki_b64, signed, signature, context=SIGNATURE_CONTEXT):
     if not isinstance(payload, dict) or not isinstance(payload.get('points'), list):
         raise RuleError('The signed recording is not in the expected form.', 'signature_invalid')
     return payload
+
+
+def verify_recording_or_approval(spki_b64, signed, signature, plain, approve):
+    """`verify_recording` under the `plain` first line, else under the `approve` one: (payload, whether it is an approval
+    statement). Only what the phone key signed decides; nothing the caller says, nothing read before it is verified."""
+    try:
+        return verify_recording(spki_b64, signed, signature, plain), False
+    except RuleError as error:
+        if error.code != 'signature_invalid':
+            raise
+    return verify_recording(spki_b64, signed, signature, approve), True
+
+
+def matches_approval(payload, label, reason):
+    """An approval statement also names the zone and carries the reason, both exactly as sent (the name with its spaces
+    joined, as `matches_drawn`; the reason without the spaces around it)."""
+    named, why = payload.get('label'), payload.get('reason')
+    if not (isinstance(named, str) and isinstance(why, str) and named.split() == str(label or '').split()
+            and why.strip() == str(reason or '').strip()):
+        raise RuleError('The signed approval does not match the name or the reason the server received.',
+                        'signature_mismatch')
 
 
 def matches_signed(payload, user, site, session, stored):

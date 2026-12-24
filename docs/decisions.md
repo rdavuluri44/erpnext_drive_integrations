@@ -249,6 +249,134 @@ discussion that led to a decision is not repeated here.
   `sbin/thinclient-stick` (`windows_found`, `menu`, `sd_conf`); tests `tests/test_thinclient_menu.py`,
   `tests/test_thinclient_install.py`. AI-assisted by Claude Code.
 
+### The Windows client ("WC"): our own desktop app, module `desktop-client` (owner, 24 December 2026, P198)
+
+- **Decided (owner):** we build a Windows app with its own browser window and its own private-network node. It is one
+  more module of this repository, as the entry "One repository, with the phone app, the thin client and the Windows
+  client as modules" (P375, below) says. People say "WC". "MC" stays the phone app; macOS and Linux come later as other
+  builds of the same module. The owner said "build" for step 0, a trial. **Nothing is released.**
+- **Why:** a person with an ordinary Windows PC gets the same apps, keys and private network as on a thin client,
+  without a restart or a stick. When the WC works, people on Windows PCs use it for our apps instead of a browser
+  (owner: "when wc is operational, we retire browser"); the date and what a browser shows then are decided later.
+- **What it does:**
+  - **Pages and calls:** it shows ERPNext's own pages. Its own frame uses only our own server calls, the ones the phone
+    app uses, with one call list per client. No separate service with a cache of its own.
+  - **Sign-in** by phone only, as on thin clients. It needs Bluetooth on the PC; a desktop without it gets a USB
+    adapter. **Proven in step 0:** the owner completed it from the trial window on a Windows 11 PC on 24 December 2026,
+    with a passkey on the phone.
+  - **Browser engine:** CEF (the Chromium Embedded Framework) in Chrome style; plain Chromium is the fallback. CEF has
+    one main maintainer; the owner accepted that. CefSharp (CEF for .NET) serves the trial only (a finding of step 0):
+    it runs Chromium without its sandbox, and its security fixes come weeks late.
+  - **Private network** from the first version, with a tag of the WC's own, `tag:desktopclient`. It reaches the ERP on
+    443 and nothing else. It never reaches the thin clients' sign-in gate, so "thin client only" (P193) still holds. An
+    administrator approves each Windows user, not each PC. The node's port on the PC asks a password made new at each
+    start. Its keys are sealed by Windows for that user; a program running as the same person can still open them.
+    Tried on the test network in step 0.
+  - **Support** sees the WC's own window only, after the person taps Allow, each time.
+  - **Offline:** a "No connection" screen. The last-read Inbox and tasks stay in the running WC's memory only, up to 12
+    hours by a clock that counts sleep, and go at close, sign-out or restart. No pay and no amounts.
+  - **Approvals:** as in any browser on the Desk today. Decisions the phone signs stay on the phone; no key on the PC.
+  - **Copy and paste** with other programs is allowed.
+  - **Window and keys:** full screen by default with a minimise button. The keys are the same on the WC and the thin
+    client: Ctrl+Tab switches apps (no Ctrl+Shift+Tab), Ctrl+PageDown / Ctrl+PageUp tabs, Alt+PageDown / Alt+PageUp
+    sheets, Alt+Home opens the Desk. Windows keeps Alt+Tab, the Win key, Ctrl+Alt+Del and Win+L, so there is no
+    keyboard hook.
+  - **Updates:** Chromium security fixes within days; a WC that is too old stops until it is updated. Every update is
+    checked against our own key.
+  - **Signature:** no paid code signing. The free signing of SignPath Foundation is looked at in step 0; until there is
+    a signature, the WC goes on test PCs only.
+- **Why not WebView2:** Microsoft keeps it up to date for us, but its runtime is closed source, which our rule for
+  choosing a tool excludes. It has an open bug where a passkey sign-in with Windows Hello fails
+  ([WebView2Feedback #5663](https://github.com/MicrosoftEdge/WebView2Feedback/issues/5663), open on 24 December 2026),
+  and Microsoft offers no Linux version. The price of CEF is that we ship every Chromium security fix ourselves.
+- **Replaces:**
+  - "Parked" (owner, 7 December 2026: installing an app was too much for the people it would serve).
+  - The developer's side builds it (24 December 2026). Now our side does; the owner, the same day: "colleague is busy
+    with mobile client. lets build windows client ourself".
+  - The trial on "Windows PCs (10 and 11)". Now **Windows 11 only**; the owner, the same day: "make all of them as
+    win.11 pcs. we dont have 10s".
+  - A sealed offline copy on the PC (24 December 2026). Now memory only: a file on a PC can be opened by any program
+    running as the same person, and after a restart nobody can sign in offline anyway.
+  - Alt+Tab taken by the WC in full screen (24 December 2026). Now Windows keeps it; the owner: "cant take windows
+    trusted /widely used shortcuts".
+- **Found in step 0's reading (24 December 2026), not decided:** which CEF branch a release follows and how it uses CEF
+  with the sandbox on, the installer and the signature. Facts and recommendations are in the guide, section 7; the
+  owner decides after the trial.
+- **Where:** guide `docs/guides/desktop-client.md`; `integrations/desktop-client/` (README; the browser window
+  in `shell/`, the node in `node/`); `integrations/headscale/policy.hujson`; `modules.json`;
+  `docs/open-source.json`; tests `tests/test_desktop_client.py`, `tests/test_headscale_module.py`.
+  AI-assisted by Claude Code.
+
+### Phone app: Chat and Mail open again by themselves when the signal is back (24 December 2026)
+
+- **Decided:** the proposal of 23 December 2026 on #225 (comment 8007498679). The owner, 24 December 2026, on our open items,
+  this one among them: "1-9, go as recommended" (comment 8016488260, point 6). The MD, 24 December 2026, asked "When the
+  signal comes back, may Chat and Mail open again by themselves? I recommend yes.": "this two ok".
+- **Before:** the offline limit (`offline_lock_hours`) counts from the last start answer that names the person, and the app
+  asked for one only at the sign-in and at each unlock. When the limit passed while the app was open, Chat, Mail and the
+  kept copies stayed hidden after the signal was back, until the next unlock; also on a phone that was online all the time.
+- **Now:** the open, unlocked app asks for the start answer by itself: when the signal is back, and otherwise when half of the
+  limit has passed. While Chat or Mail shows the offline sentence, the page joins the app's automatic recovery (after about
+  5, 15 and 60 seconds, then every 5 minutes): each pass asks, and the page looks again. With the answer both open at once.
+- **Without an answer** nothing on the screen changes: before the limit everything stays as it is, after it Chat, Mail and
+  the kept copies stay hidden and the other pages stay open, as before. From half of the limit on, with the network up and
+  no answer (the server down), the app asks every 5 minutes for as long as it is in front.
+- **No storm of questions:** before the limit at least 5 minutes lie between two questions the open app asks by itself, and
+  between the last answer and such a question, however often the signal comes and goes. A question of an unlock is not
+  counted there. After the limit one never follows a failed one sooner than those waits of the recovery. While the
+  network is known to be lost nothing is asked, and nothing counts as failed. That covers a network the phone
+  has joined but not confirmed as working: there the next unlock asks, as before.
+- **An unlock's own question is never lost** to one that is still on its way: it goes as soon as that one has ended.
+- **No use of the app:** these questions do not renew `key_unused_days` on the phone; only an opening does, as before.
+  Their answers are checked against those days all the same, after a restart with the server's time: past them the person
+  is signed out as at an unlock, also while the app is open (review of #548, 24 December 2026).
+  On the server they count as a request of the open app: they renew `send_key_idle_days`, and on a tablet
+  `second_device_idle_minutes` (never past its `second_device_max_hours`), while the app is open, unlocked and in front.
+- **While a form is open** a good answer leaves it as it is, unless the person's roles changed. A refusal, "update the app", or the end of a key unused for too long closes it at once: what was
+  typed and not kept yet is lost. Until now that came only at an unlock, or when a page read the settings again.
+- **Not changed:** the limit, its range, the server and all sentences. An answer that refuses the person works as at every
+  unlock, only sooner; so does every other effect of a start answer. An unlock past the limit without an answer still
+  closes the app to its "without a connection for too long" page.
+- **Where:** `mobile-native` `StartAgain.kt` (core, path table SA1 to SA5), `MainActivity.kt` (`askStart`), `Account.kt`
+  (`start`, `answeredAt`), `AutoRecover.kt` (`returnedAt`, `OneAtATime`), `ServerChatScreen.kt`, `ServerMailScreen.kt`; guide
+  `docs/guides/phone-app.md`; tests `StartAgainTest`, `aStartThatMustGo...` in `AutoRecoverTest`,
+  `startAnswersWhileAFormIsOpen` and `...OpensWithTheOpenAppsOwnAnswer` in `SigningOutTest`, `theOpen...`, `aRefusal...`, `aReturn...`, `aNetwork...`, `anUnlocks...`, `afterARestart...` in `AccountTest`, `...LooksAgainAtAPass`
+  in `ChatLinkTest` and `ServerMailScreenTest`. AI-assisted by Claude Code.
+
+### One fingerprint for a new zone and its approval (owner, 24 December 2026, #225)
+
+- **Decided (owner):** when a person who may approve zones draws or walks a new zone in the phone app and types a
+  reason, one fingerprint covers both the drawing and its approval. The question at the fingerprint names the zone, the
+  site, the area, that it is approved now, the time and the whole reason. When such a person only saves a zone, the app
+  says: "Saved. The zone is not in use yet. Approve it in the list of zones."
+- **Why:** since the repair of 23 December (entry below) such a zone was saved but waited for a second fingerprint in
+  the list of zones, although the same person had just given the reason.
+- **How it stays safe:** the approval is signed under a first line of its own (`unformat-drawn-zone-approve-v1`,
+  `unformat-boundary-approve-v1`), so no other signature of the key passes for it, and the other way round. The name,
+  the reason, the shape, the site and the person must be exactly what was sent; anything else is refused whole. It counts
+  within `decision_signature_seconds`, once (a drawing by its request ID, a walk by its session). A suspended key, a day
+  away, the key phone and today's check-in count as for every approval. Too late, or with a time that cannot be used,
+  the zone is kept as `Proposed`.
+- **Release condition:** the new app is installed **and opened** on the phones before the server is updated, or at the
+  latest together with it; it knows this server's contract fingerprint. An older app stops recording crossings of the site's edge when it first gets a start
+  answer with the fingerprint it does not know, and records again only when the new app is installed **and opened**.
+  Crossings in between are never recorded; times already kept on the phone are still sent.
+- **Not covered:** a circle (it already carries a signed decision), the corner way and the pages of an invited project
+  manager (no reason box there; the sentence above is said there too), a walk that confirms a drawn zone, the site's edge.
+- **Where:** `custom_hr/site_zones.py` (`statement`), `custom_hr/site_boundary.py`, `custom_hr/presence.py` (`guard`),
+  `custom_hr/API.md` (zones, "One fingerprint"), guide [site boundary](guides/site-boundary.md); in the app core
+  `ZoneApproval`; tests `tests/test_site_zones.py`, `ZonesTest`, `DrawFenceScreenTest`, `WalkScreenTest`.
+  AI-assisted by Claude Code.
+
+### Phone app: the fingerprint lock measures the time away more strictly (24 December 2026)
+
+- **Decided:** approved by the MD, 24 December 2026.
+- **Now:** the time away is measured from when the app was last in front, with clocks nobody can set. The lock comes at
+  the same moment as before or earlier, never later. The setting `lock_away_minutes`, the misses and the question do not
+  change.
+- **Where:** `mobile-native` `PhoneLock.kt` (`Session`), `MainActivity.kt`; guide `docs/guides/phone-app.md`; tests in
+  `LockSettingsTest`. AI-assisted by Claude Code.
+
 ### One repository, with the phone app, the thin client and the Windows client as modules (owner, 24 December 2026, P375)
 
 - **Decided (owner):** the code stays in one public repository, with one private companion, and the coming Windows
@@ -378,6 +506,42 @@ discussion that led to a decision is not repeated here.
   site, that takes the zone out of use until it is approved (the app as installed starts no such walk).
 - **Where:** `custom_hr/site_zones.py` (`NOT_NOW`, `_may_approve_now`), `custom_hr/API.md` (zones), guide
   [site boundary](guides/site-boundary.md), tests `tests/test_site_zones.py`. AI-assisted by Claude Code.
+
+### Phone app: no SMS permission in the app, so it installs from the download page (P377, owner, 23 December 2026)
+
+- **Decided (owner, #225, 23 December 2026, comment 7988372028, on point 1 of the joint proposal in comment
+  7987742765):** `RECEIVE_SMS` and its listener are taken out now, as an own small pull request. The number check by SMS
+  is not part of the four-phone test; the in-person check stays.
+- **What:** the app declares no SMS permission and has no SMS listener. "Receive number checks" stays under More on a
+  phone the admin made a receiver and says: "This version of the app cannot receive number checks." A person whose entry
+  just disappeared would not know why. **Replaces** the SMS listener built with that page (S6, b88).
+- **Its texts:** agreed: owner, 24 December 2026 (#225, 8016488260).
+- **Why:** in India, Google Play Protect blocks installing an app from a web page as soon as its manifest declares
+  `RECEIVE_SMS`, `READ_SMS`, a notification listener or an accessibility service. That would stop everyone's install for
+  the sake of the few receiver phones.
+- **A receiver phone does not check in while it cannot hear:** until now the page checked in whether or not the SMS
+  permission was given. The server takes a check-in as "this phone works" and gives its number to people, whose messages
+  nobody would then read.
+- **What the server sees:** after three missed check-ins the admin is told about that phone, and as critical once no
+  confirmed receiver checks in. **But** with none checking in, the server still names the confirmed receiver heard last,
+  so the messages of people, and of vendors on the public page, to it are lost: every receiver must be switched off.
+  The admin's page says that this version cannot receive number checks and offers only "Switch off". With every receiver switched off a check does not start ("Number checks are not
+  switched on yet."), and then the project manager's list in the app does not show the person either: it shows only who
+  used up the day's tries.
+- **Kept, unused now:** the receiver's key, the signed check-in and hand-over, the sealed messages and their wiping.
+- **What comes next (owner, #225, 23 December 2026, comment 7989826150):** after the four-phone test first the in-person
+  check without failed tries before it, then a one-hour test of SMS Retriever and of a missed call. The way of receiving
+  is not chosen yet: the owner chooses on the results.
+- **An updated phone:** messages an earlier version had sealed are still handed over; each hand-over also counts at the
+  server as a sign of life for three check-ins' time. Sign-out, a wipe and the end of the receiver role empty them.
+  Android drops a permission the new version does not declare; the app no longer names the old listener.
+- **A check stops the return:** no APK or bundle is written when its merged manifest, libraries included, declares one of
+  these, an SMS or MMS permission, or such a service.
+- **Not checked:** the install on a real phone with Play Protect on, and an update over a phone that was a receiver.
+- **Where:** guide `docs/guides/number-verification.md`; SOPs `docs/sop/number-check-receiver-phone.md`,
+  `docs/sop/vendor-number-check.md`; `mobile-native`: `AndroidManifest.xml`, `app/build.gradle.kts`
+  (`blockedByPlayProtect`), `ReceiverInbox.kt`, `ReceiverScreen.kt`, `ReceiversScreen.kt`, README; tests
+  `ReceiverScreenTest`, `ReceiverInboxTest`, `AdminListsScreensTest`, `tests/test_mobile_native.py`. AI-assisted by Claude Code.
 
 ### Thin clients: laptop built-in microphones get their driver; desks on screen sooner (owner, 22 December 2026)
 
@@ -973,6 +1137,24 @@ discussion that led to a decision is not repeated here.
   endpoint, the phone's sign-up, the vendor check, file links, the chat webhook) have no such exclusion, and a `cmd`
   in a form or JSON body is not visible to the gateway at all. There the server's own checks guard: the map upload
   answers only at its own `/api/method/` path (`site_map._from_private_side`, 22 December 2026), as P331's calls do.
+- **Added (agreed: owner, 24 December 2026 (#225, 8029228636), with the MD's yes of 8028431577; after the first phone test):**
+  (1) the map file also carries roads, water and green areas from OpenStreetMap (ODbL), so the phone can draw a sharp map; they
+  are read from our own regional copy of the Protomaps file (`--basemap`, made with `pmtiles extract`), never from Protomaps'
+  servers; without a copy the map has none; (2) building heights from Google Open Buildings 2.5D Temporal 2023 (CC BY 4.0),
+  **for the test site only**, so the MD can judge them by eye; production only on the owner's separate word. They come only
+  with `--google-heights <address of the test site>`, off by default, and the tool stops when the map goes to another address;
+  without it nothing is asked of Google Cloud. This changes "no Google" of
+  19 December 2026 for the test site. When a source the tool was told to use fails, the server keeps its map, unless the
+  operator allows a map without that part.
+- **About the heights:** 0 of 2,235 Microsoft outlines at the test site had one. They are Google's model estimates (its
+  1.5 m error was checked in North America, Europe and Japan only): the median inside the outline, or missing when the
+  outline cannot be clearly matched to Google's picture (rows of equal houses, under 30 outlines). Known limit: one move is
+  used for all outlines; when 10 to 35 % of them lie 6 to 16 m differently from the rest, about 8 % of the heights were
+  wrong in a simulation (605 of 7,832); not checked whether real outlines do this. OpenStreetMap's own building heights are
+  not put on Microsoft's outlines: mixing the two in one layer would put it under the share-alike ODbL (our own choice, not
+  part of the owner's answer).
+- **Set aside for the roads:** the Overpass service (one shared public server, and it lacks the sea), Overture's roads
+  (GeoParquet needs PyArrow or DuckDB), tippecanoe (a program to build; the parts fit in the metadata).
 - **Why:** walking a large site's edge is slow; a drawn line is quick but a 10 m picture can put it 20-40 m off, so
   it must not decide attendance (and pay) before someone stood there. Google's map is sharper but its terms forbid
   tracing on it and mixing it with our own map, and it sees every site; the open data is free, also for business,
@@ -15838,3 +16020,18 @@ check themselves in keep their existing workflows.
   (`erp_mail_print_as_link`); `docs/modules/test-refresh.md`; code `erpnext_drive_integrations/operations/settings_defaults.py`,
   `operations/patches/decided_settings_values.py`, `hooks.py` (`after_migrate`), `patches.txt`; test
   `tests/test_settings_defaults.py`. AI-assisted by Claude Code.
+
+### The fingerprint picture is not a button: it goes, and the pages say what happens next — P386 (24 December 2026)
+
+- **Decided:** the MD, 24 December 2026, after testers tapped the large fingerprint picture instead of the button; agreed:
+  owner, 24 December 2026 (#225, 8032846936): both tables of 8032558192; the computer sign-in page's two sentences
+  (8033295542).
+- **Now:** "Make your sign-in key", "Make your key" and "Welcome back" have no picture. They name the button to tap and say
+  that the phone's own fingerprint box opens then. With an invitation the box opens twice (the key, then the sign-in), so
+  that page does not say "once". "No key was made" names the button of the page it stands on. "Sign in on a computer" speaks of the box too.
+- **Other pictures:** the key on five pages (72 dp on a filled square) and the one on the ringing page (96 dp) are 32 dp
+  without a square; the ringing page shows a bell.
+- **Not changed:** the keys, the lock and its times, when Android's box opens, the words inside that box, every button.
+- **Where:** `mobile-native` `WelcomeScreen.kt`, `Parts.kt` (`PageMark`), `RingActivity.kt`, `SignUp.kt` (`notMade`),
+  `MainActivity.kt`, `hybrid/ComputerSignInScreen.kt`; guide `docs/guides/phone-app.md`; tests in `ScreensTest` and
+  `test_no_picture_looks_like_a_button_or_a_sensor`. AI-assisted by Claude Code.

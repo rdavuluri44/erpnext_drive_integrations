@@ -92,6 +92,8 @@ fun ServerChatScreen(here: ChatHere, sign: (String, (Boolean, String?) -> Unit) 
         here.start()
         tick++
     }
+    // Hidden by the offline limit: the app asks the server again at the recovery's passes, and this place looks after each.
+    AutoRecover(link.gate == ChatGate.OFFLINE_TOO_LONG) { tick++ }
     DisposableEffect(link) { onDispose { link.front(false) } }
     Column(Modifier.fillMaxSize()) {
         when (val g = link.gate) {

@@ -6,8 +6,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
@@ -28,9 +33,12 @@ import com.example.erp.core.FenceShape
 import com.example.erp.core.Palette
 import com.example.erp.core.Palettes
 import com.example.erp.core.PlaceRead
+import com.example.erp.core.Presence
 import com.example.erp.core.Reply
 import com.example.erp.core.Tracer
 import com.example.erp.core.Transport
+import com.example.erp.core.Why
+import com.example.erp.core.Zones
 import java.time.LocalDateTime
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CopyOnWriteArrayList
@@ -102,6 +110,14 @@ class DrawFenceScreenTest {
     private var during: (() -> Unit)? = null
     private var walked = 0
 
+    /** #225: the questions that also ask for the approval; with [hold] one stays open until [open] is called. */
+    private val questions = CopyOnWriteArrayList<String>()
+    private var hold = false
+    private var open: () -> Unit = {}
+
+    /** One more: the page starts anew, as after the app was stopped. */
+    private var starts by mutableIntStateOf(0)
+
     /** Which sign-in this is (null: nobody's), and the lock a sign-out's wipe takes. */
     @Volatile
     private var signIn: Int? = 1
@@ -142,6 +158,14 @@ class DrawFenceScreenTest {
         },
         drawnStored = { stored != null }, sessionOpen = { !locked }, siteMaps = maps,
         // As Account.transportFor: once that sign-in is over, every call answers 401 and nothing goes.
+        signApproval = { _, drawn, what, signed, done ->
+            assertTrue("the drawing's own first line", drawn)
+            questions += what
+            signedDocs += signed
+            open = { done(KeyOutcome.Done(byteArrayOf(1, 2, 3))) }
+            if (!hold) open()
+        },
+        clockOffsetS = { 7 },
         drawnWriter = { signIn?.let { made -> Transport { m, a, i -> if (signIn == made) writer.call(m, a, i) else Reply.Answer(401) } } },
         drawnLock = wipeLock,
     )
@@ -182,8 +206,8 @@ class DrawFenceScreenTest {
         Recover.clock = android.os.SystemClock::elapsedRealtime
     }
 
-    private fun show(map: FenceMap?, palette: Palette = Palettes.LIGHT, mayDecide: Boolean = false) = compose.setContent {
-        ErpTheme(palette) { DrawFencePage(server, "SITE-A", "Site A", place, mayDecide = mayDecide, map = map, onWalk = { walked++ }, onBack = {}) }
+    private fun show(map: FenceMap?, palette: Palette = Palettes.LIGHT, mayDecide: Boolean = false, approveSigned: Boolean = false) = compose.setContent {
+        ErpTheme(palette) { key(starts) { DrawFencePage(server, "SITE-A", "Site A", place, mayDecide = mayDecide, approveSigned = approveSigned, map = map, onWalk = { walked++ }, onBack = {}) } }
     }
 
     private fun waitFor(text: String) = compose.waitUntil(WAIT_MS) { compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
@@ -208,8 +232,8 @@ class DrawFenceScreenTest {
         }
     }
 
-    private fun drawAndClose(places: List<Pair<Double, Double>> = square) {
-        show(StandIn(places))
+    private fun drawAndClose(places: List<Pair<Double, Double>> = square, mayDecide: Boolean = false, approveSigned: Boolean = false) {
+        show(StandIn(places), mayDecide = mayDecide, approveSigned = approveSigned)
         shown(DRAW_HOW)
         shown("Map around $LAT")
         for (i in places.indices) tap("Map place ${i + 1}")
@@ -310,6 +334,131 @@ class DrawFenceScreenTest {
         assertEquals(2, proposals().size)
         assertEquals("the same proposal again", proposals()[0].args, proposals()[1].args)
         assertEquals("one fingerprint", 1, signedDocs.size)
+    }
+
+    private fun type(label: String, text: String) = reach(compose.onNode(hasSetTextAction() and hasText(label, substring = true))).performTextInput(text)
+    private fun signedDoc() = JSONObject(String(java.util.Base64.getUrlDecoder().decode(signedDocs.single()), Charsets.UTF_8))
+
+    // #225: one fingerprint for the fence and its approval; the question names all of it, the reason whole and last.
+    @Test
+    fun aTypedReasonAsksOnceAndSignsTheApprovalToo() {
+        answers += Reply.NoConnection("timeout", sent = true)
+        answers += Reply.Answer(200, fields = mapOf("ok" to "true", "status" to "Approved", "may_decide" to "true"))
+        drawAndClose(mayDecide = true, approveSigned = true)
+        type("Name of the zone", " North  yard ")
+        type("Why?", " Agreed with \"the owner\" ")
+        val before = System.currentTimeMillis()
+        tap("Save with your fingerprint")
+        shown("No answer yet. The fence is kept on this phone and is sent by itself.")
+        passNow()
+        shown("Saved. The zone is in use now.")
+        val asked = questions.single().lines()
+        assertEquals(listOf("Zone \"North yard\" at Site A", "Area: About 1.2 hectares", "You approve it now."), asked.take(3))
+        assertEquals("Why: Agreed with \"the owner\"", asked.last())
+        val doc = signedDoc()
+        assertEquals("North yard", doc.getString("label"))
+        assertEquals("Agreed with \"the owner\"", doc.getString("reason"))
+        assertEquals(7, doc.getInt("clock_offset_s"))
+        assertTrue(java.time.OffsetDateTime.parse(doc.getString("signed_at")).toInstant().toEpochMilli() in before - 1_000..System.currentTimeMillis())
+        assertEquals("sent again unchanged", proposals()[0].args, proposals()[1].args)
+        assertEquals("North yard", proposals()[0].args["label"])
+        assertEquals("Agreed with \"the owner\"", proposals()[0].args["reason"])
+    }
+
+    // F4 of the review: a field changed while the question is open changes nothing that is signed, asked or sent.
+    @Test
+    fun aFieldChangedWhileTheQuestionIsOpenChangesNothing() {
+        drawAndClose(mayDecide = true, approveSigned = true)
+        type("Name of the zone", "Yard")
+        type("Why?", "Agreed on site")
+        hold = true
+        tap("Save with your fingerprint")
+        type("Name of the zone", "Other ")
+        type("Why?", "Something else ")
+        compose.runOnUiThread { open() }
+        shown("Saved.")
+        val one = proposals().single()
+        val doc = signedDoc()
+        assertEquals(listOf("Yard", "Agreed on site"), listOf(one.args["label"], one.args["reason"]))
+        assertEquals(listOf("Yard", "Agreed on site"), listOf(doc.getString("label"), doc.getString("reason")))
+        assertTrue("\"Yard\"" in questions.single() && questions.single().endsWith("Why: Agreed on site"))
+    }
+
+    // The review of 38cceb64a: the kept copy and the page after a new start show what was signed, not the changed fields.
+    @Test
+    fun afterANewStartThePageShowsWhatWasSigned() {
+        answers += Reply.NoConnection("timeout", sent = true)
+        drawAndClose(mayDecide = true, approveSigned = true)
+        type("Name of the zone", "Yard")
+        type("Why?", "Agreed on site")
+        hold = true
+        tap("Save with your fingerprint")
+        type("Name of the zone", "Other ")
+        type("Why?", "Something else ")
+        tap("Drag corner 1")
+        compose.runOnUiThread { open() }
+        shown("No answer yet. The fence is kept on this phone and is sent by itself.")
+        answers += Reply.Answer(409, fields = mapOf("ok" to "false", "code" to "zone_label_taken"))
+        server.sendDrawn()
+        compose.runOnUiThread { starts++ }
+        shown("This site already has a zone with this name.")
+        val fields = compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().map { it.config[SemanticsProperties.EditableText].text }
+        assertEquals(listOf("Yard", "Agreed on site"), fields)
+        tap("Save with your fingerprint")
+        compose.runOnUiThread { open() }
+        shown("Saved.")
+        assertEquals("the signed corners", proposals()[0].args["points"], proposals().last().args["points"])
+    }
+
+    /** #225: without a reason, for a person who may not approve, and on an older server: today's signature and question. */
+    private fun plain(mayDecide: Boolean, approveSigned: Boolean, reason: String?) {
+        drawAndClose(mayDecide = mayDecide, approveSigned = approveSigned)
+        type("Name of the zone", "Yard")
+        reason?.let { type("Why?", it) }
+        tap("Save with your fingerprint")
+        shown("Saved.")
+        assertTrue(questions.isEmpty())
+        assertFalse("reason" in signedDoc().keys().asSequence().toSet())
+        assertEquals(reason, proposals().single().args["reason"])
+    }
+
+    @Test
+    fun withoutAReasonOnlyTheFenceIsSigned() = plain(mayDecide = true, approveSigned = true, reason = null)
+
+    @Test
+    fun onAnOlderServerOnlyTheFenceIsSigned() = plain(mayDecide = true, approveSigned = false, reason = "Agreed on site")
+
+    @Test
+    fun aPersonWhoMayNotApproveSignsOnlyTheFence() = plain(mayDecide = false, approveSigned = true, reason = null)
+
+    @Test
+    fun aFenceOnlySavedSaysWhereToApproveIt() {
+        answers += Reply.Answer(200, fields = mapOf("ok" to "true", "status" to "Proposed", "may_decide" to "true"))
+        drawAndClose(mayDecide = true, approveSigned = true)
+        type("Name of the zone", "Yard")
+        tap("Save with your fingerprint")
+        shown(Zones.APPROVE_IT)
+        shown(DrawnFence.CONFIRM_ON_SITE)
+    }
+
+    // The two 401 of the key-phone rule are said by their code; any other 401 stays signed out and keeps the fence.
+    @Test
+    fun aSuspendedKeyOrADayAwayIsNeverSaidAsSignedOut() {
+        answers += Reply.Answer(401, "x", mapOf("ok" to "false", "code" to "key_suspended"))
+        answers += Reply.Answer(401, "x", mapOf("ok" to "false", "code" to "send_only"))
+        drawAndClose(mayDecide = true, approveSigned = true)
+        type("Name of the zone", "Yard")
+        type("Why?", "Agreed on site")
+        tap("Save with your fingerprint")
+        shown(Presence.refusal("key_suspended")!!)
+        assertEquals(0, compose.onAllNodesWithText(Why.SIGNED_OUT.sentence).fetchSemanticsNodes().size)
+        assertNull("spent, never sent again", stored)
+        tap("Save with your fingerprint")
+        shown(Why.SIGNED_OUT.sentence)
+        assertTrue("kept for the next sign-in", stored != null)
+        answers += Reply.Answer(401, "x", mapOf("ok" to "false", "code" to "away_today"))
+        server.sendDrawn()
+        assertEquals(Presence.refusal("away_today")!!, JSONObject(stored!!).let { it.getJSONObject(it.keys().next()) }.getString("refused"))
     }
 
     @Test

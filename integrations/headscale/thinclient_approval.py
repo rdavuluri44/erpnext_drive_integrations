@@ -3,7 +3,7 @@
 admin's approvals of waiting thin clients in the ERP, next to the control server.
 
 Why a service: Headscale v0.29.8 has no scoped API keys; any key can do everything (users, keys, policy, every node).
-The ERP must not hold one. This service holds it, on the control server's host, and offers three operations only:
+The ERP must not hold one. This service holds it, on the control server's host, and offers four operations only:
 
   POST /approve   {"code": "<the code the thin client shows>", "machine_key": "<32 hex>", "name": "<node name>"}
   POST /reject    {"code": "<the code>"}: the waiting request is turned down (Headscale's auth/reject)
@@ -11,6 +11,7 @@ The ERP must not hold one. This service holds it, on the control server's host, 
                   and 4 on from day 1"), a thin client the ERP found proven by its TPM gets its expiry moved on, so it
                   stays on the private network; only a node that is a thin client, has that machine key and name, and
                   has not run out yet
+  POST /approve-desktopclient   the same three fields, for a Windows client (P198); see below
   GET  /healthz
 
 Headscale 0.29.8 cannot list waiting requests, so the ERP's list of waiting thin clients comes from the thin clients
@@ -28,6 +29,12 @@ machine key starts with `machine_key`, its name is `name` and has the thin clien
 down; it registers nothing. The tag is a constant: no request can ask for
 another. A node that fails a check is removed (a new one) or expired (one that had the tag), and the request refused.
 
+`/approve-desktopclient` (P198; owner, 24 December 2026) approves a Windows client with the same steps and checks and
+its own tag, `tag:desktopclient`. Which of the two a device becomes is decided by the path the ERP calls, so by what the
+administrator approves, never by what the device says of itself. The device's name only has to agree with it: a Windows
+client's name (`wc-` and eight hex digits) is refused by `/approve`, a thin client's by `/approve-desktopclient`
+(`not_a_desktop_client`), and a device that already has the other tag is refused by both. The daily limit counts both.
+
 Who may call it: only the addresses in `APPROVAL_ALLOW_FROM` (the ERP's), with the ERP's token as a bearer token; the
 service keeps only the token's SHA-256. It counts its own approvals per UTC day and refuses past
 `APPROVALS_PER_DAY_MAX`, whatever the ERP's setting, so a stolen ERP token approves at most that many a day.
@@ -43,11 +50,13 @@ Settings (environment, `/etc/headscale-thinclient-approval.env`; the unit `syste
   APPROVALS_PER_DAY_MAX   100 (1 to 100)
   RENEWALS_PER_DAY_MAX    500 (1 to 2000): P366, thin clients renew once per start
   HEADSCALE_THINCLIENT_EXPIRY_DAYS  30 (1 to 365), the same setting as expire_thinclients.py
+  HEADSCALE_DESKTOPCLIENT_EXPIRY_DAYS  30 (1 to 365), the same for Windows clients
 
 Secrets come as systemd credentials (`LoadCredential=`), never in the environment: `headscale-api-key` (the Headscale
 API key) and `erp-token-sha256` (64 hex digits). Logs carry the time, the result, the node id and name, never a code,
 a key or the token. Standard library only.
 """
+import collections
 import datetime
 import hashlib
 import hmac
@@ -61,7 +70,10 @@ import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-TAG = 'tag:thinclient'                      # the only tag this service ever gives
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import desktopclient_approval  # noqa: E402  (the file beside this one)
+
+TAG = 'tag:thinclient'                      # the only tag /approve ever gives (a Windows client's: the module below)
 AUTH_PREFIX = 'hskey-authreq-'
 CODE = re.compile(r'[A-Za-z0-9_-]{8,64}')
 MACHINE_KEY = re.compile(r'[0-9a-f]{32}')
@@ -152,11 +164,19 @@ def settings(env, credentials):
             'per_day': _number(env, 'APPROVALS_PER_DAY_MAX', PER_DAY),
             'renew_per_day': _number(env, 'RENEWALS_PER_DAY_MAX', RENEW_PER_DAY),
             'expiry_days': _number(env, 'HEADSCALE_THINCLIENT_EXPIRY_DAYS', EXPIRY_DAYS),
+            'desktop_expiry_days': _number(env, desktopclient_approval.EXPIRY_SETTING, EXPIRY_DAYS),
             'api_key': api_key, 'token_sha256': token_sha256}
 
 
 def thin_client_name(name, prefix):
     return bool(re.fullmatch(re.escape(prefix) + r'(-[0-9a-f]{6})?(-weak)?', name or ''))
+
+
+# What /approve and /approve-desktopclient differ in: the tag given, the names taken, the refusal and the expiry.
+Kind = collections.namedtuple('Kind', 'tag name_ok refusal what expiry')
+THIN_CLIENT = Kind(TAG, thin_client_name, 'not_a_thin_client', 'thin client', 'expiry_days')
+DESKTOP_CLIENT = Kind(desktopclient_approval.TAG, desktopclient_approval.name_ok, desktopclient_approval.REFUSAL,
+                      desktopclient_approval.WHAT, 'desktop_expiry_days')
 
 
 def request_fields(body):
@@ -256,11 +276,11 @@ class Counter:
         return count + 1
 
 
-def approve(config, client, counter, code, machine_key, name, now=None):
-    """Register the waiting request, check the node, tag it as a thin client. Returns the node's id and name."""
+def approve(config, client, counter, code, machine_key, name, now=None, kind=THIN_CLIENT):
+    """Register the waiting request, check the node, tag it as its kind. Returns the node's id and name."""
     now = now or datetime.datetime.now(datetime.timezone.utc)
-    if not thin_client_name(name, config['prefix']):
-        raise Refused(409, 'not_a_thin_client', 'the name is not a thin client\'s')
+    if not kind.name_ok(name, config['prefix']):
+        raise Refused(409, kind.refusal, f'the name is not a {kind.what}\'s')
     if counter.today(now)[1] >= config['per_day']:
         raise Refused(429, 'daily_limit', 'the service\'s own daily limit is reached')
     try:
@@ -279,8 +299,8 @@ def approve(config, client, counter, code, machine_key, name, now=None):
     problem = None
     if not got_key.startswith('mkey:' + machine_key):
         problem = Refused(409, 'key_mismatch', 'the node is not the one that announced this code')
-    elif got_name != name or not thin_client_name(got_name, config['prefix']) or set(tags) - {TAG}:
-        problem = Refused(409, 'not_a_thin_client', 'the node is not a thin client')
+    elif got_name != name or not kind.name_ok(got_name, config['prefix']) or set(tags) - {kind.tag}:
+        problem = Refused(409, kind.refusal, f'the node is not a {kind.what}')
     if problem:
         try:
             if tags:   # a node that had a tag before: it only loses its session
@@ -291,11 +311,11 @@ def approve(config, client, counter, code, machine_key, name, now=None):
             pass
         log(f'refused {problem.code}: node {node_id} ({got_name or "?"}) undone')
         raise problem
-    client.call('POST', f'node/{node_id}/tags', {'tags': [TAG]})
-    until = now + datetime.timedelta(days=config['expiry_days'])
+    client.call('POST', f'node/{node_id}/tags', {'tags': [kind.tag]})
+    until = now + datetime.timedelta(days=config[kind.expiry])
     client.call('POST', f'node/{node_id}/expire', query={'expiry': until.strftime('%Y-%m-%dT%H:%M:%SZ')})
     count = counter.add(now)
-    log(f'approved: node {node_id} ({got_name}) as {TAG} until {until:%Y-%m-%d}; {count} today')
+    log(f'approved: node {node_id} ({got_name}) as {kind.tag} until {until:%Y-%m-%d}; {count} today')
     return {'ok': True, 'node_id': node_id, 'name': got_name, 'until': until.strftime('%Y-%m-%d'),
             'approved_today': count}
 
@@ -391,7 +411,7 @@ def handler(config, client, counter, renewals=None):
             self.answer(404, {'ok': False, 'code': 'not_found'})
 
         def do_POST(self):
-            if self.path not in ('/approve', '/reject', '/renew'):
+            if self.path not in ('/approve', '/approve-desktopclient', '/reject', '/renew'):
                 return self.answer(404, {'ok': False, 'code': 'not_found'})
             problem = authorised(config, self.client_address[0], self.headers.get('Authorization'))
             if problem:
@@ -411,7 +431,8 @@ def handler(config, client, counter, renewals=None):
                     key, name = renew_fields(body)
                     return self.answer(200, renew(config, client, renewals or counter, key, name))
                 code, key, name = request_fields(body)
-                return self.answer(200, approve(config, client, counter, code, key, name))
+                kind = DESKTOP_CLIENT if self.path == '/approve-desktopclient' else THIN_CLIENT
+                return self.answer(200, approve(config, client, counter, code, key, name, kind=kind))
             except Refused as error:
                 if error.code in ('bad_request', 'daily_limit', 'unknown_code', 'headscale_unreachable',
                                   'headscale_refused', 'unknown_node', 'node_expired'):

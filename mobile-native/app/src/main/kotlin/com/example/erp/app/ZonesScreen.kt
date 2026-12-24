@@ -238,8 +238,8 @@ private fun SiteZonesPage(server: ServerZones, site: TeamSite, place: PlaceReade
             open == ZonePage.Circle -> CirclePage(site, zones.mayDecide, place, sending, back, again)
             open is ZonePage.Step -> StepPage(site, open, sending, back, again)
             open == ZonePage.Invite -> InvitePage(server, site, sending, back, again)
-            open is ZonePage.Walk -> walk?.let { WalkPage(it, site.name, site.label, open.zone, place, mayDecide = zones.mayDecide, onBack = again) }
-            open == ZonePage.Draw -> walk?.let { DrawFencePage(it, site.name, site.label, place, mayDecide = zones.mayDecide, onWalk = { page = ZonePage.Walk(zone = zoneWalks) }, onBack = again) }
+            open is ZonePage.Walk -> walk?.let { WalkPage(it, site.name, site.label, open.zone, place, mayDecide = zones.mayDecide, approveSigned = zones.approveSigned, onBack = again) }
+            open == ZonePage.Draw -> walk?.let { DrawFencePage(it, site.name, site.label, place, mayDecide = zones.mayDecide, approveSigned = zones.approveSigned, onWalk = { page = ZonePage.Walk(zone = zoneWalks) }, onBack = again) }
         }
         return
     }

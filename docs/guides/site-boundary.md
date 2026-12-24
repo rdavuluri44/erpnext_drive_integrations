@@ -31,11 +31,13 @@
    attendance (site setting `drawn_needs_site_confirm`). When the check-in that confirmed it is rejected later, it
    always goes back to "not confirmed on site", until a check-in or a corner walk confirms it again.
 12. **Site maps (P298):** a map-maker job (any Linux machine; the owner decides where) builds each site's small map
-   file from the newest clear Sentinel-2 picture, open building outlines and the ground's relief, and sends it to the
+   file from the newest clear Sentinel-2 picture, open building outlines, the ground's relief, and roads, water and green
+   areas from our own copy of OpenStreetMap (on the test site also Google's estimated building heights), and sends it to the
    server; in the monsoon the last clear map stays. Only the admin and the site's people can open it.
    **Privacy:** to build a site's map the map-maker sends that site's area (a box around it) to Earth Search (run
-   on AWS) to find the pictures, and fetches the picture, relief and building tiles from public storage on AWS S3 and
-   Microsoft Azure. No person's location goes anywhere new: check-ins and walks stay on the company system.
+   on AWS) to find the pictures, and fetches the picture, relief and building tiles of the area from public storage on
+   AWS S3 and Microsoft Azure. The roads come from our own copy: Protomaps (Cloudflare) sees only the large area the copy
+   was made for, when it is made. Google Cloud sees a site's area only on the test site, with `--google-heights`. No person's location goes anywhere new: check-ins and walks stay on the company system.
 
 ## Logic
 | Rule | Decided by | When | Why |
@@ -64,10 +66,14 @@
 | A zone may be drawn on the map by those who may walk the edge; the zone approver approves | MD, owner (yes on #225) | 19 Dec 2026 | Drawing is faster than walking a large site; the same people and approval as a walk |
 | A drawn zone counts only once confirmed on site (corner walk, or a check-in inside it by its drawer or the PM); per-site setting `drawn_needs_site_confirm`, default on | MD (recommendation adopted), owner | 19 Dec 2026 | A line drawn on a 10 m picture can be 20-40 m off; it must not decide pay before someone stood there |
 | A drawing is signed once by the phone key (context `unformat-drawn-zone-v1`) and kept once per request ID | agent | 19 Dec 2026 | Same proof as a walk; a resend after a lost answer makes no second zone |
+| A person who may approve zones gives one fingerprint for a new zone and its approval: the signed drawing or walk also names the zone, the reason and the time, under a first line of its own; too late, the zone waits | owner (#225) | 24 Dec 2026 | One touch instead of two, and nothing is approved that the person did not see and sign |
 | A confirming walk's new shape goes back to the approver unless the walker may approve it | agent | 19 Dec 2026 | The approver approves the shape that counts |
 | A drawn zone is at most 200,000 m² (20 hectares), an admin setting `drawn_max_area_m2`; walked zones keep `max_area_m2` | owner, MD (#225) | 22 Dec 2026 | A line 20-40 m off takes in much more on a large drawing |
 | When the check-in that confirmed a drawn zone is rejected, the zone goes back to "not confirmed on site" | owner, MD (#225) | 22 Dec 2026 | A rejected check-in no longer shows that someone stood there |
-| Site maps from free open data only (Sentinel-2, Copernicus DEM, Microsoft building outlines), no Google, no AI sharpening; private per site; uploaded with a token that opens nothing else | MD, owner | 19 Dec 2026 | Free, offline, our own; Google's terms forbid tracing; sharpening invents detail |
+| Site maps from free open data only (Sentinel-2, Copernicus DEM, Microsoft building outlines), no Google, no AI sharpening; private per site; uploaded with a token that opens nothing else | MD, owner | 19 Dec 2026 | Free, offline, our own; Google's terms forbid tracing; sharpening invents detail. **Changed on 24 December 2026:** "no Google" no longer holds for the test site's building heights (next lines) |
+| Site maps also have roads, water and green areas from OpenStreetMap, read from our own regional copy of the Protomaps file, never from Protomaps' servers on each run | owner, MD (#225, 8029228636) | 24 Dec 2026 | A 10 m picture is a blur when drawing |
+| Building heights from Google's open dataset (Open Buildings 2.5D, CC BY 4.0; not Google Maps), estimates for 2023: **test site only** (`--google-heights <address of the test site>`, off by default; the tool stops when the map goes to another address); production only on the owner's separate word. Changes "no Google" of 19 December for the test site | owner, MD (#225, 8029228636) | 24 Dec 2026 | So the MD can judge them by eye |
+| When a source the map-maker was told to use fails, the server keeps its map (`--allow-missing` makes one without that part) | agent | 24 Dec 2026 | A fuller map is not replaced by a poorer one |
 
 ## Code
 - Rules: `custom_hr/site_boundary.py`. Calls: `custom_hr/site_boundary_service.py` (`issue_token`, `cancel_token`,
@@ -121,8 +127,10 @@
   proposal meets the same rule (`propose_circle` and a zone walk's `close` take an optional `reason`); otherwise it
   waits as `Proposed`, so proposing from a computer still works (the guard's `no_check_in`, `send_only` and
   `signature_needed` leave it waiting; `away_today`, `key_suspended` and a signed decision that does not hold refuse the
-  proposal). While signed decisions are on, a zone drawn or walked in the phone app waits also with a reason: the app
-  signs the drawing or the walk, not the approval. Approve it in the site's list of zones.
+  proposal). While signed decisions are on, a zone drawn or walked in the phone app is in use at once only when it was
+  signed as an approval too: one fingerprint, with a reason, within `decision_signature_seconds`
+  (`site_zones.statement`, API.md "One fingerprint"). Otherwise it waits; the app tells a person who may approve it:
+  "Saved. The zone is not in use yet. Approve it in the list of zones."
 
 ## Setup checklist
 1. Give each site's project manager the Approver role on the site.

@@ -46,6 +46,10 @@ boundary changes.
    admin's setting "Largest zone drawn on the map (m²)" in Phone App Settings limits a drawing: it may be at most the
    limit in that setting (20 hectares by default). Draw a larger place as several zones, or walk its edge.
 3. The approver checks the area shown on the approve step against the place of work, then approves or refuses.
+4. If you may approve the site's zones yourself, type a reason of at least 5 letters before you save a new zone, drawn
+   or walked. The fingerprint question then shows the name, the site, the area, the time and your reason; check them,
+   because that one fingerprint also approves the zone. When the app says "Saved. The zone is not in use yet. Approve
+   it in the list of zones.", do that.
 
 ## Confirming a drawn zone on site (P298)
 - A drawn zone does not count for attendance until it is confirmed on site (unless the admin switched that off for
@@ -64,13 +68,21 @@ boundary changes.
    `--require-hashes`).
 2. Make the upload token, keep only its SHA-256 in the site config, and keep the token in a file only the tool's user
    may read.
-3. Run `tools/site_map/make_site_map.py` once for each site with its centre (or box) and the ERP's private address;
-   then add one cron line per site, every five days. When there is no newer clear picture (the monsoon) it says so
+3. Make our own copy of the roads once for all sites, as `tools/site_map/README.md` ("The roads copy") says, and again about
+   every three months. Then run `tools/site_map/make_site_map.py` once for each site with its centre (or box), the copy
+   (`--basemap`) and the ERP's private address. `--google-heights` takes the address of the test site, and the tool stops
+   when the map goes to another one: never give production's address there (owner, 24 December 2026).
+   Then add one cron line per site, every five days, with `--basemap` too: a line without it replaces a map that has roads by one
+   without them. When there is no newer clear picture (the monsoon) it says so
    and the server keeps the last map.
 4. Open the draw page for the site in the app and check that the map shows the right place. If the tool refuses a
-   picture (its checksum does not match), run it again later; the old map stays meanwhile.
+   picture (its checksum does not match), run it again later; the old map stays meanwhile. If it stops with "no
+   building outlines" or "no roads", their source did not answer or our copy cannot be used (does it cover the site?): the
+   old map stays, the next run tries again. For a first map, `--allow-missing` makes one without them.
 - The map-maker sends each site's area (a box around it) to Earth Search on AWS and fetches the pictures from AWS S3
-  and Microsoft Azure. No person's location is sent.
+  and Microsoft Azure. The roads come from our own copy; Protomaps (Cloudflare) sees only the large area it was made for,
+  when it is made. On the test site only, with `--google-heights`, Google Cloud also sees the site's area. No person's
+  location is sent.
 
 ## Checking it (the project manager)
 - Look at the boundary on the map in the app or the website. If it is wrong, tell the admin.

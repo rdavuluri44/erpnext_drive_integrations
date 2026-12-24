@@ -445,13 +445,14 @@
       "used_in": [
         "hosts (mesh)",
         "P194",
+        "P198",
         "thinclient"
       ],
       "status": "adopted",
       "watch": [
         "tailscale"
       ],
-      "note": "Thin clients (P194): the publisher's static build 1.104.4, pinned by version and the SHA-256 the publisher lists, built into the image."
+      "note": "Thin clients (P194): the publisher's static build 1.104.4, pinned by version and the SHA-256 the publisher lists, built into the image. The Windows client's step 0 (P198) tries its Go library, tsnet, at v1.106.4."
     },
     {
       "name": "Headscale",
@@ -1951,6 +1952,56 @@
       "not_watched": "open data read at each run; the index address names the release and is moved by hand when a new one is out"
     },
     {
+      "name": "OpenStreetMap",
+      "repo": "https://www.openstreetmap.org/copyright",
+      "licence": "ODbL-1.0 (read 24 December 2026): free, also for business; credit OpenStreetMap with the licence; a changed database that is given to the public stays under the ODbL",
+      "used_in": [
+        "custom-hr (P298: tools/site_map, the per-site map file)"
+      ],
+      "status": "adopted",
+      "note": "agreed: owner, 24 December 2026 (#225, 8029228636); roads, water and green areas of the box, in the file's metadata; our own choice, not part of the owner's answer: never mixed with another source inside one layer, because of the ODbL (a collective database); the credit \"\u00a9 OpenStreetMap contributors (ODbL, https://www.openstreetmap.org/copyright)\" is in every file that has them",
+      "not_watched": "open data, read from our own regional copy, renewed by hand about every three months"
+    },
+    {
+      "name": "Protomaps basemap (daily vector file)",
+      "repo": "https://github.com/protomaps/basemaps",
+      "licence": "BSD-3-Clause (code); the file is a Produced Work of OpenStreetMap under the ODbL (https://docs.protomaps.com/basemaps/downloads, read 24 December 2026)",
+      "used_in": [
+        "custom-hr (P298: tools/site_map, the per-site map file)"
+      ],
+      "status": "adopted",
+      "also": [
+        "https://build.protomaps.com"
+      ],
+      "note": "agreed: owner, 24 December 2026 (#225, 8029228636); the OpenStreetMap data comes out of our own regional copy of its daily file (basemap version 4, zoom 15), made with `pmtiles extract` for all sites; never read from its servers by the tool. No account. Read by our own few lines from the PMTiles v3 and Vector Tile 2.1 specifications",
+      "not_watched": "open data, our own copy renewed by hand; the tool refuses a copy that is not basemap version 4 with the layers it reads"
+    },
+    {
+      "name": "go-pmtiles (the pmtiles program)",
+      "repo": "https://github.com/protomaps/go-pmtiles",
+      "licence": "BSD-3-Clause",
+      "used_in": [
+        "custom-hr (P298: tools/site_map, the per-site map file)"
+      ],
+      "status": "adopted",
+      "note": "agreed: owner, 24 December 2026 (#225, 8029228636); run by hand to make our own copy of the roads for all sites out of Protomaps' daily file; tried with 1.31.2 (its SHA-256 as GitHub publishes it); not part of the map-maker",
+      "not_watched": "run by hand about every three months; take the newest release then and check its SHA-256"
+    },
+    {
+      "name": "Google Open Buildings 2.5D Temporal Dataset",
+      "repo": "https://sites.research.google/gr/open-buildings/temporal/",
+      "licence": "CC-BY-4.0 (or ODbL-1.0, the user's choice; we use CC BY 4.0; read 24 December 2026)",
+      "used_in": [
+        "custom-hr (P298: tools/site_map, the per-site map file)"
+      ],
+      "status": "evaluating",
+      "also": [
+        "https://arxiv.org/abs/2310.11622"
+      ],
+      "note": "on trial, for the test site only (`--google-heights <address of the test site>`, off by default; the tool stops at any other address), agreed: owner, 24 December 2026 (#225, 8029228636); production only on his separate word; building heights (model estimates for 2023, at most 100 m; its 1.5 m error was checked in North America, Europe and Japan only), read inside Microsoft's outlines; public bucket open-buildings-temporal-data, no account; the credit with the licence's link is in every file that has them. Sirko et al., High-Resolution Building and Road Detection from Sentinel-2, arXiv:2310.11622",
+      "not_watched": "open data read at each run with the switch; the newest year in the bucket is used"
+    },
+    {
       "name": "Overture Maps buildings",
       "repo": "https://github.com/OvertureMaps/data",
       "licence": "ODbL-1.0 (buildings theme)",
@@ -2008,6 +2059,94 @@
       "status": "evaluating",
       "not_watched": "Debian 13 packages from the thin-client image's pinned snapshot, not an image or a lock entry: their Debian security tracker and OSV entries are read whenever the snapshot moves (thin-client image SOP)",
       "note": "thin clients (P327): the PKCS#11 module the kiosk's Chromium loads from its NSS database, so a token's certificates serve a site's client-certificate sign-in and signing. Only the module, not the OpenSC tools. Tokens OpenSC has no driver for (vendor middleware only) are not covered. Owner, 20 December 2026: \"let digital signature keys (usb) work\", then \"all go\" for the smart-card software. Advisories at opensc 0.26.1-2 (Debian 13), read 20 December 2026 from OSV (https://osv.dev/vulnerability/DEBIAN-<CVE>) and the Debian tracker (https://security-tracker.debian.org/tracker/<CVE>): 7 open in trixie, each Debian urgency \"not yet assigned\", no trixie fix: CVE-2025-13763 (uninitialized variables, crafted card or USB device; CVSS 3.1 AV:P/AC:H/PR:N/UI:N/C:H/I:N/A:H, medium; sid fixed 0.27.0~rc1-1), CVE-2025-49010 (stack overflow in GET RESPONSE, crafted card; AV:P/AC:H/UI:R/C:L/I:L/A:L, low; sid 0.27.0~rc1-1), CVE-2025-66037 (out-of-bounds read in SPKI handling, crafted card; AV:P/AC:H/C:L/I:L/A:L, low; sid 0.27.1-1), CVE-2025-66038 (compact-TLV out-of-bounds, crafted card; AV:P/AC:H/C:L/I:L/A:L, low; sid 0.27.0~rc1-1), CVE-2025-66215 (stack overflow in card-oberthur, crafted card; AV:P/AC:H/UI:R/C:L/I:L/A:L, low; sid 0.27.0~rc1-1), CVE-2026-10275 (pkcs11-tool key generation, CVSS 4.0 AV:N/AC:H/UI:P low; in pkcs11-tool, which the image does not ship: not present; sid 0.27.1-2), CVE-2026-103531 (stack overflow in card-setcos, CVSS 4.0 AV:N/AC:L/PR:L/UI:P/VC:L/VI:L/VA:L, low; sid 0.27.1-3). None high or critical. Disposition: accepted for this build as low to medium: all but one need a crafted card or USB device plugged into the PC (someone at the PC, where a USB stick is blocked anyway), and the tool one is not shipped; move to the fixed version when trixie gets it, and recheck at every snapshot move. Alternative on record: p11-kit-proxy as the NSS module (more parts, same OpenSC behind it)."
+    },
+    {
+      "name": "Chromium Embedded Framework (CEF)",
+      "repo": "https://github.com/chromiumembedded/cef",
+      "licence": "BSD-3-Clause (LICENSE.txt, read 24 December 2026; Chromium inside it has its own notices)",
+      "used_in": [
+        "P198",
+        "desktop-client"
+      ],
+      "status": "evaluating",
+      "also": [
+        "https://cef-builds.spotifycdn.com/index.html"
+      ],
+      "note": "the Windows client's browser engine, tried in step 0 (P198): phone sign-in, printing, downloads and keys. One main maintainer, accepted by the owner (24 December 2026). A release should follow the extended branch (guide desktop-client.md, section 7). Advisories of its own: two medium, January 2024; Chromium's fixes arrive with each CEF build. Alternatives: plain Chromium; WebView2 set aside (closed source)"
+    },
+    {
+      "name": "CefSharp",
+      "repo": "https://github.com/cefsharp/CefSharp",
+      "licence": "BSD-3-Clause (LICENSE, read 24 December 2026)",
+      "used_in": [
+        "P198",
+        "desktop-client"
+      ],
+      "status": "evaluating",
+      "note": "CEF for .NET, tried in step 0 (P198). Its packages come later than CEF's: on 24 December 2026 the newest for the supported extended branch was 156.0.300 of 17 November, and it starts Chromium without its sandbox (fixed in its code), so it serves the trial only and never a release. Advisories: GHSA-85jm-cwp2-mvpv (medium) fixed in 148.0.90; OSV lists none for 158.0.70"
+    },
+    {
+      "name": "Velopack",
+      "repo": "https://github.com/velopack/velopack",
+      "licence": "MIT (LICENSE, read 24 December 2026)",
+      "used_in": [
+        "P198",
+        "desktop-client"
+      ],
+      "status": "evaluating",
+      "note": "installer and updater for the Windows client (P198), recommended, not chosen yet: installs per user, downloads only what changed. It checks no signature of our own, so we would add that. 1.2.161 (29 September 2026); no advisories listed on GitHub or OSV (24 December 2026)"
+    },
+    {
+      "name": "NSIS",
+      "repo": "https://github.com/NSIS-Dev/nsis",
+      "licence": "zlib/libpng; its compression parts bzip2 and CPL-1.0 (COPYING, read 24 December 2026)",
+      "used_in": [
+        "P198"
+      ],
+      "status": "evaluating",
+      "note": "the alternative to Velopack for the Windows client (P198), with a small updater of our own. 3.13 (27 September 2026). Not tried"
+    },
+    {
+      "name": "Inno Setup",
+      "repo": "https://github.com/jrsoftware/issrc",
+      "licence": "Inno Setup License (license.txt, read 24 December 2026); not on the OSI list",
+      "used_in": [
+        "P198"
+      ],
+      "status": "evaluating",
+      "note": "considered for the Windows client (P198) and set aside in the comparison of 24 December 2026: not an OSI-listed licence, and commercial users are asked to buy one. Not tried"
+    },
+    {
+      "name": "WiX Toolset",
+      "repo": "https://github.com/wixtoolset/wix",
+      "licence": "MS-RL (LICENSE.TXT); the ready-made program under a maintenance-fee agreement (OSMFEULA.txt), read 24 December 2026",
+      "used_in": [
+        "P198"
+      ],
+      "status": "evaluating",
+      "note": "considered for the Windows client (P198) and set aside in the comparison of 24 December 2026: a fee for commercial use of its ready-made program, and no updater. Not tried"
+    },
+    {
+      "name": ".NET",
+      "repo": "https://github.com/dotnet/runtime",
+      "licence": "MIT (LICENSE.TXT, read 24 December 2026)",
+      "used_in": [
+        "P198",
+        "desktop-client"
+      ],
+      "status": "evaluating",
+      "note": "the Windows client's trial window is written in C# and carries its own .NET 10.0.16, so nothing is installed on the PC (P198, step 0). Whether a release keeps it depends on how CEF is used"
+    },
+    {
+      "name": "xUnit.net",
+      "repo": "https://github.com/xunit/xunit",
+      "licence": "Apache-2.0 (LICENSE, read 24 December 2026)",
+      "used_in": [
+        "P198",
+        "desktop-client"
+      ],
+      "status": "evaluating",
+      "note": "unit tests of the Windows client's trial window (P198), with its runner and Microsoft.NET.Test.Sdk (MIT); not shipped"
     }
   ]
 }
