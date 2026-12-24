@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width">
+<title>Bluetooth</title>
+<link rel="stylesheet" href="pages.css">
+</head>
+<body>
+<div class="logo"><img src="logo.svg" alt=""></div>
+<main>
+<div data-when="off" role="alert" hidden><p>Bluetooth is off. Turn it on to sign in with your phone.</p></div>
+<div class="buttons" data-when="off" hidden><button type="button" data-act="bluetooth_settings" data-focus>Open Bluetooth settings</button></div>
+<div data-when="-" role="alert" hidden><p>Phone sign-in is not available on this PC right now. Ask your administrator.</p></div>
+</main>
+<script src="pages.js"></script>
+</body>
+</html>

@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width">
+<title>No connection</title>
+<link rel="stylesheet" href="pages.css">
+</head>
+<body>
+<div class="logo"><img src="logo.svg" alt=""></div>
+<main class="lists">
+<p role="status" data-no-lists>No connection. Trying again by itself.</p>
+<section data-list="inbox" aria-labelledby="inbox" hidden>
+<p id="inbox">No connection. This is the last copy. Deciding needs a connection.</p>
+<ul></ul>
+</section>
+<section data-list="tasks" aria-labelledby="tasks" hidden>
+<p id="tasks">No connection. This is the last copy. Changing a task needs a connection.</p>
+<ul></ul>
+</section>
+</main>
+<script src="pages.js"></script>
+</body>
+</html>

@@ -1,0 +1,567 @@
+package wcu
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/tls"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"io/fs"
+	"log"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func code(t *testing.T, what string, err error, want string) {
+	t.Helper()
+	if Code(err) != want {
+		t.Errorf("%s: %v, not %s", what, Code(err), want)
+	}
+}
+
+func second[A any](_ A, err error) error        { return err }
+func third[A, B any](_ A, _ B, err error) error { return err }
+
+func TestVersionsByNumber(t *testing.T) {
+	for _, v := range []struct {
+		a, b string
+		want int
+	}{{"1.2", "1.10", -1}, {"1.2", "1.2.0", 0}, {"2.0", "1.9.9", 1}, {"1.2.3.4", "1.2.3", 1}} {
+		if Compare(v.a, v.b) != v.want {
+			t.Errorf("%s %s", v.a, v.b)
+		}
+	}
+	for _, v := range []string{"", "1", "1.02", "v1.2", "1.2.3.4.5", "1.2/..", "1.2 ", "1.123456"} {
+		if versionRE.MatchString(v) {
+			t.Errorf("%q taken as a version", v)
+		}
+	}
+}
+
+func (w *world) config(t *testing.T, more ...string) (Config, error) {
+	m := map[string]string{}
+	for k, v := range w.conf {
+		m[k] = v
+	}
+	for i := 0; i < len(more); i += 2 {
+		m[more[i]] = more[i+1]
+	}
+	data, _ := json.Marshal(m)
+	return ParseConfig(data)
+}
+
+func TestOnlyAGoodListIsRead(t *testing.T) {
+	w := newWorld(t)
+	conf, err := w.config(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	good := w.list("1.2.0", []byte("x"))
+	sign := func(change func(*List)) []byte {
+		l := good
+		change(&l)
+		data, _ := SignList(l, w.signer)
+		return data
+	}
+	plain := sign(func(*List) {})
+	code(t, "a good list", second(ReadList(plain, conf, day)), "ok")
+	otherPub, other, _ := ed25519.GenerateKey(nil)
+	foreign, _ := SignList(good, other)
+	code(t, "another signer", second(ReadList(foreign, conf, day)), "list_signature")
+	spare, _ := w.config(t, "update_key_spare", base64.StdEncoding.EncodeToString(otherPub))
+	code(t, "the spare one", second(ReadList(foreign, spare, day)), "ok")
+	line, body, _ := bytes.Cut(plain, []byte("\n"))
+	bare := base64.StdEncoding.EncodeToString(ed25519.Sign(w.signer, body)) // signed without our first words
+	code(t, "a signature for another purpose", second(ReadList([]byte(listHead+bare+"\n"+string(body)), conf, day)), "list_signature")
+	code(t, "one changed byte", second(ReadList(bytes.Replace(plain, []byte("1.2.0"), []byte("1.3.0"), 1), conf, day)), "list_signature")
+	code(t, "no signature", second(ReadList(body, conf, day)), "list_damaged")
+	code(t, "cut off", second(ReadList(plain[:len(plain)-4], conf, day)), "list_signature")
+	code(t, "only the first line", second(ReadList(line, conf, day)), "list_damaged")
+	code(t, "empty", second(ReadList(nil, conf, day)), "list_damaged")
+	code(t, "too large", second(ReadList(make([]byte, listMax+1), conf, day)), "list_too_large")
+	for what, c := range map[string]struct {
+		change func(*List)
+		want   string
+	}{
+		"another product":      {func(l *List) { l.Product = "other" }, "list_product"},
+		"another channel":      {func(l *List) { l.Channel = "test" }, "list_channel"},
+		"past its date":        {func(l *List) { l.Expires = day.Add(-time.Second) }, "list_expired"},
+		"from the future":      {func(l *List) { l.Issued = day.AddDate(0, 0, 2) }, "list_not_yet"},
+		"another form":         {func(l *List) { l.V = 2 }, "list_damaged"},
+		"no serial":            {func(l *List) { l.Serial = 0 }, "list_invalid"},
+		"no version":           {func(l *List) { l.Version = "../1.2" }, "list_invalid"},
+		"no checksum":          {func(l *List) { l.Package.SHA256 = "" }, "list_invalid"},
+		"no size":              {func(l *List) { l.Package.Size = 0 }, "list_invalid"},
+		"a huge size":          {func(l *List) { l.Package.Size = packageMax + 1 }, "list_invalid"},
+		"a path as a name":     {func(l *List) { l.Package.Name = "../x.zip" }, "list_invalid"},
+		"an address as a name": {func(l *List) { l.Package.Name = "https://x/y.zip" }, "list_invalid"},
+		"no real date":         {func(l *List) { l.TooOldAfter = "soon" }, "list_invalid"},
+	} {
+		code(t, what, second(ReadList(sign(c.change), conf, day)), c.want)
+	}
+}
+
+func TestSettingsAreChecked(t *testing.T) {
+	w := newWorld(t)
+	for what, c := range map[string][3]string{
+		"http":             {"update_url", "http://updates.example.com/a", "config_invalid"},
+		"no address":       {"update_url", "", "config_invalid"},
+		"a person in it":   {"update_url", "https://someone@example.com/a", "config_invalid"},
+		"a path":           {"product", `..\x`, "config_invalid"},
+		"a device name":    {"product", "con", "config_invalid"},
+		"a path as a name": {"name", `a\b`, "config_invalid"},
+		"no name":          {"name", "", "config_invalid"},
+		"no key":           {"update_key", "", "config_key"},
+		"a short key":      {"update_key", "AAAA", "config_key"},
+		"a bad spare key":  {"update_key_spare", "AAAA", "config_key"},
+	} {
+		code(t, what, second(w.config(t, c[0], c[1])), c[2])
+	}
+	code(t, "no JSON", second(ParseConfig([]byte("{"))), "config_damaged")
+}
+
+func TestUnsafeArchivesAreRefused(t *testing.T) {
+	w := newWorld(t)
+	check := func(data []byte) error { return third(CheckZip(bytes.NewReader(data), int64(len(data)))) }
+	for _, name := range []string{"../a", "/a", `a\b`, "C:a", "a:b", "a/../b", "a//b", "./a", "a.", "a ", "a /b", "con", "x/NUL.txt",
+		"com1", "a\x00b", "a\nb", "a?", "é.txt", "WC.EXE", "files.json", "wc.exe/a", "dir/", " a", strings.Repeat("a", 201)} {
+		files := w.contentsOf("1.0", "good")
+		files[name] = "x"
+		code(t, fmt.Sprintf("%q", name), check(zipOf(t, files)), "package_unsafe")
+	}
+	var b bytes.Buffer // a link that points outside
+	z := zip.NewWriter(&b)
+	h := &zip.FileHeader{Name: "link"}
+	h.SetMode(fs.ModeSymlink | 0o777)
+	f, _ := z.CreateHeader(h)
+	f.Write([]byte(`..\..`))
+	z.Close()
+	code(t, "a link", check(b.Bytes()), "package_unsafe")
+	files := w.contentsOf("1.0", "good")
+	delete(files, "config.json")
+	data := zipOf(t, files)
+	code(t, "a file missing", check(data), "package_incomplete")
+	code(t, "no archive", check(data[:20]), "package_damaged")
+}
+
+func TestDownloads(t *testing.T) {
+	data := bytes.Repeat([]byte("0123456789abcdef"), 40000)
+	w := newWorld(t)
+	p := w.list("1.0", data).Package
+	var mode string
+	var ranges []string
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(r http.ResponseWriter, q *http.Request) {
+		ranges = append(ranges, q.Header.Get("Range"))
+		switch mode {
+		case "elsewhere":
+			http.Redirect(r, q, "https://updates.example.com/x", http.StatusFound)
+		case "plain":
+			http.Redirect(r, q, "http://"+q.Host+"/x", http.StatusFound)
+		case "same":
+			if !strings.HasPrefix(q.URL.Path, "/moved") {
+				http.Redirect(r, q, "/moved", http.StatusFound)
+				return
+			}
+			r.Write(data)
+		case "cut":
+			r.Header().Set("Content-Length", fmt.Sprint(len(data)))
+			r.Write(data[:len(data)/2])
+		case "stall":
+			r.Write(data[:1000])
+			r.(http.Flusher).Flush()
+			<-q.Context().Done()
+		case "wrong":
+			r.Write(bytes.ToUpper(data))
+		case "endless":
+			for {
+				if _, err := r.Write(data); err != nil {
+					return
+				}
+			}
+		case "gone":
+			http.NotFound(r, q)
+		default:
+			http.ServeContent(r, q, "", time.Time{}, bytes.NewReader(data))
+		}
+	}))
+	server.Config.ErrorLog = log.New(io.Discard, "", 0)
+	server.StartTLS()
+	defer server.Close()
+	fetch := Fetcher{TLS: server.Client().Transport.(*http.Transport).TLSClientConfig, Stall: 500 * time.Millisecond}
+	try := func(as, dir string) error {
+		mode = as
+		file, err := fetch.Package(context.Background(), server.URL+"/wc/updates.list", p, dir)
+		if err == nil {
+			if os.WriteFile(file.Name(), nil, 0o600) == nil {
+				t.Error("the checked file can be written to")
+			}
+			file.Close()
+		}
+		return err
+	}
+	for as, want := range map[string]string{"": "ok", "same": "ok", "elsewhere": "redirect", "plain": "redirect", "cut": "network",
+		"stall": "network", "wrong": "package_checksum", "endless": "package_size", "gone": "package_missing"} {
+		code(t, "download "+as, try(as, t.TempDir()), want)
+	}
+	dir := t.TempDir()
+	code(t, "cut off", try("cut", dir), "network")
+	ranges = nil
+	code(t, "goes on", try("", dir), "ok")
+	if len(ranges) != 1 || !strings.HasPrefix(ranges[0], "bytes=") || ranges[0] == "bytes=0-" {
+		t.Errorf("did not go on where it stopped: %q", ranges)
+	}
+	ranges = nil
+	code(t, "already there", try("gone", dir), "ok")
+	if len(ranges) != 0 {
+		t.Error("downloaded again")
+	}
+	dir = t.TempDir() // half a file with other contents: refused once, then from the start
+	os.WriteFile(filepath.Join(dir, p.SHA256+".part"), []byte("something else"), 0o600)
+	code(t, "wrong beginning", try("", dir), "package_checksum")
+	code(t, "and again", try("", dir), "ok")
+	ctx := context.Background()
+	code(t, "http", second(fetch.List(ctx, strings.Replace(server.URL, "https", "http", 1))), "not_https")
+	code(t, "a certificate nobody knows", second(Fetcher{}.List(ctx, server.URL)), "network")
+	code(t, "another server's certificate", second(Fetcher{TLS: &tls.Config{RootCAs: fetch.TLS.RootCAs, ServerName: "other.invalid"}}.List(ctx, server.URL)), "network")
+	mode = "elsewhere"
+	code(t, "the list from elsewhere", second(fetch.List(ctx, server.URL)), "redirect")
+}
+
+func installed(t *testing.T) *world {
+	w := newWorld(t)
+	w.must("setup " + w.setupFile("1.0.0", "good"))
+	if w.starts() != "starter" || !w.registered("1.0.0") {
+		t.Fatal("not started or not registered")
+	}
+	w.must("launch")
+	if p := w.current(); p != (pointer{Current: "1.0.0"}) || w.starts() != "1.0.0" {
+		t.Fatalf("%+v", p)
+	}
+	return w
+}
+
+func TestAnUpdate(t *testing.T) {
+	w := installed(t)
+	code(t, "no list there", do(w.store, w.fetch, "check"), "list_missing")
+	w.appRuns()
+	w.publish("1.1.0", "good")
+	w.must("check")
+	if w.text(readyIn) != `{"version":"1.1.0"}` || w.current().Current != "1.0.0" || w.starts() != "" {
+		t.Fatal("a check does more or less than getting the version ready")
+	}
+	w.must("check", "apply", "launch")
+	if p := w.current(); p != (pointer{Current: "1.1.0", Previous: "1.0.0"}) || w.starts() != "starter,1.1.0" || w.has(readyIn) || !w.registered("1.1.0") {
+		t.Fatalf("%+v", p)
+	}
+	w.publish("1.2.0", "good")
+	w.must("check", "launch") // a restart of the PC finishes it too
+	if p := w.current(); p != (pointer{Current: "1.2.0", Previous: "1.1.0"}) || !w.registered("1.2.0") {
+		t.Fatalf("%+v", p)
+	}
+	w.must("check")
+	if got := w.store.versions(); len(got) != 2 {
+		t.Errorf("not one previous version kept: %v", got)
+	}
+	if left, _ := os.ReadDir(w.store.path(downloadIn)); len(left) != 0 {
+		t.Error("the package was kept")
+	}
+	code(t, "nothing waits", do(w.store, w.fetch, "apply"), "nothing_ready")
+}
+
+func TestNeverAnOlderVersion(t *testing.T) {
+	w := installed(t)
+	w.publish("0.9.0", "good")
+	w.must("check")
+	if w.has(readyIn) {
+		t.Error("an older version got ready")
+	}
+	pack := zipOf(t, w.contentsOf("1.1.0", "good"))
+	earlier := w.list("1.1.0", pack)
+	w.publish("1.2.0", "good")
+	w.must("check")
+	w.offer(earlier, pack)
+	code(t, "an earlier list", do(w.store, w.fetch, "check"), "list_serial")
+	w.must("apply", "launch")
+	w.starts()
+	w.must("setup " + w.setupFile("1.1.0", "good")) // an old setup file only starts what is there
+	if w.current().Current != "1.2.0" || w.starts() != "starter" {
+		t.Error("a setup file went back")
+	}
+	os.WriteFile(w.store.path(readyIn), []byte(`{"version":"1.0.0"}`), 0o600)
+	code(t, "back by the ready file", do(w.store, w.fetch, "apply"), "older")
+}
+
+func TestTheOldOneComesBack(t *testing.T) {
+	w := installed(t)
+	w.publish("1.1.0", "bad")
+	w.must("check", "launch")
+	if p := w.current(); p != (pointer{Current: "1.0.0"}) || w.starts() != "1.1.0,1.1.0,1.0.0" || !w.registered("1.0.0") {
+		t.Fatalf("%+v", p)
+	}
+	w.must("check")
+	if w.has(readyIn) || len(w.store.versions()) != 1 {
+		t.Error("the version that did not come up is offered again")
+	}
+	w.publish("1.1.1", "good")
+	w.must("check", "launch")
+	if w.current().Current != "1.1.1" {
+		t.Error("the repaired version was not taken")
+	}
+	// A PC that stops during the first start, twice: that counts as well.
+	w.publish("1.2.0", "good")
+	w.must("check", "apply")
+	for starts := 1; starts <= 2; starts++ {
+		for step := 1; w.current().Starts < starts; step++ {
+			if w.cut("launch", step) {
+				t.Fatal("came to its end")
+			}
+		}
+	}
+	w.starts()
+	w.must("launch")
+	if p := w.current(); p.Current != "1.1.1" || w.starts() != "1.1.1" {
+		t.Errorf("%+v after two starts that were cut off", p)
+	}
+}
+
+func TestTooOld(t *testing.T) {
+	w := installed(t)
+	pack := zipOf(t, w.contentsOf("1.1.0", "bad"))
+	l := w.list("1.1.0", pack)
+	l.TooOldAfter = day.Format(time.DateOnly)
+	w.offer(l, pack)
+	w.must("check")
+	if w.text(tooOldIn) != fmt.Sprintf(`{"version":"1.1.0","after":%q}`, l.TooOldAfter) {
+		t.Fatal(w.text(tooOldIn))
+	}
+	if l.TooOld("1.0.0", day) || !l.TooOld("1.0.0", day.AddDate(0, 0, 1)) || l.TooOld("1.1.0", day.AddDate(0, 0, 9)) {
+		t.Error("the wrong day or version")
+	}
+	w.must("launch") // it does not come up: back to the old one
+	if v, err := w.store.Check(context.Background(), w.fetch, day); v != "" || err != nil {
+		t.Error("offered again while the old one may go on", v, err)
+	}
+	if v, err := w.store.Check(context.Background(), w.fetch, day.AddDate(0, 0, 1)); v != "1.1.0" || err != nil {
+		t.Error("not offered again when the old one is stopped", v, err)
+	}
+	w.publish("1.1.2", "good")
+	w.must("check", "launch")
+	if w.has(tooOldIn) || w.has(readyIn) || w.current().Current != "1.1.2" {
+		t.Error("still too old after the update")
+	}
+}
+
+func TestDamageIsFound(t *testing.T) {
+	w := installed(t)
+	w.publish("1.1.0", "good")
+	w.must("check")
+	os.WriteFile(filepath.Join(w.store.version("1.1.0"), "pages", "start.html"), []byte("other"), 0o600)
+	code(t, "a changed file", do(w.store, w.fetch, "apply"), "version_damaged")
+	if w.current().Current != "1.0.0" || w.has(readyIn) {
+		t.Error("switched to a damaged version")
+	}
+	w.must("check", "apply", "launch")
+	if w.current().Current != "1.1.0" {
+		t.Error("the damaged version was not fetched again")
+	}
+	os.WriteFile(w.store.program("1.1.0"), []byte("half"), 0o600)
+	w.must("setup " + w.setupFile("1.1.0", "good"))
+	if w.store.verify("1.1.0") != nil {
+		t.Error("the setup file did not repair it")
+	}
+	os.WriteFile(w.store.path(pointerIn), []byte("{"), 0o600)
+	w.must("launch")
+	if w.current().Current != "1.1.0" {
+		t.Error("a damaged pointer cost the installation")
+	}
+	setup := w.setupFile("1.3.0", "good")
+	data, _ := os.ReadFile(setup)
+	data[len("the program")+60] ^= 1
+	os.WriteFile(setup, data, 0o600)
+	if do(w.store, w.fetch, "setup "+setup) == nil || w.current().Current != "1.1.0" {
+		t.Error("a damaged setup file installed something")
+	}
+	w.conf["product"] = "another"
+	w.publish("1.4.0", "good")
+	code(t, "another product inside", do(w.store, w.fetch, "check"), "package_product")
+}
+
+func TestASlowNoBringsTheAppBack(t *testing.T) {
+	w := installed(t)
+	w.publish("1.1.0", "good")
+	w.must("check")
+	os.WriteFile(filepath.Join(w.store.version("1.1.0"), "pages", "start.html"), []byte("other"), 0o600)
+	old := slowAnswer
+	defer func() { slowAnswer = old }()
+	slowAnswer = 0 // the app has ended itself already
+	code(t, "a changed file", do(w.store, w.fetch, "apply"), "version_damaged")
+	if w.starts() != "starter" {
+		t.Error("the app stays away")
+	}
+}
+
+func TestSetupWhileThePersonWorks(t *testing.T) {
+	w := installed(t)
+	w.appRuns()
+	w.must("setup " + w.setupFile("1.1.0", "good"))
+	if w.current().Current != "1.0.0" || !w.has(readyIn) || !w.store.Host.(standin).runs() {
+		t.Error("a setup file ended the app, or did not get the update ready")
+	}
+	w.must("launch")
+	if w.current().Current != "1.0.0" || w.starts() != "starter,1.0.0" {
+		t.Error("switched while the app ran")
+	}
+}
+
+func TestOnlyOneAtATime(t *testing.T) {
+	w := installed(t)
+	free, err := w.store.lock(checkIn, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code(t, "a second check", do(w.store, w.fetch, "check"), "busy")
+	free()
+}
+
+func TestRemoval(t *testing.T) {
+	w := installed(t)
+	os.MkdirAll(w.store.path(`data\profile`), 0o700)
+	os.WriteFile(w.store.path(`data\profile\x`), []byte("x"), 0o600)
+	w.must("remove")
+	left, _ := os.ReadDir(w.dir)
+	for _, e := range left {
+		if !strings.HasPrefix(e.Name(), "setup-") {
+			t.Errorf("%s is left", e.Name())
+		}
+	}
+	w.must("setup "+w.setupFile("1.0.0", "good"), "launch")
+}
+
+// The power goes at every single step; afterwards the PC starts the program, and the same work is done again.
+func TestPowerCuts(t *testing.T) {
+	first := func(w *world) { w.must("setup "+w.setupFile("1.0.0", "good"), "launch"); w.starts() }
+	// good: the program starts, and what starts is a whole version
+	good := func(w *world, step int, want ...string) {
+		w.t.Helper()
+		if err := do(w.store, w.fetch, "launch"); err != nil {
+			w.t.Fatalf("step %d: the program does not start: %v", step, err)
+		}
+		p := w.current()
+		if !contains(want, p.Current) || w.store.verify(p.Current) != nil {
+			w.t.Fatalf("step %d: %+v is current", step, p)
+		}
+		if got := w.starts(); !strings.HasSuffix(got, p.Current) {
+			w.t.Fatalf("step %d: started %s, current is %s", step, got, p.Current)
+		}
+	}
+	// tidy: the next check leaves nothing half done behind
+	tidy := func(w *world, step int, versions int) {
+		w.t.Helper()
+		w.must("check")
+		found := 0
+		filepath.WalkDir(w.store.Root, func(path string, d fs.DirEntry, _ error) error {
+			if strings.Contains(d.Name(), partMark) || strings.Contains(d.Name(), trashMark) || strings.HasSuffix(d.Name(), ".part") {
+				w.t.Errorf("step %d: %s is left", step, d.Name())
+			}
+			if d.Name() == manifest {
+				found++
+			}
+			return nil
+		})
+		if found != versions {
+			w.t.Errorf("step %d: %d versions are left, not %d", step, found, versions)
+		}
+	}
+	each := func(name string, prepare func(w *world) string, after func(w *world, step int, job string)) {
+		t.Run(name, func(t *testing.T) {
+			for step := 1; ; step++ {
+				w := newWorld(t)
+				job := prepare(w)
+				done := w.cut(job, step)
+				after(w, step, job)
+				if done {
+					if step < 5 {
+						t.Fatalf("only %d steps", step)
+					}
+					t.Logf("cut at each of %d steps", step-1)
+					return
+				}
+			}
+		})
+	}
+	each("install", func(w *world) string { w.publish("1.0.0", "good"); return "setup " + w.setupFile("1.0.0", "good") },
+		func(w *world, step int, job string) {
+			w.must(job)
+			good(w, step, "1.0.0")
+			if !w.registered("1.0.0") {
+				w.t.Errorf("step %d: not registered", step)
+			}
+			w.publish("1.0.0", "good")
+			tidy(w, step, 1)
+		})
+	each("check", func(w *world) string { first(w); w.publish("1.1.0", "good"); return "check" },
+		func(w *world, step int, job string) {
+			good(w, step, "1.0.0", "1.1.0")
+			w.must(job)
+			good(w, step, "1.1.0")
+			tidy(w, step, 2)
+		})
+	each("apply", func(w *world) string { first(w); w.publish("1.1.0", "good"); w.must("check"); return "apply" },
+		func(w *world, step int, job string) { good(w, step, "1.1.0"); tidy(w, step, 2) })
+	each("start after an update", func(w *world) string { first(w); w.publish("1.1.0", "good"); w.must("check"); return "launch" },
+		func(w *world, step int, job string) { good(w, step, "1.1.0"); tidy(w, step, 2) })
+	each("a bad update", func(w *world) string { first(w); w.publish("1.1.0", "bad"); w.must("check"); return "launch" },
+		func(w *world, step int, job string) { good(w, step, "1.0.0"); tidy(w, step, 1) })
+	each("setup over an old version", func(w *world) string { first(w); return "setup " + w.setupFile("1.1.0", "good") },
+		func(w *world, step int, job string) {
+			good(w, step, "1.0.0", "1.1.0")
+			w.must(job)
+			good(w, step, "1.1.0")
+			w.publish("1.1.0", "good")
+			tidy(w, step, 2)
+		})
+	each("repair", func(w *world) string {
+		first(w)
+		os.WriteFile(filepath.Join(w.store.version("1.0.0"), "pages", "start.html"), []byte("other"), 0o600)
+		return "setup " + w.setupFile("1.0.0", "good")
+	}, func(w *world, step int, job string) {
+		w.must(job)
+		good(w, step, "1.0.0")
+		w.publish("1.0.0", "good")
+		tidy(w, step, 1)
+	})
+	each("removal", func(w *world) string { first(w); return "remove" }, func(w *world, step int, job string) {
+		if w.registered("1.0.0") { // still in Windows' list, so it can be asked for again
+			w.must(job)
+		}
+		if _, err := os.Stat(w.store.Root); err == nil || w.registered("1.0.0") {
+			w.t.Errorf("step %d: something is left", step)
+		}
+	})
+}
+
+func TestShortcut(t *testing.T) { // in the test's own folder, not in the Start menu
+	path := filepath.Join(t.TempDir(), "Ünïcode name.lnk")
+	if err := shortcut(path, os.Args[0], "stand-in"); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(path)
+	wide := func(s string) (b []byte) {
+		for _, r := range s {
+			b = append(b, byte(r), 0)
+		}
+		return b
+	}
+	if !bytes.Contains(data, wide("stand-in")) || !bytes.Contains(data, wide(filepath.Base(os.Args[0]))) {
+		t.Error("the shortcut has no app id or no program")
+	}
+}

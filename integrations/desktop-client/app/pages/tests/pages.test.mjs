@@ -1,0 +1,193 @@
+// The pages in a real browser without a window: node --test integrations/desktop-client/app/pages/tests/pages.test.mjs
+// Needs Chrome or Edge (CHROME=path for another one). No packages. Written with AI assistance (Claude).
+import {test, before, after} from 'node:test';
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {createServer} from 'node:http';
+import {existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
+
+const pages = fileURLToPath(new URL('..', import.meta.url));
+const chrome = [process.env.CHROME, 'C:/Program Files/Google/Chrome/Application/chrome.exe',
+  'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', '/usr/bin/google-chrome', '/usr/bin/chromium']
+  .find((p) => p && existsSync(p));
+const types = {html: 'text/html', js: 'text/javascript', css: 'text/css', svg: 'image/svg+xml'};
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+let server, base, browser, profile, socket, next = 0, asked = [];
+const waiting = new Map(), problems = [];
+
+const send = (method, params = {}, sessionId) => new Promise((resolve, reject) => {
+  waiting.set(++next, {resolve, reject});
+  socket.send(JSON.stringify({id: next, method, params, sessionId}));
+});
+
+before(async () => {
+  assert.ok(chrome, 'no Chrome or Edge found; set CHROME');
+  server = createServer((q, r) => {
+    asked.push(q.url);
+    const name = q.url.slice(1).split('?')[0];
+    if (!readdirSync(pages).includes(name) || !types[name.split('.').pop()]) { r.writeHead(404).end(); return; }
+    r.writeHead(200, {'content-type': types[name.split('.').pop()]}).end(readFileSync(join(pages, name)));
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  base = `http://127.0.0.1:${server.address().port}/`;
+  profile = mkdtempSync(join(tmpdir(), 'wc-pages-'));
+  browser = spawn(chrome, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run',
+    '--disable-gpu', '--disable-extensions', '--disable-background-networking', 'about:blank'], {stdio: ['ignore', 'ignore', 'pipe']});
+  const address = await new Promise((resolve, reject) => {
+    let out = '';
+    browser.stderr.on('data', (d) => { out += d; const m = out.match(/listening on (ws:\S+)/); if (m) resolve(m[1]); });
+    browser.on('exit', () => reject(new Error('the browser ended')));
+  });
+  socket = new WebSocket(address);
+  await new Promise((r) => socket.addEventListener('open', r));
+  socket.addEventListener('message', (e) => {
+    const m = JSON.parse(e.data);
+    if (m.id) { const w = waiting.get(m.id); waiting.delete(m.id); m.error ? w.reject(new Error(m.error.message)) : w.resolve(m.result); }
+    else if (m.method === 'Runtime.exceptionThrown') problems.push(m.params.exceptionDetails.text);
+    else if (m.method === 'Log.entryAdded' && m.params.entry.level === 'error') problems.push(m.params.entry.text);
+  });
+});
+after(async () => {
+  await send('Browser.close').catch(() => {});
+  await new Promise((r) => (browser.exitCode === null ? browser.once('exit', r) : r()));
+  server.close();
+  rmSync(profile, {recursive: true, force: true, maxRetries: 10, retryDelay: 200});
+});
+
+async function open(name, state, {width = 1920, height = 1080, dark = false} = {}) {
+  const {targetId} = await send('Target.createTarget', {url: 'about:blank'});
+  const {sessionId} = await send('Target.attachToTarget', {targetId, flatten: true});
+  const s = (m, p) => send(m, p, sessionId);
+  await Promise.all([s('Runtime.enable'), s('Log.enable'), s('Page.enable')]);
+  await s('Emulation.setDeviceMetricsOverride', {width, height, deviceScaleFactor: 1, mobile: false});
+  await s('Emulation.setEmulatedMedia', {features: [{name: 'prefers-color-scheme', value: dark ? 'dark' : 'light'}]});
+  await s('Page.addScriptToEvaluateOnNewDocument', {source: `window.said=[];let st=${JSON.stringify(state)},fn=[];
+    window.wcPage=Object.freeze({state:()=>st,on:(e,f)=>{if(e==='state')fn.push(f)},act:n=>said.push(n)});
+    window.tell=n=>{st=n;fn.forEach(f=>f(st))}`});
+  await s('Page.navigate', {url: base + name + '.html'});
+  const run = async (expression) => {
+    const r = await s('Runtime.evaluate', {expression, returnByValue: true, awaitPromise: true});
+    assert.ok(!r.exceptionDetails, r.exceptionDetails && r.exceptionDetails.text);
+    return r.result.value;
+  };
+  for (let i = 0; i < 100 && !(await run(`location.href!=='about:blank'&&document.readyState==='complete'`)); i++) await wait(30);
+  await run('new Promise(r=>requestAnimationFrame(()=>setTimeout(r,30)))');
+  return {run, s, texts: () => run(`document.body.innerText.replace(/\\s*\\n+\\s*/g,'\\n').trim()`),
+    async key(key, code) {
+      const p = {key, code: key, windowsVirtualKeyCode: code, text: key === 'Enter' ? '\r' : undefined};
+      await s('Input.dispatchKeyEvent', {type: 'keyDown', ...p});
+      await s('Input.dispatchKeyEvent', {type: 'keyUp', ...p});
+    },
+    async click(label) {
+      const [x, y] = await run(`(()=>{const r=[...document.querySelectorAll('button')].find(b=>b.innerText===${JSON.stringify(label)}).getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]})()`);
+      for (const type of ['mousePressed', 'mouseReleased']) await s('Input.dispatchMouseEvent', {type, x, y, button: 'left', clickCount: 1});
+    },
+    async picture(file) { writeFileSync(file, Buffer.from((await s('Page.captureScreenshot')).data, 'base64')); },
+    close: () => send('Target.closeTarget', {targetId})};
+}
+
+const LAST = 'No connection. This is the last copy.';
+// page, state, the exact text shown, the buttons and what each one says to the app
+const table = [
+  ['start', {}, 'Starting', {}],
+  ['approval', {code: 'ABCD-1234'}, "This PC needs an administrator's approval\nGive this code to an administrator:\nABCD-1234\nThis page goes on by itself once it is approved.", {}],
+  ['signin-failed', {}, 'The sign-in could not be finished and was ended. Sign in again.\nSign in again', {'Sign in again': 'sign_in'}],
+  ['no-bluetooth', {code: 'off'}, 'Bluetooth is off. Turn it on to sign in with your phone.\nOpen Bluetooth settings', {'Open Bluetooth settings': 'bluetooth_settings'}],
+  ['no-bluetooth', {code: 'none'}, 'Phone sign-in is not available on this PC right now. Ask your administrator.', {}],
+  ['offline', {}, 'No connection. Trying again by itself.', {}],
+  ['offline', {items: {inbox: [{title: 'Leave: two days', detail: 'Yesterday'}, '<img src=x onerror=said.push(1)>', 7, null], tasks: ['Call back']}},
+    `${LAST} Deciding needs a connection.\nLeave: two days\nYesterday\n<img src=x onerror=said.push(1)>\n${LAST} Changing a task needs a connection.\nCall back`, {}],
+  ['offline', {items: {inbox: [], tasks: ['Call back']}}, `${LAST} Changing a task needs a connection.\nCall back`, {}],
+  ['too-old', {}, 'This version is too old. Update it to go on.\nUpdate now', {'Update now': 'update_now'}],
+  ['too-old', {code: 'failed'}, 'This version is too old. Update it to go on.\nIt did not work. Nothing was changed.\nTry again', {'Try again': 'retry'}],
+  ['not-set-up', {}, 'This program is not set up on this PC. Ask your administrator.\nClose', {Close: 'close'}],
+  ['support-ask', {name: 'A. Person'}, 'Support wants to see your screen\nA. Person asks to see this window. Nothing is shown unless you allow it. You can end it at any time.\nAllow\nDecline', {Allow: 'allow', Decline: 'decline'}],
+  ['support-bar', {name: 'A. Person'}, 'Support (A. Person) is seeing this window.\nEnd now', {'End now': 'end_support'}],
+  ['unsaved', {app: ['Document', 'Sheet']}, 'You have unsaved work in Document, Sheet. If you close now, it will be lost.\nKeep working\nClose anyway', {'Keep working': 'keep_working', 'Close anyway': 'close_anyway'}],
+];
+
+test('every situation shows the agreed text, and each button says its own word', async () => {
+  for (const [name, state, text, buttons] of table) {
+    const p = await open(name, state, name === 'support-bar' ? {height: 44} : {});
+    assert.equal(await p.texts(), text, name);
+    assert.deepEqual(await p.run(`[...document.querySelectorAll('button')].filter(b=>b.offsetParent).map(b=>b.innerText)`), Object.keys(buttons), name);
+    for (const [label, word] of Object.entries(buttons)) {
+      await p.run(`said.length=0;tell(wcPage.state())`);
+      await p.run(`[...document.querySelectorAll('button')].forEach(b=>b.click())`);
+      assert.deepEqual(await p.run('said'), [], `${name}: a script's click must not count`);
+      await p.click(label);
+      await p.click(label);
+      assert.deepEqual(await p.run('said'), [word], `${name}: one press, one word`);
+    }
+    if (process.env.PICTURES) await p.picture(join(process.env.PICTURES, `${name}-${state.code || (state.items ? 'items' : 'plain')}.png`));
+    await p.close();
+  }
+});
+
+test('nothing sticks out, light and dark, on a small and a large screen', async () => {
+  const long = 'A very long name '.repeat(6);
+  for (const [name, state] of table) for (const size of [{width: 1024, height: 700}, {width: 2560, height: 1440, dark: true}]) {
+    const p = await open(name, {...state, ...(state.name && {name: long})}, name === 'support-bar' ? {...size, height: 44} : size);
+    const box = await p.run(`(()=>{const d=document.documentElement;return {w:d.scrollWidth-d.clientWidth,h:d.scrollHeight-d.clientHeight}})()`);
+    assert.ok(box.w <= 0, `${name} is ${box.w} px too wide`);
+    if (name !== 'offline') assert.ok(box.h <= 0, `${name} is ${box.h} px too high at ${size.width}`);
+    if (process.env.PICTURES && size.dark) await p.picture(join(process.env.PICTURES, `${name}-dark.png`));
+    await p.close();
+  }
+});
+
+test('the keyboard: Enter on the safe choice; an unasked Enter never allows support', async () => {
+  const unsaved = await open('unsaved', {app: 'Document'});
+  await unsaved.key('Enter', 13);
+  assert.deepEqual(await unsaved.run('said'), ['keep_working']);
+  await unsaved.close();
+  const again = await open('unsaved', {app: 'Document'});
+  await again.key('Escape', 27);
+  assert.deepEqual(await again.run('said'), ['keep_working']);
+  await again.close();
+  const ask = await open('support-ask', {name: 'A'});
+  await ask.key('Enter', 13);
+  assert.deepEqual(await ask.run('said'), []);
+  await ask.key('Tab', 9);
+  await ask.key('Enter', 13);
+  assert.deepEqual(await ask.run('said'), ['allow']);
+  await ask.close();
+});
+
+test('a new state changes the page: the update runs, fails and can be tried again', async () => {
+  const p = await open('too-old', {});
+  await p.run(`tell({code:'working'})`);
+  await wait(50);
+  await p.click('Update now');
+  assert.deepEqual(await p.run('said'), []);
+  await p.run(`tell({code:'failed'})`);
+  await wait(50);
+  await p.click('Try again');
+  assert.deepEqual(await p.run('said'), ['retry']);
+  await p.close();
+});
+
+test('the start page says after 8 seconds that it waits for the network', async () => {
+  const p = await open('start', {});
+  await wait(6500);
+  assert.equal(await p.texts(), 'Starting');
+  await wait(2500);
+  assert.equal(await p.texts(), 'Waiting for the network');
+  await p.close();
+});
+
+test('nothing from outside, and no error in any page', () => {
+  const own = readdirSync(pages).filter((n) => /\.(html|css|js|svg)$/.test(n));
+  for (const n of own.filter((n) => n.endsWith('.html'))) {
+    const s = readFileSync(join(pages, n), 'utf8');
+    assert.match(s, /http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'"/, n);
+    assert.doesNotMatch(s, /https?:|<script>|<style|style="|\son\w+=/, n);
+  }
+  assert.deepEqual([...new Set(asked)].filter((u) => !own.includes(u.slice(1)) && u !== '/favicon.ico'), []);
+  assert.deepEqual(problems.filter((p) => !/favicon|404/.test(p)), []);
+  const brand = fileURLToPath(new URL('../../../../../branding/unformat/logo.svg', import.meta.url));
+  assert.equal(readFileSync(join(pages, 'logo.svg'), 'utf8'), readFileSync(brand, 'utf8'));
+});

@@ -1,0 +1,116 @@
+# The whole way on a real Windows, with a stand-in app: install without administrator rights, update, go back, autostart,
+# removal. It writes to the Start menu, the autostart and Windows' list of installed apps, so it runs on GitHub's
+# throw-away Windows only. Written with AI assistance (Claude).
+$ErrorActionPreference = 'Stop'
+if ($env:GITHUB_ACTIONS -ne 'true') { throw 'only on a throw-away build machine' }
+$update = Split-Path $PSScriptRoot
+$work = New-Item -ItemType Directory "$env:RUNNER_TEMP\wc-e2e"
+$product = 'wc-e2e-test'; $name = 'WC end-to-end test'
+$root = "$env:LOCALAPPDATA\Programs\$product"
+$entry = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$product"
+$run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+$link = "$([Environment]::GetFolderPath('Programs'))\$name.lnk"
+function Check($what, $ok) { if (-not $ok) { throw "FAILED: $what" }; "ok: $what" }
+function Await($what, [scriptblock]$is, $seconds = 60) {
+  for ($end = (Get-Date).AddSeconds($seconds); (Get-Date) -lt $end; Start-Sleep -Milliseconds 300) { if (& $is) { return "ok: $what" } }
+  Get-ChildItem $root -ErrorAction SilentlyContinue | Out-String | Write-Host
+  Get-Content "$root\update.log", "$root\current.json", "$root\data\starts.txt" -ErrorAction SilentlyContinue | Write-Host
+  throw "FAILED: $what"
+}
+function Pointer { try { Get-Content "$root\current.json" -Raw | ConvertFrom-Json } catch { $null } }
+function Apps { @(Get-Process wc -ErrorAction SilentlyContinue | Where-Object Path -like "$root\versions\*") }
+function Starts { @(Get-Content "$root\data\starts.txt" -ErrorAction SilentlyContinue) }
+function Updater($version, $word) {   # the updater has no console window: its answer comes through a file
+  $p = Start-Process "$root\versions\$version\update.exe" $word -RedirectStandardOutput "$work\answer.json" -PassThru
+  $null = $p.Handle; if (-not $p.WaitForExit(60000)) { throw "update.exe $word does not end" }   # -Wait would wait for the app too
+  $script:answer = Get-Content "$work\answer.json" -Raw | ConvertFrom-Json
+  "update.exe $word -> $($p.ExitCode) $($answer | ConvertTo-Json -Compress)"
+}
+
+Push-Location $update
+$env:CGO_ENABLED = '0'
+foreach ($n in 'testserver', 'pack') { go build -o "$work\$n.exe" "./cmd/$n"; if ($LASTEXITCODE) { throw $n } }
+go build -trimpath -ldflags '-s -w -H=windowsgui' -o "$work\update.exe" ./cmd/update; if ($LASTEXITCODE) { throw 'update' }
+go build -tags standin -ldflags '-H=windowsgui' -o "$work\node.exe" ./cmd/standin; if ($LASTEXITCODE) { throw 'node' }
+foreach ($n in 'app', 'bad') {
+  New-Item -ItemType Directory "$work\$n" | Out-Null
+  go build -ldflags '-H=windowsgui' -o "$work\$n\wc.exe" ./cmd/standin; if ($LASTEXITCODE) { throw 'standin' }
+  foreach ($f in 'wc.dll', 'libcef.dll') { [IO.File]::WriteAllBytes("$work\$n\$f", [byte[]]::new(200KB)) }
+}
+[IO.File]::AppendAllText("$work\bad\wc.exe", 'crash')
+Pop-Location
+
+$pub = New-Item -ItemType Directory "$work\pub"
+$server = Start-Process "$work\testserver.exe" $pub, "$work\server.cer", 18443 -PassThru
+Await 'the server is there' { Test-Path "$work\server.cer" } | Out-Host
+Import-Certificate "$work\server.cer" -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+$public = (& "$work\pack.exe" keygen --out "$work\keys") -replace '.*"([^"]+)"$', '$1'
+@{ product = $product; name = $name; publisher = 'Test'; update_url = 'https://localhost:18443/updates.list'; update_key = $public
+  desk = 'https://erp.example.com/app'; approval_url = 'https://erp.example.com/api/method/x.y'; hosts = @('erp.example.com:443=100.64.0.1:443') } |
+  ConvertTo-Json | Set-Content "$work\config.json"
+function Release($version, $app = 'app', $more = @()) {
+  & "$work\pack.exe" build --app "$work\$app" --pages "$update\..\app\pages" --node "$work\node.exe" --node-tags standin --update "$work\update.exe" --config "$work\config.json" --version $version --icons "$update\..\..\..\branding\unformat" --out $pub
+  if ($LASTEXITCODE) { throw 'build' }
+  & "$work\pack.exe" sign --package "$pub\wc-$version.zip" --key "$work\keys\wc-update.pem" --out $pub @more
+  if ($LASTEXITCODE) { throw 'sign' }
+}
+try {
+  Release '1.0.0'
+  $setup = "$pub\setup-1.0.0.exe"
+  $info = (Get-Item $setup).VersionInfo
+  Check 'the setup file has its name and version' ($info.ProductName -eq $name -and $info.FileVersion -eq '1.0.0')
+  Add-Type -AssemblyName System.Drawing
+  Check 'the setup file has the icon' ([Drawing.Icon]::ExtractAssociatedIcon($setup).Width -gt 0)
+
+  runas /machine:amd64 /trustlevel:0x20000 "`"$setup`" --quiet"   # an ordinary user's rights
+  Await 'installed and started' { (Apps).Count -eq 1 -and (Starts).Count -eq 1 }
+  Check "it runs without administrator rights ($(@(Starts)[0]))" (@(Starts)[0] -eq '1.0.0 [a user]')
+  Await 'the entry in the list of installed apps' { (Get-ItemProperty $entry -ErrorAction SilentlyContinue).DisplayVersion -eq '1.0.0' }
+  $e = Get-ItemProperty $entry
+  Check 'its name, place and removal' ($e.DisplayName -eq $name -and $e.InstallLocation -eq $root -and $e.UninstallString -eq "`"$root\wc.exe`" --remove")
+  Check 'the autostart' ((Get-ItemProperty $run).$product -eq "`"$root\wc.exe`" --autostart")
+  $lnk = (New-Object -ComObject WScript.Shell).CreateShortcut($link)
+  Check 'the Start menu entry' ((Test-Path $link) -and $lnk.TargetPath -eq "$root\wc.exe")
+  $folder = (New-Object -ComObject Shell.Application).Namespace((Split-Path $link))
+  Check "the entry carries the app's Windows id" ($folder.ParseName((Split-Path $link -Leaf)).ExtendedProperty('System.AppUserModel.ID') -eq $product)
+
+  Updater '1.0.0' 'check'; Check 'nothing new' ($answer.result -eq 'none')
+  Release '1.1.0'
+  Updater '1.0.0' 'check'; Check 'the update is ready' ($answer.result -eq 'ready' -and $answer.version -eq '1.1.0')
+  Check 'the app still runs' ((Apps).Count -eq 1)
+  Updater '1.0.0' 'apply'
+  Await 'the new version runs, the old one is kept' { $p = Pointer; $p.current -eq '1.1.0' -and $p.previous -eq '1.0.0' -and @(Starts)[-1] -like '1.1.0*' -and (Apps).Count -eq 1 }
+  Await 'it came up: no longer on trial' { -not (Pointer).trial }
+  Check 'the list of installed apps follows' ((Get-ItemProperty $entry).DisplayVersion -eq '1.1.0')
+
+  Release '1.2.0' 'bad'
+  Updater '1.1.0' 'check'
+  Updater '1.1.0' 'apply'
+  Await 'after two starts that failed the previous version is back' { (Pointer).current -eq '1.1.0' -and @(Starts)[-1] -like '1.1.0*' -and (Apps).Count -eq 1 }
+  Check 'exactly two tries' (@(Starts | Where-Object { $_ -like '1.2.0*' }).Count -eq 2)
+  Updater '1.1.0' 'check'; Check 'it is not offered again' ($answer.result -eq 'none')
+
+  Add-Content "$pub\updates.list" ' '
+  Updater '1.1.0' 'check'; Check 'a changed list is refused' ($answer.code -eq 'list_signature')
+
+  Release '1.3.0' 'app' @('--too-old-after', '2020-01-31')
+  Updater '1.1.0' 'check'
+  Check 'too-old.json names the day' ((Get-Content "$root\too-old.json" -Raw | ConvertFrom-Json).after -eq '2020-01-31')
+  Apps | Stop-Process -Force
+  Await 'the app has ended' { (Apps).Count -eq 0 }
+  cmd /c (Get-ItemProperty $run).$product      # what Windows does after the sign-in
+  Await 'the autostart finishes the update' { @(Starts)[-1] -like '1.3.0*--autostart' -and (Pointer).previous -eq '1.1.0' }
+  Await 'only two versions are kept' { Updater '1.3.0' 'check' | Out-Null; @(Get-ChildItem "$root\versions").Count -eq 2 }
+
+  (Start-Process $setup '--quiet' -PassThru).WaitForExit(60000) | Out-Null
+  Start-Sleep 3
+  Check 'an old setup file changes nothing' ((Pointer).current -eq '1.3.0')
+
+  cmd /c (Get-ItemProperty $entry).UninstallString
+  Await 'the folder is gone' { -not (Test-Path $root) }
+  Await 'the entry is gone' { -not (Test-Path $entry) }
+  Check 'the autostart is gone' (-not (Get-ItemProperty $run).$product)
+  Check 'the Start menu entry is gone' (-not (Test-Path $link))
+  Await 'the remover deleted itself' { -not (Test-Path "$env:TEMP\wc-remove-*") } 90
+  'everything passed'
+} finally { Stop-Process $server.Id -ErrorAction SilentlyContinue }
