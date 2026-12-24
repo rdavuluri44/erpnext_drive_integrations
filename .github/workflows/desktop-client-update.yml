@@ -1,0 +1,42 @@
+name: Windows client, install and update
+# P198: installs, updates and removes a stand-in app on GitHub's throw-away Windows, and checks the local pages in a
+# browser. Read-only, nothing private: the test's key is made new in each run.
+on:
+  push:
+    branches: ['p198/**', main]
+    paths: &paths ['integrations/desktop-client/update/**', 'integrations/desktop-client/app/pages/**', '.github/workflows/desktop-client-update.yml']
+  pull_request:
+    paths: *paths
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  update:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Go, the version of go.mod, checksum checked
+        shell: pwsh
+        run: |
+          $sum = 'd32fac0b088b92c35df5c230fd5e8a71f3b68c5196c5c53dd349cbcb989e1847'
+          Invoke-WebRequest https://go.dev/dl/go1.27.5.windows-amd64.zip -OutFile "$env:RUNNER_TEMP\go.zip"
+          if ((Get-FileHash "$env:RUNNER_TEMP\go.zip").Hash -ne $sum) { throw 'checksum' }
+          Expand-Archive "$env:RUNNER_TEMP\go.zip" "$env:RUNNER_TEMP\sdk"
+          "$env:RUNNER_TEMP\sdk\go\bin" >> $env:GITHUB_PATH
+      - name: Tests, power cuts included
+        shell: pwsh
+        working-directory: integrations/desktop-client/update
+        run: |
+          go vet ./...; if ($LASTEXITCODE) { exit 1 }
+          go test -count=1 ./...
+      - name: The pages in a browser
+        run: node --test integrations/desktop-client/app/pages/tests/pages.test.mjs
+      - name: Install, update, go back and remove on a real Windows
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: integrations/desktop-client/update/tests/e2e.ps1
