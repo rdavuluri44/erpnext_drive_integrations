@@ -253,6 +253,7 @@ func (a *app) serve(stdin io.Reader, ok checks) error {
 		return errState
 	}
 	out := openOutbox(store, hostname(), desk, erpPoster(hosts, n.dial))
+	defer out.save()
 	ls := newLocalSend(cert, n.dial, func(name string, data []byte) (string, error) { return saveDownload(in.DownloadsDir, name, data) }, out.add)
 
 	proxyLn, err := net.Listen("tcp", "127.0.0.1:0")
@@ -296,6 +297,8 @@ func (a *app) serve(stdin io.Reader, ok checks) error {
 			out.tick()
 			select {
 			case <-ctx.Done():
+			case <-out.soon:
+				out.save() // first: the ERP may take its time
 			case <-time.After(2 * time.Second):
 			}
 		}

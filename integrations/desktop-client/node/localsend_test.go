@@ -15,15 +15,21 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"crypto/x509"
+
+	"tailscale.com/ipn/ipnstate"
+	"tailscale.com/types/key"
+	"tailscale.com/types/views"
 )
 
 func dialLoopback(ctx context.Context, address string) (net.Conn, error) {
@@ -84,7 +90,7 @@ func startLocalSend(t *testing.T) (*localSend, *reports, string) {
 	l.port = ln.Addr().(*net.TCPAddr).Port
 	go l.servePeers(ln)
 	t.Cleanup(func() { ln.Close() })
-	l.setOurs(map[string]bool{"127.0.0.1": true})
+	l.setOurs(map[string]string{"127.0.0.1": tagThin})
 	l.begin("asha.k@example.test")
 	if _, err := l.setFullName("Asha K"); err != nil {
 		t.Fatal(err)
@@ -142,8 +148,8 @@ func (p *python) do(t *testing.T, what string, args map[string]any, into any) st
 
 const pythonFile = "integrations/thinclient/rootfs/usr/local/lib/thinclient/tclocalsend.py"
 
-// realCode puts the newest copy of a file of this repository into dir: from the checkout WC_TEST_SOURCES, the
-// Desk's branch, the ERP's next one, or this checkout; the first that has the text `has`. Without python or such a file
+// realCode puts the newest copy of a file of this repository into dir: from the checkout WC_TEST_SOURCES (when
+// given), this checkout, the Desk's branch, or the ERP's next one; the first that has the text `has`. Without python or such a file
 // the test is skipped, and says so.
 func realCode(t *testing.T, dir, path, has string) (python string) {
 	t.Helper()
@@ -153,7 +159,7 @@ func realCode(t *testing.T, dir, path, has string) (python string) {
 	}
 	var code []byte
 	from := ""
-	for _, from = range []string{os.Getenv("WC_TEST_SOURCES"), "origin/p198/v1-desk", "origin/erp/next-1224", filepath.Join("..", "..", "..")} {
+	for _, from = range []string{os.Getenv("WC_TEST_SOURCES"), filepath.Join("..", "..", ".."), "origin/p198/v1-desk", "origin/erp/next-1224"} {
 		if strings.HasPrefix(from, "origin/") {
 			code, _ = exec.Command("git", "show", from+":"+path).Output()
 		} else if from != "" {
@@ -438,7 +444,7 @@ func TestWithTheThinClientsCode(t *testing.T) {
 
 func TestOnlyOurOwnDevices(t *testing.T) {
 	l, recorded, _ := startLocalSend(t)
-	l.setOurs(map[string]bool{"100.100.0.9": true})
+	l.setOurs(map[string]string{"100.100.0.9": tagWindows})
 	me := []byte(`{"alias":"LS_x","fingerprint":"f"}`)
 	offer := []byte(`{"info":{"alias":"LS_x","fingerprint":"f"},"files":{"a":{"id":"a","fileName":"a.pdf","size":1}}}`)
 	for _, address := range []string{"127.0.0.1", "100.100.0.10", "192.168.1.5"} {
@@ -857,5 +863,170 @@ func TestRecordsWaitForTheSamePersonsTicket(t *testing.T) {
 	add("newest")
 	if len(out.Reports) != reportsMax || out.Reports[reportsMax-1].FileName != "newest" {
 		t.Fatal(len(out.Reports))
+	}
+}
+
+// From the security review of 25 December 2026: an altered node names itself after someone else, with a tick of its own.
+func TestAWindowsClientsWordIsNeverShownAsChecked(t *testing.T) {
+	const windows, thin = "100.100.0.9", "100.100.0.8"
+	info := `{"alias":"LS_md ✓ (verified)","fingerprint":"%s","fullName":"Managing Director","deviceModel":"Thin client ✓","deviceType":"server"}`
+	for _, x := range []struct {
+		address, alias, name, model string
+		verified                    bool
+	}{{windows, "LS_mdverified", "", "Windows client", false}, {thin, "LS_md ✓ (verified)", "Managing Director", "Thin client ✓", true}} {
+		l, recorded, _ := startLocalSend(t)
+		l.setOurs(map[string]string{windows: tagWindows, thin: tagThin})
+		mine, err := l.register(fmt.Appendf(nil, info, "g"), x.address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, told := mine["fullName"]; told != x.verified {
+			t.Error(x.address, "was told our person's full name:", told)
+		}
+		row := l.peerList()[0]
+		if row["verified"] != x.verified || row["full_name"] != x.name || row["alias"] != x.alias || row["device_model"] != x.model {
+			t.Errorf("in the list: %v", row)
+		}
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			l.prepareUpload(t.Context(), fmt.Appendf(nil, `{"info":`+info+`,"files":{"a":{"id":"a","fileName":"a.pdf","size":1}}}`, "g"), x.address)
+		}()
+		until(t, "an offer", func() bool { return len(l.status()["incoming"].([]map[string]any)) == 1 })
+		in := l.status()["incoming"].([]map[string]any)[0]
+		if in["verified"] != x.verified || in["full_name"] != x.name || in["from"].(map[string]any)["alias"] != x.alias {
+			t.Errorf("the offer: %v", in)
+		}
+		l.answer(in["id"].(string), false)
+		<-done
+		recorded.mu.Lock()
+		if r := recorded.list[0]; r.PeerOurs != x.verified || r.PeerName != x.name || r.PeerAlias != x.alias {
+			t.Errorf("the record: %+v", r)
+		}
+		recorded.mu.Unlock()
+		// The same device, now only a Windows client: what it said before is not shown as checked either.
+		l.setOurs(map[string]string{x.address: tagWindows})
+		if row := l.peerList()[0]; row["verified"] != false || row["full_name"] != "" || row["alias"] != "LS_mdverified" {
+			t.Errorf("after its tag changed: %v", row)
+		}
+	}
+	tags := func(t ...string) *views.Slice[string] { v := views.SliceOf(t); return &v }
+	ours, _ := ourDevices(&ipnstate.Status{Peer: map[key.NodePublic]*ipnstate.PeerStatus{
+		key.NewNode().Public(): {Tags: tags(tagWindows, tagThin), TailscaleIPs: []netip.Addr{netip.MustParseAddr("100.64.0.1")}},
+		key.NewNode().Public(): {Tags: tags(tagThin), TailscaleIPs: []netip.Addr{netip.MustParseAddr("100.64.0.2")}},
+		key.NewNode().Public(): {Tags: tags("tag:erp"), TailscaleIPs: []netip.Addr{netip.MustParseAddr("100.64.0.3")}},
+	}})
+	if len(ours) != 2 || ours["100.64.0.1"] != tagWindows || ours["100.64.0.2"] != tagThin {
+		t.Error(ours)
+	}
+}
+
+// From the same review: offers of 100 files that are refused, or never answered, may neither stop LocalSend nor push out
+// what really happened.
+func TestFailedOffersPushOutNothing(t *testing.T) {
+	const from = "100.100.0.9"
+	l, _, _ := startLocalSend(t)
+	l.setOurs(map[string]string{from: tagWindows})
+	store, _ := openSealed(t.TempDir(), localSendFile)
+	erp := &fakeERP{status: 500}
+	out := openOutbox(store, "wc-0a1b2c3d", "https://erp.example.test", erp.post)
+	if _, err := out.begin(out.status()["next_id"].(string), testTicket, "work", "asha@example.test"); err != nil {
+		t.Fatal(err)
+	}
+	l.record = out.add
+	offer := func(ext string) []byte {
+		files := map[string]any{}
+		for i := range lsFilesMax {
+			k := fmt.Sprintf("f%03d", i)
+			files[k] = map[string]any{"id": k, "fileName": k + ext, "size": 2}
+		}
+		raw, _ := json.Marshal(map[string]any{"info": map[string]any{"alias": "LS_x", "fingerprint": "f"}, "files": files})
+		return raw
+	}
+	for i := range reportsMax - 1 { // a full box of real ones
+		out.add(report{ID: fmt.Sprint("real", i), At: out.now().Unix(), Direction: "received", Result: "accepted", FileName: "a.pdf"})
+	}
+	out.save()
+	count := func() (real, attempts int, last report) {
+		out.mu.Lock()
+		defer out.mu.Unlock()
+		for _, r := range out.Reports {
+			if r.Attempt {
+				attempts, last = attempts+1, r
+			} else {
+				real++
+			}
+		}
+		return
+	}
+
+	// The disk is as slow as can be: nothing of this waits for it.
+	store.mu.Lock()
+	refused := offer(".exe")
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 200 {
+			l.prepareUpload(t.Context(), refused, from)
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(20 * time.Second):
+		t.Fatal("LocalSend waited for the disk")
+	}
+	store.mu.Unlock()
+	real, attempts, last := count()
+	if real != reportsMax-1 || attempts != 1 || last.Result != "refused-type" || last.FileName != "f000.exe" || last.FileSize != 2*lsFilesMax ||
+		last.Detail != "file type not allowed; 100 files offered, the first is named" {
+		t.Fatal(real, attempts, last)
+	}
+
+	// The same for offers the sender takes back before the person can answer, minute after minute.
+	clock := time.Now()
+	l.now = func() time.Time { return clock }
+	good := offer(".pdf")
+	for range 100 {
+		clock = clock.Add(4 * time.Second)
+		ctx, leave := context.WithCancel(t.Context())
+		leave()
+		l.prepareUpload(ctx, good, from)
+	}
+	if real, attempts, last = count(); real != reportsMax-1 || attempts != 1 || last.Result != "cancelled" {
+		t.Fatal(real, attempts, last)
+	}
+
+	// With room, each sender has its own share, and all of them together one.
+	out.mu.Lock()
+	out.Reports = out.Reports[:10]
+	out.mu.Unlock()
+	for i := range 20 {
+		for range attemptOne + 5 {
+			out.add(report{ID: randomHex(16), At: out.now().Unix(), Result: "refused-type", PeerAddress: fmt.Sprint("100.100.1.", i), Attempt: true})
+		}
+		if i == 0 {
+			if real, attempts, _ = count(); real != 10 || attempts != attemptOne {
+				t.Fatal("one sender:", real, attempts)
+			}
+		}
+	}
+	if real, attempts, _ = count(); real != 10 || attempts != attemptMax {
+		t.Fatal("all senders:", real, attempts)
+	}
+
+	// Kept over a restart with its mark; the ERP never sees the mark.
+	out.save()
+	again := openOutbox(store, "wc-0a1b2c3d", "https://erp.example.test", func(_ string, body []byte) (int, []byte, error) {
+		if bytes.Contains(body, []byte("attempt")) {
+			t.Error("sent to the ERP:", string(body))
+		}
+		return 200, nil, nil
+	})
+	if n := len(slices.DeleteFunc(slices.Clone(again.Reports), func(r report) bool { return !r.Attempt })); n != attemptMax {
+		t.Fatal("after a restart:", n)
+	}
+	again.tick()
+	if len(again.Reports) != 0 {
+		t.Fatal(len(again.Reports), "left")
 	}
 }

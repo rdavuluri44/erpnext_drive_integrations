@@ -79,6 +79,14 @@ func aliasFor(user string) string {
 	return "LS_" + local[:min(len(local), 40)]
 }
 
+// aliasFrom: another Windows client's LocalSend name in the only form ours have, or "LS_unknown".
+func aliasFrom(alias string) string {
+	if own := aliasFor(strings.TrimPrefix(alias, "LS_")); own != "" {
+		return own
+	}
+	return "LS_unknown"
+}
+
 func noControl(s string) string {
 	return strings.Map(func(r rune) rune {
 		if r < 0x20 || r == 0x7f {

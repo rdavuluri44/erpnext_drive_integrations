@@ -46,7 +46,7 @@ func startNode(controlURL, stateDir string) (*node, error) {
 }
 
 // devices: the addresses of our own devices, and those online now.
-func (n *node) devices(ctx context.Context) (map[string]bool, []string, error) {
+func (n *node) devices(ctx context.Context) (map[string]string, []string, error) {
 	lc, err := n.srv.LocalClient()
 	if err != nil {
 		return nil, nil, err
