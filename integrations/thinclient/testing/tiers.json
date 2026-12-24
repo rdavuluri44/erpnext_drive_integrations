@@ -42,6 +42,7 @@
         "integrations/thinclient/rootfs/etc/ssh/**",
         "integrations/thinclient/stick_manifest.py",
         "integrations/thinclient/sign_settings.py",
+        "integrations/thinclient/settings_publisher.py",
         "integrations/thinclient/release_scan.py",
         "integrations/thinclient/test_addon.py"
       ]
