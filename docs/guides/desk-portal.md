@@ -352,7 +352,8 @@ the limit, default 4 (owner, 16 December 2026), for 4 GB thin clients.
 - Editor: `integrations/onlyoffice/editor-wopi.ejs` (`onDocumentStateChange`, always on) tells Drive when changes are
   saving; `cloudFileTabKeys` sends Ctrl+PageUp / Ctrl+PageDown (Alt+PageUp / Alt+PageDown until 20 December 2026) to
   the Desk from every editor, spreadsheets too (the "Visible cells" add-on's `scripts/sheetkeys.js` no longer takes
-  them, P275), on thin clients only, and Alt+Tab from every editor (see "Alt+Tab between the Desk's applications").
+  them, P275), on thin clients only, and Ctrl+Tab from every editor (Alt+Tab until 24 December 2026; see "Ctrl+Tab
+  between the Desk's applications").
 - Messages (all `postMessage`, each side checks the other's origin and that the sender is one of its own frames):
 
 | From → to | Message | Meaning |
@@ -384,34 +385,62 @@ the limit, default 4 (owner, 16 December 2026), for 4 GB thin clients.
 changes it; a value an admin already saved stays as saved). Deploy the Desk (ERP image), Drive's script (its new file name in
 `web-with-picker.json`) and the editor's start page together; any of them alone behaves as before.
 
-## Alt+Tab between the Desk's applications (P277; owner, 20 December 2026; thin clients only)
+## Ctrl+Tab between the Desk's applications (P277, P198; thin clients only)
 
 **Why:** on a thin client the Desk is the whole screen, and the person moves between Mail, Chat, Drive, the business
 system and the other applications of the Desk bar many times a day.
 
+**Logic:** the switcher came with Alt+Tab (owner, 20 December 2026). From 24 December 2026 it is Ctrl+Tab (owner,
+P198: "yes, go" to the keys shared by the Windows client and the thin client, after "three key is clumsy /
+ctrl+tab?"): the Windows client leaves Alt+Tab to Windows, and both clients use the same keys. **Replaced:** Alt+Tab
+no longer opens the strip on a thin client. The shared keys:
+
+| Keys | Does | Since |
+| --- | --- | --- |
+| Ctrl+Tab | Switches between the Desk's applications (this section) | 24 December 2026 (Alt+Tab before) |
+| Ctrl+PageDown / Ctrl+PageUp | The next / previous tab (Drive and its files; the Web window's tabs) | 20 December 2026, unchanged |
+| Alt+PageDown / Alt+PageUp | The next / previous sheet in the spreadsheet editor (ONLYOFFICE's own; the "Visible cells" add-on's `sheetkeys.js` leaves them to it) | 20 December 2026, unchanged |
+| Alt+Home | Back to the Desk | unchanged |
+
+The editor's own use of these keys (checked 24 December 2026 in ONLYOFFICE's keyboard help for the document,
+spreadsheet and presentation editors): Ctrl+Tab and Ctrl+Shift+Tab are listed only as "switch to the next / previous
+tab" (the browser's tabs online, the file tabs of the desktop app), so taking them costs the editor nothing. Alt+Home
+is not used. Alt+PageDown / Alt+PageUp are the next / previous sheet in spreadsheets and the next / previous page (and
+the lower / upper header) in documents.
+
 | Situation | What shows | Choices |
 | --- | --- | --- |
-| Alt held, Tab pressed | A strip in the middle of the screen: each application's icon and name, most recently used first, the chosen one marked | Tab: next; Shift+Tab: back (round the ends); let go of Alt: switch to the chosen one; Escape: close without switching |
-| A quick Alt+Tab (Alt let go at once) | No strip (it shows only after 150 ms) | Swaps the two most recent applications |
+| Ctrl held, Tab pressed | A strip in the middle of the screen: each application's icon and name, most recently used first, the chosen one marked | Tab: next; Shift+Tab: back (round the ends); let go of Ctrl: switch to the chosen one; Escape: close without switching |
+| A quick Ctrl+Tab (Ctrl let go at once) | No strip (it shows only after 150 ms) | Swaps the two most recent applications |
 | From Home | The first Tab picks the most recent application | — |
-| On a PC | Nothing: the computer's own Alt+Tab | — |
+| Alt+Tab | Nothing on the Desk (no strip) | — |
+| On a PC | Nothing: the browser's own Ctrl+Tab, the computer's own Alt+Tab | — |
 
 - The list holds every application of the Desk bar that opens inside the Desk (Mail and Chat included), most recently
-  shown first; applications not used yet follow in the bar's order.
+  shown first; applications not used yet follow in the bar's order. The Calculator is always in it, after them until
+  it is first used (see "The Desk bar's clock, volume and calculator").
 - **Web** (P219's window) is in the list while its window is open (`/web/status` `open`). Choosing it shows the window
-  as the bar's "Web" button does (`POST /web/show {top}`, the same code). Alt+Tab pressed in the Web window: the thin
-  client hides the window, gives the Desk the keyboard with Alt still held and raises `/web/status` `switched` by one
-  (image of 20 December 2026). The Desk notices on its next status read (at once when it gets the focus) or on the next
-  key that reaches it: Web is no longer in front, and the strip opens with Web as the most recent, so letting go of Alt
-  lands on the application before it. If Alt was let go before the Desk noticed, the strip switches by itself after 3
-  seconds or at the first mouse move without Alt; Escape there shows the Web window again.
-- An application in a frame has the keyboard, so its page passes Alt+Tab, Alt+Shift+Tab and the release of Alt to the
-  Desk: `{source:'cloud-desk-keys', type:'app-switch', key:'tab' | 'alt-up', back}` to `window.top`. Sent by Drive
-  (`integrations/drive/workspace.js`, after the Desk's "file-tabs", so thin clients only), Mail
+  as the bar's "Web" button does (`POST /web/show {top}`, the same code). Ctrl+Tab pressed in the Web window (the Web
+  extension's `keys.js`): the thin client hides the window, gives the Desk the keyboard with Ctrl still held and raises
+  `/web/status` `switched` by one (image of 20 December 2026; the key changes with the thin-client update after
+  24 December 2026). The Desk notices on its next status read (at once when it gets the focus) or on the next key that
+  reaches it: Web is no longer in front, and the strip opens with Web as the most recent, so letting go of Ctrl lands
+  on the application before it. If Ctrl was let go before the Desk noticed, the strip switches by itself after 3
+  seconds or at the first mouse move without Ctrl; Escape there shows the Web window again.
+- An application in a frame has the keyboard, so its page passes Ctrl+Tab, Ctrl+Shift+Tab and the release of Ctrl to
+  the Desk: `{source:'cloud-desk-keys', type:'app-switch', key:'ctrl-tab' | 'ctrl-up', back}` to `window.top`. Sent by
+  Drive (`integrations/drive/workspace.js`, after the Desk's "file-tabs", so thin clients only), Mail
   (`overlay/components/cloud-session-guard.tsx`), Chat (`web-module/index.js`), Documents (`cloud_session/session.js`),
-  the business system (`public/session.js`) and the editor (`editor-wopi.ejs`, every editor; the release of Alt is kept
-  from ONLYOFFICE so its key tips do not come up). The Desk takes it only from a window inside one of its own frames.
-  Once the strip shows it takes the keyboard, so the next keys reach the Desk itself.
+  the business system (`public/session.js`) and the editor (`editor-wopi.ejs`, every editor; the release of Ctrl after
+  a Ctrl+Tab is kept from ONLYOFFICE). The Desk takes it only from a window inside one of its own frames; the older
+  `key:'tab' | 'alt-up'` (Alt+Tab, sent by pages not yet updated) is ignored. Once the strip shows it takes the
+  keyboard, so the next keys reach the Desk itself.
+- **How it reaches people:** the Desk page and the business system's script with the ERP release (the script's address
+  carries `?v=20261224-p198`); Drive's script (`workspace-20261224-erp.js`), Mail, Chat, Documents and the editor with
+  their own releases; the Web window with the thin-client update. Until an application's release is out, Ctrl+Tab
+  pressed inside it does nothing; it works from the Desk bar and the other applications.
+- **Needs a real thin client to test:** Chromium in the Desk's kiosk (full screen) hands Ctrl+Tab to the page before
+  using it itself, as it does Ctrl+PageDown; in the Web window (`--app`) it keeps no key.
 - Code: `www/place_holder.html`, the model `appSwitchModel()` (between `P277-SWITCH-BEGIN` and `-END`) and its glue
   (`stepSwitch`, `finishSwitch`, `#ph-switcher`), run only when `thinClient` is set. Tests:
   `tests/test_desk_app_switch.py`. No setting.
@@ -446,10 +475,13 @@ Before the person's icon, from the left: the calculator, the speaker, the date a
 | A thin client (its extension set `window.thinclientInfo`) | Calculator icon, speaker icon, and two lines: "Thu, 14:05" over "12-Dec-26" (the PC's own time, painted again at every new minute) | Click any of them |
 | A PC, or a thin client whose image does not hand over `thinclientInfo` | Nothing new | — |
 | A thin client without a sound card, or an older image without the volume service | No speaker icon | — |
-| Click on the date and time | A small calendar of this month, titled with the full month and year ("December 2026"), weeks from Monday (day letters M T W T F S S), today marked | Read it; a click anywhere else closes it |
+| Click on the date and time | A small calendar of this month, titled with the full month and year between two arrows ("‹ December 2026 ›"), weeks from Monday (day letters M T W T F S S), today marked; the calendar has the keyboard | Read it; ‹ or ›, or ← / →: the month before / after; Esc, a click anywhere else or on the clock again closes it |
+| Another month than today's | That month, no day marked (today is marked only in its own month) | ‹ › ← → again; opening it again shows this month |
 | Click on the speaker | A slider 0 to 100 and the number | Move it: the level applies at once; at 0 the icon shows muted |
 | Click on the calculator | Its window over the application in front | Type or click; a click on the result (or Ctrl+C) copies it; × closes it; a click on the icon while it is in front puts it behind |
-| Alt+Tab while the Calculator is open | "Calculator" in the strip with the applications | Choose it or another application; choosing another puts the Calculator behind |
+| Ctrl+Tab, the Calculator never opened yet | "Calculator" in the strip, after the other applications | Choose it: it opens, in front |
+| Ctrl+Tab, the Calculator open or closed with × | "Calculator" in the strip with the applications | Choose it or another application; choosing another puts the Calculator behind |
+| Calculator closed with × | It stays in the Ctrl+Tab strip; its numbers are cleared | — |
 | Division by 0 | "Cannot divide by 0" in the calculator | Any digit or C starts again |
 | A result too large to show (beyond what a number holds, about 1.8 × 10^308) | "Too large" in the calculator | Any digit or C starts again |
 
@@ -464,19 +496,29 @@ Before the person's icon, from the left: the calculator, the speaker, the date a
   (200 + 10 % = 220) and of one with × and ÷ (50 × 10 % = 5), = again repeats the last step, C clears, CE clears the
   entry, ⌫ takes the last digit. Keys: digits, `.` or `,`, `+ - * x /`, `%`, Enter or `=`, Backspace, Escape (C),
   Delete (CE). Up to 16 digits; results to 12 significant digits. Its window can be moved by its top strip. It is the
-  Desk's own window (a `<dialog>` in the page), not a second browser window: the Desk's Alt+Tab (P277) lists it beside
-  the applications and the Web window, and while it shows, the Web window steps back as it does for the Desk's other
-  pop-ups. Closing it clears it.
+  Desk's own window (a `<dialog>` in the page), not a second browser window: the Desk's Ctrl+Tab (P277, P198) lists it
+  beside the applications and the Web window, and while it shows, the Web window steps back as it does for the Desk's
+  other pop-ups. Closing it clears it. It is always in the Ctrl+Tab strip once the tray shows, after the other
+  applications until it is first used, also before it was ever opened and after it was closed with × (owner,
+  24 December 2026: "i asked calculator included in alt+tab rotation", then "go, both"; **replaced:** until then it
+  joined only once opened from the Desk bar and left when closed with ×).
+- **The calendar** opens on this month each time, with the keyboard (so ← and → work at once). ‹ and › on either side
+  of the month name, and ← / →, go to the month before / after (owner, 24 December 2026: "give arrows on either side to
+  the months and let users change months to view", "let arrow keys work when calendar is highlighted", then "go,
+  both"); today is marked only in its own month. The arrows' names for screen readers are "Previous month" and "Next
+  month"; they have no tooltip. Esc closes it and gives the keyboard back to the clock. Read only: no day can be
+  chosen.
 - **The speaker:** the page posts `{type:'thinclient-volume-ask', id, level?}` to itself; the thin client's consent
   extension (`content.js`) passes it to its background, which answers the Desk's origin only, through its helper and
   `thinclient-sound` (see `docs/guides/thin-clients.md`, section 23), and posts back `{type:'thinclient-volume', id, ok,
   available, level}`. The level is kept on the PC across restarts; a desk keeps its own.
 - **The time** is the PC's own (the browser's local time zone is the PC's). The formats are fixed (the owner's), not the
   browser's language.
-- Code: `www/place_holder.html`: `#ph-tray`, `#ph-vol-menu`, `#ph-cal`, `dialog#ph-calc`; the model `trayModel()`
-  (between `TRAY-MODEL-BEGIN` and `-END`: `clock`, `month`, `speaker`, `calc`, `key`) and its glue at the end of the
-  script, run only when `thinClient` is set; the switcher's `calcForSwitch` (`ids`, `front`, `nameOf`, `iconOf`,
-  `finishSwitch`); `webForSwitch.hide`. No setting. Tests: `tests/test_desk_tray.py`, `tests/test_desk_app_switch.py`.
+- Code: `www/place_holder.html`: `#ph-tray`, `#ph-vol-menu`, `#ph-cal` (`#ph-cal-prev`, `#ph-cal-month`,
+  `#ph-cal-next`; `paintCal`, `calMove`), `dialog#ph-calc`; the model `trayModel()`
+  (between `TRAY-MODEL-BEGIN` and `-END`: `clock`, `month(d, shift)`, `speaker`, `calc`, `key`) and its glue at the end of the
+  script, run only when `thinClient` is set; the switcher's `calcForSwitch` (`listed`, `front`, `show`, `hide`; `ids`,
+  `nameOf`, `iconOf`, `finishSwitch`); `webForSwitch.hide`. No setting. Tests: `tests/test_desk_tray.py`, `tests/test_desk_app_switch.py`.
 - Reaches people with an ERP release (the page) and the thin-client image that carries `thinclient-sound` and the
   extension's volume messages; with an older image the clock and the calculator show and the speaker does not.
 

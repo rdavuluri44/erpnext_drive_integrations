@@ -196,10 +196,12 @@ div {
            editor, spreadsheets too, where the tab switch wins over ONLYOFFICE's own Ctrl+PageUp / Ctrl+PageDown
            between sheets (Alt+PageUp / Alt+PageDown switch sheets there, ONLYOFFICE's own): the keys are taken before
            ONLYOFFICE sees them and the page around (window.top) is told
-           {source: 'cloud-editor-keys', type: 'file-tab', step: -1 | 1}. In every editor, Alt+Tab and
-           Alt+Shift+Tab go to the Desk's application switcher, with the release of Alt that follows:
-           {source: 'cloud-desk-keys', type: 'app-switch', key: 'tab' | 'alt-up', back}; that release is kept from
-           ONLYOFFICE so its key tips do not come up. Outside the Desk on a thin client nothing listens to them.
+           {source: 'cloud-editor-keys', type: 'file-tab', step: -1 | 1}. In every editor, Ctrl+Tab and
+           Ctrl+Shift+Tab go to the Desk's application switcher, with the release of Ctrl that follows:
+           {source: 'cloud-desk-keys', type: 'app-switch', key: 'ctrl-tab' | 'ctrl-up', back} (P198, 24 December
+           2026: Ctrl+Tab replaces Alt+Tab, the same keys as the Windows client; ONLYOFFICE's own Ctrl+Tab is only the
+           browser's next tab, so the editor loses nothing; Alt+PageUp / Alt+PageDown stay ONLYOFFICE's). That release
+           is kept from ONLYOFFICE. Outside the Desk on a thin client nothing listens to them.
            Ctrl+PageUp / Ctrl+PageDown are taken only on a thin client (the Desk keeps tabs there): Drive's page says so
            ({source: 'cloud-desk-tabs', on: true} from window.parent, once the Desk told Drive "file-tabs"); on a PC
            they stay ONLYOFFICE's (and the browser's), as before. */
@@ -220,11 +222,11 @@ div {
                 var swallow = false;
                 var tell = function (data) { try { w.top.postMessage(data, '*'); } catch (x) {} };
                 w.addEventListener('keydown', function (e) {
-                    if (e.key === 'Tab' && e.altKey && !e.ctrlKey && !e.metaKey) {
+                    if (e.key === 'Tab' && e.ctrlKey && !e.altKey && !e.metaKey) {
                         e.preventDefault();
                         e.stopImmediatePropagation();
                         swallow = true;
-                        tell({ source: 'cloud-desk-keys', type: 'app-switch', key: 'tab', back: e.shiftKey });
+                        tell({ source: 'cloud-desk-keys', type: 'app-switch', key: 'ctrl-tab', back: e.shiftKey });
                         return;
                     }
                     if (!cloudDeskTabs || !e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || (e.key !== 'PageUp' && e.key !== 'PageDown')) return;
@@ -234,11 +236,11 @@ div {
                     tell({ source: 'cloud-editor-keys', type: 'file-tab', step: e.key === 'PageUp' ? -1 : 1 });
                 }, true);
                 w.addEventListener('keyup', function (e) {
-                    if (swallow && (e.key === 'Alt' || e.keyCode === 18)) {
+                    if (swallow && (e.key === 'Control' || e.keyCode === 17)) {
                         e.preventDefault();
                         e.stopImmediatePropagation();
                         swallow = false;
-                        tell({ source: 'cloud-desk-keys', type: 'app-switch', key: 'alt-up' });
+                        tell({ source: 'cloud-desk-keys', type: 'app-switch', key: 'ctrl-up' });
                     }
                 }, true);
             }, 250);

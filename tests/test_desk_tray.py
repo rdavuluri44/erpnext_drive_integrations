@@ -50,6 +50,22 @@ class ClockAndCalendar(unittest.TestCase):
         self.assertEqual(out['today'], 22)
         self.assertEqual(sum(1 for w in out['weeks'] for d in w if d), 31)
 
+    def test_months_before_and_after_today_marked_only_in_its_own_month(self):
+        # owner, 24 December 2026: arrows to the months before and after; today only in its own month
+        out = node("const T=trayModel(),d=new Date(2026,11,22,10,0);console.log(JSON.stringify("
+                   "[-1,1,2,-12,0].map(s=>T.month(d,s))));")
+        self.assertEqual([m['title'] for m in out], ['November 2026', 'January 2027', 'February 2027', 'December 2025',
+                                                     'December 2026'])
+        self.assertEqual([m['today'] for m in out], [0, 0, 0, 0, 22])
+        self.assertEqual(out[0]['weeks'][0], [0, 0, 0, 0, 0, 0, 1], '1 November 2026 is a Sunday')
+        self.assertEqual(out[1]['weeks'][0], [0, 0, 0, 0, 1, 2, 3], '1 January 2027 is a Friday')
+        self.assertEqual(max(x for w in out[2]['weeks'] for x in w), 28)
+
+    def test_a_shift_from_the_31st_lands_on_the_right_month(self):
+        out = node("const T=trayModel();console.log(JSON.stringify([T.month(new Date(2027,0,31),1).title,"
+                   "T.month(new Date(2026,2,31),-1).title,T.month(new Date(2026,2,31)).today]));")
+        self.assertEqual(out, ['February 2027', 'February 2026', 31])
+
     def test_february_of_a_leap_year(self):
         out = node("const T=trayModel();console.log(JSON.stringify(T.month(new Date(2028,1,29))));")
         self.assertEqual(max(d for w in out['weeks'] for d in w), 29)
@@ -57,7 +73,36 @@ class ClockAndCalendar(unittest.TestCase):
     def test_glue_paints_every_minute_and_opens_this_month(self):
         self.assertIn('minute=setTimeout(paintClock,60000-Date.now()%60000+50);', GLUE)
         self.assertIn("td.setAttribute('aria-current','date')", GLUE)
+        self.assertIn("if(n===m.today)td.setAttribute('aria-current','date');", GLUE)
+        # opening shows this month again and gives the calendar the keyboard (24 December 2026)
+        self.assertIn("$('ph-clock').addEventListener('click',()=>{if(cal.hidden)return;calAt=0;paintCal();place(cal,$('ph-clock'));cal.focus({preventScroll:true});});", GLUE)
+        self.assertIn("const m=T.month(new Date(),calAt)", GLUE)
         self.assertIn("['ph-vol','ph-vol-menu'],['ph-clock','ph-cal']]", SCRIPT, 'one popover at a time; a click outside closes')
+
+
+class CalendarArrows(unittest.TestCase):
+    """Owner, 24 December 2026: "give arrows on either side to the months and let users change months to view", "let
+    arrow keys work when calendar is highlighted"; agreed table: title "‹ December 2026 ›", the calendar gets the
+    keyboard, ‹ › ← → the month before / after, Esc closes."""
+
+    def test_the_arrows_on_either_side_of_the_month(self):
+        self.assertIn('<p id="ph-cal-title"><button id="ph-cal-prev" type="button" aria-label="Previous month">‹</button>'
+                      '<span id="ph-cal-month"></span><button id="ph-cal-next" type="button" aria-label="Next month">›'
+                      '</button></p>', PAGE)
+        self.assertIn('<div id="ph-cal" class="ph-pop" role="dialog" aria-labelledby="ph-cal-month" tabindex="-1" hidden>',
+                      PAGE)
+        self.assertIn("$('ph-cal-prev').addEventListener('click',()=>calMove(-1));$('ph-cal-next').addEventListener('click',()=>calMove(1));", GLUE)
+        self.assertNotRegex(PAGE, r'id="ph-cal-(prev|next)"[^>]*title=', 'no tooltips on the arrows')
+
+    def test_left_and_right_keys_and_escape(self):
+        self.assertIn("cal.addEventListener('keydown',e=>{if(e.altKey||e.ctrlKey||e.metaKey||e.shiftKey)return;if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();e.stopPropagation();calMove(e.key==='ArrowLeft'?-1:1);}", GLUE)
+        self.assertIn("else if(e.key==='Escape')$('ph-clock').focus({preventScroll:true});});", GLUE)
+        # Esc itself closes every popover (unchanged)
+        self.assertIn("document.addEventListener('keydown',e=>{if(e.key==='Escape')closePops();});", SCRIPT)
+
+    def test_the_title_is_written_as_text(self):
+        self.assertIn("$('ph-cal-month').textContent=m.title;", GLUE)
+        self.assertNotIn("$('ph-cal-title').textContent", GLUE, 'the arrows stay in the title')
 
 
 @unittest.skipUnless(shutil.which('node'), 'needs node')
@@ -158,8 +203,12 @@ class TheBar(unittest.TestCase):
         self.assertIn("$('ph-calc-copy').append(draw('copy'));", PAGE)
         self.assertIn("$('ph-calc-copy').addEventListener('click',copy);", PAGE)
 
-    def test_the_calculator_is_in_alt_tab(self):
-        self.assertIn("Object.assign(calcForSwitch,{open:()=>inRotation,front:()=>inFront,show:showCalc,", GLUE)
+    def test_the_calculator_is_always_in_ctrl_tab(self):
+        # owner, 24 December 2026: also before it was first opened, and it stays after × (its numbers cleared)
+        self.assertIn("Object.assign(calcForSwitch,{listed:()=>shown,front:()=>inFront,show:showCalc,", GLUE)
+        self.assertNotIn('inRotation', GLUE)
+        self.assertIn("function closeCalc(){hideCalc();C=T.calc();paintCalc();}", GLUE)
+        self.assertIn("...(calcForSwitch.listed&&calcForSwitch.listed()?['calc']:[])];", SCRIPT)
         self.assertIn("appShown.push(()=>{if(inFront)hideCalc();});", GLUE)
         self.assertIn("if(id==='calc'){afterWeb=false;if(calcForSwitch.show)calcForSwitch.show();return;}", SCRIPT)
         self.assertIn("const front=()=>calcForSwitch.front&&calcForSwitch.front()?'calc':webFront()?'web':current;", SCRIPT)

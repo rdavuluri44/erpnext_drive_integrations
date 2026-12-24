@@ -4,6 +4,33 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### Ctrl+Tab switches the Desk's applications; the Calculator always in the strip; the calendar's months (owner, 24 December 2026, P198)
+
+- **Decided (owner):** the thin client uses the keys agreed for the Windows client: Ctrl+Tab switches between the
+  Desk's applications (hold Ctrl, Tab steps, Shift+Tab steps back, letting go of Ctrl switches, Escape closes);
+  Ctrl+PageDown / Ctrl+PageUp switch tabs; Alt+PageDown / Alt+PageUp switch sheets in the editor (ONLYOFFICE's own);
+  Alt+Home goes back to the Desk (owner, 24 December 2026: "yes, go", after "three key is clumsy / ctrl+tab?").
+  **Replaces** Alt+Tab of 20 December 2026 (P277): Alt+Tab no longer opens the strip on a thin client, and on a
+  Windows PC it stays Windows' own. The last three keys are unchanged.
+- **Also decided (owner, 24 December 2026, "go, both"):** the Calculator is always in the strip, after the other
+  applications until first used, also before it was ever opened; picking it opens it; closing it with × keeps it in
+  the strip and clears its numbers (**replaces** 22 December 2026: in the list only while open). The small calendar
+  under the clock gets ‹ and › on either side of the month name, takes the keyboard as it opens, ← and → go to the
+  month before / after, Esc closes it, and today is marked only in its own month. The texts are those of the agreed
+  screens table of the next thin-client update.
+- **Why:** one set of keys on both clients, so people moving between a Windows PC and a thin client do not relearn
+  them, and Windows keeps its own widely used keys. Checked first: ONLYOFFICE's keyboard help (document,
+  spreadsheet and presentation editors) lists Ctrl+Tab only as the browser's next tab, so the editor loses nothing.
+- **How:** every application in a Desk frame (Drive, Mail, Chat, Documents, the business system, the editor) and the
+  Web window's extension pass Ctrl+Tab and the release of Ctrl to the Desk (`key:'ctrl-tab' | 'ctrl-up'`); the Desk
+  ignores the older Alt+Tab messages. Drive's script is renamed `workspace-20261224-erp.js` and the business system's
+  script address carries `?v=20261224-p198`, so browsers load the changed scripts.
+- **Not checked:** Ctrl+Tab on a real thin client (Chromium in the kiosk hands it to the page as it does
+  Ctrl+PageDown: to be seen in the release test).
+- **Where:** guide `docs/guides/desk-portal.md` ("Ctrl+Tab between the Desk's applications"; "The Desk bar's clock,
+  volume and calculator"), `docs/guides/thin-clients.md` (18.12.6), `docs/guides/office-editor.md`; no manual step:
+  the keys and the pages do it by themselves. AI-assisted by Claude Code.
+
 ### One repository, with the phone app, the thin client and the Windows client as modules (owner, 24 December 2026, P375)
 
 - **Decided (owner):** the code stays in one public repository, with one private companion, and the coming Windows
@@ -14016,7 +14043,8 @@ check themselves in keep their existing workflows.
      every editor, spreadsheets too, where the tab switch wins over ONLYOFFICE's own sheet keys. Alt+PageUp /
      Alt+PageDown are no longer handled by the Desk or the editor's start page; in spreadsheets they go back to
      ONLYOFFICE with the "Visible cells" add-on's change (branch p275/sheet-keys-1220).
-  5. **Alt+Tab between the Desk's applications**, most recently used first, like Windows: a strip in the middle of the
+  5. **Alt+Tab between the Desk's applications** (**replaced 24 December 2026** by Ctrl+Tab, P198: see the entry of that
+     day), most recently used first, like Windows: a strip in the middle of the
      screen with the applications' icons and names while Alt is held, Tab / Shift+Tab step, letting go of Alt switches;
      a quick Alt+Tab swaps the two most recent. The applications in frames pass the keys to the Desk
      (`{source:'cloud-desk-keys', type:'app-switch', key:'tab'|'alt-up', back}`). The Web window is in the list while

@@ -259,9 +259,9 @@ addEventListener('resize',fitDetails);
    the file open here stays alive). Drive's router (vue-router) is reached through ownCloud Web's Vue app; without it,
    files open here as before. The first page the router shows is never held back. Ctrl+PageUp / Ctrl+PageDown pressed
    here go to the Desk (owner, 20 December 2026; replaces Alt+PageUp / Alt+PageDown; pressed in the editor, the editor
-   tells the Desk itself: {source:'cloud-editor-keys',type:'file-tab',step:-1|1} to window.top), and so do Alt+Tab,
-   Alt+Shift+Tab and the release of Alt that follows (the Desk's application switcher, P277:
-   {source:'cloud-desk-keys',type:'app-switch',key:'tab'|'alt-up',back}).
+   tells the Desk itself: {source:'cloud-editor-keys',type:'file-tab',step:-1|1} to window.top), and so do Ctrl+Tab,
+   Ctrl+Shift+Tab and the release of Ctrl that follows (the Desk's application switcher, P277; Ctrl+Tab replaced
+   Alt+Tab on 24 December 2026, P198: {source:'cloud-desk-keys',type:'app-switch',key:'ctrl-tab'|'ctrl-up',back}).
    The editor's start page also says when its changes are saving ({type:'saving',value}).
    File tabs are for thin clients only (owner, 18 December 2026: "tabbed editor i asked only in thinstation. looks like
    miscommunication. on OS browser dont need it"). On a PC the Desk says "new-tabs" instead: a file about to open in
@@ -300,9 +300,9 @@ addEventListener('message',e=>{const d=e.data;
  if(e.origin===OFFICE&&d?.source==='cloud-editor-ui'&&fromEditor(e.source)){
   if(d.type==='saving'){saving=d.value===true;savingAt=location.pathname;report();}}});
 document.addEventListener('keydown',e=>{if(!on)return;
- if(e.key==='Tab'&&e.altKey&&!e.ctrlKey&&!e.metaKey){e.preventDefault();e.stopPropagation();try{window.top.postMessage({source:'cloud-desk-keys',type:'app-switch',key:'tab',back:e.shiftKey===true},DESK);}catch(_){}return;}
+ if(e.key==='Tab'&&e.ctrlKey&&!e.altKey&&!e.metaKey){e.preventDefault();e.stopPropagation();try{window.top.postMessage({source:'cloud-desk-keys',type:'app-switch',key:'ctrl-tab',back:e.shiftKey===true},DESK);}catch(_){}return;}
  if(!e.ctrlKey||e.altKey||e.metaKey||e.shiftKey||(e.key!=='PageUp'&&e.key!=='PageDown'))return;e.preventDefault();e.stopPropagation();say('file-tab',{step:e.key==='PageUp'?-1:1});},true);
-document.addEventListener('keyup',e=>{if(on&&e.key==='Alt')try{window.top.postMessage({source:'cloud-desk-keys',type:'app-switch',key:'alt-up'},DESK);}catch(_){}},true);
+document.addEventListener('keyup',e=>{if(on&&e.key==='Control')try{window.top.postMessage({source:'cloud-desk-keys',type:'app-switch',key:'ctrl-up'},DESK);}catch(_){}},true);
 /* A file of this Drive asked for in a new window (Drive's Open dialog, P275's "Files changed recently", a link) opens as
    a file tab instead, once the Desk keeps file tabs; the dialog inside this page (another Drive page in a frame) hands
    it over through window.__ufOpenFile. Anything else, or without the Desk, opens as before. */

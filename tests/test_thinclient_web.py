@@ -510,8 +510,9 @@ class RootService(CtlCase):
         with self.assertRaises(tcweb.CtlError):
             self.kiosk('download', {'id': 'h1'})
 
-    def test_alt_tab_in_the_web_window_goes_to_the_desk(self):
-        # 20 December 2026: tcwindow hands on Alt+Tab from a Web window; the Web window is hidden, "switched" goes up
+    def test_ctrl_tab_in_the_web_window_goes_to_the_desk(self):
+        # 20 December 2026: tcwindow hands on Ctrl+Tab (Alt+Tab until 24 December 2026) from a Web window; the Web
+        # window is hidden, "switched" goes up
         self.assertEqual(self.ctl.status()['switched'], 0)
         self.assertFalse(self.window.on_switch())           # no Web browser: nothing to leave
         self.kiosk('show')
@@ -1119,7 +1120,7 @@ const summary = (st) => ({tabs: st.tabs.map((t) => [t.site, t.win]), active: st.
     const key = async (by) => { w.chrome.runtime.onMessage.fire({cmd: 'step', by}, {id: 'x'}, () => {}); await settle();
                                 return w.store.st.active; };
     out.keys = [await key(1), await key(1), await key(1), await key(-1), await key(-1)];
-    w.chrome.runtime.onMessage.fire({cmd: 'to-desk'}, {id: 'x'}, () => {});   // Alt+Tab (20 December 2026)
+    w.chrome.runtime.onMessage.fire({cmd: 'to-desk'}, {id: 'x'}, () => {});   // Ctrl+Tab (Alt+Tab until 24 December 2026)
     w.chrome.runtime.onMessage.fire({cmd: 'to-desk'}, {id: 'x'}, () => {});
     await settle();
     out.sw = w.store.st.sw;
@@ -1236,9 +1237,9 @@ const press = (o) => { const e = Object.assign({isTrusted: true, ctrlKey: false,
 const out = {stopped: [press({ctrlKey: true, key: 'PageDown'}), press({ctrlKey: true, key: 'PageUp'}),
                        press({altKey: true, key: 'PageDown'}), press({ctrlKey: true, shiftKey: true, key: 'PageDown'}),
                        press({isTrusted: false, ctrlKey: true, key: 'PageDown'}), press({key: 'PageDown'}),
-                       press({altKey: true, key: 'Tab'}), press({altKey: true, shiftKey: true, key: 'Tab'}),
-                       press({altKey: true, key: 'Tab', repeat: true}), press({key: 'Tab'}),
-                       press({isTrusted: false, altKey: true, key: 'Tab'})]};
+                       press({ctrlKey: true, key: 'Tab'}), press({ctrlKey: true, shiftKey: true, key: 'Tab'}),
+                       press({ctrlKey: true, key: 'Tab', repeat: true}), press({key: 'Tab'}),
+                       press({isTrusted: false, ctrlKey: true, key: 'Tab'}), press({altKey: true, key: 'Tab'})]};
 out.sent = sent;
 console.log(JSON.stringify(out));
 """
@@ -1258,9 +1259,10 @@ class WebKeys(unittest.TestCase):
                                   timeout=60)
         self.assertEqual(done.returncode, 0, done.stderr)
         out = json.loads(done.stdout)
-        self.assertEqual(out['stopped'], [2, 2, 0, 0, 0, 0, 2, 2, 2, 0, 0])
+        # Ctrl+Tab goes to the Desk; Alt+Tab is no longer taken (P198, 24 December 2026)
+        self.assertEqual(out['stopped'], [2, 2, 0, 0, 0, 0, 2, 2, 2, 0, 0, 0])
         self.assertEqual(out['sent'], [{'cmd': 'step', 'by': 1}, {'cmd': 'step', 'by': -1}, {'cmd': 'to-desk'},
-                                       {'cmd': 'to-desk'}])   # a held Alt+Tab (repeat) asks once
+                                       {'cmd': 'to-desk'}])   # a held Ctrl+Tab (repeat) asks once
 
     def test_every_web_window_has_the_keys(self):
         manifest = json.loads((self.EXT / 'manifest.json').read_text())

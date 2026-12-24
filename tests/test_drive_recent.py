@@ -146,7 +146,7 @@ class Pinned(unittest.TestCase):
 
     def test_new_script_name(self):
         config = (ROOT / 'integrations/drive/config/web-with-picker.json').read_text(encoding='utf-8')
-        self.assertIn('workspace-20261222-erp.js', config)
+        self.assertIn('workspace-20261224-erp.js', config)
 
 
 if __name__ == '__main__':

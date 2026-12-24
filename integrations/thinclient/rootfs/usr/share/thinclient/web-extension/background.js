@@ -56,7 +56,7 @@ function known(site) { return (cfg.sites || []).some((s) => s.id === site); }
 // st.active: the site in front ('' : the tiles); st.second: {win, tab, site}; st.open: {site, seq}, the last request
 // to open a site, which tcwindow reads from the strip's title and hands to thinclient-web-ctl.
 // st.desk: {seq, path}, the last address of the Desk a page here tried to open (P276), for thinclient-web-ctl.
-// st.sw: how many times Alt+Tab here asked to go to the Desk (20 December 2026), for thinclient-web-ctl (the title).
+// st.sw: how many times Ctrl+Tab here asked to go to the Desk (20 December 2026), for thinclient-web-ctl (the title).
 let st = {strip: null, tabs: [], active: '', second: null, open: null, seq: 0, desk: null, dseq: 0, sw: 0};
 const waiting = new Set();   // new tabs whose address is not known yet
 
@@ -296,7 +296,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     else if (msg.cmd === 'open' && typeof msg.site === 'string') requestOpen(msg.site);
     else if (msg.cmd === 'close' && typeof msg.site === 'string') closeSite(msg.site);
     else if (msg.cmd === 'step' && (msg.by === 1 || msg.by === -1)) step(msg.by);   // Ctrl+PageUp / Ctrl+PageDown
-    else if (msg.cmd === 'to-desk') { st.sw = (st.sw || 0) + 1; save(); }   // Alt+Tab: to the Desk (thinclient-web-ctl)
+    else if (msg.cmd === 'to-desk') { st.sw = (st.sw || 0) + 1; save(); }   // Ctrl+Tab: to the Desk (thinclient-web-ctl)
     reply({ok: true});
   });
   return true;

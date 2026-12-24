@@ -3831,31 +3831,37 @@ Owner, 20 December 2026: "ALL GOES INTO THIS BUILD ... FULL SPEED". Each change 
   `web-token.js`), `sway/config`; tests `tests/test_thinclient_desk_screens.py` (`DeskLabel`),
   `tests/test_thinclient_host.py` (`Screen`).
 
-#### 18.12.6 Alt+Tab between the Desk's apps and the Web window
+#### 18.12.6 Ctrl+Tab between the Desk's apps and the Web window
 
-- **Workflow:** Alt+Tab switches between the apps, most recent first, as on Windows: hold Alt, press Tab to move
-  through the list, release Alt to switch. The list is the Desk page's own switcher (built in the Desk page, the ERP
-  app); it includes "Web" while the Web window is open. Alt+Tab pressed while the Web window is in front opens the same
-  switcher on the Desk, with "Web" as the app just left.
+- **Workflow:** Ctrl+Tab switches between the apps, most recent first: hold Ctrl, press Tab to move through the
+  list, release Ctrl to switch. **Changed 24 December 2026** (owner, P198: "yes, go" to the keys shared with the
+  Windows client): Ctrl+Tab replaces Alt+Tab of 20 December 2026; Alt+Tab no longer switches on the thin client (on a
+  Windows PC it stays Windows' own). The other shared keys are unchanged: Ctrl+PageDown / Ctrl+PageUp switch tabs,
+  Alt+PageDown / Alt+PageUp switch sheets in the editor, Alt+Home goes back to the Desk (the list in
+  `docs/guides/desk-portal.md`, "Ctrl+Tab between the Desk's applications"). The list is the Desk page's own
+  switcher (built in the Desk page, the ERP app); it includes "Web" while the Web window is open, and the Calculator
+  always. Ctrl+Tab pressed while the Web window is in front opens the same switcher on the Desk, with "Web" as the app
+  just left. Chromium keeps no key for itself in the Web window (`--app`); in the Desk's kiosk (full screen) it hands
+  Ctrl+Tab to the page first, as it does Ctrl+PageDown (to be seen on a real thin client).
 - **How the windows are shown (sway):** one workspace, `desk`. The Desk (the kiosk browser) fills it; the Web app's
   windows (the tab strip and one app window per open site) float above it, under the Desk bar, and wait in sway's
   scratchpad while another app is in front. The Desk bar's "Web" button calls the thin client's helper
   (`POST http://127.0.0.1:8768/web/show {"top": px}`), which shows them; any other app on the Desk bar calls
-  `POST /web/hide`. sway has no key bindings at all, so Alt+Tab reaches the window that has the keyboard: the Desk page
+  `POST /web/hide`. sway has no key bindings at all, so Ctrl+Tab reaches the window that has the keyboard: the Desk page
   when the Desk is in front, a Web window when the Web window is.
 - **The bridge** (one switcher, the Desk page's; no second one in sway):
   - Desk to Web: the Desk page's switcher shows "Web" when `GET /web/status` says `open: true`; choosing it does what
     the "Web" button does (`POST /web/show` with `top`, and the page marks Web as the app in front).
-  - Web to Desk: the Web extension's `keys.js` takes Alt+Tab (and Alt+Shift+Tab) in every Web window and asks its
+  - Web to Desk: the Web extension's `keys.js` takes Ctrl+Tab (and Ctrl+Shift+Tab) in every Web window and asks its
     background for `to-desk`; the count goes into the strip's title (its sixth word); tcwindow sees the new number and
     thinclient-web-ctl hides the Web window (pages kept) and adds one to `switched` in `GET /web/status`. sway gives the
-    keyboard to the Desk, Alt still held.
+    keyboard to the Desk, Ctrl still held.
   - **What the Desk page must do:** keep the last `switched` it saw (the first answer after the page loads is only
     the start value). When a later `GET /web/status` (the page already asks again on `focus`, which the Desk window
-    gets at that moment) answers a higher `switched`, the Web window was left by Alt+Tab: mark Web as no longer in
+    gets at that moment) answers a higher `switched`, the Web window was left by Ctrl+Tab: mark Web as no longer in
     front (as `appShown` does), put "Web" first in the most-recent list and open the switcher with the next app
-    selected, as if Alt+Tab had been pressed in the Desk; the Tab presses while Alt is still held and the Alt release
-    then reach the Desk page as usual. If Alt is already up when the answer comes, switch straight to the selected app.
+    selected, as if Ctrl+Tab had been pressed in the Desk; the Tab presses while Ctrl is still held and the Ctrl release
+    then reach the Desk page as usual. If Ctrl is already up when the answer comes, switch straight to the selected app.
 - **Code (image side):** `rootfs/usr/share/thinclient/web-extension/keys.js`, `background.js` (`to-desk`, `st.sw`),
   `tabs.js` (the title's sixth word), `rootfs/usr/local/lib/thinclient/tcwindow.py` (`STRIP_TITLE`, `take_switch`,
   `on_switch`), `rootfs/usr/local/sbin/thinclient-web-ctl` (`switch_to_desk`, `status` `switched`),
@@ -4650,7 +4656,7 @@ screens and option a"), with the first name shown and no sign-out button. Decisi
 - **Nothing else comes forward.** While locked, sway is in a binding mode without any acting binding (Win+L does
   nothing there), the lock window is full screen over every monitor with the keyboard and is put back in front at
   once if anything else gets it, and every other service's sway commands leave out focus, full screen and workspace
-  switches. Alt+Tab is not a sway binding: in the lock window it reaches only the lock page. The keys that close a
+  switches. Ctrl+Tab and Alt+Tab are not sway bindings: in the lock window they reach only the lock page. The keys that close a
   Chromium window or tab or quit it (Ctrl+W, Ctrl+Shift+W, Ctrl+F4, Ctrl+Q, Ctrl+Shift+Q, Alt+F4) are bound to "nop"
   in the lock's mode, so sway takes them and a passer-by cannot end someone's session from the lock screen (review of
   22 December 2026; before, Ctrl+W closed the lock browser and ended the session). A page cannot cancel these keys and
