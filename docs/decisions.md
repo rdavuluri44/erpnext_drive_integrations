@@ -20,20 +20,21 @@ discussion that led to a decision is not repeated here.
     adapter. **Proven in step 0:** the owner completed it from the trial window on a Windows 11 PC on 24 December 2026,
     with a passkey on the phone.
   - **Browser engine:** CEF (the Chromium Embedded Framework) in Chrome style; plain Chromium is the fallback. CEF has
-    one main maintainer; the owner accepted that. CefSharp (CEF for .NET) serves the trial only (a finding of step 0): it runs Chromium without
-    its sandbox, and its security fixes come weeks late.
+    one main maintainer; the owner accepted that. CefSharp (CEF for .NET) serves the trial only (a finding of step 0):
+    it runs Chromium without its sandbox, and its security fixes come weeks late.
   - **Private network** from the first version, with a tag of the WC's own, `tag:desktopclient`. It reaches the ERP on
-    443 and nothing else. It never reaches the thin clients' sign-in gate, so "thin client only" (P193) still holds. An administrator approves each Windows user, not each PC.
-    The node's port on the PC asks a password made new at each start. Its keys are sealed by Windows for that
-    user; a program running as the same person can still open them.
+    443 and nothing else. It never reaches the thin clients' sign-in gate, so "thin client only" (P193) still holds. An
+    administrator approves each Windows user, not each PC. The node's port on the PC asks a password made new at each
+    start. Its keys are sealed by Windows for that user; a program running as the same person can still open them.
   - **Support** sees the WC's own window only, after the person taps Allow, each time.
   - **Offline:** a "No connection" screen. The last-read Inbox and tasks stay in the running WC's memory only, up to 12
     hours by a clock that counts sleep, and go at close, sign-out or restart. No pay and no amounts.
   - **Approvals:** as in any browser on the Desk today. Decisions the phone signs stay on the phone; no key on the PC.
   - **Copy and paste** with other programs is allowed.
   - **Window and keys:** full screen by default with a minimise button. The keys are the same on the WC and the thin
-    client: Ctrl+Tab switches apps (no Ctrl+Shift+Tab), Ctrl+PageDown / Ctrl+PageUp tabs, Alt+PageDown / Alt+PageUp sheets, Alt+Home opens
-    the Desk. Windows keeps Alt+Tab, the Win key, Ctrl+Alt+Del and Win+L, so there is no keyboard hook.
+    client: Ctrl+Tab switches apps (no Ctrl+Shift+Tab), Ctrl+PageDown / Ctrl+PageUp tabs, Alt+PageDown / Alt+PageUp
+    sheets, Alt+Home opens the Desk. Windows keeps Alt+Tab, the Win key, Ctrl+Alt+Del and Win+L, so there is no
+    keyboard hook.
   - **Updates:** Chromium security fixes within days; a WC that is too old stops until it is updated. Every update is
     checked against our own key.
   - **Signature:** no paid code signing. The free signing of SignPath Foundation is looked at in step 0; until there is
@@ -52,8 +53,9 @@ discussion that led to a decision is not repeated here.
     running as the same person, and after a restart nobody can sign in offline anyway.
   - Alt+Tab taken by the WC in full screen (24 December 2026). Now Windows keeps it; the owner: "cant take windows
     trusted /widely used shortcuts".
-- **Found in step 0's reading (24 December 2026), not decided:** which CEF branch a release follows and how
-  it uses CEF with the sandbox on, the installer and the signature. Facts and recommendations are in the guide, section 7; the owner decides after the trial.
+- **Found in step 0's reading (24 December 2026), not decided:** which CEF branch a release follows and how it uses CEF
+  with the sandbox on, the installer and the signature. Facts and recommendations are in the guide, section 7; the
+  owner decides after the trial.
 - **Where:** guide `docs/guides/desktop-client.md`; `integrations/desktop-client/` (README; the browser window
   in `shell/`, the node in `node/`); `integrations/headscale/policy.hujson`; `modules.json`;
   `docs/open-source.json`; tests `tests/test_desktop_client.py`, `tests/test_headscale_module.py`.

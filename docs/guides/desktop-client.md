@@ -96,8 +96,8 @@ page that asks for Keyboard Lock is refused.
 | Installer and updater | not started | planned; see section 7 |
 | Server calls and their refusal codes for the WC | not started | planned; none exists yet |
 
-**The node's contract.** The window starts `wc-node.exe` and writes one line to it: a password made new at this start (32
-characters or more, in memory only), the control server's `https` address, the node's own folder, the hosts it may
+**The node's contract.** The window starts `wc-node.exe` and writes one line to it: a password made new at this start
+(32 characters or more, in memory only), the control server's `https` address, the node's own folder, the hosts it may
 reach, and, the first time only, a one-time join key. The node answers with the port of its door on this PC
 (127.0.0.1). The browser uses that door for these hosts only, and must give the password. While the node is missing or
 has ended, these hosts fail; they never go out another way. When the window ends, the node ends.
@@ -150,8 +150,8 @@ own files. Not tried in the WC with a real document yet.
 
 Our own parts:
 - `integrations/onlyoffice/editor-wopi.ejs` line 230 takes Ctrl+PageUp / PageDown for the Desk's tabs, but only after
-  the Desk has said that it keeps tabs, which it does on a thin client only. In the WC the window takes these keys first,
-  so the editor never sees them.
+  the Desk has said that it keeps tabs, which it does on a thin client only. In the WC the window takes these keys
+  first, so the editor never sees them.
 - `integrations/onlyoffice/plugins/visiblecells/scripts/sheetkeys.js` lines 46-54 leave Alt+PageUp / PageDown to the
   editor and only keep its key tips away afterwards.
 
@@ -160,12 +160,12 @@ Alt+PageUp / PageDown alone.** The trial window does this.
 
 ## 7. Findings of step 0 (24 December 2026; the owner decides after the trial)
 
-**Phone sign-in: proven once.** The owner completed it from the trial window on a Windows 11 PC on 24 December 2026, with
-a passkey on the phone. A second PC is still to be tried. How it works, from the source: on Windows 11 from 23H2, Windows itself handles sign-in
-by phone for all apps ([passkeys.dev](https://passkeys.dev/docs/reference/windows/)). Chromium then leaves it to Windows
+**Phone sign-in: proven once.** The owner completed it from the trial window on a Windows 11 PC on 24 December 2026,
+with a passkey on the phone. A second PC is still to be tried. How it works, from the source: on Windows 11 from 23H2,
+Windows itself handles sign-in by phone for all apps ([passkeys.dev](https://passkeys.dev/docs/reference/windows/)).
+Chromium then leaves it to Windows
 ([`fido_discovery_factory.cc`](https://chromium.googlesource.com/chromium/src/+/158.0.8127.108/device/fido/fido_discovery_factory.cc)
-line 82), and CEF has no code of its own for it. From 24H2,
-Windows asks whether the app may use passkeys
+line 82), and CEF has no code of its own for it. From 24H2, Windows asks whether the app may use passkeys
 ([Microsoft](https://learn.microsoft.com/en-us/windows/security/identity-protection/passkeys/)).
 
 **Which CEF branch a release follows. Recommendation: the extended branch.** CEF supports
@@ -186,16 +186,16 @@ Windows asks whether the app may use passkeys
   [156.0.8078.159](https://chromereleases.googleblog.com/2026/12/extended-stable-update-for-desktop_01884818848.html)
   on 17 December. CefSharp's newest package, 158.0.70, is on a branch CEF no longer supports: fine for the trial, not
   for a release.
-- **CEF itself lags too:** four to six days for the updates of 1 and 8 December; those of 15 and 17 December had no
-  CEF build on 24 December. "Within days" therefore needs our own build on each CEF build, and a decision on what happens when
-  CEF is late.
+- **CEF itself lags too:** four to six days for the updates of 1 and 8 December; those of 15 and 17 December had no CEF
+  build on 24 December. "Within days" therefore needs our own build on each CEF build, and a decision on what happens
+  when CEF is late.
 
 **CefSharp is for the trial only.** It starts CEF with `no_sandbox = true`, fixed in its code
-([`CefSettingsBase.h`](https://github.com/cefsharp/CefSharp/blob/v158.0.70/CefSharp.Core.Runtime/CefSettingsBase.h)). The
-sandbox is what keeps a page that exploits a flaw in Chromium away from the person's files. So the trial opens our own
-pages only, on test PCs. Recommendation for step 1: CEF used directly, with its sandbox on. The code that names CefSharp
-is one file (`shell/src/Wc.Shell/Engine/CefEngine.cs`), so the rest of the window can stay. What this costs is not
-estimated yet.
+([`CefSettingsBase.h`](https://github.com/cefsharp/CefSharp/blob/v158.0.70/CefSharp.Core.Runtime/CefSettingsBase.h)).
+The sandbox is what keeps a page that exploits a flaw in Chromium away from the person's files. So the trial opens our
+own pages only, on test PCs. Recommendation for step 1: CEF used directly, with its sandbox on. The code that names
+CefSharp is one file (`shell/src/Wc.Shell/Engine/CefEngine.cs`), so the rest of the window can stay. What this costs is
+not estimated yet.
 
 **Installer and updater. Recommendation: Velopack, with our own check of the signature.** The alternative is NSIS with
 a small updater of our own.
@@ -216,8 +216,9 @@ a small updater of our own.
   we check the finished package before it is applied.
 - Large files can break its small updates, which then fall back to the full download
   ([#1176](https://github.com/velopack/velopack/issues/1176)). CEF's main library is that large: measure it.
-- CEF adds about 130 to 180 MB, compressed, to a full download ([CEF builds](https://cef-builds.spotifycdn.com/index.html),
-  the "minimal" files). The whole trial window, with .NET, is 529 MB in 460 files, 243 MB as a zip.
+- CEF adds about 130 to 180 MB, compressed, to a full download ([CEF
+  builds](https://cef-builds.spotifycdn.com/index.html), the "minimal" files). The whole trial window, with .NET, is
+  529 MB in 460 files, 243 MB as a zip.
 
 **A free signature from SignPath Foundation: possible, not certain.** Its
 [conditions](https://signpath.org/terms.html) (undated; its code of conduct is a draft) and how we stand:
