@@ -236,6 +236,10 @@ class InABrowser(unittest.TestCase):
             self.asked.append((method, url, route.request.headers.get('x-thinclient-web-token'), route.request.post_data))
             send = lambda body: route.fulfill(status=200, content_type='application/json', body=json.dumps(body),
                                               headers={'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*'})
+            if url.endswith('/session/status'):
+                return send({'device': 'PC-12', 'next_id': 'a' * 32, 'current': None})
+            if 'windows_ticket' in url:
+                return send({'message': {'ok': True, 'ticket': 'v1.x.y'}})
             if '//127.0.0.1' in url:
                 return send(self.status if url.endswith('/status') else {})
             if 'desk.counts' in url:
@@ -330,12 +334,21 @@ class InABrowser(unittest.TestCase):
         self.status['incoming'], self.status['received'] = [], [{'id': 'f1', 'name': 'plan.pdf'}]
         self.run_on(page, 5000)
         self.assertEqual(page.locator('#ph-saved').inner_text(), 'The file is in your downloads.')
-        self.assertTrue(all(a[1].startswith('http://127.0.0.1:5123/localsend/') for a in self.local()))
+        self.assertTrue(all(re.match('http://127.0.0.1:5123/(localsend|session)/', a[1]) for a in self.local()))
+        begun = [json.loads(a[3]) for a in self.local() if a[1].endswith('/session/begin') and a[0] == 'POST']
+        self.assertEqual(begun, [{'session_id': 'a' * 32, 'ticket': 'v1.x.y', 'profile': 'work', 'user': 'asha@example.net'}])
+        tickets = lambda: [json.loads(a[3]) for a in self.asked if 'windows_ticket' in a[1]]
+        self.assertEqual(tickets(), [{'device': 'PC-12'}])
         self.assertEqual({a[2] for a in self.local() if a[0] != 'OPTIONS'}, {'tok'})
-        paths = [(a[0], a[1].split('/localsend')[1]) for a in self.local()]
+        paths = [(a[0], a[1].split('/localsend')[1]) for a in self.local() if '/localsend' in a[1]]
         self.assertIn(('POST', '/incoming/o1/accept'), paths)
         self.assertEqual(paths.count(('POST', '/received/f1/saved')), 1)
         self.assertNotIn(('GET', '/received/f1'), paths, 'the bytes stay with the helper')
+        self.run_on(page, 31000)
+        self.assertEqual(len(tickets()), 1)
+        page.clock.fast_forward(1800000)
+        self.run_on(page, 61000)
+        self.assertEqual(len(tickets()), 2, 'renewed after 30 minutes')
         page.evaluate('HELPER=null;ON.helper()')
         self.run_on(page, 1000)
         self.asked.clear()

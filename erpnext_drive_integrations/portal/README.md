@@ -291,6 +291,9 @@ The code is the marked block `P198-WC` at the end of `www/place_holder.html`, wi
   at the event `helper`. An entry under `received` means that the helper has put the file in the PC's Downloads: the Desk
   says "The file is in your downloads." once and answers `saved` with `{"result": "accepted"}`; an entry with
   `"failed": true` shows "Could not save the file. Nothing was saved." and answers `failed`. No bytes are read here.
+- **The transfer record:** the page asks the server for a ticket (`thinclient_sessions.localsend_api.windows_ticket`) and
+  hands it to the helper (`/session/status`, `/session/begin`), when the helper comes and every 30 minutes; LocalSend
+  works only after that. See `thinclient_sessions/README.md`.
 - **Counts:** `notify(kind, count)` for `approval`, `mail`, `chat` and `task` (overdue only), each time the Desk reads them;
   while the window is put away too, once a minute as in front. `open` brings the place to the front.
 - **Unsaved work:** the open pages are asked every 5 seconds, between pages only, and `unsaved(names)` is called when the

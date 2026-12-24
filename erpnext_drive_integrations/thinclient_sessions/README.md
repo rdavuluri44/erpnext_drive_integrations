@@ -186,6 +186,29 @@ client), `ls_id_taken` (409, the id is another thin client's or person's report)
 more than 30 minutes after the session's recorded end or more than a day before its start: an old ticket cannot add
 transfers later), `ls_bad_request` (400).
 
+### Transfers from and to a Windows client (P198)
+
+The same record, the same section on Admin's tab "Thin clients". The Desk in the Windows client
+(`integrations/desktop-client/`) asks for a ticket and hands it to that program's helper with `/session/begin`, as on a thin
+client, again every 30 minutes; the helper sends the same `report`.
+
+`localsend_api.windows_ticket` POST `device` (the PC's name: letters, digits and `-`, at most 63): answers `{ok, ticket}`.
+Refusals: `ls_signed_out` (403: not signed in, or not a sign-in on a computer in P172's sense, or ended),
+`ls_bad_request` (400). In `report`, a Windows client's ticket is refused with `ls_signed_out` (403) once its sign-in has
+ended and `tc_old_ticket` (403) after an hour: the helper keeps the report and sends it with the same person's next ticket.
+
+| Someone could try to | What stops it |
+|:--|:--|
+| use the ticket for more: a Work session, Personal, the blocked web addresses | it is signed with a key of its own; the thin clients' calls answer `tc_bad_ticket`. No row in the session log |
+| report as another person, or choose the time | the person comes from the server's session at the ticket, the time is the server's own when the report arrives (a report sent late carries the later time) |
+| pass a PC off as a thin client | the device is recorded as `Windows client <name>`, which no thin client can be called; the name itself is only what the PC says |
+| use an old or copied ticket | an hour at most, and every report checks that the sign-in still stands: a sign-out, a newer computer sign-in (P172) and an end at the sign-in service stop it at once |
+| name a colleague as a verified other side, or put a link before an administrator | the PC is in the person's hands, so the other side is never marked ✓ and its full name is not kept (the LocalSend name and address are); a Drive path or link is dropped |
+
+What is left: a signed-in person can write untrue reports about their own transfers, under their own name, also from a PC
+browser. The number of reports is not limited, as for a thin client. No setting: the hour and the 30 minutes are fixed in
+code. `tests/test_localsend_windows_client.py`.
+
 ## The web sites list (P374)
 
 The page **Web sites on thin clients** (`/thin-client-web-sites`, System Manager; on the Desk's menu) keeps the thin

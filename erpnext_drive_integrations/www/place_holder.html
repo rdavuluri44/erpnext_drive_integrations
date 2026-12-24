@@ -941,7 +941,7 @@ async function poll(){let s=null;try{s=await lsApi.status();}catch(_){}const was
  offers.update(conf.up&&Array.isArray(s.incoming)?s.incoming:[]);paintAsk();
  if(conf.up&&Array.isArray(s.received))for(const f of s.received)if(f&&typeof f.id==='string'&&f.id)void keep(f);
  clearTimeout(timer);timer=setTimeout(()=>void poll(),conf.up?2000:30000);}
-if(window.desktopClient){void poll();wcCall('on','helper',()=>void poll());}else{void tokenReady().then(poll);addEventListener('thinclient-web-token',()=>void poll());}
+if(window.desktopClient){void poll();wcCall('on','helper',()=>{void poll();void wcSession(true);});}else{void tokenReady().then(poll);addEventListener('thinclient-web-token',()=>void poll());}
 signoutEnds.push(()=>{try{void lsApi.end().catch(()=>{});}catch(_){}});}
 /* P190: downloads on a thin client. Its browser has no disk, so a download would only sit in memory. A small helper on
    the machine itself (127.0.0.1, answers only this page) lists the files the browser finished downloading; each one is
@@ -1098,11 +1098,25 @@ appear();addEventListener('thinclient-info',appear);}}
 function wcCall(name,...args){try{const c=window.desktopClient;if(c&&typeof c[name]==='function')return c[name](...args);}catch(_){}return undefined;}
 /* The program's helper: its address on this PC and the token of this start, or null while it is not connected. */
 function wcHelper(){const h=wcCall('helper');return h&&typeof h.base==='string'&&/^http:\/\/127\.0\.0\.1:[0-9]{1,5}$/.test(h.base)&&typeof h.token==='string'&&/^[\x21-\x7e]{1,512}$/.test(h.token)?{base:h.base,token:h.token}:null;}
+/* Who is signed in, for the helper: as on a thin client (P236, tcWork) this page asks the server for a ticket and hands it
+   over with /session/begin; LocalSend there works only after that. The ticket writes LocalSend's transfer reports and
+   nothing else (thinclient_sessions.localsend_api.windows_ticket); it lasts an hour and is renewed every 30 minutes. A
+   server or helper that does not answer is asked again a minute later; a refusal waits for the next renewal. */
+let wcNext=0,wcAsking=false;
+async function wcSession(now){const h=wcHelper();if(!h||wcAsking||(!now&&Date.now()<wcNext))return;wcAsking=true;
+try{const t=JSON.parse($('ph-tc-data').textContent),json={'Content-Type':'application/json',Accept:'application/json'};
+const ask=async(url,init)=>{const r=await fetch(url,Object.assign({cache:'no-store'},init));let j={};try{j=(await r.json())||{};}catch(_){}if(!r.ok){const e=new Error('refused');e.status=r.status;throw e;}return j.message&&typeof j.message==='object'?j.message:j;};
+const helper=(path,data)=>ask(h.base+path,Object.assign({credentials:'omit',headers:Object.assign({'X-Thinclient-Web-Token':h.token},data?json:{})},data?{method:'POST',body:JSON.stringify(data)}:{}));
+const st=await helper('/session/status');
+const k=await ask('/api/method/erpnext_drive_integrations.thinclient_sessions.localsend_api.windows_ticket',{method:'POST',credentials:'same-origin',headers:Object.assign({'X-Frappe-CSRF-Token':String(t.csrf||'')},json),body:JSON.stringify({device:st.device})});
+await helper('/session/begin',{session_id:st.next_id,ticket:k.ticket,profile:'work',user:t.user});wcNext=Date.now()+1800000;}
+catch(e){wcNext=e.status&&e.status<500&&e.status!==408&&e.status!==429?Date.now()+1800000:0;}wcAsking=false;}
 /* A number painted on the bar, told as it is read; for tasks only the overdue ones (quiet: none is overdue). */
 function wcCount(key,n,quiet){const kind={approvals:'approval',mail:'mail',chat:'chat',tasks:'task'}[key];if(kind&&Number.isInteger(n)&&n>=0)wcCall('notify',kind,key==='tasks'&&quiet?0:n);}
 if(window.desktopClient&&!ownWindow){
 /* While the window is put away the bar's own readings stop (above); here they go on, at the same pace: once a minute. */
 setInterval(()=>{if(document.hidden){void refreshNotes();void ownCounts();}},60000);
+void wcSession();setInterval(()=>void wcSession(),60000);
 /* A notification was clicked: that place comes to the front, as its icon on the bar does. */
 wcCall('on','open',kind=>{const key={approval:'approvals',mail:'mail',chat:'chat',task:'tasks'}[kind];if(key)statusButton(key).click();});
 /* Unsaved work: the same question to the open pages as at sign-out, every 5 seconds (between pages, nothing goes to the

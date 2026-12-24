@@ -612,6 +612,28 @@ def session_device(record=None):
     return value if value in DEVICES else None
 
 
+def computer_session():
+    """P198: the registry key of this request's session when it is a live sign-in on a computer (P172's
+    COMPUTER_DEVICES), else None."""
+    if not enabled():
+        return None
+    record = current_record()
+    if not record or record["user"] != frappe.session.user or not computer_session_live(record["hash"], record["user"]):
+        return None
+    return record["hash"]
+
+
+def computer_session_live(key, user):
+    """P198: whether that sign-in still stands: not signed out, not ended by a newer computer sign-in (P172), not ended
+    at the sign-in service."""
+    if not enabled():
+        return False
+    with registry() as db:
+        record = db.execute("SELECT s.*, b.revoked FROM sessions s JOIN browsers b ON b.id=s.browser WHERE s.site=? AND s.hash=?"
+                            " AND s.user=?", (frappe.local.site, key, user)).fetchone()
+    return bool(record and "device" in record.keys() and record["device"] in COMPUTER_DEVICES and not revoked(record))
+
+
 TOUCH_EVERY = 60  # seconds: a session's last use is written at most once a minute
 
 

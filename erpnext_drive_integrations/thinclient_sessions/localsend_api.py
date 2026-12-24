@@ -5,6 +5,8 @@ who sent whom and what"; "copy not requried", "only admin", then "go, add it to 
   happened in (thinclient_sessions.ticket, signed by this site for that person on that thin client). The ticket is the
   proof of who and which thin client; a report naming another person or thin client is refused. Each report carries
   its own id: sent again, it changes nothing.
+- `windows_ticket` (P198): a ticket for the reports of a Windows client, for the person signed in to the Desk there. It
+  writes reports and nothing else: no Work session, no Personal, no thin client's rights.
 - `purge`: the daily job; records older than `localsend_retention_days` (Thin Client Profile Settings, 365 by default,
   30 to 3650) are deleted.
 
@@ -44,6 +46,36 @@ def _body():
     return data
 
 
+def _windows_key():
+    from frappe.utils.password import get_encryption_key
+    return localsend.windows_key(get_encryption_key())
+
+
+@frappe.whitelist(methods=['POST'])
+def windows_ticket(device=None):
+    """P198: the ticket for a Windows client's transfer reports. The person and the sign-in are this request's own
+    session; it lasts an hour and ends with that sign-in. `device` is the PC's name, a label only."""
+    from erpnext_drive_integrations.portal import sso
+    user = frappe.session.user
+    key = sso.computer_session() if user and user != 'Guest' else None
+    if not key:
+        return _refuse('ls_signed_out', 'Sign in first.', 403)
+    try:
+        return {'ok': True, 'ticket': localsend.windows_ticket(_windows_key(), key, user, device, int(clock()))}
+    except localsend.Refused as exc:
+        return _refuse(exc.code, exc.message, exc.status)
+
+
+def _windows_claim(ticket, now):
+    """The claim of a Windows client's ticket whose sign-in still stands; None for any other ticket."""
+    claim = localsend.read_windows_ticket(_windows_key(), ticket, now)
+    if claim:
+        from erpnext_drive_integrations.portal import sso
+        if not sso.computer_session_live(claim['k'], claim['u']):
+            raise localsend.Refused('ls_signed_out', 'the sign-in this ticket was given to has ended', 403)
+    return claim
+
+
 @frappe.whitelist(allow_guest=True, methods=['POST'])
 def report(**_ignored):
     """One LocalSend send or receive from a thin client: {ticket, id, at, direction, result, file_name, file_size,
@@ -52,17 +84,22 @@ def report(**_ignored):
     data = _body()
     try:
         now = int(clock())
-        claim = rules.read_ticket(sessions._key(), data.get('ticket'), now, sessions.settings()['ticket_max_hours'])
-    except rules.Refused as exc:
+        windows = _windows_claim(data.get('ticket'), now)
+        claim = windows or rules.read_ticket(sessions._key(), data.get('ticket'), now,
+                                             sessions.settings()['ticket_max_hours'])
+    except (rules.Refused, localsend.Refused) as exc:
         return _refuse(exc.code, exc.message, 403)
     try:
         values = localsend.check(data, claim)
+        if windows:
+            values, claim = localsend.from_windows(values, claim)
         existing = frappe.get_all(DOCTYPE, filters={'name': values['id']}, fields=['name', 'user', 'device'], limit=1)
         if existing:
             if not localsend.same_reporter(existing[0], claim):
                 return _refuse('ls_id_taken', 'this id belongs to another report', 409)
             return {'ok': True, 'duplicate': True}
-        at = localsend.when(values['at'], sessions._load(claim['s']), now)
+        # a Windows client's report is recorded at the server's own time (P198)
+        at = now if windows else localsend.when(values['at'], sessions._load(claim['s']), now)
     except localsend.Refused as exc:
         return _refuse(exc.code, exc.message, exc.status)
     fields = localsend.record(values, claim, sessions._full_name(claim['u']), at)
