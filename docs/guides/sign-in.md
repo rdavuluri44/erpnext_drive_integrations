@@ -53,7 +53,13 @@ Desk and every application behind it (the business system, Drive, the DMS, mail,
    `brand_name` and the slugs of the flows a person sees. `plan`, then `apply` (keep the receipt), then `check` must be
    empty. The screen then shows the logo and one line, "Log in to continue", and the tab "Log in to continue -
    <brand_name>" (the tool's README).
-10. **Check it in a browser:** sign in once with a passkey in a fresh session, sign out, and see that you land on
+10. **Install the gateway's routes** (P252): the ERP host's proxy file carries `erp-public-auth-callback` and the
+   `public-signin-restart` middleware (`deployment/config/proxy/identity-apps.yaml`; on a test site
+   `tools/prepare_ingress.py` renders them), so a sign-in that waited too long starts again instead of an empty 400.
+   Keep the ERP gateway's access token validity as the blueprint sets it (`minutes=5`); the test site uses the same.
+   Check: open `https://<erp host>/outpost.goauthentik.io/callback?X-authentik-auth-callback=true&state=x&code=x` in a
+   private window; "Signing you in" shows and the sign-in page follows.
+11. **Check it in a browser:** sign in once with a passkey in a fresh session, sign out, and see that you land on
    the company website. Do this after **every** business-system or sign-in deployment, because the unit tests
    cannot see the live mapping (SOP A8).
 
@@ -199,6 +205,12 @@ works end to end on the test site and the owner decides. Steps for people: SOP
 [second devices](../sop/second-devices.md).
 
 **Exceptions:**
+- **The sign-in page was left open for a while** (P252): the sign-in gateway's cookie lives 5 minutes (the gateway's
+  access token validity); a passkey used later came back to an empty "HTTP ERROR 400". Now that answer shows the page
+  "Signing you in", which starts the sign-in again by itself at the page the person asked for (on the same site only,
+  otherwise the Desk). The sign-in service remembers the passkey just used, so the person lands in the Desk without a
+  second prompt. If it fails twice within a minute, the page stops and shows **Sign in again**. The thin client also
+  sends such a tab back to the Desk by itself (see [thin clients](thin-clients.md)).
 - **The passkey prompt appears twice:** it should not. The business system accepts a sign-in from the last
   10 minutes.
 - **"This identity is not approved":** the account is not in the approved-user group, or the mapping sends another
@@ -223,6 +235,7 @@ works end to end on the test site and the owner decides. Steps for people: SOP
 | Only approved passkey providers: Apple Passwords, Bitwarden (also with Vaultwarden), Google Password Manager, Chrome on Mac. Anything else is refused, including providers that report no identity. | Owner, 25 November 2026 (P79): phones on Android 13 or older need Google Password Manager; Chrome on Mac keeps the key on that Mac only, so a lost Mac needs a recovery invitation. | "Approved passkey providers are one setting (P79)" |
 | One passkey prompt per sign-in: the business system accepts an authentication from the last 10 minutes. | Owner, 20 November 2026 (P56): with "0 seconds" a one-second-old sign-in counted as too old and the person was asked twice. | "Logout ends on the website; one passkey prompt per sign-in (P56)" |
 | The sign-in screen shows the logo and one line, "Log in to continue", never an app's name; the passkey screens say "Set up your passkey" and "Replace your passkeys"; the browser tab carries the deployment's `brand_name`. authentik's own line "Log in to continue to <app>." is hidden by a marked block in the brand's style sheet (register AUTHENTIK-19). | Owner, 10 December 2026 (P206): "keep a single line as 'Log in to continue'"; "tomorrow we're not sure what will be hosted in the apps, lets keep it generic". Replaces "Sign in to <our name>" and "Log in to continue to <app>". | "One line on the sign-in screen, and the deployment's name on the boot menu and the tab (P206)" |
+| A sign-in that comes back to the sign-in gateway after its cookie expired starts again by itself (at most twice a minute per tab, then a "Sign in again" button), at the page asked for when it is on the same site, otherwise the Desk; never the bare "HTTP ERROR 400". The gateway's 5-minute access token validity stays as it is. | Owner, 14 December 2026 (P252), after people saw "HTTP ERROR 400" when the passkey prompt had waited; the test site had a 1-hour validity, so test never showed it, and now uses production's 5 minutes. Register AUTHENTIK-21. | "A sign-in that waited too long starts again instead of an empty 400 (P252)" |
 | Every sign-out ends on the company website. | Owner, 20 November 2026 (P56); on the test site too from 1 December 2026 (P133). | "Logout ends on the website…", "Sign-out ends on the landing page on the test site too (P133)" |
 | Mail and chat are used only in the Desk and our phone app; the servers refuse other apps. | Owner, 29 November 2026 (P18, P73): "both access is controlled by passkeys". | "Mail only in our own clients: the server refuses other mail apps (P18)" |
 | Mail and chat sign in again by themselves inside the Desk after a sign-out. | Owner, 1 December 2026 (P139). | "After a sign-out, Mail and chat sign in again by themselves inside the Desk (P139)" |
@@ -271,6 +284,9 @@ works end to end on the test site and the owner decides. Steps for people: SOP
   `sessionCookies` and `cookieHeader` (cookies); tests `AndroidKeyAttestationTest`, `AppKeyTest`, `PhoneLockTest`,
   `SignUpTest`, `GateWalkTest`, `HttpTransportTest`;
 - `portal/guard.py`: the `cmd=` refusal;
+- `public/signin-restart.html` and `signin-restart.js` (P252): the page shown instead of the gateway's empty 400 on
+  its return address, through the proxy routes `erp-public-auth-callback` and `public-signin-restart` in
+  `deployment/config/proxy/identity-apps.yaml` (production) and `outpost-return` in `tools/prepare_ingress.py` (test);
 - `portal/combined.py`: user creation on a combined site;
 - `integrations/authentik/`: the blueprint, providers list, first administrator and invitations;
 - `deployment/stacks/identity.compose.json`.
@@ -332,6 +348,8 @@ and the re-key's (P172): `rekey_reason_needed`, `rekey_tries_exceeded`, `cue_exp
 
 **Fixed in code:**
 - the fresh-sign-in window, 600 s (`FRESH_WINDOW`);
+- the restart page (P252): at most 2 automatic restarts a minute per browser tab (`MAX_TRIES`, `WINDOW_MS` in
+  `signin-restart.js`), a safety limit against a loop, not an operational choice; the fallback address `/app`;
 - a phone code expires after 600 s;
 - a back-channel sign-out event must be less than 300 s old.
 
@@ -372,7 +390,8 @@ and the re-key's (P172): `rekey_reason_needed`, `rekey_tries_exceeded`, `cue_exp
 - `tests/test_passkey_providers.py`;
 - `tests/portal/test_mobile.py`;
 - `tests/test_first_admin.py`;
-- `tests/test_phone_signup.py` (the phone sign-up's rules and refusals).
+- `tests/test_phone_signup.py` (the phone sign-up's rules and refusals);
+- `tests/test_signin_restart.py` (P252: the routes on production and test, the page's target and loop guard).
 
 ## 6. SOPs and related guides
 

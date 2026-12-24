@@ -75,6 +75,10 @@ DESK_ONLY=[
 ]
 
 
+# P252: the page shown instead of the sign-in gateway's empty 400 on its return address (our app's public folder).
+SIGNIN_RESTART_PAGE='/assets/erpnext_drive_integrations/signin-restart.html'
+
+
 def desk_only_rule(pages,unless=None):
     """The part of a desk-only route's rule after Host(...)."""
     return '('+DESK_ONLY_VISIT+' && ('+' || '.join(pages)+')'+(' && !'+unless if unless else '')+')'
@@ -164,6 +168,11 @@ def prepare(source, profile):
         route('website-front',hosts['erp'],'website',priority=5000,path='(Path(`/`) && !'+signed_in+')')
         route('website-assets',hosts['erp'],'website',priority=5000,path='PathPrefix(`/front/`)')
     route('outpost',hosts['erp'],erp_outpost,300,'PathPrefix(`/outpost.goauthentik.io/`)')
+    # P252: the gateway's return address, as production's erp-public-auth-callback (identity-apps.yaml). A return after
+    # the gateway's cookie expired gets an empty 400; the page signin-restart.html starts the sign-in again.
+    middlewares['signin-restart']={'errors':{'status':['400'],'service':prefix+'-erp','query':SIGNIN_RESTART_PAGE}}
+    route('outpost-return',hosts['erp'],erp_outpost,310,'Path(`/outpost.goauthentik.io/callback`)',
+          middleware=['signin-restart'])
     # These app endpoints perform their own signed OIDC / CSRF / token checks.
     # Only the exact public bootstrap/static endpoints bypass the outpost.
     method='/api/method/erpnext_drive_integrations.portal.'

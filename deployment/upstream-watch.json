@@ -127,7 +127,7 @@
         "name": "goauthentik.io"
       },
       "exposure": "public",
-      "workaround": "docs/upstream-customizations.md AUTHENTIK-1 to -14 and the private companion (invitation and recovery policies, admin template, blueprint copies of default objects)"
+      "workaround": "docs/upstream-customizations.md AUTHENTIK-1 to -20 and the private companion (invitation and recovery policies, admin template, blueprint copies of default objects)"
     },
     "headscale/headscale": {
       "name": "Headscale",

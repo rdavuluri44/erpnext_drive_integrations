@@ -2616,6 +2616,34 @@ Numbered P237 in this pull request; the owner renumbers it if taken.
   `tests/test_presence_gates.py`, `tests/test_admin_phone_tools.py`; SOP `docs/sop/block-a-person-now.md`.
   AI-assisted by Claude Code.
 
+### A sign-in that waited too long starts again instead of an empty 400 (P252, owner, 14 December 2026)
+
+- **Decision (owner, 14 December 2026: "build everything in one image"):** when the sign-in gateway in front of the
+  ERP answers its return address with an empty 400 because its cookie expired while the sign-in page waited, the
+  person gets a page that starts the sign-in again by itself, not "HTTP ERROR 400". Built in two parts: the proxy and
+  the ERP (this entry; it ships with the next ERP and proxy release), and the thin client's own extension (the next
+  image), which sends such a tab back to the Desk also while an ERP without the page is running.
+- **Why:** authentik 2026.8.7's embedded proxy outpost sets its session cookie at the start of a sign-in for the
+  provider's `access_token_validity` + 1 second. Production's gateway uses `minutes=5`; a passkey prompt left open
+  longer came back without the cookie and got a bare 400 with an empty body. The test site's gateway used `hours=1`,
+  so test never showed it; the test site now uses `minutes=5` like production (private test-identity set-up).
+  Upstream knows the same dead end from other causes (a request between the start and the return deletes the
+  cookie; several tabs signing in at once): goauthentik/authentik #26447, #26642, #27723.
+- **How:** on the return address `/outpost.goauthentik.io/callback` only, a Traefik `errors` middleware replaces a
+  400 with `signin-restart.html` from the ERP's assets. Its script reads the page asked for from the gateway's state
+  token (read, never trusted), uses it only on the same site and never one of the gateway's own addresses, otherwise
+  `/app`, and goes there. The sign-in service's session still exists, so no second passkey is asked. At most 2
+  automatic restarts a minute per tab, then a "Sign in again" button; nothing is logged (the address carries the
+  sign-in code).
+- **Considered:** a longer access token validity on production (hides the problem for 5 minutes more, and makes the
+  gateway's session longer for every sign-in); changing the outpost (not ours to patch; upstream bugs above). Kept the
+  5 minutes.
+- **The Suite:** no other gateway uses the proxy outpost; the other applications sign in through their own OpenID
+  Connect clients, so only the ERP host gets the route.
+- **Where:** guide `docs/guides/sign-in.md` (exceptions, rules, setup step 10, code); register AUTHENTIK-21;
+  `deployment/config/proxy/identity-apps.yaml`, `tools/prepare_ingress.py`,
+  `erpnext_drive_integrations/public/signin-restart.html` and `.js`, `tests/test_signin_restart.py`.
+
 ### Thin clients: the admin approves a waiting one on a page, after the code is read out over the phone (P234, 13 December 2026)
 
 - **Decision (owner, 13 December 2026):** "mobile phones are personal but thinclients are shared ... adding a usb.key
