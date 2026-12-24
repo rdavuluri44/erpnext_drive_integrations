@@ -142,29 +142,30 @@ func (p *python) do(t *testing.T, what string, args map[string]any, into any) st
 
 const pythonFile = "integrations/thinclient/rootfs/usr/local/lib/thinclient/tclocalsend.py"
 
-// realCode puts the newest copy of a file of this repository into dir: from the folder WC_TEST_SOURCES (a checkout), the
-// ERP's next branch, or this checkout. Without python or the file the test is skipped, and says so.
-func realCode(t *testing.T, dir, path string) (python string) {
+// realCode puts the newest copy of a file of this repository into dir: from the checkout WC_TEST_SOURCES, the
+// Desk's branch, the ERP's next one, or this checkout; the first that has the text `has`. Without python or such a file
+// the test is skipped, and says so.
+func realCode(t *testing.T, dir, path, has string) (python string) {
 	t.Helper()
 	python, err := exec.LookPath("python")
 	if err != nil {
 		t.Skip("NOT TESTED against the real code: no python")
 	}
 	var code []byte
-	from := os.Getenv("WC_TEST_SOURCES")
-	if from != "" {
-		code, _ = os.ReadFile(filepath.Join(from, filepath.FromSlash(path)))
+	from := ""
+	for _, from = range []string{os.Getenv("WC_TEST_SOURCES"), "origin/p198/v1-desk", "origin/erp/next-1224", filepath.Join("..", "..", "..")} {
+		if strings.HasPrefix(from, "origin/") {
+			code, _ = exec.Command("git", "show", from+":"+path).Output()
+		} else if from != "" {
+			code, _ = os.ReadFile(filepath.Join(from, filepath.FromSlash(path)))
+		}
+		if bytes.Contains(code, []byte(has)) && len(code) > 0 {
+			break
+		}
+		code = nil
 	}
 	if len(code) == 0 {
-		from = "origin/erp/next-1224"
-		code, _ = exec.Command("git", "show", from+":"+path).Output()
-	}
-	if len(code) == 0 {
-		from = "this checkout"
-		code, _ = os.ReadFile(filepath.Join("..", "..", "..", filepath.FromSlash(path)))
-	}
-	if len(code) == 0 {
-		t.Skip("NOT TESTED against the real code: no " + path)
+		t.Skip("NOT TESTED against the real code: no " + path + " with " + has)
 	}
 	t.Log(path, "from", from)
 	os.WriteFile(filepath.Join(dir, filepath.Base(path)), code, 0600)
@@ -174,7 +175,7 @@ func realCode(t *testing.T, dir, path string) (python string) {
 func startPython(t *testing.T) *python {
 	t.Helper()
 	dir := t.TempDir()
-	interpreter := realCode(t, dir, pythonFile)
+	interpreter := realCode(t, dir, pythonFile, "class Core")
 	store, _ := openSealed(t.TempDir(), localSendFile)
 	cert, err := ownCertificate(store)
 	if err != nil {
@@ -504,11 +505,11 @@ func TestNamesAndTypes(t *testing.T) {
 	}
 }
 
-// The ERP's real code signs the ticket for a Windows client's name and takes the node's records with it.
+// The ERP's real code signs a Windows client's ticket and takes the node's records with it.
 func TestTheERPTakesTheRecords(t *testing.T) {
 	dir := t.TempDir()
-	realCode(t, dir, "erpnext_drive_integrations/thinclient_sessions/rules.py")
-	python := realCode(t, dir, "erpnext_drive_integrations/thinclient_sessions/localsend.py")
+	realCode(t, dir, "erpnext_drive_integrations/thinclient_sessions/rules.py", "def read_ticket")
+	python := realCode(t, dir, "erpnext_drive_integrations/thinclient_sessions/localsend.py", "def windows_ticket")
 	erp := func(in string, args ...string) string {
 		t.Helper()
 		cmd := exec.Command(python, append([]string{"-X", "utf8", filepath.Join("testdata", "erp_check.py"), dir}, args...)...)
@@ -531,7 +532,7 @@ func TestTheERPTakesTheRecords(t *testing.T) {
 	})
 	const user = "asha.k@example.test"
 	id := o.status()["next_id"].(string)
-	if _, err := o.begin(id, erp("", "ticket", id, user, device), "work", user); err != nil {
+	if _, err := o.begin(id, erp("", "ticket", user, device), "work", user); err != nil {
 		t.Fatal(err)
 	}
 	l.record = o.add
@@ -554,7 +555,7 @@ func TestTheERPTakesTheRecords(t *testing.T) {
 	kept := strings.Split(erp(strings.Join(posted, "\n"), "check"), "\n")
 	for i, want := range []string{"refused: type not allowed", "refused: outside the organization", "declined"} {
 		var row []string
-		if json.Unmarshal([]byte(kept[i]), &row) != nil || row[0] != user || row[1] != device || row[2] != id || row[5] != want {
+		if json.Unmarshal([]byte(kept[i]), &row) != nil || row[0] != user || row[1] != "Windows client "+device || len(row[2]) != 32 || row[5] != want {
 			t.Errorf("%d: %s, want %s", i, kept[i], want)
 		}
 	}
@@ -566,6 +567,15 @@ type fakeERP struct {
 	mu     sync.Mutex
 	status int
 	got    []string
+	refuse map[string]string // a ticket and why it is refused
+}
+
+// said gives what was asked so far and forgets it.
+func (e *fakeERP) said() string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	defer func() { e.got = nil }()
+	return fmt.Sprint(e.got)
 }
 
 func (e *fakeERP) post(url string, body []byte) (int, []byte, error) {
@@ -576,14 +586,15 @@ func (e *fakeERP) post(url string, body []byte) (int, []byte, error) {
 	}
 	var m map[string]any
 	json.Unmarshal(body, &m)
-	what := fmt.Sprint(m["kind"])
-	if strings.HasSuffix(url, reportMethod) {
-		what = fmt.Sprint(m["result"], " ", m["user"], " ", m["device"])
+	if !strings.HasSuffix(url, reportMethod) {
+		return 500, nil, errors.New("another call than a report: " + url)
 	}
-	if m["ticket"] != testTicket {
-		what = "no ticket"
+	ticket, _ := m["ticket"].(string)
+	if why := e.refuse[ticket]; why != "" {
+		e.got = append(e.got, why)
+		return 403, []byte(`{"message":{"ok":false,"error":"` + why + `","message":"x"}}`), nil
 	}
-	e.got = append(e.got, what)
+	e.got = append(e.got, fmt.Sprint(m["file_name"], " ", m["result"], " ", m["user"], " ", m["device"], " ", ticket))
 	return e.status, nil, nil
 }
 
@@ -671,7 +682,7 @@ func TestHelper(t *testing.T) {
 	want(413, "too-large")(call("POST", "/localsend/send?to=127.0.0.1&name=a.pdf", strings.Repeat("x", 10<<20+1)))
 	want(404, "unknown")(call("POST", "/localsend/incoming/none/accept", ""))
 
-	// The ERP: nothing is lost while it does not answer, also over a restart; the open session is then closed.
+	// The ERP: nothing is lost while it does not answer, also over a restart.
 	dead, _ := net.Listen("tcp", "127.0.0.1:0")
 	dead.Close()
 	_, st = call("POST", "/localsend/send?to="+dead.Addr().String()+"&name=a.pdf", "x")
@@ -685,24 +696,166 @@ func TestHelper(t *testing.T) {
 	out2 := openOutbox(again, "wc-0a1b2c3d", "https://erp.example.test", erp.post)
 	erp.status = 500
 	out2.tick()
-	if len(out2.Events) != 2 || len(out2.Reports) != 1 {
-		t.Fatal(out2.Events, out2.Reports)
+	if len(out2.Reports) != 1 {
+		t.Fatal(out2.Reports)
 	}
-	erp.got, erp.status = nil, 200
+	erp.said()
+	erp.status = 200
 	out2.tick() // too early: it waits first
+	if got := erp.said(); got != "[]" {
+		t.Fatal(got)
+	}
 	out2.now = func() time.Time { return time.Now().Add(time.Minute) }
 	out2.tick()
-	if got := fmt.Sprint(erp.got); got != "[start end failed asha.k@example.test wc-0a1b2c3d]" || len(out2.Events)+len(out2.Reports) != 0 {
-		t.Fatal(got, out2.Events, out2.Reports)
+	if got := erp.said(); got != "[a.pdf failed asha.k@example.test wc-0a1b2c3d "+testTicket+"]" || len(out2.Reports) != 0 {
+		t.Fatal(got, out2.Reports)
 	}
 
-	// A session that lasts beats; its sign-out ends LocalSend too.
-	erp.got, out.Events, out.Reports = nil, nil, nil
-	out.now = func() time.Time { return time.Now().Add(10 * time.Minute) }
-	out.tick()
+	// Signed out: LocalSend is off until the next begin.
 	_, st = call("POST", "/session/end", `{"reason":"sign-out"}`)
+	if st["ended"] != true || l.active() {
+		t.Fatal(st, l.active())
+	}
+	want(409, "not-signed-in")(call("POST", "/localsend/send?to=127.0.0.1&name=a.pdf", "x"))
+}
+
+func ticketNo(n int) string { return fmt.Sprintf("v1.t%d.%s", n, strings.Repeat("s", 43)) }
+
+// A renewal every 30 minutes brings a new id and a new ticket: an offer that waits, a transfer, the list and the name stay.
+func TestRenewalInterruptsNothing(t *testing.T) {
+	l, _, dir := startLocalSend(t)
+	l.end()
+	store, _ := openSealed(t.TempDir(), localSendFile)
+	erp := &fakeERP{status: 200}
+	out := openOutbox(store, "wc-0a1b2c3d", "https://erp.example.test", erp.post)
+	l.record = out.add
+	h := &helper{ls: l, out: out, signed: func() {}}
+	begin := func(n int, user string) {
+		t.Helper()
+		body, _ := json.Marshal(map[string]any{"session_id": out.status()["next_id"], "ticket": ticketNo(n), "profile": "work", "user": user})
+		if _, err := h.answer(httptest.NewRequest("POST", "/session/begin", bytes.NewReader(body))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if l.active() {
+		t.Fatal("on before the first begin")
+	}
+	begin(1, "asha@example.test")
+	l.setFullName("Asha K")
+
+	other, _, otherDir := startLocalSend(t)
+	if _, err := l.ask(t.Context(), "127.0.0.1", other.port); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := other.ask(t.Context(), "127.0.0.1", l.port); err != nil {
+		t.Fatal(err)
+	}
+	send := func(from, to *localSend, name string) (string, string) {
+		t.Helper()
+		a, err := from.startSend(to.print+"@127.0.0.1", name, []byte("abc"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		until(t, "an offer", func() bool { return len(to.status()["incoming"].([]map[string]any)) == 1 })
+		return a["id"].(string), to.status()["incoming"].([]map[string]any)[0]["id"].(string)
+	}
+	out1, theirOffer := send(l, other, "out.txt")
+	in1, ourOffer := send(other, l, "in.txt")
+	begin(2, "asha@example.test") // the renewal, in the middle of both
+	if st := l.status(); st["full_name"] != "Asha K" || len(l.peerList()) != 1 {
+		t.Fatal(st)
+	}
+	_, err1 := l.answer(ourOffer, true)
+	_, err2 := other.answer(theirOffer, true)
+	if err1 != nil || err2 != nil {
+		t.Fatal("an offer did not survive the renewal:", err1, err2)
+	}
+	until(t, "sent", func() bool {
+		a, _ := l.transfer(out1)
+		b, _ := other.transfer(in1)
+		return a["state"] == "done" && b["state"] == "done"
+	})
+	for _, path := range []string{filepath.Join(dir, "in.txt"), filepath.Join(otherDir, "out.txt")} {
+		if b, _ := os.ReadFile(path); string(b) != "abc" {
+			t.Fatalf("%s: %q", path, b)
+		}
+	}
+	until(t, "both records", func() bool { out.mu.Lock(); defer out.mu.Unlock(); return len(out.Reports) == 2 })
 	out.tick()
-	if got := fmt.Sprint(erp.got); got != "[beat end]" || st["ended"] != true || l.active() {
-		t.Fatal(got, st, l.active())
+	if got := erp.said(); strings.Count(got, ticketNo(2)) != 2 || strings.Contains(got, ticketNo(1)) {
+		t.Fatal(got)
+	}
+	// Another person is not a renewal: everything of the one before ends.
+	begin(3, "ravi@example.test")
+	if st := l.status(); st["full_name"] != "" || st["alias"] != "LS_ravi" || len(st["received"].([]map[string]any)) != 0 {
+		t.Fatal(st)
+	}
+}
+
+func TestRecordsWaitForTheSamePersonsTicket(t *testing.T) {
+	dir := t.TempDir()
+	store, _ := openSealed(dir, localSendFile)
+	erp := &fakeERP{status: 200, refuse: map[string]string{ticketNo(1): "tc_old_ticket", ticketNo(2): "ls_signed_out", ticketNo(5): "ls_bad_request"}}
+	out := openOutbox(store, "wc-0a1b2c3d", "https://erp.example.test", erp.post)
+	begin := func(n int, user string) {
+		t.Helper()
+		if _, err := out.begin(out.status()["next_id"].(string), ticketNo(n), "work", user); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add := func(name string) {
+		out.add(report{ID: randomHex(16), At: out.now().Unix(), FileName: name, Result: "sent"})
+	}
+	check := func(want string) {
+		t.Helper()
+		out.tick()
+		if got := erp.said(); got != want {
+			t.Fatalf("%s, want %s", got, want)
+		}
+	}
+	begin(1, "asha@example.test")
+	add("one")
+	check("[tc_old_ticket]")
+	check("[]") // kept, and not asked again with the same ticket
+	begin(2, "asha@example.test")
+	check("[ls_signed_out]")
+	out.end("sign-out")
+
+	begin(3, "ravi@example.test") // another person on the same Windows user
+	add("two")
+	check("[two sent ravi@example.test wc-0a1b2c3d " + ticketNo(3) + "]")
+	out.end("sign-out")
+
+	// Over a restart, then the first person again.
+	store, _ = openSealed(dir, localSendFile)
+	out = openOutbox(store, "wc-0a1b2c3d", "https://erp.example.test", erp.post)
+	check("[]")
+	begin(4, "asha@example.test")
+	check("[one sent asha@example.test wc-0a1b2c3d " + ticketNo(4) + "]")
+
+	begin(5, "asha@example.test") // refused for another reason: for good
+	add("three")
+	check("[ls_bad_request]")
+	if len(out.Reports) != 0 {
+		t.Fatal(out.Reports)
+	}
+
+	// The thin client's limits: 30 days, 2000 records.
+	begin(1, "asha@example.test")
+	add("old")
+	check("[tc_old_ticket]")
+	out.now = func() time.Time { return time.Now().AddDate(0, 0, reportDays+1) }
+	begin(6, "asha@example.test")
+	check("[]")
+	out.end("sign-out")
+	out.add(report{ID: "x"})
+	if len(out.Reports) != 0 {
+		t.Fatal("kept too long, or taken with nobody signed in:", out.Reports)
+	}
+	begin(7, "asha@example.test")
+	out.Reports = make([]report, reportsMax)
+	add("newest")
+	if len(out.Reports) != reportsMax || out.Reports[reportsMax-1].FileName != "newest" {
+		t.Fatal(len(out.Reports))
 	}
 }

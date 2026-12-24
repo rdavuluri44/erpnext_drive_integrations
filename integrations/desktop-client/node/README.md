@@ -15,7 +15,7 @@ part is a library inside the program (`tsnet`, from Tailscale's open source), us
 
 - `control_url` and `approval_url` must be `https://`; the vendor's control server is refused. `state_dir` must be a
   folder of its own inside `%LOCALAPPDATA%`; `downloads_dir` an absolute path. The origin of `approval_url` is taken as
-  the Desk's: the helper answers only that origin, and the session's messages go there, through the private network.
+  the Desk's: the helper answers only that origin, and the transfer records go there, through the private network.
 - `hosts` is a list of `"name:port=100.x.y.z:port"`: the name the browser asks for, and the private address it is sent
   to. The address comes with the name because the control server gives out no names (`magic_dns: false`), and looking
   the name up would lead to its public address. The Desk's own name must be among them.
@@ -65,10 +65,12 @@ The thin client's rules and calls (`docs/guides/thin-client-localsend.md`), writ
 - **Sent files** come from the page as bytes with a name; a path in the name is refused.
 
 The helper's calls: `/ping`; `/localsend/...` as the thin client's service on 8770; and `/session/status`, `/session/begin`,
-`/session/end` as its helper on 8768, Work only. **The page must call `/session/begin` after the sign-in**, with a ticket from
-the ERP, as on a thin client: without it nobody is signed in for LocalSend, and the ERP would not know whose transfers it
-is told about. The node then writes the session's start, a beat every 5 minutes and its end, and a record of each
-transfer. What the ERP has not taken waits in `localsend.sealed` for up to 30 days. Refusals are the thin client's codes;
+`/session/end` as its helper on 8768. **LocalSend is on only between `/session/begin` and the sign-out.** The page hands over
+a ticket from the ERP (`localsend_api.windows_ticket`: for transfer records only, one hour) and a new one every 30 minutes,
+each with the `next_id` that `/session/status` just gave; for the same person a new one interrupts nothing. The node sends
+the ERP a record of each transfer, and nothing about sessions. A record the ERP refuses with `tc_old_ticket` or
+`ls_signed_out` waits for the same person's next ticket and never goes with another person's; what waits is kept in
+`localsend.sealed` for up to 30 days. Refusals are the thin client's codes;
 new: `old-session` (409, the session id is not the one just given out) and, to another device, 500 when the file could
 not be saved.
 
@@ -128,8 +130,9 @@ signed-in person readable in the folder; a file each way over the private networ
 
 Two tests use this repository's real Python code (they need Python): `TestWithTheThinClientsCode` sends both ways against
 the thin client's `tclocalsend.py`; `TestTheERPTakesTheRecords` lets the ERP's own rules sign the ticket and check the
-transfer records. They take the files from the checkout named in `WC_TEST_SOURCES`, else from the branch
-`origin/erp/next-1224`, else from this checkout, and say which; without Python or the files they are skipped and say so.
+transfer records. They take the files from the checkout named in `WC_TEST_SOURCES`, else from the branches
+`origin/p198/v1-desk` and `origin/erp/next-1224`, else from this checkout, and say which; without Python or the files they
+are skipped and say so.
 
 **Tried on the test network, 24 December 2026, with the trial version (a join key, no LocalSend)** (Headscale v0.29.8 with this branch's policy; Windows 11, a user without
 administrator rights, a PC that also runs Tailscale's own client; temporary stand-in devices, all removed afterwards):
@@ -152,7 +155,7 @@ out of range counts as the default. Fixed in the code:
 | LocalSend: largest transfer, kinds of file | 10 MB, documents and images | the same |
 | LocalSend: the person's answer; the other device's | 60 s; 120 s | `localsend.go` |
 | LocalSend: requests from one device; transfers going out | 20 a minute; 3 at once | the same |
-| Messages to the ERP: beat; kept | 5 minutes; 30 days, 2000 records | `session.go` |
+| Records for the ERP: kept; tried again after | 30 days, 2000 records; 15 s to 5 minutes | `session.go` |
 | Telling the ERP that it waits | every minute | `approval.go` |
 | Proxy: opening a connection; a request's header; idle | 15 s; 10 s; 60 s | `proxy.go` |
 

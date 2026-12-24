@@ -1,9 +1,9 @@
 package main
 
-// The Work session and what the ERP is told about it, as on a thin client (tcsession.py, tclocalsend.py's Journal): the
-// Desk hands over the ticket the ERP signed for the signed-in person, and from then on the node writes the session's
-// start, beats and end, and each LocalSend transfer, with that ticket. What the ERP has not taken yet waits in a file
-// sealed for this Windows user (a ticket is a secret), and goes again later.
+// Who is signed in, and what the ERP is told: a record of each LocalSend transfer (tclocalsend.py's Journal). The Desk
+// hands over a ticket the ERP signed for the signed-in person (localsend_api.windows_ticket: for these records only, one
+// hour, renewed every 30 minutes). What the ERP has not taken yet waits in a file sealed for this Windows user (a ticket
+// is a secret), and goes again later. No Work session events: this ticket is not for them.
 
 import (
 	"bytes"
@@ -31,12 +31,8 @@ import (
 )
 
 const (
-	erpMethods   = "/api/method/erpnext_drive_integrations.thinclient_sessions."
-	eventMethod  = erpMethods + "api.event"
-	reportMethod = erpMethods + "localsend_api.report"
+	reportMethod = "/api/method/erpnext_drive_integrations.thinclient_sessions.localsend_api.report"
 
-	beatEvery  = 300 * time.Second // the ERP closes a session it has not heard of for a while
-	eventsMax  = 500
 	reportsMax = 2000 // the oldest go first
 	reportDays = 30
 	erpWait    = 10 * time.Second
@@ -50,23 +46,9 @@ var (
 	endReasons = []string{"sign-out", "idle", "restart", "short-session", "restricted-hours", "unknown"}
 )
 
-type workSession struct {
-	ID     string `json:"id"`
-	Ticket string `json:"ticket"`
-	User   string `json:"user"`
-	Start  int64  `json:"start"`
-	Beat   int64  `json:"beat"`
-}
+type workSession struct{ id, ticket, user string }
 
-type sessionEvent struct {
-	Session string `json:"session"`
-	Ticket  string `json:"ticket"`
-	Kind    string `json:"kind"` // start, beat or end
-	At      int64  `json:"at"`
-	Reason  string `json:"reason,omitempty"`
-}
-
-// outbox holds the open session and everything the ERP has not taken yet.
+// outbox holds the person signed in and every record the ERP has not taken yet.
 type outbox struct {
 	store  *sealed
 	device string
@@ -76,9 +58,8 @@ type outbox struct {
 
 	mu       sync.Mutex
 	nextID   string
-	Open     *workSession   `json:"open"`
-	Events   []sessionEvent `json:"events"`
-	Reports  []report       `json:"reports"`
+	open     *workSession // never kept: after a start the Desk hands over a ticket again
+	Reports  []report     `json:"reports"` // one without a ticket waits for its person's next
 	failures int
 	nextTry  time.Time
 }
@@ -90,11 +71,6 @@ func openOutbox(store *sealed, device, origin string, post func(string, []byte) 
 	if raw, err := store.ReadState(outboxKey); err == nil {
 		json.Unmarshal(raw, o)
 	}
-	if o.Open != nil { // the PC or the program ended without a sign-out: closed at its last word
-		o.event(*o.Open, "end", o.Open.Beat, "unknown")
-		o.Open = nil
-		o.keep()
-	}
 	return o
 }
 
@@ -104,27 +80,18 @@ func (o *outbox) keep() {
 	}
 }
 
-func (o *outbox) event(s workSession, kind string, at int64, reason string) {
-	if kind == "beat" { // the newest is enough
-		o.Events = slices.DeleteFunc(o.Events, func(e sessionEvent) bool { return e.Session == s.ID && e.Kind == "beat" })
-	}
-	o.Events = append(o.Events, sessionEvent{s.ID, s.Ticket, kind, at, reason})
-	if extra := len(o.Events) - eventsMax; extra > 0 {
-		o.Events = o.Events[extra:]
-	}
-}
-
 func (o *outbox) status() map[string]any {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	var current any
-	if o.Open != nil {
-		current = map[string]any{"session_id": o.Open.ID, "profile": "work", "user": o.Open.User}
+	if o.open != nil {
+		current = map[string]any{"session_id": o.open.id, "profile": "work", "user": o.open.user}
 	}
 	return map[string]any{"available": true, "device": o.device, "tz": "", "chosen": "work", "offered": false, "current": current, "next_id": o.nextID}
 }
 
-// begin opens a Work session with the ERP's ticket. Another one still open is closed first.
+// begin takes the ERP's ticket for a person: at the sign-in, and again each time it is renewed. Records of the same
+// person that still wait go with the new ticket; another person's never do.
 func (o *outbox) begin(id, ticket, profile, user string) (map[string]any, error) {
 	switch {
 	case !sessionID.MatchString(id):
@@ -139,19 +106,19 @@ func (o *outbox) begin(id, ticket, profile, user string) (map[string]any, error)
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	answer := map[string]any{"session_id": id, "profile": "work"}
-	if o.Open != nil && o.Open.ID == id {
+	if o.open != nil && o.open.id == id && o.open.user == user {
 		return answer, nil
 	}
 	if id != o.nextID { // only the id this node gave out, so an old ticket opens nothing
 		return nil, refuse(409, "old-session", "ask for the status again")
 	}
-	now := o.now().Unix()
-	if o.Open != nil {
-		o.event(*o.Open, "end", now, "unknown")
+	o.open = &workSession{id, ticket, user}
+	for i := range o.Reports {
+		if o.Reports[i].User == user {
+			o.Reports[i].Ticket = ticket
+		}
 	}
-	o.Open = &workSession{id, ticket, user, now, now}
-	o.event(*o.Open, "start", now, "")
-	o.nextID, o.nextTry = randomHex(16), time.Time{}
+	o.nextID, o.nextTry, o.failures = randomHex(16), time.Time{}, 0
 	o.keep()
 	return answer, nil
 }
@@ -162,23 +129,19 @@ func (o *outbox) end(reason string) (bool, error) {
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if o.Open == nil {
-		return false, nil
-	}
-	o.event(*o.Open, "end", o.now().Unix(), reason)
-	o.Open, o.nextTry = nil, time.Time{}
-	o.keep()
-	return true, nil
+	ended := o.open != nil
+	o.open, o.nextTry = nil, time.Time{}
+	return ended, nil
 }
 
-// add takes a finished transfer for the open session. Without one there is no ticket, so nobody could be named.
+// add takes a finished transfer of the person signed in. Without one there is nobody to name.
 func (o *outbox) add(r report) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if o.Open == nil {
+	if o.open == nil {
 		return
 	}
-	r.Ticket, r.User, r.Device = o.Open.Ticket, o.Open.User, o.device
+	r.Ticket, r.User, r.Device = o.open.ticket, o.open.user, o.device
 	o.Reports = append(o.Reports, r)
 	if extra := len(o.Reports) - reportsMax; extra > 0 {
 		o.Reports = o.Reports[extra:]
@@ -186,66 +149,77 @@ func (o *outbox) add(r report) {
 	o.keep()
 }
 
-// tick beats, and sends what waits, in order, until one is not taken. Called by one goroutine.
+// What becomes of a record that was sent.
+type outcome int
+
+const (
+	taken outcome = iota // or refused for good: sending it again would be refused again
+	later                // no answer, a server error, too many requests
+	stale                // its ticket is too old, or that sign-in has ended: the same person's next ticket
+)
+
+// tick sends what waits, in order, until the ERP does not answer. Called by one goroutine.
 func (o *outbox) tick() {
 	o.mu.Lock()
-	now := o.now()
-	if s := o.Open; s != nil && now.Unix()-s.Beat >= int64(beatEvery/time.Second) {
-		s.Beat = now.Unix()
-		o.event(*s, "beat", s.Beat, "")
+	defer o.mu.Unlock()
+	cutoff, before := o.now().AddDate(0, 0, -reportDays).Unix(), len(o.Reports)
+	o.Reports = slices.DeleteFunc(o.Reports, func(r report) bool { return r.At < cutoff })
+	if len(o.Reports) != before {
 		o.keep()
 	}
-	due := !now.Before(o.nextTry)
-	o.mu.Unlock()
-	for due {
-		o.mu.Lock()
-		cutoff := o.now().AddDate(0, 0, -reportDays).Unix()
-		o.Reports = slices.DeleteFunc(o.Reports, func(r report) bool { return r.At < cutoff })
-		var method, id string
-		var body any
-		var first sessionEvent
-		switch {
-		case len(o.Events) > 0:
-			first = o.Events[0]
-			method = eventMethod
-			body = map[string]any{"ticket": first.Ticket, "kind": first.Kind, "at": first.At, "reason": first.Reason}
-		case len(o.Reports) > 0:
-			method, id, body = reportMethod, o.Reports[0].ID, o.Reports[0]
-		default:
-			o.mu.Unlock()
+	for !o.now().Before(o.nextTry) {
+		i := slices.IndexFunc(o.Reports, func(r report) bool { return r.Ticket != "" })
+		if i < 0 {
 			return
 		}
+		r := o.Reports[i]
 		o.mu.Unlock()
-		taken := o.deliver(method, body)
+		what := o.deliver(r)
 		o.mu.Lock()
-		if !taken {
+		if what == later {
 			o.nextTry = o.now().Add(retryWaits[min(o.failures, len(retryWaits)-1)])
 			o.failures++
-			o.mu.Unlock()
 			return
 		}
 		o.failures = 0
-		if id == "" {
-			o.Events = slices.DeleteFunc(o.Events, func(e sessionEvent) bool { return e == first })
-		} else {
-			o.Reports = slices.DeleteFunc(o.Reports, func(r report) bool { return r.ID == id })
+		if i = slices.IndexFunc(o.Reports, func(x report) bool { return x.ID == r.ID }); i < 0 {
+			continue
+		}
+		if what == taken {
+			o.Reports = slices.Delete(o.Reports, i, i+1)
+		} else if o.Reports[i].Ticket == r.Ticket { // else a new one came while this was on its way
+			o.Reports[i].Ticket = ""
 		}
 		o.keep()
-		o.mu.Unlock()
 	}
 }
 
-// deliver: true when the ERP took it, or refused it for good (sending it again would be refused again).
-func (o *outbox) deliver(method string, body any) bool {
-	raw, err := json.Marshal(body)
+func (o *outbox) deliver(r report) outcome {
+	raw, err := json.Marshal(r)
 	if err != nil {
-		return true
+		return taken
 	}
-	status, _, err := o.post(o.origin+method, raw)
+	status, answer, err := o.post(o.origin+reportMethod, raw)
 	if err != nil {
-		return false
+		return later
 	}
-	return status >= 200 && status < 300 || slices.Contains([]int{400, 403, 404, 409, 410, 417}, status)
+	if status == 403 {
+		var said struct {
+			Error   string
+			Message json.RawMessage
+		}
+		json.Unmarshal(answer, &said)
+		if said.Error == "" { // Frappe puts the answer of a call under "message"
+			json.Unmarshal(said.Message, &said)
+		}
+		if said.Error == "tc_old_ticket" || said.Error == "ls_signed_out" {
+			return stale
+		}
+	}
+	if status >= 200 && status < 300 || slices.Contains([]int{400, 403, 404, 409, 410, 417}, status) {
+		return taken
+	}
+	return later
 }
 
 // erpPoster sends to the ERP over the private network only: a name goes to the address the app gave with it.
