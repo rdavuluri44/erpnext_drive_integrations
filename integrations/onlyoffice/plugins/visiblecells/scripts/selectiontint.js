@@ -3,7 +3,7 @@
  * 23 December 2026: "i asked the selection to turn some purple color so the user knows instantly to apply the command
  * with confidence"; "build it how i asked"; then "doesn't disapper, it stays until other click or some activity").
  *
- *   after Alt+;            the selected areas are purple (a pale purple fill, a solid purple border)
+ *   after Alt+;            the selected areas are purple (fill and border in one pale purple shade)
  *   a command on them      green: Ctrl+C, Ctrl+X, Ctrl+V (also our paste into visible rows), Ctrl+D, Delete, a copy
  *                          or cut from a menu, or a toolbar, menu or Ctrl key change that changes the cells
  *   then                   green stays until the next click or key; then the selection looks as usual again
@@ -34,8 +34,7 @@
 
     var PURPLE = { r: 150, g: 70, b: 220 };   // before a command: "apply the command with confidence"
     var GREEN = { r: 40, g: 175, b: 90 };    // after a command, until the next click or key
-    var FILL_ALPHA = 0.20;                   // the fill inside the selected areas; borders stay solid
-    var EDITOR_FILL_ALPHA = 0.15;            // what the editor itself uses (sdkjs cell/view/WorksheetView.js)
+    var FILL_ALPHA = 0.15;                   // one shade for the fill and the borders of the selected areas
     var COMMAND_WINDOW_MS = 1500;            // a toolbar or menu click, then a change within this time: a command
     var QUIET_MS = 300;                      // signals right after Alt+; are the selection's own, not a command
 
@@ -43,12 +42,19 @@
     var SHEET_ID = 'ws-canvas-outer';        // the cells' area (clicks there are selection, not commands)
     var FILTER_PREFIX = 'visible-cells-tint-';
 
-    /** The colour matrix that paints everything one colour and raises the editor's fill to FILL_ALPHA. */
+    /** The colour matrix that paints everything one colour; the alpha table below sets the shade. */
     function matrixValues(colour) {
-        var gain = Math.round(FILL_ALPHA / EDITOR_FILL_ALPHA * 10000) / 10000;
         var c = function (v) { return Math.round(v / 255 * 1000) / 1000; };
         return '0 0 0 0 ' + c(colour.r) + '  0 0 0 0 ' + c(colour.g) + '  0 0 0 0 ' + c(colour.b) +
-            '  0 0 0 ' + gain + ' 0';
+            '  0 0 0 1 0';
+    }
+
+    /** Every drawn pixel, fill or border, gets the one shade FILL_ALPHA (owner, 24 December 2026: "make the
+     *  boarders match the same shade"); empty pixels (and the faintest edge pixels, under 5%) stay clear. */
+    function alphaTable() {
+        var values = ['0'];
+        for (var i = 1; i < 20; i++) { values.push(String(FILL_ALPHA)); }
+        return values.join(' ');
     }
 
     function lower(event) {
@@ -182,6 +188,12 @@
             matrix.setAttribute('type', 'matrix');
             matrix.setAttribute('values', matrixValues(pair[1]));
             filter.appendChild(matrix);
+            var transfer = doc.createElementNS(ns, 'feComponentTransfer');
+            var alpha = doc.createElementNS(ns, 'feFuncA');
+            alpha.setAttribute('type', 'discrete');
+            alpha.setAttribute('tableValues', alphaTable());
+            transfer.appendChild(alpha);
+            filter.appendChild(transfer);
             svg.appendChild(filter);
         });
         doc.body.appendChild(svg);
@@ -346,6 +358,7 @@
         COMMAND_WINDOW_MS: COMMAND_WINDOW_MS,
         QUIET_MS: QUIET_MS,
         matrixValues: matrixValues,
+        alphaTable: alphaTable,
         isCommandKey: isCommandKey,
         next: next,
         paint: paint,

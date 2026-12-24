@@ -10,8 +10,8 @@ discussion that led to a decision is not repeated here.
   command with confidence. and the color to go away (or turn green for a second before go away) soon after the
   command is given. ... build it how i asked"; then, on the green: "doesn't disapper, it stays until other click or
   some activity".
-- **What it does** (plugin "Visible cells" 1.4.0): after Alt+; the selected areas are purple (fill 20%, solid
-  border; made lighter on the owner's "if you can make the color shade a bit lighter", 24 December 2026). A command on them (Ctrl+C, Ctrl+X, Ctrl+V and the paste into visible rows, Ctrl+D, Delete, copy or cut from
+- **What it does** (plugin "Visible cells" 1.4.0): after Alt+; the selected areas are purple, fill and border in one 15% shade (made lighter on the owner's "if you can make the color shade a bit lighter"
+  and "make it a bit lighter and make the boarders match the same shade", 24 December 2026). A command on them (Ctrl+C, Ctrl+X, Ctrl+V and the paste into visible rows, Ctrl+D, Delete, copy or cut from
   a menu, or a toolbar, menu or Ctrl key action that changes the cells within 1.5 seconds) turns them green, and green
   stays until the next click or key. Without a command the colour goes at once when the selection changes, on Esc, on
   typing into a cell and on another sheet. Backspace is not counted as a command: it empties the active cell only.

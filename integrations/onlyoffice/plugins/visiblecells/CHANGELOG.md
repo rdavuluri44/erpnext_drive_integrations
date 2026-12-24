@@ -8,7 +8,7 @@
   changes, on Esc, on typing into a cell, or when another sheet is chosen. Only this person's screen is coloured
   (a CSS filter on the editor's own selection canvas); nothing is written into the cells (P275).
 - The note "N visible rows selected" after Alt+; is gone (replaced by the colour) (P275).
-- A lighter purple and green, with a 20% fill (was 28%), after trying it on the test site (P275).
+- A lighter purple and green, fill and borders in one 15% shade (was a 28% fill with solid borders), after trying it on the test site (P275).
 
 ## 1.3.0
 

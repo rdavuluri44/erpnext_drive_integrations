@@ -25,7 +25,7 @@ selection write only into the visible rows. The admin installs it once with the 
 2. Select the cells to work on: a block, whole columns, or the whole sheet.
 3. Press **Alt+;**. The selection now holds only the visible cells; hidden rows (and hidden columns) are left out.
    The same command is in the cell menu (right-click): **Select visible cells (Alt+;)**.
-4. The selected cells turn **purple** at once (a pale purple fill, a solid purple border), so it is clear the
+4. The selected cells turn **purple** at once (fill and border in one pale purple shade), so it is clear the
    selection worked and the next command goes to the visible cells only (P275, owner, 23 December 2026). The colour
    is only on this person's screen: the file, the cells' formatting and the undo steps are not changed. It does not
    show when the plugin is installed from the marketplace (another origin, menus only).
@@ -165,7 +165,7 @@ the next letter typed went to them instead of the filter's search box).
   some activity". The colour is drawn without writing anything into the cells and without the editor's compiled
   names: the editor draws every selection on a canvas of its own (`ws-canvas-overlay`, above the cells canvas; sdkjs
   v10.0.0.169 `cell/api.js`); while the colour is on, the plugin gives that canvas a CSS filter (an SVG colour
-  matrix) that paints what is drawn there purple or green and raises the editor's 15% fill to 20%. Because the editor
+  matrix) that paints what is drawn there purple or green and gives every drawn pixel, fill or border, the same 15% shade. Because the editor
   keeps drawing the selection itself, the colour stays on the right cells when the sheet is scrolled, zoomed, resized
   or has frozen panes. Set aside: drawing our own rectangles over the cells (no public call gives a cell's place on
   the screen except the active cell's, so the plugin would have to add up row heights and columns itself and could
@@ -193,7 +193,7 @@ the next letter typed went to them instead of the filter's search box).
 - ~~**The message for the file tabs (P275, for P277)**~~ (replaced 20 December 2026): the plugin no longer posts
   `{source: 'cloud-editor-keys', type: 'file-tab', step}`; the file tabs use Ctrl+PageUp / Ctrl+PageDown (P277).
 - **Settings:** none. The colours and times are fixed at the top of `scripts/selectiontint.js`: purple
-  `rgb(150, 70, 220)` and green `rgb(40, 175, 90)` (`PURPLE`, `GREEN`), the fill at 20% (`FILL_ALPHA`; borders solid; lighter since 24 December 2026, owner: "if you can make the color shade a bit lighter"),
+  `rgb(150, 70, 220)` and green `rgb(40, 175, 90)` (`PURPLE`, `GREEN`), fill and borders in one shade at 15% (`FILL_ALPHA`, an SVG alpha table after the colour matrix; owner, 24 December 2026: "if you can make the color shade a bit lighter", then "make it a bit lighter and make the boarders match the same shade"),
   a toolbar or menu click or a Ctrl key counts as the command when the cells change within 1.5 seconds
   (`COMMAND_WINDOW_MS`), and changes in the first 0.3 seconds after Alt+; are its own (`QUIET_MS`). Two limits are fixed in the code: at most 5,000 separate areas in one selection, and 200,000
   rows looked at in one go (a filtered list of 5,000 rows takes about a quarter of a second).
