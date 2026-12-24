@@ -142,7 +142,7 @@ class MobileBindingTests(unittest.TestCase):
     # ---- helpers ---------------------------------------------------------------------------
     def add_browser(self, bid='browser-a', user='user-a', sid='sid-a'):
         with sso.registry() as db:
-            db.execute('INSERT INTO browsers VALUES(?,?,0,?)', (bid, user, int(time.time())))
+            db.execute('INSERT INTO browsers(id,user,revoked,created) VALUES(?,?,0,?)', (bid, user, int(time.time())))
             db.execute('INSERT INTO sessions(site,hash,browser,oidc_sid,user,created) VALUES(?,?,?,?,?,?)',
                        ('erp.internal', sso.digest(sid), bid, 'oidc-' + bid, user, int(time.time())))
 
@@ -181,7 +181,7 @@ class MobileBindingTests(unittest.TestCase):
     def test_a_session_knows_its_sign_in_subject_and_a_password_session_has_none(self):
         frappe.conf.cloud_sso_enforced = 1
         with sso.registry() as db:
-            db.execute('INSERT INTO browsers VALUES(?,?,0,?)', ('browser-o', 'owner-a', int(time.time())))
+            db.execute('INSERT INTO browsers(id,user,revoked,created) VALUES(?,?,0,?)', ('browser-o', 'owner-a', int(time.time())))
             db.execute('INSERT INTO sessions(site,hash,browser,oidc_sid,user,created,sub) VALUES(?,?,?,?,?,?,?)',
                        ('erp.internal', sso.digest('sid-o'), 'browser-o', 'oidc-o', 'owner-a', int(time.time()), 'sub-1'))
         frappe.session = Bag(user='owner-a', sid='sid-o')
