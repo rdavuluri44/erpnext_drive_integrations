@@ -101,9 +101,16 @@ class KillSwitch(gates.Site):
         gates.presence.guard('approve')
 
     def test_a_laptop_signed_in_by_qr_code_ends(self):
-        self.everyone_signs_in(second='qr')
-        self.assertEqual(sorted(row['device'] for row in kill_switch.end()['ended']), ['apple', 'other', 'qr'])
+        # P172 (one computer session per person, owner 24 December 2026): the computer signed in by passkey first is
+        # ended by the laptop's newer sign-in by QR code; the kill switch then ends the laptop and the Apple sign-in.
+        for claim, sid in ((None, 'plain'), ('qr', 'second'), ('apple', 'apple')):
+            self.sign_in(claim, sid=sid)
+        self.sign_in('qr', user='other@x', sid='other-laptop')
+        self.sign_in('phone', sid='phone')
+        self.assertEqual(self.live(), ['apple', 'phone', 'qr'])
+        self.assertEqual(sorted(row['device'] for row in kill_switch.end()['ended']), ['apple', 'qr'])
         self.assertEqual(self.live(), ['phone'])
+        self.assertEqual(self.live('other@x'), ['qr'])
 
     def test_a_second_press_ends_nothing_more(self):
         self.everyone_signs_in()

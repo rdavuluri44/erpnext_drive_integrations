@@ -371,7 +371,7 @@ class SignOut(unittest.TestCase):
     def test_the_web_session_ends_when_the_sign_out_goes_ahead(self):
         self.assertIn('const leave=()=>{if(leaving)return;for(const h of signoutEnds)try{h();}catch(_){}leaving=new Set();', SCRIPT)
         self.assertIn('signoutEnds.push(()=>end(false));', BLOCK)
-        self.assertIn("addEventListener('pagehide',()=>{if(window.__cloudSigningOut)end(true);});", BLOCK)
+        self.assertIn("addEventListener('pagehide',()=>{if(window.__cloudSigningOut||window.__cloudSessionEnded)end(true);});", BLOCK)
 
 
 TOKEN_PROBE = r"""

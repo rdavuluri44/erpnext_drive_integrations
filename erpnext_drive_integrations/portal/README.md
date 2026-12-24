@@ -36,6 +36,14 @@ Reusable for any Frappe 16 site behind an authentik forward-auth proxy: keep `po
 
 Site config keys: `cloud_sso_enforced`, `cloud_sso_auto_provision`, `cloud_oidc_issuer`, `cloud_combined_site`, `cloud_dashboard_host`, `cloud_default_app`, `cloud_cookie_host_only`, `cloud_native_mobile_clients`, `cloud_native_app` (our native app's client and link file, P134; below), `cloud_native_mobile_enabled` (the old name `cloud_raven_mobile_enabled` is still read when the new one is absent), `cloud_push_enabled`, `push_relay_server_url`, `host_name`. A site's own portal look (unset = production's page): `cloud_portal_hide_entity_name` (no company name beside the logo), `cloud_portal_logo_height` (40 to 100 px), `cloud_portal_logo_position` (`{"top": px, "left": px}`, 0 to 80), `cloud_portal_clean_root_address` (show `/` instead of `/place_holder` where the host serves the portal at its root). Asset URLs are versioned by the runtime renderer.
 
+### One computer session per person (P172)
+
+A newer sign-in on a computer (no device claim, or `qr`) ends the person's older computer browsers on the site; the
+phone app, a tablet and an Apple sign-in are never counted or ended, nor a browser the phone app's sign-in came from.
+The ended computer shows `/login` with "You signed in on another computer, so you were signed out here." until its
+next sign-in (cookie `cloud_signed_out_elsewhere`). The registry gets `browsers.ended` at the migrate. No setting; the
+guide is [sign-in](../../docs/guides/sign-in.md), "One computer session per person".
+
 ### Our native app's sign-in (P134)
 
 The native Android app signs in in the phone's browser with Frappe's own OAuth (`frappe.integrations.oauth2.authorize`,

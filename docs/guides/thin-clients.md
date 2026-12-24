@@ -4833,6 +4833,39 @@ Tests: `tests/test_thinclient_lock.py`; `tests/test_thinclient_sway.py` (the one
    try another person's passkey; cancel the passkey prompt; leave the lock for 2 minutes on the passkey page; wait 15
    minutes without input; on a PC with two desks, lock one desk and use the other.
 
+### Signed in on another computer: one computer session per person (P172; owner, 24 December 2026)
+
+The owner, 24 December 2026: "we dont want to keep people signedin in more than one sessions, not counting mobile
+client"; the screens agreed the same day ("yes", then "go, record it and build the erp"). The business system's half
+ships with the next ERP release ([sign-in](sign-in.md), "One computer session per person"); the thin client's half
+below (the note for the next start) with the next thin-client update. With the ERP release alone, a thin client in use
+shows the line and a locked one ends its lock, but after the kiosk's restart its sign-in page shows no line.
+
+- **Workflow.** A person signed in on this thin client signs in on another computer (a thin client or a PC browser).
+  This thin client is signed out:
+  - **in use:** the Desk shows the sign-in page with **"You signed in on another computer, so you were signed out
+    here."**; the Web window and the Work session end with it;
+  - **locked:** the lock ends (the session is over, nothing of it is shown), the kiosk starts again and shows the same
+    sign-in page and line;
+  - the line stays until the next sign-in on this thin client; a sign-in here again is a normal sign-in;
+  - downloads in the Web window were saved to Drive as they came; one in its first seconds may be lost. Files open in
+    the editor: edits are sent as they are typed; the last few seconds are checked in the release test.
+- **Logic.** The Desk notices the end within 5 seconds, also while the lock hides it (`public/session.js` checks a thin
+  client's Desk while hidden). As it leaves it ends the Web window (as for any end it did not start; a reload ends
+  nothing) and the Work session, with the note `other-computer` when the business system marked the end so (its cookie
+  `cloud_signed_out_elsewhere`). The lock then sees the session gone and ends as before ("the session ended
+  elsewhere"). The kiosk's browser profile is wiped at every start, so the note is kept by `thinclient-profile-ctl`
+  in `/run/thinclient/signin-note` (cleared by a restart of the PC); the kiosk's browser opens the Desk with
+  `signed_out=other-computer` while it is there, and the Desk then shows the sign-in page with the line. The next
+  sign-in here removes the note.
+- **Code.** `www/place_holder.html` (the pagehide ends, the note); `public/session.js` (`thinDesk`,
+  `__cloudSessionEnded`); `www/place_holder.py` (the mark); `rootfs/usr/local/sbin/thinclient-web-helper`
+  (`/session/end` passes only the note `other-computer`); `thinclient-profile-ctl` (`SIGNIN_NOTE`,
+  `keep_signin_note` at `end`, `forget_signin_note` at a Work `begin`); `templates/thinclient-browser.template` (the
+  mark on the Desk's address). No setting. Tests: `tests/test_one_computer_session.py`.
+- **What only a real PC shows (not checked):** the Desk's checks while sway hides it behind the lock; the lock ending
+  and the kiosk starting again on the sign-in page with the line; an editor's last seconds when the session ends.
+
 Written with AI assistance (Claude).
 
 ## 26. Windows jobs: a restart into Windows for what only Windows can do, and back (owner, 21 December 2026)
