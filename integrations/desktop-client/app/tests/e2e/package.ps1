@@ -1,7 +1,7 @@
 # The whole release, with the real app and the real node: built, signed with a key made here, installed as an ordinary
-# user, started, updated and removed. GitHub's throw-away Windows only.   package.ps1 <package folder> <empty work folder>
+# user, started, updated and removed. GitHub's throw-away Windows only.   package.ps1 <work folder of build.ps1> <empty work folder>
 # Written with AI assistance (Claude).
-param([Parameter(Mandatory)][string]$App, [Parameter(Mandatory)][string]$Work)
+param([Parameter(Mandatory)][string]$Built, [Parameter(Mandatory)][string]$Work)
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true') { throw 'only on a throw-away build machine' }
 $module = (Resolve-Path "$PSScriptRoot\..\..\..").Path
@@ -29,9 +29,6 @@ Push-Location "$module\update"
 $env:CGO_ENABLED = '0'
 foreach ($n in 'testserver', 'pack') { go build -o "$Work\$n.exe" "./cmd/$n"; if ($LASTEXITCODE) { throw $n } }
 Pop-Location
-Push-Location "$module\node"
-go build -mod=readonly -trimpath -ldflags '-s -w' -o "$Work\wc-node.exe" .; if ($LASTEXITCODE) { throw 'the node' }
-Pop-Location
 $server = Start-Process "$Work\testserver.exe" "$Work\pub", "$Work\server.cer", 18443 -PassThru
 try {
   Await 'the update server is there' { Test-Path "$Work\server.cer" }
@@ -43,8 +40,13 @@ try {
   $config.update_url = 'https://localhost:18443/updates.list'; $config.control_url = 'https://localhost:9'
   $config | ConvertTo-Json | Set-Content "$Work\config.json"
   function Release($version) {
-    & "$module\update\build.ps1" -App $App -Config "$Work\config.json" -Version $version -Out "$Work\pub" -Node "$Work\wc-node.exe" -Key "$Work\keys\wc-update.pem"
+    # In a program of its own: build.ps1 takes in the compiler's settings.
+    pwsh -NoProfile -File "$module\app\tools\build.ps1" -Work $Built -Version $version -Name $name | Out-Null; if ($LASTEXITCODE) { throw 'the app' }
+    & "$module\update\build.ps1" -App "$Built\package" -Config "$Work\config.json" -Version $version -Out "$Work\pub" -Key "$Work\keys\wc-update.pem"
   }
+  $wrong = $false
+  try { & "$module\update\build.ps1" -App "$Built\package" -Config "$Work\config.json" -Version 1.0.0 -Out "$Work\none" } catch { $wrong = "$_" -match 'wc.exe says' }
+  Check 'an app built under another name is refused' $wrong
   Release '1.0.0'
   Get-ChildItem "$Work\pub" | ForEach-Object { "{0}  {1:N1} MB  sha256 {2}" -f $_.Name, ($_.Length / 1MB), (Get-FileHash $_).Hash.ToLower() }
 

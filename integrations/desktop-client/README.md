@@ -16,7 +16,6 @@ this module.
   own pages (start, approval, no connection and the others).
 - [`node/`](node/README.md): `wc-node.exe`: the private network, LocalSend and support viewing (Go).
 - [`update/`](update/README.md): setup, starter, updates and removal, and `pack`, which makes and signs a release (Go).
-- [`shell/`](shell/README.md): the trial window of step 0 (C#, CefSharp), replaced by `app/`. Not part of the first version.
 
 By hand: [installing](../../docs/sop/windows-client-install.md), [approving](../../docs/sop/thin-client-approval.md),
 [removing a device](../../docs/sop/private-network-devices.md), [viewing](../../docs/sop/windows-client-support-viewing.md),
@@ -51,4 +50,5 @@ in this folder; they come from the deployment profile.
 ## Licenses
 
 Our code: AGPL-3.0-or-later. In the package: CEF (BSD-3-Clause) with Chromium and its credits, Tailscale (BSD-3-Clause) with its
-libraries, `golang.org/x/sys` (BSD-3-Clause). The trial: CefSharp (BSD-3-Clause), .NET (MIT). See `docs/open-source.md`.
+libraries, `golang.org/x/sys` (BSD-3-Clause). The package
+carries every notice in `licences\`, and a build without one of them is refused. See `docs/open-source.md`.

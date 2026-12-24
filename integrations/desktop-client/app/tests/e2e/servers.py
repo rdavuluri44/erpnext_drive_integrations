@@ -68,6 +68,10 @@ class Sites:
                         self.give(200, json.dumps(sites.jobs[who].get(timeout=15)).encode(), "application/json")
                     except queue.Empty:
                         self.give(204)
+                elif "oauth2_logins" in url.path:
+                    self.give(403, b"refused")
+                elif url.path.endswith(".wctest"):
+                    self.give(200, b"text\r\n", "application/octet-stream", Content_Disposition=f'attachment; filename="{url.path[1:]}"')
                 elif url.path == "/away":
                     self.give(302, Location="https://other.example.com/")
                 elif url.path.endswith(".csv"):
@@ -92,6 +96,10 @@ class Sites:
         self.server.socket = context.wrap_socket(self.server.socket, server_side=True, do_handshake_on_connect=False)
         self.port = self.server.server_port
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def fresh(self):
+        """The way to the pages broke: what waits on it may no longer take a job."""
+        self.jobs = {who: queue.Queue() for who in self.jobs}
 
     def run(self, who, js, seconds=20):
         number = next(self.number)

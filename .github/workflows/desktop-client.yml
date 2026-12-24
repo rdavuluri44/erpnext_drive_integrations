@@ -37,6 +37,7 @@ jobs:
         shell: pwsh
         run: python integrations/desktop-client/app/tests/e2e/check.py "$env:RUNNER_TEMP\wc\package" "$env:RUNNER_TEMP\wc\build" "$env:RUNNER_TEMP\wc\e2e"
       - name: Go, the version of go.mod, checksum checked
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: |
           $sum = 'd32fac0b088b92c35df5c230fd5e8a71f3b68c5196c5c53dd349cbcb989e1847'
@@ -45,8 +46,9 @@ jobs:
           Expand-Archive "$env:RUNNER_TEMP\go.zip" "$env:RUNNER_TEMP\sdk"
           "$env:RUNNER_TEMP\sdk\go\bin" >> $env:GITHUB_PATH
       - name: The full package with the real app and node, installed, updated and removed
+        if: ${{ !cancelled() }}
         shell: pwsh
-        run: integrations/desktop-client/app/tests/e2e/package.ps1 -App "$env:RUNNER_TEMP\wc\package" -Work "$env:RUNNER_TEMP\wc\full"
+        run: integrations/desktop-client/app/tests/e2e/package.ps1 -Built "$env:RUNNER_TEMP\wc" -Work "$env:RUNNER_TEMP\wc\full"
       - name: Where it crashed (with the publisher's symbols)
         if: failure()
         shell: pwsh

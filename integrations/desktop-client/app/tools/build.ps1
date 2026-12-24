@@ -42,8 +42,11 @@ foreach ($f in 'chrome_elf.dll', 'd3dcompiler_47.dll', 'dxcompiler.dll', 'libcef
 foreach ($f in 'chrome_100_percent.pak', 'chrome_200_percent.pak', 'resources.pak', 'icudtl.dat') { Copy-Item "$cef\Resources\$f" $out }
 New-Item -ItemType Directory -Force "$out\locales" | Out-Null
 Copy-Item "$cef\Resources\locales\en-US.pak" "$out\locales"
-Copy-Item "$cef\LICENSE.txt" "$out\CEF-LICENSE.txt"
-Copy-Item "$cef\CREDITS.html" "$out\CEF-CREDITS.html"
+# The licences of what is in it: ours, CEF's and everything Chromium lists. The node's and the updater's: notices.ps1.
+New-Item -ItemType Directory -Force "$out\licences" | Out-Null
+Copy-Item "$app\..\..\..\LICENSE" "$out\licences\LICENSE.txt"
+Copy-Item "$cef\LICENSE.txt" "$out\licences\CEF-LICENSE.txt"
+Copy-Item "$cef\CREDITS.html" "$out\licences\CEF-CREDITS.html"
 
 # No Visual C++ files are needed: our code links the static runtime.
 $needs = @(dumpbin /nologo /dependents "$out\wc.dll" | Select-String '\.dll' | ForEach-Object { $_.Line.Trim() })

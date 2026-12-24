@@ -40,7 +40,8 @@ bool MayRun(int id) {
 }
 
 class Client : public CefClient, public CefLifeSpanHandler, public CefRequestHandler, public CefKeyboardHandler, public CefCommandHandler,
-               public CefDownloadHandler, public CefPermissionHandler, public CefDisplayHandler, public CefLoadHandler, public CefContextMenuHandler {
+               public CefDownloadHandler, public CefPermissionHandler, public CefDisplayHandler, public CefLoadHandler, public CefContextMenuHandler,
+               public CefFocusHandler {
  public:
   explicit Client(std::shared_ptr<View> view) : view_(std::move(view)) {}
   CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
@@ -52,6 +53,7 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefRequestHan
   CefRefPtr<CefDisplayHandler> GetDisplayHandler() override { return this; }
   CefRefPtr<CefLoadHandler> GetLoadHandler() override { return this; }
   CefRefPtr<CefContextMenuHandler> GetContextMenuHandler() override { return this; }
+  CefRefPtr<CefFocusHandler> GetFocusHandler() override { return this; }
 
   // ---- windows ----
 
@@ -66,6 +68,7 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefRequestHan
     GetClientRect(popup->host, &r);
     info.SetAsChild(popup->host, CefRect(0, 0, r.right, r.bottom));
     info.runtime_style = CEF_RUNTIME_STYLE_CHROME;
+    info.ex_style = WS_EX_NOACTIVATE;
     settings.chrome_status_bubble = STATE_DISABLED;
     client = new Client(popup);
     extra = CefDictionaryValue::Create();   // nothing of the Desk's goes with it
@@ -76,8 +79,10 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefRequestHan
     if (auto found = popups_.find(popup_id); found != popups_.end()) { auto v = found->second; popups_.erase(found); if (!v->browser) App::Get()->Closed(*v); }
   }
   void OnAfterCreated(CefRefPtr<CefBrowser> browser) override { view_->browser = browser; App::Get()->Created(*view_); }
-  bool DoClose(CefRefPtr<CefBrowser>) override { App::Get()->AskedToClose(*view_); return true; }
   void OnBeforeClose(CefRefPtr<CefBrowser>) override { App::Get()->Closed(*view_); }
+
+  // A page that loads takes no keyboard: not from another program, and a strip not from the page being typed in.
+  bool OnSetFocus(CefRefPtr<CefBrowser>, FocusSource source) override { return !App::Get()->MayTakeKeyboard(*view_, source == FOCUS_SOURCE_NAVIGATION); }
 
   // ---- where it may go ----
 
@@ -112,9 +117,10 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefRequestHan
   void OnRenderProcessTerminated(CefRefPtr<CefBrowser>, TerminationStatus, int, const CefString&) override { App::Get()->PageProcessEnded(*view_); }
 
   void OnLoadStart(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, TransitionType) override {
+    if (frame->IsMain()) App::Get()->Started(*view_);
     if (frame->IsMain() && frame->GetURL().ToString() != "about:blank") App::Get()->ShowPopup(*view_);
   }
-  void OnLoadEnd(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, int status) override { if (frame->IsMain()) App::Get()->Loaded(*view_, status); }
+  void OnLoadEnd(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, int status) override { if (frame->IsMain()) App::Get()->Loaded(*view_, status, frame->GetURL().ToString()); }
   void OnLoadError(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, ErrorCode code, const CefString&, const CefString& url) override {
     if (frame->IsMain() && code == ERR_ABORTED) App::Get()->Ended(*view_);
     if (frame->IsMain() && code != ERR_ABORTED) App::Get()->LoadFailed(*view_, code, url.ToString());
@@ -155,6 +161,9 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefRequestHan
     return true;
   }
   bool OnChromeCommand(CefRefPtr<CefBrowser>, int id, cef_window_open_disposition_t) override { return !MayRun(id); }
+  // None of the engine's own signs over the page: a download has our strip.
+  bool IsChromeToolbarButtonVisible(cef_chrome_toolbar_button_type_t) override { return false; }
+  bool IsChromePageActionIconVisible(cef_chrome_page_action_icon_type_t) override { return false; }
   void OnBeforeContextMenu(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefContextMenuParams>, CefRefPtr<CefMenuModel> menu) override {
     bool line = true;     // no line at the end, at the start, or twice
     for (size_t i = menu->GetCount(); i-- > 0;) {
@@ -285,7 +294,7 @@ void OnWindowThread(std::function<void()> act, int wait_ms) {
 void SetPreferences(const Config& config) {
   auto context = CefRequestContext::GetGlobalContext();
   for (const char* off : {"credentials_enable_service", "autofill.profile_enabled", "autofill.credit_card_enabled", "translate.enabled", "search.suggest_enabled",
-                          "alternate_error_pages.enabled", "spellcheck.use_spelling_service", "safebrowsing.enabled", "signin.allowed", "download.prompt_for_download"})
+                          "alternate_error_pages.enabled", "spellcheck.use_spelling_service", "safebrowsing.enabled", "signin.allowed", "download.prompt_for_download", "download_bubble.partial_view_enabled"})
     Prefer(context, off, Flag(false));
   Prefer(context, "net.network_prediction_options", Number(2));     // nothing is fetched before it is asked for
   Prefer(CefPreferenceManager::GetGlobalPreferenceManager(), "devtools.remote_debugging.user-enabled", Flag(false));

@@ -34,6 +34,9 @@ bool MarkForeign(const std::wstring& file);
 // Opens a web address in the person's own browser, or one of Windows' own settings pages.
 void OpenOutside(const std::string& address);
 void OpenBluetoothSettings();
+// A file the person downloaded: Windows sees its mark and asks where it must. Only for the person's own click.
+void OpenFile(const std::wstring& path);
+void ShowInFolder(const std::wstring& path);
 
 // Windows' own message box when the engine cannot start.
 void SayCannotStart(const std::wstring& title);

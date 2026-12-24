@@ -19,7 +19,7 @@ has a build with that fix: change `cef.lock.json` and let the checks run.
 | What | Version | Licence |
 |:--|:--|:--|
 | CEF, extended stable, "minimal" package | 156.0.35 (`cef.lock.json`: address, size, SHA-1 of the publisher, SHA-256) | BSD-3-Clause |
-| Chromium in it | 156.0.8078.149 | BSD-3-Clause and others (`CEF-CREDITS.html` in the package) |
+| Chromium in it | 156.0.8078.149 | BSD-3-Clause and others (`licences\CEF-CREDITS.html` in the package) |
 
 ## Build
 
@@ -31,6 +31,9 @@ Windows PC with Visual Studio's C++ tools, CMake, Ninja and Python:
 It checks CEF against its checksums, runs the unit tests and writes `<Work>\package`. The name and icon that Windows shows
 come from `-Name` and `-Icons` (default: `branding/unformat`): replace them, and the pages' logo, before you ship it as
 your own.
+
+`tools\notices.ps1` (run by `update\build.ps1`) adds the licences of Go and of every module really built into the node
+and the updater, and stops the release when a notice, CEF's, Chromium's or ours, is missing.
 
 ## Settings
 
@@ -78,7 +81,8 @@ password, a key, a person or a page's text.
   | Copy, paste, print, find, zoom, reload | the page, then the engine |
 
 - **Own sites** (`Decide`). Only `desk` and `sites` load, in the page, a frame or a new window. Another web address opens
-  in the person's own browser when they clicked it themselves; everything else is blocked and logged.
+  in the person's own browser when they clicked it themselves (Chromium counts a script's step up to 5 seconds after a
+  click or key as the person's); everything else is blocked and logged.
 - **Bridge** (`src/bridge.cc`). `window.desktopClient` exists only in the top page of the Desk's own origin,
   `window.wcPage` only in our own pages. The page's process is not trusted: `src/client.cc` checks again which page speaks
   and `ParseDeskCall` / `ParsePageCall` check every value.
@@ -89,7 +93,10 @@ password, a key, a person or a page's text.
 - **Notifications.** Only while put away and only the four agreed texts. They come from the icon beside the clock, so
   Windows needs no package and no shortcut for them.
 - **Downloads** go to the Downloads folder under a cleaned name that never replaces a file, with Windows' mark for files
-  from another computer; CEF does not set it, and Office's protected view depends on it.
+  from another computer; CEF does not set it, and Office's protected view depends on it. A strip at the bottom says so
+  for 20 seconds in front of the person. Its Open is only for the person's own click and only for a file with the mark, so
+  Windows can still warn; without the mark it shows the folder instead.
+- **Sign-in failed** (`SignInFailed`): the sign-in site answers with 400 to 499, or sends the person back with `error=`.
 - **Refused without a question:** camera, microphone, location, notifications of pages, Keyboard Lock, client
   certificates, password boxes of sites, wrong certificates. Given: the clipboard, several downloads after one click,
   and the Desk's calls to the node's helper on this PC.
@@ -102,6 +109,13 @@ password, a key, a person or a page's text.
 - Clearing passwords or closing connections with an empty callback ended CEF 158.0.7 at once: always give one.
 - CEF 156.0.35 ends when it makes a page area while Chrome's assistant (`Glic`) is on: it is switched off, with
   Chromium's own experiments. `tests/e2e/crash.py` finds such a place with the publisher's symbols.
+- The engine reports "closed" while it still uses its window: destroy our window around it one step later, not then.
+- When an area inside our window closes, the engine sends "close" to the outermost window. So strips are hidden, not closed.
+- A new area takes the keyboard, even in a minimised window, unless it is made with `WS_EX_NOACTIVATE`.
+- For a print the engine makes a second copy of the page, scripts and bridge included. Forgetting the first cuts it off.
+- After a key we took, the engine keeps the releases to itself: the end of Ctrl+Tab comes from the window's own key state.
+- The print window's picture is a frame at `chrome://print/`; a rule about frames must let it through.
+- Without `disable-chrome-login-prompt` the proxy's question becomes a password box of Chrome's.
 - Chrome keeps some keys for itself. `OnPreKeyEvent` sees them first; the page gets them through the engine's own
   developer interface, inside the process.
 
@@ -110,4 +124,7 @@ password, a key, a person or a page's text.
 - **Unit tests** (`tests/unit`): every rule in `src/core`, and the file mark. `build.ps1` runs them.
 - **End to end** (`tests/e2e/check.py`): the real window, keys and mouse against TLS sites, a proxy and a stand-in node on
   the same machine. For the build machine only: it trusts a test certificate and uses the mouse. It leaves pictures.
-- **By hand:** phone sign-in, a real printer, Windows' own keys, two monitors, the real node.
+- **The full package** (`tests/e2e/package.ps1`), there too: the release with the real app and the real node, signed with a
+  key made on the spot, installed as an ordinary user, started, updated and removed.
+- **By hand:** phone sign-in, a real printer, Windows' own keys, two monitors, how a notification looks,
+  the real node with a real control server.

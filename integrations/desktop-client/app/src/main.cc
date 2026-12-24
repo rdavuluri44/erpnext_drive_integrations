@@ -31,7 +31,7 @@ class BrowserSide : public CefApp, public CefBrowserProcessHandler {
     // is on; the answer is then set to no.
     // Glic is Chrome's assistant. We have no use for it, and in CEF 156.0.35 its window code ended the program when a page
     // area was made (ActorUiContentsContainerController::OnWebContentsAttached: the page is in no tab yet).
-    line->AppendSwitchWithValue("disable-features", "HardwareMediaKeyHandling,Glic,GlicActor,GlicActorUi");
+    line->AppendSwitchWithValue("disable-features", "HardwareMediaKeyHandling,Glic,GlicActor,GlicActorUi,BackForwardCache");
     line->AppendSwitchWithValue("enable-features", "KeyboardLockPrompt");
   }
   void OnContextInitialized() override {

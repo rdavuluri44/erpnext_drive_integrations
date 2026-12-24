@@ -122,13 +122,12 @@ bool MarkForeign(const std::wstring& file) {
 }
 
 namespace {
-void Open(std::wstring what) {
+void Open(std::wstring what, ULONG say = SEE_MASK_FLAG_NO_UI) {
   // On its own thread: Windows may take a while, and the window must not wait.
-  std::thread([what = std::move(what)] {
+  std::thread([what = std::move(what), say] {
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     SHELLEXECUTEINFOW e{sizeof e};
-    e.fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
-    e.lpVerb = L"open";
+    e.fMask = SEE_MASK_NOASYNC | say;      // never SEE_MASK_NOZONECHECKS
     e.lpFile = what.c_str();
     e.nShow = SW_SHOWNORMAL;
     if (!ShellExecuteExW(&e)) Log("outside: Windows did not open it, " + std::to_string(GetLastError()));
@@ -144,6 +143,18 @@ void OpenOutside(const std::string& address) {
 }
 
 void OpenBluetoothSettings() { Open(L"ms-settings:bluetooth"); }
+void OpenFile(const std::wstring& path) { Open(path, 0); }
+void ShowInFolder(const std::wstring& path) {
+  std::thread([path] {
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    PIDLIST_ABSOLUTE item = nullptr;
+    HRESULT done = SHParseDisplayName(path.c_str(), nullptr, &item, 0, nullptr);
+    if (SUCCEEDED(done)) done = SHOpenFolderAndSelectItems(item, 0, nullptr, 0);
+    if (FAILED(done)) Log("download: Windows did not show the folder");
+    CoTaskMemFree(item);
+    CoUninitialize();
+  }).detach();
+}
 
 void SayCannotStart(const std::wstring& title) {
   TASKDIALOGCONFIG c{sizeof c};

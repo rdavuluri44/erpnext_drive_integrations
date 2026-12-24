@@ -41,6 +41,12 @@ button:disabled{opacity:.55;cursor:default}
 .bar p{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bar button{min-height:0;padding:.2em 1.1em;background:#fff;color:#8b1018;flex:none}
 .bar button:focus-visible{outline-color:#ffd37a;outline-offset:1px}
+/* The strip about a download, at the bottom */
+.note{background:var(--card);color:var(--text);border-top:1px solid var(--line)}
+.note .buttons{flex-wrap:nowrap;flex:none}
+.note button{background:var(--main);color:var(--main-text)}
+.note button.other{background:var(--other);color:var(--other-text)}
+.note button:focus-visible{outline-color:var(--focus)}
 /* The logo of the start page, from thin lines (as on the thin client) */
 .logo.lines{perspective:900px}
 .lines div{position:absolute;top:0;background-repeat:no-repeat;opacity:0;transform:rotateY(-90deg);

@@ -134,7 +134,7 @@ class IconId(ctypes.Structure):
     _fields_ = [("size", w.DWORD), ("window", w.HWND), ("id", w.UINT), ("guid", ctypes.c_byte * 16)]
 
 
-CODES = {"ctrl": 0x11, "alt": 0x12, "shift": 0x10, "tab": 9, "pageup": 0x21, "pagedown": 0x22, "home": 0x24, "enter": 13, "escape": 27, "f4": 0x73, "f12": 0x7B}
+CODES = {"ctrl": 0x11, "alt": 0x12, "shift": 0x10, "tab": 9, "pageup": 0x21, "pagedown": 0x22, "home": 0x24, "enter": 13, "escape": 27, "f4": 0x73, "f11": 0x7A, "f12": 0x7B}
 
 
 def text_of(window):
@@ -227,6 +227,17 @@ foreach ($e in $root.FindAll([Windows.Automation.TreeScope]::Descendants, $is)) 
   if (-not $r.IsEmpty) {{ "$($e.Current.ControlType.ProgrammaticName) $([int]($r.X + $r.Width / 2)) $([int]($r.Y + $r.Height / 2))" }} }}""")
     found = [line.split() for line in out.splitlines() if line.strip()]
     return sorted(((k.removeprefix("ControlType."), int(x), int(y)) for k, x, y in found), key=lambda f: f[2])
+
+
+def role(window):
+    """What Windows itself tells screen readers a control is: (kind, name). 43 is a push button."""
+    out = _powershell(f"""
+Add-Type -ReferencedAssemblies Accessibility -TypeDefinition 'using System; using System.Runtime.InteropServices; public class A {{
+  [DllImport("oleacc.dll")] static extern int AccessibleObjectFromWindow(IntPtr h, uint o, ref Guid i, [MarshalAs(UnmanagedType.IUnknown)] out object a);
+  public static string Say(long h) {{ var g = new Guid("618736e0-3c3d-11cf-810c-00aa00389b71"); object a; AccessibleObjectFromWindow(new IntPtr(h), 0xFFFFFFFC, ref g, out a);
+    var x = (Accessibility.IAccessible)a; return x.get_accRole(0) + " " + x.get_accName(0); }} }}'
+[A]::Say({window})""")
+    return tuple(out.strip().split(" ", 1))
 
 
 def picture(path):

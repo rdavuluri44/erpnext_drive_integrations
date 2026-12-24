@@ -17,7 +17,7 @@
 
 namespace wc {
 
-inline constexpr UINT kTrayMessage = WM_APP + 1, kShowMessage = WM_APP + 2, kEndViewMessage = WM_APP + 3;
+inline constexpr UINT kTrayMessage = WM_APP + 1, kShowMessage = WM_APP + 2;
 
 // One page area: the Desk, our own page over it, the support bar, or a window a page opened.
 struct View {
@@ -46,13 +46,13 @@ class App {
   // ---- from the views ----
   void Created(View& view);
   void Closed(View& view);
-  void AskedToClose(View& view);
   void Title(View& view, const std::wstring& title);
   void Moved(View& view, const std::string& address);
-  void Loaded(View& view, int status);
+  void Loaded(View& view, int status, const std::string& address);
   void LoadFailed(View& view, int code, const std::string& address);
   void Ended(View& view);     // a load that was given up: another page came, or it may not go there
   void PageProcessEnded(View& view);
+  void Started(View& view);   // another page took the place of the one before
   void Said(View& view, const std::string& name, const std::string& args);
   // A key the view must not act on; false: not ours.
   void Do(View& view, KeyAction action, const Key& key, bool down);
@@ -60,6 +60,7 @@ class App {
   bool MayGo(const Move& move, const char* what);
   std::shared_ptr<View> NewPopup(int width, int height);
   void ShowPopup(View& view);
+  bool MayTakeKeyboard(View& view, bool by_itself);
   void OpenWindow(const std::string& address);
   std::wstring DownloadPlace(const std::wstring& suggested);
   void DownloadEnded(const std::wstring& file, bool complete);
@@ -78,7 +79,7 @@ class App {
   void MakeWindow(bool put_away);
   void FitMonitor(HMONITOR monitor);
   void Layout();
-  void DrawClose(const DRAWITEMSTRUCT& d);
+  void DrawClose(HDC dc, const RECT& r, bool pressed, bool hot);
   void Focus();
   void AwayChanged(bool away);
   void Tray(bool show);
@@ -92,6 +93,7 @@ class App {
   void Refresh();
   std::string PageNow(Json& state);
   void ShowPage(std::shared_ptr<View>& slot, View::Role role, const std::string& page, const Json& state);
+  void HidePage(std::shared_ptr<View>& slot);
   bool DeskInFront() const;
   void Act(const std::string& action);
   void SignedOut();
@@ -102,6 +104,7 @@ class App {
   void StartNode();
   void NodeSaid(const NodeSays& says);
   void UseProxy(int port, const std::string& password);
+  void WatchCtrl();
   void Tick();
   void ReadUpdateFiles();
   void Update(bool ready);
@@ -116,9 +119,9 @@ class App {
   HWND window_ = nullptr, close_ = nullptr;
   UINT taskbar_created_ = 0;
   HICON icon_ = nullptr, small_icon_ = nullptr;
-  bool away_ = false, tray_ = false, close_hot_ = false;
+  bool away_ = false, tray_ = false;
 
-  std::shared_ptr<View> desk_, page_, bar_;
+  std::shared_ptr<View> desk_, page_, bar_, note_;
   std::vector<std::shared_ptr<View>> popups_, all_;
 
   std::unique_ptr<Node> node_;
@@ -134,7 +137,7 @@ class App {
   bool desk_loaded_ = false, desk_failed_ = false, desk_ever_ = false, desk_trying_ = false;
   uint64_t retry_at_ = 0;
   int retries_ = 0;
-  bool sign_in_ = false;
+  bool sign_in_ = false, sign_in_failed_ = false;
   Bluetooth bluetooth_ = Bluetooth::kUnknown;
   bool bluetooth_asked_ = false;
   uint64_t bluetooth_at_ = 0;
@@ -152,6 +155,10 @@ class App {
   uint64_t end_by_ = 0;
   bool ctrl_tab_ = false;
   std::set<std::wstring> given_;
+  // The strip about the last download: how long it still stays, what became of it, and the file while it can be opened.
+  int note_left_ = 0;
+  bool note_saved_ = false, note_marked_ = false;
+  std::wstring note_file_;
 };
 
 // Runs something on the window's thread; from any thread.

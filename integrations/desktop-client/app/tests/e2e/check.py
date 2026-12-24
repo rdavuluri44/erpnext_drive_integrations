@@ -14,6 +14,7 @@ import sys
 import threading
 import time
 import traceback
+import winreg
 
 import servers
 import win
@@ -31,7 +32,8 @@ CONFIG = {
     "hosts": ["desk.example.com:443=100.64.0.1:443", "app.example.com:443=100.64.0.1:443"], "product": "WcCheck", "name": "WC check"}
 BUTTONS = {"not-set-up": [("close", "Close")], "too-old": [("update_now", "Update now")], "unsaved": [("keep_working", "Keep working"), ("close_anyway", "Close anyway")],
            "support-ask": [("allow", "Allow"), ("decline", "Decline")], "support-bar": [("end_support", "End now")],
-           "start": [], "approval": [], "offline": [], "signin-failed": [], "no-bluetooth": []}
+           "start": [], "approval": [], "offline": [], "signin-failed": [("sign_in", "Sign in again")], "no-bluetooth": [],
+           "download": [("open_file", "Open"), ("show_file", "Show in folder")]}
 
 
 def check(name, ok, detail=""):
@@ -133,6 +135,7 @@ def first_start():
     check("no secret on a command line", not any(node.password in win.command_line(p) for p in win.tree(wc.process.pid)))
     node.say(t="state", state="needs_approval", code="AB12-CD34")
     check("the approval page", logged("page: approval"))
+    check("with the code", until(lambda: win.named(wc.window, "AB12-CD34"), 15))
     time.sleep(2)
     picture("2-approval")
     check("nothing was loaded before the approval", not node.asked, node.asked)
@@ -143,8 +146,9 @@ def first_start():
     left, top, right, bottom = win.rect(wc.window)
     check("full screen", (left, top, right, bottom) == (0, 0, win.user32.GetSystemMetrics(0), win.user32.GetSystemMetrics(1)), (left, top, right, bottom))
     check("one window, on the taskbar and in Alt+Tab", win.user32.GetWindowLongW(wc.window, -20) & 0x40000 and not win.user32.GetWindowLongW(wc.window, -20) & 0x80)
-    found = win.named(wc.window, "Close")
-    check("the strip's button is called Close", found and found[0][0] == "Button" and found[0][2] < 22, found)
+    button = [h for h in win.windows(below=wc.window) if win.class_of(h) == "Button"]
+    said = [(win.role(h), win.rect(h)[3] <= 22) for h in button]
+    check("the strip's one button is a button called Close, for a screen reader", said == [(("43", "Close"), True)], (said, win.named(wc.window, "Close")))
     ours = {p: win.kind(p) for p in win.tree(wc.process.pid)}
     pages = [win.rights(p) for p, k in ours.items() if k == "renderer"]
     check("every page process is sandboxed", pages and all(r and r["integrity"] == "0x0" and r["restricting"] for r in pages), pages)
@@ -158,6 +162,9 @@ def bridge(wc):
     desk("try { window.desktopClient = 1 } catch (e) {} try { delete window.desktopClient } catch (e) {} 0")
     check("a page cannot replace it", desk("typeof desktopClient") == "object")
     check("the helper's address and token", desk("desktopClient.helper()") == {"base": f"http://127.0.0.1:{node.helper.server_port}", "token": node.token})
+    # Whether a phone can be used depends on Bluetooth, which this machine has not: that is checked by hand.
+    check("passkeys are offered by the engine", desk("PublicKeyCredential.getClientCapabilities().then((c) => typeof c.hybridTransport)") == "boolean")
+    check("Keyboard Lock itself says no", str(desk("navigator.keyboard.lock().then(() => 'locked', (e) => 'refused ' + e.name)")).startswith("refused"))
     check("the Desk reaches the helper", desk("fetch(desktopClient.helper().base + '/ping', {headers: {'X-Thinclient-Web-Token': desktopClient.helper().token}}).then((r) => r.status)") == 200)
     check("a frame has no bridge", sites.run("frame", "typeof window.desktopClient + typeof window.wcPage") == "undefinedundefined")
     check("Keyboard Lock is refused", desk("navigator.permissions.query({name: 'keyboard-lock'}).then((p) => p.state)") == "denied", desk("navigator.permissions.query({name: 'keyboard-lock'}).then((p) => p.state)"))
@@ -179,7 +186,8 @@ def keys(wc):
         win.press(combo)
         time.sleep(0.4)
         return sites.run("desk", "keys"), sites.run("frame", "keys")
-    for combo in ("ctrl+tab", "ctrl+pagedown", "ctrl+pageup", "ctrl+n", "ctrl+t", "ctrl+w", "alt+pagedown", "alt+pageup", "ctrl+s"):
+    for combo in ("ctrl+tab", "ctrl+pagedown", "ctrl+pageup", "ctrl+n", "ctrl+t", "ctrl+w", "alt+pagedown", "alt+pageup", "ctrl+s", "ctrl+c",
+                  "ctrl+h", "ctrl+j", "ctrl+l", "ctrl+u", "ctrl+o", "ctrl+shift+n", "ctrl+shift+i", "f11", "f12", "ctrl+shift+tab"):
         got = typed("desk", combo)[0]
         check(f"{combo} reaches the Desk once", got.count(combo) == 1, got)
     check("nothing of the browser opened", len(win.windows(wc.process.pid)) == 1, [win.class_of(h) for h in win.windows(wc.process.pid)])
@@ -197,6 +205,8 @@ def keys(wc):
 
 
 def sites_rule(wc):
+    # For 5 seconds after a click or a key the engine counts what a page's script does as the person's: this is without one.
+    time.sleep(6)
     at = len(log())
     desk("void setTimeout(() => { location.href = 'https://other.example.com/x?secret=1' })")
     check("another site is blocked in the page", logged("site: blocked in a page, other.example.com/x", at))
@@ -227,11 +237,24 @@ def pop_up(wc):
         return
     desk("location.href = 'https://app.example.com/page'")
     until(lambda: "page" in sites.jobs)
+    check("no Bluetooth on this PC: the page that says so", logged("page: no-bluetooth"))
     check("another site in the same window has no bridge", sites.run("page", "typeof window.desktopClient") == "undefined")
     sites.jobs.pop("desk")
     win.click(700, top + 500)
     win.press("alt+home")
     check("Alt+Home brings the Desk back", until(lambda: "desk" in sites.jobs))
+
+
+def sign_in_failed(wc):
+    at = len(log())
+    # The sign-in service sends the person back with a no.
+    desk("setTimeout(() => { location.href = '/api/method/frappe.integrations.oauth2_logins.custom/authentik?error=access_denied&state=x' }, 500); 0")
+    sites.jobs.pop("desk")
+    check("a refused sign-in: the page that says so", logged("page: signin-failed", at), log()[at:])
+    check("the log has no query", "access_denied" not in log())
+    time.sleep(1.5)
+    picture("4-signin-failed")
+    check("Sign in again starts it anew", wc.press_button("Sign in again") and until(lambda: "desk" in sites.jobs))
 
 
 def files(wc):
@@ -248,20 +271,49 @@ def files(wc):
         mark = str(e)
     check("with Windows' mark, without the address", "ZoneId=3" in mark and "example" not in mark, mark)
     check("the page is still there", desk("1 + 1") == 2)
+    time.sleep(1)
+    picture("4-download")
+    at = len(log())
+    check("Show in folder shows it", wc.press_button("Show in folder") and until(lambda: any(win.class_of(h) == "CabinetWClass" for h in win.windows())))
+    check("and the strip goes, not the window", until(lambda: not win.named(wc.window, "Show in folder"), 5) and not wc.away())
+    for h in win.windows():
+        if win.class_of(h) == "CabinetWClass":
+            win.user32.PostMessageW(h, 0x10, 0, 0)
+    time.sleep(1)
+    win.click(500, 10)      # on our strip
+    # A kind of file that only this check knows, with a program that notes what it was given.
+    opened, note = work / "opened.txt", work / "note.py"
+    note.write_text(f"import sys; open({str(opened)!r}, 'w').write(sys.argv[1])", "utf-8")
+    for key, value in ((".wctest", "wctest"), (r"wctest\shell\open\command", f'"{sys.executable}" "{note}" "%1"')):
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, rf"Software\Classes\{key}") as k:
+            winreg.SetValueEx(k, "", 0, winreg.REG_SZ, value)
+    desk(f"a.href = 'https://desk.example.com/{name}.wctest'; a.click(); 0")
+    third = downloads / f"{name}.wctest"
+    check("a second kind of file", until(third.exists) and logged("download: saved", at))
+    time.sleep(1.5)
+    check("Open opens it in the person's own program", wc.press_button("Open") and until(lambda: opened.exists() and opened.read_text() == str(third)),
+          [(win.class_of(h), win.text_of(h)) for h in win.windows()])
+    picture("4-opened")
+    check("still with Windows' mark", "ZoneId=3" in open(f"{third}:Zone.Identifier", encoding="utf-8").read())
+    subprocess.run([program / "wc.exe"], timeout=30)
+    time.sleep(1)
 
 
 def printing(wc):
     win.click(700, strip(wc) + 500)
     win.press("ctrl+p")
-    save = until(lambda: [f for f in win.named(wc.window, "Save") if f[0] == "Button"], 40)
+    # This machine's printer is Windows' own "Microsoft Print to PDF", so the button says Print.
+    save = until(lambda: [f for f in win.named(wc.window, "Print") if f[0] == "Button"], 40)
+    time.sleep(4)
     picture("5-print")
-    if not check("Ctrl+P opens the engine's print window", save, [f for n in ("Print", "Cancel") for f in win.named(wc.window, n)]):
+    if not check("Ctrl+P opens the engine's print window", save):
         win.press("escape")
         return
     target = work / "printed.pdf"
     win.click(*save[0][1:])
-    dialog = until(lambda: [h for h in win.windows() if win.class_of(h) == "#32770" and win.owner_pid(h) == wc.process.pid], 20)
-    if check("Save asks for a place", dialog):
+    dialog = until(lambda: [h for h in win.windows() if win.class_of(h) == "#32770" and "Print Output" in win.text_of(h)], 30)
+    picture("6-print-dialog")
+    if check("Windows asks for a place", dialog, [win.text_of(h) for h in win.windows()]):
         time.sleep(1.5)
         picture("6-print-save")
         edit = [h for h in win.windows(below=dialog[0]) if win.class_of(h) == "Edit"]
@@ -279,7 +331,7 @@ def away_and_back(wc):
     check("Close puts it away", until(wc.away, 5))
     check("with an icon beside the clock", until(lambda: win.tray_icon(wc.window), 5))
     check("no notification for what was seen", "notice:" not in log()[at:])
-    check("the Desk is told", until(lambda: ["visible", False] in desk("got")), desk("got"))
+    check("a print does not cut the Desk off: it is told", until(lambda: ["visible", False] in desk("got")), desk("got"))
     desk("desktopClient.notify('mail', 2); 0")
     check("a new mail gives a notification", logged("notice: mail", at))
     time.sleep(2)
@@ -312,6 +364,7 @@ def node_ends(wc):
     time.sleep(2)
     picture("8-offline")
     check("nothing went to the old port", len(node.asked) == now, node.asked[now:])
+    sites.fresh()
     node.up()
     check("and it goes on", until(lambda: ["helper", None] in desk("got") and desk("desktopClient.helper().token") == node.token), desk("got"))
 
@@ -325,12 +378,15 @@ def support(wc):
     check("and that brings the window back", until(lambda: not wc.away(), 5))
     time.sleep(1.5)
     picture("9-support-ask")
+    check("with the person's name", until(lambda: win.named(wc.window, "Support person"), 15))
     check("Allow goes to the node", wc.press_button("Allow") and until(lambda: {"t": "support_answer", "id": "s1", "allow": True} in node.said("support_answer")), node.said("support_answer"))
     node.say(t="support_started", id="s1", name="Support person")
     check("the bar is there", logged("page: support-bar", at))
     time.sleep(1.5)
     picture("10-support-bar")
     check("End now goes to the node", wc.press_button("End now") and until(lambda: node.said("support_end")))
+    time.sleep(2)
+    check("the bar goes, not the window", not wc.away() and not win.named(wc.window, "End now"))
 
 
 def update_ready(wc):
@@ -353,12 +409,13 @@ def quit_it(wc):
     desk("desktopClient.unsaved(['Mail']); 0")
     wc.quit_from_tray()
     check("Quit asks about unsaved work", logged("page: unsaved", at))
-    time.sleep(1.5)
+    check("and names the app", until(lambda: win.named(wc.window, "You have unsaved work in Mail. If you close now, it will be lost.") or win.named(wc.window, "Mail"), 15))
     picture("11-unsaved")
     check("Keep working goes on", wc.press_button("Keep working") and wc.ended(3) is None and desk("1 + 1") == 2)
     wc.quit_from_tray()
     time.sleep(1.5)
-    left = win.tree(wc.process.pid)
+    # Without the browser of the check before: it is the person's own and stays.
+    left = [p for p in win.tree(wc.process.pid) if win.processes().get(p, (0, ""))[1] in ("wc.exe", "wc-node.exe", "update.exe")]
     check("Close anyway ends it", wc.press_button("Close anyway") and wc.ended() == 0, wc.process.poll())
     check("the node was told by its stdin", until(lambda: node.said("stdin closed"), 5))
     still = until(lambda: not [p for p in left if p in win.processes() and p != os.getpid()], 10)
@@ -371,10 +428,12 @@ def quit_it(wc):
 def next_start():
     sites.jobs.clear()
     at, configs = len(log()), len(node.said("config"))
+    time.sleep(3)      # Windows chooses another front window after the last program ended
     front = win.user32.GetForegroundWindow()
     wc = Wc("--autostart", "--remote-debugging-port=9333", "--no-sandbox", "--remote-allow-origins=*")
     check("--autostart comes up put away, with its icon", wc.away() and until(lambda: win.tray_icon(wc.window), 10))
-    check("and leaves the front window alone", win.user32.GetForegroundWindow() in (front, 0, None))
+    now = win.user32.GetForegroundWindow()
+    check("and leaves the front window alone", not now or win.owner_pid(now) != wc.process.pid, [(win.class_of(h), win.text_of(h), win.owner_pid(h) == wc.process.pid, hex(win.user32.GetWindowLongW(h, -16) & 0xFFFFFFFF), win.rect(h)) for h in (front, now) if h])
     until(lambda: len(node.said("config")) > configs, 20)
     node.up()
     check("the Desk loads while put away", until(lambda: "desk" in sites.jobs, 40), log()[at:])
@@ -384,6 +443,7 @@ def next_start():
         check("remote debugging cannot be switched on", s.connect_ex(("127.0.0.1", 9333)) != 0)
     pages = [win.rights(p) for p in win.tree(wc.process.pid) if win.kind(p) == "renderer"]
     check("nor the sandbox off", pages and all(r and r["integrity"] == "0x0" and r["restricting"] for r in pages), pages)
+    check("no secret in the log", not any(m[k] in log() for m in node.said("config") for k in ("proxy_password", "helper_token")))
     node.end()
     until(lambda: "page: offline" in log()[at:], 15)
     check("Windows may end the session", win.user32.SendMessageW(wc.window, 0x11, 0, 0) == 1)
@@ -425,7 +485,7 @@ try:
     running = first_start()
     if "desk" not in sites.jobs:
         raise SystemExit("without the Desk nothing else can be checked")
-    for part in (bridge, keys, sites_rule, pop_up, files, printing, away_and_back, node_ends, support, update_ready, outside_link, quit_it):
+    for part in (bridge, keys, sites_rule, pop_up, sign_in_failed, files, printing, away_and_back, node_ends, support, update_ready, outside_link, quit_it):
         print("--", part.__name__, flush=True)
         try:
             part(running)

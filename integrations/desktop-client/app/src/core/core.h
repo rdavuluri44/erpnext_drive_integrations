@@ -133,6 +133,8 @@ Call ParseDeskCall(std::string_view name, std::string_view args);
 // Only what the page in front can say.
 Call ParsePageCall(std::string_view page, std::string_view name, std::string_view args);
 bool IsPage(std::string_view name);
+// A page that came up in the Desk's place says that the sign-in failed or was cancelled.
+bool SignInFailed(const Config& config, std::string_view address, int status);
 // The content type of a file our pages may load; empty: there is no such file.
 std::string PageFileType(std::string_view file);
 

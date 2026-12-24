@@ -111,6 +111,12 @@ static void Sites() {
   std::string why;
   auto c = *ParseConfig(With(",\"sites\":[\"https://sso.example.com\"]"), why);
   auto go = [&](const char* a, bool frame, bool click, bool redirect) { return Decide(c, {a, frame, click, redirect}); };
+  CHECK(go("chrome-untrusted://print/1/0/print.pdf", true, false, false) == Go::kLoad);
+  CHECK(go("chrome://print/pdf/index.html", true, false, false) == Go::kLoad);
+  CHECK(go("chrome://print/", false, true, false) == Go::kBlock);
+  CHECK(go("chrome://settings/", true, true, false) == Go::kBlock);
+  CHECK(go("chrome-untrusted://print/1/0/print.pdf", false, true, false) == Go::kBlock);
+  CHECK(go("chrome-untrusted://other/", true, true, false) == Go::kBlock);
   CHECK(go("https://erp.example.com/x?y", false, false, false) == Go::kLoad);
   CHECK(go("https://sso.example.com/", true, false, true) == Go::kLoad);
   CHECK(go("blob:https://erp.example.com/1", false, false, false) == Go::kLoad);
@@ -199,6 +205,20 @@ static void Calls() {
   CHECK(ParsePageCall("start", "act", "[\"allow\"]").what == Call::kBad);        // only what the page in front can say
   CHECK(ParsePageCall("unsaved", "act", "[\"keep_working close_anyway\"]").what == Call::kBad);
   CHECK(ParsePageCall("start", "hello", "[]").what == Call::kHello);
+  CHECK(ParsePageCall("download", "act", "[\"open_file\"]").text == "open_file");
+  CHECK(ParsePageCall("support-bar", "act", "[\"open_file\"]").what == Call::kBad);
+  Config c;
+  c.desk = "https://desk.example.com/app";
+  const std::string back = "https://desk.example.com/api/method/frappe.integrations.oauth2_logins.custom/authentik";
+  CHECK(SignInFailed(c, back + "?error=access_denied&state=x", 200));
+  CHECK(SignInFailed(c, back + "?state=x&error=x", 200));
+  CHECK(SignInFailed(c, back + "?code=x", 403));
+  CHECK(!SignInFailed(c, back + "?code=x&my_error=1", 200));
+  CHECK(SignInFailed(c, "https://auth.example.com/flow", 403));
+  CHECK(!SignInFailed(c, "https://auth.example.com/flow?error=x", 200));       // its own page says what to do
+  CHECK(SignInFailed(c, "https://desk.example.com/login", 417));
+  CHECK(!SignInFailed(c, "https://desk.example.com/app", 403));
+  CHECK(!SignInFailed(c, "https://desk.example.com/api/method/other", 404));
   CHECK(PageFileType("start.html") == "text/html");
   for (auto f : {"", ".html", "../config.json", "config.json", "a/b.html", "A.html", "a.html/", "a..html", "README.md"}) CHECK(PageFileType(f).empty());
 

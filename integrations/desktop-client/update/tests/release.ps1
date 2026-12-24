@@ -11,6 +11,8 @@ $work = Join-Path ([IO.Path]::GetTempPath()) "wc-release-$([guid]::NewGuid().ToS
 New-Item -ItemType Directory "$work\app" | Out-Null
 try {
   foreach ($f in 'wc.exe', 'wc.dll', 'libcef.dll') { [IO.File]::WriteAllText("$work\app\$f", 'a stand-in') }
+  New-Item -ItemType Directory "$work\app\licences" | Out-Null
+  foreach ($f in 'LICENSE.txt', 'CEF-LICENSE.txt', 'CEF-CREDITS.html') { [IO.File]::WriteAllText("$work\app\licences\$f", 'a stand-in ' * 100) }
   Push-Location $update
   try { go build -o "$work\pack.exe" ./cmd/pack; if ($LASTEXITCODE) { throw 'pack' } } finally { Pop-Location }
   $public = (& "$work\pack.exe" keygen --out "$work\keys") -replace '.*"([^"]+)"$', '$1'
@@ -23,8 +25,14 @@ try {
   $settings.approval_url = 'https://erp.example.com'
   $settings | ConvertTo-Json | Set-Content "$work\config.json"
   $refused = $false
-  try { & "$update\build.ps1" -App "$work\app" -Config "$work\config.json" -Version 1.0.1 -Out "$work\out" -Node "$work\none.exe" } catch { $refused = $true }
+  try { & "$update\build.ps1" -App "$work\app" -Config "$work\config.json" -Version 1.0.1 -Out "$work\out" -Node "$work\pack.exe" } catch { $refused = $true }
   if (-not $refused -or (Test-Path "$work\out\wc-1.0.1.zip")) { throw 'a wrong approval_url was taken' }
+  $settings.approval_url = 'https://erp.example.com/api/method/x.y'
+  $settings | ConvertTo-Json | Set-Content "$work\config.json"
+  Remove-Item "$work\app\licences\CEF-CREDITS.html"
+  $refused = $false
+  try { & "$update\build.ps1" -App "$work\app" -Config "$work\config.json" -Version 1.0.2 -Out "$work\out" -Node "$work\pack.exe" } catch { $refused = "$_" -match 'CEF-CREDITS' }
+  if (-not $refused) { throw 'a package without a licence notice was made' }
   'the release is whole, and wrong settings are refused'
   exit 0
 } finally { Remove-Item $work -Recurse -Force }
