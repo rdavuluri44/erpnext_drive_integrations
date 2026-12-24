@@ -395,6 +395,20 @@ func TestDamageIsFound(t *testing.T) {
 	code(t, "another product inside", do(w.store, w.fetch, "check"), "package_product")
 }
 
+func TestASlowNoBringsTheAppBack(t *testing.T) {
+	w := installed(t)
+	w.publish("1.1.0", "good")
+	w.must("check")
+	os.WriteFile(filepath.Join(w.store.version("1.1.0"), "pages", "start.html"), []byte("other"), 0o600)
+	old := slowAnswer
+	defer func() { slowAnswer = old }()
+	slowAnswer = 0 // the app has ended itself already
+	code(t, "a changed file", do(w.store, w.fetch, "apply"), "version_damaged")
+	if w.starts() != "starter" {
+		t.Error("the app stays away")
+	}
+}
+
 func TestSetupWhileThePersonWorks(t *testing.T) {
 	w := installed(t)
 	w.appRuns()

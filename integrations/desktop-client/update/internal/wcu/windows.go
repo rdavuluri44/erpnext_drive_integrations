@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unsafe"
@@ -86,7 +87,14 @@ const (
 
 func (p process) CameUp() bool {
 	end := time.After(windowWithin)
-	for !hasWindow(p.pid) {
+	for {
+		window, box := windowsOf(p.pid)
+		if window {
+			break
+		}
+		if box { // it says itself that it could not start
+			return false
+		}
 		select {
 		case <-p.done:
 			return false
@@ -103,13 +111,17 @@ func (p process) CameUp() bool {
 	}
 }
 
-// hasWindow: a visible main window that is not a message box ("The program could not start" is one).
-func hasWindow(pid uint32) bool {
-	found := false
-	cb := syscall.NewCallback(func(h windows.HWND, _ uintptr) uintptr {
+// look is what one pass over the windows is about; the starter watches one program, from one place.
+var look struct {
+	pid         uint32
+	window, box bool
+}
+
+var lookAt = sync.OnceValue(func() uintptr { // Windows' way back into Go is never freed, so there is one
+	return syscall.NewCallback(func(h windows.HWND, _ uintptr) uintptr {
 		var owner uint32
 		windows.GetWindowThreadProcessId(h, &owner)
-		if owner != pid || !windows.IsWindowVisible(h) {
+		if owner != look.pid || !windows.IsWindowVisible(h) {
 			return 1
 		}
 		if by, _, _ := getWindow.Call(uintptr(h), 4); by != 0 { // GW_OWNER
@@ -118,13 +130,19 @@ func hasWindow(pid uint32) bool {
 		var name [64]uint16
 		windows.GetClassName(h, &name[0], int32(len(name)))
 		if windows.UTF16ToString(name[:]) == "#32770" {
-			return 1
+			look.box = true
+		} else {
+			look.window = true
 		}
-		found = true
-		return 0
+		return 1
 	})
-	windows.EnumWindows(cb, nil)
-	return found
+})
+
+// windowsOf: whether the program shows a main window, or a message box ("The program could not start" is one).
+func windowsOf(pid uint32) (window, box bool) {
+	look.pid, look.window, look.box = pid, false, false
+	windows.EnumWindows(lookAt(), nil)
+	return look.window, look.box
 }
 
 type running struct {

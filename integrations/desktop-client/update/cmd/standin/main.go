@@ -23,9 +23,11 @@ func main() {
 	data := filepath.Join(filepath.Dir(self), "..", "..", "data")
 	os.MkdirAll(data, 0o700)
 	if f, err := os.OpenFile(filepath.Join(data, "starts.txt"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
-		rights := "[not elevated]"
-		if windows.GetCurrentProcessToken().IsElevated() {
-			rights = "[elevated]"
+		rights := "[a user]"
+		if admins, err := windows.CreateWellKnownSid(windows.WinBuiltinAdministratorsSid); err != nil {
+			rights = "[unknown]"
+		} else if member, err := windows.Token(0).IsMember(admins); err != nil || member {
+			rights = "[an administrator]"
 		}
 		fmt.Fprintln(f, strings.TrimSpace(version+" "+rights+" "+strings.Join(os.Args[1:], " ")))
 		f.Close()

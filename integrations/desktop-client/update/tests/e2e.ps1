@@ -58,7 +58,7 @@ try {
 
   runas /machine:amd64 /trustlevel:0x20000 "`"$setup`" --quiet"   # an ordinary user's rights
   Await 'installed and started' { (Apps).Count -eq 1 -and (Starts).Count -eq 1 }
-  Check "it runs without administrator rights ($(@(Starts)[0]))" (@(Starts)[0] -eq '1.0.0 [not elevated]')
+  Check "it runs without administrator rights ($(@(Starts)[0]))" (@(Starts)[0] -eq '1.0.0 [a user]')
   Await 'the entry in the list of installed apps' { (Get-ItemProperty $entry -ErrorAction SilentlyContinue).DisplayVersion -eq '1.0.0' }
   $e = Get-ItemProperty $entry
   Check 'its name, place and removal' ($e.DisplayName -eq $name -and $e.InstallLocation -eq $root -and $e.UninstallString -eq "`"$root\wc.exe`" --remove")

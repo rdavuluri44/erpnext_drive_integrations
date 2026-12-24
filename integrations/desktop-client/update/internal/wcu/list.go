@@ -88,7 +88,7 @@ func Compare(a, b string) int {
 
 func ParseConfig(data []byte) (Config, error) {
 	c := Config{Channel: "stable"}
-	if json.Unmarshal(data, &c) != nil {
+	if json.Unmarshal(bytes.TrimPrefix(data, []byte("\ufeff")), &c) != nil { // as the app: a mark at the start does not count
 		return c, Error("config_damaged")
 	}
 	u, err := url.Parse(c.UpdateURL)

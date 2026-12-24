@@ -126,6 +126,23 @@ func (s *Store) tidy(keepPackage string) {
 // Apply ends the app, switches to the waiting version and starts it. Nothing is ended before the waiting version is
 // known to be whole.
 func (s *Store) Apply(grace time.Duration) error {
+	begin := time.Now()
+	err := s.apply(grace)
+	if err != nil && time.Since(begin) > slowAnswer { // the app no longer waits for a "no": it must not stay away
+		for end := time.Now().Add(15 * time.Second); s.Host.Running(s.path("versions")) > 0 && time.Now().Before(end); {
+			time.Sleep(200 * time.Millisecond)
+		}
+		if s.Host.Running(s.path("versions")) == 0 {
+			s.Host.Start(s.path(starter))
+		}
+	}
+	return err
+}
+
+// slowAnswer: the app ends itself when it has heard nothing for 2 seconds after it asked for the switch.
+var slowAnswer = 1500 * time.Millisecond
+
+func (s *Store) apply(grace time.Duration) error {
 	free, err := s.lock(lockIn, 30*time.Second)
 	if err != nil {
 		return err
@@ -139,18 +156,24 @@ func (s *Store) Apply(grace time.Duration) error {
 		free()
 		return Error("still_running")
 	}
-	err = s.switchTo(v)
-	free()
-	if _, serr := s.Host.Start(s.path(starter)); err == nil && serr != nil {
-		err = Error("start")
+	if err = s.switchTo(v); err != nil {
+		s.Log("apply", err) // the version that is there starts again
 	}
-	return err
+	free()
+	if _, err := s.Host.Start(s.path(starter)); err != nil {
+		return Error("start")
+	}
+	return nil
 }
 
 func (s *Store) waiting() (string, error) {
 	var r ready
 	if !s.readJSON(readyIn, &r) || !versionRE.MatchString(r.Version) {
 		return "", Error("nothing_ready")
+	}
+	if p, ok := s.pointer(); ok && Compare(r.Version, p.Current) <= 0 {
+		s.removeFile(readyIn)
+		return "", Error("older")
 	}
 	if err := s.verify(r.Version); err != nil { // the next check fetches it again
 		s.removeFile(readyIn)

@@ -41,7 +41,7 @@ From `versions\<version>\` the app finds the others at `..\..\`. The app:
 - calls its neighbour `update.exe check` now and then. It answers with one line, `{"result":"none"}`,
   `{"result":"ready","version":"1.2.3"}` or `{"result":"failed","code":"..."}`, and ends with 0, or 1 for failed;
 - calls `update.exe apply` after its own question about unsaved work, and then ends itself. After 10 seconds what is left
-  is ended. A line with `failed` before that means that nothing was changed;
+  is ended. A `failed` within 2 seconds means that nothing was changed; a later one starts the app again by itself;
 - starts both outside any job object that ends them together with the app;
 - sets its Windows id (`SetCurrentProcessExplicitAppUserModelID`) to `product`: notifications and a taskbar pin need it.
 
