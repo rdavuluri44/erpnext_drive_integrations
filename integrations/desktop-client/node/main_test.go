@@ -45,6 +45,10 @@ func TestMain(m *testing.M) {
 	if os.Getenv(childMark) != "" {
 		os.Exit(run(os.Stdin, os.Stdout, os.Stderr, checks{anyURL, anyURL})) // the test control server is http
 	}
+	// The state folder must be inside the user's local app data. %TEMP% is, but may be written the short way (RUNNER~1).
+	if base, err := localAppData(); err == nil {
+		os.Setenv("TMP", filepath.Join(base, "Temp"))
+	}
 	os.Exit(m.Run())
 }
 
