@@ -143,6 +143,7 @@ registers again.
 | Database stop grace | 60 s (Redis 30 s) | stack files | via pull request |
 | `host_checks.containers`, `tcp`, `ignore_prefixes`, `check_bridge` | none; `check_bridge` true where the profile has Drive | profile | operator |
 | `host_checks.alert` (`smtp_host`, `address`, port, security, sender, `to`) | off | profile; password in a root-only file | operator |
+| `erp_mail_host` (the mail server's name the ERP sends to; production renders with the ERP refuse to go on without a private route for it on every mail role in `production_bindings`, P261) | the setting `CI_IDENTITY_SERVER_AUTHENTIK_EMAIL__HOST` | a host name; the route's address private, not loopback | operator |
 | Boot check after Docker start | starts missing containers once after 1 minute | code | via pull request |
 | Restart watch | every 5 minutes | timer | via pull request |
 | Network check | every 2 minutes | timer | via pull request |

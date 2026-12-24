@@ -16,7 +16,7 @@ from prepare_ingress import prepare as ingress
 from prepare_auth_bridge import prepare as auth_bridge
 
 # P261 proposal 2: a production ERP render needs a private route to the outgoing mail server on every mail role.
-MAIL_ROUTE={'erp':{role:{'extra_hosts':['mx.example.com:10.45.0.1']}
+MAIL_ROUTE={'erp':{role:{'extra_hosts':['mx.example.com:10.20.0.1']}
                    for role in ('backend','queue-short','queue-long','scheduler')}}
 
 
@@ -178,18 +178,18 @@ class Reconstruction(unittest.TestCase):
                   'settings':{'CI_MAIL_WEBMAIL_OAUTH_CLIENT_ID':'office-mail'}}
             route=lambda address:{'erp':{role:{'extra_hosts':['mx.example.net:'+address]}
                                          for role in ('backend','queue-short','queue-long','scheduler')}}
-            prepare(ROOT,Path(folder)/'ok',dict(base,production_bindings=route('10.44.0.1')))
+            prepare(ROOT,Path(folder)/'ok',dict(base,production_bindings=route('10.20.0.1')))
             compose=json.loads((Path(folder)/'ok/compose/erp.json').read_text())['services']
             for role in ('backend','queue-short','queue-long','scheduler'):
-                self.assertEqual(compose[role]['extra_hosts'],['mx.example.net:10.44.0.1'])
-            missing=route('10.44.0.1');del missing['erp']['queue-long']
+                self.assertEqual(compose[role]['extra_hosts'],['mx.example.net:10.20.0.1'])
+            missing=route('10.20.0.1');del missing['erp']['queue-long']
             public_route=route('203.0.113.5')
             cases=[(dict(base),'role backend has no private route to the mail server mx.example.net'),
                    (dict(base,production_bindings=missing),'role queue-long has no private route'),
                    (dict(base,production_bindings=public_route),'203.0.113.5, which is not a private address'),
                    (dict(base,production_bindings=route('127.0.0.1')),'127.0.0.1, which is not a private address'),
                    # the route must be for the name the ERP sends to, not another name
-                   (dict(base,erp_mail_host='smtp.example.net',production_bindings=route('10.44.0.1')),
+                   (dict(base,erp_mail_host='smtp.example.net',production_bindings=route('10.20.0.1')),
                     'no private route to the mail server smtp.example.net')]
             for number,(profile,reason) in enumerate(cases):
                 output=Path(folder)/('bad%d'%number)

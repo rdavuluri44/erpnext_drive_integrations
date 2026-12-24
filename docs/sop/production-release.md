@@ -53,6 +53,9 @@ when nothing that runs changed: owner, 26 November 2026, P91); never on the oper
    (`mount-record.json` in the runtime folder). **When you replace one mounted file by hand** (a one-file
    promotion, as P97 did), record it right after: `python3 tools/runtime_mounts.py record --runtime RUNTIME
    --mount NAME --commit SHA` (SHA: the main commit the file came from).
+   **When the render refuses with "Refused: this production release would leave the ERP unable to send mail"**
+   (P261): nothing was written. Add the mail server's name with its private address to each role the message
+   names, in the profile's `production_bindings.erp.<role>.extra_hosts`, and render again. Do not deploy without it.
    **When the plan lists the proxy** (the route builder or a route file changed): render production's route files
    (`deployment/production/*.traefik.yaml`, `deployment/config/proxy/`) from main with the production hosts, compare
    them with the files installed on the proxy, and install every difference; a route on test that production lacks is
