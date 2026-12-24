@@ -16,7 +16,8 @@ const (
 )
 
 // Check looks for a newer version, downloads and unpacks it beside the running one, and says so in update-ready.json.
-// It gives the version that waits, or "".
+// It gives the version that waits, or "". How it went is kept in update-status.json, so that a PC which gets no updates
+// does not stay unnoticed.
 func (s *Store) Check(ctx context.Context, f Fetcher, now time.Time) (string, error) {
 	free, err := s.lock(checkIn, 0)
 	if err != nil {
@@ -27,6 +28,68 @@ func (s *Store) Check(ctx context.Context, f Fetcher, now time.Time) (string, er
 	if !ok {
 		return "", Error("not_installed")
 	}
+	var said List // only a list that was good
+	v, err := s.check(ctx, f, now, p, &said)
+	s.report(func(st *Status) {
+		st.LastTry, st.Reason = stamp(now), Code(err)
+		if said.Version != "" {
+			st.Offered, st.ListIssued = said.Version, stamp(said.Issued)
+		}
+		if err == nil {
+			st.LastGood = st.LastTry
+			if v == "" && Compare(said.Version, p.Current) > 0 {
+				st.Reason = "version_failed" // it did not come up on this PC
+			}
+		}
+	})
+	return v, err
+}
+
+// Status is update-status.json. Times are the PC's own, in UTC; codes and versions only, no address and no person.
+type Status struct {
+	Version    string `json:"version"` // what was started last
+	Channel    string `json:"channel"`
+	Offered    string `json:"offered"`     // the version in the last good list
+	ListIssued string `json:"list_issued"` // when that list was signed
+	LastGood   string `json:"last_good"`   // the last check without any failure, its download included; "" for never
+	LastTry    string `json:"last_try"`
+	Reason     string `json:"reason"` // of the last try: "ok", "version_failed", "not_checked" or a code
+}
+
+func stamp(t time.Time) string { return t.UTC().Format(time.RFC3339) }
+
+func (s *Store) report(change func(*Status)) {
+	free, err := s.lock(lockIn, 30*time.Second)
+	if err != nil {
+		return
+	}
+	defer free()
+	s.writeStatus(change)
+}
+
+// writeStatus needs the lock. A failure here stops nothing: last_good then grows old, which says the same.
+func (s *Store) writeStatus(change func(*Status)) {
+	var old Status
+	if !s.readJSON(statusIn, &old) {
+		old = Status{}
+	}
+	st := old
+	if p, ok := s.pointer(); ok {
+		st.Version = p.Current
+		if c, err := s.config(p.Current); err == nil {
+			st.Channel = c.Channel
+		}
+	}
+	if st.Reason == "" {
+		st.Reason = "not_checked"
+	}
+	change(&st)
+	if st != old {
+		s.writeJSON(statusIn, st)
+	}
+}
+
+func (s *Store) check(ctx context.Context, f Fetcher, now time.Time, p pointer, said *List) (string, error) {
 	c, err := s.config(p.Current)
 	if err != nil {
 		return "", err
@@ -43,15 +106,18 @@ func (s *Store) Check(ctx context.Context, f Fetcher, now time.Time) (string, er
 	if err != nil {
 		return "", err
 	}
+	*said = l
 	if !want {
 		s.tidy("")
 		return "", nil
 	}
 	var r ready
-	if s.readJSON(readyIn, &r) && r.Version == l.Version && s.usable(l.Version) {
-		return l.Version, nil
+	if s.readJSON(readyIn, &r) && r.Version == l.Version && s.from(l.Version, l.Package.SHA256) {
+		if sum, err := s.offered(l.Version); err == nil && sum == l.Package.SHA256 {
+			return l.Version, nil
+		}
 	}
-	if s.verify(l.Version) != nil {
+	if s.verify(l.Version, l.Package.SHA256) != nil {
 		if s.Host.Free(s.Root) < uint64(l.Package.Size)*4 {
 			return "", Error("disk_full")
 		}
@@ -71,7 +137,7 @@ func (s *Store) Check(ctx context.Context, f Fetcher, now time.Time) (string, er
 		return "", err
 	}
 	if p, ok := s.pointer(); ok && Compare(l.Version, p.Current) > 0 { // a setup may have been faster
-		err = s.writeJSON(readyIn, ready{l.Version})
+		err = s.offer(l.Version, data)
 	}
 	unlock()
 	if err != nil {
@@ -79,6 +145,40 @@ func (s *Store) Check(ctx context.Context, f Fetcher, now time.Time) (string, er
 	}
 	s.tidy("")
 	return l.Version, nil
+}
+
+// offer says that a version waits, and keeps the signed list that named its package.
+func (s *Store) offer(v string, list []byte) error {
+	if err := s.write(s.path(offerIn), list); err != nil {
+		return err
+	}
+	return s.writeJSON(readyIn, ready{v})
+}
+
+// offered reads the kept list again, signature and all, and gives the SHA-256 of the waiting version's package. The list
+// was in date when it was fetched; a PC that was off for a while still finishes its update.
+func (s *Store) offered(v string) (string, error) {
+	data, err := os.ReadFile(s.path(offerIn))
+	if err != nil {
+		return "", Error("version_unsigned")
+	}
+	p, _ := s.pointer()
+	c, err := s.config(p.Current)
+	if err != nil {
+		return "", err
+	}
+	issued, err := listIssued(data)
+	if err != nil {
+		return "", err
+	}
+	l, err := ReadList(data, c, issued)
+	if err != nil {
+		return "", err
+	}
+	if l.Version != v {
+		return "", Error("version_unsigned")
+	}
+	return l.Package.SHA256, nil
 }
 
 // note keeps what a good list says about this PC, and tells whether its version is wanted here.
@@ -147,7 +247,7 @@ func (s *Store) apply(grace time.Duration) error {
 	if err != nil {
 		return err
 	}
-	v, err := s.waiting()
+	v, sum, err := s.waiting()
 	if err != nil {
 		free()
 		return err
@@ -156,7 +256,7 @@ func (s *Store) apply(grace time.Duration) error {
 		free()
 		return Error("still_running")
 	}
-	if err = s.switchTo(v); err != nil {
+	if err = s.switchTo(v, sum); err != nil {
 		s.Log("apply", err) // the version that is there starts again
 	}
 	free()
@@ -166,20 +266,25 @@ func (s *Store) apply(grace time.Duration) error {
 	return nil
 }
 
-func (s *Store) waiting() (string, error) {
+// waiting gives the version that waits, and the SHA-256 of its package from the signed list.
+func (s *Store) waiting() (string, string, error) {
 	var r ready
 	if !s.readJSON(readyIn, &r) || !versionRE.MatchString(r.Version) {
-		return "", Error("nothing_ready")
+		return "", "", Error("nothing_ready")
 	}
 	if p, ok := s.pointer(); ok && Compare(r.Version, p.Current) <= 0 {
 		s.removeFile(readyIn)
-		return "", Error("older")
+		return "", "", Error("older")
 	}
-	if err := s.verify(r.Version); err != nil { // the next check fetches it again
+	sum, err := s.offered(r.Version)
+	if err == nil {
+		err = s.verify(r.Version, sum)
+	}
+	if err != nil { // the next check fetches it again
 		s.removeFile(readyIn)
-		return "", err
+		return "", "", err
 	}
-	return r.Version, nil
+	return r.Version, sum, nil
 }
 
 // Launch is the starter: it finishes a waiting update, starts the current version and, while that one is on trial,
@@ -201,8 +306,8 @@ func (s *Store) launchOnce(args []string) (again bool, err error) {
 	defer func() { free() }()
 	running := s.Host.Running(s.path("versions")) > 0
 	if !running {
-		if v, err := s.waiting(); err == nil {
-			if err := s.switchTo(v); err != nil {
+		if v, sum, err := s.waiting(); err == nil {
+			if err := s.switchTo(v, sum); err != nil {
 				s.Log("finish", err) // the version that is there still starts
 			}
 		}
@@ -229,6 +334,7 @@ func (s *Store) launchOnce(args []string) (again bool, err error) {
 			return false, err
 		}
 	}
+	s.writeStatus(func(*Status) {})
 	s.step("start the app")
 	proc, err := s.Host.Start(s.program(p.Current), args...)
 	if err != nil && !watch {
@@ -337,11 +443,16 @@ func (s *Store) Setup(p Payload, c Config, l List) error {
 	}
 	defer checking()
 	old, had := s.pointer()
+	if had { // a trial stays apart from a release: remove the one before the other is installed
+		if in, err := s.config(old.Current); (err == nil && in.Channel != c.Channel) || (err != nil && c.Channel == TrialChannel) {
+			return Error("other_channel")
+		}
+	}
 	if !had || Compare(l.Version, old.Current) >= 0 {
 		if err := s.stage(p.Zip, l, c); err != nil {
 			return err
 		}
-		if err := s.install(l, had); err != nil {
+		if err := s.install(l, p.List, had); err != nil {
 			return err
 		}
 	} // an older setup file changes nothing: it starts what is there
@@ -364,7 +475,7 @@ func (s *Store) Setup(p Payload, c Config, l List) error {
 	return nil
 }
 
-func (s *Store) install(l List, had bool) error {
+func (s *Store) install(l List, list []byte, had bool) error {
 	free, err := s.lock(lockIn, 30*time.Second)
 	if err != nil {
 		return err
@@ -380,9 +491,9 @@ func (s *Store) install(l List, had bool) error {
 		if Compare(l.Version, p.Current) == 0 {
 			return s.setStarter(p.Current, false)
 		}
-		return s.writeJSON(readyIn, ready{l.Version}) // the person is working: the app says that an update is ready
+		return s.offer(l.Version, list) // the person is working: the app says that an update is ready
 	}
-	if err := s.switchTo(l.Version); err != nil {
+	if err := s.switchTo(l.Version, l.Package.SHA256); err != nil {
 		return err
 	}
 	s.clean("")
