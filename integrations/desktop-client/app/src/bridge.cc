@@ -103,7 +103,8 @@ function paper(to) {
   frame.addEventListener('load', () => {
     let at = '';
     try { at = w.location.href; } catch (_) { return; }
-    if (!to && at !== 'about:blank') { drop(); window.open(at); return; }      // the page sent its new window on
+    // The page sent its new window on. One that is written into has the address of the page that writes.
+    if (!to && at !== 'about:blank' && at.split('#')[0] !== self.location.href.split('#')[0]) { drop(); window.open(at); return; }
     if (!w.document.body || !w.document.body.childNodes.length) return;
     setTimeout(() => { if (sheet === frame && !printed) w.print(); }, 500);      // its pictures and letters
   });

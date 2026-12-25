@@ -346,7 +346,9 @@ def one_window(wc):
     for name, js in (("a page it writes itself", "const p = window.open(); p.document.write('<title>r</title><p>A report</p>'); p.document.close()"),
                      ("its page for paper", "window.open('/printview?doctype=x')")):
         go("desk", "e.preventDefault(); " + js)
-        check(f"{name}: the print view comes, and no window", paper() and safe())
+        if not check(f"{name}: the print view comes, and no window", paper() and safe(), sites.loads.get("printview")):
+            picture("4-no-print")
+            continue
         time.sleep(1)
         picture("4-print-" + name.split()[-1])
         win.press("escape")
@@ -649,7 +651,7 @@ def question_waits():
 
 
 def bar_above(wc):
-    """A window of the engine, as large as the screen, does not hide the bar."""
+    """Another window of the app over the bar's place does not hide the bar."""
     bar = next((h for h in win.windows(wc.process.pid) if win.class_of(h) == "wc-view" and win.rect(h)[3] - win.rect(h)[1] < 100), None)
     if not check("the bar is a window of ours", bar):
         return
@@ -657,11 +659,13 @@ def bar_above(wc):
     seen = lambda: all(win.root_at(x, (top + bottom) // 2) == bar for x in (left + 40, (left + right) // 2, right - 40))
     check("the bar is in sight", seen())
     before = win.windows(wc.process.pid)
-    desk("document.getElementById('do').outerHTML = '<select id=do style=\"position:fixed;left:0;bottom:0;width:100%;height:40px;font-size:30px\">' + '<option>x'.repeat(40) + '</select>'; 0")
-    win.click(300, win.rect(wc.window)[3] - 20)      # there is no room below, so the list opens upwards, over the bar
+    desk("document.getElementById('do').onclick = () => { const f = document.createElement('input'); f.type = 'file'; f.click() }; 0")
+    win.click(300, strip(wc) + 40)
     other = until(lambda: [h for h in win.windows(wc.process.pid) if h not in before], 10)
-    if not check("the engine's own window for a list comes up while support is viewing", other):
+    if not check("the window to choose a file comes up while support is viewing", other):
         return
+    time.sleep(2)
+    win.user32.SetWindowPos(other[0], 0, 0, 0, right, bottom + 300, 0x10)
     time.sleep(1)
     a, b, c, d = win.rect(other[0])
     check("it covers the place of the bar", a <= left and b <= top and c >= right and d >= bottom, (win.rect(other[0]), win.rect(bar)))
@@ -741,6 +745,26 @@ def quit_it(wc):
     still = until(lambda: not [p for p in left if p in win.processes() and p != os.getpid()], 10)
     check("nothing of it is left", still, [win.processes().get(p) for p in left])
     check("it ended in order", log().rstrip().endswith("end"), log()[-200:])
+
+
+def look(wc):
+    """For now: what a script's print does."""
+    make = "const f = document.createElement('iframe'); f.id = 'x'; f.style.cssText = '%s'; f.src = '/printview'; f.onload = () => setTimeout(() => f.contentWindow.print(), 500); document.body.append(f)"
+    for name, js in (("own", "setTimeout(() => print(), 100)"), ("click", None), ("seen", make % "width:300px;height:200px"), ("far", make % "position:fixed;left:-20000px;width:1100px;height:800px"),
+                     ("hidden", make % "position:fixed;left:-20000px;width:1100px;height:800px;visibility:hidden"),
+                     ("here", make % "position:fixed;left:0;top:0;width:1100px;height:800px;visibility:hidden"), ("ours", "window.open('/printview?x')"),
+                     ("written", "const p = window.open(); p.document.write('<title>r</title><p>A report</p>'); p.document.close()")):
+        start = time.monotonic()
+        if js:
+            desk("document.getElementById('x')?.remove(); " + js + "; 0")
+        else:
+            desk("document.getElementById('do').onclick = () => window.open('/printview?y'); 0")
+            win.click(300, strip(wc) + 40)
+        shown = until(lambda: [f for f in win.named(wc.window, "Cancel") if f[0] == "Button"], 12)
+        print("  look", name, bool(shown), round(time.monotonic() - start, 1), sites.loads.get("printview"), desk("[document.hasFocus(), document.querySelectorAll('iframe').length]", 5), [win.class_of(h) for h in win.windows(wc.process.pid)])
+        picture("look-" + name)
+        win.press("escape")
+        time.sleep(2)
 
 
 def lock_windows(wc):
@@ -1387,7 +1411,7 @@ def too_long():
 
 
 PARTS = {"window": (bridge, keys, sites_rule, elsewhere, sign_in_failed, print_closes, printing, away_and_back, update_ready, outside_link, quit_it),
-         "links": (one_window,), "files": (files, node_ends, support, lock_windows), "calls": (calls, sign_outs, processes), "shares": (shares,), "paused": (), "fix": (), "wait": (), "node": ()}
+         "links": (one_window,), "look": (look,), "files": (files, node_ends, support, lock_windows), "calls": (calls, sign_outs, processes), "shares": (shares,), "paused": (), "fix": (), "wait": (), "node": ()}
 parts = sys.argv[4:] or list(PARTS)
 work.mkdir(parents=True, exist_ok=True)
 watch = threading.Timer(1500 * len(parts) if len(parts) < 3 else 2400, too_long)
