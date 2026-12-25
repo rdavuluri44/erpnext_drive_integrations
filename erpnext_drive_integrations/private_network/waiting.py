@@ -223,7 +223,11 @@ def thin_clients():
             devices, state = network_rules.devices(headscale.Headscale(settings).nodes()), 'ok'
         except headscale.HeadscaleError:
             state = 'failed'
-    return {'rows': rules.thin_client_rows(waiting_rows, devices), 'devices': state, 'minutes': minutes,
+    keys = None
+    if any(rules.DESKTOP_TAG in (d.get('tags') or []) for d in devices):
+        from erpnext_drive_integrations.private_network import client_renewal
+        keys = client_renewal.key_kinds()
+    return {'rows': rules.thin_client_rows(waiting_rows, devices, keys), 'devices': state, 'minutes': minutes,
             'typed': rules.TYPED, 'configured': configured}
 
 
@@ -270,6 +274,8 @@ def _approve(config, entry_id, last6):
             _refuse(rules.worded(str(error), entry['name']), error.code)
         _drop(entry['id'])
         named = {'device': entry['device']} if entry.get('device') else {}
+        if rules.is_desktop(entry['name']):
+            named['key'] = rules.key_kind(entry.get('renew_key'))
         _log('approved', result['name'], True, {**named, 'result': 'approved', 'name': result['name'],
                                                'node_id': result['node_id'], 'until': result['until'],
                                                'address': entry.get('address') or '',

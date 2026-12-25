@@ -1,7 +1,7 @@
 """P198: a Windows client's approval renewed by its person's passkey sign-in, the ERP's side
 (integrations/desktop-client/CONTRACT.md, section 8).
 
-The real `private_network.client_renewal` and `thinclient_approval` on a fake site; the real signing key (Ed25519). These
+The real `private_network.client_renewal` and `thinclient_approval` on a fake site; real signing keys (Ed25519, P-256). These
 checks fail if a client the administrator removed, one that ran out, a switched-off person, another person, or a sign-in
 that was not with a passkey renewed anything; if a proof could be used twice, for another sign-in, another client or another
 site; if more than one renewal a day were asked for; if an old sign-in renewed; or if the lock did not cover what was read
@@ -17,12 +17,30 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from cryptography.hazmat.primitives import hashes, serialization  # noqa: E402
+from cryptography.hazmat.primitives.asymmetric import ec, utils as asymmetric  # noqa: E402
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey  # noqa: E402
 from erpnext_drive_integrations.private_network import thinclient_approval as rules  # noqa: E402
 
 NAME, MKEY, NODE = 'wc-0a1b2c3d', 'ab' * 16, '31'
 KEY = Ed25519PrivateKey.from_private_bytes(b'\x07' * 32)
 PUBLIC = KEY.public_key().public_bytes_raw().hex()
+
+
+class ChipKey:
+    """A key as a security chip makes it, held here; it signs in the client's form: r and s, 32 bytes each."""
+
+    def __init__(self, number):
+        self.key = ec.derive_private_key(number, ec.SECP256R1())
+        self.public = 'p256:' + self.key.public_key().public_bytes(
+            serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint).hex()
+
+    def sign(self, text):
+        r, s = asymmetric.decode_dss_signature(self.key.sign(text, ec.ECDSA(hashes.SHA256())))
+        return r.to_bytes(32, 'big') + s.to_bytes(32, 'big')
+
+
+CHIP = ChipKey(7)
 PM, HR = 'pm@x', 'hr@x'
 CODE = 'LAzpnEyHxUd6DONgAbCdEfGh'
 
@@ -66,7 +84,7 @@ class Site(unittest.TestCase):
                 self.__dict__.update(values)
         frappe.get_doc = lambda data, name=None: docs[name] if name else Doc(**data)
         match = lambda filters: [d for d in docs.values() if all(getattr(d, k) == v for k, v in filters.items())]
-        frappe.get_all = lambda doctype, filters=None, fields=None: [{f: getattr(d, f) for f in fields} for d in match(filters)]
+        frappe.get_all = lambda doctype, filters=None, fields=None, **_: [{f: getattr(d, f) for f in fields} for d in match(filters or {})]
 
         def delete_doc(doctype, name, **_):
             self.steps.append('dropped')
@@ -142,12 +160,46 @@ class Renewal(Site):
     def test_its_person_renews_it(self):
         self.approve()
         self.assertEqual(self.renew(), {'ok': True})
-        self.assertEqual(self.asked, [('/renew-desktopclient', {'node_id': NODE, 'machine_key': MKEY, 'name': NAME})])
+        self.assertEqual(self.asked, [('/renew-desktopclient', {'node_id': NODE, 'machine_key': MKEY, 'name': NAME,
+                                                                 'renew_key': PUBLIC})])
         doc = self.docs[MKEY]
         self.assertEqual((doc.person, doc.until, doc.approved_by), (PM, '2027-01-24', 'admin@x'))
         self.assertEqual([(s, u) for s, _, u, _ in self.logs],
                          [(f'Windows client renewal: its person: {NAME}', PM), (f'Windows client renewal: renewed: {NAME}', PM)])
         self.assertIn(self.m.CHALLENGE_SECONDS, self.steps, 'a challenge ends by itself')
+
+    def test_a_key_in_the_chip_and_no_swap(self):
+        self.approve(renew_key=CHIP.public)
+        self.assertEqual(self.docs[MKEY].key_kind, rules.CHIP_KEY)
+        self.assertEqual(self.m.key_kinds(), {NODE: rules.CHIP_KEY})
+        for other in (KEY, ChipKey(8)):
+            got = self.m.challenge()['challenge']
+            self.assertEqual(self.m.renew(got, MKEY, NAME, self.proof(got, key=other)), {'ok': False, 'code': 'bad_proof'})
+        got = self.m.challenge()['challenge']
+        self.assertEqual(self.m.renew(got, MKEY, NAME, self.proof(got, key=CHIP)), {'ok': True})
+        self.assertEqual(self.asked[-1][1]['renew_key'], CHIP.public)
+        self.approve()                                          # only an administrator's approval takes another key
+        self.assertEqual(self.docs[MKEY].key_kind, rules.WINDOWS_KEY)
+        self.assertEqual({k: self.logs[-1][3][k] for k in ('key', 'key_before')},
+                         {'key': rules.WINDOWS_KEY, 'key_before': rules.CHIP_KEY})
+        self.assertNotIn(CHIP.public, json.dumps(self.logs))
+
+    def test_the_two_forms_of_a_signature(self):
+        text = b'any text'
+        for public, key in ((PUBLIC, KEY), (CHIP.public, CHIP)):
+            good = key.sign(text).hex()
+            self.assertTrue(self.m.signed(public, good, text))
+            for bad in (good[:-1] + ('0' if good[-1] != '0' else '1'), '00' * 64, 'ff' * 64, good.upper() + ' ', good[:-2], None, 7):
+                self.assertFalse(self.m.signed(public, bad, text), bad)
+            self.assertFalse(self.m.signed(public, good, text + b'.'))
+        for public in ('p256:04' + '00' * 64, 'p256:04' + 'ff' * 64, 'p256:' + PUBLIC, CHIP.public[5:], '', None):   # not a key
+            self.assertFalse(self.m.signed(public, CHIP.sign(text).hex(), text), public)
+
+    def test_the_services_word_that_the_key_changed_ends_it(self):
+        self.approve()
+        self.answer = rules.RuleError('x', 'key_changed')
+        self.assertEqual(self.renew(), {'ok': False, 'code': 'key_changed'})
+        self.assertEqual(self.docs, {})
 
     def test_once_a_day_at_most(self):
         self.approve()

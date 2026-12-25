@@ -72,7 +72,7 @@ Development is assisted by AI agents (Claude Code).
   clients'. The PC's name is in the approval's Activity Log row; the control server does not know it, so an approved
   row shows the node's name only.
 - `client_renewal.py` (P198; contract, section 8): **a Windows client's approval goes on while its person signs in there with
-  a passkey.** `announce` also takes `renew_key`, the public half of the client's signing key (Ed25519, 64 hex digits); it is kept
+  a passkey.** `announce` also takes `renew_key`, the public half of the client's signing key (Ed25519, 64 hex digits; or ECDSA P-256 in the PC's security chip, `p256:04` and 128); it is kept
   only when every message of that request carried the same one. The administrator's approval stores it in the DocType
   `Windows Client` (machine key, name, device, until, person). The first person who then proves the device in a passkey
   sign-in is its person; only that person renews it, at most once in 24 hours.
@@ -81,7 +81,11 @@ Development is assisted by AI agents (Claude Code).
     `host_name` as an origin, the challenge, the machine key and the name, joined by newlines): `{ok}`. Otherwise
     `{ok: false, code}`: `not_signed_in` (also an account switched off), `not_by_passkey`, `sign_in_too_old`, `not_available`, `too_many`,
     `bad_challenge`, `busy`, `not_known`, `bad_proof`, `other_person`, or the approval service's code. The Desk shows none.
-  - The service's `/renew-desktopclient` moves the expiry on. After `unknown_node`, `not_a_desktop_client` and `node_expired` the
+  - **Which key:** the DocType's `key_kind`, the administrator's list (waiting and approved rows, `key`) and the approval's log row say
+    "Key in the security chip" or "Key in Windows". That is the client's own word: a key's form does not prove a chip. The key itself is
+    never shown. A key is never swapped: a proof by another one is `bad_proof`, the service refuses another one too
+    (`key_changed`), and only a new approval takes it; its log row `approved again` names the kind before and now.
+  - The service's `/renew-desktopclient` moves the expiry on. After `unknown_node`, `not_a_desktop_client`, `node_expired` and `key_changed` the
     record goes: the next approval is the administrator's. Remove and Expire on the Devices page delete the record first,
     under the approval's lock.
   - An Activity Log row "Windows client renewal: ..." for each change: `its person`, `renewed`, `approved again`, `ended by

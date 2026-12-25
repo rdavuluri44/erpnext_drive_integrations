@@ -141,13 +141,20 @@ this service only acts on a code the ERP sends.
   `not_a_thin_client` (409), `daily_limit` (429), `headscale_unreachable` (502), or `headscale_refused` with
   Headscale's own status. Should tagging fail after the register, the device stays under `HEADSCALE_USER`, which the
   policy gives no rights: it reaches nothing until an administrator tags or deletes it.
-- `POST /approve-desktopclient` with exactly the same three fields (P198): the same steps for a **Windows client**,
+- `POST /approve-desktopclient` with the same three fields and, if the client has one, `renew_key` (P198): the same steps for a **Windows client**,
   with `tag:desktopclient` and `HEADSCALE_DESKTOPCLIENT_EXPIRY_DAYS`. The path the ERP calls decides the tag, so what
   the administrator approves decides it, not what the device says of itself. The name must be a Windows client's
   (`wc-` and eight hex digits), and a device that already has another tag is refused: `not_a_desktop_client` (409),
   undone as above. A Windows client's name is refused by `/approve`. Its values are in `desktopclient_approval.py`,
   installed beside `thinclient_approval.py`. The ERP calls it when the waiting device's
   name is a Windows client's (`private_network/thinclient_approval.py`).
+  - `renew_key` is the public half of the client's signing key: 64 hex digits (Ed25519) or `p256:04` and 128 (in the PC's security
+    chip, as the client says). The service keeps its kind (`windows`, `tpm`, `none`) and SHA-256 by device number in
+    `desktopclient-keys.json` in its state folder, never the key. **A key is never swapped:** a renewal with another key, or none, is
+    refused `key_changed`. A client approved before this was recorded gets its key recorded at its first renewal.
+  - If that file cannot be read, both Windows client calls answer `keys_unreadable` (503) and nothing is approved; thin
+    clients are not affected. Restore the file, or delete it: each client's key is then recorded anew at its next renewal.
+  - **Update this service before the ERP:** the older one refuses the new field (`bad_request`).
 - `POST /reject` with exactly `{"code"}`: `POST /api/v1/auth/reject`, so the waiting request is turned down; it
   registers nothing. A code Headscale no longer has: `unknown_code` (404).
 - `POST /renew` with exactly `{"machine_key", "name"}` (P366 step 4, owner, 23 December 2026: a thin client its TPM
@@ -156,12 +163,12 @@ this service only acts on a code the ERP sends.
   nothing. The ERP calls it only after the TPM proof passed (`private_network/tpm.py`). Refusals `unknown_node` (404),
   `not_a_thin_client` and `node_expired` (409, an expired node needs an approval), `daily_limit` (429, its own count
   under `RENEWALS_PER_DAY_MAX`).
-- `POST /renew-desktopclient` with exactly `{"node_id", "machine_key", "name"}` (P198; owner, 25 December 2026): the
+- `POST /renew-desktopclient` with `{"node_id", "machine_key", "name"}` and `renew_key` (P198; owner, 25 December 2026): the
   **Windows client** the ERP was given at the approval gets its expiry set to now +
   `HEADSCALE_DESKTOPCLIENT_EXPIRY_DAYS`, never more. `200 {"ok": true, "node_id", "name", "until"}`. It registers, tags
   and deletes nothing. Refusals: `unknown_node` (404: no node has this id, machine key and name: removed, or approved
   again); `not_a_desktop_client` (409: not exactly `tag:desktopclient`, or another kind of name); `node_expired` (409: it
-  ran out or an administrator ended it, and needs an approval); `renewed_recently` (409: its end is already later than one
+  ran out or an administrator ended it, and needs an approval); `key_changed` (409, above); `renewed_recently` (409: its end is already later than one
   period less 20 hours, so nothing is changed); `daily_limit` (429, its own count under `RENEWALS_PER_DAY_MAX`); and the
   codes every call has.
   - **What the service does not decide:** that the request comes from that very PC, and for which person. The ERP does: the
