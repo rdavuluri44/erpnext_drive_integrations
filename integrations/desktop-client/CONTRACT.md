@@ -267,13 +267,19 @@ helper `/session/begin` as today. (Both ERP calls: `erpnext_drive_integrations.t
   qualifying data (what the TPM's AK signs over, RSASSA with SHA-256, PCRs as today) becomes
   `SHA-256("thinclient-tpm-proof-v1" 00 secret 00 code 00 machine_key 00 name 00 session_key)`: today's bytes, then `00` and the 64 hex characters in ASCII.
   Without `"session_key": true` (an older ERP): today's bytes. `tpm.prove` is unchanged. The ERP keeps the key only when the TPM is Approved, the
-  start is a released one and the name is the TPM's: results `approved` and `renewed`, not a first `recorded`. So after an administrator's first
-  approval the thin client proves itself once more, with `code` empty. The key counts `thinclient_key_days` (7; 1 to 30): prove again (`code` empty, the
-  same or a new key) at least daily while running. A newer key replaces the older one of the same machine key.
-- **Without a TPM** (and on a desk `-d<N>`): no chip signs. `private_network.waiting.announce` gets `renew_key` = the public half, the same in **every** message
-  of that code; a message without it, or with another, and none is kept. No `tpm` field (with one, `renew_key` is ignored). The administrator's approval
-  keeps it until the approval's last day. The private half is kept beside the node's saved state, root only. One approved before this image has no
-  key and needs one new approval.
+  start is a released one and the name is the TPM's: results `approved` and `renewed`, not a first `recorded`. The key then counts
+  `thinclient_key_days` (7; 1 to 30) as `TPM`; a start that proved itself proves again (`code` empty, same key) at least daily while running. A newer key
+  replaces the older one of the same machine key.
+- **The administrator's code**, for a PC without a TPM, a desk `-d<N>`, a TPM not approved yet, or a proof that failed (also a start that is not a released one):
+  `private_network.waiting.announce` gets `renew_key` = the public half, the same in **every** message of that code, with or without `tpm`; a message without
+  it, or with another, and none is kept. It counts only from the administrator's approval of that waiting entry, as `Approval`, until that
+  approval's last day. One approved before this image has no key and needs one new approval.
+  - Without a TPM the private half is kept beside the node's saved state, root only, so the approval covers later starts.
+  - With a TPM it stays in memory: the next start has a new key and must prove itself or be approved anew. So a joined PC whose proof fails while the switch is on
+    must ask for a new code (once per start). A good proof replaces the key's record (`TPM`). The first failed `tpm.prove` with this `session_key` ends an approval
+    given before it: that does not count. One given after it stays when a later try of the same start fails again.
+  - The administrator sees: the PC in the list of waiting ones (one that proves an approved TPM approves itself, unless that is switched off); in the Activity Log
+    `Thin client TPM proof: <code>: <name>`, failed; in the session list "Proof of the thin client": `Approval`. The waiting list itself does not name the failure.
 - Removing or expiring the thin client on the Devices page deletes its key.
 
 *Step 2, each session.*
@@ -285,7 +291,8 @@ helper `/session/begin` as today. (Both ERP calls: `erpnext_drive_integrations.t
   `tc-session-v1`, the site, challenge, session_id, device, profile.
 - The site is `https://<host>` in lower case (with a port only if the address has one) from the image's own configuration, never from the page.
 - The helper signs only when `session_id` is its own `next_id`, `device` its own, `profile` `work` or `personal`, and `challenge` 64 hex. It signs nothing else.
-- `device` is the node's name or its PC's: a desk's node `x-d2` may say `x-d2` or `x`, not a name made from its own network card.
+- `device` is the node's name (a desk: `<PC's node name>-d<N>`), not a name made from a network card. When the old card-made name differs, `/session/status`
+  gives it as `was`; the Desk sends it with `ticket`, the thin client with `offer`, so a site or hours set under the old name still count. Not signed.
 - `api.ticket` `{profile, session_id, device, tz}` as today plus `challenge`, `key`, `signature`. The rest of its answer is unchanged.
 
 **Refusal codes.** Helper: `bad-request` 400, `not-this-session` 409, `no-key` 409 (the key is not made or not accepted yet), its usual origin and token
@@ -303,3 +310,58 @@ or wrong proof (unknown, used, old or foreign challenge; unknown, expired or rem
 - key `ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c`
 - signature `37216caa911e5dad006366705792e8fbdbee8f73814d83ebeb69a0728c144cc27403f4dffb373bc66e7c8e43f46eca5720154b8dd2facccc0d0c634956e79600`
 - quote data with that key, secret 32 bytes `73`, code `LAzpnEyHxUd6DONgAbCdEfGh`, machine_key 16 x `ab`, name `thinclient-a1b2c3`: `029b724ec348d3eb51eec214ec02ca7c0e2dee8d30583d32bfca3f7741b8bf1d`
+
+**When a thin client asks for a new code.** The guest answer of `thinclient_sessions.api.offer` carries `ticket_proof`: `on` or `off`
+(`watch` is told as `off`; missing, from an older ERP, is `off`). Only when it is `on`, this start's key does not count (the proof
+failed and no approval came since) **and nobody is signed in on that thin client**, it asks for a new code, once per start: a new
+join request, then the approval page with the code and the waiting messages with `renew_key`. While a person is signed in it waits
+until they are out, because the new join request cuts the private network.
+
+## 15. Who may view a thin client's screen (P198)
+
+The owner's list "Who may view screens for support" (section 13) holds for thin clients too. The support gate (`thinclient-vnc-gate`) asks the ERP
+whether this person may view, signed with the key of section 14; there is no second key. The ERP's side is
+`private_network/support_viewers.py`. An older image does not ask, so nothing changes on it.
+
+**Who asks.** Only the gate (root), with the private half that section 14 keeps for root. The `/session/proof` helper still signs session proofs only;
+the browser and the page never reach this signature.
+
+**Before the consent prompt**, for each connection:
+1. `whois` of the caller. A node with any tag (`Node.Tags` not empty, `tag:admin` included) or without a `UserProfile.LoginName` is refused: it names no
+   person.
+2. A LoginName longer than 140 characters, or with a control or invisible formatting character, is refused.
+3. Ask the ERP, waiting at most 10 seconds. Only `{"ok":true,"allowed":true}` goes on to the consent prompt. Anything else closes the
+   connection, and the person sees nothing.
+
+**The call.** `POST https://<site>/api/method/erpnext_drive_integrations.private_network.support_viewers.may_view`, over the private network, with the
+normal TLS check, without a cookie, as JSON or form fields:
+- `machine_key`: 32 lower-case hex, the one the key was kept under;
+- `name`: the node name the key was kept under (a desk: its own name, `x-d<N>`);
+- `viewer`: LoginName, unchanged;
+- `signature`: 128 lower-case hex, Ed25519 over these UTF-8 bytes, five lines joined by `\n`, none at the end: `tc-support-v1`, the site (as in section
+  14), `machine_key`, `name`, `viewer`.
+
+A session's signature (`tc-session-v1`) is refused here, and this one is refused there.
+
+**The answer**, HTTP 200, in `message`: `{"ok":true,"allowed":true|false}` or `{"ok":false,"code"}`: `bad_request` (a field cannot be read), `not_known` (no key
+kept for this machine key and name, or it ran out), `bad_proof` (the signature is wrong), `too_many` (more than 600 questions in an hour from this
+machine), `not_available` (the ERP cannot tell now). Another HTTP status, a time-out or an unreadable text is no usable answer.
+
+**While a view runs**, ask every 20 seconds, beside the copying of the picture and never blocking it:
+- `allowed:false` or `not_known` ends the view at once;
+- after any other answer, or none, the view goes on, and ends when the last `allowed:true` is 50 seconds old (a monotonic clock, from when that question
+  was sent).
+
+Ending is as today: both sockets closed, wayvnc stopped, the banner gone. The person's prompt, the banner, "End now" and both time limits stay.
+
+**The record.** As now, one line for each request and answer in the journal and in `support-log.jsonl`, also for a refusal before the prompt and for an end by
+the list. New values of `answer`, log words that are on no screen: `refused: tagged device`, `refused: no person`, `refused: not on the list`,
+`refused: no answer from the ERP`, `session over (not on the list)`, `session over (no answer from the ERP)`.
+
+**Before such an image goes out.** The list is empty by default: with it, nobody views a thin client until the owner has put names on the list. A thin client
+without a kept key gets `not_known` and cannot be viewed until its next proof or approval gives it one (section 14). A desk of a multi-desk PC
+comes in through `announce` under its own name `x-d<N>`, and its key is kept under that name.
+
+**Test values.** Private key 32 bytes `07`; site `https://desk.example.com`; machine_key 32 x `b`; name `thinclient-a1b2c3`; viewer `boss@example.com`:
+- key `ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c`
+- signature `c2716a4eccd79d677773a5493e8a7165c06bc0baffbbaf2311eea9b4df6ed3b9c7870ce22023c6d95bf023127e79bb9ef79a540fd1bca012e01cfca3234abf04`

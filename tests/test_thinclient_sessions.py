@@ -546,7 +546,11 @@ class CallsBase(unittest.TestCase):
 class Calls(CallsBase):
 
     def test_offer_says_only_yes_or_no_and_until_when(self):
-        self.assertEqual(set(api.offer('thinclient-a1b2c3', 'UTC')), {'personal', 'until'})
+        self.assertEqual(set(api.offer('thinclient-a1b2c3', 'UTC')), {'personal', 'until', 'ticket_proof'})
+        from erpnext_drive_integrations.thinclient_sessions import ticket_proof
+        for mode, told in (('off', 'off'), ('watch', 'off'), ('on', 'on')):   # a guest never learns of 'watch'
+            with mock.patch.object(ticket_proof, 'mode', return_value=mode):
+                self.assertEqual(api.offer('thinclient-a1b2c3', 'UTC')['ticket_proof'], told)
         self.assertEqual(api.offer('Bad name', 'UTC'), {'personal': False, 'until': None})
 
     def test_a_work_session_is_logged_from_start_to_sign_out(self):
@@ -588,7 +592,7 @@ class Calls(CallsBase):
         FRAPPE.roles['ann@example.com'] = ['Employee', ROLE]
         FRAPPE.single['sites'] = [{'site': 'Head office', 'personal': 0}]
         self.assertEqual(self.ticket('personal')['error'], 'tc_personal_off')
-        self.assertEqual(api.offer('thinclient-a1b2c3', 'UTC'), {'personal': False, 'until': None})
+        self.assertEqual(api.offer('thinclient-a1b2c3', 'UTC'), {'personal': False, 'until': None, 'ticket_proof': 'off'})
         self.assertTrue(self.ticket('work')['ok'])          # Work is never refused by Personal's rules
 
     def test_removing_the_role_ends_a_running_session_at_its_next_beat(self):
@@ -601,7 +605,7 @@ class Calls(CallsBase):
 
     def test_restricted_hours_and_short_sessions_end_to_end(self):
         FRAPPE.single.update(restricted_hours=[hours('Site', 'Head office', '09:00', '17:00')], short_sessions=0)
-        self.assertEqual(api.offer('thinclient-a1b2c3', 'UTC'), {'personal': False, 'until': None})
+        self.assertEqual(api.offer('thinclient-a1b2c3', 'UTC'), {'personal': False, 'until': None, 'ticket_proof': 'off'})
         self.assertEqual(self.ticket('personal')['error'], 'tc_personal_outside_hours')
         FRAPPE.single['short_sessions'] = 1
         self.assertTrue(api.offer('thinclient-a1b2c3', 'UTC')['personal'])
@@ -873,6 +877,52 @@ class CallsMore(CallsBase):
         self.assertEqual(len(api.sessions()['sessions']), 1)
         FRAPPE.session.user = 'boss@example.com'                 # System Manager always reads
         self.assertEqual(api.sessions(limit=1)['sessions'][0]['profile'], 'Work')
+
+
+class TwoNames(CallsBase):
+    """P394: the new image names a thin client after its node, the old one after its network card. These checks fail if a
+    site or hours set under the old name stop counting for the new one, or if a desk is not at its PC's site."""
+    NODE = 'thinclient-c0ffee'
+
+    def setUp(self):
+        super().setUp()
+        FRAPPE.single['sites'] = [{'site': 'Head office', 'personal': 0}]
+
+    def site(self, device, **more):
+        FRAPPE.store.rows.clear()
+        FRAPPE.session.user, FRAPPE.local.response = 'ann@example.com', {}
+        self.assertTrue(api.ticket('work', SID, device, 'UTC', **more)['ok'])
+        self.assertEqual(FRAPPE.store.rows[SID]['device'], device, 'the log keeps the name it was started with')
+        return FRAPPE.store.rows[SID]['site']
+
+    def test_what_was_set_under_the_old_name_counts_for_both(self):
+        self.assertEqual(self.site(DEVICE), 'Head office')
+        self.assertEqual(self.site(self.NODE, was=DEVICE), 'Head office')
+        for was in (None, 'thinclient-ffffff', 'No name', ['x'], 7):
+            self.assertEqual(self.site(self.NODE, was=was), '', was)
+        self.assertFalse(api.offer(DEVICE, 'UTC')['personal'])
+        self.assertFalse(api.offer(self.NODE, 'UTC', DEVICE)['personal'])
+        self.assertTrue(api.offer(self.NODE, 'UTC')['personal'])
+        FRAPPE.store.rows.clear()
+        FRAPPE.session.user = 'ann@example.com'
+        self.assertEqual(api.ticket('personal', SID, self.NODE, 'UTC', was=DEVICE)['error'], 'tc_personal_off')
+
+    def test_its_own_name_wins_and_a_desk_is_at_its_pcs_site(self):
+        FRAPPE.single['devices'] = [{'device': DEVICE, 'site': 'Head office'}, {'device': self.NODE, 'site': 'Branch'}]
+        self.assertEqual(self.site(self.NODE, was=DEVICE), 'Branch')
+        self.assertEqual(self.site(self.NODE + '-d2', was='thinclient-ffffff'), 'Branch')
+        self.assertEqual(self.site(self.NODE + '-d2', was=DEVICE), 'Head office')
+
+    def test_its_later_events_know_it_too(self):
+        FRAPPE.single['sites'] = []
+        FRAPPE.session.user = 'ann@example.com'
+        ticket = api.ticket('personal', SID, self.NODE, 'UTC', was=DEVICE)['ticket']
+        self.assertTrue(self.event(ticket, 'beat', self.T0)['policy']['allowed'])
+        FRAPPE.single['sites'] = [{'site': 'Head office', 'personal': 0}]
+        self.assertFalse(self.event(ticket, 'beat', self.T0)['policy']['allowed'], 'switched off while it runs')
+        FRAPPE.store.rows.clear()
+        self.event(ticket, 'beat', self.T0)
+        self.assertEqual(FRAPPE.store.rows[SID]['site'], 'Head office', 'a lost row is written again with its site')
 
 
 class OnlyAThinClient(CallsBase):

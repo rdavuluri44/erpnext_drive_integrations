@@ -193,6 +193,7 @@ def prove(id=None, secret=None, quote=None, signature=None, log=None, cmdline=No
     if entry:
         detail.update(tpm=entry['ek_id'][:16], code_letters=entry['six'], facts=entry.get('facts') or {},
                       ek_cert=bool(entry.get('ek_cert')), renew=not entry.get('code'))
+    from erpnext_drive_integrations.private_network import thinclient_keys
     record = _record(entry['ek_id']) if entry else None
     approved = bool(record and record.state == 'Approved')
     released = _released() if approved else None
@@ -205,19 +206,21 @@ def prove(id=None, secret=None, quote=None, signature=None, log=None, cmdline=No
                                str(cmdline or '')[:4096], released, firmware_ok)
     except proof.Refused as error:
         _log(error.code, name, False, detail)
+        thinclient_keys.after_failure(entry)
         frappe.db.commit()
         _refuse('The TPM proof did not pass; the thin client waits for an approval.', error.code)
     if record and record.state == 'Blocked':
         _log('tpm_blocked', name, False, detail)
+        thinclient_keys.after_failure(entry)
         frappe.db.commit()
         _refuse('This TPM is blocked; the thin client waits for an approval.', 'tpm_blocked')
     if not approved:
         return _recorded(entry, checked, detail)
     if record.node_name != entry['name']:
         _log('tpm_other_name', name, False, dict(detail, approved_as=record.node_name))
+        thinclient_keys.after_failure(entry)
         frappe.db.commit()
         _refuse('This TPM was approved for another thin client; it waits for an approval.', 'tpm_other_name')
-    from erpnext_drive_integrations.private_network import thinclient_keys
     thinclient_keys.after_tpm(entry)
     frappe.db.commit()     # it stays, also when the renewal below is refused
     if entry['code']:

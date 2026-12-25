@@ -140,7 +140,7 @@ def announced(code, machine_key, name, tpm=None, device=None, renew_key=None):
             isinstance(renew_key, str) and RENEW_KEY.fullmatch(renew_key)):
         raise RuleError('This is not a thin client\'s message.', 'not_a_thin_client')
     out = {'code': code, 'machine_key': machine_key, 'name': name}
-    if renew_key and not tpm:     # P394: a thin client with a TPM brings its key with the TPM's proof
+    if renew_key:
         out['renew_key'] = renew_key
     if tpm:
         out['tpm'] = tpm

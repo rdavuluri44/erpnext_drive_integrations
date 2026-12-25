@@ -280,7 +280,7 @@ def _approve(config, entry_id, last6):
             frappe.db.commit()
         else:
             from erpnext_drive_integrations.private_network import thinclient_keys
-            thinclient_keys.after_approval(entry, result)     # P394: a PC without a TPM
+            thinclient_keys.after_approval(entry, result)     # P394: its signing key counts by this approval
     finally:
         frappe.db.sql('SELECT RELEASE_LOCK(%s)', (LOCK,))
     _record('approved', result['name'], rules.worded(
