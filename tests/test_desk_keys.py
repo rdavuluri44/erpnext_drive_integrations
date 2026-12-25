@@ -246,8 +246,7 @@ class InABrowser(unittest.TestCase):
         self.assertEqual(self.at(page), '#erpnext', "from another site's page")
         erp.locator('#f').click()
         page.keyboard.press('Alt+Space')
-        self.settle(page)
-        self.assertTrue(page.locator('#ph-commands').is_visible())
+        self.opens(page)
         self.assertEqual(page.evaluate('document.activeElement.id'), 'ph-cmd-find')
         page.keyboard.press('Escape')
         page.keyboard.press('Alt+Home')
@@ -353,6 +352,45 @@ class InABrowser(unittest.TestCase):
             page.keyboard.type('x')
             self.assertEqual(behind.evaluate('GOT'), ['x'], name)
 
+    # What the pages tell the Desk about keys is held back until the test lets it go (a busy computer: 54 ms were seen).
+    HELD = ("if(window.top===window){window.HELD=[];addEventListener('message',e=>{if(e.data&&e.data.source==='cloud-desk-keys'&&!e.freed&&window.HOLD)"
+            "{e.stopImmediatePropagation();HELD.push(e);}});window.FREE=()=>{window.HOLD=false;for(const e of HELD.splice(0)){const c=new MessageEvent('message',"
+            "{data:e.data,origin:e.origin,source:e.source});c.freed=true;dispatchEvent(c);}};}")
+
+    def test_what_is_typed_before_the_command_box_is_there_goes_to_it(self):
+        for app, where in (('erpnext', '/desk/setup/home'), ('drive', 'drive.example.com')):
+            page = self.desk(first=self.HELD)
+            page.evaluate("id=>document.querySelector('[data-app-id='+id+']').click()", app)
+            self.settle(page, 2000)
+            behind = self.frame(page, where)
+            behind.wait_for_function("document.readyState==='complete'")
+            behind.evaluate("window.GOT=[];addEventListener('keydown',e=>{if(e.key!=='Alt'&&!e.defaultPrevented)GOT.push(e.key);});document.getElementById('f').focus()")
+            page.evaluate('HOLD=true')
+            page.keyboard.press('Alt+Space')
+            page.keyboard.type('le ')
+            page.keyboard.press('Enter')
+            page.keyboard.press('Tab')
+            page.wait_for_function('HELD.length===4')
+            self.assertFalse(page.locator('#ph-commands').is_visible())
+            self.assertEqual((behind.evaluate('GOT'), behind.input_value('#f')), ([], ''), app + ': nothing in the page behind')
+            page.evaluate('FREE()')
+            self.assertEqual((page.locator('#ph-commands').is_visible(), page.input_value('#ph-cmd-find')), (True, 'le '), app)
+            page.keyboard.type('x')
+            self.assertEqual(page.input_value('#ph-cmd-find'), 'le x', app)
+            page.keyboard.press('Escape')
+            behind.evaluate("document.getElementById('f').focus()")
+            page.keyboard.type('ab')
+            self.assertEqual(behind.input_value('#f'), 'ab', app + ': the page has its keys again')
+            # a letter sent when no box is open does nothing
+            behind.evaluate("top.postMessage({source:'cloud-desk-keys',type:'key',key:'type:q'},'*')")
+            self.settle(page)
+            self.assertFalse(page.locator('#ph-commands').is_visible())
+            self.assertEqual(self.at(page), '#' + app)
+
+    def opens(self, page):
+        """The command box after Alt+Space in an application's page: the Desk hears of the key by a message, a moment later."""
+        page.locator('#ph-commands').wait_for(state='visible')
+
     def test_only_the_person_moves_the_keyboard_while_something_is_open(self):
         def box(page):
             page.keyboard.press('Alt+Space')
@@ -437,9 +475,9 @@ class InABrowser(unittest.TestCase):
         self.settle(page)
         self.assertEqual((self.at(page), page.locator('#ph-filetabs [aria-selected=true]').inner_text()), ('#admin', 'Alerts'))
         page.keyboard.press('Alt+Space')
-        self.assertTrue(page.locator('#ph-commands').is_visible())
         page.keyboard.type('leave cal')
-        self.assertEqual(find.input_value(), 'leave cal')
+        self.opens(page)
+        page.wait_for_function("document.getElementById('ph-cmd-find').value==='leave cal'")
         page.keyboard.press('Enter')
         for _ in range(10):      # a page that loads slowly is first asked for unsaved work
             self.settle(page, 500)
@@ -448,6 +486,7 @@ class InABrowser(unittest.TestCase):
         self.assertEqual(self.at(page), '#erpnext')
         self.assertTrue(self.frame(page, '/desk/leave'))
         page.keyboard.press('Alt+Space')
+        self.opens(page)
         page.keyboard.type('lock')
         page.keyboard.press('Enter')
         self.settle(page)

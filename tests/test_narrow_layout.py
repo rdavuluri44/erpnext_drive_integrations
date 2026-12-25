@@ -83,7 +83,7 @@ class OtherAppsAtPhoneWidthTests(unittest.TestCase):
         dms = (ROOT / 'integrations/dms/cloud_session/session.js').read_text(encoding='utf-8')
         self.assertIn("#sidebarMenu ul.uf-group-items{display:flex!important;flex-direction:column}", dms)
         self.assertIn("#sidebarMenu ul.uf-group-items>li.uf-keep{order:99}", dms)
-        self.assertIn("/cloud-session.js?v=20261224-p198", (ROOT / 'integrations/dms/cloud_session/middleware.py').read_text(encoding='utf-8'))
+        self.assertIn("/cloud-session.js?v=20261225-p198typed", (ROOT / 'integrations/dms/cloud_session/middleware.py').read_text(encoding='utf-8'))
 
     def test_drive_menu_has_a_menu_icon_and_search_first(self):
         drive = (ROOT / 'integrations/drive/workspace.js').read_text(encoding='utf-8')
