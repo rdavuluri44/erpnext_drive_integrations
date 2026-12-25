@@ -796,7 +796,7 @@ void App::EndChats() {
   bool elsewhere = false;
   for (auto& frame : ChatFrames()) {
     // One that had left its address: whether it is gone cannot be seen from its address.
-    elsewhere |= !IsChat(config_, frame->GetURL().ToString());
+    if (!IsChat(config_, frame->GetURL().ToString())) { elsewhere = true; Log("calls: a frame of Chat was not at its address"); }
     frame->LoadURL("about:blank");
   }
   OnWindowThread([elsewhere] { if (g_app) g_app->ChatsEnded(elsewhere, 0); }, 2000);
@@ -828,7 +828,8 @@ std::vector<CefRefPtr<CefFrame>> App::ChatFrames() {
 void App::ChatsEnded(bool sure_not, int turn) {
   if (ending_ || !desk_ || !desk_->browser || left_desk_ || Stopped()) return;
   auto frames = ChatFrames();
-  bool there = !frames.empty() && (sure_not || std::any_of(frames.begin(), frames.end(), [&](auto& f) { return f->GetURL().ToString() != "about:blank"; }));
+  // sure_not: a frame that had left its address. Emptied it may have another number, so not finding it says nothing.
+  bool there = sure_not || std::any_of(frames.begin(), frames.end(), [&](auto& f) { return f->GetURL().ToString() != "about:blank"; });
   if (!there) return;
   // The Desk may be on its way to the server's own sign-out: that comes first, for a while.
   if (desk_->browser->IsLoading() && turn < 4) {

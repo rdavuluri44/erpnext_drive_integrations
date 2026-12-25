@@ -731,9 +731,11 @@ def moved(wc, to_blob=True):
         return
     name, at, load = "blob:" if to_blob else "about:blank", len(log()), sites.loads.get("desk")
     desk("desktopClient.signedOut(); 0")
-    check(f"Chat at {name}: found, and the Desk loads again", until(lambda: sites.loads.get("desk") != load, 20) and "Chat did not go" in log()[at:], log()[at:])
+    again = until(lambda: sites.loads.get("desk") != load, 20)
+    check(f"Chat at {name}: found, and the Desk loads again", again and "Chat did not go" in log()[at:], (again, log()[at:]))
     sites.jobs["chat"] = servers.queue.Queue()
-    check(f"Chat at {name}: it is gone", "no answer" in str(sites.run("chat", "1", 3)) and desk("document.querySelectorAll('iframe').length") == 1)
+    left = sites.run("chat", "1", 3), desk("document.querySelectorAll('iframe').length")
+    check(f"Chat at {name}: it is gone", "no answer" in str(left[0]) and left[1] == 1, left)
 
 
 def moved_blank(wc):
