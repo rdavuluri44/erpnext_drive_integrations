@@ -251,7 +251,7 @@ func TestSessionWithARealWindow(t *testing.T) {
 	hwnd, _ := newWindow(t, "wc-test-session", offScreen, offScreen, 600, 400, 0x1144AA, 0x22CC44)
 	msgs := make(chan Message, 10)
 	s, err := New(Options{AppPID: uint32(os.Getpid()), Send: func(m Message) { msgs <- m },
-		WhoIs: func(context.Context, string) (*apitype.WhoIsResponse, error) { return admin(), nil }})
+		WhoIs: func(context.Context, string) (*apitype.WhoIsResponse, error) { return admin(), nil }, MayView: list("boss@example.com")})
 	if err != nil {
 		t.Fatal(err)
 	}

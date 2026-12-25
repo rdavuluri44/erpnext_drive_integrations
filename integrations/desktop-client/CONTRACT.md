@@ -20,8 +20,8 @@ node. Every message has `"t"`. Unknown message types are ignored; an unknown fie
 
 App to node:
 - `{"t":"config","v":1,"proxy_password","helper_token","control_url","state_dir","hosts":[...],"device_name","downloads_dir","approval_url","support_admins":[...],"support_consent_seconds","support_session_minutes","call_server","call_password"}`
-  first, once. Both secrets are new at each start, 32 characters or more. `support_admins` holds sign-in names exactly as
-  the control server gives them (empty: only devices tagged `tag:admin` may view); the two support limits are optional
+  first, once. Both secrets are new at each start, 32 characters or more. `support_admins` is accepted and not
+  used any more (section 13); the two support limits are optional
   (defaults 30 s and 60 min, ranges 10-120 s and 5-480 min). `call_server` (`100.x.y.z:port`, the call server's address on
   the private network, from 100.64.0.0/10) and `call_password` (new at each start, 32 characters or more) come together or not
   at all, else `bad_config`; without them the node opens no call relay (section 7). The app makes the password (64 hex digits)
@@ -164,7 +164,7 @@ file in the Windows user's own folder, `support-record.jsonl`, at most 1000 line
 - A call ends with the browser's connection, with the node, and at `signed_out`. Putting the window away ends nothing.
 - The app gives it to pages of `chat_site` only, in frames too, by putting `turn:127.0.0.1:<calls>?transport=tcp` first in the
   ICE servers of `RTCPeerConnection` (constructor and `setConfiguration`), before any page script. The page's own servers
-  stay, so the office network and the relay on 443 still work.
+  stay; ours offers none (section 13).
 - Camera, microphone and screen sharing are allowed for `chat_site` only, without a question of ours; for screen sharing the
   person picks what to share each time. Everything else stays refused. A call goes on while the window is put away; it ends with
   the pages `paused` and `too-old`.
@@ -184,16 +184,16 @@ to, never one an administrator removed or ended, never longer than one full peri
 - The administrator approves a device, not a person. The first person who signs in with a passkey on it afterwards and passes
   the proof is its person. Another person on the same Windows account gets `other_person` and changes nothing. Remove, Expire
   or a new approval clears it.
-- The node's waiting message carries `renew_key` every time: the public half of its Ed25519 signing key, 64 lower-case hex
-  digits. A message without it, or with a different one, once: that approval is never renewed.
+- The node's waiting message carries `renew_key` every time: the public half of its signing key, 64 lower-case hex
+  digits (Ed25519) or the TPM's form (section 12). A message without it, or with a different one, once: that approval is never renewed.
 - The Desk asks `private_network.client_renewal.challenge` (POST): `{ok, challenge}`, 64 hex digits, for this person's this
   sign-in, used once, good for 2 minutes.
 - The Desk hands it to the node: `POST /renewal/proof` `{challenge}`: `{machine_key, name, signature}`. Refusals: `bad-request`
-  400, `not-ready` 409, `too-many` 429.
+  400, `not-ready` 409, `new-key` 409, `no-key` 409 (section 12), `too-many` 429.
 - The signed text is five lines joined by a line feed, none at the end: `wc-renew-v1`, the Desk's origin (the node's own setting;
   the ERP's side takes the site's `host_name`), the challenge, the machine key, the name. The signature is 128 hex digits.
 - The Desk sends `private_network.client_renewal.renew` (POST `challenge`, `machine_key`, `name`, `signature`). The ERP checks it
-  against its own record and asks the approval service: `POST /renew-desktopclient` `{node_id, machine_key, name}`:
+  against its own record and asks the approval service: `POST /renew-desktopclient` `{node_id, machine_key, name, renew_key}`:
   `{ok, node_id, name, until}`.
 - "With a passkey" is the signed claim `unformat_login: "passkey"` of the sign-in service. Without it nothing is renewed.
 - The passkey sign-in itself, by the token's `auth_time`, is at most 30 days old and never older than one period of the approval;
@@ -241,15 +241,36 @@ Where it differs from the sections above, this part counts. The owner of a part 
 ## 12. The approval's key in the TPM
 
 - The renewal key (section 8) is made in the PC's TPM through Windows' own key store (Platform Crypto Provider), for this Windows user, not
-  exportable: ECDSA P-256. `renew_key` then is `p256:` and the 65-byte uncompressed point in lower-case hex; the signature 64 bytes r||s, SHA-256 of the same
-  five lines. Without a usable TPM the Ed25519 key stays; the approval service and the ERP take both forms and record which.
+  exportable: ECDSA P-256. `renew_key` then is `p256:` and the 65-byte uncompressed point in lower-case hex (`p256:04` and 128 digits); the
+  signature 64 bytes r||s (128 digits), SHA-256 of the same five lines. Without a usable TPM an Ed25519 key kept by Windows (DPAPI) takes its
+  place, as in section 8. The approval service and the ERP take both forms and record which.
 - An approval with a TPM key renews at each proof and needs no code again. A failed or missing proof: the administrator's code.
+- **The key of an approval is never replaced under it.** The node chooses a key only while it waits for an administrator: its TPM key if that
+  still works, else a new one in the TPM, else Ed25519. All messages of one wait carry the same.
+  - The TPM was cleared, or its key is gone: `POST /renewal/proof` answers `no-key` (409). The approval runs to its end, then one code.
+  - A PC approved with an Ed25519 key that has a usable TPM: the node makes the new key at once and answers `new-key` (409) from then
+    on. The approval runs to its end (at most its period), then one code, and the TPM key counts.
+- `POST /approve-desktopclient` and `POST /renew-desktopclient` take an optional `renew_key`. The service keeps its kind and SHA-256 by node and
+  refuses a renewal with another key, or none: `key_changed` (409). The ERP then drops its record: the next approval is the administrator's.
+- **A TPM is the client's own word.** The form of a key does not prove a chip: an altered program could send a P-256 key it holds itself. The
+  administrator's page shows what the client said. The key proves that it is the same key as at the approval, no more.
 
 ## 13. Sign-out, browser block, support, calls
 
 - The end of the person's phone sign-in ends their thin client and Windows client sessions at once (ERP side; the app sees its usual ended session).
 - The browser block is a setting that is off, and a list of persons. The app proves itself at the sign-in the way the ERP part defines here; its User-Agent
   is no proof.
-- Who may ask to view a screen: the ERP's list, read by the node through the approval service; no list reached, nobody new.
+- **Who may ask to view a screen** is a person on the ERP's list. The node asks the ERP itself, over the private network, not the approval
+  service: that one holds the control server's key, hears the ERP only, and a Windows client has no way to it.
+  - `POST /api/method/erpnext_drive_integrations.private_network.support_viewers.may_view` `{machine_key, name, viewer, signature}`, without a
+    cookie. `viewer` is the sign-in name the control server gives for the viewer's device, unchanged. `signature` is the renewal key's (either
+    form) over five lines joined by a line feed, none at the end: `wc-support-v1`, the Desk's origin, `machine_key`, `name`, `viewer`. So only
+    an approved PC can ask, and only yes or no for one person. No time in the text: a repeated question gets today's answer.
+  - In `message`: `{ok: true, allowed: true|false}`, or `{ok: false, code}`: `bad_request`, `not_known`, `bad_proof`, `too_many`, `not_available`.
+  - Only `allowed: true` lets the question reach the person; anything else is refused and recorded, and the person sees nothing. A device
+    with any tag, `tag:admin` too, names no person and is refused.
+  - Asked again after Allow and every 20 seconds of a view. `allowed: false` or `not_known` ends it at once; without a usable answer it ends 50
+    seconds after the last yes was asked for.
+  - The list narrows, it does not open: the control server's policy lets only `group:admins` and `tag:admin` reach the viewing port.
 - Calls run over the private network only. The call server offers no public relay, so `chat_site` pages get only the node's relay as ICE server.
 - `paused` text and the question before it have the time and the app's name (`unsaved`: `until`, `items`).

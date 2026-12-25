@@ -39,7 +39,7 @@ var ultraMessages = map[byte]int{
 
 // timing is a value of each Support, so the tests can shorten it.
 type timing struct {
-	handshakeWait, messageWait, writeWait, grabWait, fastest, slowest, refresh, idleWait time.Duration
+	handshakeWait, messageWait, writeWait, grabWait, fastest, slowest, refresh, idleWait, listEvery, listAge time.Duration
 }
 
 var usual = timing{
@@ -51,6 +51,8 @@ var usual = timing{
 	slowest:       500 * time.Millisecond, // while nothing changes
 	refresh:       15 * time.Second,       // one tile is sent again, so a viewer that is gone is noticed
 	idleWait:      5 * time.Minute,        // a viewer that asks for no picture (minimised, or gone) this long is ended
+	listEvery:     20 * time.Second,       // the list is asked again this often while somebody looks
+	listAge:       50 * time.Second,       // and a yes counts this long: without a new one the view ends
 }
 
 const defaultW, defaultH = 1280, 720 // until the window has been seen once

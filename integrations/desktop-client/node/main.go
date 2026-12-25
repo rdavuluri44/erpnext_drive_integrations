@@ -58,7 +58,7 @@ type config struct {
 	DownloadsDir  string   `json:"downloads_dir"`
 	ApprovalURL   string   `json:"approval_url"` // where a waiting node says so; its origin is the Desk's
 
-	SupportAdmins         []string `json:"support_admins"`          // sign-in names, as the control server gives them
+	SupportAdmins         []string `json:"support_admins"`          // not used any more (viewing.go); an app that sends it still starts
 	SupportConsentSeconds int      `json:"support_consent_seconds"` // missing or out of range: the default (support/)
 	SupportSessionMinutes int      `json:"support_session_minutes"`
 
@@ -66,8 +66,11 @@ type config struct {
 	CallPassword string `json:"call_password"`
 }
 
-// checks are replaced only by the tests, whose servers have no certificate.
-type checks struct{ control, approval func(string) error }
+// checks are replaced only by the tests, whose servers have no certificate and which leave no key in this PC's chip.
+type checks struct {
+	control, approval func(string) error
+	chip              chip
+}
 
 func main() {
 	log.SetOutput(io.Discard) // the libraries' own log lines go nowhere
@@ -78,7 +81,7 @@ func main() {
 			os.Unsetenv(name)
 		}
 	}
-	os.Exit(run(os.Stdin, os.Stdout, os.Stderr, checks{checkControlURL, checkHTTPS}))
+	os.Exit(run(os.Stdin, os.Stdout, os.Stderr, checks{checkControlURL, checkHTTPS, securityChip}))
 }
 
 func run(stdin io.Reader, stdout, stderr io.Writer, ok checks) int {
@@ -255,16 +258,15 @@ func (a *app) serve(stdin io.Reader, ok checks) error {
 	}
 	defer n.close()
 
-	renew, err := openRenewal(n.store, desk)
-	if err != nil {
-		return err
-	}
+	renew := openRenewal(n.store, desk, ok.chip)
+	go renew.prepare()
 	store := openLocalSendStore(in.StateDir)
 	cert, err := ownCertificate(store)
 	if err != nil {
 		return errState
 	}
-	out := openOutbox(store, hostname(), desk, erpPoster(hosts, n.dial))
+	erp := erpPoster(hosts, n.dial)
+	out := openOutbox(store, hostname(), desk, erp)
 	defer out.save()
 	ls := newLocalSend(cert, n.dial, func(name string, data []byte) (string, error) { return saveDownload(in.DownloadsDir, name, data) }, out.add)
 	ls.own = n.ownAddress
@@ -308,7 +310,7 @@ func (a *app) serve(stdin io.Reader, ok checks) error {
 			calls.end() // the call was the person's who left: nobody after them may hear it, or be heard in it
 		}
 	}
-	if s, err := startSupport(n, in, a.send); err == nil {
+	if s, err := startSupport(n, in, mayView(renew, erp), a.send); err == nil {
 		defer s.Close()
 		a.support = s
 		s.Window(a.hwnd, a.visible) // what the app said before this was ready
@@ -325,7 +327,7 @@ func (a *app) serve(stdin io.Reader, ok checks) error {
 	internet := &http.Client{Timeout: erpWait, CheckRedirect: noRedirect}
 	go announcer(ctx, codes, func(code string) {
 		if k := machineKey(n.store); k != "" {
-			announce(internet, in.ApprovalURL, code, k, hostname(), in.DeviceName, renew.public())
+			announce(internet, in.ApprovalURL, code, k, hostname(), in.DeviceName, renew.forApproval())
 		}
 	})
 	go func() {
@@ -340,7 +342,12 @@ func (a *app) serve(stdin io.Reader, ok checks) error {
 		}
 	}()
 	go localSendLoop(ctx, n, ls, changed)
+	was := stateStarting
 	n.watch(ctx, func(state, code string) {
+		if state == stateApproval && was != state {
+			renew.waits()
+		}
+		was = state
 		select { // the newest only
 		case <-codes:
 		default:
