@@ -8,8 +8,7 @@ discussion that led to a decision is not repeated here.
 
 - **Decided (owner):** "all good now. / pl record everything at the necessary places / and start building.. full mast all soldiers". One entry per
   decision follows; "design" marks what the owner did not say.
-- **State:** built on branches, **nothing released and nothing run on our servers.** Tried with unit tests, stand-ins and GitHub's computers. Not joined yet: the Windows
-  client's window, and links in mail (P397). Not built: the administrator's page for updates; the phone app's screens; the thin clients' image.
+- **State:** built on branches, **nothing released and nothing run on our servers.** Tried with unit tests, stand-ins and GitHub's computers. Not joined yet: links in mail (P397). Not built: the administrator's page for updates; the phone app's screens; the thin clients' image.
 - **Where:** the guides and procedures named in each entry; [the Windows client](guides/desktop-client.md), [thin clients](guides/thin-clients.md) section 30.
 
 ### One owner; only the owner names administrators; an emergency pause between them (owner, 25 December 2026, P398)

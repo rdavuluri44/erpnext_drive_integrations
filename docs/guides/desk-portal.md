@@ -559,7 +559,7 @@ the lower / upper header) in documents.
 ## The Desk's keys, the menu, the command box and links (P198, third build)
 
 **State:** built 25 December 2026, not released. Tried with real key presses in a headless browser; not on a thin client. The Windows
-client's side is on a branch of its own; the thin client's side (Lock, Switch off, `open-link`) comes with its next image.
+client's side is built and was tried with a stand-in Desk; the thin client's side (Lock, Switch off, `open-link`) comes with its next image.
 
 ### Workflow
 

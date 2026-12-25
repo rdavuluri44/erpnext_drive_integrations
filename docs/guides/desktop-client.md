@@ -6,9 +6,8 @@ has not run yet (section 7). **Its second round** (calls in Chat, the tick betwe
 itself, two more notifications, the pause) is built and joined, and passes the same checks.
 
 **Its third round** (agreed by the owner on 25 December 2026) is described here as it will be: new keys, one window, Lock, updates approved on a
-phone, the approval's key in the security chip, the owner's list for support viewing. The server's, the Desk's, the node's and the updater's parts
-are built and joined. **The window's own part (keys, one window, Lock, the pause's new texts) is on a branch of its own and not joined yet;** what is said about it
-was seen on GitHub's Windows there. The administrator's page for updates and links in mail (P397) are not built. Development of this part is assisted by AI agents (see the repository README).
+phone, the approval's key in the security chip, the owner's list for support viewing. The server's, the Desk's, the node's, the updater's
+and the window's own (keys, one window, Lock, the pause's new texts) are built and joined; what is said of the window was seen on GitHub's Windows with a stand-in Desk. The administrator's page for updates and links in mail (P397) are not built. Development of this part is assisted by AI agents (see the repository README).
 
 ## 1. What it is for, and who uses it
 
@@ -77,7 +76,7 @@ belong to Windows.
    this one, with the Desk's own message (P172).
 4. **Work.** The Desk full screen, with Close as the only window button. Files a page downloads go to the PC's Downloads.
    **Calls in Chat** have camera, microphone and screen sharing, there and nowhere else. For screen sharing the person picks
-   each time what to share. A call goes on while the window is put away and ends at the sign-out or a pause. It uses the
+   each time what to share; our own window is not in that list: to show it, choose "Entire Screen". A call goes on while the window is put away and ends at the sign-out or a pause. It uses the
    microphone, loudspeaker and camera that are chosen as default **in Windows' settings** (section 5, limits).
 5. **Close** puts the window away, and only Close: it stays on the taskbar, in Alt+Tab and as an icon beside the clock ("Open", "Quit").
    The person stays signed in. Notifications come only now. **Lock**, in the person's menu just above Sign out and in the command box, locks Windows.
@@ -97,7 +96,8 @@ belong to Windows.
     the phone or the server does not ask.** ~~A sign-out closes the windows for Files, Mail and the editor without asking~~ (one window since 25 December 2026).
 12. **The phone's sign-out signs this PC out too,** at once ([sign-in](sign-in.md)).
 13. **One window.** A link to one of our own pages opens in the running Desk, without a reload and without a question. Only the print view, and Windows' own
-    phone sign-in, are windows of their own. Other websites open in the PC's own browser.
+    phone sign-in, are windows of their own; a report the business system prints "from a new window" opens the print window too. An empty new window of Mail, Drive or Chat is refused, there
+    are no small video windows, and one of our own addresses that has no place in the Desk opens nothing (a file goes to the downloads). Other websites open in the PC's own browser.
 14. **Removal** from Windows' list of installed apps takes the program and its data away. **The PC's device stays on the
     private network until an administrator removes it** ([SOP](../sop/private-network-devices.md)).
 
@@ -151,7 +151,7 @@ unless a line says otherwise.
 | Approval per Windows user, for 30 days | One person cannot use another's device; a forgotten device ends by itself |
 | It renews by itself while its person signs in there with a passkey (owner, 25 December 2026: "go = all others", to the recommendation). At most once in 24 hours, never past one full period, never after an administrator's Remove or Expire. The passkey sign-in is at most 30 days old, and never older than one period of the approval (security review, 25 December 2026) | A PC in daily use needs no monthly visit; an unused or removed one still ends. Without the age limit, one passkey sign-in long ago would renew for as long as the session lives |
 | Camera, microphone and screen sharing for Chat's site only (owner, 25 December 2026: "webcam /mic th user ever need in the app is for matrix calls") | Every other page has no need of them |
-| Calls go over the private network to our call server only | [Calls in chat](../sop/chat-calls.md); the relay in the program checks address and port of every packet |
+| Calls go over the private network to our call server only. The relay in the program is the only server a call gets: servers the page names itself are left out, and without the relay there is no call | [Calls in chat](../sop/chat-calls.md); the relay in the program checks address and port of every packet |
 | A pause comes in the signed update list and lasts until the version with the fix runs. After it, every list names the lowest good version (`paused_below`), so an older one stays paused for good | A PC must not go on with the old engine because the fix failed to install, or because it was off during the pause |
 | A pause waits for unsaved work, 30 minutes at most (owner, 25 December 2026: "build the 30 minutes"). Then it comes and what is not saved is lost | People can finish a sentence, but nobody goes on for days in an engine with a known flaw |
 | While paused, a ready fix installs by itself, without a question (design) | The Desk is closed anyway; nobody has to know that a restart is needed |
@@ -293,7 +293,7 @@ versions (`too_old_after`), the end of a false alarm. It counts for 60 days. ~~`
 
 **Set in the repository** (developer, by pull request): `chromium_min` in `app/cef.lock.json`, the oldest Chromium a release may
 have, now 156.0.8078.159. It is raised whenever Chrome fixes a critical flaw or one that is used in attacks
-([SOP](../sop/windows-client-release.md), B1).
+([SOP](../sop/windows-client-release.md), A1).
 
 **Set on the control server** (operator): `HEADSCALE_DESKTOPCLIENT_EXPIRY_DAYS` 30 (1 to 365), in
 `/etc/headscale-thinclient.env`. Waiting time, approvals per day and renewals per day (`RENEWALS_PER_DAY_MAX`, 500; 1 to 2000;
@@ -339,9 +339,10 @@ Desk's calls to the node on this PC.
 - ~~Files, Mail and the editor in windows of their own close without a question.~~ There is one window now, and its unsaved work is asked about.
 - **A link that waits for unsaved work shows nothing** until it opens. A text for that is to be agreed.
 - **If a page's own script leaves the Desk after a click while work is unsaved,** the engine's own "Leave?" may still come first. The work stays either way.
+- **A pause restarts the program when the fix is there,** also while a file is being downloaded: that download ends (not tried).
 - **The program itself cannot be shared as a window** in a call; "Entire Screen" shows it (next point).
 - **Calls use Windows' default microphone, loudspeaker and camera,** chosen in Windows' settings. In the Desk, Chat's list of devices has no names:
-  Chromium looks at the page around it, and the Desk is refused the devices. In a window of Chat's own the names are there.
+  Chromium looks at the page around it, and the Desk is refused the devices. There is no window of Chat's own any more (one window), so a headset cannot be chosen by name inside Chat.
 - **The window for "share your screen" is Chrome's own.** It names the Desk's address, and its tab "Chromium Tab" may list hidden parts of
   the program.
 - **Solved: the window hung after "Share".** Chrome's picker photographs every window, ours too, while ours waited for the picker. Our window is now left out of its
@@ -492,7 +493,8 @@ the node did not connect.
 **The third round** (25 December 2026):
 - the list approved on a phone: made and read by the server's and the updater's tests from the same example files, with made-up keys; **never with a real phone;**
 - the approval service with the new key field: with stand-ins;
-- the window's keys, one window and Lock: on GitHub's Windows, on the window's own branch.
+- the window's keys, one window, links and Lock: on GitHub's Windows, with a stand-in Desk;
+- **not:** this window with the real Desk of the same branch.
 
 **Not tried yet** (P198, step 1's test on real PCs):
 - a key in a real security chip: no test machine had a working one;
