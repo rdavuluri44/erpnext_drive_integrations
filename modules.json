@@ -918,6 +918,7 @@
         "tests/test_private_network.py",
         "tests/test_thinclient_approval.py",
         "tests/test_windows_client_waiting.py",
+        "tests/test_windows_client_renewal.py",
         "tests/test_thinclient_tpm_proof.py",
         "tests/test_thinclient_tpm_erp.py",
         "tests/test_thinclient_tpm_makers.py"
@@ -931,6 +932,7 @@
         "tests/test_private_network.py",
         "tests/test_thinclient_approval.py",
         "tests/test_windows_client_waiting.py",
+        "tests/test_windows_client_renewal.py",
         "tests/test_thinclient_tpm_proof.py",
         "tests/test_thinclient_tpm_erp.py",
         "tests/test_thinclient_tpm_makers.py"
@@ -1046,6 +1048,7 @@
         "tests/test_invitation_page.py",
         "tools/sync_passkey_providers.py",
         "tests/test_authentik_card_corners.py",
+        "tests/test_login_claim.py",
         "tests/test_signin_settings.py",
         "tests/test_archive_reader_signin.py",
         "tests/test_signin_text.py"
@@ -1060,6 +1063,7 @@
         "tests/test_restore_identity.py",
         "integrations/authentik/invite-recovery/test_native.py",
         "tests/test_authentik_card_corners.py",
+        "tests/test_login_claim.py",
         "tests/test_signin_settings.py",
         "tests/test_archive_reader_signin.py",
         "tests/test_signin_text.py"
