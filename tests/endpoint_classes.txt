@@ -161,6 +161,7 @@ private_network.api.one_time_key
 private_network.api.remove
 private_network.client_renewal.challenge
 private_network.client_renewal.renew
+private_network.support_viewers.may_view
 private_network.tpm.challenge
 private_network.tpm.prove
 private_network.tpm.register_released_start

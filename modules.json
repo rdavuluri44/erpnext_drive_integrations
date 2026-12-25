@@ -931,6 +931,7 @@
         "tests/test_windows_client_renewal.py",
         "tests/test_thinclient_tpm_proof.py",
         "tests/test_thinclient_tpm_erp.py",
+        "tests/test_support_viewers.py",
         "tests/test_thinclient_tpm_makers.py"
       ],
       "depends_on": [

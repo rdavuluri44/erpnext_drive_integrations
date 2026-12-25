@@ -100,6 +100,7 @@
   "thinclient_waiting_minutes",
   "thinclient_tpm_self_approve",
   "thinclient_tpm_renew",
+  "support_viewers",
   "section_fence",
   "fence_times",
   "fence_shift_margin_minutes",
@@ -817,6 +818,13 @@
    "default": "yes",
    "permlevel": 1,
    "description": "Default yes; allowed yes or no. So the person always meets the sign-in screen; no: the key runs out after its days and the admin approves again, or the TPM does. The owner."
+  },
+  {
+   "fieldname": "support_viewers",
+   "label": "Who may view screens for support",
+   "fieldtype": "Small Text",
+   "description": "Default empty; allowed user accounts of administrators, one a line. Empty: nobody. One who is switched off, left, is paused or is no longer an administrator does not count. Security setting (owner only).",
+   "permlevel": 1
   },
   {
    "fieldname": "section_fence",
