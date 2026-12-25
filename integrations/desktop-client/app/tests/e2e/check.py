@@ -1,6 +1,6 @@
 """End-to-end checks with the real wc.exe, its window, keys and mouse. For the build machine only: it trusts a test
 certificate, opens windows and uses the mouse.
-   check.py <package folder> <build folder> <empty work folder> [part ...]      parts: window, files, calls, paused, fix, wait, node (needs
+   check.py <package folder> <build folder> <empty work folder> [part ...]      parts: window, links, files, calls, shares, paused, fix, wait, node (needs
    wc-node.exe and network.exe in the build folder, and a work folder inside the user's local app data); none: all
 Where the package has no pages of ours yet, plain ones with the agreed button texts stand in."""
 import faulthandler
@@ -169,8 +169,9 @@ def first_start():
 
 def bridge(wc):
     check("the Desk has its bridge", desk("[desktopClient.version, Object.isFrozen(desktopClient), Object.keys(desktopClient).sort().join()]") ==
-          ["v0.1.0", True, "helper,keepOffline,notify,on,restartForUpdate,signedOut,unsaved,version"], desk("Object.keys(desktopClient).join()"))
+          ["v0.1.0", True, "can,helper,keepOffline,lock,notify,on,restartForUpdate,signedOut,unsaved,version"], desk("Object.keys(desktopClient).join()"))
     desk("try { window.desktopClient = 1 } catch (e) {} try { delete window.desktopClient } catch (e) {} 0")
+    check("what the app can do is told, and cannot be changed", desk("[desktopClient.can, Object.isFrozen(desktopClient.can)]") == [["lock", "keys-1225"], True], desk("desktopClient.can"))
     check("a page cannot replace it", desk("typeof desktopClient") == "object")
     check("the helper's address and token", desk("desktopClient.helper()") == {"base": f"http://127.0.0.1:{node.helper.server_port}", "token": node.token})
     # Whether a phone can be used depends on Bluetooth, which this machine has not: that is checked by hand.
@@ -178,6 +179,9 @@ def bridge(wc):
     check("Keyboard Lock itself says no", str(desk("navigator.keyboard.lock().then(() => 'locked', (e) => 'refused ' + e.name)")).startswith("refused"))
     check("the Desk reaches the helper", desk("fetch(desktopClient.helper().base + '/ping', {headers: {'X-Thinclient-Web-Token': desktopClient.helper().token}}).then((r) => r.status)") == 200)
     check("a frame has no bridge", sites.run("frame", "typeof window.desktopClient + typeof window.wcPage") == "undefinedundefined")
+    for who in ("desk", "frame"):
+        got = sites.run(who, "[!!document.pictureInPictureEnabled, 'documentPictureInPicture' in window]")
+        check(f"{who}: no small window of a page's own", got == [False, False], got)
     check("Keyboard Lock is refused", desk("navigator.permissions.query({name: 'keyboard-lock'}).then((p) => p.state)") == "denied", desk("navigator.permissions.query({name: 'keyboard-lock'}).then((p) => p.state)"))
     for name, ask in (("camera", "{video: true}"), ("microphone", "{audio: true}"), ("both", "{video: true, audio: true}")):
         got = desk("navigator.mediaDevices.getUserMedia(%s).then(() => 'given', (e) => 'no: ' + e.name)" % ask)
@@ -193,33 +197,64 @@ def strip(wc):
     return min(win.rect(h)[1] for h in win.windows(below=wc.window) if win.class_of(h) == "wc-view")
 
 
+DESK_KEYS = {"ctrl+tab": "tab-next", "ctrl+shift+tab": "tab-previous", "ctrl+grave": "app-next", "ctrl+shift+grave": "app-previous", "ctrl+place": "app-next",
+             "alt+space": "commands", "alt+home": "home"}
+NOTHING = ("alt+f4", "f5", "ctrl+r", "ctrl+f5", "shift+f5", "ctrl+shift+r", "ctrl+n")
+
+
+def words():
+    return desk("got.filter((g) => g[0] === 'key').map((g) => g[1])")
+
+
+def loads():
+    return {who: sites.loads.get(who) for who in ("desk", "frame")}
+
+
 def keys(wc):
     top = strip(wc)
-    win.click(700, top + 500)
-    check("the window has the keyboard", until(lambda: win.user32.GetForegroundWindow() == wc.window, 5))
+    before = loads()
 
-    def typed(who, combo):
-        for page in ("desk", "frame"):
-            sites.run(page, "keys.length = 0")
+    def typed(combo):
+        """What the Desk is told, and what each page gets beside Ctrl, Alt and Shift themselves."""
+        desk("got.length = 0; keys.length = 0; 0")
+        sites.run("frame", "keys.length = 0")
         win.press(combo)
         time.sleep(0.4)
-        return sites.run("desk", "keys"), sites.run("frame", "keys")
-    for combo in ("ctrl+tab", "ctrl+pagedown", "ctrl+pageup", "ctrl+n", "ctrl+t", "ctrl+w", "alt+pagedown", "alt+pageup", "ctrl+s", "ctrl+c",
-                  "ctrl+h", "ctrl+j", "ctrl+l", "ctrl+u", "ctrl+o", "ctrl+shift+n", "ctrl+shift+i", "f11", "f12", "ctrl+shift+tab"):
-        got = typed("desk", combo)[0]
-        check(f"{combo} reaches the Desk once", got.count(combo) == 1, got)
+        bare = lambda all_: [k for k in all_ if not k.startswith("up ") and k.split("+")[-1] not in ("control", "alt", "shift")]
+        return words(), bare(desk("keys")), bare(sites.run("frame", "keys"))
+    for where, x, y in (("the Desk", 700, 500), ("an app's frame", 220, 350)):
+        win.click(x, top + y)
+        check(f"{where}: the window has the keyboard", until(lambda: win.user32.GetForegroundWindow() == wc.window, 5))
+        for combo, word in DESK_KEYS.items():
+            got = typed(combo)
+            check(f"{where}: {combo} is {word}, once, and no page gets the key", got == ([word], [], []), got)
+        menu = [h for h in win.windows() if win.class_of(h) == "#32768"]
+        check(f"{where}: Alt+Space opens no menu of the window", not menu)
+        got = typed("ctrl+tab+tab")
+        check(f"{where}: held down it goes on", got[0] == ["tab-next", "tab-next"], got)
+        got = typed("alt+space+space")
+        check(f"{where}: the command box comes once, however long", got[0] == ["commands"], got)
+        for combo in NOTHING:
+            got = typed(combo)
+            check(f"{where}: {combo} does nothing", got == ([], [], []) and not wc.away(), (got, wc.away()))
+        time.sleep(1)
+        check(f"{where}: nothing loaded again, no window more, none away", loads() == before and len(win.windows(wc.process.pid)) == 1 and not wc.away(), (before, loads()))
+        for combo in ("ctrl+pagedown", "ctrl+pageup", "alt+pagedown", "alt+pageup", "ctrl+t", "ctrl+w", "ctrl+s", "ctrl+c", "a"):
+            got = typed(combo)
+            mine, other = (got[1], got[2]) if where == "the Desk" else (got[2], got[1])
+            check(f"{where}: {combo} reaches that page once, and only it", mine == [combo] and not other and not got[0], got)
+    win.click(700, top + 500)
+    for combo in ("ctrl+h", "ctrl+j", "ctrl+l", "ctrl+u", "ctrl+o", "ctrl+shift+n", "ctrl+shift+i", "f11", "f12"):
+        got = typed(combo)
+        check(f"{combo} reaches the Desk's page once", got[1] == [combo], got)
     check("nothing of the browser opened", len(win.windows(wc.process.pid)) == 1, [win.class_of(h) for h in win.windows(wc.process.pid)])
-    win.click(220, top + 350)
-    for combo in ("ctrl+tab", "ctrl+pagedown", "ctrl+pageup"):
-        got = typed("frame", combo)
-        check(f"{combo} in an app's frame reaches the Desk, not the frame", got[0].count(combo) == 1 and combo not in got[1], got)
-    got = typed("frame", "ctrl+tab")
-    check("letting go of Ctrl finishes the switch", "up control" in got[0], got)
-    for combo in ("alt+pagedown", "alt+pageup", "ctrl+n"):
-        got = typed("frame", combo)
-        check(f"{combo} in a frame stays with the frame", got[1].count(combo) == 1 and combo not in got[0], got)
-    typed("frame", "alt+home")
-    check("Alt+Home is the Desk's Home", desk("got.includes('home')"), desk("got"))
+    win.click(700, top + 500, 8)
+    time.sleep(1.5)
+    menu = [n for h in win.windows(wc.process.pid) for n in win.names(h) if n.startswith("MenuItem")]
+    picture("3-menu")
+    check("the menu of the right mouse button has no Reload", any("Print" in n for n in menu) and not any("Reload" in n for n in menu), menu)
+    win.press("escape")
+    time.sleep(0.5)
 
 
 def sites_rule(wc):
@@ -238,21 +273,121 @@ def sites_rule(wc):
     check("nothing was asked of it", not any(a.startswith("other.") for a in node.asked), node.asked)
 
 
-def pop_up(wc):
+def one_window(wc):
+    """Every way to a new window or away from the Desk, with work open in the Desk and in an app's frame."""
+    top, before = strip(wc), loads()
+    for who in ("desk", "frame"):
+        sites.run(who, "window.work = 'not saved'; addEventListener('beforeunload', (e) => { e.preventDefault(); e.returnValue = 'x' }); 0")
+    places = {"desk": (300, top + 40), "frame": (120, top + 290)}
+    sites.run("frame", "document.body.insertAdjacentHTML('beforeend', '<a id=do style=\"position:fixed;left:20px;top:70px;width:180px;height:40px;background:#ddd\">do</a>'); 0")
+
+    def safe():
+        return loads() == before and [sites.run(w, "window.work") for w in ("desk", "frame")] == ["not saved"] * 2 and len(win.windows(wc.process.pid)) == 1
+
+    def go(who, js, button=2, key=None):
+        desk("got.length = 0; 0")
+        sites.run(who, f"document.getElementById('do').onclick = (e) => {{ {js} }}; 0")
+        key and win.hold(key, True)
+        win.click(*places[who], button)
+        key and win.hold(key, False)
+        time.sleep(1.2)
+        return [g[1] for g in desk("got") if g[0] == "open-link"]
+
+    def link(who, address, target, **how):
+        sites.run(who, f"{{const d = document.getElementById('do'); d.outerHTML = `<a id=do href='{address}' target='{target}' style='${{d.style.cssText}};background:#ddd'>link</a>`}} 0")
+        return go(who, "", **how)
+    page, room = {"path": "/desk/task/1?a=1#b"}, {"site": "https://chat.example.com", "path": "/room/1"}
+    ours, chat = "https://desk.example.com/desk/task/1?a=1#b", "https://chat.example.com/room/1"
+    for who in ("desk", "frame"):
+        for name, do, want in (("a link to a new window", lambda: link(who, ours, "_blank"), page), ("a link over the whole window", lambda: link(who, ours, "_top"), page),
+                                ("a link without a target", lambda: link(who, ours, ""), page), ("Ctrl and a click", lambda: link(who, ours, "", key="ctrl"), page),
+                                ("Shift and a click", lambda: link(who, ours, "", key="shift"), page), ("the middle button", lambda: link(who, ours, "", button=32), page),
+                                ("another site of ours", lambda: link(who, chat, "_blank"), room), ("another site of ours, over the whole window", lambda: link(who, chat, "_top"), room),
+                                ("a script's new window", lambda: go(who, f"e.preventDefault(); window.open('{ours}', 'x', 'width=500,height=300')"), page),
+                                ("an old address", lambda: link(who, "https://desk.example.com/app/task/1", "_blank"), {"path": "/desk/task/1"}),
+                                ("the Desk with a place in it", lambda: link(who, "https://desk.example.com/app#open:/desk/task/1", "_blank"), {"path": "/desk/task/1"})):
+            got = do()
+            if not check(f"{who}: {name} opens in the running Desk, and the work stays", got == [want] and safe(), (got, loads() == before, [win.class_of(h) for h in win.windows(wc.process.pid)])):
+                picture(f"4-link-{who}")
+                return
+        if who == "desk":
+            # A page's own script leaves only after the engine's question; also then the Desk stays.
+            desk(f"got.length = 0; document.getElementById('do').onclick = (e) => {{ e.preventDefault(); location.href = '{ours}' }}; 0")
+            win.click(*places[who])
+            time.sleep(1.5)
+            picture("4-question")
+            win.press("enter")
+            time.sleep(1.5)
+            got = [g[1] for g in desk("got") if g[0] == "open-link"]
+            check("a script that leaves the Desk after a click: the work stays, whatever is answered", got == [page] and safe(), got)
+        got = link(who, "https://desk.example.com/app?x=1", "_top")
+        check(f"{who}: a link to the Desk itself does nothing", got == [] and safe(), (got, before, loads()))
+        at = len(log())
+        got = link(who, "https://desk.example.com/me", "_blank")
+        check(f"{who}: a page the Desk has no place for: no window, no file", got == [] and logged("window: a page the Desk has no place for", at) and safe(), log()[at:])
+        at, name = len(log()), "wc-" + secrets.token_hex(4)
+        got = link(who, f"https://desk.example.com/api/method/pdf?{name}", "_blank")
+        check(f"{who}: a PDF goes to Downloads", until((downloads / f"{name}.pdf").exists) and got == [] and safe(), log()[at:])
+        at = len(log())
+        link(who, "https://other.example.com/x", "_blank")
+        check(f"{who}: another website goes to the person's own browser", logged("site: opened outside", at) and safe(), log()[at:])
+        ours_front = lambda: win.owner_pid(win.root_at(*places["frame"])) == wc.process.pid
+        until(lambda: not ours_front(), 20)      # the browser comes when it likes, the first time after some seconds
+        for _ in range(5):
+            back()
+            time.sleep(2)
+            if ours_front():
+                break
+    picture("4-one-window")
+    for h in win.windows(wc.process.pid):
+        print("  window", win.class_of(h), win.text_of(h))
+
+    # What the business system prints from "a new window".
+    at = len(log())
+    got = go("frame", "e.preventDefault(); window.answer = String(window.open())")
+    check("an empty window of another site is refused", sites.run("frame", "window.answer") == "null" and logged("window: a page's own window was refused", at) and safe(), log()[at:])
+    go("desk", "e.preventDefault(); window.answer = !!window.open('https://desk.example.com/api/method/pdf?x')")
+    check("the business system does not ask for pop-ups", desk("window.answer") is True and safe())
+    paper = lambda: until(lambda: [f for f in win.named(wc.window, "Print") if f[0] == "Button"], 30)
+    for name, js in (("a page it writes itself", "const p = window.open(); p.document.write('<title>r</title><p>A report</p>'); p.document.close()"),
+                     ("its page for paper", "window.open('/printview?doctype=x')")):
+        desk(f"document.getElementById('do').onclick = (e) => {{ e.preventDefault(); {js} }}; 0")
+        win.click(*places["desk"])
+        # Not asked in the page: it stands still while a print from a script is open.
+        if not check(f"{name}: the print view comes, and no window", paper() and len(win.windows(wc.process.pid)) == 1):
+            picture("4-no-print")
+            continue
+        time.sleep(1)
+        picture("4-print-" + name.split()[-1])
+        win.press("escape")
+        check(f"{name}: and goes again, once", until(lambda: not win.named(wc.window, "Cancel"), 10) and time.sleep(2) is None and not win.named(wc.window, "Cancel"))
+    check("the Desk still answers, with its work", desk("1 + 1") == 2 and safe())
+
+
+def ends_in_print(wc):
+    """Work that is not saved, in the Desk and in a frame, and the print window: Windows shuts down all the same."""
+    win.click(220, strip(wc) + 350)
+    win.press("ctrl+p")
+    check("the print window is open when Windows shuts down", until(lambda: [f for f in win.named(wc.window, "Cancel") if f[0] == "Button"], 40))
+
+
+def elsewhere(wc):
+    """The window leaves the Desk without a click, as after a session that ended."""
     top = strip(wc)
-    desk("document.getElementById('do').onclick = () => window.open('https://app.example.com/page', '_blank', 'width=500,height=300')")
+    load = sites.loads.get("desk")
+    time.sleep(6)
+    desk("setTimeout(() => location.reload(), 100); 0")
+    win.press("escape")
+    if until(lambda: sites.loads.get("desk") != load, 5) is None:
+        picture("4-reload")
+        win.press("enter")      # the engine asks about the page before, which wanted to stay
+    check("the Desk may load itself again", until(lambda: sites.loads.get("desk") != load))
+    time.sleep(1)
+    load = sites.loads.get("desk")
+    desk("document.getElementById('do').onclick = () => location.reload(); 0")
     win.click(300, top + 40)
-    other = until(lambda: [h for h in win.windows(wc.process.pid) if h != wc.window and win.class_of(h) == "wc-view"], 15)
-    check("a page's own new window opens in front of ours", other and until(lambda: "page" in sites.jobs))
-    check("without a bridge", sites.run("page", "typeof window.desktopClient") == "undefined")
-    picture("4-pop-up")
-    if other:
-        win.click(*[(a + b) // 2 for a, b in zip(win.rect(other[0])[:2], win.rect(other[0])[2:])])
-        win.press("alt+f4")
-        check("Alt+F4 closes it, and only it", until(lambda: len(win.windows(wc.process.pid)) == 1, 10) and not wc.away())
-    sites.jobs.pop("page", None)
-    if not check("the Desk still answers", desk("1 + 1") == 2):
-        return
+    check("also by the person's click in it", until(lambda: sites.loads.get("desk") != load, 10), log()[-300:])
+    time.sleep(6)
     at = len(log())
     desk("location.href = 'https://app.example.com/page'")
     until(lambda: "page" in sites.jobs)
@@ -341,6 +476,43 @@ def files(wc):
     time.sleep(1)
 
 
+def print_closes(wc):
+    """The print window has two ways out, Esc and its own Cancel: Alt+F4 does nothing there. The Desk is then as it was."""
+    top, before = strip(wc), loads()
+    for who in ("desk", "frame"):
+        sites.run(who, "window.work = 'not saved'; 0")
+    find = lambda name: [f for f in win.named(wc.window, name) if f[0] == "Button"]
+    for where, x, y in (("the Desk", 700, 500), ("an app's frame", 220, 350)):
+        for way in ("Esc", "Cancel", "Esc after Alt+F4 and Tab"):
+            name = f"print window from {where}, {way}"
+            win.click(x, top + y)
+            win.press("ctrl+p")
+            if not check(f"{name}: it opens", until(lambda: find("Cancel"), 40)):
+                return
+            time.sleep(2)
+            if way == "Cancel":
+                win.click(*find("Cancel")[-1][1:])
+            else:
+                if way != "Esc":
+                    win.press("alt+f4")
+                    win.press("tab")
+                    time.sleep(0.5)
+                    check(f"{name}: still open before", find("Cancel"))
+                win.press("escape")
+            if not check(f"{name}: it closes", until(lambda: not find("Cancel"), 10)):
+                picture("5-print-stays")
+                return
+            check(f"{name}: nothing loaded again, the work is there, the window too", loads() == before and [sites.run(w, "window.work") for w in ("desk", "frame")] == ["not saved"] * 2
+                  and len(win.windows(wc.process.pid)) == 1 and not wc.away(), (before, loads()))
+            desk("got.length = 0; keys.length = 0; 0")
+            sites.run("frame", "keys.length = 0")
+            for combo in ("ctrl+tab", "alt+space", "ctrl+grave", "f5", "b"):      # without a click first
+                win.press(combo)
+                time.sleep(0.3)
+            page = {"the Desk": "desk", "an app's frame": "frame"}[where]
+            check(f"{name}: the keys work again at once", words() == ["tab-next", "commands", "app-next"] and "b" in sites.run(page, "keys") and loads() == before, (words(), sites.run(page, "keys")))
+
+
 def printing(wc):
     win.click(700, strip(wc) + 500)
     win.press("ctrl+p")
@@ -351,6 +523,16 @@ def printing(wc):
     if not check("Ctrl+P opens the engine's print window", save):
         win.press("escape")
         return
+    before = loads()
+    desk("got.length = 0; 0")
+    for combo in (*NOTHING, *DESK_KEYS):
+        win.press(combo)
+        time.sleep(0.3)
+    time.sleep(1)
+    picture("5-print-after-keys")
+    check("the keys that do nothing do nothing there either, and the Desk's neither", loads() == before and words() == [] and not wc.away() and len(win.windows(wc.process.pid)) == 1
+          and not [h for h in win.windows() if win.class_of(h) == "#32768"], (before, loads(), words(), wc.away(), [win.class_of(h) for h in win.windows(wc.process.pid)]))
+    check("the print window is still there", [f for f in win.named(wc.window, "Print") if f[0] == "Button"])
     target = work / "printed.pdf"
     win.click(*save[0][1:])
     dialog = until(lambda: [h for h in win.windows() if win.class_of(h) == "#32770" and "Print Output" in win.text_of(h)], 30)
@@ -406,7 +588,9 @@ def away_and_back(wc):
         check(f"{kind}: without an error", "did not" not in log()[at:] and "refused" not in log()[at:] and until(lambda: win.text_of(wc.window) == "Desk", 5), log()[at:])
     win.click(700, top + 500)
     win.press("alt+f4")
-    check("Alt+F4 puts it away", until(wc.away, 5))
+    check("Alt+F4 does not put it away", not until(wc.away, 3))
+    win.user32.PostMessageW(wc.window, 0x112, 0xF060, 0)      # Close in the taskbar's menu
+    check("the taskbar's Close does", until(wc.away, 5))
     again = subprocess.run([program / "wc.exe", "--autostart"], timeout=30)
     time.sleep(1)
     check("a second autostart changes nothing", again.returncode == 0 and wc.away(), again.returncode)
@@ -481,7 +665,7 @@ def question_waits():
 
 
 def bar_above(wc):
-    """A window that a page opened, as large as the screen, does not hide the bar."""
+    """Another window of the app over the bar's place does not hide the bar."""
     bar = next((h for h in win.windows(wc.process.pid) if win.class_of(h) == "wc-view" and win.rect(h)[3] - win.rect(h)[1] < 100), None)
     if not check("the bar is a window of ours", bar):
         return
@@ -489,26 +673,24 @@ def bar_above(wc):
     seen = lambda: all(win.root_at(x, (top + bottom) // 2) == bar for x in (left + 40, (left + right) // 2, right - 40))
     check("the bar is in sight", seen())
     before = win.windows(wc.process.pid)
-    desk("document.getElementById('do').onclick = () => window.open('https://app.example.com/page', '_blank', 'width=500,height=300')")
+    desk("document.getElementById('do').onclick = () => { const f = document.createElement('input'); f.type = 'file'; f.click() }; 0")
     win.click(300, strip(wc) + 40)
-    other = until(lambda: [h for h in win.windows(wc.process.pid) if h not in before and win.class_of(h) == "wc-view"], 15)
-    if not check("a window comes up while support is viewing", other):
+    other = until(lambda: [h for h in win.windows(wc.process.pid) if h not in before], 10)
+    if not check("the window to choose a file comes up while support is viewing", other):
         return
-    win.user32.ShowWindowAsync(other[0], 3)
     time.sleep(2)
+    win.user32.SetWindowPos(other[0], 0, 0, 0, right, bottom + 300, 0x10)
+    time.sleep(1)
     a, b, c, d = win.rect(other[0])
     check("it covers the place of the bar", a <= left and b <= top and c >= right and d >= bottom, (win.rect(other[0]), win.rect(bar)))
-    win.click((left + right) // 2, bottom + 200)
-    time.sleep(1)
     check("the bar stays in sight above it", seen())
     picture("10-support-bar-above")
+    win.press("escape")
+    until(lambda: other[0] not in win.windows(wc.process.pid), 10)
     win.user32.PostMessageW(wc.window, 0x10, 0, 0)
     check("put away, the bar goes too", until(wc.away, 5) and not win.user32.IsWindowVisible(bar))
     back()
     check("and comes back with the window", until(lambda: win.user32.IsWindowVisible(bar) and seen(), 5))
-    win.user32.PostMessageW(other[0], 0x10, 0, 0)
-    until(lambda: other[0] not in win.windows(wc.process.pid), 10)
-    sites.jobs.pop("page", None)
 
 
 def update_ready(wc):
@@ -579,6 +761,14 @@ def quit_it(wc):
     check("it ended in order", log().rstrip().endswith("end"), log()[-200:])
 
 
+def lock_windows(wc):
+    """The last of its part: nothing can be clicked afterwards."""
+    check("Windows is not locked yet", not win.locked())
+    check("Lock says that it did", desk("desktopClient.lock().then((r) => [r, Object.isFrozen(r)])") == [{"ok": True}, True])
+    check("and Windows is locked", until(win.locked, 15) and "lock: Windows locks" in log())
+    check("the Desk goes on behind it", desk("1 + 1") == 2)
+
+
 # ---- calls: with a made-up camera and microphone ----
 
 OURS = "(new RTCPeerConnection({iceServers: [{urls: 'stun:192.0.2.1:3478'}]})).getConfiguration().iceServers.map((s) => [[].concat(s.urls)[0], s.username, s.credential])"
@@ -602,7 +792,7 @@ def calls(wc):
     page = ["stun:192.0.2.1:3478", None, None]
     plain = lambda list_: [[u, n or None, c or None] for u, n, c in list_] if isinstance(list_, list) else list_
     for who in ("chat", "call"):
-        check(f"{who}: our relay comes first, the page's own server stays", until(lambda: plain(sites.run(who, OURS)) == [way, page], 10), [s[0] for s in sites.run(who, OURS)])
+        check(f"{who}: only our relay, the page's own server is gone", until(lambda: plain(sites.run(who, OURS)) == [way], 10), [s[0] for s in sites.run(who, OURS)])
     for who in ("desk", "mail", "frame"):
         got = plain(sites.run(who, OURS))
         check(f"{who}: no relay and no password", got == [page], got)
@@ -651,7 +841,7 @@ def calls(wc):
     way[0], way[2] = f"turn:127.0.0.1:{node.relay.port}?transport=tcp", node.call_password
     now = "(%s).getConfiguration().iceServers.map((s) => [[].concat(s.urls)[0], s.username, s.credential])"
     check("a node that started again: new connections get its new way", until(lambda: plain(sites.run("call", now % "new RTCPeerConnection()")) == [way], 20))
-    check("and those that were open", plain(sites.run("call", now % "a")) == [way, page])
+    check("and those that were open", plain(sites.run("call", now % "a")) == [way])
     first = sites.run("call", "count()")
     time.sleep(4)
     check("the running call stands still", sites.run("call", "count()").get("video") == first.get("video"), (first, sites.run("call", "count()")))
@@ -661,11 +851,6 @@ def calls(wc):
     got = sites.run("call", "call()", 40)
     check("a new call works over it", got == ["connected", "connected"] and node.relay.wrong == 0, (got, node.relay.wrong))
     check("no password for calls in the log", old not in log() and node.call_password not in log())
-
-
-def all_windows(wc):
-    """Also those that are not shown: a window without an address never is."""
-    return [h for h in win.windows(wc.process.pid, visible=False) if win.class_of(h) == "wc-view" and win.user32.GetWindowLongW(h, -16) & 0xC00000 == 0xC00000]
 
 
 def apart(wc):
@@ -743,20 +928,20 @@ def moved_blank(wc):
 
 
 def waits(wc):
-    """The Desk still loads something, so the app waits longer for Chat to go: no window opens in that time either."""
+    """The Desk still loads something, so the app waits longer for Chat to go: no link opens in that time either."""
     if not move_chat():
         return
-    desk("document.getElementById('do').onclick = () => { window.clicks = (window.clicks || 0) + 1; window.open('https://app.example.com/page', '_blank', 'width=500,height=300') };"
+    desk("document.getElementById('do').onclick = () => { window.clicks = (window.clicks || 0) + 1; window.open('https://app.example.com/page') }; got.length = 0;"
          "const f = document.createElement('iframe'); f.src = 'https://app.example.com/slow'; document.body.append(f); 0")
     back()
     at, load, begin = len(log()), sites.loads.get("desk"), time.monotonic()
     desk("desktopClient.signedOut(); 0")
     time.sleep(max(0, 6.5 - (time.monotonic() - begin)))
     win.click(300, strip(wc) + 40)
-    clicks, opened = desk("window.clicks", 2), all_windows(wc)
+    clicks, opened = desk("window.clicks", 2), [g for g in desk("got", 2) if g[0] == "open-link"]
     late = time.monotonic() - begin
-    check("after more than 5 seconds, still waiting: a click opens no window", clicks == 1 and not opened and late > 5 and sites.loads.get("desk") == load, (clicks, opened, late))
-    check("then the Desk loads again, with no window left", until(lambda: sites.loads.get("desk") != load, 20) and not all_windows(wc) and "Chat did not go" in log()[at:], log()[at:])
+    check("after more than 5 seconds, still waiting: a click opens no link", clicks == 1 and not opened and late > 5 and sites.loads.get("desk") == load, (clicks, opened, late))
+    check("then the Desk loads again", until(lambda: sites.loads.get("desk") != load, 20) and "Chat did not go" in log()[at:], log()[at:])
 
 
 def sign_outs(wc):
@@ -768,38 +953,33 @@ def sign_outs(wc):
             "the sign-in service": "location.href = 'https://sso.example.com/signin'; 0"}
     here = "desk"
     for name, leave in ways.items():
-        for who in ("chat", "call", "mail", "pop"):
+        for who in ("chat", "call", "mail"):
             sites.jobs.pop(who, None)
         load = sites.loads.get("desk")
         sites.run(here, "setTimeout(() => { location.href = 'https://desk.example.com/app' }, 100); 0")
         if not until(lambda: sites.loads.get("desk") != load) or not open_chat():
             check(f"{name}: the Desk with Chat is there", False, log()[-600:])
             continue
-        desk("document.getElementById('do').onclick = () => window.open('https://chat.example.com/pop', '_blank', 'width=500,height=300'); 0")
-        win.click(300, strip(wc) + 40)
-        until(lambda: "pop" in sites.jobs)
-        opened = [h for h in win.windows(wc.process.pid) if h != wc.window]
-        blob = "'<title>b</title><script>new RTCPeerConnection()</scr' + 'ipt>'"
-        for n, where in enumerate(("'about:blank'", f"URL.createObjectURL(new Blob([{blob}], {{type: 'text/html'}}))"), 2):
+        for n, where in enumerate(("'https://chat.example.com/pop'", "'about:blank'", "URL.createObjectURL(new Blob(['<title>b</title>'], {type: 'text/html'}))")):
+            desk("got.length = 0; 0")
             sites.run("call", f"document.getElementById('do').onclick = () => {{ window.other = window.open({where}, '_blank', 'width=400,height=300') }}; 0")
-            opened and win.user32.SetWindowPos(opened[0], 0, 700, 450, 0, 0, 0x15)      # never to the bottom: that takes our window, its owner, along
             win.click(510, strip(wc) + 230)
-            check(f"{name}: and one it made itself, {where[:12]}", until(lambda: len(all_windows(wc)) == n, 10), (n, len(all_windows(wc))))
-            for h in all_windows(wc):
-                win.user32.SetWindowPos(h, 0, 700, 450, 300, 250, 0x14)
+            time.sleep(1.5)
+            links = [g[1] for g in desk("got") if g[0] == "open-link"]
+            check(f"{name}: Chat gets no window of its own, {where[:12]}", len(win.windows(wc.process.pid)) == 1 and links == ([] if n else [{"site": "https://chat.example.com", "path": "/pop"}]), links)
         got = sites.run("call", "addEventListener('beforeunload', (e) => { e.preventDefault(); e.returnValue = 'x' }); call()", 40)
-        check(f"{name}: a call runs, and a window of Chat is open", got == ["connected", "connected"] and len(opened) == 1, (got, opened))
+        check(f"{name}: a call runs", got == ["connected", "connected"], got)
+        time.sleep(6)      # it is not the person's click that leads away
         at = len(log())
         node.heard.clear()
         desk(leave)
-        check(f"{name}: all three windows are closed", until(lambda: not all_windows(wc) and len(win.windows(wc.process.pid)) == 1, 10), log()[at:])
         time.sleep(2)
         carried = node.relay.bytes
         time.sleep(3)
         check(f"{name}: no sound and no picture any more", node.relay.bytes == carried, node.relay.bytes - carried)
-        for who in ("chat", "call", "pop"):
+        for who in ("chat", "call"):
             sites.jobs[who] = servers.queue.Queue()
-        check(f"{name}: no page of Chat is left", all("no answer" in str(sites.run(who, "1", 3)) for who in ("chat", "call", "pop")), log()[at:])
+        check(f"{name}: no page of Chat is left", all("no answer" in str(sites.run(who, "1", 3)) for who in ("chat", "call")), log()[at:])
         check(f"{name}: the node is told", node.said("signed_out"))
         here = "desk" if "desktopClient.signedOut(); 0" == leave else re.search(r"/(login|page|signin)'", leave)[1]
 
@@ -862,6 +1042,13 @@ def screen(wc, top):
             check("without a pick nothing is shared", got == "no: NotAllowedError", got)
             until(lambda: not button("Entire Screen"), 5)
             continue
+        if turn == 1:
+            # The one that may not be picked: the engine photographs it through our own thread, and both then hang.
+            win.click(*button("Window"))
+            time.sleep(3)
+            names = [n for h in win.windows(wc.process.pid) for n in win.names(h)]
+            picture("14-picker-windows")
+            check("our own window is not offered", names and not any(n.endswith(": Desk") and not n.startswith(("Document", "Window", "Pane")) for n in names), names)
         win.click(*picker)
         time.sleep(3)
         picture("14-picker-screens")
@@ -875,6 +1062,42 @@ def screen(wc, top):
         time.sleep(2)
         picture("14-shared")
         sites.run("call", "window.shown.getTracks().forEach((t) => t.stop()); 0")
+
+
+def shares(wc):
+    """The window hung right after "Share": without App::OnMain's answer to WM_GETTEXTLENGTH after 10 to 24 picks in a row."""
+    top = strip(wc)
+    if not open_chat():
+        return
+    win.click(300, top + 40)
+    sites.run("call", "call()", 40)
+    sites.run("call", "document.getElementById('do').onclick = () => { window.shared = 'asked'; navigator.mediaDevices.getDisplayMedia({video: true}).then((s) => { window.shared = s.getVideoTracks()[0].getSettings().displaySurface; window.shown = s }, (e) => { window.shared = 'no: ' + e.name }) }; 0")
+    def button(name):
+        found = [f for h in [wc.window, *[h for h in win.windows(wc.process.pid) if h != wc.window]] for f in win.named(h, name)]
+        return found and found[0][1:]
+    end, turn, good, picker, share = time.monotonic() + 300, 0, 0, None, None
+    while time.monotonic() < end:
+        turn += 1
+        sites.run("call", "window.shared = ''")
+        win.click(510, top + 230)
+        picker = picker or until(lambda: button("Entire Screen"), 15)
+        time.sleep(1.2)
+        win.click(*picker)
+        time.sleep(0.3 + turn % 14 / 10)
+        win.click(picker[0] - 190, picker[1] + 120)
+        time.sleep(0.3)
+        share = share or button("Share")
+        win.click(*share)
+        got = until(lambda: (s := sites.run("call", "window.shared", 8)) != "asked" and s, 10)
+        good += got == "monitor"
+        if not alive(wc, f"after pick {turn}"):
+            raise SystemExit("it hangs")
+        sites.run("call", "window.shown && window.shown.getTracks().forEach((t) => t.stop()); 0")
+        if got != "monitor":
+            picture(f"share-{turn}")
+            win.press("escape")
+            time.sleep(1)
+    check("many picks in a row, and most of them share the screen", turn > 40 and good > turn * 0.8, (turn, good))
 
 
 # ---- with the real node, on a private network of its own ----
@@ -937,9 +1160,12 @@ def pause(on):
     file.write_text('{"paused":true}') if on else file.unlink()
 
 
+PAUSED = " is paused for a security update. Use your phone for now."      # a screen reader gets the name before it as a part of its own
+
+
 def paused():
     """The app looks at its start and after every look for an update: the first is two minutes after the start."""
-    text = " is paused for a security update. Use the ERP in your browser for now."      # a screen reader gets the name before it as a part of its own
+    text = PAUSED
     shutil.copy(r"C:\Windows\System32\hostname.exe", program / "update.exe")      # any program that ends at once
     pause(True)
     at, asked = len(log()), len(node.asked)
@@ -966,13 +1192,10 @@ def paused():
     until(lambda: len(node.said("config")) > configs, 20)
     node.up()
     check("the Desk is there", until(lambda: "desk" in sites.jobs, 40))
-    top = strip(wc)
-    desk("addEventListener('beforeunload', (e) => { e.preventDefault(); e.returnValue = 'x' }); document.getElementById('do').onclick = () => window.open('https://app.example.com/page', '_blank', 'width=500,height=300'); 0")
-    win.click(300, top + 40)
-    check("with a window that it opened", until(lambda: "page" in sites.jobs))
+    desk("addEventListener('beforeunload', (e) => { e.preventDefault(); e.returnValue = 'x' }); 0")
+    win.click(300, strip(wc) + 40)
     pause(True)
     check("paused in the middle of the work: the page comes", logged("page: paused", at, 150), log()[at:])
-    check("the window that it opened is closed", until(lambda: len(win.windows(wc.process.pid)) == 1, 10), [win.class_of(h) for h in win.windows(wc.process.pid)])
     sites.fresh()
     check("the Desk behind it is gone, though it wanted to stay", desk("1 + 1", 8) == "no answer from desk")
     picture("15-paused-later")
@@ -1033,7 +1256,7 @@ def paused_fix():
     wc = Wc()
     check("after the next good look it tries again, now in front", until(lambda: asked() == 2, 20) and not wc.away(), noted.read_text())
     check("the updater says no: the page stays, and nothing ends", logged("update: did not work", at) and not until(lambda: wc.process.poll() is not None, 5))
-    check("with no text but the agreed one", until(lambda: win.named(wc.window, " is paused for a security update. Use the ERP in your browser for now."), 15), win.names(wc.window))
+    check("with no text but the agreed one", until(lambda: win.named(wc.window, PAUSED), 15), win.names(wc.window))
     end(wc)
     no.unlink()
     good(3)
@@ -1050,6 +1273,12 @@ def paused_fix():
     wc = work_day()
     at = len(log())
     check("a pause in the middle of the work asks about it first", logged("page: unsaved", at, 150) and "page: paused" not in log()[at:], log()[at:])
+    text = lambda: re.sub(r"\s+", " ", "".join(n.removeprefix("Text: ") for n in win.names(wc.window) if n.startswith("Text: ")))
+    asks = r"WC check will pause for a security update at (\d\d:\d\d)\. Save your work in Drive before then, or it will be lost\."
+    said = until(lambda: re.search(asks, text()), 20)
+    comes = time.localtime(time.time() + 1800)
+    late = said and (comes.tm_hour * 60 + comes.tm_min - int(said[1][:2]) * 60 - int(said[1][3:])) % 1440
+    check("with the time, half an hour from the start of the wait, and the app's name", said and late <= 2, (text(), late))
     picture("17-pause-unsaved")
     check("Keep working: the Desk is as it was, and nothing is installed", wc.press_button("Keep working") and time.sleep(5) is None and desk("1 + 1") == 2 and not asked())
     desk("desktopClient.unsaved([]); 0")
@@ -1175,8 +1404,8 @@ def too_long():
     os._exit(2)
 
 
-PARTS = {"window": (bridge, keys, sites_rule, pop_up, sign_in_failed, printing, away_and_back, update_ready, outside_link, quit_it),
-         "files": (files, node_ends, support), "calls": (calls, sign_outs, processes), "paused": (), "fix": (), "wait": (), "node": ()}
+PARTS = {"window": (bridge, keys, sites_rule, elsewhere, sign_in_failed, print_closes, printing, away_and_back, update_ready, outside_link, quit_it),
+         "links": (one_window, ends_in_print), "files": (files, node_ends, support, lock_windows), "calls": (calls, sign_outs, processes), "shares": (shares,), "paused": (), "fix": (), "wait": (), "node": ()}
 parts = sys.argv[4:] or list(PARTS)
 work.mkdir(parents=True, exist_ok=True)
 watch = threading.Timer(1500 * len(parts) if len(parts) < 3 else 2400, too_long)
@@ -1194,7 +1423,7 @@ try:
         if not PARTS[name]:
             continue
         # Only here a camera and a microphone, made up: a copy of wc.dll that no package gets.
-        shutil.copy(build / "wc-fake-media.dll" if name == "calls" else package / "wc.dll", program / "wc.dll")
+        shutil.copy(build / "wc-fake-media.dll" if name in ("calls", "shares") else package / "wc.dll", program / "wc.dll")
         for seen in (sites.jobs, node.asked, node.heard):
             seen.clear()
         running = first_start()
@@ -1208,8 +1437,9 @@ try:
                 check(f"{part.__name__} went through", False, f"{type(e).__name__} {e}")
                 traceback.print_exc()
         if running.process.poll() is None:
+            at = len(log())
             win.user32.SendMessageW(running.window, 0x16, 1, 0)
-            running.ended()
+            check(f"{name}: Windows ends the session, and the program ends in order", running.ended() == 0 and "took too long" not in log()[at:], log()[at:])
         if name == "window":
             next_start()
         if name == "calls":

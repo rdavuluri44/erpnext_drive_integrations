@@ -31,9 +31,10 @@ for (const t of ['keydown', 'keyup']) document.addEventListener(t, (e) =>
 PAGES = {
     "desk": "<title>Desk</title><button id=ph-home onclick='got.push(\"home\")'>h</button><button id=do style='position:fixed;left:200px;top:20px;width:200px;height:40px'>do</button>"
             "<iframe src=https://app.example.com/frame style='position:fixed;left:20px;top:200px;width:400px;height:200px'></iframe>"
-            "<script>for (const n of ['helper','open','visible','update']) window.desktopClient && desktopClient.on(n, (v) => got.push([n, v === undefined ? null : v]))</script>",
+            "<script>for (const n of ['helper','open','visible','update','key','open-link']) window.desktopClient && desktopClient.on(n, (v) => got.push([n, v === undefined ? null : v]))</script>",
     "frame": "<title>f</title><button>in the frame</button>",
     "page": "<title>Other page</title><p>page",
+    "printview": "<title>For paper</title><p>A page to print",
     # Chat in the Desk, and in it a frame as Element Web makes it for Element Call.
     "chat": "<title>c</title><style>*{margin:0;border:0}</style><iframe src=/call style='width:500px;height:350px' "
             "allow='microphone; camera; encrypted-media; autoplay; display-capture; clipboard-write; clipboard-read;' "
@@ -112,6 +113,8 @@ class Sites:
                     self.give(403, b"refused")
                 elif url.path.endswith(".wctest"):
                     self.give(200, b"text\r\n", "application/octet-stream", Content_Disposition=f'attachment; filename="{url.path[1:]}"')
+                elif url.path == "/api/method/pdf":
+                    self.give(200, b"%PDF-1.4\n%%EOF\n", "application/pdf", Content_Disposition=f'inline; filename="{url.query}.pdf"')
                 elif url.path == "/slow":
                     time.sleep(15)
                     self.give(200, b"slow", "text/plain")

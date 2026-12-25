@@ -8,8 +8,9 @@
 <link rel="stylesheet" href="pages.css">
 </head>
 <body data-escape="keep_working">
-<main class="card" role="alertdialog" aria-label="You have unsaved work" aria-describedby="about">
-<p id="about">You have unsaved work in <span data-value="app"></span>. If you close now, it will be lost.</p>
+<main class="card" role="alertdialog" aria-label="You have unsaved work" aria-describedby="about pause">
+<p id="about" data-when="-">You have unsaved work in <span data-value="app"></span>. If you close now, it will be lost.</p>
+<p id="pause" data-when="pause" hidden><span data-value="product"></span> will pause for a security update at <span data-value="until"></span>. Save your work in <span data-value="app"></span> before then, or it will be lost.</p>
 <div class="buttons"><button type="button" data-act="keep_working" data-focus>Keep working</button><button type="button" class="other" data-act="close_anyway">Close anyway</button></div>
 </main>
 <script src="pages.js"></script>
