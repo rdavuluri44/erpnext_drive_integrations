@@ -400,7 +400,8 @@ class Gaps(unittest.TestCase):
         'Phone Approval Request', 'File Link Event', 'App Request Trace', 'Mobile Push Send', 'Notification Record',
         'KYC Amendment Change', 'Response Request', 'Response Request Event', 'Response Request Key',
         'Vendor Onboarding Document', 'Vendor Onboarding Person', 'App Crash Report', 'Team Task', 'Team Task Scope Item',
-        'Team Task Step'}
+        'Team Task Step',
+        'Thin Client Released Start'}  # the last: registered by the release itself
 
     def test_every_record_of_ours_without_a_history_is_named_or_no_admin_fact(self):
         ours = [json.loads(p.read_text(encoding='utf-8')) for p in (
