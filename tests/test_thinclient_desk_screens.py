@@ -164,7 +164,8 @@ class DeskName(unittest.TestCase):
     def test_the_host_knows_none_or_does_not_answer(self):
         self.answer_with('{"pcname":"none"}')
         self.assertEqual(tcdesks.pc_name_for_desk(1, wait=5, sleep=lambda s: threading.Event().wait(0.01)), '')
-        os.unlink(tcdesks.PCNAME_FILE)
+        # P394: an answer without a name is not kept, so the join's next try asks again
+        self.assertFalse(os.path.exists(tcdesks.PCNAME_FILE))
         clock = iter(range(0, 1000, 10))
         slept = []
         self.assertEqual(tcdesks.pc_name_for_desk(1, sleep=slept.append, clock=lambda: next(clock)), '')
@@ -280,12 +281,14 @@ class Tailnet(unittest.TestCase):
         self.assertIn('--hostname=thinclient-71d070-d2', up)
         self.assertFalse(os.path.exists(self.run / 'node-name'), 'a desk never writes the PC name file')
 
-    def test_a_desk_whose_pc_does_not_say_takes_its_own_name(self):
+    def test_a_desk_whose_pc_does_not_say_waits_and_never_takes_its_own_name(self):
+        # ~~takes its own name~~ (replaced 25 December 2026, P394: a session's device is the node's name, never one
+        # made from a network card): the join fails for now and is tried again 30 seconds later (Restart=on-failure)
         with mock.patch.object(self.mod.tcdesks, 'desk_number', return_value=1), \
                 mock.patch.object(self.mod.tcdesks, 'pc_name_for_desk', return_value=''), \
                 mock.patch.object(self.mod.subprocess, 'run', side_effect=self.fake('Stopped')):
-            self.assertEqual(self.mod.cmd_up(), 0)
-        self.assertIn('--hostname=p281f-4f39a2', [c for c in self.calls if 'up' in c][0])
+            self.assertEqual(self.mod.cmd_up(), 1)
+        self.assertEqual([c for c in self.calls if 'up' in c], [])
 
     def test_a_desk_that_needs_a_code_shows_its_approval_page(self):
         with mock.patch.object(self.mod.tcdesks, 'desk_number', return_value=1), \

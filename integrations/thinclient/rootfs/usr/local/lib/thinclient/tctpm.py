@@ -18,6 +18,11 @@ The six characters (`code_letters`) come from the EK alone, so the same PC shows
 server makes the same from the same EK (tpm_proof.tpm_code). Nothing here is secret: the EK and AK are public keys,
 the AK's private half stays in the TPM. Every failure is quiet for the person: the approval page as today.
 
+P394 (owner, 25 December 2026; CONTRACT.md section 14): `challenge` also carries this start's Ed25519 session key
+(`session_key`, 64 hex, tcproof). When the ERP's answer says `"session_key": true`, the quote's qualifying data ends
+with a zero byte and that key, so the TPM vouches for it, and an "approved" or "renewed" answer means the ERP keeps it
+for this thin client's sessions (`kept` in prove's answer). An older ERP does not say so: the bytes stay as before.
+
 `thinclient-tpm report` (P366 step 1, reading the TPMs of our PCs): the TPM's maker, vendor strings, firmware
 version, firmware TPM or chip, whether the maker's EK certificate is in it, and the start log's size and programs,
 for the record; changes nothing.
@@ -138,10 +143,13 @@ def letters_kept():
         return ''
 
 
-def nonce(secret, code, machine_key, name):
-    """tpm_proof.nonce: what the quote is over."""
-    return hashlib.sha256(NONCE_PREFIX + secret + b'\0' + code.encode() + b'\0' + machine_key.encode() + b'\0'
-                          + name.encode()).digest()
+def nonce(secret, code, machine_key, name, session_key=''):
+    """tpm_proof.nonce: what the quote is over. P394: with the session key (when the ERP takes it), a zero byte and its
+    64 hex characters in ASCII at the end."""
+    data = NONCE_PREFIX + secret + b'\0' + code.encode() + b'\0' + machine_key.encode() + b'\0' + name.encode()
+    if session_key:
+        data += b'\0' + session_key.encode('ascii')
+    return hashlib.sha256(data).digest()
 
 
 def ek_certificate():
@@ -248,10 +256,12 @@ def post(url, fields, opener=None):
     return message
 
 
-def prove(desk, name, machine_key, code='', opener=None, log=print):
-    """The proof, both halves. {'result': 'approved' | 'renewed' | 'recorded' | 'failed', 'tpm': six, 'code': why}.
-    Never raises: the caller shows today's page on anything but "approved"."""
-    out = {'result': 'failed', 'tpm': '', 'code': ''}
+def prove(desk, name, machine_key, code='', opener=None, log=print, session_key=''):
+    """The proof, both halves. {'result': 'approved' | 'renewed' | 'recorded' | 'failed', 'tpm': six, 'code': why,
+    'kept': the ERP keeps `session_key` (P394)}. Never raises: the caller shows today's page on anything but
+    "approved"."""
+    out = {'result': 'failed', 'tpm': '', 'code': '', 'kept': False}
+    session_key = session_key if re.fullmatch(r'[0-9a-f]{64}', session_key or '') else ''
     base = base_url(desk)
     code = re.sub(r'\s+', '', code or '')
     if code.startswith('hskey-authreq-'):
@@ -268,19 +278,21 @@ def prove(desk, name, machine_key, code='', opener=None, log=print):
         asked = post(base + CHALLENGE_PATH, {
             'name': name, 'machine_key': machine_key, 'code': code, 'ek': base64.b64encode(ek).decode(),
             'ak': base64.b64encode(ak).decode(), 'ek_cert': base64.b64encode(cert).decode() if cert else '',
-            'facts': json.dumps(facts())}, opener)
+            'facts': json.dumps(facts()), **({'session_key': session_key} if session_key else {})}, opener)
+        covered = session_key if asked.get('session_key') is True else ''   # P394: an older ERP does not take it
         try:
             credential = base64.b64decode(asked.get('credential') or '', validate=True)
         except ValueError:
             raise Failed('erp_answer') from None
         secret = activate(credential)
-        message, signature = quote(nonce(secret, code, machine_key, name))
+        message, signature = quote(nonce(secret, code, machine_key, name, covered))
         answer = post(base + PROVE_PATH, {
             'id': str(asked.get('id') or ''), 'secret': base64.b64encode(secret).decode(),
             'quote': base64.b64encode(message).decode(), 'signature': base64.b64encode(signature).decode(),
             'log': base64.b64encode(start_log()).decode(), 'cmdline': cmdline()}, opener)
         if answer.get('result') in ('approved', 'renewed', 'recorded'):
             out['result'] = answer['result']
+            out['kept'] = bool(covered) and out['result'] in ('approved', 'renewed')
     except Failed as exc:
         out['code'] = exc.code
         log(f'TPM proof: {exc.code} ({exc})' if str(exc) != exc.code else f'TPM proof: {exc.code}')

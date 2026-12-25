@@ -1,0 +1,11 @@
+# P394: the TPM proof again, with this start's session key (thinclient-tailnet prove). Nothing on a desk, without a
+# TPM, or before the PC has joined; a failure changes nothing for the person (the next try is 12 hours later).
+[Unit]
+Description=Thin client proves itself with its TPM again
+After=thinclient-tailnet.service
+ConditionPathExists=/dev/tpmrm0
+
+[Service]
+Type=oneshot
+ExecCondition=/usr/local/sbin/thinclient-tailnet enabled
+ExecStart=/usr/local/sbin/thinclient-tailnet prove

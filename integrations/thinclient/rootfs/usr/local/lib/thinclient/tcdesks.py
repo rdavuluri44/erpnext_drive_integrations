@@ -11,8 +11,10 @@ What a desk still takes from its host, over the channel (thinclient-desk run on 
      the PC's company and server are the desk's. It then enrols with its own approval code.
   2. Its node name (owner, 19 December 2026, "go A"): a desk is named <PC's node name>-d<N>, so an administrator sees
      which PC it belongs to. thinclient-tailnet in the desk leaves PCNAME_WANTED, the channel sends
-     {"pcname": "want"}, the host answers with the name its own thinclient-tailnet wrote after joining
-     (tchost.PC_NAME_FILE) or "none"; the desk waits for it at most PCNAME_WAIT seconds, then takes its own name.
+     {"pcname": "want"}, the host answers with the name its own thinclient-tailnet wrote (tchost.PC_NAME_FILE) or
+     "none"; the desk waits for it at most PCNAME_WAIT seconds. ~~then takes its own name~~ (replaced 25 December
+     2026, P394: a session's device is the node's name and never one made from a network card): without its PC's name
+     the desk does not join yet and asks again at the join's next try (30 seconds later).
 
 No screen text here. Written with AI assistance (Claude Code).
 """
@@ -28,7 +30,7 @@ ENROL_WANTED = os.path.join(RUN, 'desk-enrol-wanted')    # thinclient-enrol in a
 ENROL_FILE = os.path.join(RUN, 'desk-enrol.json')         # the PC's enrolment, from the host
 PCNAME_WANTED = os.path.join(RUN, 'desk-pcname-wanted')  # thinclient-tailnet in a desk: it waits for the PC's name
 PCNAME_FILE = os.path.join(RUN, 'desk-pcname.json')       # the PC's node name, from the host ({"name": ...} or {})
-# seconds a desk waits for its PC's name before it joins under its own (owner, 19 December 2026)
+# seconds a desk waits for its PC's name at each try (owner, 19 December 2026); P394: it never joins under its own
 PCNAME_WAIT = 30
 ENROL_BASES = (os.environ.get('THINCLIENT_VAULT', '/run/thinclient-vault'),
                os.environ.get('THINCLIENT_DATA', '/run/thinclient-data'), os.path.join(RUN, 'memory'))
@@ -145,8 +147,9 @@ def take(kind, value):
 
 def pc_name_for_desk(desk, wait=PCNAME_WAIT, sleep=None, clock=None):
     """In desk VM N (thinclient-tailnet, before it joins): its node name after its PC, <PC's node name>-d<N>, asked of
-    the host through the channel; '' when the host knows none or does not answer within `wait` seconds (the desk then
-    takes its own name). The answer is kept for this start, so a restarted thinclient-tailnet asks no more."""
+    the host through the channel; '' when the host knows none or does not answer within `wait` seconds (P394: the desk
+    then does not join yet). A name is kept for this start, so a restarted thinclient-tailnet asks no more; an answer
+    without one is not kept, so the next try asks again."""
     import time
     sleep = sleep or time.sleep
     clock = clock or time.monotonic
@@ -156,6 +159,14 @@ def pc_name_for_desk(desk, wait=PCNAME_WAIT, sleep=None, clock=None):
         while not os.path.exists(PCNAME_FILE) and clock() < deadline:
             sleep(1)
         _remove(PCNAME_WANTED)
+    name = kept_desk_name(desk)
+    if not name:
+        _remove(PCNAME_FILE)   # P394: "none" or no answer is asked again at the next try
+    return name
+
+
+def kept_desk_name(desk):
+    """Desk N's node name from the PC's name its host gave at this start, without asking or waiting; '' when none."""
     try:
         with open(PCNAME_FILE, encoding='utf-8') as handle:
             got = json.load(handle)

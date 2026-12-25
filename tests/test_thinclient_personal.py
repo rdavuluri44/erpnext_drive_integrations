@@ -271,11 +271,11 @@ class ErpCalls(unittest.TestCase):
 
     def test_get_offer_says_no_unless_the_erp_says_yes(self):
         ok = lambda r, timeout: self.Answer({'message': {'personal': True, 'until': 99}})   # noqa: E731
-        self.assertEqual(tcsession.get_offer(ORIGIN, 'tc-1', 'UTC', opener=ok),
-                         {'personal': True, 'until': 99, 'answered': True})
+        self.assertEqual(tcsession.get_offer(ORIGIN, 'tc-1', 'UTC', opener=ok),   # P394: and the proof switch
+                         {'personal': True, 'until': 99, 'answered': True, 'ticket_proof': 'off'})
         odd = lambda r, timeout: self.Answer({'message': {'personal': 'yes', 'until': True}})   # noqa: E731
         self.assertEqual(tcsession.get_offer(ORIGIN, 'tc-1', 'UTC', opener=odd),
-                         {'personal': False, 'until': None, 'answered': True})
+                         {'personal': False, 'until': None, 'answered': True, 'ticket_proof': 'off'})
 
         def down(request, timeout):
             raise OSError('down')
@@ -504,7 +504,8 @@ class Choice(CtlCase):
 
     def test_status_carries_what_the_desk_needs(self):
         st = self.ctl.status()
-        self.assertEqual(set(st), {'available', 'device', 'tz', 'chosen', 'offered', 'current', 'next_id', 'personal'})
+        self.assertEqual(set(st), {'available', 'device', 'was', 'tz', 'chosen', 'offered', 'current', 'next_id',
+                                   'personal'})   # was: P394
         self.assertEqual((st['device'], st['tz'], st['current']), ('thinclient-abcdef', 'Asia/Kolkata', None))
         self.assertRegex(st['next_id'], r'^[0-9a-f]{32}$')
 
@@ -915,7 +916,8 @@ class Helper(CtlCase):
 
     def test_the_session_calls(self):
         st = json.loads(self.ask('GET', '/session/status')[1])
-        self.assertEqual(set(st), {'available', 'device', 'tz', 'chosen', 'offered', 'current', 'next_id'})
+        self.assertEqual(set(st), {'available', 'device', 'was', 'tz', 'chosen', 'offered', 'current',
+                                   'next_id'})   # was: P394
         self.assertEqual(self.ask('GET', '/session/status', token=None)[0], 403)
         self.assertEqual(self.ask('GET', '/session/status', origin='https://other.example.net')[0], 403)
         status, body, _ = self.ask('POST', '/session/begin', {'session_id': st['next_id'], 'ticket': TICKET,

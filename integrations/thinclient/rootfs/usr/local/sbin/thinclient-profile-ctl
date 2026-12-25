@@ -24,6 +24,10 @@ sealed Chromium for the person's own use. This service owns:
 Nothing about what the person does is recorded: no sites, no titles, nothing typed. Only who, which thin client,
 which profile, and when.
 
+P394 (owner, 25 December 2026; CONTRACT.md section 14): "proof" signs the ERP's one-time challenge for this thin
+client's next session with this start's session key (tcproof), for the Desk's `POST /session/proof`; the sessions'
+device is the node's name.
+
 It listens on /run/thinclient/profile-ctl.sock for the kiosk user and root (peer credentials). The Desk reaches it
 through thinclient-web-helper (127.0.0.1:8768), the "Personal" bar directly.
 
@@ -62,6 +66,7 @@ sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient')
 sys.dont_write_bytecode = True
 import tcpersonal  # noqa: E402
 import tcpower  # noqa: E402  P258: what writes an update (never restart under it)
+import tcproof  # noqa: E402  P394: the session proof (CONTRACT.md section 14)
 import tcsession  # noqa: E402
 import tcsettings  # noqa: E402
 import tcupdate  # noqa: E402  P258
@@ -95,6 +100,9 @@ OFFER_RETRY_SECONDS = 5        # until the ERP has answered since the kiosk star
 CHECKED_NAME = 'personal-checked.js'   # the start page's sign that the ERP's answer is in (yes or no)
 IDLE_DEFAULT, IDLE_RANGE = 10, (2, 60)       # the ERP's idle_minutes, kept within its range here too
 SEAT_SECONDS_MAX = 600
+# P394: a PC that only hosts desks (thinclient-host's mode file, tchost.MODE_FILE): nobody signs in on it
+HOST_MODE_FILE = os.environ.get('THINCLIENT_HOST_MODE_FILE', '/run/thinclient/host/mode.json')
+NEW_CODE_UNIT = 'thinclient-tailnet-new-code.service'
 RESTART_AFTER_SIGNOUT = 8      # seconds: the Desk's sign-out request goes first, then the start screen comes back
 
 
@@ -188,6 +196,10 @@ class System:
     def start(self, unit):
         return self.run(['systemctl', 'start', unit])
 
+    def start_later(self, unit):
+        """Start a unit without waiting for it (P394: the new join request runs on its own)."""
+        return self.run(['systemctl', 'start', '--no-block', unit])
+
     def stop(self, unit):
         self.run(['systemctl', 'stop', unit])
 
@@ -240,10 +252,11 @@ class Ctl:
                  update=None):
         self.system, self.window, self.log_, self.clock = system, window, sessions, clock
         self.post = post or (lambda event: tcsession.post_event(tcsession.desk_origin(), event))
-        self.get_offer = offer or (lambda: tcsession.get_offer(tcsession.desk_origin(), self.device, self.zone))
+        self.get_offer = offer or (lambda: tcsession.get_offer(tcsession.desk_origin(), self.device, self.zone,
+                                                               was=self.was()))
         self.base, self.session = base, os.path.join(base, 'session')
         self.settings_path, self.company_path, self.offer_sign = settings_path, company_path, offer_sign
-        self.device = device or tcsession.device_name(tcsession.hostname_prefix())
+        self._device = device       # tests give one; otherwise `device` reads the node's name (P394)
         self.zone = zone or tcsession.timezone()
         self.lock = threading.RLock()
         self.chosen = 'work'
@@ -263,6 +276,7 @@ class Ctl:
 
     def refresh_offer(self):
         offer = self.get_offer()
+        self.new_code(offer.get('ticket_proof', 'off'))
         restart = False
         with self.lock:
             self.offered = {'personal': offer['personal'], 'until': offer.get('until')}
@@ -306,6 +320,67 @@ class Ctl:
         until = self.offered.get('until')
         return bool(self.offered.get('personal')) and (until is None or self.clock() < until)
 
+    @property
+    def device(self):
+        """The sessions' device: the node's name (P394, CONTRACT.md section 14: the node's name or its PC's, never one
+        made from a network card; on a desk <PC's node name>-d<N>). Before the name is known (no private network set),
+        the name from the network card as before: such a session has no proof ("no-key")."""
+        return self._device or tcproof.node_device() or tcsession.device_name(tcsession.hostname_prefix())
+
+    def proof_refused(self, sid):
+        """P394 (CONTRACT.md section 14): `POST /session/proof-refused` {session_id}: the ERP answered tc_not_proven
+        although this thin client's proof for that session was sent. From then on this start's key does not count, as
+        after a failed proof: a new code is asked for once per start, while the switch is on and nobody is signed in
+        (new_code, at the next look at the offer). Only for this thin client's own next session."""
+        if not isinstance(sid, str) or not tcproof.SESSION_ID.fullmatch(sid):
+            raise CtlError('bad-request', 'session_id in its form', 400)
+        with self.lock:
+            if sid != self.next_id:
+                raise CtlError('not-this-session', 'not this thin client\'s next session', 409)
+        tcproof.refused_by_erp()
+        log('the ERP refused the session proof: this start\'s key no longer counts')
+        return {}
+
+    def hosting(self):
+        try:
+            with open(HOST_MODE_FILE, encoding='utf-8') as handle:
+                return (json.load(handle) or {}).get('mode') == 'host'
+        except (OSError, ValueError, AttributeError):
+            return False
+
+    def new_code(self, switch):
+        """P394 (agreed 25 December 2026 with the server's side): while the ERP's switch is "on", a joined thin client
+        whose session key does not count (its start's TPM proof failed, or no approval took the key) asks for a new
+        code, once per start and only while nobody is signed in on it, as the new join request cuts its private
+        network. thinclient-tailnet then shows today's approval page with the code. Never on a PC that only hosts
+        desks. True when it asked."""
+        if not tcproof.needs_new_code(switch, self.presence()['signed_in'], self.hosting()):
+            return False
+        tcproof.mark_new_code_asked()
+        log('the ERP asks every session for a proof and this start\'s key does not count: a new code is asked for')
+        self.system.start_later(NEW_CODE_UNIT)
+        return True
+
+    def was(self):
+        """P394 (CONTRACT.md section 14): the old name made from the network card (tcsession.device_name) when it
+        differs from the node's name, else ''. Sent with `offer` and given in the status as `was` (the Desk sends it
+        with `ticket`), so a site or hours set under the old name still count. Not signed."""
+        if self._device:
+            return ''
+        node = tcproof.node_device()
+        old = tcsession.device_name(tcsession.hostname_prefix())
+        return old if node and old != node else ''
+
+    def proof(self, args):
+        """P394: `POST /session/proof` through thinclient-web-helper: {key, signature} for this thin client's next
+        session only (tcproof.proof), or its refusal (bad-request 400, not-this-session 409, no-key 409)."""
+        with self.lock:
+            next_id = self.next_id
+        try:
+            return tcproof.proof(args, self._device or tcproof.node_device(), next_id, self._desk_url())
+        except tcproof.Refused as exc:
+            raise CtlError(exc.code, exc.message, exc.status) from None
+
     # ---------- status and choice ----------
 
     def status(self, desk=False):
@@ -314,7 +389,8 @@ class Ctl:
                 self.desk_seen = True
             sid, entry = self.log_.current()
             current = {'session_id': sid, 'profile': entry['profile'], 'user': entry.get('user', '')} if sid else None
-            return {'available': True, 'device': self.device, 'tz': self.zone, 'chosen': self.chosen,
+            return {'available': True, 'device': self.device, 'was': self.was(), 'tz': self.zone,
+                    'chosen': self.chosen,
                     'offered': self.offered_now(), 'current': current, 'next_id': self.next_id,
                     'personal': self._personal_state()}
 
@@ -672,6 +748,10 @@ class Ctl:
             return self.work_ticket()
         if verb == 'choose':
             return self.choose(args.get('profile'), args.get('late') is True)
+        if verb == 'proof':                 # P394: the session proof (CONTRACT.md section 14)
+            return self.proof(args)
+        if verb == 'proof-refused':         # P394: the ERP refused a proof that was sent
+            return self.proof_refused(args.get('session_id'))
         if verb == 'begin':
             return self.begin(args.get('session_id'), args.get('ticket'), args.get('profile'), args.get('user', ''))
         if verb == 'end':
