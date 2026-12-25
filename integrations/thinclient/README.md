@@ -805,7 +805,8 @@ SMB share or the office network.
     a page of the business system under `/desk/` or `/insights`) in the Desk's own window, through the Desk's deep
     links with `?thinclient=1` (so the Desk loads again and opens that place), and closes the window; pop-ups (print
     view, sign-in) and other addresses keep their windows; **since P198** (owner, 25 December 2026, "one window, no
-    reload") a page of the business system goes to a Desk that announced `"open-link"` as a message
+    reload") a page of the business system, and a link to the Desk's own address (with its query and fragment),
+    goes to a Desk that announced `"open-link"` as a message
     (`desk-link.js`) and opens there without a reload; the reload through the deep link stays as the fallback (the
     Desk answers `ok: false`, does not answer within 2 seconds, or does not announce it);
   - **a page the thin client may not open** (P198; replaces sending every refused tab to the Desk's address): a

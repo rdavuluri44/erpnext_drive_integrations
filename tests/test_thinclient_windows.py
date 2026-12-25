@@ -458,10 +458,27 @@ class DeskOneWindow(unittest.TestCase):
                 self.assertEqual(out['removedWins'], [3])
                 self.assertEqual(out['logs'], ['desk-link-moved-into-the-desk'])
 
-    def test_the_desk_page_itself_loads_the_old_way_without_asking(self):
-        out = self.run_case([{'open': {'win': extra(3, 30, 'https://desk.example.com/place_holder#mail')}}])
-        self.assertEqual(out['asked'], [])
-        self.assertEqual(out['updates'], [[10, 'https://desk.example.com/place_holder?thinclient=1#mail']])
+    def test_the_desks_own_address_opens_in_the_running_desk_too(self):
+        # the Desk's team, 25 December 2026: the Desk comes to the front and opens what the address names
+        home = 'https://desk.example.com/place_holder#drive:/files/a'
+        out = self.run_case([{'open': {'win': extra(3, 30, home)}}], page='ok')
+        self.assertEqual(out['asked'], [[10, 0, {'origin': ORIGIN, 'type': 'desk-open-link',
+                                                 'path': '/place_holder#drive:/files/a'}]])
+        self.assertEqual((out['updates'], out['removedWins']), ([], [3]))
+        self.assertEqual(out['logs'], ['desk-link-opened-in-the-desk'])
+        out = self.run_case([{'open': {'win': extra(3, 30, 'https://desk.example.com/?x=1#mail')}}], page='ok')
+        self.assertEqual(out['asked'][0][2]['path'], '/?x=1#mail')
+        # an older Desk (no answer within the wait, or no receiver) or ok:false: today's reload
+        for page in ('silent', 'none', 'refuse'):
+            with self.subTest(page=page):
+                out = self.run_case([{'open': {'win': extra(3, 30, home)}}], page=page)
+                self.assertEqual(out['updates'], [[10, 'https://desk.example.com/place_holder?thinclient=1'
+                                                       '#drive:/files/a']])
+                self.assertEqual(out['removedWins'], [3])
+
+    def test_other_addresses_of_the_desks_site_are_not_sent(self):
+        out = self.run_case([{'open': {'win': extra(3, 30, 'https://desk.example.com/printview?doc=1')}}])
+        self.assertEqual((out['asked'], out['updates'], out['removedWins']), ([], [], []))
 
     def test_a_window_that_never_showed_an_allowed_page_closes_and_the_desk_is_told(self):
         for page, log in (('ok', 'blocked-window-closed-desk-told'), ('none', 'blocked-window-closed')):

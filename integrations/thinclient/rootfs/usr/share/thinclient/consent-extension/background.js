@@ -367,16 +367,20 @@ function linkLog(event) {
   if (port) port.postMessage({type: 'log', event, host: deskOrigin.replace(/^https:\/\//, '')});
 }
 
-// P198 (owner, 25 December 2026: links to our own pages open in the running Desk, without a reload): the path of a page
-// of the business system ('/desk/...', '/insights...') that the Desk can open in place, or ''. The Desk page itself
-// (its own address, '/', '/place_holder') still loads the old way: it is the Desk, not a place in it.
+// P198 (owner, 25 December 2026: links to our own pages open in the running Desk, without a reload): the path the Desk
+// can open in place, or ''. A page of the business system ('/desk/...', '/insights...'), without its fragment; the
+// Desk's own address ('/', '/place_holder' or the Desk's path) with its query and fragment, which name what to open
+// (the Desk's team, 25 December 2026: the Desk then only comes to the front and opens what the address names).
 function linkPath(url) {
   if (!deskOrigin || !url) return '';
   let u;
-  try { u = new URL(url); } catch (e) { return ''; }
+  let d;
+  try { u = new URL(url); d = new URL(desk); } catch (e) { return ''; }
   if (u.origin !== deskOrigin) return '';
-  const path = u.pathname + u.search;
-  return /^\/(desk\/|insights(?=[\/?]|$))[^\s\\]*$/.test(path) && path.length <= 2000 ? path : '';
+  let path = u.pathname + u.search;
+  if (u.pathname === d.pathname || u.pathname === '/' || u.pathname === '/place_holder') path += u.hash;
+  else if (!/^\/(desk\/|insights(?=[\/?]|$))/.test(path)) return '';
+  return !/[\s\\]/.test(path) && path.length <= 2000 ? path : '';
 }
 
 // P198: the Web window's way to tell the Desk that a page was not allowed. The Web extension hands this path of the

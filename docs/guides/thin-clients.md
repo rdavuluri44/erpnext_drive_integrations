@@ -1325,7 +1325,8 @@ Drive's "Use in the web browser") has its own guide; this part is what the thin 
   thinclient-web-ctl, and the kiosk browser) and the Web window is hidden. The Desk reloads to show the place (design:
   the Desk opens deep links only as it loads; opening them in place needs a change on the Desk, left for later).
   **Changed** by P198 (owner, 25 December 2026, "one window, no reload", below): a Desk that announces "open-link"
-  opens a page of the business system in place, without a reload; the reload stays only as the fallback.
+  opens a page of the business system, or what a link to its own address names, in place, without a reload; the
+  reload stays only as the fallback.
 - **Links open in the running Desk** (P198; owner, 25 December 2026: links to our own pages open in the running Desk,
   without a reload and without a question; nothing unsaved is replaced). The Desk page and the kiosk extension greet
   each other on the Desk page's own window: the Desk posts `{source: "desk", type: "hello", can: [...]}` at load and in
@@ -1335,7 +1336,8 @@ Drive's "Use in the web browser") has its own guide; this part is what the thin 
   `{source: "thinclient", type: "open-link", path: "/desk/..."}`; the Desk answers `{source: "desk", type:
   "open-link", ok: true|false}` and keeps anything unsaved. `ok: false`, no answer within 2 seconds, or no
   `"open-link"` in `can` (a Desk from before): the old way, a reload through the deep link. The extra window closes
-  as before. The Desk page itself (its own address) still loads the old way: it is not a place in the Desk.
+  as before. A link to the Desk's own address goes the same way, with its query and fragment (the Desk's team, 25
+  December 2026): the Desk only comes to the front and opens what the address names; an older Desk keeps the reload.
 - **Reload keys do nothing in the Desk window** (P198, the keys of 25 December 2026): F5, Ctrl+R, Ctrl+F5 and
   Ctrl+Shift+R (and F5 with any other modifier, which reloads too) are cancelled in every frame of every page of the
   kiosk browser, frames without an address of their own included. The Web window keeps them (other sites).
