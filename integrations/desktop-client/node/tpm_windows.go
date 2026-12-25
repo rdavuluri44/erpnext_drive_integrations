@@ -54,6 +54,9 @@ var (
 const ncryptSilent, usageSigning, magicP256 = 0x40, 2, 0x31534345
 
 // call runs one of the functions above; anything but 0 is a failure. What failed is of no use to the person.
+// The mark below keeps what the arguments point to in its place until the call is over; without it Go may move it meanwhile.
+//
+//go:uintptrescapes
 func call(p *windows.LazyProc, args ...uintptr) error {
 	if p.Find() != nil {
 		return errChip
@@ -71,7 +74,8 @@ func (p keyStore) open() (h uintptr, err error) {
 	if err != nil {
 		return 0, errChip
 	}
-	return h, call(ncryptOpenProvider, uintptr(unsafe.Pointer(&h)), uintptr(unsafe.Pointer(name)), 0)
+	err = call(ncryptOpenProvider, uintptr(unsafe.Pointer(&h)), uintptr(unsafe.Pointer(name)), 0) // before h is read
+	return h, err
 }
 
 func (p keyStore) openKey(name string) (h uintptr, err error) {
@@ -84,7 +88,8 @@ func (p keyStore) openKey(name string) (h uintptr, err error) {
 	if err != nil {
 		return 0, errChip
 	}
-	return h, call(ncryptOpenKey, provider, uintptr(unsafe.Pointer(&h)), uintptr(unsafe.Pointer(n)), 0, ncryptSilent)
+	err = call(ncryptOpenKey, provider, uintptr(unsafe.Pointer(&h)), uintptr(unsafe.Pointer(n)), 0, ncryptSilent) // before h is read
+	return h, err
 }
 
 // pointOf is a key's public half.
