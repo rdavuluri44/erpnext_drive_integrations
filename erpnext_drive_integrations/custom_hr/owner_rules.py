@@ -32,7 +32,7 @@ TEXTS = {
 # Codes shown without a sentence until the owner agrees one.
 NO_TEXT_YET = (
     # refusals
-    'owner_only', 'owner_phone_only', 'leave_on_phone_only', 'owner_exists', 'no_owner', 'owner_cannot_leave', 'owner_named_already',
+    'owner_only', 'owner_phone_only', 'leave_on_phone_only', 'owner_exists', 'no_owner', 'owner_named_already',
     'not_named', 'several_owners', 'owner_record_unreadable', 'server_only', 'administrator_protected', 'admin_paused',
     'admin_not_confirmed', 'already_admin', 'not_admin', 'already_paused', 'not_paused', 'own_request', 'not_allowed',
     'not_found', 'person_inactive', 'role_profile', 'password_needed', 'mail_invalid', 'mail_not_outside',
@@ -42,7 +42,7 @@ NO_TEXT_YET = (
     # notices
     'notice_owner_named', 'notice_owner_changed', 'notice_owner_was', 'notice_admin_paused', 'notice_admin_lifted',
     'notice_admin_added', 'notice_admin_removed', 'notice_admin_left', 'notice_you_are_admin', 'notice_new_phone_reason',
-    'notice_tampering', 'notice_face_waits', 'notice_vote_reached', 'mail_code',
+    'notice_tampering', 'mail_code',
 )
 
 
@@ -78,7 +78,6 @@ POWER_DOCTYPES = frozenset({
     'Server Script', 'System Console', 'Package Import', 'OAuth Bearer Token', 'OAuth Authorization Code',
     'OAuth Client', 'Social Login Key', 'LDAP Settings', 'User Type', 'User Invitation', 'Owner Record',
     'Field Face Enrolment', 'Phone Sign-up Request'})
-POWER_RIGHTS = ('write', 'create', 'delete', 'submit', 'cancel', 'amend', 'import', 'share', 'impersonate')
 # Roles the system itself gives and takes with an employee's record; never an administrator's power.
 SYSTEM_GIVEN = frozenset({'Employee', 'Employee Self Service', 'Request Approver', 'Leave Approver', 'Expense Approver',
                           'All', 'Guest', 'Desk User'})

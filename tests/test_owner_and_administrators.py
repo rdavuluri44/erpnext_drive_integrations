@@ -1,0 +1,681 @@
+"""P398: the owner and the administrators (`custom_hr/ownership.py`, `administrators.py`, `owner_rules.py`).
+
+These fail if the owner record can be read, made, put back older or emptied by whoever writes to the database; if
+anybody becomes the owner without being named, confirming on their own key phone and a good master password; if anyone
+but the owner makes or removes an administrator, by any form, row, profile, permission, script or import; if two people
+acting at the same moment leave nobody; if the owner can be paused or blocked, or a pause can be lifted by anyone else,
+or a paused person still does anything; if a text a person sees is not the agreed one.
+"""
+import json
+import threading
+import types
+import unittest
+from unittest import mock
+
+from owner_site import (A, B, C, OWNER, PASSWORD, PERSON, Account, OwnerSite, Row, access, administrators, admin_tools,
+                        fake, gates, owner_hooks, owner_recovery, owner_rules, ownership, presence, signin_service)
+
+from erpnext_drive_integrations.portal import sso
+
+
+class Rules(unittest.TestCase):
+    def test_the_vote_needs_three_quarters_rounded_up(self):
+        self.assertEqual([owner_rules.votes_needed(n) for n in range(9)], [None, 1, 2, 3, 3, 4, 5, 6, 6])
+
+    def test_the_master_password_rules(self):
+        problem = lambda text, names=(), common=False: owner_rules.password_problem(text, names, lambda *_: common)
+        self.assertIsNone(problem('Quartz!Lemon7&Otter'))
+        for weak in (None, '', 'Aa1!' * 3 + 'Aa1', 'quartz!lemon7&otter', 'QUARTZ!LEMON7&OTTER', 'Quartz!Lemon&Otters',
+                     'Quartz7Lemon7Otters', 'Quartz Lemon7 Otters', 'Quartz!Lemon7&Ott\ner', 'Aa1!' * 51, 12345):
+            self.assertEqual(problem(weak), 'password_weak', weak)
+        self.assertEqual(problem('Quartz!Lemon7&Otter', common=True), 'password_common')
+        for named in ('Sunshine!Marlowe7&x', 'Quartz!M4rl0we7&Otter'):
+            self.assertEqual(problem(named, ['Dana Marlowe']), 'password_common', named)
+
+    def test_the_kept_password_is_a_slow_salted_hash(self):
+        first, second = owner_rules.password_hash(PASSWORD), owner_rules.password_hash(PASSWORD)
+        self.assertNotEqual(first, second)
+        self.assertNotIn(PASSWORD, first)
+        self.assertEqual(first.split('$')[:3], ['65536', '8', '2'])
+        self.assertTrue(owner_rules.password_matches(PASSWORD, first))
+        for wrong in (PASSWORD + ' ', PASSWORD.lower(), '', None, 'x' * 201):
+            self.assertFalse(owner_rules.password_matches(wrong, first))
+        self.assertFalse(owner_rules.password_matches(PASSWORD, None))
+
+    def test_a_recovery_address_is_outside_our_own_domains(self):
+        own = ['example.com', 'mail.example.org']
+        for domain in ('example.com', 'sub.example.com', 'example.org', 'mail.example.org'):
+            self.assertFalse(owner_rules.outside(domain, own), domain)
+        for domain in ('myexample.com', 'example.net'):
+            self.assertTrue(owner_rules.outside(domain, own), domain)
+        for wrong in ('', 'x', 'a@b', 'a@example.com, b@example.com', 'a@example.com\nBcc: b@example.com'):
+            self.assertIsNone(owner_rules.mail_domain(wrong), wrong)
+
+    def test_every_text_is_the_agreed_one_word_for_word(self):
+        self.assertEqual(owner_rules.TEXTS, {
+            'make_password': 'Make your master password. You need it only if you lose your phone. Write it down and keep it in a safe place.',
+            'password_weak': 'Use at least 16 characters, with capital and small letters, a number and a sign.',
+            'password_common': 'This password is easy to guess. Choose another one.',
+            'password_wrong': 'This is not the master password. Nothing was changed.',
+            'password_locked': 'Too many tries. Try again in 1 hour.',
+            'new_phone': 'The owner now uses a new phone. If you did not expect this, call the owner.',
+            'add_mail': "Add a recovery email outside this company's mail. It helps you if you lose your phone and your master password.",
+            'mail_code_sent': 'We sent a code to your recovery email. Enter it here.',
+            'vote': '{name} lost their phone and asks to be the owner again. Call them first to be sure. Approve?',
+            'waiting': 'Your request is accepted. You are the owner again in 24 hours, unless someone stops it.',
+            'asked': 'Someone asks to become the owner again. If this is not right, stop it now.',
+            'stopped': 'The request was stopped. Nothing was changed.',
+            'owner_is_admin': 'You are now the administrator, because the last one left.',
+            'owner_phone_needed': "The owner's phone is not set up yet. Set it up first, then you can leave."})
+        self.assertFalse(set(owner_rules.TEXTS) & set(owner_rules.NO_TEXT_YET))
+        with self.assertRaises(KeyError):
+            owner_rules.text('a_code_nobody_knows')
+
+    def test_every_code_the_modules_use_is_known(self):
+        import re
+        from pathlib import Path
+        folder = Path(owner_rules.__file__).parent
+        everything = ''
+        for name in ('ownership', 'administrators', 'owner_recovery', 'owner_rules'):
+            code = (folder / f'{name}.py').read_text(encoding='utf-8')
+            everything += code if name != 'owner_rules' else code.split('# ---------- the vote')[1]
+            for used in re.findall(r"(?<![.\w])(?:ownership\.)?refuse\('(\w+)'", code) + re.findall(r"rules\.text\('(\w+)'", code) \
+                    + re.findall(r"ownership\.tell\([^\n]*'(\w+)'\)", code):
+                owner_rules.text(used)
+        for code in owner_rules.NO_TEXT_YET:
+            self.assertIn(f"'{code}'", everything, 'a code nothing uses')
+
+
+class TheRecord(OwnerSite):
+    def test_the_stored_text_shows_nothing_and_is_always_as_long(self):
+        self.make_owner()
+        with mock.patch.object(ownership, 'require_app', return_value=OWNER):
+            pass
+        first = self.world.committed['Owner Record']['owner']['sealed']
+        for secret in (OWNER, A, 'sub-', 'password'):
+            self.assertNotIn(secret, first)
+        self.done(OWNER, owner_recovery.set_password, 'Another!Lemon7&Otter')
+        self.assertEqual(len(first), len(self.world.committed['Owner Record']['owner']['sealed']))
+
+    def test_a_row_put_back_emptied_or_written_by_hand_does_not_count(self):
+        before = self.world.committed['Owner Record']['owner']['sealed']
+        self.make_owner()
+        for row in (before, '', 'gAAAAABnonsense', None):
+            self.world.committed['Owner Record']['owner']['sealed'] = row
+            self.world.alerts.clear()
+            state = self.state()
+            self.assertEqual(state['owner']['user'], OWNER, row)
+            self.assertTrue(self.world.alerts, 'and somebody hears of it')
+        self.world.committed['Owner Record'].clear()
+        self.assertEqual(self.state()['owner']['user'], OWNER)
+
+    def test_a_record_that_cannot_be_read_makes_nobody_the_owner_and_still_protects(self):
+        self.make_owner()
+        fake.conf.custom_hr_owners = [{'user': OWNER, 'sub': 'sub-' + OWNER}]
+        self.world.committed['Owner Record']['owner']['sealed'] = 'broken'
+        with sso.registry() as db:
+            db.execute('DELETE FROM owner_record')
+        self.act(OWNER)
+        self.assertFalse(access.is_owner(OWNER))
+        self.assertTrue(ownership.is_owner_account('Owner@X'))
+        self.assertEqual(self.code(administrators.add, PERSON), 'owner_only')
+        self.act(A)
+        self.assertEqual(self.code(ownership.name_owner, PERSON), 'owner_record_unreadable')
+
+    def test_a_refused_step_writes_nothing(self):
+        before = self.world.committed['Owner Record']['owner']['sealed']
+        self.act(A)
+        with self.assertRaises(RuntimeError), ownership.change() as state:
+            state['admins'] = []
+            raise RuntimeError
+        self.world.commit()
+        self.assertEqual(self.world.committed['Owner Record']['owner']['sealed'], before)
+
+    def test_a_site_with_the_config_entry_needs_no_step(self):
+        fake.conf.custom_hr_owners = [{'user': OWNER, 'sub': 'sub-' + OWNER}]
+        self.act(OWNER)
+        self.assertTrue(access.is_owner(OWNER))
+        self.act(A)
+        self.assertFalse(access.is_owner(A))
+        self.assertEqual(self.code(ownership.name_owner, A), 'owner_exists', 'an administrator names nobody over it')
+        # The person of the entry confirms without being named; then the record alone counts.
+        self.done(OWNER, ownership.confirm, PASSWORD)
+        fake.conf.custom_hr_owners = [{'user': A, 'sub': 'sub-' + A}]
+        self.act(A)
+        self.assertFalse(access.is_owner(A))
+        self.act(OWNER)
+        self.assertTrue(access.is_owner(OWNER))
+
+    def test_the_servers_last_resort(self):
+        self.make_owner()
+        fake.conf.custom_hr_owners = [{'user': B, 'sub': 'sub-' + B}]
+        self.act(A)
+        self.assertEqual(self.code(ownership.take_from_server), 'server_only')
+        self.assertEqual(self.code(ownership.accept_on_server), 'server_only')
+        with self.on_server():
+            fake.local.job = object()
+            self.assertEqual(self.code(ownership.take_from_server), 'server_only', 'a background job is no server work')
+            del fake.local.job
+            self.assertEqual(ownership.take_from_server(), [B])
+        self.act(B)
+        self.assertTrue(access.is_owner(B))
+        self.act(OWNER)
+        self.assertFalse(access.is_owner(OWNER))
+
+
+class BecomingTheOwner(OwnerSite):
+    def test_named_once_by_an_administrator_and_confirmed_on_the_own_phone(self):
+        self.act(PERSON)
+        self.assertEqual(self.code(ownership.name_owner, PERSON), 'not_allowed')
+        self.done(A, ownership.name_owner, OWNER)
+        self.act(B)
+        self.assertEqual(self.code(ownership.name_owner, B), 'owner_named_already')
+        self.act(OWNER)
+        self.assertFalse(access.is_owner(OWNER), 'named is not the owner')
+        self.act(B)
+        self.assertEqual(self.code(ownership.confirm, PASSWORD), 'not_named')
+        for claim, app in (('qr', True), ('tablet', True), ('phone', False)):
+            self.act(OWNER, claim, app)
+            self.assertEqual(self.code(ownership.confirm, PASSWORD), 'phone_only', (claim, app))
+        self.act(OWNER)
+        for text, code in ((None, 'password_needed'), ('short', 'password_weak'), ('MyPassword!2026&more', 'password_common')):
+            self.assertEqual(self.code(ownership.confirm, text), code)
+            self.act(OWNER)
+        self.signatures.clear()
+        answer = self.done(OWNER, ownership.confirm, PASSWORD)
+        self.assertEqual((answer['owner'], answer['master_password'], self.signatures), (True, True, [OWNER]))
+        self.assertEqual(self.state()['owner']['sub'], 'sub-' + OWNER)
+        self.act(A)
+        self.assertEqual(self.code(ownership.name_owner, A), 'owner_exists', 'the seat is taken')
+
+    def test_the_owner_is_the_sign_in_not_the_account(self):
+        self.make_owner()
+        self.act(OWNER)
+        self.assertTrue(access.is_owner(OWNER))
+        fake.flags.cloud_oidc_claims = None
+        with mock.patch.object(sso, 'session_subject', return_value='sub-of-somebody-else'):
+            self.assertFalse(access.is_owner(OWNER))
+
+    def test_no_signature_no_step(self):
+        self.done(A, ownership.name_owner, OWNER)
+        self.act(OWNER)
+        with mock.patch.object(presence, 'signed_decisions_on', return_value=False):
+            self.assertEqual(self.code(ownership.confirm, PASSWORD), 'signature_needed')
+        self.act(OWNER)
+        with mock.patch.object(presence, 'require_signed_decision', side_effect=fake.PermissionError('signature_invalid')):
+            self.assertIn('signature_invalid', self.code(ownership.confirm, PASSWORD))
+        self.assertIsNone(self.state()['owner'])
+
+    def test_a_naming_ends_after_a_week_or_is_taken_back(self):
+        self.done(A, ownership.name_owner, OWNER)
+        self.act(PERSON)
+        self.assertEqual(self.code(ownership.withdraw_name), 'not_allowed')
+        self.done(B, ownership.withdraw_name)
+        self.act(OWNER)
+        self.assertEqual(self.code(ownership.confirm, PASSWORD), 'not_named')
+        self.done(A, ownership.name_owner, OWNER)
+        gates.NOW[0] += __import__('datetime').timedelta(days=8)
+        self.act(OWNER)
+        self.assertEqual(self.code(ownership.confirm, PASSWORD), 'not_named')
+
+    def test_only_the_owner_passes_it_on_and_the_next_one_confirms(self):
+        self.make_owner()
+        for user in (A, PERSON):
+            self.act(user)
+            self.assertEqual(self.code(ownership.pass_on, user), 'owner_only')
+        self.act(OWNER)
+        self.assertEqual(self.code(ownership.pass_on, OWNER), 'own_request')
+        self.done(OWNER, ownership.pass_on, PERSON)
+        self.act(OWNER)
+        self.assertTrue(access.is_owner(OWNER), 'until the next one confirmed')
+        self.done(PERSON, ownership.confirm, 'Another!Lemon7&Otter')
+        self.act(OWNER)
+        self.assertFalse(access.is_owner(OWNER))
+        self.act(PERSON)
+        self.assertTrue(access.is_owner(PERSON))
+        kept = self.state()['private']
+        self.assertTrue(owner_rules.password_matches('Another!Lemon7&Otter', kept['password']))
+        self.assertNotIn('mail', kept, "nothing of the earlier owner's recovery is left")
+
+    def test_only_the_owner_hears_of_the_master_password(self):
+        self.make_owner()
+        self.act(A)
+        self.assertNotIn('password', json.dumps([ownership.view(), administrators.people()]))
+        self.assertNotIn('password', json.dumps([self.world.notices, self.world.logs]))
+        self.act(OWNER)
+        self.assertTrue(ownership.view()['master_password'])
+
+
+class Administrators(OwnerSite):
+    def test_only_the_owner_adds_and_removes(self):
+        self.make_owner()
+        for user in (A, PERSON):
+            self.act(user)
+            self.assertEqual(self.code(administrators.add, PERSON), 'owner_only')
+            self.act(user)
+            self.assertEqual(self.code(administrators.remove, B), 'owner_only')
+        self.assertEqual(self.done(OWNER, administrators.add, PERSON)['code'], 'done')
+        self.assertIn('System Manager', self.roles(PERSON))
+        self.assertIn(PERSON, self.state()['admins'])
+        self.act(OWNER)
+        self.assertEqual(self.code(administrators.add, PERSON), 'already_admin')
+        self.done(OWNER, administrators.remove, PERSON)
+        self.assertEqual((self.roles(PERSON), PERSON in self.state()['admins']), (['Employee'], False))
+
+    def test_the_last_one_leaving_makes_the_owner_the_administrator_at_once(self):
+        self.make_owner()
+        for user in (C, B):
+            self.assertFalse(self.done(user, administrators.leave)['owner_is_administrator'])
+        self.enrolled.discard(OWNER)
+        self.act(A)
+        self.assertEqual(self.code(administrators.leave), 'owner_phone_needed')
+        self.assertEqual(self.roles(A), ['System Manager'])
+        self.enrolled.add(OWNER)
+        self.assertTrue(self.done(A, administrators.leave)['owner_is_administrator'])
+        self.assertEqual((self.roles(A), self.roles(OWNER), self.state()['admins']), ([], ['Employee', 'System Manager'], [OWNER]))
+        self.assertIn((OWNER, 'You are now the administrator, because the last one left.'), self.world.notices)
+        self.act(OWNER)
+        self.assertEqual(self.code(administrators.leave), 'last_admin')
+
+    def test_without_an_owner_the_last_one_cannot_leave(self):
+        for user in (C, B):
+            self.act(user)
+            administrators.leave()
+            self.world.commit()
+        self.act(A)
+        self.assertEqual(self.code(administrators.leave), 'no_owner')
+
+    def test_one_without_a_phone_or_paused_or_switched_off_is_nobody_to_stay(self):
+        self.make_owner()
+        self.enrolled.discard(B)
+        self.done(A, administrators.pause, C, 'taken over by somebody')
+        self.assertTrue(self.done(A, administrators.leave)['owner_is_administrator'])
+
+    def test_a_sign_in_service_that_cannot_be_read_stops_the_leaving(self):
+        self.make_owner()
+        self.act(A)
+        with mock.patch.object(signin_service, 'phone_public_key', side_effect=signin_service.Unavailable('down')):
+            self.assertEqual(self.code(administrators.leave), 'signin_service_error')
+        self.assertEqual(self.roles(A), ['System Manager'])
+
+    def test_the_roles_and_the_record_are_compared_every_hour(self):
+        self.make_owner()
+        self.world.committed['User'][PERSON]['roles'].append('System Manager')   # written straight to the table
+        self.act(PERSON)
+        self.assertEqual(self.code(administrators.check_request), 'admin_not_confirmed')
+        self.assertEqual(self.code(administrators.require_admin), 'not_allowed')
+        self.world.rollback()
+        self.assertEqual(administrators.check(), [PERSON])
+        self.assertIn((OWNER, 'notice_tampering'), self.world.notices)
+
+
+class AtTheSameMoment(OwnerSite):
+    """Threads with a transaction each, over one row lock. The stand-in database keeps InnoDB's two rules (a snapshot
+    per transaction, the newest row for a locking read); a real MariaDB is not part of these tests."""
+
+    def together(self, *steps):
+        """Run each (user, call, args) in its own thread; all have read what they need before one gets the lock."""
+        answers, sessions = {}, gates.Bag
+        waiting = threading.Barrier(len(steps))
+        self.world.at_lock = lambda: waiting.wait(5) if not getattr(self.world.local, 'met', False) and not setattr(
+            self.world.local, 'met', True) else None
+        real_session, sessions = fake.session, threading.local()
+
+        class Session:
+            def __getattr__(self, name):
+                return getattr(sessions, name)
+
+        fake.session = Session()
+        self.addCleanup(setattr, fake, 'session', real_session)
+        making = threading.Lock()
+
+        def run(user, call, args):
+            sessions.user, sessions.sid = user, f'phone-{user}'
+            with making:   # signed in one after the other; only the calls run together
+                self.sign_in_thread(user)
+            fake.local.app = gates._Row(device='phone')
+            try:
+                self.world.rows('User')   # its snapshot, before the other one commits
+                ownership.read()
+                answers[user] = call(*args)['code']
+                self.world.commit()
+            except Exception as error:  # noqa: BLE001
+                answers[user] = fake.local.response.get('code') or repr(error)
+                self.world.rollback()
+        threads = [threading.Thread(target=run, args=step) for step in steps]
+        [t.start() for t in threads]
+        [t.join(20) for t in threads]
+        self.world.at_lock = lambda: None
+        self.assertEqual(len(answers), len(steps), 'nobody hangs')
+        return answers
+
+    def sign_in_thread(self, user):
+        fake.local.request = types.SimpleNamespace(path='/api/method/x', method='POST', cookies=types.SimpleNamespace(
+            get=lambda k, d='': ''))
+
+    def setUp(self):
+        super().setUp()
+        self.make_owner()
+        self.world.rollback()
+        for patch in (mock.patch.object(presence, 'request_device', return_value='phone'),
+                      mock.patch.object(presence, 'guard', side_effect=lambda *a, **k: None),
+                      mock.patch.object(sso, 'session_subject', side_effect=lambda: 'sub-' + fake.session.user)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_the_last_two_leaving_together_leave_the_owner(self):
+        self.done(C, administrators.leave)
+        self.world.rollback()
+        answers = self.together((A, administrators.leave, ()), (B, administrators.leave, ()))
+        self.assertEqual(set(answers.values()), {'done'}, answers)
+        self.assertEqual(self.state()['admins'], [OWNER])
+        self.assertEqual((self.roles(A), self.roles(B), self.roles(OWNER)), ([], [], ['Employee', 'System Manager']))
+
+    def test_two_who_pause_each_other_the_first_one_wins(self):
+        answers = self.together((A, administrators.pause, (B, 'taken over by somebody')),
+                                (B, administrators.pause, (A, 'taken over by somebody')))
+        self.assertEqual(sorted(answers.values()), ['admin_paused', 'done'], answers)
+        self.assertEqual(len(self.state()['paused']), 1)
+
+    def test_one_leaves_while_the_owner_removes_the_other(self):
+        self.done(C, administrators.leave)
+        self.world.rollback()
+        self.together((A, administrators.leave, ()), (OWNER, administrators.remove, (B,)))
+        self.assertEqual(self.state()['admins'], [OWNER])
+
+
+class ThePause(OwnerSite):
+    def setUp(self):
+        super().setUp()
+        self.make_owner()
+
+    def pause(self, by=A, whom=B):
+        return self.done(by, administrators.pause, whom, 'taken over by somebody')
+
+    def test_it_ends_everything_the_paused_one_has(self):
+        self.world.committed['User'][B]['api_key'] = 'k'
+        self.act(B)
+        self.world.rollback()
+        answer = self.pause()
+        self.assertEqual((answer['code'], answer['paused']), ('done', True), answer)
+        self.assertEqual({k: v['outcome'] for k, v in answer['steps'].items()},
+                         {'face_phones': 'nothing_to_do', 'phone_key': 'done', 'sessions': 'done', 'api_key': 'done'})
+        self.assertIn(('suspend', B), self.calls)
+        self.assertIn(('end_other', B), self.calls)
+        self.assertIn(B, gates.CLEARED)
+        self.assertIsNone(self.world.committed['User'][B]['api_key'])
+        self.assertIn((OWNER, 'notice_admin_paused'), self.world.notices, 'the owner is told at once')
+        self.act(B)   # even with a session that somehow lived on, or a new one
+        self.assertEqual(self.code(administrators.check_request), 'admin_paused')
+        self.assertEqual(self.code(administrators.refuse_login, types.SimpleNamespace(user=B)), 'admin_paused')
+
+    def test_never_the_owner_oneself_a_stranger_or_twice(self):
+        self.act(A)
+        for whom, code in ((OWNER, 'owner_only'), ('OWNER@X', 'owner_only'), (A, 'own_request'), (PERSON, 'not_admin')):
+            self.assertEqual(self.code(administrators.pause, whom, 'taken over by somebody'), code, whom)
+            self.act(A)
+        self.assertEqual(self.code(administrators.pause, B, 'no'), 'reason_needed')
+        self.pause()
+        self.act(C)
+        self.assertEqual(self.code(administrators.pause, B, 'taken over by somebody'), 'already_paused')
+        self.act(PERSON)
+        self.assertEqual(self.code(administrators.pause, A, 'taken over by somebody'), 'not_allowed')
+
+    def test_not_even_when_the_owner_is_an_administrator_too(self):
+        self.done(OWNER, administrators.add, OWNER)
+        self.act(A)
+        self.assertEqual(self.code(administrators.pause, OWNER, 'taken over by somebody'), 'owner_only')
+
+    def test_the_paused_one_pauses_nobody_and_does_not_leave_the_seat(self):
+        self.pause()
+        self.act(B)
+        self.assertEqual(self.code(administrators.pause, A, 'taken over by somebody'), 'admin_paused')
+        self.act(B)
+        self.assertEqual(self.code(administrators.leave), 'not_allowed')
+
+    def test_only_the_owner_lifts_it_by_any_way(self):
+        self.pause()
+        for user in (A, C, B):
+            self.act(user)
+            self.assertEqual(self.code(administrators.lift, B), 'owner_only')
+        fake.db.incidents = {}
+        self.assertTrue(administrators.paused(B))
+        self.assertEqual(self.done(OWNER, administrators.lift, B)['code'], 'done')
+        self.assertIn(('lift', B), self.calls)
+        self.act(B)
+        administrators.check_request()
+
+    def test_a_failing_step_never_undoes_the_pause(self):
+        with mock.patch.object(signin_service, 'suspend_key', side_effect=signin_service.Unavailable('down')):
+            self.assertEqual(self.pause()['code'], 'partly')
+        self.assertIn(B, self.state()['paused'])
+        self.act(B)
+        self.assertEqual(self.code(administrators.check_request), 'admin_paused')
+
+    def test_removed_while_paused_stays_shut_out_until_the_owner_lifts(self):
+        self.pause()
+        self.done(OWNER, administrators.remove, B)
+        self.act(B)
+        self.assertEqual(self.code(administrators.check_request), 'admin_paused')
+        self.act(OWNER)
+        self.assertEqual(self.code(administrators.add, B), 'already_paused')
+
+    def test_the_older_block_call_is_the_pause(self):
+        self.act(A)
+        answer = admin_tools.block_person(B, 'taken over by somebody')
+        self.world.commit()
+        self.assertTrue(answer['paused'])
+        self.act(A)
+        self.assertEqual(self.code(admin_tools.block_person, OWNER, 'taken over by somebody'), 'owner_only')
+
+
+class WaysRound(OwnerSite):
+    """Each one through the hook that owner_hooks.py registers, as an administrator (and the owner) on a screen."""
+
+    def setUp(self):
+        super().setUp()
+        self.make_owner()
+
+    def refused(self, code, doctype, events, doc, users=(A, OWNER), **more):
+        for user in users:
+            for event in events:
+                self.act(user, 'qr', app=False)
+                self.assertEqual(self.code(self.world.event, doctype, event, doc, **more), code, (user, doctype, event))
+
+    def account(self, name=PERSON, **changes):
+        doc = Account(self.world, name)
+        for field, value in changes.items():
+            doc.set(field, value)
+        return doc
+
+    def test_the_user_form_import_rest_and_bulk_update(self):
+        roles = lambda *names: [Row(role=n) for n in names]
+        for user in (A, OWNER, 'Administrator'):
+            for power in ('System Manager', 'Administrator', 'Script Manager', 'User Maker'):
+                self.act(user, 'qr')
+                doc = self.account(roles=roles('Employee', power))
+                self.assertEqual(self.code(doc.save), 'owner_phone_only', (user, power))
+            self.act(user, 'qr')
+            self.assertEqual(self.code(self.account(B, roles=[]).save), 'owner_phone_only', 'taking it is the same')
+        self.act(A, 'qr')
+        self.assertEqual(self.code(self.account(A, roles=[]).save), 'leave_on_phone_only')
+        new = Account(self.world, 'new@x', {'enabled': 1, 'roles': ['System Manager']})
+        self.act(A, 'qr')
+        self.assertEqual(self.code(new.save), 'owner_phone_only', 'a new account made with it')
+        self.act(A, 'qr')
+        self.account(roles=roles('Employee', 'HR User')).save()   # everything else works as before
+
+    def test_a_background_job_and_a_scheduled_one_are_held_too(self):
+        self.act(A, 'qr')
+        fake.local.request, fake.local.job = None, object()
+        self.assertEqual(self.code(self.account(roles=[Row(role='System Manager')]).save), 'owner_phone_only')
+        del fake.local.job
+
+    def test_another_administrators_the_owners_and_the_built_in_account_are_left_alone(self):
+        self.world.committed['User']['Administrator'] = {'enabled': 1, 'roles': [], 'email': 'admin'}
+        for whom in (B, OWNER, 'Administrator'):
+            for change in ({'enabled': 0}, {'email': 'x@x'}, {'new_password': 'x'}, {'api_key': 'x'}, {'api_secret': 'x'},
+                           {'user_type': 'Website User'}, {'module_profile': 'None'}, {'restrict_ip': '192.0.2.1'},
+                           {'roles': [Row(role=r) for r in self.world.committed['User'][whom]['roles'] + ['HR User']]},
+                           {'block_modules': [Row(module='Setup')]}, {'social_logins': [Row(provider='authentik', userid='x')]}):
+                self.act(A, 'qr')
+                self.assertEqual(self.code(self.account(whom, **change).save), 'administrator_protected', (whom, change))
+            for event in ('on_trash', 'before_rename'):
+                self.act(A, 'qr')
+                self.assertEqual(self.code(self.world.event, 'User', event, self.account(whom)), 'administrator_protected')
+        self.act(A, 'qr')
+        self.account(B, full_name='Bina New').save()
+
+    def test_nobody_is_merged_or_renamed_into_an_administrator(self):
+        self.act(A, 'qr')
+        self.assertEqual(self.code(self.world.event, 'User', 'before_rename', self.account(), old=PERSON, new=B, merge=True),
+                         'administrator_protected')
+
+    def test_an_administrator_does_not_switch_themselves_off_around_the_leaving(self):
+        self.act(A, 'qr')
+        self.assertEqual(self.code(self.account(A, enabled=0).save), 'administrator_protected')
+
+    def test_rows_written_on_their_own(self):
+        for role, code in (('System Manager', 'owner_phone_only'), ('User Maker', 'owner_phone_only')):
+            for parenttype in ('User', 'Role Profile'):
+                self.refused(code, 'Has Role', ('before_insert', 'validate', 'on_trash'),
+                             Row(role=role, parenttype=parenttype, parent=PERSON))
+        self.refused('administrator_protected', 'Has Role', ('before_insert',), Row(role='HR User', parenttype='User', parent=B))
+        self.world.profiles['Boss'] = ['System Manager']
+        self.refused('owner_phone_only', 'User Role Profile', ('before_insert', 'validate'), Row(role_profile='Boss', parent=PERSON))
+        self.refused('administrator_protected', 'User Role Profile', ('on_trash',), Row(role_profile='Boss', parent=B))
+        for doctype in ('User Social Login', 'Block Module', 'User Email'):
+            self.refused('administrator_protected', doctype, ('before_insert', 'validate', 'on_trash'),
+                         Row(parent=B, parenttype='User'))
+
+    def test_role_profiles_and_roles(self):
+        self.world.profiles.update(Boss=['System Manager'], Clerk=['HR User'])
+        boss = Row(name='Boss', roles=[Row(role='System Manager')], is_new=lambda: False)
+        self.refused('server_only', 'Role Profile', ('validate', 'before_rename', 'on_trash'), boss)
+        clerk = Row(name='Clerk', roles=[Row(role='HR User'), Row(role='Script Manager')], is_new=lambda: False)
+        self.refused('server_only', 'Role Profile', ('validate',), clerk)
+        self.refused('server_only', 'Role Profile', ('before_rename',), Row(name='Clerk', roles=[], is_new=lambda: False),
+                     old='Clerk', new='Boss', merge=True)
+        self.act(A, 'qr')
+        self.assertEqual(self.code(self.account(role_profiles=[Row(role_profile='Boss')]).save), 'owner_phone_only',
+                         'an account given such a profile')
+        for role in ('System Manager', 'User Maker'):
+            self.refused('server_only', 'Role', ('validate', 'before_rename', 'on_trash'), Row(name=role))
+        self.refused('server_only', 'Role', ('before_rename',), Row(name='HR User'), old='HR User', new='System Manager')
+        self.act(A, 'qr')
+        self.world.event('Role', 'validate', Row(name='HR User'))
+
+    def test_permissions_shares_and_record_types(self):
+        for doctype in ('User', 'Has Role', 'Role', 'Owner Record', 'Field Face Enrolment', 'OAuth Client'):
+            self.refused('server_only', 'Custom DocPerm', ('validate', 'on_trash'), Row(parent=doctype, role='HR User'))
+            self.refused('server_only', 'DocType', ('validate', 'before_rename', 'on_trash'), Row(name=doctype))
+            self.refused('server_only', 'DocShare', ('validate',), Row(share_doctype=doctype, write=1))
+        self.act(A, 'qr')
+        self.world.event('Custom DocPerm', 'validate', Row(parent='ToDo', role='HR User'))
+        self.world.event('DocShare', 'validate', Row(share_doctype='User', read=1))
+
+    def test_code_sign_ins_and_packages(self):
+        for doctype in ('Server Script', 'Package Import', 'Social Login Key', 'LDAP Settings'):
+            self.refused('server_only', doctype, ('validate', 'before_rename', 'on_trash'), Row(name='x'))
+        with mock.patch('erpnext_drive_integrations.portal.mobile.clients', return_value={'app-client'}):
+            self.refused('server_only', 'OAuth Client', ('validate', 'on_trash'), Row(name='app-client'))
+        self.act(A, 'qr')
+        with mock.patch.dict('sys.modules', self.console()):
+            self.assertEqual(self.code(administrators.console_execute, json.dumps({'type': 'Python', 'console': 'x'})), 'server_only')
+            self.assertEqual(self.code(administrators.console_execute, json.dumps({'console': 'x'})), 'server_only')
+            self.act(A, 'qr')
+            self.assertEqual(administrators.console_execute(json.dumps({'type': 'SQL'})), 'ran')
+
+    def console(self):
+        module = types.ModuleType('system_console')
+        module.execute_code = lambda doc: 'ran'
+        package = types.ModuleType('frappe.desk.doctype.system_console')
+        package.system_console = module
+        fake.parse_json = json.loads
+        return {'frappe.desk': types.ModuleType('frappe.desk'), 'frappe.desk.doctype': types.ModuleType('frappe.desk.doctype'),
+                'frappe.desk.doctype.system_console': package, 'frappe.desk.doctype.system_console.system_console': module}
+
+    def test_user_permissions_and_other_peoples_sign_ins(self):
+        self.refused('administrator_protected', 'User Permission', ('validate', 'on_trash'), Row(user=B, allow='Branch'), users=(A,))
+        self.act(A, 'qr')
+        for whom in (B, OWNER, 'Administrator'):
+            self.assertEqual(self.code(administrators.refuse_login, types.SimpleNamespace(user=whom)), 'administrator_protected')
+            self.act(A, 'qr')
+        administrators.refuse_login(types.SimpleNamespace(user=PERSON))
+        administrators.refuse_login(types.SimpleNamespace(user=A))
+
+    def test_the_site_config_among_the_backups_never_leaves_by_the_web(self):
+        for path in ('/backups/20261225-site_config_backup.json', '/BACKUPS/x-Site_Config_backup-enc.json'):
+            fake.local.request = types.SimpleNamespace(path=path)
+            self.assertEqual(self.code(administrators.refuse_config_download), 'server_only')
+        fake.local.request = types.SimpleNamespace(path='/backups/20261225-database.sql.gz')
+        administrators.refuse_config_download()
+
+    def test_the_server_itself_can_still_repair(self):
+        with self.on_server():
+            self.world.rollback()
+            self.account(roles=[Row(role='System Manager')]).save()
+            self.world.commit()
+        self.assertIn(PERSON, self.state()['admins'], 'and the record follows')
+
+    def test_the_owners_face_and_employee_record(self):
+        face = {'templates': 'locked:[1]', 'model_id': 'm'}
+        self.world.committed['Field Face Enrolment'][f'EMP-{OWNER}'] = dict(face, employee=f'EMP-{OWNER}')
+        row = lambda **more: Row(dict({'employee': f'EMP-{OWNER}'}, **{**face, **more}))
+        self.act(A)
+        self.world.event('Field Face Enrolment', 'validate', row())    # nothing of the face changes
+        for event, doc in (('validate', row(templates='locked:[2]')), ('validate', row(templates=None)), ('on_trash', row())):
+            self.act(A)
+            self.assertEqual(self.code(self.world.event, 'Field Face Enrolment', event, doc), 'face_owner_only')
+        # A new face waits; the owner accepts exactly that one; then the project manager's confirmation goes through.
+        self.world.committed['Field Face Enrolment'][f'EMP-{OWNER}'].update(pending_templates='locked:[3]', pending_model_id='m')
+        self.assertTrue(self.done(OWNER, owner_recovery.accept_face)['waiting'])
+        self.act(A)
+        self.assertEqual(self.code(self.world.event, 'Field Face Enrolment', 'validate', row(templates='locked:[2]')), 'face_owner_only')
+        self.act(A)
+        self.world.event('Field Face Enrolment', 'validate', row(templates='locked:[3]'))
+        self.world.commit()
+        self.world.committed['Field Face Enrolment'][f'EMP-{OWNER}'].update(templates='locked:[3]')
+        self.assertTrue(owner_recovery.face_ready(self.state()))
+        employee = lambda **now: Row(dict({'name': f'EMP-{OWNER}', 'user_id': OWNER, 'status': 'Active'}, **now),
+                                     is_new=lambda: False, get_doc_before_save=lambda: Row(user_id=OWNER, status='Active'))
+        for doc in (employee(status='Left'), employee(user_id=PERSON), employee(user_id=None)):
+            self.act(A, 'qr')
+            self.assertEqual(self.code(self.world.event, 'Employee', 'validate', doc), 'owner_only')
+        self.act(A, 'qr')
+        self.assertEqual(self.code(self.world.event, 'Employee', 'on_trash', employee()), 'owner_only')
+        self.act(A, 'qr')
+        self.assertEqual(self.code(self.world.event, 'Employee', 'validate', Row(name='EMP-NEW', user_id=OWNER, is_new=lambda: True)),
+                         'owner_only', 'a second record on the owner')
+        self.act(A, 'qr')
+        self.world.event('Employee', 'validate', employee(cell_number='1'))
+
+
+class Wiring(unittest.TestCase):
+    def test_every_registered_handler_exists_and_loads_always(self):
+        import importlib
+        from pathlib import Path
+        paths = [p for events in owner_hooks.doc_events.values() for p in events.values()]
+        paths += owner_hooks.auth_hooks + owner_hooks.before_request + owner_hooks.on_login + owner_hooks.after_install
+        paths += owner_hooks.scheduler_events['hourly'] + list(owner_hooks.override_whitelisted_methods.values())
+        for path in paths:
+            module, name = path.rsplit('.', 1)
+            self.assertTrue(callable(getattr(importlib.import_module(module), name)), path)
+        hooks = Path(owner_hooks.__file__).resolve().parents[1].joinpath('hooks.py').read_text(encoding='utf-8')
+        always = hooks.split('_ALWAYS = {', 1)[1].split('}', 1)[0]
+        self.assertIn('"owner": "erpnext_drive_integrations.custom_hr.owner_hooks"', always)
+
+    def test_the_real_hooks_file_registers_them_with_every_feature_off(self):
+        import runpy
+        import sys
+        from pathlib import Path
+        with mock.patch.dict(sys.modules):
+            hooks = runpy.run_path(str(Path(owner_hooks.__file__).resolve().parents[1] / 'hooks.py'))
+        registered = hooks['doc_events']['User']['validate']
+        self.assertIn('erpnext_drive_integrations.custom_hr.administrators.guard_user',
+                      registered if isinstance(registered, list) else [registered])
+        self.assertEqual(hooks['auth_hooks'][-1], 'erpnext_drive_integrations.custom_hr.administrators.check_request')
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -395,10 +395,9 @@ def confirm_mail(code):
     with ownership.change() as state:
         address = (state['private'].get('code') or {}).get('address')
         problem = _code_problem(state['private'], 'confirm', code)
-        if not problem:
-            state['private']['mail'] = address
-    if problem:
-        _counted(problem)
+        if problem:   # not counted: each try is signed by the owner's own fingerprint, and the code lives 15 minutes
+            refuse(problem, frappe.ValidationError)
+        state['private']['mail'] = address
     ownership.record('the owner confirmed their recovery address')
     return {'code': 'done'}
 
@@ -532,7 +531,7 @@ def stop():
         if doc is None or doc.state not in (signup_rules.FACE_NEEDED, signup_rules.FACE_MATCHED, signup_rules.APPROVED):
             refuse('nothing_to_stop', frappe.ValidationError)
         if doc.state == signup_rules.APPROVED and not signup.remove_invitation(doc):
-            refuse('signin_service_error', frappe.ValidationError)
+            signup.refuse('The sign-in service could not be used.', 'signin_service_error')
         doc.refused_in_state, doc.refusal_reason = doc.state, 'Stopped'
         doc.state, doc.refused_by, doc.refused_at = signup_rules.REFUSED, user, frappe.utils.now_datetime()
         signup.save(doc)
