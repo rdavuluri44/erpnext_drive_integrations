@@ -63,6 +63,19 @@ std::string Kind(const Config& config, std::string_view address);
 // Files only from our own sites, or made by a page of theirs.
 bool MayDownload(const Config& config, std::string_view address);
 
+// A link to one of our own sites opens in the running Desk (CONTRACT.md 10). `site` is empty for the Desk's own origin, else
+// the origin of the other site; `path` is the rest of the address, and empty when it is the Desk's page itself.
+struct Link { std::string site, path; };
+// Nothing for an address that is not ours or that the Desk has no place for: a file, a print, the sign-in.
+std::optional<Link> LinkOf(const Config& config, std::string_view address);
+// The steps of signing in and out: only these take the place of the running Desk.
+bool LeavesDesk(const Config& config, std::string_view address);
+// A link that a person clicks and that opens in the running Desk instead. `from`: the address of the app's frame it would
+// lead away, nothing when it would take the Desk's own place.
+bool TakenLink(const Config& config, const std::string& address, std::optional<std::string> from);
+// What came for a page's new window is kept as a file, or is a page and has no place.
+bool IsFile(std::string_view type, std::string_view disposition);
+
 // One click or key opens at most one address outside. The engine itself only says that there was a click or a key in the
 // last 5 seconds, so a page's script could open one address after the other in that time.
 class OutsideRule {
@@ -79,20 +92,20 @@ class OutsideRule {
 enum class KeyAction {
   kDefault,   // the page gets it, then the engine may act on it (copy, print, find, zoom, reload)
   kPageOnly,  // the page gets it and the engine never does
-  kDesk,      // the Desk's page gets it, whichever frame has the keyboard
-  kHome,      // the Desk's own Home
-  kAway,      // puts the window away
+  kDesk,      // the Desk gets the event `key` (DeskWord), whichever frame has the keyboard
+  kNothing,   // nobody gets it
 };
 struct Key {
   int code = 0;  // Windows' key number
   bool ctrl = false, alt = false, shift = false;
+  int scan = 0;  // the place on the keyboard
 };
 KeyAction Route(const Key& key);
+// "app-next", "app-previous", "tab-next", "tab-previous", "commands" or "home"; empty: not one of the Desk's.
+std::string_view DeskWord(const Key& key);
 // What a web page expects for a key that is passed on: key and code.
 struct KeyNames { std::string key, code; };
 KeyNames NamesOf(const Key& key);
-// The script that gives the Desk's page a key.
-std::string DeskKeyScript(const Key& key, bool down);
 
 // ---- the proxy to the node -----------------------------------------------------------------------------------------
 
@@ -151,7 +164,7 @@ int RestartPause(int failures);
 
 struct Line { std::string title, detail; };
 struct Call {
-  enum What { kBad, kHello, kNotify, kUnsaved, kKeepOffline, kSignedOut, kRestart, kAct } what = kBad;
+  enum What { kBad, kHello, kNotify, kUnsaved, kKeepOffline, kSignedOut, kRestart, kLock, kAct } what = kBad;
   std::string text;                  // kNotify: the kind; kAct: the action
   std::string id;                    // kAct on support's question: the question the page showed
   int count = 0;
@@ -236,6 +249,8 @@ class PauseWait {
  public:
   bool Waits(bool pause, bool open, uint64_t now, uint64_t seconds = kPauseWaitSeconds);      // milliseconds
   bool Over(uint64_t now, uint64_t seconds = kPauseWaitSeconds) const { return since_ && now - *since_ >= seconds * 1000; }
+  // Whole seconds until it is over.
+  uint64_t Left(uint64_t now, uint64_t seconds = kPauseWaitSeconds) const { return !since_ ? seconds : Over(now, seconds) ? 0 : seconds - (now - *since_) / 1000; }
 
  private:
   std::optional<uint64_t> since_;

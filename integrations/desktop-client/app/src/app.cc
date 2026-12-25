@@ -76,6 +76,7 @@ void App::MakeWindow(bool put_away) {
   for (UINT id : {SC_MOVE, SC_SIZE, SC_MAXIMIZE}) DeleteMenu(menu, id, MF_BYCOMMAND);
   // Its text is what a screen reader says; we draw an x. Not BS_OWNERDRAW: Windows tells screen readers that is no button.
   close_ = CreateWindowExW(0, L"BUTTON", L"Close", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON, 0, 0, 10, 10, window_, reinterpret_cast<HMENU>(UINT_PTR(kCloseId)), instance_, nullptr);
+  SetWindowSubclass(close_, OtherProc, 1, 0);
   Layout();
   ShowWindow(window_, put_away ? SW_SHOWMINNOACTIVE : SW_SHOWNORMAL);
   if (!put_away) SetForegroundWindow(window_);
@@ -135,7 +136,31 @@ LRESULT CALLBACK App::MainProc(HWND h, UINT m, WPARAM w, LPARAM l) {
   return g_app->OnMain(m, w, l);
 }
 
+LRESULT CALLBACK App::OtherProc(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR ours) {
+  if (m == WM_NCDESTROY) RemoveWindowSubclass(h, OtherProc, 1);
+  else if (g_app && g_app->TookKey(h, m, w, l, ours)) return 0;
+  return DefSubclassProc(h, m, w, l);
+}
+
+bool App::TookKey(HWND window, UINT m, WPARAM w, LPARAM l, bool ours) {
+  if (m == WM_SYSCOMMAND) return (w & 0xFFF0) == SC_KEYMENU;      // the window's menu
+  if (m == WM_SYSCHAR) return w == VK_SPACE;
+  if ((m == WM_KEYUP || m == WM_SYSKEYUP) && w == taken_) { taken_ = 0; return true; }
+  if (m != WM_KEYDOWN && m != WM_SYSKEYDOWN) return false;
+  Key key{int(w), GetKeyState(VK_CONTROL) < 0, GetKeyState(VK_MENU) < 0, GetKeyState(VK_SHIFT) < 0, int(l >> 16 & 0xFF)};
+  auto action = Route(key);
+  if (action != KeyAction::kDesk && action != KeyAction::kNothing) return false;
+  taken_ = w;
+  MSG sign;      // Windows has already put the key's character in line
+  PeekMessageW(&sign, window, WM_CHAR, WM_DEADCHAR, PM_REMOVE);
+  PeekMessageW(&sign, window, WM_SYSCHAR, WM_SYSDEADCHAR, PM_REMOVE);
+  // Held down it goes on through the apps or tabs; the command box and Home come once.
+  if (auto word = DeskWord(key); action == KeyAction::kDesk && ours && (!(l & (1 << 30)) || (word != "commands" && word != "home"))) DeskKey(key);
+  return true;
+}
+
 LRESULT App::OnMain(UINT m, WPARAM w, LPARAM l) {
+  if (TookKey(window_, m, w, l, false)) return 0;
   if (m == taskbar_created_ && m) { tray_ = false; Tray(away_); return 0; }
   switch (m) {
     case WM_COMMAND:
@@ -150,9 +175,20 @@ LRESULT App::OnMain(UINT m, WPARAM w, LPARAM l) {
     case WM_DISPLAYCHANGE:
     case WM_DPICHANGED: FitMonitor(MonitorFromWindow(window_, MONITOR_DEFAULTTONEAREST)); Layout(); return 0;
     case WM_ACTIVATE:
-      if (LOWORD(w) == WA_INACTIVE && ctrl_tab_) { ctrl_tab_ = false; RunOnDesk(DeskKeyScript({VK_CONTROL}, false)); }
+      // Another window of the engine's takes the keyboard: our keys do nothing there.
+      if (HWND other = reinterpret_cast<HWND>(l); LOWORD(w) == WA_INACTIVE && other && GetWindowThreadProcessId(other, nullptr) == GetCurrentThreadId()) {
+        wchar_t kind[20]{};
+        GetClassNameW(other, kind, ARRAYSIZE(kind));
+        if (std::wstring_view(kind).starts_with(L"Chrome_WidgetWin")) SetWindowSubclass(other, OtherProc, 1, 0);
+      }
       break;
     case WM_SETFOCUS: Focus(); return 0;
+    // Asked on our own thread only by the engine's picker for screens and windows, which leaves windows without a title
+    // out. Ours has to be left out: the picker's second thread takes its picture through this thread, and at "Share" this
+    // one waits for that one to end, so both could wait for ever. Everybody else asks from elsewhere and gets the title.
+    case WM_GETTEXTLENGTH:
+      if (!InSendMessage()) return 0;
+      break;
     case WM_NOTIFY: {
       auto n = reinterpret_cast<NMCUSTOMDRAW*>(l);
       if (n->hdr.hwndFrom != close_ || n->hdr.code != NM_CUSTOMDRAW || n->dwDrawStage != CDDS_PREPAINT) break;
@@ -192,13 +228,11 @@ LRESULT CALLBACK App::ViewProc(HWND h, UINT m, WPARAM w, LPARAM l) {
       if (v->browser) v->browser->GetHost()->SetFocus(true);
       return 0;
     case WM_PARENTNOTIFY:   // Windows tells of every click in the engine's windows inside ours
-      if (v->role != View::kPage && v->role != View::kBar)
+      if (v->role == View::kDesk)
         for (int click : {WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_RBUTTONDOWN, WM_XBUTTONDOWN, WM_POINTERDOWN}) if (LOWORD(w) == click) g_app->Act();
       break;
     case WM_CLOSE:
-      if (v->above) { g_app->PutAway(); return 0; }
-      // A window a page opened; the page may still ask about unsaved work
-      if (v->browser) v->browser->GetHost()->CloseBrowser(false);
+      if (v->above) g_app->PutAway();
       return 0;
   }
   return DefWindowProcW(h, m, w, l);
@@ -341,10 +375,8 @@ std::shared_ptr<View> App::MakeView(View::Role role, bool above) {
   v->above = above;
   // Before the window exists, so that its first messages find it.
   all_.push_back(v);
-  if (role != View::kPopup) {
-    v->host = CreateWindowExW(above ? WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE : 0, kViewClass, L"", (above ? WS_POPUP : WS_CHILD) | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
-                              0, 0, 10, 10, window_, nullptr, instance_, nullptr);
-  }
+  v->host = CreateWindowExW(above ? WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE : 0, kViewClass, L"", (above ? WS_POPUP : WS_CHILD) | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
+                            0, 0, 10, 10, window_, nullptr, instance_, nullptr);
   return v;
 }
 
@@ -362,11 +394,17 @@ void App::Browse(View& view, const std::string& address) {
   info.ex_style = WS_EX_NOACTIVATE;     // it would take the keyboard, even while we are put away; Created gives it when it is due
   CefBrowserSettings settings;
   settings.chrome_status_bubble = STATE_DISABLED;
-  auto extra = view.role == View::kDesk || view.role == View::kPopup ? PageExtra() : CefDictionaryValue::Create();
-  if (view.role != View::kPopup) {
-    extra->SetString("role", view.role == View::kDesk ? "desk" : "page");
-    extra->SetString("origin", view.role == View::kDesk ? config_.DeskOrigin() : kPagesOrigin);
-    extra->SetString("version", "v" + version_);
+  auto extra = CefDictionaryValue::Create();
+  extra->SetString("role", view.role == View::kDesk ? "desk" : "page");
+  extra->SetString("origin", view.role == View::kDesk ? config_.DeskOrigin() : kPagesOrigin);
+  extra->SetString("version", "v" + version_);
+  if (view.role == View::kDesk) {
+    extra->SetString("desk", config_.desk);
+    extra->SetString("sign_in", config_.sign_in_site);
+    auto sites = CefListValue::Create();
+    for (size_t i = 0; i < config_.sites.size(); i++) sites->SetString(i, config_.sites[i]);
+    extra->SetList("sites", sites);
+    if (!config_.chat_site.empty()) extra->SetString("chat", config_.chat_site);
   }
   if (!CefBrowserHost::CreateBrowser(info, NewClient(shared), address, settings, extra, nullptr)) Log("engine: a page area was not made");
 }
@@ -374,10 +412,12 @@ void App::Browse(View& view, const std::string& address) {
 void App::Created(View& view) {
   RECT r;
   GetClientRect(view.host, &r);
-  SetWindowPos(view.browser->GetHost()->GetWindowHandle(), nullptr, 0, 0, r.right, r.bottom, SWP_NOZORDER | SWP_NOACTIVATE);
-  if (ending_ || view.doomed || (Leaving() && view.role == View::kPopup)) { view.browser->GetHost()->CloseBrowser(true); return; }
+  HWND engine = view.browser->GetHost()->GetWindowHandle();
+  SetWindowPos(engine, nullptr, 0, 0, r.right, r.bottom, SWP_NOZORDER | SWP_NOACTIVATE);
+  SetWindowSubclass(engine, OtherProc, 1, 1);
+  if (ending_) { view.browser->GetHost()->CloseBrowser(true); return; }
   if (auto next = std::exchange(view.next, ""); !next.empty()) view.browser->GetMainFrame()->LoadURL(next);
-  if (view.role != View::kPopup && InFront()) Focus();
+  if (InFront()) Focus();
 }
 
 void App::Closed(View& view) {
@@ -387,7 +427,6 @@ void App::Closed(View& view) {
   keep->browser = nullptr;
   HWND host = std::exchange(keep->host, nullptr);
   std::erase(all_, keep);
-  std::erase(popups_, keep);
   // Never now: the engine is still closing the tab and uses its own window, inside ours, once more.
   if (host) OnWindowThread([host] { if (IsWindow(host)) DestroyWindow(host); });
   bool was_desk = keep == desk_;
@@ -399,50 +438,28 @@ void App::Closed(View& view) {
     if (all_.empty()) OnWindowThread([] { OnWindowThread([] { CefQuitMessageLoop(); }); });   // after the windows, and what the engine put in line
     return;
   }
-  if (keep->role == View::kPopup) { QuestionShown(); if (!away_) SetForegroundWindow(window_); return; }
   if (was_desk) { desk_loaded_ = desk_trying_ = false; retry_at_ = GetTickCount64() + 1000; }
   Layout();
   Refresh();
 }
 
-std::shared_ptr<View> App::NewPopup(int width, int height) {
-  auto v = MakeView(View::kPopup);
-  RECT r = MonitorRect(MonitorFromWindow(window_, MONITOR_DEFAULTTONEAREST));
-  int most_w = (r.right - r.left) * 9 / 10, most_h = (r.bottom - r.top) * 9 / 10;
-  int w = width > 0 ? std::clamp(Scaled(window_, width), std::min(400, most_w), most_w) : most_w;
-  int h = height > 0 ? std::clamp(Scaled(window_, height), std::min(300, most_h), most_h) : most_h;
-  // Our window owns it: it stays in front of it, and is put away and brought back with it.
-  v->host = CreateWindowExW(0, kViewClass, L"", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, (r.left + r.right - w) / 2, (r.top + r.bottom - h) / 2, w, h, window_, nullptr, instance_, nullptr);
-  popups_.push_back(v);
-  // Shown a moment later: a window that only starts a download closes itself before.
-  std::weak_ptr<View> weak = v;
-  OnWindowThread([weak] { if (auto v = weak.lock(); v && g_app) g_app->ShowPopup(*v); }, 1000);
-  return v;
-}
-
-void App::ShowPopup(View& view) {
-  if (view.role != View::kPopup || view.shown || !view.host || ending_) return;
-  view.shown = true;
-  ShowWindow(view.host, away_ ? SW_SHOWNOACTIVATE : SW_SHOW);
-  if (view.browser && !away_) view.browser->GetHost()->SetFocus(true);
-}
-
 bool App::MayTakeKeyboard(View& view, bool by_itself) {
   if (ending_ || away_) return false;
-  HWND front = GetForegroundWindow();
-  if (view.role == View::kPopup) return !by_itself || front == view.host || InFront();
   return !by_itself || (InFront() && view.role != View::kBar);
 }
 
-void App::OpenWindow(const std::string& address) { Browse(*NewPopup(0, 0), address); }
-
 void App::Title(View& view, const std::wstring& title) {
   if (view.role == View::kDesk) SetWindowTextW(window_, title.c_str());
-  if (view.role == View::kPopup && view.host) SetWindowTextW(view.host, title.c_str());
 }
 
 bool App::DeskInFront() const {
   return desk_ && desk_->browser && !(page_ && !page_->page.empty());
+}
+
+bool App::DeskRuns() const {
+  if (Stopped() || !desk_ || !desk_->browser || !desk_->ready || left_desk_) return false;
+  auto a = ParseAddress(desk_->browser->GetMainFrame()->GetURL().ToString());
+  return a && a->Origin() == config_.DeskOrigin();
 }
 
 // ---- what is in front -----------------------------------------------------------------------------------------------
@@ -470,7 +487,17 @@ std::string App::PageNow(Json& s) {
   if (!configured_) return "not-set-up";
   if (paused_) { s.Set("product", config_.name); return "paused"; }
   if (too_old_) { s.Set("code", update_state_); return "too-old"; }
-  if (asking_) { s.Set("app", Json::Strings(unsaved_)); return "unsaved"; }
+  if (asking_) {
+    s.Set("items", Json::Strings(unsaved_));
+    if (for_pause_) {
+      tm at{};
+      char clock[8]{};
+      localtime_s(&at, &pause_at_);
+      strftime(clock, sizeof clock, "%H:%M", &at);
+      s.Set("until", std::string(clock)).Set("product", config_.name);
+    }
+    return "unsaved";
+  }
   if (question_.open()) { s.Set("name", question_.name()).Set("id", question_.id()); return "support-ask"; }
   if (needs_approval_) { s.Set("code", approval_code_); return "approval"; }
   bool lost = desk_failed_ || (lost_at_ && GetTickCount64() - lost_at_ > 5000);
@@ -601,7 +628,7 @@ void App::Started(View& view) { if (view.role == View::kDesk) unsaved_.clear(); 
 void App::PageProcessEnded(View& view) {
   Log("page: its process ended by itself");
   if (view.role == View::kDesk) LoadFailed(view, 0, "");
-  else if (view.role != View::kPopup) { view.page.clear(); OnWindowThread([] { if (g_app) g_app->Refresh(); }, 1000); }
+  else { view.page.clear(); OnWindowThread([] { if (g_app) g_app->Refresh(); }, 1000); }
 }
 
 // ---- what the pages say ----------------------------------------------------------------------------------------------
@@ -618,13 +645,6 @@ void App::TellDesk(const std::string& name, const Json& value) {
   if (!desk_ || !desk_->browser || !desk_->ready) return;
   auto a = ParseAddress(desk_->browser->GetMainFrame()->GetURL().ToString());
   if (a && a->Origin() == config_.DeskOrigin()) Tell(*desk_, name, value.Write());
-}
-
-void App::RunOnDesk(const std::string& script) {
-  if (!desk_ || !desk_->browser) return;
-  auto frame = desk_->browser->GetMainFrame();
-  auto a = ParseAddress(frame->GetURL().ToString());
-  if (a && a->Origin() == config_.DeskOrigin()) frame->ExecuteJavaScript(script, "", 0);
 }
 
 void App::Said(View& view, const std::string& name, const std::string& args) {
@@ -653,6 +673,12 @@ void App::Said(View& view, const std::string& name, const std::string& args) {
     case Call::kUnsaved: unsaved_ = call.names; if (asking_) Refresh(); break;
     case Call::kKeepOffline: offline_.Keep(std::move(call.inbox), std::move(call.tasks), GetTickCount64()); break;
     case Call::kSignedOut: SignedOut(); break;
+    case Call::kLock: {
+      bool ok = LockWorkStation();
+      Log(ok ? "lock: Windows locks" : "lock: Windows said no");
+      Tell(view, "locked", Json::Object().Set("ok", ok).Write());
+      break;
+    }
     case Call::kRestart: if (!ready_version_.empty()) Quit(true, true); break;
     default: Log("bridge: a call was refused");
   }
@@ -701,35 +727,12 @@ void App::Act(const std::string& action, const std::string& id) {
   }
 }
 
-void App::Do(View& view, KeyAction action, const Key& key, bool down) {
-  if (view.role == View::kPopup) {
-    if (action == KeyAction::kAway && view.browser) view.browser->GetHost()->CloseBrowser(false);
-    if (action != KeyAction::kHome) return;
-    SetForegroundWindow(window_);
-  }
-  if (action == KeyAction::kAway) { PutAway(); return; }
+void App::DeskKey(const Key& key) {
+  auto word = DeskWord(key);
   // The page about Bluetooth lies over the sign-in: Home goes back to the start of it.
-  if (action == KeyAction::kHome && page_ && page_->page == "no-bluetooth") { LoadDesk(); return; }
+  if (word == "home" && page_ && page_->page == "no-bluetooth") { LoadDesk(); return; }
   if (!DeskInFront()) return;
-  if (action == KeyAction::kDesk) {
-    if (down && key.code == VK_TAB && !std::exchange(ctrl_tab_, true)) WatchCtrl();
-    if (!down) { if (!ctrl_tab_) return; ctrl_tab_ = false; }
-    RunOnDesk(DeskKeyScript(key, down));
-  } else if (action == KeyAction::kHome) {
-    // The Desk's own Home button keeps the open apps. On another page, or a Desk without the button: its address.
-    auto a = ParseAddress(desk_->browser->GetMainFrame()->GetURL().ToString());
-    if (a && a->Origin() == config_.DeskOrigin() && desk_->ready)
-      RunOnDesk("(()=>{const h=document.getElementById('ph-home');if(h)h.click();else location.assign(" + Json(config_.desk).Write() + ");})()");
-    else LoadDesk();
-  }
-}
-
-// After a key the engine did not get, it keeps the next releases to itself, so the end of a Ctrl+Tab switch is looked for.
-void App::WatchCtrl() {
-  OnWindowThread([] {
-    if (!g_app || !g_app->ctrl_tab_ || !g_app->desk_) return;
-    if (GetKeyState(VK_CONTROL) < 0) g_app->WatchCtrl(); else g_app->Do(*g_app->desk_, KeyAction::kDesk, {VK_CONTROL}, false);
-  }, 30);
+  if (DeskRuns()) TellDesk("key", std::string(word)); else if (word == "home") LoadDesk();
 }
 
 // ---- where the pages may go ------------------------------------------------------------------------------------------
@@ -742,6 +745,45 @@ bool App::MayGo(const Move& move, const char* what) {
   Log("site: opened outside");
   OpenOutside(move.address);
   return false;
+}
+
+void App::NewWindow(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, const std::string& address, bool click) {
+  if (address.empty() || address.starts_with("about:")) { Log("window: a page's own window was refused"); return; }
+  if (Leaving() || !MayGo({address, false, click, false}, "new window")) return;
+  if (!DeskRuns()) {      // at the sign-in: nothing is open that could be lost
+    if (desk_ && desk_->browser) desk_->browser->GetMainFrame()->LoadURL(address);
+    return;
+  }
+  if (auto link = LinkOf(config_, address)) {
+    Json to = Json::Object();
+    if (!link->site.empty()) to.Set("site", link->site);
+    Log("site: a link for the Desk, " + Kind(config_, address));
+    if (!link->path.empty()) TellDesk("open-link", to.Set("path", link->path));
+    return;
+  }
+  // Nothing the Desk can show: a file, which goes to Downloads. OnBeforeDownload stops it when a page comes instead.
+  new_windows_.insert(address);
+  if (!address.starts_with("blob:")) browser->GetHost()->StartDownload(address);
+  else if (frame && frame->IsValid())      // only a page of its own origin finds it
+    frame->ExecuteJavaScript("{const a=document.createElement('a');a.href=" + Json(address).Write() + ";a.download='';a.click()}", "", 0);
+}
+
+// Not the steps of a sign-in, and not a frame inside an app, which may lead from one of our sites to another by itself.
+bool App::LinkTaken(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, const std::string& address, const std::string& source) {
+  if (!DeskRuns() || Leaving()) return false;
+  if (!frame->IsMain()) {
+    auto parent = frame->GetParent();
+    if (!parent || !parent->IsMain() || !TakenLink(config_, address, frame->GetURL().ToString())) return false;
+  } else if (!TakenLink(config_, address, std::nullopt)) {
+    return false;
+  } else if (auto link = LinkOf(config_, address); link && link->path.empty()) {
+    // The Desk itself: a link of an app's leads nowhere. When the Desk loads itself again the engine names the Desk itself,
+    // or where it once came from: nowhere, or the sign-in.
+    auto self = LinkOf(config_, source);
+    if (source.empty() || Decide(config_, {source}) != Go::kLoad || LeavesDesk(config_, source) || (self && self->site.empty() && self->path.empty())) return false;
+  }
+  NewWindow(browser, frame, address, true);
+  return true;
 }
 
 std::wstring App::DownloadPlace(const std::wstring& suggested) {
@@ -772,14 +814,8 @@ void App::DownloadBlocked() {
 
 // ---- calls -----------------------------------------------------------------------------------------------------------
 
-CefRefPtr<CefDictionaryValue> App::PageExtra() const {
-  auto extra = CefDictionaryValue::Create();
-  if (!config_.chat_site.empty()) extra->SetString("chat", config_.chat_site);
-  return extra;
-}
-
 void App::GiveCalls(View& view, CefRefPtr<CefFrame> frame) {
-  if ((view.role != View::kDesk && view.role != View::kPopup) || !frame->IsValid() || !IsChat(config_, frame->GetURL().ToString())) return;
+  if (view.role != View::kDesk || !frame->IsValid() || !IsChat(config_, frame->GetURL().ToString())) return;
   view.chats.insert(frame->GetIdentifier().ToString());
   auto m = CefProcessMessage::Create("wc-calls");
   m->GetArgumentList()->SetInt(0, calls_port_);
@@ -788,10 +824,9 @@ void App::GiveCalls(View& view, CefRefPtr<CefFrame> frame) {
 }
 
 // After every kind of sign-out nothing of Chat lives on: it would call again by itself, or use the camera, in the time of the
-// next person. Every window a page opened goes, whatever its address says (about:blank and blob: belong to who opened them),
-// also one the engine is still making. In the Desk only Chat's frame is emptied: the Desk still has things to do.
+// next person. Only Chat's frame is emptied: the Desk still has things to do.
 void App::EndChats() {
-  ClosePopups();
+  chats_end_ = GetTickCount64() + 5000;
   if (config_.chat_site.empty() || !desk_ || !desk_->browser) return;
   bool elsewhere = false;
   for (auto& frame : ChatFrames()) {
@@ -800,17 +835,6 @@ void App::EndChats() {
     frame->LoadURL("about:blank");
   }
   OnWindowThread([elsewhere] { if (g_app) g_app->ChatsEnded(elsewhere, 0); }, 2000);
-}
-
-// Every window a page opened, and for the next 5 seconds each new one.
-void App::ClosePopups() {
-  chats_end_ = GetTickCount64() + 5000;
-  auto popups = popups_;
-  for (auto& v : popups) {
-    v->doomed = true;
-    if (v->browser) v->browser->GetHost()->CloseBrowser(true);
-  }
-  if (!popups.empty()) Log("window: " + std::to_string(popups.size()) + " closed with the sign-out");
 }
 
 // The frames of the Desk that show Chat now, or did.
@@ -833,12 +857,12 @@ void App::ChatsEnded(bool sure_not, int turn) {
   if (!there) return;
   // The Desk may be on its way to the server's own sign-out: that comes first, for a while.
   if (desk_->browser->IsLoading() && turn < 4) {
-    chats_end_ = GetTickCount64() + 5000;      // no new window while Chat may still be there
+    chats_end_ = GetTickCount64() + 5000;      // a page that wants to stay does not
     OnWindowThread([sure_not, turn] { if (g_app) g_app->ChatsEnded(sure_not, turn + 1); }, 2000);
     return;
   }
   Log("calls: Chat did not go, so the Desk loads again");
-  ClosePopups();
+  chats_end_ = GetTickCount64() + 5000;
   desk_loaded_ = false;
   LoadDesk();
   Refresh();
@@ -976,6 +1000,7 @@ void App::ReadUpdateFiles() {
   uint64_t now = GetTickCount64();
   pause_waits_ = pause_wait_.Waits(pause && !paused_, !unsaved_.empty() && !too_old_, now, PauseWaitSeconds());
   if (pause && !paused_ && !pause_waits_ && !unsaved_.empty()) Log("update: the pause waited long enough for unsaved work");
+  if (!pause) pause_at_ = 0; else if (pause_waits_ && !pause_at_) pause_at_ = time(nullptr) + time_t(pause_wait_.Left(now, PauseWaitSeconds()));
   bool paused = pause && !pause_waits_;
   if (pause_waits_ && !asking_) {
     Log("update: the pause waits for unsaved work");
@@ -1026,7 +1051,7 @@ void App::ForgetAway() {
   WriteWhole(PauseFile(root_), tried->Write());
 }
 
-// Nothing of the sites runs on: not the Desk under our page, and no window one of them opened.
+// Nothing of the sites runs on: not even the Desk under our page.
 void App::Stop() {
   asking_ = for_pause_ = pause_waits_ = false;
   unsaved_.clear();
@@ -1036,8 +1061,6 @@ void App::Stop() {
     desk_->next.clear();
     if (desk_->browser) desk_->browser->GetMainFrame()->LoadURL("about:blank"); else if (desk_->asked) desk_->next = "about:blank";
   }
-  auto popups = popups_;
-  for (auto& v : popups) if (v->browser) v->browser->GetHost()->CloseBrowser(true);
 }
 
 // Gets the update if need be, then lets the updater switch: it waits for this program to end and starts the new one.
@@ -1101,7 +1124,6 @@ void App::Gone() {
   Tray(false);
   g_app = nullptr;
   desk_ = page_ = bar_ = note_ = nullptr;
-  popups_.clear();
   all_.clear();
   DestroyWindow(window_);
 }

@@ -111,8 +111,9 @@ const table = [
   ['download', {code: 'saved'}, 'The file is in your downloads.\nOpen\nShow in folder', {Open: 'open_file', 'Show in folder': 'show_file'}],
   ['download', {code: 'failed'}, 'The file was not downloaded. Try again.', {}],
   ['download', {code: 'blocked'}, 'This file was blocked. It is not from one of our sites.', {}],
-  ['paused', {product: 'ERP Desktop'}, 'ERP Desktop is paused for a security update. Use the ERP in your browser for now.\nClose', {Close: 'close'}],
-  ['unsaved', {app: ['Document', 'Sheet']}, 'You have unsaved work in Document, Sheet. If you close now, it will be lost.\nKeep working\nClose anyway', {'Keep working': 'keep_working', 'Close anyway': 'close_anyway'}],
+  ['paused', {product: 'ERP Desktop'}, 'ERP Desktop is paused for a security update. Use your phone for now.\nClose', {Close: 'close'}],
+  ['unsaved', {items: ['Document', 'Sheet']}, 'You have unsaved work in Document, Sheet. If you close now, it will be lost.\nKeep working\nClose anyway', {'Keep working': 'keep_working', 'Close anyway': 'close_anyway'}],
+  ['unsaved', {items: ['Mail', 'Document'], until: '14:30', product: 'ERP Desktop'}, 'ERP Desktop will pause for a security update at 14:30. Save your work in Mail, Document before then, or it will be lost.\nKeep working\nClose anyway', {'Keep working': 'keep_working', 'Close anyway': 'close_anyway'}],
 ];
 
 test('every situation shows the agreed text, and each button says its own word', async () => {
@@ -147,11 +148,11 @@ test('nothing sticks out, light and dark, on a small and a large screen', async 
 });
 
 test('the keyboard: Enter on the safe choice; an unasked Enter never allows support', async () => {
-  const unsaved = await open('unsaved', {app: 'Document'});
+  const unsaved = await open('unsaved', {items: ['Document']});
   await unsaved.key('Enter', 13);
   assert.deepEqual(await unsaved.run('said'), ['keep_working']);
   await unsaved.close();
-  const again = await open('unsaved', {app: 'Document'});
+  const again = await open('unsaved', {items: ['Document']});
   await again.key('Escape', 27);
   assert.deepEqual(await again.run('said'), ['keep_working']);
   await again.close();
