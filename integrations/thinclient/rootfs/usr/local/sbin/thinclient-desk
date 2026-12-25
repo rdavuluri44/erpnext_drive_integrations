@@ -9,7 +9,9 @@
                                /run/thinclient-webbt/desk-bt.sock, P310) to the host and its answers back; asks the host for the
                                PC's enrolment (P295) and the PC's node name when the desk's own services wait for them
                                (tcdesks), and keeps the host's answers where they wait; tells the host whether the desk
-                               has joined its private network or shows its approval code
+                               has joined its private network or shows its approval code; P198: tells the host whether
+                               someone is signed in on the desk, and carries thinclient-profile-ctl's "Switch off" asks
+                               (/run/thinclient/desk-power.sock, root only) to the host and its answers back
   thinclient-desk bt           thinclient-desk-bt.service: while the host lends this desk the PC's Bluetooth, the desk
                                has a Bluetooth controller of its own (tcbt.DeskRelay, /dev/vhci)
   thinclient-desk label        the label's status command (the kiosk's sway bar "desk"), the owner's agreed text
@@ -32,6 +34,8 @@ sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient')
 import tcbt  # noqa: E402
 import tcdesks  # noqa: E402  the PC's enrolment (P295) and the PC's node name, from the host
 import tchost  # noqa: E402
+import tcpower  # noqa: E402  P198: Switch off (the socket thinclient-profile-ctl asks on)
+import tcweb  # noqa: E402  P198: thinclient-profile-ctl's presence
 
 PORT = os.environ.get('THINCLIENT_DESK_PORT', '/dev/virtio-ports/' + tchost.AGENT_PORT)
 ENV_FILE = os.environ.get('THINCLIENT_DESK_ENV', '/run/thinclient/desk.env')
@@ -48,6 +52,11 @@ BT_WAIT_MAX = 15.0        # no controller in the desk this long after the host l
 WANT_RESEND = 10          # a desk waiting for the PC's enrolment or name asks the host again this often
 JOINED_FILE = os.environ.get('THINCLIENT_TAILNET_IP', '/run/thinclient/tailnet-ip')          # thinclient-tailnet
 APPROVAL_FLAG = os.environ.get('THINCLIENT_APPROVAL_FLAG', '/run/thinclient/approval-needed')   # thinclient-tailnet
+# P198 "Switch off": thinclient-profile-ctl (root) asks here; root only, so no page, browser or other user can.
+POWER_SOCK = tcpower.DESK_POWER_SOCK
+PROFILE_SOCK = os.environ.get('THINCLIENT_PROFILE_SOCK', '/run/thinclient/profile-ctl.sock')
+HOST_ANSWER_SECONDS = tcpower.HOST_ANSWER_SECONDS   # the host's answer to a Switch off ask; none by then: "failed"
+PRESENCE_EVERY = 2        # seconds between two looks at whether someone is signed in on this desk
 
 
 def desk_number():
@@ -177,6 +186,119 @@ class Bluetooth:
         return 'wait'
 
 
+def signed_in_now(call=None):
+    """P198: whether someone is signed in on this desk (thinclient-profile-ctl's presence), or None when not known."""
+    call = call or (lambda: tcweb.Client(PROFILE_SOCK).call('presence')[0])
+    try:
+        answer = call()
+    except (tcweb.CtlError, OSError, ValueError):
+        return None
+    value = answer.get('signed_in') if isinstance(answer, dict) else None
+    return value if isinstance(value, bool) else None
+
+
+class Presence:
+    """P198: what the host is told about this desk's sign-in: at once when it changes, and again every RESEND seconds
+    (the host may have restarted). Nothing while it is not known (the host then answers a Switch off on another desk
+    with "failed")."""
+
+    def __init__(self, look=signed_in_now, clock=time.monotonic):
+        self.look, self.clock = look, clock
+        self.looked_at, self.sent, self.sent_at = -1e9, None, -1e9
+
+    def due(self):
+        now = self.clock()
+        if now - self.looked_at < PRESENCE_EVERY:
+            return None
+        self.looked_at = now
+        value = self.look()
+        if value is None or (value == self.sent and now - self.sent_at < RESEND):
+            return None
+        return tchost.agent_message('signed_in', value)
+
+    def was_sent(self, msg):
+        self.sent, self.sent_at = json.loads(msg)['signed_in'], self.clock()
+
+
+class PowerAsks:
+    """P198: thinclient-profile-ctl's Switch off asks, carried to the host. A line {"switch-off": "ask"} waits for the
+    host's answer ({"switch-off": one of tchost.SWITCH_OFF_ANSWERS}; "failed" after HOST_ANSWER_SECONDS or when the
+    channel is not open); {"switch-off": "go"} is written to the host at once and answered {"switch-off": "sent"} (or
+    "failed"), so it has left before the desk shuts down."""
+
+    def __init__(self, clock=time.monotonic):
+        self.clock = clock
+        self.waiting = []          # (connection, deadline)
+
+    def take(self, conn, write):
+        """One connection from thinclient-profile-ctl. write(bytes) -> True when it reached the host's channel."""
+        try:
+            conn.settimeout(2)
+            data = conn.recv(256)
+            ask = json.loads(data.split(b'\n', 1)[0]).get('switch-off')
+        except (OSError, ValueError, AttributeError):
+            ask = None
+        if ask not in tchost.SWITCH_OFF_ASKS:
+            self._answer(conn, 'failed')
+            return
+        if not write(tchost.agent_message('switch-off', ask)):
+            self._answer(conn, 'failed')
+            return
+        if ask == 'go':
+            self._answer(conn, 'sent')
+            return
+        self.waiting.append((conn, self.clock() + HOST_ANSWER_SECONDS))
+
+    def from_host(self, value):
+        for conn, _deadline in self.waiting:
+            self._answer(conn, value)
+        self.waiting = []
+
+    def expire(self, channel_open=True):
+        now = self.clock()
+        keep = []
+        for conn, deadline in self.waiting:
+            if channel_open and now < deadline:
+                keep.append((conn, deadline))
+            else:
+                self._answer(conn, 'failed')
+        self.waiting = keep
+
+    @staticmethod
+    def _answer(conn, value):
+        try:
+            conn.sendall(json.dumps({'switch-off': value}).encode() + b'\n')
+        except OSError:
+            pass
+        finally:
+            conn.close()
+
+
+def host_switch_off(line):
+    """P198: the host's answer to a Switch off ask ({"switch-off": ...}), or None."""
+    try:
+        msg = json.loads(line)
+    except ValueError:
+        return None
+    if isinstance(msg, dict) and len(msg) == 1 and msg.get('switch-off') in tchost.SWITCH_OFF_ANSWERS:
+        return msg['switch-off']
+    return None
+
+
+def power_listener(path=None):
+    """P198: the socket thinclient-profile-ctl asks on: root only."""
+    import socket
+    path = path or POWER_SOCK
+    os.makedirs(os.path.dirname(path), mode=0o755, exist_ok=True)
+    if os.path.exists(path):
+        os.unlink(path)
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM | socket.SOCK_NONBLOCK)
+    sock.bind(path)
+    os.chmod(path, 0o600)
+    sock.listen(4)
+    return sock
+
+
 def local_controllers():
     found = tcbt.controllers()
     for c in found:
@@ -227,6 +349,21 @@ def cmd_run():
         except OSError as exc:
             print(f'Bluetooth asks ({who}): no socket ({exc})', flush=True)
     host_buf = b''
+    presence, power = Presence(), PowerAsks()       # P198
+    try:
+        power_sock = power_listener()
+    except OSError as exc:
+        power_sock = None
+        print(f'Switch off asks: no socket ({exc})', flush=True)
+
+    def write_now(msg):
+        """P198: straight onto the host's channel (a Switch off message must not wait behind a full channel)."""
+        if fd is None:
+            return False
+        try:
+            return os.write(fd, msg) == len(msg)
+        except OSError:
+            return False
 
     def stopping(_sig, _frame):
         # The desk is shutting down by itself (P251 at its sign-in page, or a person's restart ends in a power-off):
@@ -250,6 +387,13 @@ def cmd_run():
                 continue
         due = [m for m in news() if not last_sent.get(m) or time.monotonic() - last_sent[m] >= RESEND]
         due += [m for m in wants() if not last_sent.get(m) or time.monotonic() - last_sent[m] >= WANT_RESEND]
+        told = presence.due()                       # P198: someone signed in here, or nobody
+        if told:
+            try:
+                os.write(fd, told)
+                presence.was_sent(told)
+            except OSError:
+                pass                                # next look (the channel's own errors are handled below)
         for msg in due + pending[:]:
             try:
                 os.write(fd, msg)
@@ -264,9 +408,10 @@ def cmd_run():
                 fd = None
                 break
         del pending[:-8]                  # never more than a few asks waiting
+        power.expire(fd is not None)
         if fd is None:
             continue
-        waiting = [fd] + list(listeners)
+        waiting = [fd] + list(listeners) + ([power_sock] if power_sock else [])
         ready, _, _ = select.select(waiting, [], [], 1.0)
         if fd in ready:
             try:
@@ -282,6 +427,10 @@ def cmd_run():
                     if tcdesks.take(*kept):
                         print(f'the host answered: {kept[0]} kept for this desk', flush=True)
                     continue
+                off = host_switch_off(line)         # P198
+                if off:
+                    power.from_host(off)
+                    continue
                 got = host_answer(line)
                 if got:
                     bt.from_host(got)
@@ -289,6 +438,13 @@ def cmd_run():
         for listener, who in listeners.items():
             if listener in ready:
                 serve_ask(listener, bt, who)
+        if power_sock is not None and power_sock in ready:
+            try:
+                conn, _ = power_sock.accept()
+            except OSError:
+                conn = None
+            if conn is not None:
+                power.take(conn, write_now)
 
 
 def host_answer(line):

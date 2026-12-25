@@ -15,6 +15,15 @@ const btWaiters = [];
 // 22 December 2026 (owner: "give speaker icon to left of time / with dropdown volume ctrl with zero as mute"): the Desk
 // page's asks about the sound level (content.js passes them on), answered by the helper in order.
 const volumeWaiters = [];
+// P198 (agreed with the Desk's team, 25 December 2026): Lock and Switch off in the person's menu, for the Desk's own page
+// only (its origin, as the token); the helper answers {type: 'lock' | 'switch-off', ok, error?} in order.
+const lockWaiters = [];
+const switchWaiters = [];
+const MENU_ERRORS = ['not-signed-in', 'other-desk-signed-in', 'busy', 'kept-on', 'failed'];
+function menuAnswer(msg) {
+  if (msg.ok === true) return {ok: true};
+  return {ok: false, error: MENU_ERRORS.includes(msg.error) ? msg.error : 'failed'};
+}
 // P310: the agreed text of a frame's ask about the Bluetooth, in the page's top frame (bluetooth.js draws it there).
 function showInTop(tabId, ask, answer) {
   const state = ask === 'done' || !answer || typeof answer.state !== 'string' ? '' : answer.state;
@@ -36,6 +45,8 @@ function connect() {
     if (msg && msg.type === 'tc-info') {   // the answer to a Desk page's "tc-info"
       const info = {tc_desk: typeof msg.tc_desk === 'string' ? msg.tc_desk : '',
                     tc_version: typeof msg.tc_version === 'string' ? msg.tc_version : ''};
+      // P198: what this image's PC side can do (an older image sends none, and the page then shows neither item)
+      if (Array.isArray(msg.can)) info.can = msg.can.filter((c) => typeof c === 'string' && /^[a-z0-9-]{1,32}$/.test(c)).slice(0, 16);
       infoWaiters.splice(0).forEach((reply) => reply(info));
       return;
     }
@@ -55,6 +66,11 @@ function connect() {
       if (reply) reply({ok: msg.ok === true, available: msg.available === true, level: msg.level});
       return;
     }
+    if (msg && (msg.type === 'lock' || msg.type === 'switch-off')) {   // P198: the person's menu
+      const reply = (msg.type === 'lock' ? lockWaiters : switchWaiters).shift();
+      if (reply) reply(menuAnswer(msg));
+      return;
+    }
     if (msg && msg.type === 'update-restart') {   // P258: the answer to "Restart now"
       const reply = restartWaiters.shift();
       if (reply) reply(msg);
@@ -72,6 +88,8 @@ function connect() {
     restartWaiters.splice(0).forEach((reply) => reply(null));
     btWaiters.splice(0).forEach((reply) => reply(null));
     volumeWaiters.splice(0).forEach((reply) => reply(null));
+    lockWaiters.splice(0).forEach((reply) => reply({ok: false, error: 'failed'}));
+    switchWaiters.splice(0).forEach((reply) => reply({ok: false, error: 'failed'}));
     setTimeout(connect, 5000);
   });
 }
@@ -128,6 +146,19 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       if (!port || !deskOrigin || origin !== deskOrigin || ('level' in msg && level === null)) { reply(null); return; }
       volumeWaiters.push(reply);
       port.postMessage(level === null ? {type: 'volume'} : {type: 'volume', level});
+    });
+    return true;   // the answer comes later
+  }
+  if (msg && (msg.type === 'lock' || msg.type === 'switch-off')) {
+    // P198: Lock and Switch off in the person's menu, from the Desk's own page only (the same check as the token's).
+    // Any other page gets nothing and the helper is not asked.
+    let origin = sender.origin || '';
+    try { origin = origin || new URL(sender.url).origin; } catch (e) { origin = ''; }
+    deskReady.then(() => {
+      if (!deskOrigin || origin !== deskOrigin) { reply(null); return; }
+      if (!port) { reply({ok: false, error: 'failed'}); return; }
+      (msg.type === 'lock' ? lockWaiters : switchWaiters).push(reply);
+      port.postMessage({type: msg.type});
     });
     return true;   // the answer comes later
   }

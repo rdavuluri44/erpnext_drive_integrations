@@ -45,6 +45,15 @@ P258 (owner, 15 December 2026): the "restart to finish the update" notice (tcupd
 "update-restart" ({"signout": true} on the Desk, whose own sign-out then runs). The PC restarts (systemctl reboot) only
 after that: once nobody is signed in for a few seconds and nothing is being written; at the sign-in page at once.
 
+P198 (agreed 25 December 2026): "switch-off", the Switch off item of the person's menu on the Desk (the kiosk's
+extension asks, for the Desk's own page only, through thinclient-consent-host). Refused with "not-signed-in" when nobody
+is signed in (no signed-in Desk asked), "busy" while an update or an install is being written, "kept-on" on a PC that
+offers the build VM, and in a desk VM with the host's answer ("other-desk-signed-in", "busy", "kept-on", "failed").
+Otherwise it answers {"switch_off": "after-sign-out"}: the Desk runs its own sign-out, and once nobody has been signed in
+for tcpower.SWITCH_OFF_SIGNOUT_SECONDS and nothing is being written, the PC powers off (systemctl poweroff; in a desk VM
+the desk tells its host "go" first, and the host powers the PC off once this desk has stopped). The ask lapses when the
+sign-out does not go ahead within tcpower.SWITCH_OFF_WAIT_SECONDS, or when someone else signs in meanwhile.
+
 Written with AI assistance (Claude).
 """
 import glob
@@ -227,6 +236,22 @@ class System:
         """P258: "Restart now" on the update notice, after the sign-out (a second later, so the answer goes out)."""
         threading.Timer(1, lambda: self.run(['systemctl', 'reboot'])).start()
 
+    def switch_off_busy(self):
+        """P198: None, 'busy' (an update or install is being written) or 'kept-on' (the build VM is offered or runs)."""
+        return tcpower.busy_reason(self.units_active)
+
+    def desk(self):
+        """P198: this desk's number in a desk VM, else 0."""
+        return tcpower.desk_number()
+
+    def ask_host(self, ask):
+        """P198, in a desk VM: the host's answer through thinclient-desk."""
+        return tcpower.ask_host(ask)
+
+    def poweroff(self):
+        """P198: Switch off, after the sign-out."""
+        threading.Timer(1, lambda: self.run(['systemctl', 'poweroff'])).start()
+
     def restart_kiosk(self, delay=0):
         if delay:
             threading.Timer(delay, lambda: self.run(['systemctl', 'restart', '--no-block', KIOSK_UNIT])).start()
@@ -256,6 +281,7 @@ class Ctl:
         self.personal = None        # {'sid', 'ends_at', 'end_reason', 'warn', 'idle', 'warned', 'sandbox'}
         self.next_id = tcsession.new_id()
         self.update = update or tcupdate.Notice(clock)     # P258: the update notice
+        self.switch = tcpower.SwitchOff(clock)              # P198: Switch off in the person's menu
         # sending the log happens beside the request that caused it (the tests run it at once)
         self.spawn = lambda call: threading.Thread(target=call, daemon=True).start()
 
@@ -628,6 +654,47 @@ class Ctl:
             self.system.reboot()
         return due
 
+    # ---------- P198: Switch off ----------
+
+    def switch_off(self):
+        """The Desk's Switch off. Raises CtlError with one of tcpower.SWITCH_OFF_ERRORS (409)."""
+        with self.lock:
+            signed_in = self.presence()['signed_in']
+            sid = self.log_.current()[0]
+        if not signed_in:
+            raise CtlError('not-signed-in', 'nobody is signed in here', 409)
+        reason = self.system.switch_off_busy()
+        if reason:
+            raise CtlError(reason, 'the PC stays on now', 409)
+        if self.system.desk():
+            answer = self.system.ask_host('ask')
+            if answer != 'ok':
+                code = answer if answer in tcpower.SWITCH_OFF_ERRORS else 'failed'
+                log(f'Switch off: the host answered {code}')
+                raise CtlError(code, 'the PC stays on now', 409)
+        with self.lock:
+            answer = self.switch.ask(sid)
+        log('Switch off asked for on the Desk: the PC powers off after the sign-out')
+        return answer
+
+    def switch_off_tick(self):
+        """Power off once the person who asked has signed out (and nothing is being written)."""
+        with self.lock:
+            if not self.switch.until:
+                return False
+            due = self.switch.due(self.presence()['signed_in'], lambda: self.system.switch_off_busy() is not None,
+                                  self.log_.current()[0])
+            if not due and not self.switch.until:
+                log('Switch off: dropped (no sign-out in time, or someone else signed in); the PC stays on')
+        if due:
+            if self.system.desk():
+                log('Switch off: signed out; telling the host, then this desk shuts down: '
+                    + self.system.ask_host('go'))
+            else:
+                log('Switch off: signed out; the PC powers off')
+            self.system.poweroff()
+        return due
+
     def send(self, force=False):
         """Send what waits, unless the last try failed a moment ago (the wait grows to five minutes)."""
         with self.lock:
@@ -688,6 +755,8 @@ class Ctl:
             return self.update.later()
         if verb == 'update-restart':
             return self.update_restart(args.get('signout'))
+        if verb == 'switch-off':            # P198: the person's menu on the Desk (through the consent helper)
+            return self.switch_off()
         if verb == 'seat':
             return self.seat(args.get('idle'), args.get('seconds', 0))
         if verb == 'kiosk-start':
@@ -750,6 +819,7 @@ def serve(ctl, system):
                     ctl.refresh_offer()
                 ctl.tick()
                 ctl.update_tick()           # P258
+                ctl.switch_off_tick()       # P198
                 if ctl.log_.queue:
                     ctl.send()
             except Exception as exc:
