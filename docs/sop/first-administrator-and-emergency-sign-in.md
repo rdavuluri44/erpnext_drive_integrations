@@ -31,9 +31,11 @@ open (anyone could make themselves administrator), or nobody can administer acco
 3. Give the link to the chosen administrator in person or by phone, never in a chat group, ticket or log. They open
    it on their own device and register a passkey from an approved provider.
 4. Remove the bootstrap password from the environment and redeploy.
-5. **The first administrator then names the owner in the business system** (P398, with the release that brings it; owner, 25 December 2026):
+5. **On a new site** the business system's setup wizard runs before single sign-on is switched on there; the order is in the guide
+   [the owner and the administrators](../guides/owner-and-administrators.md), section 2.
+6. **The first administrator then names the owner in the business system** (P398, with the release that brings it; owner, 25 December 2026):
    [setting up the owner](owner-setup-and-passing-on.md). From then on only the owner adds or removes administrators.
-6. On an existing instance where `akadmin` is still on, run the tool with `--akadmin-only`. It refuses when no other
+7. On an existing instance where `akadmin` is still on, run the tool with `--akadmin-only`. It refuses when no other
    active administrator has a passkey.
 
 **An administrator lost their passkey:**
