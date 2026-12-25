@@ -1004,7 +1004,7 @@ list.
 | `pay_resend_after_rollback` (owner) | no | yes or no | Third review: a pay whose RazorpayX payout may have gone out before the server failed is sent again by the app only when yes, and only while RazorpayX keys a payout by the Payment Entry's name (`presence.payout_key_is_entry_name`, PAYMENT-3); no: the person pays again. A pay carried out whose answer was lost gets its first answer either way (`request_log`). Not in `settings`. |
 | `decision_web_view_unsigned` (owner) | no | yes or no | P217, O3 (the owner, 11 December 2026: keep no): a web page on the key phone (a cookie session, not the app's token) cannot sign. `no`: only the app's own screens verify, approve and pay; signed approvals are on in production only when no decision is made from a web view, so every decision screen is native before production. `yes`: a web page on the key phone still may, unsigned. An Apple-exception sign-in follows `apple_signin_approvals` instead (O2). Not in `settings`. |
 | `late_signature_kinds` (owner) | correction, check_out, tasks | correction, check_out, tasks | P217 (S10), BG-S11: the saves kept on the phone that may go out on the signature the phone key made when they were saved (with the send-only token while the phone is locked, and a correction without its own check-in signature). One left out is refused `late_signature_off` and waits for the open app; with the open app's session and its own signature, late fields are ignored as before (BG-S12). Empty means all three. |
-| `phone_admin_roles` (owner) | Employee, Field Supervisor, Field Attendance Approver, Field Attendance Verifier, HR User | roles that exist | Needs 8 on #225 (P242; HR Manager not in the default, owner 14 December 2026): the roles the admin may give or take on the key phone (`admin_role_set`). System Manager only if the owner adds it; Administrator, Guest, All and Desk User never, whatever the list says. Not sent to the phone (`admin_users` answers `assignable`). |
+| `phone_admin_roles` (owner) | Employee, Field Supervisor, Field Attendance Approver, Field Attendance Verifier, HR User | roles that exist | Needs 8 on #225 (P242; HR Manager not in the default, owner 14 December 2026): the roles the admin may give or take on the key phone (`admin_role_set`). System Manager is given and taken by the owner alone, whatever the list says (P398); Administrator, Guest, All and Desk User never. Not sent to the phone (`admin_users` answers `assignable`). |
 | `face_report_roles` (owner) | System Manager, HR Manager | System Manager, HR Manager | P355: the roles that may open the face check report (Desk report **Face Check Results**); the owner may narrow it to one, never add another role; the server refuses everyone else (`not_allowed`). Not sent to the phone. |
 | `signout_on_unauthorized_client` | no | yes or no | MDD-3 (10 December 2026): yes: a sign-in renewal answered `unauthorized_client` ends the sign-in on the phone, as an expired one does; the app applies it. |
 | `private_network` (owner) | no | yes or no | P241 (#225 B71): yes: the app on the key phone asks for a join key (`pn_join`, `private_network/phone.py`) and sends its own requests through the private network; it also needs the phones' values in the site config (`cloud_private_network.phones`) and the narrow key service (`cloud_thinclient_approval`); built ahead and merged off; the owner decides the switch-on date. No: exactly as before. |
@@ -1083,6 +1083,30 @@ fetching it, keeping the challenge one-time and choosing the package, digests an
 Pure Python on `cryptography` (already a Frappe dependency); no Frappe imports. Attestation versions 3 (Keymaster
 4, Android 9) to 400 (KeyMint 4); older versions are refused. Not yet wired into the face functions.
 
+### The owner and the administrators (P398; owner, 25 December 2026)
+
+- **The owner** is a sealed record the system keeps itself (`ownership.py`, record **Owner Record**, one encrypted text
+  no role has a right on, with a copy in the sign-in registry): the ERP user and the verified sign-in subject. An
+  administrator names the owner once, the owner confirms on their own key phone with a master password, and only the
+  owner passes it on. The site config `custom_hr_owners` counts while the record names nobody; afterwards it is the
+  server's last resort (`bench --site <site> execute erpnext_drive_integrations.custom_hr.ownership.take_from_server`).
+- **An administrator** is a person with System Manager (`administrators.py`). Only the owner adds or removes one, on the
+  phone; administrators are equal and may step down; the owner becomes the administrator when the last one who can act
+  goes. Every other way inside Frappe is refused on the server (`owner_hooks.py`, always registered).
+- **The emergency pause:** one administrator stops another at once (never the owner); only the owner lifts it. A paused
+  account is refused at every request, whatever it is signed in with.
+- **Getting ownership back** (`owner_recovery.py`, kept for now only): on a new phone after the owner's own live face
+  check, by the old phone, the master password, a code to a recovery email outside our own domains, or 3 of 4 of the
+  other administrators; the last two after 24 hours in which the old phone or any administrator stops it. It never
+  changes who the owner is.
+- **Fixed in the code, no setting** (security floors): master password 16 to 200 characters with a capital, a small
+  letter, a number and a sign, not a common one (zxcvbn, which Frappe brings) and without the person's or company's
+  name; 5 tries, then 1 hour; code 8 digits, 15 minutes, 5 tries, 5 a day; 24 hours; vote 3 of 4 rounded up; face check
+  not older than 60 minutes; a naming ends after 7 days.
+- **After a repair on the server** (a restored database, roles changed by SQL):
+  `bench --site <site> execute erpnext_drive_integrations.custom_hr.ownership.accept_on_server` takes the administrators
+  as they are.
+
 ### Site boundary (P177)
 
 A site may carry a walked boundary (see `site_boundary.py`, the guide `docs/guides/site-boundary.md`). Adding
@@ -1133,6 +1157,8 @@ reads the doctype on the Desk. Calls: API.md "Site entry and exit times"; guide 
 
 ## Tests
 
+- `tests/test_owner_and_administrators.py`, `tests/test_owner_recovery.py` (offline, P398: the sealed record, naming and
+  passing on, administrators, the pause, two people at the same moment, every way round, getting ownership back)
 - `tests/test_custom_hr_fence_times.py` (offline: P288 fence times: kept only from the key phone, own site, in the shift; once per request ID; deleted after the keep days; who reads a day; the missed check-in claim)
 - `tests/test_site_boundary_walk.py` (offline: the boundary walk's `seq` on `add_points` and `start`'s open session)
 - `tests/test_send_token.py` (offline: the send-only token: who may have one, what it is accepted by, what ends it,

@@ -80,7 +80,7 @@ POWER_DOCTYPES = frozenset({
     'Field Face Enrolment', 'Phone Sign-up Request'})
 # Roles the system itself gives and takes with an employee's record; never an administrator's power.
 SYSTEM_GIVEN = frozenset({'Employee', 'Employee Self Service', 'Request Approver', 'Leave Approver', 'Expense Approver',
-                          'All', 'Guest', 'Desk User'})
+                          'SMS Receiver', 'All', 'Guest', 'Desk User'})
 # What makes an account usable, reachable or somebody else's. Another person never changes these on an
 # administrator's, the owner's or the built-in account.
 PROTECTED_FIELDS = ('enabled', 'user_type', 'email', 'username', 'api_key', 'api_secret', 'new_password',

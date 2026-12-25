@@ -455,5 +455,33 @@ class Stopping(Site):
         self.assertEqual(self.step()['state'], 'choose')
 
 
+class TheOpenCalls(unittest.TestCase):
+    def test_exactly_the_five_open_calls_pass_the_sign_in_gateway(self):
+        import re
+        import yaml
+        root = Path(__file__).resolve().parents[1]
+        routers = yaml.safe_load((root / 'deployment/config/proxy/cloud-native-clients.yaml').read_text(encoding='utf-8'))['http']['routers']
+        mine = {n: r for n, r in routers.items() if 'owner_api' in r['rule']}
+        source = (root / 'erpnext_drive_integrations/custom_hr/owner_api.py').read_text(encoding='utf-8')
+        is_open = re.findall(r"allow_guest=True, methods=\['POST'\]\)\ndef (\w+)", source)
+        self.assertEqual((source.count('allow_guest=True)') + len(is_open), len(is_open)), (5, 5))
+        self.assertEqual(sorted(is_open), sorted(re.search(r'owner_api\.(\w+)`', r['rule']).group(1) for r in mine.values()))
+        for name, router in mine.items():
+            self.assertIn('Method(`POST`)', router['rule'], name)
+            self.assertNotIn('PathPrefix', router['rule'])
+            self.assertEqual(router['middlewares'], ['cloud-native-clean-headers'])
+
+    def test_every_call_and_code_is_in_the_page_for_the_app(self):
+        import re
+        folder = Path(owner_api.__file__).parent
+        page = (folder / 'API.md').read_text(encoding='utf-8')
+        source = (folder / 'owner_api.py').read_text(encoding='utf-8')
+        for name in re.findall(r'\ndef ([a-z]\w+)\(', source):
+            self.assertIn(f'`{name}`', page)
+        notices = [c for c in owner_rules.NO_TEXT_YET if not c.startswith('notice_') and c != 'mail_code']
+        for code in [*notices, 'password_weak', 'password_common', 'password_wrong', 'password_locked', 'owner_phone_needed']:
+            self.assertIn(f'`{code}`', page)
+
+
 if __name__ == '__main__':
     unittest.main()
