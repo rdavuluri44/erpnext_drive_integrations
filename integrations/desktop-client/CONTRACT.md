@@ -280,7 +280,10 @@ helper `/session/begin` as today. (Both ERP calls: `erpnext_drive_integrations.t
     given before it: that does not count. One given after it stays when a later try of the same start fails again.
   - The administrator sees: the PC in the list of waiting ones (one that proves an approved TPM approves itself, unless that is switched off); in the Activity Log
     `Thin client TPM proof: <code>: <name>`, failed; in the session list "Proof of the thin client": `Approval`. The waiting list itself does not name the failure.
-- Removing or expiring the thin client on the Devices page deletes its key.
+- **Desks.** A desk `<PC's node name>-d<N>` (N 1 to 9) enrols by itself: its own code, line in the waiting list, approval, machine key and session key; no
+  `tpm` (refused `not_a_thin_client`, as is `tpm.challenge` for a desk). `device` must be the very node name the key was kept for: a PC's key never counts
+  for its desks, nor a desk's for its PC or another desk. Approving a PC approves no desk.
+- Removing or expiring the thin client on the Devices page deletes its key; a PC's also deletes the keys of its desks (each desk's own node stays until removed).
 
 *Step 2, each session.*
 - `ticket_proof.challenge` `{session_id, device, profile}` answers `{ok: true, challenge}`: 32 random bytes as 64 lower-case hex, good for 120 seconds and once (a

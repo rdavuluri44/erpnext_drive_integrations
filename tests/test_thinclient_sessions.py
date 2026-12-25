@@ -1049,9 +1049,20 @@ class OnlyAThinClient(CallsBase):
         self.refused(self.signed(self.ask()['challenge']))
         self.enrol(name='thinclient-ffffff')
         self.refused(self.signed(self.ask()['challenge']))
-        self.enrol(name=DEVICE + '-d2', proof='Approval')      # a desk of the same PC
-        self.assertTrue(self.get(self.signed(self.ask()['challenge']))['ok'])
-        self.assertEqual(FRAPPE.store.rows[SID]['proof'], 'Approval')
+
+    def test_a_desk_and_its_pc_never_sign_for_each_other(self):
+        names = (DEVICE, DEVICE + '-d1', DEVICE + '-d2')
+        for owner in names:
+            self.records.clear()
+            self.enrol(name=owner, proof='Approval')
+            for device in names:
+                FRAPPE.store.rows.clear()
+                proof = self.signed(self.ask(device=device)['challenge'], device=device)
+                if device == owner:
+                    self.assertTrue(self.get(proof, device=device)['ok'], owner)
+                    self.assertEqual(FRAPPE.store.rows[SID]['proof'], 'Approval')
+                else:
+                    self.refused(proof, device=device)
 
     def test_who_gets_a_challenge(self):
         self.assertEqual(self.ask(user='Guest'), {'ok': False, 'code': 'not_needed'})
