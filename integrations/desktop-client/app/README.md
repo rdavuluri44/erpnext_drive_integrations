@@ -120,7 +120,9 @@ password, a key, a person or a page's text.
   A call that was running then stands still until its page restarts the connection (ICE restart; LiveKit does it by
   itself) or makes a new one. Element Call is a frame of Chat's own origin inside Element Web, so it is covered; workers have no `RTCPeerConnection`.
 - **A sign-out ends Chat** (`App::EndChats`): whether the Desk says so or the window leaves the Desk (session over, sign-in
-  elsewhere, the sign-in service). Chat's frame in the Desk is emptied and each window with Chat in it is closed, without asking.
+  elsewhere, the sign-in service). Every window a page opened is closed without asking, whatever its address says, and for 5
+  seconds none can be opened. Chat's frame in the Desk is emptied; if it is still there after 2 seconds, the Desk loads again.
+- **Page processes** (`isolate-origins`): the Desk and `chat_site` each have their own, apart from the other sites.
 - **Camera, microphone, screen** (`MayCapture`). Decided by the origin of the frame that asks, whatever page is around it:
   `chat_site` gets camera and microphone without a question; for the screen Chrome's own picker comes each time. Every
   other site, the Desk too, is refused. In the Desk, Chat's frame does not get the *names* of the devices: Chromium looks

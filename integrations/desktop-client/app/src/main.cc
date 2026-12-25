@@ -35,6 +35,15 @@ class BrowserSide : public CefApp, public CefBrowserProcessHandler {
     // area was made (ActorUiContentsContainerController::OnWebContentsAttached: the page is in no tab yet).
     line->AppendSwitchWithValue("disable-features", "HardwareMediaKeyHandling,Glic,GlicActor,GlicActorUi,BackForwardCache");
     line->AppendSwitchWithValue("enable-features", "KeyboardLockPrompt");
+    // The Desk and Chat each get a page process of their own. Without this, sites under one domain share one, and what
+    // takes over Chat's page would be in the Desk's.
+    auto& config = wc::App::Get()->config();
+    std::string apart = config.DeskOrigin();
+    if (!config.chat_site.empty()) apart += "," + config.chat_site;
+#ifdef WC_FAKE_MEDIA
+    if (GetEnvironmentVariableW(L"WC_TOGETHER", nullptr, 0)) apart.clear();      // to measure what it costs
+#endif
+    if (!apart.empty()) line->AppendSwitchWithValue("isolate-origins", apart);
 #ifdef WC_FAKE_MEDIA
     // Only in the build machine's own copy (wc-fake-media.dll), which no package gets: a made-up camera and microphone.
     line->AppendSwitch("use-fake-device-for-media-stream");

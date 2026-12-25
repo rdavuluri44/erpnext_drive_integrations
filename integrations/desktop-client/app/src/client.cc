@@ -63,7 +63,7 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefRequestHan
                      CefRefPtr<CefDictionaryValue>& extra, bool*) override {
     std::string address = url.ToString();
     if (address.empty()) address = "about:blank";
-    if (view_->role == View::kPage || view_->role == View::kBar || !App::Get()->MayGo({address, false, gesture, false}, "new window")) return true;
+    if (view_->role == View::kPage || view_->role == View::kBar || App::Get()->Leaving() || !App::Get()->MayGo({address, false, gesture, false}, "new window")) return true;
     auto popup = App::Get()->NewPopup(features.widthSet ? features.width : 0, features.heightSet ? features.height : 0);
     RECT r;
     GetClientRect(popup->host, &r);

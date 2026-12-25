@@ -199,6 +199,16 @@ def press(combo):
             kernel32.Sleep(40)
 
 
+def private_bytes(pid):
+    """Memory that only this process uses."""
+    class Counters(ctypes.Structure):
+        _fields_ = [("size", w.DWORD), ("faults", w.DWORD)] + [(f"n{i}", ctypes.c_size_t) for i in range(9)]
+    c, process = Counters(sizeof(Counters)), kernel32.OpenProcess(0x1000, False, pid)
+    kernel32.K32GetProcessMemoryInfo(c_void_p(process), byref(c), sizeof(c))
+    kernel32.CloseHandle(process)
+    return c.n8
+
+
 def answers(window, seconds=5):
     """Whether the window's thread still takes messages."""
     result = ctypes.c_size_t()

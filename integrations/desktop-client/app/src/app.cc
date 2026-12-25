@@ -366,7 +366,7 @@ void App::Created(View& view) {
   RECT r;
   GetClientRect(view.host, &r);
   SetWindowPos(view.browser->GetHost()->GetWindowHandle(), nullptr, 0, 0, r.right, r.bottom, SWP_NOZORDER | SWP_NOACTIVATE);
-  if (ending_ || (Stopped() && view.role == View::kPopup)) { view.browser->GetHost()->CloseBrowser(true); return; }
+  if (ending_ || view.doomed || (Leaving() && view.role == View::kPopup)) { view.browser->GetHost()->CloseBrowser(true); return; }
   if (auto next = std::exchange(view.next, ""); !next.empty()) view.browser->GetMainFrame()->LoadURL(next);
   if (view.role != View::kPopup && InFront()) Focus();
 }
@@ -771,30 +771,58 @@ CefRefPtr<CefDictionaryValue> App::PageExtra() const {
 
 void App::GiveCalls(View& view, CefRefPtr<CefFrame> frame) {
   if ((view.role != View::kDesk && view.role != View::kPopup) || !frame->IsValid() || !IsChat(config_, frame->GetURL().ToString())) return;
+  view.chats.insert(frame->GetIdentifier().ToString());
   auto m = CefProcessMessage::Create("wc-calls");
   m->GetArgumentList()->SetInt(0, calls_port_);
   m->GetArgumentList()->SetString(1, calls_password_);
   frame->SendProcessMessage(PID_RENDERER, m);
 }
 
-// After every kind of sign-out no page of Chat lives on: it would call again by itself, in the time of the next person.
+// After every kind of sign-out nothing of Chat lives on: it would call again by itself, or use the camera, in the time of the
+// next person. Every window a page opened goes, whatever its address says (about:blank and blob: belong to who opened them),
+// also one the engine is still making. In the Desk only Chat's frame is emptied: the Desk still has things to do.
 void App::EndChats() {
-  if (config_.chat_site.empty()) return;
   chats_end_ = GetTickCount64() + 5000;
-  auto views = all_;
-  for (auto& v : views) {
-    if (!v->browser || (v->role != View::kDesk && v->role != View::kPopup)) continue;
-    std::vector<CefString> frames;
-    v->browser->GetFrameIdentifiers(frames);
-    for (auto& id : frames) {
-      auto frame = v->browser->GetFrameByIdentifier(id);
-      if (!frame || !IsChat(config_, frame->GetURL().ToString())) continue;
-      Log("calls: a page of Chat ends with the sign-out");
-      // A window that has Chat in it goes; in the Desk only Chat's frame is emptied: the Desk still has things to do.
-      if (v->role == View::kPopup) { v->browser->GetHost()->CloseBrowser(true); break; }
-      if (!frame->IsMain()) frame->ExecuteJavaScript("window.stop();location.replace('about:blank')", "", 0);
-    }
+  auto popups = popups_;
+  for (auto& v : popups) {
+    v->doomed = true;
+    if (v->browser) v->browser->GetHost()->CloseBrowser(true);
   }
+  if (!popups.empty()) Log("window: " + std::to_string(popups.size()) + " closed with the sign-out");
+  if (config_.chat_site.empty() || !desk_ || !desk_->browser) return;
+  bool elsewhere = false;
+  for (auto& frame : ChatFrames()) {
+    // One that had left its address: whether it is gone cannot be seen from its address.
+    elsewhere |= !IsChat(config_, frame->GetURL().ToString());
+    frame->LoadURL("about:blank");
+  }
+  OnWindowThread([elsewhere] { if (g_app) g_app->ChatsEnded(elsewhere, 0); }, 2000);
+}
+
+// The frames of the Desk that show Chat now, or did.
+std::vector<CefRefPtr<CefFrame>> App::ChatFrames() {
+  std::vector<CefRefPtr<CefFrame>> out;
+  std::vector<CefString> ids;
+  desk_->browser->GetFrameIdentifiers(ids);
+  for (auto& id : ids) {
+    auto frame = desk_->browser->GetFrameByIdentifier(id);
+    if (frame && !frame->IsMain() && (desk_->chats.contains(id.ToString()) || IsChat(config_, frame->GetURL().ToString()))) out.push_back(frame);
+  }
+  return out;
+}
+
+void App::ChatsEnded(bool sure_not, int turn) {
+  if (ending_ || !desk_ || !desk_->browser || left_desk_ || Stopped()) return;
+  auto frames = ChatFrames();
+  bool there = !frames.empty() && (sure_not || std::any_of(frames.begin(), frames.end(), [&](auto& f) { return f->GetURL().ToString() != "about:blank"; }));
+  if (!there) return;
+  // The Desk may be on its way to the server's own sign-out: that comes first, for a while.
+  if (desk_->browser->IsLoading() && turn < 4) { OnWindowThread([sure_not, turn] { if (g_app) g_app->ChatsEnded(sure_not, turn + 1); }, 2000); return; }
+  Log("calls: Chat did not go, so the Desk loads again");
+  chats_end_ = GetTickCount64() + 5000;
+  desk_loaded_ = false;
+  LoadDesk();
+  Refresh();
 }
 
 // ---- the node --------------------------------------------------------------------------------------------------------

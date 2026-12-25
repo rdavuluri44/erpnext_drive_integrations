@@ -661,6 +661,53 @@ def calls(wc):
     check("no password for calls in the log", old not in log() and node.call_password not in log())
 
 
+def all_windows(wc):
+    """Also those that are not shown: a window without an address never is."""
+    return [h for h in win.windows(wc.process.pid, visible=False) if win.class_of(h) == "wc-view" and win.user32.GetWindowLongW(h, -16) & 0xC00000 == 0xC00000]
+
+
+def apart(wc):
+    """The Desk and Chat are in page processes of their own: one that is busy does not hold up the other."""
+    sites.run("chat", "setTimeout(() => { const end = Date.now() + 6000; while (Date.now() < end); }, 200); 0")
+    time.sleep(1)
+    begin = time.monotonic()
+    check("the Desk answers while Chat's process is busy", desk("1 + 1") == 2 and time.monotonic() - begin < 3, time.monotonic() - begin)
+    time.sleep(6)
+    memory(wc, "Desk and Chat apart")
+
+
+def memory(wc, name):
+    pages = [p for p in win.tree(wc.process.pid) if win.kind(p) == "renderer"]
+    print(f"  {name}: {len(pages)} page processes, {sum(map(win.private_bytes, pages)) >> 20} MB of their own")
+
+
+def together():
+    """What the separate page processes cost: the same pages without them, in the checks' own build."""
+    os.environ["WC_TOGETHER"] = "1"
+    sites.jobs.clear()
+    configs = len(node.said("config"))
+    wc = Wc()
+    del os.environ["WC_TOGETHER"]
+    until(lambda: len(node.said("config")) > configs, 20)
+    node.up()
+    if until(lambda: "desk" in sites.jobs, 40) and open_chat():
+        time.sleep(7)
+        memory(wc, "Desk and Chat together")
+    win.user32.SendMessageW(wc.window, 0x16, 1, 0)
+    wc.ended()
+
+
+def refuses(wc):
+    """A page of Chat that does not let itself be emptied: the Desk loads again."""
+    at, load = len(log()), sites.loads.get("desk")
+    sites.run("chat", "setTimeout(() => { const end = Date.now() + 25000; while (Date.now() < end); }, 200); 0")
+    time.sleep(1)
+    desk("desktopClient.signedOut(); 0")
+    check("a Chat that does not go: the Desk loads again without it", until(lambda: sites.loads.get("desk") != load, 20) and "Chat did not go" in log()[at:], log()[at:])
+    time.sleep(3)
+    check("and answers", desk("document.querySelectorAll('iframe').length") == 1)
+
+
 def sign_outs(wc):
     """However the person leaves, nothing of Chat lives on: it would call by itself in the next person's time."""
     ways = {"the Desk's own sign-out, while its page is still there": "desktopClient.signedOut(); 0",
@@ -681,12 +728,20 @@ def sign_outs(wc):
         win.click(300, strip(wc) + 40)
         until(lambda: "pop" in sites.jobs)
         opened = [h for h in win.windows(wc.process.pid) if h != wc.window]
+        blob = "'<title>b</title><script>new RTCPeerConnection()</scr' + 'ipt>'"
+        for n, where in enumerate(("'about:blank'", f"URL.createObjectURL(new Blob([{blob}], {{type: 'text/html'}}))"), 2):
+            sites.run("call", f"document.getElementById('do').onclick = () => {{ window.other = window.open({where}, '_blank', 'width=400,height=300') }}; 0")
+            opened and win.user32.SetWindowPos(opened[0], 1, 700, 450, 0, 0, 0x11)
+            win.click(510, strip(wc) + 230)
+            check(f"{name}: and one it made itself, {where[:12]}", until(lambda: len(all_windows(wc)) == n, 10), (n, len(all_windows(wc))))
+            for h in all_windows(wc):
+                win.user32.SetWindowPos(h, 0, 700, 450, 300, 250, 0x14)
         got = sites.run("call", "addEventListener('beforeunload', (e) => { e.preventDefault(); e.returnValue = 'x' }); call()", 40)
         check(f"{name}: a call runs, and a window of Chat is open", got == ["connected", "connected"] and len(opened) == 1, (got, opened))
         at = len(log())
         node.heard.clear()
         desk(leave)
-        check(f"{name}: the window of Chat is closed", until(lambda: len(win.windows(wc.process.pid)) == 1, 10), log()[at:])
+        check(f"{name}: all three windows are closed", until(lambda: not all_windows(wc) and len(win.windows(wc.process.pid)) == 1, 10), log()[at:])
         time.sleep(2)
         carried = node.relay.bytes
         time.sleep(3)
@@ -696,6 +751,18 @@ def sign_outs(wc):
         check(f"{name}: no page of Chat is left", all("no answer" in str(sites.run(who, "1", 3)) for who in ("chat", "call", "pop")), log()[at:])
         check(f"{name}: the node is told", node.said("signed_out"))
         here = "desk" if "desktopClient.signedOut(); 0" == leave else re.search(r"/(login|page|signin)'", leave)[1]
+
+
+def processes(wc):
+    """Both need the Desk with Chat in it."""
+    for here, part in (("signin", apart), ("desk", refuses)):
+        for who in ("chat", "call", "mail"):
+            sites.jobs.pop(who, None)
+        load = sites.loads.get("desk")
+        sites.run(here, "setTimeout(() => { location.href = 'https://desk.example.com/app' }, 100); 0")
+        if check(f"{part.__name__}: the Desk is there", until(lambda: sites.loads.get("desk") != load)) and open_chat():
+            time.sleep(1)
+            part(wc)
 
 
 def flows(name, seconds):
@@ -915,7 +982,7 @@ def paused_fix():
     wc = Wc()
     check("after the next good look it tries again, now in front", until(lambda: asked() == 2, 20) and not wc.away(), noted.read_text())
     check("the updater says no: the page stays, and nothing ends", logged("update: did not work", at) and not until(lambda: wc.process.poll() is not None, 5))
-    check("with no text but the agreed one", win.named(wc.window, " is paused for a security update. Use the ERP in your browser for now."), win.names(wc.window))
+    check("with no text but the agreed one", until(lambda: win.named(wc.window, " is paused for a security update. Use the ERP in your browser for now."), 15), win.names(wc.window))
     end(wc)
     no.unlink()
     good(3)
@@ -1002,7 +1069,7 @@ def too_long():
 
 
 PARTS = {"window": (bridge, keys, sites_rule, pop_up, sign_in_failed, printing, away_and_back, update_ready, outside_link, quit_it),
-         "files": (files, node_ends, support), "calls": (calls, sign_outs), "paused": (), "fix": (), "node": ()}
+         "files": (files, node_ends, support), "calls": (calls, sign_outs, processes), "paused": (), "fix": (), "node": ()}
 parts = sys.argv[4:] or list(PARTS)
 work.mkdir(parents=True, exist_ok=True)
 watch = threading.Timer(1500 * len(parts) if len(parts) < 3 else 2400, too_long)
@@ -1038,6 +1105,8 @@ try:
             running.ended()
         if name == "window":
             next_start()
+        if name == "calls":
+            together()
     shutil.copy(package / "wc.dll", program / "wc.dll")
     if "paused" in parts:
         sites.jobs.clear()

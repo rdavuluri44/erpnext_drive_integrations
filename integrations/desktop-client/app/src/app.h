@@ -31,6 +31,8 @@ struct View {
   bool above = false;      // a window of its own that stays above all of ours: the bar while support is viewing
   bool asked = false;      // the engine is making it
   std::string next;        // where to go once it is made
+  std::set<std::string> chats;      // the frames that ever showed Chat
+  bool doomed = false;     // kPopup: it was there at a sign-out
 };
 
 // Where a try to install while paused is kept.
@@ -117,6 +119,8 @@ class App {
   void Act(const std::string& action, const std::string& id);
   void SignedOut();
   void EndChats();
+  std::vector<CefRefPtr<CefFrame>> ChatFrames();
+  void ChatsEnded(bool sure_not, int turn);
   void TellDesk(const std::string& name, const Json& value);
   void Tell(View& view, const std::string& name, const std::string& json);
   void RunOnDesk(const std::string& script);
