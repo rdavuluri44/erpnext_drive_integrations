@@ -27,6 +27,7 @@ from erpnext_drive_integrations.custom_hr import ownership
 ADMIN_ROLE = rules.ADMIN_ROLE
 BUILT_IN = ('Administrator', 'Guest')
 AUTHORITY_LOCAL = 'p398_authority'
+WIZARD_LOCAL = 'p398_wizard'
 refuse = ownership.refuse
 
 
@@ -334,7 +335,8 @@ def check_request():
 
 def refuse_login(login_manager):
     """on_login: a signed-in person who takes on another account (Frappe's "Impersonate" and `login_as`) never gets an
-    administrator's, the owner's or the built-in one; and nobody signs in as a paused person."""
+    administrator's, the owner's or the built-in one; and nobody signs in as a paused person. The one exception is the
+    setup wizard of a new site, whose last step signs in as the administrator it just made (`_made_by_wizard`)."""
     target, user = ownership.stored(login_manager.user), frappe.session.user
     if target == 'Guest' or getattr(frappe.local, 'request', None) is None:
         return
@@ -344,16 +346,54 @@ def refuse_login(login_manager):
             refuse('owner_record_unreadable')
     elif state and rules.among(target, state['paused']):
         refuse('admin_paused', frappe.AuthenticationError)
-    if user not in (None, '', 'Guest') and not rules.one_account(user, target) and not frappe.flags.get('cloud_oidc_claims') and _protected(target):
+    if user not in (None, '', 'Guest') and not rules.one_account(user, target) and not frappe.flags.get('cloud_oidc_claims') \
+            and _protected(target) and not _made_by_wizard(target):
         refuse('administrator_protected')
 
 
-def refuse_config_download():
-    """before_request: the copy of the site config among the backups holds the key every sealed and encrypted text is
-    made with. It never leaves the server by the web, for anybody."""
-    path = str(getattr(getattr(frappe.local, 'request', None), 'path', '') or '').lower()
-    if '/backups/' in path and 'site_config' in path:
+def refuse_backup_download():
+    """before_request: a database backup holds every session and token, and the copy of the site config beside it the key
+    every sealed and encrypted text is made with. Neither leaves the server by the web, for anybody. Of what Frappe
+    serves under /backups only the archives of files go on; any other name is refused."""
+    path = str(getattr(getattr(frappe.local, 'request', None), 'path', '') or '')
+    if (path.lower().startswith('/backups') or '/backups/' in path.lower()) and not rules.FILES_ARCHIVE.fullmatch(path):
         refuse('server_only')
+
+
+@frappe.whitelist(methods=['GET', 'POST'])
+def pilot_request(method='', path='', data=None):
+    """Frappe's "Cloud Settings" on a site hosted by Frappe: the host's own backups and their download links stay there."""
+    if 'backups' in str(path).lower() and not ownership.console():
+        refuse('server_only')
+    from frappe.integrations.frappe_providers import cloud_settings
+    return cloud_settings.pilot_request(method=method, path=path, data=data)
+
+
+class InsightsSource:
+    """Mixed into Insights' data source (`extend_doctype_class`), whose queries run on a connection of their own, past
+    every rule of Frappe: no query it sends reads what signs somebody in. Every way it asks (a chart, a query, native
+    SQL, a preview, an import into its data store) sends its text through this connection's `query` (mysqlclient)."""
+
+    def _get_ibis_backend(self):
+        db = super()._get_ibis_backend()
+        connection = getattr(db, 'con', None)
+        send = getattr(connection, 'query', None)
+        if not callable(send):
+            if self.is_site_db and not ownership.console():
+                refuse('server_only')        # this site's database over a driver that cannot be watched
+            return db
+        if not getattr(send, 'p398', False):
+            def query(text):
+                if rules.SIGN_IN_TABLES.search(_text(text)) and not ownership.console():
+                    refuse('server_only')
+                return send(text)
+            query.p398 = True
+            connection.query = query
+        return db
+
+
+def _text(query):
+    return bytes(query).decode('utf-8', 'replace') if isinstance(query, (bytes, bytearray)) else str(query)
 
 
 def check():
@@ -447,6 +487,9 @@ def guard_user(doc, method=None, old=None, new=None, merge=False):
         first = actor == 'Administrator' and ownership.read() is not ownership.UNREADABLE and not holders() and not ownership.users() and changed == has & power_roles()
         if not first:   # a new site: the built-in account makes the very first administrator, once
             refuse('owner_phone_only' if not rules.one_account(doc.name, actor) or changed & has else 'leave_on_phone_only')
+        wizard = getattr(frappe.local, WIZARD_LOCAL, None)
+        if wizard and not before and wizard['made'] is None:
+            wizard['made'] = doc.name
     own = rules.one_account(doc.name, actor)
     if not before or own or not _protected(doc.name):
         if before and own and bool(doc.get('enabled')) != bool(before.get('enabled')) and _protected(actor):
@@ -570,8 +613,10 @@ def guard_share(doc, method=None):
 
 
 def guard_doctype(doc, method=None, old=None, new=None, merge=False):
-    """DocType: the rights written in the record types themselves."""
-    if not _may() and {doc.name, old, new} & rules.POWER_DOCTYPES:
+    """DocType: the rights written in the record types themselves. A new one named as a table that is there already takes
+    that table, so none is ever called Sessions."""
+    if not _may() and ({doc.name, old, new} & rules.POWER_DOCTYPES
+                       or any(str(n or '').strip().casefold() == 'sessions' for n in (doc.name, old, new))):
         refuse('server_only')
 
 
@@ -591,7 +636,7 @@ def guard_oauth_client(doc, method=None, old=None, new=None, merge=False):
 
 
 def guard_report(doc, method=None):
-    """Report: no query reads what signs somebody in."""
+    """Report: no query reads what signs somebody in (sessions, tokens, the table of passwords)."""
     if not _may() and rules.SIGN_IN_TABLES.search(str(doc.get('query') or '')):
         refuse('server_only')
 
@@ -618,7 +663,21 @@ def _wizard(call, values):
     if _in_use() and not ownership.console():
         refuse('server_only')
     from frappe.desk.page.setup_wizard import setup_wizard
-    return getattr(setup_wizard, call)(**values)
+    if call == 'setup_complete' and not ownership.console():
+        setattr(frappe.local, WIZARD_LOCAL, {'made': None})
+    try:
+        return getattr(setup_wizard, call)(**values)
+    finally:
+        setattr(frappe.local, WIZARD_LOCAL, None)
+
+
+def _made_by_wizard(user):
+    """Whether this is the first administrator the running wizard made in this very request; answered once."""
+    wizard = getattr(frappe.local, WIZARD_LOCAL, None)
+    if not wizard or not rules.one_account(wizard['made'], user):
+        return False
+    setattr(frappe.local, WIZARD_LOCAL, None)
+    return True
 
 
 @frappe.whitelist()

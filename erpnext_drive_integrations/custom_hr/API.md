@@ -3518,7 +3518,7 @@ had: `reason_needed`, `key_suspended`, `signin_service_error`, `stale_decision`,
 `not_available`, `install_id_invalid`, the approval's and the signature's. **Any call** may answer `admin_paused` (401: a
 paused person; the app signs out) or `admin_not_confirmed` (403: the role was given around the owner). Desk and API
 saves of accounts, roles, profiles, permissions and server code answer `owner_phone_only`, `leave_on_phone_only`,
-`administrator_protected` or `server_only`.
+`administrator_protected` or `server_only`. A download of a database backup answers `server_only` too.
 
 ## Device and presence security (P172; owner, 2 December 2026)
 

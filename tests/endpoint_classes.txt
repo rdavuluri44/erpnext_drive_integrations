@@ -14,6 +14,7 @@ cameras.api.day
 custom_hr.administrators.complete_app_setup
 custom_hr.administrators.console_execute
 custom_hr.administrators.initialize_system_settings_and_user
+custom_hr.administrators.pilot_request
 custom_hr.administrators.setup_complete
 custom_hr.api.admin_blocked_tablets
 custom_hr.api.admin_request_trace

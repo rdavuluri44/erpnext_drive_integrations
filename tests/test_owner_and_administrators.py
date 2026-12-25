@@ -719,9 +719,117 @@ class WaysRound(OwnerSite):
     def test_the_site_config_among_the_backups_never_leaves_by_the_web(self):
         for path in ('/backups/20261225-site_config_backup.json', '/BACKUPS/x-Site_Config_backup-enc.json'):
             fake.local.request = types.SimpleNamespace(path=path)
-            self.assertEqual(self.code(administrators.refuse_config_download), 'server_only')
-        fake.local.request = types.SimpleNamespace(path='/backups/20261225-database.sql.gz')
-        administrators.refuse_config_download()
+            self.assertEqual(self.code(administrators.refuse_backup_download), 'server_only')
+
+    def test_no_database_backup_leaves_by_the_web(self):
+        """The names Frappe v16.63.1 gives (`BackupGenerator.set_backup_file_name`), and ways to write round them."""
+        stamp = '/backups/20261225_020000-site1_example'
+        files = '20261225_020000-site1_example-files.tar'
+        for path in (stamp + '-database.sql.gz', stamp + '-database-enc.sql.gz', stamp + '-partial-database.sql.gz',
+                     stamp + '-database-mariadb.sql.gz', stamp + '-DATABASE.sql.gz', '/backups', '/backups/', '/backupsx',
+                     '/backups/other.db', f'/backups/x-database.sql.gz/../{files}', f'/backups/x-database.sql.gz?{files}',
+                     f'/backups/x-database.sql.gz#{files}', f'/backups/{files}/../x-database.sql.gz', f'/backups/{files}\n',
+                     f'/backups/x-database.sql.gz\x00{files}', '/x/backups/a-database.sql.gz'):
+            for user in (A, OWNER, 'Administrator'):
+                with self.subTest(path=path, user=user):
+                    self.act(user, 'qr', app=False)
+                    fake.local.request = types.SimpleNamespace(path=path)
+                    self.assertEqual(self.code(administrators.refuse_backup_download), 'server_only')
+        # The archives of files are not the database; an ordinary page is no backup.
+        for path in (stamp + '-files.tar', stamp + '-files.tgz', stamp + '-private-files.tar', stamp + '-private-files-enc.tgz',
+                     '/desk/backups', '/files/backups.txt', '/api/method/ping'):
+            fake.local.request = types.SimpleNamespace(path=path)
+            administrators.refuse_backup_download()
+
+    def test_the_hosts_backup_links_are_refused(self):
+        """Frappe's "Cloud Settings" forwards to the host's own backups; everything else there goes on."""
+        ran = []
+        module = types.ModuleType('frappe.integrations.frappe_providers.cloud_settings')
+        module.pilot_request = lambda **sent: ran.append(sent) or 'ran'
+        parents = {n: types.ModuleType(n) for n in ('frappe.integrations', 'frappe.integrations.frappe_providers')}
+        parents['frappe.integrations.frappe_providers'].cloud_settings = module
+        with mock.patch.dict('sys.modules', dict(parents, **{module.__name__: module})):
+            for method, path in (('GET', 'backups'), ('GET', '/backups/20261225_020000/download-links/'), ('POST', 'Backups')):
+                self.act(A, 'qr', app=False)
+                self.assertEqual(self.code(administrators.pilot_request, method, path), 'server_only')
+            self.assertEqual(ran, [])
+            self.act(A, 'qr', app=False)
+            self.assertEqual(administrators.pilot_request('GET', 'uptime'), 'ran')
+        self.assertIn('frappe.integrations.frappe_providers.cloud_settings.pilot_request', owner_hooks.override_whitelisted_methods)
+
+    def test_our_own_backup_job_uses_nothing_that_is_refused(self):
+        """It dumps from the database container on the host: no page, no call and no code of Frappe."""
+        import ast
+        import importlib.util
+        from pathlib import Path
+        path = Path(owner_hooks.__file__).resolve().parents[2] / 'integrations/backup/backup.py'
+        source = path.read_text(encoding='utf-8')
+        named = {a.name for n in ast.walk(ast.parse(source)) if isinstance(n, ast.Import) for a in n.names} | {
+            n.module for n in ast.walk(ast.parse(source)) if isinstance(n, ast.ImportFrom)}
+        self.assertFalse({n.split('.')[0] for n in named} & {'frappe', 'erpnext_drive_integrations', 'requests', 'urllib', 'http'})
+        for text in ('/backups', '/api/', 'bench', *owner_hooks.override_whitelisted_methods):
+            self.assertNotIn(text, source)
+        with mock.patch.dict('sys.modules', fcntl=types.ModuleType('fcntl')):    # a Linux module; nothing here locks
+            spec = importlib.util.spec_from_file_location('p398_backup', path)
+            job = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(job)
+        command = job.dump_command({'kind': 'mariadb', 'container': 'db'})
+        self.assertEqual(command[:3], ['docker', 'exec', 'db'])
+        self.assertIn('mariadb-dump', command[-1])
+        with self.on_server():      # Frappe's own `bench backup` and its nightly job have no request
+            administrators.refuse_backup_download()
+
+    def test_insights_reads_no_sessions_tokens_or_passwords(self):
+        """Every query of a data source goes through its connection's `query` (mysqlclient: `Cursor._query`)."""
+        sent = []
+
+        class Connection:
+            def query(self, text):
+                sent.append(text)
+
+        class Source:     # as Insights v3.51.0
+            name, is_site_db = 'Site DB', 1
+            made = types.SimpleNamespace(con=Connection())
+
+            def _get_ibis_backend(self):
+                return self.made
+
+        class Extended(administrators.InsightsSource, Source):
+            pass
+
+        self.assertEqual(owner_hooks.extend_doctype_class,
+                         {'Insights Data Source v3': 'erpnext_drive_integrations.custom_hr.administrators.InsightsSource'})
+        for is_site_db in (1, 0):       # a second source may point at this same database
+            Extended.is_site_db = is_site_db
+            for query in (b'SELECT `t0`.`sid` FROM `tabSessions` AS `t0`', 'select * from `tabOAuth Bearer Token`',
+                          bytearray(b'DESCRIBE `tabOAuth Authorization Code`'), 'select password from `__Auth`'):
+                self.act(A, 'qr', app=False)
+                db = Extended()._get_ibis_backend()
+                self.assertEqual(self.code(db.con.query, query), 'server_only')
+        self.assertEqual(sent, [])
+        self.act(A, 'qr', app=False)
+        Extended()._get_ibis_backend().con.query(b'SELECT 1 FROM `tabCustomer`')
+        self.assertEqual(sent, [b'SELECT 1 FROM `tabCustomer`'], 'once, however often the connection was asked for')
+        with self.on_server():
+            fake.local.job = {'method': 'an import into the data store'}
+            self.assertEqual(self.code(Extended()._get_ibis_backend().con.query, 'select 1 from tabSessions'), 'server_only')
+            fake.local.job = None
+
+        Extended.is_site_db, Extended.made = 1, types.SimpleNamespace(con=object())
+        self.act(A, 'qr', app=False)
+        self.assertEqual(self.code(Extended()._get_ibis_backend), 'server_only', 'the site database over an unknown driver')
+        Extended.is_site_db = 0
+        self.assertIs(Extended()._get_ibis_backend(), Extended.made)
+
+    def test_no_record_type_is_laid_over_the_sessions_table(self):
+        """A new record type takes a table that is there already: `Sessions` would list everybody's session."""
+        for name in ('Sessions', 'sessions', ' SESSIONS '):
+            for event, more in (('validate', {}), ('before_rename', {'old': 'x', 'new': name})):
+                self.act(A, 'qr', app=False)
+                doc = Row(name=name if event == 'validate' else 'x')
+                self.assertEqual(self.code(self.world.event, 'DocType', event, doc, **more), 'server_only')
+        self.act(A, 'qr', app=False)
+        self.world.event('DocType', 'validate', Row(name='Training Sessions'))
 
     def test_the_server_itself_can_still_repair(self):
         with self.on_server():
@@ -847,6 +955,93 @@ class TheReview(OwnerSite):
         parents[names[-1]].setup_wizard = module
         return dict(parents, **{module.__name__: module})
 
+    def new_site(self):
+        for user in (A, B, C):
+            self.world.committed['User'].pop(user, None)
+        with self.on_server(), ownership.change() as state:
+            state['admins'] = []
+        self.world.commit()
+
+    def login_as(self, user):
+        """Frappe's `LoginManager.login_as`: the on_login hooks first, then the session is that person's."""
+        administrators.refuse_login(types.SimpleNamespace(user=user))
+        fake.session.user = user
+
+    def real_order(self, email='first@x', stages=(), logins=1):
+        """`setup_complete` in the order of Frappe v16.63.1: `create_or_update_user` (one insert with its roles), the
+        apps' stages, then, outside the wizard's own try, `run_setup_success` with `login_as_first_user`."""
+        def setup_complete(args=None):
+            fake.flags['in_setup_wizard'] = True
+            try:
+                if email not in self.world.rows('User'):
+                    self.new_admin(email).save()
+                for stage in stages:
+                    stage()
+                for _ in range(logins):
+                    self.login_as(email)
+                return {'status': 'ok'}
+            finally:
+                fake.flags['in_setup_wizard'] = False
+        modules = self.wizard([])
+        modules['frappe.desk.page.setup_wizard.setup_wizard'].setup_complete = setup_complete
+        return mock.patch.dict('sys.modules', modules)
+
+    def test_the_wizard_signs_in_as_the_account_it_made(self):
+        self.new_site()
+        with self.real_order():
+            self.act('Administrator', 'qr', app=False)
+            self.assertEqual(administrators.setup_complete(args='{}'), {'status': 'ok'})
+            self.assertEqual(fake.session.user, 'first@x')
+            self.world.commit()
+            self.assertEqual(self.state()['admins'], ['first@x'])
+            # The site is in use now: the same call, and the same sign-in outside it, stay refused.
+            self.act('Administrator', 'qr', app=False)
+            self.assertEqual(self.code(administrators.setup_complete, args='{}'), 'server_only')
+            self.act('Administrator', 'qr', app=False)
+            self.assertEqual(self.code(self.login_as, 'first@x'), 'administrator_protected')
+
+    def test_the_wizards_sign_in_is_for_that_account_once_and_in_that_request(self):
+        self.new_site()
+
+        def again():
+            self.login_as('first@x')
+            fake.session.user = 'Administrator'
+        with self.real_order(stages=[again]):      # a second time
+            self.act('Administrator', 'qr', app=False)
+            self.assertEqual(self.code(administrators.setup_complete, args='{}'), 'administrator_protected')
+        def as_the_built_in_one():
+            fake.session.user = 'someone@x'
+            self.login_as('Administrator')
+        with self.real_order(stages=[as_the_built_in_one]):      # another account
+            self.act('Administrator', 'qr', app=False)
+            self.assertEqual(self.code(administrators.setup_complete, args='{}'), 'administrator_protected')
+        # After a wizard that failed, nothing is left open in the same request.
+        def fails():
+            raise ValueError('a stage failed')
+        with self.real_order(stages=[fails]):
+            self.act('Administrator', 'qr', app=False)
+            with self.assertRaises(ValueError):
+                administrators.setup_complete(args='{}')
+            self.assertEqual(self.code(self.login_as, 'first@x'), 'administrator_protected')
+        # An account made outside the wizard opens nothing, nor does a value from the request.
+        self.act('Administrator', 'qr', app=False)
+        fake.flags['in_setup_wizard'] = True
+        self.addCleanup(fake.flags.pop, 'in_setup_wizard', None)
+        self.new_admin('first@x').save()
+        self.assertEqual(self.code(self.login_as, 'first@x'), 'administrator_protected')
+
+    def test_the_wizard_never_signs_in_as_an_account_that_was_there(self):
+        """`create_or_update_user` only sets a new password on an existing account."""
+        self.new_site()
+        with self.real_order(email=PERSON, stages=[lambda: self.new_admin('first@x').save()]):
+            self.act('Administrator', 'qr', app=False)
+            administrators.setup_complete(args='{}')       # an ordinary account: as Frappe always did
+        self.world.rollback()
+        self.world.committed['User']['Administrator'] = {'enabled': 1, 'roles': ['System Manager']}
+        with self.real_order(email='Administrator', stages=[lambda: setattr(fake.session, 'user', 'someone@x')]):
+            self.act('Administrator', 'qr', app=False)
+            self.assertEqual(self.code(administrators.setup_complete, args='{}'), 'administrator_protected')
+
     def test_an_account_name_counts_in_whatever_letters_it_is_written(self):
         self.done(A, ownership.name_owner, OWNER)
         self.done(OWNER, ownership.confirm, PASSWORD)
@@ -904,7 +1099,7 @@ class TheReview(OwnerSite):
                 self.assertEqual(getattr(administrators, shown)(A, doctype=doctype), f"`tab{doctype}`.`user` = '{A}'")
 
     def test_no_query_reads_sessions_or_tokens(self):
-        queries = ('select sid from tabSessions', 'SELECT * FROM `tabOAuth Bearer Token`',
+        queries = ('select sid from tabSessions', 'select password from __Auth', 'SELECT * FROM `tabOAuth Bearer Token`',
                    'select 1 from `TABOAUTH AUTHORIZATION CODE`', 'select sid from tabsessions s')
         with mock.patch.dict('sys.modules', WaysRound.console(self)):
             for query in queries:
