@@ -27,8 +27,9 @@ def mode():
         return 'off'
 
 
-def message(origin, challenge, session_id, device, profile):
-    return '\n'.join(('tc-session-v1', origin, challenge, session_id, device, profile)).encode('utf-8')
+def message(origin, challenge, session_id, device, profile, was=''):
+    """was: the thin client's older name, whose settings count for it too (`rules.known_as`); empty when it has none."""
+    return '\n'.join(('tc-session-v2', origin, challenge, session_id, device, profile, was)).encode('utf-8')
 
 
 def _person():
@@ -47,7 +48,7 @@ def challenge(session_id=None, device=None, profile=None):
     return {'ok': True, 'challenge': once.keep(KIND, dict(_person(), session_id=session_id, device=device, profile=profile))}
 
 
-def check(profile, session_id, device, word, key, signature):
+def check(profile, session_id, device, word, key, signature, was=None):
     """What this request proves: "TPM", "Approval" or "none"; None while nothing is asked."""
     if mode() == 'off':
         return None
@@ -55,4 +56,6 @@ def check(profile, session_id, device, word, key, signature):
     kept, origin = once.take(KIND, word), client_renewal.site_origin()
     if not origin or kept != dict(_person(), session_id=session_id, device=device, profile=profile):
         return NONE
-    return thinclient_keys.signer(key, signature, message(origin, word, session_id, device, profile), device) or NONE
+    if was not in (None, '') and not (isinstance(was, str) and rules.DEVICE.match(was)):
+        return NONE
+    return thinclient_keys.signer(key, signature, message(origin, word, session_id, device, profile, was or ''), device) or NONE

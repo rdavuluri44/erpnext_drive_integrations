@@ -182,9 +182,10 @@ def challenge(name=None, machine_key=None, code=None, ek=None, ak=None, ek_cert=
 
 @_whitelist(allow_guest=True, methods=['POST'])
 @_limited
-def prove(id=None, secret=None, quote=None, signature=None, log=None, cmdline=None):  # noqa: A002 - the form's name
+def prove(id=None, secret=None, quote=None, signature=None, log=None, cmdline=None, key_signature=None):  # noqa: A002 - the form's name
     """The second half. Answers {"ok": true, "result": "approved" | "renewed" | "recorded", "tpm": six}; a failed proof
-    is refused with its code (the PC then shows today's approval page)."""
+    is refused with its code (the PC then shows today's approval page). key_signature (P394): the session key's own word
+    that this proof is its start's; read only when the proof fails (`thinclient_keys.after_failure`)."""
     challenge_id = id if isinstance(id, str) and CHALLENGE_ID.fullmatch(id) else ''
     found = frappe.cache.hgetall(CHALLENGES) or {}
     entry = found.get(challenge_id) if challenge_id else None
@@ -208,19 +209,19 @@ def prove(id=None, secret=None, quote=None, signature=None, log=None, cmdline=No
                                str(cmdline or '')[:4096], released, firmware_ok)
     except proof.Refused as error:
         _log(error.code, name, False, detail)
-        thinclient_keys.after_failure(entry)
+        thinclient_keys.after_failure(entry, challenge_id, key_signature)
         frappe.db.commit()
         _refuse('The TPM proof did not pass; the thin client waits for an approval.', error.code)
     if record and record.state == 'Blocked':
         _log('tpm_blocked', name, False, detail)
-        thinclient_keys.after_failure(entry)
+        thinclient_keys.after_failure(entry, challenge_id, key_signature)
         frappe.db.commit()
         _refuse('This TPM is blocked; the thin client waits for an approval.', 'tpm_blocked')
     if not approved:
         return _recorded(entry, checked, detail)
     if record.node_name != entry['name']:
         _log('tpm_other_name', name, False, dict(detail, approved_as=record.node_name))
-        thinclient_keys.after_failure(entry)
+        thinclient_keys.after_failure(entry, challenge_id, key_signature)
         frappe.db.commit()
         _refuse('This TPM was approved for another thin client; it waits for an approval.', 'tpm_other_name')
     thinclient_keys.after_tpm(entry)

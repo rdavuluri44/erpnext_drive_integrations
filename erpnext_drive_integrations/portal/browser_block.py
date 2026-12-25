@@ -117,7 +117,8 @@ def stops(record, path):
         app = made == APP or record['browser'] in sso.app_browsers(db, record['user'])
     if not app:
         return END
-    return REFUSE if path.rstrip('/') not in APP_PATHS else False
+    # guard.refuse_rpc_cmd refuses `cmd` everywhere before this; here again, because one kept path must not carry another call
+    return REFUSE if path.rstrip('/') not in APP_PATHS or 'cmd' in (frappe.form_dict or {}) else False
 
 
 def refuse_request(path):

@@ -17,6 +17,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from cryptography import exceptions as _  # noqa: F401 - loaded once: a test that puts sys.modules back would load it twice
+from cryptography.hazmat.primitives.asymmetric import ec as _ec, utils as _utils  # noqa: F401
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -968,13 +970,13 @@ class OnlyAThinClient(CallsBase):
         FRAPPE.session.user = user
         return ticket_proof.challenge(sid, device, profile)
 
-    def signed(self, word, key=KEY, sid=SID, device=DEVICE, profile='work', origin='https://erp.example.com'):
-        text = ticket_proof.message(origin, word, sid, device, profile)
+    def signed(self, word, key=KEY, sid=SID, device=DEVICE, profile='work', origin='https://erp.example.com', was=''):
+        text = ticket_proof.message(origin, word, sid, device, profile, was)
         return {'challenge': word, 'key': key.public_key().public_bytes_raw().hex(), 'signature': key.sign(text).hex()}
 
-    def get(self, proof, user='ann@example.com', sid=SID, device=DEVICE, profile='work'):
+    def get(self, proof, user='ann@example.com', sid=SID, device=DEVICE, profile='work', was=None):
         FRAPPE.session.user, FRAPPE.local.response = user, {}
-        return api.ticket(profile, sid, device, 'UTC', **proof)
+        return api.ticket(profile, sid, device, 'UTC', was=was, **proof)
 
     def refused(self, *args, **kw):
         got = self.get(*args, **kw)
@@ -986,7 +988,9 @@ class OnlyAThinClient(CallsBase):
         contract = (ROOT / 'integrations/desktop-client/CONTRACT.md').read_text(encoding='utf-8')
         proof = self.signed('c' * 64)
         quoted = tpm_proof.nonce(b's' * 32, 'LAzpnEyHxUd6DONgAbCdEfGh', 'ab' * 16, DEVICE, proof['key']).hex()
-        for value in (proof['key'], proof['signature'], quoted):
+        start = self.KEY.sign(thinclient_keys.start_message('https://erp.example.com', 'd' * 32, 'ab' * 16, DEVICE, proof['key'])).hex()
+        was = self.signed('c' * 64, was='thinclient-0d0d0d')['signature']
+        for value in (proof['key'], proof['signature'], was, quoted, start):
             self.assertIn(f'`{value}`', contract)
 
     def test_an_approved_one_gets_its_ticket(self):
@@ -1028,6 +1032,14 @@ class OnlyAThinClient(CallsBase):
         for part, bad in (('signature', '00' * 64), ('signature', None), ('key', None), ('key', ['x']), ('challenge', None), ('challenge', 7)):
             self.refused(dict(self.signed(self.ask()['challenge']), **{part: bad}))
         self.assertTrue(self.get(good)['ok'])
+
+    def test_another_pcs_old_name_needs_the_proof_too(self):
+        """Without it a signed-in person gets another PC's hours and Personal rules by naming it as `was`."""
+        self.refused(self.signed(self.ask()['challenge']), was='thinclient-ffffff')
+        self.refused(self.signed(self.ask()['challenge'], was=DEVICE[:-1] + '0'))      # signed with one, sent without
+        for bad in ('No name', ['x'], 'a\nb'):
+            self.refused(self.signed(self.ask()['challenge']), was=bad)
+        self.assertTrue(self.get(self.signed(self.ask()['challenge'], was='thinclient-ffffff'), was='thinclient-ffffff')['ok'])
 
     def test_a_proof_counts_once(self):
         proof = self.signed(self.ask()['challenge'])

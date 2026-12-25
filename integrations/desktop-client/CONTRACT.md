@@ -363,7 +363,7 @@ helper `/session/begin` as today. (Both ERP calls: `erpnext_drive_integrations.t
 - **With a TPM 2.0:** `private_network.tpm.challenge` gets one more field, `session_key`. When the answer has `"session_key": true`, the quote's
   qualifying data (what the TPM's AK signs over, RSASSA with SHA-256, PCRs as today) becomes
   `SHA-256("thinclient-tpm-proof-v1" 00 secret 00 code 00 machine_key 00 name 00 session_key)`: today's bytes, then `00` and the 64 hex characters in ASCII.
-  Without `"session_key": true` (an older ERP): today's bytes. `tpm.prove` is unchanged. The ERP keeps the key only when the TPM is Approved, the
+  Without `"session_key": true` (an older ERP): today's bytes. `tpm.prove` takes one more field, `key_signature` (below). The ERP keeps the key only when the TPM is Approved, the
   start is a released one and the name is the TPM's: results `approved` and `renewed`, not a first `recorded`. The key then counts
   `thinclient_key_days` (7; 1 to 30) as `TPM`; a start that proved itself proves again (`code` empty, same key) at least daily while running. A newer key
   replaces the older one of the same machine key.
@@ -373,10 +373,14 @@ helper `/session/begin` as today. (Both ERP calls: `erpnext_drive_integrations.t
   approval's last day. One approved before this image has no key and needs one new approval.
   - Without a TPM the private half is kept beside the node's saved state, root only, so the approval covers later starts.
   - With a TPM it stays in memory: the next start has a new key and must prove itself or be approved anew. So a joined PC whose proof fails while the switch is on
-    must ask for a new code (once per start). A good proof replaces the key's record (`TPM`). The first failed `tpm.prove` with this `session_key` ends an approval
+    must ask for a new code (once per start). A good proof replaces the key's record (`TPM`). The first failed `tpm.prove` with this `session_key` and its `key_signature` ends an approval
     given before it: that does not count. One given after it stays when a later try of the same start fails again.
   - The administrator sees: the PC in the list of waiting ones (one that proves an approved TPM approves itself, unless that is switched off); in the Activity Log
     `Thin client TPM proof: <code>: <name>`, failed; in the session list "Proof of the thin client": `Approval`. The waiting list itself does not name the failure.
+- **`key_signature`** (`tpm.prove`, whenever `session_key` was sent): 128 lower-case hex, Ed25519 by the session key over six lines joined by `\n`, none at the end:
+  `tc-start-v1`, the site (as in step 2), the challenge's `id`, machine_key, name, session_key. It is read only when the proof fails, and only for the record of that very
+  name and machine key: the public half is no secret, so a failed proof without its holder's word changes nothing. Missing or wrong: no refusal; an
+  approval given before the failure then stays.
 - **Desks.** A desk `<PC's node name>-d<N>` (N 1 to 9) enrols by itself: its own code, line in the waiting list, approval, machine key and session key; no
   `tpm` (refused `not_a_thin_client`, as is `tpm.challenge` for a desk). `device` must be the very node name the key was kept for: a PC's key never counts
   for its desks, nor a desk's for its PC or another desk. Approving a PC approves no desk.
@@ -387,12 +391,14 @@ helper `/session/begin` as today. (Both ERP calls: `erpnext_drive_integrations.t
   wrong try uses it up too), only for this signed-in session, person, `session_id`, `device` and `profile`. Else `{ok: false, code}`: `not_needed` (the
   switch is off, or not signed in) or `tc_bad_request`.
 - Helper: `POST /session/proof` `{challenge, session_id, device, profile}`, with the origin and token checks of `/session/begin`, answers 200 `{key, signature}`:
-  `key` the public half, `signature` 128 lower-case hex. Ed25519 over these UTF-8 bytes, six lines joined by `\n`, none at the end:
-  `tc-session-v1`, the site, challenge, session_id, device, profile.
+  `key` the public half, `signature` 128 lower-case hex. Ed25519 over these UTF-8 bytes, seven lines joined by `\n`, nothing after the last:
+  `tc-session-v2`, the site, challenge, session_id, device, profile, was. `was` is the helper's own old name, exactly as `/session/status` gives it;
+  without one the last line is empty, so the text ends with the `\n` after the profile.
 - The site is `https://<host>` in lower case (with a port only if the address has one) from the image's own configuration, never from the page.
 - The helper signs only when `session_id` is its own `next_id`, `device` its own, `profile` `work` or `personal`, and `challenge` 64 hex. It signs nothing else.
 - `device` is the node's name (a desk: `<PC's node name>-d<N>`), not a name made from a network card. When the old card-made name differs, `/session/status`
-  gives it as `was`; the Desk sends it with `ticket`, the thin client with `offer`, so a site or hours set under the old name still count. Not signed.
+  gives it as `was`; the Desk sends it with `ticket`, the thin client with `offer`, so a site or hours set under the old name still count.
+  In `ticket` it is signed; another or a missing one is `tc_not_proven`. In `offer` it is not: that answer only shows or hides the Personal switch.
 - `api.ticket` `{profile, session_id, device, tz}` as today plus `challenge`, `key`, `signature`. The rest of its answer is unchanged.
 
 **Refusal codes.** Helper: `bad-request` 400, `not-this-session` 409, `no-key` 409 (the key is not made or not accepted yet), its usual origin and token
@@ -406,9 +412,11 @@ or wrong proof (unknown, used, old or foreign challenge; unknown, expired or rem
 - `watch`: asked, nobody refused; the session's row says `TPM`, `Approval` or `none` (an older image: `none`, after one 404 from its helper).
 - `on`: without a proof `tc_not_proven`; an older image gets no ticket. Sessions that have their ticket go on. When to turn it on: "From `watch` to `on`" below.
 
-**Test values.** Private key 32 bytes `07`; site `https://erp.example.com`; challenge 64 x `c`; session_id 32 x `a`; device `thinclient-a1b2c3`; profile `work`:
+**Test values.** Private key 32 bytes `07`; site `https://erp.example.com`; challenge 64 x `c`; session_id 32 x `a`; device `thinclient-a1b2c3`; profile `work`; no `was`:
 - key `ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c`
-- signature `37216caa911e5dad006366705792e8fbdbee8f73814d83ebeb69a0728c144cc27403f4dffb373bc66e7c8e43f46eca5720154b8dd2facccc0d0c634956e79600`
+- signature `e48820a02e4a4502da3f3055a935b399db3cd51dcf647cf2120baac9c43a3718a5878ee90b0e9f47d7c0d283768eb83e2269ebd808545ba1791b30be126f980a`
+- signature with `was` `thinclient-0d0d0d`: `fb2f6f71c46ef2e60f7b86837c4a413479eab03f66264b579d808ecb94aa79ff752f10508b0a958249d20a73914c46f50fc70242a2df283a65111b89151f3805`
+- `key_signature` for the id 32 x `d`, machine_key 16 x `ab`, name `thinclient-a1b2c3`: `88a1b864f41f83a2d8878709fbea77f301848cfc20afbadba482cc8253ddafff9c433dc7798417c566d1e7a1ac570e424f2abe26dae853af230d22c745fcd909`
 - quote data with that key, secret 32 bytes `73`, code `LAzpnEyHxUd6DONgAbCdEfGh`, machine_key 16 x `ab`, name `thinclient-a1b2c3`: `029b724ec348d3eb51eec214ec02ca7c0e2dee8d30583d32bfca3f7741b8bf1d`
 
 **When a thin client asks for a new code.** The guest answer of `thinclient_sessions.api.offer` carries `ticket_proof`: `on` or `off`
@@ -449,7 +457,7 @@ normal TLS check, without a cookie, as JSON or form fields:
 - `signature`: 128 lower-case hex, Ed25519 over these UTF-8 bytes, five lines joined by `\n`, none at the end: `tc-support-v1`, the site (as in section
   14), `machine_key`, `name`, `viewer`.
 
-A session's signature (`tc-session-v1`) is refused here, and this one is refused there.
+A session's signature (`tc-session-v2`) is refused here, and this one is refused there.
 
 **The answer**, HTTP 200, in `message`: `{"ok":true,"allowed":true|false}` or `{"ok":false,"code"}`: `bad_request` (a field cannot be read), `not_known` (no key
 kept for this machine key and name, or it ran out), `bad_proof` (the signature is wrong), `too_many` (more than 600 questions in an hour from this

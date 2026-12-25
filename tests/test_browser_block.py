@@ -296,6 +296,39 @@ class SessionsFromBefore(Case):
             self.assertEqual(db.execute('SELECT revoked FROM browsers').fetchone()['revoked'], 0)
 
 
+class OtherWaysToAMethod(Case):
+    """Frappe can run a method another way than by the path's last part. These checks fail if a stopped session gets one."""
+    HOLE = ('/api/method/frappe.client.get_list/erpnext_drive_integrations.portal.sso.backchannel',
+            '/api/method/frappe.client.get_list/erpnext_drive_integrations.portal.sso.finish_logout',
+            '/api/v1/method/frappe.client.get_list/x/frappe.integrations.oauth2_logins.custom/authentik',
+            '/api/v2/method/X/erpnext_drive_integrations.portal.sso.finish_logout')
+
+    def refused(self, path, form=None, method='POST'):
+        self.ask(path, method)
+        fake.form_dict.update(form or {})
+        fake.local.login_manager = types.SimpleNamespace(logout=lambda: setattr(fake, 'session', Bag(user='Guest')))
+        with self.assertRaises((fake.AuthenticationError, Page, Redirected), msg=path):
+            sso.before_request()
+
+    def test_cmd_on_an_allowed_path(self):
+        self.assertEqual(self.sign_in(to=APP_TARGET), 'app')
+        for path in block.APP_PATHS:
+            self.refused(path, {'cmd': 'frappe.client.get_list'})
+        self.open('/api/method/frappe.integrations.oauth2.authorize', 'GET')
+
+    def test_a_path_that_only_ends_like_an_open_one(self):
+        self.assertEqual(self.sign_in(to=APP_TARGET), 'app')
+        for path in self.HOLE:
+            self.refused(path)
+
+    def test_other_routes(self):
+        self.assertEqual(self.sign_in(to=APP_TARGET), 'app')
+        for path in ('/api/v2/method/run_doc_method', '/api/v2/method/frappe.client.get_list', '/api/v2/document/User', '/api/v2/mcp', '/api/resource/User',
+                     '/api/method/run_doc_method', '/api/method/logout/x', '/login/x', '/app', '/printview', '/some-web-form', '/private/files/a.pdf', '/backups/a'):
+            for method in ('GET', 'POST', 'PUT', 'QUERY', 'DELETE'):
+                self.refused(path, method=method)
+
+
 class TheAdministrator(Case):
     @contextlib.contextmanager
     def site(self, admins=(), thin=False):
