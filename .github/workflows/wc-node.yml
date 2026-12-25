@@ -2,6 +2,7 @@
 # support viewing opens a real browser window under another window. Read-only, nothing private.
 name: Windows client node
 on:
+  workflow_dispatch:      # by hand, when the path filters below skip a commit
   push:
     branches: ['p198/**', main]
     # with the thin client's and the ERP's own LocalSend code, which the node is tested against

@@ -3,8 +3,7 @@
 **State:** step 1, the first version, is built (P198, 25 December 2026). **Nothing is released, on test or on production.**
 The program and its full package pass their checks on GitHub's Windows; with the real private network, server and phone it
 has not run yet (section 7). **Its second round** (calls in Chat, the tick between Windows clients, approval that renews by
-itself, two more notifications, the pause) is built in the node, the updater and the ERP; the window's part of it is still
-being joined. Development of this part is assisted by AI agents (see the repository README).
+itself, two more notifications, the pause) is built and joined, and passes the same checks. Development of this part is assisted by AI agents (see the repository README).
 
 ## 1. What it is for, and who uses it
 
@@ -70,7 +69,8 @@ belong to Windows.
    this one, with the Desk's own message (P172).
 4. **Work.** The Desk full screen, with Close as the only window button. Files a page downloads go to the PC's Downloads.
    **Calls in Chat** have camera, microphone and screen sharing, there and nowhere else. For screen sharing the person picks
-   each time what to share. A call goes on while the window is put away and ends at the sign-out.
+   each time what to share. A call goes on while the window is put away and ends at the sign-out or a pause. It uses the
+   microphone, loudspeaker and camera that are chosen as default **in Windows' settings** (section 5, limits).
 5. **Close** puts the window away: it stays on the taskbar, in Alt+Tab and as an icon beside the clock ("Open", "Quit").
    The person stays signed in. Notifications come only now.
 6. **With Windows** it starts put away, ready on the taskbar.
@@ -83,8 +83,10 @@ belong to Windows.
 10. **Update.** The Desk says that one is ready: "Restart now" or "Later" (it asks again after 4 hours). A version that
     is too old does not open the Desk until it is updated. **A pause** (a critical browser flaw without a fix yet, the owner's
     decision) shows its own page instead of the Desk until the version with the fix runs
-    ([SOP](../sop/windows-client-late-browser-fix.md)).
-11. **Quit, sign-out or restart.** The last copy of the Inbox and tasks is gone. With unsaved work, Quit asks first.
+    ([SOP](../sop/windows-client-late-browser-fix.md)). With unsaved work the question about it comes first, and the pause waits
+    for it, 30 minutes at most. **The fix then installs itself**, without a question, and the window comes back as it was.
+11. **Quit, sign-out or restart.** The last copy of the Inbox and tasks is gone. With unsaved work, Quit asks first. **A sign-out
+    closes the windows for Files, Mail and the editor without asking:** save there first.
 12. **Removal** from Windows' list of installed apps takes the program and its data away. **The PC's device stays on the
     private network until an administrator removes it** ([SOP](../sop/private-network-devices.md)).
 
@@ -109,7 +111,7 @@ on 25 December 2026; the texts are in `app/pages/`, the app and the Desk):
 | Paused | "<name> is paused for a security update. Use the ERP in your browser for now." | "Close" |
 | Support asks | "Support wants to see your screen" "<name> asks to see this window. Nothing is shown unless you allow it. You can end it at any time." | "Allow", "Decline" |
 | Support is viewing | "Support (<name>) is seeing this window." | "End now" |
-| Quit with unsaved work | "You have unsaved work in <app>. If you close now, it will be lost." | "Keep working", "Close anyway" |
+| Quit, or a pause, with unsaved work | "You have unsaved work in <app>. If you close now, it will be lost." | "Keep working", "Close anyway" |
 | Something waits, window put away | "An approval is waiting for you." "You have new mail." "You have a new chat message." "A task is overdue." "Someone wants to send you a file." "Sign in again to keep getting notifications." | click it |
 
 ## 4. The rules (logic)
@@ -137,6 +139,10 @@ unless a line says otherwise.
 | Camera, microphone and screen sharing for Chat's site only (owner, 25 December 2026: "webcam /mic th user ever need in the app is for matrix calls") | Every other page has no need of them |
 | Calls go over the private network to our call server only | [Calls in chat](../sop/chat-calls.md); the relay in the program checks address and port of every packet |
 | A pause comes in the signed update list and lasts until the version with the fix runs. After it, every list names the lowest good version (`paused_below`), so an older one stays paused for good | A PC must not go on with the old engine because the fix failed to install, or because it was off during the pause |
+| A pause waits for unsaved work, 30 minutes at most (owner, 25 December 2026: "build the 30 minutes"). Then it comes and what is not saved is lost | People can finish a sentence, but nobody goes on for days in an engine with a known flaw |
+| While paused, a ready fix installs by itself, without a question (design) | The Desk is closed anyway; nobody has to know that a restart is needed |
+| At a sign-out every window a page opened closes, and Chat ends (security review, 25 December 2026) | Otherwise a chat window could go on, or call, for the person who left |
+| The Desk and Chat each have page processes of their own (security review, 25 December 2026) | Chromium would put all sites under one domain together; what takes over one page would then be in the others too |
 | Updates come over the ordinary internet, never through the private network | The network's part of a pause closes the ERP; the fix must still arrive |
 | A tag of its own, `tag:desktopclient`, never the thin client's | "Thin client only" (P193) is enforced by the network, not by a check in a program people can change |
 | The private network's port on the PC asks a password made new at each start | Every program on the PC can try that port |
@@ -227,7 +233,7 @@ on this PC"; the log names the rule, never the value.
 | `control_url` | empty: no private network | the control server, `https` |
 | `approval_url` | none; needed with `control_url` | the ERP's call `…private_network.waiting.announce` (a post, without a sign-in), on the Desk's own origin |
 | `hosts` | none; needed with `control_url` | `name:port=100.x.y.z:port`, the Desk's name among them. These go through the private network only |
-| `chat_site` | empty: no calls | `https://name`, one of `sites`; together with `call_server` or not at all |
+| `chat_site` | empty: no calls | `https://name`, one of `sites`, not the Desk's own and not `sign_in_site`; together with `call_server` or not at all. Packing does not check the two "not"s: the program then says that it is not set up |
 | `call_server` | empty: no calls | `100.x.y.z:port`, the call server's address on the private network; the port must be the one the policy names (7882) |
 | `offline_hours` | 12 | 0 (off) to 12 |
 | `support_admins` | none: only devices tagged `tag:admin` | sign-in names, exactly as the control server gives them. **A new administrator needs a new release** (below) |
@@ -267,7 +273,10 @@ counted apart for Windows clients) are the thin clients' settings, shared
 
 | What | Value |
 |:--|:--|
-| Looks for an update; reads whether one is ready | 2 minutes after the start, then every 4 hours; every 15 minutes |
+| Looks for an update; reads whether one is ready, or a pause | 2 minutes after the start, then every 4 hours; every 15 minutes and after each look |
+| A pause waits for unsaved work | 30 minutes at most, from the first look that asked for it; the question comes again every 15 minutes; sleep counts, the PC's clock does not; after a restart it does not wait |
+| A fix during a pause | one try after each good look for updates; the window stays put away if it was, for 5 minutes at most |
+| After a sign-out | no page may open a window for 5 seconds; a chat still in the Desk after 2 seconds: the Desk loads again |
 | A new version is accepted | when its window stayed 5 seconds, within 90; after two failed starts the previous version is back |
 | "No connection" appears | after 5 seconds without the private network, once the Desk has been open |
 | The Desk is tried again | after 2, 5, 15, then every 30 seconds |
@@ -292,7 +301,26 @@ Desk's calls to the node on this PC.
 - **One click or key opens at most one outside address, and a script may choose it.** Chromium counts what a page does in
   the 5 seconds after a click or a key as the person's own step. A double click counts as one. The address opens in the
   person's own browser, never in our window; further ones are blocked and logged.
-- **A blocked download or address shows no message.** Only the log has it.
+- **A blocked address shows no message.** Only the log has it. A blocked download has its strip, but only when it is a real download
+  (Alt+click, or a server that passes it on to another site); an ordinary link to another site is treated as a link.
+- **Files, Mail and the editor in windows of their own close without a question** at a pause and at a sign-out; what is not saved there is
+  lost. Only the Desk's own apps can say that something is unsaved. A question for these windows is with the owner.
+- **The question before a pause does not say when the program will close by itself.** It has the agreed words for Quit. A text for it is with the
+  owner.
+- **Calls use Windows' default microphone, loudspeaker and camera,** chosen in Windows' settings. In the Desk, Chat's list of devices has no names:
+  Chromium looks at the page around it, and the Desk is refused the devices. In a window of Chat's own the names are there.
+- **The window for "share your screen" is Chrome's own.** It names the Desk's address, and its tab "Chromium Tab" may list hidden parts of
+  the program.
+- **Open: the window hung once** right after "Share" in that window; the call went on. The cause is not known. It did not happen again in
+  later runs, one of them with 11 shares. The checks keep the program's state if it does.
+- **Chat's page can reach other programs' ports on the same PC,** because its relay is there and Chromium allows this by site, not by
+  port. Our own ports ask for a password; another program's port without one could be reached.
+- **Who may put Chat into a page:** only the Desk, by the chat server's `frame-ancestors 'self' https://<the Desk>`
+  ([register](../upstream-customizations.md), CHAT-7). `'self'` must stay, because the call is a frame of Chat in Chat. **Never add another
+  site:** in this program it would come between the person and the microphone. Read in the repository, not on a live server.
+- **A sign-in that ends on the server while the Desk stays open and says nothing** does not end Chat in the program.
+- **When the node starts again during a call,** the call stands still until its page restarts the connection. LiveKit does (read in its
+  source, not seen in a real call).
 - **Another program's window can cover the support strip.** It stays above our own windows only.
 - **Any program of the same Windows user can use that person's connection** to the private network ("What protects the
   device's identity").
@@ -399,16 +427,20 @@ real document):
 - on GitHub's Windows: the setup, update, going back and removal with a stand-in app; the node with Tailscale's own test
   control server, LocalSend both ways against the thin client's code, support viewing of a window.
 
-**The window's own check** (GitHub's Windows, real keys and mouse, a stand-in node and Desk; commit `05b34815c`, run
-51662249430; P198): 153 of 153 points pass. Among them: approval, the Desk through the node's port, sandbox and bridge, every
+**The window's own check** (GitHub's Windows, real keys and mouse, a stand-in Desk; commit `029790dbd`, run
+51739306256; P198): 381 of 381 points pass, in seven parts. Among them: approval, the Desk through the node's port, sandbox and bridge, every
 key of section 4, other sites blocked or opened outside, one address per click, a download from another site blocked, a refused sign-in,
 downloads with Windows' mark, the print window
 and a print to PDF, putting away and coming back, a notification and the click on it, the last copy, support's question
-and End now, unsaved work, Windows ending the session, a version that is too old.
+and End now, unsaved work, Windows ending the session, a version that is too old. **New in the second round:** calls with a made-up
+camera and microphone, sharing the screen, the relay given to Chat only, a node that starts again, the end of Chat at a
+sign-out, a blocked download, the two new notifications, a pause with and without unsaved work, a fix that installs itself; and
+the real node on Tailscale's test network, with a call through its relay to a stand-in call server.
 
 **The full package** (the same run): the build as a release refused, because today's CEF is older than `chromium_min`; then, as
 a trial build, the real app and the real node built, signed with a key made on the spot, installed and
-started with an ordinary user's rights, updated from 1.0.0 to 1.1.0 and removed without a trace. No control server was there, so
+started with an ordinary user's rights, updated from 1.0.0 to 1.1.0, paused while it ran, brought back by a fix that installed
+itself, and removed without a trace. No control server was there, so
 the node did not connect.
 
 **The second round** (25 December 2026):
@@ -421,16 +453,20 @@ the node did not connect.
 - before it, with throw-away code on one laptop: 720p video and sound through a relay in the node, about 4 Mbit/s, no loss.
 
 **Not tried yet** (P198, step 1's test on real PCs):
-- a real call between two PCs, in Chat, with our call server; sleep and a changed network during a call;
+- a real call between two PCs, in Chat, with our call server, the real Element Call and a real camera, microphone and headset; sleep and a
+  changed network during a call;
+- the 30 minutes before a pause in full, and with a PC that sleeps (the rule was checked with jumps in time, the window with 50
+  seconds instead); a pause while a file is being downloaded, which would end the download;
+- the memory that the Desk's and Chat's own page processes cost with the real pages (with nearly empty ones: 102 instead of 57 MB);
 - the real sign-in service: installing the claim and its way back, and what a real passkey, code or recovery sign-in gives. So no
   renewal has gone through from end to end;
 - the migrate and the new record on a real site; the approval's lock with two requests at once on a real MariaDB; a real token's
   `auth_time`;
 - the tick with the real Desk, node and ERP together;
-- the pause, the new policy lines and `/renew-desktopclient` on our own server; `docker exec` and `docker kill` as the SOP has them;
+- the pause on a person's PC, the new policy lines and `/renew-desktopclient` on our own server; `docker exec` and `docker kill` as the SOP has them;
 - the two new notifications as a person sees them, and the publisher as Windows shows it;
 - phone sign-in in this program (only in the trial window), and ERP Mobile as the passkey;
-- the real Desk as the counterpart, and the real node with a control server, the approval service and the ERP;
+- the real Desk as the counterpart, and the real node with our control server, the approval service and the ERP;
 - sites that are not in `hosts`, which go directly over the ordinary internet;
 - a real printer, and a page that calls `window.print()` by itself;
 - two monitors, sleep and a changed network;

@@ -41,7 +41,7 @@ it. The day CEF has a build with it, that build is reported as urgent, whatever 
 6. **When CEF has the fix:** make a release at once ([release](windows-client-release.md), section B). After a pause: as under "End the
    pause". Without one, so that nobody stays on the old version: once a test PC runs the fix, sign it with `pack sign ...
    --paused-below <the fix's version>` and publish that `updates.list`. From its next check an older version shows the pause's page until the fix
-   runs there, so tell people first to save and to choose "Restart now".
+   runs there, so tell people first to save their work. The fix then installs itself.
 7. **End the pause:** when a test PC has the new version, follow "End the pause" below, and tell people.
 
 **Before the first release, and before any pause: can a paused PC still reach the updates?** `update_url` must be an address on the
@@ -62,7 +62,8 @@ Two things together, **in this order:**
    reason. It does not hinder the list: updates come over the ordinary internet.
 
 When the flaw is being used in attacks, do not wait for the PCs' checks between the two. **Before both:** tell people, and that
-**calls in Chat stop too**, running ones as well; ask them to save.
+**calls in Chat stop too**, running ones as well. Ask them to save **now, also in Files, Mail and the editor**: those windows
+close without a question.
 
 The list alone is not enough either: an update server, or whoever stands in front of it, can hold a pause back (but cannot make
 one). The policy does not depend on it.
@@ -119,7 +120,8 @@ the Devices page ([devices](private-network-devices.md)).
 
 | The person | sees |
 |:--|:--|
-| on a PC that has read the pause list | the pause's page with "Close" |
+| on a PC that has read the pause list | the pause's page with "Close"; a running call ends |
+| there, with unsaved work in the Desk | first "You have unsaved work in <app>. If you close now, it will be lost." After "Keep working" the pause comes when the work is saved, and **after 30 minutes in any case** (owner, 25 December 2026); then what is not saved is lost. With the network's policy out, saving to the ERP fails meanwhile |
 | on a PC that has not yet, with the Desk open | the page stays until it loads again; what they click or save meanwhile fails; a running call breaks off |
 | on such a PC, when the Desk loads again | "No connection. Trying again by itself.", or the last copy with "No connection. This is the last copy." |
 | on such a PC, starting the program | "Starting", then "Waiting for the network", until its check 2 minutes later |
@@ -144,7 +146,9 @@ the Devices page ([devices](private-network-devices.md)).
    If a release changed the policy meanwhile, use that release's file instead of the kept one. In this order the old version does
    not get the ERP back before its replacement is out.
 4. **Each PC stays paused until the fixed version has come up there**, also when the download fails or the new version does not
-   start. An installed update needs a restart of the program: ask people to quit and open it once.
+   start. **Nobody needs to do anything:** a paused program looks for the fix every 4 hours, installs it by itself and comes back as it
+   was, in front or put away. Who cannot wait closes the program with "Quit" beside the clock and opens it: it looks 2 minutes
+   later. A PC that is off gets it at its next start.
 5. Tell people that they can go on, and that calls work again. Check, then delete `policy.hujson.pause` and
    `policy.hujson.before-pause`.
 
@@ -166,7 +170,8 @@ decision to go on with a known critical flaw is an exception and is recorded as 
 ## When it goes wrong
 
 - **A PC stays paused after the fix is out:** its `update-status.json` says why. `version_failed`: the fix does not start on that PC;
-  publish a newer one. An old `last_good`: it cannot reach the updates. `ok`: restart the program.
+  publish a newer one (it is tried again after each good look). An old `last_good`: it cannot reach the updates. `ok`: quit the
+  program and open it.
 - **A later release forgot the pause:** it was signed with a copy of the list from before it; the tool prints the version and date
   of the list it was given. Sign again with `--paused-below <the fix's version>` and publish.
 - **A PC does not pause:** it cannot reach the updates, or our list is not good (`list_` code in `update.log`). The policy still

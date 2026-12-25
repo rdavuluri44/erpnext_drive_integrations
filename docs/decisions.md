@@ -37,6 +37,8 @@ medium, four low. Nothing was released, so nobody was affected. The points are d
     them, with screen sharing. **Replaces** "camera and microphone blocked".
   - **A tick for Windows clients in LocalSend** (point 7). **Replaces** the recommendation "none for now".
   - **Two notifications more:** "Someone wants to send you a file." and "Sign in again to keep getting notifications."
+  - **A pause waits at most 30 minutes for unsaved work** (the same day: "build the 30 minutes"). Then it comes, and what is not saved is
+    lost: otherwise one open form could keep an engine with a known critical flaw running.
   - **The pause has a page of its own,** and a blocked download says so. The shown name and the publisher are settings.
   - **Later version:** administrators are warned when a PC stops getting updates.
 - **Settled while building (design, not the owner's words):**
@@ -50,9 +52,14 @@ medium, four low. Nothing was released, so nobody was affected. The points are d
   - **A pause lasts until the fixed version runs,** also when its download or its start fails. It goes together with taking the
     client's two rules for the ERP's machine out of the network's policy: the list tells people why, the policy works at once.
 - **Set aside:** a renewal by the approval service alone (it cannot know whether the person still signs in); trusting `amr`; a pause by
-  the network only (no reason on the screen); ending each client on the control server (a renewal could revive it, seen).
+  the network only (no reason on the screen); asking people to restart after a fix (it installs itself while paused); ending each client on the
+  control server (a renewal could revive it, seen).
 - **Belongs with it, on a branch of its own:** the call server names no outside STUN server (P140, `p140/call-own-stun`, on top of pull
   request #504).
+- **With the owner:** a question for unsaved work in windows of their own (Files, Mail, the editor), which now close without one at a pause
+  and at a sign-out; a text that says when the pause will come.
+- **New in the build only:** the action `actions/download-artifact` v8.0.2 (MIT), pinned by commit; its one advisory
+  (GHSA-cxww-7g56-2vh6, high) is for 4.0.0 to 4.1.3 (checked 25 December 2026).
 - **Not tried:** a real call between two PCs, the real sign-in service, the migrate on a real site, all of it on our own servers.
 - **Where:** [the contract](../integrations/desktop-client/CONTRACT.md) sections 2, 7 and 8; [the guide](guides/desktop-client.md); register
   AUTHENTIK-22; [the pause](sop/windows-client-late-browser-fix.md).

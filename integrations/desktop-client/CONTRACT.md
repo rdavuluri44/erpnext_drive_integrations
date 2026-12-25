@@ -24,7 +24,8 @@ App to node:
   the control server gives them (empty: only devices tagged `tag:admin` may view); the two support limits are optional
   (defaults 30 s and 60 min, ranges 10-120 s and 5-480 min). `call_server` (`100.x.y.z:port`, the call server's address on
   the private network, from 100.64.0.0/10) and `call_password` (new at each start, 32 characters or more) come together or not
-  at all, else `bad_config`; without them the node opens no call relay (section 7).
+  at all, else `bad_config`; without them the node opens no call relay (section 7). The app makes the password (64 hex digits)
+  and sends both only when `chat_site` is set too.
 - `{"t":"window","hwnd":"<decimal>","visible":true|false}` when the window is made, put away or shown.
 - `{"t":"support_answer","id","allow":true|false}`, `{"t":"support_end","id"}`
 - `{"t":"signed_out"}` ends support viewing, forgets the LocalSend person and their statement (section 2), and ends the calls. The
@@ -82,13 +83,14 @@ Set by the app before any page script, in the top frame of the Desk's own origin
 - `helper()`: `{base:"http://127.0.0.1:N", token}` or `null` while the node is not connected
 - `notify(kind, count)`: `kind` is `approval`, `mail`, `chat`, `task`, `file` (someone wants to send a file) or `signin`
   (the sign-in ended while the window was put away; sent once, never after the person's own sign-out). The app owns the texts and
-  shows one only while the window is put away; it shows nothing for a `count` that did not grow. A click on `signin` loads the
-  Desk again when the window is not on the Desk's address: after an expired session it is on the company website
+  shows one only while the window is put away; it shows nothing for a `count` that did not grow. A click on any of them brings
+  the window back. On the Desk's address the Desk gets `open` with the kind; when the window has left it (an expired session leads
+  to the company website), the app loads the Desk again and sends no `open`
 - `unsaved(names)`: the apps with unsaved work (`[]` when none), for the question on Quit
 - `keepOffline(inbox, tasks)`: the last-read lists, already without pay and amounts, kept in the app's memory only; each
   is at most 50 of `{title, detail}`, strings of up to 200 characters; two empty lists clear the copy
-- `signedOut()`: the person signed out; the app clears the offline copy and the notification counts and tells the node. It
-  may be called more than once
+- `signedOut()`: the person signed out; the app clears the offline copy and the notification counts, tells the node and ends
+  Chat (section 7). The same happens when the window leaves the Desk's address or goes to its `/login`. It may be called more than once
 - `on(event, fn)`: `helper` (the helper came or went), `open` (`kind`: a notification was clicked), `visible` (`true` or
   `false`), `update` (`{version}`: an update is ready; sent again after each load of the Desk while one waits)
 - `restartForUpdate()`
@@ -105,7 +107,8 @@ the app puts no mark in its User-Agent.
 `support-ask`, `support-bar`, `unsaved`, `paused`. `support-ask` and
 `support-bar` read `name` (the question also has an `id`, which the bridge adds to the answer by itself); `no-bluetooth` reads the codes `off` and `none`; `too-old` reads `working` and `failed`. The page
 `download` (the strip at the bottom) reads `saved`, `failed` and `blocked` and has the actions `open_file` and `show_file`
-(`blocked` has no button). `paused` reads `product`, the shown name (`name` in `config.json`), and has only `close`. If the engine itself cannot start, the app shows Windows' own message box.
+(`blocked` has no button). `paused` reads `product`, the shown name (`name` in `config.json`), and has only `close`, which
+puts the window away. `paused` comes before `too-old` when both hold. When either comes up, the Desk behind it is emptied and the windows it opened are closed. If the engine itself cannot start, the app shows Windows' own message box.
 
 ## 5. App and updater
 
@@ -127,7 +130,15 @@ the app puts no mark in its User-Agent.
 - A pause comes from the signed update list: `paused` (`true`) pauses every version, `paused_below` (a version) every version older
   than that one, and stays in every later list. While the running version is paused, the updater keeps `paused.json` at the top;
   only its presence counts. It goes when a good version starts, and is back before an older one starts. Only a newer good list
-  changes a pause. The app reads the file at start and after every check, and shows `paused` instead of the Desk while it is there.
+  changes a pause. The app reads the file at start, every 15 minutes and after every check, and shows `paused` instead of the Desk
+  while it is there.
+  - With unsaved work the page `unsaved` comes first. "Close anyway": `paused`. "Keep working": `paused` as soon as nothing is
+    unsaved, the question again every 15 minutes, and `paused` in any case **30 minutes** after the first look that asked for it
+    (`kPauseWaitSeconds`, a constant). Sleep counts; the PC's clock, new unsaved work or another answer change nothing. After a restart
+    of the program, or without unsaved work, it comes at once. A call alone is not waited for.
+  - While `paused` is shown and `update-ready.json` is there, the app runs `update.exe apply` without a question, once for each
+    `last_good` of `update-status.json`. It keeps that in `data\pause.json` (`{"good","until"}`), or does not try. The window comes back
+    put away if it was (for 5 minutes at most).
   - A good list is signed with our key, for this product and channel, in date and not older than one already seen. Any other
     neither begins nor ends a pause; neither does a setup file. A pause outlasts its list's end date. `paused.json` also keeps
     the list's serial, so an old list cannot end a pause when `state.json` is lost.
@@ -155,7 +166,12 @@ file in the Windows user's own folder, `support-record.jsonl`, at most 1000 line
   ICE servers of `RTCPeerConnection` (constructor and `setConfiguration`), before any page script. The page's own servers
   stay, so the office network and the relay on 443 still work.
 - Camera, microphone and screen sharing are allowed for `chat_site` only, without a question of ours; for screen sharing the
-  person picks what to share each time. Everything else stays refused. A call goes on while the window is put away.
+  person picks what to share each time. Everything else stays refused. A call goes on while the window is put away; it ends with
+  the pages `paused` and `too-old`.
+- The browser process gives port and password only to a frame that shows `chat_site` at that moment. When the node starts again,
+  new and open connections get the new ones; a call that runs goes on once its page restarts the connection (ICE restart).
+- At a sign-out the app closes every window a page opened, without asking, opens none for 5 seconds, and empties Chat's frame in the
+  Desk; if it is still there after 2 seconds, the Desk loads again.
 
 ## 8. Approval that renews by itself
 
