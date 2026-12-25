@@ -91,6 +91,12 @@ collects these files can see that: it compares `version` and `list_issued` with 
 
 ## Who approves an update: a phone, and no key of ours
 
+**What the approval protects against:** the download server and the network. Whoever controls either cannot give a PC a
+program that no administrator approved. **It does not protect against a program that runs as the same Windows user:** the
+client is installed in that person's own folder, without administrator rights, so such a program can change its files, the
+manifests, `config.json` with the trusted phones, and the updater itself. Reading each file again before the switch
+finds damage, not such a program.
+
 There is no signing key on a server, on GitHub or on a computer. The phone app signs every settings change with the key in
 the phone's secure chip, after the fingerprint. An update is approved in the same way, and the PC checks that signature by
 itself (`internal/wcu/approval.go`):
@@ -112,6 +118,9 @@ is in wrong hands, see [the ERP module](../../../erpnext_drive_integrations/desk
 
 A setup file has no approval in it: the person who starts it decides for that PC, and Windows shows it as any other
 program. Every later update of that PC needs the phone.
+
+**All phones lost:** the owner begins a new list in the ERP, and each PC needs the new setup file, started over the old version. The list in the new `config.json` has a
+higher serial than the one in `phones.json`, so it counts from then on. Steps: [the ERP module](../../../erpnext_drive_integrations/desktop_updates/README.md).
 
 ## Making a release
 

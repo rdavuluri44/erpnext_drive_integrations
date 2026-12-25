@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cctype>
+#include <set>
 
 namespace wc {
 namespace {
@@ -343,6 +344,35 @@ KeyAction Route(const Key& k) {
   return KeyAction::kDefault;
 }
 
+uint32_t KeyHold::Start(std::string_view word, uint64_t now) {
+  text_.clear();
+  box_ = word == "commands";
+  asked_ = false;
+  if (!box_ && !word.starts_with("app-")) return number_ = 0;
+  at_ = now;
+  return number_ = ++last_;
+}
+
+bool KeyHold::Passes(int code) {
+  return (code >= 0x10 && code <= 0x12) || (code >= 0xA0 && code <= 0xA5) || code == 0x14 || code == 0x90 || code == 0x91 || code == 0x5B || code == 0x5C;
+}
+
+void KeyHold::Type(wchar_t c) {
+  if (box_ && c >= 0x20 && c != 0x7F && !(c >= 0x80 && c < 0xA0) && text_.size() < 200) text_ += c;
+}
+
+KeyHold::Next KeyHold::Said(std::string_view number, std::string_view state, bool desk_focused, uint64_t now) {
+  if (!Holds(now) || number != std::to_string(number_)) return kDone;      // an answer to a key before this one, or too late
+  bool there = box_ ? state == "box" && desk_focused : state == "desk" && desk_focused;
+  // The switcher was quick, or there is nothing to switch to: one more turn, so that the engine knows about the new frame.
+  if (!box_ && state == "page") there = std::exchange(asked_, true);
+  if (state != "free" && !there) return kAsk;
+  if (state != "free" && !text_.empty()) return kType;
+  number_ = 0;
+  text_.clear();
+  return kDone;
+}
+
 KeyNames NamesOf(const Key& k) {
   if (k.code >= 'A' && k.code <= 'Z') return {std::string(1, char(k.shift ? k.code : k.code + 32)), std::string("Key") + char(k.code)};
   if (k.code >= '0' && k.code <= '9') return {std::string(1, char(k.code)), std::string("Digit") + char(k.code)};
@@ -472,6 +502,14 @@ Call ParseDeskCall(std::string_view name, std::string_view args) {
   if (name == "hello" && a.empty()) { c.what = Call::kHello; return c; }
   if (name == "signedOut" && a.empty()) { c.what = Call::kSignedOut; return c; }
   if (name == "lock" && a.empty()) { c.what = Call::kLock; return c; }
+  if (name == "held" && a.size() == 2 && a[0].kind == Json::kString && a[1].kind == Json::kString && !a[0].string.empty() && a[0].string.size() <= 10 &&
+      std::all_of(a[0].string.begin(), a[0].string.end(), [](char d) { return d >= '0' && d <= '9'; }) &&
+      (a[1].string == "box" || a[1].string == "desk" || a[1].string == "page" || a[1].string == "free")) {
+    c.what = Call::kHeld;
+    c.id = a[0].string;
+    c.text = a[1].string;
+    return c;
+  }
   if (name == "restartForUpdate" && a.empty()) { c.what = Call::kRestart; return c; }
   if (name == "notify" && a.size() == 2 && a[0].kind == Json::kString && NoticeText(a[0].string)) {
     auto n = a[1].Whole(0, 1000000);
@@ -623,10 +661,61 @@ std::wstring DownloadTarget(const std::wstring& folder, std::wstring_view sugges
   std::wstring stem = name, end;
   if (dot != name.npos && dot > 0 && name.size() - dot <= 20) { stem = name.substr(0, dot); end = name.substr(dot); }
   if (stem.size() > 120) stem.resize(120);
+  while (end.empty() && (stem.back() == L'.' || stem.back() == L' ')) stem.pop_back();     // the cut may have left one
   for (int i = 0;; i++) {
     auto path = folder + L"\\" + stem + (i ? L" (" + std::to_wstring(i) + L")" : L"") + end;
     if (!taken(path)) return path;
   }
+}
+
+static std::wstring Small(std::wstring_view s) {
+  std::wstring out(s);
+  for (auto& c : out) if (c >= L'A' && c <= L'Z') c += 32;
+  return out;
+}
+
+static std::wstring WindowsName(std::wstring_view path) {
+  auto name = path.substr(path.find_last_of(L"/\\") + 1);      // npos + 1 is 0
+  name = name.substr(0, name.find(L':'));
+  while (!name.empty() && (name.back() == L'.' || name.back() == L' ')) name.remove_suffix(1);
+  return Small(name);
+}
+
+std::wstring FileType(std::wstring_view path) {
+  auto name = WindowsName(path);
+  auto dot = name.rfind(L'.');
+  return dot == name.npos ? L"" : name.substr(dot + 1);
+}
+
+// The types LocalSend takes, without doc, xls, ppt, odt, ods and odp: those can hold macros.
+bool MayOpen(std::wstring_view path) {
+  static const std::set<std::wstring> types{L"pdf", L"txt", L"csv", L"rtf", L"md", L"docx", L"xlsx", L"pptx",
+                                            L"jpg", L"jpeg", L"png", L"gif", L"webp", L"heic", L"heif", L"bmp", L"tif", L"tiff"};
+  return types.contains(FileType(path));
+}
+
+// Shortcuts, libraries, saved searches, themes and a folder's own settings: each names an icon, a picture or a place, and
+// that may be on somebody's server. Microsoft has closed one after the other since 2024, and some fixes were passed again
+// (sources in the README), so no fix is relied on here.
+bool ReachesOut(std::wstring_view path) {
+  static const std::set<std::wstring> types{L"lnk", L"url", L"scf", L"pif", L"website", L"library-ms", L"search-ms", L"searchconnector-ms",
+                                            L"theme", L"themepack", L"deskthemepack",
+                                            L"download"};     // the engine's own new name for a lnk, url, scf or local file
+  auto type = FileType(path);
+  return types.contains(type) || type.starts_with(L'{') || WindowsName(path) == L"desktop.ini";     // {...}: a place in Windows by its number
+}
+
+bool WeakensUs(std::wstring_view variable) {
+  auto name = Small(variable);
+  static const std::set<std::wstring> names{
+      L"sslkeylogfile",                                // the keys of every connection into a file; the node's library reads it too
+      L"chrome_log_file", L"chrome_headless",          // the engine's log elsewhere; its behaviour for automatic tests
+      L"google_api_key", L"google_default_client_id", L"google_default_client_secret",
+      L"breakpad_dump_location", L"icu_data", L"godebug"};
+  if (names.contains(name)) return true;
+  // Crash reports to an address; drivers, layers and dumps for the graphics libraries: "layers" are DLLs that they load.
+  for (auto start : {L"cef_crash_reporter_", L"vk_", L"angle_", L"dawn_"}) if (name.starts_with(start)) return true;
+  return false;
 }
 
 int CompareVersions(std::string_view a, std::string_view b) {

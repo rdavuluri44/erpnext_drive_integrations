@@ -170,7 +170,9 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefRequestHan
       return true;
     }
     // Again, for where a server sent it on to.
-    if (MayKeep(item->GetURL().ToString())) callback->Continue(App::Get()->DownloadPlace(name.ToWString()), false);
+    if (!MayKeep(item->GetURL().ToString())) return true;
+    // A path given here makes the engine take any type for harmless: which ones may come, and be opened, is up to us.
+    if (auto path = App::Get()->DownloadPlace(name.ToWString()); !path.empty()) callback->Continue(path, false);
     return true;
   }
   void OnDownloadUpdated(CefRefPtr<CefBrowser>, CefRefPtr<CefDownloadItem> item, CefRefPtr<CefDownloadItemCallback>) override {

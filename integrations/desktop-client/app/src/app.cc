@@ -145,14 +145,16 @@ LRESULT CALLBACK App::OtherProc(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR, DW
 bool App::TookKey(HWND window, UINT m, WPARAM w, LPARAM l, bool ours) {
   if (m == WM_SYSCOMMAND) return (w & 0xFFF0) == SC_KEYMENU;      // the window's menu
   if (m == WM_SYSCHAR) return w == VK_SPACE;
-  if ((m == WM_KEYUP || m == WM_SYSKEYUP) && w == taken_) { taken_ = 0; return true; }
+  if ((m == WM_KEYUP || m == WM_SYSKEYUP) && taken_.erase(w)) return true;
+  bool holds = ours && hold_.Holds(GetTickCount64());
+  if (holds && m >= WM_CHAR && m <= WM_DEADCHAR) { if (m == WM_CHAR) hold_.Type(wchar_t(w)); return true; }
   if (m != WM_KEYDOWN && m != WM_SYSKEYDOWN) return false;
   Key key{int(w), GetKeyState(VK_CONTROL) < 0, GetKeyState(VK_MENU) < 0, GetKeyState(VK_SHIFT) < 0, int(l >> 16 & 0xFF)};
   auto action = Route(key);
-  if (action != KeyAction::kDesk && action != KeyAction::kNothing) return false;
-  taken_ = w;
-  MSG sign;      // Windows has already put the key's character in line
-  PeekMessageW(&sign, window, WM_CHAR, WM_DEADCHAR, PM_REMOVE);
+  if (action != KeyAction::kDesk && action != KeyAction::kNothing && (!holds || KeyHold::Passes(key.code))) { taken_.erase(w); return false; }
+  taken_.insert(w);
+  MSG sign;      // Windows has already put the key's character in line, or two for one key
+  while (PeekMessageW(&sign, window, WM_CHAR, WM_DEADCHAR, PM_REMOVE)) if (holds && sign.message == WM_CHAR) hold_.Type(wchar_t(sign.wParam));
   PeekMessageW(&sign, window, WM_SYSCHAR, WM_SYSDEADCHAR, PM_REMOVE);
   // Held down it goes on through the apps or tabs; the command box and Home come once.
   if (auto word = DeskWord(key); action == KeyAction::kDesk && ours && (!(l & (1 << 30)) || (word != "commands" && word != "home"))) DeskKey(key);
@@ -256,6 +258,7 @@ void App::AwayChanged(bool away) {
   Log(away ? "window: put away" : "window: in front");
   TellDesk("visible", !away);
   if (node_) node_->Send(Json::Object().Set("t", "window").Set("hwnd", std::to_string(reinterpret_cast<uintptr_t>(window_))).Set("visible", !away));
+  bar_said_ = false;       // the node starts anew at each of these
   if (away) return;
   ForgetAway();
   QuestionShown();
@@ -273,9 +276,20 @@ bool App::InFront() const {
   return front && (front == window_ || (bar_ && front == bar_->host));
 }
 
+// The node sends no picture before it knows that the person sees the bar, and ends the view when the bar goes. While the
+// window is put away there is nothing to say: the node shows nothing then, and wants to hear it again afterwards.
+void App::SayBar() {
+  if (on_id_.empty() || away_ || !node_) return;
+  bool shown = bar_ && bar_->host && bar_->ready && bar_->page == "support-bar" && IsWindowVisible(bar_->host) && !IsIconic(window_);
+  if (shown == bar_said_) return;
+  bar_said_ = shown;
+  node_->Send(Json::Object().Set("t", "support_bar").Set("id", on_id_).Set("shown", shown));
+}
+
 // Again and again while support is viewing: any window of ours may come up over the bar (one a page opened, the engine's
 // own), and none may hide it. Windows of other programs stay where they are.
 void App::KeepBarAbove() {
+  if (!ending_) SayBar();
   if (ending_ || !bar_ || bar_->page.empty()) { bar_kept_ = false; return; }
   OnWindowThread([] { if (g_app) g_app->KeepBarAbove(); }, 200);
   if (away_ || !bar_->host) return;
@@ -623,7 +637,11 @@ void App::Ended(View& view) {
 }
 
 // Not at the page's hello: a print says it too, from its copy of the page.
-void App::Started(View& view) { if (view.role == View::kDesk) unsaved_.clear(); }
+void App::Started(View& view) {
+  if (view.role != View::kDesk) return;
+  unsaved_.clear();
+  chats_go_ = false;      // the page before is gone, and every frame in it
+}
 
 void App::PageProcessEnded(View& view) {
   Log("page: its process ended by itself");
@@ -654,6 +672,7 @@ void App::Said(View& view, const std::string& name, const std::string& args) {
     if (call.what == Call::kHello) {
       view.ready = true;
       if (view.page == "support-ask") QuestionShown(); else Tell(view, "state", view.state.empty() ? "{}" : view.state);
+      if (view.page == "support-bar") SayBar();
     }
     else if (call.what == Call::kAct) Act(call.text, call.id);
     else Log("bridge: a page's call was refused");
@@ -673,6 +692,13 @@ void App::Said(View& view, const std::string& name, const std::string& args) {
     case Call::kUnsaved: unsaved_ = call.names; if (asking_) Refresh(); break;
     case Call::kKeepOffline: offline_.Keep(std::move(call.inbox), std::move(call.tasks), GetTickCount64()); break;
     case Call::kSignedOut: SignedOut(); break;
+    case Call::kHeld: {
+      auto front = view.browser ? view.browser->GetFocusedFrame() : nullptr;
+      auto next = hold_.Said(call.id, call.text, front && front->IsMain(), GetTickCount64());
+      if (next == KeyHold::kType) AskHeld(Utf8(hold_.Take()));
+      if (next == KeyHold::kAsk) OnWindowThread([id = call.id] { if (g_app && !g_app->ending_ && std::to_string(g_app->hold_.number()) == id) g_app->AskHeld(""); }, 10);
+      break;
+    }
     case Call::kLock: {
       bool ok = LockWorkStation();
       Log(ok ? "lock: Windows locks" : "lock: Windows said no");
@@ -689,17 +715,19 @@ void App::SignedOut() {
   notices_.Clear();
   unsaved_.clear();
   question_.Clear();
+  // First of all: the node ends the calls and takes no old password any more, however long Chat's old page stays.
+  if (auto next = node_ ? node_->SignedOut() : ""; calls_port_) calls_password_ = next;
   EndChats();
-  if (node_) node_->Send(Json::Object().Set("t", "signed_out"));
   Refresh();
 }
 
 void App::Act(const std::string& action, const std::string& id) {
   if (action == "sign_in") { desk_loaded_ = false; LoadDesk(); Refresh(); }
   else if (action == "open_file" || action == "show_file") {
-    // The page only says which button: the file is the one we saved. Without Windows' mark it is shown, not opened.
+    // The page only says which button: the file is the one we saved. Another type than MayOpen's, or without Windows'
+    // mark: it is shown, not opened.
     if (note_file_.empty()) return;
-    if (action == "open_file" && note_marked_) OpenFile(note_file_); else ShowInFolder(note_file_);
+    if (action == "open_file" && note_marked_ && MayOpen(note_file_)) OpenFile(note_file_); else ShowInFolder(note_file_);
     note_left_ = 0;
     note_file_.clear();
     Refresh();
@@ -732,7 +760,14 @@ void App::DeskKey(const Key& key) {
   // The page about Bluetooth lies over the sign-in: Home goes back to the start of it.
   if (word == "home" && page_ && page_->page == "no-bluetooth") { LoadDesk(); return; }
   if (!DeskInFront()) return;
-  if (DeskRuns()) TellDesk("key", std::string(word)); else if (word == "home") LoadDesk();
+  if (!DeskRuns()) { if (word == "home") LoadDesk(); return; }
+  if (auto number = hold_.Start(word, GetTickCount64())) TellDesk("hold", Json::Object().Set("n", std::to_string(number)).Set("box", hold_.box()).Set("key", std::string(word)));
+  else TellDesk("key", std::string(word));
+}
+
+// Asks who has the keyboard now, and gives the box what was typed for it. Its answer says when that is in.
+void App::AskHeld(const std::string& text) {
+  TellDesk("hold", Json::Object().Set("n", std::to_string(hold_.number())).Set("box", hold_.box()).Set("text", text));
 }
 
 // ---- where the pages may go ------------------------------------------------------------------------------------------
@@ -788,6 +823,7 @@ bool App::LinkTaken(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, co
 
 std::wstring App::DownloadPlace(const std::wstring& suggested) {
   auto path = DownloadTarget(DownloadsFolder(), suggested, [&](const std::wstring& p) { return given_.contains(p) || Exists(p); });
+  if (ReachesOut(path)) { Log("download: blocked, a type that reaches out"); DownloadBlocked(); return L""; }
   given_.insert(path);
   return path;
 }
@@ -803,7 +839,7 @@ void App::DownloadEnded(const std::wstring& file, bool complete) {
   Refresh();
 }
 
-// Refused for where it comes from. The log has said so, without the address.
+// Refused for where it comes from, or for its type. The log has said so, without the address.
 void App::DownloadBlocked() {
   if (ending_) return;
   note_code_ = "blocked";
@@ -817,6 +853,7 @@ void App::DownloadBlocked() {
 void App::GiveCalls(View& view, CefRefPtr<CefFrame> frame) {
   if (view.role != View::kDesk || !frame->IsValid() || !IsChat(config_, frame->GetURL().ToString())) return;
   view.chats.insert(frame->GetIdentifier().ToString());
+  if (chats_go_) return;
   auto m = CefProcessMessage::Create("wc-calls");
   m->GetArgumentList()->SetInt(0, calls_port_);
   m->GetArgumentList()->SetString(1, calls_password_);
@@ -828,6 +865,20 @@ void App::GiveCalls(View& view, CefRefPtr<CefFrame> frame) {
 void App::EndChats() {
   chats_end_ = GetTickCount64() + 5000;
   if (config_.chat_site.empty() || !desk_ || !desk_->browser) return;
+  chats_go_ = true;
+#ifdef WC_FAKE_MEDIA
+  // For the check that the node alone keeps the old page out: as if this PC were very slow.
+  wchar_t hold[8] = L"";
+  if (int seconds = GetEnvironmentVariableW(L"WC_HOLD_CHAT", hold, 8) ? _wtoi(hold) : 0; seconds > 0) {
+    OnWindowThread([] { if (g_app && !g_app->ending_) g_app->EmptyChats(); }, seconds * 1000);
+    return;
+  }
+#endif
+  EmptyChats();
+}
+
+void App::EmptyChats() {
+  if (!desk_ || !desk_->browser) return;
   bool elsewhere = false;
   for (auto& frame : ChatFrames()) {
     // One that had left its address: whether it is gone cannot be seen from its address.
@@ -854,7 +905,7 @@ void App::ChatsEnded(bool sure_not, int turn) {
   auto frames = ChatFrames();
   // sure_not: a frame that had left its address. Emptied it may have another number, so not finding it says nothing.
   bool there = sure_not || std::any_of(frames.begin(), frames.end(), [&](auto& f) { return f->GetURL().ToString() != "about:blank"; });
-  if (!there) return;
+  if (!there) { chats_go_ = false; return; }
   // The Desk may be on its way to the server's own sign-out: that comes first, for a while.
   if (desk_->browser->IsLoading() && turn < 4) {
     chats_end_ = GetTickCount64() + 5000;      // a page that wants to stay does not
@@ -920,6 +971,7 @@ void App::NodeSaid(const NodeSays& s) {
   } else if (s.what == NodeSays::kSupportStarted) {
     if (question_.id() == s.id) question_.Clear();
     on_id_ = s.id;
+    bar_said_ = false;
     on_name_ = s.name;
   } else if (s.what == NodeSays::kSupportEnded) {
     if (question_.id() == s.id) question_.Clear();

@@ -147,8 +147,9 @@ the call server. TCP on 127.0.0.1, not UDP: the engine binds UDP to the PC's net
 - **The password first:** a connection without it is closed after 10 seconds, or after 3 wrong tries. Wrong tries on one
   connection do not stop others, or any program on the PC could stop the person's calls.
 - **It ends** with the browser's connection, with the node, and at `signed_out`: the call belongs to the person who left, and
-  nobody after them may hear it or be heard in it. Putting the window away ends nothing. The page of the chat must close
-  too, or it calls again by itself. The Desk's `/session/end` alone ends LocalSend only.
+  nobody after them may hear it or be heard in it. Putting the window away ends nothing. `signed_out` brings
+  the next `call_password`: the old one is worthless from that moment, also on a connection that was made before, so the page of the chat
+  that is still there cannot call again. Without a good new one there are no calls any more until the node starts again. The Desk's `/session/end` alone ends LocalSend only.
 - Nothing is logged.
 
 ## Support viewing
@@ -156,6 +157,11 @@ the call server. TCP on 127.0.0.1, not UDP: the engine binds UDP to the PC's net
 The package `support/` (its rules are at the top of `support.go`), plugged in at one place, `viewing.go`. It listens on
 TCP 5900 on the private network only, hears only persons on the ERP's list, asks the person each time, and shows only the
 app's own window, view-only. If it cannot start, the node runs without it.
+
+The viewer gets no byte before the app has said that the bar with End now is on the screen (`support_bar`). The view ends when
+that does not come within 5 seconds, when the bar goes while the window is shown, or when it is not back 5 seconds after the window is;
+in the record: `session over (bar not shown)`. The app's word counts here: the node does not look for the bar itself.
+When Windows does not say whether the PC is locked, it counts as locked and the picture is blank.
 
 The list is asked for one person at a time (`mayView` in `viewing.go`; `../CONTRACT.md`, section 13): before the person is asked,
 after Allow, and every 20 seconds of a view. Taken off the list: the view ends with the next answer. The ERP gives no answer: the
@@ -254,7 +260,7 @@ out of range counts as the default. Fixed in the code:
 | Telling the ERP that it waits | every minute | `approval.go` |
 | LocalSend: a statement is sent for | 10 minutes | `localsend.go` |
 | Renewal: proofs; wait for the chip | 10 a minute; 30 s | `renewal.go` |
-| Support viewing: one answer of the list; asked again; a yes counts | 8 s; 20 s; 50 s | `support/` |
+| Support viewing: one answer of the list; asked again; a yes counts; the bar | 8 s; 20 s; 50 s; 5 s | `support/` |
 | Proxy: opening a connection; a request's header; idle | 15 s; 10 s; 60 s | `proxy.go` |
 
 The call relay (`calls.go`, `callDefaults`; the ranges are checked in the code, a value outside is moved to the nearest):

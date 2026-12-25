@@ -1,6 +1,6 @@
 # First administrator and the emergency sign-in (A3)
 
-**Status:** in use · **Owner of this SOP:** owner · **Last reviewed:** 1 December 2026
+**Status:** in use · **Owner of this SOP:** owner · **Last reviewed:** 25 December 2026
 
 The workflow and its rules are in the guides [sign-in](../guides/sign-in.md) and
 [the backup door](../guides/backup-door.md).
@@ -31,7 +31,11 @@ open (anyone could make themselves administrator), or nobody can administer acco
 3. Give the link to the chosen administrator in person or by phone, never in a chat group, ticket or log. They open
    it on their own device and register a passkey from an approved provider.
 4. Remove the bootstrap password from the environment and redeploy.
-5. On an existing instance where `akadmin` is still on, run the tool with `--akadmin-only`. It refuses when no other
+5. **On a new site** the business system's setup wizard runs before single sign-on is switched on there; the order is in the guide
+   [the owner and the administrators](../guides/owner-and-administrators.md), section 2.
+6. **The first administrator then names the owner in the business system** (P398, with the release that brings it; owner, 25 December 2026):
+   [setting up the owner](owner-setup-and-passing-on.md). From then on only the owner adds or removes administrators.
+7. On an existing instance where `akadmin` is still on, run the tool with `--akadmin-only`. It refuses when no other
    active administrator has a passkey.
 
 **An administrator lost their passkey:**
@@ -46,6 +50,8 @@ open (anyone could make themselves administrator), or nobody can administer acco
 
 - `akadmin` is inactive; upstream's setup page does not open.
 - The administrator signs in with the new passkey in a fresh browser session.
+- **Who administers the sign-in service** is looked at whenever the owner or an administrator changes: whoever can change accounts there can become
+  anybody in the business system. As few people as possible, and its event log is read.
 - No link or recovery path is left in a log, ticket, chat or shell history that others read.
 
 ## Record
@@ -55,6 +61,7 @@ key), and who did it. Never the link itself.
 
 ## When it goes wrong
 
+- **The owner lost their phone:** not this SOP: [getting ownership back](ownership-recovery.md).
 - **The link expired:** rerun the tool; the old link is dead anyway.
 - **The server cannot be reached:** use the provider's rescue console with the owner's account (recovery
   essentials, [disaster recovery](../disaster-recovery.md)).

@@ -1,7 +1,7 @@
 # Installing the Windows client on a PC
 
 **Status:** draft, applies when built (P198; not tried on a real PC yet) · **Owner of this SOP:** admin ·
-**Last reviewed:** 24 December 2026
+**Last reviewed:** 25 December 2026
 
 ## Purpose
 
@@ -28,10 +28,11 @@ installs it once).
 3. **Sign in to Windows as the person**, not as an administrator: the program belongs to the Windows user who runs the setup.
 4. Run the setup file. The program is not signed for Windows, so Windows may warn about an unknown publisher: go on only on a
    test PC and only after step 2 matched. If Windows asks for an administrator's password, stop: it should not.
-5. The window opens and shows a code. The admin approves it: [approving](thin-client-approval.md), section A2.
+5. The window opens and shows a code. The PC makes its signing key now, in its security chip if it has a working one. The admin approves it: [approving](thin-client-approval.md), section A2.
 6. The person signs in with their phone. Windows may ask once whether the app may use passkeys: Yes.
 7. **Try it with the person:** Close puts the window away and the taskbar brings it back; one page prints; one download arrives
-   in Downloads. Restart the PC once: the program is on the taskbar again by itself.
+   in Downloads; Ctrl and the key above Tab switches the apps, Ctrl+Tab the tabs, Alt+Space opens the command box; "Lock" in the person's menu locks Windows.
+   Say it now: **F5 and Alt+F4 do nothing,** on purpose, and there is only one window. Restart the PC once: the program is on the taskbar again by itself.
 8. Pinning to the taskbar is the person's choice: right-click the taskbar icon. Windows allows no program to do it alone.
 
 **Removing it:** Windows Settings, Apps, Installed apps, the program, Uninstall. The program and its data go; files in
@@ -44,6 +45,10 @@ Downloads stay. If a support session on this PC matters for an open case, copy i
 ## Checks
 
 - The device in Devices has the tag `tag:desktopclient` and an expiry date.
+- The list of approved clients shows the kind of key. A PC with a chip that shows the other kind: note it, and look in the PC's firmware settings whether
+  the TPM is on and ready. Work goes on either way.
+- The setup file is of the present list of phones that approve updates. After a day `overview` shows a last check for this PC. A PC that never had a good
+  check raises an alert only after 7 days: look for it here.
 - After a restart the program is on the taskbar and no window opened by itself.
 
 ## Record
@@ -52,6 +57,7 @@ Person, PC name, device name (`wc-` and eight characters), version and date, in 
 
 ## When it goes wrong
 
+- **The PC asks for a code again although nobody removed it:** its chip was cleared, or it was set up anew. Approve it again after a call with the person.
 - **"This program is not set up on this PC."** The settings in the package are missing or wrong: a new package from the
   operator.
 - **"The program could not start."** Restart; then run the setup file again; then send `engine.log` and `app.log` from the

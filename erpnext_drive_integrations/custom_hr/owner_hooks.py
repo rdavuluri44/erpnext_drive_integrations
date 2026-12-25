@@ -25,17 +25,26 @@ doc_events = {
     "DocShare": _all(A + "guard_share", "validate"),
     "DocType": _all(A + "guard_doctype", "validate", "before_rename", "on_trash"),
     "OAuth Client": _all(A + "guard_oauth_client", "validate", "before_rename", "on_trash"),
+    "Report": _all(A + "guard_report", "validate"),
     "User Permission": _all(A + "guard_user_permission", "validate", "on_trash"),
     **{each: _all(A + "guard_server_only", "validate", "before_rename", "on_trash")
-       for each in ("Server Script", "Package Import", "Social Login Key", "LDAP Settings")},
-    "Field Face Enrolment": _all(R + "guard_face", "validate", "on_trash"),
-    "Employee": _all(R + "guard_employee", "validate", "on_trash"),
+       for each in ("Server Script", "Package Import", "Social Login Key", "LDAP Settings", "Installed Applications",
+                    "Installed Application")},
+    "Field Face Enrolment": {**_all(R + "guard_face", "validate", "on_trash"), "before_rename": R + "guard_rename"},
+    "Employee": {**_all(R + "guard_employee", "validate", "on_trash"), "before_rename": R + "guard_rename"},
 }
 # After Frappe signed the caller in, whatever they came with (a cookie, a token, an API key).
 auth_hooks = [A + "check_request"]
-before_request = [A + "refuse_config_download"]
+before_request = [A + "refuse_backup_download"]
 on_login = [A + "refuse_login"]
 scheduler_events = {"hourly": [A + "check"]}
 after_install = [O + "setup"]
 after_migrate = [O + "setup"]
-override_whitelisted_methods = {"frappe.desk.doctype.system_console.system_console.execute_code": A + "console_execute"}
+W = "frappe.desk.page.setup_wizard.setup_wizard."
+override_whitelisted_methods = {"frappe.desk.doctype.system_console.system_console.execute_code": A + "console_execute",
+                                **{W + call: A + call for call in ("setup_complete", "complete_app_setup",
+                                                                   "initialize_system_settings_and_user")},
+                                "frappe.integrations.frappe_providers.cloud_settings.pilot_request": A + "pilot_request"}
+extend_doctype_class = {"Insights Data Source v3": A + "InsightsSource"}
+has_permission = {each: A + "may_see_token" for each in ("OAuth Bearer Token", "OAuth Authorization Code")}
+permission_query_conditions = {each: A + "tokens_shown" for each in has_permission}

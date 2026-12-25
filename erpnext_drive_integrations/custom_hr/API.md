@@ -3480,7 +3480,8 @@ not away). The owner's own calls do not hang on them, so nobody can lock the own
 
 ### Getting ownership back
 
-1. **The new phone** does the ordinary re-key: `rekey_request`, `rekey_cue`, `rekey_face`. After `face_matched` it calls
+1. **The new phone** does the ordinary re-key: `rekey_request` (with the address the owner signs in with), `rekey_cue`,
+   `rekey_face`. The day's numbers per person do not hold for the owner; those per phone and network address do. After `face_matched` it calls
    `owner_recover_state`; `not_found` means "not the owner": go on as for everybody (`status`).
 2. `owner_recover_*` (POST, **open**, no `request_id`): each takes `signup_id` and `install_id` of that re-key, is limited
    as `status`, and answers `state`:
@@ -3495,8 +3496,12 @@ not away). The owner's own calls do not hang on them, so nobody can lock the own
    `owner_recover_vote_ask`: the administrators are asked; enough votes start the 24 hours. After a lost answer the app
    asks `owner_recover_state` first and never sends a password or a code again by itself.
 4. **An administrator, or the owner's old phone:** `owner_recovery_pending` (GET): `running`, `state`, `text`,
-   `accepted_from`, `votes`, `needed`, `may_vote`, `may_stop`. `owner_recovery_vote` (approval): `votes`, `needed`,
-   `reached`. `owner_recovery_stop`: `code` `stopped`, `text`; also between the acceptance and the new phone's key.
+   `accepted_from`, `votes`, `needed`, `may_vote`, `may_stop`, and always `stops`, the last ten stops, newest first
+   (`by`, `by_name`, `at`): show them, so nobody stops the owner unseen. For an administrator `running` is also false
+   while a phone waits that the old phone or the master password accepted. `owner_recovery_vote` (approval): `votes`, `needed`,
+   `reached`. `owner_recovery_stop`: `code` `stopped`, `text`; also between the acceptance and the new phone's key. An
+   administrator stops only a request with 24 hours; one accepted at once answers `nothing_to_stop` to everybody but the
+   owner. No administrator, project manager or HR refuses or undoes the owner's re-key (`actions` is empty).
    Nothing here names the way, nor that there is a master password.
 
 ### Refusals
@@ -3513,7 +3518,7 @@ had: `reason_needed`, `key_suspended`, `signin_service_error`, `stale_decision`,
 `not_available`, `install_id_invalid`, the approval's and the signature's. **Any call** may answer `admin_paused` (401: a
 paused person; the app signs out) or `admin_not_confirmed` (403: the role was given around the owner). Desk and API
 saves of accounts, roles, profiles, permissions and server code answer `owner_phone_only`, `leave_on_phone_only`,
-`administrator_protected` or `server_only`.
+`administrator_protected` or `server_only`. A download of a database backup answers `server_only` too.
 
 ## Device and presence security (P172; owner, 2 December 2026)
 

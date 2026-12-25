@@ -11,7 +11,7 @@ PCs. Whether people go on working is the owner's decision (owner, 24 December 20
 
 ## Who
 
-The operator watches, prepares and signs the pause list; the owner decides; the admin changes the private network's policy.
+The operator watches and prepares; the owner decides; an administrator approves the pause on their phone ([updates approved on a phone](../guides/updates-approved-on-a-phone.md)); the admin changes the private network's policy.
 
 ## When
 
@@ -22,8 +22,8 @@ stable, desktop): the daily watch does not read them. It does read the
 
 **While a fix is missing,** write the Chromium version that has it, and why, as `chromium_minimum` of `cef` in
 `deployment/upstream-watch.json`, and **raise `chromium_min`** in `integrations/desktop-client/app/cef.lock.json` to the same
-version, in one pull request ([release](windows-client-release.md), B1). From then on no release with an older engine can be made
-or signed, also not the 45-day signing of the version people have: plan for its date. The watch then reports "no release to people" until the version we pin has
+version, in one pull request ([release](windows-client-release.md), A1). From then on no release with an older engine can be made. **Approving the version people have again after 45 days still
+works; the phone does not look at the engine:** whether it may go on is the owner's decision (below). The watch then reports "no release to people" until the version we pin has
 it. The day CEF has a build with it, that build is reported as urgent, whatever was decided about waiting.
 
 ## Steps
@@ -36,26 +36,26 @@ it. The day CEF has a build with it, that build is reported as urgent, whatever 
    - used in attacks, and our own pages could carry it (for example through a mail or a picture): pause;
    - otherwise: go on, look again every day.
 4. **The owner decides: go on, or pause.**
-5. **A pause:** tell people first: what to use meanwhile (their own browser with the phone sign-in, updated the same day; or
+5. **A pause:** tell people first: what to use meanwhile (their phone, as the pause's page says; or
    a thin client), and that they need not do anything. Then follow "Pause" below.
-6. **When CEF has the fix:** make a release at once ([release](windows-client-release.md), section B). After a pause: as under "End the
-   pause". Without one, so that nobody stays on the old version: once a test PC runs the fix, sign it with `pack sign ...
-   --paused-below <the fix's version>` and publish that `updates.list`. From its next check an older version shows the pause's page until the fix
+6. **When CEF has the fix:** make a release at once ([release](windows-client-release.md), section A). After a pause: as under "End the
+   pause". Without one, so that nobody stays on the old version: once a test PC runs the fix, approve it again with `paused_below` = the fix's
+   version and publish that `updates.list`. The phone shows "Pause: every version older than <it>". From its next check an older version shows the pause's page until the fix
    runs there, so tell people first to save their work. The fix then installs itself.
 7. **End the pause:** when a test PC has the new version, follow "End the pause" below, and tell people.
 
 **Before the first release, and before any pause: can a paused PC still reach the updates?** `update_url` must be an address on the
 **ordinary internet, at a name of its own**: not the ERP's, not any other name in `hosts`, not a private address (`100.x.y.z`, `10.`, `192.168.`).
 The updater fetches directly, never through the private network, so the policy below does not touch it; an address that exists
-only on the private network would never deliver the fix. Packing and signing refuse a name of `hosts` and a private address.
-They cannot see what a name resolves to: open `update_url` from a computer that is **not** on the private network.
+only on the private network would never deliver the fix. Packing refuses a name of `hosts` and a private address.
+It cannot see what a name resolves to: open `update_url` from a computer that is **not** on the private network.
 
 ### Pause
 
 Two things together, **in this order:**
 
-1. **The pause list** (the operator who holds the signing key). It puts "<name> is paused for a security update. Use the ERP in your
-   browser for now." in place of the Desk, so people know why and what to do. But a PC hears of it only at its next check: 2
+1. **The pause list** (approved by an administrator on their phone). It puts "<name> is paused for a security update. Use your phone
+   for now." in place of the Desk (owner, 25 December 2026; replaces "Use the ERP in your browser for now."), so people know why and what to do. But a PC hears of it only at its next check: 2
    minutes after a start, otherwise within 4 hours; and never when it cannot reach the updates.
 2. **The private network's policy** (the admin), right after it. It takes the ERP and the calls away from every Windows client at
    once, also from one that has not heard of the pause. Alone it would leave people with "Waiting for the network" and no
@@ -70,11 +70,10 @@ one). The policy does not depend on it.
 
 **1. The pause list**
 
-1. Take our own copy of the published `updates.list` (for trial PCs `updates-trial.list`).
-2. `pack pause --list <that file> --config <private profile>\config.json --key <key file> --out <folder>`. It signs the same version
-   again as paused; it needs no package and does not mind an old engine. Check that the version it prints is the one that is out.
-3. Publish only the new `updates.list`, under the same name.
-4. The list counts for 60 days (`--expires-days`). Still paused then: do it again before that day, for PCs that come later. A PC
+1. An administrator, on their own computer: `start_release` with the version that is out and `paused`, and a reason (it stays in the business system).
+2. On the phone: the version is the one that is out, the code the one in the release record, and the line says **"Pause: every version"**. Fingerprint.
+3. The new `updates.list` goes out by the server's timer within about 5 minutes; the operator looks at it from outside. It needs no package and no build.
+4. The approval counts for 60 days. Still paused then: do it again before that day, for PCs that come later. A PC
    that is paused stays so.
 
 **2. The policy**
@@ -121,7 +120,7 @@ the Devices page ([devices](private-network-devices.md)).
 | The person | sees |
 |:--|:--|
 | on a PC that has read the pause list | the pause's page with "Close"; a running call ends |
-| there, with unsaved work in the Desk | first "You have unsaved work in <app>. If you close now, it will be lost." After "Keep working" the pause comes when the work is saved, and **after 30 minutes in any case** (owner, 25 December 2026); then what is not saved is lost. With the network's policy out, saving to the ERP fails meanwhile |
+| there, with unsaved work in the Desk | first "<name> will pause for a security update at 14:30. Save your work in <app> before then, or it will be lost.", with the real time and "Keep working" or "Close anyway" (owner, 25 December 2026). After "Keep working" the pause comes when the work is saved, and **after 30 minutes in any case** (owner, 25 December 2026); then what is not saved is lost. With the network's policy out, saving to the ERP fails meanwhile |
 | on a PC that has not yet, with the Desk open | the page stays until it loads again; what they click or save meanwhile fails; a running call breaks off |
 | on such a PC, when the Desk loads again | "No connection. Trying again by itself.", or the last copy with "No connection. This is the last copy." |
 | on such a PC, starting the program | "Starting", then "Waiting for the network", until its check 2 minutes later |
@@ -130,11 +129,11 @@ the Devices page ([devices](private-network-devices.md)).
 
 **With a fixed version:**
 
-1. Build and sign the version with the fix ([release](windows-client-release.md), B), with `-Last <the paused updates.list>`. It must
-   print "PAUSED: every version older than <the fix>". The list then names the fix as the lowest good version (`paused_below`), and every
+1. Build and approve the version with the fix ([release](windows-client-release.md), A). The phone must show
+   "Pause: every version older than <the fix>": the business system adds that by itself. The list then names the fix as the lowest good version (`paused_below`), and every
    later list keeps it: a PC that was off during the pause, or is set up from an old file, is paused at its first check. No date is
    needed for that.
-2. Publish the package first, `updates.list` last, and keep that list as our own copy.
+2. Publish the package first, `updates.list` last.
 3. When a test PC runs the fixed version, put the policy back:
 
    ```
@@ -152,15 +151,15 @@ the Devices page ([devices](private-network-devices.md)).
 5. Tell people that they can go on, and that calls work again. Check, then delete `policy.hujson.pause` and
    `policy.hujson.before-pause`.
 
-**A false alarm, or the owner lets the present version go on:** `pack sign --package <the package that is out> --engine
-app\cef.lock.json --last <the paused updates.list> --false-alarm --key <key file> --out <folder>`, publish `updates.list`, put the policy back. PCs on that version go on at their next check. It is refused when its
-engine is older than `chromium_min`: then only a new version ends the pause.
+**A false alarm, or the owner lets the present version go on:** approve the version that is out again with `false_alarm`; the phone shows "Pause: none" (or an older
+lowest good version). Publish `updates.list`, put the policy back. PCs on that version go on at their next check. **Nothing checks its engine here any more** (the
+old tool refused one older than `chromium_min`): look yourself, and have the owner's word.
 
 ## Checks
 
 - During a pause: a test Windows client shows the pause's page after its check (start it and wait 2 minutes), and its
   `update-status.json` says `"paused": true`. A phone and a thin client still open the ERP.
-- Afterwards: the policy equals the repository's again, and `pack sign` printed the lowest good version.
+- Afterwards: the policy equals the repository's again, and the phone showed the lowest good version.
 
 ## Record
 
@@ -172,12 +171,14 @@ decision to go on with a known critical flaw is an exception and is recorded as 
 - **A PC stays paused after the fix is out:** its `update-status.json` says why. `version_failed`: the fix does not start on that PC;
   publish a newer one (it is tried again after each good look). An old `last_good`: it cannot reach the updates. `ok`: quit the
   program and open it.
-- **A later release forgot the pause:** it was signed with a copy of the list from before it; the tool prints the version and date
-  of the list it was given. Sign again with `--paused-below <the fix's version>` and publish.
+- **A later list does not name the lowest good version:** the business system carries it on by itself, so its records were changed or restored. Approve again with
+  `paused_below` = the fix's version and publish. Find out why.
+- **No phone that counts is at hand:** the network's policy alone stops the client; people then see no reason. Call them.
 - **A PC does not pause:** it cannot reach the updates, or our list is not good (`list_` code in `update.log`). The policy still
   keeps it from the ERP.
 - **CEF has no build after a week:** ask the owner again. Look whether another supported CEF branch has the fix.
-- **People cannot work during a pause:** the owner may end it for some by letting them use a browser.
+- **People cannot work during a pause:** they use their phone or a thin client. With the browser block on (P198, off by default), a person on its list cannot use a browser on a
+  PC either: the owner takes them off the list or gives a pass, if that is wanted.
 
 ## Private companion
 

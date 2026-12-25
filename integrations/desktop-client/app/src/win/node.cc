@@ -173,6 +173,17 @@ void Node::Ended(std::shared_ptr<Run> run) {
   events_.ended(RestartPause(failures_++));
 }
 
+std::string Node::SignedOut() {
+  if (!run_) return "";
+  auto message = Json::Object().Set("t", "signed_out");
+  if (!config_.call_server.empty()) {
+    SecureZeroMemory(run_->call_password.data(), run_->call_password.size());
+    message.Set("call_password", run_->call_password = RandomHex(32));
+  }
+  Send(message);
+  return config_.call_server.empty() ? "" : run_->call_password;
+}
+
 void Node::Send(const Json& message) { if (run_) run_->Say(message.Write()); }
 
 void Node::Stop() {

@@ -23,13 +23,17 @@ sessions.clear_sessions = None
 sys.modules.setdefault('frappe.sessions', sessions)
 base.utils.getdate = lambda value=None: base.utils.get_datetime(value or NOW[0]).date()
 
-from erpnext_drive_integrations.custom_hr import (owner_api, owner_recovery, owner_rules, ownership,  # noqa: E402
+from erpnext_drive_integrations.custom_hr import (owner_api, owner_hooks, owner_recovery, owner_rules, ownership,  # noqa: E402
                                                   presence, send_token, work_from_home)
 from erpnext_drive_integrations.portal import sso  # noqa: E402
 
 OWNER, PASSWORD, MAIL = 'ravi@example.com', 'Quartz!Lemon7&Otter', 'ravi@mail.example.net'
 ADMINS = sorted(['admin@example.com', 'admin2@example.com', 'admin3@example.com', 'admin4@example.com'])
 FACE = 'Field Face Enrolment'
+
+
+class Doc(dict):
+    __getattr__ = dict.get
 
 
 class Site(unittest.TestCase):
@@ -235,8 +239,11 @@ class MasterPassword(Site):
             self.assertEqual(self.refused(owner_api.owner_recover_password, 'Wrong!Lemon7&Otter'), 'password_wrong')
         self.assertEqual(self.notices('asked'), [])
         self.assertEqual(self.refused(owner_api.owner_recover_password, 'Wrong!Lemon7&Otter'), 'password_locked')
-        self.assertEqual(self.notices('asked'), sorted([*ADMINS, OWNER]), 'the administrators hear that somebody tries')
+        self.assertEqual(self.notices('notice_owner_tries'), sorted([*ADMINS, OWNER]), 'the administrators hear that somebody tries')
+        self.assertEqual(self.notices('asked'), [], 'nothing runs that they could stop')
+        self.assertEqual(self.as_refused(ADMINS[0], owner_recovery.stop), 'nothing_to_stop')
         self.assertEqual(self.refused(owner_api.owner_recover_password, PASSWORD), 'password_locked', 'the right one too')
+        self.assertEqual(len(self.notices('notice_owner_tries')), len(ADMINS) + 1, 'once for each lock')
         NOW[0] += timedelta(minutes=59)
         self.assertEqual(self.refused(owner_api.owner_recover_password, PASSWORD), 'password_locked')
         NOW[0] += timedelta(minutes=2)
@@ -434,7 +441,7 @@ class Stopping(Site):
         fake.session.user = 'Guest'
         mobile_signup.status(signup_id=signup_id, install_id=INSTALL)
         self.assertTrue(SERVICE[0].invitations)
-        self.as_(ADMINS[0], owner_recovery.stop)
+        self.as_(OWNER, owner_recovery.stop)
         self.assertFalse(SERVICE[0].invitations, 'the link no longer works')
         self.assertEqual(self.row()['state'], rules.REFUSED)
 
@@ -447,6 +454,194 @@ class Stopping(Site):
         with ownership.change() as state:
             owner_recovery.cancel(state)
         self.assertEqual(self.step()['state'], 'choose')
+
+
+class NobodyKeepsTheOwnerOut(Site):
+    """The security review of 25 December 2026: one administrator, or HR, could."""
+
+    def test_no_administrator_refuses_the_owners_new_phone(self):
+        self.phone()
+        for state in (rules.FACE_NEEDED, rules.FACE_MATCHED, rules.APPROVED):
+            self.row()['state'] = state
+            for user in (*ADMINS, 'pm@example.com', 'hrhead@example.com'):
+                base.as_user(user)
+                ownership.forget()
+                doc = fake.get_doc('Phone Sign-up Request', self.name)
+                self.assertEqual(signup.actions(doc, user), [], (state, user))
+                self.assertEqual(code_of(lambda: signup.refuse_request(self.name, 'not today', base.version(self.name)))[0],
+                                 'not_allowed', (state, user))
+            self.assertEqual(self.row()['state'], state)
+
+    def test_an_accept_at_once_is_not_undone_once_the_person_is_the_owner(self):
+        self.phone()
+        self.row().update(state=rules.APPROVED, rekey_confirmer_role=rules.AUTO, identity_checkers='pm@example.com',
+                          rekey_undo_until=NOW[0] + timedelta(hours=1))
+        base.as_user('pm@example.com')
+        ownership.forget()
+        self.assertEqual(signup.actions(fake.get_doc('Phone Sign-up Request', self.name), 'pm@example.com'), [])
+        self.assertEqual(code_of(lambda: signup.rekey_undo(self.name, 'not today'))[0], 'owner_only')
+
+    def test_what_the_old_phone_or_the_password_accepted_is_stopped_by_the_owner_alone(self):
+        for way in (lambda: self.as_(OWNER, owner_recovery.by_old_phone),
+                    lambda: self.new(owner_api.owner_recover_password, PASSWORD)):
+            with self.subTest(way):
+                self.doCleanups()
+                self.setUp()
+                self.phone()
+                way()
+                for user in ADMINS:
+                    self.assertEqual(self.as_refused(user, owner_recovery.stop), 'nothing_to_stop', user)
+                    self.assertEqual(self.as_(user, owner_recovery.pending), {'running': False, 'stops': []},
+                                     'they do not see that a way without 24 hours was used')
+                self.assertEqual(self.row()['state'], rules.APPROVED)
+                self.assertTrue(self.as_(OWNER, owner_recovery.pending)['may_stop'])
+                self.as_(OWNER, owner_recovery.stop)
+                self.assertEqual(self.row()['state'], rules.REFUSED)
+
+    def test_the_24_hour_ways_are_stopped_by_an_administrator_until_the_new_key(self):
+        self.phone()
+        self.new(owner_api.owner_recover_code_send)
+        self.new(owner_api.owner_recover_code, self.code_mailed())
+        NOW[0] += timedelta(hours=24, minutes=1)
+        self.step()
+        self.face_again()
+        self.assertEqual(self.step()['state'], 'accepted')
+        self.assertEqual(self.as_(ADMINS[0], owner_recovery.pending)['state'], 'accepted')
+        self.as_(ADMINS[0], owner_recovery.stop)
+        self.assertEqual(self.row()['state'], rules.REFUSED)
+
+    def test_every_stop_is_told_and_names_who_did_it(self):
+        for turn in (1, 2):
+            self.phone()
+            self.new(owner_api.owner_recover_code_send)
+            self.new(owner_api.owner_recover_code, self.code_mailed())
+            self.as_(ADMINS[1], owner_recovery.stop)
+            self.assertEqual(len(self.notices('stopped')), turn * len([*ADMINS, OWNER]))
+            for user in (OWNER, ADMINS[0]):
+                stops = self.as_(user, owner_recovery.pending)['stops']
+                self.assertEqual([s['by'] for s in stops], [ADMINS[1]] * turn)
+                self.assertEqual(sorted(stops[0]), ['at', 'by', 'by_name'], 'never which way')
+
+    def test_the_kept_stops_stay_few(self):
+        for _ in range(owner_rules.STOPS_KEPT + 3):
+            self.phone()
+            self.new(owner_api.owner_recover_vote_ask)
+            self.as_(ADMINS[1], owner_recovery.stop)
+        self.assertEqual(len(ownership.read()['stops']), owner_rules.STOPS_KEPT)
+
+    def test_the_fast_ways_work_after_any_number_of_stops_and_requests(self):
+        most = signup.settings()['requests_per_person_day']
+        for _ in range(most + 2):
+            self.phone()
+            self.new(owner_api.owner_recover_vote_ask)
+            self.as_(ADMINS[0], owner_recovery.stop)
+        self.phone()
+        self.assertEqual(self.new(owner_api.owner_recover_password, PASSWORD)['state'], 'accepted')
+
+    def test_a_short_life_of_requests_closes_no_way(self):
+        kept = signup.settings
+        with mock.patch.object(signup, 'settings', side_effect=lambda: dict(kept(), request_expiry_hours=1)):
+            self.phone()
+            self.assertEqual(self.new(owner_api.owner_recover_vote_ask)['state'], 'voting')
+
+    def test_somebody_elses_face_uses_up_nothing_of_the_owners(self):
+        with mock.patch.object(signup, 'alert') as alerts:
+            for _ in range(signup.settings()['rekey_face_tries_day'] + 1):
+                signup.count('rekey-face', 'EMP-1', signup.FACE_TRIES_DAY, 99)
+            self.phone()
+        self.assertIn('-face-tries', str(alerts.call_args_list), 'it is told')
+        self.assertEqual(self.new(owner_api.owner_recover_password, PASSWORD)['state'], 'accepted')
+
+    def test_everybody_elses_daily_number_stands(self):
+        with ownership.change() as state:
+            state['owner'] = None
+        most = signup.settings()['requests_per_person_day']
+        for _ in range(most + 2):
+            self.ask()
+        self.assertEqual(len([r for r in TABLES['Phone Sign-up Request'].values() if r.get('kind') == rules.REKEY]), most)
+
+    def test_the_owners_number_or_mail_on_another_record_hides_nobody(self):
+        TABLES['Employee']['EMP-X'] = {'name': 'EMP-X', 'user_id': 'pm@example.com', 'status': 'Active', 'employee_name': 'X',
+                                       'cell_number': '9876543210', 'personal_email': OWNER}
+        self.phone()
+        self.assertEqual((self.row()['account'], self.row()['employee']), (OWNER, 'EMP-1'))
+        self.assertEqual(self.new(owner_api.owner_recover_password, PASSWORD)['state'], 'accepted')
+
+    def test_stop_locks_the_request_before_the_record_as_every_other_step(self):
+        self.phone()
+        self.new(owner_api.owner_recover_code_send)
+        self.new(owner_api.owner_recover_code, self.code_mailed())
+        order, lock, change = [], signup.lock, ownership.change
+        with mock.patch.object(signup, 'lock', side_effect=lambda name: order.append('request') or lock(name)), \
+                mock.patch.object(ownership, 'change', side_effect=lambda: order.append('record') or change()):
+            self.as_(ADMINS[0], owner_recovery.stop)
+        self.assertEqual(order[:2], ['request', 'record'])
+
+    def test_a_stop_never_ends_another_request_than_the_one_it_saw(self):
+        self.phone()
+        self.new(owner_api.owner_recover_vote_ask)
+        lock = signup.lock
+
+        def meanwhile(name):
+            doc = lock(name)
+            ownership.forget()
+            with ownership.change() as state:
+                state['recovery'] = dict(state['recovery'], request='PSU-OTHER')
+            return doc
+        with mock.patch.object(signup, 'lock', side_effect=meanwhile):
+            self.assertEqual(self.as_refused(ADMINS[0], owner_recovery.stop), 'nothing_to_stop')
+        self.assertEqual(self.row()['state'], rules.FACE_MATCHED)
+
+
+class WhatIsTold(Site):
+    def test_asked_goes_out_only_while_a_request_can_be_stopped(self):
+        told, tell = [], owner_recovery._tell_all
+
+        def noted(state, code):
+            told.append((code, bool(state['recovery'] and not state['recovery']['granted'])))
+            tell(state, code)
+        with mock.patch.object(owner_recovery, '_tell_all', side_effect=noted):
+            self.phone()
+            for _ in range(5):
+                self.refused(owner_api.owner_recover_password, 'Wrong!Lemon7&Otter')
+            self.new(owner_api.owner_recover_code_send)
+            self.new(owner_api.owner_recover_code, self.code_mailed())
+            self.as_(ADMINS[0], owner_recovery.stop)
+            self.phone()
+            self.new(owner_api.owner_recover_vote_ask)
+            for user in ADMINS[:3]:
+                self.as_(user, owner_recovery.vote)
+            self.as_(ADMINS[0], owner_recovery.stop)
+        self.assertEqual(told, [('notice_owner_tries', False), ('asked', True), ('stopped', False), ('asked', True), ('stopped', False)])
+
+
+class TheOwnersEmployeeRecord(Site):
+    def hook(self, doctype, event, doc, *names):
+        module, name = owner_hooks.doc_events[doctype][event].rsplit('.', 1)
+        return getattr(owner_recovery, name)(doc, event, *names)
+
+    def refused_for(self, code, doctype, event, doc, *names):
+        for user in ('hrhead@example.com', ADMINS[0], OWNER):
+            self.assertEqual(self.as_refused(user, self.hook, doctype, event, doc, *names), code, (user, names))
+
+    def setUp(self):
+        super().setUp()
+        fake.local.request = types.SimpleNamespace(path='/api/method/x', method='POST')
+        self.addCleanup(setattr, fake.local, 'request', None)
+        TABLES['Employee']['EMP-9'] = {'name': 'EMP-9', 'user_id': None, 'status': 'Active', 'employee_name': 'Nine'}
+
+    def test_it_is_not_renamed_nor_merged_with_another(self):
+        for doctype in ('Employee', FACE):
+            self.refused_for('server_only', doctype, 'before_rename', Doc(name='EMP-1', employee='EMP-1'), 'EMP-1', 'NEW', False)
+            self.refused_for('server_only', doctype, 'before_rename', Doc(name='EMP-9', employee='EMP-9'), 'EMP-9', 'EMP-1', True)
+            self.as_('hrhead@example.com', self.hook, doctype, 'before_rename', Doc(name='EMP-9', employee='EMP-9'), 'EMP-9', 'NEW', False)
+
+    def test_the_owners_face_row_is_not_given_to_another_record(self):
+        doc = Doc(name='EMP-1', employee='EMP-9', templates='locked:[1]', model_id='m', is_new=lambda: False)
+        self.refused_for('face_owner_only', FACE, 'validate', doc)
+        TABLES[FACE]['EMP-9'] = {'name': 'EMP-9', 'employee': 'EMP-9', 'templates': 'locked:[3]', 'model_id': 'm'}
+        doc = Doc(name='EMP-9', employee='EMP-1', templates='locked:[3]', model_id='m', is_new=lambda: False)
+        self.refused_for('face_owner_only', FACE, 'validate', doc)
 
 
 class TheOpenCalls(unittest.TestCase):

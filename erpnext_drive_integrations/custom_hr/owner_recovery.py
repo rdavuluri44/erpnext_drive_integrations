@@ -36,6 +36,7 @@ from erpnext_drive_integrations.custom_hr import ownership
 ENROLMENT = 'Field Face Enrolment'
 REQUEST = 'Phone Sign-up Request'
 BY_PHONE, BY_PASSWORD, BY_MAIL, BY_VOTE = 'old_phone', 'master_password', 'recovery_email', 'vote'
+AT_ONCE = (BY_PHONE, BY_PASSWORD)   # the ways without 24 hours: nobody but the owner stops them
 CONFIRMED_BY = 'owner'   # what the request keeps as the role that confirmed it
 refuse = ownership.refuse
 
@@ -121,6 +122,10 @@ def guard_face(doc, method=None):
     from erpnext_drive_integrations.custom_hr import access
     if ownership.console():
         return
+    # The row is the owner's by its name, its stored and its new employee: it is neither given away nor doubled.
+    stored = frappe.db.get_value(ENROLMENT, doc.name, 'employee') if doc.get('name') else None
+    if stored and stored != doc.get('employee') and (owners_employee(stored) or owners_employee(doc.get('employee'))):
+        refuse('face_owner_only')
     saved = _face_mark(doc.get('employee'))
     if not saved or not owners_employee(doc.get('employee')):
         return
@@ -156,6 +161,16 @@ def guard_employee(doc, method=None):
         refuse('owner_only')
 
 
+def guard_rename(doc, method=None, old=None, new=None, merge=False):
+    """Employee and Field Face Enrolment before_rename: the owner's keep their name, and nothing is merged into them. The
+    record, the saved face and the running request hold that name, so the owner does not rename them either; after a
+    rename on the server the owner accepts the face again."""
+    if ownership.console() or (not ownership.users() and ownership.read() is not ownership.UNREADABLE):
+        return
+    if any(owners_employee(each) for each in {doc.get('name'), doc.get('employee'), old, new} if each):
+        refuse('server_only')
+
+
 # ---------- the request of the new phone ----------
 
 def handles(account):
@@ -163,7 +178,18 @@ def handles(account):
     state = ownership.read()
     if state is ownership.UNREADABLE:
         return ownership.is_owner_account(account)   # nobody confirms the owner's phone meanwhile; each step refuses
-    return bool(state and state['owner'] and str(account or '').casefold() == state['owner']['user'].casefold())
+    return bool(state and state['owner'] and rules.one_account(account, state['owner']['user']))
+
+
+def asked_by_mail(mail):
+    """signup.rekey_request: the owner's own account and pinned employee for the address they sign in with, whatever other
+    record holds the same address or number (that would find two people, and so nobody). None: not the owner."""
+    state = ownership.readable()
+    owner = state and state['owner']
+    if not owner or not owner['employee'] or not (rules.one_account(mail, owner['user']) or rules.one_account(
+            mail, frappe.db.get_value('User', owner['user'], 'email'))):
+        return None
+    return {'key': 'user:' + owner['user'], 'user': owner['user'], 'employee': owner['employee']}
 
 
 def face_matched(doc):
@@ -210,7 +236,7 @@ def _open(doc, state):
     account and pinned employee, with the face the owner accepted."""
     from erpnext_drive_integrations.phone_app import signup_rules
     owner = state['owner']
-    if not owner or doc.get('account') != owner['user'] or doc.get('employee') != owner['employee']:
+    if not owner or not rules.one_account(doc.get('account'), owner['user']) or doc.get('employee') != owner['employee']:
         refuse('not_found', frappe.DoesNotExistError)
     if doc.state == signup_rules.FACE_NEEDED or (doc.state == signup_rules.FACE_MATCHED and not _fresh(doc)):
         refuse('face_needed', frappe.ValidationError)
@@ -288,7 +314,8 @@ def by_password(signup_id, install_id, master_password):
                 wrong = 'password_locked'
                 until = ownership.now() + datetime.timedelta(hours=rules.PASSWORD_LOCK_HOURS)
                 private.update(tries=0, locked_until=until.isoformat())
-                _tell_all(state, 'asked')
+                # Nothing runs that anybody could stop; the code names no password, because it is what people see for now.
+                _tell_all(state, 'notice_owner_tries')
     if wrong:
         _counted(wrong)
     return _answer(doc, 'accepted')
@@ -455,7 +482,7 @@ def _voters(state):
     """Every other administrator, the paused included; never the owner under another account."""
     from erpnext_drive_integrations.custom_hr import work_from_home
     owner = state['owner']
-    return [user for user in state['admins'] if user != owner['user']
+    return [user for user in state['admins'] if not rules.one_account(user, owner['user'])
             and frappe.db.get_value('User', user, 'enabled')
             and not (owner['employee'] and work_from_home.same_human(user, owner['employee']))]
 
@@ -469,7 +496,7 @@ def ask_vote(signup_id, install_id):
         if not voters:
             refuse('way_not_available', frappe.ValidationError)
         state['recovery'] = _asked(doc, BY_VOTE, voters=voters)
-        ownership.tell([u for u in voters if u not in state['paused']], 'vote',
+        ownership.tell([u for u in voters if not rules.among(u, state['paused'])], 'vote',
                        name=ownership.full_name(state['owner']['user']))
         _tell_owner(state, 'asked')
     return _answer(doc, 'voting')
@@ -489,12 +516,13 @@ def vote():
         running = state['recovery']
         if not running or running['way'] != BY_VOTE or running['from'] or running['granted']:
             refuse('not_found', frappe.DoesNotExistError)
-        if user not in running['voters'] or user not in _voters(state) or user in state['paused']:
+        if not rules.among(user, running['voters']) or not rules.among(user, _voters(state)) \
+                or rules.among(user, state['paused']):
             refuse('not_allowed')
-        if user in running['votes']:
+        if rules.among(user, running['votes']):
             refuse('already_voted', frappe.ValidationError)
         running['votes'].append(user)
-        given = len([u for u in running['votes'] if u in state['admins'] and u not in state['paused']])
+        given = len([u for u in running['votes'] if rules.among(u, state['admins']) and not rules.among(u, state['paused'])])
         needed = _needed(state)
         if given >= needed:
             running['from'] = _in_a_day()
@@ -518,17 +546,30 @@ def _tell_owner(state, code):
 
 
 def stop():
-    """The old phone or any administrator stops a request, also in the moment between its acceptance and the new
-    phone's key. No check-in is asked for: it only takes something away."""
+    """The old phone or any administrator stops a request with 24 hours, also in the moment between its acceptance and
+    the new phone's key. What the old phone or the master password accepted at once is the owner's alone to stop. No
+    check-in is asked for: it only takes something away. Who stopped it is kept and shown to all of them (`pending`)."""
     from erpnext_drive_integrations.custom_hr import access, administrators
     from erpnext_drive_integrations.phone_app import signup, signup_rules
     user = ownership.signed()
-    with ownership.change() as state:
-        if not (access.is_owner(user) or (administrators.is_admin(user, state) and user not in state['paused'])):
+
+    def running_now(state):
+        owner = access.is_owner(user)
+        if not state or not (owner or (administrators.is_admin(user, state) and not rules.among(user, state['paused']))):
             refuse('not_allowed')
-        running = state['recovery']
-        doc = signup.lock(running['request']) if running else None
-        if doc is None or doc.state not in (signup_rules.FACE_NEEDED, signup_rules.FACE_MATCHED, signup_rules.APPROVED):
+        found = state['recovery']
+        if not found or (found['granted'] and found['way'] in AT_ONCE and not owner):
+            refuse('nothing_to_stop', frappe.ValidationError)
+        return found['request']
+    # The request is locked first and the record after it, as in every other step: the other way round two of them could
+    # wait for each other. So which request it is, is read before the lock and looked at again under it.
+    name = running_now(ownership.current())
+    if not frappe.db.exists(REQUEST, name):
+        refuse('nothing_to_stop', frappe.ValidationError)
+    doc = signup.lock(name)
+    with ownership.change() as state:
+        if running_now(state) != doc.name or doc.state not in (
+                signup_rules.FACE_NEEDED, signup_rules.FACE_MATCHED, signup_rules.APPROVED):
             refuse('nothing_to_stop', frappe.ValidationError)
         if doc.state == signup_rules.APPROVED and not signup.remove_invitation(doc):
             signup.refuse('The sign-in service could not be used.', 'signin_service_error')
@@ -537,7 +578,9 @@ def stop():
         signup.save(doc)
         signup.settle(doc)
         state['recovery'] = state['private']['code'] = None
+        state['stops'] = [*(state.get('stops') or []), {'by': user, 'at': ownership.now().isoformat()}][-rules.STOPS_KEPT:]
         _tell_all(state, 'stopped')
+    signup.give_back('install', doc.install_hash, 86400)   # or a few stops would close the other ways for the day
     ownership.record('the request to become the owner again was stopped')
     return {'code': 'stopped', 'text': rules.text('stopped')}
 
@@ -586,22 +629,29 @@ def _answer(doc, step):
 
 
 def pending():
-    """What runs now, for an administrator or the owner on their key phone: the vote to give, or the request to stop."""
+    """What runs now, for an administrator or the owner on their key phone: the vote to give, or the request to stop;
+    and who stopped the last ones, so nobody stops the owner unseen."""
     from erpnext_drive_integrations.custom_hr import access, administrators
     user, state = ownership.require_app(), ownership.current()
-    if not state or not (access.is_owner(user) or administrators.is_admin(user, state)):
+    owner = access.is_owner(user)
+    if not state or not (owner or administrators.is_admin(user, state)):
         refuse('not_allowed')
+    stops = [{'by': s['by'], 'by_name': ownership.full_name(s['by']), 'at': s['at']} for s in reversed(state.get('stops') or [])]
+    nothing = {'running': False, 'stops': stops}
     from erpnext_drive_integrations.phone_app import signup_rules
     running = state['recovery']
     if not running or frappe.db.get_value(REQUEST, running['request'], 'state') not in (
             signup_rules.FACE_NEEDED, signup_rules.FACE_MATCHED, signup_rules.APPROVED):
-        return {'running': False}
+        return nothing
+    if running['granted'] and running['way'] in AT_ONCE and not owner:
+        return nothing   # nothing of theirs to stop, and that a way without 24 hours was used is not told
     voting = running['way'] == BY_VOTE and not running['from'] and not running['granted']
     return {'running': True, 'state': 'voting' if voting else 'accepted' if running['granted'] else 'waiting',
             'text': rules.text('vote', name=ownership.full_name(state['owner']['user'])) if voting
             else rules.text('asked'), 'accepted_from': running['from'],
             'votes': len(running['votes']) if voting else None, 'needed': _needed(state) if voting else None,
-            'may_vote': voting and user in running['voters'] and user not in running['votes'], 'may_stop': True}
+            'may_vote': voting and rules.among(user, running['voters']) and not rules.among(user, running['votes']),
+            'may_stop': True, 'stops': stops}
 
 
 def enrolled(doc):

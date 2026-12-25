@@ -54,6 +54,9 @@ A menu that is hidden is never the security. The business system's permission ch
   everybody gets (All, Guest, Desk User) do not count.
 - The Desk and the phone app use the same rule.
 
+**The administrators and the owner** (P398; owner, 25 December 2026; built, not released): only the owner gives or takes the administrator role, and nobody but the owner
+passes ownership on. Administrators are equal. See [the owner and the administrators](owner-and-administrators.md).
+
 **A person changes job:** the admin changes their roles and groups; HR changes their designation.
 
 **A person leaves:** see [leavers](leavers.md).
@@ -132,6 +135,6 @@ disabled" or "This account is disabled on this app".
   - [team tasks](../sop/team-tasks.md) (C11);
   - [group membership](../sop/sign-in-groups.md) (A4), [admin impersonation](../sop/admin-impersonation.md) (A6),
     [a joiner's access](../sop/joiner-access.md) (A7).
-- **Guides:** [sign-in](sign-in.md), [invite and onboard](invite-and-onboard.md), [leavers](leavers.md),
+- **Guides:** [the owner and the administrators](owner-and-administrators.md), [sign-in](sign-in.md), [invite and onboard](invite-and-onboard.md), [leavers](leavers.md),
   [the backup door](backup-door.md).
 - **Work items:** P49, P69, P77, P82, P110, P121, P155, P159.

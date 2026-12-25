@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_computer_changes as changes  # noqa: E402
 
 gates, fake, api, presence = changes.gates, changes.fake, changes.api, changes.presence
-from erpnext_drive_integrations.custom_hr import app_settings  # noqa: E402
+from erpnext_drive_integrations.custom_hr import app_settings, ownership  # noqa: E402
 from erpnext_drive_integrations.desktop_updates import api as updates, pcs, products, rules, service  # noqa: E402
 
 ADMIN, ADMIN2, PERSON = changes.ADMIN, changes.ADMIN2, changes.PERSON
@@ -345,6 +345,163 @@ class AnUpdate(Site):
         self.assertEqual([r.state for r in self.tables[service.LISTS].values()], ['Approved'])
 
 
+class WhoCounts(Site):
+    """A phone in the list, and the person it belongs to."""
+
+    def setUp(self):
+        super().setUp()
+        self.config = self.begin()
+        self.release('1.0.0', self.config)
+        self.later(minutes=1)
+        self.approve(self.request(updates.start_phones, 'windows', WHY, add=ADMIN2))
+        self.later(minutes=1)
+        self.request(updates.add_release, 'windows', build('1.1.0', self.config))
+
+    def pause(self, *who):
+        patch = mock.patch.object(ownership, 'current', return_value={
+            'owner': None, 'admins': [ADMIN, ADMIN2], 'paused': {user: {} for user in who}})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def new_phone(self, user):
+        """The old phone is lost: the sign-in service knows another one for this person now."""
+        patch = mock.patch.dict(changes.KEYS, {user: gates.key_pair()})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def role_gone(self, user=ADMIN2):
+        self.users[user].roles = []
+
+    def disabled(self, user=ADMIN2):
+        self.users[user].enabled = 0
+
+    def test_who_may_no_longer_neither_starts_nor_approves(self):
+        for name, stop, code in (('role gone', self.role_gone, 'not_allowed'), ('disabled', self.disabled, 'account_disabled'),
+                                 ('paused', lambda: self.pause(ADMIN2), 'admin_paused')):
+            with self.subTest(name):
+                self.computer(ADMIN2)
+                before = service.published('windows')
+                started = self.request(updates.start_release, 'windows', '1.1.0', WHY)     # still an administrator
+                roles, enabled = self.users[ADMIN2].roles, self.users[ADMIN2].enabled
+                stop()
+                self.back_to(ADMIN2)
+                self.assertEqual(len(self.rows(service.LISTS, {'state': 'Approved'})), 3, 'the key is still in the list')
+                self.turned_away(code, updates.start_release, 'windows', '1.1.0', WHY)
+                self.turned_away(code, updates.start_phones, 'windows', WHY, remove='x')
+                self.phone(ADMIN2)
+                body = dict(page=rules.PAGE, key=rules.RELEASE, value=started['value'], reason=started['reason'],
+                            before=started['before'], computer_request=started['change'], request_id=RID(70))
+                self.sign(body, RID(70))
+                self.turned_away(code, api.admin_setting_set, **body)
+                self.assertEqual(service.published('windows'), before)
+                self.users[ADMIN2].roles, self.users[ADMIN2].enabled = roles, enabled
+                self.later(minutes=1)
+
+    def test_nobody_paused_is_added(self):
+        own = rules.phone_code(rules.plain_key(changes.KEYS[ADMIN2][1]))
+        self.approve(self.request(updates.start_phones, 'windows', WHY, remove=own))
+        self.pause(ADMIN2)
+        self.turned_away('person_invalid', updates.start_phones, 'windows', WHY, add=ADMIN2)
+
+    def test_a_phone_without_an_administrator_is_marked_and_told(self):
+        def seen():
+            return {row['user']: row['administrator'] for row in self.request(updates.overview, 'windows')['phones']}
+
+        def night():
+            self.alerts.clear()
+            pcs.phones_daily()
+            return [(a, k.get('state', 'open')) for a, k in self.alerts]
+        code = rules.phone_code(rules.plain_key(changes.KEYS[ADMIN2][1]))
+        self.assertEqual(seen(), {ADMIN: True, ADMIN2: True})
+        self.assertEqual(night(), [])
+        self.role_gone()
+        self.assertEqual(seen(), {ADMIN: True, None: False})
+        (args, state), = night()
+        self.assertEqual((args[1:], state), (('update_phone_without_administrator', f'windows {code}'), 'open'))
+        self.tables['System Alert']['A'] = gates.Bag(name='A', alert_key='custom_hr:' + args[0], status='Open')
+        # the sign-in service does not answer: neither a new alert nor an end of this one
+        with mock.patch.object(service, '_phones_of_administrators', side_effect=fake.ValidationError('down')):
+            self.assertEqual(night(), [])
+            self.assertEqual({row['administrator'] for row in self.request(updates.overview, 'windows')['phones']}, {None})
+        self.approve(self.request(updates.start_phones, 'windows', WHY, remove=code))
+        self.assertEqual([state for _a, state in night()], ['resolved'])
+
+    def restart(self):
+        return updates.restart_phones('windows', 'all phones are lost')
+
+    def test_a_new_beginning_only_when_no_phone_is_left(self):
+        self.turned_away('owner_only', self.restart)
+        self.owner = True
+        self.turned_away('phones_exist', self.restart)
+        self.new_phone(ADMIN)
+        self.turned_away('phones_exist', self.restart)      # the other administrator still has theirs
+        self.disabled()
+        old, old_list = service.published('windows'), len(self.tables[service.LISTS])
+        started = self.request(self.restart)
+        self.assertEqual(service.published('windows'), old, 'nothing changes before the fingerprint')
+        fresh = started['trusted_phones']
+        self.assertNotIn('prev', fresh)
+        self.assertEqual(fresh['phones'], [rules.plain_key(changes.KEYS[ADMIN][1])])
+        self.assertGreater(fresh['serial'], max(row.serial for row in self.rows(service.LISTS, {'state': 'Approved'})))
+        # somebody is back before the owner's fingerprint
+        self.users[ADMIN2].enabled = 1
+        with self.assertRaises(Exception):
+            self.approve(started)
+        self.assertEqual(fake.local.response.get('code'), 'phones_exist')
+        self.disabled()
+        self.owner = False
+        with self.assertRaises(Exception):
+            self.approve(started)
+        self.assertEqual(fake.local.response.get('code'), 'owner_only')
+        self.owner = True
+        shown, _answer = self.approve(started)
+        self.owner = False
+        self.assertIn(f"Phone {rules.phone_code(fresh['phones'][0])}", shown['value'].split('\n'))
+        seen = self.request(updates.overview, 'windows')
+        self.assertEqual((seen['config'], seen['out']), (fresh, None))
+        self.assertIsNone(service.published('windows'), 'the list for the old phones is no longer ours to give')
+        self.assertEqual(len(self.tables[service.LISTS]), old_list + 1, 'the old lists stay')
+        self.owner = True
+        self.turned_away('phones_exist', self.restart)      # the owner's phone counts again
+        self.owner = False
+        # a build for the old phones is no way round it, and the version goes on from where it was
+        self.turned_away('release_phones', updates.start_release, 'windows', '1.1.0', WHY)
+        self.turned_away('release_phones', updates.add_release, 'windows', build('1.2.0', self.config))
+        self.release('1.2.0', fresh)
+        self.config = fresh
+        found, phones = self.out()
+        self.assertEqual((found['version'], phones), ('1.2.0', fresh['phones']))
+        self.assertGreater(found['serial'], fresh['serial'])
+        self.assertEqual(json.loads(service.published('windows').split(b'\n')[1])['chain'], [])
+
+    def test_what_waited_before_the_new_beginning_is_over(self):
+        started = self.request(updates.start_release, 'windows', '1.1.0', WHY)
+        row, = [row for row in self.tables[service.LISTS].values() if row.state == 'Waiting']
+        self.later(minutes=1)
+        self.new_phone(ADMIN)
+        self.disabled()
+        self.owner = True
+        self.approve(self.request(self.restart))
+        self.owner = False
+        self.assertEqual(self.tables[service.LISTS][row.name].state, 'Waiting')
+        with self.assertRaises(Exception):
+            self.approve(started)
+        self.assertIsNone(service.published('windows'))
+
+    def test_a_pause_lives_on_after_a_new_beginning(self):
+        self.approve(self.request(updates.start_release, 'windows', '1.1.0', WHY, paused_below='1.1.0'))
+        self.later(minutes=1)
+        self.new_phone(ADMIN)
+        self.disabled()
+        self.owner = True
+        fresh = self.request(self.restart)
+        self.approve(fresh)
+        self.owner = False
+        self.release('1.2.0', fresh['trusted_phones'])
+        self.config = fresh['trusted_phones']
+        self.assertEqual(self.out()[0]['paused_below'], '1.1.0')
+
+
 class TwoProducts(Site):
     """The thin client, switched on for the test only."""
 
@@ -428,7 +585,7 @@ class ThePCs(Site):
     def setUp(self):
         super().setUp()
         self.config = None
-        self.tables[pcs.CLIENT][PC] = gates.Bag(dict.fromkeys(['update_told_on', 'update_days', 'update_checked_on']), name=PC,
+        self.tables[pcs.CLIENT][PC] = gates.Bag(dict.fromkeys(['update_told_on', 'update_days', 'update_checked_on', 'approved_on']), name=PC,
                                                 node_name='PC-12', person=PERSON)
         self.keep()
 
@@ -439,7 +596,7 @@ class ThePCs(Site):
 
     def night(self):
         self.alerts.clear()
-        with mock.patch.object(service, 'purge'), mock.patch.object(fake.db, 'get_value', side_effect=lambda doctype, *a, **k: (
+        with mock.patch.object(service, 'purge'), mock.patch.object(pcs, 'phones_daily', create=True), mock.patch.object(fake.db, 'get_value', side_effect=lambda doctype, *a, **k: (
                 'Ravi' if doctype == 'User' else self.get_value(doctype, *a, **k))):
             pcs.daily()
         return [(a[1], a[2], k.get('state', 'open')) for a, k in self.alerts]
@@ -459,6 +616,26 @@ class ThePCs(Site):
         self.tables['System Alert']['A'] = gates.Bag(name='A', alert_key=key, status='Open')
         self.tells(gates.NOW[0])
         self.assertEqual([state for _t, _d, state in self.night()], ['resolved'])
+
+    def test_a_pc_that_never_had_a_good_check(self):
+        self.tables[pcs.CLIENT][PC]['approved_on'] = gates.NOW[0]
+        self.tells(None)
+        self.later(days=6)
+        self.tells(None)
+        self.assertEqual(self.night(), [], 'two days of use, but not yet 7 days')
+        self.later(days=1, minutes=1)
+        self.assertEqual(self.night(), [('A Windows PC gets no updates.', 'PC-12: never_checked', 'open')])
+        self.tables['System Alert']['A'] = gates.Bag(name='A', alert_key='custom_hr:' + self.alerts[0][0][0], status='Open')
+        self.tells(gates.NOW[0])
+        self.assertEqual([state for _t, _d, state in self.night()], ['resolved'])
+
+    def test_approved_and_then_not_used(self):
+        self.tables[pcs.CLIENT][PC]['approved_on'] = gates.NOW[0]
+        self.tells(None)
+        self.later(days=30)
+        self.assertEqual(self.night(), [], 'one day of use')
+        self.tells(None)
+        self.assertEqual(len(self.night()), 1)
 
     def test_back_from_a_holiday(self):
         good = gates.NOW[0]

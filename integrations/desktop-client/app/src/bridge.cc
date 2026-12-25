@@ -29,9 +29,26 @@ function on(name, fn) {
 let api, take;
 if (role === 'desk') {
   let helper = null, locks = [];
+  // Whether the Desk's own part has the keyboard after a key of the switcher or the command box (KeyHold in core.h).
+  const field = () => { const a = document.activeElement; return !!a && a.tagName === 'INPUT' && !!a.closest('dialog:modal'); };
+  const held = ({n, box, key, text}) => {
+    // Not here (the engine's own print window), or a question or the box itself is open: nothing will open now.
+    const free = !document.hasFocus() || (box && key && !!document.querySelector('dialog:modal'));
+    if (key && document.hasFocus()) fire('key', key);
+    if (free) return say('held', n, 'free');
+    if (!box) { const a = document.activeElement; return say('held', n, a && a.tagName === 'IFRAME' ? 'page' : 'desk'); }
+    const until = performance.now() + 1500;
+    const look = () => {
+      if (!field()) { if (performance.now() < until) setTimeout(look, 10); return; }
+      if (text) document.execCommand('insertText', false, text);
+      say('held', n, 'box');
+    };
+    look();
+  };
   take = (name, value) => {
     if (name === 'helper') { helper = value ? freeze(value) : null; value = undefined; }
     if (name === 'update') last.update = value;
+    if (name === 'hold') { held(value); return; }
     if (name === 'key' && !document.hasFocus()) return;      // the engine's own print window or picker has the keyboard
     if (name === 'locked') { const done = locks.shift(); if (done) done(freeze(value)); return; }
     if (!fire(name, value) && waits(name)) last[name] = value;

@@ -3,7 +3,11 @@
 **State:** step 1, the first version, is built (P198, 25 December 2026). **Nothing is released, on test or on production.**
 The program and its full package pass their checks on GitHub's Windows; with the real private network, server and phone it
 has not run yet (section 7). **Its second round** (calls in Chat, the tick between Windows clients, approval that renews by
-itself, two more notifications, the pause) is built and joined, and passes the same checks. Development of this part is assisted by AI agents (see the repository README).
+itself, two more notifications, the pause) is built and joined, and passes the same checks.
+
+**Its third round** (agreed by the owner on 25 December 2026) is described here as it will be: new keys, one window, Lock, updates approved on a
+phone, the approval's key in the security chip, the owner's list for support viewing. The server's, the Desk's, the node's, the updater's
+and the window's own (keys, one window, Lock, the pause's new texts) are built and joined; what is said of the window was seen on GitHub's Windows with a stand-in Desk. The administrator's page for updates and links in mail (P397) are not built. Development of this part is assisted by AI agents (see the repository README).
 
 ## 1. What it is for, and who uses it
 
@@ -15,8 +19,9 @@ between colleagues. When it works, they use it for our apps instead of a browser
 |:--|:--|
 | User | installs it without administrator rights, signs in with the phone, works |
 | Administrator | approves each Windows user, removes devices, and can view the window when the person allows it |
-| Operator | builds, signs and publishes versions; keeps the signing key |
-| Owner | decides each step, every screen text, and what happens when a browser fix is late |
+| Operator | builds and publishes versions |
+| Administrator whose phone counts | approves each update on the phone, once for all PCs |
+| Owner | decides each step, every screen text, who may view screens for support, and what happens when a browser fix is late |
 
 The module is `desktop-client`. macOS and Linux may follow as other builds of it.
 
@@ -39,13 +44,14 @@ Operator, once per company:
    Renewal needs the site settings `host_name` (https) and `cloud_thinclient_approval`.
    **The sign-in service** gets the claim `unformat_login` ([README](../../integrations/authentik/login-claim/README.md)). Without it
    everything works but the renewal: each PC is approved again after 30 days. The order of the two does not matter.
-4. **The signing key and its spare** are made and kept ([SOP](../sop/windows-client-release.md), section A).
+4. **The phones that approve updates** are set up, two at least ([SOP](../sop/update-approval-phones.md)); their list goes into the settings as `trusted_phones`. ~~The
+   signing key and its spare~~ (replaced 25 December 2026).
 5. **The settings** (`config.json`, section 5) are written in the private deployment profile. In `hosts`, name every
    address of ours that must go through the private network, the sign-in service too, and name that service as
-   `sign_in_site`: a release without it is refused. Name the administrators who may view in `support_admins`.
+   `sign_in_site`: a release without it is refused. ~~`support_admins`~~ is gone: the owner names who may view in the business system (section 5).
    For calls in Chat name `chat_site` and `call_server`. **`update_url` gets a name of its own on the ordinary internet**, never
    one of `hosts`: a paused PC has lost the private way to the ERP and must still get the fix. Packing refuses the wrong kind.
-6. **Build, sign, publish** a version ([SOP](../sop/windows-client-release.md), section B).
+6. **Build, approve, publish** a version ([SOP](../sop/windows-client-release.md), section A).
 
 For each PC:
 
@@ -53,8 +59,8 @@ For each PC:
 8. Install and approve ([SOP: installing](../sop/windows-client-install.md), [SOP: approving](../sop/thin-client-approval.md),
    section A2).
 
-Check at the end: the Desk opens after the phone sign-in; a page prints; a download arrives; Ctrl+Tab, Ctrl+PageDown and
-Alt+Home work; the window comes back from the taskbar after Close; Alt+Tab, the Win key, Ctrl+Alt+Del and Win+L still
+Check at the end: the Desk opens after the phone sign-in; a page prints; a download arrives; the keys of section 4 work, F5 and Alt+F4 do nothing;
+Lock locks Windows; the window comes back from the taskbar after Close; Alt+Tab, the Win key, Ctrl+Alt+Del and Win+L still
 belong to Windows.
 
 ## 3. The workflow
@@ -62,36 +68,41 @@ belong to Windows.
 1. **Install.** The person runs the setup file once. It asks nothing: it adds the Start menu entry, starts with Windows
    from then on, and opens the window.
 2. **Approval.** The first time, the window shows a code. An administrator approves it as a Windows client. The page goes
-   on by itself. The approval is for this Windows user on this PC, for 30 days. **It renews by itself** while its person signs in
+   on by itself. While it waits, the PC makes a signing key in its security chip (TPM), or without a usable one in Windows' own store; the approval takes
+   that key over. The approval is for this Windows user on this PC, for 30 days. **It renews by itself** while its person signs in
    there with a passkey: the first person who does so after the approval. The sign-in must be at most 30 days old. Not used for 30
    days, or ended by an administrator: the code comes again.
 3. **Sign-in** by phone only. No password and no passkey is kept on the PC. A newer sign-in on another computer ends
    this one, with the Desk's own message (P172).
 4. **Work.** The Desk full screen, with Close as the only window button. Files a page downloads go to the PC's Downloads.
    **Calls in Chat** have camera, microphone and screen sharing, there and nowhere else. For screen sharing the person picks
-   each time what to share. A call goes on while the window is put away and ends at the sign-out or a pause. It uses the
+   each time what to share; our own window is not in that list: to show it, choose "Entire Screen". A call goes on while the window is put away and ends at the sign-out or a pause. It uses the
    microphone, loudspeaker and camera that are chosen as default **in Windows' settings** (section 5, limits).
-5. **Close** puts the window away: it stays on the taskbar, in Alt+Tab and as an icon beside the clock ("Open", "Quit").
-   The person stays signed in. Notifications come only now.
+5. **Close** puts the window away, and only Close: it stays on the taskbar, in Alt+Tab and as an icon beside the clock ("Open", "Quit").
+   The person stays signed in. Notifications come only now. **Lock**, in the person's menu just above Sign out and in the command box, locks Windows.
 6. **With Windows** it starts put away, ready on the taskbar.
 7. **No connection.** It says so and tries again by itself. The Inbox and tasks read last can still be read.
 8. **LocalSend.** As on a thin client, between Windows clients and thin clients. Received files go to the PC's Downloads.
    Between Windows clients the tick and the full name appear when the ERP itself vouches for the person at the other PC.
-9. **Support.** An administrator asks to view; the window comes to the front and the person answers Allow or Decline,
+9. **Support.** An administrator on the owner's list asks to view; the PC asks the business system about them first, and again every 20 seconds; the window comes to the front and the person answers Allow or Decline,
    each time. Allow works after one second. A strip with "End now" stays while it runs. While the window is put away,
    nothing is shown.
 10. **Update.** The Desk says that one is ready: "Restart now" or "Later" (it asks again after 4 hours). A version that
     is too old does not open the Desk until it is updated. **A pause** (a critical browser flaw without a fix yet, the owner's
     decision) shows its own page instead of the Desk until the version with the fix runs
-    ([SOP](../sop/windows-client-late-browser-fix.md)). With unsaved work the question about it comes first, and the pause waits
+    ([SOP](../sop/windows-client-late-browser-fix.md)). With unsaved work the question about it comes first, with the time of the pause, and the pause waits
     for it, 30 minutes at most. **The fix then installs itself**, without a question, and the window comes back as it was.
-11. **Quit, sign-out or restart.** The last copy of the Inbox and tasks is gone. With unsaved work, Quit asks first. **A sign-out
-    closes the windows for Files, Mail and the editor without asking:** save there first.
-12. **Removal** from Windows' list of installed apps takes the program and its data away. **The PC's device stays on the
+11. **Quit, sign-out or restart.** The last copy of the Inbox and tasks is gone. With unsaved work, Quit and the Desk's sign-out ask first. **A sign-out from
+    the phone or the server does not ask.** ~~A sign-out closes the windows for Files, Mail and the editor without asking~~ (one window since 25 December 2026).
+12. **The phone's sign-out signs this PC out too,** at once ([sign-in](sign-in.md)).
+13. **One window.** A link to one of our own pages opens in the running Desk, without a reload and without a question. Only the print view, and Windows' own
+    phone sign-in, are windows of their own; a report the business system prints "from a new window" opens the print window too. An empty new window of Mail, Drive or Chat is refused, there
+    are no small video windows, and one of our own addresses that has no place in the Desk opens nothing (a file goes to the downloads). Other websites open in the PC's own browser.
+14. **Removal** from Windows' list of installed apps takes the program and its data away. **The PC's device stays on the
     private network until an administrator removes it** ([SOP](../sop/private-network-devices.md)).
 
 **The person's screens** (agreed by the owner on 24 December 2026; the blocked download, the pause and the last two notifications
-on 25 December 2026; the texts are in `app/pages/`, the app and the Desk):
+on 25 December 2026, the pause and Lock once more that day; the texts are in `app/pages/`, the app and the Desk; `<name>` is the shown name in the settings):
 
 | Situation | Text | The person can |
 |:--|:--|:--|
@@ -108,10 +119,13 @@ on 25 December 2026; the texts are in `app/pages/`, the app and the Desk):
 | A LocalSend file arrived (the Desk's) | "The file is in your downloads." Failed: "Could not save the file. Nothing was saved." | |
 | A page's download, 20 seconds at the bottom of the window | "The file is in your downloads." Failed: "The file was not downloaded. Try again." | "Open", "Show in folder" |
 | A download from another site is blocked | "This file was blocked. It is not from one of our sites." | |
-| Paused | "<name> is paused for a security update. Use the ERP in your browser for now." | "Close" |
+| Paused | "<name> is paused for a security update. Use your phone for now." ~~"Use the ERP in your browser for now."~~ | "Close" |
+| A pause comes, with unsaved work | "<name> will pause for a security update at 14:30. Save your work in <app> before then, or it will be lost." | "Keep working", "Close anyway" |
+| Lock did not work (the Desk's) | "It did not work. The screen is not locked. Try again." | "OK" |
+| A browser on the PC, for a person whose block is on ([sign-in](sign-in.md)) | "Use ERP Desktop on this PC to sign in. Ask your administrator if you do not have it." | |
 | Support asks | "Support wants to see your screen" "<name> asks to see this window. Nothing is shown unless you allow it. You can end it at any time." | "Allow", "Decline" |
 | Support is viewing | "Support (<name>) is seeing this window." | "End now" |
-| Quit, or a pause, with unsaved work | "You have unsaved work in <app>. If you close now, it will be lost." | "Keep working", "Close anyway" |
+| Quit, with unsaved work | "You have unsaved work in <app>. If you close now, it will be lost." | "Keep working", "Close anyway" |
 | Something waits, window put away | "An approval is waiting for you." "You have new mail." "You have a new chat message." "A task is overdue." "Someone wants to send you a file." "Sign in again to keep getting notifications." | click it |
 
 ## 4. The rules (logic)
@@ -122,7 +136,7 @@ unless a line says otherwise.
 | Rule | Why |
 |:--|:--|
 | Same experience as the thin client: tabs, Admin's tabs, the Ctrl+Tab strip, the session message and the update notice are the Desk's own, shared. **Every change of a thin-client screen also names what happens in the Windows client** | Owner: "i want experience to be simiar on both platforms" |
-| Full screen, only a Close button. Close and Alt+F4 put the window away; it stays on the taskbar and in Alt+Tab | Owner: "it starts on full screen with only close button, no minimize", "its always available on alt+tab". A window that is only beside the clock would leave Alt+Tab, so it is minimised too |
+| Full screen, only a Close button. Close puts the window away, ~~and Alt+F4~~ (Alt+F4 does nothing since 25 December 2026); it stays on the taskbar and in Alt+Tab | Owner: "it starts on full screen with only close button, no minimize", "its always available on alt+tab". A window that is only beside the clock would leave Alt+Tab, so it is minimised too |
 | Installs and starts with Windows without asking | Owner. Pinning to the taskbar cannot be done without Windows asking the person, so starting with Windows takes its place |
 | Notifications on by default, only while the window is put away, no names and no amounts | Owner: "so the user knows if something is waiting for him"; other people can see the screen |
 | Sign-in by phone only | As on thin clients; no secret on the PC |
@@ -137,11 +151,11 @@ unless a line says otherwise.
 | Approval per Windows user, for 30 days | One person cannot use another's device; a forgotten device ends by itself |
 | It renews by itself while its person signs in there with a passkey (owner, 25 December 2026: "go = all others", to the recommendation). At most once in 24 hours, never past one full period, never after an administrator's Remove or Expire. The passkey sign-in is at most 30 days old, and never older than one period of the approval (security review, 25 December 2026) | A PC in daily use needs no monthly visit; an unused or removed one still ends. Without the age limit, one passkey sign-in long ago would renew for as long as the session lives |
 | Camera, microphone and screen sharing for Chat's site only (owner, 25 December 2026: "webcam /mic th user ever need in the app is for matrix calls") | Every other page has no need of them |
-| Calls go over the private network to our call server only | [Calls in chat](../sop/chat-calls.md); the relay in the program checks address and port of every packet |
+| Calls go over the private network to our call server only. The relay in the program is the only server a call gets: servers the page names itself are left out, and without the relay there is no call | [Calls in chat](../sop/chat-calls.md); the relay in the program checks address and port of every packet |
 | A pause comes in the signed update list and lasts until the version with the fix runs. After it, every list names the lowest good version (`paused_below`), so an older one stays paused for good | A PC must not go on with the old engine because the fix failed to install, or because it was off during the pause |
 | A pause waits for unsaved work, 30 minutes at most (owner, 25 December 2026: "build the 30 minutes"). Then it comes and what is not saved is lost | People can finish a sentence, but nobody goes on for days in an engine with a known flaw |
 | While paused, a ready fix installs by itself, without a question (design) | The Desk is closed anyway; nobody has to know that a restart is needed |
-| At a sign-out every window a page opened closes, and Chat ends (security review, 25 December 2026) | Otherwise a chat window could go on, or call, for the person who left |
+| At a sign-out every window a page opened closes (since 25 December 2026 only a print view can be open), and Chat ends (security review, 25 December 2026) | Otherwise a chat window could go on, or call, for the person who left |
 | The Desk and Chat each have page processes of their own (security review, 25 December 2026) | Chromium would put all sites under one domain together; what takes over one page would then be in the others too |
 | Updates come over the ordinary internet, never through the private network | The network's part of a pause closes the ERP; the fix must still arrive |
 | A tag of its own, `tag:desktopclient`, never the thin client's | "Thin client only" (P193) is enforced by the network, not by a check in a program people can change |
@@ -151,10 +165,21 @@ unless a line says otherwise.
 | The last copy is in memory only, up to 12 hours with sleep counted; own decisions and own tasks; no line with pay or an amount ("The last copy", section 5) | A file on a PC can be opened by any program running as the same person |
 | LocalSend only with our own thin clients and Windows clients, over the private network, while signed in | Those devices were approved by an administrator |
 | A Windows client's own word is never believed. The tick between Windows clients comes from the ERP, for the person signed in there and exactly that address (owner, 25 December 2026: "need it now", replacing "no tick for now") | On a PC any program of the person can speak for the app ([LocalSend](thin-client-localsend.md)) |
+| One window (owner, 25 December 2026: "users never need 2nd window of the WC"). Only the print view and Windows' phone sign-in are their own | A second window hides work, and closed without a question at a sign-out |
+| The same keys as the thin client; reload keys and Alt+F4 do nothing, in every frame (owner, 25 December 2026: "we dont need this anywhere") | A reload or a closed window loses what is not saved |
+| The approval's key lies in the PC's security chip where there is one; a failed proof or no chip means the administrator's code (owner, 25 December 2026) | A key in the chip cannot be copied to another PC. **It does not show that Windows is clean,** and that it is a chip's key is the client's own word |
+| A key is never swapped under an approval (design) | Otherwise a copied client could bring its own |
+| Who may view is the list "Who may view screens for support" in the business system (owner, 25 December 2026); the owner's setting, and only administrators can be on it (design) | Taking somebody off works in seconds, not with the next release. It opens other people's screens, and administrators are equal |
 | Copy and paste with other programs allowed | People work with other programs beside it |
-| Every update is checked against our own key. A new version that does not start gives way to the previous one | Whoever takes over the download address cannot give the PCs a program |
+| Every update is approved by an administrator on their phone, and each PC checks that itself ([guide](updates-approved-on-a-phone.md); owner, 25 December 2026). A new version that does not start gives way to the previous one | Whoever takes over the download address or our server cannot give the PCs a program |
 | No paid code signing. Without a signature, test PCs only | Staff should not learn to click past Windows' warning |
 | Windows 11 only | The company has no Windows 10 PCs |
+| ~~Every update is checked against our own key, kept by the operator with a spare~~ | Replaced 25 December 2026: "i dont want any other keys apart from the one stored on the user phone" |
+| ~~`support_admins` in the program's settings~~ | Replaced 25 December 2026 by the list in the business system |
+| ~~Close and Alt+F4 put the window away~~ | Replaced 25 December 2026: only Close |
+| ~~Ctrl+Tab switches apps, Ctrl+PageDown / PageUp tabs~~ (24 December 2026) | Replaced 25 December 2026 by the keys below |
+| ~~Files, Mail and the editor may open windows of their own~~ | Replaced 25 December 2026: one window |
+| ~~"Use the ERP in your browser for now." during a pause~~ | Replaced 25 December 2026 by "Use your phone for now." |
 | ~~Full screen with a minimise button~~ | Replaced 24 December 2026 by "only a Close button" |
 | ~~The last copy is gone when the window is closed~~ | Replaced 24 December 2026: closing only puts away; the copy goes at Quit, sign-out, restart or after 12 hours |
 | ~~Security fixes within days~~ | Replaced 24 December 2026 by "as soon as CEF has them" |
@@ -168,20 +193,22 @@ unless a line says otherwise.
 | ~~An approval ends after 30 days unless an administrator approves again~~ | Replaced 25 December 2026: it renews by itself while in use |
 | ~~A pause is made on the control server only~~ | Replaced 25 December 2026: the program has a pause of its own; the control server's comes with it |
 
-**The keys, the same as on the thin client:**
+**The keys, the same as on the thin client** (owner, 25 December 2026; workflow and code of the Desk's part: [the Desk](desk-portal.md)):
 
-| Job | Key | In the window |
-|:--|:--|:--|
-| Switch apps | Ctrl+Tab | goes to the Desk, whichever page has the keyboard |
-| Switch tabs | Ctrl+PageDown / Ctrl+PageUp | the same |
-| Switch sheets in a spreadsheet | Alt+PageDown / Alt+PageUp | the editor's own, untouched |
-| Back to the Desk | Alt+Home | the Desk's Home button |
-| Put the window away | Alt+F4 | in a window that a page opened: closes that one |
+| Keys | What they do |
+|:--|:--|
+| Ctrl + the key above Tab, by its place (Shift: back) | the applications in rotation; the person's menu, "User", is one of the stops |
+| Ctrl+Tab (Shift: back) | the tabs of the application in front |
+| Alt+Space | the command box, only while the window is in front. Ctrl+Shift+Space is on record only, not built |
+| Alt+Home | the Desk's Home |
+| Ctrl+PageUp / PageDown | the editor's own: previous / next sheet |
+| Alt+PageUp / PageDown | no job from us; the editor's own stays |
+| Alt+F4, F5, Ctrl+R, Ctrl+F5, Ctrl+Shift+R, Ctrl+N | nothing, in every frame and in the print window |
+| Shift+Tab | a typing key, as everywhere |
 
-Windows keeps Alt+Tab, the Win key, Ctrl+Alt+Del and Win+L. There is no keyboard hook, and a page that asks for
-Keyboard Lock is refused. The browser's own commands (Ctrl+N, T, W, S, Ctrl+Shift+Tab, F11, F12 and the like) go to the
-page only, so Ctrl+S saves in the Desk and Ctrl+W closes nothing. Copy, paste, print, find, zoom and reload work as in
-a browser.
+The tab shown last stays when applications are switched. The print window closes with Esc and its own Cancel. Windows keeps Alt+Tab, the Win key, Ctrl+Alt+Del and
+Win+L. There is no keyboard hook, and a page that asks for Keyboard Lock is refused. The browser's other commands (Ctrl+T, W, S, F11, F12 and the like) go to the page
+only, so Ctrl+S saves in the Desk and Ctrl+W closes nothing. Copy, paste, print, find and zoom work as in a browser.
 
 ## 5. In the code
 
@@ -192,6 +219,10 @@ a browser.
 | Our own pages: start, approval, no connection and the others | [`app/pages/`](../../integrations/desktop-client/app/pages/README.md) |
 | Private network, LocalSend, support viewing, the call relay (`calls.go`), the renewal's proof (`renewal.go`): `wc-node.exe` (Go) | [`node/`](../../integrations/desktop-client/node/README.md) |
 | Setup, updates, removal (Go) | [`update/`](../../integrations/desktop-client/update/README.md) |
+| Updates: builds, approvals, the PCs' last checks | [`desktop_updates/`](../../erpnext_drive_integrations/desktop_updates/README.md) |
+| Who may view a screen | `erpnext_drive_integrations/private_network/support_viewers.py`; the node asks it |
+| The approval's key in the chip | `node/`, through Windows' own key store; `private_network/client_renewal.py`; `desktopclient-keys.json` beside the approval service |
+| The browser block | `erpnext_drive_integrations/portal/browser_block.py` |
 | The Desk's part: notifications, unsaved work, last copy, update notice, LocalSend | `erpnext_drive_integrations/www/place_holder.html` (`P198-WC`), `public/session.js`; it knows the WC only by `window.desktopClient` |
 | Which lines may be kept for reading without a connection | `erpnext_drive_integrations/team_tasks/offline_copy.py`, asked with `home?offline=1` |
 | Waiting and approval, shared with the thin clients | `erpnext_drive_integrations/private_network/waiting.py`, `thinclient_approval.py`; `integrations/headscale/desktopclient_approval.py` |
@@ -203,13 +234,14 @@ a browser.
 
 Installed in `%LOCALAPPDATA%\Programs\<product>\`: the starter `wc.exe`, `versions\<version>\`, and `data\` (browser
 profile, the node's sealed identity, `app.log`, the support record). Beside them, the updater's own files:
-`current.json`, `state.json`, `waiting.list` (the signed list of the version that waits), `update.log` and
+`current.json`, `state.json`, `phones.json` (the newest list of phones that approve), `waiting.list` (the approved list of the version that waits), `update.log` and
 `update-status.json`. Nothing of ours is written elsewhere but Downloads.
 
 **`update-status.json`: does this PC still get updates?** Written at each start and each look for an update: `version`,
 `channel`, `paused`, `offered`, `list_issued`, `last_good`, `last_try` and `reason` (`ok`, `not_checked`, `version_failed` or a code
-below); times by the PC's clock, in UTC. **Nothing reads it yet:** no screen shows it and no server collects it. A PC on which
-updates stopped is found only by opening the file. Also, an old list that is still in date looks good to the PC.
+below); times by the PC's clock, in UTC. **The Desk on the PC tells the business system once an hour** (since
+25 December 2026; ~~nothing reads it~~), and the administrators are told of a PC in use without a good check for 7 days ([guide](updates-approved-on-a-phone.md)). A PC that never
+had a good check counts from its approval. Not told: one whose Desk no longer opens. An old list that is still in date looks good to the PC.
 
 **What the log holds** (`app.log`): times, what happened and the kind of place ("desk", "sign-in site", "own site 2", "own
 page", "outside"). Never an address, not even a site's name, and no password, key, person or text of a page.
@@ -236,7 +268,6 @@ on this PC"; the log names the rule, never the value.
 | `chat_site` | empty: no calls | `https://name`, one of `sites`, not the Desk's own and not `sign_in_site`; together with `call_server` or not at all. Packing does not check the two "not"s: the program then says that it is not set up |
 | `call_server` | empty: no calls | `100.x.y.z:port`, the call server's address on the private network; the port must be the one the policy names (7882) |
 | `offline_hours` | 12 | 0 (off) to 12 |
-| `support_admins` | none: only devices tagged `tag:admin` | sign-in names, exactly as the control server gives them. **A new administrator needs a new release** (below) |
 | `support_consent_seconds` | 30 | 10 to 120 |
 | `support_session_minutes` | 60 | 5 to 480 |
 | `product` | none, needed to install | 2 to 40 letters, digits, `.`, `_`, `-`; folder, registry and Windows id. **Never change it later** |
@@ -244,25 +275,25 @@ on this PC"; the log names the rule, never the value.
 | `publisher` | none, needed to install | up to 60 characters: installed apps and file properties. The real one stands only in the private profile. Windows' warning on a downloaded setup file says "unknown publisher" until the file has a Windows signature |
 | `update_url` | none, needed to install | the `https` address of `updates.list`; the package lies beside it. On the ordinary internet: a name that is in `hosts` (on any port), or an address of a private network, is refused when packing and when signing. What a name resolves to is not checked: try it from outside |
 | `update_channel` | `stable` | small letters, digits, `-`, up to 20; a name that begins with `trial` is refused (a trial build sets its own) |
-| `update_key` | none, needed to install | the public half of the signing key, base64 |
-| `update_key_spare` | none | the public half of the spare key |
+| `trusted_phones` | none, needed to install | the first list of phones that approve updates, 1 to 20, as the business system gives it ([guide](updates-approved-on-a-phone.md)). ~~`update_key`, `update_key_spare`~~ |
 
-**A new administrator for support viewing needs a new release today.** `support_admins` is part of the package, so a name
-is added or taken out only with a new version, which each PC has after its next update. Until then the program refuses the
-new administrator (`not an administrator` in the support record) without asking the person, and still accepts the name of
-one who has left: take that person's account and devices out of the private network at once
-([leavers](../sop/leaver-offboarding.md)). Without a release: a computer tagged `tag:admin` on the control server may ask,
-whoever is on the list.
+**Set in the business system** (Phone App Settings), without a new version:
 
-**Set when a list is signed** (operator): `--expires-days` 60 (1 to 365), `--too-old-after` none (a date),
-`--serial` the clock's seconds (never lower than the last one). `--last` is the list that is out now, our own copy; without one, or
-`--first` for the very first release, nothing is signed. `--paused-below`, the lowest good version, is carried over from that list;
-a version or `none` changes it. `--last-key` reads a last list whose key the new settings no longer name (a change of keys); the tool then shows that list beside the new one and stops when it is not our own copy in the `--out` folder. `--false-alarm` ends the pause of the version that is out. `pack pause` signs the published
-version again as paused.
+| Setting | Default | Allowed | Who |
+|:--|:--|:--|:--|
+| `support_viewers`, "Who may view screens for support" | empty: nobody | accounts of administrators; anybody else is refused (`not_an_administrator`, `user_unknown`) | owner |
+| `windows_update_alert_days` | 7 | 3 to 30 | administrators |
+| `browser_signin_block` | no | yes or no; switched on only after the Windows client is in production | owner |
+
+**Two locks for support viewing.** The list says who may ask. The network's policy lets only `group:admins` and `tag:admin` devices reach the viewing port, and a device
+with any tag names no person and is refused by the program. So a person on the list must also be in that group and have joined as themselves.
+
+**Set when a list is approved** (administrator, on the phone): the version, a pause (`paused`), the lowest good version (`paused_below`, carried on by itself), a last day for old
+versions (`too_old_after`), the end of a false alarm. It counts for 60 days. ~~`pack sign`, `pack pause` and their options~~ are gone with the signing key.
 
 **Set in the repository** (developer, by pull request): `chromium_min` in `app/cef.lock.json`, the oldest Chromium a release may
 have, now 156.0.8078.159. It is raised whenever Chrome fixes a critical flaw or one that is used in attacks
-([SOP](../sop/windows-client-release.md), B1).
+([SOP](../sop/windows-client-release.md), A1).
 
 **Set on the control server** (operator): `HEADSCALE_DESKTOPCLIENT_EXPIRY_DAYS` 30 (1 to 365), in
 `/etc/headscale-thinclient.env`. Waiting time, approvals per day and renewals per day (`RENEWALS_PER_DAY_MAX`, 500; 1 to 2000;
@@ -278,6 +309,8 @@ counted apart for Windows clients) are the thin clients' settings, shared
 | A fix during a pause | one try after each good look for updates; the window stays put away if it was, for 5 minutes at most |
 | After a sign-out | no page may open a window for 5 seconds, longer while Chat is not gone yet; a chat still in the Desk after 2 seconds: the Desk loads again (up to 10 seconds later while the Desk is leaving for the server's sign-out) |
 | A new version is accepted | when its window stayed 5 seconds, within 90; after two failed starts the previous version is back |
+| Support viewing: the owner's list is asked | before the question, after Allow and every 20 seconds; a no ends the view at once, no usable answer 50 seconds after the last yes |
+| The Desk tells when the updater last looked | once an hour |
 | "No connection" appears | after 5 seconds without the private network, once the Desk has been open |
 | The Desk is tried again | after 2, 5, 15, then every 30 seconds |
 | The node is started again if it ends | after 1, 2, 5, 15, 30, then every 60 seconds |
@@ -303,16 +336,17 @@ Desk's calls to the node on this PC.
   person's own browser, never in our window; further ones are blocked and logged.
 - **A blocked address shows no message.** Only the log has it. A blocked download has its strip, but only when it is a real download
   (Alt+click, or a server that passes it on to another site); an ordinary link to another site is treated as a link.
-- **Files, Mail and the editor in windows of their own close without a question** at a pause and at a sign-out; what is not saved there is
-  lost. Only the Desk's own apps can say that something is unsaved. A question for these windows is with the owner.
-- **The question before a pause does not say when the program will close by itself.** It has the agreed words for Quit. A text for it is with the
-  owner.
+- ~~Files, Mail and the editor in windows of their own close without a question.~~ There is one window now, and its unsaved work is asked about.
+- **A link that waits for unsaved work shows nothing** until it opens. A text for that is to be agreed.
+- **If a page's own script leaves the Desk after a click while work is unsaved,** the engine's own "Leave?" may still come first. The work stays either way.
+- **A pause restarts the program when the fix is there,** also while a file is being downloaded: that download ends (not tried).
+- **The program itself cannot be shared as a window** in a call; "Entire Screen" shows it (next point).
 - **Calls use Windows' default microphone, loudspeaker and camera,** chosen in Windows' settings. In the Desk, Chat's list of devices has no names:
-  Chromium looks at the page around it, and the Desk is refused the devices. In a window of Chat's own the names are there.
+  Chromium looks at the page around it, and the Desk is refused the devices. There is no window of Chat's own any more (one window), so a headset cannot be chosen by name inside Chat.
 - **The window for "share your screen" is Chrome's own.** It names the Desk's address, and its tab "Chromium Tab" may list hidden parts of
   the program.
-- **Open: the window hung once** right after "Share" in that window; the call went on. The cause is not known. It did not happen again in
-  later runs, one of them with 11 shares. The checks keep the program's state if it does.
+- **Solved: the window hung after "Share".** Chrome's picker photographs every window, ours too, while ours waited for the picker. Our window is now left out of its
+  list. Seen on GitHub's Windows: two runs of 20 minutes with 373 picks each, none hung (before: after 10, 14 and 24).
 - **Chat's page can reach other programs' ports on the same PC,** because its relay is there and Chromium allows this by site, not by
   port. Our own ports ask for a password; another program's port without one could be reached.
 - **Who may put Chat into a page:** only the Desk, by the chat server's `frame-ancestors 'self' https://<the Desk>`
@@ -325,6 +359,8 @@ Desk's calls to the node on this PC.
 - **Any program of the same Windows user can use that person's connection** to the private network ("What protects the
   device's identity").
 - **Camera and microphone in Chat only**, so no scanning in this program.
+- **What the chip does not show:** that Windows or our program is unaltered, and that it is a chip at all; the kind of key is the client's own word. A PC whose chip was
+  cleared, or that was approved without one and has one now, keeps its approval to its end and then needs one more code.
 - **Whose client it is** is decided by the first passkey sign-in after the approval that passes the proof. Two people on one
   Windows account: only that one renews it.
 - **The proof of a renewal shows the PC and the Windows user, not an unaltered program.**
@@ -357,24 +393,26 @@ Desk's calls to the node on this PC.
 | Node | `bad_config`, `join_failed`, `state_unreadable`, `already_running`, `listen_failed` |
 | Node's door for the browser | 407 no or wrong password, 403 not one of `hosts`, 502 not reachable on the private network, 400 |
 | Node's call relay | none of ours: the browser gets TURN's own answers; after 3 wrong passwords the connection is closed |
-| Node, `/renewal/proof` | `bad-request` (400), `not-ready` (409), `too-many` (429) |
+| Node, `/renewal/proof` | `bad-request` (400), `not-ready`, `no-key` (the chip was cleared), `new-key` (another key waits for its approval) (409), `too-many` (429) |
 | Node, `/localsend/statement` | `bad-request` (400), `not-signed-in` (409) |
 | LocalSend helper | the thin client's codes ([guide](thin-client-localsend.md)); new: `old-session` (409), and 500 to the sender when the file could not be saved |
-| Support record | refused before asking: `not an administrator`, `busy`, `nobody` (no window); the answer: accepted, declined, timeout, closed; the end: ended, signed out, quit, time limit, `viewer idle`, protocol error |
-| Update: the list | `list_missing`, `list_too_large`, `list_damaged`, `list_signature`, `list_invalid`, `list_product`, `list_channel`, `list_serial`, `list_expired`, `list_not_yet` |
+| Support record | refused before asking: `not an administrator` (also: not on the owner's list, or no answer from the business system), `busy`, `nobody` (no window); the answer: accepted, declined, timeout, closed; the end: ended, signed out, quit, time limit, `viewer idle`, protocol error |
+| Update: the list and its approval | `list_missing`, `list_too_large`, `list_damaged`, `list_invalid`, `list_product`, `list_channel`, `list_serial`, `list_expired`, `list_not_yet`, `chain_broken`, `approval_unknown`, `approval_other`, `approval_damaged`, `approval_clock` |
+| ERP `support_viewers.may_view` | `bad_request`, `not_known`, `bad_proof`, `too_many`, `not_available`; else `allowed` true or false |
+| ERP, the browser block | [sign-in](sign-in.md) |
 | Update: the download | `not_https`, `redirect`, `network`, `package_missing`, `package_size`, `package_checksum`, `disk`, `disk_full` |
 | Update: the package | `package_damaged`, `package_unsafe`, `package_incomplete`, `package_product`, `package_channel` |
 | Update: settings | `config_missing`, `config_damaged`, `config_invalid`, `config_key` |
 | Update: switching | `nothing_ready`, `version_incomplete`, `version_damaged`, `version_unsigned`, `other_channel`, `older`, `still_running`, `start`, `register`, `busy`, `not_installed`, `windows_too_old`, `unexpected` |
 | Approval service `/approve-desktopclient` | `bad_request` (400), `unauthorised` (401), `not_allowed_from` (403), `unknown_code` (404), `key_mismatch`, `not_a_desktop_client` (409), `daily_limit` (429), `headscale_unreachable` (502), `headscale_refused` |
-| Approval service `/renew-desktopclient` | `bad_request` (400), `unauthorised` (401), `not_allowed_from` (403), `unknown_node` (404), `not_a_desktop_client`, `node_expired`, `renewed_recently` (409), `daily_limit` (429), `headscale_unreachable` (502), `headscale_refused` (Headscale's own status) |
-| ERP `client_renewal.challenge` and `renew`, in the answer; no screen shows them | `not_signed_in`, `not_by_passkey`, `sign_in_too_old`, `not_available`, `too_many`, `bad_challenge`, `busy`, `not_known`, `bad_proof`, `other_person`, or the approval service's code. After `unknown_node`, `not_a_desktop_client` and `node_expired` only a new approval helps |
+| Approval service `/renew-desktopclient` | `bad_request` (400), `unauthorised` (401), `not_allowed_from` (403), `unknown_node` (404), `not_a_desktop_client`, `node_expired`, `renewed_recently`, `key_changed` (409), `keys_unreadable` (503; also at the approval), `daily_limit` (429), `headscale_unreachable` (502), `headscale_refused` (Headscale's own status) |
+| ERP `client_renewal.challenge` and `renew`, in the answer; no screen shows them | `not_signed_in`, `not_by_passkey`, `sign_in_too_old`, `not_available`, `too_many`, `bad_challenge`, `busy`, `not_known`, `bad_proof`, `other_person`, or the approval service's code. After `unknown_node`, `not_a_desktop_client`, `node_expired` and `key_changed` only a new approval helps |
 | ERP `localsend_api.peer_statement` | `ls_signed_out` (403), `ls_bad_request` (400), `ls_too_many` (429); `check_statement` never says why |
 | ERP `localsend_api.windows_ticket` | `ls_signed_out` (403), `ls_bad_request` (400); in `report`: `tc_old_ticket` (403), `ls_signed_out` (403), `ls_id_taken` |
 
 What each means is in the part's README.
 
-**What protects the device's identity.** Its keys are in one file, sealed by Windows for that Windows user (DPAPI).
+**What protects the device's identity.** The key that renews the approval is in the security chip where there is one, and never leaves it. The network's keys are in one file, sealed by Windows for that Windows user (DPAPI).
 Another ordinary user, and a copy of the file on another PC, cannot open it. **Not protected:** any program running as
 the same person, and an administrator of the PC. Such a program can open the file and join as this PC, or read the port's
 password from memory and use the connection while the program runs. It reaches what the network's rules give a Windows client
@@ -413,7 +451,7 @@ real document):
 
 | Key | Spreadsheet | Text document | Presentation |
 |:--|:--|:--|:--|
-| Ctrl+PageUp / PageDown | previous / next sheet (`cell/model/Shortcuts.js` 108-109); the window takes these keys first | nothing | nothing |
+| Ctrl+PageUp / PageDown | previous / next sheet (`cell/model/Shortcuts.js` 108-109); since 25 December 2026 the window leaves them to the editor | nothing | nothing |
 | Alt+PageUp / PageDown | previous / next sheet (same lines) | previous / next page (`word/Editor/Shortcuts.js` 289-290), or the header above / below (116-117) | nothing |
 | Ctrl+Tab | nothing assigned; the Tab code would move one cell (`cell/view/EventsController.js` 1155); the window takes it first | nothing | nothing |
 | Alt+Home | the Home code would go to the first column (`EventsController.js` 1302-1303); the window takes it first | nothing | nothing |
@@ -438,7 +476,7 @@ sign-out, a blocked download, the two new notifications, a pause with and withou
 the real node on Tailscale's test network, with a call through its relay to a stand-in call server.
 
 **The full package** (the same run): the build as a release refused, because today's CEF is older than `chromium_min`; then, as
-a trial build, the real app and the real node built, signed with a key made on the spot, installed and
+a trial build, the real app and the real node built, signed with a key made on the spot (as it was before the third round), installed and
 started with an ordinary user's rights, updated from 1.0.0 to 1.1.0, paused while it ran, brought back by a fix that installed
 itself, and removed without a trace. No control server was there, so
 the node did not connect.
@@ -452,7 +490,16 @@ the node did not connect.
   with stand-ins;
 - before it, with throw-away code on one laptop: 720p video and sound through a relay in the node, about 4 Mbit/s, no loss.
 
+**The third round** (25 December 2026):
+- the list approved on a phone: made and read by the server's and the updater's tests from the same example files, with made-up keys; **never with a real phone;**
+- the approval service with the new key field: with stand-ins;
+- the window's keys, one window, links and Lock: on GitHub's Windows, with a stand-in Desk;
+- **not:** this window with the real Desk of the same branch.
+
 **Not tried yet** (P198, step 1's test on real PCs):
+- a key in a real security chip: no test machine had a working one;
+- the owner's list with a real administrator's computer, and the name the control server gives for it; an update from a real server, approved on a real phone;
+- the end of the PC's session after a real sign-out on the phone; the browser block with the real sign-in service;
 - a real call between two PCs, in Chat, with our call server, the real Element Call and a real camera, microphone and headset; sleep and a
   changed network during a call;
 - the 30 minutes before a pause in full, and with a PC that sleeps (the rule was checked with jumps in time, the window with 50
@@ -481,8 +528,9 @@ the node did not connect.
 - [Approving a device, Windows clients included](../sop/thin-client-approval.md), [the private network's devices
   (removing)](../sop/private-network-devices.md), [a leaver](../sop/leaver-offboarding.md), [installing on a
   PC](../sop/windows-client-install.md), [viewing a person's window](../sop/windows-client-support-viewing.md),
-  [making, signing and publishing a version](../sop/windows-client-release.md), [a critical browser fix is
+  [making, approving and publishing a version](../sop/windows-client-release.md), [the phones that approve updates](../sop/update-approval-phones.md), [a critical browser fix is
   late](../sop/windows-client-late-browser-fix.md).
+- [Updates approved on a phone](updates-approved-on-a-phone.md), [the owner and the administrators](owner-and-administrators.md).
 - [The private network](private-network.md), [Thin clients](thin-clients.md), [LocalSend](thin-client-localsend.md),
   [The "thin client only" group](thin-client-only.md), [Sign-in](sign-in.md), [Office editor](office-editor.md),
   [The Desk](desk-portal.md).

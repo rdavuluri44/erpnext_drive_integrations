@@ -1,6 +1,6 @@
 # Refreshing the test site's data (G9)
 
-**Status:** in use · **Owner of this SOP:** owner · **Last reviewed:** 1 December 2026
+**Status:** in use · **Owner of this SOP:** owner · **Last reviewed:** 25 December 2026
 
 The workflow and its rules are in the guide [the test site](../guides/operations-test-site.md); the module is described
 in [`docs/modules/test-refresh.md`](../modules/test-refresh.md).
@@ -34,10 +34,14 @@ will run, and its progress; a queued request can be cancelled. Until then, press
 4. The test worker validates the archive, restores it, and switches off outbound mail, webhooks, schedulers, API keys,
    sessions and provider credentials.
 5. Watch the progress on the page until it shows the new time of the last successful refresh.
+6. **The owner of the test site** (P398; built, not tried in a real refresh): the refresh drops production's record of the owner, the pauses, the master
+   password and the recovery email. The owner is then the one named in the test site's own configuration (`custom_hr_owners`), else nobody. That person confirms
+   again on their phone ([SOP](owner-setup-and-passing-on.md), A4 to A6) before anything about the owner is tested.
 
 ## Checks
 
 - The page shows the new refresh time.
+- The test site's owner is its own, never production's, and the administrators are the ones expected there.
 - Testers can sign in; people outside "Testers" kept nothing but scrambled data.
 
 ## Record

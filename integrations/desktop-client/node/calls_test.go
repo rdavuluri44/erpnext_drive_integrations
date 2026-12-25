@@ -240,6 +240,47 @@ func TestCallLimits(t *testing.T) {
 	}
 }
 
+// What a page of the person who left can still try: the running call, the old password, a connection it kept ready.
+func TestAfterASignOutTheOldPasswordIsWorthless(t *testing.T) {
+	x := startCalls(t, callDefaults)
+	pc, conn, err := callAs(t, x.at, callUser, testCallPassword)
+	if err != nil || !answers(pc, x.to) {
+		t.Fatal("no call:", err)
+	}
+	ready, err := knock(x.at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ready.Close()
+	until(t, "both are there", func() bool { conns, _ := x.open(); return conns == 2 })
+	const next = "another-password-0123456789abcdef-0123456789"
+	x.relay.renew(next)
+	if answers(pc, x.to) {
+		t.Error("the call goes on")
+	}
+	if !gone(ready) {
+		t.Error("a connection made before is still open")
+	}
+	conn.Close()
+	for range 3 {
+		if _, _, err := callAs(t, x.at, callUser, testCallPassword); err == nil {
+			t.Fatal("the old password still opens a port")
+		}
+	}
+	if _, ports := x.open(); ports != 0 {
+		t.Error(ports, "ports left")
+	}
+	if pc, _, err := callAs(t, x.at, callUser, next); err != nil || !answers(pc, x.to) {
+		t.Error("no call with the new password:", err)
+	}
+	x.relay.renew("")
+	for _, password := range []string{next, testCallPassword, ""} {
+		if _, _, err := callAs(t, x.at, callUser, password); err == nil {
+			t.Errorf("let in with %q although there is no password", password)
+		}
+	}
+}
+
 func TestCallSettings(t *testing.T) {
 	if callDefaults.inRange() != callDefaults {
 		t.Error("a default out of its range")
@@ -287,7 +328,8 @@ func callsOverTheNetwork(t *testing.T, c *child, far *tsnet.Server, address stri
 	if _, err := pc.WriteTo([]byte("no"), udp("127.0.0.1:7882")); err == nil {
 		t.Error("a permission for this PC")
 	}
-	c.say(`{"t":"signed_out"}`)
+	const next = "next-call-password-0123456789abcdef-0123456789"
+	c.say(`{"t":"signed_out","call_password":"` + next + `"}`)
 	ended := make(chan struct{})
 	go func() { // the client reads the connection itself: only an answer that stays away shows its end
 		for answers(pc, address+":7882") {
@@ -300,7 +342,10 @@ func callsOverTheNetwork(t *testing.T, c *child, far *tsnet.Server, address stri
 		t.Error("the call goes on after the sign-out")
 	}
 	conn.Close()
-	if pc, _, err := callAs(t, c.calls, callUser, testCallPassword); err != nil || !answers(pc, address+":7882") {
+	if _, _, err := callAs(t, c.calls, callUser, testCallPassword); err == nil {
+		t.Error("the password from before the sign-out still opens a call")
+	}
+	if pc, _, err := callAs(t, c.calls, callUser, next); err != nil || !answers(pc, address+":7882") {
 		t.Error("no call for the next person:", err)
 	}
 }

@@ -1103,8 +1103,25 @@ Pure Python on `cryptography` (already a Frappe dependency); no Frappe imports. 
   account is refused at every request, whatever it is signed in with.
 - **Getting ownership back** (`owner_recovery.py`, kept for now only): on a new phone after the owner's own live face
   check, by the old phone, the master password, a code to a recovery email outside our own domains, or 3 of 4 of the
-  other administrators; the last two after 24 hours in which the old phone or any administrator stops it. It never
-  changes who the owner is.
+  other administrators; the last two after 24 hours in which the old phone or any administrator stops it. What the old
+  phone or the master password accepted is stopped by the owner alone. Nobody refuses or undoes the owner's re-key, and
+  the day's numbers per person (requests, face checks) do not hold for it, so nobody uses them up. The last ten stops
+  are kept with who made them and shown to the owner and the administrators. It never changes who the owner is.
+- **The server itself** is a bench command only. No flag makes a request or a background job count as one, also not the
+  one Frappe's setup wizard sets; the wizard runs on a new site only. An OAuth client that asks nobody, and any change
+  of one, are made on the server; nobody sees another person's token, and no query of the System Console or a report
+  reads the tables of sessions and tokens. The owner's employee record and saved face are not renamed or merged.
+- **Setting up a new site, in this order:** (1) install the site and the apps; (2) run Frappe's setup wizard as the
+  built-in Administrator, which makes the first administrator and, once, signs in as that account; (3) only then
+  `operations/bootstrap.py configure`, which turns `cloud_sso_enforced` on and makes the profile's administrator; (4) that
+  person signs in with their key phone and names the owner. After step 3 the wizard is refused in the browser: with
+  single sign-on enforced no sign-in without the sign-in service is accepted, and a site with an administrator is in use.
+- **Backups never leave by the web:** under `/backups` Frappe serves only the archives of files. The database (it holds
+  usable sessions and tokens), the site config and any other name answer `server_only`, for everybody, also from a mailed
+  link; so do the host's backup links of Frappe's Cloud Settings. `bench backup`, Frappe's nightly backup and our own job
+  (`integrations/backup/backup.py`, a dump from the database container) are untouched. Insights' own database connections
+  refuse a query on the tables of sessions, tokens and passwords (`InsightsSource`), and no record type is called
+  `Sessions`, which would list that table. A copy Insights imported into its data store earlier stays until it is deleted.
 - **Fixed in the code, no setting** (security floors): master password 16 to 200 characters with a capital, a small
   letter, a number and a sign, not a common one (zxcvbn, which Frappe brings) and without the person's or company's
   name; 5 tries, then 1 hour; code 8 digits, 15 minutes, 5 tries, 5 a day; 24 hours; vote 3 of 4 rounded up; face check

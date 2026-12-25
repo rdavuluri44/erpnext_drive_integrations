@@ -255,11 +255,9 @@ def _insert(sealed):
 
 def console():
     """Work on the server itself: a bench command, never a request and never a background job (a job runs what
-    somebody asked for in a request). Installing, migrating and patching count too."""
-    flags = getattr(frappe, 'flags', None) or {}
-    if flags.get('in_install') or flags.get('in_migrate') or flags.get('in_patch') or flags.get('in_setup_wizard'):
-        return True
-    return getattr(frappe.local, 'request', None) is None and getattr(frappe.local, 'job', None) is None
+    somebody asked for in a request). No flag counts: Frappe sets some of them inside a request (the setup wizard, an
+    import), and bench installs, migrates and patches without one."""
+    return not getattr(frappe.local, 'request', None) and not getattr(frappe.local, 'job', None)
 
 
 # ---------- who is the owner ----------
@@ -286,7 +284,12 @@ def is_owner_account(user):
     which is not the same as "not the owner"."""
     if read() is UNREADABLE and not _config():
         refuse('owner_record_unreadable')
-    return any(str(user or '').casefold() == str(each).casefold() for each in users())
+    return rules.among(user, users())
+
+
+def stored(user):
+    """The account the database takes this name for (it also ignores accents and spaces at the end), else the name."""
+    return (user and frappe.db.get_value('User', {'name': user}, 'name')) or user
 
 
 def subject(user):
@@ -296,7 +299,7 @@ def subject(user):
     if state is UNREADABLE:
         return None
     if state and state['owner']:
-        return state['owner']['sub'] if state['owner']['user'] == user else None
+        return state['owner']['sub'] if rules.one_account(state['owner']['user'], user) else None
     return access.owner_subject(user, _config())
 
 
@@ -431,7 +434,7 @@ def withdraw_name():
     with change() as state:
         if not _named(state):
             refuse('not_named', frappe.ValidationError)
-        allowed = state['next']['user'] == user or (
+        allowed = rules.one_account(state['next']['user'], user) or (
             access.is_owner(user) if state['owner'] else administrators.is_admin(user, state))
         if not allowed:
             refuse('not_allowed')
@@ -447,9 +450,9 @@ def pass_on(user):
         if not state['owner']:
             refuse('no_owner')     # an owner of the site config confirms first (`confirm`), then there is a record
         person = _person(user)
-        if person == actor:
+        if rules.one_account(person, actor):
             refuse('own_request', frappe.ValidationError)
-        if person in state['paused']:
+        if rules.among(person, state['paused']):
             refuse('admin_paused')
         state['next'] = {'user': person, 'by': actor, 'at': now().isoformat()}
     record(f'{person} named as the next owner')
@@ -488,16 +491,16 @@ def confirm(master_password):
     with change() as state:
         named = _named(state)
         before = state['owner']
-        if before and before['user'] == user:
+        if before and rules.one_account(before['user'], user):
             refuse('owner_exists', frappe.ValidationError)
         by_config = not before and access.is_owner(user)
-        if not by_config and not (named and named['user'] == user):
+        if not by_config and not (named and rules.one_account(named['user'], user)):
             refuse('not_named')
         if by_config and len({str(e['user']).casefold() for e in _config()}) > 1:
             refuse('several_owners')   # the server names one of them first; the record holds one owner
         if not before and _config() and not by_config:
             refuse('owner_exists')
-        if user in state['paused']:
+        if rules.among(user, state['paused']):
             refuse('admin_paused')
         owner_recovery.cancel(state)
         state.update(owner={'user': user, 'sub': sub, 'employee': None, 'since': now().isoformat()}, next=None,
@@ -520,7 +523,7 @@ def view():
     named = _named(state) if state else None
     answer = {'owner': owner_now, 'administrator': administrators.is_admin(user), 'has_owner': bool(users()),
               'owner_name': full_name(users()[0]) if users() else None,
-              'named': bool(named and named['user'] == user)}
+              'named': bool(named and rules.one_account(named['user'], user))}
     if named and (owner_now or not users()) and (owner_now or answer['administrator']):
         answer['named_user'], answer['named_name'] = named['user'], full_name(named['user'])
     if owner_now:

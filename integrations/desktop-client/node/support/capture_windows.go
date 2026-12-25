@@ -1,6 +1,7 @@
 package support
 
 import (
+	"encoding/binary"
 	"errors"
 	"runtime"
 	"unsafe"
@@ -40,8 +41,7 @@ const (
 	pwClientOnly       = 1
 	pwFullContent      = 2 // PW_RENDERFULLCONTENT, Windows 8.1 and later
 	wtsSessionInfoEx   = 25
-	sessionLocked      = 0 // WTS_SESSIONSTATE_LOCK
-	currentSession     = ^uintptr(0)
+	sessionUnlocked    = 1  // WTS_SESSIONSTATE_UNLOCK; 0 is locked, 0xFFFFFFFF is not known
 	flagsInSessionInfo = 16 // SessionFlags in WTSINFOEXW: Level, padding, SessionId, SessionState, SessionFlags
 )
 
@@ -145,15 +145,22 @@ func (s *winSource) resize(w, h int) bool {
 	return true
 }
 
+var currentSessionID = ^uintptr(0) // WTS_CURRENT_SESSION; the tests ask for one that is not there
+
 // locked: nobody can press End now on a locked PC, so nothing is shown there (PrintWindow itself would go on). Changed
-// only by the tests, which also run on a locked PC.
+// only by the tests, which also run on a locked PC. Without a clear answer from Windows the PC counts as locked.
 var locked = func() bool {
 	var buf unsafe.Pointer
 	var n uint32
-	ok, _, _ := pSessionInfo.Call(0, currentSession, wtsSessionInfoEx, uintptr(unsafe.Pointer(&buf)), uintptr(unsafe.Pointer(&n)))
+	ok, _, _ := pSessionInfo.Call(0, currentSessionID, wtsSessionInfoEx, uintptr(unsafe.Pointer(&buf)), uintptr(unsafe.Pointer(&n)))
 	if ok == 0 || buf == nil {
-		return false
+		return true
 	}
 	defer pFreeMemory.Call(uintptr(buf))
-	return n >= flagsInSessionInfo+4 && *(*int32)(unsafe.Add(buf, flagsInSessionInfo)) == sessionLocked
+	return !unlockedIn(unsafe.Slice((*byte)(buf), n))
+}
+
+// unlockedIn reads Windows' answer about this session.
+func unlockedIn(info []byte) bool {
+	return len(info) >= flagsInSessionInfo+4 && binary.LittleEndian.Uint32(info[flagsInSessionInfo:]) == sessionUnlocked
 }

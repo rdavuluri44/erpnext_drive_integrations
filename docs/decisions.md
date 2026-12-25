@@ -4,6 +4,135 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### The third build of the Windows client, the thin clients' sessions, and the owner: how the entries below belong together (owner, 25 December 2026, P198, P394, P398)
+
+- **Decided (owner):** "all good now. / pl record everything at the necessary places / and start building.. full mast all soldiers". One entry per
+  decision follows; "design" marks what the owner did not say.
+- **State:** built on branches, **nothing released and nothing run on our servers.** Tried with unit tests, stand-ins and GitHub's computers. Not joined yet: links in mail (P397). Not built: the administrator's page for updates; the phone app's screens; the thin clients' image.
+- **Where:** the guides and procedures named in each entry; [the Windows client](guides/desktop-client.md), [thin clients](guides/thin-clients.md) section 30.
+
+### One owner; only the owner names administrators; an emergency pause between them (owner, 25 December 2026, P398)
+
+- **Decided (owner):** the first administrator names the owner once, and the owner confirms with the fingerprint on their own phone. After that only the owner passes ownership on.
+  Only the owner adds or removes administrators, and does no administration without being one too. Administrators are equal: each may undo another's action, none may
+  change or remove another or the owner. Each may step down; the last one only when the owner's phone is set up, and the owner then becomes administrator by itself. The
+  security settings stay the owner's. An administrator may pause another; the owner is told at once, and only the owner lifts it or removes the person.
+- **Replaces** "an admin may block one of the owner's accounts, and every owner is told" (P242, owner, 14 December 2026): the owner cannot be paused or blocked.
+- **Why:** one stolen administrator phone must not be able to shut out the others or the owner.
+- **Settled while building (design):**
+  - The record of the owner is sealed with the site's own key and kept a second time in the sign-in registry; when the two differ the business system acts on neither and tells the
+    administrators.
+  - Every way to the administrator role is guarded where it is written, not in the screens: user page, role profiles, permissions, imports, scripts, sharing, sign-in
+    sources. The built-in Administrator signs in no more, and the System Console only reads.
+  - After an independent review by an AI agent: a request never counts as the server; nobody refuses, undoes or uses up the owner's new phone, and every stop shows who made it; the owner's employee record and
+    saved face keep their name; names count in any letters; the setup wizard runs on a new site only.
+  - Before an owner is confirmed everything works as before, with one warning a day.
+- **Not closable:** whoever has the server can do everything; whoever administers the sign-in service can become anybody.
+- **Differs from what was agreed, still to be settled:** an owner who is not an administrator cannot start or approve an update. Section 6 of the guide.
+- **Settled after the review (design):** no database backup leaves through a request, only the server's own backup job makes and moves them; Insights, System Console and reports cannot read the tables of
+  sessions, tokens and passwords; no record type is called `Sessions`. A new site is set up in a fixed order: install, wizard, configure, name the owner.
+- **Open, the owner decides (P398):** an administrator can still download the archive of private files.
+- **Not tried** on a real site, with real phones, or with the real sign-in service.
+- **Where:** [the owner and the administrators](guides/owner-and-administrators.md); [set-up and passing on](sop/owner-setup-and-passing-on.md), [the pause](sop/administrator-emergency-pause.md);
+  register FRAPPE-43.
+
+### Getting ownership back: agreed for now, to be revisited (owner, 25 December 2026, P398)
+
+- **Decided (owner), for now; the owner wants to design it again:** for the same person only, in this order: phone and fingerprint; master password and face check; a code to the recovery
+  email, face check and 24 hours; at least three quarters of the other administrators (rounded up, paused ones count in the total), face check and 24 hours; full access to the server.
+  During the 24 hours all administrators, the old phone and the recovery email are told, and the old phone or any administrator can stop it.
+- **The master password** belongs to becoming the owner: at least 16 characters with capital and small letters, a number and a sign; no name, no common password; five wrong tries lock it
+  for an hour; kept only as a slow hash, never asked at another time.
+- **Why:** a lost phone must not lose the company its owner, and no single step may be enough for a thief.
+- **Settled while building (design):** the reason for a new phone goes to the owner's old phone and recovery email only, not to the administrators. A re-key waits at least 48 hours, whatever the setting, or the ways with 24 hours could not be
+  finished. The last ten stops are shown with who made them. Five wrong passwords have a notice of their own.
+- **Known, accepted for now:** the face check compares with the saved face of the attendance; it was not made against a person who tries to fool it. **Revisit before it is relied on in daily work.**
+- **Differs, still to be settled:** a paused administrator cannot stop a request; what the old phone or the master password accepted at once, only the owner stops.
+- **Where:** [the guide](guides/owner-and-administrators.md); [getting ownership back](sop/ownership-recovery.md), [the last resort](sop/ownership-last-resort-on-the-server.md).
+
+### Updates of the Windows client are approved on an administrator's phone; there is no signing key (owner, 25 December 2026, P198)
+
+- **Decided (owner):** "i dont want any other keys apart from the one stored on the user phone". One administrator approves each update with the fingerprint, once for all PCs; any one is enough. A
+  new administrator's phone counts only after a phone that counts has approved it; the owner's counts from the start. An approval counts for 60 days. "go, for TC too": the thin
+  client follows when it is built there; until then it keeps its own key.
+- **Replaces** our own signing key and its spare (Ed25519, 24 December 2026), its tools and its procedure.
+- **Why:** a key in a file is lost or copied without a trace. A phone's key cannot be copied and needs the person's finger.
+- **Settled while building (design):**
+  - Each PC checks the approval itself, from a first list of phones in its own setup file on. The business system cannot forge one.
+  - The phone shows version, a short code, the channel and the pause line. The administrator compares the code with the one **GitHub** shows. That comparison is the only guard against a server in wrong hands.
+  - A pause, its end and a last day for old versions are part of the same approved text.
+  - The approved list goes to the update server by the server's own timer, no call gives it to a guest, and the reason in it is always the same words; what was typed stays inside.
+- **Open, to be decided before the first real approval (P198):** the approving person's sign-in name is in the public list, because the phone signs it.
+- **Known:** whoever holds two lost phones of the list has PCs to visit.
+  When all are lost, the owner begins a new list on a new phone (`restart_phones`), and every PC needs a visit with a new setup file. It is refused while an administrator who can act has a phone on the
+  list; a paused one cannot act (design).
+- **The person counts too, not only the phone (design):** somebody who is no administrator any more, or is paused, starts and approves nothing; the administrators are told daily until the phone is off the list.
+- **Tried** with made-up keys by the server's and the PCs' tests from the same example files. **Not tried** with a real phone or a real PC.
+- **Where:** [the guide](guides/updates-approved-on-a-phone.md); [releases](sop/windows-client-release.md), [the phones that approve](sop/update-approval-phones.md).
+
+### Before and during a pause, a PC that gets no updates, and who may view a screen (owner, 25 December 2026, P198)
+
+- **Decided (owner):** before a pause "ERP Desktop will pause for a security update at 14:30. Save your work in Mail before then, or it will be lost."; paused "ERP Desktop is paused for a security update.
+  Use your phone for now." (**replaces** "Use the ERP in your browser for now."). The administrators are told when a PC in use had no update check for 7 days, their setting. The people who may
+  view screens for support are a list in the business system, "Who may view screens for support" (**replaces** `support_admins` in the program's settings).
+- **Why:** a browser may be blocked later, so the phone is the way that stays; an update that never comes was seen by nobody; taking somebody off the support list needed a new release.
+- **Settled while building (design):** the list is the owner's setting and takes administrators only; the PC asks before the question, after Allow and every 20 seconds, and no answer is a no; a computer with a tag
+  names no person and is refused. An alert needs two days in use without a check, so a PC back from a holiday raises none.
+  A PC that never had a good check counts from its approval.
+- **Not covered:** a PC whose Desk no longer opens.
+- **Where:** [the Windows client](guides/desktop-client.md); [viewing](sop/windows-client-support-viewing.md), [a late browser fix](sop/windows-client-late-browser-fix.md).
+
+### The Windows client's approval is tied to the PC's security chip (owner, 25 December 2026, P198)
+
+- **Decided (owner):** as on the thin client: an administrator approves a new PC once with the code, after that the chip's key proves it; a failed proof or no chip falls back to the code.
+- **Replaces** the renewal key in a file sealed by Windows, which stays for PCs without a usable chip.
+- **Why:** a key in the chip cannot be copied to another PC.
+- **Settled while building (design):** a key is never swapped under an approval (`key_changed`): a cleared chip means a new code.
+- **What it does not show:** that Windows or our program is clean. And that it is a chip's key is the client's own word; the administrator's page says so.
+- **Not tried** on a real chip: no test computer had a working one.
+- **Where:** [the Windows client](guides/desktop-client.md), [the private network](guides/private-network.md); [approving](sop/thin-client-approval.md); register WINCLIENT-5, HEADSCALE-4.
+
+### A session only for a thin client that proves itself (owner, 25 December 2026, P394)
+
+- **Decided (owner):** the business system gives a thin-client session only to a thin client that proves itself; without a chip the approved private-network key counts.
+- **Why:** the thin client's own rules (its site, its hours, Work and Personal) then rest on the PC, not on a name.
+- **Settled while building (design):** the switch `thinclient_ticket_proof`, off, watch, on; **off by default**. On when every remaining `none` is a known PC and an administrator is there, not "when none is left",
+  because during watch such a PC never asks for a new code. Every desk has a key of its own. The PC's older name is signed too, and only the key's holder can end its approval by a failed proof (security review).
+- **Not tried** on a thin client; its part comes with the next image. The text for a refused person is to be agreed first.
+- **Where:** [thin clients](guides/thin-clients.md) section 30; [the TPM procedure](sop/thin-client-tpm.md), section E.
+
+### Signing out on the phone ends the person's computers (owner, 25 December 2026, P198)
+
+- **Decided (owner):** a sign-out of the phone app, wanted or not, also by the server, ends the person's thin-client and Windows-client sessions at once. An empty battery or no network is not a sign-out.
+- **Why:** the phone is the person's key; without it nobody should go on in their name.
+- **Settled while building (design):** a PC browser ends too; Drive, mail and chat end through the sign-in service, tried three times. Renewals and replaced sign-ins of the app end nothing.
+- **Not ours:** the phone's question, a tablet, a phone without signal (the phone app's side).
+- **Not tried** with the real sign-in service.
+- **Where:** [sign-in](guides/sign-in.md); [lost phone](sop/lost-phone-end-all-sessions.md); register FRAPPE-44, AUTHENTIK-22.
+
+### Browser sign-ins on PCs can be blocked: built now, and off (owner, 25 December 2026, P198)
+
+- **Decided (owner):** the block is built now and is off, "only after the WC is in production"; switched on for each person once their PC has the client. Phones and thin clients are not affected.
+  Text: "Use ERP Desktop on this PC to sign in. Ask your administrator if you do not have it."
+- **Settled while building (design):** a list of people and one owner's switch above it; a report of what it would do before it is on; each request is judged by the method it runs; the list refuses somebody who would be locked out; a way back on the server.
+- **Proposed, not agreed yet:** a pass of at most 24 hours with a reason.
+- **What it does not stop:** a browser that claims to be a phone; Drive, mail and chat at their own addresses.
+- **Where:** [sign-in](guides/sign-in.md). There is no manual step while it is off.
+
+### One set of keys, a command box, Lock and Switch off, one window (owner, 25 December 2026, P198)
+
+- **Decided (owner):** Ctrl + the key above Tab switches applications, Ctrl+Tab the tabs, both with Shift backwards; Alt+Space opens the command box; Alt+Home the Desk's Home. Ctrl+PageUp / PageDown and
+  Alt+PageUp / PageDown belong to the editor. Alt+F4, F5, Ctrl+R, Ctrl+F5, Ctrl+Shift+R and Ctrl+N do nothing ("we dont need this anywhere"). The person's menu ends with Commands, Lock, Sign out, and Switch off on a
+  thin client. Administrators add commands on a page; no scripts, only our own pages. "users never need 2nd window of the WC": links to our own pages open in the running Desk without a reload; only the
+  print view, and Windows' phone sign-in, are windows of their own. Other websites: none from the Desk on a thin client, in the PC's own browser on the Windows client.
+- **Replaces** the shared keys of 24 December 2026 (Ctrl+Tab for applications, Ctrl+PageUp / PageDown for tabs) and "pressing Alt+F4 also does the same".
+- **Why:** the same hands on both programs, the sheets' own keys back for the editor, and nothing that loses unsaved work by a slip.
+- **On record only:** Ctrl+Shift+Space as a quick jump from other programs.
+- **Known:** Sign out and Switch off name unsaved work in every application, but not an upload that still runs, a form of the business system behind another one, or a file in a browser window of its own.
+- **Settled while building (design):** a link waits while unsaved work is in its way; an address is checked by one rule in the program and in the Desk.
+- **Texts to be agreed:** what shows while a link waits; "Light mode" and "Dark mode" in the box; "That page is not allowed on this thin client."
+- **Where:** [the Desk](guides/desk-portal.md), [the Windows client](guides/desktop-client.md), [visible cells](guides/visible-cells.md). No manual step: nobody has to do anything by hand.
+
 ### Calls only over the private network, without a relay on the internet (owner, 25 December 2026, P140)
 
 - **Decided (owner, 25 December 2026):** calls run "only over the private network; the internet relay is switched off". **Replaces** "over
@@ -127,6 +256,8 @@ discussion that led to a decision is not repeated here.
 
 ### The Windows client's second round: the last look at it (P198, 25 December 2026)
 
+**The point about a stolen signing key is replaced** (owner, later the same day): there is no signing key any more; updates are approved on a phone, see above.
+
 A last review of our own code by agents (AI) after everything was joined, not an outside audit. Nothing was released, so nobody was
 affected. The points are design, not the owner's words.
 
@@ -167,6 +298,8 @@ medium, four low. Nothing was released, so nobody was affected. The points are d
 
 ### The Windows client, second round: calls in Chat, a tick the ERP vouches for, approval that renews, a pause (owner, 25 December 2026, P198)
 
+- **Settled later the same day (owner):** the text before a pause and the one during it, the warning about a PC without updates, and the questions under "With the owner"
+  (there is one window now). See the entries above.
 - **Decided (owner):** to the list of open decisions with a recommendation for each: "go = all others / 6,7= need it now"; then
   "build with multiple agents". **Nothing is released.**
   - **An approval renews by itself** while its person signs in there with a passkey within the 30 days; unused for 30 days it must
@@ -236,6 +369,8 @@ affected. The points are design, not the owner's words.
 
 ### The Windows client's first version: what is in it, its window, its engine and its updates (owner, 24 December 2026, P198)
 
+- **Replaced in part (owner, 25 December 2026, P198):** Alt+F4 does nothing; updates are approved on a phone instead of signed with our own
+  key; one window. See the entries of that day above.
 - **Decided (owner):** "go / build with multiple agents" to the complete list of the first version. **Nothing is
   released.**
   - **In it** ("in this build only"): phone sign-in, private network, start with Windows, close to the icon beside the
@@ -382,6 +517,8 @@ affected. The points are design, not the owner's words.
 
 ### Ctrl+Tab switches the Desk's applications; the Calculator always in the strip; the calendar's months (owner, 24 December 2026, P198)
 
+- **Replaced in part (owner, 25 December 2026, P198):** the keys. Applications are on Ctrl + the key above Tab, tabs on Ctrl+Tab, and there is a
+  step back; see "One set of keys, a command box ..." above. The Calculator and the calendar stay.
 - **Decided (owner):** the thin client uses the keys agreed for the Windows client: Ctrl+Tab switches between the
   Desk's applications (hold Ctrl, Tab steps, letting go of Ctrl switches, Escape closes; no step back: Ctrl+Shift+Tab
   was dropped);
@@ -3532,6 +3669,8 @@ Numbered P237 in this pull request; the owner renumbers it if taken.
 
 ### The admin's jobs from the key phone: people and roles, settings, site setup (P242, needs 8, 9, 10 on #225, 13 and 14 December 2026)
 
+- **Replaced in part (owner, 25 December 2026, P398):** an admin can no longer block an owner's account, and only the owner gives or
+  takes the administrator role. See "One owner; only the owner names administrators" above.
 - **Why:** every admin job must be possible from the admin's phone too (MD, 8 December 2026); the app's admin
   screens had only a "do it on a computer" note for people, settings and sites.
 - **Decision:**

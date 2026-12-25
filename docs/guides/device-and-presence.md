@@ -199,9 +199,10 @@ undid half way is answered `in_progress`. The same request finishes it only with
 fingerprint (120 by default); later the server refuses it (`decision_too_old`) and the admin blocks the person again.
 Until a block is done, one critical alert without a name asks for that. Never for
 oneself. Another admin is blocked only while a second admin with an enrolled phone key is left (`last_admin`), and a
-sign-in service that cannot be read refuses rather than guess. An admin may block one of the owner's accounts; every
+sign-in service that cannot be read refuses rather than guess. **The owner cannot be blocked, and an administrator is paused instead**
+(owner, 25 December 2026, P398; from its release on, once an owner is set up: [the owner and the administrators](owner-and-administrators.md)). ~~An admin may block one of the owner's accounts; every
 owner is then told at once in their ERP notifications (a push, no names) and by mail (P242, owner, 14 December 2026);
-when no owner could be told, a critical alert says so and the Activity Log row reads "owners not told". Lifting stays as before. The lists are for the admin
+when no owner could be told, a critical alert says so and the Activity Log row reads "owners not told".~~ *Replaced.* Lifting stays as before. The lists are for the admin
 only (the face phones list also for the HR Head, who already removes and lifts a face phone; NP-14, 10 December
 2026) and from the key phone only (an Apple sign-in never counts), capped at 500, no names in any push. A tablet list
 that cannot be read is a refusal (`signin_service_error`), never an empty list. No operational setting: who may do
@@ -239,8 +240,9 @@ role and the account (`last_admin`; Administrator stays the fallback on the serv
 Switching an account off ends its sessions here at once but **not** at the sign-in service: the person's mail and
 files still work. Their phone is then answered `account_disabled` and wipes its faces and unsent work (DA-1); *block*
 wipes nothing on the phone. To cut a person off completely use *block* above. An account holding a role outside the
-owner's list (System Manager, for one) is switched back on by the owner only. An admin may block an owner's account,
-and every owner is told at once (above); role and on/off changes of the owner's accounts stay the owner's. In the app,
+owner's list (System Manager, for one) is switched back on by the owner only. ~~An admin may block an owner's account,
+and every owner is told at once~~ (replaced 25 December 2026, above); role and on/off changes of the owner's accounts stay the owner's, and
+the administrator role is given and taken by the owner only (P398). In the app,
 switching off is shown as "ERP access off" (P242, owner, 14 December 2026). A setting is changed through its page's own
 checks, as on the Desk; a security setting by the owner only (`owner_only`), and on the phone also who reviews and
 when (`no_location_review_count`, `reminder_days`, `away_check_in_approver`). Tables (modules by role, Cockpit

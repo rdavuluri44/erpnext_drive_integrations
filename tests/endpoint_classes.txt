@@ -11,7 +11,11 @@ admin_board.console_settings.impact
 admin_board.console_settings.settings
 cameras.api.authorize_stream
 cameras.api.day
+custom_hr.administrators.complete_app_setup
 custom_hr.administrators.console_execute
+custom_hr.administrators.initialize_system_settings_and_user
+custom_hr.administrators.pilot_request
+custom_hr.administrators.setup_complete
 custom_hr.api.admin_blocked_tablets
 custom_hr.api.admin_request_trace
 custom_hr.api.approval_settings
@@ -80,6 +84,7 @@ desktop_updates.api.first_phones
 desktop_updates.api.overview
 desktop_updates.api.pc_told
 desktop_updates.api.published
+desktop_updates.api.restart_phones
 desktop_updates.api.start_phones
 desktop_updates.api.start_release
 drive_store.api.file

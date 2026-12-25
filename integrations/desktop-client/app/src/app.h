@@ -115,14 +115,17 @@ class App {
   void ShowPage(std::shared_ptr<View>& slot, View::Role role, const std::string& page, const Json& state, bool above = false);
   void HidePage(std::shared_ptr<View>& slot);
   void DeskKey(const Key& key);
+  void AskHeld(const std::string& text);
   bool DeskInFront() const;
   bool DeskRuns() const;      // the person is signed in and at work in it
   bool InFront() const;
   void KeepBarAbove();
+  void SayBar();
   void QuestionShown();
   void Act(const std::string& action, const std::string& id);
   void SignedOut();
   void EndChats();
+  void EmptyChats();
   std::vector<CefRefPtr<CefFrame>> ChatFrames();
   void ChatsEnded(bool sure_not, int turn);
   void TellDesk(const std::string& name, const Json& value);
@@ -162,6 +165,7 @@ class App {
   int calls_port_ = 0;
   std::string calls_password_;
   uint64_t chats_end_ = 0;
+  bool chats_go_ = false;           // a sign-out empties Chat: until it is gone nobody gets the way to the call server
   bool node_connected_ = false, node_open_ = false;
   std::string approval_code_;
   bool needs_approval_ = false;
@@ -181,7 +185,7 @@ class App {
   std::vector<std::string> unsaved_;
   SupportQuestion question_;
   std::string on_id_, on_name_;
-  bool bar_kept_ = false;
+  bool bar_kept_ = false, bar_said_ = false;
 
   uint64_t files_at_ = 0, check_at_ = 0;
   OutsideRule outside_;
@@ -192,7 +196,8 @@ class App {
   time_t pause_at_ = 0;                               // when it comes all the same
   bool asking_ = false, then_update_ = false, ending_ = false;
   uint64_t end_by_ = 0;
-  WPARAM taken_ = 0;      // the key of ours that is down
+  std::set<WPARAM> taken_;      // the keys that are down and that no page heard of
+  KeyHold hold_;
   std::set<std::wstring> given_;
   // The strip about the last download: how long it still stays, what became of it, and the file while it can be opened.
   int note_left_ = 0;
