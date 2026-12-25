@@ -87,14 +87,14 @@ class Cache:
 
         class Pipe:
             def incrby(self, name, n):
-                ops.append(name)
+                ops.append((name, n))
 
             def expire(self, name, seconds):
                 pass
 
             def execute(self):
-                name = ops[0]
-                cache.store[name] = int(cache.store.get(name) or 0) + 1
+                name, n = ops[0]
+                cache.store[name] = int(cache.store.get(name) or 0) + n
                 return [cache.store[name]]
         return Pipe()
 

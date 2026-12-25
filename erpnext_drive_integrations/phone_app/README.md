@@ -287,7 +287,7 @@ origin). Without it, approving is refused with `signin_service_not_configured`.
 
 | Setting | Default | Range | Why the default |
 |:--|:--|:--|:--|
-| `request_expiry_hours`: hours a request waits for both approvals | 72 | 1 to 336 | a weekend and a project manager on another site |
+| `request_expiry_hours`: hours a request waits for both approvals | 72 | 1 to 336 | a weekend and a project manager on another site; a re-key always waits at least 48 hours (P398) |
 | `invitation_valid_hours`: hours the approved invitation stays valid (**owner only**) | 24 | 1 to 24 (the most the sign-in service accepts) | the person opens the app within a day; single-use, one install |
 | `requests_per_address_hour`: requests from one network address in an hour | 20 | 5 to 200 | field teams share one mobile network address |
 | `requests_per_install_day`: requests from one app install in a day | 5 | 1 to 20 | an app that keeps asking is stopped |

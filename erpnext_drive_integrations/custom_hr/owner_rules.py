@@ -68,6 +68,7 @@ CODE_DIGITS = 8
 CODE_MINUTES = 15
 CODE_TRIES = 5
 CODES_A_DAY = 5
+STOPS_KEPT = 10              # who stopped a request of the owner, and when: the last ones
 ADMIN_ROLE = 'System Manager'
 # Roles that are an administrator's by themselves: System Manager; Administrator (Frappe answers every role for it);
 # Script Manager (writes the server's own code).
@@ -190,3 +191,18 @@ def digest(secret, *parts):
 
 def same(a, b):
     return bool(a) and bool(b) and hmac.compare_digest(str(a), str(b))
+
+
+# ---------- account names ----------
+
+def one_account(a, b):
+    """Whether two names are one account: the database takes capital and small letters for the same."""
+    return bool(a) and bool(b) and str(a).casefold() == str(b).casefold()
+
+
+def among(user, names):
+    return any(one_account(user, each) for each in names or ())
+
+
+# What signs somebody in: read from these tables, it makes the reader that person.
+SIGN_IN_TABLES = re.compile(r'tab\W*(sessions|oauth\s+(bearer|authorization))', re.IGNORECASE)

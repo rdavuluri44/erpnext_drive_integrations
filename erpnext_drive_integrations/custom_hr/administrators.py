@@ -42,12 +42,12 @@ def is_admin(user, state=None):
     state = state or ownership.current()
     if state is None:
         return user not in BUILT_IN and ADMIN_ROLE in set(frappe.get_roles(user))
-    return user in state['admins']
+    return rules.among(user, state['admins'])
 
 
 def active(state, but=None):
     """The administrators who can act: enabled and not paused."""
-    return [u for u in state['admins'] if u != but and u not in state['paused']
+    return [u for u in state['admins'] if not rules.one_account(u, but) and not rules.among(u, state['paused'])
             and frappe.db.get_value('User', u, 'enabled')]
 
 
@@ -61,7 +61,7 @@ def require_admin():
 
 def paused(user):
     state = ownership.current()
-    return bool(state and user in state['paused'])
+    return bool(state and rules.among(user, state['paused']))
 
 
 @contextlib.contextmanager
@@ -118,7 +118,8 @@ def _phone_ready(user):
 def _others_can_act(state, leaving):
     """Whether an administrator stays who can act: enabled, not paused, with an enrolled phone key (as `last_admin`
     has always counted)."""
-    return any(_phone_ready(u) for u in state['admins'] if u != leaving and u not in state['paused'])
+    return any(_phone_ready(u) for u in state['admins']
+               if not rules.one_account(u, leaving) and not rules.among(u, state['paused']))
 
 
 def _hand_to_owner(state, leaving):
@@ -129,12 +130,12 @@ def _hand_to_owner(state, leaving):
     owners = [state['owner']['user']] if state['owner'] else ownership.users()
     if not owners:
         refuse('no_owner')                      # nobody to hand it to: the last one cannot leave
-    if leaving in owners:
+    if rules.among(leaving, owners):
         refuse('last_admin')
     owner = next((u for u in owners if _phone_ready(u)), None)
     if not owner:
         refuse('owner_phone_needed', frappe.ValidationError)
-    if owner not in state['admins']:
+    if not rules.among(owner, state['admins']):
         _set_role(owner, True)
         state['admins'] = sorted({*state['admins'], owner})
     return True
@@ -145,9 +146,9 @@ def add(user):
     actor = ownership.signed_owner()
     with ownership.change() as state:
         person = ownership._person(user)
-        if person in state['admins'] and person in holders():
+        if rules.among(person, state['admins']) and rules.among(person, holders()):
             refuse('already_admin', frappe.ValidationError)
-        if person in state['paused']:
+        if rules.among(person, state['paused']):
             refuse('already_paused', frappe.ValidationError)
         _set_role(person, True)
         state['admins'] = sorted({*state['admins'], person})
@@ -181,15 +182,15 @@ def leave():
     presence.guard('approve')
     user = require_admin()
     with ownership.change() as state:
-        if user not in state['admins'] or user in state['paused']:
+        if not rules.among(user, state['admins']) or rules.among(user, state['paused']):
             refuse('not_allowed')
         handed = _hand_to_owner(state, user)
         _set_role(user, False)
-        state['admins'] = [u for u in state['admins'] if u != user]
+        state['admins'] = [u for u in state['admins'] if not rules.one_account(u, user)]
         others = active(state)
         owners = [state['owner']['user']] if state['owner'] else ownership.users()
     ownership.record(f'{user} stepped down as an administrator' + (', the owner is now' if handed else ''))
-    ownership.tell([u for u in [*others, *owners] if u != user and not (handed and u in owners)], 'notice_admin_left')
+    ownership.tell([u for u in [*others, *owners] if not rules.one_account(u, user) and not (handed and u in owners)], 'notice_admin_left')
     if handed:
         ownership.tell(owners, 'owner_is_admin')
     return {'code': 'done', 'owner_is_administrator': handed}
@@ -201,7 +202,7 @@ def owner_changes(user, goes):
     with the hand-over to the owner when the last one goes. The caller has checked the owner's signed call."""
     handed = False
     with ownership.change() as state:
-        if goes and user in state['admins']:
+        if goes and rules.among(user, state['admins']):
             handed = _hand_to_owner(state, user)
         with _authority():
             yield
@@ -212,7 +213,7 @@ def owner_changes(user, goes):
 
 def _admin_named(user, state):
     sent = str(user or '').strip()
-    found = next((u for u in state['admins'] if u.casefold() == sent.casefold()), None)
+    found = next((u for u in state['admins'] if rules.one_account(u, sent)), None)
     if not found:
         refuse('not_admin', frappe.ValidationError)
     return found
@@ -231,14 +232,14 @@ def pause(user, reason):
     if ownership.is_owner_account(str(user or '').strip()):
         refuse('owner_only')
     with ownership.change() as state:
-        if actor in state['paused'] or actor not in state['admins']:
+        if rules.among(actor, state['paused']) or not rules.among(actor, state['admins']):
             refuse('admin_paused')
         if not (state['owner'] or ownership.users()):
             refuse('no_owner')     # nobody could lift it (`person_block` then works as before)
         person = _admin_named(user, state)
-        if person == actor:
+        if rules.one_account(person, actor):
             refuse('own_request', frappe.ValidationError)
-        if person in state['paused']:
+        if rules.among(person, state['paused']):
             refuse('already_paused', frappe.ValidationError)
         state['paused'][person] = {'by': actor, 'at': ownership.now().isoformat(), 'reason': reason}
     told = ownership.tell(ownership.users(), 'notice_admin_paused')
@@ -272,7 +273,7 @@ def lift(user):
     from erpnext_drive_integrations.custom_hr import presence, signin_service
     actor = ownership.signed_owner()
     with ownership.change() as state:
-        person = next((u for u in state['paused'] if u.casefold() == str(user or '').strip().casefold()), None)
+        person = next((u for u in state['paused'] if rules.one_account(u, str(user or '').strip())), None)
         if not person:
             refuse('not_paused', frappe.ValidationError)
         by = state['paused'].pop(person)['by']
@@ -282,7 +283,7 @@ def lift(user):
             presence.refuse(f'The sign-in service could not be used: {error}', 'signin_service_error',
                             frappe.ValidationError)
     ownership.record(f'the pause of {person} was lifted')
-    ownership.tell([u for u in (person, by) if u != actor], 'notice_admin_lifted')
+    ownership.tell([u for u in (person, by) if not rules.one_account(u, actor)], 'notice_admin_lifted')
     return {'code': 'done', 'user': person}
 
 
@@ -297,20 +298,16 @@ def people():
     items = []
     for each in sorted({*state['admins'], *state['paused']}):
         stopped = state['paused'].get(each)
-        items.append({'user': each, 'full_name': ownership.full_name(each), 'own': each == user,
-                      'administrator': each in state['admins'], 'owner': each in owners,
+        items.append({'user': each, 'full_name': ownership.full_name(each), 'own': rules.one_account(each, user),
+                      'administrator': each in state['admins'], 'owner': rules.among(each, owners),
                       'enabled': bool(frappe.db.get_value('User', each, 'enabled')), 'paused': bool(stopped),
                       'paused_at': stopped and stopped['at'], 'paused_by_name': stopped and ownership.full_name(stopped['by']),
                       'paused_reason': stopped and stopped['reason'],
-                      'may_remove': owner and each in state['admins'] and each != user,
+                      'may_remove': owner and each in state['admins'] and not rules.one_account(each, user),
                       'may_lift': owner and bool(stopped),
-                      'may_pause': not owner_like(each, owners) and each != user and not stopped
+                      'may_pause': not rules.among(each, owners) and not rules.one_account(each, user) and not stopped
                       and each in state['admins'] and is_admin(user, state)})
     return {'items': items, 'count': len(items), 'may_add': owner, 'may_leave': is_admin(user, state)}
-
-
-def owner_like(user, owners):
-    return any(str(user).casefold() == str(o).casefold() for o in owners)
 
 
 # ---------- every request ----------
@@ -328,9 +325,9 @@ def check_request():
         if ADMIN_ROLE in set(frappe.get_roles(user)):
             refuse('owner_record_unreadable')
         return
-    if user in state['paused']:
+    if rules.among(user, state['paused']):
         refuse('admin_paused', frappe.AuthenticationError)
-    if user not in state['admins'] and ADMIN_ROLE in set(frappe.get_roles(user)):
+    if not rules.among(user, state['admins']) and ADMIN_ROLE in set(frappe.get_roles(user)):
         ownership.tampering('an account holds the administrator role without the owner')
         refuse('admin_not_confirmed')
 
@@ -338,16 +335,16 @@ def check_request():
 def refuse_login(login_manager):
     """on_login: a signed-in person who takes on another account (Frappe's "Impersonate" and `login_as`) never gets an
     administrator's, the owner's or the built-in one; and nobody signs in as a paused person."""
-    target, user = login_manager.user, frappe.session.user
+    target, user = ownership.stored(login_manager.user), frappe.session.user
     if target == 'Guest' or getattr(frappe.local, 'request', None) is None:
         return
     state = ownership.read()
     if state is ownership.UNREADABLE:
         if target not in BUILT_IN and ADMIN_ROLE in set(frappe.get_roles(target)):
             refuse('owner_record_unreadable')
-    elif state and target in state['paused']:
+    elif state and rules.among(target, state['paused']):
         refuse('admin_paused', frappe.AuthenticationError)
-    if user not in (None, '', 'Guest', target) and not frappe.flags.get('cloud_oidc_claims') and _protected(target):
+    if user not in (None, '', 'Guest') and not rules.one_account(user, target) and not frappe.flags.get('cloud_oidc_claims') and _protected(target):
         refuse('administrator_protected')
 
 
@@ -400,10 +397,12 @@ def power_roles():
 
 def _protected(user):
     """Nobody but the person themselves (or the owner, on the phone) changes this account."""
-    if user in ('Administrator',) or ownership.is_owner_account(user):
+    user = ownership.stored(user)
+    if rules.one_account(user, 'Administrator') or ownership.is_owner_account(user):
         return True
     state = ownership.readable()
-    return bool(state and (user in state['admins'] or user in state['paused'])) or user in holders()
+    return bool(state and (rules.among(user, state['admins']) or rules.among(user, state['paused']))) or \
+        rules.among(user, holders())
 
 
 def _stored_roles(user, table='User'):
@@ -447,9 +446,10 @@ def guard_user(doc, method=None, old=None, new=None, merge=False):
     if changed and not (before and _from_profiles(doc, before, changed)):
         first = actor == 'Administrator' and ownership.read() is not ownership.UNREADABLE and not holders() and not ownership.users() and changed == has & power_roles()
         if not first:   # a new site: the built-in account makes the very first administrator, once
-            refuse('owner_phone_only' if doc.name != actor or changed & has else 'leave_on_phone_only')
-    if not before or doc.name == actor or not _protected(doc.name):
-        if before and doc.name == actor and bool(doc.get('enabled')) != bool(before.get('enabled')) and _protected(actor):
+            refuse('owner_phone_only' if not rules.one_account(doc.name, actor) or changed & has else 'leave_on_phone_only')
+    own = rules.one_account(doc.name, actor)
+    if not before or own or not _protected(doc.name):
+        if before and own and bool(doc.get('enabled')) != bool(before.get('enabled')) and _protected(actor):
             refuse('administrator_protected')   # stepping down, not switching off, so the last one never vanishes
         return
     others = {r for r in has ^ had if r not in rules.SYSTEM_GIVEN}
@@ -480,10 +480,11 @@ def after_user(doc, method=None):
     if state is None or doc.name in BUILT_IN:
         return
     holds = method != 'after_delete' and ADMIN_ROLE in _roles(doc.get('roles'))
-    if holds == (doc.name in state['admins']):
+    if holds == rules.among(doc.name, state['admins']):
         return
     with ownership.change() as state:
-        state['admins'] = sorted({*state['admins'], doc.name} if holds else set(state['admins']) - {doc.name})
+        others = {u for u in state['admins'] if not rules.one_account(u, doc.name)}
+        state['admins'] = sorted({*others, doc.name} if holds else others)
 
 
 def after_user_deleted(doc, method=None):
@@ -496,10 +497,9 @@ def after_rename(doc, method=None, old=None, new=None, merge=False):
     if state is None or not old or not new:
         return
     with ownership.change() as state:
-        state['admins'] = sorted({new if u == old else u for u in state['admins']})
-        if old in state['paused']:
-            state['paused'][new] = state['paused'].pop(old)
-        if state['owner'] and state['owner']['user'] == old:
+        state['admins'] = sorted({new if rules.one_account(u, old) else u for u in state['admins']})
+        state['paused'] = {new if rules.one_account(u, old) else u: kept for u, kept in state['paused'].items()}
+        if state['owner'] and rules.one_account(state['owner']['user'], old):
             state['owner']['user'] = new
 
 
@@ -529,7 +529,7 @@ def guard_profile_row(doc, method=None):
 
 def guard_account_row(doc, method=None):
     """User Social Login, Block Module and User Email rows on their own: an administrator's sign-in is their own."""
-    if not _may() and doc.get('parenttype') == 'User' and doc.get('parent') != frappe.session.user \
+    if not _may() and doc.get('parenttype') == 'User' and not rules.one_account(doc.get('parent'), frappe.session.user) \
             and _protected(doc.get('parent')):
         refuse('administrator_protected')
 
@@ -576,23 +576,74 @@ def guard_doctype(doc, method=None, old=None, new=None, merge=False):
 
 
 def guard_server_only(doc, method=None, old=None, new=None, merge=False):
-    """Server Script, Package Import, Social Login Key, LDAP Settings and the phone app's OAuth client: each could make
-    an administrator or sign somebody in as another person. Changed on the server only."""
+    """Server Script, Package Import, Social Login Key, LDAP Settings: each could make an administrator or sign somebody
+    in as another person. Installed Applications says whether the setup wizard may run, which makes one too. Changed on
+    the server only."""
     if not _may():
         refuse('server_only')
 
 
 def guard_oauth_client(doc, method=None, old=None, new=None, merge=False):
-    """OAuth Client: the phone app's own (where its sign-in returns to) is set on the server only."""
-    from erpnext_drive_integrations.portal import mobile
-    if not _may() and doc.name in set(mobile.clients() or ()):
+    """OAuth Client: one that asks nobody (`skip_authorization`) hands whoever opens a link a token of their account, and
+    so does a known one whose return address is changed. From a request comes only a new client that asks."""
+    if not _may() and (method != 'validate' or not doc.is_new() or doc.get('skip_authorization')):
         refuse('server_only')
+
+
+def guard_report(doc, method=None):
+    """Report: no query reads what signs somebody in."""
+    if not _may() and rules.SIGN_IN_TABLES.search(str(doc.get('query') or '')):
+        refuse('server_only')
+
+
+def may_see_token(doc, ptype=None, user=None):
+    """OAuth Bearer Token and OAuth Authorization Code: the row holds the token itself, so each sees only their own."""
+    return rules.one_account(doc.get('user'), user or frappe.session.user)
+
+
+def tokens_shown(user=None, doctype='OAuth Bearer Token'):
+    return f"`tab{doctype}`.`user` = {frappe.db.escape(user or frappe.session.user)}"
+
+
+# ---------- the setup wizard ----------
+
+def _in_use():
+    """Whether this site has an owner or administrators (or had: a record that cannot be read)."""
+    return ownership.read() is ownership.UNREADABLE or bool(holders() or ownership.users())
+
+
+def _wizard(call, values):
+    """Frappe's setup wizard makes an account with every role and sets passwords, for whoever calls it while the site
+    says it is not set up. It runs on a new site only; later on the server."""
+    if _in_use() and not ownership.console():
+        refuse('server_only')
+    from frappe.desk.page.setup_wizard import setup_wizard
+    return getattr(setup_wizard, call)(**values)
+
+
+@frappe.whitelist()
+def setup_complete(args=None):
+    return _wizard('setup_complete', {'args': args})
+
+
+@frappe.whitelist()
+def initialize_system_settings_and_user(system_settings_data=None, user_data=None):
+    return _wizard('initialize_system_settings_and_user', {'system_settings_data': system_settings_data,
+                                                           'user_data': user_data})
+
+
+@frappe.whitelist(methods=['POST'])
+def complete_app_setup(country=None, currency=None, timezone=None, language=None, enable_telemetry=None,
+                       allow_recording_first_session=None):
+    return _wizard('complete_app_setup', {
+        'country': country, 'currency': currency, 'timezone': timezone, 'language': language,
+        'enable_telemetry': enable_telemetry, 'allow_recording_first_session': allow_recording_first_session})
 
 
 def guard_user_permission(doc, method=None):
     """User Permission: another person's rows narrow what an administrator or the owner can open. Only rows by employee
     and company, which the system itself keeps, are left to others."""
-    if _may() or doc.get('user') == frappe.session.user or doc.get('allow') in ('Employee', 'Company'):
+    if _may() or rules.one_account(doc.get('user'), frappe.session.user) or doc.get('allow') in ('Employee', 'Company'):
         return
     if _protected(doc.get('user')):
         refuse('administrator_protected')
@@ -601,8 +652,10 @@ def guard_user_permission(doc, method=None):
 @frappe.whitelist(methods=['POST'])
 def console_execute(doc):
     """In the place of the System Console's own call (override_whitelisted_methods): code runs on the server only; an
-    SQL query, which Frappe lets only read, works as before (the owner record reads as a sealed text)."""
+    SQL query, which Frappe lets only read, works as before (the owner record reads as a sealed text), but for the tables
+    that hold what signs somebody in."""
     from frappe.desk.doctype.system_console import system_console
-    if (frappe.parse_json(doc) or {}).get('type') != 'SQL':
+    asked = frappe.parse_json(doc) or {}
+    if asked.get('type') != 'SQL' or rules.SIGN_IN_TABLES.search(str(asked.get('console') or '')):
         refuse('server_only')
     return system_console.execute_code(doc)
