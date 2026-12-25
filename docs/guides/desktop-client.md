@@ -240,8 +240,8 @@ profile, the node's sealed identity, `app.log`, the support record). Beside them
 **`update-status.json`: does this PC still get updates?** Written at each start and each look for an update: `version`,
 `channel`, `paused`, `offered`, `list_issued`, `last_good`, `last_try` and `reason` (`ok`, `not_checked`, `version_failed` or a code
 below); times by the PC's clock, in UTC. **The Desk on the PC tells the business system once an hour** (since
-25 December 2026; ~~nothing reads it~~), and the administrators are told of a PC in use without a good check for 7 days ([guide](updates-approved-on-a-phone.md)). Not told: a PC that
-never had a good check, and one whose Desk no longer opens. An old list that is still in date looks good to the PC.
+25 December 2026; ~~nothing reads it~~), and the administrators are told of a PC in use without a good check for 7 days ([guide](updates-approved-on-a-phone.md)). A PC that never
+had a good check counts from its approval. Not told: one whose Desk no longer opens. An old list that is still in date looks good to the PC.
 
 **What the log holds** (`app.log`): times, what happened and the kind of place ("desk", "sign-in site", "own site 2", "own
 page", "outside"). Never an address, not even a site's name, and no password, key, person or text of a page.

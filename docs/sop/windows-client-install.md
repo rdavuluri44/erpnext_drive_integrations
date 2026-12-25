@@ -47,8 +47,8 @@ Downloads stay. If a support session on this PC matters for an open case, copy i
 - The device in Devices has the tag `tag:desktopclient` and an expiry date.
 - The list of approved clients shows the kind of key. A PC with a chip that shows the other kind: note it, and look in the PC's firmware settings whether
   the TPM is on and ready. Work goes on either way.
-- The setup file is of the present list of phones that approve updates. After a day `overview` shows a last check for this PC. **A PC that never had a good check raises
-  no alert:** look for it here.
+- The setup file is of the present list of phones that approve updates. After a day `overview` shows a last check for this PC. A PC that never had a good
+  check raises an alert only after 7 days: look for it here.
 - After a restart the program is on the taskbar and no window opened by itself.
 
 ## Record

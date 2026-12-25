@@ -590,6 +590,9 @@ client's side is built and was tried with a stand-in Desk; the thin client's sid
 - **What counts as unsaved** at Sign out, at Switch off and for the Windows client, each named by its application: an open form of the business system, a mail being written, a chat
   draft, a Drive file whose changes are not saved yet or with a cell still being typed in, a file that is open but does not answer in 1.5 seconds, and in Admin something typed or chosen and
   not saved. **Not named:** an upload that still runs, a form of the business system behind another form, and a file in a browser window of its own on a PC. Look at these yourself.
+- **A link to another of our sites** (Drive, Mail, Chat) opens in the running Desk too, in the application at that address, if this person has it; else nothing opens.
+- **The keyboard stays with an open box:** while a question, the command box, a menu or the strip is open, a page behind it that takes the keyboard loses it again. **A click beside an open menu only closes
+  the menu.** One fault with the keyboard is still being worked on (P198, 25 December 2026): this part is not finished.
 - **A link to the Desk's own address** does not load the Desk again: it comes to the front as it is.
 - **With unsaved work in the way,** the link waits and opens once that is saved. **Nothing shows while it waits: text to be agreed.** Also to be agreed: the names
   "Light mode" and "Dark mode" in the box, and the words when a thin client answers that it was not switched off for another reason (today "It did not work ...").
@@ -616,6 +619,7 @@ client's side is built and was tried with a stand-in Desk; the thin client's sid
   `switchOff`, `commandMatches`, `deskLink` and `openLink` (one rule for every way a link comes in; `/desk/../api` and the like are refused).
 - Unsaved work: `askUnsaved` in `place_holder.html`; our own pages answer with `window.cloudUnsaved()` through `session.js`; Drive with `window.__ufUnsaved` (`integrations/drive/workspace.js`); the
   sheet editor's start page says when a cell is being typed in (`cloudCellTyping`, register ONLYOFFICE entry). A page with something to type must answer; a test checks that.
+- The keyboard: the part between `DESK-FOCUS-BEGIN` and `DESK-FOCUS-END`; `siteApp` finds the application by its origin.
 - `portal/commands.py`, doctypes **Commands** and **Desk Command** (at most 200 rows; only the administrators' role reads and writes; changes are kept in its history). Refusal:
   `NotOurPage`. Checked at saving, each time the Desk opens, and by the Desk.
 - Between the Desk and the two programs: `integrations/desktop-client/CONTRACT.md`, sections 9 and 10; `portal/README.md`.
