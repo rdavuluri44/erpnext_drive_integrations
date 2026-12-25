@@ -308,8 +308,13 @@ addEventListener('message',e=>{const d=e.data;
 function deskKey(e){const c=e.ctrlKey,a=e.altKey,s=e.shiftKey,k=e.key||'',code=e.code||'',l=k.length===1&&k<'\u0080'?k.toLowerCase():code.replace(/^Key/,'').toLowerCase();if(e.metaKey)return'';
 if(k==='F5'||k==='BrowserRefresh')return a?'':'none';
 if(c&&!a){if(code==='Backquote')return s?'app-previous':'app-next';if(k==='Tab')return s?'tab-previous':'tab-next';if(l==='r'||(l==='n'&&!s))return'none';}
-if(a&&!c&&!s){if(code==='Space')return'commands';if(k==='Home')return'home';if(k==='F4')return'none';}
-return'';}
+if(a&&!c&&!s){if(code==='Space')return deskBoxAsked(e);if(k==='Home')return'home';if(k==='F4')return'none';}
+return deskTyped(e);}
+/* After Alt+Space the box opens a moment later, once the Desk has heard of it. What is typed until it has the keyboard goes to
+   the box ('type:' and the letter), never into this page, and any other key does nothing here: an Enter would confirm something. */
+let deskBoxAt=-1;
+function deskBoxAsked(e){if(e.view&&e.view!==e.view.top){deskBoxAt=e.timeStamp;e.view.addEventListener('blur',()=>{deskBoxAt=-1;},{once:true});}return'commands';}
+function deskTyped(e){if(deskBoxAt<0||e.timeStamp-deskBoxAt>1500||/^(Alt|AltGraph|Control|Shift|Meta)$/.test(e.key))return'';return Array.from(e.key).length===1&&e.ctrlKey===e.altKey?'type:'+e.key:'none';}
 /* DESK-KEYS-END */
 let keysOn=false;const toDesk=key=>{try{window.top.postMessage({source:'cloud-desk-keys',type:'key',key},DESK);}catch(_){}};
 document.addEventListener('keydown',e=>{const k=keysOn?deskKey(e):'';if(!k)return;e.preventDefault();e.stopImmediatePropagation();if(k!=='none')toDesk(k);},true);

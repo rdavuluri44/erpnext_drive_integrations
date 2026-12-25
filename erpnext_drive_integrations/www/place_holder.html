@@ -137,8 +137,13 @@ const keyClient=thinClient||!!window.desktopClient;window.__cloudDeskKeys=keyCli
 function deskKey(e){const c=e.ctrlKey,a=e.altKey,s=e.shiftKey,k=e.key||'',code=e.code||'',l=k.length===1&&k<'\u0080'?k.toLowerCase():code.replace(/^Key/,'').toLowerCase();if(e.metaKey)return'';
 if(k==='F5'||k==='BrowserRefresh')return a?'':'none';
 if(c&&!a){if(code==='Backquote')return s?'app-previous':'app-next';if(k==='Tab')return s?'tab-previous':'tab-next';if(l==='r'||(l==='n'&&!s))return'none';}
-if(a&&!c&&!s){if(code==='Space')return'commands';if(k==='Home')return'home';if(k==='F4')return'none';}
-return'';}
+if(a&&!c&&!s){if(code==='Space')return deskBoxAsked(e);if(k==='Home')return'home';if(k==='F4')return'none';}
+return deskTyped(e);}
+/* After Alt+Space the box opens a moment later, once the Desk has heard of it. What is typed until it has the keyboard goes to
+   the box ('type:' and the letter), never into this page, and any other key does nothing here: an Enter would confirm something. */
+let deskBoxAt=-1;
+function deskBoxAsked(e){if(e.view&&e.view!==e.view.top){deskBoxAt=e.timeStamp;e.view.addEventListener('blur',()=>{deskBoxAt=-1;},{once:true});}return'commands';}
+function deskTyped(e){if(deskBoxAt<0||e.timeStamp-deskBoxAt>1500||/^(Alt|AltGraph|Control|Shift|Meta)$/.test(e.key))return'';return Array.from(e.key).length===1&&e.ctrlKey===e.altKey?'type:'+e.key:'none';}
 /* DESK-KEYS-END */
 const apps=JSON.parse($('ph-app-data').textContent).filter(a=>!a.external),manifest=new Map(apps.map(a=>[a.id,a])),frames=new Map(),container=$('ph-frames'),strip=$('ph-apps');
 /* P170 (owner, 2 December 2026): the Frappe app's five Desk controls are shown as icons in this top bar, only while
@@ -167,9 +172,15 @@ function linkRule(path){if(typeof path!=='string'||path.length>4000||!/^\/(desk\
  let u;try{u=new URL(path,'https://desk.invalid');}catch(_){return'';}
  return u.origin==='https://desk.invalid'&&/^\/(desk\/|insights(\/|$))/.test(u.pathname)?u.pathname+u.search+u.hash:'';}
 /* The Desk's own address ("/", "/place_holder", with or without a place in it): never loaded again, see openLink. */
-function deskOwn(d,origin){if(!d||d.site||typeof d.path!=='string'||d.path.length>4000||!/^\/(?!\/)[^\s\\]*$/.test(d.path))return false;try{const u=new URL(d.path,origin);return u.origin===origin&&(u.pathname==='/'||u.pathname==='/place_holder');}catch(_){return false;}}
+function deskOwn(d,origin){if(!d||(d.site&&d.site!==origin)||typeof d.path!=='string'||d.path.length>4000||!/^\/(?!\/)[^\s\\]*$/.test(d.path))return false;try{const u=new URL(d.path,origin);return u.origin===origin&&(u.pathname==='/'||u.pathname==='/place_holder');}catch(_){return false;}}
+/* `site` is an app's id or, from the Windows client and the thin client, which know no apps, the origin of one of our sites
+   ("https://files.example.com"): it counts only when it is exactly the origin of an app of this person. Several apps on one
+   origin: the one whose own address or tab is the longest beginning of the path, else the first. */
+function siteApp(site,path,apps,origin){let at;try{const s=new URL(site);if(s.protocol!=='https:'||s.origin!==site)return'';at=new URL(path,site).pathname;}catch(_){return'';}
+ let best='',most=-1;for(const a of apps)for(const x of[a.url,...(a.tabs||[]).map(t=>t.url)]){let u;try{u=new URL(x,origin);}catch(_){continue;}if(u.origin!==site)continue;
+  const p=u.pathname.replace(/\/+$/,''),n=at===p||at.startsWith(p+'/')?p.length:0;if(n>most){most=n;best=a.id;}}return best;}
 function deskLink(d,apps,origin){if(!d||typeof d.path!=='string'||d.path.length>4000||!/^\/(?!\/)[^\s\\]*$/.test(d.path))return null;
- const byId=id=>apps.find(a=>a.id===id);let site=typeof d.site==='string'?d.site:'',path=d.path,u;
+ const byId=id=>apps.find(a=>a.id===id);let site=typeof d.site==='string'?d.site:'',path=d.path,u;if(site===origin)site='';else if(site.includes(':')){site=siteApp(site,path,apps,origin);if(!site)return null;}
  if(!site){try{u=new URL(path,origin);}catch(_){return null;}if(u.origin!==origin)return null;
   /* the Desk's own address with a place in it */
   if(u.pathname==='/'||u.pathname==='/place_holder'){const h=u.hash.slice(1),i=h.indexOf(':'),open=u.searchParams.get('open');let id=i>0?h.slice(0,i):h;try{id=decodeURIComponent(id);}catch(_){}
@@ -177,7 +188,7 @@ function deskLink(d,apps,origin){if(!d||typeof d.path!=='string'||d.path.length>
  if(!site){path=linkRule(path);if(!path)return null;const top=/^\/insights(?=[\/?#]|$)/.test(path),a=(top&&apps.find(x=>x.url.split('?')[0]==='/insights'))||byId('erpnext')||apps.find(x=>x.url.startsWith('/desk/'));return a?{id:a.id,path,href:path}:null;}
  const app=byId(site);if(!app||!/^\/(?!\/)[^\s\\]*$/.test(path))return null;try{const base=new URL(app.url,origin);u=new URL(path,base);if(u.origin!==base.origin)return null;}catch(_){return null;}
  if(u.origin===origin){const p=linkRule(path);if(p)return{id:site,path:p,href:p};if(![app.url,...(app.tabs||[]).map(t=>t.url)].some(x=>String(x).split('?')[0]===u.pathname))return null;}
- path=u.pathname+u.search+u.hash;return{id:site,path,href:u.href};}
+ path=u.pathname+u.search+u.hash;/* the bare address of another site: its application as it is */if(u.origin!==origin&&path==='/')return{id:site,path:'',href:''};return{id:site,path,href:u.href};}
 /* P198-LINK-END */
 let pendingOpen=null,mailAsked=null;
 function frameFor(id){const app=manifest.get(id);if(!app)return null;let frame=frames.get(id);if(!frame){frame=document.createElement('iframe');frame.className='ph-frame';frame.title=app.name;frame.name='place-holder-'+id;frame.hidden=true;frame.src=(pendingOpen&&pendingOpen.id===id)?pendingOpen.path:app.url;if(pendingOpen&&pendingOpen.id===id)pendingOpen=null;frame.setAttribute('allow','fullscreen; clipboard-read; clipboard-write'+(app.calls?'; camera; microphone; display-capture; autoplay':''));frame.setAttribute('sandbox',SANDBOX);frame.addEventListener('load',()=>{try{if(originOf(frame)===location.origin)deskKeys.listen(frame.contentWindow);}catch(_){}sendLook(frame);for(const ms of[1500,5000,12000])setTimeout(()=>sendLook(frame),ms);});container.append(frame);frames.set(id,frame);cover(id);}return frame;}
@@ -207,9 +218,32 @@ addEventListener('popstate',()=>{const h=fromHash();if(!h.path||h.path==='/'){sh
 /* Popovers: search results, the person's menu, the test refresh panel. One at a time. */
 const pops=[['ph-user','ph-user-menu'],['ph-web','ph-web-menu'],['ph-refresh-toggle','ph-test-refresh'],['ph-vol','ph-vol-menu'],['ph-clock','ph-cal']].filter(p=>$(p[0])&&$(p[1]));
 function closePops(except){for(const[b,p]of pops)if(p!==except){$(p).hidden=true;$(b).setAttribute('aria-expanded','false');}}
-let poppedAt=0;for(const[b,p]of pops)$(b).addEventListener('click',()=>{const open=$(p).hidden;closePops();if(open){poppedAt=Date.now();$(p).hidden=false;$(b).setAttribute('aria-expanded','true');}});
+for(const[b,p]of pops)$(b).addEventListener('click',()=>{const open=$(p).hidden;closePops();if(open){$(p).hidden=false;$(b).setAttribute('aria-expanded','true');}});
 document.addEventListener('pointerdown',e=>{if(!e.target.closest('.ph-pop,.ph-test-refresh,#ph-top'))closePops();});
-addEventListener('blur',()=>{if(Date.now()-poppedAt>400&&document.activeElement&&document.activeElement.tagName==='IFRAME')closePops();});
+/* DESK-FOCUS-BEGIN */
+/* Only the person moves the keyboard (P198, 25 December 2026). Two rules, for every application's page:
+   1. A page gets the keyboard from the Desk (giveFocus) once it can hand the Desk's keys over: after its "ready", when it has
+      loaded (our own address), or 1.5 seconds after that (another address that says nothing). Until then the keyboard stays
+      here, so Alt+Space, Ctrl + the key above Tab and the others work while a page is still loading.
+   2. While a question, the command box, a menu or the applications' strip is open, a page that takes the keyboard (its own
+      focus() or autofocus as it finishes loading) loses it again at once: what is typed never lands in the page behind.
+      Under an open menu the pages take no mouse either: a click beside the menu closes it, and nothing else. */
+const canHear=new WeakSet();let focusDue=null,heldLast=null,heldWatch=0,stripOpen=()=>false;
+const inFrame=()=>document.activeElement?.tagName==='IFRAME',menuNow=()=>[...pops.map(p=>$(p[1])),$('ph-tab-menu')].find(p=>p&&!p.hidden);
+function heldBox(){return[...document.querySelectorAll('dialog[open]')].filter(d=>d.matches(':modal')).pop()||(stripOpen()?$('ph-switcher'):null)||menuNow()||null;}
+function giveFocus(f){focusDue=null;if(!f)return;if(canHear.has(f)){f.focus();return;}focusDue=f;if(inFrame())document.activeElement.blur();}
+function payFocus(){const f=focusDue;if(!f||!canHear.has(f)||heldBox())return;focusDue=null;if(f.isConnected&&!f.hidden&&(!document.activeElement||document.activeElement===body))f.focus();}
+function hears(f){if(!f||canHear.has(f))return;canHear.add(f);payFocus();}
+container.addEventListener('load',e=>{const f=e.target;if(f.tagName!=='IFRAME')return;if(originOf(f)===location.origin)hears(f);else setTimeout(()=>hears(f),1500);},true);
+addEventListener('message',e=>{if(e.data?.source==='cloud-session'&&e.data.type==='ready')hears([...container.querySelectorAll('iframe')].find(f=>f.contentWindow===e.source&&originOf(f)===e.origin));});
+function keepFocus(){const b=heldBox();if(!b||!inFrame())return;const to=heldLast&&heldLast.isConnected&&b.contains(heldLast)?heldLast:b.querySelector('[autofocus],input:not([hidden]),button:not([hidden])')||b;to.focus({preventScroll:true});}
+document.addEventListener('focusin',e=>{const b=heldBox();if(b&&b.contains(e.target))heldLast=e.target;});
+/* After the event, not in it: the browser finishes moving the keyboard after "blur", over a focus() called here. */
+addEventListener('blur',()=>setTimeout(keepFocus,0));
+/* The watch is for a page that takes the keyboard while the Desk's window is not in front: no event tells of that. */
+const heldChanged=()=>{container.inert=!!menuNow();const b=heldBox();if(b&&!heldWatch)heldWatch=setInterval(keepFocus,200);else if(!b&&heldWatch){clearInterval(heldWatch);heldWatch=0;}if(!b){heldLast=null;setTimeout(payFocus,0);}};
+new MutationObserver(heldChanged).observe(body,{subtree:true,attributes:true,attributeFilter:['open','hidden']});
+/* DESK-FOCUS-END */
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closePops();});
 /* Messages between the Desk and the applications it shows. Only the known addresses, and only our own frames. */
 let asking=null,leaving=null;const finish=()=>{if(window.__cloudSigningOut)return;window.__cloudSigningOut=true;setTimeout(()=>{window.__cloudSigningOut=false;},20000);location.assign('/api/method/erpnext_drive_integrations.portal.sso.finish_logout');};const trusted=new Set(['https://erp.example.com','https://drive.example.com','https://mail.example.com','https://dms.example.com']);for(const a of apps)if(a.id==='chat'){try{trusted.add(new URL(a.url).origin);}catch(_){}}
@@ -340,7 +374,7 @@ const ownIcon=()=>{const svg=document.createElementNS(NS,'svg');svg.setAttribute
 /* The right-click menu of a file's tab (PCs): one row, "Open in its own window". */
 let menu=null;const closeMenu=()=>{if(menu)menu.hidden=true;};
 function openMenu(t,x,y){if(!menu){menu=el('div','ph-pop');menu.id='ph-tab-menu';menu.setAttribute('role','menu');menu.hidden=true;document.body.append(menu);
-  document.addEventListener('pointerdown',e=>{if(menu&&!menu.hidden&&!menu.contains(e.target))closeMenu();},true);document.addEventListener('keydown',e=>{if(e.key==='Escape')closeMenu();});addEventListener('blur',closeMenu);}
+  document.addEventListener('pointerdown',e=>{if(menu&&!menu.hidden&&!menu.contains(e.target))closeMenu();},true);document.addEventListener('keydown',e=>{if(e.key==='Escape')closeMenu();});addEventListener('blur',()=>{if(!inFrame())closeMenu();});}
  const b=el('button','ph-row',OWN_LABEL);b.type='button';b.setAttribute('role','menuitem');if(t.saving){b.setAttribute('aria-disabled','true');b.title=OWN_WAIT;}else b.title=OWN;
  b.addEventListener('click',()=>{if(t.saving)return;closeMenu();t.own();});menu.replaceChildren(b);menu.hidden=false;
  menu.style.top=Math.max(4,Math.min(y,innerHeight-menu.offsetHeight-8))+'px';menu.style.left=Math.max(4,Math.min(x,innerWidth-menu.offsetWidth-8))+'px';b.focus();}
@@ -469,7 +503,7 @@ const owner={label:'Open files',holds:()=>model.holds(),frames:()=>model.frames(
   ...model.list().map(f=>({key:f.key,label:f.name,current:v===f.key,closable:true,closing:f.closing,saving:f.saving||f.closing,
    select:()=>{blocked=false;run(model.select(f.key));},close:()=>{blocked=false;run(model.close(f.key));},own:()=>own(f)}))];},
  note:()=>blocked?BLOCKED:model.full()?'Close a file first: up to '+model.max+' files can be open at once.':model.closing()?NOTE:'',
- present(focus){const v=model.view;let b=browser();if(v==='browser'&&!b)b=frameFor('drive');if(b)b.hidden=v!=='browser';for(const f of model.all())if(f.ref)f.ref.hidden=f.key!==v;if(focus)shownFrame()?.focus();},
+ present(focus){const v=model.view;let b=browser();if(v==='browser'&&!b)b=frameFor('drive');if(b)b.hidden=v!=='browser';for(const f of model.all())if(f.ref)f.ref.hidden=f.key!==v;if(focus)giveFocus(shownFrame());},
  away(){for(const f of model.all())if(f.ref)f.ref.hidden=true;},
  step(dir){if(!model.list().length)return false;blocked=false;run(model.step(dir));return true;},
  room:()=>model.room(),
@@ -528,7 +562,7 @@ function make(t){const frame=document.createElement('iframe');frame.className='p
 const choose=id=>{view=id;deskTabs.paint(true);};
 const owner={label:app.name,holds:()=>true,frames:()=>[...made.values()],note:()=>'',
  tabs:()=>list.map(t=>({key:t.id,label:t.name,current:t.id===view,closable:false,badge:t.id==='alerts'?badges.alerts:t.id==='thin-clients'?badges.waiting:null,select:()=>choose(t.id)})),
- present(focus){if(!made.has(view))make(tabOf(view));for(const[id,f]of made)f.hidden=id!==view||failed.has(id);panel.hidden=!failed.has(view);if(focus)(failed.has(view)?again:made.get(view))?.focus();},
+ present(focus){if(!made.has(view))make(tabOf(view));for(const[id,f]of made)f.hidden=id!==view||failed.has(id);panel.hidden=!failed.has(view);if(focus){if(failed.has(view))again.focus();else giveFocus(made.get(view));}},
  away(){for(const f of made.values())f.hidden=true;panel.hidden=true;},
  step(dir){if(list.length<2)return false;const i=Math.max(0,list.findIndex(t=>t.id===view));choose(list[(i+dir+list.length)%list.length].id);return true;},
  /* A link to one of these pages opens its tab. */
@@ -599,9 +633,9 @@ webForSwitch.shown=()=>switcher.used('web');calcForSwitch.shown=()=>switcher.use
    for an answer keeps the keys. "none": F5 and the other reload keys, Ctrl+N and Alt+F4 do nothing. */
 const gate=keyGate(()=>Date.now()),asks=()=>[...document.querySelectorAll('dialog[open]')].some(d=>d.id!=='ph-calc'&&d.id!=='ph-commands');
 let upAt=0;
-function focusFront(){if(!current)return;if(deskTabs&&deskTabs.holds(current))deskTabs.paint(true);else frames.get(current)?.focus();}
-deskKeys.focus=focusFront;
-deskKeys.press=(name,from)=>{if(name==='none'||!gate(name,from)||asks())return;
+function focusFront(){if(!current)return;if(deskTabs&&deskTabs.holds(current))deskTabs.paint(true);else giveFocus(frames.get(current));}
+deskKeys.focus=focusFront;stripOpen=()=>!!switcher.open;
+deskKeys.press=(name,from)=>{if(name==='none'||name.startsWith('type:')||!gate(name,from)||asks())return;
  if(name==='app-next'||name==='app-previous'){if($('ph-commands').open)$('ph-commands').close();stepSwitch(name==='app-previous',from);return;}
  if(switcher.open){if(name==='tab-next'||name==='tab-previous')finishSwitch();else cancelSwitch();}
  if(name==='commands'){deskKeys.commands();return;}
@@ -644,13 +678,13 @@ document.addEventListener('keyup',e=>{if(e.key==='Control')upAt=Date.now();if(sw
 /* The same keys from a page inside one of the Desk's frames. A page not yet updated still sends Ctrl+Tab in the older
    form ('app-switch' / 'ctrl-tab'): it means the tabs now. */
 addEventListener('message',e=>{const d=e.data;if(d?.source!=='cloud-desk-keys')return;const key=d.type==='app-switch'&&d.key==='ctrl-tab'?'tab-next':(d.type==='app-switch'||d.type==='key')&&typeof d.key==='string'?d.key:'';
- if(!['app-next','app-previous','tab-next','tab-previous','commands','home','ctrl-up'].includes(key))return;
+ const typed=/^type:.{1,2}$/s.test(key)?key.slice(5):'';if(!typed&&!['app-next','app-previous','tab-next','tab-previous','commands','home','ctrl-up'].includes(key))return;
  const ours=[...frames.values(),...openFileFrames()].map(f=>f.contentWindow);let w=e.source,found=false;
  for(let i=0;w&&i<8;i++){if(ours.includes(w)){found=true;break;}let p=null;try{p=w.parent;}catch(_){break;}if(!p||p===w)break;w=p;}
- if(!found)return;if(key==='ctrl-up')deskKeys.up();else deskKeys.press(key,'page');});}
+ if(!found)return;if(typed){if($('ph-commands').open){const find=$('ph-cmd-find');find.setRangeText(typed,find.selectionStart,find.selectionEnd,'end');find.dispatchEvent(new Event('input'));}return;}if(key==='ctrl-up')deskKeys.up();else deskKeys.press(key,'page');});}
 /* The person's menu with the keyboard: opened as a stop of the applications' rotation, arrows, Home and End move in it,
    Escape closes it and gives the keyboard back. */
-function openUserMenu(){closePops();poppedAt=Date.now();const m=$('ph-user-menu');m.hidden=false;$('ph-user').setAttribute('aria-expanded','true');m.querySelector('button:not([hidden])')?.focus();}
+function openUserMenu(){closePops();const m=$('ph-user-menu');m.hidden=false;$('ph-user').setAttribute('aria-expanded','true');m.querySelector('button:not([hidden])')?.focus();}
 $('ph-user-menu').addEventListener('keydown',e=>{const all=[...$('ph-user-menu').querySelectorAll('button')].filter(b=>!b.hidden),i=all.indexOf(document.activeElement);
  const to={ArrowDown:i+1,ArrowUp:i-1,Home:0,End:all.length-1}[e.key];if(e.ctrlKey||e.altKey||e.metaKey)return;if(e.key==='Escape'){$('ph-user').focus();return;}if(to===undefined)return;e.preventDefault();all[(to+all.length)%all.length].focus();});
 /* P198-HOST-BEGIN */

@@ -530,7 +530,7 @@ console.log(JSON.stringify(out));
 
     def test_the_test_refresh_box_opens_over_an_open_application(self):
         self.assertIn("right:8px;z-index:75!important;", PAGE)
-        self.assertIn("addEventListener('blur',()=>{if(Date.now()-poppedAt>400&&", SCRIPT)
+        self.assertIn("container.inert=!!menuNow();", SCRIPT)     # the click beside it reaches the Desk, not the page
         # seen on the test site, 29 November 2026: an old rule of the refresh panel's own stylesheet hid it whenever
         # an application was open
         refresh_css = (ROOT / 'erpnext_drive_integrations/public/test-refresh.css').read_text(encoding='utf-8')

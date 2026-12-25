@@ -111,6 +111,33 @@ for(const [at,name,from] of [[0,'tab-next','app'],[5,'tab-next','page'],[35,'tab
         self.assertIn('window.cloudUnsaved = ', (public / 'custom_hr/admin-computer.js').read_text(encoding='utf-8'))
         self.assertIn('window.cloudUnsaved() !== false', wc.SESSION)
 
+    def test_a_site_given_as_its_origin(self):
+        """The exact shape the Windows app sends (LinkOf in core.cc): {site: 'https://files.example.com', path: '/f/123'}."""
+        files, mail, chat = 'https://drive.example.com', 'https://mail.example.com', 'https://chat.example.com'
+        apps = APPS + [{'id': 'mail', 'url': mail + '/mail/folder/inbox'}, {'id': 'chat', 'url': chat + '/'},
+                       {'id': 'one', 'url': 'https://two.example.com/'}, {'id': 'two', 'url': 'https://two.example.com/reports/',
+                        'tabs': [{'url': 'https://two.example.com/reports/'}, {'url': 'https://two.example.com/lists/open'}]}]
+        yes = [
+            (files, '/f/3f2a%24b%21c', ['drive', '/f/3f2a%24b%21c']), (files, '/f/1?a#b', ['drive', '/f/1?a#b']),
+            (files, '/external-onlyoffice/personal/a/x.xlsx?fileId=f1', ['drive', '/external-onlyoffice/personal/a/x.xlsx?fileId=f1']),
+            (files, '/vault/external-onlyoffice/personal/a/x.docx?fileId=f2', ['drive', '/vault/external-onlyoffice/personal/a/x.docx?fileId=f2']),
+            (files, '/vault/files/spaces/personal/a', ['drive', '/vault/files/spaces/personal/a']),
+            (mail, '/mail/folder/inbox/message/1', ['mail', '/mail/folder/inbox/message/1']), (chat, '/#/room/!a:example.com', ['chat', '/#/room/!a:example.com']),
+            (files, '/', ['drive', '']), (chat, '/', ['chat', '']),
+            ('https://two.example.com', '/reports/7', ['two', '/reports/7']), ('https://two.example.com', '/lists/open/3', ['two', '/lists/open/3']),
+            ('https://two.example.com', '/reportsx', ['one', '/reportsx']), ('https://two.example.com', '/other', ['one', '/other']),
+            (ORIGIN, '/desk/task/T-1', ['erpnext', '/desk/task/T-1']), (ORIGIN, '/admin-board', None), (ORIGIN, '/api/method/x', None)]
+        no = [('https://other.example.com', '/f/1'), ('https://drive.example.com.evil.example', '/f/1'), ('http://drive.example.com', '/f/1'),
+              (files + '/', '/f/1'), (files + '/files', '/f/1'), (files + ':443', '/f/1'), (files + ':8443', '/f/1'), ('https://a@drive.example.com', '/f/1'),
+              (files + '?x', '/f/1'), ('HTTPS://DRIVE.EXAMPLE.COM', '/f/1'), ('//drive.example.com', '/f/1'), ('javascript:alert(1)', '/f/1'), ('https://', '/f/1'),
+              ('drive.example.com', '/f/1'), (files, '//evil.example/f/1'), (files, 'https://evil.example/'), (files, '/\\\\evil.example'), (files, '/a b'), (files, ''), (files, None)]
+        out = wc.node(part('LINK').replace('let pendingOpen', '//') + 'const a=%s,o=%s;console.log(JSON.stringify([%s.map(([site,path])=>{const l=deskLink({site,path},a,o);return l&&[l.id,l.path];}),'
+                      '["/","/place_holder?x=1","/desk/x"].map(path=>deskOwn({site:o,path},o)),deskOwn({site:%s,path:"/"},o),deskLink({site:%s,path:"/f/1"},a.filter(x=>x.id!=="drive"),o)]));'
+                      % (json.dumps(apps), json.dumps(ORIGIN), json.dumps([y[:2] for y in yes] + no), json.dumps(files), json.dumps(files)))
+        self.assertEqual(out[0][:len(yes)], [y[2] for y in yes])
+        self.assertEqual([n for n, found in zip(no, out[0][len(yes):]) if found], [])
+        self.assertEqual(out[1:], [[True, True, False], False, None], 'the last: a person without Drive')
+
     def test_what_is_typed(self):
         names = ['ERP', 'Drive', 'Mail', 'Chat', 'Thin clients', 'Lock', 'Sign out', 'Switch off', 'Light mode', 'Dark mode', 'Café list']
         out = wc.node(part('COMMANDS') + 'const l=%s.map(name=>({name}));console.log(JSON.stringify(["","s","li","mode da","off","cafe","zz"]'
@@ -219,8 +246,7 @@ class InABrowser(unittest.TestCase):
         self.assertEqual(self.at(page), '#erpnext', "from another site's page")
         erp.locator('#f').click()
         page.keyboard.press('Alt+Space')
-        self.settle(page)
-        self.assertTrue(page.locator('#ph-commands').is_visible())
+        self.opens(page)
         self.assertEqual(page.evaluate('document.activeElement.id'), 'ph-cmd-find')
         page.keyboard.press('Escape')
         page.keyboard.press('Alt+Home')
@@ -284,6 +310,148 @@ class InABrowser(unittest.TestCase):
         page.click('#ph-commands-open')
         self.assertTrue(page.locator('#ph-commands').is_visible())
 
+    # A page that takes the keyboard in every way a page can, as it finishes loading, and writes down each key it gets.
+    GRABS = ERP_PAGE + ('<input id="g" autofocus><script>window.GOT=[];addEventListener("keydown",e=>GOT.push(e.key));const g=document.getElementById("g"),'
+                        'take=()=>{window.focus();g.focus();};take();setTimeout(take,50);addEventListener("load",take);</script>')
+
+    def late(self, page, where='/admin-alerts'):
+        """The page at `where` is asked for and answered only when the returned function is called."""
+        held = []
+        page.route(lambda url: where in url, lambda route: held.append(route))
+
+        def answer():
+            for _ in range(100):
+                if held:
+                    break
+                page.wait_for_timeout(20)
+            for route in held:
+                route.fulfill(status=200, content_type='text/html; charset=utf-8', body=self.GRABS)
+            found = self.frame(page, where)
+            found.wait_for_function('window.GOT&&document.readyState==="complete"')
+            page.wait_for_timeout(200)       # its last focus() comes 50 ms after it loaded
+            self.settle(page, 300)
+            return found
+        return answer
+
+    def test_keys_work_while_a_page_is_still_loading(self):
+        for where, name in (('/admin-alerts', 'alerts'), ('drive.example.com', 'drive')):
+            page = self.desk()
+            answer = self.late(page, where)
+            page.keyboard.press('Alt+Space')
+            page.keyboard.type(name)
+            page.keyboard.press('Enter')
+            self.settle(page, 100)
+            page.keyboard.press('Alt+Space')              # the page behind is still empty: the key must reach the Desk
+            self.assertTrue(page.locator('#ph-commands').is_visible(), name)
+            page.keyboard.type('le')
+            behind = answer()
+            page.keyboard.type('ave')
+            self.assertEqual((page.input_value('#ph-cmd-find'), behind.evaluate('GOT')), ('leave', []), name)
+            page.keyboard.press('Escape')                 # closed: the keyboard goes to the page the person had opened
+            self.settle(page, 1600)
+            page.keyboard.type('x')
+            self.assertEqual(behind.evaluate('GOT'), ['x'], name)
+
+    # What the pages tell the Desk about keys is held back until the test lets it go (a busy computer: 54 ms were seen).
+    HELD = ("if(window.top===window){window.HELD=[];addEventListener('message',e=>{if(e.data&&e.data.source==='cloud-desk-keys'&&!e.freed&&window.HOLD)"
+            "{e.stopImmediatePropagation();HELD.push(e);}});window.FREE=()=>{window.HOLD=false;for(const e of HELD.splice(0)){const c=new MessageEvent('message',"
+            "{data:e.data,origin:e.origin,source:e.source});c.freed=true;dispatchEvent(c);}};}")
+
+    def test_what_is_typed_before_the_command_box_is_there_goes_to_it(self):
+        for app, where in (('erpnext', '/desk/setup/home'), ('drive', 'drive.example.com')):
+            page = self.desk(first=self.HELD)
+            page.evaluate("id=>document.querySelector('[data-app-id='+id+']').click()", app)
+            self.settle(page, 2000)
+            behind = self.frame(page, where)
+            behind.wait_for_function("document.readyState==='complete'")
+            behind.evaluate("window.GOT=[];addEventListener('keydown',e=>{if(e.key!=='Alt'&&!e.defaultPrevented)GOT.push(e.key);});document.getElementById('f').focus()")
+            page.evaluate('HOLD=true')
+            page.keyboard.press('Alt+Space')
+            page.keyboard.type('le ')
+            page.keyboard.press('Enter')
+            page.keyboard.press('Tab')
+            page.wait_for_function('HELD.length===4')
+            self.assertFalse(page.locator('#ph-commands').is_visible())
+            self.assertEqual((behind.evaluate('GOT'), behind.input_value('#f')), ([], ''), app + ': nothing in the page behind')
+            page.evaluate('FREE()')
+            self.assertEqual((page.locator('#ph-commands').is_visible(), page.input_value('#ph-cmd-find')), (True, 'le '), app)
+            page.keyboard.type('x')
+            self.assertEqual(page.input_value('#ph-cmd-find'), 'le x', app)
+            page.keyboard.press('Escape')
+            behind.evaluate("document.getElementById('f').focus()")
+            page.keyboard.type('ab')
+            self.assertEqual(behind.input_value('#f'), 'ab', app + ': the page has its keys again')
+            # a letter sent when no box is open does nothing
+            behind.evaluate("top.postMessage({source:'cloud-desk-keys',type:'key',key:'type:q'},'*')")
+            self.settle(page)
+            self.assertFalse(page.locator('#ph-commands').is_visible())
+            self.assertEqual(self.at(page), '#' + app)
+
+    def opens(self, page):
+        """The command box after Alt+Space in an application's page: the Desk hears of the key by a message, a moment later."""
+        page.locator('#ph-commands').wait_for(state='visible')
+
+    def test_only_the_person_moves_the_keyboard_while_something_is_open(self):
+        def box(page):
+            page.keyboard.press('Alt+Space')
+
+        def menu(page):
+            page.keyboard.press('Control+Shift+Backquote')
+
+        def strip(page):
+            page.keyboard.down('Control')
+            page.keyboard.press('Backquote')
+            self.run_on(page, 300)
+
+        def question(page):
+            page.evaluate("document.getElementById('ph-signout').click()")
+            self.run_on(page, 1000)
+        for opened, what in ((box, '#ph-commands'), (menu, '#ph-user-menu'), (strip, '#ph-switcher'), (question, '#ph-leave')):
+            page = self.desk()
+            page.evaluate("document.querySelector('[data-app-id=erpnext]').click()")
+            self.settle(page, 1000)
+            self.frame(page, '/desk/setup/home').evaluate('DIRTY=true')
+            answer = self.late(page)
+            page.evaluate("document.querySelector('[data-app-id=admin]').click()")
+            page.get_by_role('tab', name='Alerts').click()
+            self.settle(page, 100)
+            opened(page)
+            self.assertTrue(page.locator(what).is_visible(), what)
+            focus = page.evaluate_handle('document.activeElement')
+            behind = answer()
+            page.keyboard.press('a')
+            behind.evaluate('take()')                     # and once more, long after it loaded
+            page.wait_for_timeout(100)
+            page.keyboard.press('b')
+            self.assertEqual(behind.evaluate('GOT'), [], what)
+            self.assertTrue(page.locator(what).is_visible(), what)
+            self.assertTrue(focus.evaluate('e=>e===document.activeElement'), what)
+            if opened is box:
+                self.assertEqual(page.input_value('#ph-cmd-find'), 'ab')
+            if opened is strip:
+                page.keyboard.up('Control')
+                self.settle(page)
+                self.assertEqual(self.at(page), '#erpnext', 'letting go of Ctrl reaches the strip')
+            if opened is question:
+                page.keyboard.press('Enter')
+                self.settle(page)
+                self.assertFalse(any('finish_logout' in a[1] for a in self.asked), 'Enter answers the question: stay')
+            if opened is menu:
+                page.keyboard.press('Escape')
+                self.assertFalse(page.locator(what).is_visible())
+
+    def test_a_click_beside_an_open_menu_closes_it_and_the_next_one_is_the_pages(self):
+        page = self.desk()
+        page.evaluate("document.querySelector('[data-app-id=erpnext]').click()")
+        self.settle(page, 1000)
+        erp = self.frame(page, '/desk/setup/home')
+        erp.evaluate("window.HITS=0;addEventListener('pointerdown',()=>HITS++)")
+        page.click('#ph-user')
+        page.mouse.click(600, 500)
+        self.assertEqual((page.locator('#ph-user-menu').is_visible(), erp.evaluate('HITS')), (False, 0))
+        page.mouse.click(600, 500)
+        self.assertEqual(erp.evaluate('HITS'), 1)
+
     def test_the_command_box_with_the_keyboard_alone(self):
         own = [{'name': 'Leave calendar', 'site': '', 'path': '/desk/leave'}, {'name': 'Elsewhere', 'site': '', 'path': '/api/method/x'}]
         page = self.desk(commands=own)
@@ -308,11 +476,17 @@ class InABrowser(unittest.TestCase):
         self.assertEqual((self.at(page), page.locator('#ph-filetabs [aria-selected=true]').inner_text()), ('#admin', 'Alerts'))
         page.keyboard.press('Alt+Space')
         page.keyboard.type('leave cal')
+        self.opens(page)
+        page.wait_for_function("document.getElementById('ph-cmd-find').value==='leave cal'")
         page.keyboard.press('Enter')
-        self.settle(page)
+        for _ in range(10):      # a page that loads slowly is first asked for unsaved work
+            self.settle(page, 500)
+            if self.at(page) == '#erpnext':
+                break
         self.assertEqual(self.at(page), '#erpnext')
         self.assertTrue(self.frame(page, '/desk/leave'))
         page.keyboard.press('Alt+Space')
+        self.opens(page)
         page.keyboard.type('lock')
         page.keyboard.press('Enter')
         self.settle(page)
@@ -409,6 +583,33 @@ class InABrowser(unittest.TestCase):
         self.settle(page)
         self.assertEqual((self.at(page), self.frame(page, 'mail.example').evaluate('OPENED')), ('#mail', '/mail/message/1'))
         self.assertEqual(page.evaluate('MARK'), 1, 'the Desk was never loaded again')
+
+    def test_a_link_from_one_of_our_sites_to_another(self):
+        page = self.desk()
+        page.evaluate("window.MARK=1;document.querySelector('[data-status=mail]').click()")
+        self.settle(page, 2000)
+        drive, mail = 'https://drive.example.com', 'https://mail.example.com'
+        link = lambda site, path: (page.evaluate("d=>ON['open-link'](d)", {'site': site, 'path': path}), self.settle(page, 2000))
+        tabs = lambda: page.locator('#ph-filetabs [role=tab]').all_inner_texts()
+        link(drive, '/external-onlyoffice/personal/a/x.xlsx?fileId=f1')
+        link(drive, '/vault/external-onlyoffice/personal/a/y.docx?fileId=f2')
+        self.assertEqual((self.at(page), tabs()), ('#drive', ['Drive', 'x.xlsx', 'y.docx']))
+        link(mail, '/mail/folder/inbox/message/1')
+        self.assertEqual((self.at(page), self.frame(page, 'mail.example').evaluate('OPENED')), ('#mail', '/mail/folder/inbox/message/1'))
+        # Drive's own link to a file: Drive's page for browsing opens it, the open files stay
+        link(drive, '/f/123')
+        browsing = [f for f in page.frames if f.name == 'place-holder-drive']
+        self.assertEqual((self.at(page), len(browsing), tabs()), ('#drive', 1, ['Drive', 'x.xlsx', 'y.docx']))
+        self.assertTrue(browsing[0].url.endswith('/f/123') or browsing[0].evaluate('window.OPENED') == '/f/123')
+        for site, path in (('https://other.example.com', '/x'), ('http://mail.example.com', '/mail/x'), (mail + ':443', '/mail/x')):
+            link(site, path)
+            self.assertEqual(self.at(page), '#drive', site)
+        self.assertEqual(page.evaluate('MARK'), 1)
+        page = self.thin()       # the thin client's message may carry the same
+        page.evaluate("s=>postMessage({source:'thinclient',type:'open-link',site:s,path:'/mail/folder/inbox/message/2'},location.origin)", mail)
+        page.evaluate("postMessage({source:'thinclient',type:'open-link',site:'https://other.example.com',path:'/x'},location.origin)")
+        self.settle(page, 2000)
+        self.assertEqual(([m['ok'] for m in page.evaluate('SENT') if m['type'] == 'open-link'], self.at(page)), ([True, False], '#mail'))
 
     def test_a_file_waits_for_room(self):
         page = self.desk()

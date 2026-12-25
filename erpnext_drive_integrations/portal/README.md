@@ -363,8 +363,18 @@ programs: `integrations/desktop-client/CONTRACT.md`, sections 9 and 10.
   loading again. The thin client is answered at once, before unsaved work
   is asked about: without an answer in 2 seconds it loads the Desk again. After the thin client's message `blocked` (it closed a window
   whose page is not allowed) the Desk says "That page is not allowed on this thin client."
+- **`site` in `open-link`** is an application's id or the origin of one of our sites (`https://files.example.com`), as the
+  Windows app sends it. An origin counts only when it is exactly the origin of an application this person has; with several
+  on one origin, the one whose address or tab is the longest beginning of the path, else the first. A bare address (`/`)
+  brings the application to the front as it is. No match: nothing opens and nothing loads again.
 - **A link to the Desk's own address** (`/`, `/place_holder`) never loads it again: the Desk comes to the front as it is and
   opens the place the address names (`#open:`, `?open=`, `#drive:…`) if that is one of ours.
+- **Only the person moves the keyboard.** The Desk gives an application's page the keyboard once that page can hand the Desk's
+  keys over, so Alt+Space works while a page is still loading. While a question, the command box, a menu or the strip of
+  applications is open, a page that takes the keyboard (as it finishes loading, for example) loses it again at once: nothing
+  typed lands in the page behind. After Alt+Space in an application's page the Desk hears of the key a moment later: until the
+  command box has the keyboard, the page sends the letters on to it (`type:` and the letter, `deskTyped` in the shared block of
+  the Desk's keys) and does nothing with any other key, for at most 1.5 seconds. A click beside an open menu closes the menu and does nothing else.
 - **What counts as unsaved** at Sign out, Switch off and for the Windows client's `unsaved(names)`, each under its
   application's name: the open form of the business system; a mail being written; a chat draft; a Drive file, in a tab or not,
   whose changes ONLYOFFICE has not saved yet, with a cell still being typed in, or with text not saved; a file that is open
