@@ -57,6 +57,8 @@ Person, PC name, device name (`wc-` and eight characters), version and date, in 
 
 ## When it goes wrong
 
+- **"This file was blocked" for a file from one of our own sites:** it is of a type that is never saved, for example a shortcut (guide [the Windows client](../guides/desktop-client.md), section 4). Its sender sends the document itself
+  instead. Do not look for a way round.
 - **The PC asks for a code again although nobody removed it:** its chip was cleared, or it was set up anew. Approve it again after a call with the person.
 - **"This program is not set up on this PC."** The settings in the package are missing or wrong: a new package from the
   operator.

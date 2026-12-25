@@ -117,8 +117,9 @@ on 25 December 2026, the pause and Lock once more that day; the texts are in `ap
 | Settings missing | "This program is not set up on this PC. Ask your administrator." | "Close" |
 | The engine does not start | "The program could not start. Restart the PC. If it happens again, ask your administrator." | "Close" |
 | A LocalSend file arrived (the Desk's) | "The file is in your downloads." Failed: "Could not save the file. Nothing was saved." | |
-| A page's download, 20 seconds at the bottom of the window | "The file is in your downloads." Failed: "The file was not downloaded. Try again." | "Open", "Show in folder" |
+| A page's download, 20 seconds at the bottom of the window | "The file is in your downloads." Failed: "The file was not downloaded. Try again." | "Open" (for documents and pictures; for any other type it only shows the folder), "Show in folder" |
 | A download from another site is blocked | "This file was blocked. It is not from one of our sites." | |
+| A download of a refused type (section 4) | today the same words, which do not fit it. **The text is with the owner** | |
 | Paused | "<name> is paused for a security update. Use your phone for now." ~~"Use the ERP in your browser for now."~~ | "Close" |
 | A pause comes, with unsaved work | "<name> will pause for a security update at 14:30. Save your work in <app> before then, or it will be lost." | "Keep working", "Close anyway" |
 | Lock did not work (the Desk's) | "It did not work. The screen is not locked. Try again." | "OK" |
@@ -146,7 +147,7 @@ unless a line says otherwise.
 | Scripts, pictures, fonts and connections that our own sites take from elsewhere are **not** blocked by the program (design) | It could not stop every kind (WebSockets), and it would break pictures in mail and Drive's maps. Each site's own content security policy decides |
 | "No Bluetooth" and "sign-in failed" come up only over the sign-in site (`sign_in_site`) or the Desk's own sign-in | The engine does not say when a page asks for a passkey, so a setting names the site |
 | Browser security fixes **as soon as CEF has them**; when a critical one is late, the owner decides ([SOP](../sop/windows-client-late-browser-fix.md)) | CEF follows Chrome by days; we cannot be faster than CEF |
-| No release to staff before CEF has Chromium 156.0.8078.159 or later | It fixes a critical flaw (CVE-2026-155242). Enforced: `chromium_min` in `app/cef.lock.json`; a release with an older engine can be neither put together nor signed |
+| No release to staff before CEF has Chromium 156.0.8078.159 or later | It fixes a critical flaw (CVE-2026-155242). Enforced: `chromium_min` in `app/cef.lock.json`; a release with an older engine cannot be put together, so no phone is asked to approve one |
 | A trial build, for our own test PCs, may have an older engine. It has its own channel and file names, and never mixes with a release | Testing must go on while CEF is late, without a way for that build to reach staff |
 | Approval per Windows user, for 30 days | One person cannot use another's device; a forgotten device ends by itself |
 | It renews by itself while its person signs in there with a passkey (owner, 25 December 2026: "go = all others", to the recommendation). At most once in 24 hours, never past one full period, never after an administrator's Remove or Expire. The passkey sign-in is at most 30 days old, and never older than one period of the approval (security review, 25 December 2026) | A PC in daily use needs no monthly visit; an unused or removed one still ends. Without the age limit, one passkey sign-in long ago would renew for as long as the session lives |
@@ -155,6 +156,11 @@ unless a line says otherwise.
 | A pause comes in the signed update list and lasts until the version with the fix runs. After it, every list names the lowest good version (`paused_below`), so an older one stays paused for good | A PC must not go on with the old engine because the fix failed to install, or because it was off during the pause |
 | A pause waits for unsaved work, 30 minutes at most (owner, 25 December 2026: "build the 30 minutes"). Then it comes and what is not saved is lost | People can finish a sentence, but nobody goes on for days in an engine with a known flaw |
 | While paused, a ready fix installs by itself, without a question (design) | The Desk is closed anyway; nobody has to know that a restart is needed |
+| "Open" starts documents and pictures only: pdf, txt, csv, rtf, md, docx, xlsx, pptx, jpg, jpeg, png, gif, webp, heic, heif, bmp, tif, tiff. Every other type, the older doc, xls and ppt too, is only shown in its folder (design, security review, 25 December 2026) | A program or a file that can hold macros does not start by one click |
+| Some types are never saved: lnk, url, scf, pif, website, library-ms, search-ms, searchconnector-ms, theme, themepack, deskthemepack, `desktop.ini`, names that end in `{...}`, and a file the engine itself renames to "download" (design, security review, 25 December 2026) | Windows may contact somebody's server when such a file is only shown in its folder, and give away a hash of the person's password |
+| Support sees no picture before the strip with "End now" is on the person's screen. Not there within 5 seconds, or gone while the window is shown: the view ends (design, security review, 25 December 2026) | Nobody is watched without seeing it |
+| When Windows does not say clearly whether the PC is locked, it counts as locked and the picture is blank (design) | The safe side |
+| Every sign-out gives the calls a new password; only a page of Chat made afterwards gets it (design, security review, 25 December 2026) | The page of the person who left cannot call again, however slow it goes |
 | At a sign-out every window a page opened closes (since 25 December 2026 only a print view can be open), and Chat ends (security review, 25 December 2026) | Otherwise a chat window could go on, or call, for the person who left |
 | The Desk and Chat each have page processes of their own (security review, 25 December 2026) | Chromium would put all sites under one domain together; what takes over one page would then be in the others too |
 | Updates come over the ordinary internet, never through the private network | The network's part of a pause closes the ERP; the fix must still arrive |
@@ -205,6 +211,9 @@ unless a line says otherwise.
 | Alt+PageUp / PageDown | no job from us; the editor's own stays |
 | Alt+F4, F5, Ctrl+R, Ctrl+F5, Ctrl+Shift+R, Ctrl+N | nothing, in every frame and in the print window |
 | Shift+Tab | a typing key, as everywhere |
+
+**What is typed right after Alt+Space** goes to the command box in order; Enter, Tab, Escape and other keys do nothing until the box has the keyboard, 1.5 seconds at most. After a key that switches applications, letters do nothing
+for that moment either. What an input method (Chinese, Japanese) composes is not held.
 
 The tab shown last stays when applications are switched. The print window closes with Esc and its own Cancel. Windows keeps Alt+Tab, the Win key, Ctrl+Alt+Del and
 Win+L. There is no keyboard hook, and a page that asks for Keyboard Lock is refused. The browser's other commands (Ctrl+T, W, S, F11, F12 and the like) go to the page
@@ -307,6 +316,8 @@ counted apart for Windows clients) are the thin clients' settings, shared
 | Looks for an update; reads whether one is ready, or a pause | 2 minutes after the start, then every 4 hours; every 15 minutes and after each look |
 | A pause waits for unsaved work | 30 minutes at most, from the first look that asked for it; the question comes again every 15 minutes; sleep counts, the PC's clock does not; after a restart it does not wait |
 | A fix during a pause | one try after each good look for updates; the window stays put away if it was, for 5 minutes at most |
+| The support strip must be reported | within 5 seconds of the start, and of the window coming back |
+| Keys held after Alt+Space or a switch of applications | 1.5 seconds at most |
 | After a sign-out | no page may open a window for 5 seconds, longer while Chat is not gone yet; a chat still in the Desk after 2 seconds: the Desk loads again (up to 10 seconds later while the Desk is leaving for the server's sign-out) |
 | A new version is accepted | when its window stayed 5 seconds, within 90; after two failed starts the previous version is back |
 | Support viewing: the owner's list is asked | before the question, after Allow and every 20 seconds; a no ends the view at once, no usable answer 50 seconds after the last yes |
@@ -339,6 +350,14 @@ Desk's calls to the node on this PC.
 - ~~Files, Mail and the editor in windows of their own close without a question.~~ There is one window now, and its unsaved work is asked about.
 - **A link that waits for unsaved work shows nothing** until it opens. A text for that is to be agreed.
 - **If a page's own script leaves the Desk after a click while work is unsaved,** the engine's own "Leave?" may still come first. The work stays either way.
+- **A download that runs at a sign-out goes on** and its strip shows afterwards, in the Downloads of the Windows user. **To come (P198), not built yet:** at a sign-out running downloads stop and their strip goes.
+- **A file inside a zip is not looked at,** also not one of a refused type.
+- **What the approval of an update on a phone protects against:** the download server and the network. **Not against a program that runs as the same Windows user:** ours is installed in that person's own folder, without
+  administrator rights, so such a program can change its files and settings.
+- **A script hole in the business system's own pages reaches the Desk's powers:** LocalSend, Lock, the last copy, sign-out. Those pages share the Desk's address, and the program cannot tell them apart. Pages of our other sites have none of
+  these powers.
+- **Variables left in the person's Windows environment are cleared** at the start of every process, among them `SSLKEYLOGFILE`, which would write the keys of all connections into a file (the list: `app/README.md`). That stops a setting
+  somebody left behind, not a program of the same Windows user.
 - **A pause restarts the program when the fix is there,** also while a file is being downloaded: that download ends (not tried).
 - **The program itself cannot be shared as a window** in a call; "Entire Screen" shows it (next point).
 - **Calls use Windows' default microphone, loudspeaker and camera,** chosen in Windows' settings. In the Desk, Chat's list of devices has no names:
@@ -396,7 +415,7 @@ Desk's calls to the node on this PC.
 | Node, `/renewal/proof` | `bad-request` (400), `not-ready`, `no-key` (the chip was cleared), `new-key` (another key waits for its approval) (409), `too-many` (429) |
 | Node, `/localsend/statement` | `bad-request` (400), `not-signed-in` (409) |
 | LocalSend helper | the thin client's codes ([guide](thin-client-localsend.md)); new: `old-session` (409), and 500 to the sender when the file could not be saved |
-| Support record | refused before asking: `not an administrator` (also: not on the owner's list, or no answer from the business system), `busy`, `nobody` (no window); the answer: accepted, declined, timeout, closed; the end: ended, signed out, quit, time limit, `viewer idle`, protocol error |
+| Support record | refused before asking: `not an administrator` (also: not on the owner's list, or no answer from the business system), `busy`, `nobody` (no window); the answer: accepted, declined, timeout, closed; the end: ended, signed out, quit, time limit, `viewer idle`, `bar not shown`, protocol error |
 | Update: the list and its approval | `list_missing`, `list_too_large`, `list_damaged`, `list_invalid`, `list_product`, `list_channel`, `list_serial`, `list_expired`, `list_not_yet`, `chain_broken`, `approval_unknown`, `approval_other`, `approval_damaged`, `approval_clock` |
 | ERP `support_viewers.may_view` | `bad_request`, `not_known`, `bad_proof`, `too_many`, `not_available`; else `allowed` true or false |
 | ERP, the browser block | [sign-in](sign-in.md) |
@@ -494,6 +513,8 @@ the node did not connect.
 - the list approved on a phone: made and read by the server's and the updater's tests from the same example files, with made-up keys; **never with a real phone;**
 - the approval service with the new key field: with stand-ins;
 - the window's keys, one window, links and Lock: on GitHub's Windows, with a stand-in Desk;
+- the last security review's changes (section 4) have tests with stand-ins in the code; **not tried on a real PC:** a support view that ends because the strip is missing, a refused type from a real site, a call after a
+  real sign-out, typing after Alt+Space with the real Desk;
 - **not:** this window with the real Desk of the same branch.
 
 **Not tried yet** (P198, step 1's test on real PCs):

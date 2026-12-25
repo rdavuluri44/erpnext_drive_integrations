@@ -70,6 +70,20 @@ discussion that led to a decision is not repeated here.
 - **Tried** with made-up keys by the server's and the PCs' tests from the same example files. **Not tried** with a real phone or a real PC.
 - **Where:** [the guide](guides/updates-approved-on-a-phone.md); [releases](sop/windows-client-release.md), [the phones that approve](sop/update-approval-phones.md).
 
+### The Windows client: what the last security review changed (P198, 25 December 2026)
+
+A review of our own code by an AI agent, not an outside audit. Nothing was released, so nobody was affected. The points are design, not the owner's words.
+
+- **"Open"** starts documents and pictures only; any other type is shown in its folder. **Types that make Windows contact a server** when they are only shown (shortcuts, themes, libraries and the like) are never saved.
+- **Support:** no picture before the strip with "End now" is on the screen, and the view ends when it is not there within 5 seconds. An unclear answer about the lock counts as locked.
+- **Calls:** a new password at every sign-out, given only to a page of Chat made afterwards. **Replaces** relying on how fast the old page goes.
+- **Left-behind variables** of the Windows environment are cleared, `SSLKEYLOGFILE` first of all.
+- **Letters typed right after Alt+Space** go to the command box, no other key does anything until it has the keyboard.
+- **Known limits, written down as such:** the approval on a phone protects against the download server and the network, not against a program of the same Windows user; a script hole in the business system's own pages
+  reaches the Desk's powers; a file inside a zip is not looked at.
+- **To come:** at a sign-out running downloads stop and their strip goes. **With the owner:** the text for a refused type.
+- **Where:** [the Windows client](guides/desktop-client.md) sections 4 and 5; [viewing](sop/windows-client-support-viewing.md), [installing](sop/windows-client-install.md); register WINCLIENT-1, WINCLIENT-4.
+
 ### Before and during a pause, a PC that gets no updates, and who may view a screen (owner, 25 December 2026, P198)
 
 - **Decided (owner):** before a pause "ERP Desktop will pause for a security update at 14:30. Save your work in Mail before then, or it will be lost."; paused "ERP Desktop is paused for a security update.
