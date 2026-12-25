@@ -82,7 +82,7 @@ type callRelay struct {
 func newCallRelay(ln net.Listener, password string, to netip.AddrPort, set callLimits, open func() (net.PacketConn, error)) (*callRelay, error) {
 	set = set.inRange()
 	bytes := set.Mbit * 1e6 / 8
-	r := &callRelay{Listener: newDoor(ln, doorPlaces, doorPlaces+set.Allocations), to: to, open: open, set: set, conns: map[string]*callConn{},
+	r := &callRelay{Listener: newDoor(ln, doorPlaces, doorKnown+set.Allocations), to: to, open: open, set: set, conns: map[string]*callConn{},
 		in: rate.NewLimiter(rate.Limit(bytes), bytes/4), out: rate.NewLimiter(rate.Limit(bytes), bytes/4)}
 	key := turn.GenerateAuthKey(callUser, callRealm, password)
 	silent := logging.NewDefaultLoggerFactory()
@@ -137,6 +137,7 @@ type callConn struct {
 	*visitor
 	r        *callRelay
 	wrong    int
+	early    int // bytes before the password
 	channels int
 }
 
@@ -160,6 +161,9 @@ func (r *callRelay) Accept() (net.Conn, error) {
 	}
 }
 
+// earlyMax: a browser needs a few hundred bytes to give the password.
+const earlyMax = 8 << 10
+
 func (c *callConn) Read(b []byte) (int, error) {
 	until := c.began.Add(c.r.set.SignIn)
 	if c.isIn() {
@@ -169,7 +173,14 @@ func (c *callConn) Read(b []byte) (int, error) {
 		}
 	}
 	c.SetReadDeadline(until)
-	return c.Conn.Read(b)
+	n, err := c.Conn.Read(b)
+	if !c.isIn() {
+		// The TURN server keeps what comes until a message is whole, up to 64 KB.
+		if c.early += n; c.early > earlyMax {
+			return 0, errNoRelay
+		}
+	}
+	return n, err
 }
 
 // Write: a browser that reads nothing for ten seconds is gone. A packet cut in the middle would spoil all after it, so

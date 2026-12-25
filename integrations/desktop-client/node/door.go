@@ -16,6 +16,12 @@ import (
 // milliseconds. Without it, programs that come back at once would push the browser out.
 const doorGrace = 500 * time.Millisecond
 
+// doorPlaces: connections at once, for each door, that have not shown the secret yet. Many, because the browser opens
+// connections ahead and because Windows refuses new ones once its own queue is full too. doorKnown: at the helper and the
+// call relay, those that have shown it (at the relay beside its calls); the proxy has no limit for them, the whole Desk
+// comes through it. headMax: what one connection can make the proxy or the helper keep before the secret is looked at.
+const doorPlaces, doorKnown, headMax = 1024, 64, 32 << 10
+
 // door limits the connections that have not shown the secret. When all places are held, a new one takes the place of
 // the oldest, once that has had doorGrace; meanwhile the next ones wait in Windows' own queue. A connection that has shown
 // the secret (letIn) is never closed for another's sake; at most `most` of them are open, 0 for any number.

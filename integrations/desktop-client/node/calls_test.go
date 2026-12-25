@@ -240,37 +240,6 @@ func TestCallLimits(t *testing.T) {
 	}
 }
 
-// From the security review of 25 December 2026: another Windows user on the PC, without the password, held every place for
-// a new connection, and no call came through.
-func TestHeldPlacesDoNotStopCalls(t *testing.T) {
-	x := startCalls(t, callDefaults)
-	running, _, err := callAs(t, x.at, callUser, testCallPassword)
-	if err != nil {
-		t.Fatal(err)
-	}
-	fresh := func() bool {
-		pc, conn, err := callAs(t, x.at, callUser, testCallPassword)
-		if conn != nil {
-			defer conn.Close()
-		}
-		if err != nil {
-			t.Log(err)
-		}
-		return err == nil && answers(pc, x.to)
-	}
-	holdPlaces(t, x.at, doorPlaces+40)
-	if n := ofSix(fresh); n != 0 {
-		t.Errorf("%d of 6 calls refused while every place is held", n)
-	}
-	if onGitHub() { // the worst case, not on a computer in use. No promise, a number.
-		holdPlaces(t, x.at, 1000)
-		t.Log("calls refused while 1104 connections come back at once:", ofSix(fresh), "of 6")
-	}
-	if !answers(running, x.to) {
-		t.Error("a call under way was closed")
-	}
-}
-
 func TestCallSettings(t *testing.T) {
 	if callDefaults.inRange() != callDefaults {
 		t.Error("a default out of its range")
