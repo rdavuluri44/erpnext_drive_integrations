@@ -1,6 +1,5 @@
 // What the engine asks us: where a page may go, which keys it may act on, files, questions for permission.
 #include <algorithm>
-#include <map>
 
 #include "app.h"
 #include "include/cef_client.h"
@@ -27,11 +26,11 @@ class Act : public CefTask {
   IMPLEMENT_REFCOUNTING(Act);
 };
 
-// The engine's own commands that may run, from a key or its menu. Every other one (new window, tab, history, downloads,
+// The engine's own commands that may run, from a key or its menu. Every other one (reload, new window, tab, history, downloads,
 // source, developer tools, save page and the like) does nothing.
 bool MayRun(int id) {
   static constexpr int kAllowed[] = {
-      IDC_BACK, IDC_FORWARD, IDC_RELOAD, IDC_RELOAD_BYPASSING_CACHE, IDC_STOP, IDC_PRINT, IDC_BASIC_PRINT, IDC_CUT, IDC_COPY, IDC_PASTE, IDC_FIND,
+      IDC_BACK, IDC_FORWARD, IDC_STOP, IDC_PRINT, IDC_BASIC_PRINT, IDC_CUT, IDC_COPY, IDC_PASTE, IDC_FIND,
       IDC_FIND_NEXT, IDC_FIND_PREVIOUS, IDC_CLOSE_FIND_OR_STOP, IDC_ZOOM_PLUS, IDC_ZOOM_NORMAL, IDC_ZOOM_MINUS, IDC_CONTENT_CONTEXT_COPY,
       IDC_CONTENT_CONTEXT_CUT, IDC_CONTENT_CONTEXT_PASTE, IDC_CONTENT_CONTEXT_DELETE, IDC_CONTENT_CONTEXT_UNDO, IDC_CONTENT_CONTEXT_REDO,
       IDC_CONTENT_CONTEXT_SELECTALL, IDC_CONTENT_CONTEXT_PASTE_AND_MATCH_STYLE, IDC_CONTENT_CONTEXT_COPYLINKLOCATION, IDC_CONTENT_CONTEXT_COPYIMAGE,
@@ -58,26 +57,11 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefRequestHan
 
   // ---- windows ----
 
-  bool OnBeforePopup(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, int popup_id, const CefString& url, const CefString&, cef_window_open_disposition_t, bool gesture,
-                     const CefPopupFeatures& features, CefWindowInfo& info, CefRefPtr<CefClient>& client, CefBrowserSettings& settings,
-                     CefRefPtr<CefDictionaryValue>& extra, bool*) override {
-    std::string address = url.ToString();
-    if (address.empty()) address = "about:blank";
-    if (view_->role == View::kPage || view_->role == View::kBar || App::Get()->Leaving() || !App::Get()->MayGo({address, false, gesture, false}, "new window")) return true;
-    auto popup = App::Get()->NewPopup(features.widthSet ? features.width : 0, features.heightSet ? features.height : 0);
-    RECT r;
-    GetClientRect(popup->host, &r);
-    info.SetAsChild(popup->host, CefRect(0, 0, r.right, r.bottom));
-    info.runtime_style = CEF_RUNTIME_STYLE_CHROME;
-    info.ex_style = WS_EX_NOACTIVATE;
-    settings.chrome_status_bubble = STATE_DISABLED;
-    client = new Client(popup);
-    extra = App::Get()->PageExtra();   // nothing of the Desk's goes with it
-    popups_[popup_id] = popup;
-    return false;
-  }
-  void OnBeforePopupAborted(CefRefPtr<CefBrowser>, int popup_id) override {
-    if (auto found = popups_.find(popup_id); found != popups_.end()) { auto v = found->second; popups_.erase(found); if (!v->browser) App::Get()->Closed(*v); }
+  // Never one more: where the address goes is decided a step later, outside the engine's own.
+  bool OnBeforePopup(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, int, const CefString& url, const CefString&, cef_window_open_disposition_t, bool gesture,
+                     const CefPopupFeatures&, CefWindowInfo&, CefRefPtr<CefClient>&, CefBrowserSettings&, CefRefPtr<CefDictionaryValue>&, bool*) override {
+    NewWindow(browser, frame, url.ToString(), gesture);
+    return true;
   }
   void OnAfterCreated(CefRefPtr<CefBrowser> browser) override { view_->browser = browser; App::Get()->Created(*view_); }
   void OnBeforeClose(CefRefPtr<CefBrowser>) override { App::Get()->Closed(*view_); }
@@ -87,15 +71,16 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefRequestHan
 
   // ---- where it may go ----
 
-  bool OnBeforeBrowse(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, CefRefPtr<CefRequest> request, bool gesture, bool redirect) override {
+  bool OnBeforeBrowse(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, CefRefPtr<CefRequest> request, bool gesture, bool redirect) override {
     std::string address = request->GetURL().ToString();
-    if (view_->role == View::kPage || view_->role == View::kBar)
-      return address != "about:blank" && !(frame->IsMain() && address.starts_with(std::string(kPagesOrigin) + "/"));
+    if (view_->role != View::kDesk) return address != "about:blank" && !(frame->IsMain() && address.starts_with(std::string(kPagesOrigin) + "/"));
+    int how = request->GetTransitionType();
+    bool step = (how & TT_SOURCE_MASK) == TT_RELOAD || (how & TT_FORWARD_BACK_FLAG);      // the page again, or back to one
+    if (gesture && !redirect && !step && request->GetMethod() == "GET" && App::Get()->LinkTaken(browser, frame, address, request->GetReferrerURL().ToString())) return true;
     return !App::Get()->MayGo({address, !frame->IsMain(), gesture, redirect}, frame->IsMain() ? "page" : "frame");
   }
-  bool OnOpenURLFromTab(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, const CefString& url, cef_window_open_disposition_t, bool gesture) override {
-    std::string address = url.ToString();
-    if (view_->role != View::kPage && view_->role != View::kBar && App::Get()->MayGo({address, false, gesture, false}, "new window")) App::Get()->OpenWindow(address);
+  bool OnOpenURLFromTab(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, const CefString& url, cef_window_open_disposition_t, bool gesture) override {
+    NewWindow(browser, frame, url.ToString(), gesture);
     return true;
   }
   bool GetAuthCredentials(CefRefPtr<CefBrowser>, const CefString&, bool is_proxy, const CefString& host, int port, const CefString& realm,
@@ -127,7 +112,6 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefRequestHan
   void OnLoadStart(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, TransitionType) override {
     App::Get()->GiveCalls(*view_, frame);
     if (frame->IsMain()) App::Get()->Started(*view_);
-    if (frame->IsMain() && frame->GetURL().ToString() != "about:blank") App::Get()->ShowPopup(*view_);
   }
   void OnLoadEnd(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, int status) override { if (frame->IsMain()) App::Get()->Loaded(*view_, status, frame->GetURL().ToString()); }
   void OnLoadError(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, ErrorCode code, const CefString&, const CefString& url) override {
@@ -139,36 +123,27 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefRequestHan
 
   // ---- keys ----
 
+  // The Desk's keys and those that do nothing never come this far (App::TookKey).
   bool OnPreKeyEvent(CefRefPtr<CefBrowser> browser, const CefKeyEvent& e, CefEventHandle message, bool*) override {
     bool held = message && (message->lParam & (1 << 30));
-    if (e.type == KEYEVENT_RAWKEYDOWN && !held && view_->role != View::kPage && view_->role != View::kBar) App::Get()->Act();
+    if (e.type == KEYEVENT_RAWKEYDOWN && !held && view_->role == View::kDesk) App::Get()->Act();
     if (e.type == KEYEVENT_CHAR) return taken_ != 0;
     Key key{e.windows_key_code, bool(e.modifiers & EVENTFLAG_CONTROL_DOWN), bool(e.modifiers & EVENTFLAG_ALT_DOWN), bool(e.modifiers & EVENTFLAG_SHIFT_DOWN)};
     if (e.type == KEYEVENT_KEYUP) {
-      if (key.code == VK_CONTROL || key.code == VK_LCONTROL || key.code == VK_RCONTROL) App::Get()->Do(*view_, KeyAction::kDesk, {VK_CONTROL}, false);
-      if (key.code != taken_) return false;
-      taken_ = 0;
-      return release_;
+      if (key.code == taken_) taken_ = 0;
+      return false;
     }
-    auto action = Route(key);
-    if (action == KeyAction::kDesk && view_->role != View::kDesk) action = KeyAction::kPageOnly;
-    taken_ = action == KeyAction::kDefault ? 0 : key.code;
+    taken_ = Route(key) == KeyAction::kPageOnly ? key.code : 0;
     if (!taken_) return false;
-    release_ = action != KeyAction::kPageOnly;
-    if (release_) {
-      auto view = view_;
-      OnWindowThread([view, action, key] { if (App::Get()) App::Get()->Do(*view, action, key, true); });
-    } else {
-      // Given to the page through the engine's own developer interface, inside this program: the engine never acts on it.
-      auto names = NamesOf(key);
-      auto p = CefDictionaryValue::Create();
-      p->SetString("type", "rawKeyDown");
-      p->SetInt("modifiers", (key.alt ? 1 : 0) | (key.ctrl ? 2 : 0) | (key.shift ? 8 : 0));
-      p->SetInt("windowsVirtualKeyCode", key.code);
-      p->SetString("key", names.key);
-      p->SetString("code", names.code);
-      browser->GetHost()->ExecuteDevToolsMethod(0, "Input.dispatchKeyEvent", p);
-    }
+    // Given to the page through the engine's own developer interface, inside this program: the engine never acts on it.
+    auto names = NamesOf(key);
+    auto p = CefDictionaryValue::Create();
+    p->SetString("type", "rawKeyDown");
+    p->SetInt("modifiers", (key.alt ? 1 : 0) | (key.ctrl ? 2 : 0) | (key.shift ? 8 : 0));
+    p->SetInt("windowsVirtualKeyCode", key.code);
+    p->SetString("key", names.key);
+    p->SetString("code", names.code);
+    browser->GetHost()->ExecuteDevToolsMethod(0, "Input.dispatchKeyEvent", p);
     return true;
   }
   bool OnChromeCommand(CefRefPtr<CefBrowser>, int id, cef_window_open_disposition_t) override { return !MayRun(id); }
@@ -188,10 +163,14 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefRequestHan
   // ---- files ----
 
   bool CanDownload(CefRefPtr<CefBrowser>, const CefString& url, const CefString&) override { return MayKeep(url.ToString()); }
-  bool OnBeforeDownload(CefRefPtr<CefBrowser> browser, CefRefPtr<CefDownloadItem> item, const CefString& name, CefRefPtr<CefBeforeDownloadCallback> callback) override {
-    // Again, for where a server sent it on to. Without an answer the engine gives the file up.
+  bool OnBeforeDownload(CefRefPtr<CefBrowser>, CefRefPtr<CefDownloadItem> item, const CefString& name, CefRefPtr<CefBeforeDownloadCallback> callback) override {
+    // Without an answer the engine gives the file up.
+    if (App::Get()->WasNewWindow(item->GetOriginalUrl().ToString()) && !IsFile(item->GetMimeType().ToString(), item->GetContentDisposition().ToString())) {
+      Log("window: a page the Desk has no place for");
+      return true;
+    }
+    // Again, for where a server sent it on to.
     if (MayKeep(item->GetURL().ToString())) callback->Continue(App::Get()->DownloadPlace(name.ToWString()), false);
-    if (view_->role == View::kPopup && !view_->shown) browser->GetHost()->CloseBrowser(true);
     return true;
   }
   void OnDownloadUpdated(CefRefPtr<CefBrowser>, CefRefPtr<CefDownloadItem> item, CefRefPtr<CefDownloadItemCallback>) override {
@@ -236,7 +215,7 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefRequestHan
     }
     if (from != PID_RENDERER || message->GetName() != "wc") return false;
     auto address = ParseAddress(frame->GetURL().ToString());
-    std::string place = view_->role == View::kDesk ? App::Get()->config().DeskOrigin() : view_->role == View::kPopup ? "" : kPagesOrigin;
+    std::string place = view_->role == View::kDesk ? App::Get()->config().DeskOrigin() : kPagesOrigin;
     auto args = message->GetArgumentList();
     if (!frame->IsValid() || !frame->IsMain() || place.empty() || !address || address->Origin() != place || args->GetSize() != 2 ||
         args->GetType(0) != VTYPE_STRING || args->GetType(1) != VTYPE_STRING) {
@@ -248,6 +227,10 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefRequestHan
   }
 
  private:
+  void NewWindow(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, const std::string& address, bool click) {
+    if (view_->role == View::kDesk) OnWindowThread([=] { if (App::Get()) App::Get()->NewWindow(browser, frame, address, click); });
+  }
+
   static bool MayKeep(const std::string& address) {
     if (MayDownload(App::Get()->config(), address)) return true;
     Log("download: blocked, " + Kind(App::Get()->config(), address));
@@ -256,10 +239,8 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefRequestHan
   }
 
   std::shared_ptr<View> view_;
-  std::map<int, std::shared_ptr<View>> popups_;
   std::set<uint32_t> ended_;
-  int taken_ = 0;        // the key we took: its character and, for our own keys, its release are not the page's either
-  bool release_ = false;
+  int taken_ = 0;        // the key we gave the page ourselves: its character is not the page's
   IMPLEMENT_REFCOUNTING(Client);
 };
 
@@ -336,12 +317,8 @@ void SetPreferences(const Config& config) {
     context->SetContentSetting("", "", type, CEF_CONTENT_SETTING_VALUE_BLOCK);
   if (auto desk = config.DeskOrigin(); !desk.empty())
     context->SetContentSetting(desk, desk, CEF_CONTENT_SETTING_TYPE_LOOPBACK_NETWORK, CEF_CONTENT_SETTING_VALUE_ALLOW);
-  // For a frame the engine looks these up under the page around it, so they count only for a Chat window of its own. In the
-  // Desk the camera and the microphone are given by OnRequestMediaAccessPermission, which knows the frame that asks; the
-  // Desk itself stays blocked here too.
-  if (auto& chat = config.chat_site; !chat.empty())
-    for (auto type : {CEF_CONTENT_SETTING_TYPE_MEDIASTREAM_MIC, CEF_CONTENT_SETTING_TYPE_MEDIASTREAM_CAMERA, CEF_CONTENT_SETTING_TYPE_LOOPBACK_NETWORK})
-      context->SetContentSetting(chat, chat, type, CEF_CONTENT_SETTING_VALUE_ALLOW);
+  // Nothing for Chat here: for a frame the engine looks these up under the page around it. OnRequestMediaAccessPermission
+  // gives the camera and the microphone; it knows the frame that asks.
 }
 
 void SetProxyScript(const std::string& script_address) {

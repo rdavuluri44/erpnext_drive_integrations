@@ -47,12 +47,13 @@ def start_phones(product=None, reason=None, add=None, remove=None):
     return service.start_phones(product, reason, add, remove)
 
 
-@frappe.whitelist(allow_guest=True, methods=['GET'])
+@frappe.whitelist(methods=['GET'])
 def published(product=None):
-    """One product's update list as its computers read it, for the server that offers the updates; 404 while there is none. Public, as the
-    updates are: a paused PC is not on the private network. It holds the approver's sign-in name and reason."""
+    """The administrator's computer: one product's update list as its computers read it; 404 while there is none. No guest call:
+    it names the approver. The update server gets it from `service.write_published`."""
+    require_user()
+    data = service.for_administrator(product)
     from werkzeug.wrappers import Response
-    data = service.published(product)
     response = Response(data or 'Not found\n', status=200 if data else 404,
                         mimetype='application/octet-stream' if data else 'text/plain')
     response.headers['Cache-Control'] = 'no-store'

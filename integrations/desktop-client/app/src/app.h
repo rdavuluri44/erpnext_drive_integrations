@@ -19,20 +19,18 @@ namespace wc {
 
 inline constexpr UINT kTrayMessage = WM_APP + 1, kShowMessage = WM_APP + 2;
 
-// One page area: the Desk, our own page over it, the support bar, or a window a page opened.
+// One page area: the Desk, our own page over it, or a bar.
 struct View {
-  enum Role { kDesk, kPage, kBar, kPopup } role = kDesk;
+  enum Role { kDesk, kPage, kBar } role = kDesk;
   HWND host = nullptr;
   CefRefPtr<CefBrowser> browser;
   std::string page;        // kPage and kBar: which of our pages
   std::string state;       // kPage and kBar: what wcPage.state() gives, as JSON
   bool ready = false;      // the page has asked for its state
-  bool shown = false;      // kPopup
   bool above = false;      // a window of its own that stays above all of ours: the bar while support is viewing
   bool asked = false;      // the engine is making it
   std::string next;        // where to go once it is made
   std::set<std::string> chats;      // the frames that ever showed Chat
-  bool doomed = false;     // kPopup: it was there at a sign-out
 };
 
 // Where a try to install while paused is kept.
@@ -60,15 +58,17 @@ class App {
   void PageProcessEnded(View& view);
   void Started(View& view);   // another page took the place of the one before
   void Said(View& view, const std::string& name, const std::string& args);
-  // A key the view must not act on; false: not ours.
-  void Do(View& view, KeyAction action, const Key& key, bool down);
   // Where a view may go. Opens the person's own browser when that is the answer. True: the view may load it.
   bool MayGo(const Move& move, const char* what);
   void Act() { outside_.Act(); }     // a click or a key in a page
-  std::shared_ptr<View> NewPopup(int width, int height);
-  void ShowPopup(View& view);
+  // There is one window. A page's new one, or a link that would take the Desk's place, goes where it belongs: into the
+  // running Desk, to the person's own browser, or to Downloads. `frame`: the page that asked.
+  void NewWindow(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, const std::string& address, bool click);
+  // Whether a page's step by the person's click is a link of that kind; it is dealt with then.
+  bool LinkTaken(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, const std::string& address, const std::string& source);
+  // A download that NewWindow began, by its address; asked once.
+  bool WasNewWindow(const std::string& address) { return new_windows_.erase(address) > 0; }
   bool MayTakeKeyboard(View& view, bool by_itself);
-  void OpenWindow(const std::string& address);
   std::wstring DownloadPlace(const std::wstring& suggested);
   void DownloadEnded(const std::wstring& file, bool complete);
   void DownloadBlocked();
@@ -77,10 +77,8 @@ class App {
 
   // The way to the call server, to a frame that shows a page of chat_site now; every other frame gets nothing.
   void GiveCalls(View& view, CefRefPtr<CefFrame> frame);
-  // What the page's process is told about a page area that is not the Desk's or ours.
-  CefRefPtr<CefDictionaryValue> PageExtra() const;
   // A page may not stay because it asks to: a stop for security, or Chat after a sign-out.
-  bool Leaving() const { return Stopped() || GetTickCount64() < chats_end_; }
+  bool Leaving() const { return ending_ || Stopped() || GetTickCount64() < chats_end_; }
   // This version may not show the Desk: paused, or too old.
   bool Stopped() const { return paused_ || too_old_; }
 
@@ -92,6 +90,10 @@ class App {
  private:
   static LRESULT CALLBACK MainProc(HWND, UINT, WPARAM, LPARAM);
   static LRESULT CALLBACK ViewProc(HWND, UINT, WPARAM, LPARAM);
+  static LRESULT CALLBACK OtherProc(HWND, UINT, WPARAM, LPARAM, UINT_PTR, DWORD_PTR);
+  // The keys that no page gets, before the engine sees them: its print window and its picker have no other place for that.
+  // `ours`: one of our page areas, so the Desk may have its keys.
+  bool TookKey(HWND window, UINT message, WPARAM w, LPARAM l, bool ours);
   LRESULT OnMain(UINT message, WPARAM w, LPARAM l);
   void MakeWindow(bool put_away);
   void FitMonitor(HMONITOR monitor);
@@ -112,24 +114,23 @@ class App {
   std::string PageNow(Json& state);
   void ShowPage(std::shared_ptr<View>& slot, View::Role role, const std::string& page, const Json& state, bool above = false);
   void HidePage(std::shared_ptr<View>& slot);
+  void DeskKey(const Key& key);
   bool DeskInFront() const;
+  bool DeskRuns() const;      // the person is signed in and at work in it
   bool InFront() const;
   void KeepBarAbove();
   void QuestionShown();
   void Act(const std::string& action, const std::string& id);
   void SignedOut();
   void EndChats();
-  void ClosePopups();
   std::vector<CefRefPtr<CefFrame>> ChatFrames();
   void ChatsEnded(bool sure_not, int turn);
   void TellDesk(const std::string& name, const Json& value);
   void Tell(View& view, const std::string& name, const std::string& json);
-  void RunOnDesk(const std::string& script);
 
   void StartNode();
   void NodeSaid(const NodeSays& says);
   void UseProxy(int port, const std::string& password);
-  void WatchCtrl();
   void Tick();
   void ReadUpdateFiles();
   void ApplyWhilePaused();
@@ -150,7 +151,8 @@ class App {
   bool away_ = false, tray_ = false;
 
   std::shared_ptr<View> desk_, page_, bar_, note_;
-  std::vector<std::shared_ptr<View>> popups_, all_;
+  std::vector<std::shared_ptr<View>> all_;
+  std::set<std::string> new_windows_;
 
   std::unique_ptr<Node> node_;
   std::mutex proxy_lock_;
@@ -187,9 +189,10 @@ class App {
   bool too_old_ = false, paused_ = false;
   PauseWait pause_wait_;
   bool pause_waits_ = false, for_pause_ = false;      // for unsaved work; the question about it is because of the pause
+  time_t pause_at_ = 0;                               // when it comes all the same
   bool asking_ = false, then_update_ = false, ending_ = false;
   uint64_t end_by_ = 0;
-  bool ctrl_tab_ = false;
+  WPARAM taken_ = 0;      // the key of ours that is down
   std::set<std::wstring> given_;
   // The strip about the last download: how long it still stays, what became of it, and the file while it can be opened.
   int note_left_ = 0;

@@ -55,8 +55,9 @@
 
   function show(state) {
     if (!state || typeof state !== 'object') state = {};
-    const names = Array.isArray(state.app) ? state.app.map((a) => text(a, 60)).filter(Boolean).join(', ') : text(state.app, 120);
-    const values = {code: text(state.code, 80), app: names, name: text(state.name, 80), product: text(state.product, 60)};
+    const names = Array.isArray(state.items) ? state.items.map((a) => text(a, 60)).filter(Boolean).join(', ') : '';
+    const until = text(state.until, 5);
+    const values = {code: until ? 'pause' : text(state.code, 80), app: names, name: text(state.name, 80), product: text(state.product, 60), until};
     for (const e of all('[data-value]')) e.textContent = values[e.dataset.value];
     // data-when: the state's codes this part belongs to; "-" is every other code
     const codes = [...all('[data-when]')].flatMap((e) => e.dataset.when.split(' '));

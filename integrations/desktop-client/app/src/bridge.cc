@@ -5,6 +5,7 @@
 #include <map>
 #include <vector>
 
+#include "core/core.h"
 #include "include/cef_v8.h"
 
 namespace wc {
@@ -18,29 +19,32 @@ const listeners = create(null), last = create(null);
 const say = (name, ...args) => { send(name, stringify(args)); };
 const run = (fn, value) => { try { fn(value); } catch (_) {} };
 const later = (fn, value) => { P.resolve().then(() => run(fn, value)); };
-const names = role === 'desk' ? ['helper', 'open', 'visible', 'update'] : ['state'];
+const names = role === 'desk' ? ['helper', 'open', 'visible', 'update', 'key', 'open-link'] : ['state'], waits = (name) => name === 'open' || name === 'open-link';
 function fire(name, value) { const all = listeners[name] || []; for (const fn of [...all]) run(fn, value); return all.length; }
 function on(name, fn) {
   if (!names.includes(name) || typeof fn !== 'function') return;
   (listeners[name] || (listeners[name] = [])).push(fn);
-  if (name in last) { later(fn, last[name]); if (name === 'open') delete last[name]; }
+  if (name in last) { later(fn, last[name]); if (waits(name)) delete last[name]; }
 }
 let api, take;
 if (role === 'desk') {
-  let helper = null;
+  let helper = null, locks = [];
   take = (name, value) => {
     if (name === 'helper') { helper = value ? freeze(value) : null; value = undefined; }
     if (name === 'update') last.update = value;
-    if (!fire(name, value) && name === 'open') last.open = value;
+    if (name === 'key' && !document.hasFocus()) return;      // the engine's own print window or picker has the keyboard
+    if (name === 'locked') { const done = locks.shift(); if (done) done(freeze(value)); return; }
+    if (!fire(name, value) && waits(name)) last[name] = value;
   };
   api = {
-    version, on,
+    version, on, can: freeze(['lock', 'keys-1225']),
     helper: () => helper,
     notify: (kind, count) => say('notify', kind, count),
     unsaved: (list) => say('unsaved', isArray(list) ? list : []),
     keepOffline: (inbox, tasks) => say('keepOffline', inbox || [], tasks || []),
     signedOut: () => say('signedOut'),
     restartForUpdate: () => say('restartForUpdate'),
+    lock: () => new P((done) => { locks.push(done); say('lock'); }),
   };
 } else {
   let state = null, waiting = [];
@@ -52,23 +56,88 @@ say('hello');
 return (name, json) => take(name, parse(json));
 }))js";
 
-// In every frame of chat_site, before any script of the page: the way to the call server that the node on this PC opens is
-// put first in the page's own list. ask() => take(port, password). The list may come after the connection (LiveKit gives its
+// In every frame: one window, so no video in a small window of its own. The engine has no switch for it.
+constexpr char kNoVideoWindow[] = R"js((function() {
+delete HTMLVideoElement.prototype.requestPictureInPicture;
+Object.defineProperty(Document.prototype, 'pictureInPictureEnabled', {value: false, enumerable: true});
+})())js";
+
+// In every frame, before any script of the page: a click on a link that opens in the running Desk instead goes there as a new
+// window's address would. The app would take the same link when it starts to load, but only after the engine has asked the
+// person whether to leave the work that is not saved. taken(address, whether it would take the Desk's place)
+constexpr char kLinkScript[] = R"js((function(taken) {
+'use strict';
+const {apply} = Reflect, open = window.open, top = window === window.top, app = !top && window.parent === window.top;
+addEventListener('click', (e) => {
+  if (e.defaultPrevented || !e.isTrusted || e.button || e.ctrlKey || e.shiftKey || e.altKey || e.metaKey) return;
+  const a = e.composedPath().find((n) => n instanceof HTMLAnchorElement || n instanceof HTMLAreaElement);
+  if (!a || !a.href || a.hasAttribute('download')) return;
+  const base = document.querySelector('base[target]'), target = String(a.target || base && base.target || '_self').toLowerCase();
+  const whole = target === '_top' || (target === '_parent' ? top || app : target === '_self' && top), to = String(a.href);
+  if (!whole && !(app && target === '_self')) return;
+  if (top && to.includes('#') && to.split('#')[0] === location.href.split('#')[0]) return;      // a place in this page
+  if (!taken(to, whole)) return;
+  e.preventDefault();
+  apply(open, window, [to, '_blank']);
+});
+}))js";
+
+// In every frame of the Desk's own origin, before any script of the page. There is one window, so the business system's
+// "new window to print from" is a frame nobody sees, and the engine's print view shows what is in it. What the app opens
+// elsewhere (a link in the Desk, a file) gives such a page something in the window's place, or it would ask for pop-ups.
+constexpr char kWindowScript[] = R"js((function() {
+'use strict';
+const open = window.open, {apply} = Reflect, {create, freeze} = Object, PRINT = /^\/printview(?=[?#]|$)/;
+let sheet = null;
+const drop = () => { if (sheet) sheet.remove(); sheet = null; };
+function paper(to) {
+  drop();
+  const frame = sheet = document.createElement('iframe');
+  frame.setAttribute('aria-hidden', 'true');
+  frame.tabIndex = -1;
+  frame.style.cssText = 'position:fixed;left:-20000px;top:0;width:1100px;height:800px;border:0;visibility:hidden';
+  (document.body || document.documentElement).append(frame);
+  const w = frame.contentWindow;
+  let printed = /[?&]trigger_print=1/.test(to);      // that page prints itself
+  if (!to) { const print = w.print; w.print = () => { printed = true; apply(print, w, []); }; }
+  frame.addEventListener('load', () => {
+    let at = '';
+    try { at = w.location.href; } catch (_) { return; }
+    // The page sent its new window on. One that is written into has the address of the page that writes.
+    if (!to && at !== 'about:blank' && at.split('#')[0] !== self.location.href.split('#')[0]) { drop(); window.open(at); return; }
+    if (!w.document.body || !w.document.body.childNodes.length) return;
+    setTimeout(() => { if (sheet === frame && !printed) w.print(); }, 500);      // its pictures and letters
+  });
+  if (to) frame.src = to;
+  return w;
+}
+window.open = {open(url, name, ...more) {
+  const to = url === undefined || url === null ? '' : String(url);
+  const there = name && (/^_(self|parent|top)$/i.test(name) || [...document.querySelectorAll('iframe')].some((f) => f.name === name));
+  if (!there) {
+    if (to === '' || to === 'about:blank') return paper('');
+    try { const u = new URL(to, document.baseURI); if (u.origin === self.origin && PRINT.test(u.pathname)) return paper(u.href); } catch (_) {}
+  }
+  const made = apply(open, window, [to, name, ...more]);
+  return made || freeze({closed: false, close() {}, focus() {}, blur() {}, postMessage() {}, location: create(null), document: null});
+}}.open;
+}))js";
+
+// In every frame of chat_site, before any script of the page: calls go over the private network only, so the way to the call
+// server that the node on this PC opens takes the place of the page's own list. ask() => take(port, password). The list may come after the connection (LiveKit gives its
 // own later), and our way may change when the node starts again: then what is open gets the new one.
 constexpr char kCallScript[] = R"js((function(ask) {
 'use strict';
 const Real = window.RTCPeerConnection;
 if (!Real) return null;
-const {apply, construct, defineProperty, getOwnPropertyDescriptor} = Reflect, {create, freeze} = Object, {from} = Array, Ref = WeakRef;
-const proto = Real.prototype, set = proto.setConfiguration, get = proto.getConfiguration, mark = 'turn:127.0.0.1:';
+const {apply, construct, defineProperty, getOwnPropertyDescriptor} = Reflect, {create, freeze} = Object, Ref = WeakRef;
+const proto = Real.prototype, set = proto.setConfiguration, get = proto.getConfiguration;
 const state = getOwnPropertyDescriptor(proto, 'signalingState').get;
 let ours = null, open = [];
-const isOurs = (s) => { const u = s && s.urls; return (typeof u === 'string' ? [u] : from(u || [])).some((x) => String(x).startsWith(mark)); };
 const add = (c) => {
   if (c === undefined || c === null) c = {};
   if (typeof c !== 'object' && typeof c !== 'function') return c;      // the engine says what is wrong with it
-  const theirs = c.iceServers, list = theirs === undefined ? [] : from(theirs).filter((s) => !isOurs(s));
-  return create(c, {iceServers: {value: ours ? [ours, ...list] : list, enumerable: true}});
+  return create(c, {iceServers: {value: ours ? [ours] : [], enumerable: true}});
 };
 defineProperty(proto, 'setConfiguration', {value: function setConfiguration(configuration) { return apply(set, this, [add(configuration)]); },
   enumerable: true, writable: true, configurable: true});
@@ -83,7 +152,7 @@ for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection'])
   if (window[name]) defineProperty(window, name, {value: Ours, enumerable: false, writable: true, configurable: true});
 ask();
 return (port, password) => {
-  ours = port ? freeze({urls: mark + port + '?transport=tcp', username: 'wc', credential: password}) : null;
+  ours = port ? freeze({urls: 'turn:127.0.0.1:' + port + '?transport=tcp', username: 'wc', credential: password}) : null;
   if (!ours) return;
   for (const r of open) {
     const c = r.deref();
@@ -103,6 +172,22 @@ class AskCalls : public CefV8Handler {
  private:
   CefRefPtr<CefFrame> frame_;
   IMPLEMENT_REFCOUNTING(AskCalls);
+};
+
+// Only which links to hand over; the browser process decides again what happens to them.
+class Taken : public CefV8Handler {
+ public:
+  Taken(CefRefPtr<CefFrame> frame, const Config& config) : frame_(frame), config_(config) {}
+  bool Execute(const CefString&, CefRefPtr<CefV8Value>, const CefV8ValueList& args, CefRefPtr<CefV8Value>& answer, CefString&) override {
+    bool good = args.size() == 2 && args[0]->IsString() && args[1]->IsBool() && frame_->IsValid();
+    answer = CefV8Value::CreateBool(good && TakenLink(config_, args[0]->GetStringValue().ToString(), args[1]->GetBoolValue() ? std::nullopt : std::optional(frame_->GetURL().ToString())));
+    return true;
+  }
+
+ private:
+  CefRefPtr<CefFrame> frame_;
+  Config config_;
+  IMPLEMENT_REFCOUNTING(Taken);
 };
 
 class Send : public CefV8Handler {
@@ -131,6 +216,13 @@ class PageSide : public CefApp, public CefRenderProcessHandler {
   void OnBrowserCreated(CefRefPtr<CefBrowser> browser, CefRefPtr<CefDictionaryValue> extra) override {
     // It may come again for the same number, after its page has opened: what is open stays.
     if (extra && extra->HasKey("chat")) chat_ = extra->GetString("chat");
+    if (extra && extra->HasKey("desk")) {
+      links_.desk = extra->GetString("desk").ToString();
+      links_.sign_in_site = extra->GetString("sign_in").ToString();
+      links_.sites.clear();
+      auto sites = extra->GetList("sites");
+      for (size_t i = 0; sites && i < sites->GetSize(); i++) links_.sites.push_back(sites->GetString(i).ToString());
+    }
     if (!extra || !extra->HasKey("role")) return;
     auto& page = pages_[browser->GetIdentifier()];
     page.role = extra->GetString("role");
@@ -141,6 +233,7 @@ class PageSide : public CefApp, public CefRenderProcessHandler {
 
   void OnContextCreated(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, CefRefPtr<CefV8Context> context) override {
     if (!chat_.empty()) Calls(browser, frame, context);
+    if (!links_.desk.empty()) Windows(frame, context);
     auto found = pages_.find(browser->GetIdentifier());
     if (found == pages_.end() || !frame->IsMain()) return;
     auto& page = found->second;
@@ -182,6 +275,14 @@ class PageSide : public CefApp, public CefRenderProcessHandler {
   }
 
  private:
+  void Windows(CefRefPtr<CefFrame> frame, CefRefPtr<CefV8Context> context) {
+    CefRefPtr<CefV8Value> value;
+    CefRefPtr<CefV8Exception> error;
+    context->Eval(kNoVideoWindow, "", 0, value, error);
+    if (context->Eval(kLinkScript, "", 0, value, error) && value->IsFunction()) value->ExecuteFunction(nullptr, {CefV8Value::CreateFunction("taken", new Taken(frame, links_))});
+    if (!context->Eval("self.origin", "", 0, value, error) || !value->IsString() || value->GetStringValue().ToString() != links_.DeskOrigin()) return;
+    if (context->Eval(kWindowScript, "", 0, value, error) && value->IsFunction()) value->ExecuteFunction(nullptr, {});
+  }
   void Calls(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, CefRefPtr<CefV8Context> context) {
     CefRefPtr<CefV8Value> value;
     CefRefPtr<CefV8Exception> error;
@@ -199,6 +300,7 @@ class PageSide : public CefApp, public CefRenderProcessHandler {
   std::map<int, Page> pages_;
   std::vector<Call> calls_;
   CefString chat_;
+  Config links_;      // only the addresses that decide about links
   IMPLEMENT_REFCOUNTING(PageSide);
 };
 
