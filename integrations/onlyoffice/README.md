@@ -90,8 +90,8 @@ Editor (this module, `editor-wopi.ejs`):
 - **Open another file (P275, owner, 16 December 2026):** Drive's ⋮ → Open shows Drive's file list over the
   editor at about 75% of the screen; Esc closes it like Cancel; its left pane lists the person's ten files changed
   recently (Drive's `workspace.js`, register DRIVE-1).
-- **Sheet keys (P275, 20 December 2026):** Alt+PageUp / Alt+PageDown are ONLYOFFICE's own previous and next sheet
-  again; Alt+↑ / Alt+↓ stay ONLYOFFICE's own (drop-down lists, pick from list, filter); the "Visible cells" plugin
+- **Sheet keys (P275; P198, 25 December 2026):** Ctrl+PageUp / Ctrl+PageDown and Alt+PageUp / Alt+PageDown are the
+  editor's own, with no job from us; Alt+↑ / Alt+↓ stay ONLYOFFICE's own (drop-down lists, pick from list, filter); the "Visible cells" plugin
   (`scripts/sheetkeys.js`) only keeps ONLYOFFICE's key tips away after them and no longer takes Alt+Home / Alt+End or
   posts file-tab messages. After Alt+; the selected cells turn purple, and green once a command is given on them, until the next
   click or key (23 December 2026; it replaced the note "N visible rows selected"). Guide
@@ -119,11 +119,14 @@ and within seconds of closing (`deployment/config/onlyoffice-local-production-li
 
 The start page always tells Drive when the document's changes are saving and when they are saved
 (`{source: 'cloud-editor-ui', type: 'saving', value}`), from ONLYOFFICE's `onDocumentStateChange`. The Desk closes
-a file from its tab row only once its changes are saved ("Saving… the file closes when it's saved."). Alt+PageUp / Alt+PageDown
-are sent to the Desk (`window.top`) as `{source: 'cloud-editor-keys', type: 'file-tab', step: -1 | 1}`: in the
-other editors by the start page (`cloudFileTabKeys`); in spreadsheets the add-on no longer sends them (P275, 20 December
-2026: Alt+PageUp / Alt+PageDown are ONLYOFFICE's sheet keys again; the file tabs move to Ctrl+PageUp / Ctrl+PageDown,
-P277). See `docs/guides/desk-portal.md`, "Files open at once".
+a file from its tab row only once its changes are saved ("Saving… the file closes when it's saved."). 
+
+**The Desk's keys (P198, 25 December 2026):** on a thin client and in the Windows client the start page
+(`cloudFileTabKeys`) takes Ctrl + the key above Tab, Ctrl+Tab, Alt+Space and Alt+Home in every editor and hands them to the
+Desk (`window.top`, `{source: 'cloud-desk-keys', type: 'key', key}`); F5, the other reload keys and Ctrl+N do nothing there (Ctrl+R, "align
+right" in a text document, too). Ctrl+PageUp / Ctrl+PageDown are the editor's own again (previous / next sheet), and
+Alt+PageUp / Alt+PageDown have no job from us. In a plain browser every key is left alone.
+See `docs/guides/desk-portal.md`, "Files open at once".
 
 ## Contents
 

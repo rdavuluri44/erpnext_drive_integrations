@@ -51,12 +51,20 @@
   // Logout row and answers the Desk's two questions. It grants nothing: the Desk ends the session.
   if (window.self !== window.top) {
     const DESK = 'https://erp.example.com';
-    // P277 (owner, 20 December 2026), P198 (24 December 2026: Ctrl+Tab replaces Alt+Tab, the same keys as the Windows
-    // client): Ctrl+Tab and the release of Ctrl go to the Desk's application switcher (thin clients;
-    // on a PC the browser keeps Ctrl+Tab and the Desk ignores these). Alt+Tab is no longer taken.
-    const toDesk = extra => { try { window.top.postMessage(Object.assign({ source: 'cloud-desk-keys', type: 'app-switch' }, extra), DESK); } catch (_) {} };
-    addEventListener('keydown', e => { if (e.key === 'Tab' && e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey) { e.preventDefault(); e.stopImmediatePropagation(); toDesk({ key: 'ctrl-tab' }); } }, true);
-    addEventListener('keyup', e => { if (e.key === 'Control') toDesk({ key: 'ctrl-up' }); }, true);
+    // P198 (25 December 2026, replaces Ctrl+Tab as the application switcher of P277): the Desk's keys, also with the
+    // focus in this page: they and the release of Ctrl go to the Desk (www/place_holder.html), on a thin client and in
+    // the Windows client, whose Desk carries the mark; in a plain browser nothing is taken.
+    const deskHasKeys = () => { try { return window.top.__cloudDeskKeys === true; } catch (_) { return false; } };
+    /* DESK-KEYS-BEGIN */
+    function deskKey(e){const c=e.ctrlKey,a=e.altKey,s=e.shiftKey,k=e.key||'',code=e.code||'',l=k.length===1&&k<'\u0080'?k.toLowerCase():code.replace(/^Key/,'').toLowerCase();if(e.metaKey)return'';
+    if(k==='F5'||k==='BrowserRefresh')return a?'':'none';
+    if(c&&!a){if(code==='Backquote')return s?'app-previous':'app-next';if(k==='Tab')return s?'tab-previous':'tab-next';if(l==='r'||(l==='n'&&!s))return'none';}
+    if(a&&!c&&!s){if(code==='Space')return'commands';if(k==='Home')return'home';if(k==='F4')return'none';}
+    return'';}
+    /* DESK-KEYS-END */
+    const toDesk = key => { try { window.top.postMessage({ source: 'cloud-desk-keys', type: 'key', key }, DESK); } catch (_) {} };
+    addEventListener('keydown', e => { const k = deskHasKeys() ? deskKey(e) : ''; if (!k) return; e.preventDefault(); e.stopImmediatePropagation(); if (k !== 'none') toDesk(k); }, true);
+    addEventListener('keyup', e => { if (e.key === 'Control' && deskHasKeys()) toDesk('ctrl-up'); }, true);
     const dropLogoutRow = () => {
       const proto = window.frappe?.ui?.Sidebar?.prototype;
       if (!proto?.user_menu_options || proto.user_menu_options.cloudDesk) return !!proto?.user_menu_options;

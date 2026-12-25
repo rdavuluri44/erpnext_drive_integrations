@@ -3,6 +3,14 @@ import { useEffect } from 'react';
 import { useAuthStore } from '@/stores/auth-store';
 import { useThemeStore } from '@/stores/theme-store';
 import { DESK, logoutEpoch, markRemoteCleanup } from '@/lib/cloud-session';
+// The Desk's keys (P198), the same text in every page the Desk shows (tests/test_desk_keys.py).
+/* DESK-KEYS-BEGIN */
+function deskKey(e: KeyboardEvent): string {const c=e.ctrlKey,a=e.altKey,s=e.shiftKey,k=e.key||'',code=e.code||'',l=k.length===1&&k<'\u0080'?k.toLowerCase():code.replace(/^Key/,'').toLowerCase();if(e.metaKey)return'';
+if(k==='F5'||k==='BrowserRefresh')return a?'':'none';
+if(c&&!a){if(code==='Backquote')return s?'app-previous':'app-next';if(k==='Tab')return s?'tab-previous':'tab-next';if(l==='r'||(l==='n'&&!s))return'none';}
+if(a&&!c&&!s){if(code==='Space')return'commands';if(k==='Home')return'home';if(k==='F4')return'none';}
+return'';}
+/* DESK-KEYS-END */
 export function CloudSessionGuard() {
   useEffect(() => {
     const initial = logoutEpoch(); let busy = false;
@@ -16,16 +24,18 @@ export function CloudSessionGuard() {
     window.addEventListener('focus', check); window.addEventListener('pageshow', check);
     return () => { clearInterval(timer); window.removeEventListener('focus', check); window.removeEventListener('pageshow', check); };
   }, []);
-  // P277 (owner, 20 December 2026), P198 (24 December 2026: Ctrl+Tab replaces Alt+Tab): inside the Desk, Ctrl+Tab
-  // and the release of Ctrl go to the Desk's application switcher (thin clients; on a PC the browser
-  // keeps Ctrl+Tab and the Desk ignores these).
+  // P198 (25 December 2026, replaces Ctrl+Tab as the application switcher of P277): the Desk's keys, also
+  // with the focus in this page. They and the release of Ctrl go to the Desk once it said that it has them (a thin
+  // client, the Windows client); in a plain browser nothing is taken.
   useEffect(() => {
     if (window.self === window.top) return;
-    const toDesk = (extra: Record<string, unknown>) => { try { window.top?.postMessage({ source: 'cloud-desk-keys', type: 'app-switch', ...extra }, DESK); } catch { /* no Desk */ } };
-    const down = (e: KeyboardEvent) => { if (e.key === 'Tab' && e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey) { e.preventDefault(); e.stopImmediatePropagation(); toDesk({ key: 'ctrl-tab' }); } };
-    const up = (e: KeyboardEvent) => { if (e.key === 'Control') toDesk({ key: 'ctrl-up' }); };
-    window.addEventListener('keydown', down, true); window.addEventListener('keyup', up, true);
-    return () => { window.removeEventListener('keydown', down, true); window.removeEventListener('keyup', up, true); };
+    let on = false;
+    const toDesk = (key: string) => { try { window.top?.postMessage({ source: 'cloud-desk-keys', type: 'key', key }, DESK); } catch { /* no Desk */ } };
+    const told = (e: MessageEvent) => { if (e.origin === DESK && e.source === window.parent && e.data?.source === 'cloud-desk' && e.data.type === 'keys') on = e.data.on === true; };
+    const down = (e: KeyboardEvent) => { const key = on ? deskKey(e) : ''; if (!key) return; e.preventDefault(); e.stopImmediatePropagation(); if (key !== 'none') toDesk(key); };
+    const up = (e: KeyboardEvent) => { if (on && e.key === 'Control') toDesk('ctrl-up'); };
+    window.addEventListener('message', told); window.addEventListener('keydown', down, true); window.addEventListener('keyup', up, true);
+    return () => { window.removeEventListener('message', told); window.removeEventListener('keydown', down, true); window.removeEventListener('keyup', up, true); };
   }, []);
   // P53: sign-out lives on the Desk. Inside the Desk every sign-out control of this app is hidden and the
   // Desk's two questions are answered; opened on its own, the control becomes the way back to the Desk.

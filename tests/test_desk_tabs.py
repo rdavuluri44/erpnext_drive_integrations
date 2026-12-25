@@ -1,5 +1,5 @@
 """P369 step 1: the Desk's tab row for every application (owner, 22 and 23 December 2026, the agreed screens, tables A,
-B, C and E; 24 December 2026, P198: Ctrl+PageUp / Ctrl+PageDown between tabs).
+B, C and E; 25 December 2026, P198: Ctrl+Tab between tabs).
 
 | Situation | What shows | Choices |
 | Drive in front (PC and thin client) | Tab row: Drive (fixed, first, no ×) · file · file… | Click; × closes |
@@ -8,7 +8,7 @@ B, C and E; 24 December 2026, P198: Ctrl+PageUp / Ctrl+PageDown between tabs).
 | Done | The tab leaves the row; the file opens in a new window of the same browser, without the Desk bar | — |
 | The browser blocked the new window | "The window did not open: the browser blocked it. The file stays here. Allow pop-ups for this site, then try again." | Allow; try again |
 | The thin client | No such button (P276) | — |
-| Admin in front | Admin · Alerts · Devices · Thin clients (only those the person may open), opens on the first | Click; Ctrl+PageUp/PageDown |
+| Admin in front | Admin · Alerts · Devices · Thin clients (only those the person may open), opens on the first | Click; Ctrl+Tab (Shift: back) |
 | A tab of our own pages did not open | "This page did not open. Nothing was changed." and "Try again" | Try again |
 | Badges | Admin icon and Alerts tab: alerts not seen yet; Thin clients: how many wait; 0 or unknown: none; over 99: "99+" | — |
 | Going Home or elsewhere and back | The same tab | — |
@@ -29,6 +29,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PAGE = (ROOT / 'erpnext_drive_integrations/www/place_holder.html').read_text(encoding='utf-8')
 SCRIPT = re.search(r'<script>\{% raw %\}(.*?)\{% endraw %\}</script>', PAGE, re.S).group(1)
 MODEL = SCRIPT[SCRIPT.index('/* P277-MODEL-BEGIN */'):SCRIPT.index('/* P277-MODEL-END */')]
+KEYS = SCRIPT[SCRIPT.index('/* DESK-KEYS-BEGIN */'):SCRIPT.index('/* DESK-KEYS-END */')]
 SHARED = SCRIPT[SCRIPT.index('/* P369 step 1 (owner, 22 and 23 December 2026: "editor tabbed view'):SCRIPT.index('/* Deep links.')]
 BLOCKS = SCRIPT[SCRIPT.index('var fileTabs=null;'):SCRIPT.index('/* P277-SWITCH-BEGIN */')]
 
@@ -78,7 +79,7 @@ const frameFor=id=>{let f=frames.get(id);if(!f){f=new El('iframe');f.name='drive
 const fromHash=()=>({id:'',path:''});
 let BADGES={alerts:3,waiting:0};const CALLS=[];const call=async m=>{CALLS.push(m);if(BADGES===null)throw new Error('down');return BADGES;};
 const TIMERS=[];const setTimeout=(f,ms)=>{TIMERS.push([f,ms]);return TIMERS.length;};const clearTimeout=n=>{if(TIMERS[n-1])TIMERS[n-1][0]=()=>{};};const setInterval=()=>1;
-const thinClient=THIN,ownWindow=false;
+const thinClient=THIN,ownWindow=false,keyClient=true;
 /* the Desk's show(): an application in front */
 const front=id=>{body.className=id?'ph-active':'';for(const[k,f]of frames)f.hidden=k!==id;deskTabs.shown(id);};
 /* what the row shows */
@@ -91,7 +92,7 @@ const drive=(f,d)=>{for(const h of WIN.message||[])h({origin:'https://drive.exam
 const fileFrames=()=>container.children.filter(c=>c.tagName==='IFRAME'&&c.name.startsWith('place-holder-drive-file-'));
 const adminFrames=()=>container.children.filter(c=>c.tagName==='IFRAME'&&c.name.startsWith('place-holder-admin-'));
 const panel=()=>container.children.find(c=>c.className==='ph-tab-fail');
-const key=(k,target)=>{const e={ctrlKey:true,altKey:false,metaKey:false,shiftKey:false,key:k,prevented:0,preventDefault(){this.prevented++;}};for(const f of(target||DOC).keydown||[])f(e);return e.prevented;};
+const key=(back,target)=>{const e={ctrlKey:true,altKey:false,metaKey:false,shiftKey:back,key:'Tab',prevented:0,preventDefault(){this.prevented++;},stopImmediatePropagation(){}};if(target){for(const f of target.keydown||[])f(e);return e.prevented;}deskKeys.press(deskKey(e));return 1;};
 const out={};
 """
 
@@ -102,7 +103,8 @@ const p1=fileFrames()[0];drive(p1,{{type:'file',open:true,path:{json.dumps(A)},a
 def run(scenario, thin=False, tabs=None):
     if tabs is None:
         tabs = []
-    code = ('const TABS=' + json.dumps(tabs) + ',THIN=' + json.dumps(thin) + ';' + STAND_IN + MODEL + SHARED + BLOCKS
+    code = ('const TABS=' + json.dumps(tabs) + ',THIN=' + json.dumps(thin) + ';' + STAND_IN + KEYS + MODEL + SHARED + BLOCKS
+            + '\ndeskKeys.press=name=>deskTabs.step(name==="tab-previous"?-1:1);'
             + '\n(async()=>{' + scenario + '\nconsole.log(JSON.stringify(out));})();')
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / 'probe.js'
@@ -176,15 +178,12 @@ class DriveOnEveryComputer(unittest.TestCase):
         self.assertTrue(out['hidden'])
         self.assertTrue(out['driveMenu'], "Drive's own tab has no such menu")
 
-    def test_ctrl_pageup_pagedown_on_the_desk_and_from_drive(self):
+    def test_ctrl_tab_between_the_tabs(self):
         out = run(FILE_OPEN + f"drive(frames.get('drive')||b,{{type:'open-file',path:{json.dumps(B)}}});"
-                  "out.a=tabs().filter(t=>t.current).map(t=>t.label);out.p=key('PageUp');out.b=tabs().filter(t=>t.current).map(t=>t.label);"
-                  "drive(b,{type:'file-tab',step:1});out.hiddenPage=tabs().filter(t=>t.current).map(t=>t.label);"
-                  "drive(p1,{type:'file-tab',step:1});out.c=tabs().filter(t=>t.current).map(t=>t.label);")
+                  "out.a=tabs().filter(t=>t.current).map(t=>t.label);key(true);out.b=tabs().filter(t=>t.current).map(t=>t.label);"
+                  "key(false);out.c=tabs().filter(t=>t.current).map(t=>t.label);")
         self.assertEqual(out['a'], ['Notes.docx'])
-        self.assertEqual(out['p'], 1)
         self.assertEqual(out['b'], ['Budget 2027.xlsx'])
-        self.assertEqual(out['hiddenPage'], ['Budget 2027.xlsx'], 'keys only from the page shown')
         self.assertEqual(out['c'], ['Notes.docx'])
 
     def test_closing_the_browser_while_a_file_is_saving_asks(self):
@@ -215,19 +214,18 @@ class AdminTabs(unittest.TestCase):
 
     def test_switching_by_click_and_keys_and_coming_back(self):
         out = run("front('admin');tabEl('Devices').children[0].fire('click');out.a=adminFrames().map(f=>[f.src,f.hidden]);"
-                  "out.k=key('PageDown');out.b=tabs().filter(t=>t.current).map(t=>t.label);key('PageDown');"
+                  "key(false);out.b=tabs().filter(t=>t.current).map(t=>t.label);key(false);"
                   "out.c=tabs().filter(t=>t.current).map(t=>t.label);"
                   "front('drive');out.away=adminFrames().every(f=>f.hidden);front('admin');out.back=tabs().filter(t=>t.current).map(t=>t.label);",
                   tabs=ADMIN_TABS)
         self.assertEqual(out['a'], [['/admin-board', True], ['/private-network', False]])
-        self.assertEqual(out['k'], 1)
         self.assertEqual(out['b'], ['Thin clients'])
         self.assertEqual(out['c'], ['Admin'], 'round the end')
         self.assertTrue(out['away'])
         self.assertEqual(out['back'], ['Admin'])
 
     def test_keys_pressed_in_our_own_page_move_the_tabs(self):
-        out = run("front('admin');const f=adminFrames()[0];f.ls.load.forEach(h=>h());out.k=key('PageDown',f.inner);"
+        out = run("front('admin');const f=adminFrames()[0];f.ls.load.forEach(h=>h());out.k=key(false,f.inner);"
                   "out.cur=tabs().filter(t=>t.current).map(t=>t.label);", tabs=ADMIN_TABS)
         self.assertEqual(out['k'], 1)
         self.assertEqual(out['cur'], ['Alerts'])

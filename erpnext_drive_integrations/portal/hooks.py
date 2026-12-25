@@ -16,8 +16,8 @@ on_logout = ["erpnext_drive_integrations.portal.push.on_logout", "erpnext_drive_
 override_whitelisted_methods = {
     "frappe.integrations.oauth2_logins.custom": "erpnext_drive_integrations.portal.sso.callback",
 }
-app_include_js = ['/assets/erpnext_drive_integrations/push-client.js?v=20261106-push2', '/assets/erpnext_drive_integrations/session.js?v=20261225-p198wc']
-web_include_js = ['/assets/erpnext_drive_integrations/push-client.js?v=20261106-push2', '/assets/erpnext_drive_integrations/session.js?v=20261225-p198wc']
+app_include_js = ['/assets/erpnext_drive_integrations/push-client.js?v=20261106-push2', '/assets/erpnext_drive_integrations/session.js?v=20261225-p198keys']
+web_include_js = ['/assets/erpnext_drive_integrations/push-client.js?v=20261106-push2', '/assets/erpnext_drive_integrations/session.js?v=20261225-p198keys']
 
 after_request = ['erpnext_drive_integrations.portal.sso.after_request',
                  'erpnext_drive_integrations.portal.trace.after_request']  # TR-1: the admin's trace

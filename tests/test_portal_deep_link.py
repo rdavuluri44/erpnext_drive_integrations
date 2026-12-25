@@ -45,7 +45,8 @@ class PortalDeepLinkTests(unittest.TestCase):
 
     def test_portal_accepts_only_desk_paths_and_opens_them_in_the_frame(self):
         self.assertIn("pendingOpen.path:app.url", PORTAL)
-        pattern = re.search(r"open&&/(\^.*?\$)/\.test\(open\)", PORTAL).group(1)
+        # one rule for every address (P198, 25 December 2026); its other cases: tests/test_desk_keys.py
+        pattern = re.search(r"function linkRule\(path\)\{.*?!/(\^.*?\$)/\.test\(path\)", PORTAL).group(1)
         rx = re.compile(pattern)
         self.assertTrue(rx.match('/desk/assets/asset?x=1'))
         for good in ['/insights', '/insights/dashboard/x', '/insights?x=1']:

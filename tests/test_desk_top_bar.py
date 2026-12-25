@@ -77,8 +77,8 @@ class TheBar(unittest.TestCase):
         self.assertIn('background:transparent;color:inherit', rule)
         self.assertIn('#ph-top #ph-user::before{content:"";position:absolute;inset:5px;border:1.6px solid currentColor;border-radius:50%}', PAGE)
 
-    def test_its_menu_has_about_font_size_mode_and_sign_out_last(self):
-        self.assertEqual(re.findall(r'<button class="ph-row" id="([a-z-]+)"', MENU), ['ph-about-open', 'ph-signout'])
+    def test_its_menu_has_about_font_size_mode_and_the_ways_out(self):
+        self.assertEqual(re.findall(r'<button class="ph-row" id="([a-z-]+)"', MENU), ['ph-about-open', 'ph-commands-open', 'ph-lock', 'ph-signout', 'ph-switch-off'])
         self.assertEqual(re.findall(r'data-font="([0-9.]+)"', MENU), ['0.9', '1', '1.15'])
         self.assertEqual(re.findall(r'data-theme-choice="([a-z]+)"', MENU), ['light', 'dark', 'auto'])
         self.assertLess(MENU.index('data-theme-choice'), MENU.index('id="ph-signout"'))
@@ -88,7 +88,7 @@ class TheBar(unittest.TestCase):
         # The site's locale region rides along (owner, 22 December 2026; tests/test_site_locale.py).
         self.assertIn("tell(f,'look',Object.assign({font:look.font,theme:look.theme,dark:dark()},REGION?{region:REGION}:{}))", SCRIPT)
         # an application may start listening a moment after its page has loaded (found on the test site)
-        self.assertIn("frame.addEventListener('load',()=>{sendLook(frame);for(const ms of[1500,5000,12000])setTimeout(()=>sendLook(frame),ms);});", SCRIPT)
+        self.assertIn("sendLook(frame);for(const ms of[1500,5000,12000])setTimeout(()=>sendLook(frame),ms);});", SCRIPT)
         self.assertIn("new MutationObserver(hold).observe(document.documentElement,{attributes:true,attributeFilter:['data-bs-theme']})", DMS_DESK)
         for app in (ERP, DRIVE_DESK, DMS_DESK):
             self.assertIn("'look'", app)
@@ -183,8 +183,8 @@ class UniversalSearchAndNotifications(unittest.TestCase):
 class DeepLinks(unittest.TestCase):
     def test_an_address_may_name_an_application_and_a_path_inside_it(self):
         self.assertIn("const fromHash=()=>{const h=location.hash.slice(1),i=h.indexOf(':');", SCRIPT)
-        self.assertIn("else if(first.path&&first.path!=='/'){const href=inside(manifest.get(first.id),first.path);if(href)pendingOpen={id:first.id,path:href};}", SCRIPT)
-        self.assertIn("if(first.id==='open'){open=first.path;first.id='';}", SCRIPT)
+        # one rule for every address, tested in tests/test_desk_keys.py (P198, 25 December 2026)
+        self.assertIn("link=deskLink({path:'/'+location.search+location.hash},apps,location.origin);if(link){first.id=link.id;if(link.href)pendingOpen={id:link.id,path:link.href};}", SCRIPT)
 
 
 

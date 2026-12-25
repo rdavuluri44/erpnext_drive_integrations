@@ -2,7 +2,7 @@
 platforms"). The Desk knows it only by `window.desktopClient` (integrations/desktop-client/CONTRACT.md, section 3).
 
 | Situation | What the Desk does |
-| Tabs and keys | the tab row, the Ctrl+Tab strip and Ctrl+PageUp/PageDown as on a thin client; no "Open in its own window" |
+| Tabs and keys | the tab row, the applications' strip and the keys as on a thin client (tests/test_desk_keys.py); no "Open in its own window" |
 | Left out | calculator, clock, calendar, volume, the Web app, the "Thin client v1.N" line; no call to a thin client's helper |
 | LocalSend | the thin client's screens over `helper()`; received: "The file is in your downloads." |
 | Put away | the counts go on once a minute; `notify(kind, count)`, never a name or an amount; `open` shows the place |
@@ -211,7 +211,7 @@ console.log(JSON.stringify({said:SAID,gone:GONE,asked:ASKED.length,ended:!!windo
         self.assertEqual(self.session(path='/login')['said'], [['signedOut']])
 
 
-def render(apps):
+def render(apps, commands=()):
     """The page as the server renders it: its few template marks, worked out here."""
     kept = []
     page = re.sub(r'\{% raw %\}(.*?)\{% endraw %\}', lambda m: (kept.append(m.group(1)), '\0%d\0' % (len(kept) - 1))[1], PAGE, flags=re.S)
@@ -225,7 +225,7 @@ def render(apps):
         page = inner.sub(lambda m: (m.group(2).split('{% else %}') + [''])[0 if m.group(1) in true else 1], page)
     data = {'portal_apps': apps, '(web_app or {})': {'downloads_check_seconds': 4, 'handover_max_mb': 100},
             '(file_tabs or {})': {'files_open_max': 4}, '(thinclient_sessions or {})': {'user': 'asha@example.net', 'csrf': 'c'},
-            '(locale or {})': {}}
+            '(locale or {})': {}, '(desk_commands or [])': list(commands)}
     page = re.sub(r'\{\{ ([^{}]*(?:\{\}[^{}]*)?) \| tojson \}\}', lambda m: json.dumps(data[m.group(1)]), page)
     page = re.sub(r'\{\{ user_name \| e \}\}', 'Asha Rao', page)
     page = re.sub(r'\{\{.*?\}\}', '', page)
@@ -237,14 +237,17 @@ APPS = [{'id': 'erpnext', 'name': 'ERP', 'url': '/desk/setup/home', 'logo': 'x'}
         {'id': 'drive', 'name': 'Drive', 'url': 'https://drive.example.com/files/spaces/projects', 'logo': 'x'},
         {'id': 'mail', 'name': 'Mail', 'url': 'https://mail.example.com/mail/folder/inbox', 'logo': 'x'},
         {'id': 'chat', 'name': 'Chat', 'url': 'https://chat.example.com/', 'logo': 'x', 'calls': True}]
-# The stand-in for an application's page: ready, its count, its unsaved work, and Ctrl+Tab handed to the Desk.
+# The stand-in for an application's page: ready, its count, its unsaved work, the page it was told to open, and the Desk's
+# keys handed over once the Desk said it has them, with the same text as in the real pages.
+DESK_KEY = SCRIPT[SCRIPT.index('/* DESK-KEYS-BEGIN */'):SCRIPT.index('/* DESK-KEYS-END */')]
 APP_PAGE = """<!doctype html><title>app</title><input id="f"><script>
 const kind=location.hostname.split('.')[0],tell=m=>parent.postMessage(Object.assign({source:'cloud-session'},m),'https://erp.example.com');
 addEventListener('message',e=>{const t=e.data&&e.data.type;if(t==='notifications?'&&kind==='mail')tell({type:'notifications',items:[{title:'3 unread in the inbox',path:'/'}]});
 if(t==='notifications?'&&kind==='chat')tell({type:'notifications',items:[],unread:4});if(t==='unsaved?')tell({type:'unsaved',value:kind==='mail'&&!!window.name.length&&document.title==='dirty'});
 if(t==='signout')tell({type:'logout'});if(t==='localsend')document.title='localsend '+e.data.on;});
-addEventListener('keydown',e=>{if(e.key==='Tab'&&e.ctrlKey){e.preventDefault();top.postMessage({source:'cloud-desk-keys',type:'app-switch',key:'ctrl-tab'},'https://erp.example.com');}},true);
-tell({type:'ready',signedIn:true});</script>"""
+let on=false;const up=key=>top.postMessage({source:'cloud-desk-keys',type:'key',key},'https://erp.example.com');addEventListener('message',e=>{if(e.data&&e.data.type==='keys')on=e.data.on;if(e.data&&e.data.type==='open')window.OPENED=e.data.path;});
+addEventListener('keydown',e=>{const k=on?deskKey(e):'';if(k){e.preventDefault();if(k!=='none')up(k);}},true);addEventListener('keyup',e=>{if(on&&e.key==='Control')up('ctrl-up');},true);
+tell({type:'ready',signedIn:true});""" + DESK_KEY + '</script>'
 HOME = {'ok': True, 'cards': {'approvals': {'count': 2}, 'mail': {'unread': 0, 'lines': []}, 'chat': {'mentions': 0, 'lines': []}},
         'decide': [{'key': 'a', 'kind': 'approval', 'title': 'Leave of a colleague', 'state': 'Open', 'path': '/desk/x'},
                    {'key': 'b', 'kind': 'approval', 'title': 'Example Supplier', 'state': 'Pending', 'path': '/desk/y'}],
@@ -253,7 +256,7 @@ HOME = {'ok': True, 'cards': {'approvals': {'count': 2}, 'mail': {'unread': 0, '
         'inform': [], 'dashboards': [], 'can_team': False, 'offline': {'inbox': ['a'], 'tasks': ['T1']}}
 PROGRAM = """(()=>{if(window.top!==window||location.origin!=='https://erp.example.com')return;window.SAID=[];window.ON={};window.HELPER=null;window.AWAY=false;
 Object.defineProperty(document,'hidden',{get:()=>window.AWAY});
-Object.defineProperty(window,'desktopClient',{value:Object.freeze({version:'v0.1',helper:()=>window.HELPER,notify:(k,n)=>{SAID.push(['notify',k,n]);},
+Object.defineProperty(window,'desktopClient',{value:Object.freeze({version:'v0.1',can:Object.freeze(window.CAN||['lock','keys-1225']),lock:()=>{SAID.push(['lock']);return Promise.resolve({ok:window.LOCKS!==false});},helper:()=>window.HELPER,notify:(k,n)=>{SAID.push(['notify',k,n]);},
 unsaved:n=>{SAID.push(['unsaved',n]);},keepOffline:(i,t)=>{SAID.push(['keep',i,t]);},signedOut:()=>{SAID.push(['signedOut']);window.OUT&&window.OUT();},on:(e,f)=>{ON[e]=f;},restartForUpdate:()=>{SAID.push(['restart']);}})});})();"""
 BROWSER = "Object.defineProperty(document,'hidden',{get:()=>window.AWAY===true});"
 
@@ -272,8 +275,9 @@ class InABrowser(unittest.TestCase):
         cls.browser.close()
         cls.play.stop()
 
-    def desk(self, client=True, query=''):
-        whole = render(APPS)
+    def desk(self, client=True, query='', apps=APPS, commands=(), own=None, first=''):
+        """own: the page of the business system's frame; first: a script before the program's."""
+        whole = render(apps, commands)
         context = self.browser.new_context(viewport={'width': 1280, 'height': 800})
         self.addCleanup(context.close)
         page = context.new_page()
@@ -316,6 +320,8 @@ class InABrowser(unittest.TestCase):
                 return send({'peers': self.peers})
             if 'windows_ticket' in url:
                 return send({'message': {'ok': True, 'ticket': 'v1.x.y'}})
+            if '//127.0.0.1' in url and url.endswith(('/downloads', '/files')):
+                return send([])
             if '//127.0.0.1' in url:
                 return send(self.status if url.endswith('/status') else {})
             if 'desk.counts' in url:
@@ -330,9 +336,11 @@ class InABrowser(unittest.TestCase):
                 return route.fulfill(status=200, content_type='text/html; charset=utf-8', body=whole)
             if '/assets/' in url or url.endswith('.svg'):
                 return route.fulfill(status=404, body='')
+            if own and '//erp.example.com/' in url:
+                return route.fulfill(status=200, content_type='text/html; charset=utf-8', body=own)
             return route.fulfill(status=200, content_type='text/html; charset=utf-8', body=APP_PAGE)
         context.route('**/*', answer)
-        page.add_init_script(PROGRAM if client else BROWSER)
+        page.add_init_script(first + (PROGRAM if client else BROWSER))
         page.set_default_timeout(5000)
         page.goto('https://erp.example.com/place_holder' + query)
         self.run_on(page, 20000)
@@ -565,17 +573,17 @@ class InABrowser(unittest.TestCase):
         card.locator('button').nth(0).click()
         self.assertEqual(len(self.said(page, 'restart')), 1)
 
-    def test_ctrl_tab_from_the_desk_and_from_inside_an_application(self):
+    def test_the_strip_from_the_desk_and_from_inside_an_application(self):
         page = self.desk()
         page.evaluate("ON.open('mail');ON.open('chat')")
-        page.evaluate("dispatchEvent(new Event('x'));document.dispatchEvent(new KeyboardEvent('keydown',{key:'Tab',ctrlKey:true,bubbles:true}))")
+        page.evaluate("dispatchEvent(new Event('x'));document.dispatchEvent(new KeyboardEvent('keydown',{key:'`',code:'Backquote',ctrlKey:true,bubbles:true}))")
         self.run_on(page, 1000)
         self.assertTrue(page.locator('#ph-switcher').is_visible())
         self.assertNotIn('Calculator', page.locator('#ph-switcher').inner_text())
         page.evaluate("document.dispatchEvent(new KeyboardEvent('keyup',{key:'Control',bubbles:true}))")
         self.assertEqual(page.evaluate('location.hash'), '#mail')
         mail = next(f for f in page.frames if 'mail.example' in f.url)
-        mail.evaluate("document.dispatchEvent(new KeyboardEvent('keydown',{key:'Tab',ctrlKey:true,bubbles:true}))")
+        mail.evaluate("document.dispatchEvent(new KeyboardEvent('keydown',{key:'`',code:'Backquote',ctrlKey:true,bubbles:true}))")
         self.run_on(page, 1000)
         self.assertTrue(page.locator('#ph-switcher').is_visible())
 
@@ -584,7 +592,7 @@ class InABrowser(unittest.TestCase):
         self.assertEqual(self.local(), [])
         self.assertTrue(any(a[1].endswith('inbox.home') for a in self.asked))
         self.assertFalse(any('offline=1' in a[1] for a in self.asked))
-        page.evaluate("document.dispatchEvent(new KeyboardEvent('keydown',{key:'Tab',ctrlKey:true,bubbles:true}))")
+        page.evaluate("document.dispatchEvent(new KeyboardEvent('keydown',{key:'`',code:'Backquote',ctrlKey:true,bubbles:true}))")
         self.run_on(page, 1000)
         self.assertFalse(page.locator('#ph-switcher').is_visible())
         page.evaluate('AWAY=true')

@@ -52,7 +52,7 @@ File tabs (P277): inside the Desk the workspace adapter tells the Desk what its 
 editor, whether its changes are still saving, or the place it is at) and, once the Desk keeps file tabs, offers a
 file about to open in a page that already holds another file to the Desk first (through ownCloud Web's router), so
 every open file keeps its own page and editor; a file Drive would open in a new window (its Open dialog, a link)
-becomes a file tab too. Ctrl+PageUp / Ctrl+PageDown (Alt+PageUp / Alt+PageDown until 20 December 2026) and Ctrl+Tab (Alt+Tab until 24 December 2026, P198) pressed in Drive go to the Desk. File tabs are for thin clients
+becomes a file tab too. The Desk's keys (P198, 25 December 2026: Ctrl + the key above Tab, Ctrl+Tab, Alt+Space, Alt+Home; the reload keys and Ctrl+N do nothing) pressed in Drive go to the Desk, on a thin client and in the Windows client, and Drive tells the office editor the same; Ctrl+PageUp / Ctrl+PageDown are no longer ours. File tabs are for thin clients
 only (owner, 18 December 2026): on a PC the Desk says "new-tabs" instead, and a file about to open in Drive's page in
 the Desk opens in a new browser tab from the person's click; the page stays where it was. See `docs/guides/desk-portal.md`, "Files open at once", and register DRIVE-1.
 
