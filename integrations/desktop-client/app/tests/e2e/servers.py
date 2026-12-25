@@ -64,7 +64,7 @@ async function connect(again) {
 async function count() {
   const n = {}, all = await a.getStats(), pair = [...all.values()].find((s) => s.type === 'transport')?.selectedCandidatePairId;
   const used = all.get(all.get(pair)?.localCandidateId);
-  all.forEach((s) => { if (s.type === 'outbound-rtp' && s.kind === 'video') n.sent = s.framesSent; if (s.type === 'media-source' && s.kind === 'audio') n.voice = s.totalAudioEnergy; if (s === used) n.from = s.candidateType + '/' + s.relayProtocol; });
+  all.forEach((s) => { if (s.type === 'outbound-rtp' && s.kind === 'video') n.sent = s.framesSent; if (s.type === 'media-source' && s.kind === 'audio') n.voice = s.totalAudioEnergy; if (s.id === used?.id) n.from = s.candidateType + '/' + s.relayProtocol; });
   (await b.getStats()).forEach((s) => { if (s.type !== 'inbound-rtp') return; n[s.kind] = s.packetsReceived; if (s.kind === 'audio') n.sound = s.totalAudioEnergy; else n.seen = s.framesDecoded; });
   return n;
 }

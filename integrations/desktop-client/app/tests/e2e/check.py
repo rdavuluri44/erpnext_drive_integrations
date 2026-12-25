@@ -519,8 +519,10 @@ def update_ready(wc):
 def outside_link(wc):
     at = len(log())
     desk("document.getElementById('do').outerHTML = '<a id=do href=https://other.example.com/out target=_blank style=\"position:fixed;left:200px;top:20px;width:200px;height:40px;background:#ddd\">out</a>'; 0")
+    back()
+    under = win.owner_pid(win.root_at(300, strip(wc) + 40))
     win.click(300, strip(wc) + 40)
-    check("a clicked link to another site opens outside", logged("site: opened outside", at), log()[at:])
+    check("a clicked link to another site opens outside", logged("site: opened outside", at), (under, wc.process.pid, log()[at:]))
     check("not here", len(win.windows(wc.process.pid)) == 1 and not any(a.startswith("other.") for a in node.asked))
     back()
     time.sleep(6)
@@ -731,7 +733,7 @@ def sign_outs(wc):
         blob = "'<title>b</title><script>new RTCPeerConnection()</scr' + 'ipt>'"
         for n, where in enumerate(("'about:blank'", f"URL.createObjectURL(new Blob([{blob}], {{type: 'text/html'}}))"), 2):
             sites.run("call", f"document.getElementById('do').onclick = () => {{ window.other = window.open({where}, '_blank', 'width=400,height=300') }}; 0")
-            opened and win.user32.SetWindowPos(opened[0], 1, 700, 450, 0, 0, 0x11)
+            opened and win.user32.SetWindowPos(opened[0], 0, 700, 450, 0, 0, 0x15)      # never to the bottom: that takes our window, its owner, along
             win.click(510, strip(wc) + 230)
             check(f"{name}: and one it made itself, {where[:12]}", until(lambda: len(all_windows(wc)) == n, 10), (n, len(all_windows(wc))))
             for h in all_windows(wc):
