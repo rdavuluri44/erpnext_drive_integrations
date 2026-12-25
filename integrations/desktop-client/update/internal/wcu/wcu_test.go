@@ -497,7 +497,7 @@ func TestAPause(t *testing.T) {
 	w := installed(t)
 	is := func(what string, on bool) {
 		t.Helper()
-		if w.has(pausedIn) != on || w.store.state().Paused != on || (on && w.text(pausedIn) != `{"paused":true}`) {
+		if w.has(pausedIn) != on || w.store.state().pausedFor(w.current().Current) != on || (on && !strings.HasPrefix(w.text(pausedIn), `{"paused":true,`)) {
 			t.Errorf("%s: paused.json %v, state %v", what, w.has(pausedIn), w.store.state().Paused)
 		}
 	}
@@ -539,6 +539,9 @@ func TestAPause(t *testing.T) {
 	os.WriteFile(w.store.path(stateIn), []byte("{"), 0o600)
 	w.must("launch")
 	is("a damaged state, on its own,", true)
+	w.files["updates.list"] = free
+	code(t, "an old list after the state was lost", do(w.store, w.fetch, "check"), "list_serial")
+	is("an old list after the state was lost", true)
 	w.files["updates.list"] = paused
 	w.must("check")
 	end := w.list("1.0.0", []byte("x"))
@@ -589,7 +592,7 @@ func TestAPauseLastsUntilTheFixRuns(t *testing.T) {
 	}
 	is := func(w *world, what string, on bool) {
 		t.Helper()
-		if w.has(pausedIn) != on || w.store.state().Paused != on {
+		if w.has(pausedIn) != on || w.store.state().pausedFor(w.current().Current) != on {
 			t.Errorf("%s: paused.json %v, state %+v", what, w.has(pausedIn), w.store.state())
 		}
 	}
@@ -700,6 +703,95 @@ func TestAPauseLastsUntilTheFixRuns(t *testing.T) {
 	w.say("1.1.0", false)
 	w.must("check")
 	is(w, "and its list", false)
+}
+
+// The lowest good version stands in every later list: a PC that never saw the pause itself is paused by it all the same.
+func TestPausedBelow(t *testing.T) {
+	is := func(w *world, what string, on bool) {
+		t.Helper()
+		if w.has(pausedIn) != on || w.status().Paused != on {
+			t.Errorf("%s: paused.json %v, status %+v, state %+v", what, w.has(pausedIn), w.status(), w.store.state())
+		}
+	}
+	// Off during the pause; the fix is out when it comes back.
+	w := installed(t)
+	w.say("1.0.0", false)
+	w.must("check")
+	w.say("1.0.0", true)
+	w.say("1.1.0", false, "1.1.0")
+	w.must("launch", "check")
+	is(w, "off during the pause", true)
+	w.must("launch")
+	is(w, "the fix runs", false)
+	w.say("1.2.0", false, "1.1.0")
+	w.must("check")
+	is(w, "a later version is offered", false)
+
+	// Installed from an old setup file, long after: the fix was followed by another version.
+	w = newWorld(t)
+	w.must("setup "+w.setupFile("1.0.0", "good"), "launch")
+	w.say("1.2.0", false, "1.1.0")
+	w.must("check")
+	is(w, "an old setup file", true)
+	w.must("setup "+w.setupFile("1.1.0", "good"), "launch")
+	is(w, "the lowest good version by hand", false)
+
+	// An old version by any way back: the new one does not come up.
+	w = installed(t)
+	w.publish("1.1.0", "bad")
+	l := w.list("1.1.0", w.files["wc-1.1.0.zip"])
+	l.PausedBelow = "1.1.0"
+	w.offer(l, w.files["wc-1.1.0.zip"])
+	w.must("check", "launch")
+	is(w, "back at the old version", true)
+	if w.current().Current != "1.0.0" || w.starts() != "1.1.0,1.1.0,1.0.0" {
+		t.Errorf("%+v", w.current())
+	}
+	// and by a pointer that somebody changed
+	w = installed(t)
+	w.say("1.1.0", false, "1.1.0")
+	w.must("check", "launch")
+	is(w, "the fix runs", false)
+	w.store.writeJSON(pointerIn, pointer{Current: "1.0.0"})
+	w.must("launch")
+	is(w, "the pointer put back", true)
+
+	// Lowered: we said so in a newer list. An older one cannot say it.
+	w = installed(t)
+	w.say("1.0.0", false)
+	before := w.files["updates.list"]
+	w.say("1.2.0", false, "1.2.0")
+	w.must("check")
+	is(w, "below 1.2.0", true)
+	for _, broken := range []string{stateIn, pausedIn} { // either file may be lost
+		now := w.files["updates.list"]
+		os.WriteFile(w.store.path(broken), []byte("{"), 0o600)
+		w.files["updates.list"] = before
+		code(t, broken+" is lost, and an old list", do(w.store, w.fetch, "check"), "list_serial")
+		is(w, broken+" is lost", true)
+		w.files["updates.list"] = now
+		w.must("check", "check")
+		if st := w.store.state(); st.Paused || st.PausedBelow != "1.2.0" {
+			t.Errorf("%s is lost: %+v", broken, st)
+		}
+	}
+	old := w.text(stateIn)
+	w.say("1.2.0", true, "1.2.0")
+	w.must("check")
+	os.WriteFile(w.store.path(stateIn), []byte(old), 0o600) // an old copy of the state
+	if st := w.store.state(); !st.Paused {
+		t.Errorf("an old copy of the state counts: %+v", st)
+	}
+	w.say("1.2.0", false, "1.0.0")
+	w.must("check")
+	is(w, "lowered", false)
+
+	// The list says it, whoever is newer: nobody is paused at or above it.
+	bad := w.list("1.2.0", []byte("x"))
+	bad.PausedBelow = "all"
+	data, _ := SignList(bad, w.signer)
+	w.files["updates.list"] = data
+	code(t, "no version", do(w.store, w.fetch, "check"), "list_invalid")
 }
 
 func TestStatusForTheAdministrator(t *testing.T) {
@@ -891,15 +983,29 @@ func TestPowerCuts(t *testing.T) {
 			return "check"
 		}, func(w *world, step int, job string) {
 			good(w, step, "1.0.0")
-			if w.has(pausedIn) != w.store.state().Paused {
+			if w.has(pausedIn) != w.store.state().pausedFor(w.current().Current) {
 				w.t.Errorf("step %d: paused.json does not follow the state", step)
 			}
 			w.must(job)
-			if w.has(pausedIn) != on || w.store.state().Paused != on {
+			if w.has(pausedIn) != on || w.store.state().pausedFor(w.current().Current) != on {
 				w.t.Errorf("step %d: paused is not %v", step, on)
 			}
 		})
 	}
+	each("paused below", func(w *world) string { first(w); w.say("1.1.0", false, "1.1.0"); return "check" },
+		func(w *world, step int, job string) {
+			if w.has(readyIn) && !w.has(pausedIn) {
+				w.t.Errorf("step %d: the fix waits, and the old version is not paused", step)
+			}
+			w.must(job)
+			if !w.has(pausedIn) {
+				w.t.Errorf("step %d: not paused", step)
+			}
+			good(w, step, "1.1.0")
+			if w.has(pausedIn) {
+				w.t.Errorf("step %d: the fix is paused", step)
+			}
+		})
 	for _, app := range []string{"good", "bad"} { // the fix comes up, or does not
 		each("a paused PC gets a "+app+" fix", func(w *world) string {
 			first(w)
@@ -913,7 +1019,7 @@ func TestPowerCuts(t *testing.T) {
 				w.t.Errorf("step %d: the old version is there without the pause", step)
 			}
 			good(w, step, map[string]string{"good": "1.1.0", "bad": "1.0.0"}[app])
-			if on := app == "bad"; w.has(pausedIn) != on || w.store.state().Paused != on {
+			if on := app == "bad"; w.has(pausedIn) != on || w.store.state().pausedFor(w.current().Current) != on {
 				w.t.Errorf("step %d: paused is not %v", step, on)
 			}
 		})

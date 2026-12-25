@@ -143,6 +143,12 @@ func TestSigningLooksAgain(t *testing.T) {
 	} {
 		args := append([]string{"--package", pack(c.name, c.channel, c.engine), "--key", filepath.Join(dir, "wc-update.pem"),
 			"--out", out, "--engine", "../../../app/cef.lock.json"}, c.more...)
+		if _, err := os.Stat(filepath.Join(out, listName(len(c.more) > 0))); err != nil {
+			if _, err := run(sign, args...); err == nil {
+				t.Errorf("%s: signed without the last list, and without a word that there is none", c.name)
+			}
+			args = append(args, "--first")
+		}
 		if _, err := run(sign, args...); (err == nil) != c.ok {
 			t.Errorf("%s: %v", c.name, err)
 		}
@@ -188,13 +194,52 @@ func TestSigningLooksAgain(t *testing.T) {
 	if _, err := run(pause, append(keyArgs, "--list", filepath.Join(out, "updates-trial.list"), "--trial")...); err != nil {
 		t.Error("a trial's pause:", err)
 	}
-	if _, err := run(sign, "--package", filepath.Join(dir, "wc-1.0.0.zip"), "--key", filepath.Join(dir, "wc-update.pem"), "--out", out,
-		"--engine", "../../../app/cef.lock.json"); err != nil {
+	again := []string{"--package", filepath.Join(dir, "wc-1.0.0.zip"), "--key", filepath.Join(dir, "wc-update.pem"),
+		"--engine", "../../../app/cef.lock.json"}
+	if _, err := run(sign, append(again, "--out", out)...); err == nil {
+		t.Error("the paused version is free again without a word")
+	}
+	// The fix, and a version after it, each made in a folder of its own.
+	dirs := []string{t.TempDir(), t.TempDir(), t.TempDir()}
+	lastOne := published
+	for i, version := range []string{"1.1.0", "1.2.0"} {
+		args := []string{"--package", pack("wc-"+version+".zip", "", good), "--key", filepath.Join(dir, "wc-update.pem"),
+			"--engine", "../../../app/cef.lock.json", "--out", dirs[i]}
+		if _, err := run(sign, args...); err == nil {
+			t.Error(version, "signed without the last list")
+		}
+		for what, wrong := range map[string]string{"the trial's list": filepath.Join(out, "updates-trial.list"), "no list": conf} {
+			if _, err := run(sign, append(args, "--last", wrong)...); err == nil {
+				t.Error(version, "signed after", what)
+			}
+		}
+		if _, err := run(sign, append(args, "--last", lastOne, "--serial", "5")...); err == nil {
+			t.Error(version, "signed with a lower serial")
+		}
+		said, err := run(sign, append(args, "--last", lastOne)...)
+		if err != nil {
+			t.Fatal(version, err)
+		}
+		lastOne = filepath.Join(dirs[i], "updates.list")
+		data, _ = os.ReadFile(lastOne)
+		if l, err := wcu.ReadList(data, c, time.Now()); err != nil || l.Paused || l.PausedBelow != "1.1.0" || !strings.Contains(said, "older than 1.1.0") {
+			t.Errorf("%s: %+v %v %s", version, l, err, said)
+		}
+	}
+	// A pause keeps it too.
+	if _, err := run(pause, "--key", filepath.Join(dir, "wc-update.pem"), "--config", conf, "--out", dirs[2], "--list", lastOne); err != nil {
+		t.Fatal(err)
+	}
+	data, _ = os.ReadFile(filepath.Join(dirs[2], "updates.list"))
+	if l, err := wcu.ReadList(data, c, time.Now()); err != nil || !l.Paused || l.PausedBelow != "1.1.0" {
+		t.Errorf("%+v %v", l, err)
+	}
+	if _, err := run(sign, append(again, "--out", out, "--false-alarm")...); err != nil {
 		t.Fatal(err)
 	}
 	data, _ = os.ReadFile(published)
-	if l, err := wcu.ReadList(data, c, time.Now()); err != nil || l.Paused {
-		t.Error("a release does not end the pause", err)
+	if l, err := wcu.ReadList(data, c, time.Now()); err != nil || l.Paused || l.PausedBelow != "" {
+		t.Errorf("a false alarm: %+v %v", l, err)
 	}
 	made, _ := os.ReadDir(out)
 	var names []string
