@@ -135,6 +135,10 @@ SETTINGS = (
     Setting('chat_keep_days', 7, 'number', 'Days of chat kept on the phone', '', 1, 30),
     Setting('chat_make_task', 'managers', 'choice', 'Who may make a task from a message', '',
             choices=('nobody', 'managers')),
+    # P140 (owner, 25 December 2026): the choice only. The ERP cannot change the chat server: the operator deploys it there
+    # (docs/sop/chat-calls.md), and `integrations/chat/check_calls.py` shows what the server really does.
+    Setting('chat_calls_outside', 'no', 'yes_no', 'Calls with people on other Matrix servers',
+            'Yes opens the call server to the internet.', phone=False),
     Setting('mail_save_attachments', 'no', 'yes_no', 'Attachments may be saved to the phone', APP_ONLY),
     Setting('mail_company_domains', [], 'domains', 'The company\'s mail domains', 'one per line; left out when empty, '
             'so the app uses its own default'),

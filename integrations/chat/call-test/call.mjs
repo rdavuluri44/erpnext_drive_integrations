@@ -1,6 +1,6 @@
-// Two people in one call, through LiveKit's relay only, in a headless Chrome with a made-up microphone (P140).
+// Two people in one call, in a headless Chrome with a made-up microphone (P140).
 //   node call.mjs <signalling, like http://172.17.0.1:7880> <livekit-client.umd.js> <key> <secret>
-// Prints one line of JSON: whether sound arrived, by which way, and the relay's user name and password of this call.
+// Prints one line of JSON: whether sound arrived, by which way, and the servers the call server named to the app.
 import { spawn } from 'node:child_process'
 import { createHmac } from 'node:crypto'
 import { createServer } from 'node:http'
@@ -25,18 +25,12 @@ const made = await fetch(signal + '/twirp/livekit.RoomService/CreateRoom', {
 })
 if (!made.ok) throw new Error('no room: ' + made.status)
 
-// The relay's address as apps get it is turns:<name>:443, where the proxy ends the encryption. Here is no proxy, so the page
-// goes straight to the port behind it. User name and password stay LiveKit's own.
 const page = `<!doctype html><script>
 window.out = { sound: false, given: [] }
 const Real = RTCPeerConnection, set = Real.prototype.setConfiguration
-const relayed = c => {
-  const servers = (c && c.iceServers) || []
-  for (const s of servers) { out.given.push(...[].concat(s.urls)); if (s.credential) { out.user = s.username; out.pass = s.credential } }
-  return { ...c, iceTransportPolicy: 'relay', iceServers: out.user ? [{ urls: 'turn:127.0.0.1:5349?transport=tcp', username: out.user, credential: out.pass }] : [] }
-}
-Real.prototype.setConfiguration = function (c) { return set.call(this, relayed(c)) }
-window.RTCPeerConnection = new Proxy(Real, { construct: (t, [c, ...r], n) => { const pc = Reflect.construct(t, [relayed(c), ...r], n); (window.all = window.all || []).push(pc); return pc } })
+const seen = c => { for (const s of (c && c.iceServers) || []) out.given.push(...[].concat(s.urls)); return c }
+Real.prototype.setConfiguration = function (c) { return set.call(this, seen(c)) }
+window.RTCPeerConnection = new Proxy(Real, { construct: (t, [c, ...r], n) => { const pc = Reflect.construct(t, [seen(c), ...r], n); (window.all = window.all || []).push(pc); return pc } })
 </script><script src="/lib.js"></script><script>
 async function heard() {
   const found = { energy: 0, packets: 0, ways: [] }
@@ -46,7 +40,7 @@ async function heard() {
       if (s.type === 'inbound-rtp' && s.kind === 'audio') { found.energy += s.totalAudioEnergy || 0; found.packets += s.packetsReceived }
       if (s.type === 'transport' && s.selectedCandidatePairId) {
         const p = by[s.selectedCandidatePairId], l = by[p.localCandidateId], r = by[p.remoteCandidateId]
-        found.ways.push([l.candidateType, l.relayProtocol || 'direct', r.address + ':' + r.port].join(' '))
+        found.ways.push([l.candidateType, r.protocol, r.address + ':' + r.port].join(' '))
       }
     })
   }

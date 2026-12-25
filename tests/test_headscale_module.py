@@ -45,7 +45,11 @@ class HeadscaleModuleTest(unittest.TestCase):
         self.assertFalse([d for r in policy["acls"] if r["src"] in (["tag:phone"], ["tag:server"], ["tag:erp"])
                           for d in r["dst"] if d.startswith("tag:thinclient")])
         self.assertEqual(sorted(d for r in policy["acls"] if r["src"] == ["tag:thinclient"] for d in r["dst"]),
-                         ["tag:server:443", "tag:signin-gate:443", "tag:thinclient:53317"])
+                         ["tag:erp:7882", "tag:server:443", "tag:signin-gate:443", "tag:thinclient:53317"])
+        # P140 (owner, 25 December 2026): calls run only over the private network: UDP to the call server's one port, on
+        # the ERP's node; the server's own check that it carries the tag is integrations/chat/check_calls.py.
+        self.assertEqual([r for r in policy["acls"] if any(":7882" in d for d in r["dst"]) and "tag:thinclient" in r["src"]],
+                         [{"action": "accept", "src": ["tag:thinclient"], "proto": "udp", "dst": ["tag:erp:7882"]}])
         for tag in ("tag:admin", "tag:phone", "tag:thinclient", "tag:server", "tag:erp"):
             self.assertIn(tag, policy["tagOwners"])
 

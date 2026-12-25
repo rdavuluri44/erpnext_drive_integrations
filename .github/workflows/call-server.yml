@@ -1,10 +1,11 @@
-# P140: what the call server's relay reaches, with the LiveKit image we pin, our configuration and a real browser.
+# P140: calls only over the private network: where the call server listens, with the LiveKit image we pin, our
+# configuration and a real browser.
 # Everything on the runner's own addresses. Read-only, nothing private.
 name: Call server
 on:
   push:
     branches: ['p140/**', main]
-    paths: &paths ['integrations/chat/configure.py', 'integrations/chat/call-test/**', 'deployment/stacks/chat.compose.json', '.github/workflows/call-server.yml']
+    paths: &paths ['integrations/chat/configure.py', 'integrations/chat/check_calls.py', 'integrations/chat/call-test/**', 'deployment/stacks/chat.compose.json', '.github/workflows/call-server.yml']
   pull_request:
     paths: *paths
 permissions:
@@ -13,7 +14,7 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  relay:
+  private:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -28,5 +29,5 @@ jobs:
           curl -fsSLo lib.tgz https://registry.npmjs.org/livekit-client/-/livekit-client-2.23.0.tgz
           test "$(openssl dgst -sha512 -binary lib.tgz | base64 -w0)" = "j9Kg86nJjBjNFUD+ukp2jwMCGa0k+YD5gU//RzAM+ZY3pbG631QCte7fQjwqWMmtBzhDJL9nKYuOLMv/9IbAxg=="
           mkdir -p "$RUNNER_TEMP/lib" && tar xzf lib.tgz -C "$RUNNER_TEMP/lib"
-      - name: What the relay reaches
-        run: sudo env "PATH=$PATH" python3 integrations/chat/call-test/relay_check.py "$RUNNER_TEMP/lib/package/dist/livekit-client.umd.js"
+      - name: Where the call server listens
+        run: sudo env "PATH=$PATH" python3 integrations/chat/call-test/private_check.py "$RUNNER_TEMP/lib/package/dist/livekit-client.umd.js"

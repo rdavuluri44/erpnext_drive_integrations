@@ -26,6 +26,10 @@
     {"action": "accept", "src": ["tag:admin"], "dst": ["*:*"]},
     // Thin clients reach only the servers' web ports and, below, each other's LocalSend port; never the admin devices.
     {"action": "accept", "src": ["tag:thinclient"], "dst": ["tag:server:443"]},
+    // Calls in Chat on thin clients (P140; owner, 25 December 2026: calls only over the private network): sound and
+    // pictures to the call server's UDP port, which is on the ERP's node. One way, as every rule here: the server only
+    // answers. UDP only ("proto", Headscale 0.29).
+    {"action": "accept", "src": ["tag:thinclient"], "proto": "udp", "dst": ["tag:erp:7882"]},
     // LocalSend between thin clients only (owner, 20 December 2026): a thin client reaches another thin client's
     // LocalSend port (53317) and nothing else of it; phones, servers and other nodes have no rule for it (P308).
     {"action": "accept", "src": ["tag:thinclient"], "dst": ["tag:thinclient:53317"]},

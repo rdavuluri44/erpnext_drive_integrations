@@ -19,7 +19,8 @@ clients (`DESK_CLIENT_ID`, `APP_CLIENT_ID`), the old-style login other chat apps
 app can register itself (the proxy refuses MAS's registration address; `tools/prepare_ingress.py`); the app's sign-in
 returns only through its verified https App Link (`APP_REDIRECT`, P147, 6 December 2026). Owner, 1 December
 2026 (P140): calls through our own call server, a switch for the administrator (`CALLS`); with it on, this script
-also writes `/call-config/livekit.yaml` for the call server. Owner, 16 December 2026 (P273): every uploaded file is
+also writes the call server's files. Owner, 25 December 2026: calls run only over the private network, without a relay
+on the internet; `CALL_PUBLIC_ADDRESS` opens the call server for calls with people on other Matrix servers. Owner, 16 December 2026 (P273): every uploaded file is
 scanned by the shared virus scanner before it is stored, and refused when infected or when it cannot be scanned
 (`VIRUS_SCAN`, on unless a deployment without the scanner stack turns it off).
 
@@ -42,10 +43,10 @@ REQUIRED = ('CHAT_SERVER_NAME', 'CHAT_PUBLIC_URL', 'CHAT_AUTH_URL', 'SYNAPSE_DB_
             'SHARED_SECRET', 'MACAROON_SECRET', 'FORM_SECRET', 'MAS_ENCRYPTION_SECRET', 'UPSTREAM_ID',
             'UPSTREAM_ISSUER', 'UPSTREAM_CLIENT_ID', 'UPSTREAM_CLIENT_SECRET', 'UPSTREAM_NAME', 'LOCALPART_TEMPLATE',
             'BRIDGE_AS_TOKEN', 'BRIDGE_HS_TOKEN', 'NETWORK_SUBNET', 'ALERTS_APP_ID', 'FEDERATION',
-            'CHAT_WEB_URL', 'APP_REDIRECT', 'CALLS', 'CALL_URL', 'CALL_TURN_HOST', 'CALL_KEY', 'CALL_SECRET',
-            'CALL_INTERFACES', 'CALL_SIGNAL_ADDRESS', 'CALL_AS_TOKEN', 'CALL_HS_TOKEN')
+            'CHAT_WEB_URL', 'APP_REDIRECT', 'CALLS', 'CALL_URL', 'CALL_KEY', 'CALL_SECRET', 'CALL_SIGNAL_ADDRESS',
+            'CALL_AS_TOKEN', 'CALL_HS_TOKEN')
 # Settings with a default here, so an older stack definition without them still renders.
-OPTIONAL = ('VIRUS_SCAN', 'CALL_RELAY_ADDRESSES')
+OPTIONAL = ('VIRUS_SCAN', 'CALL_PUBLIC_ADDRESS')
 FEDERATION_VALUES = ('off', 'on')
 # Calls (P140, owner 1 December 2026): voice and video calls with screen sharing, through Element Call and our own
 # call server (LiveKit) with Element's token service (lk-jwt-service), both services of this stack (compose profile
@@ -55,17 +56,18 @@ CALL_VALUES = ('off', 'on')
 # the scanner network under this name. `on` by default; `off` only for a deployment without the scanner stack.
 VIRUS_SCAN_VALUES = ('on', 'off')
 SCANNER = {'host': 'clamav', 'port': 3310, 'timeout': 120}
-# The call server's fixed ports on the host: signalling (behind the proxy), media over UDP (one port for every
-# call) and over TCP for people on the same network or the tailnet, and the relay (TURN) for people elsewhere,
-# without its encryption: the proxy in front ends that and always tells apps port 443.
-CALL_SIGNAL_PORT, CALL_TCP_PORT, CALL_UDP_PORT, CALL_TURN_PORT = 7880, 7881, 7882, 5349
-INTERFACE = re.compile(r'[a-z][a-z0-9_.@-]{0,14}')
-# The relay and private addresses (P140, owner 25 December 2026; register CHAT-11): `CALL_RELAY_ADDRESSES`, empty by default.
-# LiveKit's relay passes nothing to private addresses, so a call server that has only such ones needs its own named here.
-RELAY_NETWORKS = tuple(ipaddress.ip_network(net) for net in ('10.0.0.0/8', '192.168.0.0/16', '100.64.0.0/10'))
-RELAY_ADDRESSES_MAX = 4
-DOCKER_INTERFACE = re.compile(r'(docker|br-|veth)')
-CALL_CLOSED = 'livekit-relay-closed.yaml'
+# The call server's two fixed ports on the host: signalling (TCP, behind the proxy) and media (UDP, one port for every
+# call). LiveKit's other two ways in are off: its media port over TCP (7881) can only listen on every address of the
+# host, and its relay (TURN) was the way in from the internet.
+CALL_SIGNAL_PORT, CALL_UDP_PORT = 7880, 7882
+# Media only over the private network (P140; owner, 25 December 2026; register CHAT-11): the address the private network's
+# program gives this server, always on this interface and in this range.
+CALL_INTERFACE, CALL_NETWORK = 'tailscale0', '100.64.0.0/10'
+CALL_NETWORK_REGEX = r'100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.'
+# LiveKit has no setting for "no STUN server": an empty list brings Google's and Twilio's back. This one is each device
+# itself, on a port where nothing answers, so nobody outside hears of a call.
+NO_STUN = '127.0.0.1:9'
+CALL_RETIRED = 'livekit-relay-closed.yaml'  # the relay's second file (until 25 December 2026): removed
 # The two paths of the call host: the token service and the call server's signalling.
 CALL_SERVICE_PATH, CALL_SIGNAL_PATH = 'livekit/jwt', 'livekit/sfu'
 # Calls only for a room's members (P140, 22 December 2026): the token service (lk-jwt-service 0.11) runs as an
@@ -199,29 +201,22 @@ ULID = re.compile(r'[0-7][0-9A-HJKMNP-TV-Z]{25}')
 HOST = re.compile(r'[a-z0-9]([a-z0-9.-]*[a-z0-9])?')
 
 
-def relay_addresses(text, signal_address='', subnet='', interfaces=()):
-    """The call server's own addresses its relay may reach: single private or private-network IPv4 addresses. Whether they
-    really are this server's is known only on the server, so `call_start` looks there. No value is printed."""
-    addresses = []
-    for word in filter(None, (part.strip() for part in str(text or '').split(','))):
-        try:
-            address = ipaddress.IPv4Address(word)
-        except ValueError:
-            raise ValueError("CALL_RELAY_ADDRESSES must be the call server's own single IPv4 addresses, such as 100.64.0.1, "
-                             'without a range (the relay does not speak IPv6)')
-        if not any(address in network for network in RELAY_NETWORKS):
-            raise ValueError('CALL_RELAY_ADDRESSES must be in 100.64.0.0/10 (the private network), 10.0.0.0/8 or '
-                             "192.168.0.0/16: no public, loopback or link-local address, and none of 172.16.0.0/12, where "
-                             "Docker's networks are")
-        if str(address) == signal_address or (subnet and address in ipaddress.ip_network(subnet)):
-            raise ValueError("CALL_RELAY_ADDRESSES must not be an address of Docker's networks")
-        if str(address) not in addresses:
-            addresses.append(str(address))
-    if len(addresses) > RELAY_ADDRESSES_MAX:
-        raise ValueError('CALL_RELAY_ADDRESSES takes at most %d addresses' % RELAY_ADDRESSES_MAX)
-    if addresses and any(DOCKER_INTERFACE.match(name) for name in interfaces):
-        raise ValueError("CALL_INTERFACES must not name Docker's interfaces when CALL_RELAY_ADDRESSES is set")
-    return addresses
+def public_address(text, federation='off', calls='off'):
+    """The one public address for calls with people on other Matrix servers, or '' (the default: calls stay inside the
+    private network). Whether it is this server's own is known only on the server, so `call_start` looks there."""
+    text = str(text or '').strip()
+    if not text:
+        return ''
+    try:
+        address = ipaddress.IPv4Address(text)
+    except ValueError:
+        raise ValueError("CALL_PUBLIC_ADDRESS must be this server's own single public IPv4 address")
+    if not address.is_global or address.is_multicast:
+        raise ValueError("CALL_PUBLIC_ADDRESS must be a public IPv4 address; leave it empty and calls stay on the private network")
+    if str(federation).strip().lower() != 'on' or str(calls).strip().lower() != 'on':
+        raise ValueError('CALL_PUBLIC_ADDRESS is only for calls with people on other Matrix servers: it needs CALLS and '
+                         'FEDERATION on. Leave it empty otherwise')
+    return str(address)
 
 
 def settings(env):
@@ -271,14 +266,8 @@ def settings(env):
         values['CALL_URL'] += '/'
     if not HOST.fullmatch(values['CALL_URL'][len('https://'):-1]):
         raise ValueError('CALL_URL must be https:// and a host name only')
-    if not HOST.fullmatch(values['CALL_TURN_HOST']):
-        raise ValueError('CALL_TURN_HOST must be a host name')
     if len(values['CALL_SECRET']) < 32 or values['CALL_KEY'] == values['CALL_SECRET']:
         raise ValueError('CALL_SECRET must have at least 32 characters and differ from CALL_KEY')
-    interfaces = [name.strip() for name in values['CALL_INTERFACES'].split(',') if name.strip()]
-    if not interfaces or not all(INTERFACE.fullmatch(name) for name in interfaces):
-        raise ValueError('CALL_INTERFACES must name network interfaces, such as eth0,tailscale0')
-    values['CALL_INTERFACES'] = interfaces
     # The call server's signalling listens only on the host's address on Docker's default bridge, where the proxy
     # reaches it (`host.docker.internal`), never on the office network or the tailnet, where it would skip the
     # proxy and its TLS (P140, 2 December 2026).
@@ -290,8 +279,7 @@ def settings(env):
         raise ValueError("CALL_SIGNAL_ADDRESS must be the host's private address on Docker's default bridge, not "
                          'a loopback, unspecified or public address')
     values['CALL_SIGNAL_ADDRESS'] = str(signal)
-    values['CALL_RELAY_ADDRESSES'] = relay_addresses(env.get('CALL_RELAY_ADDRESSES'), str(signal),
-                                                     values['NETWORK_SUBNET'], interfaces)
+    values['CALL_PUBLIC_ADDRESS'] = public_address(env.get('CALL_PUBLIC_ADDRESS'), values['FEDERATION'], values['CALLS'])
     # The token service's two tokens: one lets it act for any person here (to ask about room membership), the other
     # proves to it that a request comes from Synapse. Generated by the renderer; never the bot's. Used only with
     # calls on.
@@ -332,7 +320,8 @@ def homeserver(values):
         'password_config': {'enabled': False},
         'matrix_authentication_service': {'enabled': True, 'endpoint': 'http://mas:8080/',
                                           'secret': values['SHARED_SECRET']},
-        # Other Matrix servers (owner, 29 November 2026: the administrator's switch, off for now). Off: no other
+        # Other Matrix servers (owner, 29 November 2026: the administrator's switch, off for now; 25 December 2026: the
+        # setting "Calls with people on other Matrix servers" needs it on). Off: no other
         # server is contacted or answered. On: people may chat with people of other servers; the company's own
         # rooms stay on this server whatever the switch says (the bot makes them unfederated). The room directory
         # is never shown to other servers, and only people of this server can invite here without a tap.
@@ -393,73 +382,64 @@ def homeserver(values):
     return config
 
 
-def all_but(addresses):
-    """Every address but these, as ranges."""
-    rest = [ipaddress.ip_network('0.0.0.0/0')]
-    for address in addresses:
-        one = ipaddress.ip_network(address)
-        rest = [part for net in rest for part in (net.address_exclude(one) if one.subnet_of(net) else [net])]
-    return [str(net) for net in sorted(rest)] + ['::/0']
-
-
 def call_start(values):
-    """How the call server starts (`/bin/sh` of its image). LiveKit holds the relay to its media port only for addresses the
-    host has when LiveKit starts. For any other address in its list every UDP port would be open: another computer that got
-    the address, or our own when its network comes up late. So the relay is opened only when every named address is on one of
-    CALL_INTERFACES. Otherwise it waits a minute (a restart of the host), then starts with the relay closed, and says so:
-    direct calls go on."""
-    lines = ['#!/bin/sh', '# Written by configure.py.']
-    if values['CALL_RELAY_ADDRESSES']:
-        lines += [
-            'own() {',
-            '  for name in %s; do' % ' '.join('"%s"' % name for name in values['CALL_INTERFACES']),
-            '    if ip -4 addr show dev "$name" 2>/dev/null | grep -qF "inet $1/"; then return 0; fi',
-            '  done',
-            '  return 1',
-            '}',
-            'try=0',
-            'until %s; do' % ' && '.join('own ' + address for address in values['CALL_RELAY_ADDRESSES']),
-            '  try=$((try + 1))',
-            '  if [ "$try" -gt 20 ]; then',
-            '    echo "CALL RELAY CLOSED: an address of CALL_RELAY_ADDRESSES is not on this server" >&2',
-            '    exec /livekit-server --config /config/' + CALL_CLOSED,
-            '  fi',
-            '  sleep 3',
-            'done']
-    return '\n'.join(lines + ['exec /livekit-server --config /config/livekit.yaml', ''])
+    """How the call server starts (`/bin/sh` of its image): only once this server has its address on the private network
+    (after a restart of the host that network comes up late), and the public one where one is named. Without them LiveKit
+    would run and nobody could be heard. After a minute it gives up; Docker starts it again, so it goes on waiting."""
+    checks = ["ip -4 addr show dev %s 2>/dev/null | grep -qE 'inet %s'" % (CALL_INTERFACE, CALL_NETWORK_REGEX)]
+    if values['CALL_PUBLIC_ADDRESS']:
+        checks.append("ip -4 addr show 2>/dev/null | grep -qF 'inet %s/'" % values['CALL_PUBLIC_ADDRESS'])
+    return '\n'.join([
+        '#!/bin/sh', '# Written by configure.py.',
+        'ready() { %s; }' % ' && '.join(checks),
+        'try=0',
+        'until ready; do',
+        '  try=$((try + 1))',
+        '  if [ "$try" -gt 20 ]; then',
+        '    echo "CALLS CLOSED: this server has no address on the private network yet, or not the public one that is set" >&2',
+        '    exit 1',
+        '  fi',
+        '  sleep 3',
+        'done',
+        'exec /livekit-server --config /config/livekit.yaml', ''])
 
 
-def call_server(values, relay_open=True):
-    """The call server's configuration (LiveKit). It runs on the host's own network so it can offer people each
-    address they can reach it on: the office network and the tailnet (named by CALL_INTERFACES). People elsewhere
-    reach it through its relay (TURN over TLS), whose name is CALL_TURN_HOST and whose encryption the proxy ends.
+def call_check(values):
+    """The call server's health check, beside "does it answer": LiveKit may listen on the signalling address and on the
+    media port of the private network's address, and on nothing else (one public address more where it is set)."""
+    allowed = ['$1 == "tcp" && $4 == "%s:%d" { next }' % (values['CALL_SIGNAL_ADDRESS'], CALL_SIGNAL_PORT),
+               '$1 == "udp" && $4 ~ /^%s[0-9.]+:%d$/ { own = 1; next }' % (CALL_NETWORK_REGEX, CALL_UDP_PORT)]
+    if values['CALL_PUBLIC_ADDRESS']:
+        allowed.append('$1 == "udp" && $4 == "%s:%d" { next }' % (values['CALL_PUBLIC_ADDRESS'], CALL_UDP_PORT))
+    return '\n'.join([
+        '#!/bin/sh', '# Written by configure.py. In this container netstat names only the call server\'s own program.',
+        "netstat -lntup 2>/dev/null | awk '",
+        '!/livekit-server/ { next }', *allowed,
+        '{ print "CALLS OPEN: the call server listens on " $1 " " $4; bad = 1 }',
+        'END { if (!own) print "CALLS CLOSED: no media port on the private network"; exit (bad || !own) }', "'", ''])
 
-    No outside server takes part. Without `stun_servers`, LiveKit names Google's and Twilio's public STUN servers to every
-    app, and asks them itself for each connection. No setting means "none", so the relay's own name stands there. Nothing
-    answers on that UDP port, and nothing has to: STUN only tells a device its public address, which neither the direct
-    way (office network, tailnet) nor the relay needs.
 
-    With CALL_RELAY_ADDRESSES the relay reaches those addresses and nothing else, and there only the media port (LiveKit's own
-    limit for its host). Without `deny_peer_cidrs` it would also pass a caller's packets to any public address."""
+def call_server(values):
+    """The call server's configuration (LiveKit), on the host's own network. Media (sound, pictures, shared screens) goes
+    over one UDP port of this server's address on the private network, and nowhere else (owner, 25 December 2026): no
+    relay, no media over TCP (LiveKit listens for that on every address), no other interface, no IPv6.
+
+    `CALL_PUBLIC_ADDRESS`, for calls with people on other Matrix servers, adds the same UDP port on that one address."""
     signal, service = call_addresses(values)
-    own, limits = values['CALL_RELAY_ADDRESSES'], {}
-    if own and relay_open:
-        limits = {'allow_restricted_peer_cidrs': [address + '/32' for address in own], 'deny_peer_cidrs': all_but(own)}
-    elif own:
-        limits = {'deny_peer_cidrs': all_but(())}
+    public = values['CALL_PUBLIC_ADDRESS']
+    rtc = {'udp_port': CALL_UDP_PORT, 'tcp_port': 0, 'use_external_ip': False, 'stun_servers': [NO_STUN],
+           'ips': {'includes': [CALL_NETWORK] + ([public + '/32'] if public else [])}}
+    if not public:  # the public address is on another interface, whose name nobody has to know
+        rtc['interfaces'] = {'includes': [CALL_INTERFACE]}
     return {
         'port': CALL_SIGNAL_PORT,
-        # Signalling (plain HTTP and WebSocket) only where the proxy reaches the host; the media ports and the relay
-        # have their own listeners and keep the interfaces above.
+        # Signalling (plain HTTP and WebSocket) only where the proxy reaches the host.
         'bind_addresses': [values['CALL_SIGNAL_ADDRESS']],
-        'rtc': {'tcp_port': CALL_TCP_PORT, 'udp_port': CALL_UDP_PORT, 'use_external_ip': False,
-                'interfaces': {'includes': values['CALL_INTERFACES']},
-                'stun_servers': ['%s:%d' % (values['CALL_TURN_HOST'], CALL_TURN_PORT)]},
+        'rtc': rtc,
         'keys': {values['CALL_KEY']: values['CALL_SECRET']},
         # Only the token service makes call rooms, and only for people of this server.
         'room': {'auto_create': False},
-        'turn': {'enabled': True, 'domain': values['CALL_TURN_HOST'], 'tls_port': CALL_TURN_PORT,
-                 'external_tls': True, 'udp_port': 0, **limits},
+        'turn': {'enabled': False},
         # The token service hears when someone leaves, so their place in the call is cleared.
         'webhook': {'api_key': values['CALL_KEY'], 'urls': [service + '/sfu_webhook']},
         'logging': {'level': 'info'},
@@ -663,12 +643,13 @@ def write_calls(values, call_dir, synapse_dir, call_auth_dir):
     service itself (it runs as root in an image without a shell). With calls off: none of them, so neither call
     service has anything to start with and Synapse knows no token service."""
     files = ((call_dir / 'livekit.yaml', lambda: call_server(values), 0),
-             (call_dir / CALL_CLOSED, lambda: call_server(values, relay_open=False), 0),
              (synapse_dir / 'call-auth.yaml', lambda: call_auth(values), SYNAPSE_UID),
              (call_auth_dir / CALL_AUTH_REGISTRATION, lambda: call_auth(values), 0),
-             (call_dir / 'start.sh', lambda: call_start(values), 0))
+             (call_dir / 'start.sh', lambda: call_start(values), 0),
+             (call_dir / 'check.sh', lambda: call_check(values), 0),
+             (call_dir / CALL_RETIRED, None, 0))
     for target, data, uid in files:
-        if values['CALLS'] != 'on' or (target.name == CALL_CLOSED and not values['CALL_RELAY_ADDRESSES']):
+        if values['CALLS'] != 'on' or data is None:
             if target.exists():
                 target.unlink()
             continue
