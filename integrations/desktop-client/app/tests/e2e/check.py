@@ -600,7 +600,7 @@ def calls(wc):
     page = ["stun:192.0.2.1:3478", None, None]
     plain = lambda list_: [[u, n or None, c or None] for u, n, c in list_] if isinstance(list_, list) else list_
     for who in ("chat", "call"):
-        check(f"{who}: our relay comes first, the page's own server stays", until(lambda: plain(sites.run(who, OURS)) == [way, page], 10), sites.run(who, OURS))
+        check(f"{who}: our relay comes first, the page's own server stays", until(lambda: plain(sites.run(who, OURS)) == [way, page], 10), [s[0] for s in sites.run(who, OURS)])
     for who in ("desk", "mail", "frame"):
         got = plain(sites.run(who, OURS))
         check(f"{who}: no relay and no password", got == [page], got)
@@ -648,8 +648,8 @@ def calls(wc):
     node.up()
     way[0], way[2] = f"turn:127.0.0.1:{node.relay.port}?transport=tcp", node.call_password
     now = "(%s).getConfiguration().iceServers.map((s) => [[].concat(s.urls)[0], s.username, s.credential])"
-    check("a node that started again: new connections get its new way", until(lambda: plain(sites.run("call", now % "new RTCPeerConnection()")) == [way], 20), sites.run("call", now % "new RTCPeerConnection()"))
-    check("and those that were open", plain(sites.run("call", now % "a")) == [way, page], sites.run("call", now % "a"))
+    check("a node that started again: new connections get its new way", until(lambda: plain(sites.run("call", now % "new RTCPeerConnection()")) == [way], 20))
+    check("and those that were open", plain(sites.run("call", now % "a")) == [way, page])
     first = sites.run("call", "count()")
     time.sleep(4)
     check("the running call stands still", sites.run("call", "count()").get("video") == first.get("video"), (first, sites.run("call", "count()")))
@@ -765,7 +765,7 @@ def real_node():
             return
         win.click(300, strip(wc) + 40)
         got = sites.run("call", f"window.callServer = ['{network.ip}', '7882']; call()", 60)
-        check("a call through the real node's relay to the call server", got == ["connected", "connected"], (got, sites.run("call", OURS)))
+        check("a call through the real node's relay to the call server", got == ["connected", "connected"], (got, [s[0] for s in sites.run("call", OURS)]))
         time.sleep(4)
         flows("real node: picture and sound flow", 5)
         picture("16-real-node")

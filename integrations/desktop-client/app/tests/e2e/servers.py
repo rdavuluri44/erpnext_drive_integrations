@@ -53,7 +53,7 @@ async function call() {
 }
 async function connect(again) {
   // The candidates go one by one, never inside the description, where they would keep the relay's own address.
-  const bare = (d) => ({type: d.type, sdp: d.sdp.replace(/a=candidate:.*\r\n/g, '')});
+  const bare = (d) => ({type: d.type, sdp: d.sdp.replace(/a=candidate:.*\\r\\n/g, '')});
   if (again) a.restartIce();
   await a.setLocalDescription(); await b.setRemoteDescription(bare(a.localDescription));
   await b.setLocalDescription(); await a.setRemoteDescription(bare(b.localDescription));
