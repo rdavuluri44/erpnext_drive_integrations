@@ -1,4 +1,4 @@
-// The consent prompt and the banner (P194), drawn over the page in a closed shadow root. Accept, Decline and
+// The consent prompt and the banner (P194), drawn over the page in a closed shadow root. Allow, Decline and
 // End now count only for a real click by the person (event.isTrusted); a page's own script cannot press them.
 (() => {
   const host = document.createElement('div');
@@ -27,7 +27,7 @@
     const p = document.createElement('p');
     p.textContent = `${msg.who} asks to see this screen (${msg.device}). Nothing is shown unless you accept. You can end it at any time.`;
     const answer = (a) => { chrome.runtime.sendMessage({type: 'answer', id: msg.id, answer: a}); clear(); };
-    card.append(h, p, button('yes', 'Accept', () => answer('accept')), button('no', 'Decline', () => answer('decline')));
+    card.append(h, p, button('yes', 'Allow', () => answer('accept')), button('no', 'Decline', () => answer('decline')));
     box.append(card); root.append(box);
   }
   function banner(msg) {

@@ -639,7 +639,8 @@ switch** (owner: "i decided against switchable"). They are off until the profile
   `thinclient-vnc-gate` holds the support port on the node's private-network address only (a firewall rule, `nft`,
   table `thinclient_vnc`, also drops it on every interface but `tailscale0`). For each connection it names who asks
   (the connecting node and user, from the private network) and shows the person a prompt over the page: "Support
-  wants to see your screen: Accept / Decline". Declined, unanswered within `support.consent_timeout_seconds`, nobody
+  wants to see your screen: Allow / Decline" (the button said "Accept" until the owner's word of 24 December 2026,
+  P198). Declined, unanswered within `support.consent_timeout_seconds`, nobody
   at the screen, or a session already running: refused and closed. Accepted: wayvnc starts as the kiosk user on a
   private socket, **view-only** (`--disable-input`, owner, 21 December 2026: "only the screen is shared. remote admin
   can't operate or execute any commands in the remote session. thats the baseline": wayvnc binds no seat, keyboard,
@@ -1186,7 +1187,7 @@ open protocol, version 2 (no LocalSend code is copied): `thinclient-localsend` (
 
 - **While a person is signed in** (a Work session, from `thinclient-profile-ctl`), the thin client is `LS_<sign-in name
   up to "@">`: it announces itself by multicast (224.0.0.167:53317), answers LocalSend's HTTPS API on TCP 53317, and
-  asks the private network's other thin clients (peers tagged `tag:thinclient` in `tailscale status --json`) every 2 minutes,
+  asks the private network's other thin clients (peers tagged `tag:thinclient`, and Windows clients, `tag:desktopclient`, P198, which are listed but never verified, in `tailscale status --json`) every 2 minutes,
   since multicast does not cross the private network. Nobody signed in, a Personal session, or both switches off:
   silent, refusing, port closed.
 - **Receiving:** the Desk asks the person Accept or Decline (60 s); only then are the bytes taken, into memory only,
