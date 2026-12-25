@@ -41,7 +41,7 @@ _ALWAYS = {"pay": "erpnext_drive_integrations.custom_hr.pay_hooks",
            "presence": "erpnext_drive_integrations.custom_hr.presence_hooks",
            # P398: the owner and the administrators.
            "owner": "erpnext_drive_integrations.custom_hr.owner_hooks"}
-for _feature in ("portal", "custom_hr", "onboarding", "drive_store", "chat_rooms", "mobile_push", "notifications", "team_tasks", "admin_alerts", "thinclient_sessions", "phone_app", "file_links", "outside_chat", "pay", "presence", "owner"):
+for _feature in ("portal", "custom_hr", "onboarding", "drive_store", "chat_rooms", "mobile_push", "notifications", "team_tasks", "admin_alerts", "thinclient_sessions", "phone_app", "file_links", "owner", "outside_chat", "pay", "presence"):
     if _feature not in _ALWAYS and not _feature_enabled(_feature, _configured):
         continue
     _fragment = import_module(_ALWAYS.get(_feature) or f"erpnext_drive_integrations.{_feature}.hooks")
