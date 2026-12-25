@@ -16,8 +16,11 @@ from erpnext_drive_integrations.desktop_updates import rules
 
 CLIENT = 'Windows Client'
 KEY = 'windows-client-no-updates-'
+PHONE_KEY = 'update-phone-'
 TITLE = 'A Windows PC gets no updates.'
 DETAIL = ('{pc}, used by {person}, last checked for updates on {day}. Check that ERP Desktop is running and connected on it.')
+NEVER = '{pc}: never_checked'     # a code: the owner has not agreed a sentence for it yet
+PHONE_TITLE = 'update_phone_without_administrator'      # the same
 MACHINE_KEY = re.compile(r'[0-9a-f]{32}')
 REASON = re.compile(r'[a-z0-9_]{1,60}')
 DAYS_IN_USE = 2     # at least so many days with the Desk open and no newer check
@@ -58,22 +61,43 @@ def _keep(row, version, last_good, reason):
 
 
 def daily():
-    """One alert per PC, closed again when it has looked, or when the PC is no longer approved."""
-    from erpnext_drive_integrations.custom_hr import app_settings, presence
+    """One alert per PC, closed again when it has looked, or when the PC is no longer approved. A PC that never had a good
+    check counts from its approval."""
+    from erpnext_drive_integrations.custom_hr import presence
     from erpnext_drive_integrations.desktop_updates import service
     service.purge()
+    phones_daily()
     limit = frappe.utils.now_datetime() - datetime.timedelta(days=int(presence.setting('windows_update_alert_days')))
     late = {}
-    for row in frappe.get_all(CLIENT, filters={'person': ['is', 'set'], 'update_checked_on': ['<', limit],
-                                               'update_days': ['>=', DAYS_IN_USE]},
-                              fields=['name', 'node_name', 'person', 'update_checked_on']):
-        day = frappe.utils.get_datetime(row['update_checked_on'])
-        late[f'custom_hr:{KEY}{row["name"]}'] = DETAIL.format(
+    for row in frappe.get_all(CLIENT, filters={'person': ['is', 'set'], 'update_days': ['>=', DAYS_IN_USE]},
+                              fields=['name', 'node_name', 'person', 'update_checked_on', 'approved_on']):
+        since = row['update_checked_on'] or row['approved_on']
+        day = since and frappe.utils.get_datetime(since)
+        if not day or day >= limit:
+            continue
+        late[KEY + row['name']] = NEVER.format(pc=row['node_name']) if not row['update_checked_on'] else DETAIL.format(
             pc=row['node_name'], person=frappe.db.get_value('User', row['person'], 'full_name') or row['person'],
             day=f'{day.day} {MONTHS[day.month - 1]}')
+    _tell(KEY, TITLE, late)
+
+
+def _tell(start, title, late):
+    """`late`: {alert key: detail}. Opens these, and closes every other one whose key starts so."""
+    from erpnext_drive_integrations.custom_hr import app_settings
     for key, detail in late.items():
-        app_settings.alert(key.split(':', 1)[1], TITLE, detail)
-    for key in frappe.get_all('System Alert', filters={'alert_key': ['like', f'custom_hr:{KEY}%'], 'status': ['!=', 'Resolved']},
+        app_settings.alert(key, title, detail)
+    for key in frappe.get_all('System Alert', filters={'alert_key': ['like', f'custom_hr:{start}%'], 'status': ['!=', 'Resolved']},
                               pluck='alert_key'):
-        if key not in late:
-            app_settings.alert(key.split(':', 1)[1], TITLE, '', state='resolved')
+        if key.split(':', 1)[1] not in late:
+            app_settings.alert(key.split(':', 1)[1], title, '', state='resolved')
+
+
+def phones_daily():
+    """A phone that counts for updates and belongs to no administrator who can act (gone, disabled, paused, or a new phone):
+    the administrators are told, so that somebody takes it off. Nothing when the sign-in service does not answer."""
+    from erpnext_drive_integrations.desktop_updates import service
+    try:
+        left = service.phones_without_administrator()
+    except frappe.ValidationError:
+        return
+    _tell(PHONE_KEY, PHONE_TITLE, {f'{PHONE_KEY}{product}-{code.lower()}': f'{product} {code}' for product, code in left})

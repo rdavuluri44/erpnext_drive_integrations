@@ -23,6 +23,15 @@ def first_phones(product=None, name=None):
 
 
 @frappe.whitelist(methods=['POST'])
+@computer_changes.limited(20, 'POST')
+def restart_phones(product=None, reason=None):
+    """The owner's computer, when no phone that counts belongs to an administrator any more: ask for a list that begins again.
+    Every PC then needs a new setup file."""
+    require_user()
+    return service.restart_phones(product, reason)
+
+
+@frappe.whitelist(methods=['POST'])
 @computer_changes.limited(60, 'POST')
 def add_release(product=None, release=None):
     """The administrator's computer: the text of a build's release file. Answers its version and code."""
