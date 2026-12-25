@@ -15,6 +15,7 @@ Written with AI assistance.
 import json
 import re
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from tests import test_desk_windows_client as wc
@@ -407,6 +408,28 @@ class InABrowser(unittest.TestCase):
         self.frame(page, 'mail.example').evaluate("top.postMessage({source:'thinclient',type:'open-link',path:'/desk/x'},'*')")
         self.settle(page)
         self.assertEqual(len(sent('open-link')), 2)
+
+    BLOCKED = "postMessage({source:'thinclient',type:'blocked'},%s)"
+
+    def test_a_page_that_is_not_allowed_says_nothing_yet(self):
+        # the text waits for the owner: not announced (the hello above) and not shown
+        page = self.thin()
+        page.evaluate(self.BLOCKED % 'location.origin')
+        self.settle(page)
+        self.assertFalse(page.is_visible('#ph-say'))
+
+    def test_a_page_that_is_not_allowed_once_the_text_is_agreed(self):
+        self.assertEqual(wc.PAGE.count('BLOCKED_SHOWN=false'), 1)
+        with mock.patch.object(wc, 'PAGE', wc.PAGE.replace('BLOCKED_SHOWN=false', 'BLOCKED_SHOWN=true')):
+            page = self.thin()
+        self.assertEqual([m['can'] for m in page.evaluate('SENT') if m['type'] == 'hello'], [['open-link', 'blocked']])
+        # not from an application's page
+        self.frame(page, 'mail.example').evaluate("top." + self.BLOCKED % "'*'")
+        self.settle(page)
+        self.assertFalse(page.is_visible('#ph-say'))
+        page.evaluate(self.BLOCKED % 'location.origin')
+        self.settle(page)
+        self.assertEqual(page.inner_text('#ph-say-text'), 'That page is not allowed on this thin client.')
 
 
 if __name__ == '__main__':
