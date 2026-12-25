@@ -117,7 +117,10 @@ password, a key, a person or a page's text.
   script of the page, `RTCPeerConnection` (made new, and `setConfiguration`) gets the node's relay first; the page's own
   servers stay. The browser process gives port and password only to a frame that shows `chat_site` at that moment, and
   the page's process only to a page with that origin. After a restart of the node, new and open connections get its new way.
-  Element Call is a frame of Chat's own origin inside Element Web, so it is covered; workers have no `RTCPeerConnection`.
+  A call that was running then stands still until its page restarts the connection (ICE restart; LiveKit does it by
+  itself) or makes a new one. Element Call is a frame of Chat's own origin inside Element Web, so it is covered; workers have no `RTCPeerConnection`.
+- **A sign-out ends Chat** (`App::EndChats`): whether the Desk says so or the window leaves the Desk (session over, sign-in
+  elsewhere, the sign-in service). Chat's frame in the Desk is emptied and each window with Chat in it is closed, without asking.
 - **Camera, microphone, screen** (`MayCapture`). Decided by the origin of the frame that asks, whatever page is around it:
   `chat_site` gets camera and microphone without a question; for the screen Chrome's own picker comes each time. Every
   other site, the Desk too, is refused. In the Desk, Chat's frame does not get the *names* of the devices: Chromium looks
@@ -151,9 +154,11 @@ password, a key, a person or a page's text.
 
 - **Unit tests** (`tests/unit`): every rule in `src/core`, and the file mark. `build.ps1` runs them.
 - **End to end** (`tests/e2e/check.py`): the real window, keys and mouse against TLS sites, a proxy and a stand-in node on
-  the same machine, in four parts that run side by side. For the build machine only: it trusts a test certificate and uses
+  the same machine, in five parts that run side by side. For the build machine only: it trusts a test certificate and uses
   the mouse. It leaves pictures. Its part `calls` runs a second build of our code, `wc-fake-media.dll`, with Chromium's made-up
   camera and microphone; `build.ps1` and the checks refuse a `wc.dll` that has this switch.
+  Its part `node` uses the real `wc-node.exe` on Tailscale's test network, all on this computer (`tests/e2e/network`): the sites,
+  a call through the node's relay to a stand-in call server, the sign-out and a node that ended.
 - **The full package** (`tests/e2e/package.ps1`), there too: the release with the real app and the real node, signed with a
   key made on the spot, installed as an ordinary user, started, updated and removed.
 - **By hand:** a call with a real camera, a real call server and Element Call, phone sign-in, a real printer, Windows' own keys, two monitors, how a notification looks,

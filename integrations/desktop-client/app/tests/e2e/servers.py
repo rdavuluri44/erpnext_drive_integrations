@@ -44,11 +44,20 @@ async function call() {
   const a = new RTCPeerConnection({iceTransportPolicy: 'relay', iceServers: theirs}), b = new RTCPeerConnection();
   b.setConfiguration({iceTransportPolicy: 'relay', iceServers: theirs});      // later, as LiveKit does
   Object.assign(window, {a, b, stream});
-  a.onicecandidate = (e) => b.addIceCandidate(e.candidate); b.onicecandidate = (e) => a.addIceCandidate(e.candidate);
+  // With a stand-in call server each end knows only the server's address, as in life.
+  const at = (c) => { if (!c || !window.callServer) return c; const w = c.candidate.split(' '); [w[4], w[5]] = window.callServer; return {candidate: w.slice(0, 8).join(' '), sdpMid: c.sdpMid, sdpMLineIndex: c.sdpMLineIndex}; };
+  a.onicecandidate = (e) => b.addIceCandidate(at(e.candidate)); b.onicecandidate = (e) => a.addIceCandidate(at(e.candidate));
   b.ontrack = (e) => { if (e.track.kind !== 'video') return; const v = document.createElement('video'); v.srcObject = e.streams[0]; v.style = 'position:fixed;top:60px;width:200px'; document.body.append(v); v.play().catch((x) => { window.silent = String(x) }); };
   for (const t of stream.getTracks()) a.addTrack(t, stream);
-  await a.setLocalDescription(); await b.setRemoteDescription(a.localDescription);
-  await b.setLocalDescription(); await a.setRemoteDescription(b.localDescription);
+  return connect();
+}
+async function connect(again) {
+  // The candidates go one by one, never inside the description, where they would keep the relay's own address.
+  const bare = (d) => ({type: d.type, sdp: d.sdp.replace(/a=candidate:.*\r\n/g, '')});
+  if (again) a.restartIce();
+  await a.setLocalDescription(); await b.setRemoteDescription(bare(a.localDescription));
+  await b.setLocalDescription(); await a.setRemoteDescription(bare(b.localDescription));
+  if (again) await new Promise((d) => setTimeout(d, 3000));
   for (let n = 0; n < 60 && !(a.connectionState === 'connected' && b.connectionState === 'connected'); n++) await new Promise((d) => setTimeout(d, 250));
   return [a.connectionState, b.connectionState];
 }
@@ -68,7 +77,7 @@ class Sites:
     def __init__(self, folder):
         cert, key = folder / "cert.pem", folder / "key.pem"
         subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=wc check", "-addext",
-                        "subjectAltName=DNS:*.example.com", "-keyout", key, "-out", cert], check=True, capture_output=True)
+                        "subjectAltName=DNS:*.example.com,DNS:localhost", "-keyout", key, "-out", cert], check=True, capture_output=True)
         subprocess.run(["certutil", "-f", "-addstore", "Root", cert], check=True, capture_output=True)
         self.jobs, self.loads, self.answers, self.number, self.status = {}, {}, {}, itertools.count(1), 200
         sites = self
@@ -183,6 +192,7 @@ class Node:
         self.say(t="ports", proxy=self.proxy.getsockname()[1], helper=self.helper.server_port, calls=self.relay.port)
 
     def end(self):
+        self.relay.anew()
         self.line.sendall(b"end\n")
 
     def said(self, kind):
@@ -252,14 +262,29 @@ class Relay:
 
     def __init__(self, password):
         self.password, self.bytes, self.good, self.wrong, self.users, self.next = password, 0, 0, 0, {}, 40000
-        self.lock = threading.Lock()
-        self.server = socket.create_server(("127.0.0.1", 0))
-        self.port = self.server.getsockname()[1]
-        threading.Thread(target=self._accept, daemon=True).start()
+        self.lock, self.lines, self.server = threading.Lock(), [], None
+        self.anew()
 
-    def _accept(self):
+    def anew(self):
+        """As when the node starts again: every connection ends, and the port is another one."""
+        old, self.server = self.server, socket.create_server(("127.0.0.1", 0))
+        self.port = self.server.getsockname()[1]
+        threading.Thread(target=self._accept, args=(self.server,), daemon=True).start()
+        for line in [old, *self.lines] if old else []:
+            try:
+                line.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            line.close()
+        self.lines = []
+
+    def _accept(self, server):
         while True:
-            line, _ = self.server.accept()
+            try:
+                line, _ = server.accept()
+            except OSError:
+                return
+            self.lines.append(line)
             line.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             threading.Thread(target=self._serve, args=(line,), daemon=True).start()
 
@@ -356,3 +381,18 @@ class Relay:
                 self._say(other, self._message(0x0017, bytes(12), [(0x12, self._place(user["port"])), (0x13, body)]))
         except OSError:
             pass
+
+
+class Network:
+    """The private network for the real node (network/main.go)."""
+
+    def __init__(self, program, folder, port):
+        self.bytes = 0
+        self.process = subprocess.Popen([program, folder / "cert.pem", folder / "key.pem", str(port)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        first = json.loads(self.process.stdout.readline())
+        self.ip, self.control = first["ip"], first["control"]
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self):
+        for line in self.process.stdout:
+            self.bytes = json.loads(line)["bytes"]

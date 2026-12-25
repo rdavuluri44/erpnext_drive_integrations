@@ -163,10 +163,6 @@ LRESULT App::OnMain(UINT m, WPARAM w, LPARAM l) {
         case WM_CONTEXTMENU: TrayMenu(); break;
       }
       return 0;
-    // Alt by itself would open the window's menu, which nobody sees, and that takes the next click or key.
-    case WM_SYSCOMMAND:
-      if ((w & 0xFFF0) == SC_KEYMENU && !l) return 0;
-      break;
     case WM_QUERYENDSESSION: return TRUE;
     case WM_ENDSESSION:
       if (w) { Log("window: Windows ends the session"); End(); }
@@ -656,6 +652,7 @@ void App::SignedOut() {
   notices_.Clear();
   unsaved_.clear();
   question_.Clear();
+  EndChats();
   if (node_) node_->Send(Json::Object().Set("t", "signed_out"));
   Refresh();
 }
@@ -771,6 +768,26 @@ void App::GiveCalls(View& view, CefRefPtr<CefFrame> frame) {
   m->GetArgumentList()->SetInt(0, calls_port_);
   m->GetArgumentList()->SetString(1, calls_password_);
   frame->SendProcessMessage(PID_RENDERER, m);
+}
+
+// After every kind of sign-out no page of Chat lives on: it would call again by itself, in the time of the next person.
+void App::EndChats() {
+  if (config_.chat_site.empty()) return;
+  chats_end_ = GetTickCount64() + 5000;
+  auto views = all_;
+  for (auto& v : views) {
+    if (!v->browser || (v->role != View::kDesk && v->role != View::kPopup)) continue;
+    std::vector<CefString> frames;
+    v->browser->GetFrameIdentifiers(frames);
+    for (auto& id : frames) {
+      auto frame = v->browser->GetFrameByIdentifier(id);
+      if (!frame || !IsChat(config_, frame->GetURL().ToString())) continue;
+      Log("calls: a page of Chat ends with the sign-out");
+      // A window that has Chat in it goes; in the Desk only Chat's frame is emptied: the Desk still has things to do.
+      if (v->role == View::kPopup) { v->browser->GetHost()->CloseBrowser(true); break; }
+      if (!frame->IsMain()) frame->ExecuteJavaScript("window.stop();location.replace('about:blank')", "", 0);
+    }
+  }
 }
 
 // ---- the node --------------------------------------------------------------------------------------------------------

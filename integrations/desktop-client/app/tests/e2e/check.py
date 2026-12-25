@@ -1,6 +1,7 @@
 """End-to-end checks with the real wc.exe, its window, keys and mouse. For the build machine only: it trusts a test
 certificate, opens windows and uses the mouse.
-   check.py <package folder> <build folder> <empty work folder> [part ...]      parts: window, files, calls, paused; none: all
+   check.py <package folder> <build folder> <empty work folder> [part ...]      parts: window, files, calls, paused, node (needs
+   wc-node.exe and network.exe in the build folder, and a work folder inside the user's local app data); none: all
 Where the package has no pages of ours yet, plain ones with the agreed button texts stand in."""
 import faulthandler
 import json
@@ -188,7 +189,8 @@ def bridge(wc):
 
 
 def strip(wc):
-    return next(win.rect(h)[1] for h in win.windows(below=wc.window) if win.class_of(h) == "wc-view")
+    """Where the Desk begins; the strip about a download is an area too, at the bottom."""
+    return min(win.rect(h)[1] for h in win.windows(below=wc.window) if win.class_of(h) == "wc-view")
 
 
 def keys(wc):
@@ -581,14 +583,18 @@ OURS = "(new RTCPeerConnection({iceServers: [{urls: 'stun:192.0.2.1:3478'}]})).g
 CAMERA = "navigator.mediaDevices.getUserMedia({audio: true, video: true}).then((s) => { const n = s.getTracks().map((t) => t.kind).sort().join(); s.getTracks().forEach((t) => t.stop()); return n }, (e) => 'no: ' + e.name)"
 
 
-def calls(wc):
-    top = strip(wc)
+def open_chat():
     desk("""for (const [src, left, sandbox] of [['https://chat.example.com/chat', 450, 1], ['https://app.example.com/mail', 960, 0]]) {
       const f = document.createElement('iframe'); f.src = src; f.style = `position:fixed;left:${left}px;top:200px;width:500px;height:350px;border:0`;
       f.allow = 'fullscreen; clipboard-read; clipboard-write; camera; microphone; display-capture; autoplay';
       if (sandbox) f.sandbox = 'allow-same-origin allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals allow-top-navigation-by-user-activation';
       document.body.append(f); } 0""")
-    if not check("Chat, a call in it and another site are there", until(lambda: {"chat", "call", "mail"} <= set(sites.jobs))):
+    return check("Chat, a call in it and another site are there", until(lambda: {"chat", "call", "mail"} <= set(sites.jobs)))
+
+
+def calls(wc):
+    top = strip(wc)
+    if not open_chat():
         return
     way = [f"turn:127.0.0.1:{node.relay.port}?transport=tcp", "wc", node.call_password]
     page = ["stun:192.0.2.1:3478", None, None]
@@ -640,13 +646,56 @@ def calls(wc):
     until(lambda: node.call_password != old, 15)
     sites.fresh()
     node.up()
-    way[2] = node.call_password
+    way[0], way[2] = f"turn:127.0.0.1:{node.relay.port}?transport=tcp", node.call_password
     now = "(%s).getConfiguration().iceServers.map((s) => [[].concat(s.urls)[0], s.username, s.credential])"
     check("a node that started again: new connections get its new way", until(lambda: plain(sites.run("call", now % "new RTCPeerConnection()")) == [way], 20), sites.run("call", now % "new RTCPeerConnection()"))
     check("and those that were open", plain(sites.run("call", now % "a")) == [way, page], sites.run("call", now % "a"))
+    first = sites.run("call", "count()")
+    time.sleep(4)
+    check("the running call stands still", sites.run("call", "count()").get("video") == first.get("video"), (first, sites.run("call", "count()")))
+    got = sites.run("call", "connect(true)", 40)
+    check("and goes on once its page restarts the connection, as LiveKit does", got == ["connected", "connected"], got)
+    flows("over the new way", 5)
     got = sites.run("call", "call()", 40)
     check("a new call works over it", got == ["connected", "connected"] and node.relay.wrong == 0, (got, node.relay.wrong))
     check("no password for calls in the log", old not in log() and node.call_password not in log())
+
+
+def sign_outs(wc):
+    """However the person leaves, nothing of Chat lives on: it would call by itself in the next person's time."""
+    ways = {"the Desk's own sign-out, while its page is still there": "desktopClient.signedOut(); 0",
+            "the Desk's sign-out as its page leaves": "addEventListener('pagehide', () => desktopClient.signedOut()); location.href = '/login'; 0",
+            "a sign-in elsewhere or a session that ended": "location.href = '/login'; 0",
+            "a session that ended, to another site": "location.href = 'https://app.example.com/page'; 0",
+            "the sign-in service": "location.href = 'https://sso.example.com/signin'; 0"}
+    here = "desk"
+    for name, leave in ways.items():
+        for who in ("chat", "call", "mail", "pop"):
+            sites.jobs.pop(who, None)
+        load = sites.loads.get("desk")
+        sites.run(here, "setTimeout(() => { location.href = 'https://desk.example.com/app' }, 100); 0")
+        if not until(lambda: sites.loads.get("desk") != load) or not open_chat():
+            check(f"{name}: the Desk with Chat is there", False, log()[-600:])
+            continue
+        desk("document.getElementById('do').onclick = () => window.open('https://chat.example.com/pop', '_blank', 'width=500,height=300'); 0")
+        win.click(300, strip(wc) + 40)
+        until(lambda: "pop" in sites.jobs)
+        opened = [h for h in win.windows(wc.process.pid) if h != wc.window]
+        got = sites.run("call", "addEventListener('beforeunload', (e) => { e.preventDefault(); e.returnValue = 'x' }); call()", 40)
+        check(f"{name}: a call runs, and a window of Chat is open", got == ["connected", "connected"] and len(opened) == 1, (got, opened))
+        at = len(log())
+        node.heard.clear()
+        desk(leave)
+        check(f"{name}: the window of Chat is closed", until(lambda: len(win.windows(wc.process.pid)) == 1, 10), log()[at:])
+        time.sleep(2)
+        carried = node.relay.bytes
+        time.sleep(3)
+        check(f"{name}: no sound and no picture any more", node.relay.bytes == carried, node.relay.bytes - carried)
+        for who in ("chat", "call", "pop"):
+            sites.jobs[who] = servers.queue.Queue()
+        check(f"{name}: no page of Chat is left", all("no answer" in str(sites.run(who, "1", 3)) for who in ("chat", "call", "pop")), log()[at:])
+        check(f"{name}: the node is told", node.said("signed_out"))
+        here = "desk" if "desktopClient.signedOut(); 0" == leave else re.search(r"/(login|page|signin)'", leave)[1]
 
 
 def flows(name, seconds):
@@ -698,6 +747,59 @@ def screen(wc, top):
         sites.run("call", "window.shown.getTracks().forEach((t) => t.stop()); 0")
 
 
+# ---- with the real node, on a private network of its own ----
+
+def real_node():
+    network = servers.Network(build / "network.exe", work, sites.port)
+    node.relay = network      # what the call server's stand-in carried
+    shutil.copy(build / "wc-node.exe", program / "wc-node.exe")
+    shutil.copy(build / "wc-fake-media.dll", program / "wc.dll")
+    names = [h.split("=")[0] for h in CONFIG["hosts"]]
+    (program / "config.json").write_text(json.dumps({**CONFIG, "control_url": f"https://localhost:{network.control}", "hosts": [f"{n}={network.ip}:443" for n in names],
+                                                     "call_server": f"{network.ip}:7882"}), "utf-8")
+    sites.jobs.clear()
+    at = len(log())
+    wc = Wc()
+    try:
+        if not check("the real node connects, and the Desk comes through it", until(lambda: "desk" in sites.jobs, 120), log()[at:]) or not open_chat():
+            return
+        win.click(300, strip(wc) + 40)
+        got = sites.run("call", f"window.callServer = ['{network.ip}', '7882']; call()", 60)
+        check("a call through the real node's relay to the call server", got == ["connected", "connected"], (got, sites.run("call", OURS)))
+        time.sleep(4)
+        flows("real node: picture and sound flow", 5)
+        picture("16-real-node")
+        win.user32.PostMessageW(wc.window, 0x10, 0, 0)
+        until(wc.away, 5)
+        time.sleep(20)
+        flows("real node: also while the window is put away", 10)
+        back()
+
+        now = "new RTCPeerConnection().getConfiguration().iceServers.map((s) => [].concat(s.urls)[0] + s.credential).join()"
+        was = sites.run("call", now)
+        for p in win.tree(wc.process.pid):
+            if win.processes().get(p, (0, ""))[1] == "wc-node.exe":
+                os.kill(p, 9)
+        fresh = lambda: str(got := sites.run("call", now, 5)).startswith("turn:127.0.0.1:") and got != was
+        check("the real node is started again: the page gets its new way", until(fresh, 90))
+        until(lambda: log().rfind("node: connected") > log().rfind("node: ended"), 60)
+        got = until(lambda: (g := sites.run("call", "connect(true)", 60)) == ["connected", "connected"] and g, 90)
+        check("and the running call goes on after its page restarted the connection", got, log()[at:])
+        flows("real node: over the new way", 5)
+
+        desk("desktopClient.signedOut(); 0")
+        time.sleep(3)
+        carried = network.bytes
+        time.sleep(4)
+        check("real node: after the sign-out nothing flows", network.bytes == carried, network.bytes - carried)
+        check("real node: no address, name or password in the log", not re.search(r"100\.64|localhost|turn:", log()))
+    finally:
+        picture("16-real-node-end")
+        win.user32.SendMessageW(wc.window, 0x16, 1, 0)
+        wc.ended()
+        network.process.kill()
+
+
 # ---- paused ----
 
 def pause(on):
@@ -707,7 +809,7 @@ def pause(on):
 
 def paused():
     """The app looks at its start and after every look for an update: the first is two minutes after the start."""
-    text = "is paused for a security update. Use the ERP in your browser for now."      # a screen reader gets the name before it as a part of its own
+    text = " is paused for a security update. Use the ERP in your browser for now."      # a screen reader gets the name before it as a part of its own
     shutil.copy(r"C:\Windows\System32\hostname.exe", program / "update.exe")      # any program that ends at once
     pause(True)
     at, asked = len(log()), len(node.asked)
@@ -799,7 +901,7 @@ def too_long():
 
 
 PARTS = {"window": (bridge, keys, sites_rule, pop_up, sign_in_failed, printing, away_and_back, update_ready, outside_link, quit_it),
-         "files": (files, node_ends, support), "calls": (calls,), "paused": ()}
+         "files": (files, node_ends, support), "calls": (calls, sign_outs), "paused": (), "node": ()}
 parts = sys.argv[4:] or list(PARTS)
 work.mkdir(parents=True, exist_ok=True)
 watch = threading.Timer(900 * len(parts) if len(parts) < 3 else 2400, too_long)
@@ -840,6 +942,8 @@ try:
         sites.jobs.clear()
         paused()
         too_old()
+    if "node" in parts:
+        real_node()
     check("the log names no site and no path", not re.search(r"example|secret|[/\\]", log()), re.findall(r".*(?:example|secret|[/\\]).*", log())[:5])
 finally:
     picture("last")

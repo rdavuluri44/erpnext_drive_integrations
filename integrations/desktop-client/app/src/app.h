@@ -74,6 +74,8 @@ class App {
   void GiveCalls(View& view, CefRefPtr<CefFrame> frame);
   // What the page's process is told about a page area that is not the Desk's or ours.
   CefRefPtr<CefDictionaryValue> PageExtra() const;
+  // A page may not stay because it asks to: a stop for security, or Chat after a sign-out.
+  bool Leaving() const { return Stopped() || GetTickCount64() < chats_end_; }
   // This version may not show the Desk: paused, or too old.
   bool Stopped() const { return paused_ || too_old_; }
 
@@ -111,6 +113,7 @@ class App {
   void QuestionShown();
   void Act(const std::string& action, const std::string& id);
   void SignedOut();
+  void EndChats();
   void TellDesk(const std::string& name, const Json& value);
   void Tell(View& view, const std::string& name, const std::string& json);
   void RunOnDesk(const std::string& script);
@@ -146,6 +149,7 @@ class App {
   std::string helper_token_;
   int calls_port_ = 0;
   std::string calls_password_;
+  uint64_t chats_end_ = 0;
   bool node_connected_ = false, node_open_ = false;
   std::string approval_code_;
   bool needs_approval_ = false;

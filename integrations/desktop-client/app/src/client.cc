@@ -117,9 +117,9 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefRequestHan
   bool OnRenderProcessUnresponsive(CefRefPtr<CefBrowser>, CefRefPtr<CefUnresponsiveProcessCallback> callback) override { Log("page: slow to answer"); callback->Wait(); return true; }
   void OnRenderProcessTerminated(CefRefPtr<CefBrowser>, TerminationStatus, int, const CefString&) override { App::Get()->PageProcessEnded(*view_); }
 
-  // A stop for security does not wait for a page that wants to stay. Every other time the engine asks the person.
+  // A stop for security, or a sign-out, does not wait for a page that wants to stay. Every other time the engine asks the person.
   bool OnBeforeUnloadDialog(CefRefPtr<CefBrowser>, const CefString&, bool, CefRefPtr<CefJSDialogCallback> callback) override {
-    if (!App::Get()->Stopped()) return false;
+    if (!App::Get()->Leaving()) return false;
     callback->Continue(true, "");
     return true;
   }

@@ -47,7 +47,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [window, files, calls, paused]
+        part: [window, files, calls, paused, node]
     runs-on: windows-2025
     timeout-minutes: 40
     steps:
@@ -62,14 +62,35 @@ jobs:
         with:
           name: windows-client-checks
           path: ${{ runner.temp }}/wc/build
+      - name: Go, the version of go.mod, checksum checked
+        if: matrix.part == 'node'
+        shell: pwsh
+        run: |
+          $sum = 'd32fac0b088b92c35df5c230fd5e8a71f3b68c5196c5c53dd349cbcb989e1847'
+          Invoke-WebRequest https://go.dev/dl/go1.27.5.windows-amd64.zip -OutFile "$env:RUNNER_TEMP\go.zip"
+          if ((Get-FileHash "$env:RUNNER_TEMP\go.zip").Hash -ne $sum) { throw 'checksum' }
+          Expand-Archive "$env:RUNNER_TEMP\go.zip" "$env:RUNNER_TEMP\sdk"
+          "$env:RUNNER_TEMP\sdk\go\bin" >> $env:GITHUB_PATH
+      - name: The real node, and a private network on this computer for it
+        if: matrix.part == 'node'
+        shell: pwsh
+        working-directory: integrations/desktop-client/node
+        run: |
+          $env:CGO_ENABLED = '0'
+          $tags = (Get-Content ../../../mobile-native/pn/tags.txt -Raw).Trim() -replace ',ts_omit_health'
+          go build -mod=readonly -trimpath -tags $tags -ldflags '-s -w -H windowsgui' -o "$env:RUNNER_TEMP\wc\build\wc-node.exe" .; if ($LASTEXITCODE) { throw 'the node' }
+          go build -mod=readonly -trimpath -tags ($tags -replace ',ts_omit_tailnetlock') -o "$env:RUNNER_TEMP\wc\build\network.exe" ../app/tests/e2e/network/main.go; if ($LASTEXITCODE) { throw 'the network' }
+      - name: Where the checks work
+        shell: pwsh
+        run: '"CHECKS=$env:LOCALAPPDATA\wc-e2e" >> $env:GITHUB_ENV'      # the real node keeps its state only there
       - name: End-to-end check with the real window
         shell: pwsh
-        run: python integrations/desktop-client/app/tests/e2e/check.py "$env:RUNNER_TEMP\wc\package" "$env:RUNNER_TEMP\wc\build" "$env:RUNNER_TEMP\wc\e2e" ${{ matrix.part }}
+        run: python integrations/desktop-client/app/tests/e2e/check.py "$env:RUNNER_TEMP\wc\package" "$env:RUNNER_TEMP\wc\build" "$env:CHECKS" ${{ matrix.part }}
       - name: Where it crashed (with the publisher's symbols)
         if: failure()
         shell: pwsh
         run: |
-          if (-not (Test-Path "$env:RUNNER_TEMP\wc\e2e\crashed")) { "it did not"; exit }
+          if (-not (Test-Path "$env:CHECKS\crashed")) { "it did not"; exit }
           $s = "$env:RUNNER_TEMP\symbols"; New-Item -ItemType Directory $s | Out-Null
           $u = (Get-Content integrations/desktop-client/app/cef.lock.json | ConvertFrom-Json).url -replace '_minimal\.', '_release_symbols.'
           curl.exe -sfo "$s\s.tar.xz" $u; $want = (curl.exe -sf "$u.sha1").Trim()
@@ -80,7 +101,7 @@ jobs:
         if: always()
         with:
           name: windows-client-pictures-${{ matrix.part }}
-          path: ${{ runner.temp }}/wc/e2e/pictures
+          path: ${{ env.CHECKS }}\pictures
           retention-days: 5
   package:
     name: The full package, installed, updated and removed
