@@ -169,6 +169,8 @@
       });
     }
     for (const box of section.querySelectorAll('.tl-filter input')) box.addEventListener('change', paint);
+    // Asked by the Desk before signing out: is a code typed here and not sent yet? (session.js asks it)
+    window.cloudUnsaved = () => [...body.querySelectorAll('input')].some((field) => field.value.trim() !== '');
     $('tl-refresh').addEventListener('click', () => { say(''); load(true); });
     paint();
     load(true);

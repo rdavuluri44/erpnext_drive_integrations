@@ -42,6 +42,9 @@
     }
   }
   /** The page that starts a change, filled in. It shows the code for the key phone; it saves nothing either. */
+  // Asked by the Desk before signing out: is something here not saved yet? (session.js asks it)
+  let draft = null;
+  window.cloudUnsaved = () => Boolean(draft && draft());
   const changeUrl = (page, key, value) => '/admin-computer#' + [page, key, value].map(encodeURIComponent).join('/')
     + (AC.look && AC.look() ? '/' + AC.look() : '');
   const pill = (icon, words, tone) => el('span', {className: 'ac-pill ' + (tone || '')}, AC.icon(icon), el('span', {textContent: words}));
@@ -212,6 +215,7 @@
     const impact = el('div', {className: 'av-facts'}), message = el('div', {role: 'status'}), past = el('div', {});
     const after = big(show(now));
     let value = now, refused = '', turn = 0, timer = 0;
+    draft = () => after.isConnected && value !== now;
 
     /** Ask what the value typed now would touch. An answer about an earlier value is dropped. */
     async function look() {

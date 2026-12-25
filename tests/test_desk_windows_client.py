@@ -243,7 +243,7 @@ DESK_KEY = SCRIPT[SCRIPT.index('/* DESK-KEYS-BEGIN */'):SCRIPT.index('/* DESK-KE
 APP_PAGE = """<!doctype html><title>app</title><input id="f"><script>
 const kind=location.hostname.split('.')[0],tell=m=>parent.postMessage(Object.assign({source:'cloud-session'},m),'https://erp.example.com');
 addEventListener('message',e=>{const t=e.data&&e.data.type;if(t==='notifications?'&&kind==='mail')tell({type:'notifications',items:[{title:'3 unread in the inbox',path:'/'}]});
-if(t==='notifications?'&&kind==='chat')tell({type:'notifications',items:[],unread:4});if(t==='unsaved?')tell({type:'unsaved',value:kind==='mail'&&!!window.name.length&&document.title==='dirty'});
+if(t==='notifications?'&&kind==='chat')tell({type:'notifications',items:[],unread:4});if(t==='unsaved?'&&!window.SILENT)tell({type:'unsaved',value:window.DIRTY===true||(kind==='mail'&&!!window.name.length&&document.title==='dirty')});
 if(t==='signout')tell({type:'logout'});if(t==='localsend')document.title='localsend '+e.data.on;});
 let on=false;const up=key=>top.postMessage({source:'cloud-desk-keys',type:'key',key},'https://erp.example.com');addEventListener('message',e=>{if(e.data&&e.data.type==='keys')on=e.data.on;if(e.data&&e.data.type==='open')window.OPENED=e.data.path;});
 addEventListener('keydown',e=>{const k=on?deskKey(e):'';if(k){e.preventDefault();if(k!=='none')up(k);}},true);addEventListener('keyup',e=>{if(on&&e.key==='Control')up('ctrl-up');},true);

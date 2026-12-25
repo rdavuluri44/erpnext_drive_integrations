@@ -396,6 +396,20 @@ const out={};
                          "out.same=nav('/external-onlyoffice/personal/admin/x.xlsx?fileId=f1&mode=edit',true);")
         self.assertTrue(out['same'])
 
+    def test_the_answer_to_the_desk_about_unsaved_work(self):
+        # P198: a change the editor has not saved, a cell being typed in, text not saved (also in the vault); only in this file
+        out = self.probe("const ask=()=>window.__ufUnsaved();const at=p=>{path=p;};const F='/external-onlyoffice/personal/admin/a.xlsx';"
+                         "out.list=ask();at(F);out.open=ask();office(editorWin,{type:'saving',value:true});out.saving=ask();"
+                         "office(editorWin,{type:'saving',value:false});out.saved=ask();office(editorWin,{type:'typing',value:true});out.typing=ask();"
+                         "at('/external-onlyoffice/personal/admin/b.xlsx');out.other=ask();at(F);office({},{type:'typing',value:false});out.stranger=ask();"
+                         "office(editorWin,{type:'typing',value:false});out.typed=ask();"
+                         "document.querySelector=q=>q.startsWith('#app-save-action')?{}:null;out.sheet=ask();"
+                         "at('/text-editor/personal/admin/n.txt');out.text=ask();at('/vault/text-editor/personal/admin/n.txt');out.vault=ask();"
+                         "document.querySelector=()=>null;out.textSaved=ask();")
+        self.assertEqual(out, {'list': False, 'open': False, 'saving': True, 'saved': False, 'typing': True, 'other': False, 'stranger': True,
+                               'typed': False, 'sheet': False, 'text': True, 'vault': True, 'textSaved': False})
+        self.assertIn("type:'unsaved',value:!!window.__ufUnsaved?.()", (ROOT / 'integrations/drive/workspace.js').read_text(encoding='utf-8'))
+
     def test_keys_in_drive_and_the_editors_saving_state_reach_the_desk(self):
         out = self.probe(
             "desk({type:'file-tabs'});path='/external-onlyoffice/personal/admin/x.xlsx';search='?fileId=f1';sent.length=0;"
@@ -571,6 +585,17 @@ class DeskGlue(unittest.TestCase):
         self.assertIn("if(e.origin!==DRIVE_AT||e.data?.source!=='cloud-session')return;const b=browser(),ref=[b,...model.frames()].find(f=>f&&f.contentWindow===e.source);if(!ref)return;", GLUE)
         self.assertIn("frame.setAttribute('sandbox',SANDBOX)", GLUE)
         self.assertIn("frame.src=inside(app,f.path)||app.url", GLUE)
+
+    @unittest.skipUnless(shutil.which('node'), 'needs node')
+    def test_the_spreadsheet_says_when_a_cell_is_being_typed_in(self):
+        part = EDITOR[EDITOR.index('        var cloudCellTyping = function () {'):EDITOR.index('        /* SHEET-VIEW-FILTER-GUARD-BEGIN */')]
+        run = lambda states: node("const sent=[],parent={postMessage:m=>sent.push(m.type+' '+m.value)};const window={parent};let cb=null,tick=null,stopped=0;"
+                                  "const asc={};const document={querySelector:()=>({contentWindow:{Asc:asc}})},setInterval=f=>{tick=f;return 1;},clearInterval=()=>{stopped++;};"
+                                  + part + "cloudCellTyping();tick();asc.editor={asc_registerCallback:(n,f)=>{if(n==='asc_onEditCell')cb=f;}};"
+                                  + states + "tick();if(cb)for(const s of [1,2,2,0,0,1])cb(s);console.log(JSON.stringify({sent,stopped}));")
+        self.assertEqual(run('asc.c_oAscCellEditorState={editEnd:0,editStart:1};'), {'sent': ['typing true', 'typing false', 'typing true'], 'stopped': 1})
+        self.assertEqual(run(''), {'sent': [], 'stopped': 0}, 'a text document has no cells')
+        self.assertIn('cloudFileTabKeys();\n            cloudCellTyping();', EDITOR)
 
     def test_no_page_keys_any_more(self):
         # Ctrl+PageUp / Ctrl+PageDown are the editor's own again (P198, 25 December 2026)

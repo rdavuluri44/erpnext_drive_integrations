@@ -104,7 +104,9 @@
       if (e.origin !== DESK || e.source !== window.parent || e.data?.source !== 'cloud-desk') return;
       if (e.data.type === 'unsaved?') {
         let dirty = false;
-        try { dirty = !!window.cur_frm?.is_dirty?.(); } catch (_) {}
+        try { dirty = !!window.cur_frm?.is_dirty?.(); } catch (_) { dirty = true; }
+        // One of our own pages (Admin's tabs) says itself whether something typed or chosen in it is not saved yet.
+        if (!dirty && typeof window.cloudUnsaved === 'function') { try { dirty = window.cloudUnsaved() !== false; } catch (_) { dirty = true; } }
         window.parent.postMessage({ source: 'cloud-session', type: 'unsaved', value: dirty }, DESK);
       } else if (e.data.type === 'signout') window.parent.postMessage({ source: 'cloud-session', type: 'logout' }, DESK);
       else if (e.data.type === 'look') {

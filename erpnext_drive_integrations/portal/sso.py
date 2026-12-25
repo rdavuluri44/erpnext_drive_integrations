@@ -1012,7 +1012,7 @@ def after_request(response, request):
         response.headers["Clear-Site-Data"] = '"cache", "storage"'
     if enabled() and response.content_type and "text/html" in response.content_type and not response.direct_passthrough:
         html = response.get_data(as_text=True)
-        script = '<script defer src="/assets/erpnext_drive_integrations/session.js?v=20261225-p198keys"></script>'
+        script = '<script defer src="/assets/erpnext_drive_integrations/session.js?v=20261225-p198tabs"></script>'
         if "</head>" in html and "/assets/erpnext_drive_integrations/session.js" not in html:
             html = html.replace("</head>", script + "</head>", 1)
         # P172: the sign-in page of a computer signed out by a newer sign-in elsewhere shows the agreed line.

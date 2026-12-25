@@ -121,6 +121,10 @@ The start page always tells Drive when the document's changes are saving and whe
 (`{source: 'cloud-editor-ui', type: 'saving', value}`), from ONLYOFFICE's `onDocumentStateChange`. The Desk closes
 a file from its tab row only once its changes are saved ("Saving… the file closes when it's saved."). 
 
+A cell that is still being typed in is no change for ONLYOFFICE yet, so in a spreadsheet the start page also sends
+`{source: 'cloud-editor-ui', type: 'typing', value}` (`cloudCellTyping`, from ONLYOFFICE's own callback `asc_onEditCell`): the
+Desk then names Drive in its question about unsaved work. Re-check both callbacks at an ONLYOFFICE upgrade.
+
 **The Desk's keys (P198, 25 December 2026):** on a thin client and in the Windows client the start page
 (`cloudFileTabKeys`) takes Ctrl + the key above Tab, Ctrl+Tab, Alt+Space and Alt+Home in every editor and hands them to the
 Desk (`window.top`, `{source: 'cloud-desk-keys', type: 'key', key}`); F5, the other reload keys and Ctrl+N do nothing there (Ctrl+R, "align

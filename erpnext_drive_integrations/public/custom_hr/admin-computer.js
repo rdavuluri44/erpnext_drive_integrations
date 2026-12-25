@@ -198,10 +198,15 @@
     show(first);
   }
 
+  // Asked by the Desk before signing out: is something here not saved yet? (session.js asks it)
+  let draft = null;
+  window.cloudUnsaved = () => Boolean(draft && draft());
+
   /** `filled`: the value to begin with, when the admin console sent one. */
   function form(item, filled = item.value) {
     const value = el(item.list ? 'textarea' : 'input', {value: filled, maxLength: 4000, autocomplete: 'off', rows: 5});
     const reason = el('textarea', {maxLength: 1000, rows: 3});
+    draft = () => view === 'form' && (asText(value.value) !== item.value || reason.value.trim() !== '');
     const all = el('fieldset', {},
       el('label', {}, item.list ? 'New value (one per line)' : 'New value', value),
       item.default ? el('p', {className: 'ac-soft', textContent: 'Leave it empty to use the default.'}) : null,
