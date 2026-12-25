@@ -383,6 +383,19 @@ static void Versions() {
   CHECK(ReadyVersion("{\"version\":\"0.3.0\"}", "0.2.0") == "0.3.0");
   CHECK(!ReadyVersion("{\"version\":\"0.2.0\"}", "0.2.0"));
   CHECK(!ReadyVersion("{\"version\":\"<b>9\"}", "0.2.0"));
+
+  auto tried = PauseTry::Read(PauseTry{"2027-01-10T12:00:00Z", "1000300"}.Write());
+  CHECK(tried && tried->good == "2027-01-10T12:00:00Z" && tried->until == "1000300");
+  CHECK(tried->StartsAway(1000000));
+  CHECK(!tried->StartsAway(1000300));      // too late
+  CHECK(!tried->StartsAway(999999));       // the clock was set back
+  CHECK(!(PauseTry{"", ""}.StartsAway(0)));
+  CHECK(!(PauseTry{"", "12x"}.StartsAway(0)));
+  CHECK(!PauseTry::Read("{\"good\":\"a\"}"));
+  CHECK(!PauseTry::Read("x"));
+  CHECK(LastGood("{\"last_good\":\"2027-01-10T12:00:00Z\",\"reason\":\"ok\"}") == "2027-01-10T12:00:00Z");
+  CHECK(LastGood("{}").empty());
+  CHECK(LastGood("x").empty());
 }
 
 static void JsonText() {

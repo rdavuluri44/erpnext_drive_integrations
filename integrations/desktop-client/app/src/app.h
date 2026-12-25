@@ -33,6 +33,9 @@ struct View {
   std::string next;        // where to go once it is made
 };
 
+// Where a try to install while paused is kept.
+inline std::wstring PauseFile(const std::wstring& root) { return root + L"\\data\\pause.json"; }
+
 class App {
  public:
   App(HINSTANCE instance, std::optional<Config> config, std::wstring root, std::string version, bool put_away);
@@ -124,6 +127,8 @@ class App {
   void WatchCtrl();
   void Tick();
   void ReadUpdateFiles();
+  void ApplyWhilePaused();
+  void ForgetAway();
   void Stop();
   void Update(bool ready);
   void Quit(bool ask, bool update);
@@ -175,6 +180,7 @@ class App {
   OutsideRule outside_;
   std::string ready_version_, update_state_;   // update_state_: "", "working", "failed"
   bool too_old_ = false, paused_ = false;
+  bool pause_waits_ = false, for_pause_ = false;      // for unsaved work; the question about it is because of the pause
   bool asking_ = false, then_update_ = false, ending_ = false;
   uint64_t end_by_ = 0;
   bool ctrl_tab_ = false;

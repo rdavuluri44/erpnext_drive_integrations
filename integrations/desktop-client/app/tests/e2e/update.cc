@@ -1,0 +1,20 @@
+// Stands in for update.exe: notes each call in update.log beside it. "apply" with update.no beside it says no at once, as when
+// nothing is ready; otherwise it waits, as the real one does for the app to end. The check itself starts the app again.
+#include <windows.h>
+
+#include <string>
+
+int wmain(int count, wchar_t** words) {
+  std::wstring asked = count > 1 ? words[1] : L"", folder(MAX_PATH, 0);
+  folder.resize(GetModuleFileNameW(nullptr, folder.data(), MAX_PATH));
+  folder.resize(folder.find_last_of(L'\\') + 1);
+  HANDLE f = CreateFileW((folder + L"update.log").c_str(), FILE_APPEND_DATA, FILE_SHARE_READ, nullptr, OPEN_ALWAYS, 0, nullptr);
+  std::string line = asked == L"apply" ? "apply\n" : asked == L"check" ? "check\n" : "other\n";
+  DWORD w;
+  WriteFile(f, line.data(), DWORD(line.size()), &w, nullptr);
+  CloseHandle(f);
+  if (asked != L"apply") return 0;
+  if (GetFileAttributesW((folder + L"update.no").c_str()) != INVALID_FILE_ATTRIBUTES) return 1;
+  Sleep(6000);
+  return 0;
+}

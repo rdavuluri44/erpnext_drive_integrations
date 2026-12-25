@@ -5,6 +5,7 @@
 #include <shlobj.h>
 
 #include <algorithm>
+#include <ctime>
 #include <thread>
 #include <utility>
 
@@ -213,6 +214,7 @@ void App::AwayChanged(bool away) {
   TellDesk("visible", !away);
   if (node_) node_->Send(Json::Object().Set("t", "window").Set("hwnd", std::to_string(reinterpret_cast<uintptr_t>(window_))).Set("visible", !away));
   if (away) return;
+  ForgetAway();
   QuestionShown();
   OnWindowThread([] {
     if (!g_app || g_app->ending_) return;
@@ -681,8 +683,13 @@ void App::Act(const std::string& action, const std::string& id) {
     if (node_) node_->Send(Json::Object().Set("t", "support_end").Set("id", on_id_));
     on_id_.clear();
     Refresh();
-  } else if (action == "keep_working") { asking_ = false; Refresh(); }
-  else if (action == "close_anyway") { asking_ = false; unsaved_.clear(); Quit(false, then_update_); }
+  } else if (action == "keep_working") { asking_ = for_pause_ = false; Refresh(); }
+  else if (action == "close_anyway") {
+    asking_ = false;
+    unsaved_.clear();
+    if (std::exchange(for_pause_, false)) OnWindowThread([] { if (g_app) g_app->ReadUpdateFiles(); });
+    else Quit(false, then_update_);
+  }
 }
 
 void App::Do(View& view, KeyAction action, const Key& key, bool down) {
@@ -879,7 +886,7 @@ void App::Tick() {
   if (note_left_ && !away_ && !--note_left_) { note_file_.clear(); Refresh(); }     // it waits for a person who is away
   if (!configured_) return;
   offline_.Check(now, config_.offline_hours);
-  if (now >= files_at_) { files_at_ = now + 15 * kMinute; ReadUpdateFiles(); }
+  if (now >= files_at_ || (pause_waits_ && unsaved_.empty())) { files_at_ = now + 15 * kMinute; ReadUpdateFiles(); }
   if (!check_at_) check_at_ = now + 2 * kMinute;
   if (now >= check_at_) {
     check_at_ = now + 4 * 60 * kMinute;
@@ -911,13 +918,25 @@ void App::Tick() {
 
 void App::ReadUpdateFiles() {
   auto old = ReadWhole(root_ + L"\\too-old.json", 4096), ready = ReadWhole(root_ + L"\\update-ready.json", 4096);
-  bool paused = Exists(root_ + L"\\paused.json"), too_old = old && IsTooOld(*old, version_, Today());
+  bool pause = Exists(root_ + L"\\paused.json"), too_old = old && IsTooOld(*old, version_, Today());
   auto version = ready ? ReadyVersion(*ready, version_).value_or("") : "";
   if (version != ready_version_) {
     ready_version_ = version;
     if (!version.empty()) TellDesk("update", Json::Object().Set("version", version));
   }
-  if (too_old == too_old_ && paused == paused_) return;
+  // A pause that comes in the middle of the work asks about what is not saved first, and again at every look at the files.
+  pause_waits_ = pause && !paused_ && !too_old_ && !unsaved_.empty();
+  bool paused = pause && !pause_waits_;
+  if (pause_waits_ && !asking_) {
+    Log("update: the pause waits for unsaved work");
+    asking_ = for_pause_ = true;
+    Refresh();
+    Bring();
+  } else if (!pause && for_pause_) {
+    asking_ = for_pause_ = false;
+    Refresh();
+  }
+  if (too_old == too_old_ && paused == paused_) { ApplyWhilePaused(); return; }
   if (too_old != too_old_) Log(too_old ? "update: this version is too old" : "update: this version may go on");
   if (paused != paused_) Log(paused ? "update: paused" : "update: no longer paused");
   bool stopped = Stopped();
@@ -926,11 +945,41 @@ void App::ReadUpdateFiles() {
   if (Stopped() && !stopped) Stop();
   if (!Stopped()) retry_at_ = 0;      // Tick brings the Desk back
   Refresh();
+  ApplyWhilePaused();
+}
+
+// Only a version with the fix ends a pause, and that needs a restart: nobody has work open on the page "paused".
+void App::ApplyWhilePaused() {
+  if (!paused_ || ready_version_.empty() || ending_) return;
+  auto status = ReadWhole(root_ + L"\\update-status.json", 4096), kept = ReadWhole(PauseFile(root_), 4096);
+  auto tried = kept ? PauseTry::Read(*kept) : std::nullopt;
+  PauseTry now{status ? LastGood(*status) : "", away_ ? std::to_string(time(nullptr) + kStartsAwaySeconds) : ""};
+  if (tried && tried->good == now.good) return;
+  if (!WriteWhole(PauseFile(root_), now.Write())) { Log("update: the try could not be kept, so there is none"); return; }
+  Log("update: installs while paused");
+  auto over = std::make_shared<bool>(false);
+  RunQuietly(ProgramFolder() + L"\\update.exe", L"apply", [over](int) { OnWindowThread([over] {
+    *over = true;
+    if (!g_app || g_app->ending_) return;
+    Log("update: did not work");
+    g_app->ForgetAway();
+  }); });
+  OnWindowThread([over] { if (g_app && !*over) g_app->End(); }, 2000);
+}
+
+// The next start is a person's own, or the window came to the front.
+void App::ForgetAway() {
+  auto kept = ReadWhole(PauseFile(root_), 4096);
+  auto tried = kept ? PauseTry::Read(*kept) : std::nullopt;
+  if (!tried || tried->until.empty()) return;
+  tried->until.clear();
+  WriteWhole(PauseFile(root_), tried->Write());
 }
 
 // Nothing of the sites runs on: not the Desk under our page, and no window one of them opened.
 void App::Stop() {
-  asking_ = false;
+  asking_ = for_pause_ = pause_waits_ = false;
+  unsaved_.clear();
   desk_loaded_ = desk_trying_ = false;
   if (desk_) {
     desk_->ready = false;
@@ -969,9 +1018,11 @@ void App::Update(bool ready) {
 
 void App::Quit(bool ask, bool update) {
   if (ending_) return;
+  ForgetAway();
   then_update_ = update;
   if (ask && !unsaved_.empty()) {
     asking_ = true;
+    for_pause_ = false;
     Refresh();
     Bring();
     return;

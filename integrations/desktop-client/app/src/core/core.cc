@@ -1,6 +1,7 @@
 #include "core/core.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cctype>
 
 namespace wc {
@@ -586,6 +587,28 @@ std::optional<std::string> ReadyVersion(std::string_view json, std::string_view 
   auto v = j ? j->Text("version") : std::nullopt;
   if (!v || v->empty() || v->size() > 24 || !std::all_of(v->begin(), v->end(), [](char c) { return c == '.' || (c >= '0' && c <= '9'); })) return std::nullopt;
   return CompareVersions(*v, version) > 0 ? v : std::nullopt;
+}
+
+std::optional<PauseTry> PauseTry::Read(std::string_view json) {
+  auto j = Json::Read(json);
+  auto good = j ? j->Text("good") : std::nullopt, until = j ? j->Text("until") : std::nullopt;
+  if (!good || !until) return std::nullopt;
+  return PauseTry{*good, *until};
+}
+
+std::string PauseTry::Write() const { return Json::Object().Set("good", good).Set("until", until).Write(); }
+
+bool PauseTry::StartsAway(int64_t now) const {
+  int64_t end = 0;
+  auto r = std::from_chars(until.data(), until.data() + until.size(), end);
+  // Not further ahead than we ever write it: the PC's clock may have been set back.
+  return !until.empty() && r.ec == std::errc() && r.ptr == until.data() + until.size() && now < end && end - now <= kStartsAwaySeconds;
+}
+
+std::string LastGood(std::string_view json) {
+  auto j = Json::Read(json);
+  auto good = j ? j->Text("last_good") : std::nullopt;
+  return good && good->size() <= 40 ? *good : "";
 }
 
 }  // namespace wc

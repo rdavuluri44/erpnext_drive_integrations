@@ -38,6 +38,7 @@ jobs:
           name: windows-client-checks     # what the checks need beside the package: never a part of it
           path: |
             ${{ runner.temp }}/wc/build/node-standin.exe
+            ${{ runner.temp }}/wc/build/update-standin.exe
             ${{ runner.temp }}/wc/build/wc-fake-media.dll
             ${{ runner.temp }}/wc/build/wc*.pdb
           retention-days: 1
@@ -47,7 +48,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [window, files, calls, paused, node]
+        part: [window, files, calls, paused, fix, node]
     runs-on: windows-2025
     timeout-minutes: 40
     steps:

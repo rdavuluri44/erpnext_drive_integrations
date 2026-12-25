@@ -1,6 +1,6 @@
 """End-to-end checks with the real wc.exe, its window, keys and mouse. For the build machine only: it trusts a test
 certificate, opens windows and uses the mouse.
-   check.py <package folder> <build folder> <empty work folder> [part ...]      parts: window, files, calls, paused, node (needs
+   check.py <package folder> <build folder> <empty work folder> [part ...]      parts: window, files, calls, paused, fix, node (needs
    wc-node.exe and network.exe in the build folder, and a work folder inside the user's local app data); none: all
 Where the package has no pages of ours yet, plain ones with the agreed button texts stand in."""
 import faulthandler
@@ -852,6 +852,92 @@ def paused():
     (program / "update.exe").unlink()
 
 
+def paused_fix():
+    """While paused a waiting update is installed without a question, once for each good look of the updater. Here the stand-in
+    updater only notes that it was asked, and the check starts the app again, as the starter would."""
+    noted, no, ready = program / "update.log", program / "update.no", root / "update-ready.json"
+    shutil.copy(build / "update-standin.exe", program / "update.exe")
+    asked = lambda what="apply": noted.read_text().split().count(what) if noted.exists() else 0
+    good = lambda day: (root / "update-status.json").write_text(json.dumps({"last_good": f"2027-01-{day:02}T12:00:00Z", "reason": "ok"}), "utf-8")
+    offer = lambda: ready.write_text('{"version":"0.2.0"}')
+
+    def end(wc):
+        win.user32.SendMessageW(wc.window, 0x16, 1, 0)
+        wc.ended()
+
+    def work_day():
+        sites.jobs.clear()
+        noted.unlink(missing_ok=True)
+        configs = len(node.said("config"))
+        wc = Wc()
+        until(lambda: len(node.said("config")) > configs, 20)
+        node.up()
+        check("a day's work: the Desk is there", until(lambda: "desk" in sites.jobs, 40))
+        desk("desktopClient.unsaved(['Drive']); 0")
+        pause(True)
+        offer()
+        return wc
+
+    good(1)
+    pause(True)
+    at = len(log())
+    wc = Wc("--autostart")
+    check("paused, put away, nothing waits: nothing is installed", logged("page: paused", at) and not asked("apply"))
+    offer()
+    check("an update arrives: it is installed by itself", until(lambda: asked() == 1, 150), log()[at:])
+    check("and the app ends for it", wc.ended(20) == 0)
+    at, looks = len(log()), asked("check")
+    wc = Wc()      # the starter gives no word: the app knows by itself that it was put away
+    check("the window starts put away, as it was", wc.away() and until(lambda: win.tray_icon(wc.window), 10))
+    check("the old version came back: still paused", logged("page: paused", at))
+    check("it looks again", until(lambda: asked("check") > looks, 150))
+    time.sleep(5)
+    check("but does not install again without a new good look", asked() == 1 and wc.process.poll() is None, noted.read_text())
+    subprocess.run([program / "wc.exe"], timeout=30)
+    check("a person's own start brings it to the front", until(lambda: not wc.away(), 10))
+    end(wc)
+
+    no.touch()
+    good(2)
+    at = len(log())
+    wc = Wc()
+    check("after the next good look it tries again, now in front", until(lambda: asked() == 2, 20) and not wc.away(), noted.read_text())
+    check("the updater says no: the page stays, and nothing ends", logged("update: did not work", at) and not until(lambda: wc.process.poll() is not None, 5))
+    check("with no text but the agreed one", win.named(wc.window, "Use the ERP in your browser for now."), win.names(wc.window))
+    end(wc)
+    no.unlink()
+    good(3)
+    wc = Wc()
+    check("in front it installs, too", until(lambda: asked() == 3, 20) and wc.ended(20) == 0)
+    pause(False)      # the fixed version runs
+    ready.unlink()
+    wc = Wc()
+    time.sleep(5)
+    check("and starts in front again", wc.window and not wc.away())
+    end(wc)
+
+    good(4)
+    wc = work_day()
+    at = len(log())
+    check("a pause in the middle of the work asks about it first", logged("page: unsaved", at, 150) and "page: paused" not in log()[at:], log()[at:])
+    picture("17-pause-unsaved")
+    check("Keep working: the Desk is as it was, and nothing is installed", wc.press_button("Keep working") and time.sleep(5) is None and desk("1 + 1") == 2 and not asked())
+    desk("desktopClient.unsaved([]); 0")
+    check("once it is saved the pause comes", logged("page: paused", at, 10), log()[at:])
+    check("and then the update", until(lambda: asked() == 1, 10) and wc.ended(20) == 0)
+
+    pause(False)
+    ready.unlink()
+    good(5)
+    wc = work_day()
+    at = len(log())
+    check("asked again another day", logged("page: unsaved", at, 150))
+    check("Close anyway: first the page, then the update", wc.press_button("Close anyway") and logged("page: paused", at, 10) and until(lambda: asked() == 1, 10) and wc.ended(20) == 0, log()[at:])
+    pause(False)
+    ready.unlink()
+    (program / "update.exe").unlink()
+
+
 # ---- 3: the next start ----
 
 def next_start():
@@ -901,10 +987,10 @@ def too_long():
 
 
 PARTS = {"window": (bridge, keys, sites_rule, pop_up, sign_in_failed, printing, away_and_back, update_ready, outside_link, quit_it),
-         "files": (files, node_ends, support), "calls": (calls, sign_outs), "paused": (), "node": ()}
+         "files": (files, node_ends, support), "calls": (calls, sign_outs), "paused": (), "fix": (), "node": ()}
 parts = sys.argv[4:] or list(PARTS)
 work.mkdir(parents=True, exist_ok=True)
-watch = threading.Timer(900 * len(parts) if len(parts) < 3 else 2400, too_long)
+watch = threading.Timer(1500 * len(parts) if len(parts) < 3 else 2400, too_long)
 watch.daemon = True
 watch.start()
 sites = servers.Sites(work)
@@ -942,6 +1028,8 @@ try:
         sites.jobs.clear()
         paused()
         too_old()
+    if "fix" in parts:
+        paused_fix()
     if "node" in parts:
         real_node()
     check("the log names no site and no path", not re.search(r"example|secret|[/\\]", log()), re.findall(r".*(?:example|secret|[/\\]).*", log())[:5])

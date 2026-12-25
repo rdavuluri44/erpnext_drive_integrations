@@ -228,4 +228,17 @@ bool IsTooOld(std::string_view json, std::string_view version, std::string_view 
 // update-ready.json: the version when it is newer than this one.
 std::optional<std::string> ReadyVersion(std::string_view json, std::string_view version);
 
+// While paused the app installs a waiting update by itself: once for each good look of the updater, so an update that does
+// not take, or a previous version that comes back, never makes it start again and again. data\pause.json keeps this over
+// the restart: the last good look at that time (update-status.json) and whether the window was put away.
+constexpr int64_t kStartsAwaySeconds = 5 * 60;
+struct PauseTry {
+  std::string good, until;      // until: seconds since 1970; the window starts put away before that, "" for in front
+  static std::optional<PauseTry> Read(std::string_view json);
+  std::string Write() const;
+  bool StartsAway(int64_t now) const;
+};
+// update-status.json: when the updater last looked with success, "" when it never did.
+std::string LastGood(std::string_view json);
+
 }  // namespace wc

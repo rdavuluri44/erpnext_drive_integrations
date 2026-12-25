@@ -128,6 +128,11 @@ password, a key, a person or a page's text.
 - **Paused** (`paused.json` beside `versions`, written by the updater) and **too old**: our page instead of the Desk; the Desk
   is emptied without asking it and the windows it opened are closed. Read at the start, every 15 minutes and after each
   look for an update. Over, the Desk comes back by itself. Close on the page "paused" puts the window away.
+  A pause that comes while a page has unsaved work asks the question about it first; after "Keep working" the pause comes when
+  the work is saved, and the question again every 15 minutes. A call ends with the page "paused".
+- **An update while paused** installs by itself (`App::ApplyWhilePaused`): `update.exe apply` when `update-ready.json` is there,
+  once for each `last_good` of `update-status.json`. `data\pause.json` remembers that over the restart, so a version that does
+  not take is tried again only after the next good look. The window starts put away if it was (for 5 minutes at most).
 - **Refused without a question:** camera, microphone and screen outside Chat, location, notifications of pages, Keyboard Lock, client
   certificates, password boxes of sites, wrong certificates. Given: the clipboard, several downloads after one click,
   and the Desk's calls to the node's helper on this PC.
@@ -154,7 +159,7 @@ password, a key, a person or a page's text.
 
 - **Unit tests** (`tests/unit`): every rule in `src/core`, and the file mark. `build.ps1` runs them.
 - **End to end** (`tests/e2e/check.py`): the real window, keys and mouse against TLS sites, a proxy and a stand-in node on
-  the same machine, in five parts that run side by side. For the build machine only: it trusts a test certificate and uses
+  the same machine, in six parts that run side by side. For the build machine only: it trusts a test certificate and uses
   the mouse. It leaves pictures. Its part `calls` runs a second build of our code, `wc-fake-media.dll`, with Chromium's made-up
   camera and microphone; `build.ps1` and the checks refuse a `wc.dll` that has this switch.
   Its part `node` uses the real `wc-node.exe` on Tailscale's test network, all on this computer (`tests/e2e/network`): the sites,

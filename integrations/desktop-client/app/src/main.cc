@@ -4,6 +4,8 @@
 #include <shellapi.h>
 #include <shlobj.h>
 
+#include <ctime>
+
 #include "app.h"
 #include "bridge.h"
 #include "include/cef_command_line.h"
@@ -91,6 +93,11 @@ int Run(HINSTANCE instance, const CefMainArgs& args, void* sandbox) {
   if (GetLastError() == ERROR_ALREADY_EXISTS) {
     if (!put_away) { AllowSetForegroundWindow(ASFW_ANY); SetEvent(show); }
     return 0;
+  }
+  // After an update that the app started by itself (paused) the window is as it was before.
+  if (auto kept = ReadWhole(PauseFile(root), 4096)) {
+    auto tried = PauseTry::Read(*kept);
+    if (tried && tried->StartsAway(time(nullptr))) put_away = true;
   }
   Log("start: " + version + (config ? "" : ", settings " + problem));
   if (config && !config->product.empty()) SetCurrentProcessExplicitAppUserModelID(Wide(config->product).c_str());

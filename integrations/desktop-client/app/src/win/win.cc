@@ -59,6 +59,15 @@ std::optional<std::string> ReadWhole(const std::wstring& path, size_t most) {
   return out;
 }
 
+bool WriteWhole(const std::wstring& path, const std::string& text) {
+  HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, 0, nullptr);
+  if (f == INVALID_HANDLE_VALUE) return false;
+  DWORD written = 0;
+  bool ok = WriteFile(f, text.data(), DWORD(text.size()), &written, nullptr) && written == text.size() && FlushFileBuffers(f);
+  CloseHandle(f);
+  return ok;
+}
+
 std::string Today() {
   SYSTEMTIME t;
   GetLocalTime(&t);
