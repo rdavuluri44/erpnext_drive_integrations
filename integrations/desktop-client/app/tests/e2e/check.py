@@ -331,7 +331,13 @@ def one_window(wc):
         at = len(log())
         link(who, "https://other.example.com/x", "_blank")
         check(f"{who}: another website goes to the person's own browser", logged("site: opened outside", at) and safe(), log()[at:])
-        back()
+        ours_front = lambda: win.owner_pid(win.root_at(*places["frame"])) == wc.process.pid
+        until(lambda: not ours_front(), 20)      # the browser comes when it likes, the first time after some seconds
+        for _ in range(5):
+            back()
+            time.sleep(2)
+            if ours_front():
+                break
     picture("4-one-window")
     for h in win.windows(wc.process.pid):
         print("  window", win.class_of(h), win.text_of(h))
