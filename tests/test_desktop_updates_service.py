@@ -7,7 +7,9 @@ import base64
 import dataclasses
 import datetime
 import json
+import os
 import sys
+import tempfile
 import types
 import unittest
 from pathlib import Path
@@ -165,11 +167,68 @@ class AnUpdate(Site):
         seen = self.request(updates.overview, 'windows')
         self.assertEqual((seen['out']['version'], seen['out']['phone_removed'], len(seen['releases'])), ('1.1.0', False, 2))
 
+    def test_what_was_typed_stays_in_the_erp(self):
+        """The list lies on a public server: what an administrator typed is not in it, for a release or a change of phones."""
+        typed = ['Our bank asked for it', 'Meera is on leave']
+        self.later(minutes=1)
+        self.approve(self.request(updates.start_phones, 'windows', typed[0], add=ADMIN2))
+        self.request(updates.add_release, 'windows', build('1.0.0', self.config))
+        self.later(minutes=1)
+        shown, _answer = self.approve(self.request(updates.start_release, 'windows', '1.0.0', typed[1]))
+        self.assertEqual(shown['reason'], service.REASON)
+        envelope = json.loads(service.published('windows').split(b'\n')[1])
+        said = [envelope['approval'], *(link['approval'] for link in envelope['chain'])]
+        self.assertEqual(len(said), 2)
+        for approval in said:
+            body = json.loads(base64.b64decode(approval['body']))
+            self.assertEqual(body['reason'], service.REASON)
+            for text in typed:
+                self.assertNotIn(text, json.dumps(body))
+        self.assertEqual([row.reason for row in self.tables[service.LISTS].values() if row.approval], typed)
+        log = [r['subject'] + str(r.get('content')) for r in self.records if r['doctype'] == 'Activity Log']
+        for text in typed:
+            self.assertTrue(any(text in line for line in log), log)
+
+    def test_the_list_is_no_call_for_a_guest(self):
+        self.release('1.0.0', self.config)
+        wrappers = types.SimpleNamespace(Response=lambda data, **more: types.SimpleNamespace(data=data, headers={}, **more))
+        with mock.patch.dict(sys.modules, {'werkzeug': types.ModuleType('werkzeug'), 'werkzeug.wrappers': wrappers}):
+            answer = self.request(updates.published, 'windows')
+        self.assertEqual((answer.data, answer.status), (service.published('windows'), 200))
+        self.computer(PERSON)
+        self.turned_away('not_allowed', updates.published, 'windows')
+        self.assertNotIn('allow_guest', Path(updates.__file__).read_text('utf-8'))
+
+    def test_the_copy_for_the_update_server(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict(fake.conf):
+            self.assertEqual(service.write_published(), {'state': 'off'})
+            fake.conf[service.FOLDER] = 'relative'
+            with self.assertRaises(ValueError):
+                service.write_published()
+            fake.conf[service.FOLDER] = os.path.join(folder, 'missing')     # a mount that is not there: never made here
+            with self.assertRaises(FileNotFoundError):
+                service.write_published()
+            fake.conf[service.FOLDER] = folder
+            self.assertEqual(service.write_published(), {'state': 'on', 'windows': 'nothing approved'})
+            self.assertEqual(os.listdir(folder), [])
+            self.release('1.0.0', self.config)
+            place = Path(folder, 'windows', 'updates.list')
+            self.assertEqual(service.write_published()['windows'], 'written')
+            self.assertEqual(place.read_bytes(), service.published('windows'))
+            self.assertEqual(service.write_published()['windows'], 'the same')
+            before = place.read_bytes()
+            self.release('1.1.0', self.config)
+            with mock.patch.object(service.os, 'replace', side_effect=OSError('the power went')), self.assertRaises(OSError):
+                service.write_published()
+            self.assertEqual((place.read_bytes(), os.listdir(place.parent)), (before, ['updates.list']), 'whole, and nothing left over')
+            self.assertEqual(service.write_published()['windows'], 'written')
+            self.assertEqual(place.read_bytes(), service.published('windows'))
+
     def test_nothing_without_the_phone(self):
         self.request(updates.add_release, 'windows', build('1.0.0', self.config))
         started = self.request(updates.start_release, 'windows', '1.0.0', WHY)
         self.assertIsNone(service.published('windows'))
-        body = dict(page=rules.PAGE, key=rules.RELEASE, value=started['value'], reason=WHY, before='',
+        body = dict(page=rules.PAGE, key=rules.RELEASE, value=started['value'], reason=started['reason'], before='',
                     computer_request=started['change'], request_id=RID(90))
         self.sign(body, RID(90), signer=changes.KEYS[ADMIN])
         self.turned_away('phone_only', api.admin_setting_set, **body)      # the computer itself

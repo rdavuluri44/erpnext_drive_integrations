@@ -19,7 +19,7 @@ for the other: the product's name is in the first line on the phone and in the s
 | Name in the lists | the deployment's, from `config.json`; never `thinclient` | always `thinclient` |
 | Package | `*.zip`, at most 1 GiB | exactly `latest.json`, at most 65,536 bytes; versions like `1.15` |
 | Last day, pause, lowest good version | all | none: its reader refuses such a list, so asking for one is refused here (`field_not_possible`) |
-| Published list | `published?product=windows`, copied to `update_url` | `published?product=thinclient`, copied to `latest.list` beside `latest.json` and `latest.json.sig` |
+| Published list | `updates.list` in the folder of `update_url` | `latest.list` in the folder of its update address, beside `latest.json` and `latest.json.sig` |
 
 ## The way of an update
 
@@ -27,7 +27,8 @@ for the other: the product's name is in the first line on the phone and in the s
 2. An administrator, on their own signed-in computer: `add_release`, then `start_release` with a reason. They get P364's QR code.
 3. On the key phone, today's app shows the text below, asks "Change this setting?" and takes the fingerprint. **Before that the
    person compares the version and the code with the build's page on GitHub, opened there and not through the ERP.**
-4. The server checks the approval as a PC does, and offers the list (`published`). The update server copies it.
+4. The server checks the approval as a PC does, and the list is out. The server's timer puts it where the update server
+   finds it (`write_published`, below).
 
 | The phone shows | |
 |:--|:--|
@@ -59,7 +60,7 @@ An approval counts for 60 days. Approve the same version again before; the code 
 | `add_release(product, release)` | an administrator's computer | the text of a release file |
 | `start_release(product, version, reason, paused, false_alarm, too_old_after, paused_below)` | the same, whose phone counts | asks for an approval |
 | `start_phones(product, reason, add, remove)` | the same | asks for another list of phones |
-| `published(product)` | everyone | the list, exactly as the PCs read it; 404 while there is none |
+| `published(product)` | an administrator's computer | the list, exactly as the PCs read it; 404 while there is none. No guest call: it names the approver |
 | `pc_told(machine_key, version, last_good, reason)` | the Desk on a Windows PC | how its updater is doing |
 
 Status and "Cancel" on the computer, the screen and "Not me" on the phone are P364's own calls.
@@ -68,6 +69,29 @@ Status and "Cancel" on the computer, the screen and "Not me" on the phone are P3
 build trusts phones that are not known here), `pause_invalid`, `day_invalid`, `product_invalid`, `product_unknown`,
 `product_off`, `field_not_possible`, `phones_invalid`, `phones_exist`,
 `phones_missing`, `phone_not_trusted`, `person_invalid`, `approval_other`, `nothing_to_change`, `owner_only`, and those of P364.
+
+## From the ERP to the update server
+
+No call gives the list to a guest. The server writes it itself, by a timer (every 5 minutes is enough):
+
+    bench --site <site> execute erpnext_drive_integrations.desktop_updates.service.write_published
+
+It puts `windows/updates.list` (and `thinclient/latest.list`, once that product is on) into the folder that `desktop_updates_folder` in the site config
+names: a whole path, already there, and writable for the ERP only. The update server serves that folder, or a copy of it. Each file is written beside the
+old one, flushed and exchanged in one step, and only when it changed; nothing is ever taken away. **Off while the setting is missing.** It answers `off`, or for each product
+`written`, `the same` or `nothing approved`. Put the package there before the approval: this step does not carry packages.
+
+## What the public can read in a list
+
+The PCs check what the phone signed, so exactly that lies on the update server, for every update and every change of phones:
+
+- **The reason is always "Approval of updates".** What the administrator typed stays in `Desktop Update List` and the Activity Log.
+- **Open: the approver's sign-in name.** Today's phone app puts it into the signed document (`user`), so nothing here can leave it out. The smallest change that
+  solves it: for `page` = `desktop_updates` the app signs `"user": "key:<first 32 hex digits of the SHA-256 of its public key>"`, and the ERP
+  (`presence.verified`) accepts that form for this page only, when it is the signed-in person's own key. The PCs need no change: they ask only that
+  `user` is not empty. Lists approved before keep the name, and the chain of phones keeps them for good, so make this change before the
+  first real approval if the name matters.
+- Also there: times, the computer change's one-time ID, and the phones' public keys. None gives a right.
 
 ## When the ERP is in wrong hands
 
@@ -113,7 +137,7 @@ For another product add one line to `products.py`, the same word to the `product
 
 ## Configuration
 
-`windows_update_alert_days` (7; 3 to 30; the administrators'). `trusted_phones`, made by `first_phones`, goes into each product's own settings.
+`windows_update_alert_days` (7; 3 to 30; the administrators'). `desktop_updates_folder` in the site config (none: off). `trusted_phones`, made by `first_phones`, goes into each product's own settings.
 
 ## Tests
 

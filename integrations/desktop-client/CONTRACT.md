@@ -308,7 +308,8 @@ link of the chain only the first counts, and its serial's limit: a list of phone
 
 - There is no Ed25519 key and no `pack keygen`. The build prints the package's code; the person compares it with the phone.
 - ERP: `desktop_updates`: a build's `release-<version>.json` is added, an administrator whose phone counts starts the approval on the computer (P364's way)
-  and confirms on their key phone; only then `desktop_updates.api.published` gives the file. Each product has its own builds, phones and list there (`desktop_updates/products.py`);
+  and confirms on their key phone; only then the server writes the file for the update server
+  (`desktop_updates.service.write_published`, off without `desktop_updates_folder`); there is no guest call. The signed reason is always `Approval of updates`. Each product has its own builds, phones and list there (`desktop_updates/products.py`);
   the thin client's package is `latest.json`, at most 65,536 bytes, its list `latest.list` beside it, never with
   `too_old_after`, `paused` or `paused_below`; it is off until the owner decides that its image checks the approval. Trial builds have a
   throw-away test phone (`update/cmd/testphone`).
