@@ -363,7 +363,12 @@ def homeserver(values):
 def call_server(values):
     """The call server's configuration (LiveKit). It runs on the host's own network so it can offer people each
     address they can reach it on: the office network and the tailnet (named by CALL_INTERFACES). People elsewhere
-    reach it through its relay (TURN over TLS), whose name is CALL_TURN_HOST and whose encryption the proxy ends."""
+    reach it through its relay (TURN over TLS), whose name is CALL_TURN_HOST and whose encryption the proxy ends.
+
+    No outside server takes part. Without `stun_servers`, LiveKit names Google's and Twilio's public STUN servers to every
+    app, and asks them itself for each connection. No setting means "none", so the relay's own name stands there. Nothing
+    answers on that UDP port, and nothing has to: STUN only tells a device its public address, which neither the direct
+    way (office network, tailnet) nor the relay needs."""
     signal, service = call_addresses(values)
     return {
         'port': CALL_SIGNAL_PORT,
@@ -371,7 +376,8 @@ def call_server(values):
         # have their own listeners and keep the interfaces above.
         'bind_addresses': [values['CALL_SIGNAL_ADDRESS']],
         'rtc': {'tcp_port': CALL_TCP_PORT, 'udp_port': CALL_UDP_PORT, 'use_external_ip': False,
-                'interfaces': {'includes': values['CALL_INTERFACES']}},
+                'interfaces': {'includes': values['CALL_INTERFACES']},
+                'stun_servers': ['%s:%d' % (values['CALL_TURN_HOST'], CALL_TURN_PORT)]},
         'keys': {values['CALL_KEY']: values['CALL_SECRET']},
         # Only the token service makes call rooms, and only for people of this server.
         'room': {'auto_create': False},

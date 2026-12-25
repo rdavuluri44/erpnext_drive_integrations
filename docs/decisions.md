@@ -4,6 +4,26 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### Calls: no outside STUN server (P140, 25 December 2026)
+
+- **What:** the call server names our own relay name as the only STUN server (`stun_servers: <chat-turn host>:5349`), where
+  nothing answers. Before, every person's app got Google's and Twilio's public STUN servers with the join answer, and the call
+  server asked them itself for each connection. **Found** while calls for the Windows client were tried out; design, not the
+  owner's words.
+- **Why:** those companies would see the address of everyone who joins a call, and when. Nothing here needs STUN: it tells a
+  device its public address, which is of use only for a direct way through two routers, and we promise none ("directly over the
+  office network or the tailnet, or through the relay").
+- **Why a name where nothing answers:** LiveKit has no setting for "none"; an empty list brings the public servers back.
+- **Set aside:** the relay's UDP port, which counts as STUN for apps (a new public listener, and the call server would still ask
+  outside); a STUN server of our own (one more public service, for nothing); a LiveKit built by us (to carry at each upgrade).
+- **Cost:** each app sends a few small packets to our own address and gets no answer. On a call server behind a router, a direct
+  way from outside that happened to work through the public servers is gone; such a call takes the relay.
+- **Tried** (LiveKit 1.14.0, Windows release checked against its checksum, loopback only): the join answer names the three public
+  servers before and only our own name after; the server's own list likewise; a call with sound connects directly, and through
+  the relay when the relay may reach the address (register CHAT-11, "Known limit"). **Not tried:** a real host, a browser, a phone.
+- **Where:** `integrations/chat/configure.py` (`call_server`), `tests/test_chat_stack.py`, register CHAT-11,
+  `integrations/chat/README.md`, [the chat guide](guides/chat.md).
+
 ### Calls only for the room's members (P140, 22 December 2026)
 
 - **Decided (owner, 22 December 2026, "go"):** build the fix for the open finding of P140 (any person of our chat

@@ -128,6 +128,12 @@ test site behind the relay host gets the relay name there (`tools/prepare_test_r
 TLS and passes the stream over the tailnet to port `5349`. People switch to the tailnet when quality matters
 (SOP [calls in chat](../../docs/sop/chat-calls.md)).
 
+**No outside STUN server.** LiveKit would send people's apps, and itself, to Google's and Twilio's public STUN servers; they
+would see the address of everyone who joins a call. `configure` names the relay's own name instead (`stun_servers`,
+`<chat-turn host>:5349`), where nothing answers over UDP. That is on purpose: do not "repair" it with a listener or a public
+port, and do not empty it, because an empty list brings the public servers back. Nothing here needs STUN: it only tells a device
+its public address. At its start the call server asks nobody outside (`use_external_ip` is off).
+
 What changes with calls on: Synapse names the call server to apps, keeps a "has left" message waiting for an
 app that vanishes, serves its OpenID check and `/.well-known/matrix/server` (the token service finds it there;
 other servers stay refused). Where the server name is the company's own domain, the `links` service serves that file

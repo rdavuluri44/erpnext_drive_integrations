@@ -956,6 +956,16 @@ class Calls(unittest.TestCase):
         source = (ROOT / 'tools/prepare_runtime.py').read_text(encoding='utf-8')
         self.assertIn("if project=='chat' and name=='call-auth':", source, 'the rendered call-auth service gets it')
 
+    def test_no_outside_stun_server_is_named_to_apps_or_asked_by_the_call_server(self):
+        """LiveKit 1.14.0 falls back to Google's and Twilio's public STUN servers, for apps (`iceServersForParticipant`)
+        and for itself (`NewWebRTCConfig`), whenever `stun_servers` is empty and it has no UDP relay port."""
+        server = configure.call_server(configure.settings(CALLS))
+        self.assertEqual(server['rtc']['stun_servers'], ['chat-turn.example.net:5349'],
+                         'only our own name: an empty list brings the public servers back')
+        self.assertIs(server['rtc']['use_external_ip'], False, 'asks a STUN server at the start')
+        self.assertEqual(server['turn']['udp_port'], 0, 'no new listener was made for this')
+        self.assertNotIn('turn_servers', server['rtc'])
+
     def test_the_call_server_s_signalling_listens_only_where_the_proxy_reaches_it(self):
         # P140, 2 December 2026: on the host's own network, LiveKit's default listens on every address, so its plain
         # signalling port 7880 was open on the office network and the tailnet, skipping the proxy and its TLS.

@@ -1730,6 +1730,13 @@ clean upload 200, the EICAR test file 400).
   defaults are kept (`turn.per_user_relay_allocation_limit` 24, `turn.per_allocation_permission_limit` 32, webhook
   attempts time out after 10 s). Storing a LiveKit data blob now needs `canUpdateOwnMetadata`, which lk-jwt-service
   does not grant: **re-check** at the first real call that Element Call does not rely on data blobs.
+- **No outside STUN server** (P140, 25 December 2026): without `rtc.stun_servers`, LiveKit names Google's and Twilio's public
+  STUN servers to every app (`iceServersForParticipant`, `pkg/service/roommanager.go`) and asks them itself for each
+  connection (`NewWebRTCConfig` in `livekit/mediatransportutil`, when `use_external_ip` is false and no `node_ip` is set); the
+  same in 1.13.11 and 1.14.0. An empty list counts as none given, so there is no setting for "no STUN"; a relay port over UDP
+  stops only the first of the two, and is a new public listener. So `stun_servers` names the relay's own name and port,
+  `<CALL_TURN_HOST>:5349`. Nothing answers there over UDP and no port is opened. **Upgrade: re-check** both places in the source,
+  and the servers a real join answer names; **silent** if the key is renamed: the public servers come back.
 - **A ticket only for the room's members** (P140, owner's "go", 22 December 2026): lk-jwt-service **0.11.0** runs
   only as an application service of Synapse, and for every ticket, on every endpoint (the legacy `/sfu/get` and
   `/get_token` our apps use, and the MSC4195 `/_matrix/client/v1/rtc/livekit/get_token` that Synapse passes on), asks
@@ -1775,6 +1782,13 @@ clean upload 200, the EICAR test file 400).
   ask for a ticket to a call that already exists (it checks their own server's OpenID answer); only our people can
   start one.~~ Found on the test site, 1 December 2026: any person of our server who knew a room's ID could get a
   ticket into a call in a room they were not in.
+- **Known limit (open, found 25 December 2026):** LiveKit's relay refuses to pass anything to private addresses and to
+  `100.64.0.0/10` (`isRestrictedPeerIP`, `pkg/service/turnrelay.go`, the same in 1.13.11 and 1.14.0) unless
+  `turn.allow_restricted_peer_cidrs` names them. A call server whose interfaces have only such addresses (the office network,
+  the tailnet) offers nothing else, so by the source **a call through the relay cannot carry sound or picture there**; with a
+  public address on one of `CALL_INTERFACES` it can. Seen on loopback, which is refused by the same rule: no connection
+  without the setting, a working relay call with it. No relay call on a real host is on record. Allowing the host's own
+  addresses, and only those, would be the narrow way; it is not decided and not built.
 - **Upgrade (token service):** **re-check** at every lk-jwt-service or Synapse upgrade, on the test chat, that a
   person not in a room gets 403 and a member gets a ticket, on `/sfu/get` and through Synapse
   (`p140m.py check` in the private test round); **loud** if Synapse renames the MSC4502/MSC4512 switches or the

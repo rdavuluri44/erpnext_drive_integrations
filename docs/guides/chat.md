@@ -139,6 +139,8 @@ module). The ERP's bot `@erp` keeps the spaces and rooms in step with the sites 
   `CI_CHAT_CONFIGURE_CALLS`). Voice and video with screen sharing, in one-to-one chats and rooms, through Element
   Call; over the tailnet or the office network when quality matters, through the relay on port 443 from anywhere
   (SOP [calls in chat](../sop/chat-calls.md)).
+- **A call contacts no outside server** (P140, 25 December 2026; register CHAT-11). The call server names only our own relay
+  name to apps, never the public STUN servers it would use by default, and does not ask those itself.
 - **A call only for the room's members** (owner's "go", 22 December 2026, P140; register CHAT-11; decision "Calls
   only for the room's members"). The token service gives a person a ticket into a call only when they are joined to
   the call's room, on every way it is asked; otherwise it answers 403 `M_FORBIDDEN`, without saying whether the room
