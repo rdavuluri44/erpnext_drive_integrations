@@ -294,6 +294,17 @@ The code is the marked block `P198-WC` at the end of `www/place_holder.html`, wi
 - **The transfer record:** the page asks the server for a ticket (`thinclient_sessions.localsend_api.windows_ticket`) and
   hands it to the helper (`/session/status`, `/session/begin`), when the helper comes and every 30 minutes; LocalSend
   works only after that. See `thinclient_sessions/README.md`.
+- **Who sends or receives:** while the helper has a person and an address, the page hands it a statement of the ERP every 5
+  minutes (`/localsend/statement`). For a peer or an offer with a statement it asks `check_statement` with the address the
+  helper gives; only a yes shows the full name and the green tick, for 2 minutes, then it asks again. Until the answer is
+  there, on a no and on an error: the question mark. The question of an offer is shown at once and changes when the answer
+  comes.
+- **The approval's renewal:** at the sign-in and every 6 hours the page takes a challenge from the ERP to the helper
+  (`/renewal/proof`) and the proof back; it shows nothing. See `private_network/README.md`.
+- **File and sign-in notifications:** `notify('file', n)` when the number of waiting offers changes (0 first when another offer
+  took the place of one gone); `notify('signin', 1)` once from `session.js` when the sign-in ended while the window was put
+  away, not after the person's own sign-out. `open` with `file` shows the Accept / Decline question, with `signin` a page whose
+  sign-in ended goes to the sign-in.
 - **Counts:** `notify(kind, count)` for `approval`, `mail`, `chat` and `task` (overdue only), each time the Desk reads them;
   while the window is put away too, once a minute as in front. `open` brings the place to the front.
 - **Unsaved work:** the open pages are asked every 5 seconds, between pages only, and `unsaved(names)` is called when the
