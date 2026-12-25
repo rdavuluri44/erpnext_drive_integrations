@@ -30,9 +30,10 @@ ENV = {
     'BRIDGE_AS_TOKEN': 'placeholder-h', 'BRIDGE_HS_TOKEN': 'placeholder-i',
     'NETWORK_SUBNET': '172.30.250.0/24', 'ALERTS_APP_ID': 'com.example.app', 'FEDERATION': 'off',
     'CHAT_WEB_URL': 'https://chat-web.example.net', 'APP_REDIRECT': 'https://erp.example.net/chat-signed-in',
-    'CALLS': 'off', 'CALL_URL': 'https://chat-call.example.net', 'CALL_TURN_HOST': 'chat-turn.example.net',
-    'CALL_KEY': 'placeholder-j', 'CALL_SECRET': 'placeholder-k-' + 'x' * 32, 'CALL_INTERFACES': 'eth0, tailscale0',
+    'CALLS': 'off', 'CALL_URL': 'https://chat-call.example.net',
+    'CALL_KEY': 'placeholder-j', 'CALL_SECRET': 'placeholder-k-' + 'x' * 32,
     'CALL_SIGNAL_ADDRESS': '172.17.0.1',
+    'CALL_AS_TOKEN': 'placeholder-l-' + 'y' * 32, 'CALL_HS_TOKEN': 'placeholder-m-' + 'z' * 32,
 }
 CALLS = {**ENV, 'CALLS': 'On'}
 # Made-up certificate digests (32 bytes each), as Android shows them.
@@ -464,7 +465,10 @@ class Stack(unittest.TestCase):
         passed = STACK['services']['configure']['environment']
         self.assertEqual(set(passed), set(configure.REQUIRED) | set(configure.OPTIONAL))
         for name, value in passed.items():
-            declared = re.fullmatch(r'\$\{(CI_CHAT_CONFIGURE_[A-Z_]+):\?[^}]*\}', value)
+            pattern = r'\$\{(CI_CHAT_CONFIGURE_[A-Z_]+):\?[^}]*\}'
+            if name == 'CALL_PUBLIC_ADDRESS':  # the one that is empty by default
+                pattern = r'\$\{(CI_CHAT_CONFIGURE_[A-Z_]+)\}'
+            declared = re.fullmatch(pattern, value)
             self.assertTrue(declared, name)
             self.assertEqual(declared.group(1), 'CI_CHAT_CONFIGURE_' + name)
             self.assertIn(declared.group(1), INPUTS)
@@ -906,7 +910,8 @@ class Calls(unittest.TestCase):
                          [{'type': 'livekit', 'livekit_service_url': 'https://chat-call.example.net/livekit/jwt'}])
         self.assertEqual(on['extra_well_known_client_content']['io.element.e2ee'],
                          {'default': False, 'force_disable': True}, 'still no encryption')
-        self.assertEqual(on['experimental_features'], {'msc4143_enabled': True})
+        self.assertEqual(on['experimental_features'],
+                         {'msc4143_enabled': True, 'msc4502_enabled': True, 'msc4512_enabled': True})
         self.assertEqual(on['max_event_delay_duration'], '24h', 'a vanished app leaves the call by itself')
         self.assertIn('rc_delayed_event_mgmt', on)
 
@@ -920,25 +925,91 @@ class Calls(unittest.TestCase):
         names = [name for listener in both['listeners'] for r in listener['resources'] for name in r['names']]
         self.assertEqual(names, ['client', 'federation'], 'the federation interface already answers OpenID')
 
-    def test_the_call_server_offers_the_office_network_and_the_tailnet_and_a_relay_on_443(self):
+    def test_calls_run_only_over_the_private_network(self):
+        """Owner, 25 December 2026: "Only over the private network; the internet relay is switched off". What LiveKit makes of
+        this file is tried with the real server and a real browser (`integrations/chat/call-test/`)."""
         values = configure.settings(CALLS)
         server = configure.call_server(values)
-        self.assertEqual(server['rtc']['interfaces'], {'includes': ['eth0', 'tailscale0']})
-        self.assertIs(server['rtc']['use_external_ip'], False, 'behind shared Airtel addresses an outside lookup lies')
-        self.assertEqual((server['rtc']['udp_port'], server['rtc']['tcp_port'], server['port']), (7882, 7881, 7880))
-        self.assertEqual(server['turn'], {'enabled': True, 'domain': 'chat-turn.example.net', 'tls_port': 5349,
-                                          'external_tls': True, 'udp_port': 0},
-                         'the proxy in front ends the encryption; LiveKit tells apps port 443')
+        self.assertEqual(server['rtc'], {
+            'udp_port': 7882, 'tcp_port': 0, 'use_external_ip': False, 'stun_servers': ['127.0.0.1:9'],
+            'use_ice_lite': True, 'ips': {'includes': ['100.64.0.0/10']}, 'interfaces': {'includes': ['tailscale0']}},
+            'no media over TCP: LiveKit listens for it on every address of the host')
+        self.assertEqual(server['turn'], {'enabled': False}, 'no relay')
         self.assertEqual(server['room'], {'auto_create': False}, 'only the token service makes call rooms')
         self.assertEqual(server['keys'], {values['CALL_KEY']: values['CALL_SECRET']})
         self.assertEqual(server['webhook'], {'api_key': values['CALL_KEY'],
                                              'urls': ['https://chat-call.example.net/livekit/jwt/sfu_webhook']})
-        for bad in ({'CALL_SECRET': 'short'}, {'CALL_INTERFACES': ''}, {'CALL_INTERFACES': 'eth0;rm'},
-                    {'CALL_URL': 'http://chat-call.example.net/'}, {'CALL_URL': 'https://chat-call.example.net/x/'},
-                    {'CALL_TURN_HOST': 'https://chat-turn.example.net'}):
+        for bad in ({'CALL_SECRET': 'short'}, {'CALL_URL': 'http://chat-call.example.net/'},
+                    {'CALL_URL': 'https://chat-call.example.net/x/'}):
             with self.assertRaises(ValueError) as refused:
                 configure.settings({**CALLS, **bad})
             self.assertNotIn('placeholder', str(refused.exception), 'values are never printed')
+
+    def test_a_public_address_only_for_calls_with_people_on_other_servers(self):
+        """The setting "Calls with people on other Matrix servers": No needs nothing."""
+        for name in ('CI_CHAT_CONFIGURE_CALL_PUBLIC_ADDRESS', 'CI_CHAT_CALL_AUTH_REMOTE_CAN_PUBLISH'):
+            self.assertEqual(INPUTS[name], {'kind': 'setting', 'default': ''})
+        self.assertEqual(STACK['services']['configure']['environment']['CALL_PUBLIC_ADDRESS'],
+                         '${CI_CHAT_CONFIGURE_CALL_PUBLIC_ADDRESS}', 'may be empty')
+        yes = {**CALLS, 'FEDERATION': 'on', 'CALL_PUBLIC_ADDRESS': '9.9.9.9'}
+        rtc = configure.call_server(configure.settings(yes))['rtc']
+        self.assertEqual(rtc['ips'], {'includes': ['100.64.0.0/10', '9.9.9.9/32']}, 'one address more, nothing else')
+        self.assertEqual((rtc['tcp_port'], rtc['stun_servers']), (0, ['127.0.0.1:9']))
+        self.assertEqual(configure.call_server(configure.settings(yes))['turn'], {'enabled': False}, 'no relay either way')
+        only_chat = configure.call_server(configure.settings({**CALLS, 'FEDERATION': 'on'}))
+        self.assertEqual(only_chat, configure.call_server(configure.settings(CALLS)),
+                         'chat with other servers alone does not open the call server')
+        for other in ({'FEDERATION': 'off'}, {'CALLS': 'off'}):
+            with self.assertRaises(ValueError):
+                configure.settings({**yes, **other})
+        for bad in ('0.0.0.0', '127.0.0.1', '10.0.0.4', '192.168.1.20', '172.17.0.1', '100.64.0.7', '169.254.169.254',
+                    '224.0.0.1', '9.9.9.9/32', '9.9.9.0/24', '9.9.9.9,8.8.8.8', '2620:fe::fe', 'call.example.net'):
+            with self.assertRaises(ValueError) as refused:
+                configure.settings({**yes, 'CALL_PUBLIC_ADDRESS': bad})
+            self.assertNotIn(bad, str(refused.exception), 'values are never printed')
+
+    def runtime(self):
+        sys.path.insert(0, str(ROOT / 'tools'))
+        self.addCleanup(sys.path.remove, str(ROOT / 'tools'))
+        spec = importlib.util.spec_from_file_location('prepare_runtime_private_calls', ROOT / 'tools/prepare_runtime.py')
+        tool = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(tool)
+        return tool
+
+    def test_the_renderer_refuses_what_is_left_of_the_relay(self):
+        tool = self.runtime()
+        tool.refuse_call_relay({'hosts': {'chat-call': 'x'}, 'settings': {'CI_CHAT_CONFIGURE_CALLS': 'on'}})
+        for left in ({'settings': {'CI_CHAT_CONFIGURE_CALL_TURN_HOST': 'x'}}, {'hosts': {'chat-turn': 'x'}},
+                     {'settings': {'CI_CHAT_CONFIGURE_CALL_RELAY_ADDRESSES': ''}},
+                     {'settings': {'CI_CHAT_CONFIGURE_CALL_INTERFACES': 'eth0'}}):
+            with self.assertRaisesRegex(ValueError, 'no longer have a relay'):
+                tool.refuse_call_relay(left)
+        for name in tool.RETIRED_CALL_SETTINGS:
+            self.assertNotIn(name, INPUTS)
+        self.assertNotRegex(json.dumps(STACK), 'TURN|5349|7881')
+
+    def test_people_of_other_servers_may_speak_only_with_a_public_address(self):
+        tool = self.runtime()
+        name = 'CI_CHAT_CALL_AUTH_REMOTE_CAN_PUBLISH'
+        self.assertEqual(STACK['services']['call-auth']['environment']['LIVEKIT_REMOTE_CAN_PUBLISH_HOMESERVERS'], '${%s}' % name)
+        no = {name: '*', 'CI_CHAT_CONFIGURE_FEDERATION': 'on', 'CI_CHAT_CONFIGURE_CALLS': 'on'}
+        tool.check_call_public(ROOT, no)
+        self.assertEqual(no[name], '', 'a profile cannot set it by itself')
+        yes = {**no, 'CI_CHAT_CONFIGURE_CALL_PUBLIC_ADDRESS': '9.9.9.9'}
+        tool.check_call_public(ROOT, yes)
+        self.assertEqual(yes[name], '*')
+        with self.assertRaises(ValueError):
+            tool.check_call_public(ROOT, {**yes, 'CI_CHAT_CONFIGURE_FEDERATION': 'off'})
+        source = (ROOT / 'tools/prepare_runtime.py').read_text(encoding='utf-8')
+        self.assertIn('    check_call_public(source,values)\n', source)
+        self.assertIn('    refuse_call_relay(profile)\n', source)
+
+    def test_the_administrator_s_setting_is_no_and_says_what_yes_does(self):
+        from erpnext_drive_integrations.custom_hr import app_settings
+        setting = app_settings.BY_KEY['chat_calls_outside']
+        self.assertEqual((setting.label, setting.why, setting.default, setting.kind, setting.phone, setting.owner_only),
+                         ('Calls with people on other Matrix servers', 'Yes opens the call server to the internet.', 'no',
+                          'yes_no', False, False))
 
     def test_the_token_service_reaches_the_call_host_through_the_host(self):
         # P140, 2 December 2026: on the test host the call host's name meant 127.0.0.1 inside the token service's
@@ -954,6 +1025,78 @@ class Calls(unittest.TestCase):
         source = (ROOT / 'tools/prepare_runtime.py').read_text(encoding='utf-8')
         self.assertIn("if project=='chat' and name=='call-auth':", source, 'the rendered call-auth service gets it')
 
+    def test_no_outside_stun_server_is_named_to_apps_or_asked_by_the_call_server(self):
+        """LiveKit 1.14.0 falls back to Google's and Twilio's public STUN servers, for apps (`iceServersForParticipant`)
+        and for itself (`NewWebRTCConfig`), whenever `stun_servers` is empty."""
+        server = configure.call_server(configure.settings(CALLS))
+        self.assertEqual(server['rtc']['stun_servers'], ['127.0.0.1:9'],
+                         'each device itself: an empty list brings the public servers back')
+        self.assertIs(server['rtc']['use_external_ip'], False, 'asks a STUN server at the start')
+        self.assertNotIn('turn_servers', server['rtc'])
+
+    def test_the_call_server_waits_for_its_addresses_and_its_health_check_fails_when_it_is_open(self):
+        values = configure.settings(CALLS)
+        script = configure.call_start(values)
+        self.assertIn('ip -4 addr show dev tailscale0', script)
+        self.assertIn('CALLS CLOSED', script)
+        self.assertEqual(script.splitlines()[-1], 'exec /livekit-server --config /config/livekit.yaml')
+        self.assertEqual(STACK['services']['call']['entrypoint'], ['/bin/sh', '/config/start.sh'])
+        self.assertNotIn('command', STACK['services']['call'])
+        self.assertIn('&& /bin/sh /config/check.sh || exit 1', STACK['services']['call']['healthcheck']['test'][1])
+        check = configure.call_check(values)
+        self.assertIn('"172.17.0.1:7880"', check)
+        yes = configure.settings({**CALLS, 'FEDERATION': 'on', 'CALL_PUBLIC_ADDRESS': '9.9.9.9'})
+        self.assertNotIn('9.9.9.9', check + script)
+        self.assertIn('"9.9.9.9:7882"', configure.call_check(yes))
+        self.assertIn("'inet 9.9.9.9/'", configure.call_start(yes))
+        self.assertNotIn('\r', script + check)
+        # The range in the two scripts is the private network's own, no more: 100.0 to 100.63 are public addresses.
+        for address, inside in (('100.64.0.1', True), ('100.127.255.254', True), ('100.99.1.2', True), ('100.63.0.1', False),
+                                ('100.128.0.1', False), ('100.6.4.1', False), ('10.64.0.1', False)):
+            self.assertEqual(bool(re.match(configure.CALL_NETWORK_REGEX, address)), inside, address)
+
+    def test_the_server_s_own_check(self):
+        """`check_calls.py`, run by the operator on the chat server; its look at real sockets runs in the call test."""
+        import ipaddress
+        spec = importlib.util.spec_from_file_location('check_calls', ROOT / 'integrations/chat/check_calls.py')
+        tool = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(tool)
+        ours = ' users:(("livekit-server",pid=7,fd=9))'
+        closed = ('tcp   LISTEN 0 4096   172.17.0.1:7880   0.0.0.0:*' + ours + '\n'
+                  'udp   UNCONN 0 0      100.64.0.7:7882   0.0.0.0:*' + ours + '\n'
+                  'tcp   LISTEN 0 128    [::]:22           [::]:*    users:(("sshd",pid=1,fd=3))\n'
+                  'udp   UNCONN 0 0      127.0.0.53%lo:53  0.0.0.0:* users:(("systemd-resolve",pid=2,fd=3))\n')
+        look = lambda text, public=None: tool.listeners(tool.sockets(text), public)  # noqa: E731
+        self.assertEqual(look(closed), [])
+        public = ipaddress.IPv4Address('9.9.9.9')
+        opened = closed + 'udp UNCONN 0 0 9.9.9.9:7882 0.0.0.0:*' + ours + '\n'
+        self.assertEqual(look(opened, public), [])
+        self.assertTrue(look(closed, public), 'Yes, but the public address is not served')
+        for more in ('udp UNCONN 0 0 9.9.9.9:7882 0.0.0.0:*' + ours, 'tcp LISTEN 0 9 *:7881 *:*' + ours,
+                     'tcp LISTEN 0 9 0.0.0.0:7880 0.0.0.0:*' + ours, 'tcp LISTEN 0 9 100.64.0.7:7880 0.0.0.0:*' + ours,
+                     'tcp LISTEN 0 9 [::]:5349 [::]:*', 'udp UNCONN 0 0 192.168.1.20:7882 0.0.0.0:*' + ours,
+                     'udp UNCONN 0 0 [fd7a:115c:a1e0::7]:7882 [::]:*' + ours, 'udp UNCONN 0 0 0.0.0.0:3478 0.0.0.0:*' + ours,
+                     'udp UNCONN 0 0 0.0.0.0:7882 0.0.0.0:*'):
+            self.assertTrue(look(closed + more + '\n'), more)
+        self.assertTrue(look(''), 'nothing listens: calls do not work')
+        self.assertEqual(tool.node({'Self': {'Online': True, 'Tags': ['tag:server', 'tag:erp']}}), [])
+        for bad in ({}, {'Self': {'Online': True, 'Tags': ['tag:server']}}, {'Self': {'Online': True}},
+                    {'Self': {'Online': False, 'Tags': ['tag:erp']}}):
+            self.assertTrue(tool.node(bad), 'the policy lets clients reach UDP 7882 on tag:erp only')
+        self.assertEqual((tool.federation([404, 404]), tool.federation([200, 200], public)), ([], []))
+        for answers, address in (([200, 404], None), ([404, 200], None), ([502, 502], None), ([404, 404], public)):
+            self.assertTrue(tool.federation(answers, address))
+
+    def test_company_rooms_stay_closed_whatever_the_setting_says(self):
+        """Rooms the business system makes can never take in a person of another server (`m.federate: false`, fixed when a
+        room is made); tests/test_chat_rooms.py and tests/test_outside_chat.py check each way a room is made."""
+        for federation in ('off', 'on'):
+            synapse = configure.homeserver(configure.settings({**CALLS, 'FEDERATION': federation}))
+            self.assertIs(synapse['auto_accept_invites']['only_from_local_users'], True)
+            self.assertIs(synapse['allow_public_rooms_over_federation'], False)
+        source = (ROOT / 'erpnext_drive_integrations/chat_rooms/matrix.py').read_text(encoding='utf-8')
+        self.assertIn("LOCAL = {'m.federate': False}", source)
+
     def test_the_call_server_s_signalling_listens_only_where_the_proxy_reaches_it(self):
         # P140, 2 December 2026: on the host's own network, LiveKit's default listens on every address, so its plain
         # signalling port 7880 was open on the office network and the tailnet, skipping the proxy and its TLS.
@@ -961,12 +1104,9 @@ class Calls(unittest.TestCase):
         server = configure.call_server(values)
         self.assertEqual(server['bind_addresses'], ['172.17.0.1'], "only on Docker's default bridge")
         self.assertEqual(server['port'], 7880)
-        self.assertEqual(server['rtc']['interfaces'], {'includes': ['eth0', 'tailscale0']},
-                         'the media ports keep the office network and the tailnet')
-        self.assertNotIn('bind_addresses', server['turn'], 'the relay port keeps its own listener')
         self.assertEqual(configure.call_server(configure.settings({**CALLS, 'CALL_SIGNAL_ADDRESS': '10.0.0.1'}))
                          ['bind_addresses'], ['10.0.0.1'], 'a host whose bridge has another address')
-        for bad in ('0.0.0.0', '::', '127.0.0.1', '8.8.8.8', 'docker0', ''):
+        for bad in ('0.0.0.0', '::', '127.0.0.1', '8.8.8.8', '100.64.0.7', 'docker0', ''):
             with self.assertRaises(ValueError) as refused:
                 configure.settings({**CALLS, 'CALL_SIGNAL_ADDRESS': bad})
             self.assertNotIn('placeholder', str(refused.exception), 'values are never printed')
@@ -985,13 +1125,27 @@ class Calls(unittest.TestCase):
             target = base / 'call' / 'livekit.yaml'
             with mock.patch.object(configure, 'signing_key', return_value=b'key'):
                 kwargs = dict(synapse_dir=base / 's', mas_dir=base / 'm', data_dir=base / 'd', key_dir=base / 'k',
-                              alerts_dir=base / 'a', links_dir=base / 'l', call_dir=base / 'call')
+                              alerts_dir=base / 'a', links_dir=base / 'l', call_dir=base / 'call',
+                              call_auth_dir=base / 'call-auth')
+                registrations = (base / 's' / 'call-auth.yaml', base / 'call-auth' / 'registration.yaml')
                 self.assertEqual(configure.main(CALLS, **kwargs), 0)
-                self.assertEqual(json.loads(target.read_text())['turn']['domain'], 'chat-turn.example.net')
-                if hasattr(target.stat(), 'st_mode') and sys.platform != 'win32':
-                    self.assertEqual(target.stat().st_mode & 0o777, 0o600)
+                self.assertEqual(json.loads(target.read_text())['turn'], {'enabled': False})
+                start, check = base / 'call' / 'start.sh', base / 'call' / 'check.sh'
+                self.assertTrue(start.exists() and check.exists())
+                old = base / 'call' / 'livekit-relay-closed.yaml'
+                old.write_text('{}')
+                self.assertEqual(configure.main(CALLS, **kwargs), 0)
+                self.assertFalse(old.exists(), "what the relay left behind goes")
+                self.assertEqual(json.loads(registrations[0].read_text()), json.loads(registrations[1].read_text()),
+                                 'Synapse and the token service hold the same registration')
+                for path in (target,) + registrations:
+                    if hasattr(path.stat(), 'st_mode') and sys.platform != 'win32':
+                        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
                 self.assertEqual(configure.main(ENV, **kwargs), 0)
-                self.assertFalse(target.exists(), 'calls off: nothing left for the call server to start with')
+                self.assertFalse(target.exists() or start.exists() or check.exists(),
+                                 'calls off: nothing left for the call server to start with')
+                for path in registrations:
+                    self.assertFalse(path.exists(), 'calls off: Synapse knows no token service')
 
     def test_the_two_call_services_are_optional_pinned_and_share_one_generated_key(self):
         services = STACK['services']
@@ -1010,12 +1164,53 @@ class Calls(unittest.TestCase):
         env = auth['environment']
         self.assertEqual(env['LIVEKIT_KEY'], services['configure']['environment']['CALL_KEY'])
         self.assertEqual(env['LIVEKIT_SECRET'], services['configure']['environment']['CALL_SECRET'])
-        self.assertEqual(env['LIVEKIT_FULL_ACCESS_HOMESERVERS'],
-                         '${CI_CHAT_CONFIGURE_CHAT_SERVER_NAME:?Set CI_CHAT_CONFIGURE_CHAT_SERVER_NAME}',
-                         'only people of this server may start a call')
-        for name in ('CALL_KEY', 'CALL_SECRET'):
+        server = '${CI_CHAT_CONFIGURE_CHAT_SERVER_NAME:?Set CI_CHAT_CONFIGURE_CHAT_SERVER_NAME}'
+        self.assertEqual(env['LIVEKIT_HS_SERVER_NAME'], server, 'only people of this server')
+        self.assertNotIn('LIVEKIT_FULL_ACCESS_HOMESERVERS', env, 'removed in lk-jwt-service 0.11')
+        for name in ('CALL_KEY', 'CALL_SECRET', 'CALL_AS_TOKEN', 'CALL_HS_TOKEN'):
             self.assertEqual(INPUTS['CI_CHAT_CONFIGURE_' + name], {'kind': 'secret', 'generate': True}, name)
         self.assertIn('CI_CHAT_CALL_AUTH_LIVEKIT_URL', INPUTS)
+
+    def test_a_call_ticket_only_for_the_room_s_members(self):
+        # P140, 22 December 2026: lk-jwt-service 0.10 without an application service gave anyone of this server a
+        # ticket to a call in any room whose ID they knew. 0.11 runs only as Synapse's application service and asks
+        # Synapse, for every ticket on every endpoint, whether the person is joined to the room.
+        values = configure.settings(CALLS)
+        on = configure.homeserver(values)
+        self.assertEqual(on['app_service_config_files'], ['/config/bridge.yaml', '/config/call-auth.yaml'])
+        self.assertEqual(configure.homeserver(configure.settings(ENV))['app_service_config_files'],
+                         ['/config/bridge.yaml'], 'calls off: no token service')
+        registration = configure.call_auth(values)
+        self.assertEqual(registration['io.element.msc4502.scopes'],
+                         ['urn:matrix:client:io.element.msc4502:rooms:is_joined'], 'membership look-ups only')
+        self.assertEqual((registration['io.element.msc4512.proxy_prefix'], registration['io.element.msc4512.proxy_url']),
+                         ('rtc/livekit', 'http://chat-call-auth:8080'))
+        self.assertIsNone(registration['url'], 'no room events go to it')
+        self.assertEqual(registration['namespaces'], {
+            'users': [{'exclusive': False, 'regex': r'@.*:chat\.example\.net'}], 'aliases': [], 'rooms': []},
+            'every person of this server, nobody claimed')
+        self.assertTrue(registration['sender_localpart'].startswith('_'), 'a name no person can have')
+        self.assertEqual((registration['as_token'], registration['hs_token']),
+                         (values['CALL_AS_TOKEN'], values['CALL_HS_TOKEN']))
+        for bad in ({'CALL_AS_TOKEN': 'short'}, {'CALL_HS_TOKEN': CALLS['CALL_AS_TOKEN']},
+                    {'CALL_AS_TOKEN': 'b' * 40, 'BRIDGE_AS_TOKEN': 'b' * 40}):
+            with self.assertRaises(ValueError) as refused:
+                configure.settings({**CALLS, **bad})
+            self.assertNotIn('placeholder', str(refused.exception), 'values are never printed')
+        services = STACK['services']
+        auth = services['call-auth']
+        self.assertEqual(auth['volumes'], ['call-auth-config:/config:ro'])
+        self.assertEqual(auth['environment']['LIVEKIT_AS_REGISTRATION_FILE'], '/config/registration.yaml')
+        self.assertEqual(auth['environment']['LIVEKIT_CS_API_URL_OVERRIDES'],
+                         '${CI_CHAT_CONFIGURE_CHAT_SERVER_NAME:?Set CI_CHAT_CONFIGURE_CHAT_SERVER_NAME}'
+                         '=http://chat-synapse:8008', 'membership is asked of Synapse on the workspace network')
+        self.assertNotIn('LIVEKIT_AS_TOKEN', auth['environment'], 'the tokens only in the file')
+        self.assertEqual(auth['depends_on']['configure'], {'condition': 'service_completed_successfully'})
+        self.assertIn('call-auth-config:/call-auth-config', services['configure']['volumes'])
+        self.assertNotIn('call-auth-config', ' '.join(services['call']['volumes']), 'the call server never sees them')
+        self.assertIn('call-auth-config', STACK['volumes'])
+        self.assertTrue(auth['image'].endswith('@sha256:72fe4465669c0cd5ebd2ade5466f6d03737543b370fc9978c80088009765f037'),
+                        'lk-jwt-service 0.11.0')
 
     def routes(self, profile):
         try:
@@ -1030,13 +1225,13 @@ class Calls(unittest.TestCase):
             sys.path.pop(0)
         return ingress, relay
 
-    def test_the_proxy_routes_the_call_host_and_the_relay_name(self):
+    def test_the_proxy_routes_the_call_host_and_no_relay(self):
         ingress, relay = self.routes({})
         hosts = {**Rendering.HOSTS, 'chat': 'test-chat.example.net', 'chat-auth': 'test-chat-auth.example.net'}
         without = ingress(ROOT, {'hosts': hosts, 'ingress_prefix': 'isolated'})
         self.assertFalse([name for name in without['http']['routers'] if 'call' in name])
         self.assertNotIn('tcp', without)
-        hosts.update({'chat-call': 'test-chat-call.example.net', 'chat-turn': 'test-chat-turn.example.net'})
+        hosts['chat-call'] = 'test-chat-call.example.net'
         http = ingress(ROOT, {'hosts': hosts, 'ingress_prefix': 'isolated'})
         routers, services = http['http']['routers'], http['http']['services']
         self.assertEqual(routers['isolated-chat-call-auth']['rule'],
@@ -1047,25 +1242,16 @@ class Calls(unittest.TestCase):
                          'http://chat-call-auth:8080')
         self.assertEqual(services['isolated-chat-call']['loadBalancer']['servers'][0]['url'],
                          'http://host.docker.internal:7880', 'the call server is on the host\'s own network')
-        self.assertEqual(http['tcp']['routers']['isolated-chat-turn']['rule'], 'HostSNI(`test-chat-turn.example.net`)')
-        self.assertIn('certResolver', http['tcp']['routers']['isolated-chat-turn']['tls'], 'the proxy ends TLS')
-        self.assertEqual(http['tcp']['services']['isolated-chat-turn']['loadBalancer']['servers'],
-                         [{'address': 'host.docker.internal:5349'}])
-        relayed = ingress(ROOT, {'hosts': hosts, 'ingress_prefix': 'isolated', 'relay_target': '100.64.0.20',
-                                  'proxy_protocol_trusted_ips': ['100.64.0.10']})   # P169: the relay's source
-        self.assertNotIn('tcp', relayed, 'behind a test relay the relay host ends the relay name\'s TLS')
+        self.assertNotIn('tcp', http, 'sound and pictures never pass the proxy')
         base = {'tier': 'test', 'instance': 'trial', 'relay_target': '100.64.0.20', 'hosts': hosts}
         out = relay(base)
         self.assertEqual(out['http']['routers']['cloud-test-relay-test-chat-call']['rule'],
                          'Host(`test-chat-call.example.net`)')
-        self.assertEqual(out['tcp']['routers']['cloud-test-relay-test-chat-turn']['rule'],
-                         'HostSNI(`test-chat-turn.example.net`)')
-        self.assertEqual(out['tcp']['services']['cloud-test-relay-test-chat-turn']['loadBalancer']['servers'],
-                         [{'address': '100.64.0.20:5349'}], 'plain stream over the tailnet to the call server')
-        self.assertNotIn('test-chat-turn', out['http']['routers']['cloud-test-relay-http']['rule'],
-                         'the relay host proves the relay name itself, on port 443')
-        with self.assertRaises(ValueError):
-            relay(dict(base, hosts=dict(hosts, **{'chat-turn': 'chat-turn.example.net'})))
+        self.assertNotIn('tcp', out)
+        old = dict(hosts, **{'chat-turn': 'test-chat-turn.example.net'})
+        for refused in (lambda: ingress(ROOT, {'hosts': old, 'ingress_prefix': 'isolated'}), lambda: relay(dict(base, hosts=old))):
+            with self.assertRaisesRegex(ValueError, 'no longer have a relay'):
+                refused()
 
 
 if __name__ == '__main__':

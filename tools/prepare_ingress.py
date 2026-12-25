@@ -267,11 +267,11 @@ def prepare(source, profile):
             'Content-Security-Policy':"frame-ancestors 'self' https://"+hosts['erp']}}}
         route('chat-web',hosts['chat-web'],'chat-web',middleware=['chat-web'])
     # P140: calls. The call host carries the token service (`/livekit/jwt`) and the call server's signalling
-    # (`/livekit/sfu`, a WebSocket). The call server runs on the host's own network (it offers people the office
-    # network's and the tailnet's address), so the proxy reaches it on the host. The relay name (TURN over TLS)
-    # is a TCP route whose encryption the proxy ends; behind a test relay the relay host ends it instead and
-    # sends the call server's relay port straight over the tailnet (tools/prepare_test_relay.py).
-    tcp_routers,tcp_services={},{}
+    # (`/livekit/sfu`, a WebSocket). The call server runs on the host's own network (its media port is on the host's
+    # address on the private network), so the proxy reaches it on the host. Sound and pictures never pass the proxy:
+    # there is no relay on the internet (owner, 25 December 2026).
+    if 'chat-turn' in hosts:
+        raise ValueError('Calls no longer have a relay on the internet. Remove from the profile: the host name chat-turn')
     if 'chat-call' in hosts and 'chat' in hosts:
         service('chat-call-auth','http://chat-call-auth:8080')
         service('chat-call','http://'+profile.get('call_host_address','host.docker.internal')+':7880')
@@ -281,11 +281,6 @@ def prepare(source, profile):
               middleware=['chat-call-auth-path'])
         route('chat-call',hosts['chat-call'],'chat-call',path='PathPrefix(`/livekit/sfu/`)',
               middleware=['chat-call-path'])
-        if 'chat-turn' in hosts and not profile.get('relay_target'):
-            tcp_routers['chat-turn']={'rule':'HostSNI(`'+hosts['chat-turn']+'`)','entryPoints':['https'],
-                'service':'chat-turn','tls':{'certResolver':profile.get('cert_resolver','letsencrypt')}}
-            tcp_services['chat-turn']={'loadBalancer':{'servers':[{'address':
-                profile.get('call_host_address','host.docker.internal')+':5349'}]}}
     # P112: a person's page visit to an application's own address goes to the Desk (DESK_ONLY above).
     if profile.get('apps_only_inside_desk',True):
         def desk_only(name,host,label,pages,unless=None):
@@ -365,9 +360,6 @@ def prepare(source, profile):
         result['http']['routers'][prefix+'-'+name]=value
     for category,items in [('services',services),('middlewares',middlewares)]:
         result['http'][category]={prefix+'-'+k:v for k,v in items.items()}
-    if tcp_routers:
-        result['tcp']={'routers':{prefix+'-'+k:dict(v,service=prefix+'-'+v['service']) for k,v in tcp_routers.items()},
-                       'services':{prefix+'-'+k:v for k,v in tcp_services.items()}}
     return check_chat_guards(result,prefix)
 
 

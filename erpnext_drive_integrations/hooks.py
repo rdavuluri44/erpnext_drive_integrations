@@ -98,9 +98,6 @@ if _configured.get("onboarding", True):
 
 after_install.append("erpnext_drive_integrations.bootstrap.configure")
 after_migrate.append("erpnext_drive_integrations.bootstrap.configure")
-# P371: every settings page of ours comes with its defaults: a number, tick or choice box stored empty gets the
-# doctype's default after every migrate, before the features' own steps read them; a stored value is never touched.
-after_migrate.insert(0, "erpnext_drive_integrations.operations.settings_defaults.fill")
 # The site's locale (owner, 22 December 2026): once at install; the patch portal.patches.locale_defaults does it
 # once at the update that brings it. Never at every migrate, so a format an admin chose is not written again.
 after_install.append("erpnext_drive_integrations.portal.site_locale.install_defaults")

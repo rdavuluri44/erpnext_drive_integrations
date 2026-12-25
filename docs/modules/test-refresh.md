@@ -63,11 +63,10 @@ appears in this repository).
 
 ### Settings pages' defaults after every update (P371)
 
-`operations/settings_defaults.py` runs first of the after-migrate steps: every number, tick and choice box of every
-settings page (Single doctype) of this app that is stored empty gets the doctype JSON's `default`; a stored value is
-never touched. A value the owner decides for the sites is set once by a release patch
-(`operations/patches/decided_settings_values.py` is the first), which runs in the migrate before the fill. Both log
-what they write on the page (history and timeline). No settings of their own. Guide:
+Boxes an update leaves empty are filled by `settings_fill.fill`, the last after-migrate step. A value the owner decides
+for the sites is stored once by a release patch (`operations/patches/decided_settings_values.py` is the first, with
+`operations/settings_defaults.py`), which runs in the migrate before the fill and logs what it writes on the page
+(history and timeline). No settings of their own. Guide:
 [releasing a change](../guides/operations-release-and-promotion.md), "The rules".
 
 ## Contents

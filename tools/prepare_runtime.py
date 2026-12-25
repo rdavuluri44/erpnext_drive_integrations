@@ -7,6 +7,7 @@ artifacts and persistent data must be outside Git. Existing data is never reset.
 import argparse
 import ipaddress
 import html
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -173,6 +174,30 @@ def check_scanner_settings(values):
         raise ValueError('CI_CHAT_CONFIGURE_VIRUS_SCAN must be on or off')
 
 
+# Settings of the call relay, which is gone (P140; owner, 25 December 2026: calls only over the private network).
+RETIRED_CALL_SETTINGS=('CI_CHAT_CONFIGURE_CALL_TURN_HOST','CI_CHAT_CONFIGURE_CALL_INTERFACES',
+                       'CI_CHAT_CONFIGURE_CALL_RELAY_ADDRESSES')
+
+
+def refuse_call_relay(profile):
+    """A profile that still asks for the internet relay is refused, so nobody believes it is there."""
+    left=[name for name in RETIRED_CALL_SETTINGS if name in profile.get('settings',{})]
+    left+=['the host name chat-turn'] if 'chat-turn' in profile.get('hosts',{}) else []
+    if left:
+        raise ValueError('Calls no longer have a relay on the internet. Remove from the profile: '+', '.join(left))
+
+
+def check_call_public(source,values):
+    """P140: the public address for calls with people on other Matrix servers is refused here with the chat stack's own
+    check, before anything is deployed. With it, those people may also speak; without it, nobody of another server may."""
+    spec=importlib.util.spec_from_file_location('chat_configure',source/'integrations/chat/configure.py')
+    chat=importlib.util.module_from_spec(spec); spec.loader.exec_module(chat)
+    address=chat.public_address(values.get('CI_CHAT_CONFIGURE_CALL_PUBLIC_ADDRESS'),
+                                values.get('CI_CHAT_CONFIGURE_FEDERATION') or 'off',
+                                values.get('CI_CHAT_CONFIGURE_CALLS') or 'off')
+    values['CI_CHAT_CALL_AUTH_REMOTE_CAN_PUBLISH']='*' if address else ''
+
+
 def isolation_problems(compose,project):
     """P164: services that join the documents network without belonging there, or an isolated service on more.
     P273: the same for the scanner network, and the scanner on any network but its own two."""
@@ -333,6 +358,7 @@ def prepare(source, output, profile):
         else:
             value = profile.get('settings', {}).get(name, spec['default'])
         values[name] = value
+    refuse_call_relay(profile)
     unknown = profile.get('settings', {}).keys() - settings.keys()
     if unknown:
         raise ValueError('Unknown setting names: ' + ', '.join(sorted(unknown)))
@@ -366,6 +392,7 @@ def prepare(source, output, profile):
         if spec['kind']=='setting' and name not in profile.get('settings',{}) and isinstance(values[name],str):
             values[name]=public(values[name])
     check_scanner_settings(values)
+    check_call_public(source,values)
 
     def substitute(value):
         if isinstance(value, dict):
@@ -400,10 +427,10 @@ def prepare(source, output, profile):
     # the bare domain, which on a test site is not a test name.
     if 'chat' in projects and not {'chat','chat-auth'} <= hosts.keys():
         raise ValueError('The chat stack needs the host names chat and chat-auth')
-    # Calls (P140) need the call host and the call relay's name; without them the defaults would be bare-domain names.
+    # Calls (P140) need the call host's name; without it the default would be a bare-domain name.
     if 'chat' in projects and str(profile.get('settings', {}).get('CI_CHAT_CONFIGURE_CALLS', 'off')).lower() == 'on' \
-            and not {'chat-call','chat-turn'} <= hosts.keys():
-        raise ValueError('Calls need the host names chat-call and chat-turn')
+            and 'chat-call' not in hosts:
+        raise ValueError('Calls need the host name chat-call')
     mounts = json.loads((source/'deployment/stacks/mounts.json').read_text())
     # Which mount is made from which repository file: tools/runtime_mounts.py (shared with the drift check).
     persistent_targets = {'/var/lib/cloud-integration','/var/lib/ocis','/state','/alerts-key',

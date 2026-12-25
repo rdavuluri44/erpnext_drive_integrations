@@ -100,6 +100,7 @@ These run on the servers or in the office and have only their guide:
 | `frigate`, `cameras` | [cameras](../guides/cameras.md) |
 | `headscale`, `private-network-devices` | [the private network](../guides/private-network.md) |
 | `thinclient`, `thinclient-sessions` | [thin clients](../guides/thin-clients.md) |
+| `desktop-client` | [the Windows client](../guides/desktop-client.md) |
 | `pbx` | [office phone system (SOP)](../sop/office-phone-system.md) |
 | `mobile-app` | the app before the native one; [phone app](../guides/phone-app.md) |
 

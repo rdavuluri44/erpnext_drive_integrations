@@ -19,7 +19,8 @@ clients (`DESK_CLIENT_ID`, `APP_CLIENT_ID`), the old-style login other chat apps
 app can register itself (the proxy refuses MAS's registration address; `tools/prepare_ingress.py`); the app's sign-in
 returns only through its verified https App Link (`APP_REDIRECT`, P147, 6 December 2026). Owner, 1 December
 2026 (P140): calls through our own call server, a switch for the administrator (`CALLS`); with it on, this script
-also writes `/call-config/livekit.yaml` for the call server. Owner, 16 December 2026 (P273): every uploaded file is
+also writes the call server's files. Owner, 25 December 2026: calls run only over the private network, without a relay
+on the internet; `CALL_PUBLIC_ADDRESS` opens the call server for calls with people on other Matrix servers. Owner, 16 December 2026 (P273): every uploaded file is
 scanned by the shared virus scanner before it is stored, and refused when infected or when it cannot be scanned
 (`VIRUS_SCAN`, on unless a deployment without the scanner stack turns it off).
 
@@ -42,10 +43,10 @@ REQUIRED = ('CHAT_SERVER_NAME', 'CHAT_PUBLIC_URL', 'CHAT_AUTH_URL', 'SYNAPSE_DB_
             'SHARED_SECRET', 'MACAROON_SECRET', 'FORM_SECRET', 'MAS_ENCRYPTION_SECRET', 'UPSTREAM_ID',
             'UPSTREAM_ISSUER', 'UPSTREAM_CLIENT_ID', 'UPSTREAM_CLIENT_SECRET', 'UPSTREAM_NAME', 'LOCALPART_TEMPLATE',
             'BRIDGE_AS_TOKEN', 'BRIDGE_HS_TOKEN', 'NETWORK_SUBNET', 'ALERTS_APP_ID', 'FEDERATION',
-            'CHAT_WEB_URL', 'APP_REDIRECT', 'CALLS', 'CALL_URL', 'CALL_TURN_HOST', 'CALL_KEY', 'CALL_SECRET',
-            'CALL_INTERFACES', 'CALL_SIGNAL_ADDRESS')
+            'CHAT_WEB_URL', 'APP_REDIRECT', 'CALLS', 'CALL_URL', 'CALL_KEY', 'CALL_SECRET', 'CALL_SIGNAL_ADDRESS',
+            'CALL_AS_TOKEN', 'CALL_HS_TOKEN')
 # Settings with a default here, so an older stack definition without them still renders.
-OPTIONAL = ('VIRUS_SCAN',)
+OPTIONAL = ('VIRUS_SCAN', 'CALL_PUBLIC_ADDRESS')
 FEDERATION_VALUES = ('off', 'on')
 # Calls (P140, owner 1 December 2026): voice and video calls with screen sharing, through Element Call and our own
 # call server (LiveKit) with Element's token service (lk-jwt-service), both services of this stack (compose profile
@@ -55,13 +56,27 @@ CALL_VALUES = ('off', 'on')
 # the scanner network under this name. `on` by default; `off` only for a deployment without the scanner stack.
 VIRUS_SCAN_VALUES = ('on', 'off')
 SCANNER = {'host': 'clamav', 'port': 3310, 'timeout': 120}
-# The call server's fixed ports on the host: signalling (behind the proxy), media over UDP (one port for every
-# call) and over TCP for people on the same network or the tailnet, and the relay (TURN) for people elsewhere,
-# without its encryption: the proxy in front ends that and always tells apps port 443.
-CALL_SIGNAL_PORT, CALL_TCP_PORT, CALL_UDP_PORT, CALL_TURN_PORT = 7880, 7881, 7882, 5349
-INTERFACE = re.compile(r'[a-z][a-z0-9_.@-]{0,14}')
+# The call server's two fixed ports on the host: signalling (TCP, behind the proxy) and media (UDP, one port for every
+# call). LiveKit's other two ways in are off: its media port over TCP (7881) can only listen on every address of the
+# host, and its relay (TURN) was the way in from the internet.
+CALL_SIGNAL_PORT, CALL_UDP_PORT = 7880, 7882
+# Media only over the private network (P140; owner, 25 December 2026; register CHAT-11): the address the private network's
+# program gives this server, always on this interface and in this range.
+CALL_INTERFACE, CALL_NETWORK = 'tailscale0', '100.64.0.0/10'
+CALL_NETWORK_REGEX = r'100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.'
+# LiveKit has no setting for "no STUN server": an empty list brings Google's and Twilio's back. This one is each device
+# itself, on a port where nothing answers, so nobody outside hears of a call.
+NO_STUN = '127.0.0.1:9'
+CALL_RETIRED = 'livekit-relay-closed.yaml'  # the relay's second file (until 25 December 2026): removed
 # The two paths of the call host: the token service and the call server's signalling.
 CALL_SERVICE_PATH, CALL_SIGNAL_PATH = 'livekit/jwt', 'livekit/sfu'
+# Calls only for a room's members (P140, 22 December 2026): the token service (lk-jwt-service 0.11) runs as an
+# application service of Synapse. With its registration it asks Synapse whether the person is joined to the call's
+# room (MSC4502) before it hands out a ticket, on every endpoint; Synapse passes the newer call-ticket requests
+# (`/_matrix/client/v1/rtc/livekit/...`) to it (MSC4512). Its own user name starts with `_`, which no person can have.
+CALL_AUTH_ID, CALL_AUTH_USER = 'call-tokens', '_call_tokens'
+CALL_AUTH_URL = 'http://chat-call-auth:8080'
+CALL_AUTH_REGISTRATION = 'registration.yaml'
 # The only two clients that may sign people in to chat (P18, P73). Both are public clients (a browser page and a
 # phone app cannot keep a secret), so their identifiers are not secret. The Desk's chat screen names its own in
 # integrations/chat/element-config.json (`oidc_static_clients`); the phone app uses the second.
@@ -186,6 +201,24 @@ ULID = re.compile(r'[0-7][0-9A-HJKMNP-TV-Z]{25}')
 HOST = re.compile(r'[a-z0-9]([a-z0-9.-]*[a-z0-9])?')
 
 
+def public_address(text, federation='off', calls='off'):
+    """The one public address for calls with people on other Matrix servers, or '' (the default: calls stay inside the
+    private network). Whether it is this server's own is known only on the server, so `call_start` looks there."""
+    text = str(text or '').strip()
+    if not text:
+        return ''
+    try:
+        address = ipaddress.IPv4Address(text)
+    except ValueError:
+        raise ValueError("CALL_PUBLIC_ADDRESS must be this server's own single public IPv4 address")
+    if not address.is_global or address.is_multicast:
+        raise ValueError("CALL_PUBLIC_ADDRESS must be a public IPv4 address; leave it empty and calls stay on the private network")
+    if str(federation).strip().lower() != 'on' or str(calls).strip().lower() != 'on':
+        raise ValueError('CALL_PUBLIC_ADDRESS is only for calls with people on other Matrix servers: it needs CALLS and '
+                         'FEDERATION on. Leave it empty otherwise')
+    return str(address)
+
+
 def settings(env):
     """The checked settings; every problem is named without printing a value."""
     missing = [name for name in REQUIRED if not str(env.get(name) or '').strip()]
@@ -233,14 +266,8 @@ def settings(env):
         values['CALL_URL'] += '/'
     if not HOST.fullmatch(values['CALL_URL'][len('https://'):-1]):
         raise ValueError('CALL_URL must be https:// and a host name only')
-    if not HOST.fullmatch(values['CALL_TURN_HOST']):
-        raise ValueError('CALL_TURN_HOST must be a host name')
     if len(values['CALL_SECRET']) < 32 or values['CALL_KEY'] == values['CALL_SECRET']:
         raise ValueError('CALL_SECRET must have at least 32 characters and differ from CALL_KEY')
-    interfaces = [name.strip() for name in values['CALL_INTERFACES'].split(',') if name.strip()]
-    if not interfaces or not all(INTERFACE.fullmatch(name) for name in interfaces):
-        raise ValueError('CALL_INTERFACES must name network interfaces, such as eth0,tailscale0')
-    values['CALL_INTERFACES'] = interfaces
     # The call server's signalling listens only on the host's address on Docker's default bridge, where the proxy
     # reaches it (`host.docker.internal`), never on the office network or the tailnet, where it would skip the
     # proxy and its TLS (P140, 2 December 2026).
@@ -252,6 +279,15 @@ def settings(env):
         raise ValueError("CALL_SIGNAL_ADDRESS must be the host's private address on Docker's default bridge, not "
                          'a loopback, unspecified or public address')
     values['CALL_SIGNAL_ADDRESS'] = str(signal)
+    values['CALL_PUBLIC_ADDRESS'] = public_address(env.get('CALL_PUBLIC_ADDRESS'), values['FEDERATION'], values['CALLS'])
+    # The token service's two tokens: one lets it act for any person here (to ask about room membership), the other
+    # proves to it that a request comes from Synapse. Generated by the renderer; never the bot's. Used only with
+    # calls on.
+    tokens = (values['CALL_AS_TOKEN'], values['CALL_HS_TOKEN'])
+    if values['CALLS'] == 'on' and (min(len(token) for token in tokens) < 32 or len(set(tokens)) < 2
+                                    or set(tokens) & {values['BRIDGE_AS_TOKEN'], values['BRIDGE_HS_TOKEN']}):
+        raise ValueError('CALL_AS_TOKEN and CALL_HS_TOKEN must have at least 32 characters, differ from each other '
+                         "and from the bot's tokens")
     return values
 
 
@@ -284,7 +320,8 @@ def homeserver(values):
         'password_config': {'enabled': False},
         'matrix_authentication_service': {'enabled': True, 'endpoint': 'http://mas:8080/',
                                           'secret': values['SHARED_SECRET']},
-        # Other Matrix servers (owner, 29 November 2026: the administrator's switch, off for now). Off: no other
+        # Other Matrix servers (owner, 29 November 2026: the administrator's switch, off for now; 25 December 2026: the
+        # setting "Calls with people on other Matrix servers" needs it on). Off: no other
         # server is contacted or answered. On: people may chat with people of other servers; the company's own
         # rooms stay on this server whatever the switch says (the bot makes them unfederated). The room directory
         # is never shown to other servers, and only people of this server can invite here without a tap.
@@ -329,7 +366,10 @@ def homeserver(values):
         config['matrix_rtc'] = {'transports': [{'type': 'livekit', 'url': signal, 'livekit_service_url': service}]}
         config['extra_well_known_client_content']['org.matrix.msc4143.rtc_foci'] = [
             {'type': 'livekit', 'livekit_service_url': service}]
-        config['experimental_features'] = {'msc4143_enabled': True}
+        # The token service as an application service (call_auth(), below): Synapse lets it ask whether a person is
+        # joined to a room (MSC4502) and passes it the newer call-ticket requests (MSC4512).
+        config['app_service_config_files'] = config['app_service_config_files'] + ['/config/call-auth.yaml']
+        config['experimental_features'] = {'msc4143_enabled': True, 'msc4502_enabled': True, 'msc4512_enabled': True}
         # A call keeps a "has left" message waiting on the server, sent when an app vanishes (MSC4140).
         config['max_event_delay_duration'] = '24h'
         config['rc_message'] = {'per_second': 0.5, 'burst_count': 30}
@@ -342,23 +382,67 @@ def homeserver(values):
     return config
 
 
+def call_start(values):
+    """How the call server starts (`/bin/sh` of its image): only once this server has its address on the private network
+    (after a restart of the host that network comes up late), and the public one where one is named. Without them LiveKit
+    would run and nobody could be heard. After a minute it gives up; Docker starts it again, so it goes on waiting."""
+    checks = ["ip -4 addr show dev %s 2>/dev/null | grep -qE 'inet %s'" % (CALL_INTERFACE, CALL_NETWORK_REGEX)]
+    if values['CALL_PUBLIC_ADDRESS']:
+        checks.append("ip -4 addr show 2>/dev/null | grep -qF 'inet %s/'" % values['CALL_PUBLIC_ADDRESS'])
+    return '\n'.join([
+        '#!/bin/sh', '# Written by configure.py.',
+        'ready() { %s; }' % ' && '.join(checks),
+        'try=0',
+        'until ready; do',
+        '  try=$((try + 1))',
+        '  if [ "$try" -gt 20 ]; then',
+        '    echo "CALLS CLOSED: this server has no address on the private network yet, or not the public one that is set" >&2',
+        '    exit 1',
+        '  fi',
+        '  sleep 3',
+        'done',
+        'exec /livekit-server --config /config/livekit.yaml', ''])
+
+
+def call_check(values):
+    """The call server's health check, beside "does it answer": LiveKit may listen on the signalling address and on the
+    media port of the private network's address, and on nothing else (one public address more where it is set)."""
+    allowed = ['$1 == "tcp" && $4 == "%s:%d" { next }' % (values['CALL_SIGNAL_ADDRESS'], CALL_SIGNAL_PORT),
+               '$1 == "udp" && $4 ~ /^%s[0-9.]+:%d$/ { own = 1; next }' % (CALL_NETWORK_REGEX, CALL_UDP_PORT)]
+    if values['CALL_PUBLIC_ADDRESS']:
+        allowed.append('$1 == "udp" && $4 == "%s:%d" { next }' % (values['CALL_PUBLIC_ADDRESS'], CALL_UDP_PORT))
+    return '\n'.join([
+        '#!/bin/sh', '# Written by configure.py. In this container netstat names only the call server\'s own program.',
+        "netstat -lntup 2>/dev/null | awk '",
+        '!/livekit-server/ { next }', *allowed,
+        '{ print "CALLS OPEN: the call server listens on " $1 " " $4; bad = 1 }',
+        'END { if (!own) print "CALLS CLOSED: no media port on the private network"; exit (bad || !own) }', "'", ''])
+
+
 def call_server(values):
-    """The call server's configuration (LiveKit). It runs on the host's own network so it can offer people each
-    address they can reach it on: the office network and the tailnet (named by CALL_INTERFACES). People elsewhere
-    reach it through its relay (TURN over TLS), whose name is CALL_TURN_HOST and whose encryption the proxy ends."""
+    """The call server's configuration (LiveKit), on the host's own network. Media (sound, pictures, shared screens) goes
+    over one UDP port of this server's address on the private network, and nowhere else (owner, 25 December 2026): no
+    relay, no media over TCP (LiveKit listens for that on every address), no other interface, no IPv6.
+
+    `CALL_PUBLIC_ADDRESS`, for calls with people on other Matrix servers, adds the same UDP port on that one address."""
     signal, service = call_addresses(values)
+    public = values['CALL_PUBLIC_ADDRESS']
+    rtc = {'udp_port': CALL_UDP_PORT, 'tcp_port': 0, 'use_external_ip': False, 'stun_servers': [NO_STUN],
+           # Every device reaches this server directly, so the server need not search for its own addresses. Without this it
+           # opens two more UDP ports, of any number, for each person in a call (seen).
+           'use_ice_lite': True,
+           'ips': {'includes': [CALL_NETWORK] + ([public + '/32'] if public else [])}}
+    if not public:  # the public address is on another interface, whose name nobody has to know
+        rtc['interfaces'] = {'includes': [CALL_INTERFACE]}
     return {
         'port': CALL_SIGNAL_PORT,
-        # Signalling (plain HTTP and WebSocket) only where the proxy reaches the host; the media ports and the relay
-        # have their own listeners and keep the interfaces above.
+        # Signalling (plain HTTP and WebSocket) only where the proxy reaches the host.
         'bind_addresses': [values['CALL_SIGNAL_ADDRESS']],
-        'rtc': {'tcp_port': CALL_TCP_PORT, 'udp_port': CALL_UDP_PORT, 'use_external_ip': False,
-                'interfaces': {'includes': values['CALL_INTERFACES']}},
+        'rtc': rtc,
         'keys': {values['CALL_KEY']: values['CALL_SECRET']},
         # Only the token service makes call rooms, and only for people of this server.
         'room': {'auto_create': False},
-        'turn': {'enabled': True, 'domain': values['CALL_TURN_HOST'], 'tls_port': CALL_TURN_PORT,
-                 'external_tls': True, 'udp_port': 0},
+        'turn': {'enabled': False},
         # The token service hears when someone leaves, so their place in the call is cleared.
         'webhook': {'api_key': values['CALL_KEY'], 'urls': [service + '/sfu_webhook']},
         'logging': {'level': 'info'},
@@ -393,6 +477,22 @@ def bridge(values):
         'namespaces': {'users': [{'exclusive': True, 'regex': '@' + BRIDGE_USER + ':' + server}],
                        'aliases': [{'exclusive': True, 'regex': '#(site|team|notices|space|room|outside)-.*:' + server}],
                        'rooms': []},
+    }
+
+
+def call_auth(values):
+    """The call token service's registration with Synapse (P140, 22 December 2026). It covers every person of this
+    server without claiming anyone (`exclusive: false`) and receives no room events (`url: null`); it may only ask
+    whether a person is joined to a room, and Synapse passes it the `rtc/livekit` requests. The same file is the token
+    service's own (`LIVEKIT_AS_REGISTRATION_FILE`), so both sides always hold the same two tokens."""
+    server = re.escape(values['CHAT_SERVER_NAME'])
+    return {
+        'id': CALL_AUTH_ID, 'url': None, 'sender_localpart': CALL_AUTH_USER,
+        'as_token': values['CALL_AS_TOKEN'], 'hs_token': values['CALL_HS_TOKEN'],
+        'namespaces': {'users': [{'exclusive': False, 'regex': '@.*:' + server}], 'aliases': [], 'rooms': []},
+        'io.element.msc4502.scopes': ['urn:matrix:client:io.element.msc4502:rooms:is_joined'],
+        'io.element.msc4512.proxy_prefix': 'rtc/livekit',
+        'io.element.msc4512.proxy_url': CALL_AUTH_URL,
     }
 
 
@@ -541,20 +641,29 @@ def write_alerts(values, key_dir, alerts_dir):
     return True
 
 
-def write_calls(values, call_dir):
-    """With calls on: the call server's file. With calls off: none, so the call server has nothing to start with."""
-    target = call_dir / 'livekit.yaml'
-    if values['CALLS'] != 'on':
-        if target.exists():
-            target.unlink()
-        return False
-    write(target, (json.dumps(call_server(values), indent=1) + '\n').encode(), 0)
-    return True
+def write_calls(values, call_dir, synapse_dir, call_auth_dir):
+    """With calls on: the call server's file, and the token service's registration for Synapse and for the token
+    service itself (it runs as root in an image without a shell). With calls off: none of them, so neither call
+    service has anything to start with and Synapse knows no token service."""
+    files = ((call_dir / 'livekit.yaml', lambda: call_server(values), 0),
+             (synapse_dir / 'call-auth.yaml', lambda: call_auth(values), SYNAPSE_UID),
+             (call_auth_dir / CALL_AUTH_REGISTRATION, lambda: call_auth(values), 0),
+             (call_dir / 'start.sh', lambda: call_start(values), 0),
+             (call_dir / 'check.sh', lambda: call_check(values), 0),
+             (call_dir / CALL_RETIRED, None, 0))
+    for target, data, uid in files:
+        if values['CALLS'] != 'on' or data is None:
+            if target.exists():
+                target.unlink()
+            continue
+        content = data()
+        write(target, (content if isinstance(content, str) else json.dumps(content, indent=1) + '\n').encode(), uid)
+    return values['CALLS'] == 'on'
 
 
 def main(env=os.environ, synapse_dir=Path('/synapse-config'), mas_dir=Path('/mas-config'), data_dir=Path('/data'),
          key_dir=Path('/alerts-key'), alerts_dir=Path('/alerts-config'), links_dir=Path('/links'),
-         call_dir=Path('/call-config')):
+         call_dir=Path('/call-config'), call_auth_dir=Path('/call-auth-config')):
     try:
         values = settings(env)
         with_alerts = write_alerts(values, key_dir, alerts_dir)
@@ -569,7 +678,7 @@ def main(env=os.environ, synapse_dir=Path('/synapse-config'), mas_dir=Path('/mas
     key = mas_dir / 'signing.pem'
     if not key.exists():
         write(key, signing_key(), MAS_UID)
-    with_calls = write_calls(values, call_dir)
+    with_calls = write_calls(values, call_dir, synapse_dir, call_auth_dir)
     if is_root():
         for folder, uid in ((synapse_dir, SYNAPSE_UID), (mas_dir, MAS_UID), (data_dir, SYNAPSE_UID)):
             if folder.is_dir():
