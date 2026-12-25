@@ -51,7 +51,7 @@ Missing or not valid: the page "not set up" and nothing else; the log says which
 | `chat_site` | empty: no calls | the site of Chat, `https://name`, one of `sites`, not the Desk's own and not `sign_in_site`; only with `call_server` |
 | `call_server` | empty: no calls | `100.x.y.z:port`, the call server on the private network; only with `chat_site`, and with `control_url` |
 | `offline_hours` | 12 | 0 (off) to 12: how long the last copy may be shown without a connection |
-| `support_admins` | none: only devices tagged for administrators may view | sign-in names, exactly as the control server gives them |
+| `support_admins` | none | no longer used: the ERP says who may view (CONTRACT.md, section 13); an older config with it is still accepted |
 | `support_consent_seconds` | 30 | 10 to 120: how long the question waits for an answer |
 | `support_session_minutes` | 60 | 5 to 480 |
 | `product` | empty | Windows' app id; the updater's setting too |
