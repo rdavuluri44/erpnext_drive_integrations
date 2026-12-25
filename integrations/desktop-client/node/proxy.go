@@ -24,6 +24,12 @@ const proxyUser = "wc"
 // connection without a request closes after idleWait, a connection to the private network must open within dialWait.
 const headerWait, idleWait, dialWait = 10 * time.Second, 60 * time.Second, 15 * time.Second
 
+// proxyPlaces: connections at once that have not given the password yet (door.go). Many: the whole Desk comes through
+// here, and the browser opens connections ahead. Those with the password have no limit.
+const proxyPlaces = 1024
+
+func proxyDoor(ln net.Listener) net.Listener { return newDoor(ln, proxyPlaces, 0) }
+
 type dialFunc func(ctx context.Context, address string) (net.Conn, error)
 
 // parseHosts reads the allowed hosts: "name:port=100.x.y.z:port" sends what the browser asks for as name:port to that
@@ -76,6 +82,7 @@ func newProxy(password string, hosts map[string]string, dial dialFunc) *http.Ser
 		ErrorLog:          quiet,
 		ReadHeaderTimeout: headerWait,
 		IdleTimeout:       idleWait,
+		ConnContext:       withVisitor,
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			got := sha256.Sum256([]byte(r.Header.Get("Proxy-Authorization"))) // hashed, so the length does not show either
 			if subtle.ConstantTimeCompare(got[:], want[:]) != 1 {
@@ -83,6 +90,7 @@ func newProxy(password string, hosts map[string]string, dial dialFunc) *http.Ser
 				w.WriteHeader(http.StatusProxyAuthRequired)
 				return
 			}
+			letIn(r)
 			name := r.Host
 			if r.Method != http.MethodConnect {
 				if r.URL.Scheme != "http" || r.URL.Host == "" {

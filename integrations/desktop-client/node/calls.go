@@ -55,12 +55,6 @@ func (l callLimits) inRange() callLimits {
 	}
 }
 
-// callWaiting: connections at once that have not given the password yet. One more takes the place of the oldest of them:
-// any program on the PC, also another Windows user's, can open connections here, and holding all the places must not keep
-// the person's own call out. But each one has callGrace first, in which the browser gives the password easily: else a program
-// that comes back at once would push it out. Meanwhile the next ones wait in Windows' own queue.
-const callWaiting, callGrace = 64, 500 * time.Millisecond
-
 // parseCallServer reads call_server: an address of the private network and a port.
 func parseCallServer(s string) (netip.AddrPort, error) {
 	to, err := netip.ParseAddrPort(s)
@@ -88,7 +82,7 @@ type callRelay struct {
 func newCallRelay(ln net.Listener, password string, to netip.AddrPort, set callLimits, open func() (net.PacketConn, error)) (*callRelay, error) {
 	set = set.inRange()
 	bytes := set.Mbit * 1e6 / 8
-	r := &callRelay{Listener: ln, to: to, open: open, set: set, conns: map[string]*callConn{},
+	r := &callRelay{Listener: newDoor(ln, doorPlaces, doorPlaces+set.Allocations), to: to, open: open, set: set, conns: map[string]*callConn{},
 		in: rate.NewLimiter(rate.Limit(bytes), bytes/4), out: rate.NewLimiter(rate.Limit(bytes), bytes/4)}
 	key := turn.GenerateAuthKey(callUser, callRealm, password)
 	silent := logging.NewDefaultLoggerFactory()
@@ -140,72 +134,40 @@ func (r *callRelay) close() {
 // ---------- the browser's side ----------
 
 type callConn struct {
-	net.Conn
+	*visitor
 	r        *callRelay
-	began    time.Time
-	signed   bool // the password was right
 	wrong    int
 	channels int
 }
 
 func (r *callRelay) Accept() (net.Conn, error) {
 	for {
-		c, err := r.Listener.Accept()
+		c, err := r.Listener.Accept() // the door's
 		if err != nil {
 			return nil, err
 		}
-		if mine := r.place(c); mine != nil {
+		mine := &callConn{visitor: c.(*visitor), r: r}
+		r.mu.Lock()
+		closed := r.closed
+		if !closed {
+			r.conns[c.RemoteAddr().String()] = mine
+		}
+		r.mu.Unlock()
+		if !closed {
 			return mine, nil
 		}
 		c.Close()
 	}
 }
 
-// place gives a new connection a place among those that wait, or nil.
-func (r *callRelay) place(c net.Conn) *callConn {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	for {
-		waiting := 0
-		var oldest *callConn
-		for _, x := range r.conns {
-			if !x.signed {
-				waiting++
-				if oldest == nil || x.began.Before(oldest.began) {
-					oldest = x
-				}
-			}
-		}
-		// Those with the password are never closed for another's sake; only they can reach this limit.
-		if r.closed || len(r.conns)-waiting >= callWaiting+r.set.Allocations {
-			return nil
-		}
-		if waiting >= callWaiting {
-			if left := callGrace - time.Since(oldest.began); left > 0 {
-				r.mu.Unlock()
-				time.Sleep(left)
-				r.mu.Lock()
-				continue // it may have given the password, or be gone
-			}
-			delete(r.conns, oldest.RemoteAddr().String()) // now, so its place is free
-			oldest.Conn.Close()
-		}
-		mine := &callConn{Conn: c, r: r, began: time.Now()}
-		r.conns[c.RemoteAddr().String()] = mine
-		return mine
-	}
-}
-
 func (c *callConn) Read(b []byte) (int, error) {
-	c.r.mu.Lock()
 	until := c.began.Add(c.r.set.SignIn)
-	if c.signed {
+	if c.isIn() {
 		until = c.began.Add(c.r.set.Longest)
 		if idle := time.Now().Add(c.r.set.Idle); idle.Before(until) {
 			until = idle
 		}
 	}
-	c.r.mu.Unlock()
 	c.SetReadDeadline(until)
 	return c.Conn.Read(b)
 }
@@ -227,7 +189,7 @@ func (c *callConn) Close() error {
 		delete(c.r.conns, key)
 	}
 	c.r.mu.Unlock()
-	return c.Conn.Close()
+	return c.visitor.Close()
 }
 
 // passwordGiven: guessing is limited on each connection, not for the whole PC. A program that guesses must not be able
@@ -240,7 +202,7 @@ func (r *callRelay) passwordGiven(from net.Addr, good bool) {
 		return
 	}
 	if good {
-		c.signed = true
+		c.letIn()
 		return
 	}
 	if c.wrong++; c.wrong >= r.set.WrongTries {

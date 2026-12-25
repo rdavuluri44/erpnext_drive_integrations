@@ -281,8 +281,8 @@ func (a *app) serve(stdin io.Reader, ok checks) error {
 	defer helperLn.Close()
 	changed := make(chan struct{}, 1)
 	h := &helper{host: helperLn.Addr().String(), origin: desk, token: in.HelperToken, ls: ls, out: out, renew: renew, signed: func() { poke(changed) }}
-	go newProxy(in.ProxyPassword, hosts, n.dial).Serve(proxyLn)
-	go quietServer(h).Serve(capped(helperLn, helperConnections))
+	go newProxy(in.ProxyPassword, hosts, n.dial).Serve(proxyDoor(proxyLn))
+	go quietServer(h).Serve(helperDoor(helperLn))
 
 	var calls *callRelay
 	callsAt := 0

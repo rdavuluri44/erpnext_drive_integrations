@@ -16,10 +16,15 @@ import (
 )
 
 const (
-	helperToken       = "X-Thinclient-Web-Token"
-	helperConnections = 16
-	helperBodyMax     = 4096
+	helperToken   = "X-Thinclient-Web-Token"
+	helperBodyMax = 4096
 )
+
+// doorPlaces: for the helper and the call relay, connections at once that have not shown the secret yet (door.go).
+const doorPlaces = 64
+
+// helperDoor: with the token, the Desk's page needs a few connections at once.
+func helperDoor(ln net.Listener) net.Listener { return newDoor(ln, doorPlaces, doorPlaces) }
 
 type helper struct {
 	host   string // 127.0.0.1:<port>
@@ -56,6 +61,7 @@ func (h *helper) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case !same(r.Header.Get(helperToken), h.token):
 		err = refuse(403, "not-allowed", "the token is missing or old; reload the Desk")
 	default:
+		letIn(r)
 		http.NewResponseController(w).SetReadDeadline(time.Now().Add(uploadWait))
 		answer, err = h.answer(r)
 	}
@@ -190,7 +196,7 @@ func (h *helper) signOut(reason string) (bool, error) {
 
 // quietServer: HTTP/1.1 only, with time limits and nothing in a log.
 func quietServer(handler http.Handler) *http.Server {
-	s := &http.Server{Handler: handler, ErrorLog: log.New(io.Discard, "", 0), ReadHeaderTimeout: headerWait, IdleTimeout: connectionIdle, MaxHeaderBytes: 32 << 10}
+	s := &http.Server{Handler: handler, ErrorLog: log.New(io.Discard, "", 0), ReadHeaderTimeout: headerWait, IdleTimeout: connectionIdle, MaxHeaderBytes: 32 << 10, ConnContext: withVisitor}
 	s.Protocols = new(http.Protocols)
 	s.Protocols.SetHTTP1(true)
 	return s

@@ -6,7 +6,6 @@ package main
 import (
 	"net"
 	"net/netip"
-	"os"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -249,53 +248,18 @@ func TestHeldPlacesDoNotStopCalls(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stop := make(chan struct{})
-	defer close(stop)
-	hold := func(wait time.Duration) { // opens a connection, says nothing, and comes back as soon as it is closed
-		for {
-			select {
-			case <-stop:
-				return
-			default:
-			}
-			c, err := net.Dial("tcp", x.at)
-			if err != nil {
-				return
-			}
-			c.(*net.TCPConn).SetLinger(0)
-			c.SetReadDeadline(time.Now().Add(wait))
-			c.Read(make([]byte, 1))
-			c.Close()
-		}
+	fresh := func() bool {
+		pc, conn, err := callAs(t, x.at, callUser, testCallPassword)
+		defer conn.Close()
+		return err == nil && answers(pc, x.to)
 	}
-	refused := func() (n int) {
-		for range 6 {
-			pc, conn, err := callAs(t, x.at, callUser, testCallPassword)
-			if err != nil || !answers(pc, x.to) {
-				n++
-			}
-			conn.Close()
-			time.Sleep(200 * time.Millisecond)
-		}
-		return n
-	}
-	for range callWaiting + 40 {
-		go hold(15 * time.Second)
-	}
-	until(t, "all places held", func() bool { conns, _ := x.open(); return conns >= callWaiting })
-	if n := refused(); n != 0 {
+	holdPlaces(t, x.at, doorPlaces+40)
+	if n := ofSix(fresh); n != 0 {
 		t.Errorf("%d of 6 calls refused while every place is held", n)
 	}
-	if conns, _ := x.open(); conns > callWaiting+7 {
-		t.Error("more connections than places:", conns)
-	}
-	// The worst case, on GitHub only: more connections at once than Windows' queue holds. No promise, a number.
-	if os.Getenv("GITHUB_ACTIONS") != "" {
-		for range 1000 {
-			go hold(15 * time.Second)
-		}
-		time.Sleep(time.Second)
-		t.Log("calls refused while 1104 connections come back at once:", refused(), "of 6")
+	if onGitHub() { // the worst case, not on a computer in use. No promise, a number.
+		holdPlaces(t, x.at, 1000)
+		t.Log("calls refused while 1104 connections come back at once:", ofSix(fresh), "of 6")
 	}
 	if !answers(running, x.to) {
 		t.Error("a call under way was closed")
