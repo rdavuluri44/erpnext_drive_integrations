@@ -18,6 +18,7 @@ answer but `allowed: true` is a no.
 Written with AI assistance (Claude).
 """
 import functools
+import importlib.util
 import re
 import unicodedata
 
@@ -33,6 +34,7 @@ MACHINE_KEY = re.compile(r'[0-9a-f]{32}')
 COUNTS = 'p198:support-asks:'
 ASKS_PER_HOUR = 600            # one PC: a running view asks 180 times an hour
 ASKS_PER_ADDRESS = 20000       # many PCs may share one address behind the proxy
+ADMINISTRATORS = 'erpnext_drive_integrations.custom_hr.administrators'
 SUSPENDED = {'state': 'Suspended'}
 
 
@@ -58,11 +60,21 @@ def message(origin, machine_key, name, viewer):
     return '\n'.join((PURPOSE, origin, machine_key, name, viewer)).encode('utf-8')
 
 
+def _administrators():
+    """The rules on administrators (P398: the sealed record and the emergency pause), or None on a build without them.
+    Rules that are there and do not load raise: no answer, never a yes."""
+    if importlib.util.find_spec(ADMINISTRATORS) is None:
+        return None
+    return importlib.import_module(ADMINISTRATORS)
+
+
 def paused(user):
-    """Whether this person's rights rest for now: their sign-in key is suspended. Read from the record itself, because
-    `presence.suspended` remembers its answer for minutes. The administrators' pause (P398) belongs here too."""
+    """Whether this person's rights rest for now: another administrator paused them (P398), or their sign-in key is
+    suspended. Read from the record itself, because `presence.suspended` remembers its answer for minutes."""
     from erpnext_drive_integrations.custom_hr import presence
-    return bool(frappe.db.exists(presence.INCIDENT, dict(SUSPENDED, user=user)))
+    administrators = _administrators()
+    return bool(administrators and administrators.paused(user)) or bool(
+        frappe.db.exists(presence.INCIDENT, dict(SUSPENDED, user=user)))
 
 
 def left(user):
@@ -76,8 +88,11 @@ def administrator_now(user):
     from erpnext_drive_integrations.custom_hr import access
     found = frappe.db.get_value('User', user, ['name', 'enabled'], as_dict=True) if user else None
     # The database finds names in any case and without accents: only the very account counts.
-    return bool(found and found['enabled'] and found['name'].lower() == user.lower()
-                and access.holds_role(found['name'], access.ADMIN_ROLE))
+    if not (found and found['enabled'] and found['name'].lower() == user.lower()
+            and access.holds_role(found['name'], access.ADMIN_ROLE)):
+        return False
+    administrators = _administrators()
+    return administrators is None or bool(administrators.is_admin(found['name']))
 
 
 def may_view_now(viewer):

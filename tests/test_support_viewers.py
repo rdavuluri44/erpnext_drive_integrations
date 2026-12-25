@@ -8,7 +8,6 @@ an answer; or if the answer named anyone. Written with AI assistance.
 import datetime
 import importlib
 import json
-import re
 import sys
 import types
 import unittest
@@ -86,6 +85,8 @@ class Site(unittest.TestCase):
         self.module = importlib.import_module(f'{APP}.private_network.support_viewers')
         self.settings = importlib.import_module(f'{APP}.custom_hr.app_settings')
         sys.modules[presence.__name__] = presence
+        self.asks_them = self.module._administrators   # their own rules have their own tests
+        self.module._administrators = lambda: None
         attr = mock.patch.object(importlib.import_module(f'{APP}.custom_hr'), 'presence', presence, create=True)
         attr.start()
         self.addCleanup(attr.stop)
@@ -154,11 +155,24 @@ class Who(Site):
         self.assertFalse(self.allowed('Administrator'))
         self.assertFalse(self.allowed('Guest'))
 
-    def test_a_pause_in_the_access_rules_is_asked(self):
-        """P398 brings the administrators' pause: this fails until `paused` asks it too."""
-        source = (ROOT / APP / 'private_network/support_viewers.py').read_text(encoding='utf-8')
-        for name in re.findall(r'^def (\w*paused\w*)\(', (ROOT / APP / 'custom_hr/access.py').read_text(encoding='utf-8'), re.M):
-            self.assertIn(name + '(', source.replace('def paused(', '').replace('not paused(', ''))
+    def test_the_rules_on_administrators_are_asked(self):
+        """P398: the emergency pause and the sealed record of who is an administrator."""
+        rules = types.SimpleNamespace(paused=lambda user: user in self.held, is_admin=lambda user: user in self.sealed)
+        self.held, self.sealed = [], [BOSS]
+        with mock.patch.object(self.module, '_administrators', return_value=rules):
+            self.assertTrue(self.allowed())
+            self.held = [BOSS]
+            self.assertFalse(self.allowed(), 'paused')
+            self.held, self.sealed = [], []
+            self.assertFalse(self.allowed(), 'holds the role, but the sealed record does not name them')
+
+    def test_rules_on_administrators_that_do_not_load_allow_nobody(self):
+        self.module._administrators = self.asks_them
+        with mock.patch.object(self.module.importlib.util, 'find_spec', return_value=object()), \
+                mock.patch.object(self.module.importlib, 'import_module', side_effect=ImportError):
+            self.assertEqual(self.ask()['code'], 'not_available')
+        with mock.patch.object(self.module.importlib.util, 'find_spec', return_value=None):
+            self.assertTrue(self.allowed(), 'a build without them')
 
 
 class Question(Site):
