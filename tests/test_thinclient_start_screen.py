@@ -226,7 +226,8 @@ class Image(unittest.TestCase):
         self.assertIn('webNavigation', manifest['permissions'])
         script = (EXTENSION / 'background.js').read_text(encoding='utf-8')
         self.assertIn('net::ERR_BLOCKED_BY_ADMINISTRATOR', script)
-        self.assertIn("chrome.tabs.update(e.tabId, {url: desk})", script)
+        # in the Desk's own window (P198: a window the Desk opened closes instead; tests/test_thinclient_windows.py)
+        self.assertIn("chrome.tabs.update(e.tabId, {url: desk}, () => void chrome.runtime.lastError)", script)
 
     def test_the_settings_server_serves_the_logo_and_nothing_else_new(self):
         conf = (ROOT / 'integrations/headscale/settings-nginx.conf').read_text(encoding='utf-8')

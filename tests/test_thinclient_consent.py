@@ -207,8 +207,8 @@ const ev = () => ({addListener: () => {}});
 const chrome = {
   runtime: {connectNative: () => ({onMessage: ev(), onDisconnect: ev(), postMessage: () => {}}), onMessage: ev(),
             getURL: (x) => x, id: 'x', lastError: undefined},
-  tabs: {query: () => {}, sendMessage: () => {}, update: () => {}, onCreated: ev(), onUpdated: ev()},
-  webNavigation: {onErrorOccurred: ev()},
+  tabs: {query: () => {}, sendMessage: () => {}, update: () => {}, onCreated: ev(), onUpdated: ev(), onRemoved: ev()},
+  webNavigation: {onErrorOccurred: ev(), onCommitted: ev()},
   webRequest: {onCompleted: ev()},
   windows: {onCreated: {addListener: (f) => { created = f; }},
             getAll: (opts, cb) => { calls += 1; cb(calls === 1 && c.first ? c.first : c.all); },
@@ -289,8 +289,8 @@ const chrome = {
   runtime: {connectNative: () => ({onMessage: ev(), onDisconnect: ev(), postMessage: () => {}}), onMessage: ev(),
             getURL: (x) => x, id: 'x', lastError: undefined},
   tabs: {query: () => {}, sendMessage: () => {}, update: (id, props, cb) => { updates.push([id, props.url]); if (cb) cb(); },
-         onCreated: ev(), onUpdated: ev()},
-  webNavigation: {onErrorOccurred: ev()},
+         onCreated: ev(), onUpdated: ev(), onRemoved: ev()},
+  webNavigation: {onErrorOccurred: ev(), onCommitted: ev()},
   webRequest: {onCompleted: {addListener: (f, flt) => { completed = f; filter = flt; }}},
   windows: {onCreated: ev(), getAll: () => {}, remove: () => {}},
 };
@@ -462,6 +462,126 @@ class SignInReload(unittest.TestCase):
         entry = [c for c in manifest['content_scripts'] if 'signin-reload.js' in c['js']]
         self.assertEqual(entry, [{'matches': ['<all_urls>'], 'js': ['signin-reload.js'], 'run_at': 'document_start',
                                   'all_frames': False, 'world': 'MAIN'}])
+
+# P198: no-reload.js in a fake frame: which key presses it cancels (capture phase only).
+NO_RELOAD_HARNESS = r"""
+const fs = require('fs'), vm = require('vm');
+const listeners = [];
+const window = {addEventListener: (type, f, capture) => { if (type === 'keydown') listeners.push([f, capture]); }};
+vm.runInNewContext(fs.readFileSync(process.argv[1], 'utf8'), {window});
+const press = (o) => { const e = Object.assign({ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, code: '',
+  cancelled: false, preventDefault() { this.cancelled = true; }}, o); listeners.forEach(([f]) => f(e)); return e.cancelled; };
+const keys = JSON.parse(process.argv[2]);
+console.log(JSON.stringify({capture: listeners.map(([, c]) => c), cancelled: keys.map(press)}));
+"""
+
+# P198: desk-link.js in a fake Desk page. "steps": what happens, in order; reports what the script posted to the page
+# and what it answered the background.
+DESK_LINK_HARNESS = r"""
+const fs = require('fs'), vm = require('vm');
+const [script, caseJson] = process.argv.slice(1);
+const c = JSON.parse(caseJson);
+const ORIGIN = 'https://desk.example.com';
+const posted = [], replies = [], pageListeners = [], extListeners = [];
+const window = {addEventListener: (t, f) => { if (t === 'message') pageListeners.push(f); },
+                postMessage: (data, target) => posted.push([data, target])};
+const chrome = {runtime: {id: 'x', lastError: undefined,
+  sendMessage: (m, cb) => { if (m.type === 'is-desk') setImmediate(() => cb(c.isDesk ? {desk: true, origin: ORIGIN} : null)); },
+  onMessage: {addListener: (f) => extListeners.push(f)}}};
+vm.runInNewContext(fs.readFileSync(script, 'utf8'), {window, chrome, location: {origin: ORIGIN}, setTimeout, clearTimeout});
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+(async () => {
+  await wait(5);
+  for (const s of c.steps) {
+    if (s.page) pageListeners.forEach((f) => f({source: s.other ? {} : window, origin: s.origin || ORIGIN, data: s.page}));
+    if (s.ask) extListeners.forEach((f) => f(s.ask, {id: s.from || 'x'}, (r) => replies.push(r)));
+    await wait(s.wait || 5);
+  }
+  console.log(JSON.stringify({posted, replies}));
+})();
+"""
+
+
+@unittest.skipUnless(shutil.which('node'), 'Node is not installed')
+class DeskWindowScripts(unittest.TestCase):
+    """P198 (owner, 25 December 2026): F5, Ctrl+R, Ctrl+F5 and Ctrl+Shift+R do nothing in every frame of the Desk window;
+    links to our own pages open in the running Desk; the Desk is told when a page was not allowed."""
+
+    def node(self, harness, *args):
+        out = subprocess.run(['node', '-e', harness, *args], capture_output=True, text=True, check=True, timeout=30)
+        return json.loads(out.stdout.strip().splitlines()[-1])
+
+    def test_the_reload_keys_do_nothing_and_every_other_key_is_left_alone(self):
+        keys = [{'key': 'F5', 'code': 'F5'}, {'key': 'r', 'code': 'KeyR', 'ctrlKey': True},
+                {'key': 'F5', 'code': 'F5', 'ctrlKey': True}, {'key': 'R', 'code': 'KeyR', 'ctrlKey': True, 'shiftKey': True},
+                {'key': 'F5', 'code': 'F5', 'shiftKey': True}, {'key': 'R', 'code': 'KeyR', 'ctrlKey': True},
+                # left alone: typing r, Alt+R, Escape (print preview's Cancel key), Ctrl+P, Ctrl+T, F4, Ctrl+Alt+R
+                {'key': 'r', 'code': 'KeyR'}, {'key': 'r', 'code': 'KeyR', 'altKey': True},
+                {'key': 'Escape', 'code': 'Escape'}, {'key': 'p', 'code': 'KeyP', 'ctrlKey': True},
+                {'key': 't', 'code': 'KeyT', 'ctrlKey': True}, {'key': 'F4', 'code': 'F4'},
+                {'key': 'r', 'code': 'KeyR', 'ctrlKey': True, 'altKey': True}]
+        out = self.node(NO_RELOAD_HARNESS, str(EXTENSION / 'no-reload.js'), json.dumps(keys))
+        self.assertEqual(out['capture'], [True])
+        self.assertEqual(out['cancelled'], [True] * 6 + [False] * 7)
+
+    def test_registered_in_every_frame_of_the_kiosk_browser_only(self):
+        manifest = json.loads((EXTENSION / 'manifest.json').read_text(encoding='utf-8'))
+        [entry] = [cs for cs in manifest['content_scripts'] if 'no-reload.js' in cs['js']]
+        self.assertEqual(entry, {'matches': ['<all_urls>'], 'js': ['no-reload.js'], 'run_at': 'document_start',
+                                 'all_frames': True, 'match_origin_as_fallback': True})
+        [entry] = [cs for cs in manifest['content_scripts'] if 'desk-link.js' in cs['js']]
+        self.assertEqual(entry, {'matches': ['<all_urls>'], 'js': ['desk-link.js'], 'run_at': 'document_start',
+                                 'all_frames': False})
+
+    def run_link(self, steps, is_desk=True):
+        return self.node(DESK_LINK_HARNESS, str(EXTENSION / 'desk-link.js'),
+                         json.dumps({'steps': steps, 'isDesk': is_desk}))
+
+    HELLO = {'page': {'source': 'desk', 'type': 'hello', 'can': ['open-link', 'blocked']}}
+    ORIGIN = 'https://desk.example.com'
+
+    def ask(self, kind, **kw):
+        return {'ask': dict({'type': kind, 'origin': self.ORIGIN}, **kw)}
+
+    def test_hello_both_ways_only_in_the_desk(self):
+        out = self.run_link([])
+        self.assertEqual(out['posted'], [[{'source': 'thinclient', 'type': 'hello'}, self.ORIGIN]])
+        self.assertEqual(self.run_link([], is_desk=False)['posted'], [])
+
+    def test_open_link_when_the_desk_can_and_its_answer(self):
+        path = '/desk/sales-invoice/X?a=1'
+        out = self.run_link([self.HELLO, self.ask('desk-open-link', path=path),
+                             {'page': {'source': 'desk', 'type': 'open-link', 'ok': True}}])
+        self.assertEqual(out['posted'][1:], [[{'source': 'thinclient', 'type': 'open-link', 'path': path}, self.ORIGIN]])
+        self.assertEqual(out['replies'], [{'ok': True}])
+        out = self.run_link([self.HELLO, self.ask('desk-open-link', path=path),
+                             {'page': {'source': 'desk', 'type': 'open-link', 'ok': False}}])
+        self.assertEqual(out['replies'], [{'ok': False}])
+        # no answer within the wait: not opened (the background loads it the old way)
+        out = self.run_link([self.HELLO, dict(self.ask('desk-open-link', path=path), wait=2300)])
+        self.assertEqual(out['replies'], [{'ok': False}])
+
+    def test_without_open_link_in_can_nothing_is_posted(self):
+        for hello in ([], [{'page': {'source': 'desk', 'type': 'hello', 'can': ['blocked']}}],
+                      [dict(self.HELLO, origin='https://evil.example')], [dict(self.HELLO, other=True)],
+                      [{'page': {'source': 'page', 'type': 'hello', 'can': ['open-link']}}]):
+            with self.subTest(hello=hello):
+                out = self.run_link(hello + [self.ask('desk-open-link', path='/desk/x')])
+                self.assertEqual(out['posted'][1:], [])
+                self.assertEqual(out['replies'], [{'ok': False}])
+
+    def test_blocked_only_when_the_desk_announced_it_and_without_an_address(self):
+        out = self.run_link([self.HELLO, self.ask('desk-blocked')])
+        self.assertEqual(out['posted'][1:], [[{'source': 'thinclient', 'type': 'blocked'}, self.ORIGIN]])
+        self.assertEqual(out['replies'], [{'told': True}])
+        out = self.run_link([{'page': {'source': 'desk', 'type': 'hello', 'can': ['open-link']}}, self.ask('desk-blocked')])
+        self.assertEqual((out['posted'][1:], out['replies']), ([], [{'told': False}]))
+
+    def test_only_our_background_and_only_for_the_desks_origin(self):
+        out = self.run_link([self.HELLO, {'ask': {'type': 'desk-blocked', 'origin': 'https://other.example'}},
+                             dict(self.ask('desk-blocked'), **{'from': 'another-extension'})])
+        self.assertEqual((out['posted'][1:], out['replies']), ([], []))
+
 
 class ViewOnly(unittest.TestCase):
     """Owner, 21 December 2026: "only the screen is shared. remote admin can't operate or execute any commands in the

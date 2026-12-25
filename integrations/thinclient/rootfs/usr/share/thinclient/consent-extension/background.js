@@ -142,6 +142,13 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     });
     return;
   }
+  if (msg && msg.type === 'is-desk') {
+    // P198: desk-link.js greets the Desk only in the Desk's own page (the same origin check as the token's).
+    let origin = sender.origin || '';
+    try { origin = origin || new URL(sender.url).origin; } catch (e) { origin = ''; }
+    deskReady.then(() => reply(deskOrigin && origin === deskOrigin && !sender.frameId ? {desk: true, origin} : null));
+    return true;   // the answer comes later
+  }
   if (port && msg && (msg.type === 'answer' || msg.type === 'end')) port.postMessage(msg);
 });
 
@@ -150,24 +157,106 @@ askUpdate();
 setInterval(askUpdate, 30000);   // P258
 
 // A page the thin client may not open (owner, 7 December 2026): the website a sign-out ends on, or an outside link.
-// Instead of "This page is blocked", the tab goes back to the Desk, which shows the sign-in page when nobody is signed
-// in. desk.json comes from the signed settings (thinclient-settings). At most three times a minute per tab, so a Desk
-// that itself leads to a refused page never makes a loop (the refused page then stays).
+// In the Desk's own window, instead of "This page is blocked", the tab goes back to the Desk, which shows the sign-in
+// page when nobody is signed in. desk.json comes from the signed settings (thinclient-settings). At most three times a
+// minute per tab, so a Desk that itself leads to a refused page never makes a loop (the refused page then stays).
+// P198 (owner, 25 December 2026; the way out now that Alt+F4 does nothing): a window the Desk opened (any window but
+// the Desk's own) whose page was refused in its top frame is closed when it never showed an allowed page, and the
+// Desk is told (desk-link.js: {source: 'thinclient', type: 'blocked'}, no address, only when the Desk announced
+// "blocked"); one that already showed a page goes back (at most three times a minute, then it closes too). Only the
+// top frame counts: a refused frame inside a page closes nothing. The Desk's own window is never closed. Before, every
+// such tab was sent to the Desk's address, which made a second Desk in the extra window.
 let desk = '';
 let deskOrigin = '';   // P219: the only page that gets the Web app's token
 const deskReady = fetch(chrome.runtime.getURL('desk.json')).then((r) => r.json()).then((d) => {
   desk = (d && d.desk) || '';
   try { deskOrigin = desk ? new URL(desk).origin : ''; } catch (e) { deskOrigin = ''; }
 }).catch(() => {});
+const BLOCKED = 'net::ERR_BLOCKED_BY_ADMINISTRATOR';
 const backs = new Map();
-chrome.webNavigation.onErrorOccurred.addListener((e) => {
-  if (e.frameId !== 0 || !desk || e.error !== 'net::ERR_BLOCKED_BY_ADMINISTRATOR') return;
+function withinThree(tabId) {
   const now = Date.now();
-  const recent = (backs.get(e.tabId) || []).filter((t) => now - t < 60000);
-  if (recent.length >= 3) return;
+  const recent = (backs.get(tabId) || []).filter((t) => now - t < 60000);
+  if (recent.length >= 3) return false;
   recent.push(now);
-  backs.set(e.tabId, recent);
-  chrome.tabs.update(e.tabId, {url: desk});
+  backs.set(tabId, recent);
+  return true;
+}
+
+// P198: the tabs that showed an allowed page in their top frame (a refused page is reported as an error, never as a
+// commit). Kept in memory: the native helper's open port keeps this worker running; the oldest are dropped past 500.
+const shown = new Set();
+chrome.webNavigation.onCommitted.addListener((e) => {
+  if (e.frameId !== 0 || !/^https?:/.test(e.url || '')) return;
+  shown.delete(e.tabId);
+  shown.add(e.tabId);
+  if (shown.size > 500) shown.delete(shown.values().next().value);
+});
+chrome.tabs.onRemoved.addListener((tabId) => { shown.delete(tabId); backs.delete(tabId); });
+
+// The Desk's own window: the kiosk's first (its lowest id) ordinary or app window. Pop-ups (print view, sign-in) and
+// later windows are windows the Desk opened.
+function kioskWindow(all) {
+  return all.filter((w) => w.type === 'normal' || w.type === 'app').sort((a, b) => a.id - b.id)[0] || null;
+}
+function deskTabOf(win) {
+  const tabs = (win && win.tabs) || [];
+  return tabs.find((t) => deskOrigin && (t.url || '').startsWith(deskOrigin)) || tabs[0] || null;
+}
+
+// P198: a message to desk-link.js in the Desk's page (top frame, the Desk's origin only); null when nobody answers.
+const DESK_ANSWER_MS = 3000;   // above desk-link.js's own wait for the Desk (2 s)
+function askDesk(tabId, msg, done) {
+  let over = false;
+  const finish = (answer) => { if (!over) { over = true; done(answer || null); } };
+  setTimeout(() => finish(null), DESK_ANSWER_MS);
+  chrome.tabs.sendMessage(tabId, Object.assign({origin: deskOrigin}, msg), {frameId: 0}, (answer) => {
+    void chrome.runtime.lastError;
+    finish(answer);
+  });
+}
+
+// Close a tab the Desk opened: its window when it is the window's only tab. Never the Desk's own tab.
+function closeOpened(win, tabId, deskWin) {
+  const tabs = (win && win.tabs) || [];
+  if (deskWin && win && win.id === deskWin.id) {
+    const deskTab = deskTabOf(deskWin);
+    if (tabs.length > 1 && tabs[0].id !== tabId && (!deskTab || deskTab.id !== tabId)) {
+      chrome.tabs.remove(tabId, () => void chrome.runtime.lastError);
+    }
+    return;
+  }
+  if (win && tabs.length <= 1) chrome.windows.remove(win.id, () => void chrome.runtime.lastError);
+  else chrome.tabs.remove(tabId, () => void chrome.runtime.lastError);
+}
+
+function tellDeskBlocked(deskWin) {
+  const deskTab = deskTabOf(deskWin);
+  if (!deskTab) { linkLog('blocked-window-closed'); return; }
+  askDesk(deskTab.id, {type: 'desk-blocked'}, (answer) => {
+    linkLog(answer && answer.told === true ? 'blocked-window-closed-desk-told' : 'blocked-window-closed');
+  });
+}
+
+chrome.webNavigation.onErrorOccurred.addListener((e) => {
+  if (e.frameId !== 0 || e.error !== BLOCKED) return;
+  deskReady.then(() => chrome.windows.getAll({populate: true}, (all) => {
+    if (chrome.runtime.lastError || !all) return;
+    const deskWin = kioskWindow(all);
+    const win = all.find((w) => (w.tabs || []).some((t) => t.id === e.tabId));
+    const tab = win && win.tabs.find((t) => t.id === e.tabId);
+    // In the Desk's own window only a later tab a page opened counts as opened from the Desk; its first tab is the Desk.
+    const deskOwn = deskWin && win && win.id === deskWin.id &&
+      (win.tabs[0].id === e.tabId || tab.openerTabId === undefined);
+    if (!win || !deskWin || deskOwn) {
+      // The Desk's own window (or one not known): to the Desk's address, as before.
+      if (desk && withinThree(e.tabId)) chrome.tabs.update(e.tabId, {url: desk}, () => void chrome.runtime.lastError);
+      return;
+    }
+    const close = () => { closeOpened(win, e.tabId, deskWin); tellDeskBlocked(deskWin); };
+    if (!shown.has(e.tabId) || !withinThree(e.tabId)) { close(); return; }
+    chrome.tabs.goBack(e.tabId, () => { if (chrome.runtime.lastError) close(); });
+  }));
 });
 
 // P252 (owner, 14 December 2026): a sign-in left waiting longer than the sign-in gateway's cookie lives (5 minutes)
@@ -211,7 +300,7 @@ function closeKeyboardWindow(id, tries) {
       if (tries > 0) setTimeout(() => closeKeyboardWindow(id, tries - 1), 300);
       return;
     }
-    if (tabs.some((t) => deskTarget(t.pendingUrl || t.url))) return;   // P276: goes to the Desk (below)
+    if (tabs.some((t) => deskTarget(t.pendingUrl || t.url) || blockedMark(t.pendingUrl || t.url))) return;   // P276, P198: below
     if (tabs.some((t) => t.openerTabId !== undefined)) return;
     chrome.windows.remove(id, () => void chrome.runtime.lastError);
   });
@@ -247,8 +336,27 @@ function linkLog(event) {
   if (port) port.postMessage({type: 'log', event, host: deskOrigin.replace(/^https:\/\//, '')});
 }
 
+// P198 (owner, 25 December 2026: links to our own pages open in the running Desk, without a reload): the path of a page
+// of the business system ('/desk/...', '/insights...') that the Desk can open in place, or ''. The Desk page itself
+// (its own address, '/', '/place_holder') still loads the old way: it is the Desk, not a place in it.
+function linkPath(url) {
+  if (!deskOrigin || !url) return '';
+  let u;
+  try { u = new URL(url); } catch (e) { return ''; }
+  if (u.origin !== deskOrigin) return '';
+  const path = u.pathname + u.search;
+  return /^\/(desk\/|insights(?=[\/?]|$))[^\s\\]*$/.test(path) && path.length <= 2000 ? path : '';
+}
+
+// P198: the Web window's way to tell the Desk that a page was not allowed. The Web extension hands this path of the
+// Desk's own site over as it hands over any address of the Desk (the strip's title, thinclient-web-ctl, a second
+// kiosk browser process); here it is never loaded: its window closes and the Desk is told, as for a window of its own.
+const BLOCKED_PATH = '/.thinclient/blocked';
+function blockedMark(url) { return !!deskOrigin && url === deskOrigin + BLOCKED_PATH; }
+
 const moving = new Set();
 function toDesk(tab, url) {
+  if (blockedMark(url)) { handedBlocked(tab); return; }
   const target = deskTarget(url);
   if (!target || moving.has(tab.id)) return;
   chrome.windows.getAll({populate: true}, (all) => {
@@ -260,13 +368,37 @@ function toDesk(tab, url) {
     if (!deskWin || !win || deskWin.id === win.id || win.type !== 'normal') return;
     const deskTab = deskWin.tabs.find((t) => (t.url || '').startsWith(deskOrigin)) || deskWin.tabs[0];
     moving.add(tab.id);
-    chrome.tabs.update(deskTab.id, {url: target}, () => {
-      void chrome.runtime.lastError;
+    // The extra window closes as before, whichever way the address reached the Desk.
+    const done = (event) => {
       if ((win.tabs || []).length <= 1) chrome.windows.remove(win.id, () => void chrome.runtime.lastError);
       else chrome.tabs.remove(tab.id, () => void chrome.runtime.lastError);
       setTimeout(() => moving.delete(tab.id), 10000);
-      linkLog('desk-link-moved-into-the-desk');
+      linkLog(event);
+    };
+    const reload = () => chrome.tabs.update(deskTab.id, {url: target}, () => {
+      void chrome.runtime.lastError;
+      done('desk-link-moved-into-the-desk');
     });
+    const path = linkPath(url);
+    if (!path) { reload(); return; }
+    // The Desk opens it in place when it announced "open-link" and answers ok; otherwise the old way (a reload).
+    askDesk(deskTab.id, {type: 'desk-open-link', path}, (answer) => {
+      if (answer && answer.ok === true) done('desk-link-opened-in-the-desk');
+      else reload();
+    });
+  });
+}
+
+function handedBlocked(tab) {
+  if (moving.has(tab.id)) return;
+  moving.add(tab.id);
+  chrome.windows.getAll({populate: true}, (all) => {
+    setTimeout(() => moving.delete(tab.id), 10000);
+    if (chrome.runtime.lastError || !all) return;
+    const deskWin = kioskWindow(all);
+    const win = all.find((w) => w.id === tab.windowId);
+    if (win) closeOpened(win, tab.id, deskWin);
+    if (deskWin) tellDeskBlocked(deskWin);
   });
 }
 chrome.tabs.onCreated.addListener((tab) => deskReady.then(() => toDesk(tab, tab.pendingUrl || tab.url)));
