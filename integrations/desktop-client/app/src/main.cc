@@ -35,6 +35,8 @@ class BrowserSide : public CefApp, public CefBrowserProcessHandler {
     // area was made (ActorUiContentsContainerController::OnWebContentsAttached: the page is in no tab yet).
     line->AppendSwitchWithValue("disable-features", "HardwareMediaKeyHandling,Glic,GlicActor,GlicActorUi,BackForwardCache");
     line->AppendSwitchWithValue("enable-features", "KeyboardLockPrompt");
+    // One window: no page puts a video or a part of itself in a small window of its own.
+    line->AppendSwitchWithValue("disable-blink-features", "PictureInPictureAPI,DocumentPictureInPictureAPI");
     // The Desk and Chat each get a page process of their own. Without this, sites under one domain share one, and what
     // takes over Chat's page would be in the Desk's.
     auto& config = wc::App::Get()->config();

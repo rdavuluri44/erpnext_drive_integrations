@@ -233,20 +233,91 @@ bool MayDownload(const Config& config, std::string_view s) {
   return a && std::find(config.sites.begin(), config.sites.end(), a->Origin()) != config.sites.end();
 }
 
+namespace {
+// The Desk's rule for "#open:" and "?open=": a page of the business system, without a space or a backslash.
+bool IsDeskPath(std::string_view p) {
+  if (p.size() > 4000 || std::any_of(p.begin(), p.end(), [](unsigned char c) { return c <= ' ' || c == '\\' || c == 0x7F; })) return false;
+  return p.starts_with("/desk/") || p == "/insights" || p.starts_with("/insights/") || p.starts_with("/insights?");
+}
+
+std::string Decoded(std::string_view s, bool plus) {
+  auto digit = [](char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; };
+  std::string out;
+  for (size_t i = 0; i < s.size(); i++) {
+    if (s[i] == '%' && i + 2 < s.size() && digit(s[i + 1]) >= 0 && digit(s[i + 2]) >= 0) { out += char(digit(s[i + 1]) * 16 + digit(s[i + 2])); i += 2; }
+    else out += plus && s[i] == '+' ? ' ' : s[i];
+  }
+  return out;
+}
+}  // namespace
+
+std::optional<Link> LinkOf(const Config& config, std::string_view s) {
+  auto a = ParseAddress(s);
+  if (!a || std::find(config.sites.begin(), config.sites.end(), a->Origin()) == config.sites.end()) return std::nullopt;
+  std::string rest(s.substr(std::min(s.size(), s.find_first_of("/?#", a->scheme.size() + 3))));
+  if (!rest.starts_with('/')) rest.insert(0, 1, '/');
+  if (rest.size() > 4000 || std::any_of(rest.begin(), rest.end(), [](unsigned char c) { return c <= ' ' || c == '\\' || c == 0x7F; })) return std::nullopt;
+  if (a->Origin() != config.DeskOrigin()) {
+    if (a->Origin() == config.sign_in_site || rest.starts_with("//")) return std::nullopt;
+    return Link{a->Origin(), rest};
+  }
+  // The business system's old addresses, which it only sends on.
+  if (rest.starts_with("/app/")) rest.replace(0, 5, "/desk/");
+  if (IsDeskPath(rest)) return Link{"", rest};
+  auto bare = [](std::string p) { while (p.size() > 1 && p.back() == '/') p.pop_back(); return p; };
+  if (bare(a->path) != bare(ParseAddress(config.desk)->path)) return std::nullopt;
+  size_t hash = rest.find('#'), query = rest.find('?');
+  auto after = hash == rest.npos ? std::string() : rest.substr(hash + 1);
+  if (after.starts_with("open:") && IsDeskPath(std::string_view(after).substr(5))) return Link{"", after.substr(5)};
+  if (query < hash) {
+    std::string_view asked = std::string_view(rest).substr(query + 1, hash == rest.npos ? rest.npos : hash - query - 1);
+    while (!asked.empty()) {
+      auto one = asked.substr(0, asked.find('&'));
+      asked.remove_prefix(std::min(asked.size(), one.size() + 1));
+      if (auto to = Decoded(one.starts_with("open=") ? one.substr(5) : "", true); IsDeskPath(to)) return Link{"", to};
+    }
+  }
+  return Link{};
+}
+
+bool LeavesDesk(const Config& config, std::string_view address) {
+  auto a = ParseAddress(address);
+  if (!a) return false;
+  if (a->Origin() != config.DeskOrigin()) return a->Origin() == config.sign_in_site;
+  return a->path == "/login" || a->path.starts_with("/login/") || a->path == "/logout" || a->path.starts_with("/api/") || address.find("cmd=web_logout") != address.npos;
+}
+
+bool IsFile(std::string_view type, std::string_view disposition) {
+  if (Lower(disposition.substr(0, 10)) == "attachment") return true;
+  auto t = Lower(type.substr(0, type.find(';')));
+  return !t.empty() && t != "text/html" && t != "application/xhtml+xml";
+}
+
 // ---- keys -----------------------------------------------------------------------------------------------------------
 
 namespace {
-constexpr int kTab = 0x09, kEscape = 0x1B, kPageUp = 0x21, kPageDown = 0x22, kHomeKey = 0x24, kDelete = 0x2E, kF1 = 0x70, kF4 = 0x73,
-              kF6 = 0x75, kF10 = 0x79, kF11 = 0x7A, kF12 = 0x7B, kControl = 0x11;
+constexpr int kTab = 0x09, kEscape = 0x1B, kSpace = 0x20, kPageUp = 0x21, kPageDown = 0x22, kHomeKey = 0x24, kDelete = 0x2E, kF1 = 0x70, kF4 = 0x73,
+              kF5 = 0x74, kF6 = 0x75, kF10 = 0x79, kF11 = 0x7A, kF12 = 0x7B, kRefresh = 0xA6;
+constexpr int kAboveTab = 0x29;      // the scan code of the key above Tab, whatever is printed on it
 bool In(int key, std::string_view keys) { return key < 128 && keys.find(char(key)) != keys.npos; }
 }  // namespace
 
+std::string_view DeskWord(const Key& k) {
+  if (k.ctrl == k.alt) return "";
+  if (k.ctrl) return k.scan == kAboveTab ? (k.shift ? "app-previous" : "app-next") : k.code == kTab ? (k.shift ? "tab-previous" : "tab-next") : "";
+  return k.shift ? "" : k.code == kSpace ? "commands" : k.code == kHomeKey ? "home" : "";
+}
+
 KeyAction Route(const Key& k) {
+  // Nowhere: the window never closes by a key, and no page loads again.
+  if ((k.code == kF4 && k.alt) || (k.code == kF5 && !k.alt) || k.code == kRefresh) return KeyAction::kNothing;
   // Ctrl+Alt is AltGr on many keyboards: it types characters.
   if (k.ctrl && k.alt) return KeyAction::kDefault;
+  if (!DeskWord(k).empty()) return KeyAction::kDesk;
   if (k.ctrl) {
-    if (k.code == kTab) return k.shift ? KeyAction::kPageOnly : KeyAction::kDesk;
-    if ((k.code == kPageUp || k.code == kPageDown)) return k.shift ? KeyAction::kPageOnly : KeyAction::kDesk;
+    if (k.code == 'R' || (k.code == 'N' && !k.shift)) return KeyAction::kNothing;
+    // The page's (the editor's sheets); the engine would look for tabs of its own.
+    if (k.code == kPageUp || k.code == kPageDown) return KeyAction::kPageOnly;
     if (k.code == kF4 || (k.code == kDelete && k.shift) || In(k.code, "123456789")) return KeyAction::kPageOnly;
     // The browser's new window, tab, close, history, downloads, bookmark, address box, source, open and save. A page may
     // want any of them: Ctrl+S saves in the Desk.
@@ -255,8 +326,7 @@ KeyAction Route(const Key& k) {
     return KeyAction::kDefault;
   }
   if (k.alt) {
-    if (k.code == kF4) return KeyAction::kAway;
-    if (k.code == kHomeKey && !k.shift) return KeyAction::kHome;
+    if (k.code == kSpace) return KeyAction::kNothing;      // with Shift: Windows' menu of the window
     // Alt+PageUp / Alt+PageDown are the editor's (sheets): untouched.
     return In(k.code, "DEF") ? KeyAction::kPageOnly : KeyAction::kDefault;
   }
@@ -274,16 +344,8 @@ KeyNames NamesOf(const Key& k) {
     case kDelete: return {"Delete", "Delete"};
     case kPageUp: return {"PageUp", "PageUp"};
     case kPageDown: return {"PageDown", "PageDown"};
-    case kControl: return {"Control", "ControlLeft"};
   }
   return {"Unidentified", ""};
-}
-
-std::string DeskKeyScript(const Key& k, bool down) {
-  auto names = NamesOf(k);
-  Json init = Json::Object();
-  init.Set("key", names.key).Set("code", names.code).Set("ctrlKey", k.ctrl).Set("bubbles", true).Set("cancelable", true);
-  return std::string("document.dispatchEvent(new KeyboardEvent('") + (down ? "keydown" : "keyup") + "'," + init.Write() + "));";
 }
 
 // ---- the proxy to the node -----------------------------------------------------------------------------------------
@@ -400,6 +462,7 @@ Call ParseDeskCall(std::string_view name, std::string_view args) {
   auto& a = j->array;
   if (name == "hello" && a.empty()) { c.what = Call::kHello; return c; }
   if (name == "signedOut" && a.empty()) { c.what = Call::kSignedOut; return c; }
+  if (name == "lock" && a.empty()) { c.what = Call::kLock; return c; }
   if (name == "restartForUpdate" && a.empty()) { c.what = Call::kRestart; return c; }
   if (name == "notify" && a.size() == 2 && a[0].kind == Json::kString && NoticeText(a[0].string)) {
     auto n = a[1].Whole(0, 1000000);

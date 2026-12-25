@@ -20,33 +20,76 @@ static KeyAction R(int key, std::string_view held) {
 }
 
 static void Keys() {
-  constexpr int kTab = 9, kUp = 0x21, kDown = 0x22, kHome = 0x24, kF4 = 0x73;
-  // The Desk's own keys.
-  for (int k : {kTab, kUp, kDown}) { CHECK(R(k, "c") == KeyAction::kDesk); CHECK(R(k, "cs") == KeyAction::kPageOnly); }
-  CHECK(R(kHome, "a") == KeyAction::kHome);
-  CHECK(R(kF4, "a") == KeyAction::kAway);
+  constexpr int kTab = 9, kSpace = 0x20, kUp = 0x21, kDown = 0x22, kHome = 0x24, kF4 = 0x73, kF5 = 0x74;
+  // The Desk's own keys, each with its word.
+  auto word = [](int key, std::string_view held, int scan = 0) {
+    Key k{key, held.find('c') != held.npos, held.find('a') != held.npos, held.find('s') != held.npos, scan};
+    CHECK((Route(k) == KeyAction::kDesk) == !DeskWord(k).empty());
+    return DeskWord(k);
+  };
+  CHECK(word(kTab, "c") == "tab-next" && word(kTab, "cs") == "tab-previous");
+  CHECK(word(kSpace, "a") == "commands" && word(kHome, "a") == "home");
+  // The key above Tab by its place, whatever is printed on it: English, German, French, Swedish, Japanese.
+  for (int code : {0xC0, 0xDC, 0xDE, 0xBF, 0xF3}) {
+    CHECK(word(code, "c", 0x29) == "app-next" && word(code, "cs", 0x29) == "app-previous");
+    for (auto held : {"", "s", "a", "as", "ca", "cas"}) CHECK(word(code, held, 0x29).empty());
+  }
+  CHECK(word(0xC0, "c", 0x27).empty());      // that sign elsewhere, as on a German or British keyboard
+  for (auto held : {"", "s", "a", "as", "ca", "cas"}) CHECK(word(kTab, held).empty());
+  for (auto held : {"", "s", "c", "as", "ca"}) CHECK(word(kSpace, held).empty() && word(kHome, held).empty());
+  // Nobody's.
+  for (auto held : {"a", "as", "ca", "cas"}) CHECK(R(kF4, held) == KeyAction::kNothing);
+  for (auto held : {"", "s", "c", "cs"}) CHECK(R(kF5, held) == KeyAction::kNothing);
+  for (auto held : {"c", "cs"}) CHECK(R('R', held) == KeyAction::kNothing);
+  CHECK(R('N', "c") == KeyAction::kNothing && R(0xA6, "") == KeyAction::kNothing && R(kSpace, "as") == KeyAction::kNothing);
   // The editor's own keys, plain typing and Windows' own keys stay as they are.
   CHECK(R(kDown, "a") == KeyAction::kDefault);
   CHECK(R(kUp, "a") == KeyAction::kDefault);
-  for (int k : {kTab, kHome, kDown, int('N'), 0x5B}) CHECK(R(k, "") == KeyAction::kDefault);
+  for (int k : {kTab, kHome, kDown, kF4, kSpace, int('N'), int('R'), 0x5B}) CHECK(R(k, "") == KeyAction::kDefault);
+  CHECK(R(kTab, "s") == KeyAction::kDefault);
   CHECK(R(kHome, "c") == KeyAction::kDefault);
   CHECK(R(kTab, "a") == KeyAction::kDefault);
   // The page's, never the browser's.
-  for (char k : std::string("NTWSHJDLOU")) CHECK(R(k, "c") == KeyAction::kPageOnly);
+  for (int k : {kUp, kDown}) CHECK(R(k, "c") == KeyAction::kPageOnly && R(k, "cs") == KeyAction::kPageOnly);
+  for (char k : std::string("TWSHJDLOU")) CHECK(R(k, "c") == KeyAction::kPageOnly);
   for (char k : std::string("NTWIJC")) CHECK(R(k, "cs") == KeyAction::kPageOnly);
   for (int k : {0x7B, 0x7A, 0x70}) CHECK(R(k, "") == KeyAction::kPageOnly);
   // Copy, paste, select all, print, find, bold, italic, undo.
   for (char k : std::string("CVXAPFBIZY")) CHECK(R(k, "c") == KeyAction::kDefault);
   CHECK(R('V', "cs") == KeyAction::kDefault);
   // AltGr types characters.
-  for (int k : {int('E'), kTab, kF4, kHome}) CHECK(R(k, "ca") == KeyAction::kDefault);
+  for (int k : {int('E'), int('R'), int('N'), kTab, kSpace, kHome}) CHECK(R(k, "ca") == KeyAction::kDefault);
   // Every key passed on has a name.
   for (int k = 1; k < 255; k++)
-    for (auto held : {"c", "cs", "a", "", "s"})
+    for (auto held : {"", "c", "a", "s", "cs", "as"})
       if (R(k, held) == KeyAction::kPageOnly) CHECK(NamesOf({k, false, false, false}).key != "Unidentified");
-  CHECK(DeskKeyScript({kTab, true}, true) ==
-        "document.dispatchEvent(new KeyboardEvent('keydown',{\"key\":\"Tab\",\"code\":\"Tab\",\"ctrlKey\":true,\"bubbles\":true,\"cancelable\":true}));");
-  CHECK(DeskKeyScript({0x11}, false).find("'keyup',{\"key\":\"Control\"") != std::string::npos);
+}
+
+static void Links() {
+  std::string why;
+  auto c = *ParseConfig(R"({"desk":"https://erp.example.com/place","sites":["https://sso.example.com","https://files.example.com"],"control_url":"https://net.example.com",
+    "approval_url":"https://erp.example.com/announce","hosts":["erp.example.com:443=100.64.0.1:443","sso.example.com:443=100.64.0.1:443"],"sign_in_site":"https://sso.example.com"})", why);
+  auto of = [&](std::string_view s) { auto l = LinkOf(c, s); return !l ? std::string("no") : l->site + "|" + l->path; };
+  const std::string erp = "https://erp.example.com";
+  // The same rule as the Desk's "#open:".
+  CHECK(of(erp + "/desk/user/x?a=1#b") == "|/desk/user/x?a=1#b");
+  CHECK(of(erp + "/insights") == "|/insights" && of(erp + "/insights/x") == "|/insights/x" && of(erp + "/insights?a") == "|/insights?a");
+  CHECK(of(erp + "/app/user/x") == "|/desk/user/x");
+  for (auto s : {"/desk", "/insightsx", "/files/a.pdf", "/api/method/x", "/printview?a", "/login", "/", "/desk/a b", "/desk/a\\b", "/place2", "//desk/x"}) CHECK(of(erp + s) == "no");
+  CHECK(of(erp + "/desk/" + std::string(5000, 'x')) == "no");
+  // The Desk's page itself, with and without a place in it.
+  CHECK(of(erp + "/place") == "|" && of(erp + "/place/") == "|" && of(erp + "/place#drive") == "|" && of(erp + "/place?x=1") == "|");
+  CHECK(of(erp + "/place#open:/desk/x") == "|/desk/x" && of(erp + "/place?a=1&open=%2Fdesk%2Fx%3Fy#z") == "|/desk/x?y");
+  CHECK(of(erp + "/place#open:https://other.example.com/desk/") == "|" && of(erp + "/place?open=%2Fdesk%2Fa%20b") == "|" && of(erp + "/place?reopen=/desk/x") == "|");
+  // Another site of ours, whole; the sign-in and everything else never.
+  CHECK(of("https://files.example.com/f/1?a#b") == "https://files.example.com|/f/1?a#b" && of("https://files.example.com") == "https://files.example.com|/" && of("https://files.example.com?a") == "https://files.example.com|/?a");
+  for (auto s : {"https://sso.example.com/if/user", "https://other.example.com/desk/x", "https://erp.example.com.other.example/desk/x", "http://erp.example.com/desk/x", "javascript:alert(1)", "about:blank", "",
+                 "https://files.example.com//other.example.com", "blob:https://erp.example.com/1"}) CHECK(of(s) == "no");
+  for (auto s : {"/login", "/login/x", "/logout", "/api/method/x", "/?cmd=web_logout"}) CHECK(LeavesDesk(c, erp + s));
+  for (auto s : {"/place", "/desk/x", "/loginx", "/files/a.pdf", "/printview"}) CHECK(!LeavesDesk(c, erp + s));
+  CHECK(LeavesDesk(c, "https://sso.example.com/x") && !LeavesDesk(c, "https://files.example.com/login") && !LeavesDesk(c, "about:blank"));
+  CHECK(IsFile("application/pdf", "") && IsFile("text/html; charset=utf-8", "Attachment; filename=x") && IsFile("text/csv", "inline"));
+  CHECK(!IsFile("text/html", "") && !IsFile("Text/HTML; charset=utf-8", "inline; filename=x") && !IsFile("", "") && !IsFile("application/xhtml+xml", ""));
 }
 
 static void NoHooks() {
@@ -83,6 +126,7 @@ static void Settings() {
   auto c = ParseConfig(With(",\"update_url\":\"https://x.example\""), why);     // the updater's own settings are in the same file
   CHECK(c && !c->HasNode() && c->offline_hours == 12 && c->sites == std::vector<std::string>{"https://erp.example.com"});
   CHECK(ParseConfig("\xEF\xBB\xBF" + With(""), why));
+  CHECK(ParseConfig(With(",\"trusted_phones\":{\"serial\":1,\"phones\":[{\"key_id\":\"a\",\"key\":\"b\"}]}"), why));      // the updater's list; no update key of ours any more
   for (auto s : {"", "not json", "[]", "{}", "{\"desk\":5}", "{\"desk\":\"http://private.example\"}", "{\"desk\":\"https://user:pw@erp.example.com\"}"}) {
     why.clear();
     CHECK(!ParseConfig(s, why));
@@ -401,6 +445,8 @@ static void Versions() {
   CHECK(wait.Waits(true, true, 5000 + 602 * kMinute));       // and set again: anew
   CHECK(!wait.Waits(true, true, 5000 + 632 * kMinute));
   CHECK(kPauseWaitSeconds == 1800);
+  PauseWait left;
+  CHECK(left.Left(9000) == 1800 && left.Waits(true, true, 5000) && left.Left(5000) == 1800 && left.Left(5000 + 15 * kMinute) == 900 && left.Left(5000 + 40 * kMinute) == 0);
 
   auto tried = PauseTry::Read(PauseTry{"2027-01-10T12:00:00Z", "1000300"}.Write());
   CHECK(tried && tried->good == "2027-01-10T12:00:00Z" && tried->until == "1000300");
@@ -426,7 +472,7 @@ static void JsonText() {
 
 int main() {
   setvbuf(stdout, nullptr, _IONBF, 0);
-  Keys(); NoHooks(); Addresses(); Settings(); CallSettings(); Sites(); Outside(); Kinds(); Question(); Proxy(); NodeLines(); Calls(); Offline(); Files(); Versions(); JsonText();
+  Keys(); Links(); NoHooks(); Addresses(); Settings(); CallSettings(); Sites(); Outside(); Kinds(); Question(); Proxy(); NodeLines(); Calls(); Offline(); Files(); Versions(); JsonText();
   printf("%d checks, %d wrong\n", g_done, g_wrong);
   return g_wrong != 0;
 }

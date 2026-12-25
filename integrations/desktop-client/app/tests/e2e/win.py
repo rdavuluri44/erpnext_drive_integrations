@@ -135,7 +135,7 @@ class IconId(ctypes.Structure):
     _fields_ = [("size", w.DWORD), ("window", w.HWND), ("id", w.UINT), ("guid", ctypes.c_byte * 16)]
 
 
-CODES = {"ctrl": 0x11, "alt": 0x12, "shift": 0x10, "tab": 9, "pageup": 0x21, "pagedown": 0x22, "home": 0x24, "enter": 13, "escape": 27, "f4": 0x73, "f11": 0x7A, "f12": 0x7B}
+CODES = {"ctrl": 0x11, "alt": 0x12, "shift": 0x10, "tab": 9, "pageup": 0x21, "pagedown": 0x22, "home": 0x24, "enter": 13, "escape": 27, "f4": 0x73, "f5": 0x74, "space": 0x20, "grave": 0xC0, "place": 0xDC, "f11": 0x7A, "f12": 0x7B}
 
 
 def text_of(window):
@@ -195,7 +195,8 @@ def press(combo):
     for flags, order in ((0, codes), (2, codes[::-1])):
         for code in order:
             extended = 1 if code in (0x21, 0x22, 0x24) else 0
-            _send(Input(1, Either(key=Key(code, user32.MapVirtualKeyW(code, 0), flags | extended, 0, None))))
+            scan = 0x29 if code == CODES["place"] else user32.MapVirtualKeyW(code, 0)      # "place": the key above Tab with another sign, as in Germany
+            _send(Input(1, Either(key=Key(code, scan, flags | extended, 0, None))))
             kernel32.Sleep(40)
 
 
@@ -230,12 +231,32 @@ def dump(pid, path):
         ctypes.WinDLL("dbghelp").MiniDumpWriteDump(ctypes.c_void_p(process), pid, ctypes.c_void_p(msvcrt.get_osfhandle(f.fileno())), 0x1000, None, None, None)
 
 
-def click(x, y):
+def click(x, y, button=2):
+    """button: 2 left, 8 right, 32 middle."""
     user32.SetCursorPos(int(x), int(y))
     kernel32.Sleep(80)
-    _send(Input(0, Either(mouse=Mouse(0, 0, 0, 2, 0, None))))
+    _send(Input(0, Either(mouse=Mouse(0, 0, 0, button, 0, None))))
     kernel32.Sleep(40)
-    _send(Input(0, Either(mouse=Mouse(0, 0, 0, 4, 0, None))))
+    _send(Input(0, Either(mouse=Mouse(0, 0, 0, button * 2, 0, None))))
+
+
+def locked():
+    """Whether Windows is locked: the desktop that has the keyboard is not ours then."""
+    user32.OpenInputDesktop.restype = c_void_p
+    user32.CloseDesktop.argtypes = [c_void_p]
+    desktop, name, need = user32.OpenInputDesktop(0, False, 1), ctypes.create_unicode_buffer(100), w.DWORD()
+    if not desktop:
+        return True
+    user32.GetUserObjectInformationW.argtypes = [c_void_p, ctypes.c_int, c_void_p, w.DWORD, c_void_p]
+    user32.GetUserObjectInformationW(desktop, 2, name, sizeof(name), byref(need))
+    user32.CloseDesktop(desktop)
+    return name.value.lower() != "default"
+
+
+def hold(name, down):
+    code = CODES[name]
+    _send(Input(1, Either(key=Key(code, user32.MapVirtualKeyW(code, 0), 0 if down else 2, 0, None))))
+    kernel32.Sleep(60)
 
 
 def alt_click(x, y):
