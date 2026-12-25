@@ -57,8 +57,9 @@ def devices_summary(devices):
 
 
 def shortcuts(devices_visible):
-    """The board's own links: the two pages it summarises."""
-    out = [{'label': 'Alerts', 'url': '/admin-alerts', 'note': 'every open and resolved alert'}]
+    """The board's own links: the admin console and the pages it summarises."""
+    out = [{'label': 'Admin console', 'url': '/admin-console', 'note': 'what waits for you, the settings and their history'},
+           {'label': 'Alerts', 'url': '/admin-alerts', 'note': 'every open and resolved alert'}]
     if devices_visible:
         out.insert(0, {'label': 'Devices', 'url': '/private-network',
                        'note': 'approve a waiting stick, remove or expire a device, one-time keys'})

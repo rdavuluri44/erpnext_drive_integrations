@@ -27,6 +27,8 @@ import androidx.compose.ui.unit.dp
 import com.example.erp.core.AdminLists
 import com.example.erp.core.AdminPhone
 import com.example.erp.core.AdminUsers
+import com.example.erp.core.ComputerChange
+import com.example.erp.core.ComputerChanges
 import com.example.erp.core.SettingsPage
 import com.example.erp.core.SetupOptions
 import com.example.erp.core.SiteForm
@@ -72,7 +74,7 @@ class ServerAdminLists(
     // The HTTP status of each step's last answer, by its tracking number: a bare 404 has no code (review M1).
     private val statuses = java.util.concurrent.ConcurrentHashMap<String, Int>()
     private val codes = RefusalCodes { method, args, id ->
-        writer.call(method, args, id).also { reply -> if (reply is Reply.Answer) statuses[id] = reply.status else statuses.remove(id) }
+        com.example.erp.core.ApprovedDays.clockAhead(method, writer.call(method, args, id)).also { reply -> if (reply is Reply.Answer) statuses[id] = reply.status else statuses.remove(id) }
     }
     private val saver = Saver(tracer, codes)
 
@@ -112,6 +114,17 @@ class ServerAdminLists(
 
     /** b113: every settings page the phone shows. */
     fun settings(): Listed<List<SettingsPage>> = read(AdminPhone.SETTINGS) { AdminPhone.settings(ServerAttendance.nested(it["pages"])) }
+
+    /**
+     * P364: the change the admin started on a computer, under the ID of its QR code; or why there is none, in words.
+     * [Listed.why] only where reading again by itself can help (core Recovery R13): never after a refusal.
+     */
+    fun computerChange(id: String): Listed<ComputerChange> {
+        val reply = reader.call(ComputerChanges.READ, mapOf("change" to id), UUID.randomUUID().toString())
+        ComputerChanges.problem(reply)?.let { return Listed(null, it, offline = reply is Reply.NoConnection, why = com.example.erp.core.HrRead.why(reply)?.takeIf { com.example.erp.core.Recovery.retries(reply) }) }
+        val fields = (reply as Reply.Answer).fields
+        return ComputerChanges.read(id, fields, ServerAttendance.nested(fields["default"]))?.let { Listed(it, null) } ?: Listed(null, com.example.erp.core.Why.UNREADABLE.sentence)
+    }
 
     /** b113: the sites and the choices for a site (`setup_options`), read together. */
     fun siteSetup(): Listed<Pair<List<SiteRow>, SetupOptions>> {
@@ -161,6 +174,12 @@ internal object AdminListIds {
         ids.remove(key)
     }
 
+    /** N5: the outbox settled the request [id]: the same step done again is a new request. */
+    @Synchronized
+    fun forgetId(id: String) {
+        ids.values.remove(id)
+    }
+
     @Synchronized
     fun isEmpty() = ids.isEmpty()
 
@@ -176,10 +195,10 @@ internal fun adminTone(tone: Tone) = when (tone) {
     Tone.WAITING -> StatusKind.WAIT
 }
 
-/** One scrolling page of the admin's lists; who has which phone is personal, so no screenshot in any build. [foot] stays under it, never scrolled away. */
+/** One scrolling page of the admin's lists; who has which phone is personal, so no screenshot ([test]: but for the few pages a test build lets through). [foot] stays under it, never scrolled away. */
 @Composable
-internal fun AdminPage(onBack: () -> Unit, title: String, foot: (@Composable () -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
-    KeepOffScreenshots()
+internal fun AdminPage(onBack: () -> Unit, title: String, foot: (@Composable () -> Unit)? = null, test: TestPage? = null, content: @Composable ColumnScope.() -> Unit) {
+    KeepOffScreenshots(test)
     BackHandler(onBack = onBack)
     Column(Modifier.fillMaxSize().imePadding()) {
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(Look.Gap)) {
@@ -229,10 +248,10 @@ private class KeptStep(val step: PhoneStep, val key: String, val args: Map<Strin
  * fingerprint, sent once.
  */
 @Composable
-fun PhonesScreen(server: ServerAdminLists, sign: (String, (Boolean, String?) -> Unit) -> Unit, onLeave: () -> Unit) {
+fun PhonesScreen(server: ServerAdminLists, sign: (String, (Boolean, String?) -> Unit) -> Unit, onLeave: () -> Unit, /** SD22: this phone first. */ open: String? = null) {
     var version by remember { mutableIntStateOf(0) }
     val read = rememberListed(version) { server.phones() }
-    var opened by remember { mutableStateOf<String?>(null) }
+    var opened by remember { mutableStateOf(open) }
     val again: () -> Unit = { version++ }
     // A step ended that the page on screen did not send (the screen was left and opened again meanwhile): what was read
     // is from before it landed, so the list is read again before anything is offered.
@@ -244,8 +263,8 @@ fun PhonesScreen(server: ServerAdminLists, sign: (String, (Boolean, String?) -> 
         if (!sending) sentHere = false
         wasSending = sending
     }
-    val phone = read?.value?.firstOrNull { it.name == opened }
-    if (phone != null && read.problem == null) {
+    val phone = opened?.let { which -> read?.value?.let { all -> all.firstOrNull { it.name == which } } }
+    if (phone != null && read?.problem == null) {
         PhonePage(server, phone, sign, onBack = { opened = null }, onFresh = { opened = null; again() }, onSent = { sentHere = true })
         return
     }
@@ -288,9 +307,9 @@ private fun PhonePage(
     DisposableEffect(phone.name) { onDispose { shown.set(false); FingerprintQuestion.left(asking) } } // b77: its open question is closed
     // b77: Back waits only while a decision is on its way; a fingerprint question that never answers never holds the page (its late answer sends nothing).
     val back = { if (!(onWay || AdminListIds.sending)) (if (sent) onFresh() else onBack()) }
-    // SD13: while the outbox keeps a block of this person there is no form; once it is closed, the list is read again.
-    val held = heldDecision(setOf(AdminLists.BLOCK), phone.user, "user")
-    WhenHeldEnds(held, onFresh)
+    // SD13, SD22: while the outbox keeps a step on this person or phone there is no button; once it is closed, the list is read again.
+    val held = heldWhere(setOf(AdminLists.BLOCK, AdminLists.LIFT)) { (phone.user != null && it["user"] == phone.user) || it["name"] == phone.name }
+    WhenHeldEnds(held && !onWay, onFresh) // not while this page sends: the answer is its own
 
     fun send(what: KeptStep) {
         if (busy()) return
@@ -315,7 +334,7 @@ private fun PhonePage(
                     if (result.kept) {
                         kept = null
                         done = true
-                        answer = StatusKind.WAIT to (if (what.step == PhoneStep.BLOCK) AdminPhone.KEPT else result.sentence)
+                        answer = StatusKind.WAIT to result.sentence
                     } else when (result.outcome) {
                         Outcome.SAVED, Outcome.STORED_DIFFERENTLY -> {
                             AdminListIds.forget(what.key)
@@ -371,12 +390,12 @@ private fun PhonePage(
         val steps = AdminLists.steps(phone)
         val again = kept
         answer?.let { (kind, words) -> Notice(kind, words) }
-        blocked?.lines?.forEach { Status(if (it.ok) StatusKind.OK else StatusKind.BAD, it.words) }
+        blocked?.lines?.forEach { Status(if (it.ok) StatusKind.OK else StatusKind.BAD, it.words, report = true) }
         when {
             onWay || AdminListIds.sending -> Status(StatusKind.WAIT, "Sending. Wait for the answer.")
             done -> MainButton("Back to the list", back)
             stale -> MainButton("Read the list again", back)
-            held -> Notice(StatusKind.WAIT, AdminPhone.KEPT)
+            held -> Notice(StatusKind.WAIT, com.example.erp.core.SignedDecision.noAnswer())
             again != null -> {
                 Text("Reason: ${again.args["reason"]}", style = MaterialTheme.typography.bodyLarge, color = Look.Ink)
                 MainButton("Try again", { send(again) })

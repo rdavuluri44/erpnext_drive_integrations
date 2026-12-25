@@ -116,6 +116,12 @@ internal object NumberCheckIds {
         ids.remove(key)
     }
 
+    /** N5: the outbox settled the request [id]: the same step done again is a new request. */
+    @Synchronized
+    fun forgetId(id: String) {
+        ids.values.remove(id)
+    }
+
     @Synchronized
     fun isEmpty() = ids.isEmpty() && start == null
 
@@ -266,7 +272,7 @@ fun NumberCheckScreen(server: ServerNumberCheck, sign: (String, (Boolean, String
                         Pill(toneKind(state.state.tone), state.state.word)
                         NumberCheck.tries(state.triesLeft)?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = Look.Muted) }
                     }
-                    Status(toneKind(tone), sentence)
+                    Status(toneKind(tone), sentence, report = true)
                     NumberCheck.howWords(state.how)?.let { Muted(it) }
                 }
                 if (live != null) {
@@ -317,6 +323,9 @@ private fun InPersonPage(server: ServerNumberCheck, person: PendingCheck, sign: 
     fun busy() = asking || onWay
     // b77: Back waits only while a decision is on its way; a fingerprint question that never answers never holds the page (its late answer sends nothing).
     val back = { if (!onWay) (if (sent) onFresh() else onBack()) }
+    // SD13, SD22: while the outbox keeps this person's confirmation there is no button; once it is closed, the list is read again.
+    val held = heldWhere(setOf(NumberCheck.IN_PERSON)) { it["user"] == person.user }
+    WhenHeldEnds(held && !onWay, onFresh) // not while this page sends: the answer is its own
 
     fun send(what: Confirmation) {
         if (busy()) return
@@ -339,6 +348,7 @@ private fun InPersonPage(server: ServerNumberCheck, person: PendingCheck, sign: 
                     // SD6 (S10): kept on the phone with its signature; it sends by itself, so no Try again.
                     if (result.kept) {
                         kept = null
+                        done = true
                         answer = StatusKind.WAIT to result.sentence
                     } else when (result.outcome) {
                         Outcome.SAVED, Outcome.STORED_DIFFERENTLY -> {
@@ -377,6 +387,7 @@ private fun InPersonPage(server: ServerNumberCheck, person: PendingCheck, sign: 
             onWay -> Status(StatusKind.WAIT, "Sending. Wait for the answer.")
             done -> MainButton("Back to the list", back)
             stale -> MainButton("Refresh the list", back)
+            held -> Notice(StatusKind.WAIT, com.example.erp.core.SignedDecision.noAnswer())
             again != null -> {
                 Text("Reason: ${again.args["reason"]}", style = MaterialTheme.typography.bodyLarge, color = Look.Ink)
                 MainButton("Try again", { send(again) })

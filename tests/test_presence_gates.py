@@ -900,7 +900,8 @@ class WhereItIsChecked(unittest.TestCase):
     CALLS = {
         'custom_hr/service.py': {'submit_entry': 'submit', 'verify_entry': 'verify', 'hr_confirm': 'approve',
                                  'review_many': 'approve', 'review_entry': 'approve'},
-        'custom_hr/attendance_exception.py': {'review': 'approve', 'record_day': 'approve'},  # P243 (R18)
+        'custom_hr/attendance_exception.py': {'review': 'approve', 'record_day': 'approve',  # P243 (R18)
+                                               'cancel_day': 'approve'},  # P24
         'custom_hr/face_service.py': {'confirm_registration': 'approve'},
         'custom_hr/face_queue.py': {'resolve': 'verify', 'reject': 'verify'},
         'custom_hr/teams.py': {'decide': 'approve'},
@@ -933,7 +934,7 @@ class WhereItIsChecked(unittest.TestCase):
     # The whitelisted decisions that reach a guarded function above (the phone app's calls), by name.
     DELEGATES = {('custom_hr/api.py', n) for n in (
         'verify', 'review', 'hr_confirm', 'review_many', 'attendance_exception_review',
-        'attendance_exception_record_day', 'team_request_decide',
+        'attendance_exception_record_day', 'attendance_day_cancel', 'team_request_decide',
         'face_registration_decide', 'face_queue_resolve', 'face_queue_reject', 'presence_incident_decide',
         # needs 8, 9, 10 on #225 (admin_phone; save_site and create_shifts only on the key phone's path)
         'admin_role_set', 'admin_user_enable', 'admin_setting_set', 'save_site', 'create_shifts',

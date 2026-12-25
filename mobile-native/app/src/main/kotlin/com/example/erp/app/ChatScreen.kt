@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import com.example.erp.core.AppSettings
 import com.example.erp.core.Chat
 import com.example.erp.core.ChatThread
+import com.example.erp.core.DayWords
 import com.example.erp.core.Format
 import com.example.erp.core.Message
 import com.example.erp.core.NewTask
@@ -349,7 +350,7 @@ private fun Writing(key: String, label: String, newId: () -> String, onSend: (te
         shape = RoundedCornerShape(Look.Corner),
     )
     if (draft.length >= Chat.MAX_LENGTH) Muted("A message holds ${Chat.MAX_LENGTH} characters at most. Send this one and go on in the next.")
-    refused?.let { Status(StatusKind.BAD, "Not sent: $it") }
+    refused?.let { Status(StatusKind.BAD, "Not sent: $it", report = true) }
     // Always there, also with the keyboard open (walk F2); switched off while there is nothing to send.
     MainButton(label, send@{
         val text = Chat.cleaned(draft)
@@ -516,7 +517,7 @@ private fun TaskPage(
             Eyebrow("Who does it")
             if (people.isEmpty()) Notice(StatusKind.INFO, "There is nobody you may give a task to.")
             for ((user, person) in people) Choice(person, draft.who == user, { drafts.edit(message.id) { it.copy(who = user) } })
-            Stepper("Due date", Format.date(due), "1 day earlier", "1 day later", { if (due.isAfter(today)) drafts.edit(message.id) { it.copy(due = due.minusDays(1)) } }, { drafts.edit(message.id) { it.copy(due = due.plusDays(1)) } })
+            DayPick("Due date", due, today, DayWords.dueChips(today), { !it.isBefore(today) }, DayWords.DUE_NOT_BEFORE_TODAY, { day -> drafts.edit(message.id) { it.copy(due = day) } })
             trouble?.let { Notice(StatusKind.WARN, it) }
             if (online) MainButton("Make the task with your fingerprint", { make(again = false) }, enabled = !busy)
             else Notice(StatusKind.NONE, "Needs a connection. No task is made now.")
@@ -546,7 +547,7 @@ private fun MessageRow(message: Message, now: LocalDateTime, taskMade: Boolean, 
                 Text("${name(message)} · ${Format.dateTime(message.at, now)}", style = MaterialTheme.typography.titleMedium)
                 Text(message.text, style = MaterialTheme.typography.bodyLarge)
                 if (message.waiting) Status(StatusKind.WAIT, "Waiting to send")
-                message.notSent?.let { Status(StatusKind.BAD, "Not sent: $it") }
+                message.notSent?.let { Status(StatusKind.BAD, "Not sent: $it", report = true) }
                 if (onRetry != null || onDelete != null) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (onRetry != null) SmallAction("Try again", onRetry, enabled = !retrying)

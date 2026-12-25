@@ -120,10 +120,14 @@ def report():
     return upsert(source, validate(body))
 
 
-def upsert(source, alert):
+def upsert(source, alert, mail_now=False):
     """One row per source and key. Returns {"ok", "name", "status"}. Mails when a critical alert opens or reopens
     (at most once an hour per alert), at once when an open alert turns critical, and when a critical alert the admin
-    was told about is resolved; never on a plain repeat."""
+    was told about is resolved; never on a plain repeat. `mail_now` (P351) is for a caller that must reach the admin
+    while the scheduler and workers are stopped: the mail is sent at once instead of through the mail queue, a
+    reopening is always mailed (no hourly limit), the resolved mail carries the resolve's detail, a mail owed from an
+    earlier call (its `mailed_state` reset by the caller because it did not go out) is sent again, and the answer
+    names the mail's Email Queue row (`mail`)."""
     alert_key = f"{source}:{alert['key']}"
     now = now_datetime()
     row = frappe.db.get_value(DOCTYPE, {"alert_key": alert_key}, ["name", "status"], as_dict=True, for_update=True)
@@ -135,17 +139,19 @@ def upsert(source, alert):
     if alert["state"] == "resolved":
         if not row:
             return {"ok": True, "name": None, "status": None}
-        if row.status != "Open":
+        if row.status != "Open" and not mail_now:
             return {"ok": True, "name": row.name, "status": row.status}
         doc = frappe.get_doc(DOCTYPE, row.name)
-        doc.status, doc.resolved_at = "Resolved", now
+        if row.status == "Open":
+            doc.status, doc.resolved_at = "Resolved", now
         told = doc.severity == "critical" and doc.get("mailed_state") == "open"
+        if row.status != "Open" and not told:   # mail_now: no resolved mail owed
+            return {"ok": True, "name": row.name, "status": row.status}
         if told:
             doc.mailed_state, doc.last_mailed = "resolved", now
         doc.save(ignore_permissions=True)
-        if told:
-            notify(doc, resolved=True)
-        return {"ok": True, "name": doc.name, "status": doc.status}
+        queued = notify(doc, resolved=True, now=mail_now, note=alert["detail"]) if told else None
+        return {"ok": True, "name": doc.name, "status": doc.status, **_mail(mail_now, queued)}
     if not row:
         doc = frappe.get_doc({"doctype": DOCTYPE, "alert_key": alert_key, "source": source, "status": "Open",
                               "first_seen": now, "last_seen": now, "repeat_count": 1, **fields})
@@ -158,7 +164,8 @@ def upsert(source, alert):
         doc.status, doc.last_seen, doc.repeat_count = "Open", now, (doc.repeat_count or 0) + 1
         if opened:
             doc.resolved_at = None
-    mail = doc.severity == "critical" and (escalated or (opened and _may_mail(doc, now)))
+    owed = mail_now and not opened and row and doc.get("mailed_state") != "open"
+    mail = doc.severity == "critical" and (escalated or owed or (opened and (mail_now or _may_mail(doc, now))))
     if mail:
         doc.mailed_state, doc.last_mailed = "open", now
     if not row:
@@ -167,9 +174,13 @@ def upsert(source, alert):
         doc.save(ignore_permissions=True)
         if opened:  # shows as unread again for everyone
             frappe.db.set_value(DOCTYPE, doc.name, "_seen", None, update_modified=False)
-    if mail:
-        notify(doc)
-    return {"ok": True, "name": doc.name, "status": doc.status}
+    queued = notify(doc, now=mail_now) if mail else None
+    return {"ok": True, "name": doc.name, "status": doc.status, **_mail(mail_now, queued)}
+
+
+def _mail(mail_now, queued):
+    """P351: a `mail_now` caller learns which Email Queue row to check; other answers stay as they were."""
+    return {"mail": getattr(queued, "name", None)} if mail_now else {}
 
 
 def _may_mail(doc, now):
@@ -197,7 +208,7 @@ def _when(value):
     return str(value or "")[:16]
 
 
-def notify(doc, resolved=False):
+def notify(doc, resolved=False, now=False, note=""):
     if settings().get("mail", True) is False:
         return
     to = recipients()
@@ -207,12 +218,14 @@ def notify(doc, resolved=False):
     rows = [("Source", doc.source), ("Host", doc.host), ("Severity", doc.severity),
             ("Resolved" if resolved else "Since", _when(doc.resolved_at if resolved else doc.first_seen))]
     body = "".join(f"<p><b>{label}:</b> {e(str(value or '-'))}</p>" for label, value in rows)
-    if doc.detail and not resolved:
-        body += f"<pre>{e(doc.detail)}</pre>"
+    detail = (note if now else "") if resolved else doc.detail   # P351: a mail_now resolve's own text
+    if detail:
+        body += f"<pre>{e(detail)}</pre>"
     if doc.link:
         body += f"<p><b>Where to act:</b> {e(doc.link)}</p>"
     body += f'<p><a href="{e(get_url("/admin-alerts"))}">Open the alert inbox</a></p>'
-    frappe.sendmail(recipients=to, subject=("[Resolved] " if resolved else "[Alert] ") + doc.title, message=body)
+    return frappe.sendmail(recipients=to, subject=("[Resolved] " if resolved else "[Alert] ") + doc.title,
+                           message=body, **({"now": True} if now else {}))   # P351: past the mail queue, which needs the scheduler
 
 
 def daily_digest():

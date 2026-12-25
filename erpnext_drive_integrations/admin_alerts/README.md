@@ -152,6 +152,7 @@ Each check's unit runs the check's own command, unchanged, after
 | Office editor registered (P80) | `cloud-editor-check.service` (`tools/render_host_checks.py`, hosts with Drive) | `editor-check` | critical |
 | Upstream copies (P124) | `deployment/upstream-copies.service.example`, step 1 | `upstream-copies` | warning |
 | Upstream copies, RustFS copy (P124) | `deployment/upstream-copies.service.example`, step 2 | `upstream-copies-sync` | warning |
+| Phone alert watch could not run (P351) | `deployment/alert-watch.service.example` (sender required, no `--if-configured`) | `alert-watch-run` | critical |
 
 A check passing resolves its alert; a failure opens it with the check's DOWN / ALERT / FAIL / ERROR / DRIFT /
 "Upgrade now" lines (the HTTPS probe's DOWN lines name the failing site or certificate). The units that run as a

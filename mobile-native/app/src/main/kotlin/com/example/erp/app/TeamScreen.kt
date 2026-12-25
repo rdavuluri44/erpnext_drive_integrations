@@ -130,7 +130,7 @@ private enum class TeamView { LIST, MARK, SEND, SENT, ENTRY, RECORDS }
  */
 private const val REJECTED_LINE = com.example.erp.core.Approvals.REJECTED
 
-private fun stateLine(state: EntryState) = when (state) {
+private fun stateLine(state: EntryState, halfDay: Boolean?) = when (state) {
     EntryState.NOT_RECORDED -> "Not marked yet."
     EntryState.DRAFT -> "Saved as a draft. Not sent yet."
     EntryState.WITH_ENGINEER -> "With the engineer, who checks it first."
@@ -138,6 +138,7 @@ private fun stateLine(state: EntryState) = when (state) {
     EntryState.APPROVED -> "Approved."
     // No return for correction (P155): an older returned entry reads as rejected.
     EntryState.RETURNED, EntryState.REJECTED -> REJECTED_LINE
+    EntryState.CANCELLED -> com.example.erp.core.ApprovedDays.teamLine(halfDay)
     EntryState.UNKNOWN -> "The answer has a state this app does not know. Nothing can be done with it here."
 }
 
@@ -623,7 +624,7 @@ private fun TeamList(
     val sites = facts.sites
     when {
         sites == null -> {
-            Status(StatusKind.BAD, "Your sites could not be loaded.")
+            Status(StatusKind.BAD, "Your sites could not be loaded.", report = true)
             OutlineButton("Refresh", onRefresh)
         }
         site == null -> Notice(StatusKind.INFO, "You have no team to mark. Your site and your team appear here when the admin adds you.")
@@ -636,7 +637,7 @@ private fun TeamList(
             when {
                 shift == null -> Notice(StatusKind.WARN, "${site.label} has no shift running now, so nobody can be marked. Ask the admin.")
                 sheet == null -> {
-                    Status(StatusKind.BAD, "The team could not be loaded.")
+                    Status(StatusKind.BAD, "The team could not be loaded.", report = true)
                     OutlineButton("Refresh", onRefresh)
                 }
                 else -> {
@@ -708,7 +709,7 @@ private fun SavedMarks(saved: List<MarkRow>, onDismiss: (String) -> Unit) {
     for (row in saved) {
         if (row.open) Status(markKind(row.state), "${row.name}: ${row.words}")
         else {
-            Status(markKind(row.state), row.words)
+            Status(markKind(row.state), row.words, report = true)
             OutlineButton("OK", { onDismiss(row.captureId) })
         }
     }
@@ -733,7 +734,7 @@ private fun MarkView(
     if (note != null) Notice(noteKind, note)
     Text(worker.employeeName, style = MaterialTheme.typography.headlineMedium, color = Look.Ink)
     Text(listOfNotNull(worker.designation, worker.department?.takeIf { it != worker.designation }, site.label).joinToString(", "), style = MaterialTheme.typography.titleMedium, color = Look.Ink)
-    if (worker.entry != null) Status(attendanceKind(state.tone), stateLine(state))
+    if (worker.entry != null) Status(attendanceKind(state.tone), stateLine(state, worker.halfDay))
 
     Eyebrow("Today")
     // Absent stays as before (MD, 1 Dec); Present only where the face allows it (P155).
@@ -850,7 +851,7 @@ private fun RecordsView(records: List<SentRecord>?, sites: List<TeamSite>, onBac
     TopBar(onBack = onBack)
     Text("My sent records", style = MaterialTheme.typography.headlineMedium, color = Look.Ink)
     when {
-        records == null -> Status(StatusKind.BAD, "Your records could not be loaded.")
+        records == null -> Status(StatusKind.BAD, "Your records could not be loaded.", report = true)
         records.isEmpty() -> Text("You have sent nobody of your team yet.", style = MaterialTheme.typography.bodyLarge, color = Look.Muted)
         else -> for (record in records) {
             val state = EntryState.of(record.state)
@@ -879,7 +880,7 @@ private fun EntryView(name: String, pages: EntryPages, sites: List<TeamSite>, ed
         !loaded -> Status(StatusKind.WAIT, "Loading the entry.")
         entry == null -> {
             Text("Entry", style = MaterialTheme.typography.headlineMedium, color = Look.Ink)
-            Status(StatusKind.BAD, "This entry could not be loaded.")
+            Status(StatusKind.BAD, "This entry could not be loaded.", report = true)
             OutlineButton("Back", onBack)
         }
         else -> {
@@ -887,7 +888,7 @@ private fun EntryView(name: String, pages: EntryPages, sites: List<TeamSite>, ed
             Text(entry.employeeName, style = MaterialTheme.typography.headlineMedium, color = Look.Ink)
             Text("${Format.date(entry.attendanceDate)}, ${sites.firstOrNull { it.name == entry.site }?.label ?: entry.site}", style = MaterialTheme.typography.titleMedium, color = Look.Ink)
             val rejected = state == EntryState.REJECTED || state == EntryState.RETURNED
-            Status(attendanceKind(state.tone), stateLine(state))
+            Status(attendanceKind(state.tone), stateLine(state, entry.halfDay))
             Panel {
                 for (line in listOfNotNull(
                     entry.status?.let { "Marked: ${it.lowercase()}" },
@@ -929,7 +930,7 @@ internal fun EntryPhoto(name: String, hasPhoto: Boolean, load: (name: String, do
             OutlineButton("Hide the photo", { picture = null; pictureAsked = false })
         }
         else -> {
-            if (pictureFailed) Status(StatusKind.BAD, "The photo could not be loaded.")
+            if (pictureFailed) Status(StatusKind.BAD, "The photo could not be loaded.", report = true)
             if (pictureAsked && !pictureFailed) Status(StatusKind.WAIT, "Loading the photo.")
             else OutlineButton("Show the photo", {
                 pictureAsked = true

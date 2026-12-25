@@ -24,6 +24,8 @@ import unicodedata
 from datetime import timedelta
 
 from erpnext_drive_integrations.custom_hr.domain import RuleError
+# The worker's notice of a cancelled day, for the phone app (as HR_CLOSED_REASON).
+from erpnext_drive_integrations.notifications.rules import DAY_CANCELLED as DAY_CANCELLED_REASON  # noqa: F401
 
 DOCTYPE = 'Field Attendance Exception'
 SETTINGS_DOCTYPE = 'Field Attendance Exception Settings'
@@ -51,7 +53,12 @@ REJECTION, SUPERVISOR_REVIEW = 'Rejection', 'Supervisor review'
 # Owner, 2 December 2026 (the developer's 1.12 on #225): a person who checked in themselves without a location many
 # times in a rolling seven days. Reviewed by whom the approval screen names, as a supervisor review is.
 NO_LOCATION_REVIEW = 'No-location review'
-KINDS = (REJECTION, SUPERVISOR_REVIEW, NO_LOCATION_REVIEW)
+# P24 (owner, 22 December 2026, #225): HR cancelled an approved day (attendance_exception.cancel_day). It opens closed,
+# with HR's cause and reason: nobody reviews it, and nobody is reminded of it.
+DAY_CANCELLED = 'Approved day cancelled'
+KINDS = (REJECTION, SUPERVISOR_REVIEW, NO_LOCATION_REVIEW, DAY_CANCELLED)
+# What HR says is right instead of the approved day.
+NOT_THERE, HALF_DAY = 'not_there', 'half_day'
 # The kinds the approval screen names a reviewer for (approval_rules.ITEMS), by kind.
 SCREEN_ITEM = {SUPERVISOR_REVIEW: 'supervisor_review', NO_LOCATION_REVIEW: 'no_location_review'}
 SUPERVISOR_WINDOW = timedelta(days=7)  # a supervisor review is opened at most once per supervisor in this time
@@ -294,6 +301,22 @@ def answered_at_reject(cause):
     return CLOSED if cause in NO_FOLLOW_UP else UNDER_REVIEW
 
 
+def day_cancel(what, cause, reason):
+    """(what, cause, reason) of an approved day HR cancels (P24), or a refusal. The app offers only the two answers and
+    the four causes, so their refusals meet a call made by hand; the reason is typed."""
+    if what not in (NOT_THERE, HALF_DAY):
+        raise RuleError(UNREADABLE, 'what_unknown')
+    cause = str(cause or '').strip()
+    if cause not in CAUSES:
+        raise RuleError('The cause is Supervisor, Process, Technical or Other.', 'cause_unknown')
+    reason = str(reason or '').strip()
+    if not visible(reason):
+        raise RuleError(CANCEL_REASON, 'reason_needed')
+    if len(reason) > CORRECTION_LIMIT:
+        raise RuleError('Keep the correction reason under 500 characters.', 'reason_too_long')
+    return what, cause, reason
+
+
 def day_recordable(state, cause, closed_at_reject=False, paid=False):
     """Whether HR may still record a rejection's worked day: never once payroll for that day is done (`paid`: a submitted
     salary slip covers it, hr_writes.payroll_done; #460 review); while it is open; and, once closed, only when it was
@@ -333,6 +356,22 @@ NO_LOCATION_ALERT_TITLE = 'No-location review: an exception to review'
 HR_CLOSED_TEXT = ("A rejected day was closed as the supervisor's mistake. If the worker worked that day, record it "
                   'before payroll.')
 HR_CLOSED_REASON = 'supervisor_mistake'
+# Owner, 22 December 2026: the HR Heads' notice of an open one when no HR Exec of the site may record the day.
+HR_HEADS_TEXT = ('A day was rejected, and no HR Exec of the site may record it. If the worker worked that day, record it '
+                 'before payroll.')
+
+
+# P24: the texts of an approved day HR cancels, word for word as the owner agreed them (22 December 2026, #225). The
+# notices name nobody and carry no reason.
+CANCEL_HR_ONLY = 'Only the HR Exec of this site or the HR Head can cancel an approved day.'
+CANCEL_OWN = 'This is your own day, so you cannot cancel it. Ask another HR person to cancel it.'
+CANCEL_REASON = 'Write why the day is cancelled.'
+CANCEL_CHANGED = 'This day changed after you opened it. Open it again.'
+WORKER_TOLD = {NOT_THERE: 'HR cancelled one of your attendance days. Open it to see which. If this is wrong, tell HR.',
+               HALF_DAY: 'HR changed one of your attendance days to a Half Day. Open it to see which. If this is wrong, '
+                         'tell HR.'}
+MARKER_TOLD = 'HR corrected an approved attendance day. You have nothing to do.'
+UNREADABLE = 'The request cannot be read. Update the app.'  # as hr_writes.parsed: no screen sends such a call
 
 
 def opened_title(kind):

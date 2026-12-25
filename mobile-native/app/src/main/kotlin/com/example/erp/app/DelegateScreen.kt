@@ -18,6 +18,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.example.erp.core.DayWords
 import com.example.erp.core.DecisionResult
 import com.example.erp.core.DelegationFacts
 import com.example.erp.core.Delegations
@@ -78,7 +79,14 @@ fun DelegateChooser(item: Item?, facts: DelegationFacts, now: LocalDateTime, tro
                     "Your approved leave: ${Format.dateTime(leave.from, now)} to ${Format.dateTime(leave.until, now)}. The delegation can end earlier, not later.",
                     style = MaterialTheme.typography.bodyMedium, color = Look.Muted,
                 )
-                Stepper("Ends", Format.dateTime(end, now), "1 day earlier", "1 day later", { until = Delegations.until(end.minusDays(1), leave, now) }, { until = Delegations.until(end.plusDays(1), leave, now) })
+                val today = now.toLocalDate()
+                val first = Delegations.start(leave, now).toLocalDate()
+                val last = leave.until.toLocalDate()
+                // P314: a day keeps the leave's end time; Delegations.until keeps it inside the leave, as before.
+                DayPick(
+                    "Ends", end.toLocalDate(), today, listOf(DayWords.UNTIL_LEAVE_ENDS to last), { !it.isBefore(first) && !it.isAfter(last) },
+                    DayWords.insideLeave(first, last, today), { until = Delegations.until(it.atTime(leave.until.toLocalTime()), leave, now) }, line = DayWords.ends(end, today),
+                )
             }
 
             Eyebrow("To whom")

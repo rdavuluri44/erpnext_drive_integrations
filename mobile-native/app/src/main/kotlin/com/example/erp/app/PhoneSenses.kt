@@ -91,11 +91,6 @@ internal fun answerOnce(asking: MutableState<PhoneSenses.Ask?>, ask: PhoneSenses
     ask.done(shot)
 }
 
-/** One question at a time waits for the phone's answer (a permission); a second waits for nothing. */
-private class Waiting<T> {
-    var done: ((T) -> Unit)? = null
-}
-
 /**
  * The phone's own location service and the in-app camera:
  * - the place: precise location while the app is in use, asked for when first needed; one fresh fix from the phone's
@@ -106,11 +101,14 @@ private class Waiting<T> {
 @Composable
 fun rememberPhoneSenses(): PhoneSenses {
     val context = LocalContext.current.applicationContext
-    val placeWaits = remember { Waiting<PlaceRead>() }
+    // Everyone who asked while the permission question is open: a page that asked, went to the background and asks again on
+    // its return gets the answer too.
+    val placeWaits = remember { mutableListOf<(PlaceRead) -> Unit>() }
     val asking = remember { mutableStateOf<PhoneSenses.Ask?>(null) }
     val askPlace = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
-        val done = placeWaits.done ?: return@rememberLauncherForActivityResult
-        placeWaits.done = null
+        val all = placeWaits.toList()
+        placeWaits.clear()
+        val done = { place: PlaceRead -> all.forEach { it(place) } }
         if (granted[Manifest.permission.ACCESS_FINE_LOCATION] == true) readPlace(context, done) else done(PlaceRead.Missing(NoPlace.PERMISSION_REFUSED))
     }
     return remember {
@@ -118,9 +116,9 @@ fun rememberPhoneSenses(): PhoneSenses {
             place = PlaceReader { done ->
                 if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
                     readPlace(context, done)
-                } else if (placeWaits.done == null) {
-                    placeWaits.done = done
-                    askPlace.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+                } else {
+                    placeWaits += done
+                    if (placeWaits.size == 1) askPlace.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
                 }
             },
             // A second ask while the camera is open is the same tap twice: the camera already answers the first.

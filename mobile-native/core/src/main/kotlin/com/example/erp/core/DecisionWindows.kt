@@ -15,6 +15,8 @@ class DecisionWindows private constructor(
     private val documents: Map<String, String>,
     private val byDocument: String?,
     private val mayPay: Set<String>,
+    /** `signal_seconds`: how long after the signature the server takes a decision that names no document (core `SignedDecision` SD20). */
+    val signalSeconds: Int = SIGNAL_SECONDS,
 ) {
     /** The fewest hours of any kind; 0 without a table. */
     val strictest: Int = hours.values.minOrNull() ?: 0
@@ -39,6 +41,9 @@ class DecisionWindows private constructor(
 
         private const val MOST_HOURS = 72
 
+        /** The server's default (`decision_signature_seconds`, 30 to 600), when its answer names none. */
+        const val SIGNAL_SECONDS = 120
+
         /** `decision_windows` of the start answer; anything not as API.md says gives [NONE] (never a guess). */
         fun parse(value: Any?): DecisionWindows {
             val map = value as? Map<*, *> ?: return NONE
@@ -52,7 +57,7 @@ class DecisionWindows private constructor(
                 else -> return NONE
             }
             if (hours.isEmpty()) return NONE
-            return DecisionWindows(hours, methods, documents, byDocument, mayPay.toSet())
+            return DecisionWindows(hours, methods, documents, byDocument, mayPay.toSet(), whole(map["signal_seconds"])?.takeIf { it in 30..600 } ?: SIGNAL_SECONDS)
         }
 
         private fun whole(value: Any?): Int? = when (value) {

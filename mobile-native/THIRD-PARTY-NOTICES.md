@@ -112977,6 +112977,7 @@ SOFTWARE.
 From docs/open-source.json. Apache-2.0 texts: section 6. CC BY 4.0: https://creativecommons.org/licenses/by/4.0/. MIT (the ICT Face Model): its licence follows the list.
 
 - Face Landmarker model (MediaPipe, Google): Apache-2.0; `face_landmarker.task`, also in the regular app.
+- The spoken sentences of one's own check-in (`check_in_*.ogg`), in the regular app: made with Kokoro-82M's voice Heart and misaki's word sounds, both Apache-2.0 (below); neither the model nor the word lists are in the regular app.
 - AuraFace v1: Apache-2.0; https://huggingface.co/fal/AuraFace-v1
 - MiniFASNet ONNX weights (face-anti-spoofing): Apache-2.0; https://github.com/yakhyo/face-anti-spoofing
 - ControlFace10K: CC BY 4.0; https://huggingface.co/datasets/HuMInGameLab/ControlFace10K; credit: ControlFace10K by HuMInGameLab (synthetic faces, CC BY 4.0); converted to AuraFace face numbers; no pictures

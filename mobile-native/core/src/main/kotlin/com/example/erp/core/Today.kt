@@ -257,7 +257,7 @@ object Today {
             val state = when {
                 counts.sent < counts.total -> TeamState.NOT_SENT
                 s.workers.any { EntryState.of(it.state) == EntryState.REJECTED || EntryState.of(it.state) == EntryState.RETURNED } -> TeamState.SOME_REJECTED
-                s.workers.all { EntryState.of(it.state) == EntryState.APPROVED } -> TeamState.APPROVED
+                s.workers.all { EntryState.of(it.state) in setOf(EntryState.APPROVED, EntryState.CANCELLED) } -> TeamState.APPROVED
                 else -> TeamState.SENT
             }
             TeamDay(counts.marked, counts.total, state)

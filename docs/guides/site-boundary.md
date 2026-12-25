@@ -34,6 +34,8 @@
    file from the newest clear Sentinel-2 picture, open building outlines, the ground's relief, and roads, water and green
    areas from our own copy of OpenStreetMap (on the test site also Google's estimated building heights), and sends it to the
    server; in the monsoon the last clear map stays. Only the admin and the site's people can open it.
+   The app opens on the buildings' outlines, seen from above; tilted they are blocks (6 m high where the height is not
+   known), and corners are drawn on the flat view only. The picture is one tap away, and shown first at a site without buildings.
    **Privacy:** to build a site's map the map-maker sends that site's area (a box around it) to Earth Search (run
    on AWS) to find the pictures, and fetches the picture, relief and building tiles of the area from public storage on
    AWS S3 and Microsoft Azure. The roads come from our own copy: Protomaps (Cloudflare) sees only the large area the copy
@@ -64,11 +66,11 @@
 | A direction picked by hand only up to 15 m (a setting, 5–30 m), checked on the server too; the source (`compass`, `hand`) is kept and signed | owner's agent (P302 texts review) | 19 Dec 2026 | Eight directions are about ±22°: beyond 15 m the compass is needed |
 | A refused typed corner never throws the walk away: the server names the corners (`bad`), the app asks only for those again, in their places | owner's agent (P302 texts review) | 19 Dec 2026 | One changed limit must not cost the whole walk |
 | A zone may be drawn on the map by those who may walk the edge; the zone approver approves | MD, owner (yes on #225) | 19 Dec 2026 | Drawing is faster than walking a large site; the same people and approval as a walk |
-| A drawn zone counts only once confirmed on site (corner walk, or a check-in inside it by its drawer or the PM); per-site setting `drawn_needs_site_confirm`, default on | MD (recommendation adopted), owner | 19 Dec 2026 | A line drawn on a 10 m picture can be 20-40 m off; it must not decide pay before someone stood there |
+| A drawn zone counts only once confirmed on site (corner walk, or a check-in inside it by its drawer or the PM); per-site setting `drawn_needs_site_confirm`, default on | MD (recommendation adopted), owner | 19 Dec 2026 | A line drawn on a 10 m picture can be 10 to 20 m off; it must not decide pay before someone stood there. **Changed on 24 December 2026:** until then this said 20-40 m (owner, #225, 8032500598) |
 | A drawing is signed once by the phone key (context `unformat-drawn-zone-v1`) and kept once per request ID | agent | 19 Dec 2026 | Same proof as a walk; a resend after a lost answer makes no second zone |
 | A person who may approve zones gives one fingerprint for a new zone and its approval: the signed drawing or walk also names the zone, the reason and the time, under a first line of its own; too late, the zone waits | owner (#225) | 24 Dec 2026 | One touch instead of two, and nothing is approved that the person did not see and sign |
 | A confirming walk's new shape goes back to the approver unless the walker may approve it | agent | 19 Dec 2026 | The approver approves the shape that counts |
-| A drawn zone is at most 200,000 m² (20 hectares), an admin setting `drawn_max_area_m2`; walked zones keep `max_area_m2` | owner, MD (#225) | 22 Dec 2026 | A line 20-40 m off takes in much more on a large drawing |
+| A drawn zone is at most 200,000 m² (20 hectares), an admin setting `drawn_max_area_m2`; walked zones keep `max_area_m2` | owner, MD (#225) | 22 Dec 2026 | A line 10 to 20 m off takes in much more on a large drawing (until 24 December 2026: 20-40 m) |
 | When the check-in that confirmed a drawn zone is rejected, the zone goes back to "not confirmed on site" | owner, MD (#225) | 22 Dec 2026 | A rejected check-in no longer shows that someone stood there |
 | Site maps from free open data only (Sentinel-2, Copernicus DEM, Microsoft building outlines), no Google, no AI sharpening; private per site; uploaded with a token that opens nothing else | MD, owner | 19 Dec 2026 | Free, offline, our own; Google's terms forbid tracing; sharpening invents detail. **Changed on 24 December 2026:** "no Google" no longer holds for the test site's building heights (next lines) |
 | Site maps also have roads, water and green areas from OpenStreetMap, read from our own regional copy of the Protomaps file, never from Protomaps' servers on each run | owner, MD (#225, 8029228636) | 24 Dec 2026 | A 10 m picture is a blur when drawing |

@@ -171,7 +171,7 @@ internal object Speed {
         val waiting = ask(ASK_MS) { startNow(me.who, e, record); batch() }.orEmpty()
         // While the reports pause (a server in trouble, no signal) this waits too; its own pause never holds a report back.
         if (waiting.isEmpty() || PhoneReports.rests(context, System.currentTimeMillis())) return
-        PhoneReports.send(context, me, e, files = waiting, pause = File(PhoneReports.speedDir(context), PAUSE), turn = this)
+        PhoneReports.send(context, me, e, { waiting }, File(PhoneReports.speedDir(context), PAUSE), this)
     }
 
     private const val ASK_MS = 20_000L

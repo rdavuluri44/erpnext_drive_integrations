@@ -47,7 +47,7 @@ import java.time.LocalDateTime
 @Composable
 fun InboxPreviewScreen(
     sign: (String, (Boolean, String?) -> Unit) -> Unit, given: LocalDateTime? = null, jump: InboxJump? = null, onJumped: () -> Unit = {},
-    standIn: DelegationStandIn = remember { DelegationStandIn() }, remind: () -> Unit = {}, onCount: (Int) -> Unit = {}, remindHours: Int = AppSettings.DEFAULTS.remindHours,
+    standIn: DelegationStandIn = remember { DelegationStandIn() }, remind: () -> Boolean = { false }, onCount: (Int) -> Unit = {}, remindHours: Int = AppSettings.DEFAULTS.remindHours,
 ) {
     // One clock for the stand-in's data and its lines: read once (a default of LocalDateTime.now() was read again at
     // every recomposition, so the lines and the data they describe could disagree).

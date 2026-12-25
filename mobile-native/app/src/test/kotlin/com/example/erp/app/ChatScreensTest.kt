@@ -441,11 +441,15 @@ class ChatScreensTest {
         tap("Make the task with your fingerprint")
         shown("Choose who does it.")
         assertEquals(emptyList<String>(), signed)
-        // The due date never goes before today.
-        repeat(9) { tap("1 day earlier") }
-        shown(Format.date(now.toLocalDate()))
-        tap("1 day later")
-        shown(Format.date(now.toLocalDate().plusDays(1)))
+        // The due date never goes before today (P314: an earlier day cannot be tapped in the calendar).
+        val today = now.toLocalDate()
+        compose.openCalendar()
+        compose.assertBlocked(today.minusDays(1), today, today)
+        compose.closeCalendar()
+        tap(com.example.erp.core.DayWords.TODAY)
+        shown(com.example.erp.core.DayWords.dayLine(today, today))
+        tap(com.example.erp.core.DayWords.TOMORROW)
+        shown(com.example.erp.core.DayWords.dayLine(today.plusDays(1), today))
         tap("Engineer, A. Example")
         // No fingerprint: nothing is made, and the page stays.
         fingerprintMatches = false
@@ -476,12 +480,14 @@ class ChatScreensTest {
         showScreen(mutableListOf(), mutableListOf(TaskResult.NoConnection, TaskResult.Saved(null, "Made.")), calls)
         tapFirst("Make a task")
         tap("Site supervisor, K. Example")
-        tap("1 day later")
+        // The date it starts with: 7 days ahead (P310, tasks_soon_days).
+        shown(com.example.erp.core.DayWords.dayLine(now.toLocalDate().plusDays(7), now.toLocalDate()))
+        tap(com.example.erp.core.DayWords.TOMORROW)
         tap("Make the task with your fingerprint")
         shown("may already have been made")
         // Locked: who and when are shown, not chosen.
         assertEquals(0, nodes("Engineer, A. Example"))
-        assertEquals(0, nodes("1 day later"))
+        assertEquals(0, nodes(com.example.erp.core.DayWords.PICK_A_DAY))
         assertEquals(0, nodes("Make the task with your fingerprint"))
         shown("Site supervisor")
         // Back to the conversation, and away from Chat altogether: still the same locked task.
@@ -495,7 +501,7 @@ class ChatScreensTest {
         shown("may already have been made")
         tap("Try again with your fingerprint")
         assertEquals(listOf(calls[0], calls[0]), calls)
-        assertTrue(calls[0].endsWith("supervisor@example.com ${now.toLocalDate().plusDays(8)}"))
+        assertTrue(calls[0].endsWith("supervisor@example.com ${now.toLocalDate().plusDays(1)}"))
     }
 
     @Test

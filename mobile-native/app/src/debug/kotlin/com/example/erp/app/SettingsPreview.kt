@@ -2,6 +2,7 @@ package com.example.erp.app
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -86,4 +87,15 @@ private fun SettingRow(setting: Setting<*>, settings: AppSettings, onChange: (Ap
             }
         }
     }
+}
+
+/** A number, moved with large plus and minus buttons that work with gloves (P314: dates have their own calendar now). */
+@Composable
+private fun Stepper(label: String, value: String, less: String, more: String, onLess: () -> Unit, onMore: () -> Unit) {
+    Text(label, style = MaterialTheme.typography.bodyMedium, color = Look.Muted)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlineButton(less, onLess, Modifier.weight(1f))
+        OutlineButton(more, onMore, Modifier.weight(1f))
+    }
+    Text(value, style = MaterialTheme.typography.titleMedium, color = Look.Ink)
 }

@@ -208,8 +208,9 @@ The module README has the full signatures and what each answers.
 Two settings are lists, each with a default and a checked form: `working_days` (default Mon,Tue,Wed,Thu,Fri,Sat;
 one or more days of the week) and `sensitive_words` (default: salary, payslip, pay slip, bank account, account
 number, ifsc, aadhaar, pan number, pan card, passport, password, otp; 1 to 200 entries of 2 to 40 characters;
-empty means the default, so the list cannot be emptied). Every setting is the admin's (System Manager) and every
-change is kept in the versions.
+empty means the default, so the list cannot be emptied). A number that was never saved counts as its default, a saved 0
+as 0; only when the saved working hours end at 9 or before and no start was saved, they count from midnight. Every
+setting is the admin's (System Manager) and every change is kept in the versions.
 
 The admin's lists are settings too: Outside Chat Room (departments with an outside room, the front desk, the name
 the outsider sees), Outside Chat Member, Outside Chat Route. Default: none.

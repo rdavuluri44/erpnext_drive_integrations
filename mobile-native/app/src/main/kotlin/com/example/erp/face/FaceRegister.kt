@@ -15,6 +15,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedButton
@@ -33,7 +34,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -53,6 +53,9 @@ import com.example.erp.core.FacePicks
 import com.example.erp.core.FaceRegistration
 import com.example.erp.core.WorkerFace
 import com.example.erp.app.TopBar
+import com.example.erp.app.Look
+import com.example.erp.app.Status
+import com.example.erp.app.StatusKind
 
 /**
  * Registering the faces of the people on the employee list (plan of 1 Dec 2026): the face trial's registration, its
@@ -78,11 +81,11 @@ fun FaceRegister(
     val people = remember(list, me) { list.filter { me == null || Rules.key(it.employee) != Rules.key(me) } }
     val context = LocalContext.current
     if (!remember { FaceKit.available(context) }) {
-        Column(Modifier.fillMaxSize().background(Color.White).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Column(Modifier.fillMaxSize().background(Look.Ground).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             BackHandler { onBack() }
             TopBar(onBack = onBack)
-            Text(title, fontSize = 30.sp, fontWeight = FontWeight.Bold, color = Color.Black)
-            Text(FaceKit.NOT_HERE, fontSize = 16.sp, color = RED)
+            Text(title, fontSize = 30.sp, fontWeight = FontWeight.Bold, color = Look.Ink)
+            Text(FaceKit.NOT_HERE, fontSize = 16.sp, color = Look.Bad)
         }
         return
     }
@@ -93,11 +96,11 @@ fun FaceRegister(
     }
     // A real build registers through the server only (P155).
     if (!com.example.erp.app.BuildConfig.DEBUG) {
-        Column(Modifier.fillMaxSize().background(Color.White).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Column(Modifier.fillMaxSize().background(Look.Ground).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             BackHandler { onBack() }
             TopBar(onBack = onBack)
-            Text(title, fontSize = 30.sp, fontWeight = FontWeight.Bold, color = Color.Black)
-            Text(FaceRegistration.NEEDS_SERVER, fontSize = 16.sp, color = RED)
+            Text(title, fontSize = 30.sp, fontWeight = FontWeight.Bold, color = Look.Ink)
+            Text(FaceRegistration.NEEDS_SERVER, fontSize = 16.sp, color = Look.Bad)
         }
         return
     }
@@ -142,10 +145,10 @@ fun FaceRegister(
         AppDialog(onDismissRequest = { s.cancel(); session = null }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false, securePolicy = SecureFlagPolicy.SecureOn)) {
             key(s) {
                 FaceCapture(s, front, onClose = { s.cancel(); session = null }, onAgain = { s.cancel(); start(s.label) }, failed = {}, card = { r ->
-                    Text(if (r.ok) "✓" else "✗", fontSize = 64.sp, color = if (r.ok) GREEN else RED)
-                    Text(named(r.title), fontSize = 28.sp, fontWeight = FontWeight.Bold, color = if (r.ok) GREEN else RED)
-                    for (line in r.lines) Text(named(line), fontSize = 17.sp, color = Color.Black)
-                    Text("TEST: registered on this phone only; wiped before production.", fontSize = 15.sp, color = Color.DarkGray)
+                    Text(if (r.ok) "✓" else "✗", fontSize = 64.sp, color = if (r.ok) Look.Ok else Look.Bad)
+                    Text(named(r.title), fontSize = 28.sp, fontWeight = FontWeight.Bold, color = if (r.ok) Look.Ok else Look.Bad)
+                    for (line in r.lines) Text(named(line), fontSize = 17.sp, color = Look.Ink)
+                    Text("TEST: registered on this phone only; wiped before production.", fontSize = 15.sp, color = Look.Muted)
                     Button(onClick = { s.cancel(); start(s.label) }, modifier = Modifier.fillMaxWidth().height(56.dp)) { Text("Again", fontSize = 18.sp) }
                     OutlinedButton(onClick = { s.cancel(); session = null }, modifier = Modifier.fillMaxWidth().height(56.dp)) { Text("Done", fontSize = 18.sp) }
                 })
@@ -153,41 +156,41 @@ fun FaceRegister(
         }
     }
 
-    Column(Modifier.fillMaxSize().background(Color.White).verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    Column(Modifier.fillMaxSize().background(Look.Ground).verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         BackHandler { onBack() }
         TopBar(onBack = onBack)
-        Text(title, fontSize = 30.sp, fontWeight = FontWeight.Bold, color = Color.Black)
-        Text("TEST: faces are registered on this phone only, locked with its key, and wiped before production. Registration through the company system needs signal.", fontSize = 15.sp, color = Color.DarkGray)
-        Text(state, fontSize = 16.sp, color = if (state.startsWith("Self-check passed")) GREEN else RED)
+        Text(title, fontSize = 30.sp, fontWeight = FontWeight.Bold, color = Look.Ink)
+        Text("TEST: faces are registered on this phone only, locked with its key, and wiped before production. Registration through the company system needs signal.", fontSize = 15.sp, color = Look.Muted)
+        Text(state, fontSize = 16.sp, color = if (state.startsWith("Self-check passed")) Look.Ok else Look.Bad)
         broken?.let {
-            Text("⚠ $it", fontSize = 16.sp, color = RED, fontWeight = FontWeight.Bold)
+            Text("⚠ $it", fontSize = 16.sp, color = Look.Bad, fontWeight = FontWeight.Bold)
             // The only way out of a damaged face store, as in the trial: every face on this phone is deleted. Test
             // builds only (the owner, #225, 1 Dec): a real build never deletes faces at will.
             if (!com.example.erp.app.BuildConfig.DEBUG) Unit
-            else if (!confirmClear) TextButton(onClick = { confirmClear = true }) { Text("Delete all face data on this phone", fontSize = 16.sp, color = RED) }
+            else if (!confirmClear) TextButton(onClick = { confirmClear = true }) { Text("Delete all face data on this phone", fontSize = 16.sp, color = Look.Bad) }
             else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Delete every face on this phone?", fontSize = 16.sp, color = Color.Black)
-                TextButton(onClick = { store.clear(); confirmClear = false }) { Text("Yes, delete", color = RED) }
+                Text("Delete every face on this phone?", fontSize = 16.sp, color = Look.Ink)
+                TextButton(onClick = { store.clear(); confirmClear = false }) { Text("Yes, delete", color = Look.Bad) }
                 TextButton(onClick = { confirmClear = false }) { Text("No") }
             }
         }
         if (offline || !online) {
             // The MD's words for the popup (plan of 30 Nov, section 9).
-            Text("Registration needs a connection. Most sites have none: go where there is signal, or use a mobile hotspot, then tap Check again.", fontSize = 16.sp, color = RED)
+            Text("Registration needs a connection. Most sites have none: go where there is signal, or use a mobile hotspot, then tap Check again.", fontSize = 16.sp, color = Look.Bad)
         }
-        blockedWhy?.let { Text(it, fontSize = 16.sp, color = RED) }
-        if (noMaker || me.isNullOrBlank()) Text("Nobody can be registered from this phone: your sign-in has no employee record. Ask HR.", fontSize = 16.sp, color = RED)
-        Text("Camera", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.Black)
+        blockedWhy?.let { Text(it, fontSize = 16.sp, color = Look.Bad) }
+        if (noMaker || me.isNullOrBlank()) Text("Nobody can be registered from this phone: your sign-in has no employee record. Ask HR.", fontSize = 16.sp, color = Look.Bad)
+        Text("Camera", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Look.Ink)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(selected = !front, onClick = { front = false }, label = { Text("Back", fontSize = 16.sp) })
             FilterChip(selected = front, onClick = { front = true }, label = { Text("Front (selfie)", fontSize = 16.sp) })
         }
         if (pending.isNotEmpty()) {
             HorizontalDivider()
-            Text("Waiting for the PM", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.Black)
-            Text("TEST: the project manager approves here until the PM's screens exist.", fontSize = 15.sp, color = Color.DarkGray)
+            Text("Waiting for the PM", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Look.Ink)
+            Text("TEST: the project manager approves here until the PM's screens exist.", fontSize = 15.sp, color = Look.Muted)
         }
-        for (r in pending) Card(Modifier.fillMaxWidth()) {
+        for (r in pending) Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Look.Surface, contentColor = Look.Ink), border = androidx.compose.foundation.BorderStroke(Look.LineWidth, Look.Line)) {
             val problem = broken ?: Rules.approvalProblem(r, stored, removedMarks, pending, failures, System.currentTimeMillis())
             var answer by remember(r) { mutableStateOf<String?>(null) }
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -196,12 +199,12 @@ fun FaceRegister(
                     Text(
                         if (s >= MATCH_AURA) "✓ Matches ${name(r.label)}'s current face: %.3f".format(s)
                         else "⚠ Does not fully match ${name(r.label)}'s current face (%.3f): check the person in person before approving".format(s),
-                        fontSize = 15.sp, color = if (s >= MATCH_AURA) GREEN else RED,
+                        fontSize = 15.sp, color = if (s >= MATCH_AURA) Look.Ok else Look.Bad,
                     )
                 }
                 r.failScore?.let { Text("Matches the ${r.fails} failed checks recorded for ${name(r.label)} (lowest %.3f)".format(it), fontSize = 15.sp) }
-                r.lookAlike?.let { Text("⚠ Close to ${name(it)}'s face (%.3f): see both people in person and check their identity documents before approving".format(r.lookAlikeScore ?: 0.0), fontSize = 15.sp, color = RED) }
-                (problem ?: answer)?.let { Text("✗ Cannot be approved: ${named(it)}", fontSize = 15.sp, color = RED, fontWeight = FontWeight.Bold) }
+                r.lookAlike?.let { Text("⚠ Close to ${name(it)}'s face (%.3f): see both people in person and check their identity documents before approving".format(r.lookAlikeScore ?: 0.0), fontSize = 15.sp, color = Look.Bad) }
+                (problem ?: answer)?.let { Text("✗ Cannot be approved: ${named(it)}", fontSize = 15.sp, color = Look.Bad, fontWeight = FontWeight.Bold) }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     // Never one's own registration (P155): the person who registered it does not see the button.
                     // Only the worker's site PM confirms (the owner, p155/roles-and-switch), in the Inbox once it exists; the
@@ -224,14 +227,14 @@ fun FaceRegister(
                 Rules.mixed(record) -> "⚠ these registrations are not one face: HR or the admin look into it"
                 else -> "registered since ${clock(record.made)}" + failedNote(p.employee, failures, now)
             }
-            Text("$shown · $what", fontSize = 17.sp, color = if (record != null && (record.aura.isEmpty() || Rules.mixed(record))) RED else Color.Black)
+            Text("$shown · $what", fontSize = 17.sp, color = if (record != null && (record.aura.isEmpty() || Rules.mixed(record))) Look.Bad else Look.Ink)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (record == null) Button(onClick = { start(p.employee) }, enabled = ready && !waiting) { Text("Register", fontSize = 16.sp) }
                 else {
                     Rules.reregisterHint(p.employee, failures, now)?.let { hint ->
                         val open = Rules.reregistrationOpen(Rules.recentFailures(p.employee, failures, now))
                         OutlinedButton(onClick = { start(p.employee) }, enabled = open && ready) { Text("Re-register", fontSize = 15.sp) }
-                        Text(hint, fontSize = 15.sp, color = if (open) GREEN else Color.DarkGray)
+                        Text(hint, fontSize = 15.sp, color = if (open) Look.Ok else Look.Muted)
                     }
                     // Nobody removes a face by hand (P159): it goes when the worker leaves.
                 }
@@ -246,7 +249,7 @@ fun FaceRegister(
             }
             HorizontalDivider()
         }
-        if (people.isEmpty()) Text("Nobody is on the list to register.", fontSize = 16.sp, color = Color.Black)
+        if (people.isEmpty()) Text("Nobody is on the list to register.", fontSize = 16.sp, color = Look.Ink)
     }
 }
 
@@ -343,40 +346,42 @@ internal fun ServerFaceRegister(
         }
     }
 
-    Column(Modifier.fillMaxSize().background(Color.White).verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    Column(Modifier.fillMaxSize().background(Look.Ground).verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         BackHandler { onBack() }
         TopBar(onBack = onBack)
-        Text("Faces of the team", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = Color.Black)
-        if (broken != null) Text(if (com.example.erp.app.BuildConfig.DEBUG) "⚠ $broken" else "Sign out and sign in again; this deletes the face data on this phone.", fontSize = 16.sp, color = RED)
-        else if (status != null) Text(status, fontSize = 16.sp, color = RED)
-        if (!online) Text(FaceRegistration.NEEDS_SERVER, fontSize = 16.sp, color = RED)
+        Text("Faces of the team", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = Look.Ink)
+        if (broken != null) Text(if (com.example.erp.app.BuildConfig.DEBUG) "⚠ $broken" else "Sign out and sign in again; this deletes the face data on this phone.", fontSize = 16.sp, color = Look.Bad)
+        else if (status != null) Text(status, fontSize = 16.sp, color = Look.Bad)
+        if (!online) Text(FaceRegistration.NEEDS_SERVER, fontSize = 16.sp, color = Look.Bad)
         // b42: the agreement and the workers are read again by itself after no connection or a server failure, with
         // "Try again" once the automatic tries slowed down; a refusal keeps its "Try again" and is never read again by
         // itself (each read of a withdrawn face part withdraws it again).
         com.example.erp.app.AutoRecover(agreementFailed && agreementRetry) { loadAgreement() }
         com.example.erp.app.AutoRecover(peopleFailed && peopleRetry) { loadPeople() }
         if (agreementFailed) {
-            Text(FaceRegistration.NO_AGREEMENT, fontSize = 16.sp, color = RED)
+            Text(FaceRegistration.NO_AGREEMENT, fontSize = 16.sp, color = Look.Bad)
             if (!agreementRetry || com.example.erp.app.Recover.slow) OutlinedButton(onClick = { loadAgreement() }, modifier = Modifier.height(56.dp)) { Text("Try again", fontSize = 16.sp) }
         }
         val list = people
         when {
             // R13: an older server's retired `face_off`: its sentence, and no "Try again" (it would change nothing).
-            faceOff -> Text(FaceRegistration.FACE_OFF, fontSize = 16.sp, color = RED)
+            faceOff -> Text(FaceRegistration.FACE_OFF, fontSize = 16.sp, color = Look.Bad)
             peopleFailed -> {
-                Text("The workers could not be loaded. " + FaceRegistration.NEEDS_SERVER, fontSize = 16.sp, color = RED)
+                Text("The workers could not be loaded. " + FaceRegistration.NEEDS_SERVER, fontSize = 16.sp, color = Look.Bad)
                 if (!peopleRetry || com.example.erp.app.Recover.slow) OutlinedButton(onClick = { loadPeople() }, modifier = Modifier.height(56.dp)) { Text("Try again", fontSize = 16.sp) }
 
             }
-            list == null -> Text("Reading the workers.", fontSize = 16.sp, color = Color.Black)
-            list.isEmpty() -> Text("Nobody is on the list to register.", fontSize = 16.sp, color = Color.Black)
+            list == null -> Text("Reading the workers.", fontSize = 16.sp, color = Look.Ink)
+            list.isEmpty() -> Text("Nobody is on the list to register.", fontSize = 16.sp, color = Look.Ink)
         }
         for (p in list.orEmpty().takeIf { !faceOff }.orEmpty()) {
             val shown = p.name ?: p.employee
             // P159: what happened to the face too (replaced, or removed because the worker left), date only.
             val what = FaceRegistration.stateWords(p)
             HorizontalDivider()
-            Text("$shown · $what", fontSize = 17.sp, color = Color.Black)
+            // Status = mark + words (audit G): registered, waiting, or not (removed included).
+            val kind = when (p.face) { WorkerFace.REGISTERED -> StatusKind.OK; WorkerFace.WAITING_FOR_PM -> StatusKind.WAIT; else -> StatusKind.NONE }
+            Status(kind, "$shown · $what", style = androidx.compose.material3.MaterialTheme.typography.bodyLarge.copy(fontSize = 17.sp))
             val blocked = FaceRegistration.blocked(me, p.employee, deletedBefore = false, hrOrAdmin = hrOrAdmin)
             val canSave = online && !busy && status == null && broken == null
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -391,23 +396,23 @@ internal fun ServerFaceRegister(
                     send(left.method, p.employee, left.args) { if (left.method == FaceRegistration.ENROL) clearConsent() else asking = null }
                 }, enabled = online && !busy, modifier = Modifier.height(56.dp)) { Text("Send again", fontSize = 16.sp) }
             }
-            (said[p.employee] ?: blocked)?.let { Text(it, fontSize = 15.sp, color = Color.DarkGray) }
+            (said[p.employee] ?: blocked)?.let { Text(it, fontSize = 15.sp, color = Look.Muted) }
             if (consentFor == p.employee) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 val a = agreement
-                Text("Registering $shown", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.Black)
+                Text("Registering $shown", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Look.Ink)
                 when {
-                    a == null -> Text(FaceRegistration.NO_AGREEMENT, fontSize = 16.sp, color = RED)
-                    a.text.isEmpty() -> Text(FaceRegistration.NO_AGREEMENT_TEXT, fontSize = 16.sp, color = RED)
+                    a == null -> Text(FaceRegistration.NO_AGREEMENT, fontSize = 16.sp, color = Look.Bad)
+                    a.text.isEmpty() -> Text(FaceRegistration.NO_AGREEMENT_TEXT, fontSize = 16.sp, color = Look.Bad)
                     else -> {
-                        Text("The face agreement (version ${a.version})", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.Black)
-                        Text(a.text, fontSize = 16.sp, color = Color.Black)
+                        Text("The face agreement (version ${a.version})", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Look.Ink)
+                        Text(a.text, fontSize = 16.sp, color = Look.Ink)
                         Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
                             Checkbox(checked = accepted, onCheckedChange = { accepted = it })
-                            Text(FaceRegistration.ACCEPTED_TICK, fontSize = 16.sp, color = Color.Black)
+                            Text(FaceRegistration.ACCEPTED_TICK, fontSize = 16.sp, color = Look.Ink)
                         }
                         Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
                             Checkbox(checked = idChecked, onCheckedChange = { idChecked = it })
-                            Text(FaceRegistration.ID_TICK, fontSize = 16.sp, color = Color.Black)
+                            Text(FaceRegistration.ID_TICK, fontSize = 16.sp, color = Look.Ink)
                         }
                         Button(onClick = { register(p) }, enabled = canSave && accepted && idChecked, modifier = Modifier.fillMaxWidth().height(56.dp)) { Text("Take the face of $shown", fontSize = 18.sp) }
                     }
@@ -445,9 +450,9 @@ private fun ServerRegistration(online: Boolean, onBack: () -> Unit, me: String?,
         AppDialog(onDismissRequest = { close(null) }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false, securePolicy = SecureFlagPolicy.SecureOn)) {
             key(s) {
                 FaceCapture(s, false, onClose = { close(null) }, onAgain = { s.cancel(); open(label) }, failed = {}, card = { r ->
-                    Text(if (r.ok) "✓" else "✗", fontSize = 64.sp, color = if (r.ok) GREEN else RED)
-                    Text(r.title, fontSize = 28.sp, fontWeight = FontWeight.Bold, color = if (r.ok) GREEN else RED)
-                    for (line in r.lines) Text(line, fontSize = 17.sp, color = Color.Black)
+                    Text(if (r.ok) "✓" else "✗", fontSize = 64.sp, color = if (r.ok) Look.Ok else Look.Bad)
+                    Text(r.title, fontSize = 28.sp, fontWeight = FontWeight.Bold, color = if (r.ok) Look.Ok else Look.Bad)
+                    for (line in r.lines) Text(line, fontSize = 17.sp, color = Look.Ink)
                     if (r.ok) Button(onClick = { close(EnrolCapture(s.enrolShots, s.liveActions, s.live == true)) }, modifier = Modifier.fillMaxWidth().height(56.dp)) { Text("Send the photos", fontSize = 18.sp) }
                     OutlinedButton(onClick = { s.cancel(); open(label) }, modifier = Modifier.fillMaxWidth().height(56.dp)) { Text("Again", fontSize = 18.sp) }
                     OutlinedButton(onClick = { close(null) }, modifier = Modifier.fillMaxWidth().height(56.dp)) { Text("Back", fontSize = 18.sp) }

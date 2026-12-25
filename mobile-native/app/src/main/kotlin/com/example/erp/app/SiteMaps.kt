@@ -14,8 +14,11 @@ import org.json.JSONObject
 
 /** One site's map as the page gets it (b144, F17). */
 sealed interface SiteMapGot {
-    /** [file]: a plain copy for the map engine while the page is open; [fromCopy]: the kept one (no signal). */
-    data class Ready(val file: File, val map: DrawnFence.SiteMap, val fromCopy: Boolean) : SiteMapGot
+    /**
+     * [file]: a plain copy for the map engine while the page is open; [fromCopy]: the kept one (no signal); [shapes]: what
+     * the file carries to draw beside its picture (null: the picture only).
+     */
+    data class Ready(val file: File, val map: DrawnFence.SiteMap, val fromCopy: Boolean, val shapes: SiteShapes? = null) : SiteMapGot
 
     /** The server has no map for this site yet (or no longer). */
     data object NotReady : SiteMapGot
@@ -140,10 +143,11 @@ class ServerSiteMaps(
         val sealed = mapFile(site).takeIf { it.exists() }?.readBytes() ?: return SiteMapGot.NoAnswer
         val bytes = withKey { Seal.open(it, "$DIR/${id(site)}.map", sealed) ?: ByteArray(0) } ?: return SiteMapGot.Failed(LOCKED)
         if (bytes.isEmpty()) return SiteMapGot.NoAnswer.also { remove(site) }
+        val shapes = SiteShapes.read(bytes)
         val file = File(open, UUID.randomUUID().toString() + ".pmtiles")
         unlessWiped(began) { open.mkdirs() } ?: return SiteMapGot.NoAnswer
         if (!place(began, file to bytes)) return SiteMapGot.NoAnswer
-        return SiteMapGot.Ready(file, map, fromCopy)
+        return SiteMapGot.Ready(file, map, fromCopy, shapes)
     }
 
     private fun keptInfo(site: String): DrawnFence.SiteMap? {

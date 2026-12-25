@@ -22,6 +22,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.example.erp.core.AppSettings
+import com.example.erp.core.DayWords
 import com.example.erp.core.Format
 import com.example.erp.core.HrFacts
 import com.example.erp.core.Inbox
@@ -188,7 +189,7 @@ fun HrScreen(facts: HrFacts, today: LocalDate, actions: HrActions, onLeave: () -
         val asked = MyHr.count(form, type, facts.holidays.orEmpty().map { it.date }.toSet())
         val sent = form
         trouble = null
-        signed("Ask for ${MyHr.days(asked)} of ${Inbox.short(type.name)}: ${MyHr.span(sent.from!!, sent.to!!)}") {
+        signed("Ask for ${MyHr.days(asked)} of ${Inbox.short(type.name)}: ${MyHr.span(sent.from!!, sent.to!!, MyHr.halfDayOf(sent).takeIf { sent.halfDay })}") {
             run {
                 sending = true
                 gap.mark()
@@ -361,13 +362,17 @@ internal fun LeaveFormView(facts: HrFacts, today: LocalDate, form: LeaveForm, tr
     }
     val from = form.from ?: today
     val to = form.to ?: today
-    Stepper("First day", Format.date(from), "First day earlier", "First day later", { onForm(form.copy(from = from.minusDays(1))) }, { onForm(form.copy(from = from.plusDays(1))) })
-    Stepper("Last day", Format.date(to), "Last day earlier", "Last day later", { onForm(form.copy(to = to.minusDays(1))) }, { onForm(form.copy(to = to.plusDays(1))) })
+    val holidays = facts.holidays.orEmpty()
+    // P314: days before today are blocked only while `pastAllowed` is off (the server does not say so yet: then it refuses such a day itself); holidays and own requests are named under the calendar.
+    val notes = holidays.map { DayNote(it.date, it.date, DayWords.holiday(it, today), NoteKind.HOLIDAY) } +
+        facts.requests.orEmpty().filter { it.employee == facts.me && (it.state == LeaveState.OPEN || it.state == LeaveState.APPROVED) }.map { DayNote(it.from, it.to, DayWords.asked(it, today), NoteKind.ASKED) }
+    DaysPick(
+        from, to, today, DayWords.dueChips(today).take(2), { facts.pastAllowed || !it.isBefore(today) }, DayWords.LEAVE_NOT_BEFORE_TODAY.takeUnless { facts.pastAllowed },
+        notes, { a, b -> onForm(form.copy(from = a, to = b)) }, "First day" to "Last day",
+        countFor = { a, b -> DayWords.leaveCount(form.copy(from = a, to = b), facts.types.orEmpty().firstOrNull { it.name == form.type }, holidays.map { it.date }.toSet(), today) },
+    )
     SwitchRow("Half day", "One of the days is half a day.", form.halfDay, { onForm(form.copy(halfDay = it, halfDayDate = if (it) from else null)) })
-    if (form.halfDay && from != to) {
-        val half = form.halfDayDate ?: from
-        Stepper("The half day", Format.date(half), "Half day earlier", "Half day later", { onForm(form.copy(halfDayDate = half.minusDays(1))) }, { onForm(form.copy(halfDayDate = half.plusDays(1))) })
-    }
+    if (form.halfDay && from != to) HalfDayPick(from, to, form.halfDayDate ?: from, today, { onForm(form.copy(halfDayDate = it)) })
     if (workFromHome) SwitchRow("Work from home", "Work from home on these days instead. Your leave approver decides it with the leave. Not for supervisors.", form.workFromHome, { onForm(form.copy(workFromHome = it)) })
     ReasonField(form.reason, { onForm(form.copy(reason = it.take(MyHr.MAX_REASON))) }, "Reason (optional)")
     val refusal = MyHr.refusal(form, facts, today)
@@ -449,6 +454,7 @@ internal fun CancelView(request: LeaveRequest, online: Boolean, trouble: String?
 
 @Composable
 private fun PayslipsView(facts: HrFacts, onBack: () -> Unit) = HrPage {
+    NoErrorPicture()
     TopBar(onBack = onBack)
     Text("Payslips", style = MaterialTheme.typography.headlineMedium, color = Look.Ink)
     // Shown amounts live only while this page is open.
@@ -463,7 +469,7 @@ private fun PayslipsView(facts: HrFacts, onBack: () -> Unit) = HrPage {
             Panel {
                 Text(month, style = MaterialTheme.typography.titleMedium)
                 when {
-                    pay == null -> Status(StatusKind.BAD, "The amount cannot be read on this phone.")
+                    pay == null -> Status(StatusKind.BAD, "The amount cannot be read on this phone.", report = true)
                     slip.id in shown -> {
                         Text("Net pay $pay", style = MaterialTheme.typography.titleMedium)
                         SmallAction("Hide", { shown = shown - slip.id }, says = "Hide the net pay for $month")

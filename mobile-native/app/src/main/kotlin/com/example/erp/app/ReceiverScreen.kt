@@ -344,7 +344,7 @@ fun ReceiverScreen(server: ServerReceiver, onLeave: () -> Unit, hears: Boolean =
                 when (val now = said) {
                     null -> Status(StatusKind.WAIT, "Checking in.")
                     else -> {
-                        Status(if (now.ok) StatusKind.OK else if (now.next == ReceiverNext.LATER || now.next == ReceiverNext.REGISTER) StatusKind.WAIT else StatusKind.BAD, now.words)
+                        Status(if (now.ok) StatusKind.OK else if (now.next == ReceiverNext.LATER || now.next == ReceiverNext.REGISTER) StatusKind.WAIT else StatusKind.BAD, now.words, report = true)
                         if (now.next == ReceiverNext.STOP || now.next == ReceiverNext.REREAD) OutlineButton("Check again", onClick = { said = null; version++ })
                     }
                 }

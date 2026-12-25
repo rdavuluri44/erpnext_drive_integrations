@@ -544,7 +544,7 @@ class AccessRequestsScreenTest {
                     Palettes.LIGHT, testBuild = false, emptyList(), phone, "Test Phone", "0.1.0", true, true, false, lux = 24f,
                     sessionsAdmin = who?.manager == true, accessRequests = if (Access.accessRequests(who)) server else null,
                 )
-                AppFrame(state, { _, done -> done(true, null) }, AlertActions({}, {}, {}, {}, {}, {}), {}, {}, {})
+                AppFrame(state, { _, done -> done(true, null) }, AlertActions({}, {}, {}, {}, { false }, {}), {}, {}, {})
             }
         }
         compose.onNode(hasText("More") and isSelectable()).performClick()
@@ -578,7 +578,7 @@ class AccessRequestsScreenTest {
                     Palettes.LIGHT, testBuild = false, emptyList(), phone, "Test Phone", "0.1.0", true, true, false, lux = 24f,
                     accessRequests = if (who != null) server else null, accessAlways = Access.accessRequests(who),
                 )
-                AppFrame(state, { what, done -> signed += what; done(true, null) }, AlertActions({}, {}, {}, {}, {}, {}), {}, {}, {})
+                AppFrame(state, { what, done -> signed += what; done(true, null) }, AlertActions({}, {}, {}, {}, { false }, {}), {}, {}, {})
             }
         }
         compose.onNode(hasText("More") and isSelectable()).performClick()

@@ -147,6 +147,17 @@ class WaitCheckTest {
         assertEquals("the tap opens Inbox", com.example.erp.core.Lead.INBOX.name, shadowOf(entry.contentIntent).savedIntent.getStringExtra(AlertCenter.OPEN_PLACE))
     }
 
+    /** P320: the check's ring is for no one thing: "Remind me" on an older page of one thing leaves it ringing. */
+    @Test
+    fun p320_theChecksRingIsNotStoppedByAnOlderThingsReminder() {
+        AlertCenter.receive(app, mapOf("v" to "2", "kind" to "approval", "mark" to mark(1)))
+        WaitCheck.runOnce(app)
+        assertEquals("2 waiting for you", shown()[ringing])
+        AlertCenter.remindLater(app, com.example.erp.core.Slot.DECIDE, asked = true, item = mark(1))
+        assertEquals("2 waiting for you", shown()[ringing])
+        assertEquals(setOf(mark(1)), AlertCenter.snoozed(app).keys)
+    }
+
     @Test
     fun countUnchanged_noNotification() {
         WaitCheck.runOnce(app)

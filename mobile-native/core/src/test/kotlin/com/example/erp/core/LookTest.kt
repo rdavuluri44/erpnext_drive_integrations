@@ -16,6 +16,36 @@ class PaletteTest {
         assertEquals(Contrast.ratio(0x0D3B2E, 0xFFFFFF), Contrast.ratio(0xFFFFFF, 0x0D3B2E), 0.0)
     }
 
+    /**
+     * P314: the month grid's own pairs. A chosen day (words on the accent), today's ring and a chosen day's fill on the
+     * card and inside a range, the range's days (words on the highlight, its lines on it), a struck-through day (muted).
+     */
+    @Test
+    fun calendarPairs() {
+        for (look in Palettes.all) {
+            val strong = if (look == Palettes.OUTDOOR) 10.0 else 7.0
+            assertTrue("${look.name}: a chosen day's number", Contrast.ratio(look.onAccent, look.accent) >= strong)
+            assertTrue("${look.name}: a chosen day on the card", Contrast.ratio(look.accent, look.surface) >= 3.0)
+            assertTrue("${look.name}: accent words (Today, the month title) on the card", Contrast.ratio(look.accent, look.surface) >= strong)
+            assertTrue("${look.name}: accent words in the summary block", Contrast.ratio(look.accent, look.soft) >= strong)
+            assertTrue("${look.name}: muted words in the summary block", Contrast.ratio(look.muted, look.soft) >= strong)
+            assertTrue("${look.name}: today's ring on the card", Contrast.ratio(look.accent, look.surface) >= 3.0)
+            assertTrue("${look.name}: today's ring inside a range", Contrast.ratio(look.accent, look.soft) >= 3.0)
+            assertTrue("${look.name}: a day inside a range", Contrast.ratio(look.text, look.soft) >= strong)
+            assertTrue("${look.name}: a range's lines", Contrast.ratio(look.line, look.soft) >= 3.0)
+            assertTrue("${look.name}: a day", Contrast.ratio(look.text, look.surface) >= strong)
+            assertTrue("${look.name}: a struck-through day and the weekday names", Contrast.ratio(look.muted, look.surface) >= strong)
+            assertTrue("${look.name}: a blocked day's number on its tile", Contrast.ratio(look.muted, look.track) >= strong)
+            assertTrue("${look.name}: a blocked day's dashed edge", Contrast.ratio(look.line, look.track) >= 3.0)
+            assertTrue("${look.name}: the month buttons' arrows", Contrast.ratio(look.text, look.track) >= strong)
+            assertTrue("${look.name}: a holiday mark on its badge", Contrast.ratio(look.warn, look.warnSoft) >= strong)
+            assertTrue("${look.name}: an earlier request's mark on its badge", Contrast.ratio(look.text, look.soft) >= strong)
+            assertTrue("${look.name}: the summary and month card edges on the sheet", Contrast.ratio(look.line, look.ground) >= 3.0)
+            assertTrue("${look.name}: the footer's top edge", Contrast.ratio(look.line, look.navSurface) >= 3.0)
+            assertTrue("${look.name}: the Outdoor rails and ring (black ink) on the highlight", look != Palettes.OUTDOOR || Contrast.ratio(look.text, look.soft) >= 3.0)
+        }
+    }
+
     /** Every text and status colour against every background it can sit on, in every look. */
     @Test
     fun everyLookIsReadable() {
@@ -95,7 +125,53 @@ class PaletteTest {
             assertTrue("${look.name}: the notice on the scrim", Contrast.ratio(look.surface, scrim) >= 3.0 || Contrast.ratio(look.line, scrim) >= 3.0)
             // An Inbox row's tile in the warning colours (what came back): the glyph on the tile.
             assertTrue("${look.name}: the warning glyph on its tile", Contrast.ratio(look.warn, look.warnSoft) >= strong)
+            // b132, the designer's Inbox and ring page (E1, E2, E4, H7). A pill's edge on its tint (3:1); its icon is its ink
+            // (tested above). The kind word and its icon in the accent on the page and on a card; the muted group heading.
+            for ((ink, tint) in listOf(look.ok to look.okSoft, look.warn to look.warnSoft, look.bad to look.badSoft, look.accent to look.soft)) {
+                assertTrue("${look.name}: a pill's edge on its tint", Contrast.ratio(ink, tint) >= 3.0)
+            }
+            assertTrue("${look.name}: the kind word on the page", Contrast.ratio(look.accent, look.ground) >= strong)
+            assertTrue("${look.name}: the muted heading on the page", Contrast.ratio(look.muted, look.ground) >= strong)
+            // The amount block: the figure ("Amount: X") on the highlight, its edge on the page.
+            assertTrue("${look.name}: the amount on its block", Contrast.ratio(look.text, look.soft) >= strong)
+            assertTrue("${look.name}: the amount block's edge", Contrast.ratio(look.line, look.ground) >= 3.0)
+            // The quiet "Remind me later" button: the ink as its words, the line as its edge, on the bar's surface.
+            assertTrue("${look.name}: the quiet button's words", Contrast.ratio(look.text, look.surface) >= strong)
+            assertTrue("${look.name}: the quiet button's edge", Contrast.ratio(look.line, look.surface) >= 3.0)
+            // B6: "Needed before you can decide." in muted ink under the tick row, on the bar's surface.
+            assertTrue("${look.name}: the tick row's second line", Contrast.ratio(look.muted, look.surface) >= strong)
+            // The ring page: the emblem and the confirmation pill (the chip colours) on both ends of the gradient; the
+            // outlined button's edge (the muted vault ink) and its words on the gradient; the page's rim.
+            for (vault in listOf(look.vaultTop, look.vaultBottom)) {
+                assertTrue("${look.name}: the ring page's emblem on the vault", Contrast.ratio(look.vaultChip, vault) >= 3.0 || Contrast.ratio(look.onVaultChip, vault) >= 3.0)
+                assertTrue("${look.name}: the ring page's outlined button edge", Contrast.ratio(look.onVaultMuted, vault) >= 3.0)
+                assertTrue("${look.name}: the ring page's words", Contrast.ratio(look.onVault, vault) >= strong)
+            }
         }
+    }
+
+    /**
+     * The face capture screen (audit G, 21 Dec): its grounds follow the camera, not the look, so each pair it draws shows
+     * in the day, night and Outdoor looks alike and is held to Outdoor's 10:1 (marks and lines to 3:1). The face screens
+     * around it (registration, the not-ready page, the result card) use the look's own pairs, tested above.
+     */
+    @Test
+    fun theCameraScreenIsReadableInEveryLook() {
+        val c = CameraLook
+        // The pairs do not depend on the look (they follow the camera), so one check covers day, night and Outdoor.
+        val strong = 10.0
+        // The rear camera's panel: the sentence, the step line, Cancel's words and edge, the time line.
+        assertTrue("camera words on the dark panel", Contrast.ratio(c.INK_ON_DARK, c.DARK_GROUND) >= strong)
+        assertTrue("camera step line on the dark panel", Contrast.ratio(c.MUTED_ON_DARK, c.DARK_GROUND) >= strong)
+        // The front camera's panel (white, on the light ground or the lamp).
+        assertTrue("camera words on the light panel", Contrast.ratio(c.INK_ON_LIGHT, c.LIGHT_PANEL) >= strong)
+        assertTrue("camera step line on the light panel", Contrast.ratio(c.MUTED_ON_LIGHT, c.LIGHT_PANEL) >= strong)
+        // The guide's hint mark above the round window, on each ground it can sit on.
+        assertTrue("hint mark on the dark ground", Contrast.ratio(c.HINT_ON_DARK, c.DARK_GROUND) >= 3.0)
+        assertTrue("hint mark on the light ground", Contrast.ratio(c.HINT_ON_LIGHT, c.LIGHT_GROUND) >= 3.0)
+        assertTrue("hint mark on the lamp", Contrast.ratio(c.HINT_ON_LIGHT, c.LIGHT_PANEL) >= 3.0)
+        // Android's DarkGray, used here before, fails Outdoor's 10:1 on white; a change back fails by name.
+        assertFalse(Contrast.ratio(0x444444, c.LIGHT_PANEL) >= 10.0)
     }
 
     /**
@@ -133,6 +209,89 @@ class PaletteTest {
                 Triple("the bar beside the chosen group", look.accent, look.soft),
                 Triple("the foot's line", look.line, look.surface),
             )) assertTrue("${look.name}: $what", Contrast.ratio(edge, ground) >= 3.0)
+        }
+    }
+
+    /**
+     * The fence map's drawn view: the fence, the problem line and the corners' accent stand off the plain ground and the
+     * blocks without help from their casing; a block's edge off both. The engine's light makes a roof up to 1.5 times
+     * lighter than its colour, so both ends are held.
+     */
+    @Test
+    fun theFenceStandsOffTheDrawnMap() {
+        fun mixed(top: Long, alpha: Double, under: Long, light: Double) = listOf(16, 8, 0).fold(0L) { all, shift ->
+            val lit = minOf(255.0, (top shr shift and 0xFF) * light)
+            all or ((lit * alpha + (under shr shift and 0xFF) * (1 - alpha)).toLong() shl shift)
+        }
+        for (look in Palettes.all) {
+            val map = MapLook.of(look)
+            for ((where, under) in listOf(
+                "the ground" to map.ground,
+                "a road" to map.road,
+                "water" to map.water,
+                "a green area" to map.green,
+            ) + map.shades.flatMap { listOf("block $it" to mixed(it, map.blockAlpha, map.ground, 1.0), "the lit roof of $it" to mixed(it, map.blockAlpha, map.ground, 1.5)) }) for ((what, ink) in listOf("the fence" to look.accent, "the problem line" to look.bad, "a block's edge" to map.blockEdge)) {
+                assertTrue("${look.name}: $what on $where", Contrast.ratio(ink, under) >= 3.0)
+            }
+            // A block's wall in the tilted view: the engine shades it down to 0.42 of the colour. There the line's casing carries
+            // it: at every shade either the line itself stands off the wall, or its casing does (and the line off its casing).
+            val casing = if (look == Palettes.DARK) look.ground else 0xFFFFFF
+            for (block in map.shades) for (shade in 42..100 step 2) for ((what, ink) in listOf("the fence" to look.accent, "the problem line" to look.bad)) {
+                val wall = mixed(block, map.blockAlpha, map.ground, shade / 100.0)
+                assertTrue(
+                    "${look.name}: $what on a wall at $shade%",
+                    Contrast.ratio(ink, wall) >= 3.0 || (Contrast.ratio(casing, wall) >= 3.0 && Contrast.ratio(ink, casing) >= 3.0),
+                )
+            }
+            // Two buildings wall to wall: three close shades, each step seen in the mix on the ground.
+            val steps = map.shades.map { mixed(it, map.blockAlpha, map.ground, 1.0) }
+            for ((one, next) in steps.zipWithNext()) assertTrue("${look.name}: the shades differ", Contrast.ratio(one, next) in 1.1..1.6)
+            // The phone's place: a dot and its ring, each on the same casing as the fence's line.
+            assertTrue("${look.name}: the phone's place on its casing", Contrast.ratio(map.here, casing) >= 3.0)
+            // The site's saved point: a pin in a round card, and dots on the casing.
+            assertTrue("${look.name}: the saved point's dots on their casing", Contrast.ratio(look.text, casing) >= 3.0)
+            assertTrue("${look.name}: the pin on its card", Contrast.ratio(look.text, look.surface) >= 7.0)
+            for ((where, under) in listOf(
+                "the ground" to map.ground, "a road" to map.road, "water" to map.water, "a green area" to map.green,
+            ) + map.shades.map { "block $it" to mixed(it, map.blockAlpha, map.ground, 1.0) }) assertTrue("${look.name}: the phone's place on $where", maxOf(Contrast.ratio(map.here, under), Contrast.ratio(casing, under)) >= 3.0)
+            for ((what, edge, inside) in listOf(
+                Triple("a road's edge", map.roadEdge, map.road), Triple("the water's edge", map.waterEdge, map.water), Triple("a green area's edge", map.greenEdge, map.green),
+            )) for ((where, under) in listOf("the ground" to map.ground, "its inside" to inside)) assertTrue("${look.name}: $what on $where", Contrast.ratio(edge, under) >= 3.0)
+        }
+    }
+
+    /** The full-screen drawing page: the panels, buttons, dock and sheet over the map, and the cross in its middle. No new colour. */
+    @Test
+    fun theDrawingPagesPairsAreReadable() {
+        for (look in Palettes.all) {
+            val strong = if (look == Palettes.OUTDOOR) 10.0 else 7.0
+            for ((what, ink, ground) in listOf(
+                Triple("a map button's icon or words", look.text, look.surface),
+                Triple("the hints in the dock", look.muted, look.surface),
+                Triple("a problem in the dock", look.bad, look.surface),
+                Triple("Delete corner", look.bad, look.surface),
+                Triple("the closed shape's line", look.ok, look.surface),
+                Triple("Undo, Move and Cancel", look.accent, look.surface),
+                Triple("a notice in the dock", look.text, look.warnSoft),
+            )) assertTrue("${look.name}: $what", Contrast.ratio(ink, ground) >= strong)
+            // While they wait (the app's one MainButton, never faded): the text's colour on the pale ground, with an edge.
+            assertTrue("${look.name}: Add corner and Done, waiting", Contrast.ratio(look.text, look.soft) >= strong)
+            for ((where, under) in listOf("the dock" to look.surface, "a page" to look.ground)) assertTrue("${look.name}: a waiting button's edge on $where", Contrast.ratio(look.line, under) >= 3.0)
+            assertTrue("${look.name}: Add corner and Done", Contrast.ratio(look.onAccent, look.accent) >= strong)
+            for ((what, edge) in listOf("a panel's edge and the dock's line" to look.line, "Add corner and Done" to look.accent, "Undo with nothing to undo" to look.muted)) {
+                assertTrue("${look.name}: $what on a panel", Contrast.ratio(edge, look.surface) >= 3.0)
+            }
+            // The cross: the text's colour on a casing of the card's. On whatever lies under it, one of the two stands off.
+            assertTrue("${look.name}: the cross on its casing", Contrast.ratio(look.text, look.surface) >= 3.0)
+            val map = MapLook.of(look)
+            for ((where, under) in listOf("the ground" to map.ground, "a road" to map.road, "water" to map.water, "a green area" to map.green) + map.shades.map { "block $it" to it }) {
+                assertTrue("${look.name}: the cross on $where", maxOf(Contrast.ratio(look.text, under), Contrast.ratio(look.surface, under)) >= 3.0)
+            }
+            // The photo can be any grey.
+            for (grey in 0L..255L) {
+                val under = grey shl 16 or (grey shl 8) or grey
+                assertTrue("${look.name}: the cross on a photo's grey $grey", maxOf(Contrast.ratio(look.text, under), Contrast.ratio(look.surface, under)) >= 3.0)
+            }
         }
     }
 

@@ -62,6 +62,99 @@ class AlertCenterTest {
         key(false)
     }
 
+    /** P382: the phone's own test never takes a real approval's place in the list; its "Stop" stops only the test. */
+    @Test
+    fun p382_aTestKeepsARealApprovalInTheListAndRinging() {
+        AlertCenter.receive(app, mapOf("kind" to "test"))
+        AlertCenter.receive(app, payment)
+        val both = shown()
+        val real = both - setOf(AlertCenter.TEST_ENTRY_ID, AlertCenter.TEST_RING_ID)
+        assertEquals("the real one has its own two entries", setOf(Slot.DECIDE.id, 100 + Slot.DECIDE.id), real.keys)
+        assertEquals("Test alert. This is how an approval rings.", both[AlertCenter.TEST_RING_ID])
+        val ring = shadowOf(app.getSystemService(NotificationManager::class.java)).activeNotifications.single { it.id == AlertCenter.TEST_RING_ID }.notification
+        assertEquals("Stop", ring.actions[0].title)
+        AlertReceiver().onReceive(app, shadowOf(ring.actions[0].actionIntent).savedIntent)
+        assertFalse(AlertCenter.TEST_RING_ID in shown())
+        assertEquals("the real one still rings", real, shown() - AlertCenter.TEST_ENTRY_ID)
+        // And the real one's own page was not overwritten by the test's.
+        val rings = shadowOf(app.getSystemService(NotificationManager::class.java)).activeNotifications.single { it.id == 100 + Slot.DECIDE.id }.notification
+        assertFalse(shadowOf(rings.fullScreenIntent).savedIntent.getBooleanExtra(AlertCenter.TEST, false))
+    }
+
+    /** P382 (review): the phone has one ringing sound: a test never takes it from a real approval that rings now. */
+    @Test
+    fun p382_aTestRingsNotWhileARealApprovalRings() {
+        AlertCenter.receive(app, payment)
+        val real = shown()
+        AlertCenter.receive(app, mapOf("kind" to "test"))
+        assertEquals("the test's entry only, no ring", real.keys + AlertCenter.TEST_ENTRY_ID, shown().keys)
+        assertEquals("the real one stays, in the list and ringing", real, shown() - AlertCenter.TEST_ENTRY_ID)
+        // Once the real one stopped ringing, a test rings again.
+        AlertCenter.stopRing(app, Slot.DECIDE)
+        AlertCenter.receive(app, mapOf("kind" to "test"))
+        assertTrue(AlertCenter.TEST_RING_ID in shown())
+    }
+
+    /** P382 (review): a test's full page does not use up the minute between two pages: a real approval's still opens. */
+    @Test
+    fun p382_aTestsPageLeavesTheRealOnesPageDue() {
+        org.robolectric.shadows.ShadowSettings.setCanDrawOverlays(true)
+        try {
+            for (what in listOf(mapOf("kind" to "test") to true, payment to false)) {
+                AlertCenter.receive(app, what.first)
+                val page = shadowOf(app).nextStartedActivity
+                assertEquals(RingActivity::class.java.name, page.component?.className)
+                assertEquals(what.second, page.getBooleanExtra(AlertCenter.TEST, false))
+            }
+        } finally {
+            org.robolectric.shadows.ShadowSettings.setCanDrawOverlays(false)
+        }
+    }
+
+    /** P382 (review): the approval was decided elsewhere: its page goes, the phone's own test's page stays; a lost key closes both. */
+    @Test
+    fun p382_aDecisionElsewhereLeavesTheTestsPageOpen() {
+        fun closes(test: Boolean, slot: Slot?): Boolean {
+            val ring = org.robolectric.Robolectric.buildActivity(
+                RingActivity::class.java,
+                Intent(app, RingActivity::class.java).putExtra(AlertCenter.SLOT, Slot.DECIDE.name).putExtra(AlertCenter.WORDS, "x").putExtra(AlertCenter.TEST, test),
+            ).setup()
+            RingActivity.close(slot)
+            return ring.get().isFinishing.also { ring.pause().stop().destroy() }
+        }
+        assertFalse(closes(test = true, Slot.DECIDE))
+        assertTrue(closes(test = false, Slot.DECIDE))
+        assertTrue(closes(test = true, null))
+    }
+
+    /** P382: the same on the test's full page: its "Stop" (and Back) leaves a real approval ringing; the real page stops the real one. */
+    @Test
+    fun p382_theTestsFullPageStopsOnlyTheTest() {
+        AlertCenter.receive(app, mapOf("kind" to "test"))
+        AlertCenter.receive(app, payment)
+        fun page(test: Boolean) = Intent(app, RingActivity::class.java).putExtra(AlertCenter.SLOT, Slot.DECIDE.name).putExtra(AlertCenter.WORDS, "x").putExtra(AlertCenter.TEST, test)
+        /** [then]: another alert's page comes while this one is in front. */
+        fun back(test: Boolean, then: Boolean? = null) {
+            val ring = org.robolectric.Robolectric.buildActivity(RingActivity::class.java, page(test)).setup()
+            if (then != null) ring.newIntent(page(then))
+            ring.get().onBackPressedDispatcher.onBackPressed()
+        }
+        back(test = true)
+        assertFalse(AlertCenter.TEST_RING_ID in shown())
+        assertTrue("the real approval still rings", 100 + Slot.DECIDE.id in shown())
+        back(test = false)
+        assertFalse(100 + Slot.DECIDE.id in shown())
+        // A test never takes a real approval's page over; a real approval takes the test's.
+        for ((first, then) in listOf(false to true, true to false)) {
+            AlertCenter.clear(app)
+            AlertCenter.receive(app, mapOf("kind" to "test"))
+            AlertCenter.receive(app, payment)
+            back(first, then)
+            assertFalse("$first, $then", 100 + Slot.DECIDE.id in shown())
+            assertTrue("$first, $then", AlertCenter.TEST_RING_ID in shown())
+        }
+    }
+
     /** S7 (BG-S9): `send_wake` runs the sending and shows nothing; `receiver_wake` (no receiver module here) does neither. */
     @Test
     fun theWakeUpsShowNothing_andSendWakeRunsTheSending() {
@@ -844,7 +937,7 @@ class AlertCenterTest {
         assertEquals("Reminder: several approvals are still waiting", shown()[1])
         assertEquals("the next one is set while the Several alert is shown", 1, reminders())
         AlertCenter.remindDue(app)
-        assertEquals(1, reminders())
+        assertEquals("b132 (review): the second reminder was the last for the same waiting things", 0, reminders())
         AlertCenter.receive(app, mapOf("kind" to "remove", "mark" to several))
         assertEquals(0, reminders())
         assertEquals(emptyMap<Int, String?>(), shown())
@@ -865,5 +958,307 @@ class AlertCenterTest {
         AlertCenter.noLongerWaiting(app, AlertCenter.waitingMarks(app).copy(marks = setOf(mark)))
         assertEquals(false, 1 in shown().keys)
         assertEquals(null, AlertCenter.waitingMarks(app).several)
+    }
+
+    // b129: "Remind me later" for one thing on its own.
+
+    private fun alarms(action: String) = shadowOf(app.getSystemService(AlarmManager::class.java)).scheduledAlarms.filter { shadowOf(it.operation).savedIntent.action == action }
+
+    /** The marks of the things reminded of on their own, as their alarms carry them. */
+    private fun snoozeAlarms() = alarms(AlertCenter.ACTION_SNOOZE_DUE).map { shadowOf(it.operation).savedIntent.data?.schemeSpecificPart }.toSet()
+
+    @Test
+    fun b129_oneThingThatRangIsRemindedOfOnItsOwnItsReminderOpensItAndEndsWhenDecided() {
+        AlertCenter.receive(app, payment)
+        AlertCenter.remindLater(app, Slot.DECIDE, asked = true, item = STAND_IN_PAYMENT, about = com.example.erp.core.About.PAYMENT)
+        assertEquals("the ringing stops, the quiet entry stays", mapOf(1 to "Payment waiting"), shown())
+        assertEquals("no list reminder", 0, alarms(AlertCenter.ACTION_REMIND_DUE).size)
+        assertEquals(setOf(STAND_IN_PAYMENT), snoozeAlarms())
+        assertEquals(setOf(STAND_IN_PAYMENT), AlertCenter.snoozed(app).keys)
+        // Its time comes (the alarm reaches the receiver): it rings for that thing, and a tap opens that thing.
+        val due = shadowOf(alarms(AlertCenter.ACTION_SNOOZE_DUE).single().operation).savedIntent
+        AlertReceiver().onReceive(app, due)
+        assertEquals("Reminder: an approval is still waiting", shown()[101])
+        assertEquals(STAND_IN_PAYMENT, tapOf(1).second?.id)
+        assertEquals(com.example.erp.core.About.PAYMENT, tapOf(1).second?.about)
+        assertEquals("set again while it waits", setOf(STAND_IN_PAYMENT), snoozeAlarms())
+        // Decided elsewhere: its reminder goes with it.
+        AlertCenter.receive(app, decided)
+        assertEquals(emptySet<String>(), AlertCenter.snoozed(app).keys)
+        assertEquals(emptySet<String?>(), snoozeAlarms())
+        AlertCenter.snoozeDue(app, STAND_IN_PAYMENT)
+        assertEquals(emptyMap<Int, String?>(), shown())
+    }
+
+    @Test
+    fun b129_theRingingBannersRemindCarriesTheOneThing_severalKeepTheListReminder() {
+        AlertCenter.receive(app, payment)
+        val remind = app.getSystemService(NotificationManager::class.java).activeNotifications.single { it.id == 101 }.notification.actions.single { it.title.toString() == AlertCenter.remindShort() }
+        val tap = shadowOf(remind.actionIntent).savedIntent
+        assertEquals(STAND_IN_PAYMENT, tap.getStringExtra(AlertCenter.ITEM))
+        AlertReceiver().onReceive(app, tap)
+        assertEquals(setOf(STAND_IN_PAYMENT), AlertCenter.snoozed(app).keys)
+        // Several ring together: the page cannot know which is meant: the list's one reminder, as before.
+        AlertCenter.clear(app)
+        AlertCenter.receive(app, payment)
+        AlertCenter.receive(app, approval(STAND_IN_LEAVE, "leave"))
+        val several = app.getSystemService(NotificationManager::class.java).activeNotifications.single { it.id == 101 }.notification.actions.single { it.title.toString() == AlertCenter.remindShort() }
+        assertNull(shadowOf(several.actionIntent).savedIntent.getStringExtra(AlertCenter.ITEM))
+        AlertReceiver().onReceive(app, shadowOf(several.actionIntent).savedIntent)
+        assertEquals(1, alarms(AlertCenter.ACTION_REMIND_DUE).size)
+        assertEquals(emptySet<String>(), AlertCenter.snoozed(app).keys)
+    }
+
+    @Test
+    fun b129_eachThingHasItsOwnAlarm_aSecondNeverOverwritesTheFirst_pastTheMostTheListReminder() {
+        val marks = (1..com.example.erp.core.Snoozes.MAX).map { "%032x".format(it) }
+        assertEquals(true, AlertCenter.snooze(app, marks[0], null))
+        assertEquals(true, AlertCenter.snooze(app, marks[1], com.example.erp.core.About.LEAVE))
+        assertEquals(setOf(marks[0], marks[1]), snoozeAlarms())
+        AlertCenter.unsnooze(app, marks[0])
+        assertEquals(setOf(marks[1]), snoozeAlarms())
+        assertEquals(com.example.erp.core.About.LEAVE, AlertCenter.snoozed(app)[marks[1]]?.about)
+        for (mark in marks) AlertCenter.snooze(app, mark, null)
+        assertEquals(marks.size, snoozeAlarms().size)
+        // One more: not kept on its own; the list's reminder instead, so it is not lost.
+        AlertCenter.remindLater(app, Slot.DECIDE, asked = true, item = "f".repeat(32))
+        assertEquals(marks.size, AlertCenter.snoozed(app).size)
+        assertEquals(1, alarms(AlertCenter.ACTION_REMIND_DUE).size)
+        // Not a server mark: never kept on its own.
+        assertEquals(false, AlertCenter.snooze(app, "sheet:FAE-2", null))
+    }
+
+    @Test
+    fun b129_aRestartSetsEachReminderAgain_signOutTakesThemAll() {
+        AlertCenter.snooze(app, STAND_IN_PAYMENT, null)
+        shadowOf(app.getSystemService(AlarmManager::class.java)).scheduledAlarms.clear() // the phone forgot it
+        AlertCenter.afterRestart(app)
+        assertEquals(setOf(STAND_IN_PAYMENT), snoozeAlarms())
+        AlertCenter.clear(app)
+        assertEquals(emptySet<String?>(), snoozeAlarms())
+        assertEquals(emptySet<String>(), AlertCenter.snoozed(app).keys)
+        AlertCenter.afterRestart(app)
+        assertEquals(0, reminders())
+    }
+
+    @Test
+    fun b129_aWholeListWithoutTheThingEndsItsReminder_unlessSetAgainSinceTheReadingBegan() {
+        AlertCenter.snooze(app, STAND_IN_PAYMENT, null)
+        AlertCenter.snooze(app, STAND_IN_LEAVE, null)
+        val before = AlertCenter.snoozed(app)
+        // The leave's reminder was set again after the reading began (another time): it stays.
+        AlertCenter.keepSnoozedOnly(app, before + (STAND_IN_LEAVE to before.getValue(STAND_IN_LEAVE).copy(at = 1L)), listed = emptySet())
+        assertEquals(setOf(STAND_IN_LEAVE), AlertCenter.snoozed(app).keys)
+        assertEquals(setOf(STAND_IN_LEAVE), snoozeAlarms())
+        AlertCenter.keepSnoozedOnly(app, AlertCenter.snoozed(app), listed = setOf(STAND_IN_LEAVE))
+        assertEquals(setOf(STAND_IN_LEAVE), AlertCenter.snoozed(app).keys)
+    }
+
+    @Test
+    fun b129_aPhoneWithoutItsKeyRingsNoReminderAndDropsIt() {
+        AlertCenter.snooze(app, STAND_IN_PAYMENT, null)
+        key(false)
+        AlertCenter.snoozeDue(app, STAND_IN_PAYMENT)
+        assertEquals(emptyMap<Int, String?>(), shown())
+        assertEquals(emptySet<String>(), AlertCenter.snoozed(app).keys)
+        assertEquals(emptySet<String?>(), snoozeAlarms())
+    }
+
+    /** P320 with P323 and P331: once a sign-out is asked for, a thing's own reminder rings nothing and goes, as the list's does. */
+    @Test
+    fun p320_aReminderOfOneThingNeverRingsOnceASignOutIsAskedFor() {
+        AlertCenter.snooze(app, STAND_IN_PAYMENT, null)
+        val mark = app.getSharedPreferences(Account.FILE, Context.MODE_PRIVATE)
+        mark.edit().putBoolean(Account.SIGN_OUT_DUE, true).commit()
+        try {
+            AlertCenter.snoozeDue(app, STAND_IN_PAYMENT)
+            assertEquals(emptyMap<Int, String?>(), shown())
+            assertEquals(emptySet<String>(), AlertCenter.snoozed(app).keys)
+            assertEquals(emptySet<String?>(), snoozeAlarms())
+        } finally {
+            mark.edit().remove(Account.SIGN_OUT_DUE).commit()
+        }
+    }
+
+    @Test
+    fun b129_aRealBuildKeepsNoReminderOfOneThing() {
+        AlertCenter.snooze(app, STAND_IN_PAYMENT, null) // an older (test) build set one
+        try {
+            AlertCenter.offerRemind = false
+            AlertCenter.prepare(app)
+            assertEquals(emptySet<String>(), AlertCenter.snoozed(app).keys)
+            assertEquals(emptySet<String?>(), snoozeAlarms())
+            AlertCenter.receive(app, payment)
+            AlertCenter.remindLater(app, Slot.DECIDE, asked = true, item = STAND_IN_PAYMENT)
+            assertEquals(false, AlertCenter.snooze(app, STAND_IN_PAYMENT, null))
+            assertEquals(0, reminders())
+        } finally {
+            AlertCenter.offerRemind = true
+        }
+    }
+
+    /** b132 (MD, 18 Dec): two reminders per thing. After the second rang it is kept as overdue: no third alarm, no reminder offered; a decision ends it. */
+    @Test
+    fun b132_aThingIsRemindedOfTwiceAtMost_thenKeptAsOverdue() {
+        AlertCenter.receive(app, payment)
+        AlertCenter.remindLater(app, Slot.DECIDE, asked = true, item = STAND_IN_PAYMENT, about = com.example.erp.core.About.PAYMENT)
+        assertEquals(1, AlertCenter.snoozed(app).getValue(STAND_IN_PAYMENT).times)
+        assertTrue(AlertCenter.mayRemind(app, STAND_IN_PAYMENT))
+        // The first rang: the second is set by itself.
+        AlertCenter.snoozeDue(app, STAND_IN_PAYMENT)
+        assertEquals(2, AlertCenter.snoozed(app).getValue(STAND_IN_PAYMENT).times)
+        assertEquals(setOf(STAND_IN_PAYMENT), snoozeAlarms())
+        assertTrue("still to ring: it may be moved", AlertCenter.mayRemind(app, STAND_IN_PAYMENT))
+        // The second rang: kept as rung now (overdue), no third alarm, no reminder offered, the list's reminder not set either.
+        AlertCenter.snoozeDue(app, STAND_IN_PAYMENT)
+        val kept = AlertCenter.snoozed(app).getValue(STAND_IN_PAYMENT)
+        assertEquals(2, kept.times)
+        assertTrue(com.example.erp.core.Snoozes.spent(kept, System.currentTimeMillis()))
+        assertEquals(emptySet<String?>(), snoozeAlarms())
+        assertFalse(AlertCenter.mayRemind(app, STAND_IN_PAYMENT))
+        assertEquals(false, AlertCenter.snooze(app, STAND_IN_PAYMENT, null))
+        assertEquals(0, alarms(AlertCenter.ACTION_REMIND_DUE).size)
+        // Decided: it goes with its alert.
+        AlertCenter.receive(app, decided)
+        assertEquals(emptySet<String>(), AlertCenter.snoozed(app).keys)
+    }
+
+    /** Review of #552: a thing the phone has no alert for (all that waited before a sign-in) has at most two reminders too, and its decision ends them. */
+    @Test
+    fun p320_aThingThePhoneHasNoAlertForIsRemindedOfTwiceAtMostToo() {
+        AlertCenter.snooze(app, STAND_IN_PAYMENT, null)
+        AlertCenter.snoozeDue(app, STAND_IN_PAYMENT)
+        assertEquals("Reminder: an approval is still waiting", shown()[101])
+        assertEquals(2, AlertCenter.snoozed(app).getValue(STAND_IN_PAYMENT).times)
+        AlertCenter.snoozeDue(app, STAND_IN_PAYMENT)
+        assertTrue("overdue", com.example.erp.core.Snoozes.spent(AlertCenter.snoozed(app).getValue(STAND_IN_PAYMENT), System.currentTimeMillis()))
+        assertFalse(AlertCenter.mayRemind(app, STAND_IN_PAYMENT))
+        assertEquals(false, AlertCenter.snooze(app, STAND_IN_PAYMENT, null))
+        assertEquals(emptySet<String?>(), snoozeAlarms())
+        AlertCenter.receive(app, decided)
+        assertEquals(emptySet<String>(), AlertCenter.snoozed(app).keys)
+    }
+
+    /** b129 (review): reminding of one thing stops only its own ringing: a newer alert ringing now keeps ringing. */
+    @Test
+    fun b129_remindingOfOneThingLeavesANewerRingRinging() {
+        AlertCenter.receive(app, payment)
+        AlertCenter.receive(app, approval(STAND_IN_LEAVE, "leave")) // now the ring is for both
+        AlertCenter.remindLater(app, Slot.DECIDE, asked = true, item = STAND_IN_PAYMENT) // the older page's Remind
+        assertEquals("2 approvals waiting", shown()[101])
+        assertEquals(setOf(STAND_IN_PAYMENT), AlertCenter.snoozed(app).keys)
+        AlertCenter.remindLater(app, Slot.DECIDE, asked = true) // several: the ring stops
+        assertNull(shown()[101])
+    }
+
+    /**
+     * Review of 628e1cdd (1, 2): a thing whose two reminders rang is spent: the banner offers "Stop", its "Remind" (an
+     * older banner, a tap in flight) sets nothing, and neither a restart nor a stray alarm rings it a third time.
+     */
+    @Test
+    fun b132_aSpentThingGetsNoThirdReminderFromTheBannerARestartOrAStrayAlarm() {
+        AlertCenter.receive(app, payment)
+        AlertCenter.remindLater(app, Slot.DECIDE, asked = true, item = STAND_IN_PAYMENT, about = com.example.erp.core.About.PAYMENT)
+        AlertCenter.snoozeDue(app, STAND_IN_PAYMENT)
+        AlertCenter.snoozeDue(app, STAND_IN_PAYMENT) // the second rang: spent
+        assertEquals(emptySet<String?>(), snoozeAlarms())
+        // Its alert comes again (a re-send): the banner offers Stop, never a third Remind.
+        AlertCenter.receive(app, payment)
+        val choices = app.getSystemService(NotificationManager::class.java).activeNotifications.flatMap { it.notification.actions.orEmpty().map { a -> a.title.toString() } }
+        assertTrue("$choices", "Stop" in choices && choices.none { it.startsWith("Remind") })
+        // The banner's "Remind" all the same: only the ringing stops; no alarm of either kind, no list reminder in its place.
+        AlertReceiver().onReceive(app, Intent(AlertCenter.ACTION_REMIND).putExtra(AlertCenter.SLOT, Slot.DECIDE.name).putExtra(AlertCenter.ITEM, STAND_IN_PAYMENT).putExtra(AlertCenter.ABOUT, "payment"))
+        assertNull(shown()[101])
+        assertEquals(0, alarms(AlertCenter.ACTION_REMIND_DUE).size)
+        assertEquals(emptySet<String?>(), snoozeAlarms())
+        AlertCenter.afterRestart(app)
+        assertEquals(emptySet<String?>(), snoozeAlarms())
+        AlertCenter.snoozeDue(app, STAND_IN_PAYMENT) // a stray alarm
+        assertNull(shown()[101])
+        assertEquals(2, AlertCenter.snoozed(app).getValue(STAND_IN_PAYMENT).times)
+    }
+
+    /**
+     * Review of 628e1cdd (3): the list's reminder has the same cap: at most twice for the same waiting things, so a lost
+     * removal cannot ring for ever. A new thing waiting starts the count again.
+     */
+    @Test
+    fun b132_theListsReminderRingsAtMostTwice_andStartsAgainForANewSetOfThings() {
+        AlertCenter.receive(app, payment)
+        AlertCenter.receive(app, approval(STAND_IN_LEAVE, "leave"))
+        AlertCenter.remindLater(app, Slot.DECIDE, asked = true) // two rang together: the list's reminder
+        assertEquals(1, alarms(AlertCenter.ACTION_REMIND_DUE).size)
+        AlertCenter.remindDue(app) // the first
+        assertEquals("the second is set by itself", 1, alarms(AlertCenter.ACTION_REMIND_DUE).size)
+        AlertCenter.remindDue(app) // the second: the last
+        assertTrue("the second rang", shown()[101] != null)
+        assertEquals(0, alarms(AlertCenter.ACTION_REMIND_DUE).size)
+        // Review of 760fd02f: its banner offers Stop, not a third Remind; nothing can be set.
+        val choices = app.getSystemService(NotificationManager::class.java).activeNotifications.flatMap { it.notification.actions.orEmpty().map { a -> a.title.toString() } }
+        assertTrue("$choices", "Stop" in choices && choices.none { it.startsWith("Remind") })
+        assertFalse(AlertCenter.listMayRemind(app))
+        assertEquals(false, AlertCenter.remindLater(app, Slot.DECIDE, asked = true))
+        AlertCenter.remindLater(app, Slot.DECIDE, asked = true) // "Remind" on the second ring: only the ringing stops
+        assertNull(shown()[101])
+        assertEquals(0, alarms(AlertCenter.ACTION_REMIND_DUE).size)
+        AlertCenter.remindDue(app) // a stray alarm rings nothing
+        assertNull(shown()[101])
+        // A third thing waits: a new set, two reminders again.
+        AlertCenter.receive(app, approval("%032x".format(3), "task"))
+        AlertCenter.stopRing(app, Slot.DECIDE)
+        assertTrue(AlertCenter.listMayRemind(app))
+        assertEquals(true, AlertCenter.remindLater(app, Slot.DECIDE, asked = true))
+        assertEquals(1, alarms(AlertCenter.ACTION_REMIND_DUE).size)
+    }
+
+    /** P320: the phone's own time zone moved so that it is 22:30 there now; put back after [body]. */
+    private fun atNight(body: (java.time.ZoneId) -> Unit) {
+        val before = java.util.TimeZone.getDefault()
+        val utc = java.time.LocalTime.now(java.time.ZoneOffset.UTC)
+        var minutes = 22 * 60 + 30 - (utc.hour * 60 + utc.minute)
+        if (minutes > 14 * 60) minutes -= 24 * 60
+        if (minutes < -12 * 60) minutes += 24 * 60
+        val zone = java.time.ZoneOffset.ofTotalSeconds(minutes * 60)
+        java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone(zone))
+        try {
+            body(zone)
+        } finally {
+            java.util.TimeZone.setDefault(before)
+        }
+    }
+
+    private fun nextMorning(zone: java.time.ZoneId) = java.time.LocalDate.now(zone).plusDays(1).atTime(7, 0).atZone(zone).toInstant().toEpochMilli()
+
+    /** P320 (Opus recheck): the list's automatic second reminder, set at night, rings at the next 07:00. */
+    @Test
+    fun p320_theListsSecondReminderWaitsForTheMorning() = atNight { zone ->
+        AlertCenter.receive(app, payment)
+        AlertCenter.receive(app, approval(STAND_IN_LEAVE, "leave"))
+        AlertCenter.remindLater(app, Slot.DECIDE, asked = true) // asked for: rings when asked
+        AlertCenter.remindDue(app) // the first rang; the second is set by itself
+        assertEquals(nextMorning(zone), alarms(AlertCenter.ACTION_REMIND_DUE).single().triggerAtMs)
+    }
+
+    /** P320 (Opus recheck): one thing's automatic second reminder, set at night, rings at the next 07:00. */
+    @Test
+    fun p320_aThingsSecondReminderWaitsForTheMorning() = atNight { zone ->
+        AlertCenter.receive(app, payment)
+        AlertCenter.remindLater(app, Slot.DECIDE, asked = true, item = STAND_IN_PAYMENT, about = com.example.erp.core.About.PAYMENT)
+        AlertCenter.snoozeDue(app, STAND_IN_PAYMENT)
+        assertEquals(nextMorning(zone), alarms(AlertCenter.ACTION_SNOOZE_DUE).single().triggerAtMs)
+    }
+
+    /** P320 (Opus recheck): a restart at night whose automatic reminder time passed while the phone was off: the next 07:00. */
+    @Test
+    fun p320_aRestartAtNightKeepsTheAutomaticReminderForTheMorning() = atNight { zone ->
+        AlertCenter.receive(app, payment)
+        AlertCenter.receive(app, approval(STAND_IN_LEAVE, "leave"))
+        AlertCenter.remindLater(app, Slot.DECIDE, asked = true)
+        AlertCenter.remindDue(app)
+        // The phone was off past the time it had kept; it forgot the alarm.
+        app.getSharedPreferences("alerts", Context.MODE_PRIVATE).edit().putLong("remind-at", System.currentTimeMillis() - 60_000L).commit()
+        shadowOf(app.getSystemService(AlarmManager::class.java)).scheduledAlarms.clear()
+        AlertCenter.afterRestart(app)
+        assertEquals(nextMorning(zone), alarms(AlertCenter.ACTION_REMIND_DUE).single().triggerAtMs)
     }
 }

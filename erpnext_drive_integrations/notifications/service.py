@@ -420,6 +420,33 @@ def remind():
     return reminded
 
 
+def _open_link(notice):
+    if notice.reason in rules.APP_ONLY:
+        return ''
+    return f' <a href="{frappe.utils.get_url_to_form(notice.reference_doctype, notice.reference_name)}">{_("Open it")}</a>'
+
+
+def read_with_bell(user, name=None):
+    """P325: this person read a notification in Frappe's own bell (`name`, or all of theirs): the same notice in
+    the Inbox is read too, so no mail follows it. The same notice: about the same document, with the same sentence. A
+    notice that never had a line of its own in the bell stays unread, also when the person read something else about
+    that document (now or long ago): the Inbox does not show it beside that other one, so the mail may be all they get.
+    Only their own notifications and records count; a decision or work still waits until it is dealt with."""
+    unread = frappe.get_all(RECORD, filters={'user': user, 'kind': rules.INFORM, 'read_at': ['is', 'not set']},
+                            fields=['name', 'reference_doctype', 'reference_name', 'subject'])
+    if not unread:
+        return
+    # read: only what Frappe marked just before, so one that came in between stays unread
+    asked = {'for_user': user, 'read': 1, 'document_name': ['in', [r.reference_name for r in unread]]}
+    if name:
+        asked['name'] = str(name)
+    read = {(log.document_type, log.document_name, (log.subject or '').strip()) for log in
+            frappe.get_all('Notification Log', filters=asked, fields=['document_type', 'document_name', 'subject'])}
+    for row in unread:
+        if row.subject and (row.reference_doctype, row.reference_name, row.subject.strip()) in read:
+            frappe.db.set_value(RECORD, row.name, {'read_at': frappe.utils.now_datetime()}, update_modified=False)
+
+
 def mail_notices():
     """Hourly: the notices a person has not read in the Inbox 4 hours after they came, in one mail per person,
     once, only between 07:00 and 21:00 (owner, 29 November 2026; defaults, set in Notification Service Settings). Each
@@ -428,17 +455,15 @@ def mail_notices():
     if not t.notice_mail:
         return 0
     rows = frappe.get_all(RECORD, filters={'kind': rules.INFORM, 'waiting_since': ['>=', now - t.notice_mail_within]},
-                          fields=['name', 'user', 'waiting_since', 'read_at', 'mailed_at', 'subject',
+                          fields=['name', 'user', 'waiting_since', 'read_at', 'mailed_at', 'subject', 'reason',
                                   'reference_doctype', 'reference_name'])
     mailed = 0
     for user, notices in rules.notices_to_mail(now, rows, t).items():
         address = frappe.db.get_value('User', {'name': user, 'enabled': 1}, 'email')
         if not address:
             continue
-        lines = ''.join(
-            f'<li>{frappe.utils.escape_html(n.subject or _("There is a notice for you."))} '
-            f'<a href="{frappe.utils.get_url_to_form(n.reference_doctype, n.reference_name)}">{_("Open it")}</a></li>'
-            for n in notices)
+        lines = ''.join(f'<li>{frappe.utils.escape_html(n.subject or _("There is a notice for you."))}{_open_link(n)}</li>'
+                        for n in notices)
         frappe.sendmail(recipients=[address], subject=_('Notices you have not read yet'),
                         message=f'<p>{_("These notices are waiting in your Inbox:")}</p><ul>{lines}</ul>')
         for notice in notices:

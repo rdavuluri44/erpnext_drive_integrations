@@ -104,8 +104,12 @@ Agree pilot project reports, approvals and attendance summaries; evaluate instal
 **Status:** retained field source is packaged; real-worker acceptance remains.
 Exercise device/location/geofence behavior, submitted and returned corrections,
 void/cancel rules, supervisor roles and payroll/report effects using test workers.
-The earlier approved cancellation path remains blocked; a returned correction
-path is not proof of cancellation. Agree business rules before changing them.
+HR's cancel of a wrong approved day is agreed (owner, 22 December 2026, #225) and built on the server
+(`attendance_day_cancel`, with HR's list of approved days by date and the worker's read of the one cancelled day,
+owner, 23 December 2026) and in the app (**Approved days** under People in HR, and the worker's notice); the Desk button
+follows. An older app keeps working, but only the new one shows the state Cancelled and opens the worker's day, so every phone
+has it before the pilot. It is part of the acceptance: one day on
+the phone, one from the Desk, then a trial salary slip.
 
 ### P26 — Banking and payroll provider sandbox acceptance
 

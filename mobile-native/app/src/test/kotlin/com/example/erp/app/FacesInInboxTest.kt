@@ -112,7 +112,7 @@ class FacesInInboxTest {
                 AppFrame(
                     FrameState(Palettes.LIGHT, testBuild = true, emptyList(), phone, "Test Phone", "0.1.0", true, true, false, lux = 24f,
                         attendance = ServerAttendance(reader, none, Tracer()), inbox = ServerInbox(reader, none, Tracer()) { null }, faceChecks = ServerFaceChecks(reader, none, Tracer())),
-                    { _, done -> done(true, null) }, AlertActions({}, {}, {}, {}, {}, {}), {}, {}, {}, goTo = goTo, goItem = goItem,
+                    { _, done -> done(true, null) }, AlertActions({}, {}, {}, {}, { false }, {}), {}, {}, {}, goTo = goTo, goItem = goItem,
                 )
             }
         }
@@ -176,7 +176,7 @@ class FacesInInboxTest {
                     AppFrame(
                         FrameState(Palettes.LIGHT, testBuild = true, emptyList(), phone, "Test Phone", "0.1.0", true, true, false, lux = 24f,
                             attendance = attendance, inbox = inboxServer, faceChecks = faceChecks),
-                        { _, done -> done(true, null) }, AlertActions({}, {}, {}, {}, {}, {}), {}, {}, {}, inboxChanged = changed,
+                        { _, done -> done(true, null) }, AlertActions({}, {}, {}, {}, { false }, {}), {}, {}, {}, inboxChanged = changed,
                     )
                 }
             }
@@ -231,7 +231,7 @@ class FacesInInboxTest {
                 AppFrame(
                     FrameState(Palettes.LIGHT, testBuild = true, emptyList(), phone, "Test Phone", "0.1.0", true, true, false, lux = 24f,
                         attendance = attendance, inbox = inboxServer, faceChecks = faceChecks),
-                    { _, done -> done(true, null) }, AlertActions({}, {}, {}, {}, {}, {}), {}, {}, {}, inboxChanged = changed,
+                    { _, done -> done(true, null) }, AlertActions({}, {}, {}, {}, { false }, {}), {}, {}, {}, inboxChanged = changed,
                 )
             }
         }
@@ -288,7 +288,7 @@ class FacesInInboxTest {
                     FrameState(Palettes.LIGHT, testBuild = true, emptyList(), phone, "Test Phone", "0.1.0", true, true, false, lux = 24f,
                         attendance = ServerAttendance(headReader, none, Tracer()), inbox = ServerInbox(headReader, none, Tracer()) { null },
                         faceChecks = if (com.example.erp.core.Access.faceChecks(head)) ServerFaceChecks(headReader, none, Tracer()) else null),
-                    { _, done -> done(true, null) }, AlertActions({}, {}, {}, {}, {}, {}), {}, {}, {},
+                    { _, done -> done(true, null) }, AlertActions({}, {}, {}, {}, { false }, {}), {}, {}, {},
                     goTo = Place.INBOX, goItem = InboxJump("fedcba9876543210fedcba9876543210", about = About.FACE),
                 )
             }
@@ -369,5 +369,22 @@ class FacesInInboxTest {
         val photoY = compose.onNodeWithText("Show the photo").fetchSemanticsNode().positionInRoot.y
         val lookedY = compose.onNodeWithText("I have looked at everything above").fetchSemanticsNode().positionInRoot.y
         assertTrue(photoY < lookedY)
+    }
+
+    /** b129: a face row the person asked to be reminded of waits under "Reminding later" and opens Faces to check. */
+    @Test
+    fun aRemindedFaceRowOpensFacesToCheck() {
+        var opened = 0
+        val face = "fedcba9876543210fedcba9876543210"
+        compose.setContent {
+            ErpTheme(Palettes.LIGHT) {
+                ServerInboxScreen(ServerInbox(reader, none, Tracer()) { null }, { _, done -> done(true, null) }, onFaceChecks = { opened++ },
+                    reminders = Reminders(read = { mapOf(face to com.example.erp.core.Snooze(face, System.currentTimeMillis() + 3_600_000L)) }))
+            }
+        }
+        waitFor("Reminding later")
+        waitFor("New face to confirm")
+        compose.onNode(hasText("Decide now") and hasClickAction()).performScrollTo().performClick()
+        assertEquals(1, opened)
     }
 }

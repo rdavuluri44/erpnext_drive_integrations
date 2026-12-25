@@ -10,11 +10,13 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -214,6 +216,8 @@ class ServerInboxTest {
             com.example.erp.core.TeamDecisions.LIST -> teamReply ?: Reply.Answer(200, fields = mapOf("value" to "[]"))
             // P325: the notices that only inform (null: a server without them, 404).
             com.example.erp.core.Notices.ITEMS -> noticesReply ?: Reply.Answer(404)
+            // P24: the worker's own cancelled day.
+            com.example.erp.core.ApprovedDays.CANCELLED_DAY -> cancelledReply
             else -> Reply.Answer(404)
         }
     }
@@ -565,6 +569,9 @@ class ServerInboxTest {
         shown(Approvals.CHANGED)
     }
 
+    @Volatile
+    private var cancelledReply: Reply = Reply.NoConnection("timeout")
+
     /** P325: `team_tasks.inbox.items`' answer; null: 404. */
     @Volatile
     private var noticesReply: Reply? = null
@@ -599,6 +606,15 @@ class ServerInboxTest {
     private fun pendingItems(version: String, mark: String = payment, doctype: String = "Payment Entry", name: String = "ACC-PAY-0001", action: String = "pay", about: String = "payment", pressed: String? = null) =
         Reply.Answer(200, fields = mapOf("items" to """[{"mark": "$mark", "doctype": "$doctype", "name": "$name", "action": "$action", "about": "$about",
         "version": "$version", "pushed_at": "2026-12-05 10:01:00", "from": "qr"${pressed?.let { ", \"pressed_version\": \"$it\"" }.orEmpty()}}]""", "count" to "1"))
+
+    /**
+     * b129: [upper] is drawn above [lower] once it is scrolled into view: the decisions are in a bar at the foot of the
+     * page, so a long page's text further down has a larger unscrolled position than the bar.
+     */
+    private fun assertAbove(upper: String, lower: String) {
+        reach(compose.onNodeWithText(upper, substring = true))
+        assertTrue("$upper above $lower", y(upper) < y(lower))
+    }
 
     /** The top of the text [text] on the page. */
     private fun y(text: String) = compose.onNodeWithText(text, substring = true).fetchSemanticsNode().positionInRoot.y
@@ -645,6 +661,14 @@ class ServerInboxTest {
     private var line by mutableStateOf<String?>(null)
     private var changed by mutableStateOf(0)
 
+    /** b129: the things reminded of on their own (mark to ring-again time), what was asked and dropped, and each whole list. */
+    @Volatile
+    private var snoozes = emptyMap<String, com.example.erp.core.Snooze>()
+    private var remindOffered = true
+    private val reminded = java.util.concurrent.CopyOnWriteArrayList<String>()
+    private val dropped = java.util.concurrent.CopyOnWriteArrayList<String>()
+    private val listedForReminders = java.util.concurrent.CopyOnWriteArrayList<Set<String>>()
+
     /** One arrival while the app is open, as MainActivity hands it (on the UI thread): the line and one more arrival. */
     private fun arrives(words: String) {
         compose.runOnUiThread {
@@ -679,7 +703,13 @@ class ServerInboxTest {
                         signed += what
                         if (holdFingerprint) held = done else done(fingerprintMatches, if (fingerprintMatches) null else "Not recognised. 4 tries left.")
                     },
-                    AlertActions({}, {}, {}, {}, {}, {}, waitingMarks = { KnownAlerts(alertMarks.also { marksAsked?.invoke() }, several = severalShown) }, noLongerWaiting = { lastListed = it.listed; gone += it.marks }), {}, {}, {},
+                    AlertActions({}, {}, {}, {}, { false }, {}, waitingMarks = { KnownAlerts(alertMarks.also { marksAsked?.invoke() }, several = severalShown) }, noLongerWaiting = { lastListed = it.listed; gone += it.marks },
+                        reminders = Reminders(
+                            read = { snoozes },
+                            add = if (remindOffered) ({ mark, _ -> reminded += mark; snoozes = snoozes + (mark to com.example.erp.core.Snooze(mark, System.currentTimeMillis() + 2 * 3_600_000L)) }) else null,
+                            drop = { dropped += it },
+                            notListed = { _, listed -> listedForReminders += listed },
+                        )), {}, {}, {},
                     goTo = goTo, goTool = goTool, goItem = goItem, onWent = { goTo = null; goTool = null; goItem = null },
                     line = line, onLine = { line = null }, inboxChanged = changed,
                 )
@@ -780,6 +810,26 @@ class ServerInboxTest {
         look()
         tap("Approve with your fingerprint")
         sentAgainByThePage("Approved.")
+    }
+
+    /** P320 with P319: that decision is in "Done today" once and ends its reminder once; not before the server did it. */
+    @Test
+    fun p320_aBusyAttendanceDecisionIsInDoneTodayOnceItIsDone() {
+        answers += busy
+        show()
+        tapAlert(approve)
+        waitFor("Worker Two")
+        look()
+        tap("Approve with your fingerprint")
+        waitSent(1)
+        waitFor(com.example.erp.core.SignedDecision.BUSY_AGAIN)
+        assertEquals(0, InboxIds.doneToday(java.time.LocalDateTime.now()).size)
+        assertFalse("no decision bar beside it", barShown())
+        passNow()
+        waitFor("Approved.")
+        assertEquals("Approved", InboxIds.doneToday(java.time.LocalDateTime.now()).single().word)
+        compose.waitUntil(WAIT_MS) { dropped.isNotEmpty() }
+        assertEquals(listOf(approve), dropped.toList())
     }
 
     @Test
@@ -1150,7 +1200,7 @@ class ServerInboxTest {
         // The list is read again: what was decided is no longer there once the server says so.
         compose.waitUntil(WAIT_MS) { read.count { it.method == Approvals.WAITING } >= 2 }
         tap("Back to the list")
-        shown("Waiting for me")
+        shown("Needs you now")
     }
 
     @Test
@@ -1294,6 +1344,7 @@ class ServerInboxTest {
         waitFor(Approvals.ARRIVED)
         absent("Try again")
         assertEquals("sent once, never again", 1, sent.size)
+        assertEquals("P320: what became of it is not known here, so \"Done today\" claims nothing", 0, InboxIds.doneToday(java.time.LocalDateTime.now()).size)
         // Opus P319: its request ID is forgotten, so deciding the same entry again is a new request, never the old answer.
         val first = sent.single().args["request_id"]!!
         assertTrue(InboxIds.under("").none { it.second == first })
@@ -1546,6 +1597,40 @@ class ServerInboxTest {
         compose.waitUntil(WAIT_MS) { sent.any { it.method == com.example.erp.core.Notices.READ && it.args["keys"].orEmpty().contains("N1") } }
     }
 
+    /** P24: the worker's notice of a day HR cancelled opens that one day; read only once it was seen. Another notice of an entry opens nothing. */
+    @Test
+    fun p24_theCancelledDaysNoticeOpensThatDayWithoutPhotoOrPlace() {
+        fun notice(key: String, name: String, reason: String?) = """{"key": "$key", "kind": "notice", "subject": "Sentence of $key", "doctype": "Field Attendance Entry",
+            "name": "$name", "reason": ${reason?.let { "\"$it\"" }}, "at": "2026-12-02T09:00:00", "unread": true}"""
+        noticesReply = Reply.Answer(200, fields = mapOf("inform" to "[${notice("log/N1", "FAE-1", "day_cancelled")}, ${notice("log/N2", "FAE-2", null)}]"))
+        fun marked() = sent.filter { it.method == com.example.erp.core.Notices.READ }.map { it.args["keys"].orEmpty() }
+        show()
+        goTo = Place.INBOX
+        waitFor("Sentence of log/N2")
+        // One button only: the notice without the word (who marked the day, who approved it) opens nothing.
+        tap(com.example.erp.core.Notices.OPEN_DAY)
+        waitFor(com.example.erp.core.ExceptionKind.DAY_CANCELLED.word)
+        waitFor("No connection")
+        assertTrue("not read before it was seen", marked().isEmpty())
+        cancelledReply = Reply.Answer(200, fields = mapOf("name" to "FAE-1", "revision" to "4", "employee" to "E1", "employee_name" to "Worker One", "site" to "s1", "site_label" to "Site A",
+            "attendance_date" to "2026-11-30", "shift" to "Night Shift", "state" to "Cancelled"))
+        phoneBack()
+        tap(com.example.erp.core.Notices.OPEN_DAY)
+        waitFor("Worker One")
+        waitFor("Shift: Night Shift") // the owner, 24 December 2026: which of two days of one date it was
+        // The notice's own sentence (the server says there whether it is now a Half Day), not the app's general one.
+        waitFor("Sentence of log/N1")
+        absent(com.example.erp.core.ApprovedDays.WORKER_LINE)
+        waitFor("Cancelled")
+        absent("photo")
+        assertEquals("FAE-1", read.last { it.method == com.example.erp.core.ApprovedDays.CANCELLED_DAY }.args["name"])
+        compose.waitUntil(WAIT_MS) { marked().any { "N1" in it } }
+        assertTrue(marked().none { "N2" in it })
+        phoneBack()
+        waitFor("Sentence of log/N2")
+        absent("Sentence of log/N1")
+    }
+
     /** P325: the tap that opens the problem takes Inbox off the screen; the notice is marked read also when no IO thread was free until then. */
     @Test
     fun p325_aNoticeIsMarkedReadAlsoWhenInboxIsGoneBeforeTheCallBegins() {
@@ -1628,10 +1713,11 @@ class ServerInboxTest {
         incidentWaits = true
         show()
         tapAlert(incident, null)
-        // Nit 4: no decision is promised to someone without the tool.
+        // The item's own sentence, not its heading, which the list's row has too: the item is open before anything is judged.
+        waitFor("Only HR decides this, in the app.")
         waitFor("Away-day incident")
+        // Nit 4: no decision is promised to someone without the tool.
         absent("to decide")
-        shown("Only HR decides this, in the app.")
         absent("Open it on the web")
         absent("PI-7")
         absent("with your fingerprint")
@@ -1657,7 +1743,7 @@ class ServerInboxTest {
         // Nothing of it was read on the phone.
         assertTrue(read.none { it.method == Approvals.ENTRY || it.method == com.example.erp.core.OtherApprovals.ONE })
         tap("Back to the list")
-        waitFor("Waiting for me")
+        waitFor("Needs you now")
     }
 
     @Test
@@ -1719,7 +1805,7 @@ class ServerInboxTest {
         absent("with your fingerprint")
         absent("Look at it again")
         tap("Back to the list")
-        shown("Waiting for me")
+        shown("Needs you now")
     }
 
     @Test
@@ -1896,7 +1982,7 @@ class ServerInboxTest {
         absent("web")
         phoneBack()
         tapSignal(signal("reminder", null, "count" to "3", "oldest_hours" to "8"))
-        waitFor("Waiting for me")
+        waitFor("Needs you now")
         absent(NOT_IN_THIS_VERSION)
         for (kind in listOf(signal("given", "66666666666666666666666666666666", "needs" to "work", "about" to "task"), signal("overdue", "66666666666666666666666666666666", "about" to "task"), signal("mail", null, "count" to "2"), signal("message", null, "room" to "!r1"))) {
             tapSignal(kind)
@@ -1904,7 +1990,7 @@ class ServerInboxTest {
             absent("Open the web")
             tap("OK")
             absent(NOT_IN_THIS_VERSION)
-            shown("Waiting for me") // Inbox stays where it was
+            shown("Needs you now") // Inbox stays where it was
         }
         for (quiet in listOf(signal("remove", approve), signal("read", null, "what" to "mail"), signal("remove", null), signal("pay-now", approve))) {
             assertTrue(quiet.toString(), Alerts.handle(quiet, AlertState()).second !is AlertAction.Show)
@@ -2059,7 +2145,7 @@ class ServerInboxTest {
         tap("Read it again")
         waitFor("Worker Two")
         phoneBack()
-        waitFor("Waiting for me")
+        waitFor("Needs you now")
         absent("could not be read again")
         compose.waitUntil(WAIT_MS) { badges() == listOf("Inbox: 3") }
     }
@@ -2095,7 +2181,7 @@ class ServerInboxTest {
         waitFor("Attendance to verify")
         goTo = Place.MORE
         compose.waitForIdle()
-        compose.waitUntil(WAIT_MS) { compose.onAllNodesWithText("Waiting for me").fetchSemanticsNodes().isEmpty() }
+        compose.waitUntil(WAIT_MS) { compose.onAllNodesWithText("Needs you now").fetchSemanticsNodes().isEmpty() }
         settle()
         val before = waitingReads()
         arrives("Attendance to approve")
@@ -2152,7 +2238,7 @@ class ServerInboxTest {
         tapAlert(approve)
         waitFor("Worker Two")
         phoneBack()
-        waitFor("Waiting for me")
+        waitFor("Needs you now")
         compose.waitUntil(WAIT_MS) { compose.onAllNodesWithText("Worker Two").fetchSemanticsNodes().isEmpty() }
         val before = waitingReads()
         tapAlert(approve)
@@ -2186,7 +2272,7 @@ class ServerInboxTest {
         tap("Payment to approve")
         waitFor("Title of the payment")
         shown(Approvals.CHANGED_SINCE)
-        assertTrue(y(Approvals.CHANGED_SINCE) < y("I have looked at everything above"))
+        assertAbove(Approvals.CHANGED_SINCE, "I have looked at everything above")
         absent("with your fingerprint")
         phoneBack()
         waitFor("From your computer")
@@ -2228,7 +2314,7 @@ class ServerInboxTest {
         tapAlert(payment, About.PAYMENT)
         waitFor(Approvals.CHANGED_SINCE)
         shown("Title of the payment")
-        assertTrue(y(Approvals.CHANGED_SINCE) < y("I have looked at everything above"))
+        assertAbove(Approvals.CHANGED_SINCE, "I have looked at everything above")
         absent("with your fingerprint")
         compose.waitUntil(WAIT_MS) { compose.onAllNodesWithText("Title of the payment").fetchSemanticsNodes().isNotEmpty() && InboxIds.shownVersion(payment) == "v2" }
     }
@@ -2245,7 +2331,7 @@ class ServerInboxTest {
         tapAlert(payment, About.PAYMENT)
         waitFor("Title of the payment")
         shown(Approvals.CHANGED_SINCE)
-        assertTrue(y(Approvals.CHANGED_SINCE) < y("I have looked at everything above"))
+        assertAbove(Approvals.CHANGED_SINCE, "I have looked at everything above")
         absent("with your fingerprint")
     }
 
@@ -2335,7 +2421,7 @@ class ServerInboxTest {
     @Test
     fun pp3_theChangedNoticeIsAboveTheDecisionsOfAnAttendanceEntry() {
         changedOnThePageOf(approve, "Attendance to approve", "Worker Two") { pendingItems(it, approve, Approvals.ATTENDANCE, "FAE-2", "approve", "attendance") }
-        assertTrue(y(Approvals.CHANGED_SINCE) < y("I have looked at everything above"))
+        assertAbove(Approvals.CHANGED_SINCE, "I have looked at everything above")
         absent("with your fingerprint")
     }
 
@@ -2407,7 +2493,7 @@ class ServerInboxTest {
         changed++
         waitFor(Approvals.CHANGED_SINCE)
         absent("with your fingerprint")
-        assertTrue(y(Approvals.CHANGED_SINCE) < y("I have looked at everything above"))
+        assertAbove(Approvals.CHANGED_SINCE, "I have looked at everything above")
         // Looked again; it moves on once more (v3; the notice is not repeated, v2 was shown): looked must be said again.
         look()
         waitFor("Approve with your fingerprint")
@@ -2434,7 +2520,7 @@ class ServerInboxTest {
         changed++
         waitFor(Approvals.CHANGED_SINCE)
         noButtons()
-        assertTrue(y(Approvals.CHANGED_SINCE) < y("I have looked at everything above"))
+        assertAbove(Approvals.CHANGED_SINCE, "I have looked at everything above")
         lookAtIt()
         waitFor("with your fingerprint")
         // And once more (v3; the notice is not repeated, v2 was shown): looked must be said again.
@@ -2463,5 +2549,259 @@ class ServerInboxTest {
             box.forget()
             Session.lock()
         }
+    }
+
+    // b129: the Inbox's flow for a project manager.
+
+    /** b129: a reminded thing waits under "Reminding later" with when it rings again; it still counts; "Decide now" opens it. */
+    @Test
+    fun b129_aRemindedThingWaitsUnderRemindingLater_stillCounts_andDecideNowOpensIt() {
+        val at = java.time.LocalDateTime.now().plusMinutes(30)
+        snoozes = mapOf(approve to com.example.erp.core.Snooze(approve, at.atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()))
+        show()
+        goTo = Place.INBOX
+        compose.waitForIdle()
+        waitFor("Reminding later")
+        val rings = com.example.erp.core.Snoozes.ringsAgain(at, java.time.LocalDateTime.now())
+        shown(rings)
+        // Never hidden: the other rows first, then the reminded one under its heading; the bar's number counts all three.
+        assertTrue(y("Attendance to verify") < y("Reminding later"))
+        assertTrue(y("Reminding later") < y(rings))
+        compose.waitUntil(WAIT_MS) { badges() == listOf("Inbox: 3") }
+        // The whole list was read: reminders of things not in it may go (AlertCenter decides which).
+        compose.waitUntil(WAIT_MS) { listedForReminders.isNotEmpty() }
+        assertEquals(setOf(approve, verify, payment), listedForReminders.first())
+        tap("Decide now")
+        waitFor("Worker Two")
+        assertEquals(emptyList<String>(), signed)
+    }
+
+    /** b132: the three groups with their counts; a thing whose two reminders rang is overdue under "Needs you now", and its page offers no reminder. */
+    @Test
+    fun b132_threeGroupsWithCounts_andATwiceRemindedThingIsOverdueWithoutAReminder() {
+        val now = System.currentTimeMillis()
+        snoozes = mapOf(
+            verify to com.example.erp.core.Snooze(verify, now + 1_800_000L),
+            approve to com.example.erp.core.Snooze(approve, now - 60_000L, com.example.erp.core.About.ATTENDANCE, times = 2),
+        )
+        show()
+        goTo = Place.INBOX
+        compose.waitForIdle()
+        waitFor("Reminding later")
+        shown(com.example.erp.core.Snoozes.OVERDUE)
+        // Overdue under "Needs you now", before the reminded one under its own heading; the counts beside the headings.
+        assertTrue(y("Needs you now") < y(com.example.erp.core.Snoozes.OVERDUE))
+        assertTrue(y(com.example.erp.core.Snoozes.OVERDUE) < y("Reminding later"))
+        compose.onNode(hasContentDescription("2") and hasText("2")).assertExists() // Needs you now: the overdue one and the payment
+        compose.onNode(hasContentDescription("1") and hasText("1")).assertExists() // Reminding later: one
+        compose.waitUntil(WAIT_MS) { badges() == listOf("Inbox: 3") } // every one still counts
+        // Its page: the look and the decisions, but no third reminder.
+        tapAlert(approve)
+        waitFor("Worker Two")
+        waitFor("I have looked at everything above")
+        absent(AlertCenter.remindLabel())
+        assertEquals(emptyList<String>(), reminded.toList())
+    }
+
+    /** b129: a list that could not be read whole ends no reminder. */
+    @Test
+    fun b129_aListNotReadWholeEndsNoReminder() {
+        listReply = Reply.NoConnection("no signal")
+        show()
+        goTo = Place.INBOX
+        compose.waitForIdle()
+        waitFor("Nothing could be read")
+        assertEquals(emptyList<Set<String>>(), listedForReminders.toList())
+    }
+
+    /** b129: "Remind me later" on the item page reminds of that thing and goes back to the list, where it waits under "Reminding later". */
+    @Test
+    fun b129_remindMeLaterOnTheItemPageGoesBackToTheListUnderRemindingLater() {
+        show()
+        tapAlert(approve)
+        waitFor("Worker Two")
+        // Offered before the look: it decides nothing.
+        tap(AlertCenter.remindLabel())
+        compose.waitUntil(WAIT_MS) { reminded.isNotEmpty() }
+        assertEquals(listOf(approve), reminded.toList())
+        waitFor("Reminding later")
+        shown("Decide now")
+        assertEquals(emptyList<String>(), signed)
+        assertEquals(0, sent.size)
+    }
+
+    /** b129: where reminders are not offered, the item page has none. */
+    @Test
+    fun b129_whereRemindersAreNotOfferedTheItemPageHasNone() {
+        remindOffered = false
+        show()
+        tapAlert(approve)
+        waitFor("Worker Two")
+        waitFor("I have looked at everything above")
+        absent(AlertCenter.remindLabel())
+    }
+
+    /** b129: the look and the decisions are at the foot of the page, on screen without scrolling, under the entry. */
+    @Test
+    fun b129_theDecisionBarIsOnScreenWithoutScrolling() {
+        show()
+        tapAlert(approve)
+        waitFor("Worker Two")
+        waitFor("Site A")
+        absent("with your fingerprint")
+        compose.onNode(hasText("I have looked at everything above") and hasClickAction()).assertIsDisplayed().performClick()
+        compose.onNode(hasText("Approve with your fingerprint") and hasClickAction()).assertIsDisplayed()
+        assertAbove("In: 08:52", "I have looked at everything above")
+        compose.onNode(hasText("Approve with your fingerprint") and hasClickAction()).performClick()
+        waitSent(1)
+        waitFor("Approved.")
+    }
+
+    /** b129: at double font the bar keeps at most half the page; its look is on screen, the entry above stays readable. */
+    @Test @Config(fontScale = 2.0f)
+    fun b129_theDecisionBarHoldsAtDoubleFontSize() {
+        show()
+        tapAlert(approve)
+        waitFor("Worker Two")
+        waitFor("Site A")
+        compose.onNode(hasText("I have looked at everything above") and hasClickAction()).assertIsDisplayed().performClick()
+        // The bar keeps at most half the page: the page's heading is on screen beside it, without scrolling.
+        compose.onNodeWithText("Attendance to approve").assertIsDisplayed()
+        reach(compose.onNode(hasText("Approve with your fingerprint") and hasClickAction())).assertIsDisplayed()
+        reach(compose.onNode(hasText(AlertCenter.remindLabel()) and hasClickAction())).assertIsDisplayed()
+        shown("Worker Two")
+        // The bar keeps at most half of the page (which is at most the whole screen).
+        val screen = compose.onAllNodes(androidx.compose.ui.test.isRoot()).fetchSemanticsNodes().first().size.height
+        val barHeight = compose.onNodeWithTag(DECISION_BAR).fetchSemanticsNode().size.height
+        assertTrue("bar $barHeight of $screen", barHeight <= screen / 2 + 1)
+        // Its own size (the bar scrolls by itself, so what is in view of it may be cut).
+        val approveButton = compose.onNode(hasText("Approve with your fingerprint") and hasClickAction()).fetchSemanticsNode().size
+        assertTrue("48 dp: $approveButton", approveButton.height >= 48 * compose.density.density - 1)
+    }
+
+    /** b129: a decision made here is in "Done today", read only, and its reminder goes; sign-out forgets it. */
+    @Test
+    fun b129_aDecisionDoneHereIsInDoneToday_readOnly_andItsReminderGoes() {
+        show()
+        tapAlert(approve)
+        waitFor("Worker Two")
+        look()
+        tap("Approve with your fingerprint")
+        waitSent(1)
+        waitFor("Approved.")
+        compose.waitUntil(WAIT_MS) { dropped.isNotEmpty() } // dropped beside the page, so it may come a moment later
+        assertEquals(listOf(approve), dropped.toList())
+        tap("Back to the list")
+        waitFor("Done today")
+        shown("Approved ")
+        assertEquals(0, compose.onAllNodes(hasText("Approved ", substring = true) and hasClickAction()).fetchSemanticsNodes().size)
+        InboxIds.clear() // sign-out
+        assertEquals(emptyList<com.example.erp.core.DoneHere>(), InboxIds.doneToday(java.time.LocalDateTime.now()))
+    }
+
+    /** Review of #552: the list cannot be read again after a decision: the decided thing is in "Done today" only. */
+    @Test
+    fun p320_aDecidedThingIsInOneGroupOnly_whenTheListCannotBeReadAgain() {
+        show()
+        tapAlert(approve)
+        waitFor("Worker Two")
+        look()
+        listReply = Reply.NoConnection("no signal")
+        tap("Approve with your fingerprint")
+        waitSent(1)
+        waitFor("Approved.")
+        tap("Back to the list")
+        waitFor("could not be read again")
+        waitFor("Done today")
+        compose.onNode(hasContentDescription("2") and hasText("2")).assertExists() // Needs you now: two of the three are left
+    }
+
+    private fun barShown() = compose.onAllNodes(androidx.compose.ui.test.hasTestTag(DECISION_BAR)).fetchSemanticsNodes().isNotEmpty()
+
+    /** b129: the flag page has its own field and buttons in the page: no bar under it; "Do not flag" brings the bar back. */
+    @Test
+    fun b129_theBarIsHiddenOnTheFlagPage() {
+        show()
+        tapAlert(verify)
+        waitFor("Worker Three")
+        waitFor("Site A")
+        compose.onNode(hasText("I have looked at everything above") and hasClickAction()).performClick()
+        tap("Flag")
+        waitFor("Flag with your fingerprint")
+        assertFalse(barShown())
+        tap("Do not flag")
+        compose.waitUntil(WAIT_MS) { barShown() }
+    }
+
+    /** b129: the server asks a reason for a rejection: the reason page is in the page, with no bar under it. */
+    @Test
+    fun b129_theBarIsHiddenOnTheRejectReasonPage() {
+        answers += Reply.Answer(417, "A reason is needed.", mapOf("code" to "reason_needed"))
+        show()
+        tapAlert(approve)
+        waitFor("Worker Two")
+        look()
+        tap("Reject with your fingerprint")
+        waitSent(1)
+        waitFor("Why do you reject it?")
+        assertFalse(barShown())
+        tap("Do not reject")
+        compose.waitUntil(WAIT_MS) { barShown() }
+    }
+
+    /** b129: "Remind me later" on a payment's page reaches the reminders, and the list shows it under "Reminding later". */
+    @Test
+    fun b129_thePaymentPagesRemindReachesTheReminders() {
+        paymentOpens = true
+        show()
+        tapAlert(payment, About.PAYMENT)
+        waitFor("Title of the payment")
+        tap(AlertCenter.remindLabel())
+        compose.waitUntil(WAIT_MS) { reminded.isNotEmpty() }
+        assertEquals(listOf(payment), reminded.toList())
+        waitFor("Reminding later")
+        assertEquals(0, sent.size)
+    }
+
+    /** Review of 628e1cdd (6): no count beside "Needs you now" over a list that could not be read. */
+    @Test
+    fun b132_noCountOverAListNotRead() {
+        listReply = Reply.NoConnection("no signal")
+        show()
+        goTo = Place.INBOX
+        compose.waitForIdle()
+        waitFor("No connection, or no answer came")
+        shown("Needs you now")
+        assertEquals("no count over a list not read", 0, compose.onAllNodes(hasContentDescription("0")).fetchSemanticsNodes().size)
+    }
+
+    /** Review of 628e1cdd (5): "Nothing is waiting" is not said over an older empty copy once a reading failed (nor over HR's part unread). */
+    @Test
+    fun b132_noNothingWaitsOverAnOlderCopyOnceAReadingFailed() {
+        listReply = Reply.Answer(200, fields = mapOf("items" to "[]"))
+        show()
+        goTo = Place.INBOX
+        compose.waitForIdle()
+        waitFor("Nothing is waiting for you.")
+        listReply = Reply.NoConnection("no signal")
+        tap("Read it again")
+        waitFor("could not be read again")
+        absent("Nothing is waiting for you right now.")
+        absent("Nothing is waiting for you.")
+    }
+
+    /** Review of 760fd02f: HR's part failed over a list of HR rows only: the notice, no count beside the heading, and never "Nothing is waiting". */
+    @Test
+    fun b132_hrsPartFailing_hidesTheCountAndNeverSaysNothingWaits() {
+        listReply = Reply.Answer(200, fields = mapOf("items" to "[" + row("88888888888888888888888888888888", Approvals.HR_REASON, Approvals.ATTENDANCE, "FAE-8", "attendance") + "]"))
+        hrReply = Reply.Answer(500, "Server error")
+        show(hr = true)
+        goTo = Place.INBOX
+        compose.waitForIdle()
+        waitFor("Check-ins waiting for HR could not be read.")
+        shown("Needs you now")
+        assertEquals("no count over a list read in part", 0, (0..3).sumOf { compose.onAllNodes(hasContentDescription("$it")).fetchSemanticsNodes().size })
+        absent("Nothing is waiting for you right now.")
+        absent("Nothing is waiting for you.")
     }
 }

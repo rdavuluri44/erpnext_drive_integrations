@@ -17,11 +17,16 @@ object Notices {
     const val READ = "erpnext_drive_integrations.team_tasks.inbox.read"
     const val HEADING = "For my information"
     const val OPEN = "Open the problem"
+    /** P24: the worker's notice of a day HR cancelled opens that one day (agreed by the owner, 23 December 2026). */
+    const val OPEN_DAY = "Open the day"
     const val READ_ALL = "Mark all as read"
     const val EACH = "Tap to see each one."
 
     /** `exception_rules.HR_CLOSED_REASON` on the server. */
     const val SUPERVISOR_MISTAKE = "supervisor_mistake"
+
+    /** P24: `exception_rules.DAY_CANCELLED_REASON` on the server: this notice is the worker's own, of a day HR cancelled. */
+    const val DAY_CANCELLED = "day_cancelled"
     const val CLOSED_LINE = "A rejected day was closed as the supervisor's mistake"
     const val CLOSED_THAT_DAY = "If the worker worked that day, record it before payroll."
 
@@ -63,6 +68,9 @@ object Notices {
         closed(row) -> day?.let(::closedOn) ?: CLOSED_THAT_DAY
         else -> row.first().at?.let { Format.dateTime(it, now) }.orEmpty()
     }
+
+    /** P24: the cancelled day this notice opens (the entry's name), by the server's reason only; null: not such a notice. */
+    fun cancelledDay(notice: InfoNotice): String? = notice.name?.takeIf { notice.reason == DAY_CANCELLED && notice.doctype == Approvals.ATTENDANCE }
 
     /** Where one notice leads (the W5 rule, [Approvals.lead]): an attendance problem or Site zones; anything else opens nothing. */
     fun opens(notice: InfoNotice): Lead? = notice.name?.let { Approvals.lead(notice.doctype) }?.takeIf { it == Lead.EXCEPTIONS || it == Lead.ZONES }

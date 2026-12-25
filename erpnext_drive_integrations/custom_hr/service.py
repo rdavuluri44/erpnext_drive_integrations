@@ -436,7 +436,7 @@ def capture(data,actor=None,evidence=None):
             if doc.last_capture_digest!=digest:stop('A retry cannot change the capture. Refresh and try again.','request_id_mismatch')
             return {'name':doc.name,'state':doc.state,'revision':doc.revision,'repeated':True}
         effective['machine_required']=bool(doc.machine_required)
-        if doc.state in ('Pending Verification','Submitted','Verified','Approved','Rejected'):
+        if doc.state in ('Pending Verification','Submitted','Verified','Approved','Rejected','Cancelled'):
             if doc.request_id==request_id:return {'name':doc.name,'state':doc.state,'revision':doc.revision,'repeated':True}
             if doc.state=='Rejected':stop(domain.REJECTED_FINAL,'rejected_final')
             frappe.throw('Attendance has already been submitted for this worker and shift.')
@@ -599,7 +599,7 @@ def submit_entry(name, actor=None):
     may_send = removed or site_access(doc.site, role, user) or (other_team and site_access(doc.site, 'Verifier', user))
     if doc.captured_by != user or doc.get('entry_type') == 'Self' or not may_send:
         frappe.throw('This is not your submission.', frappe.PermissionError)
-    if doc.state in ('Pending Verification', 'Submitted', 'Verified', 'Approved'):
+    if doc.state in ('Pending Verification', 'Submitted', 'Verified', 'Approved', 'Cancelled'):
         return {'name': doc.name, 'state': doc.state}
     if doc.state == 'Rejected':  # as `capture` refuses it: sent again, it would lose its verifier and be decided anew
         stop(domain.REJECTED_FINAL, 'rejected_final')
@@ -1385,12 +1385,33 @@ def locked_warnings(name):
     return batch_warnings(rows[0])
 
 
+EARLIER_VERIFIER='Field Attendance Earlier Verifier'
+
+
+def verified_before(entries,user):
+    """P325: whether this person verified an earlier version of any of these entries (names), one that was captured or
+    sent again since (`keep_verifier`)."""
+    return bool(entries) and bool(frappe.db.exists(EARLIER_VERIFIER,{'entry':['in',list(entries)],'user':user}))
+
+
+def keep_verifier(entry,user):
+    """P325: this person verified an earlier version of the entry: a record of its own, once, that nobody edits or
+    deletes (guards.ControlledDocument). Called by the entry's save and once by the patch `earlier_verifiers`. Returns
+    whether it wrote one."""
+    if verified_before([entry],user):return False
+    save(frappe.get_doc(dict(doctype=EARLIER_VERIFIER,entry=entry,user=user)))
+    return True
+
+
 def may_review(doc,user):
     """Whether this person may review the entry; refused with the reason. P332: `review_many` runs it on its plain read
     before any lock, and `review_entry` again under the entry's lock."""
     fail_rule(domain.validate_reviewer,user,doc.get('captured_by'),frappe.db.get_value('Employee',doc.get('employee'),'user_id'),approval_access(doc, user))
     if doc.get('verified_by') == user:
         stop('A different approver must review this verified record.', 'own_record', frappe.PermissionError)
+    if verified_before([doc.get('name')],user):  # P325: no longer its verifier, so in words of its own
+        stop('You checked an earlier version of this entry, so you cannot approve or reject it yourself. Ask another '
+             'project manager of the site to do it.', 'own_record', frappe.PermissionError)
     # Owner, 1 December 2026: HR or the admin decide it, through hr_confirm. After the permission checks (#457 review),
     # so a caller who may not decide the entry never learns that it waits for HR.
     if doc.get('hr_confirmation_required'):

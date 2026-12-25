@@ -18,7 +18,7 @@ class AppHomeContractTest {
 
     @Test fun theAppHomeContractIsKnownEverywhere() {
         // P302 (#430): 2d87382645f9, the corner points on that main; fe2180b24980 on the owner's main 399fd2dd; and 1311a1388d16 with the crossing sentence on e91e0b61; 6798e23f5201 and b931936690b6, P316 merged with the owner's mains 02b4f654 and 8bcfa2bb; 6dbc54010b83 and 21970997e75f, P298 on P302, and 3140ae79b584, P298 merged with the owner's main 6e7fe5b7, and 18bc581c5304 with the map download's headers, 5612f99a564c with the upload only from the private side; a merge that drops one from a set fails here.
-        for (c in listOf("0a9857c26983", "fd05fb30087d", "45c1662f4a50", "6fb98e0d2abf", "274a0b14753c", "3318ed07602a", "2d87382645f9", "fe2180b24980", "1311a1388d16", "1c7fd88a7909", "490ec160f0ec", "b1d0ba18307e", "72a591ce189d", "bfb2db5c9d8d", "6798e23f5201", "b931936690b6", "dc89fc661a31", "cf96263c3e3f", "98e28489cc68", "e3f44921a022", "6dbc54010b83", "21970997e75f", "3140ae79b584", "18bc581c5304", "5612f99a564c", "95a2582b83b6", "29eb5338091d", "b71032abb88e", "132a8f3b2130", "253800c10e1c", "0286ab0788c0", "38d2e50222a1", "d9f69f66ef7c", "cbed8e6f3223", "a425e6c41bbe", "dd07727b38fe", "329b15b3ff9e", "89153dbb3a2b", "6b84afbca833", "015040a7ec2c", "af5aaa1d110a", "fc477f994ced", "adeba4b6ab75", "f23f9c9640d5", "dae1d1feaab7")) {
+        for (c in listOf("0a9857c26983", "fd05fb30087d", "45c1662f4a50", "6fb98e0d2abf", "274a0b14753c", "3318ed07602a", "2d87382645f9", "fe2180b24980", "1311a1388d16", "1c7fd88a7909", "490ec160f0ec", "b1d0ba18307e", "72a591ce189d", "bfb2db5c9d8d", "6798e23f5201", "b931936690b6", "dc89fc661a31", "cf96263c3e3f", "98e28489cc68", "e3f44921a022", "6dbc54010b83", "21970997e75f", "3140ae79b584", "18bc581c5304", "5612f99a564c", "95a2582b83b6", "29eb5338091d", "b71032abb88e", "132a8f3b2130", "253800c10e1c", "0286ab0788c0", "38d2e50222a1", "d9f69f66ef7c", "cbed8e6f3223", "a425e6c41bbe", "dd07727b38fe", "329b15b3ff9e", "89153dbb3a2b", "6b84afbca833", "015040a7ec2c", "af5aaa1d110a", "fc477f994ced", "adeba4b6ab75", "f23f9c9640d5", "6b6a70fde74a", "5d0e217dae26", "dae1d1feaab7", "2e05b45a4edb")) {
             assertTrue(c in SignIn.KNOWN_CONTRACTS)
             assertTrue(c in AdminPhone.ADMIN_CONTRACTS)
             assertTrue(c in BoundaryWalk.SEQ_CONTRACTS)
@@ -101,8 +101,17 @@ class AppHomeContractTest {
         assertTrue("dae1d1feaab7" in BoundaryWalk.CORNER_CONTRACTS && "dae1d1feaab7" in Exceptions.CAUSE_CONTRACTS && SheetReview.served("dae1d1feaab7")) // #225: one fingerprint for a new zone and its approval
         assertTrue(NewFaces.server("dae1d1feaab7") && FenceTimes.server("dae1d1feaab7") && HrRequests.server("dae1d1feaab7"))
         assertFalse(SheetReview.served("015040a7ec2c"))
+        assertTrue("6b6a70fde74a" in BoundaryWalk.CORNER_CONTRACTS && "6b6a70fde74a" in Exceptions.CAUSE_CONTRACTS) // P24, additive
+        assertTrue(NewFaces.server("6b6a70fde74a") && FenceTimes.server("6b6a70fde74a") && HrRequests.server("6b6a70fde74a"))
+        assertTrue("5d0e217dae26" in BoundaryWalk.CORNER_CONTRACTS && "5d0e217dae26" in Exceptions.CAUSE_CONTRACTS) // P24 merged with P315 (#457)
+        assertTrue(NewFaces.server("5d0e217dae26") && FenceTimes.server("5d0e217dae26") && HrRequests.server("5d0e217dae26"))
+        // The one step came with P315: this merge has it, P24's own server had not.
+        assertTrue(SheetReview.served("5d0e217dae26"))
+        assertFalse(SheetReview.served("6b6a70fde74a"))
+        assertTrue("2e05b45a4edb" in BoundaryWalk.CORNER_CONTRACTS && "2e05b45a4edb" in Exceptions.CAUSE_CONTRACTS && SheetReview.served("2e05b45a4edb")) // P24 merged with #225's one fingerprint for a new zone
+        assertTrue(NewFaces.server("2e05b45a4edb") && FenceTimes.server("2e05b45a4edb") && HrRequests.server("2e05b45a4edb"))
         // The sets that start later (from fe2180b24980): new faces, fence times and HR requests keep every value since.
-        for (c in listOf("fe2180b24980", "1311a1388d16", "6798e23f5201", "490ec160f0ec", "b1d0ba18307e", "72a591ce189d", "b931936690b6", "cf96263c3e3f", "98e28489cc68", "dc89fc661a31", "e3f44921a022", "3140ae79b584", "18bc581c5304", "5612f99a564c", "95a2582b83b6", "29eb5338091d", "b71032abb88e", "132a8f3b2130", "253800c10e1c", "0286ab0788c0", "38d2e50222a1", "d9f69f66ef7c", "cbed8e6f3223", "a425e6c41bbe", "dd07727b38fe", "329b15b3ff9e", "89153dbb3a2b", "6b84afbca833", "015040a7ec2c", "e793d4c20318", "670cb2b9816b", "af5aaa1d110a", "fc477f994ced", "adeba4b6ab75", "f23f9c9640d5", "dae1d1feaab7")) {
+        for (c in listOf("fe2180b24980", "1311a1388d16", "6798e23f5201", "490ec160f0ec", "b1d0ba18307e", "72a591ce189d", "b931936690b6", "cf96263c3e3f", "98e28489cc68", "dc89fc661a31", "e3f44921a022", "3140ae79b584", "18bc581c5304", "5612f99a564c", "95a2582b83b6", "29eb5338091d", "b71032abb88e", "132a8f3b2130", "253800c10e1c", "0286ab0788c0", "38d2e50222a1", "d9f69f66ef7c", "cbed8e6f3223", "a425e6c41bbe", "dd07727b38fe", "329b15b3ff9e", "89153dbb3a2b", "6b84afbca833", "015040a7ec2c", "e793d4c20318", "670cb2b9816b", "af5aaa1d110a", "fc477f994ced", "adeba4b6ab75", "f23f9c9640d5", "6b6a70fde74a", "5d0e217dae26", "dae1d1feaab7", "2e05b45a4edb")) {
             assertTrue(c in NewFaces.CONTRACTS)
             assertTrue(c in FenceTimes.CONTRACTS)
             assertTrue(c in HrRequests.CONTRACTS)

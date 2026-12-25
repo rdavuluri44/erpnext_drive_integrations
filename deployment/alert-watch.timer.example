@@ -1,0 +1,11 @@
+[Unit]
+Description=Run the phone alert watch every 5 minutes (P351), first 10 minutes after boot
+
+[Timer]
+# Monotonic, not OnCalendar with Persistent: nothing runs right at boot, before the ERP is up.
+OnBootSec=10min
+OnUnitActiveSec=5min
+Unit=alert-watch.service
+
+[Install]
+WantedBy=timers.target

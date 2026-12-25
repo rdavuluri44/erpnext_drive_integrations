@@ -210,7 +210,7 @@ class HrPeopleScreenTest {
             ErpTheme(Palettes.LIGHT) {
                 AppFrame(
                     FrameState(Palettes.LIGHT, testBuild = false, emptyList(), phone, "Test Phone", "0.1.0", true, true, false, lux = 24f, hrPeople = hr),
-                    { _, done -> done(true, null) }, AlertActions({}, {}, {}, {}, {}, {}), {}, {}, {},
+                    { _, done -> done(true, null) }, AlertActions({}, {}, {}, {}, { false }, {}), {}, {}, {},
                 )
             }
         }

@@ -94,7 +94,7 @@ location answers `mock_location` too (P136):
 | `pm_also_marks` | `save_site` (and the Field Site form): one person is the site's project manager and also a supervisor, engineer or HR Exec (owner, 1 December 2026; HR Exec since P159) |
 | `changed` | `review`, `verify`, `self_correct`: the entry changed since the person opened it (417, `TimestampMismatchError`; P158) |
 | `not_allowed` (also) | `verify` (403): not the engineer assigned to the entry's supervisor (P158) |
-| `not_approver`, `own_record` | `review`: not an approver of the site; the person's own attendance, own submission, or an entry they verified (P158) |
+| `not_approver`, `own_record` | `review`: not an approver of the site; the person's own attendance, own submission, or an entry they verified (P158), also an earlier version of it (P325) |
 | `not_pending`, `not_ready` | `verify`: the entry no longer waits for the engineer; `review`: the entry is not ready for approval (P158) |
 | `attendance_exists` | `review` (`Approve`): HR attendance for that worker, date and shift exists already; nothing is overwritten (P158) |
 | `selection_size` | `review_many`: not 1 to 200 entries (P158) |
@@ -138,7 +138,7 @@ phone app makes is carried out once per ID, the same way:
 | `face_identify` | `attempt_id`; a pick (with `employee`) under `<attempt_id>:pick`, so it may reuse the attempt ID of the face check before it. A pick without `attempt_id` is refused (`attempt_id_needed`); a check without one writes nothing | not read, not compared |
 | `drive_store.api.upload_photo` | `client_id` in `payload` | not read, not compared |
 | `self_check_in`, `self_correct`, `self_check_out` | `request_id` in `payload` | used when `request_id` is missing; refused when different |
-| `submit`, `verify`, `review`, `review_many`, `hr_confirm`, `attendance_exception_review`, `attendance_exception_record_day` | `request_id` | used when missing; refused when different |
+| `submit`, `verify`, `review`, `review_many`, `hr_confirm`, `attendance_exception_review`, `attendance_exception_record_day`, `attendance_day_cancel` | `request_id` | used when missing; refused when different |
 | `face_enrol`, `face_registration_decide`, `face_queue_resolve`, `face_queue_reject` | `request_id` | used when missing; refused when different |
 | `face_api.face_sync`, `face_reregistration_request`, `face_phone_register`, `face_phone_revoke`, `face_phone_lift`, `face_unblock` | `request_id` | used when missing; refused when different |
 | `team_tasks.api.add`, `team_tasks.api.act`, `team_tasks.inbox.read` | `request_id` | used when missing; refused when different |
@@ -246,7 +246,8 @@ from the phone, `leave_apply` and `leave_cancel` (P145, P237; see "The person's 
 **Identifiers the client makes:** `request_id` and `capture_id` are 16 to 80 characters from `A-Z a-z 0-9 _ -`.
 
 **States of an attendance entry:** `Draft`, `Pending Verification`, `Submitted`, `Verified`, `Approved`, `Rejected`,
-`Returned`. `Returned` comes only from before 1 December 2026: since then nobody returns an entry (neither the
+`Cancelled` (P24: HR cancelled an approved day; it is not counted, and the worker cannot be marked again from the site for
+that shift), `Returned`. `Returned` comes only from before 1 December 2026: since then nobody returns an entry (neither the
 approver nor the engineer); such entries stay readable and are still corrected. In `team`, a worker with no entry has the state `Not recorded`.
 
 **Versions:** a team capture carries the entry's `revision`, and the server refuses an edit made from an older one.
@@ -666,7 +667,19 @@ months can be read one by one; a month that cannot be read is refused `month_inv
 record is linked. Each: `name`, `site`, `shift`, `attendance_date`, `state`, `check_in_time`, `auto_checkout_at` (when the
 automatic check-out is due, fixed at check-in; AT-1, 10 December 2026), `check_out_time`,
 `checkout_method`, `captured_offline`, `location_missing`, `revision` (send it to `self_correct`), `review_remarks`,
-`attendance` (the HR Attendance, once approved).
+`attendance` (the HR Attendance, once approved), and `half_day`.
+
+`half_day` (P24; owner, 23 December 2026) is on each row here, on each worker of `team` and in `entry`. It is `null` unless the entry
+is `Cancelled`; then it says what the submitted HR Attendance of that worker and date makes of the day now:
+
+| Value | When |
+|---|---|
+| `true` | a `Half Day` of the same shift: the day became a Half Day |
+| `false` | none, only `Absent`, or only the approved day of the worker's other shift (it names its own check-in): the day is not counted |
+| `null` | any other one of the same shift or without a shift, or one of any shift that names no check-in: HR marked the day by hand, corrected the Half Day, or a leave was approved |
+
+The approved day of the worker's other shift of that date changes nothing. On `null`, or without the field (an older server), an app says only
+that HR changed the day, never "not counted".
 
 ## The person's own leave
 
@@ -744,7 +757,7 @@ after this page remain), `offset`, `next_offset` (the `offset` of the next page,
 Each worker: `employee`, `employee_name`, `designation`, `machine_required`, `supervisor`, `locked` (HR or the
 admin reserved this assignment; before 1 December 2026 an approver did), `assignment_source` (`Approver` for a
 reserved one, the value older apps know), `entry` (the entry's name, or null when there is none or the person may not
-open it), `state`, `revision`, and what the person may do: `can_capture`, `can_edit`, `can_transfer` (P159: the
+open it), `state`, `half_day` (as in `my_attendance`; also `null` where `entry` is), `revision`, and what the person may do: `can_capture`, `can_edit`, `can_transfer` (P159: the
 project's HR Exec, the HR Head and the admin may **ask** for a team change; nobody moves a worker directly). Since
 P159 also `department`, `other_team` (true for another team's worker of a department the person marks for: they may
 mark them, and the entry is flagged for the project manager) and `team_request_pending` (a team request for the worker
@@ -852,7 +865,7 @@ exceptions (HR and the admin) for an entry whose rejection opened one (P156); an
 manager's check-in that needs their confirmation.
 
 Answers `name`, `employee`, `employee_name`, `site`, `project`, `attendance_date`, `shift`, `attendance_status`,
-`state`, `work_mode`, `asset`, `machine_required`, `remarks`, `review_remarks`, `photo` (a private file address;
+`state`, `half_day` (as in `my_attendance`), `work_mode`, `asset`, `machine_required`, `remarks`, `review_remarks`, `photo` (a private file address;
 use `entry_photo`), `latitude`, `longitude`, `accuracy_m`, `captured_at`, `captured_by`, `responsible_supervisor`,
 `check_in_time`, `auto_checkout_at`, `check_out_time`, `checkout_method`, `verified_by`, `verified_at`,
 `verification_method`, `revision`, `request_id`, `attendance`, `face_chosen_by`, `face_score`,
@@ -1256,7 +1269,7 @@ refuse one's own entry or submission (`own_record`) and an entry the person veri
 
 ## Attendance exceptions (the project manager and HR, P156, P159)
 
-Three kinds (`kind`): a **Rejection** opens one **Field Attendance Exception** for the entry (see `review`); a
+Four kinds (`kind`): a **Rejection** opens one **Field Attendance Exception** for the entry (see `review`); a
 **Supervisor review** is opened by the server when a supervisor marked many workers by hand in a rolling seven days
 (at most one per supervisor in seven days; no entry); since 2 December 2026 a **No-location review** is opened by the
 server when a person's days with an own check-in or check-out without a location (a day once) reach `no_location_review_count` in a rolling seven days (at
@@ -1270,14 +1283,19 @@ included), and a **supervisor review** by whom the approval screen names (`super
 the project manager or the HR Head). The admin and the HR Head see every exception, a project manager and an HR Exec
 their sites' ones; anyone else is refused with 403 and the code `not_allowed`. Nobody reviews an exception they
 marked, one about their own attendance, or their own supervisor review (403, `not_allowed`). HR (the site's HR Exec
-or the HR Head), never a project manager, records the corrected day's attendance; the project manager links it.
+or the HR Head), never a project manager, records the corrected day's attendance; the project manager links it. Since P24 (owner, 22 December 2026) an
+**Approved day cancelled** is opened by `attendance_day_cancel`, already `Closed`: nobody reviews it, nobody is asked or
+reminded, and it never changes. An app that does not know this kind cannot read a list with one in it.
 
-**An exception** is: `name`, `kind` (`Rejection`, `Supervisor review` or `No-location review`), `opened_at`, `site`, `project`;
+**An exception** is: `name`, `kind` (`Rejection`, `Supervisor review`, `No-location review` or `Approved day cancelled`), `opened_at`, `site`, `project`;
 for a rejection `entry` (the Field Attendance Entry) or `face_capture` (the Field Face Capture), `employee`, `employee_name`, `attendance_date`,
 `captured_by` (a user: who marked it), `rejected_by` (a user), `rejected_at`, `rejection_remarks` (may be empty);
 for a supervisor review `supervisor` (a user), `window_from`, `window_to`, `hand_marks`, `team_marks`,
 `hand_mark_percent`; for a no-location review `employee`, `employee_name`, `captured_by` (the person's user),
-`window_from`, `window_to` and `no_location_check_ins` (the others `null`); then `state` (`Open`, `Under review` or `Closed`), `cause` (`Supervisor`,
+`window_from`, `window_to` and `no_location_check_ins` (the others `null`); for an approved day cancelled `entry` (`null` when that entry already
+had an exception, of a check-out HR refused), `employee`, `employee_name`, `attendance_date` and `captured_by`, with HR's
+reason in `correction_reason`, the Half Day HR recorded (or `null`) in `attendance_record`, and who cancelled it and when
+in `reviewed_by` and `reviewed_at`; then `state` (`Open`, `Under review` or `Closed`), `cause` (`Supervisor`,
 `Process`, `Technical`, `Other` or `null`), `action_taken`, `attendance_record` (the HR Attendance HR recorded
 after the rejection, or `null`), `correction_reason`, `reviewed_by` (a user or `null`), `reviewed_at`, `revision`
 (1 when opened, one more at every review), `can_review` (this person may review it now, as above, and it is not
@@ -1286,9 +1304,12 @@ closed) and `days_open` (whole days since it was opened).
 ### `attendance_exceptions` (GET)
 
 Takes optionally `site` (one site), `state` (`Open`, `Under review` or `Closed`; any other value is refused with
-417, code `state_unknown`) and `kind` (`Rejection`, `Supervisor review` or `No-location review`; otherwise `kind_unknown`). Without
-`state`: those not closed (`Open` and `Under review`). Answers a list of exceptions as above, oldest first, at most
-200. Since 10 December 2026 (NP-11, NM-1) each exception here and in `attendance_exception_detail` also carries
+417, code `state_unknown`) and `kind` (`Rejection`, `Supervisor review`, `No-location review` or `Approved day cancelled`; otherwise `kind_unknown`). Without
+`state`: those not closed (`Open` and `Under review`). Answers a list of exceptions as above, at most 200, oldest first;
+with `state` `Closed` newest first by `opened_at`, so a day cancelled today is in it (it opens and closes at that moment); an old
+problem closed today may fall outside the 200 (P24). **`cancelled_days`** (P24), optional: `1` from an app
+that knows the kind `Approved day cancelled`. Without it, and without asking for that `kind`, the list leaves those out, because an
+older app cannot read a list that has them (they are always `Closed`, so only that list has any). Since 10 December 2026 (NP-11, NM-1) each exception here and in `attendance_exception_detail` also carries
 `captured_by_name`, `rejected_by_name`, `supervisor_name`, `reviewed_by_name` (as `entry`'s `captured_by_name`) and
 `captured_by_role_word`, `rejected_by_role_word`, `supervisor_role_word`, `reviewed_by_role_word` (the role word at
 the exception's site, as `entry`'s `captured_by_role_word`).
@@ -1349,8 +1370,8 @@ Answers `name`, `attendance_record`, `correction_reason`, `state`, `revision` (t
 | Code | Why |
 |---|---|
 | `record_day_off` (403) | the owner-only setting `exception_record_day_on_phone` is `no` |
-| `not_allowed` (403) | not the site's HR Exec or the HR Head; a project manager or a person the exception is about; not a rejection, a rejected face capture, no worker named, or closed |
-| `own_record` (403) | the person captured or verified an entry of that worker on that day, at this or another site, whichever exception they use; another HR person records it. `can_record_day` is then false |
+| `not_allowed` (403) | not the site's HR Exec or the HR Head; a project manager, or the worker the exception is about; not a rejection, a rejected face capture, no worker named, or closed; or HR cancelled the day of this exception's entry (`attendance_day_cancel`) |
+| `own_record` (403) | the person captured or verified an entry of that worker on that day (the exception's own entry, also an earlier version, sent again since), or took a face capture of them that day that was rejected, at this or another site, whichever exception they use; another HR person records it. `can_record_day` is then false |
 | `not_found` (404) | no such exception |
 | `changed` (`TimestampMismatchError`) | `revision` is not the exception's revision now |
 | `version_needed` | no `revision` sent |
@@ -1364,6 +1385,72 @@ Answers `name`, `attendance_record`, `correction_reason`, `state`, `revision` (t
 
 Frappe HR's own refusals of the new Attendance (for example a day already recorded, or no permission to create or
 submit an Attendance) come back as Frappe's errors, and nothing is kept.
+
+### `attendance_days_approved` (GET)
+
+(P24; owner, 23 December 2026.) The approved days of one date that HR may open to reach the cancel below. Takes `day`
+(`YYYY-MM-DD`, not after today), optionally `site` (one site), `start` (default 0) and `limit` (1 to 50, default 20). Who:
+the HR Head (every site's) and an HR Exec (their sites' only); never a project manager of any site, and not the admin, as
+for the cancel itself. Only days `attendance_day_cancel` can take back: approved as Present, not work from home, the HR Attendance
+still as the approval left it (not cancelled, or changed by a leave or request approved later). Never the person's own day.
+
+Answers `days[]`, by site and worker: `name` (the Field Attendance Entry), `revision` (both are what the cancel needs),
+`employee`, `employee_name`, `site`, `site_label` (the site's name), `shift`, `attendance_date` and `state` (`Approved`); and
+`more` (true when rows follow this page). `shift` is the recorded Shift Type's own name (its ID in ERPNext), also when that Shift
+Type is gone since; empty or `null` when the entry has none. A worker may have two approved days on one date, one for each shift: the
+app must show the shift in the list and in the question the fingerprint answers. The cancel itself takes the entry's `name` and
+`revision`, never the shift. **Nothing else**: no photo, no place, no times, not who marked or approved it.
+`entry` and `entry_photo` stay refused to HR for such a day; they open after the cancel, through its exception, as after a
+rejection.
+
+| Code | Why |
+|---|---|
+| `not_allowed` (403) | not an HR Exec of any site nor the HR Head; a project manager of any site; `site` is not one of the HR Exec's |
+| `day_invalid` | no `day`, or one after today |
+| `paging_invalid` | `start` or `limit` out of range |
+
+### `attendance_day_cancelled` (GET)
+
+(P24; owner, 23 December 2026; the shift since 24 December 2026.) The one day the worker's notice names. Takes `name` (the notice's document). Answers one
+row as in `attendance_days_approved` (also its `shift`), with `state` `Cancelled`. Only to the worker whose day it is (the Employee's user), also
+when a supervisor marked it, and only while the entry is `Cancelled`. No photo, no place, no reason, not who cancelled it. For anybody
+else, any other state and an unknown name the answer is the same: `not_allowed` (403).
+
+The app knows the notice by its `reason` `day_cancelled` in `team_tasks.inbox.items` (`inform`), never by its sentence. The worker has no
+right to read the entry, so this is the only notice about an entry the Inbox gives them, only for their own cancelled day, with `path`
+`null`: nothing opens on the Desk, and the 4-hour mail has no link for it. **It depends on the notification service:** the reason
+is in that service's own record. While the service is off (`cloud_features.notifications`), or when writing that record fails, the
+notice has no reason, so it is not in the worker's Inbox, while the home still counts it.
+
+### `attendance_day_cancel` (POST)
+
+(P24; owner, 22 December 2026.) HR cancels a wrong approved day. Takes `name` (the Field Attendance Entry), `what`
+(`not_there`: the worker was not there; `half_day`: the worker worked half a day), `cause` (`Supervisor`, `Process`,
+`Technical` or `Other`), `reason` (at most 500 characters), `revision` (the entry's revision the person opened; required)
+and `request_id`. A signed decision (`approve`) on the key phone. On a computer it is refused (`phone_only`): sending a
+Desk press to the phone (P183) comes with the Desk button.
+
+All or nothing, in one transaction: the day's HR Attendance is cancelled, never deleted; for `half_day` a new Half Day
+Attendance is recorded for the same worker, date and shift, both **as the signed-in person** (Frappe HR's own permissions and
+rules apply too); the entry becomes `Cancelled` and keeps its approval, photo and times; an exception of kind `Approved
+day cancelled` is opened already `Closed`; the Activity Log keeps who, what and why. The worker (with an account), who
+marked the day and who approved it get one notice each, never the person who cancelled. The Employee row is locked first, then
+the entry, as in `review` (P332).
+
+Answers `name`, `state` (`Cancelled`), `revision` (the new one), `attendance` (the cancelled one), `attendance_record`
+(the new Half Day, or `null`), `exception`, `made_offline_at` when the phone sent it late, and `request_id`.
+
+| Code | Why |
+|---|---|
+| `not_allowed` (403) | not the site's HR Exec or the HR Head; a project manager of any site |
+| `own_record` (403) | it is the person's own day, under any account (its own sentence); or the person captured or verified an entry of that worker on that day (also an earlier version, sent again since), or took a face capture of them that day that was rejected, at any site; another HR person cancels it |
+| `not_found` | no such entry |
+| `changed` (`TimestampMismatchError`) | no `revision`, or not the entry's now; the entry is not `Approved` (any more); or its Attendance is not as the approval left it (cancelled, or changed by a leave or request approved later, which is put right first) |
+| `payroll_done` | a submitted salary slip covers the day; a draft slip does not |
+| `reason_needed`, `reason_too_long` | a reason is needed, at most 500 characters |
+| `cause_unknown`, `what_unknown` | not one of the values above |
+| `not_cancellable` | an approved day marked Absent, or one of work from home (its leave is cancelled instead) |
+| `status_changed`, `refused` | Frappe HR saved or accepted no Half Day (for example, a leave covers the day, or the worker has left); its own sentence |
 
 ### `attendance_exception_review` (POST)
 
@@ -2514,7 +2601,9 @@ contract fingerprint:
   `report_field_not_allowed`, `report_too_large`, `screen_invalid`, `request_id_mismatch`; refused for now (429)
   `report_rate_limited`, `report_store_full`; also `not_signed_in`, `not_allowed`, `not_available`. The reader's
   calls (`phone_app.test_reports`) are not the app's. The data message `test_report` carries nothing but its kind,
-  normal priority. Fields: `phone_app/README.md`, "Reports from phones".
+  normal priority. Fields: `phone_app/README.md`, "Reports from phones". `kind` is `request`, `crash`, `anr`, `native` or
+  `error` (P388: a test version by itself at a red error sentence; kept and counted apart from the others). An older server
+  answers `error` with `report_invalid`, and the phone deletes that report.
   Speed records (P336) use the same call with `kind` = `speed` and their own fields (`phone_app/README.md`, "Speed
   records"): once a day, only while `settings.speed_record` is `"yes"`; also `speed_off` (417: delete them).
 
@@ -3253,14 +3342,14 @@ owned by Administrator; the Field Site names it. A refusal answers HTTP 409 `{ok
 
 | Call | Who | Takes | Answers |
 |---|---|---|---|
-| `site_map` (GET) | admin, the site's people | `site` | `{ok, site, map}`: `map` null when the site has none yet (the app offers the walk), else `{version, made_at, url, bounds: [west, south, east, north], min_zoom, max_zoom, scene_date, credit, size_bytes, sha256}`; `url` is `site_map_file` for this site; show `credit` on the map at all times; `site_unknown`, `not_allowed` (403) |
+| `site_map` (GET) | admin, the site's people | `site` | `{ok, site, map}`: `map` null when the site has none yet (the app offers the walk), else `{version, made_at, url, bounds: [west, south, east, north], min_zoom, max_zoom, scene_date, credit, size_bytes, sha256}`; `url` is `site_map_file` for this site; show on the map at all times "Contains modified Copernicus Sentinel data <year>", with the year from `credit`, and the whole `credit`, word for word, one tap away under "Map data" (a `credit` without that sentence: the whole of it on the map; agreed: owner, 24 December 2026, #225, 8029228636); on a map too low for that (small screens with large text) at least its first whole line, underlined, and a tap opens all of it (agreed: owner, 25 December 2026, #225, 8062644230); `site_unknown`, `not_allowed` (403) |
 | `site_map_file` (GET) | as `site_map` | `site` | the file's bytes (`application/octet-stream`, a download named `site-map-<version>.pmtiles`, `Cache-Control: no-store, private`, `X-Content-Type-Options: nosniff`); check it against `sha256`; `map_missing`, `site_unknown`, `not_allowed` (403) |
 | `upload` (POST) | the map-maker only: header `X-Site-Map-Token` | `site` (query); the whole PMTiles file as the request body (`application/octet-stream`) | `{ok, site, version, sha256, size_bytes}`; the version goes up by one and the previous file is removed; `not_allowed` (403; also when no token hash is set), `map_too_large` (413), `site_unknown`, `map_invalid` (not PMTiles v3, tiles that are not JPEG, metadata that cannot be read or unpacks to more than 8 MB, bad bounds or zooms), `map_credit_missing` (the metadata's `attribution` must hold "Contains modified Copernicus Sentinel data"), `map_wrong_place` (the bounds do not hold the site's point) |
 
 - The file's metadata (gzip JSON) carries `attribution` (the full credit), `scene_id`, `scene_date`, `cloud_cover`,
   `buildings` (a GeoJSON FeatureCollection of outlines, `height_m` when known), `buildings_source`, `terrain_source`,
   and when the map-maker could add them (each may be missing): `roads` (a FeatureCollection of LineStrings, property
-  `class`: `major`, `minor` or `path`), `water` and `green` (FeatureCollections of Polygons), `streets_source`,
+  `class`: `major`, `minor` or `path`), `water` and `green` (FeatureCollections of Polygons; the app draws all three), `streets_source`,
   `heights_source` (whose model estimates the heights are),
   `made_by`, and `elevation_min_m` / `elevation_max_m` when the ground was read.
 - The upload token opens nothing but `upload`: it is not a Frappe sign-in. The site config `custom_hr_site_map`
@@ -3371,7 +3460,7 @@ code) or `apple`. The phone app's tokens carry the device of the sign-in they ca
 password session, an API key or another OAuth client is no device.
 
 **Refusals of every verify, approve and pay** (attendance `verify`, `review`, `review_many`, `hr_confirm`,
-`attendance_exception_review`, `attendance_exception_record_day`, `face_registration_decide`, `face_queue_resolve` and `face_queue_reject`,
+`attendance_exception_review`, `attendance_exception_record_day`, `attendance_day_cancel`, `face_registration_decide`, `face_queue_resolve` and `face_queue_reject`,
 `team_request_decide`, `approval_decide`, `approval_amend`, the phone sign-up decisions, `presence_incident_decide`, and every workflow
 decision and payment through the Desk or REST), and of every submit:
 
@@ -3406,6 +3495,7 @@ names another document or field than the table says.
 | `custom_hr.service.review_entry` | Field Attendance Entry | `revision` | `revision` |
 | `custom_hr.attendance_exception.review` | Field Attendance Exception | `revision` | `revision` |
 | `custom_hr.attendance_exception.record_day` | Field Attendance Exception | `revision` | `revision` |
+| `custom_hr.attendance_exception.cancel_day` | Field Attendance Entry | `revision` | `revision` |
 | `custom_hr.face_queue.resolve` | Field Face Capture | `modified` | `version` as `face_queue_pending` gives it |
 | `custom_hr.face_queue.reject` | Field Face Capture | `modified` | `version` as `face_queue_pending` gives it |
 | `custom_hr.face_service.confirm_registration` | Field Face Enrolment | `pending_enrolled_at` | `version` as `registrations_to_confirm` gives it |
@@ -3427,11 +3517,25 @@ names another document or field than the table says.
 | `custom_hr.hr_writes.attendance_correct` | Attendance | `modified` | `modified` (as the attendance list gives it) |
 | `custom_hr.hr_writes.contact_save` | Employee | `modified` | `modified` (as `hr_employee_contact` gives it) |
 
-No late resend (`decision_too_old`): `custom_hr.service.review_many`, `custom_hr.pay_privacy.review_document`, the face
-lift and unblock, `block_person`, `allow_tablet`, `verify_in_person`, the private-network calls and bulk pay.
+No late resend (`decision_too_old`; these name no document; a test finds them in the code and compares this list, and
+the phone's own list with it): `custom_hr.api.admin_role_set`, `custom_hr.api.admin_setting_set`,
+`custom_hr.api.admin_user_enable`, `custom_hr.api.create_shifts`, `custom_hr.api.person_block`,
+`custom_hr.api.pn_join`, `custom_hr.api.review_many`, `custom_hr.api.save_site`, `custom_hr.api.tablet_allow`,
+`custom_hr.face_api.face_phone_lift`, `custom_hr.face_api.face_unblock`, `custom_hr.pay_privacy.review_document`,
+`custom_hr.site_zones.decide_zone`, `custom_hr.site_zones.propose_circle`, `custom_hr.site_zones.retire_zone`,
+`custom_hr.site_zones.zone_settings`, `phone_app.api.number_check_in_person`,
+`phone_app.api.number_check_receiver_add`, `phone_app.api.number_check_receiver_remove`,
+`private_network.api.approve`, `private_network.api.expire`, `private_network.api.one_time_key`,
+`private_network.api.remove`, `private_network.waiting.approve`, `private_network.waiting.refuse`; and bulk pay.
+
+For these the app promises nothing after a lost answer. It sends the change again only within
+`decision_signature_seconds` of the fingerprint (`bootstrap`'s `decision_windows.signal_seconds`); after that it asks
+`request_status` only, and says "not made" only when it is certain.
 
 The site walk's close is not a decision: `site_boundary_service.close` (BoundaryWalk.CLOSE) carries its own boundary
 signature by the phone key over the walked points (`signed`, `signature`) and is never asked for `X-Signed-Decision`.
+A zone drawn on the map (`site_zones.propose_drawn`) carries its own signature over the corners too; the app sends no such
+header with it, so it is not in the list above and the app may send it again by itself.
 
 
 **A second device's session** (`tablet`, `qr`) is refused and ended on any request with `session_idle` (no use for
@@ -3837,7 +3941,7 @@ app on the key phone (`phone_only`, `not_allowed`). The same person must be sign
 
 | Call | For | Takes | Answers |
 |---|---|---|---|
-| `computer_list` (GET) | computer | `list_name`: `settings` (`page` optional) or `people` (`search` optional) | as `admin_settings` (`pages`; `may_change` false for every `owner_only` setting, for the owner too) or `admin_users`. Also `list_unknown`, `page_unknown`. |
+| `computer_list` (GET) | computer | `list_name`: `settings` (`page` optional) or `people` (`search` optional) | as `admin_settings` (`pages`; `may_change` false for every `owner_only` setting, for the owner too) or `admin_users` without `user` (the sign-in name). Also `list_unknown`, `page_unknown`. |
 | `computer_change_start` (POST) | computer | `page`, `key`, `value`, `reason` | `change` (the one-time ID), `qr` (SVG), `state` `waiting`, `expires_in_s`, `page`, `key`, `value` (as the page's checks leave it; empty is answered as the default), `before`, `reason` (as stored: Frappe may take markup out; show this one). The person's older waiting change is cancelled (`replaced`). Also `reason_needed`, `page_unknown`, `setting_unknown`, `owner_only`, `setting_invalid`, `nothing_to_change`, `text_not_allowed` (hidden characters, or a line break in the reason; the joiners of Indian scripts are allowed in the reason, right after a virama), `signature_needed` (phone-key signatures are switched off: this way is closed), `qr_unavailable`, `in_progress`; `limit_reached` over 60 an hour. |
 | `computer_change_status` (GET) | the computer sign-in that started it | `change` | `state` (`waiting`, `done`, `cancelled`, `expired`), `because` (`saved`, `cancelled`, `replaced`, `not_me` or null), `expires_in_s`, `page`, `key`, `value`, `before`. Also `change_unknown`. |
 | `computer_change_cancel` (POST) | the same | `change` | as `computer_change_status`; one already closed stays as it was. Also `in_progress`. |

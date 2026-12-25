@@ -1,5 +1,6 @@
 package com.example.erp.app.hybrid
 
+import com.example.erp.core.ComputerChanges
 import com.example.erp.core.hybrid.Hybrid
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
@@ -82,7 +83,7 @@ class QrReaderTest {
     }
 
     /** Two codes side by side in one frame (the left one [left], the right one [right]), each as large as [frame] draws it. */
-    private fun twoCodes(left: String, right: String): String? {
+    private fun twoCodes(left: String, right: String, takes: (String) -> Boolean = ::isSignInCode): String? {
         val a = QRCodeWriter().encode(left, BarcodeFormat.QR_CODE, side, side)
         val b = QRCodeWriter().encode(right, BarcodeFormat.QR_CODE, side, side)
         val wide = 2 * side
@@ -91,7 +92,7 @@ class QrReaderTest {
             val y = i / wide
             if (if (x < side) a[x, y] else b[x - side, y]) 0 else 0xff.toByte()
         }
-        return readQr(bytes, wide, wide, side)
+        return readQr(bytes, wide, wide, side, takes = takes)
     }
 
     /** Two different sign-in codes in one frame: refused, never guessed between; the screen asks for one (S6). */
@@ -108,6 +109,26 @@ class QrReaderTest {
         val code = computersCode()
         assertEquals(code, twoCodes(code, "A web address to sign in"))
         assertEquals(code, twoCodes("WIFI:S:Site A;T:WPA;P:example;;", code))
+    }
+
+    /**
+     * P364: read for the admin's change from the computer, only its code counts: found beside a sign-in code, two of them
+     * refused, and a sign-in code alone is read but not taken (as a change's code is not by the sign-in).
+     */
+    @Test
+    fun forAChangeFromTheComputerOnlyItsCodeIsTaken() {
+        val takes = { text: String -> ComputerChanges.id(text) != null }
+        val change = "ERP-CHANGE:1:abcDEF0123456789_-abcd"
+        val signIn = computersCode()
+        assertEquals(change, twoCodes(signIn, change, takes))
+        assertEquals(change, twoCodes(change, signIn, takes))
+        assertEquals(signIn, twoCodes(signIn, change))
+        assertEquals(TWO_SIGN_IN_CODES, twoCodes(change, change.replace("abcd", "wxyz"), takes))
+        assertFalse(takes(TWO_SIGN_IN_CODES))
+        val alone = readQr(frame(signIn), stride, side, side, takes = takes)
+        assertEquals(signIn, alone)
+        assertFalse(takes(alone!!))
+        assertFalse(isSignInCode(change))
     }
 
     @Test

@@ -127,10 +127,28 @@ def same_human(user, employee):
     and #383)."""
     if not user or not employee:
         return False
-    row = frappe.db.get_value('Employee', employee, ['user_id', 'company_email', 'personal_email', 'prefered_email',
-                                                     'cell_number'], as_dict=True)
-    if not row:
-        return False
+    row = frappe.db.get_value('Employee', employee, PERSON, as_dict=True)
+    return bool(row) and _is_person(user, row, _linked_records(user))
+
+
+def own_among(user, employees):
+    """Which of these employees are the user themselves: `same_human` for a whole list, in a few reads."""
+    linked = list(_linked_records(user))
+    return {row['name'] for row in frappe.get_all('Employee', filters={'name': ['in', list(employees)]}, fields=['name'] + PERSON)
+            if _is_person(user, row, linked)}
+
+
+PERSON = ['user_id', 'company_email', 'personal_email', 'prefered_email', 'cell_number']
+
+
+def _linked_records(user):
+    """The employee records linked to this user, read only when asked for."""
+    for other in frappe.get_all('Employee', filters={'user_id': user}, pluck='name'):
+        yield frappe.db.get_value('Employee', other, ['company_email', 'personal_email', 'cell_number'], as_dict=True) or {}
+
+
+def _is_person(user, row, linked):
+    """The rule of `same_human` for one employee's fields (`PERSON`) and the user's own linked records."""
     if row.get('user_id') == user:
         return True
     mails = {str(m).strip().lower() for m in (row.get('company_email'), row.get('personal_email'),
@@ -138,9 +156,7 @@ def same_human(user, employee):
     if str(user).strip().lower() in mails:
         return True
     theirs = _tail(row.get('cell_number'))
-    for other in frappe.get_all('Employee', filters={'user_id': user}, pluck='name'):
-        mine = frappe.db.get_value('Employee', other, ['company_email', 'personal_email', 'cell_number'],
-                                   as_dict=True) or {}
+    for mine in linked:
         if ({str(m).strip().lower() for m in (mine.get('company_email'), mine.get('personal_email')) if m} & mails
                 or (theirs and theirs == _tail(mine.get('cell_number')))):
             return True

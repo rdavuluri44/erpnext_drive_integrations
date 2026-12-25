@@ -356,7 +356,7 @@ private fun TasksCard(rows: List<TaskRow>?, count: Int?, online: Boolean, onOpen
                 if (count != null) Text("$count", Modifier.semantics { contentDescription = "Tasks that need you today: $count" }, style = MaterialTheme.typography.titleMedium)
             }
             when {
-                rows == null -> Status(if (online) StatusKind.BAD else StatusKind.NONE, "Your tasks could not be read just now.")
+                rows == null -> Status(if (online) StatusKind.BAD else StatusKind.NONE, "Your tasks could not be read just now.", report = true)
                 rows.isEmpty() -> Status(StatusKind.OK, "No task needs you today.")
                 else -> for (row in rows) {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {

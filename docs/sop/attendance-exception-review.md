@@ -46,7 +46,8 @@ really gets no fix, a phone setting, or a person avoiding the fence. It is revie
   person it is about. When that leaves nobody (the site's only project manager under review, the item set to
   "Project manager"), the **HR Head** reviews it; the same for a supervisor review.
 - **HR Exec** of the project, or the **HR Head:** record the corrected day's attendance by hand when the worker did
-  work (step 6), never one who marked or verified that worker on that day, at any site: then the HR Head, or another
+  work (step 6), never one who marked or verified that worker on that day, at any site (a face capture of the worker
+  that was rejected counts as a mark): then the HR Head, or another
   HR Exec of the project, does; a project manager never records it, they link it. They see the exceptions of their projects.
 - **Admin:** sees every exception, reviews none.
 - **Supervisor or engineer** who marked the entry, or the supervisor under review: answers questions; cannot review
@@ -59,6 +60,9 @@ really gets no fix, a phone setting, or a person avoiding the fence. It is revie
 - As soon as one appears: the reviewers (a rejection: the site's project managers, and its HR Exec, who may have
   to record a day; a supervisor review: whom the approval screen names) get a notice in the bell and an item in
   their Inbox ("Attendance waiting"); the admin's alert inbox carries it too.
+- When no HR Exec of the site may record the day (there is none, or each marked or checked that worker that day), the
+  **HR Heads** get one silent notice (owner, 22 December 2026): "A day was rejected, and no HR Exec of the site may
+  record it. If the worker worked that day, record it before payroll."
 - An exception still open after the days set in **Field Attendance Exception Settings** (3 by default) is reminded
   of, and again every so many days until it is closed.
 - Aim to close each exception within that time.
@@ -97,11 +101,21 @@ another cause starts at step 3, with the cause set; change it in step 5 if you f
      setting `exception_record_day_on_phone` is yes; no by default): the HR Exec or HR Head may instead record the
      day (Present or Half Day) or link one already recorded on the exception page in the app, with the reason, on the
      key phone; it is linked at once and the project manager still reviews and closes.
-   - **If an approved day was wrong** (the worker was not there, or the hours were wrong; owner, 1 December 2026,
-     "as recommended"; to be in place before the pilot, P24): the owner's rule is that HR cancels it with a reason and a
-     record. **The system does not allow this yet:** a day made by an approved field entry cannot be cancelled ("This
-     attendance is linked to approved field evidence."), by nobody. Until it can, write to the admin with the worker, the date and
-     what was wrong, before payroll. A project manager never cancels or edits attendance.
+   - **If an approved day was wrong** (the worker was not there, or worked only half a day; owner, 1 and 22 December 2026,
+     P24): the HR Exec of the site or the HR Head cancels it, before payroll for that day. Not one who marked or checked that
+     worker that day (a rejected face capture of the worker counts as a mark): another HR person does it. In the app: **People in HR**,
+     **Approved days**, the site, the date and the worker's day, then **Cancel this day**. Check the shift first: a worker may have two approved days on one date. Say what is right (**The worker
+     was not there**, or **The worker worked half a day**), say why it happened, write the reason, and confirm with the
+     fingerprint on the key phone. The approval and the photo stay, the day is not counted (or is now a Half Day), and it is
+     kept as an exception of kind **Approved day cancelled**, already closed: the project manager has nothing to do. The
+     worker with the app is told; tell a worker without it yourself. The photo opens after the cancel, in
+     **Attendance problems** under **Done**. **If your app does not show "Approved days"**, update it. If it still does not, write to
+     the admin with the worker, the date and what was wrong, before payroll. A project manager never cancels or edits attendance.
+     After payroll nobody cancels it; the pay is put right in the next payroll. A day of work from home: cancel its leave.
+     **Never cancel or correct a day while payroll is being submitted.** Ask whoever runs payroll first. The act may wait and then have to
+     be sent again, and a salary slip submitted at that moment could still pay the cancelled day.
+     **Today's own check-in** of somebody who approves (a project manager or an engineer): cancel it only after their shift. Without
+     it they count as not checked in, and cannot submit, verify, approve or pay for the rest of the day.
    - **If a day HR recorded by hand was wrong:** HR cancels it in the **Attendance** screen. Not the person who marked
      or verified that worker that day ("You marked or checked this worker on that day ..."): another HR person does it. After payroll for that day nobody cancels it; the pay is
      put right in the next payroll. A leave day is cancelled by cancelling the leave.
@@ -131,7 +145,7 @@ change is in its version history. The admin alert is resolved and the Inbox item
   the day in the Attendance screen and link it as in step 6, before closing the exception.
 - **The Attendance screen refuses the day:** the exception is closed, or it is for another employee or date, or the
   person recording it is no HR Exec of the project nor the HR Head, or is a project manager, or marked or verified
-  that worker on that day at any site ("You cannot approve your own attendance or your own submission."). The HR
+  that worker on that day at any site ("You marked or checked this worker on that day, so you cannot record the day yourself. Ask another HR person to record it."). The HR
   Exec or the HR Head records it while the exception is open. The same holds for submitting a draft someone else saved,
   or changing its employee, date or status; and for **On Leave** or a **Half Day** with a leave type when no approved leave
   application covers that day ("No approved leave covers this day."; for real leave, the leave is applied for and approved in Frappe HR, which then makes the

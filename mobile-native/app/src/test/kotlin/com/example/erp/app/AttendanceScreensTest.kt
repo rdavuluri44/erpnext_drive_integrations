@@ -1144,6 +1144,50 @@ class AttendanceScreensTest {
         absent("by itself")
     }
 
+    /** P24: a day HR cancelled, in My days: not counted, now a Half Day, or (an older server) only that HR changed it. */
+    @Test
+    fun cd11_aCancelledDayOfMyOwnSaysWhatItIsNow() {
+        val day = OwnEntry("FAE-1", "SITE-A", "SHIFT-DAY", today.minusDays(2), "Cancelled", now.minusDays(2), autoCheckOutAt = now.minusDays(2).plusHours(11))
+        showOwn(Script(), ownFacts.copy(days = listOf(day.copy(halfDay = false))))
+        shown("HR cancelled this approved day. It is not counted. If this is wrong, tell HR.")
+        absent("by itself")
+        ownFacts = ownFacts.copy(days = listOf(day.copy(halfDay = true)))
+        compose.waitForIdle()
+        shown("HR changed this day to a Half Day. If this is wrong, tell HR.")
+        absent("not counted")
+        ownFacts = ownFacts.copy(days = listOf(day))
+        compose.waitForIdle()
+        shown("HR changed this approved day. If this is wrong, tell HR.")
+        absent("Half Day")
+        absent("not counted")
+    }
+
+    /** P24: the same on My team, on the worker's row and on the entry. */
+    @Test
+    fun cd11_aCancelledDayOfMyTeamSaysWhatItIsNow() {
+        val script = Script()
+        val page = EntryPage("FAE-1", "Worker One", "SITE-A", "SHIFT-DAY", today, "Present", "Cancelled")
+        script.pages["FAE-1"] = page.copy(halfDay = true)
+        script.pages["FAE-2"] = page.copy(name = "FAE-2", employeeName = "Worker Two", halfDay = false)
+        script.pages["FAE-3"] = page.copy(name = "FAE-3", employeeName = "Worker Three")
+        showTeam(script, team(
+            worker("EMP-1", "Worker One", "Cancelled", "FAE-1").copy(halfDay = true), worker("EMP-2", "Worker Two", "Cancelled", "FAE-2").copy(halfDay = false), worker("EMP-3", "Worker Three", "Cancelled", "FAE-3"),
+        ))
+        for ((name, words) in listOf(
+            "Worker One" to "HR changed this day to a Half Day. You have nothing to do.",
+            "Worker Two" to "HR cancelled this approved day. It is not counted. You have nothing to do.",
+            "Worker Three" to "HR changed this approved day. You have nothing to do.",
+        )) {
+            shown(words)
+            tap(name)
+            absent("My sent records")
+            shown(words)
+            compose.onNodeWithContentDescription("Back").performClick()
+            compose.waitForIdle()
+        }
+        assertTrue("nothing was sent", script.sent.isEmpty())
+    }
+
     @Test
     fun o15_aCheckInNotYetApproved_isWordedAsTheSettingSays() {
         showOwn(Script(), ownFacts.copy(days = listOf(OwnEntry("FAE-1", "SITE-A", "SHIFT-DAY", today, "Submitted", now))))

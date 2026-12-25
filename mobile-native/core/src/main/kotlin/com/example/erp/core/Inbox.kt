@@ -766,3 +766,51 @@ object Approvals {
     const val ARRIVED = "Your decision reached the company system. The list is read again to show where it stands."
     val HAS_ARRIVED = Said(ARRIVED, false, reread = true, arrived = true)
 }
+
+/**
+ * b129: one thing decided on this phone, for Inbox's "Done today": read only, in memory only (gone at sign-out and at
+ * midnight). [ok] true: a tick; false (a rejection, a negative intent): a cross; null (no intent known): a neutral mark.
+ */
+data class DoneHere(val mark: String, val heading: String, val word: String, val ok: Boolean?, val at: LocalDateTime) {
+    /** "Approved 10:42" */
+    val line: String get() = "$word ${Format.time(at)}"
+}
+
+object DoneToday {
+    /** The most kept: a day's decisions on one phone; the oldest go first. */
+    const val MAX = 200
+
+    /** The words of an attendance decision done. */
+    fun word(verdict: Verdict): Pair<String, Boolean> = when (verdict) {
+        Verdict.APPROVE, Verdict.HR_APPROVE -> "Approved" to true
+        Verdict.REJECT, Verdict.HR_REJECT -> "Rejected" to false
+        Verdict.VERIFY -> "Verified" to true
+        Verdict.FLAG -> "Flagged" to false
+    }
+
+    /**
+     * The words of another approval's action done (the server's action name, "Submit: done") and its mark, taken from
+     * the server's `intents` ([intent], [OtherApprovals.POSITIVE] / [OtherApprovals.NEGATIVE]), never from the label:
+     * none known: a neutral mark. "Approved" / "Rejected" only where the intent agrees with the word.
+     */
+    fun word(action: String, intent: String?): Pair<String, Boolean?> {
+        val ok = when (intent) {
+            OtherApprovals.POSITIVE -> true
+            OtherApprovals.NEGATIVE -> false
+            else -> null
+        }
+        val name = action.trim().lowercase()
+        return when {
+            ok == true && name == "approve" -> "Approved"
+            ok == false && name == "reject" -> "Rejected"
+            else -> "${Inbox.short(action)}: done"
+        } to ok
+    }
+
+    /** [kept] with [done] added (the same thing again replaces its row); only today's are kept. */
+    fun add(kept: List<DoneHere>, done: DoneHere): List<DoneHere> =
+        (kept.filter { it.mark != done.mark && it.at.toLocalDate() == done.at.toLocalDate() } + done).takeLast(MAX)
+
+    /** Today's, the newest first. */
+    fun of(kept: List<DoneHere>, now: LocalDateTime): List<DoneHere> = kept.filter { it.at.toLocalDate() == now.toLocalDate() }.sortedByDescending { it.at }
+}

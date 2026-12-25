@@ -13,7 +13,14 @@ INDEXES = {
 
 
 class FieldAttendanceEntry(ControlledDocument):
-    pass
+    def on_update(self):
+        # P325: an entry captured or sent again loses its verifier (its new version is checked anew), but whoever
+        # verified an earlier version is kept, whichever path cleared or replaced them.
+        before = self.get_doc_before_save()
+        user = before and before.get('verified_by')
+        if user and user != self.get('verified_by'):
+            from erpnext_drive_integrations.custom_hr import service
+            service.keep_verifier(self.name, user)
 
 
 def on_doctype_update():

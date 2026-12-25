@@ -149,7 +149,7 @@ class FaceGuideTest {
 
     private fun frame(testBuild: Boolean) = compose.setContent {
         ErpTheme(Palettes.LIGHT) {
-            AppFrame(FrameState(Palettes.LIGHT, testBuild, emptyList(), PhoneCheck(emptyList(), usable = true), "Test Phone", "0.1.0", true, true, false, lux = 24f), { _, done -> done(true, null) }, AlertActions({}, {}, {}, {}, {}, {}), {}, {}, {})
+            AppFrame(FrameState(Palettes.LIGHT, testBuild, emptyList(), PhoneCheck(emptyList(), usable = true), "Test Phone", "0.1.0", true, true, false, lux = 24f), { _, done -> done(true, null) }, AlertActions({}, {}, {}, {}, { false }, {}), {}, {}, {})
         }
     }
 

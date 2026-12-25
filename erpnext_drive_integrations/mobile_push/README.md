@@ -70,6 +70,17 @@ details only after the app lock, from ERPNext, as the signed-in person.
   decision or work was given up in the last hour; resolved when none holds. Without the inbox, one Error Log entry
   per set of problem kinds (changing counts do not log again). A second, `info`,
   alert stays open while the `push` queue is not set up. Counts only.
+- **`alert_watch.check` (P351, a host timer every 5 minutes, outside the scheduler):** one critical admin alert,
+  "Phone alerts are stuck", mailed at once (not through the mail queue), while the minute sweep has not started for
+  3 minutes or is switched off (the scheduler or its worker stopped), a push job (`deliver`, `resend`) has waited 2 minutes
+  on `short` or `push`, or a send waits more than 2 minutes past its next try; resolved with "Phone alerts are going out again."
+  Needs no scheduler job and no worker; the inbox row is its state; a mail that did not go out fails the run and is
+  sent at the next (`Partially Sent` counts as sent). While its alert is open, or for 15 minutes after it resolved,
+  the watchdog's backlog alert stays a warning (one mail per problem). Each run checks in (cache stamp, one-time DB
+  marker); the watchdog raises "The phone alert check has stopped" (critical) when an installed watch has not checked
+  in for 30 minutes, counted from its own return after a gap; once open it stays open until a real check-in. A
+  scheduler paused on purpose for more than 2 hours: one warning, `alert-watch-paused` (not mailed). `alert_watch.retire` forgets the watch on a site that
+  no longer runs it. Not judged while the scheduler is paused on purpose. Installed with `deployment/alert-watch.*` (`docs/production-moves.md`).
 - `api.py`: a removed phone is deleted for good (no copy of its address in Deleted Document), and each person may
   call each of the two calls 30 times an hour; with `cloud_features.mobile_push: false` the calls are refused too.
 - A message carries only the notification service's own extra fields (`needs`, `sound`, `count`, `oldest_hours`,
@@ -120,6 +131,7 @@ Maintainers, test site first:
 5. The push queue (P299): `bench set-config -g workers '{"push": {"timeout": 120}}' --parse` and one more worker,
    `bench worker --queue push` (guide "Notifications and phone alerts", section 2). Until then pushes use `short`
    and the admin inbox shows "Phone alerts use the short queue".
+6. The phone alert watch (P351): the host timer `deployment/alert-watch.*` on the server (`docs/production-moves.md`).
 
 Without `mobile_push_fcm_key_file` nothing is sent and nothing fails. Switch the whole feature off with
 `cloud_features: {"mobile_push": false}`. iPhone (Apple APNs) comes later with the Apple Developer account;

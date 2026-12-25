@@ -690,4 +690,18 @@ class OfflineCopiesScreensTest {
         shown(com.example.erp.core.Why.NO_CONNECTION.sentence)
         absent(AS_OF_LINE)
     }
+
+    /** b132 (recheck of 9a0758ac): an empty Inbox shown from the kept copy names the copy's time, never "right now". */
+    @Test
+    fun anEmptyKeptInboxNamesTheCopysTime() {
+        twoWaits = false
+        val inbox = ServerInbox(reader, writer, Tracer()) { null }
+        show { ServerInboxScreen(inbox, { _, done -> done(true, null) }) }
+        shown("Nothing is waiting for you.")
+        offline()
+        shown(AS_OF_LINE)
+        shown("Nothing was waiting as of")
+        absent("right now")
+        absent("Nothing is waiting for you.")
+    }
 }

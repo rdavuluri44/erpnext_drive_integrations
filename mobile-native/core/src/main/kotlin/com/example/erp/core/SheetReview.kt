@@ -7,8 +7,8 @@ package com.example.erp.core
  * Read live with `approvals` for one site, never from a kept copy. Signed and sent, its answer lost or without signal, it
  * is kept and sent again by itself (core `SignedDecision` SD6), but not for hours like a decision on one entry: the call
  * names no single document, so the server carries it out only within `decision_signature_seconds` of the fingerprint (120
- * by default). Later it refuses it (`decision_too_old`, SD11: "Open it again and decide again"); a step it had carried out
- * already still gets its first answer. One request ID per sheet as the person saw it, so a resend is carried out once. Behaviour follows the server's `code` and `rule`, never its sentence.
+ * by default). After that it is never sent again (SD22): the app only asks `request_status` and says what became of it: done
+ * by its results (S16), "Your change was not made: ..." when that is certain, or that it could not be checked. One request ID per sheet as the person saw it, so a resend is carried out once. Behaviour follows the server's `code` and `rule`, never its sentence.
  *
  * Path table (one test each in SheetReviewTest):
  * | Row | Case                                                    | Rule                                                         |
@@ -114,7 +114,7 @@ object SheetReview {
     const val MOVED_SITE = "This worker moved to another site. Nothing was decided for this worker. Read the sheet again."
 
     /** P315: servers that take a decision per entry and check `site` (0d1b73eaf3e8 on; 43c4b34fe2cb had no site check); an unknown, newer one is tried. */
-    val CONTRACTS = setOf("0d1b73eaf3e8", "e793d4c20318", "670cb2b9816b", "af5aaa1d110a", "fc477f994ced", "adeba4b6ab75", "f23f9c9640d5", "dae1d1feaab7")
+    val CONTRACTS = setOf("0d1b73eaf3e8", "e793d4c20318", "670cb2b9816b", "af5aaa1d110a", "fc477f994ced", "adeba4b6ab75", "f23f9c9640d5", "5d0e217dae26", "dae1d1feaab7", "2e05b45a4edb")
 
     /** The one-step sheet is offered only to a server that takes it; an older one keeps each entry's own page. */
     fun served(contract: String?): Boolean = contract != null && contract !in SignIn.KNOWN_CONTRACTS - CONTRACTS

@@ -21,7 +21,10 @@ colleague signs the app and we exchange the keys after the development", 1 Decem
 2. **The release key** ([app signing](../sop/app-signing.md), P228): the owner makes it once and keeps it in their
    password manager; its SHA-256 goes, before the pilot, into production's attestation setting and `assetlinks.json`
    in the same deploy. Release builds come from the private repository's build from `main`; the owner signs them on
-   their own computer with `tools/sign_app_release.sh`. Developers' computers make test builds only.
+   their own computer with `tools/sign_app_release.sh`. Developers' computers make test builds only; one of them is the phone
+   test's release build (P387): built like the real app, with TEST in its name and on its icon and the test certificate, and with
+   Chat and Mail, which a production release does not show yet. It is made with `gradle :app:checkReleaseContents
+   -PerpVersionCode=<number>` and the private values; `assembleRelease` alone skips the checks of the finished file.
 3. **The minimum version** (`mobile_minimum_app_version`), raised when a release needs it.
 4. **Phones that mark attendance:** [field phones](../sop/field-phones.md).
 5. **The test site:** the test client, made-up accounts per role and the debug key's fingerprint (private
@@ -98,6 +101,14 @@ colleague signs the app and we exchange the keys after the development", 1 Decem
   shift and its margin; never a position or a route. Kept 45 days (`fence_keep_days`), then deleted. "I was at the site
   but missed my check-in" in HR sends an attendance request the approver decides with that day's times. Guide
   [site entry and exit times](fence-times.md); every text in [the texts](fence-times-texts.md).
+- **The round scan and its voice at one's own check-in, on every phone** (owner, 24 December 2026; P381): the camera
+  shows the ring of the face trial and speaks each step and hint, also on a phone without the face files. The side to
+  turn to lights up and fills with the turn; the ring turns green while the photo is taken; the tick comes only with the
+  server's answer. The voice uses the phone's media volume and speaks also on silent or vibrate, but there only the steps and hints, never the
+  result: the page goes on to the server's answer, which is shown; at media volume 0 it is
+  quiet and one line says so. The app never changes the volume or Do Not Disturb. Other music gets quieter while the
+  camera is open and comes back by itself. Marking a team, registering a face and
+  the new phone's step are as before.
 - **"Looks like you" at one's own check-in** (the owner and the MD, 19 and 21 December 2026; P349): only while the
   owner's switch `own_face_hint` is on. A one-time card on My attendance asks "A quick face hint at check-in?"; on a
   yes the phone downloads the face model once (Wi-Fi) and a sealed copy of the person's own confirmed face (never
@@ -110,7 +121,7 @@ colleague signs the app and we exchange the keys after the development", 1 Decem
   button and the next opening finishes it; until then the copy is not fetched again. It also goes, silently, when the server reads faces with another model than the app (numbers
   from two models are never compared): first because nobody is registered with the new model yet, and after the person
   is registered again there is no hint and no card until an app version that has the new model; then the card asks again.
-  A person without face work keeps the plain check-in camera. The server sends the copy only
+  A person without face work keeps the check-in camera without the face check (with the round scan, P381). The server sends the copy only
   to the app's own phone sign-in (`own_face`, `phone_app_only` for a browser, Desk or tablet), and only for an Employee
   record whose user link counts (#391's stamp). At most 30 asks an hour per person, fixed in code: a safety limit
   protecting the face service, not a setting.
@@ -126,7 +137,7 @@ colleague signs the app and we exchange the keys after the development", 1 Decem
 - **A late removal never takes a newer alert away** (2 December 2026, S5 on #225): every alert and removal for a
   mark carries `seq`, the order of its waiting record; the phone ignores a removal lower than the alert it shows.
   Why: a removal goes at normal priority and an alert at high, so a removal can arrive after the thing waited again.
-- **Chat alerts** (P73; Chat is still a place of test builds only): the phone registers with the chat server when the
+- **Chat alerts** (P73; Chat is still a place of test builds and the phone test's release only): the phone registers with the chat server when the
   person opens Chat, and a message then shows "New message" or "New messages in 2 chats" with the normal sound, never a
   name, a room or a text, also on the locked screen; nothing is shown while Chat itself is on the screen. A tap opens the
   app (the fingerprint is asked if it is locked), then the room, if there is only one. The alert goes when Chat is opened
@@ -135,6 +146,9 @@ colleague signs the app and we exchange the keys after the development", 1 Decem
   running, chat alerts stop until the person opens Chat again. The build needs two private values, the alert
   gateway's address as the chat server calls it (`erpChatAlertsUrl`) and the app's ID there (`erpChatAlertsApp`, the
   stack's `ALERTS_APP_ID`); without them there are no chat alerts and nothing else changes.
+- **The app asks for alerts by itself, once per install** (owner and MD, 24 December 2026; P382): on the first open after
+  sign-in its own page says why and "Allow alerts" opens the phone's question; while approvals cannot ring on the phone,
+  Cockpit shows everybody a line with the button that repairs it. Alerts come before the battery question.
 - **The battery setting is asked for once** (owner and MD, December 2026; P334): on the first open after sign-in the app
   says one line and "OK" opens Android's own "Allow" pop-up; the phone's settings page only where that does not open. On
   Xiaomi, Redmi, POCO, Oppo, Realme, OnePlus, Vivo and iQOO a card on Cockpit then shows the maker's own steps, also
@@ -145,6 +159,9 @@ colleague signs the app and we exchange the keys after the development", 1 Decem
 - **Dates read 22-Dec-26** (owner and MD, 22 December 2026; P363): day, three-letter month, two-digit year, or
   "22-Dec" where the year is this one. The admin can choose another of the five forms in Phone App Settings
   (`date_format`). The month names are fixed English ones, whatever the phone's language.
+- **Every date is picked the same way** (owner, 20 December 2026; P314): one tap on "Today", "Tomorrow" and the like, or
+  "Pick a day", which opens a month calendar; for several days, tap the first and then the last. The chosen day always
+  stands with its weekday. A day that cannot be picked is struck through with a lock, and a line says why.
 - **Offline and on a lost phone** (owner, 23 to 29 November 2026): an offline entry goes to the approvers and nothing
   is kept longer than a day; deciding waits for a connection; payslips and leave are never kept on the phone, and are
   not shown in screenshots or the app switcher; attachments open inside the app, and "Save to phone" is a setting,
@@ -242,6 +259,18 @@ For the first 3 months the release app sends the app team a report of its own st
 - **When it sends:** after a crash or freeze, at the next start; and when the server sends a data message whose only
   field is `kind: test_report` (at most one report per 10 minutes; nothing while nobody is signed in). It sends under
   the sign-in it was made in only; after a 5xx it waits an hour, after a 429 or no answer 15 minutes.
+- **By itself at an error, in test versions only** (P388; the owner and the MD, 24 December 2026): when a red error sentence
+  is in view, the app takes the same report as when asked, with its picture, under the same consent. At most one in 10
+  minutes and the same sentence not twice in an hour. A request has its own 10 minutes. The server keeps and counts such a
+  report apart (kind `error`), and it neither pushes another one out nor makes one wait, there or on the phone. The picture is drawn
+  from the app's own views, as for a request: faces and mail ARE in it, only the key fields are blacked out. It goes
+  without a picture where pay, bank details or a document's amounts show or may show (payslips, pay, approvals, whole
+  documents, card lists, sums on Cockpit, amounts in Inbox, opened files; the mark `NoErrorPicture`), where the page is not
+  known, and when the page with the error was left before the drawing. An open mail, a chat room, a task's notes and the
+  rows "For my information" are in the picture (open, for the owner). A request has its picture there too. When the two
+  limits cannot be kept on the phone, nothing is sent.
+  The sentence is only in the picture; the phone keeps a keyed hash of it for that hour. A red state (a rejected leave,
+  alerts blocked) sends none.
 - **At sign-out: one try, then deleted** (the owner, 22 December 2026: "at sign-out the phone first tries to send the
   unsent reports, then deletes whatever is left, along with their mark file and name key."; the MD the same day: "ok").
   The try uses the session that is ending and takes at most 5 seconds in all ("Signing you out…" is on the screen);
@@ -354,4 +383,4 @@ app records its own speed and sends it once a day (the owner and the MD, 22 Dece
   the system" (the developer's, being rewritten on #212).
 - Guides: [field attendance](field-attendance.md); sign-in and notifications on the documentation branch (#230);
   [reports from phones](test-phone-reports.md) (P331).
-- Work items: P50, P82, P100, P103, P104, P110, P134, P135, P141, P142, P143, P150, P157, P158, P334.
+- Work items: P50, P82, P100, P103, P104, P110, P134, P135, P141, P142, P143, P150, P157, P158, P334, P382.

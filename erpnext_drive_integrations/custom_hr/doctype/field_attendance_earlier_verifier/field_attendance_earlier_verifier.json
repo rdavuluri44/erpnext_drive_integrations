@@ -1,0 +1,35 @@
+{
+  "doctype": "DocType",
+  "name": "Field Attendance Earlier Verifier",
+  "module": "Custom HR",
+  "engine": "InnoDB",
+  "autoname": "hash",
+  "description": "P325: who verified an earlier version of an attendance entry that was captured or sent again. Written only by custom_hr/service.py (keep_verifier); never edited or deleted.",
+  "field_order": [
+    "entry",
+    "user"
+  ],
+  "fields": [
+    {
+      "fieldname": "entry",
+      "label": "Attendance entry",
+      "fieldtype": "Link",
+      "options": "Field Attendance Entry",
+      "reqd": 1,
+      "read_only": 1,
+      "search_index": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "user",
+      "label": "Verified an earlier version",
+      "fieldtype": "Link",
+      "options": "User",
+      "reqd": 1,
+      "read_only": 1,
+      "in_list_view": 1
+    }
+  ],
+  "track_changes": 0,
+  "permissions": []
+}

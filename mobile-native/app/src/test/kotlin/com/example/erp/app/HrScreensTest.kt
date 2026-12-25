@@ -21,6 +21,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import com.example.erp.core.AppSettings
+import com.example.erp.core.Format
 import com.example.erp.core.Palette
 import com.example.erp.core.Palettes
 import java.time.LocalDate
@@ -111,9 +112,9 @@ class HrScreensTest {
         tap("Ask for leave")
         heading("Ask for leave")
         tap("Casual Leave, 4.5 days left")
+        compose.pickDays(today, today, today.plusDays(1))
         tap("Half day")
-        tap("Last day later")
-        heading("The half day")
+        shown(com.example.erp.core.DayWords.WHICH_DAY)
         checkLayout("$name / leave form")
         tap("Do not send")
         heading("HR")
@@ -141,11 +142,13 @@ class HrScreensTest {
 
         tap("Payslips")
         heading("Payslips")
+        assertEquals("P388: in no picture the app takes by itself", 1, PhoneReports.payShown.get())
         checkLayout("$name / payslips")
         reach(compose.onNodeWithContentDescription("Show the net pay for October 2026")).performClick()
         checkLayout("$name / payslip shown")
         back()
         heading("HR")
+        assertEquals(0, PhoneReports.payShown.get())
 
         val before = left
         back()
@@ -174,17 +177,11 @@ class HrScreensTest {
         shown("Not enough Earned Leave left: you have 0 days, this asks for 1 day.")
         absent("Send with your fingerprint")
         tap("Casual Leave, 4.5 days left")
-        tap("Last day earlier")
-        shown("The last day is before the first day.")
-        absent("Send with your fingerprint")
-        tap("Last day later")
-        // The open request of 10 and 11 December.
-        repeat(10) { tap("First day later") }
-        repeat(10) { tap("Last day later") }
+        // The open request of 10 and 11 December (P314: a last day before the first cannot be chosen any more).
+        compose.pickDays(today, LocalDate.of(2026, 12, 10), LocalDate.of(2026, 12, 11))
         shown("You already asked for leave on some of these days (10-Dec-26 to 11-Dec-26, waiting).")
         absent("Send with your fingerprint")
-        repeat(6) { tap("First day earlier") }
-        repeat(6) { tap("Last day earlier") }
+        compose.pickDays(today, LocalDate.of(2026, 12, 4))
         // 4 December is a Friday: one day, allowed.
         shown("This asks for 1 day of Casual Leave.")
         tap("Send with your fingerprint")
@@ -193,11 +190,30 @@ class HrScreensTest {
     }
 
     @Test
+    fun aNewRangeLeavesTheHalfDayAloneAndItsSentenceSpeaks() {
+        show()
+        tap("Ask for leave")
+        tap("Casual Leave, 4.5 days left")
+        compose.pickDays(today, today, today.plusDays(1))
+        tap("Half day")
+        absent("Choose which day is the half day.")
+        // The half day stays where it was (the first day), now outside the leave: never moved without a word.
+        compose.pickDays(today, today.plusDays(2), today.plusDays(3))
+        shown("Choose which day is the half day. It must be one of the leave days.")
+        absent("Send with your fingerprint")
+        // What the fingerprint is asked for names the half day by its date (owner, 24 December 2026).
+        compose.pickDays(today, today, today.plusDays(1))
+        tap("Send with your fingerprint")
+        shown("Sent.")
+        assertTrue(signed.single(), signed.single().endsWith(", half day ${Format.date(today)}"))
+    }
+
+    @Test
     fun aRefusalByTheServerSaysItsSentenceAndNothingShowsAsSent() {
         show()
         tap("Ask for leave")
         tap("Sick Leave, 6 days left")
-        repeat(3) { tap("Last day later") }
+        compose.pickDays(today, today, today.plusDays(3))
         shown("This asks for 4 days of Sick Leave.")
         tap("Send with your fingerprint")
         shown("Sick Leave of more than 3 days needs a doctor's note. Give it to HR first.")
@@ -210,8 +226,7 @@ class HrScreensTest {
         show()
         tap("Ask for leave")
         tap("Casual Leave, 4.5 days left")
-        repeat(2) { tap("First day later") }
-        repeat(2) { tap("Last day later") }
+        compose.pickDays(today, today.plusDays(2))
         // A missed fingerprint sends nothing.
         fingerprintMatches = false
         tap("Send with your fingerprint")
@@ -485,7 +500,7 @@ class HrScreensTest {
         tap("Send with your fingerprint")
         shown("No connection. Nothing was sent.")
         // Nothing can be changed any more: no kinds, no dates, no half day, no reason, no "Send" and no "Do not send".
-        for (gone in listOf("Casual Leave, 4.5 days left", "First day later", "Last day earlier", "Half day", "Reason (optional)", "Send with your fingerprint", "Do not send")) absent(gone)
+        for (gone in listOf("Casual Leave, 4.5 days left", com.example.erp.core.DayWords.PICK_A_DAY, "Half day", "Reason (optional)", "Send with your fingerprint", "Do not send")) absent(gone)
         shown("no answer came, so it may already have arrived")
         shown("check My requests")
         checkLayout("unanswered request")
@@ -523,8 +538,7 @@ class HrScreensTest {
         tap("Casual Leave, 4.5 days left")
         tap("Send with your fingerprint")
         shown("Leave cannot be applied for these dates.")
-        tap("First day later")
-        tap("Last day later")
+        compose.pickDays(today, today.plusDays(1))
         tap("Send with your fingerprint")
         shown("Sent.")
         // A refused ID is not used up on the server, so it may be sent again.
@@ -575,8 +589,7 @@ class HrScreensTest {
         tap("Ask for leave")
         tap("Casual Leave, 4.5 days left")
         // Tomorrow: today already has the request sent above.
-        tap("Last day later")
-        tap("First day later")
+        tap(com.example.erp.core.DayWords.TOMORROW)
         tap("Send with your fingerprint")
         assertEquals(1, signed.size)
         assertTrue(signed[0], signed[0].startsWith("Ask for 1 day of Casual Leave"))

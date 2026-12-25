@@ -189,6 +189,11 @@ class ExceptionsTest {
         assertEquals(emptyMap<String, String?>(), Exceptions.filters(null, null, null))
         assertEquals(mapOf("state" to "Closed", "kind" to "No-location review", "site" to "Site A"), Exceptions.filters(ExceptionState.CLOSED, ExceptionKind.NO_LOCATION, "Site A"))
         assertEquals(mapOf("state" to "Under review"), Exceptions.filters(ExceptionState.UNDER_REVIEW, null, null))
+        // P24: the new kind only when asked for, and to choose from only under Done.
+        assertEquals(mapOf("state" to "Closed", "cancelled_days" to "1"), Exceptions.filters(ExceptionState.CLOSED, null, null, cancelledDays = true))
+        assertTrue(ExceptionKind.DAY_CANCELLED in Exceptions.kinds(ExceptionState.CLOSED, true))
+        for (state in listOf(null, ExceptionState.OPEN, ExceptionState.UNDER_REVIEW)) assertEquals(ExceptionKind.entries - ExceptionKind.DAY_CANCELLED, Exceptions.kinds(state, true))
+        assertEquals("a server without it", ExceptionKind.entries - ExceptionKind.DAY_CANCELLED, Exceptions.kinds(ExceptionState.CLOSED, false))
     }
 
     @Test
@@ -259,6 +264,24 @@ class ExceptionsTest {
         for (code in listOf("not_allowed", "phone_only", null, "no_photo")) assertFalse(code.toString(), Exceptions.photoRefusal(403, code).contains("web"))
     }
 
+    /** X20 (P24): the problem HR's cancel of an approved day opens, closed at once. */
+    @Test
+    fun x20ACancelledDay() {
+        val row = rejection("kind" to "Approved day cancelled", "state" to "Closed", "days_open" to null, "rejected_at" to null, "rejected_by" to null, "rejection_remarks" to null,
+            "cause" to "Technical", "correction_reason" to "Wrong worker marked", "reviewed_at" to "2026-12-05 10:00:00", "reviewed_by_name" to "Meena", "reviewed_by_role_word" to "HR Exec", "can_review" to false)
+        val x = one(row)
+        val day = { text: String -> Format.date(LocalDate.parse(text)) }
+        assertEquals("a list with it stays readable", 2, Exceptions.list(listOf(rejection(), row))!!.size)
+        assertEquals("Worker One's approved day was cancelled, ${day("2026-12-02")}", Exceptions.title(x))
+        assertEquals("Worker One: the approved day of ${day("2026-12-02")} was cancelled on ${day("2026-12-05")} by Meena (HR Exec).", Exceptions.summary(x))
+        assertFalse(Exceptions.mayReview(x))
+        assertTrue("nobody reviewed it", Exceptions.people(x).none { it.startsWith("Last reviewed") })
+        assertEquals(Exceptions.ENTRY_PHOTO to mapOf("name" to "FAE-9"), Exceptions.photoCall(x))
+        val older = one(row + ("entry" to null))
+        assertNull("an older problem has the entry: no photo here", Exceptions.photoCall(older))
+        assertNull("no day", Exceptions.list(listOf(row - "attendance_date")))
+    }
+
     /** X16 (R18): HR records the worked day with `can_record_day`; a status, a reason of up to 500; refusals in words. */
     @Test
     fun x16TheWorkedDay() {
@@ -275,7 +298,9 @@ class ExceptionsTest {
         assertEquals(Exceptions.dayKey(open.exception, "Present", "a"), Exceptions.dayKey(open.exception, "Present", " a "))
         assertFalse(Exceptions.dayKey(open.exception, "Present", "a") == Exceptions.dayKey(open.exception, "Half Day", "a"))
         assertTrue(Exceptions.stale("already_linked"))
-        for (code in listOf("record_day_off", "not_allowed", "not_found", "changed", "already_linked", "status_unknown", "correction_reason_needed",
+        assertNull("the server's own sentence: HR may have cancelled the day meanwhile (P24)", Exceptions.dayRefusal("not_allowed"))
+        assertTrue("and the problem is read again", Exceptions.stale("not_allowed", Exceptions.RECORD_DAY))
+        for (code in listOf("record_day_off", "not_found", "changed", "already_linked", "status_unknown", "correction_reason_needed",
             "correction_reason_too_long", "attendance_not_found", "attendance_cancelled", "attendance_mismatch")) {
             val words = Exceptions.dayRefusal(code)
             assertTrue(code, words != null && !words.contains("web") && !words.contains("computer"))

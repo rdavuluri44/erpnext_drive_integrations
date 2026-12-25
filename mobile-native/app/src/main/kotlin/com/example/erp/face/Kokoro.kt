@@ -293,7 +293,7 @@ class Voice(context: Context) : TextToSpeech.OnInitListener {
     enum class Kind(val label: String, val file: String?) { HEART("Heart", "af_heart"), BELLA("Bella", "af_bella"), PHONE("Phone's voice", null) }
 
     @Volatile var kind = Kind.HEART
-    // b136: read at every sentence: a phone set quiet (silent, vibrate, media volume 0) hears nothing.
+    // Read at every sentence of the self check-in: at media volume 0 nothing is said (P381).
     private val app = context.applicationContext
     private val tts = TextToSpeech(context, this)
     @Volatile private var ttsReady = false
@@ -381,16 +381,17 @@ class Voice(context: Context) : TextToSpeech.OnInitListener {
     }
 
     /**
-     * [checkIn] (P318, owner and MD 20 Dec: self check-in only): the media volume, and nothing aloud where the phone is
-     * set quiet. Without it (registration, team marking, the trial page) the voice is as before.
+     * [checkIn] (P318, P381: self check-in only): at the media volume, also on silent and vibrate; nothing at media
+     * volume 0. Without it (registration, team marking, the trial page) the voice is as before. [result]: the outcome of
+     * the check, not a step; at the self check-in it is never spoken on silent and vibrate (owner, 25 Dec 2026).
      */
-    fun say(text: String, checkIn: Boolean = false) {
+    fun say(text: String, checkIn: Boolean = false, result: Boolean = false) {
         val line = line(text)
         val turn = latest.incrementAndGet()
         val file = kind.file
         if (closed) return
-        // b136 (owner's review): never aloud where the phone is set quiet: no step, no worker's name, no fallback voice.
-        if (checkIn && com.example.erp.app.soundOff(app)) {
+        // b136 (owner's review): at media volume 0 nothing at all: no step, no worker's name, no fallback voice.
+        if (checkIn && (com.example.erp.app.soundOff(app) || result && com.example.erp.app.onSilent(app))) {
             stop()
             return
         }
@@ -402,6 +403,7 @@ class Voice(context: Context) : TextToSpeech.OnInitListener {
         run(worker) {
             val audio = runCatching { kokoro.audio(line, file) }.onFailure { android.util.Log.e("Kokoro", "say failed", it) }.getOrNull()
             if (turn != latest.get() || closed) return@run // a newer sentence came meanwhile, or the app closed
+            if (checkIn && result && com.example.erp.app.onSilent(app)) return@run // put on silent while it was made
             // An error while playing must never stop the app (audit T-C5): the phone's voice says it instead.
             val played = audio != null && runCatching { play(audio, checkIn) }.onFailure { android.util.Log.e("Kokoro", "play failed", it) }.isSuccess
             if (!played && ttsReady && !closed) tts.speak(line.replace("{", "").replace("}", ""), TextToSpeech.QUEUE_FLUSH, null, line)

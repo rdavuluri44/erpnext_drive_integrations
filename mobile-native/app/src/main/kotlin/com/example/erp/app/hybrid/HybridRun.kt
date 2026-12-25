@@ -49,8 +49,10 @@ typealias QrReader = @Composable (onRead: (String?) -> Unit) -> Unit
 /**
  * The own QR route's one switch (P82; owner 26 Nov 2026: a separate, removable part, retired when no phone below
  * Android 14 is left). [ON] false: More has no "Sign in on a computer" and nothing of `hybrid` runs. To remove the
- * route entirely: this folder, core's `hybrid` folder and their tests, the `Tool.COMPUTER` row in AppFrame, and the
- * three Bluetooth lines in the manifest.
+ * route entirely: this folder but for the reader, core's `hybrid` folder and their tests, the `Tool.COMPUTER` row in
+ * AppFrame, and the three Bluetooth lines in the manifest. The reader stays (P364): QrReader.kt, its test and the words
+ * it shows (`HybridWords.NOT_A_CODE` goes, `ComputerWords.APP_SETTINGS` and `BACK` move into it), because
+ * "Confirm a change from the computer" scans with it too, whatever [ON] says.
  */
 object HybridRoute {
     /**

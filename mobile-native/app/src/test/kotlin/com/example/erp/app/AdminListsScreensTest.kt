@@ -23,7 +23,6 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import com.example.erp.core.Access
 import com.example.erp.core.AdminLists
-import com.example.erp.core.AdminPhone
 import com.example.erp.core.Palette
 import com.example.erp.core.Palettes
 import com.example.erp.core.Reply
@@ -458,7 +457,7 @@ class AdminListsScreensTest {
         answers += Reply.NoConnection("lost", sent = true, kept = true)
         showPhones()
         startBlock()
-        shown(AdminPhone.KEPT)
+        shown(com.example.erp.core.SignedDecision.noAnswer())
         shown("Back to the list")
         absent("by itself")
         absent("with your fingerprint")
@@ -476,12 +475,12 @@ class AdminListsScreensTest {
             assertTrue(box.keepDecision(AdminLists.BLOCK, mapOf("user" to "sup@example.com", "reason" to "Left the company today", "request_id" to "req-1"), "req-1", "eyJ1Ijoi.MEUCIQ"))
             showPhones()
             tap("Supervisor One")
-            shown(AdminPhone.KEPT)
+            shown(com.example.erp.core.SignedDecision.noAnswer())
             absent("with your fingerprint")
             absent("Block this person now")
             // The outbox closed it while the page is open: the list is read again and nothing is held any more.
             box.forget()
-            compose.waitUntil(WAIT_MS) { compose.onAllNodesWithText(AdminPhone.KEPT, substring = true).fetchSemanticsNodes().isEmpty() }
+            compose.waitUntil(WAIT_MS) { compose.onAllNodesWithText(com.example.erp.core.SignedDecision.noAnswer(), substring = true).fetchSemanticsNodes().isEmpty() }
             tap("Engineer Two")
             shown("Block this person now")
         } finally {
@@ -677,7 +676,7 @@ class AdminListsScreensTest {
                     Palettes.LIGHT, testBuild = false, emptyList(), phoneCheck, "Test Phone", "0.1.0", true, true, false, lux = 24f,
                     adminLists = if (Access.adminLists(who)) server else null,
                 )
-                AppFrame(state, { _, done -> done(true, null) }, AlertActions({}, {}, {}, {}, {}, {}), {}, {}, {})
+                AppFrame(state, { _, done -> done(true, null) }, AlertActions({}, {}, {}, {}, { false }, {}), {}, {}, {})
             }
         }
         compose.onNode(hasText("More") and isSelectable()).performClick()
@@ -712,5 +711,54 @@ class AdminListsScreensTest {
             hang?.countDown()
             OfflineReads.limitMs = OfflineReads.LIMIT_MS
         }
+    }
+
+    /** SD13, SD22 (B1): while the outbox keeps a step on this person or phone, its page has no button; then the list is read again. */
+    @Test
+    fun aHeldStep_leavesNoButtonOnThatPhonesPage() {
+        var phone by mutableStateOf("FFP-1")
+        whileHeld(AdminLists.BLOCK, mapOf("user" to "sup@example.com", "reason" to "lost")) { end ->
+            compose.setContent { ErpTheme(Palettes.LIGHT) { androidx.compose.runtime.key(phone) { PhonesScreen(server, { what, done -> signed += what; done(true, null) }, onLeave = {}, open = phone) } } }
+            waitFor(com.example.erp.core.SignedDecision.noAnswer())
+            absent("Block this person now")
+            absent("with your fingerprint")
+            phone = "FFP-2"
+            shown("Block this person now")
+            phone = "FFP-1"
+            waitFor(com.example.erp.core.SignedDecision.noAnswer())
+            end()
+            shown("Phones that hold workers' faces")
+            tap("Supervisor One")
+            shown("Block this person now")
+        }
+        assertTrue(signed.isEmpty())
+    }
+
+    /** SD22: the outbox finishes a kept step while its page still sends it: the page stays and reads its own answer. */
+    @Test
+    fun theOutboxFinishesAStepWhileItsPageSends_theAnswerIsStillRead() {
+        val answer = CountDownLatch(1).also { gate = it }
+        showPhones()
+        finishedWhileSending(AdminLists.LIFT, mapOf("name" to "FFP-2"), answer, compose::waitForIdle) {
+            tap("Engineer Two")
+            reason("Found it in the site office")
+            tap("Lift the removal with your fingerprint")
+            compose.waitUntil(WAIT_MS) { sent.size == 1 }
+        }
+        shown("Lifted. The person can register this phone again.")
+    }
+
+    @Test
+    fun theOutboxFinishesAReceiverStepWhileItsPageSends_theAnswerIsStillRead() {
+        val answer = CountDownLatch(1).also { gate = it }
+        answers += Reply.Answer(200, fields = mapOf("code" to "done"))
+        showReceivers()
+        finishedWhileSending(AdminLists.RECEIVER_REMOVE, mapOf("receiver" to "NCR-1"), answer, compose::waitForIdle) {
+            tap("Switch off Receiver One")
+            reason("Phone given back to office")
+            tap("Switch off the receiver with your fingerprint")
+            compose.waitUntil(WAIT_MS) { sent.size == 1 }
+        }
+        shown("Switched off. It no longer receives number checks.")
     }
 }

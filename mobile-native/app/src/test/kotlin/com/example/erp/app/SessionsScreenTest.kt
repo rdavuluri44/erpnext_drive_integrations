@@ -388,4 +388,14 @@ class SessionsScreenTest {
         absent("Allow a tablet again")
         assertEquals(0, compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().size)
     }
+
+    /** SD13, SD22 (B1): while the outbox keeps an "Allow a tablet", there is no form for another. */
+    @Test
+    fun aHeldTablet_leavesNoButton() = whileHeld(Sessions.TABLET_ALLOW, mapOf("user" to "w@example.com", "reason" to "found again")) { end ->
+        show(admin = true)
+        shown(com.example.erp.core.SignedDecision.noAnswer())
+        absent("Allow the tablet with your fingerprint")
+        end()
+        shown("Allow the tablet with your fingerprint")
+    }
 }

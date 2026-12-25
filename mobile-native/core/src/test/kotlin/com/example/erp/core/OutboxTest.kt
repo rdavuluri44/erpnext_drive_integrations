@@ -366,8 +366,9 @@ class OutboxTest {
     @Test
     fun c_never_everyDecisionSignUpRegistrationAndMoney() {
         val never = Outbox.ROUTES.filter { it.sendClass == SendClass.NEVER }
-        assertEquals((13..50).map { "C$it" } + "C56" + "C57" + "C66" + "C67" + "C68" + (59..65).map { "C$it" } + "C69", never.map { it.row })
+        assertEquals((13..50).map { "C$it" } + "C56" + "C57" + "C70" + "C66" + "C67" + "C68" + (59..65).map { "C$it" } + "C69", never.map { it.row })
         assertTrue(never.none { it.wired })
+        assertEquals("the row names the call the app makes", "C49", never.single { it.method == Heartbeat.CALL }.row)
     }
 
     @Test

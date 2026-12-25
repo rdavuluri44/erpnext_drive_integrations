@@ -100,8 +100,12 @@ class NumberCheckScreenTest {
             statusReply.also { statusReads.incrementAndGet(); hang?.await(20, java.util.concurrent.TimeUnit.SECONDS) }
         }
     }
+    /** Set: the answer to a confirmation waits until the test lets it go. */
+    @Volatile
+    private var gate: java.util.concurrent.CountDownLatch? = null
     private val writer = Transport { method, args, id ->
         sent += Sent(method, args, id)
+        gate?.await(20, java.util.concurrent.TimeUnit.SECONDS)
         answers.poll() ?: if (method == NumberCheck.START) started else Reply.Answer(200, fields = mapOf("code" to "done", "check" to "PNC-7", "user" to "worker@example.com", "state" to "matched", "how" to "in_person"))
     }
     private val server = ServerNumberCheck(reader, writer, Tracer()) { to, text -> opened += to to text; messagingApp }
@@ -482,5 +486,35 @@ class NumberCheckScreenTest {
             hang?.countDown()
             OfflineReads.limitMs = OfflineReads.LIMIT_MS
         }
+    }
+
+    /** SD13, SD22 (B1): while the outbox keeps this person's confirmation, the page has no button; then the list is read again. */
+    @Test
+    fun aHeldConfirmation_leavesNoButton() {
+        pendingReply = someone
+        whileHeld(NumberCheck.IN_PERSON, mapOf("user" to "worker@example.com", "reason" to "seen")) { end ->
+            show()
+            tap("Worker One")
+            shown(com.example.erp.core.SignedDecision.noAnswer())
+            absent("with your fingerprint")
+            end()
+            tap("Worker One")
+            shown("Checked in person with your fingerprint")
+        }
+    }
+
+    /** SD22: the outbox finishes a kept confirmation while its page still sends it: the page stays and reads its own answer. */
+    @Test
+    fun theOutboxFinishesAConfirmationWhileItsPageSends_theAnswerIsStillRead() {
+        val answer = java.util.concurrent.CountDownLatch(1).also { gate = it }
+        pendingReply = someone
+        show()
+        finishedWhileSending(NumberCheck.IN_PERSON, mapOf("user" to "worker@example.com", "reason" to "seen"), answer, compose::waitForIdle) {
+            tap("Worker One")
+            reason("Called at the site office, the phone rang.")
+            tap("Checked in person")
+            compose.waitUntil(WAIT_MS) { sent.size == 1 }
+        }
+        shown(NumberCheck.DONE_IN_PERSON)
     }
 }

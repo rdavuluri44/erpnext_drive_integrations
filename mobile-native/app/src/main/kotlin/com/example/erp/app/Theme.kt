@@ -1,7 +1,12 @@
 package com.example.erp.app
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
@@ -10,8 +15,11 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -27,7 +35,7 @@ import com.example.erp.core.Palettes
 
 private val LocalPalette = staticCompositionLocalOf { Palettes.LIGHT }
 
-private val Long.color: Color get() = Color(0xFF000000L or this)
+internal val Long.color: Color get() = Color(0xFF000000L or this)
 
 /**
  * The colours of the look in use. Screens name a colour only by its job, so they follow the phone's day or night
@@ -168,10 +176,26 @@ fun KeepTextSize(content: @Composable () -> Unit) {
 fun AppDialog(onDismissRequest: () -> Unit, properties: DialogProperties = DialogProperties(), content: @Composable () -> Unit) =
     Dialog(onDismissRequest, properties) { KeepTextSize(content) }
 
-/** A question dialog at the app's text size ([KeepTextSize]); everything else as Material's own `AlertDialog`. */
+/**
+ * A question dialog at the app's text size ([KeepTextSize]); everything else as Material's own `AlertDialog`. P320: a
+ * question longer than the window scrolls here, and its buttons stay on the screen; a line under the text says that more
+ * follows, until its end is reached. A text that scrolls by itself needs a height with an end, or it stops the app;
+ * so no `fillMaxHeight` in a question.
+ */
 @Composable
 fun AppAlertDialog(onDismissRequest: () -> Unit, confirmButton: @Composable () -> Unit, dismissButton: @Composable () -> Unit, text: @Composable () -> Unit) =
-    AlertDialog(onDismissRequest, { KeepTextSize(confirmButton) }, dismissButton = { KeepTextSize(dismissButton) }, text = { KeepTextSize(text) })
+    AlertDialog(onDismissRequest, { KeepTextSize(confirmButton) }, dismissButton = { KeepTextSize(dismissButton) }, text = {
+        KeepTextSize {
+            val scroll = rememberScrollState()
+            Box {
+                Box(Modifier.verticalScroll(scroll).heightIn(max = 10_000.dp)) { text() }
+                if (scroll.canScrollForward) Box(Modifier.matchParentSize().testTag(MORE_BELOW), Alignment.BottomCenter) { HorizontalDivider(color = Look.Line, thickness = 2.dp) }
+            }
+        }
+    })
+
+/** The line under a question that goes on below ([AppAlertDialog]). */
+internal const val MORE_BELOW = "more-below"
 
 /** Every screen now takes the design's 24 and 17 from the theme itself; this wrapper does nothing (its 6 uses go in S9). */
 @Composable

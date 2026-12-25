@@ -75,7 +75,7 @@ import kotlinx.coroutines.launch
  * The admin's start page (the designer's AD-Home, 22 December 2026; rules in core AdminConsole): "Needs you" and every
  * admin job in eight groups, on the key phone. It only leads: each job is its own screen as before, and leaving one
  * comes back here. The approval rules, the face settings and "Handing over approvals" are pages of this screen.
- * Nothing is kept on the phone; no screenshot in any build, as every admin page.
+ * Nothing is kept on the phone; no screenshot, but for this start page in a test build (TestPage).
  */
 
 /** What waits in a queue, read from the server's own list. */
@@ -130,6 +130,7 @@ private val AdminJob.tool: Tool?
         AdminJob.FACES -> Tool.FACES
         AdminJob.FACE_CHECKS -> Tool.FACE_CHECKS
         AdminJob.SETTINGS -> Tool.ADMIN_SETTINGS
+        AdminJob.COMPUTER_CHANGE -> Tool.COMPUTER_CHANGE
         AdminJob.ALERTS -> Tool.ALERTS
         AdminJob.TRACE -> Tool.TRACE
         AdminJob.APPROVAL_RULES, AdminJob.FACE_SETTINGS, AdminJob.DELEGATION -> null
@@ -179,7 +180,7 @@ internal fun AdminConsoleScreen(
     settingsVersion: Int?, group: AdminGroup?, onGroup: (AdminGroup?) -> Unit, onTool: (Tool, String?) -> Unit, onLeave: () -> Unit,
     refresh: Int = 0,
 ) {
-    KeepOffScreenshots()
+    KeepOffScreenshots(TestPage.ADMIN_CONSOLE) // its own pages (approval rules, face settings) keep themselves off
     var page by rememberSaveable { mutableStateOf<AdminJob?>(null) }
     // "Handing over approvals" opened from the approval rules leads back to them.
     var fromRules by rememberSaveable { mutableStateOf(false) }
@@ -349,7 +350,7 @@ private fun NeedsYou(rows: List<QueueRow>, again: () -> Unit, onOpen: (QueueRow)
                 QueueState.READING -> StatusKind.WAIT to row.words
                 QueueState.NONE -> null
             }
-            GroupRow(row.queue.job.icon, row.queue.title, if (pill == null) row.words else "", pill = pill) { onOpen(row) }
+            GroupRow(row.queue.job.icon, row.queue.title, if (pill == null) row.words else "", pill = pill, report = true) { onOpen(row) }
         }
     })
     ReadAgain(AdminConsole.NOT_COUNTED, again)

@@ -219,7 +219,7 @@ class Fields(Base):
         for bad, code in (({'unknown': 'x'}, 'report_field_not_allowed'), ({'app_build': 90}, 'report_invalid'),
                           ({'report_id': 'x'}, 'report_invalid'),
                           ({'report_id': '0b7a4f8e-2c1d-1e5f-9a8b-7c6d5e4f3a2b'}, 'report_invalid'),
-                          ({'kind': 'error'}, 'report_invalid'), ({'occurred_at': 'now'}, 'report_invalid'),
+                          ({'kind': 'errors'}, 'report_invalid'), ({'occurred_at': 'now'}, 'report_invalid'),
                           ({'taken_at': '2026-12-21T10:00:00'}, 'report_invalid'),
                           ({'taken_at': iso(now + timedelta(hours=1))}, 'report_invalid'),
                           ({'android_sdk': '7'}, 'report_invalid'), ({'log': None}, 'report_invalid'),
@@ -276,6 +276,55 @@ class Limits(Base):
         self.assertEqual(sorted(os.listdir(STORE)), sorted(names[-5:]), 'the five newest, even within one second')
         self.as_reader()
         self.assertEqual([r['name'] for r in web('reports')()['reports']], names[:-6:-1], 'newest first')
+
+    # P388 (the owner's review of #562): what a phone sent by itself at an error never costs another report its place
+    def test_reports_by_itself_are_kept_apart(self):
+        others = [self.send(kind=kind)['name'] for kind in ('crash', 'request', 'anr', 'native')]
+        own = [self.send(kind='error')['name'] for _ in range(7)]
+        self.assertEqual(sorted(os.listdir(STORE)), sorted(others + own[-5:]), 'five of its own, the crash stays')
+        others += [self.send()['name'] for _ in range(3)]
+        self.assertEqual(sorted(os.listdir(STORE)), sorted(others[-5:] + own[-5:]), 'the old kinds: five as before')
+        many = [{'name': f'{kind}{n}', 'kind': kind, 'received_ns': n} for kind in ('crash', 'error') for n in range(12)]
+        self.assertEqual(rules.over_kept(many, 99), ['crash1', 'crash0', 'error1', 'error0'], 'the ceiling, each')
+
+    def test_reports_by_itself_have_their_own_hour_and_day(self):
+        hour, day = DEFAULTS['test_reports_per_hour'], DEFAULTS['test_reports_per_day']
+        self.values = dict(DEFAULTS)
+        for _ in range(hour):
+            self.send(kind='error')
+        self.refused('report_rate_limited', self.send, exc=fake.RateLimitExceededError, kind='error')
+        for kind in ('crash', 'request', 'anr', 'native', 'crash', 'request'):  # one count, as before
+            self.send(kind=kind)
+        self.refused('report_rate_limited', self.send, exc=fake.RateLimitExceededError)
+        fake.cache.values.clear()
+        self.values['test_reports_per_hour'] = 60
+        for _ in range(day):
+            self.send(kind='error')
+        self.refused('report_rate_limited', self.send, exc=fake.RateLimitExceededError, kind='error')
+        self.assertFalse(self.send()['repeated'])
+
+    def test_reports_by_itself_give_their_place_in_a_full_store(self):
+        crash = self.send()['name']
+        fake.session.user = 'admin@example.com'
+        old, new = (self.send(kind='error')['name'] for _ in range(2))
+        cap = DEFAULTS['test_report_store_mb'] * 1024 * 1024
+        real, base = test_reports.store_bytes, test_reports.store_bytes()
+        spare = [0]
+        with mock.patch.object(test_reports, 'store_bytes', lambda: cap - spare[0] + real() - base):
+            self.refused('report_store_full', self.send, exc=fake.RateLimitExceededError, kind='error')
+            self.refused('report_store_full', self.send, exc=fake.RateLimitExceededError, log='x ' * 50_000)
+            self.assertEqual(sorted(os.listdir(STORE)), sorted([crash, old, new]), 'not enough: nothing goes')
+            spare[0] = 50  # reports of one content differ by a few bytes
+            taken = self.send()['name']
+        self.assertEqual(sorted(os.listdir(STORE)), sorted([crash, new, taken]), 'the oldest of its own kind went')
+
+    def test_a_report_gone_meanwhile_counts_nothing(self):
+        kept, gone = (self.send(kind='error')['name'] for _ in range(2))
+        records = test_reports.all_records()
+        test_reports.remove(gone)
+        with mock.patch.object(test_reports, 'all_records', lambda *_a: records):
+            test_reports.make_room(1)
+        self.assertEqual(os.listdir(STORE), [])
 
 
 class Repeats(Base):

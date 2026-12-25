@@ -4,7 +4,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
@@ -54,8 +53,8 @@ class InboxActions(
     val decide: (id: String, modified: String, decision: Decision, reason: String?) -> DecisionResult,
     /** An attendance sheet reviewed worker by worker: these are approved, those rejected, each with its reason. */
     val review: (id: String, modified: String, approve: List<String>, reject: Map<String, String>) -> DecisionResult,
-    /** "Remind me later" (B47): nothing is decided and nothing is sent; this phone rings again. */
-    val remind: () -> Unit,
+    /** "Remind me later" (B47): nothing is decided and nothing is sent; this phone rings again. b132: whether a reminder was set (its cap of two). */
+    val remind: () -> Boolean,
     /** One thing goes to [to]. Nothing counts as delegated until the server said so. */
     val delegate: (id: String, modified: String, to: Receiver, reason: String?) -> DecisionResult,
     /** Everything goes to [to] until [until]. The server checks the leave and who may receive. */
@@ -224,7 +223,7 @@ fun InboxScreen(
                 item, now, online, seen, trouble, onSeen = { seen = it }, onBack = toList, onApprove = { decide(item, Decision.APPROVED, null) },
                 onReject = { trouble = null; step = Screen.REJECT },
                 onReview = { approve, reject -> review(item, approve, reject) },
-                onRemind = { actions.remind(); toList(); note = AlertCenter.remindNote(remindHours) },
+                onRemind = { val set = actions.remind(); toList(); note = if (set) AlertCenter.remindNote(remindHours) else null },
                 remindHours = remindHours,
                 onDelegate = if (Delegations.canDelegate(item)) ({ trouble = null; step = Screen.DELEGATE }) else null,
             )
@@ -390,7 +389,7 @@ private fun ItemView(
     val rejection = item.rejection
     when {
         rejection != null -> {
-            Notice(StatusKind.BAD, Inbox.rejectionLine(rejection, now))
+            Notice(StatusKind.BAD, Inbox.rejectionLine(rejection, now), report = false)
             Text(REJECTED_NEXT, style = MaterialTheme.typography.bodyLarge, color = Look.Muted)
         }
         item.sentByMe -> Notice(StatusKind.INFO, "You sent this. Someone else must decide it.")
@@ -440,17 +439,6 @@ private fun Reject(item: Item, trouble: String?, onBack: () -> Unit, onReject: (
         MainButton("Reject with your fingerprint", { onReject(Inbox.reason(quick, typed)) })
         OutlineButton("Do not reject", onBack)
     }
-}
-
-/** A day and a time, chosen with large plus and minus buttons that work with gloves. No limit on how far ahead. */
-@Composable
-internal fun Stepper(label: String, value: String, less: String, more: String, onLess: () -> Unit, onMore: () -> Unit) {
-    Text(label, style = MaterialTheme.typography.bodyMedium, color = Look.Muted)
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlineButton(less, onLess, Modifier.weight(1f))
-        OutlineButton(more, onMore, Modifier.weight(1f))
-    }
-    Text(value, style = MaterialTheme.typography.titleMedium, color = Look.Ink)
 }
 
 @Composable

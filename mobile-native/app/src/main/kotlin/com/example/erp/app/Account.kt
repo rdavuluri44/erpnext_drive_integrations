@@ -97,7 +97,7 @@ class Account(
         // P331 (the review of ca72f927c): not once a sign-out is asked for: the header holds the waiting check-in itself (who, where, when).
         http?.pendingCheckIn = { if (signOutDue) null else store.pendingCheckIn() }
         // S10 (SD5): a decision's header: the kept one for its ID, the one made in this run, or signed now once.
-        http?.signDecision = { method, id, body -> DECISIONS.header(method, id, body, user, store.clockOffsetS, store.decisionHeader(id)) }
+        http?.signDecision = { method, id, body -> DECISIONS.header(method, id, body, user, store.clockOffsetS, store.decisionHeader(id) ?: again[id]) }
         // The team's marks without signal (b38, C12): sent per capture; the last ones before a role ends (G4). They go
         // with the sign-out, another person, a key erase and `no_access` only (TeamMarks), never with a withdrawal.
         store.senders = store.senders + (com.example.erp.core.TeamOffline.SYNC to com.example.erp.face.TeamMarks.Sender(app))
@@ -451,10 +451,33 @@ class Account(
     private fun signedCall(method: String, args: Map<String, String?>, trackingId: String, read: Boolean, expect: Int? = null): Reply {
         // P319: the sign-in's number last, so a wipe between these reads leaves the others old and nothing is kept.
         val begun = Begun(PhoneLock.keyId(app), outbox.erasures, expect ?: generation)
-        val reply = signedOnce(method, args, trackingId, read, expect)
-        if (read || !SignedDecision.resends(method)) return reply
+        val reply = if (read) signedOnce(method, args, trackingId, read = true, expect = expect) else noted(method, args, trackingId, expect)
+        if (read || !SignedDecision.resends(method, args)) return reply
         return decided(method, args, trackingId, reply, begun)
     }
+
+    /**
+     * SD22: one send, whoever asks for it (a screen's own retry, a try after `busy`): a kept change of `SignedDecision.NO_LATE`
+     * is noted as "may have left" first; otherwise it is not sent, so "not made" is never said of a change that was made.
+     * [header]: a try after the first goes with the signature it was first sent with ([again]).
+     */
+    private fun noted(method: String, args: Map<String, String?>, trackingId: String, expect: Int?, header: String? = null): Reply {
+        val id = args["request_id"] ?: trackingId
+        if (method in SignedDecision.NO_LATE && !outbox.leaving(id)) return Reply.NoConnection("the send could not be noted on the phone", kept = outbox.keptDecision(id) != null)
+        if (header == null) return signedOnce(method, args, trackingId, read = false, expect = expect)
+        again[id] = header
+        try {
+            return signedOnce(method, args, trackingId, read = false, expect = expect)
+        } finally {
+            again.remove(id)
+        }
+    }
+
+    /**
+     * SD5, SD17: the signatures of the tries on their way now, by request ID. The outbox may finish the kept decision during the
+     * wait and forget its signature ([Decisions.done]); the try then goes neither unsigned nor with the next question's.
+     */
+    private val again = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     /**
      * P319 (Opus B1): under what a decision began. Its later tries go only under the same sign-in ([signIn]). It is kept only
@@ -489,6 +512,7 @@ class Account(
     private fun decided(method: String, args: Map<String, String?>, trackingId: String, reply: Reply, begun: Begun): Reply {
         val expect = begun.signIn
         val requestId = args["request_id"] ?: trackingId
+        DECISIONS.answered(requestId, reply) // SD22: whether it may have left the phone
         val header = DECISIONS.made(requestId) ?: outbox.decisionHeader(requestId) ?: return reply
         var answer = reply
         val hours = SettingsInUse.windows.hours(method, args)
@@ -515,13 +539,13 @@ class Account(
                     return Reply.Answer(answer.status, SignedDecision.USED_LOST, mapOf("code" to SignedDecision.USED_LOST_CODE))
                 }
                 if (status?.state != RequestProgress.DONE) return kept(method, args, requestId, header, answer, begun)
-                answer = signedOnce(method, args, trackingId, read = false, expect = expect)
+                answer = noted(method, args, trackingId, expect, header)
                 continue
             }
             if (!SignedDecision.busy(answer) || inOutbox || tries >= SignedDecision.BUSY_TRIES) break
             if (tries == 0) keptHere = hours > 0 && outbox.keptDecision(requestId) == null && keepFor(begun, method, args, requestId, header)
             busyPause(SignedDecision.BUSY_WAIT_MS * ++tries)
-            answer = signedOnce(method, args, trackingId, read = false, expect = expect)
+            answer = noted(method, args, trackingId, expect, header)
         }
         if (SignedDecision.keeps(answer)) return kept(method, args, requestId, header, answer, begun)
         if (!keptHere) return SignedDecision.onlyWithSignal(answer, hours)
@@ -1366,7 +1390,7 @@ class Account(
  * 17. the person's own face kept for the check-in hint (P349, `OwnFaceKeep`): the sealed copy with its times, the yes
  *     (in the safe) and the role answer. `FaceKit.forget` and `Safe.wipe` delete it and say whether it went.
      * Not wiped: the two Outdoor switches and the text size of Display, and whether the battery question and card were
-     * answered (P334, [BatteryAsk]), which are the phone's and say nothing about a person.
+     * answered (P334, [BatteryAsk]), and the page about alerts (P382, [AlertAsk]), which are the phone's and say nothing about a person.
      * Whichever piece adds another kept list adds it here.
      * P323: false when a step failed or the note could not be written; the note then stays, the wipe runs again at the
      * next start, and until then no pair is handed out ([tokens]).

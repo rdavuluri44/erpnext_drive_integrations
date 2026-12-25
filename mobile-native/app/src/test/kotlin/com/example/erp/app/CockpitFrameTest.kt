@@ -195,7 +195,7 @@ class CockpitFrameTest {
                     FrameState(Palettes.LIGHT, testBuild = true, emptyList(), phone, "Test Phone", "0.1.0", true, true, false, lux = 24f, settings = settings,
                         attendance = attendance, inbox = if (other) otherInbox else inbox, tasks = if (other) otherTasks to "other@example.com" else tasks to ME, screens = screens,
                         person = if (other) null else "Vasu Dev", signInScope = signInScope),
-                    { _, done -> done(true, null) }, AlertActions({}, {}, {}, {}, {}, {}), {}, {}, {}, inboxChanged = changed, today = { phoneDay },
+                    { _, done -> done(true, null) }, AlertActions({}, {}, {}, {}, { false }, {}), {}, {}, {}, inboxChanged = changed, today = { phoneDay },
                 )
             }
         }

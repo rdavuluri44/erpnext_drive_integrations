@@ -51,7 +51,17 @@ package com.example.erp.core
  * | SD19 | decisions kept while the app is not in front | [waitingWords]: one plain reminder, the count only; again when the |
  * |      |                                              | network returns and once before each window ends ([nextReminder]); |
  * |      |                                              | a sound only from 07:00 to 21:00 ([daytime]); a window that ended  |
- * |      |                                              | leaves the count; when all ended: [endedWords]                     |
+ * |      |                                              | leaves the count; when all ended: [endedWords]; never of SD20's    |
+ * | SD20 | a call the server refuses when it arrives    | [NO_LATE], the server's own list (API.md "No late resend"); kept   |
+ * |      | late (it names no document to compare)       | only `signal_seconds` from the signature ([resendMs])              |
+ * | SD21 | such a change without an answer              | [noAnswer] instead of [KEPT] ([keptWords])                         |
+ * | SD22 | its time is over                             | never sent again; only `request_status` is asked ([lateOver]):     |
+ * |      |                                              | done: [lateMade], and "only a part" when the first answer says so  |
+ * |      |                                              | ([partly]); surely never arrived ([surelyNotMade]): [lateNotMade]; |
+ * |      |                                              | the phone's clock ahead: [lateClock]; anything else: [lateUnknown]. |
+ * |      |                                              | Each names the change, on the screen only, as [lateLine] does      |
+ * | SD23 | such a change refused `stale_decision`       | [lateStale]: it changed meanwhile; nothing is said about "in time" |
+ * | SD24 | a settings change started on a computer      | never kept, whatever its answer ([resends]; core ComputerChange)   |
  */
 object SignedDecision {
     const val HEADER = "X-Signed-Decision"
@@ -67,7 +77,7 @@ object SignedDecision {
      * server guards as approvals, b113). `team_request_decide`: the team request page (R8, core `TeamDecisions`).
      */
     val METHODS: Set<String> = setOf(
-        Approvals.VERIFY, Approvals.REVIEW, Approvals.HR_CONFIRM, SheetReview.METHOD, Exceptions.REVIEW, Exceptions.RECORD_DAY, HR + "team_request_decide",
+        Approvals.VERIFY, Approvals.REVIEW, Approvals.HR_CONFIRM, SheetReview.METHOD, Exceptions.REVIEW, Exceptions.RECORD_DAY, ApprovedDays.CANCEL, HR + "team_request_decide",
         OtherApprovals.DECIDE, ApprovalDocument.AMEND, FaceRegistration.DECIDE, FaceQueue.RESOLVE, FaceQueue.REJECT, Presence.DECIDE,
         AdminLists.LIFT, AdminLists.BLOCK, AdminLists.RECEIVER_ADD, AdminLists.RECEIVER_REMOVE, Sessions.TABLET_ALLOW, NumberCheck.IN_PERSON,
         SignupChecks.CONFIRM, SignupChecks.APPROVE, SignupChecks.REFUSE, SignupChecks.CONFIRM_REKEY, SignupChecks.REKEY_UNDO,
@@ -83,16 +93,32 @@ object SignedDecision {
      */
     private val NOT_RESENT = setOf(Zones.SETTINGS, Zones.DECIDE, Zones.RETIRE, Zones.CIRCLE, PrivateNetwork.JOIN_CALL)
 
+    /**
+     * SD20: the calls the server refuses (`decision_too_old`) once `signal_seconds` passed since the signature, since they
+     * name no document whose revision it could compare. The same list as API.md "No late resend" (test_decision_windows
+     * compares them). A call the server takes late one day: take it out here, nothing else.
+     */
+    val NO_LATE: Set<String> = setOf(
+        AdminPhone.ROLE_SET, AdminPhone.USER_ENABLE, AdminPhone.SETTING_SET, AdminPhone.SAVE_SITE, AdminPhone.CREATE_SHIFTS,
+        AdminLists.BLOCK, AdminLists.LIFT, AdminLists.RECEIVER_ADD, AdminLists.RECEIVER_REMOVE,
+        Sessions.TABLET_ALLOW, NumberCheck.IN_PERSON, SheetReview.METHOD,
+    )
+
+    /** SD20: [item] is a kept change the server takes only within its first minutes. */
+    fun late(item: Pending): Boolean = item.decision != null && item.method in NO_LATE
+
     fun signs(method: String): Boolean = method in METHODS
 
-    fun resends(method: String): Boolean = method in METHODS && method !in NOT_RESENT
+    /** SD24 (P364): a change started on a computer lives a few minutes only: its page asks again while open, nothing keeps it. */
+    fun resends(method: String, args: Map<String, String?> = emptyMap()): Boolean = method in METHODS && method !in NOT_RESENT && args[ComputerChanges.REQUEST] == null
 
     /** SD7: the hours of a call of no kind by default (`decision_resend_hours`); SD14 decides by kind. */
     const val RESEND_HOURS = 24
     const val RESEND_MS = RESEND_HOURS * 3_600_000L
 
-    /** SD14 (P311): how long a kept decision [method] with [args] is sent again: its kind's hours in [windows]. */
-    fun resendMs(windows: DecisionWindows, method: String, args: Map<String, String?>): Long = windows.hours(method, args) * 3_600_000L
+    /** SD14 (P311): how long a kept decision [method] with [args] is sent again: its kind's hours in [windows]; SD20: at most the signature's seconds. */
+    fun resendMs(windows: DecisionWindows, method: String, args: Map<String, String?>): Long =
+        (windows.hours(method, args) * 3_600_000L).let { if (method in NO_LATE) minOf(it, windows.signalSeconds * 1000L) else it }
 
     /** SD3: the exact body: the arguments' JSON with sorted keys (core [Attendance.json]). */
     fun body(args: Map<String, String?>): String = Attendance.json(args.toSortedMap())
@@ -188,8 +214,11 @@ object SignedDecision {
     /** SD7: `signature_expired` on a resend (the server no longer takes the first signature). */
     const val EXPIRED_CODE = "signature_expired"
 
-    /** SD11: a late resend the server cannot compare (no revision in the body) or whose document changed since. */
-    val STALE_CODES = setOf("decision_too_old", "stale_decision")
+    /** SD11, SD22: a late resend the server cannot compare (no revision in the body). */
+    const val TOO_OLD_CODE = "decision_too_old"
+
+    /** SD11: that, or one whose document changed since. */
+    val STALE_CODES = setOf(TOO_OLD_CODE, "stale_decision")
 
     /** SD8: the refusals of the signature in plain words; null for any other code. */
     fun sentence(code: String?): String? = when (code) {
@@ -237,13 +266,16 @@ object SignedDecision {
         hours > 0 -> reply
         busy(reply) -> Reply.Answer(NOT_SIGNED_STATUS, BUSY_NOT_KEPT, mapOf("code" to BUSY_NOT_KEPT_CODE))
         keeps(reply) -> Reply.Answer(NOT_SIGNED_STATUS, NOT_KEPT, mapOf("code" to NOT_KEPT_CODE))
-        reply is Reply.Answer && reply.fields["code"] == EXPIRED_CODE && reply.fields["reason"] != CLOCK_AHEAD ->
+        reply is Reply.Answer && reply.fields["code"] == EXPIRED_CODE && !clockAhead(reply.fields) ->
             Reply.Answer(reply.status, SIGNAL_ONLY, mapOf("code" to SIGNAL_ONLY_CODE))
         else -> reply
     }
 
     /** P311: the server's `reason` beside `signature_expired` when the phone signed ahead of the server's clock (S3). */
     const val CLOCK_AHEAD = "clock_ahead"
+
+    /** P311: refused because the phone's clock is ahead: the code and its `reason` together, so the reason alone never hides another refusal. */
+    fun clockAhead(fields: Map<String, String?>): Boolean = fields["code"] == EXPIRED_CODE && fields["reason"] == CLOCK_AHEAD
 
     /** SD4: the phone's own answer when its key did not sign; nothing was sent (never a server code). */
     const val NOT_SIGNED_CODE = "phone_not_signed"
@@ -261,6 +293,110 @@ object SignedDecision {
 
     /** SD11: never signed again by itself; the person opens it and decides again. */
     const val STALE = "This approval could not be sent in time. Open it again and decide again."
+
+    /** SD21: `signal_seconds` of the last start answer, for the words (set with the windows in use). */
+    @Volatile
+    private var signalSeconds = DecisionWindows.SIGNAL_SECONDS
+
+    fun use(windows: DecisionWindows) {
+        signalSeconds = windows.signalSeconds
+    }
+
+    /** SD21: whole minutes as minutes, anything else as seconds. */
+    private fun within(s: Int = signalSeconds): String = if (s % 60 != 0) "$s seconds" else if (s == 60) "1 minute" else "${s / 60} minutes"
+
+    /** SD21: true whether the send left the phone or not, so it says nothing about what was changed (the owner's words, 22 December 2026). */
+    fun noAnswer(): String = "No answer yet. This must reach the company system within ${within()}. When there is a connection, open this again and look before you do it again."
+
+    /** SD6, SD21: what is said of a change by [method] kept without an answer. */
+    fun keptWords(method: String): String = if (method in NO_LATE) noAnswer() else KEPT
+
+    /**
+     * SD22: the change by [method] as the fingerprint question named it, without its reason; kept for the screen only, never
+     * for a log or an alert. A whole sheet (P315): the site and both counts, never the rejected workers' names; not
+     * shortened again, which could cut a count to a wrong number ([SheetReview.question] has shortened the site already).
+     */
+    fun about(method: String, question: String): String =
+        if (method == SheetReview.METHOD) question.replace(REJECTED_NAMES, "$1") else Inbox.short(question.substringBefore(". Reason: ")).trimEnd('.')
+
+    /** The names after the counts in [SheetReview.question]; from the first such count to the end, so a name with brackets goes too. */
+    private val REJECTED_NAMES = Regex("""(: (?:approve \d+, )?reject \d+) \([\s\S]*""")
+
+    private fun named(item: Pending) = item.about ?: "a change made on this phone"
+
+    /** SD22: the time of [item] is over at [now] on the time since boot (a restart: over): it is never sent again. */
+    fun lateOver(item: Pending, now: ClockMark): Boolean = late(item) && Outbox.onlinePast(item, now)
+
+    /**
+     * SD22: `request_status` says [item] never arrived, and it cannot still be on its way: no send of it ever left the
+     * phone whole, or [usedLost]'s time has passed since the last send its limit allowed (a slow call answers
+     * `not_received` too while it runs) and the server still keeps the ID ([keepDays]).
+     */
+    fun surelyNotMade(item: Pending, now: ClockMark, offsetNowS: Long?, offsetAt: ClockMark?, keepDays: Int): Boolean =
+        item.unsent || (lastSendOver(item, now, offsetNowS, offsetAt) && !Outbox.tooOld(item.copy(limitMs = null), now.wallMs, keepDays))
+
+    private fun lastSendOver(item: Pending, now: ClockMark, offsetNowS: Long?, offsetAt: ClockMark?): Boolean {
+        val more = item.limitMs ?: 0
+        return usedLost(item.copy(madeAt = item.madeAt + more, mark = item.mark?.let { it.copy(sinceBootMs = it.sinceBootMs + more) }), now, offsetNowS, offsetAt)
+    }
+
+    /**
+     * SD22: a new site is not told "Open it and look" while its send may still run: the server takes a second site of the
+     * same name. Every other change of [NO_LATE] done twice ends the same, or the server refuses the second.
+     */
+    fun mayMakeTwo(item: Pending, now: ClockMark, offsetNowS: Long?, offsetAt: ClockMark?): Boolean =
+        item.method == AdminPhone.SAVE_SITE && site(item.args) == null && !item.unsent && !lastSendOver(item, now, offsetNowS, offsetAt)
+
+    /** SD22: what the person is told; the button beside it opens the person or the setting ([Told.method], [Told.about]). */
+    private fun told(item: Pending, sentence: String, ok: Boolean) = Told(item.id, sentence, ok, item.method, opens(item))
+
+    /** N2: whether the first [answer] says that only a part was done (`person_block`'s `partly`, the only one that does; a sheet is told by its results, core SheetReview S16); null: it does not say. */
+    fun partly(answer: Any?): Boolean? = (answer as? Map<*, *>)?.get("code")?.let { it == "partly" }
+
+    /** N1: no screen shows whether a person is blocked, so a block says that doing it again is safe (each step answers `nothing_to_do` or does the same again). */
+    private const val BLOCK_AGAIN = "blocking twice does no harm."
+
+    fun lateMade(item: Pending, partly: Boolean? = null) = when {
+        item.method != AdminLists.BLOCK -> told(item, "The company system has your change: ${named(item)}. Open it to see how it is now.", ok = true)
+        partly == true -> told(item, "Only a part of this was done: ${named(item)}. Do it again: $BLOCK_AGAIN", ok = false)
+        partly == false -> told(item, "This was done: ${named(item)}.", ok = true)
+        else -> told(item, "The company system has your change: ${named(item)}. If you are not sure that it worked, do it again: $BLOCK_AGAIN", ok = true)
+    }
+
+    fun lateNotMade(item: Pending): Told {
+        val s = (item.limitMs ?: (signalSeconds * 1000L)).div(1000).toInt()
+        // Kept for hours by an older app: that was never the server's limit, so no time is named.
+        val limit = if (s < 3600) "It must reach the company system within ${within(s)}. " else ""
+        return told(item, "Your change was not made: ${named(item)}. ${limit}Do it again when there is a connection.", ok = false)
+    }
+
+    /**
+     * SD22: refused because the phone's clock is ahead ([CLOCK_AHEAD]), so not "too late"; [why] is the server's sentence.
+     * Surely not made, whatever left before: an earlier send was further ahead, and a request done is answered before this check.
+     */
+    fun lateClock(item: Pending, why: String) = told(item, "Your change was not made: ${named(item)}. $why", ok = false)
+    fun lateUnknown(item: Pending) = told(item, "It could not be checked whether this was done: ${named(item)}. ${if (item.method == AdminLists.BLOCK) "Do it again to be sure: $BLOCK_AGAIN" else "Open it and look. If it is not done, do it again."}", ok = false)
+
+    /** SD23: true also when the first send was the change that made it "changed". The server says so of a role, an account on or off, a setting and a site only. */
+    fun lateStale(item: Pending): Told {
+        val thing = when (item.method) { AdminPhone.SAVE_SITE -> "site"; AdminPhone.SETTING_SET -> "setting"; else -> "account" }
+        return told(item, "The $thing has changed meanwhile, so this was stopped: ${named(item)}. Open it and look at it again.", ok = false)
+    }
+
+    /** SD21, SD22: the line over the bottom while [item] still waits, short for the largest text; [noAnswer] is on its page. */
+    fun lateLine(item: Pending): String = "${named(item).replaceFirstChar { it.uppercase() }}. No answer yet."
+
+    /** SD22: which person, setting or phone the button opens (its own name on the server, never shown); null: the list only. */
+    private fun opens(item: Pending): String? = when (item.method) {
+        AdminPhone.SETTING_SET -> "${item.args["page"]}\n${item.args["key"]}"
+        AdminPhone.ROLE_SET, AdminPhone.USER_ENABLE -> item.args["user"]
+        AdminLists.LIFT -> item.args["name"]
+        AdminPhone.SAVE_SITE -> site(item.args)
+        else -> null
+    }
+
+    /** The site a `save_site` with [args] changes: the payload's first field (AdminPhone.payload); null: a new site, which has no name yet. */
+    fun site(args: Map<String, String?>): String? = Regex("""^\{"name":"([^"\\]+)"""").find(args["payload"].orEmpty())?.groupValues?.get(1)
 
     /** What a kept decision is called in the outbox's lines. */
     const val WHAT = "Approval"
@@ -310,10 +446,11 @@ object SignedDecision {
 
     /**
      * SD19: the kept decisions among [items] (the outbox's, one person's) whose own window is still open at [nowMs] (the
-     * owner's review of P319: an ended one is never counted), their windows on the server offset [offsetNowS].
+     * owner's review of P319: an ended one is never counted), their windows on the server offset [offsetNowS]. Never a
+     * change of [NO_LATE] ([late]): opening the app after its minutes sends nothing, and SD22 tells what became of it.
      */
     fun waiting(items: List<Pending>, offsetNowS: Long?, nowMs: Long = Long.MIN_VALUE): Waiting {
-        val ends = items.filter { it.decision != null }.map { Outbox.deadline(it, offsetNowS) ?: 0L }
+        val ends = items.filter { it.decision != null && !late(it) }.map { Outbox.deadline(it, offsetNowS) ?: 0L }
         return Waiting(stillWaiting(ends, nowMs), ends)
     }
 

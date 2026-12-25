@@ -1108,10 +1108,10 @@ fun FaceWorkCard() {
     val phone by PhoneFaces.now.collectAsState()
     Panel {
         Text("Face work on this phone", style = MaterialTheme.typography.titleMedium, color = Look.Ink)
-        if (phone.words.isNotEmpty()) Status(kindOf(phone.kind), phone.words)
+        if (phone.words.isNotEmpty()) Status(kindOf(phone.kind), phone.words, report = true)
         val ready = remember(files.kind) { FaceFiles.ready(context) }
         val words = files.words.ifEmpty { if (ready) FaceAddon.READY else "The face files are not on this phone yet." }
-        Status(kindOf(files.kind), words)
+        Status(kindOf(files.kind), words, report = true)
         if (files.total > 0 && files.kind != FilesNow.Kind.READY) {
             LinearProgressIndicator(progress = { (files.done.toFloat() / files.total).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
         }

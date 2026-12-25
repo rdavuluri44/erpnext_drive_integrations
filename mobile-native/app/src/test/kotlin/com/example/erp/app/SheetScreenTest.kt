@@ -471,16 +471,31 @@ class SheetScreenTest {
         answers += results("""{"name": "FAE-1", "ok": true, "code": "done", "state": "Approved"}""", """{"name": "FAE-2", "ok": true, "code": "done", "state": "Approved"}""")
         show()
         approveAll()
-        waitFor(com.example.erp.core.SignedDecision.KEPT)
-        assertEquals("the outbox has it", emptyList<Pair<String, String>>(), InboxIds.under("review_many"))
-        // This page's phone holds nothing (any more): the refused step ended, and the same workers still wait.
-        tap("Read the sheet again")
+        // This page's phone holds nothing (any more): the refused step ended, and the page reads the sheet again by itself.
+        compose.waitUntil(30_000) { read.count { it.method == SheetReview.APPROVALS } == 2 }
         waitFor("Ready to approve")
+        none(com.example.erp.core.SignedDecision.noAnswer())
+        assertEquals("the outbox has it", emptyList<Pair<String, String>>(), InboxIds.under("review_many"))
         approveAll()
         waitFor("Done: 2 approved.")
         assertEquals(2, signed.size)
         assertEquals("the same decisions", sent[0].args["names"], sent[1].args["names"])
         assertTrue("a new request", sent[0].args["request_id"] != sent[1].args["request_id"])
+    }
+
+    /** SD21: right after sending without an answer: the sentence, and the way back as on the other pages. */
+    @Test
+    fun aSheetJustSentWithoutAnAnswer_hasTheWayBack() = whileHeld(com.example.erp.core.AdminLists.LIFT, mapOf("name" to "another change")) { _ ->
+        answers += Reply.NoConnection("lost", sent = true, kept = true)
+        show()
+        approveAll()
+        compose.waitUntil(30_000) { sent.size == 1 }
+        val kept = sent.single()
+        assertTrue(OutboxStore.of(org.robolectric.RuntimeEnvironment.getApplication()).keepDecision(SheetReview.METHOD, kept.args, kept.args["request_id"]!!, "a.b"))
+        waitFor("Back to the Inbox")
+        assertEquals(1, compose.onAllNodesWithText(com.example.erp.core.SignedDecision.noAnswer()).fetchSemanticsNodes().size)
+        assertEquals(0, compose.onAllNodesWithText("Read the sheet again").fetchSemanticsNodes().size)
+        tap("Back to the Inbox")
     }
 
     /** P319 (Opus): a server that sets attendance to 0 hours: a busy sheet is not kept and never sent again by itself; it is read again. */
@@ -758,12 +773,12 @@ class SheetScreenTest {
     fun aStepKeptOnThePhoneOffersNoButtonUntilItEnded() = withOutbox { box ->
         val names = """[{"name":"FAE-1","revision":2,"decision":"Reject"},{"name":"FAE-2","revision":5,"decision":"Approve"}]"""
         assertTrue(box.keepDecision(SheetReview.METHOD, mapOf("names" to names, "site" to "SITE-A", "request_id" to "req-0"), "req-0", "eyJ1Ijoi.MEUCIQ"))
-        show(until = com.example.erp.core.SignedDecision.KEPT)
+        show(until = com.example.erp.core.SignedDecision.noAnswer())
         compose.waitUntil(30_000) { read.count { it.method == SheetReview.APPROVALS } == 1 }
         compose.waitForIdle()
         none("Will be")
         none("with your fingerprint")
-        shown("Back to the Inbox")
+        none("Back to the Inbox") // only right after sending (SD21)
         box.forget()
         waitFor("Ready to approve")
         assertEquals(2, read.count { it.method == SheetReview.APPROVALS })
@@ -930,11 +945,12 @@ class SheetScreenTest {
             compose.waitUntil(30_000) { sent.size == 1 }
             val args = sent.single().args
             assertTrue(box.keepDecision(SheetReview.METHOD, args, args["request_id"]!!, "eyJ1Ijoi.MEUCIQ"))
-            waitFor(com.example.erp.core.SignedDecision.KEPT)
+            compose.waitForIdle()
+            none(com.example.erp.core.SignedDecision.noAnswer()) // its own answer comes first (SD22)
             sheetValue = "[" + row("FAE-4", "Worker Four", true, 3, """, "verification_flagged": 1""") + "]"
             box.forget()
-            waitFor("Look at these first")
-            none("Worker One")
+            compose.waitForIdle()
+            assertEquals("not read again while it is sent", 1, read.count { it.method == SheetReview.APPROVALS })
         } finally {
             answer.countDown()
         }

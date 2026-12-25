@@ -150,8 +150,8 @@ private typealias PhotoLoad = (String, (ImageBitmap?) -> Unit) -> Unit
 
 /**
  * b72, P315: a whole site's attendance decided in one signed step (core `SheetReview`). Read live, never from a kept
- * copy. Without signal the signed step is kept and sent by itself, but the server takes it only within
- * `decision_signature_seconds` of the fingerprint (120 by default); later it refuses it and the person decides again. Workers without a warning are approved
+ * copy. Without signal the signed step is kept and sent by itself only within `decision_windows.signal_seconds` of the
+ * fingerprint (120 by default, SD22); after that the app only asks what became of it and says so. Workers without a warning are approved
  * unless rejected in their row; a warned one may be rejected in its row and is approved only on its own page (P332), opened through [onOne] like the others the server takes one at a time.
  * The button waits, with its reason in words, until the list was seen to its end (owner, 20 Dec 2026). The fingerprint
  * question names the site, both counts and the rejected workers.
@@ -207,9 +207,10 @@ internal fun SheetPage(
     // keeping one (sent, or refused for good), no drawing has it as "Will be approved". So too the Rejects of a kept step.
     val keptRejects = heldRejects()
     SideEffect { (kept + keptRejects).forEach(held::onOwnPage) }
-    // SD13: this site's step itself is still kept: nothing more is decided here until it went; then the list is read again.
+    // SD13, SD22: this site's step itself is still kept: nothing more is decided here until it went; then the list is read
+    // again. Not while this page sends one (a busy one again): the answer is its own.
     val stepKept = site != null && heldWhere(setOf(SheetReview.METHOD)) { it["site"] == site.name }
-    key(site?.name) { WhenHeldEnds(stepKept) { readCount++ } }
+    key(site?.name) { WhenHeldEnds(stepKept, sending, kept = answer?.said?.kept == true) { answer = null; readCount++ } }
     val photoScope = rememberCoroutineScope()
     val load: PhotoLoad = { name, done -> photoScope.launch { done(withContext(Dispatchers.IO) { server.photo(name) }) } }
 
@@ -326,13 +327,18 @@ internal fun SheetPage(
             val list = sites.orEmpty()
             val got = answer
             val rows = read?.rows
-            if (got == null && chosen != null && loaded && rows != null && !stepKept) {
+            if (got == null && chosen != null && loaded && rows != null && (!stepKept || sending)) {
                 Sheet(chosen, rows, list, held, kept, sending, trouble, load, { if (!busy) onOne(it) }, { send(chosen, it) }, otherSite.takeIf { list.size > 1 && !busy }, headline.takeIf { short })
                 return@Column
             }
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (short) headline()
                 when {
+                    // SD21: the server takes a whole step only within its first minutes: said so, also right after sending it.
+                    stepKept && !sending -> {
+                        Notice(StatusKind.WAIT, SignedDecision.noAnswer())
+                        if (got != null) OutlineButton("Back to the Inbox", back) // right after sending, as the other pages
+                    }
                     got != null -> Answer(
                         // The rows as sent too: a step kept meanwhile has read the list again, without those it decided.
                         got, lastSent.map { it.first } + read?.rows.orEmpty(), chosen, list, sending, onOne,
@@ -360,10 +366,6 @@ internal fun SheetPage(
                             SectionHeader("Choose a site")
                         }
                         for (s in list) OutlineButton(Inbox.short(s.label), { held.choose(s) })
-                    }
-                    stepKept -> {
-                        Notice(StatusKind.WAIT, SignedDecision.KEPT)
-                        OutlineButton("Back to the Inbox", back)
                     }
                     !loaded -> Status(StatusKind.WAIT, "Getting the sheet…")
                     else -> {
@@ -420,7 +422,7 @@ private fun Answer(
                 r.told && !r.opens -> StatusKind.BAD
                 else -> StatusKind.WARN
             }
-            Status(kind, r.sentence)
+            Status(kind, r.sentence, report = !r.done)
             // S13 (P215), S19: kept in the list with its own page, where it is decided alone.
             if (r.opens) OutlineButton("Open $who", { onOne(r.name) })
         }

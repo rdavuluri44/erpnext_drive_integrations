@@ -80,7 +80,7 @@ object HrRequests {
     val CHANGES = setOf(MAKE, DECIDE, CANCEL)
 
     /** HQ1: the contracts with these calls: `fedeecfdd66f` (Q6, sh-hr-requests on the owner's main a20c8933, 15 Dec 2026). */
-    val CONTRACTS = setOf("fedeecfdd66f", "ca564738c547", "84283ae39460", "fc2bda881496", "16a549d1e82a", "0fa4b2bb04ff", "2f58301064fe", "c6c9bc675119", "020a21ee72f5", "8e95269e8bd6", "fe2180b24980", "1311a1388d16", "6798e23f5201", "490ec160f0ec", "b1d0ba18307e", "72a591ce189d", "b931936690b6", "cf96263c3e3f", "98e28489cc68", "3318ed07602a", "1c7fd88a7909", "bfb2db5c9d8d", "dc89fc661a31", "e3f44921a022", "3140ae79b584", "18bc581c5304", "5612f99a564c", "95a2582b83b6", "29eb5338091d", "b71032abb88e", "132a8f3b2130", "253800c10e1c", "0286ab0788c0", "38d2e50222a1", "d9f69f66ef7c", "cbed8e6f3223", "a425e6c41bbe", "dd07727b38fe", "329b15b3ff9e", "89153dbb3a2b", "6b84afbca833", "015040a7ec2c", "e48a71ca195e", "43c4b34fe2cb", "0d1b73eaf3e8", "e793d4c20318", "670cb2b9816b", "af5aaa1d110a", "fc477f994ced", "adeba4b6ab75", "f23f9c9640d5", "dae1d1feaab7")
+    val CONTRACTS = setOf("fedeecfdd66f", "ca564738c547", "84283ae39460", "fc2bda881496", "16a549d1e82a", "0fa4b2bb04ff", "2f58301064fe", "c6c9bc675119", "020a21ee72f5", "8e95269e8bd6", "fe2180b24980", "1311a1388d16", "6798e23f5201", "490ec160f0ec", "b1d0ba18307e", "72a591ce189d", "b931936690b6", "cf96263c3e3f", "98e28489cc68", "3318ed07602a", "1c7fd88a7909", "bfb2db5c9d8d", "dc89fc661a31", "e3f44921a022", "3140ae79b584", "18bc581c5304", "5612f99a564c", "95a2582b83b6", "29eb5338091d", "b71032abb88e", "132a8f3b2130", "253800c10e1c", "0286ab0788c0", "38d2e50222a1", "d9f69f66ef7c", "cbed8e6f3223", "a425e6c41bbe", "dd07727b38fe", "329b15b3ff9e", "89153dbb3a2b", "6b84afbca833", "015040a7ec2c", "e48a71ca195e", "43c4b34fe2cb", "0d1b73eaf3e8", "e793d4c20318", "670cb2b9816b", "af5aaa1d110a", "fc477f994ced", "adeba4b6ab75", "f23f9c9640d5", "6b6a70fde74a", "5d0e217dae26", "dae1d1feaab7", "2e05b45a4edb")
 
     /** HQ1: a known contract without them offers nothing; an unknown one may be newer and is tried (the server decides). */
     fun server(contract: String?): Boolean = contract != null && contract !in SignIn.KNOWN_CONTRACTS - CONTRACTS
@@ -118,7 +118,11 @@ object HrRequests {
 
     // ---------- asking (HQ3 to HQ5) ----------
 
-    private fun halfDayOf(form: HrRequestForm): LocalDate? = if (form.from != null && form.from == form.to) form.from else form.halfDayDate
+    /** Also under the calendar, where these days cannot be picked (P314). */
+    const val NOT_FUTURE = "Days in the future cannot be asked for here."
+    const val HALF_DAY = "Choose which day is the half day. It must be one of the days."
+
+    fun halfDayOf(form: HrRequestForm): LocalDate? = if (form.from != null && form.from == form.to) form.from else form.halfDayDate
 
     /** HQ3 to HQ5: the first problem of a request HR asks for, or null. */
     fun problem(form: HrRequestForm, reason: String, today: LocalDate): String? {
@@ -134,8 +138,8 @@ object HrRequests {
             form.kind == HrKind.ATTENDANCE && form.choice !in ATTENDANCE_CHOICES -> "Choose On duty or Work from home."
             from == null || (to == null && past) -> "Choose the first and the last day."
             to != null && to.isBefore(from) -> "The last day is before the first day."
-            past && to!!.isAfter(today) -> "Days in the future cannot be asked for here."
-            past && form.halfDay && halfDayOf(form).let { it == null || it.isBefore(from) || it.isAfter(to!!) } -> "Choose which day is the half day. It must be one of the days."
+            past && to!!.isAfter(today) -> NOT_FUTURE
+            past && form.halfDay && halfDayOf(form).let { it == null || it.isBefore(from) || it.isAfter(to!!) } -> HALF_DAY
             else -> Presence.reasonProblem(reason)
         }
     }

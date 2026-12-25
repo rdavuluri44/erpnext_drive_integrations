@@ -55,6 +55,8 @@ Use Python 3.14 in the matching ERP image:
     python tools/check_foreign_commits.py --base origin/main
     python tools/run_unit_tests.py
 
+`tools/build_code_atlas.py` (P390) makes a map of the code: which app call reaches which server function, record, role and test. It is made on one's own computer, in a folder git ignores, and is not published ([guide](docs/guides/operations-build-and-deploy.md), section 5).
+
 Never run invitation/native migration smoke scripts against production without their documented rollback/mock requirements. Feature and permission tests are separate from actual-device acceptance.
 
 ## Runtime rendering
@@ -84,28 +86,29 @@ key attestation sample library by The Android Open Source Project (Apache-2.0), 
 (native app), CameraX (native app), Firebase Cloud Messaging for Android, Google Play services location
 (play-services-location), Gradle, Synapse, Matrix Authentication Service, matrix-rust-sdk, Sygnal, Firebase
 Cloud Messaging (Google service), Element Web, LiveKit server, lk-jwt-service, Element Call, Kokoro-82M by
-hexgrad (Apache-2.0), ONNX by onnx-community, misaki by hexgrad (Apache-2.0), ICT FaceKit by the USC Institute
-for Creative Technologies (MIT), Chromium (FIDO hybrid test vectors), sway, UltraVNC Viewer, Playwright for
-Python, TPM makers' certificates (Microsoft's TrustedTpm.cab), QEMU, StevenBlack/hosts, ClamAV, Eclipse
-Temurin (OpenJDK builds by Adoptium), Podman, rasterio, GDAL, NumPy, Pillow, PMTiles (format specification
-v3), Sentinel-2 Level-2A (Copernicus), through Earth Search, Copernicus DEM GLO-30, Microsoft Global ML
-Building Footprints, OpenStreetMap, Protomaps basemap (daily vector file), go-pmtiles (the pmtiles program),
-LocalSend (its open file-sharing protocol), Chromium Embedded Framework (CEF), pion/turn (Go) and
-golang.org/x/sys (Go). Used before: Raven (removed from the ERP image in P108 (owner, 27 November 2026);
-Matrix replaces it as the internal chat (P73)), Collabora Online (used until November 2026, replaced by
-ONLYOFFICE Docs, P42), cage (thin clients (P166): the Wayland kiosk compositor that showed one full-screen
-browser; retired 11 December 2026 (P219): it shows one window only, so the Web app needs sway, and its Debian
-package pulls in Xwayland), iPXE (thin clients (P166): the network boot loader served over TFTP by the branch
-router. Built and tried out in a virtual office network, then retired on 7 December 2026: the USB stick and
-the desktop option boot the thin client without a boot server), dnsmasq (thin clients (P166): proxy-DHCP and
-TFTP on the boot server for the network boot; never a normal DHCP server. Built and tried out in the virtual
-office network on the test VM, then retired on 7 December 2026 with network boot), CefSharp (CEF for .NET,
-used in the Windows client's trial only (P198, step 0) and set aside on 24 December 2026: it starts Chromium
-without its sandbox (fixed in its code), and its packages come weeks after CEF's), .NET (the Windows client's
-trial window was written in C# on .NET 10.0.16 (P198, step 0); the first version is C++ and Go), xUnit.net
-(unit tests of the Windows client's trial window (P198, step 0); never shipped). Thank you to their
-communities. Each remains under its own licence; the full list with licences, where each is used, how we track
-it and what we are evaluating is in [docs/open-source.md](docs/open-source.md) (see also LICENSES.md).
+hexgrad (Apache-2.0), ONNX by onnx-community, misaki by hexgrad (Apache-2.0), python-soundfile, ICT FaceKit by
+the USC Institute for Creative Technologies (MIT), Chromium (FIDO hybrid test vectors), sway, UltraVNC Viewer,
+Playwright for Python, TPM makers' certificates (Microsoft's TrustedTpm.cab), QEMU, StevenBlack/hosts, ClamAV,
+Eclipse Temurin (OpenJDK builds by Adoptium), Podman, rasterio, GDAL, NumPy, Pillow, PMTiles (format
+specification v3), Sentinel-2 Level-2A (Copernicus), through Earth Search, Copernicus DEM GLO-30, Microsoft
+Global ML Building Footprints, OpenStreetMap, Protomaps basemap (daily vector file), go-pmtiles (the pmtiles
+program), LocalSend (its open file-sharing protocol), Chromium Embedded Framework (CEF), pion/turn (Go),
+golang.org/x/sys (Go), py-tree-sitter (Python bindings of Tree-sitter) and tree-sitter-kotlin. Used before:
+Raven (removed from the ERP image in P108 (owner, 27 November 2026); Matrix replaces it as the internal chat
+(P73)), Collabora Online (used until November 2026, replaced by ONLYOFFICE Docs, P42), cage (thin clients
+(P166): the Wayland kiosk compositor that showed one full-screen browser; retired 11 December 2026 (P219): it
+shows one window only, so the Web app needs sway, and its Debian package pulls in Xwayland), iPXE (thin
+clients (P166): the network boot loader served over TFTP by the branch router. Built and tried out in a
+virtual office network, then retired on 7 December 2026: the USB stick and the desktop option boot the thin
+client without a boot server), dnsmasq (thin clients (P166): proxy-DHCP and TFTP on the boot server for the
+network boot; never a normal DHCP server. Built and tried out in the virtual office network on the test VM,
+then retired on 7 December 2026 with network boot), CefSharp (CEF for .NET, used in the Windows client's trial
+only (P198, step 0) and set aside on 24 December 2026: it starts Chromium without its sandbox (fixed in its
+code), and its packages come weeks after CEF's), .NET (the Windows client's trial window was written in C# on
+.NET 10.0.16 (P198, step 0); the first version is C++ and Go), xUnit.net (unit tests of the Windows client's
+trial window (P198, step 0); never shipped). Thank you to their communities. Each remains under its own
+licence; the full list with licences, where each is used, how we track it and what we are evaluating is in
+[docs/open-source.md](docs/open-source.md) (see also LICENSES.md).
 <!-- OPEN-SOURCE:END -->
 
 ## AI-assisted development

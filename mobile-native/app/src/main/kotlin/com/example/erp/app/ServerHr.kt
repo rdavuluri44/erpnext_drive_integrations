@@ -30,6 +30,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import com.example.erp.core.AppSettings
 import com.example.erp.core.Attendance
+import com.example.erp.core.DayWords
 import com.example.erp.core.EntryState
 import com.example.erp.core.Format
 import com.example.erp.core.Holiday
@@ -389,11 +390,22 @@ private fun toneKind(tone: Tone) = when (tone) {
 private val CLOCK: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 
 /**
+ * The only pages that a test build lets be pictured, to find faults on the test phones (MD, 24 Dec 2026). A real build keeps
+ * them off as every other page. Pay, faces, sign-up checks, approval documents, team faces and mail are never here.
+ */
+internal enum class TestPage { DRAW_FENCE, SITE_ZONES, SITE_SETUP, ADMIN_CONSOLE }
+
+/** Whether a page is kept off screenshots: always, but for a [TestPage] in a test build. */
+internal fun keptOff(page: TestPage?, testBuild: Boolean): Boolean = page == null || !testBuild
+
+/**
  * S1 (second review, 2 Dec): while real pay is on screen the window is secure in every build: no screenshot, no
- * picture in the recent apps. A window that was secure already (a real build) stays so when the page goes.
+ * picture in the recent apps. A window that was secure already (a real build) stays so when the page goes. Only a
+ * [TestPage], named by its own screen, is let through, and only in a test build.
  */
 @Composable
-internal fun KeepOffScreenshots() {
+internal fun KeepOffScreenshots(page: TestPage? = null, testBuild: Boolean = BuildConfig.DEBUG) {
+    if (!keptOff(page, testBuild)) return
     val view = LocalView.current
     DisposableEffect(view) {
         val window = view.context.activity()?.window
@@ -429,7 +441,7 @@ private fun Muted(text: String) = Text(text, style = MaterialTheme.typography.bo
 @Composable
 private fun <T> Shown(part: Part<T>, content: @Composable (T) -> Unit) = when (part) {
     is Part.Shown -> content(part.value)
-    is Part.Missing -> Status(if (part.why == Why.NO_CONNECTION) StatusKind.NONE else StatusKind.BAD, part.why.sentence)
+    is Part.Missing -> Status(if (part.why == Why.NO_CONNECTION) StatusKind.NONE else StatusKind.BAD, part.why.sentence, report = true)
 }
 
 /**
@@ -505,7 +517,7 @@ fun ServerHrScreen(server: ServerHr, onLeave: () -> Unit, settings: AppSettings,
     fun send(sent: LeaveForm) {
         if (asking || sending || me == null || page != HrPage.FORM) return
         trouble = null
-        signed("Ask for ${Inbox.short(sent.type.orEmpty())}: ${MyHr.span(sent.from!!, sent.to!!)}") {
+        signed("Ask for ${Inbox.short(sent.type.orEmpty())}: ${MyHr.span(sent.from!!, sent.to!!, MyHr.halfDayOf(sent).takeIf { sent.halfDay })}") {
             sending = true
             val id = draft.requestId
             scope.launch {
@@ -676,7 +688,7 @@ private fun HomeParts(
             RowCard(R.drawable.ic_today, "${row.type}, ${MyHr.days(row.days)}", MyHr.span(row.from, row.to) + "." + half, pill = toneKind(row.state.tone) to row.state.word, onClick = { onOpen(row.id) })
         }
         // R5 (LS6): the server says older ones exist: the next page is read and added below.
-        olderTrouble?.let { Status(StatusKind.BAD, it) }
+        olderTrouble?.let { Status(StatusKind.BAD, it, report = true) }
         if (!kept && onOlder != null) OutlineButton("Show older requests", onOlder)
     }
 
@@ -699,7 +711,7 @@ private fun HomeParts(
 }
 
 /** R2: what HR shows when the admin switched asking for leave in the app off (B32). No other way is pointed to. */
-/** R3: how far back "Earlier month" goes when the months are read one by one. */
+/** R3: how far back the month chips go when the months are read one by one. */
 private const val EARLIEST_MONTHS = 24L
 
 /** R3: a server without `my_attendance`'s `month`: older check-ins than its newest 100; no other way is pointed to. */
@@ -731,12 +743,11 @@ private fun MonthPart(entries: List<OwnEntry>, today: LocalDate, settings: AppSe
         }
     }
     // Only a month that exists is offered: no button at either end that does nothing.
-    if (at < months.lastIndex) OutlineButton("Earlier month", { at++ })
-    if (at > 0) OutlineButton("Later month", { at-- })
+    MonthChips(months, at.coerceIn(months.indices), today, { at = it })
     val month = if (!byMonth) HrRead.month(entries, shownMonth) else when (val got = read?.takeIf { it.first == shownMonth }?.second) {
         null -> return Status(StatusKind.WAIT, "Reading ${MyHr.month(shownMonth)}.")
         // A server without `month` (before P237): the newest 100 only, said as such.
-        is Part.Missing -> if (got.why == Why.NOT_THERE) HrRead.month(entries, shownMonth) else return Status(if (got.why == Why.NO_CONNECTION) StatusKind.NONE else StatusKind.BAD, got.why.sentence)
+        is Part.Missing -> if (got.why == Why.NOT_THERE) HrRead.month(entries, shownMonth) else return Status(if (got.why == Why.NO_CONNECTION) StatusKind.NONE else StatusKind.BAD, got.why.sentence, report = true)
         is Part.Shown -> HrRead.month(got.value, shownMonth).copy(partial = false)
     }
     Panel {
@@ -756,6 +767,7 @@ private fun MonthPart(entries: List<OwnEntry>, today: LocalDate, settings: AppSe
         val word = if (state.tone == Tone.WAITING) HrRead.waitingWord(settings.attendanceUnapprovedWaiting) else state.word
         val times = listOfNotNull(day.checkInTime?.let { "In ${it.format(CLOCK)}" }, day.checkOutTime?.let { "out ${it.format(CLOCK)}" }).joinToString(", ").ifEmpty { "No time recorded" }
         RowCard(R.drawable.ic_fingerprint, Format.date(day.attendanceDate), "$times.", pill = toneKind(state.tone) to word)
+        com.example.erp.core.ApprovedDays.ownLine(day)?.let { Text(it, style = MaterialTheme.typography.bodyLarge, color = Look.Ink) }
     }
 }
 
@@ -763,6 +775,7 @@ private fun MonthPart(entries: List<OwnEntry>, today: LocalDate, settings: AppSe
 @Composable
 private fun SlipsPage(server: ServerHr, me: String, onBack: () -> Unit) = Page(onBack, "Payslips") {
     KeepOffScreenshots()
+    NoErrorPicture()
     var version by remember { mutableIntStateOf(0) }
     var slips by remember { mutableStateOf<Part<List<Slip>>?>(null) }
     var shown by remember { mutableStateOf(setOf<String>()) }
@@ -780,7 +793,7 @@ private fun SlipsPage(server: ServerHr, me: String, onBack: () -> Unit) = Page(o
                     Text(month, style = MaterialTheme.typography.titleMedium)
                     val net = slip.net
                     when {
-                        net == null -> Status(StatusKind.BAD, "The amount cannot be read on this phone.")
+                        net == null -> Status(StatusKind.BAD, "The amount cannot be read on this phone.", report = true)
                         slip.id in shown -> {
                             Text("Net pay ${HrRead.money(net, slip.currency)}", style = MaterialTheme.typography.titleMedium)
                             SmallAction("Hide", { shown = shown - slip.id }, says = "Hide the net pay for $month")
@@ -800,6 +813,7 @@ private fun SlipsPage(server: ServerHr, me: String, onBack: () -> Unit) = Page(o
 @Composable
 private fun PayPage(server: ServerHr, onBack: () -> Unit) = Page(onBack, "Pay and bank details") {
     KeepOffScreenshots()
+    NoErrorPicture()
     var version by remember { mutableIntStateOf(0) }
     var pay by remember { mutableStateOf<Part<List<PayRecord>>?>(null) }
     var shown by remember { mutableStateOf(setOf<String>()) }

@@ -92,6 +92,36 @@ class DecisionReminderTest {
         assertNull(entry())
     }
 
+    /**
+     * SD20 (P368): a change the server takes only within its first minutes never "waits to send" here, nor "ran out of
+     * time": not as the app is left, not from a job, not locked; beside an ordinary decision the count stays 1.
+     */
+    @Test
+    fun aChangeOfTheFirstMinutesIsNeverCountedOrReminded() {
+        val block = com.example.erp.core.AdminLists.BLOCK
+        val late = "req-0000000000000002"
+        fun keepLate() = assertTrue(box().keepDecision(block, mapOf("user" to "w@example.com", "reason" to "x", "request_id" to late), late, "eyJ1Ijoi.MEUCIQ"))
+        keepLate()
+        assertNull("kept while away: no entry", entry())
+        DecisionReminder.left(app)
+        assertNull(entry())
+        for (job in listOf(DecisionReminder.NETWORK_ID, DecisionReminder.LATE_ID, DecisionReminder.END_ID)) assertNull(jobs.getPendingJob(job))
+        Session.lock()
+        DecisionReminder.now = { System.currentTimeMillis() + SignedDecision.RESEND_MS + 60_000 }
+        DecisionReminder.remind(app)
+        assertNull("nor when its time is over", entry())
+        DecisionReminder.now = System::currentTimeMillis
+        Session.open(ByteArray(32) { 7 })
+        assertTrue(box().keepDecision(OtherApprovals.DECIDE, args, id, "eyJ1Ijoi.MEUCIQ"))
+        DecisionReminder.left(app)
+        assertEquals("1 decision is waiting to send. Open the app to send it.", title())
+        // Swiped away, then such a change is kept: the entry does not come back for it.
+        box().remove(late)
+        app.getSystemService(NotificationManager::class.java).cancel(DecisionReminder.ENTRY_ID)
+        keepLate()
+        assertNull(entry())
+    }
+
     @Test
     fun theJobsBringItBackOnlyWhileTheAppIsClosedAndAWipeTakesIt() {
         assertTrue(box().keepDecision(OtherApprovals.DECIDE, args, id, "eyJ1Ijoi.MEUCIQ"))

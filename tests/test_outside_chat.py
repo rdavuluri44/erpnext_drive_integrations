@@ -161,6 +161,9 @@ class DB:
     def set_value(self, doctype, name, field, value=None, update_modified=True):
         TABLES[doctype][name].update(field if isinstance(field, dict) else {field: value})
 
+    def get_singles_dict(self, doctype, cast=False):
+        return dict(SINGLES.get(doctype, {}))
+
     def get_single_value(self, doctype, key):
         return SINGLES.get(doctype, {}).get(key)
 

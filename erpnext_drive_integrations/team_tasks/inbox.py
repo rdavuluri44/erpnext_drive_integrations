@@ -16,12 +16,15 @@ import json
 
 import frappe
 
+from erpnext_drive_integrations.notifications import rules as notice_rules
 from erpnext_drive_integrations.team_tasks import inbox_rules, offline_copy, rules, service
 from erpnext_drive_integrations.team_tasks.api import _me, _out
 
 RECORD = 'Notification Record'      # the notification service (P108), when installed
 ALERT = 'System Alert'              # the admin alert inbox (P72), when installed
 LOG = 'Notification Log'            # Frappe's own notifications
+ENTRY = notice_rules.ATTENDANCE
+DAY_CANCELLED = notice_rules.DAY_CANCELLED
 READ_FIELD = 'read_at'              # on Notification Record, once the notification service has it
 
 
@@ -140,6 +143,14 @@ def _finish(items):
             item['path'] = link if link.startswith('/desk/') else None
             item['url'] = link if link.startswith('https://') else None
             out.append(item)
+            continue
+        if item.get('reason') == DAY_CANCELLED and item.get('doctype') == ENTRY:
+            # P24: the worker has no read right on the entry; the app opens this one day by the reason (custom_hr's
+            # `attendance_day_cancelled`), nothing opens on the Desk. Only their own cancelled day.
+            from erpnext_drive_integrations.custom_hr import attendance_exception
+            if attendance_exception.own_cancelled(item.get('name'), frappe.session.user):
+                item['title'], item['path'] = item.get('subject') or '', None
+                out.append(item)
             continue
         if item.get('doctype') and item.get('name'):
             if item['doctype'] != inbox_rules.TASK and not _may_read(item['doctype'], item['name']):

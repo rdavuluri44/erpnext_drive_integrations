@@ -1283,7 +1283,7 @@
         "mobile-native (face add-on)"
       ],
       "status": "adopted",
-      "note": "the phone's optional guidance voice: model_quantized.onnx (int8, as kokoro_q8.onnx), the voices af_heart and af_bella and tokenizer.json, pinned by commit and SHA-256 in deployment/face-models.json (phone_sources) and served read-only to field attendance phones (tools/fetch_face_addon.py, P135) at 1939ad2a; the licence is stated in the model cards (this one and hexgrad/Kokoro-82M at f3ff357: \"Apache-licensed weights\"), which are served as its notice; neither repository has a separate licence file; the native app pins the same files by SHA-256 (kokoro_q8.onnx fbae9257...1478, af_heart.bin d583ccff...0f8b, af_bella.bin f69d8362...8c55b), never in the repository (erpFaceModels), and the phone's own voice speaks when they are missing; adopted 1 December 2026",
+      "note": "the phone's optional guidance voice: model_quantized.onnx (int8, as kokoro_q8.onnx), the voices af_heart and af_bella and tokenizer.json, pinned by commit and SHA-256 in deployment/face-models.json (phone_sources) and served read-only to field attendance phones (tools/fetch_face_addon.py, P135) at 1939ad2a; the licence is stated in the model cards (this one and hexgrad/Kokoro-82M at f3ff357: \"Apache-licensed weights\"), which are served as its notice; neither repository has a separate licence file; the native app pins the same files by SHA-256 (kokoro_q8.onnx fbae9257...1478, af_heart.bin d583ccff...0f8b, af_bella.bin f69d8362...8c55b), never in the repository (erpFaceModels), and the phone's own voice speaks when they are missing; P381: the 15 fixed sentences of one's own check-in are made once with the voice Heart (mobile-native/tools/make_check_in_sounds.py) and shipped in the app as sounds (res/raw/check_in_*.ogg); the original model card, read on 24 December 2026: \"With Apache-licensed weights, Kokoro can be deployed anywhere from production environments to personal projects\"; it sets no terms for the sounds made with it; adopted 1 December 2026",
       "not_watched": "Hugging Face model repository without releases or a feed the daily watch reads; pinned by commit",
       "also": [
         "https://huggingface.co/hexgrad/Kokoro-82M"
@@ -1300,9 +1300,20 @@
         "mobile-native (face add-on)"
       ],
       "status": "adopted",
-      "note": "the voice's word sounds us_gold.json and us_silver.json, pinned by commit and SHA-256 in deployment/face-models.json (phone_sources) and served read-only to field attendance phones (tools/fetch_face_addon.py, P135) at fba12365, with its LICENSE; only these two files (no espeak, nothing GPL), for Kokoro's sounds; the native app pins them by SHA-256, outside the repository like the voice; adopted 1 December 2026",
+      "note": "the voice's word sounds us_gold.json and us_silver.json, pinned by commit and SHA-256 in deployment/face-models.json (phone_sources) and served read-only to field attendance phones (tools/fetch_face_addon.py, P135) at fba12365, with its LICENSE; only these two files (no espeak, nothing GPL), for Kokoro's sounds; the native app pins them by SHA-256, outside the repository like the voice; also used once to make the shipped sentences of one's own check-in (P381); adopted 1 December 2026",
       "not_watched": "data files pinned by commit and SHA-256; a new version only through a pull request",
       "credit": "misaki by hexgrad (Apache-2.0)"
+    },
+    {
+      "name": "python-soundfile",
+      "repo": "https://github.com/bastibe/python-soundfile",
+      "licence": "BSD-3-Clause",
+      "used_in": [
+        "P381 (build): writing the check-in's sentences as sound files"
+      ],
+      "status": "adopted",
+      "note": "0.13.1 with its bundled libsndfile 1.2.2 (LGPL-2.1-or-later), run by hand on a developer's computer by mobile-native/tools/make_check_in_sounds.py; nothing of it is in the app or on a server",
+      "not_watched": "a tool run by hand when a sentence changes; its version is pinned in the tool's own command"
     },
     {
       "name": "ICT FaceKit",
@@ -2196,6 +2207,24 @@
       ],
       "status": "retired",
       "note": "unit tests of the Windows client's trial window (P198, step 0); never shipped"
+    },
+    {
+      "name": "py-tree-sitter (Python bindings of Tree-sitter)",
+      "repo": "https://github.com/tree-sitter/py-tree-sitter",
+      "licence": "MIT",
+      "used_in": ["deployment"],
+      "status": "adopted",
+      "note": "developer tool only: tools/build_code_atlas.py reads the phone app's Kotlin with it. Pinned at 0.27.0 with hashes in tools/code_atlas_requirements.txt; not in the ERP image and not in the APK. Licence file read in the package, 24 December 2026",
+      "not_watched": "runs only on a developer PC over this repository's own files; its version is pinned by hash and moved by hand"
+    },
+    {
+      "name": "tree-sitter-kotlin",
+      "repo": "https://github.com/tree-sitter-grammars/tree-sitter-kotlin",
+      "licence": "MIT",
+      "used_in": ["deployment"],
+      "status": "adopted",
+      "note": "developer tool only: the Kotlin grammar for tools/build_code_atlas.py. Pinned at 1.1.0 with hashes in tools/code_atlas_requirements.txt; not in the ERP image and not in the APK. Licence file read in the package, 24 December 2026",
+      "not_watched": "runs only on a developer PC over this repository's own files; its version is pinned by hash and moved by hand"
     }
   ]
 }

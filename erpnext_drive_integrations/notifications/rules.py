@@ -32,6 +32,10 @@ RING, NORMAL, SILENT = 'ring', 'normal', 'silent'
 SOUND = {DECIDE: RING, WORK: NORMAL, INFORM: SILENT}
 # Why work reaches a person: it was given to them, or it is overdue.
 GIVEN, OVERDUE = 'given', 'overdue'
+# P24: a worker's notice that HR cancelled their approved day. The person has no right to the entry on the Desk: only the
+# phone app opens it, by this word. Notices of the kinds in APP_ONLY carry no Desk link, in the Inbox or the mail.
+DAY_CANCELLED = 'day_cancelled'
+APP_ONLY = (DAY_CANCELLED,)
 
 
 class RuleError(ValueError):

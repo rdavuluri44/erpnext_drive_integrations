@@ -64,6 +64,7 @@ class AdminPhoneScreensTest {
     /** AC84: set, the people's list comes back empty. */
     @Volatile
     private var nobody = false
+    private val settingsReads = java.util.concurrent.atomic.AtomicInteger()
     private val reader = Transport { method, args, _ ->
         when (method) {
             AdminPhone.USERS -> if (nobody) Reply.Answer(200, fields = mapOf("items" to "[]", "count" to "0", "limit" to "500", "assignable" to """["HR User"]""")) else Reply.Answer(
@@ -82,7 +83,7 @@ class AdminPhoneScreensTest {
                         {"key": "decision_signature", "label": "Signed decisions", "value": "yes", "default": "yes", "range": "yes or no", "owner_only": true, "may_change": false}]}]""",
                     "owner" to "false",
                 ),
-            )
+            ).also { settingsReads.incrementAndGet() }
             com.example.erp.core.HrRead.LIST -> Reply.Answer(200, fields = mapOf("value" to """[{"name": "abc123", "site_name": "Site A", "company": "Company A", "enabled": 1}]"""))
             AdminPhone.SETUP_OPTIONS -> Reply.Answer(
                 200,
@@ -116,8 +117,12 @@ class AdminPhoneScreensTest {
             else -> Reply.Answer(404)
         }
     }
+    /** Set: the answer to a change waits until the test lets it go. */
+    @Volatile
+    private var gate: java.util.concurrent.CountDownLatch? = null
     private val writer = Transport { method, args, id ->
         sent += Sent(method, args, id)
+        gate?.await(20, java.util.concurrent.TimeUnit.SECONDS)
         answers.poll() ?: Reply.Answer(200, fields = mapOf("code" to "done"))
     }
     private val server = ServerAdminLists(reader, writer, Tracer(), openSms = { _, _ -> true }, user = { "me@example.com" })
@@ -524,6 +529,7 @@ class AdminPhoneScreensTest {
         type("Reason", "New HR helper")
         tap("Give the role HR User with your fingerprint")
         shown("No answer yet. This must reach the company system within 2 minutes. When there is a connection, open this again and look before you do it again.")
+        absent(com.example.erp.core.SignedDecision.KEPT)
         absent("by itself")
         absent("Try again")
         shown("Back to the list")
@@ -538,7 +544,7 @@ class AdminPhoneScreensTest {
         tap("Block this person now")
         type("Reason", "Phone lost on site")
         tap("Block this person now with your fingerprint")
-        shown(AdminPhone.KEPT)
+        shown(com.example.erp.core.SignedDecision.noAnswer())
         absent("by itself")
         absent("Try again")
     }
@@ -553,7 +559,7 @@ class AdminPhoneScreensTest {
         tap("Next")
         type("Reason", "Traffic in the rains")
         tap("Change it with your fingerprint")
-        shown(AdminPhone.KEPT)
+        shown(com.example.erp.core.SignedDecision.noAnswer())
         shown("Request ID: ")
         shown("Back to settings")
         absent("saved")
@@ -568,7 +574,7 @@ class AdminPhoneScreensTest {
         try {
             assertTrue(box.keepDecision(method, args + ("request_id" to "req-1"), "req-1", "eyJ1Ijoi.MEUCIQ"))
             open()
-            shown(AdminPhone.KEPT)
+            shown(com.example.erp.core.SignedDecision.noAnswer())
             absent("with your fingerprint")
             absent("Next")
             absent("Try again")
@@ -585,6 +591,16 @@ class AdminPhoneScreensTest {
         tap("Grace minutes")
     }
 
+    /** SD13: the outbox closed the setting's change while its page is open: the list is read again, so an old value is never offered for a change. */
+    @Test
+    fun aSettingOpenedAgain_isReadAgainOnceItsChangeIsClosed() {
+        heldInTheOutbox(AdminPhone.SETTING_SET, mapOf("page" to "app", "key" to "grace_minutes", "value" to "20")) {
+            compose.setContent { ErpTheme(Palettes.LIGHT) { AdminSettingsScreen(server, sign, onLeave = {}, open = "app\ngrace_minutes") } }
+        }
+        shown("Search: lock, photo, check-in")
+        assertEquals("read again", 2, settingsReads.get())
+    }
+
     @Test
     fun aPersonOpenedAgain_whileTheirChangeIsKept_offersNoButton() = heldInTheOutbox(AdminPhone.ROLE_SET, mapOf("user" to "eng@example.com", "role" to "HR User")) {
         compose.setContent { ErpTheme(Palettes.LIGHT) { PeopleScreen(server, sign, onLeave = {}) } }
@@ -592,17 +608,81 @@ class AdminPhoneScreensTest {
         tap("Give the role HR User")
     }
 
-    /** SD6 on the receivers (b113: their changes are signed decisions now). */
+    /** SD13: a site's change waits: its own page has no button; another site's page, a new site's and the shifts' have theirs. */
     @Test
-    fun aKeptReceiverChange_saysItSendsByItself() {
+    fun aSiteWhoseChangeWaits_holdsOnlyItsOwnPage() {
+        for ((waits, pages) in mapOf("abc123" to listOf(true, false), "other1" to listOf(false, false), null to listOf(false, true))) {
+            val payload = AdminPhone.payload(com.example.erp.core.SiteForm(name = waits, siteName = "Site X"))
+            whileHeld(AdminPhone.SAVE_SITE, mapOf("payload" to payload)) { _ ->
+                shownSites++
+                if (shownSites == 1) compose.setContent { ErpTheme(Palettes.LIGHT) { androidx.compose.runtime.key(shownSites) { SiteSetupScreen(server, sign, onLeave = {}) } } }
+                for ((open, held) in listOf("Site A", "Set up a new site", "Make the two standard shifts").zip(pages + false)) {
+                    tap(open)
+                    if (held) shown(com.example.erp.core.SignedDecision.noAnswer()) else shown("with your fingerprint")
+                    if (held) absent("with your fingerprint") else absent("No answer yet")
+                    reach(compose.onNodeWithContentDescription("Back")).performClick()
+                    shown("Set up a new site")
+                }
+            }
+        }
+    }
+    private var shownSites by mutableStateOf(0)
+
+    /** P311: the phone's clock is ahead: the page gives the company system's own sentence, never "could not be sent in time". */
+    @Test
+    fun aClockThatIsAhead_isSaidOnThePage() {
+        val said = "The phone's clock is ahead. Check the date and time, then do it again."
+        answers += Reply.Answer(417, said, mapOf("code" to "signature_expired", "reason" to "clock_ahead"), frappe = true)
+        compose.setContent { ErpTheme(Palettes.LIGHT) { PeopleScreen(server, sign, onLeave = {}) } }
+        tap("Engineer One")
+        tap("Give the role HR User")
+        type("Reason", "New HR helper")
+        tap("Give the role HR User with your fingerprint")
+        shown(said)
+        absent(com.example.erp.core.SignedDecision.EXPIRED)
+    }
+
+    /** SD21 on the receivers (b113: their changes are signed decisions now). */
+    @Test
+    fun aKeptReceiverChange_saysThatItMayNotGoThrough() {
         answers += Reply.NoConnection("lost", sent = true, kept = true)
         compose.setContent { ErpTheme(Palettes.LIGHT) { ReceiversScreen(server, sign, onLeave = {}) } }
         tap("Switch off Receiver One")
         type("Reason", "Phone given back")
         tap("Switch off the receiver with your fingerprint")
-        shown(com.example.erp.core.SignedDecision.KEPT)
+        shown("No answer yet. This must reach the company system within 2 minutes. When there is a connection, open this again and look before you do it again.")
+        absent(com.example.erp.core.SignedDecision.KEPT)
         absent("Try again")
         assertEquals(com.example.erp.core.AdminLists.RECEIVER_REMOVE, writes().single().method)
+    }
+
+    /** SD22: "Open" on a change that was not made leads to that person, setting or site; Back leads to the whole list. */
+    @Test
+    fun open_leadsToThePersonTheSettingAndTheSite() {
+        var open by mutableStateOf("eng@example.com")
+        var tool by mutableStateOf(Tool.PEOPLE)
+        compose.setContent {
+            ErpTheme(Palettes.LIGHT) {
+                androidx.compose.runtime.key(open) {
+                    when (tool) {
+                        Tool.PEOPLE -> PeopleScreen(server, sign, onLeave = {}, open = open)
+                        Tool.ADMIN_SETTINGS -> AdminSettingsScreen(server, sign, onLeave = {}, open = open)
+                        else -> SiteSetupScreen(server, sign, onLeave = {}, first = open)
+                    }
+                }
+            }
+        }
+        shown("Give the role HR User")
+        assertEquals("found by the sign-in name, however long the list", "eng@example.com", sent.last { it.method == AdminPhone.USERS }.args["search"])
+        reach(compose.onNodeWithContentDescription("Back")).performClick()
+        shown("Admin Me")
+        assertEquals("the whole list again", "", sent.last { it.method == AdminPhone.USERS }.args["search"].orEmpty())
+        tool = Tool.ADMIN_SETTINGS
+        open = "app\ngrace_minutes"
+        shown("Allowed: 0 to 120")
+        tool = Tool.SITES
+        open = "abc123"
+        shown("Save the site with your fingerprint")
     }
 
     @Test
@@ -631,7 +711,7 @@ class AdminPhoneScreensTest {
                     Palettes.LIGHT, testBuild = false, emptyList(), PhoneCheck(emptyList(), usable = true), "Test Phone", "0.1.0", true, true, false, lux = 24f,
                     adminLists = if (Access.adminLists(who)) server else null, adminPhone = calls,
                 )
-                AppFrame(state, { _, done -> done(true, null) }, AlertActions({}, {}, {}, {}, {}, {}), {}, {}, {})
+                AppFrame(state, { _, done -> done(true, null) }, AlertActions({}, {}, {}, {}, { false }, {}), {}, {}, {})
             }
         }
         compose.onNode(hasText("More") and isSelectable()).performClick()
@@ -650,5 +730,60 @@ class AdminPhoneScreensTest {
         absent(Tool.ADMIN_HOME.title)
         absent(Tool.PEOPLE.title)
         absent(Tool.SITES.title)
+    }
+
+    /** SD22: the outbox finishes a kept change while its page still sends it: the page stays and reads its own answer. */
+    @Test
+    fun theOutboxFinishesASettingWhileItsPageSends_theAnswerIsStillRead() {
+        val answer = java.util.concurrent.CountDownLatch(1).also { gate = it }
+        compose.setContent { ErpTheme(Palettes.LIGHT) { AdminSettingsScreen(server, sign, onLeave = {}) } }
+        finishedWhileSending(AdminPhone.SETTING_SET, mapOf("page" to "app", "key" to "grace_minutes", "value" to "20"), answer, compose::waitForIdle) {
+            tap("Grace minutes")
+            reach(compose.onNode(hasSetTextAction() and hasText("New value", substring = true))).performTextReplacement("20")
+            tap("Next")
+            type("Reason", "Traffic in the rains")
+            tap("Change it with your fingerprint")
+            compose.waitUntil(WAIT_MS) { writes().size == 1 }
+        }
+        shown("Saved. Grace minutes: 15 -> 20.")
+    }
+
+    /** SD22: "Open" on the line at the bottom leads to that person's page each time, also from People's own list after the first time. */
+    @Test
+    fun openOnTheLine_leadsToTheSamePersonAgain() {
+        OutboxStoreTest.newStore()
+        Session.open(ByteArray(32) { 7 })
+        val now = 1_800_000_000_000L
+        val box = OutboxStore.of(org.robolectric.RuntimeEnvironment.getApplication()).also { it.user = { "me@example.com" }; it.phoneClock = { com.example.erp.core.ClockMark(now, 50_000, 3) } }
+        // Changed meanwhile (SD23): told at once, with "Open".
+        val changed = Transport { method, _, _ ->
+            if (method == com.example.erp.core.Requests.STATUS) Reply.Answer(200, fields = mapOf("received" to "false", "state" to "not_received", "keep_days" to "90", "found" to "[]"))
+            else Reply.Answer(417, "changed", mapOf("code" to "stale_decision"), frappe = true)
+        }
+        try {
+            compose.setContent {
+                ErpTheme(Palettes.LIGHT) {
+                    val state = FrameState(
+                        Palettes.LIGHT, testBuild = false, emptyList(), PhoneCheck(emptyList(), usable = true), "Test Phone", "0.1.0", true, true, false, lux = 24f,
+                        adminLists = server, adminPhone = true,
+                    )
+                    AppFrame(state, { _, done -> done(true, null) }, AlertActions({}, {}, {}, {}, { true }, {}), {}, {}, {})
+                }
+            }
+            for (id in listOf("req-changed-00000001", "req-changed-00000002")) {
+                absent("Take the role Field Supervisor away")
+                assertTrue(box.keepDecision(AdminPhone.ROLE_SET, mapOf("user" to "eng@example.com", "role" to "HR User", "request_id" to id), id, "eyJ1Ijoi.MEUCIQ"))
+                box.flush(changed, changed, Tracer(), now = { now }, pause = {})
+                waitFor("The account has changed meanwhile")
+                compose.onNode(hasText("Open") and hasClickAction()).performClick()
+                shown("Take the role Field Supervisor away")
+                reach(compose.onNodeWithContentDescription("Back")).performClick()
+                shown("Engineer One")
+            }
+        } finally {
+            box.forget()
+            OutboxStoreTest.newStore()
+            Session.lock()
+        }
     }
 }

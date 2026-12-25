@@ -19,7 +19,7 @@ import org.robolectric.annotation.Config
 
 /**
  * b136 (MD 18 Dec: calm guidance): no red cross while the face is being read or checked, nor for a capture to take
- * again; it stays only for a real refusal of a live face. The "Sound is off" line shows when the phone's sound is off,
+ * again; it stays only for a real refusal of a live face. The "Sound is off" line shows when the media volume is 0,
  * and is said once; with the sound on there is no line.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -62,14 +62,18 @@ class CalmCheckTest {
         compose.onNodeWithText(Attendance.SOUND_OFF).assertExists()
     }
 
-    /** Review 2: on vibrate the voice is quiet, so the line shows even with the media volume up. */
+    /** P381: on silent and vibrate the voice speaks at the media volume, so there is no line; at volume 0 there is. */
     @Test
-    fun theSoundOffLineShowsOnVibrate() {
+    fun onSilentAndVibrateOnlyTheMediaVolumeCounts() {
         val audio = RuntimeEnvironment.getApplication().getSystemService(AudioManager::class.java)
-        audio.setStreamVolume(AudioManager.STREAM_MUSIC, 5, 0)
-        audio.ringerMode = AudioManager.RINGER_MODE_VIBRATE
-        compose.setContent { ErpTheme(Palettes.LIGHT) { SoundOff() } }
-        compose.onNodeWithText(Attendance.SOUND_OFF).assertExists()
+        val shown = androidx.compose.runtime.mutableStateOf(0)
+        compose.setContent { ErpTheme(Palettes.LIGHT) { androidx.compose.runtime.key(shown.value) { SoundOff() } } }
+        for (mode in listOf(AudioManager.RINGER_MODE_SILENT, AudioManager.RINGER_MODE_VIBRATE)) for ((volume, lines) in listOf(5 to 0, 0 to 1)) {
+            audio.ringerMode = mode
+            audio.setStreamVolume(AudioManager.STREAM_MUSIC, volume, 0)
+            compose.runOnIdle { shown.value++ }
+            assertEquals("ringer $mode, media volume $volume", lines, compose.onAllNodesWithText(Attendance.SOUND_OFF).fetchSemanticsNodes().size)
+        }
     }
 
     /** Review 6a: an accepted online check-in goes on by itself (no "Use this"); team marking keeps its button. */

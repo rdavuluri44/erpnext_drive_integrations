@@ -310,9 +310,8 @@ open class HttpTransport(
                 // Name lookup, connection and handshake first: past the limit there, nothing of the request has gone out.
                 connection.connect()
                 gate.pass(body = true)
-                connection.outputStream.use { it.write(bytes) }
+                connection.outputStream.use { it.write(bytes); sent = true } // before the close: one that fails may come after all of it went out (SD22)
                 gate.times.written(bytes.size)
-                sent = true
             } else {
                 connection.connect()
                 gate.pass(body = false)

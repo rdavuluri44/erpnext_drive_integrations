@@ -148,6 +148,9 @@ def departments_removed(before, after):
 
 
 OWN_RECORD = 'You cannot approve your own attendance or your own submission.'
+# Owner, 22 December 2026 (#225): the words for recording a day; those above are for the entry's own review.
+OWN_MARK = ('You marked or checked this worker on that day, so you cannot record the day yourself. Ask another HR person '
+            'to record it.')
 REJECTED_FINAL = 'Attendance for this worker and shift was rejected. A rejection is final.'
 
 

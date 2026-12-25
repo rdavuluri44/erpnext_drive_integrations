@@ -227,6 +227,9 @@ UNITS = {
         '--profile /etc/upstream-watch/profile.json --output /var/lib/upstream-watch '
         '--github-token-file ${CREDENTIALS_DIRECTORY}/github-token '
         '--truenas-key-file ${CREDENTIALS_DIRECTORY}/upstream-watch.truenas-api-key', 'upstream-watch', 'warning', [3], [1, 2]),
+    'deployment/alert-watch.service.example': (
+        '/usr/bin/timeout 90 /usr/bin/python3 /opt/cloud-alerts/alert_watch_host.py PROJECT SITE', 'alert-watch-run',
+        'critical', [], []),
 }
 
 
@@ -249,7 +252,8 @@ class UnitWiringTests(unittest.TestCase):
                 args, command = unit_run(text)
                 self.assertEqual(command, original.split())
                 self.assertEqual(args.command, 'run')
-                self.assertTrue(args.if_configured)        # a host without /etc/cloud-alerts keeps working
+                # a host without /etc/cloud-alerts keeps working; the phone alert watch (P351) must report or fail
+                self.assertEqual(args.if_configured, path != 'deployment/alert-watch.service.example')
                 self.assertEqual((args.key, args.severity, args.warn_exit, args.critical_exit),
                                  (key, severity, warn, critical))
                 self.assertTrue(args.title and '"' not in args.title)

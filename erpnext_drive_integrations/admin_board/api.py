@@ -14,6 +14,21 @@ def allowed():
     return frappe.session.user != 'Guest' and alerts.enabled() and alerts.is_admin()
 
 
+def may_read_values():
+    """Whether this person may ever open the settings, the people and the history. The calls look at the sign-in too
+    (`computer_changes.require_admin_computer`)."""
+    from erpnext_drive_integrations.custom_hr import admin_phone
+    user = frappe.session.user
+    return user not in admin_phone.PROTECTED_USERS and bool(set(admin_phone.MAY) & set(frappe.get_roles(user)))
+
+
+def refusal():
+    """What somebody reads who is not `allowed`: with the alert inbox off, nobody is."""
+    return frappe._('Only the admin can do this.') if alerts.enabled() else frappe._(
+        'This page works together with the admin alerts, and these are switched off on the server. Ask the person who looks '
+        'after the server to switch them on.')
+
+
 def _alert_rows():
     from frappe.utils import add_days, now_datetime
     open_rows = frappe.get_all(alerts.DOCTYPE, filters={'status': 'Open'}, fields=FIELDS, order_by='last_seen desc')

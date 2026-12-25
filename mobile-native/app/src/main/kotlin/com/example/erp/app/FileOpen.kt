@@ -104,10 +104,13 @@ object DriveOpen {
 
 /** A picture, a PDF or text, inside the app (DF9, DF24): nothing leaves the app; the caller deletes the file when this closes. */
 @Composable
-internal fun InsideView(file: File, view: DriveView, maxSide: Int, charset: java.nio.charset.Charset = Charsets.UTF_8) = when (view) {
-    DriveView.PDF -> PdfPages(file)
-    DriveView.TEXT -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) { TextPages(file, charset) }
-    else -> Picture(file, maxSide)
+internal fun InsideView(file: File, view: DriveView, maxSide: Int, charset: java.nio.charset.Charset = Charsets.UTF_8) {
+    NoErrorPicture() // an opened file may be a payslip
+    when (view) {
+        DriveView.PDF -> PdfPages(file)
+        DriveView.TEXT -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) { TextPages(file, charset) }
+        else -> Picture(file, maxSide)
+    }
 }
 
 /**

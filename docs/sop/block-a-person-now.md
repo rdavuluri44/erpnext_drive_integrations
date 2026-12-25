@@ -68,7 +68,8 @@ the Desk (System Alert).
 
 - **A step failed because the sign-in service could not be reached:** retry later; sessions in this system already
   ended, those in other applications may live until they expire.
-- **The phone says the block is still being carried out, or "Approval saved on the phone. It will send by itself.":**
+- **The phone says the block is still being carried out, or "No answer yet. This must reach the company system within
+  2 minutes. When there is a connection, open this again and look before you do it again.":**
   the block is not finished yet. When the database undid it, the phone key is usually suspended already, but the face
   phones are not removed and the phone may still send its waiting work (its send-only token is live again). Do not wait
   for the phone:
@@ -77,9 +78,13 @@ the Desk (System Alert).
     same request and goes with the first signature, so it does not give you more time.
   - A block the phone saved is sent only when the phone is unlocked, the app comes to the front or the network changes,
     which is often too late.
-  - The phone says "This approval could not be sent in time. Open it again and decide again.": the block was not done.
-    Block the person again.
-  - The phone says "Approval sent.": the block was carried out. Read the three steps in the Activity Log entry.
+  - The phone says "Your change was not made: ..." or "It could not be checked whether this was done: ...": block the
+    person again.
+  - The phone says "Only a part of this was done: ... Do it again: blocking twice does no harm.": block the person again.
+  - The phone says "This was done: ...": the block was carried out. Read the three steps in the Activity Log entry.
+  - The phone says "The company system has your change: ... If you are not sure that it worked, do it again: blocking
+    twice does no harm.": the block arrived, but its answer could not be read. Read the Activity Log entry; if there is
+    none or a step is missing, block the person again.
   - The alert "A block of a person was not finished" is open, or there is no Activity Log entry: block the person again,
     from another admin's phone if yours still keeps the first one and shows no block button.
 - **Blocked the wrong person:** lift as above and tell the person; the record stays.

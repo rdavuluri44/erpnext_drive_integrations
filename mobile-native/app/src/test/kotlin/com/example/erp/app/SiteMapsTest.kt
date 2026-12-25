@@ -75,6 +75,20 @@ class SiteMapsTest {
         assertEquals(2, fetches)
     }
 
+    /** The buildings in the file reach the page, also from the kept copy; this test's other files have none. */
+    @Test
+    fun theFilesBuildingsComeWithTheMap() {
+        assertEquals(null, (maps.open("SITE-A") as SiteMapGot.Ready).shapes)
+        val file = SiteShapesTest.file(SiteShapesTest.ONE)
+        val digest = MessageDigest.getInstance("SHA-256").digest(file).joinToString("") { "%02x".format(java.util.Locale.ROOT, it) }
+        val fields = org.json.JSONObject((ready("v2") as Reply.Answer).fields["map"] as String).put("size_bytes", file.size).put("sha256", digest)
+        var reply: Reply = Reply.Answer(200, fields = mapOf("ok" to "true", "site" to "SITE-A", "map" to fields.toString()))
+        val other = ServerSiteMaps(Transport { _, _, _ -> reply }, { _, _, part, _ -> part.writeBytes(file); Fetched.Whole }, Files.createTempDirectory("blocks").toFile(), { use -> use(key) })
+        assertTrue((other.open("SITE-A") as SiteMapGot.Ready).shapes != null)
+        reply = Reply.NoConnection("timeout", sent = false)
+        assertTrue((other.open("SITE-A") as SiteMapGot.Ready).let { it.fromCopy && it.shapes != null })
+    }
+
     @Test
     fun withoutAnAnswerTheKeptMapIsUsed() {
         maps.open("SITE-A")

@@ -62,6 +62,7 @@ class DrawnFenceTest {
         val (closed, problem) = square().close(limits)
         assertNull(problem)
         assertFalse("undo opens a closed fence again", closed.undo().closed)
+        assertEquals("also one kept on the phone, with nothing before it", Drawing(closed.corners), Drawing(closed.corners, closed = true).undo())
         assertFalse(Drawing().canUndo)
     }
 
@@ -117,7 +118,11 @@ class DrawnFenceTest {
     fun f7MoreCornersThanAllowed() {
         val small = limits.copy(maxPoints = 3)
         val three = Drawing().add(lat, lon, small).add(lat, lon + 0.001, small).add(lat + 0.001, lon, small)
-        assertSame("no fourth corner", three, three.add(lat + 0.002, lon + 0.002, small))
+        // The one past the limit is taken, so that the page can say the limit; Undo leads back, and there is never a second.
+        val four = three.add(lat + 0.001, lon + 0.001, small)
+        assertEquals(FenceShape.tooMany(3), four.close(small).second)
+        assertSame("no fifth corner", four, four.add(lat + 0.002, lon + 0.002, small))
+        assertNull(four.undo().close(small).second)
         assertEquals(FenceShape.tooMany(3), FenceShape.problem(square().corners, small))
     }
 
@@ -209,6 +214,117 @@ class DrawnFenceTest {
         for (code in listOf("point_invalid", "request_id_mismatch", "request_id_needed", "token_expired")) assertNotEquals(code, BoundaryWalk.REFUSED, DrawnFence.refusal(code))
     }
 
+    private val touch = MapTouch(48f)
+    private val here = FenceShape.Corner(12.9, 77.5)
+    private val cross = Spot(360f, 600f)
+    private val far = listOf(Spot(100f, 100f), Spot(600f, 900f))
+
+    /** F23: the engine tells a tap late; the map may have moved, another finger may hold a corner by then. */
+    @Test
+    fun f23ALateTapMeansThePlaceWhereTheFingerCameDown() {
+        assertFalse(touch.down(Spot(300f, 300f), here, true, far, null, cross))
+        assertEquals(MapTouch.Act.Add(here), touch.tap())
+        assertFalse("the map moves", touch.holds)
+        // Before the word for that tap comes, the next finger takes a corner.
+        assertTrue(touch.down(Spot(110f, 100f), FenceShape.Corner(1.0, 1.0), true, far, null, cross))
+        assertEquals(MapTouch.Act.Add(here), touch.tap())
+        touch.cancel()
+        assertEquals("taken away by the phone", MapTouch.Act.Nothing, touch.up(flat = true, seen = true))
+        assertFalse(touch.down(Spot(110f, 100f), here, false, far, null, cross))
+        assertEquals("a tilted map turns flat first", MapTouch.Act.Flatten, touch.tap())
+    }
+
+    @Test
+    fun f23ACornerIsDraggedOrPicked() {
+        fun hold() = assertTrue(touch.down(Spot(610f, 890f), here, true, far, null, cross))
+        hold()
+        touch.move(Spot(612f, 892f))
+        assertEquals("a shaking finger still taps", MapTouch.Act.Pick(1), touch.up(flat = true, seen = true))
+        hold()
+        touch.move(Spot(500f, 700f))
+        assertEquals(MapTouch.Act.Drop(1), touch.up(flat = true, seen = true))
+        assertEquals("once", MapTouch.Act.Nothing, touch.up(flat = true, seen = true))
+        hold()
+        touch.move(Spot(500f, 700f))
+        assertEquals("tilted meanwhile", MapTouch.Act.Nothing, touch.up(flat = false, seen = true))
+        hold()
+        touch.move(Spot(500f, 1300f))
+        assertEquals("let go under the dock or the credit", MapTouch.Act.Nothing, touch.up(flat = true, seen = false))
+        val credit = Area(24f, 1100f, 560f, 1180f)
+        assertTrue(Spot(100f, 1150f) in credit)
+        assertFalse(Spot(600f, 1150f) in credit)
+    }
+
+    /** Where a person starts to move the map, no corner comes along; a tap there still picks it. */
+    @Test
+    fun f23TheCornerUnderTheCrossAndAPickedOneStayWhenTheMapIsMoved() {
+        val added = far + Spot(370f, 610f)
+        assertFalse("under the cross", touch.down(Spot(365f, 640f), here, true, added, null, cross))
+        assertEquals(MapTouch.Act.Pick(2), touch.tap())
+        assertFalse("one is picked", touch.down(Spot(100f, 100f), here, true, added, 2, cross))
+        assertEquals(MapTouch.Act.Pick(0), touch.tap())
+        touch.move(Spot(300f, 300f))
+        assertEquals(MapTouch.Act.Nothing, touch.up(flat = true, seen = true))
+        assertTrue("the others are dragged as before", touch.down(Spot(100f, 100f), here, true, added, null, cross))
+    }
+
+    /** Two fingers turn and zoom: a corner held by the first stays where it was, and nothing follows whichever is lifted first. */
+    @Test
+    fun f23ASecondFingerLetsTheCornerGo() {
+        assertTrue(touch.down(Spot(100f, 100f), here, true, far, null, cross))
+        touch.move(Spot(200f, 200f))
+        assertTrue("the map does not know the first finger", touch.second())
+        assertFalse("the map has both now", touch.holds)
+        touch.move(Spot(300f, 300f))
+        assertEquals(MapTouch.Act.Nothing, touch.up(flat = true, seen = true))
+        assertEquals(MapTouch.Act.Nothing, touch.tap())
+        assertFalse(touch.down(Spot(300f, 300f), here, true, far, null, cross))
+        assertFalse("the map had it from the start", touch.second())
+        assertEquals("not a corner where two fingers were", MapTouch.Act.Nothing, touch.tap())
+        assertFalse(touch.down(Spot(300f, 300f), here, true, far, null, cross))
+        assertEquals("one finger again", MapTouch.Act.Add(here), touch.tap())
+    }
+
+    /** On a turned map the screen's places are turned, the corners are not: tapped, dragged and measured the same. */
+    @Test
+    fun f23CornersAreRightOnATurnedMap() {
+        val k = kotlin.math.cos(Math.toRadians(lat))
+        val metres = 111_195.0
+        for (turn in listOf(0.0, 37.0, 180.0, 300.0)) {
+            val (c, s) = Math.toRadians(turn).let { kotlin.math.cos(it) to kotlin.math.sin(it) }
+            // The map's middle on lat, lon under the cross; 2 px a metre; turned by [turn].
+            fun spot(at: FenceShape.Corner): Spot {
+                val (x, y) = (at.longitude - lon) * metres * k * 2 to (at.latitude - lat) * metres * 2
+                return Spot((cross.x + x * c - y * s).toFloat(), (cross.y - (x * s + y * c)).toFloat())
+            }
+            fun place(at: Spot): FenceShape.Corner {
+                val (u, v) = (at.x - cross.x).toDouble() to (cross.y - at.y).toDouble()
+                return FenceShape.Corner(lat + (v * c - u * s) / 2 / metres, lon + (u * c + v * s) / 2 / metres / k)
+            }
+            val wanted = listOf(-100.0 to -100.0, 100.0 to -100.0, 100.0 to 100.0, -100.0 to 100.0).map { (x, y) -> FenceShape.Corner(lat + y / metres, lon + x / metres / k) }
+            var drawing = Drawing()
+            for (corner in wanted) {
+                val finger = spot(corner)
+                assertFalse(touch.down(finger, place(finger), true, drawing.corners.map(::spot), null, cross))
+                val add = touch.tap() as MapTouch.Act.Add
+                drawing = drawing.add(add.place.latitude, add.place.longitude, limits)
+            }
+            for ((want, got) in wanted.zip(drawing.corners)) {
+                assertEquals("$turn", want.latitude, got.latitude, 2e-6)
+                assertEquals("$turn", want.longitude, got.longitude, 2e-6)
+            }
+            assertEquals("$turn", 40_000.0, drawing.areaM2, 80.0)
+            assertNull("$turn", drawing.close(limits).second)
+            // The third corner dragged 50 m to the east.
+            val to = spot(FenceShape.Corner(wanted[2].latitude, wanted[2].longitude + 50 / metres / k))
+            assertTrue(touch.down(spot(wanted[2]), wanted[2], true, drawing.corners.map(::spot), null, cross))
+            touch.move(to)
+            val drop = touch.up(flat = true, seen = true) as MapTouch.Act.Drop
+            val moved = place(to).let { drawing.move(drop.corner, it.latitude, it.longitude) }
+            assertEquals("$turn", 45_000.0, moved.areaM2, 90.0)
+        }
+    }
+
     @Test
     fun f14ALostAnswerGoesAgain() {
         assertSame(DrawnFence.Sent.Again, DrawnFence.afterPropose(Reply.NoConnection("x", sent = true)))
@@ -287,6 +403,75 @@ class DrawnFenceTest {
         assertEquals("Contains modified Copernicus Sentinel data 2026", DrawnFence.siteMap(mapFields)!!.credit)
         assertEquals("Contains modified Copernicus Sentinel data 2025, processed", DrawnFence.credit("Contains modified Copernicus Sentinel data 2025, processed", "2026"))
         assertEquals("Contains modified Copernicus Sentinel data", DrawnFence.credit(null, null))
+    }
+
+    /** On the map: one short line naming every source of the credit. The words are those tools/site_map/make_site_map.py writes. */
+    @Test
+    fun f18TheSentinelSentenceOfTheCreditOrTheWhole() {
+        val sentence = "Contains modified Copernicus Sentinel data 2026"
+        for (credit in listOf(sentence, "$sentence; Another source", "Another source; $sentence, processed")) assertEquals(sentence, DrawnFence.shortCredit(credit))
+        for (other in listOf("Contains modified Copernicus Sentinel data", "Another picture", "")) assertEquals("shown whole", other, DrawnFence.shortCredit(other))
+    }
+
+    private val at = java.time.LocalDateTime.of(2026, 12, 24, 10, 0)
+
+    @Test
+    fun f20ThePhonesPlaceOnTheMap() {
+        val map = DrawnFence.siteMap(mapFields)!!
+        val middle = FenceShape.Corner((map.south + map.north) / 2, (map.west + map.east) / 2)
+        fun fix(accuracy: Double, mock: Boolean = false, lat: Double = middle.latitude) = PlaceRead.Fix(lat, middle.longitude, accuracy, at, mock)
+        assertEquals(fix(5.0), DrawnFence.here(fix(5.0)))
+        for (none in listOf(null, PlaceRead.Missing(NoPlace.LOCATION_OFF), fix(5.0, mock = true), fix(100_000.0))) assertNull("$none", DrawnFence.here(none))
+        assertNull(DrawnFence.hereLine(map, null, asked = false))
+        assertEquals("Finding your location…", DrawnFence.hereLine(map, null, asked = true))
+        for (asked in listOf(true, false)) {
+            fun line(place: PlaceRead) = DrawnFence.hereLine(map, place, asked)
+            assertNull(line(fix(5.0)))
+            assertEquals("No location: the phone's location is switched off. It is read by itself once location is switched on.", line(PlaceRead.Missing(NoPlace.LOCATION_OFF)))
+            assertEquals("No location: the app is not allowed to read it. Allow it for this app in the phone's settings.", line(PlaceRead.Missing(NoPlace.PERMISSION_REFUSED)))
+            assertEquals("No location yet. Go outside or near a window, then try again.", line(PlaceRead.Missing(NoPlace.NO_FIX)))
+            assertEquals("No location yet. Go outside or near a window, then try again.", line(fix(100_000.0)))
+            assertEquals("Location not exact enough (about 80 m). Go outside or near a window.", line(fix(80.4)))
+            assertEquals("This place comes from an app that makes up places, so it is not used.", line(fix(5.0, mock = true)))
+        }
+        for (why in NoPlace.entries) {
+            val line = DrawnFence.hereLine(map, PlaceRead.Missing(why), asked = true, roughOnly = true)
+            assertEquals("$why", why == NoPlace.PERMISSION_REFUSED, line == "The app may read only an approximate place. Allow the precise location for this app in the phone's settings.")
+        }
+        assertEquals("You are outside this map.", DrawnFence.hereLine(map, fix(5.0, lat = map.north + 1), asked = true))
+        assertNull("said only when asked", DrawnFence.hereLine(map, fix(5.0, lat = map.north + 1), asked = false))
+        // The ring around the dot: every corner at the accuracy's distance.
+        for (c in FenceShape.circle(middle, 80.0)) assertEquals(80.0, Attendance.distanceM(middle.latitude, middle.longitude, c.latitude, c.longitude), 0.1)
+    }
+
+    @Test
+    fun f21WhereTheMapOpens() {
+        val map = DrawnFence.siteMap(mapFields)!!
+        val middle = FenceShape.Corner((map.south + map.north) / 2, (map.west + map.east) / 2)
+        val here = PlaceRead.Fix(map.south, map.west, 5.0, at)
+        val saved = DrawnFence.SavedPoint(FenceShape.Corner(map.north, map.east), 150.0)
+        val away = here.copy(latitude = map.south - 0.001)
+        assertEquals(FenceShape.Corner(map.south, map.west), DrawnFence.opensAt(map, here, saved))
+        assertEquals("outside the map", saved.at, DrawnFence.opensAt(map, away, saved))
+        assertEquals("no place yet", saved.at, DrawnFence.opensAt(map, null, saved))
+        assertEquals("a saved point outside the map too", middle, DrawnFence.opensAt(map, away, saved.copy(at = FenceShape.Corner(map.north + 1, map.east))))
+        assertEquals("neither", middle, DrawnFence.opensAt(map, null, null))
+    }
+
+    @Test
+    fun f22TheSitesSavedPoint() {
+        fun row(name: String, latitude: Any?, longitude: Any?, radius: Any?) = mapOf("name" to name, "latitude" to latitude, "longitude" to longitude, "radius_m" to radius, "shifts" to emptyList<Any>())
+        fun saved(vararg rows: Map<String, Any?>) = DrawnFence.saved(mapOf("check_in_sites" to rows.toList()), "SITE-A")
+        val point = saved(row("SITE-B", 1.0, 2.0, 50), row("SITE-A", 10.5, 20.5, 150))!!
+        assertEquals(DrawnFence.SavedPoint(FenceShape.Corner(10.5, 20.5), 150.0), point)
+        assertEquals("The pin is the site's saved point. The dotted circle is its radius, 150 m.", DrawnFence.savedLine(point))
+        assertNull("no radius", saved(row("SITE-A", 10.5, 20.5, 0))!!.radiusM)
+        assertEquals("The pin is the site's saved point.", DrawnFence.savedLine(point.copy(radiusM = null)))
+        assertNull("not a site the person checks in at", saved(row("SITE-B", 1.0, 2.0, 50)))
+        assertNull("never set", saved(row("SITE-A", 0.0, 0.0, 0)))
+        assertNull("no place", saved(row("SITE-A", null, 20.5, 150)))
+        assertNull("not a place", saved(row("SITE-A", 95.0, 20.5, 150)))
+        assertNull("nothing sent", DrawnFence.saved(emptyMap(), "SITE-A"))
     }
 
     @Test

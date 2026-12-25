@@ -83,8 +83,8 @@ def refuse(message, code, exc=None):
 def settings():
     values = {}
     if frappe.db.exists('DocType', rules.SETTINGS_DOCTYPE):
-        for spec in rules.SETTINGS + rules.TEXT_SETTINGS:
-            values[spec['key']] = frappe.db.get_single_value(rules.SETTINGS_DOCTYPE, spec['key'])
+        # The stored rows: get_single_value answers 0 for a number that was never stored, and 0 is a value of its own here.
+        values = frappe.db.get_singles_dict(rules.SETTINGS_DOCTYPE, cast=False)
     return rules.settings_from(values)
 
 

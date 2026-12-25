@@ -24,6 +24,9 @@ doc_events = {
 _entry = "erpnext_drive_integrations.notifications.entry_points."
 _bank = "erpnext.accounts.doctype.bank_reconciliation_tool.bank_reconciliation_tool."
 override_whitelisted_methods = {
+    # P325: a notification read in Frappe's own bell is read in the Inbox too, and not mailed after 4 hours
+    "frappe.desk.doctype.notification_log.notification_log.mark_as_read": _entry + "bell_mark_as_read",
+    "frappe.desk.doctype.notification_log.notification_log.mark_all_as_read": _entry + "bell_mark_all_as_read",
     "frappe.client.insert": _entry + "client_insert",
     "frappe.client.insert_many": _entry + "client_insert_many",
     "frappe.client.save": _entry + "client_save",

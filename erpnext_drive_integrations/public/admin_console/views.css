@@ -1,0 +1,62 @@
+/* The settings, people, history and support views of the admin console. Colours, cards, rows and buttons are console.css;
+   here is only what these views add, in the same variables: text 7:1 (Outdoor 10:1), edges 3:1, 15 px or more, 48 px targets
+   (checked in tests/test_admin_console_views.py). */
+.av-page{max-width:860px;margin:0 auto}
+.av-topic{margin:20px 0 8px}
+.av-list{list-style:none;margin:0;padding-top:0;padding-bottom:0}
+ul.av-list:not(.ac-card){padding:0}
+.av-list>li:first-child>.ac-row,.av-list>.av-entry:first-child{border-top:0}
+.av-value{font-weight:700;text-align:right;max-width:45%}
+.av-pills{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}
+.av-pills:empty{display:none}
+.av-chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}
+.av-chip{display:inline-flex;align-items:center;gap:8px;min-height:48px;padding:8px 16px;border:var(--edge) solid var(--line);border-radius:14px;background:var(--surface);color:var(--text);font:inherit;font-weight:600;cursor:pointer}
+.av-chip:hover{border-color:var(--accent)}
+.av-chip[aria-pressed=true]{border:3px solid var(--accent);padding:6px 14px;background:var(--soft);font-weight:700}
+.av-find{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}
+.av-find .ac-search{flex:1 1 14rem;margin:0}
+.av-above{margin-bottom:16px}
+.ac-card+.ac-search,.av-more:not(:empty){margin-top:16px}
+.av-why::first-letter{text-transform:uppercase}
+.av-strong{font-weight:700}
+.av-notes{margin:8px 0 0;padding-left:20px}
+.av-gaps{margin-top:16px}
+
+/* one setting */
+.ac-detail>h2{font-size:1.375rem;margin-bottom:12px}
+.ac-detail>.av-pills{margin-bottom:16px}
+.ac-detail h3{font-size:1.0625rem;margin-bottom:8px}
+.av-example{margin-top:12px;padding:12px;border-radius:12px;background:var(--soft)}
+.av-facts{display:grid;gap:8px}
+.av-two{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr));margin:16px 0}
+.av-box{padding:12px 16px;border:var(--edge) solid var(--line);border-radius:14px;background:var(--track)}
+.av-after{border:2px solid var(--accent);background:var(--soft)}
+.av-two~.ac-main{min-height:56px;width:100%;margin:12px 0 8px}
+.ac-detail .ac-card>.ac-line,.av-box+.ac-soft{margin-top:12px}
+.ac-detail .ac-card>.ac-line+p{margin-left:34px}
+.av-topics{padding-top:0;padding-bottom:0}
+.av-topics .ac-row{width:calc(100% + 16px)}
+.av-topics>:first-child{border-top:0}
+.av-pick{justify-items:center;padding:32px 16px;text-align:center}
+.av-pick .ac-icon{width:36px;height:36px;color:var(--accent)}
+.ac-detail p+.ac-button,.ac-detail .av-list+.ac-button{margin-top:8px}
+.av-choices{display:grid;gap:4px;margin:0 0 8px;padding:0;border:0;min-width:0}
+.av-choice{display:flex;align-items:center;gap:12px;min-height:48px;cursor:pointer}
+.av-choice input{flex:none;width:24px;height:24px;min-height:0;margin:0;padding:0;accent-color:var(--accent)}
+.av-stepper{display:flex;gap:8px;margin-bottom:8px}
+.av-stepper input{flex:1 1 6rem;min-width:0;max-width:12rem;text-align:center;font-size:1.25rem;font-weight:700}
+.av-step{flex:none;width:3.25rem;padding:0;font-size:1.5rem}
+.ac-detail textarea{display:block;width:100%;min-height:8rem;margin:4px 0 8px}
+
+/* one change, one person */
+.av-entry{display:grid;gap:4px;justify-items:start;padding:14px 0;border-top:var(--edge) solid var(--line)}
+.av-entry h3{margin:0;font-size:1rem}
+.av-entry .ac-button{margin-top:6px}
+/* With room beside it, the button or the state of an entry stands at the end of its lines, as in the rows. */
+@media (min-width:600px){
+  .av-entry:has(>.ac-button),.av-entry:has(>.ac-pill){grid-template-columns:minmax(0,1fr) auto;column-gap:16px}
+  .av-entry>*{grid-column:1}
+  .av-entry>.ac-button,.av-entry>.ac-pill{grid-column:2;grid-row:1/span 2;align-self:center;margin:0}
+}
+.av-meta{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px}
+.av-diff{font-weight:700}

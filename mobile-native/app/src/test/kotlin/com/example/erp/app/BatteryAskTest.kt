@@ -72,7 +72,7 @@ class BatteryAskTest {
                 AppFrame(
                     FrameState(palette, testBuild = true, emptyList(), phone, "Test Phone", "0.1.0", true, true, false, lux = 24f, alerts = alerts, battery = battery.step(alerts), attendance = attendance),
                     { _, done -> done(true, null) },
-                    AlertActions({}, {}, {}, {}, {}, {}, askBattery = { battery.ask { open(batteryQuestion(app.packageName)) } }, batteryCard = { page -> battery.card(!page || open(batteryPages(app.packageName))) }),
+                    AlertActions({}, {}, {}, {}, { false }, {}, askBattery = { battery.ask { open(batteryQuestion(app.packageName)) } }, batteryCard = { page -> battery.card(!page || open(batteryPages(app.packageName))) }),
                     {}, {}, {}, goTo = goTo, goTool = if (goTo != null) Tool.ATTENDANCE else null, onWent = { goTo = null },
                 )
             }

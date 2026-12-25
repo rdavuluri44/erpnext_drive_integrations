@@ -281,6 +281,50 @@ class SigningOutTest {
         compose.onAllNodes(hasText(Tool.MAIL.title) and hasClickAction())[0].performScrollTo().performClick()
     }
 
+    /**
+     * P382, the app's own wiring on Android 15, signed in through the app's own way: the page, the phone's question, then
+     * the battery line, Cockpit's line, one more question by the button, then the phone's setting; repaired, it goes.
+     */
+    @Test
+    @Config(sdk = [35])
+    fun p382_theAppAsksForAlertsAndSaysWhileTheyAreOff() {
+        val alerts = android.Manifest.permission.POST_NOTIFICATIONS
+        shadowOf(app).denyPermissions(alerts)
+        Session.back() // a "left at" of another class's clock would lock the app at its start
+        signInAndOpen()
+        val screen = screen()
+        val activity = screen.get()
+        fun asked() = shadowOf(activity).lastRequestedPermission
+        fun answer(result: Int?) {
+            @Suppress("DEPRECATION")
+            activity.onRequestPermissionsResult(asked().requestCode, arrayOf(alerts), if (result == null) IntArray(0) else intArrayOf(result))
+            compose.waitForIdle()
+        }
+        fun tap(label: String) = compose.onNode(hasText(label) and hasClickAction()).performScrollTo().performClick()
+        assertTrue(shows(ALERT_PAGE_WHY))
+        assertNull(asked())
+        tap("Allow alerts")
+        val first = asked()
+        assertEquals(listOf(alerts), first.requestedPermissions.toList())
+        assertFalse("the phone's question is in front", shows(com.example.erp.core.BATTERY_ASK))
+        answer(null) // dismissed
+        assertFalse(shows(ALERT_PAGE_WHY))
+        assertTrue("then the battery", shows(com.example.erp.core.BATTERY_ASK))
+        compose.onNodeWithText("OK").performClick()
+        screen.pause().resume()
+        compose.waitUntil(10_000) { shows(ALERTS_OFF) }
+        assertFalse(shows(ALERTS_OFF_PAGE))
+        tap("Allow alerts")
+        assertFalse("asked one more time", first === asked())
+        answer(android.content.pm.PackageManager.PERMISSION_DENIED)
+        compose.waitUntil(10_000) { shows(ALERTS_OFF_PAGE) }
+        tap("Open the phone's setting")
+        assertEquals(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS, shadowOf(activity).nextStartedActivity.action) // the newest
+        shadowOf(app).grantPermissions(alerts)
+        screen.pause().stop().start().resume()
+        compose.waitUntil(10_000) { !shows(ALERTS_OFF) }
+    }
+
     /** The review of 4a238991e: a sign-up link's fingerprint question, asked for in those seconds. */
     @Test
     fun aFingerprintQuestionOfTheSignUpReadsNoLockWhileTheSignOutRuns() {

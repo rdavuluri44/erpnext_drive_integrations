@@ -272,7 +272,7 @@ object PrivateLink {
         set(PrivateNetwork.Status.NOT_JOINED)
     }
 
-    /** Null: joined; otherwise the line why not (PN23: a refusal in the app's own words). */
+    /** Null: joined; otherwise the line why not (PN23: a refusal in the app's own words; a phone clock that is ahead in the server's). */
     private fun start(context: Context, serverHost: String, join: () -> Reply): String? {
         val lib = library ?: return PrivateNetwork.FAILED
         val safe = Safe(context)

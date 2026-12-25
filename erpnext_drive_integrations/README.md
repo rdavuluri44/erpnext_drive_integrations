@@ -13,6 +13,7 @@ Installs one Frappe app, `erpnext_drive_integrations`, that composes independent
 - `erpnext_drive_integrations/__init__.py`
 - `erpnext_drive_integrations/hooks.py`
 - `erpnext_drive_integrations/bootstrap.py`
+- `erpnext_drive_integrations/settings_fill.py`
 - `erpnext_drive_integrations/migration.py`
 - `erpnext_drive_integrations/modules.txt`
 - `erpnext_drive_integrations/patches.txt`
@@ -22,6 +23,7 @@ Installs one Frappe app, `erpnext_drive_integrations`, that composes independent
 - `erpnext_drive_integrations/public/company-logo-*`
 - `erpnext_drive_integrations/public/company-favicon*` (neutral placeholders; the tenant supplies its own through the private profile)
 - `tests/test_hook_composition.py`
+- `tests/test_settings_fill.py`
 
 ## Requirements
 
@@ -37,9 +39,15 @@ Copy this package with only the feature folders you need; `hooks.py` imports onl
 
 Site config `cloud_features` (for example `{"field": false}`) disables a feature's hooks. Optional private `cloud_legacy_rpc_aliases` maps old RPC names during migrations. Never uninstall the app to disable a feature: uninstall removes owned DocTypes and data.
 
+**New settings on a site that has the page already:** Frappe leaves them empty, and the Desk would send an empty number
+box as 0, for which the page refuses the save. After every install and migrate, `settings_fill.fill` stores what applies
+now in every empty box whose setting has a default, and says so in the page's version history. A new settings
+page (Single) is added to its `PAGES`.
+
 ## Tests
 
 - `tests/test_hook_composition.py`
+- `tests/test_settings_fill.py`
 
 Run all suites offline with `python tools/run_unit_tests.py` in the matching ERP Python environment.
 

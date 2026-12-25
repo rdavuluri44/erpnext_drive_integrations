@@ -25,7 +25,8 @@ import com.example.erp.core.SignedDecision
  * Open the app to send it."): no document, name or amount (rule 6). It comes again when a network returns (a job with
  * a network need, planned when the phone had none) and once before each one's resend window ends
  * ([SignedDecision.nextReminder]; each run plans the next). At night a job's entry is silent. A tap opens the app, which
- * sends at its unlock. The jobs never send or read anything.
+ * sends at its unlock. The jobs never send or read anything. A change of SD20 (the server takes it only within its first
+ * minutes) is never counted: it does not wait to be sent; the open app says what became of it (SD22).
  *
  * Kept outside the safe: each kept decision's window end, and the ends already reminded of (times only, no content), so
  * a locked or closed app can remind. Every wipe that takes the outbox takes them and the entry ([SendSafe.wipe]); the

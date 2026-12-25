@@ -144,17 +144,16 @@ SETTINGS = (
             'the server refuses an older one', 1, 30),
     # Late saves (owner, 6 December 2026, OUT-1 item 3; late_save.py): a write kept on the phone without signal.
     Setting('late_save_max_days', 7, 'number', 'Days a save kept on the phone without signal may be sent later',
-            'the server refuses an older one (too_old_to_save); decisions are never saved late', 1, 30),
+            'the server refuses an older one; decisions are never saved late', 1, 30),
     # MDD-3, MDD-3b (10 December 2026): while this is no, a face capture can only be rejected (approve_off).
     Setting('face_approve_on_phone', 'no', 'yes_no', 'The project manager may approve a face capture on the key phone',
             'while no, a face capture can only be rejected (approvals happen only on the key phone): the server '
-            'refuses every approval from any device, a computer included (approve_off); a rejection always works'),
+            'refuses every approval from any device, a computer included; a rejection always works'),
     # P243 (R18): HR records an exception's worked day from the key phone (attendance_exception.record_day).
     # OWNER-AGENT: off by default and the owner's (owner, 1 December 2026: HR records attendance in its own Attendance
     # screen; turning this on reverses that rule).
     Setting('exception_record_day_on_phone', 'no', 'yes_no', 'HR may record an exception\'s worked day on the key phone',
-            'while no, attendance_exception_record_day is refused (record_day_off) and HR records the day in its '
-            'Attendance screen; the project manager links it in the review as before', owner_only=True),
+            'while no, the server refuses this and HR records the day in its Attendance screen; the project manager links it in the review as before', owner_only=True),
     # Q4 (owner's answer on #383, 15 December 2026): HR marks and corrects an office employee's day from the key phone
     # (hr_writes.attendance_mark, attendance_correct). Off by default and the owner's, like the one above.
     # Q5 (the owner's agent on #383, 15 December 2026): a phone leave allocation above this many days waits for a
@@ -168,7 +167,7 @@ SETTINGS = (
     # (hr_writes.trusted_linker); named accounts, never roles. Every change is a settings version.
     Setting('hr_link_trusted_users', [], 'users', 'Accounts whose link of an Employee record to a user counts',
             'empty by default: only the Administrator; name the HR Head\'s account; a link set by anyone else, or by '
-            'the person themselves, does not count for HR\'s requests (link_untrusted) until such an account sets it '
+            'the person themselves, does not count for HR\'s requests until such an account sets it '
             'again; a disabled account never counts', owner_only=True, phone=False),
     # The cut-off of the stamp (#391): records made before it keep their history reading until linked again. Set once
     # by the migrate that installs the stamp (hr_writes.install), owner only after that.
@@ -176,17 +175,16 @@ SETTINGS = (
             'set once when the link stamp was installed; records made before it are listed in the release report and '
             'linked again', pattern=DATETIME, owner_only=True, phone=False),
     Setting('hr_attendance_on_phone', 'no', 'yes_no', 'HR may mark and correct an employee\'s day on the key phone',
-            'while no, hr_attendance_mark and hr_attendance_correct are refused (hr_attendance_off) and the app '
-            'offers neither; HR marks days in its Attendance screen', owner_only=True),
+            'while no, the server refuses both and the app offers neither; HR marks days in its Attendance screen', owner_only=True),
     # P288 (owner, 17 December 2026): site fence entry and exit times as evidence for a missed check-in (fence_times.py).
     # The switch is the owner's: on only once the agreement's version 6 (with the entry and exit line) is set.
     Setting('fence_times', 'no', 'yes_no', 'Record site entry and exit times for a missed check-in',
             'yes only after the face and attendance agreement with the entry and exit line (version 6) is set: the key '
             'phones of people who check themselves in then record only when they enter or leave their own site\'s '
-            'fence, in their shift; no: nothing is recorded or taken (fence_times_off)', owner_only=True),
+            'fence, in their shift; no: nothing is recorded or taken', owner_only=True),
     Setting('fence_shift_margin_minutes', 30, 'number', 'Minutes before and after a shift in which site entry and exit '
             'times are recorded', 'outside the shift and this margin the phone records nothing and the server takes '
-            'nothing (outside_shift)', 0, 180),
+            'nothing', 0, 180),
     Setting('fence_keep_days', 45, 'number', 'Days site entry and exit times are kept', 'then deleted by the daily '
             'job; a missed check-in can be claimed only within these days', 1, 90),
     # P349 (the owner and the MD, 19 and 21 December 2026): the person's own face on their phone for the "Looks like
@@ -200,7 +198,7 @@ SETTINGS = (
     Setting('photo_max_side_px', 1280, 'number', 'Longest side of a photo, in pixels', 'sent from the phone', 640, 1920,
             owner_only=True),
     Setting('key_unused_days', 7, 'number', 'Days a phone key may stay unused', 'then the phone signs in again; the '
-            'app applies it, and the server too when its device keys (P82) are built', 1, 90, owner_only=True),
+            'app applies it, and the server too when its own device keys are built', 1, 90, owner_only=True),
     Setting('trace_visible_to', 'admin', 'choice', 'Who sees an item\'s trail in the app', 'the server answers a '
             'task\'s trail only to these people', choices=('admin', 'all')),
     Setting('date_format', 'dd-MMM-yy', 'choice', 'How the app writes dates', '"22-Dec-26" by default',
@@ -208,7 +206,7 @@ SETTINGS = (
     Setting('time_format', '24h', 'choice', 'How the app writes times', '24h: 18:04; 12h: 6:04 pm',
             choices=('24h', '12h')),
     Setting('latest_app_version', '', 'text', 'The current app release', 'shown on the download page, and to the app '
-            '(bootstrap\'s latest_app_version) only while its file is there and matches; empty: no release offered yet',
+            'only while its file is there and matches; empty: no release offered yet',
             pattern=VERSION_TEXT, phone=False),
     Setting('latest_app_sha256', '', 'text', 'SHA-256 of the current release file', 'the download page serves the '
             'file only when it matches; empty: no release offered', pattern=SHA256, owner_only=True, phone=False),
@@ -281,12 +279,12 @@ SETTINGS = (
             'the send-only token stops after this many days without opening the app with the fingerprint, and works '
             'again at the next opening', 1, 30, owner_only=True),
     Setting('late_signature_kinds', list(LATE_SIGNATURE_KINDS), 'choices', 'Saves kept on the phone that may go out '
-            'on their late signature alone', 'correction, check_out, tasks: each is sent while the phone is locked, or '
+            'on their late signature alone', 'each is sent while the phone is locked, or '
             'as a correction without a second fingerprint, on the signature the phone key made when it was saved; '
             'one left out waits for the open app', choices=LATE_SIGNATURE_KINDS, owner_only=True),
     # P234 (owner, 13 December 2026): thin clients waiting for the admin's approval (private_network/waiting.py).
     Setting('thinclient_waiting_minutes', 30, 'number', 'Minutes a waiting thin client stays on the admin\'s page',
-            'from its first message; after it the entry has expired (entry_expired) and the person restarts the thin '
+            'from its first message; after it the entry has expired and the person restarts the thin '
             'client for a new code', 5, 120, phone=False),
     # P366 (owner, 23 December 2026: "steps 3 and 4 on from day 1 / we do this way"): a thin client proves itself with
     # its PC's TPM (private_network/tpm.py). Both on by default; a failed proof is always today's approval page.
@@ -300,23 +298,23 @@ SETTINGS = (
     # P302 (owner and MD, 19 December 2026, #225): a site's edge recorded by tapping its corners, with a typed distance
     # and direction for a corner nobody can reach (site_boundary_service `start` with `way=corners`).
     Setting('boundary_corner_points', 'yes', 'yes_no', 'Site edges may be recorded by tapping the corners',
-            'no: the app offers only the walk along the edge, and the server refuses the corner way '
-            '(corner_points_off)'),
+            'no: the app offers only the walk along the edge, and the server refuses the corner '
+            'way'),
     Setting('boundary_corner_offset_max_m', 50, 'number', 'Longest typed distance from where one stands to a corner '
-            '(m)', 'for a corner nobody can reach; a longer one is refused (offset_too_far); the compass error grows '
+            '(m)', 'for a corner nobody can reach; a longer one is refused; the compass error grows '
             'with the distance', 5, 100),
     Setting('boundary_corner_offset_manual_max_m', 15, 'number', 'Longest typed distance to a corner without the '
             'compass (m)', 'with a direction picked by hand (eight directions, about 22 degrees either way); a longer '
-            'one needs the compass (offset_too_far)', 5, 30),
+            'one needs the compass', 5, 30),
     # P302 (owner's agent and us, #430, 20 December 2026): typed corners always hang on corners someone stood on.
     Setting('boundary_corner_min_stood', 3, 'number', 'Fewest corners stood on in a corner walk',
-            'corners tapped while standing on them; typed corners do not count; fewer are refused at finish '
-            '(too_few_stood)', 3, 20),
+            'corners tapped while standing on them; typed corners do not count; fewer are refused at the '
+            'end', 3, 20),
     # P298 (owner and MD, 22 December 2026): a line drawn on the 10 m picture can be 20-40 m off, so a drawn zone has its
     # own largest area; the phone gets it in `drawn_zones` (site_zones.drawn_values).
     Setting('drawn_max_area_m2', 200_000, 'number', 'Largest zone drawn on the map (m²)',
-            '200,000 m² is 20 hectares; a larger drawing is refused (area_too_large); never above the site config\'s '
-            'max_area_m2, which walked zones and circles keep', 10_000, 500_000_000, phone=False),
+            '200,000 m² is 20 hectares; a larger drawing is refused; never above the server\'s own limit, which '
+            'walked zones and circles keep', 10_000, 500_000_000, phone=False),
     # Needs 8 on #225 (MD, 8 December 2026): the roles the admin may give or take from the key phone
     # (admin_phone.set_role). Never System Manager by default; Frappe's own roles are never changed there. P242 (owner,
     # 14 December 2026): HR Manager is not in the default either; the owner adds it here if wanted.
@@ -331,14 +329,14 @@ SETTINGS = (
             choices=FACE_REPORT_ROLES, owner_only=True, phone=False),
     Setting('signout_on_unauthorized_client', 'no', 'yes_no',
             'Sign out when the sign-in service no longer knows the app',
-            'yes: a renewal answered unauthorized_client ends the sign-in on the phone, as an expired one does; the '
-            'app applies it'),
+            'yes: when the sign-in service answers that it does not know the app, the sign-in on the phone ends, as an '
+            'expired one does; the app applies it'),
     # P241 (#225 B71, 3c): phones join the private network (private_network/phone.py, `pn_join`). Built ahead of the
     # owner's answers, so off. The control server's address and this server's private address are server details,
     # in the site config (`cloud_private_network.phones`), not here.
     # OWNER-AGENT: B71 - confirm the switch is the owner's only (owner_only=True here) and the moment it goes on.
     Setting('private_network', 'no', 'yes_no', 'Phones connect through the company\'s private network',
-            'yes: the app on the key phone asks for a join key (pn_join) and sends its own requests through the private '
+            'yes: the app on the key phone asks for a join key and sends its own requests through the private '
             'network; also needs the phones\' values in the site config; no: exactly as before', owner_only=True),
     # OWNER-AGENT: 3c - who may use the private network. Default: every person with the key phone's app.
     Setting('private_network_roles', [], 'roles', 'Roles whose key phones may join the private network',
@@ -347,19 +345,19 @@ SETTINGS = (
     Setting('private_network_key_minutes', 10, 'number', 'Minutes a phone\'s join key stays valid',
             'single use; the phone joins at once', 1, 60, owner_only=True, phone=False),
     Setting('private_network_joins_per_day', 6, 'number', 'Join keys a person may get in a day',
-            'a phone asks again only when the control server removed its node; more is refused (too_many_joins)',
+            'a phone asks again only when the control server removed its node; more is refused',
             1, 48, phone=False),
     # P331 (owner and the MD, 21 December 2026): reports from phones (phone_app/test_reports.py), on production too.
     # The ceilings in phone_app/test_report_rules.py hold whatever these say; 14 days' keeping is fixed there.
     Setting('test_reports_per_hour', 6, 'number', 'Reports one phone may send in an hour',
-            'refused ones counted too; more wait on the phone (report_rate_limited), so a crash loop cannot fill the '
+            'refused ones counted too; more wait on the phone, so a crash loop cannot fill the '
             'disk', 1, 60, phone=False),
     Setting('test_reports_per_day', 20, 'number', 'Reports one phone may send in a day',
-            'more wait on the phone (report_rate_limited)', 1, 100, phone=False),
+            'more wait on the phone', 1, 100, phone=False),
     Setting('test_reports_kept_per_phone', 5, 'number', 'Reports kept per phone',
             'the newest; an older one is deleted when a new one arrives', 1, 10, phone=False),
     Setting('test_report_store_mb', 1024, 'number', 'Largest store of reports on this site (MB)',
-            'a report that would pass it waits on the phone (report_store_full)', 100, 4096, phone=False),
+            'a report that would pass it waits on the phone', 100, 4096, phone=False),
     # The owner's agent (21 December 2026): the screen part is the owner's switch; an admin cannot turn it back on, and
     # every change is in the version history (who, when, old and new value) and a numbered settings version.
     Setting('phone_report_screens', 'yes', 'yes_no', 'Reports from phones carry a screen picture',

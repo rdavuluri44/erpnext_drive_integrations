@@ -214,7 +214,7 @@ class TeamsScreenTest {
         compose.setContent {
             ErpTheme(Palettes.LIGHT) {
                 val state = FrameState(Palettes.LIGHT, testBuild = false, emptyList(), phone, "Test Phone", "0.1.0", true, true, false, lux = 24f, teams = server)
-                AppFrame(state, { what, done -> signed += what; done(true, null) }, AlertActions({}, {}, {}, {}, {}, {}), {}, {}, {},
+                AppFrame(state, { what, done -> signed += what; done(true, null) }, AlertActions({}, {}, {}, {}, { false }, {}), {}, {}, {},
                     decide = { what, done -> decided += what; done(true, null) })
             }
         }

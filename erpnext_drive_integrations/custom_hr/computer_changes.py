@@ -153,13 +153,22 @@ def lists(name, page=None, search=None):
     if name not in LISTS_ALLOWED:
         _refuse(_('This list cannot be read on the computer.'), 'list_unknown')
     if name == 'settings':
-        found = admin_phone.read_settings(page)['pages']
+        from erpnext_drive_integrations.admin_board import console_history  # it imports this module
+        found, people = admin_phone.read_settings(page)['pages'], None
         for each in found:
             for item in each['items']:
                 item['may_change'] = not item['owner_only']
+                if item['owner_only'] and console_history._holds_people(each['page'], item['key']):
+                    people = people or console_history._Reader()  # accounts by name: nobody starts a change from them
+                    item['value'] = people.text(each['page'], item['key'], item['value'])
         return {'pages': found}
     if name == 'people':
-        return admin_phone.read_users(user, search)
+        found = admin_phone.read_users(user, search)
+        for each in found['items']:
+            del each['user']  # the sign-in name (a mail address): no computer page shows it or needs it
+            if '@' in (each['full_name'] or ''):  # an account whose name is its address
+                each['full_name'] = None
+        return found
     return {'face_phones': admin_tools.read_face_phones, 'blocked_tablets': admin_tools.read_blocked_tablets}[name]()
 
 

@@ -9,6 +9,8 @@ since the review of P159 (L12) the notification service and the admin alert inbo
 are faked. The live part runs on the test
 site in custom_hr/integration_tests.py.
 """
+import contextlib
+import io
 import json
 import re
 import sys
@@ -445,6 +447,82 @@ class HrClosedNotice(Base):
         self.reject()
         self.assertEqual(self.told(), ([], []))
 
+    # Owner, 22 December 2026 (#225): "The HR Heads are told when no HR Exec of that site may record the day."
+
+    def heads(self):
+        """Whom the notice of an open problem reached: the Inbox (silent information) and the bell."""
+        text = self.m.rules.HR_HEADS_TEXT
+        rows = [r for r in self.records.values() if r.get('subject') == text]
+        self.assertEqual({(r.get('kind'), r.get('reason')) for r in rows} - {('inform', None)}, set())
+        return sorted(r['user'] for r in rows), sorted(u for u, t, _ in self.bells if t == text)
+
+    def test_the_hr_heads_are_told_of_an_open_problem_only_when_no_hr_exec_of_the_site_may_record(self):
+        for name, cause in (('FAE-1', None), ('FAE-2', 'Technical')):
+            self.reject(name, cause)
+            self.assertEqual(self.heads(), ([], []), 'hrx@x may record it and is told with the project managers')
+        self.entries['FAE-1']['captured_by'] = 'hrx@x'  # the site's only HR Exec marked the worker that day
+        for name, cause in (('FAE-3', None), ('FAE-4', 'Technical')):  # Open, and Under review
+            with self.subTest(cause):
+                self.records.clear(), self.bells.clear()
+                for _ in range(2):  # a repeated Reject tells nobody again
+                    self.reject(name, cause) if name not in self.entries else self.m.service.review_entry(
+                        name, 'Reject', '', cause=cause)
+                    self.assertEqual(self.heads(), (['hr@x'], ['hr@x']), 'not the HR Head who is a project manager')
+
+    def test_a_site_without_an_hr_exec_or_whose_hr_exec_lost_the_role(self):
+        self.entry('FAE-1')['site'] = 'SITE-9'
+        self.frappe.session.user = 'pm@x'
+        self.patch(self.m.service, 'approval_access', lambda doc, user: user.startswith('pm'))  # SITE-9 too
+        self.m.service.review_entry('FAE-1', 'Reject', '')
+        self.assertEqual(self.heads()[0], ['hr@x'], 'no HR Exec at all')
+        self.records.clear(), self.bells.clear()
+        self.frappe.roles['hrx@x'] = {'Employee'}
+        self.reject('FAE-2', None)
+        self.assertEqual(self.heads()[0], ['hr@x'])
+
+    def test_the_first_hr_exec_who_may_record_ends_the_asking(self):
+        from erpnext_drive_integrations.custom_hr import teams
+        self.frappe.roles['hrx2@x'] = {'HR User'}
+        asked, allows = [], self.m.exc.allows_hr_attendance
+        self.patch(self.m.exc, 'allows_hr_attendance', lambda e, d, user, *a, **kw: asked.append(user) or allows(e, d, user, *a, **kw))
+        self.patch(teams, 'hr_heads', lambda: self.fail('the HR Heads are not asked'))
+        self.reject('FAE-1', None)
+        self.assertEqual((asked, self.errors), (['hrx2@x'], []))
+
+    def test_a_second_hr_exec_of_the_site_who_may_record_is_enough(self):
+        self.frappe.roles['hrx2@x'] = {'HR User'}
+        self.entry('FAE-0')['captured_by'] = 'hrx@x'
+        self.reject('FAE-1', None)
+        self.assertEqual(self.heads(), ([], []))
+
+    def test_not_an_hr_head_who_marked_the_worker_nor_without_a_worker_nor_after_payroll(self):
+        self.frappe.roles['hrx@x'] = {'Employee'}
+        self.entry('FAE-0')['captured_by'] = 'hr@x'
+        self.reject('FAE-1', None)
+        self.assertEqual(self.heads(), ([], []), 'who marked the worker cannot record the day')
+        self.entries.clear()
+        self.m.exc.open_for_capture(Row(name='FFC-1', site='SITE-1', attendance_date=date(2026, 11, 30),
+                                        captured_by='sup@x', remarks='Blurred'), 'pm@x')
+        self.assertEqual(self.heads(), ([], []), 'a capture that names nobody: no day to record')
+        self.patch(self.m.exc, '_paid', lambda employee, day: True)
+        self.reject('FAE-2', None)
+        self.assertEqual((self.heads(), self.errors), (([], []), []))
+
+    def test_a_failure_to_tell_the_hr_heads_leaves_the_rejection_saved(self):
+        self.frappe.roles['hrx@x'] = {'Employee'}
+        notify = self.notices.notify
+
+        def broken(users, kind, *a, **kw):
+            if kind == 'inform':
+                raise RuntimeError('notification service down')
+            return notify(users, kind, *a, **kw)
+        self.patch(self.notices, 'notify', broken)
+        made = []
+        self.patch(self.frappe.db, 'savepoint', made.append)
+        self.assertEqual(self.reject('FAE-1', None)['state'], 'Rejected')
+        self.assertIn('hr_closed_notice', made)
+        self.assertEqual((self.rolled, len(self.errors)), (['hr_closed_notice'], 1), 'its writes undone, logged')
+
     def test_a_failure_to_tell_leaves_the_rejection_saved(self):
         def broken(*a, **kw):
             raise RuntimeError('notification service down')
@@ -507,7 +585,8 @@ class DrawnZoneAfterARejection(Base):
             raise RuntimeError('no savepoint')
         self.patch(self.frappe.db, 'savepoint', no_savepoint)
         self.assertEqual(self.rejected('FAE-2')['state'], 'Rejected')
-        self.assertEqual(self.logged, [self.m.service.ZONE_KEPT] * 2, 'also when there is no savepoint')
+        self.assertEqual(self.logged, [self.m.service.ZONE_KEPT, self.m.exc.HR_NOT_TOLD, self.m.service.ZONE_KEPT],
+                         'also when there is no savepoint; nor does the notice to HR stop it')
 
 
 class DrawnZoneEndToEnd(Base):
@@ -1313,7 +1392,7 @@ class OneTapClose(Base):
 
     def test_payroll_done_is_hr_writes_own_rule(self):
         from erpnext_drive_integrations.custom_hr import hr_writes
-        self.patch(hr_writes, 'payroll_done', lambda employee, first, last=None: (employee, first))
+        self.patch(hr_writes, 'payroll_done', lambda employee, first, last=None, locked=False: (employee, first))
         self.assertEqual(self.real_paid('EMP-1', date(2026, 11, 30)), ('EMP-1', date(2026, 11, 30)))
 
     def test_the_desk_form_never_marks_closed_at_reject(self):
@@ -1344,11 +1423,13 @@ class OneTapClose(Base):
 class Alerts(Base):
     def test_the_project_managers_are_told_with_no_names_and_a_link(self):
         # P159: a rejection's exception is the project manager's (attendance is theirs alone), the one who rejected
-        # included; HR is not told, except the project's HR Exec, who records a corrected day.
+        # included; HR is not told, except the project's HR Exec, who records a corrected day (here the site has none,
+        # so the HR Head gets the notice of HrClosedNotice).
         answer = self.rejected(remarks='Asha Worker was not on site, Sam Supervisor marked her')
         name = answer['exception']
-        told = {user for user, _, ref in self.bells if ref == name}
-        self.assertEqual(told, {'pm@x', 'pmhr@x'}, 'the project managers of the site')
+        told, opened = {user: title for user, title, ref in self.bells if ref == name}, self.m.rules.OPENED_TITLE
+        self.assertEqual(told, {'pm@x': opened, 'pmhr@x': opened, 'hr@x': self.m.rules.HR_HEADS_TEXT},
+                         'the project managers of the site')
         texts = [title for _, title, ref in self.bells if ref == name]
         source, alert = self.raised[0]
         self.assertEqual((source, alert['severity'], alert['state']), ('custom_hr', 'warning', 'open'))
@@ -1566,7 +1647,10 @@ class Records(unittest.TestCase):
         self.assertEqual(fields['entry']['unique'], 1, 'one per entry, also in the database')
         self.assertNotIn('reqd', fields['entry'], 'a supervisor review has no entry')
         self.assertEqual((fields['kind']['options'], fields['kind']['default']),
-                         ('Rejection\nSupervisor review\nNo-location review', 'Rejection'))
+                         ('Rejection\nSupervisor review\nNo-location review\nApproved day cancelled', 'Rejection'))
+        from erpnext_drive_integrations.custom_hr import exception_rules
+        self.assertEqual(tuple(fields['kind']['options'].split('\n')), exception_rules.KINDS)
+        self.assertIn('Approved day cancelled', fields['correction_reason']['depends_on'], "HR's reason shows in the Desk")
         self.assertEqual(fields['attendance_record']['options'], 'Attendance')
         for name in ('kind', 'supervisor', 'window_from', 'window_to', 'hand_marks', 'team_marks',
                      'hand_mark_percent', 'no_location_check_ins', 'opened_at'):
@@ -1594,7 +1678,7 @@ class Records(unittest.TestCase):
                      '"erpnext_drive_integrations.custom_hr.attendance_exception.remind"'):
             self.assertIn(part, hooks)
         api = (HR / 'api.py').read_text(encoding='utf-8')
-        self.assertIn("@frappe.whitelist(methods=['GET'])\ndef attendance_exceptions(site=None, state=None, kind=None):",
+        self.assertIn("@frappe.whitelist(methods=['GET'])\ndef attendance_exceptions(site=None, state=None, kind=None, cancelled_days=None):",
                       api)
         self.assertIn("@frappe.whitelist(methods=['GET'])\ndef attendance_exception_detail(name):", api)
         self.assertIn("@frappe.whitelist(methods=['POST'])\ndef attendance_exception_review(name, cause=None, "
@@ -1783,8 +1867,8 @@ class AttendanceAfterRejection(Base):
 
     def test_nothing_creates_attendance(self):
         # P243: every call in the module that names Attendance (as an argument, or as a record's doctype) only
-        # reads it, except one get_doc in `record_day`, behind the owner's switch, inserted and submitted as the
-        # signed-in person (never past permissions).
+        # reads it, except one get_doc in `record_day`, behind the owner's switch, and two in `cancel_day` (P24: the
+        # approved day it cancels, and the Half Day it records), all as the signed-in person (never past permissions).
         import ast
         source = (HR / 'attendance_exception.py').read_text(encoding='utf-8')
 
@@ -1809,11 +1893,14 @@ class AttendanceAfterRejection(Base):
         for function in (n for n in tree.body if isinstance(n, ast.FunctionDef)):
             for call in (n for n in ast.walk(function) if isinstance(n, ast.Call) and names_attendance(n)):
                 how = ast.unparse(call.func)
-                if how == 'frappe.db.get_value':
+                if how in ('frappe.db.get_value', 'frappe.get_all'):  # reads
                     continue
-                self.assertEqual((function.name, how), ('record_day', 'frappe.get_doc'))
+                self.assertEqual(how, 'frappe.get_doc', function.name)
                 made.append(function)
-        self.assertEqual(len(made), 1)
+        self.assertEqual([f.name for f in made], ['record_day', 'cancel_day', 'cancel_day'])
+        cancel = ast.get_source_segment(source, made[1])
+        self.assertLess(cancel.index('_cancel_refusal(doc, user)'), cancel.index("frappe.get_doc('Attendance'"))
+        self.assertNotIn('ignore_permissions', cancel)
         body = ast.get_source_segment(source, made[0])
         self.assertLess(body.index('record_day_on()'), body.index("'doctype': 'Attendance'"))
         made_part = body.split("'doctype': 'Attendance'", 1)[1].split('attendance_record = attendance.name', 1)[0]
@@ -1904,6 +1991,32 @@ class RecordDay(Base):
         self.assertEqual(self.logged[0]['reference_name'], self.name)
         self.assertEqual(self.logged[0]['user'], 'hrx@x')
 
+    def test_a_day_cancelled_while_this_waited_is_not_recorded(self):
+        base = self.frappe.db.get_value  # P24: only the locking read, after the Employee row, shows the cancel
+        self.patch(self.frappe.db, 'get_value', lambda doctype, filters=None, fields=None, as_dict=False, **kw:
+                   Row(state='Cancelled') if doctype == 'Field Attendance Entry' and kw.get('for_update') and self.employee_locks
+                   else base(doctype, filters, fields, as_dict, **kw))
+        self.assertEqual(self.code(lambda: self.record(revision=1)), 'not_allowed')
+        self.assertEqual((self.made, self.logged, self.exceptions[self.name].get('attendance_record')), ([], [], None))
+
+    def test_a_slip_submitted_while_this_waited_is_seen_also_without_an_assignment(self):
+        # P24 review: a person's own rejected check-in; without a Field Worker Assignment the submit asks nothing.
+        exists, guards = self.frappe.db.exists, self.real_guards()
+        self.patch(self.frappe.db, 'exists', exists)  # real_guards gives everybody an assignment
+        asked, sql = [], self.frappe.db.sql
+
+        def slips(query, values=None, **kw):
+            if 'tabSalary Slip' not in query:
+                return sql(query, values, **kw)
+            asked.append((query.endswith('LOCK IN SHARE MODE'), list(self.employee_locks)))
+            return [Row(name='SS-1')]
+        self.patch(self.frappe.db, 'sql', slips)
+        guards.before_submit_attendance(Row(employee='EMP-1', attendance_date=date(2026, 11, 30), status='Present', flags=Row()))
+        self.assertEqual(asked, [], 'the submit does not ask for this person')
+        self.assertEqual(self.code(lambda: self.record(revision=1)), 'payroll_done')
+        self.assertEqual(asked, [(True, ['EMP-1'])], 'a locking read, after the employee is locked')
+        self.assertEqual((self.made, self.logged, self.exceptions[self.name].get('attendance_record')), ([], [], None))
+
     def test_two_sites_one_day_each_sites_hr_exec_records_their_own(self):
         # P325 (owner, 22 December 2026, #225): "Pass the exception from record_day, and accept any matching exception
         # in the Desk guard." SITE-1 has the open problem of setUp; SITE-2's day was closed at the rejection.
@@ -1931,6 +2044,33 @@ class RecordDay(Base):
         self.entry('FAE-2')['site'] = 'SITE-2'
         return self.m.exc.open_for(self.entries['FAE-2'], 'pm@x')
 
+    def test_a_rejected_face_capture_counts_as_having_marked_the_worker(self):
+        # Owner, 22 December 2026 (#225): "A rejected face capture counts as having marked that worker for the own-mark
+        # rule." The worker the phone named, or the one the server recognised; both when they differ.
+        other, x, day = self.second_site(), self.m.exc, date(2026, 11, 30)
+        guards, base = self.real_guards(), self.frappe.db.exists
+        taken = dict(state='Rejected', captured_by='hr@x', attendance_date=day, site='SITE-3')
+        capture = Row()
+        self.patch(self.frappe.db, 'exists', lambda doctype, filters=None, *a, **k: matches(capture, filters)
+                   if doctype == 'Field Face Capture' else base(doctype, filters, *a, **k))
+        self.frappe.session.user = 'hr@x'
+        desk = lambda: guards.validate_attendance(Row(employee='EMP-1', attendance_date=day, status='Present',
+                                                      is_new=lambda: True, flags=types.SimpleNamespace(field_service=False)))
+        for named in ({'claimed_employee': 'EMP-1'}, {'suggested_employee': 'EMP-1'},
+                      {'claimed_employee': 'EMP-2', 'suggested_employee': 'EMP-1'}):
+            with self.subTest(named):
+                capture.clear(), capture.update(taken, **named)
+                self.assertEqual(self.code(lambda: x.record_day(other, 'Present', 'The site log shows them on duty', 1)),
+                                 'own_record')
+                self.assertEqual(self.code(desk), 'own_record', 'the Desk')
+                self.assertFalse(x.read(other)['can_record_day'], 'not offered')
+        self.assertEqual(self.made, [])
+        for change in ({'state': 'Needs review'}, {'captured_by': 'sup@x'}, {'attendance_date': date(2026, 11, 29)},
+                       {'claimed_employee': 'EMP-2'}, {'claimed_employee': None}):
+            with self.subTest(change):
+                capture.clear(), capture.update(taken, claimed_employee='EMP-1'), capture.update(change)
+                self.assertTrue(x.allows_hr_attendance('EMP-1', day, 'hr@x'))
+
     def test_who_marked_or_verified_the_worker_at_one_site_records_that_day_through_no_exception(self):
         # Review of #484 (22 December 2026): "refuse a person who captured or verified any of that worker's entries on
         # that day, whichever exception they use": the app's call, the offer, the Desk guard and the notice to HR.
@@ -1947,8 +2087,10 @@ class RecordDay(Base):
                 self.frappe.session.user = 'hr@x'
                 self.assertEqual(self.code(record), 'own_record')
                 self.assertEqual(self.code(desk), 'own_record', 'the Desk')
-                with self.assertRaisesRegex(PermissionError, re.escape(self.m.domain.OWN_RECORD)):
-                    record()
+                for act in (record, desk):  # the owner's words, 22 December 2026 (#225)
+                    with self.assertRaisesRegex(PermissionError, '^You marked or checked this worker on that day, so you '
+                                                'cannot record the day yourself. Ask another HR person to record it.$'):
+                        act()
                 self.assertFalse(x.read(other)['can_record_day'], 'not offered')
                 self.exceptions[other].update(state='Closed', cause='Supervisor', closed_at_reject=1)
                 self.assertEqual(x.hr_to_tell(self.exceptions[other]), ['hr2@x'], 'nor told')
@@ -1965,13 +2107,52 @@ class RecordDay(Base):
         self.assertEqual(record()['attendance_record'], 'ATT-NEW1', 'and on the phone')
 
     def test_record_day_asks_about_its_own_exception_when_another_site_matches(self):
-        # hr@x marked the worker in SITE-1's exception: refused there as one it is about (`not_allowed`), although
+        # hr@x marked the worker in SITE-1's exception: refused there (`own_record`), although
         # SITE-2's exception matches them. Fails when record_day stops passing `exception=`.
         self.second_site()
         self.exceptions[self.name]['captured_by'] = 'hr@x'
         self.frappe.session.user = 'hr@x'
         self.assertTrue(self.m.exc.allows_hr_attendance('EMP-1', date(2026, 11, 30), 'hr@x'), "SITE-2's matches")
-        self.assertEqual(self.code(lambda: self.record(revision=1)), 'not_allowed')
+        self.assertEqual(self.code(lambda: self.record(revision=1)), 'own_record')
+        self.assertEqual(self.made, [])
+
+    def test_hr_who_marked_or_checked_the_rejected_entry_itself_reads_the_owners_sentence(self):
+        # Second review, 22 December 2026: the exception names its capturer, so they got `not_allowed` and never the
+        # owner's words. Whoever is not HR for the site, a project manager and the worker keep `not_allowed`.
+        doc, x, day = self.exceptions[self.name], self.m.exc, date(2026, 11, 30)
+        guards = self.real_guards()
+        desk = lambda: guards.validate_attendance(Row(employee='EMP-1', attendance_date=day, status='Present',
+                                                      is_new=lambda: True, flags=types.SimpleNamespace(field_service=False)))
+        words = '^You marked or checked this worker on that day, so you cannot record the day yourself. '
+        for field in ('captured_by', 'verified_by'):
+            for user in ('hrx@x', 'hr@x'):
+                with self.subTest(field, user=user):
+                    self.entries['FAE-1'].update(captured_by='sup@x', verified_by=None)
+                    self.entries['FAE-1'][field] = user
+                    doc['captured_by'] = self.entries['FAE-1']['captured_by']
+                    self.frappe.session.user = user
+                    for act in (self.record, desk):
+                        self.assertEqual(self.code(act), 'own_record')
+                        with self.assertRaisesRegex(PermissionError, words):
+                            act()
+                    self.assertFalse(x.read(self.name)['can_record_day'])
+        for user in ('pmhr@x', 'sup@x', 'clerk@x'):
+            doc['captured_by'] = user
+            self.assertEqual(x.hr_attendance_refusal('EMP-1', day, user), 'not_allowed', user)
+        self.assertEqual(self.made, [])
+
+    def test_hrs_own_rejected_face_capture_never_lets_them_record_their_own_day(self):
+        # Their own face check-in: they are the worker and the one who marked. The Desk says why; the phone records
+        # no rejected face capture's day for anybody.
+        doc = self.exceptions[self.name]
+        doc.update(entry=None, face_capture='FFC-1', captured_by='hrx@x')
+        self.entries.clear()
+        self.patch(self.m.exc, 'concerned', lambda d: (d.get('captured_by'), 'hrx@x', None))
+        refusal = lambda: self.m.exc.hr_attendance_refusal('EMP-1', date(2026, 11, 30), 'hrx@x')
+        self.assertEqual(refusal(), 'own_record')
+        self.assertEqual(self.code(self.record), 'not_allowed', 'the phone')
+        doc['captured_by'] = 'sup@x'
+        self.assertEqual(refusal(), 'not_allowed', 'the worker, marked by someone else')
         self.assertEqual(self.made, [])
 
     def test_everyone_told_of_a_day_closed_as_the_supervisors_mistake_can_record_it(self):
@@ -2058,7 +2239,7 @@ class RecordDay(Base):
     def test_concerned_hr_another_kind_or_a_capture_exception_is_refused(self):
         doc = self.exceptions[self.name]
         doc['captured_by'] = 'hrx@x'
-        self.assertEqual(self.code(self.record), 'not_allowed', 'the HR Exec who marked it')
+        self.assertEqual(self.code(self.record), 'own_record', 'the HR Exec who marked it')
         doc['captured_by'] = 'sup@x'
         doc['kind'] = 'Supervisor review'
         self.assertEqual(self.code(self.record), 'not_allowed', 'not a rejection')
@@ -2330,7 +2511,7 @@ class PayrollAtSubmit(Base):
         self.guards = self.real_guards()
         from erpnext_drive_integrations.custom_hr import hr_writes
         self.paid = False
-        self.patch(hr_writes, 'payroll_done', lambda employee, first, last=None: self.paid)
+        self.patch(hr_writes, 'payroll_done', lambda employee, first, last=None, locked=False: self.paid)
 
     def draft(self, **more):
         doc = Row(dict(doctype='Attendance', employee='EMP-1', attendance_date=date(2026, 11, 30), status='Present'), **more)
@@ -2459,7 +2640,7 @@ class DeskDrafts(Base):
         """Review of P325: cancelled, then made again with its leave type and the other half Present."""
         from erpnext_drive_integrations.custom_hr import hr_writes
         paid = set()
-        self.patch(hr_writes, 'payroll_done', lambda employee, first, last=None: employee in paid)
+        self.patch(hr_writes, 'payroll_done', lambda employee, first, last=None, locked=False: employee in paid)
         self.leaves = [dict(name='HR-LAP-1', employee='EMP-1', docstatus=1, status='Approved', half_day=1,
                             half_day_date=self.DAY, from_date=self.DAY, to_date=self.DAY)]
         half = dict(status='Half Day', leave_type='Casual Leave', half_day_status='Present')
@@ -2483,7 +2664,7 @@ class DeskDrafts(Base):
     def test_on_leave_is_free_of_the_two_rules_only_under_an_approved_leave_of_the_whole_day(self):
         """Owner, 22 December 2026, on #495 (P325)."""
         from erpnext_drive_integrations.custom_hr import hr_writes
-        self.patch(hr_writes, 'payroll_done', lambda employee, first, last=None: True)
+        self.patch(hr_writes, 'payroll_done', lambda employee, first, last=None, locked=False: True)
         away = dict(status='On Leave', leave_type='Casual Leave')
         ways = {'new': dict(new=True), 'submitted': dict(docstatus=1), 'changed to it': dict(before={'status': 'Present'})}
         paid = lambda: self.code(lambda: self.guards.before_submit_attendance(
@@ -2511,7 +2692,7 @@ class DeskDrafts(Base):
 
     def test_a_half_day_without_its_leave_is_checked_for_payroll_too(self):
         from erpnext_drive_integrations.custom_hr import hr_writes
-        self.patch(hr_writes, 'payroll_done', lambda employee, first, last=None: True)
+        self.patch(hr_writes, 'payroll_done', lambda employee, first, last=None, locked=False: True)
         doc = Row(employee='EMP-1', attendance_date=self.DAY, status='Half Day', leave_type='Casual Leave')
         self.assertEqual(self.code(lambda: self.guards.before_submit_attendance(doc)), 'payroll_done')
         self.leaves = [dict(name='HR-LAP-1', employee='EMP-1', docstatus=1, status='Approved', half_day=1,
@@ -2567,7 +2748,7 @@ class OtherHalf(Base):
         self.guards, self.hooks, self.paid = self.real_guards(), hooks, set()
         self.entry()
         self.entries['FAE-1'].update(captured_by='sup@x', verified_by='marker@x')
-        self.patch(hr_writes, 'payroll_done', lambda employee, first, last=None: employee in self.paid)
+        self.patch(hr_writes, 'payroll_done', lambda employee, first, last=None, locked=False: employee in self.paid)
         self.days = {e: self.half(e) for e in ('EMP-1', 'EMP-2')}
         self.written = []
 
@@ -2655,7 +2836,7 @@ class OtherHalf(Base):
         for user in ('marker@x', 'sup@x'):  # verified, captured
             code, sentence = self.tool(user)
             self.assertEqual(code, 'own_record')
-            self.assertTrue(sentence.startswith(self.m.domain.OWN_RECORD) and sentence.endswith(': Name EMP-1'), sentence)
+            self.assertTrue(sentence.startswith(self.m.domain.OWN_MARK) and sentence.endswith(': Name EMP-1'), sentence)
         self.assertEqual((self.halves(), self.written), (['Absent', 'Absent'], []), 'nobody, the full days neither')
         self.assertIsNone(self.tool('marker@x', ['EMP-2']), 'the others, marked again without that person')
         self.assertIsNone(self.tool('hr@x'), 'another HR person')
@@ -2732,7 +2913,7 @@ class HandCancel(Base):
                                            for event in ('before_cancel', 'before_validate'))
         self.entry()
         self.entries['FAE-1'].update(captured_by='sup@x', verified_by='marker@x')
-        self.patch(hr_writes, 'payroll_done', lambda employee, first, last=None: employee in self.paid)
+        self.patch(hr_writes, 'payroll_done', lambda employee, first, last=None, locked=False: employee in self.paid)
         self.frappe.flags = Row()
         self.addCleanup(delattr, self.frappe, 'flags')
         base = self.frappe.db.exists
@@ -2795,6 +2976,10 @@ class HandCancel(Base):
         approved = self.stored(custom_field_entry='FAE-1')
         for sent in ({}, {'custom_field_entry': None}):
             self.assertEqual(self.cancel('hr@x', approved, sent), 'uncoded', 'an approved field entry, as before')
+        with self.assertRaises(Refused) as refused:  # P24, text 23
+            self.handler(Row(approved, flags=Row(ignore_permissions=True), get_doc_before_save=lambda: approved), 'before_cancel')
+        self.assertEqual(str(refused.exception), 'This day was approved from the site. HR cancels it on the approved day itself, '
+                                                 'with "Cancel this day".')
 
     def test_the_words_of_the_own_mark_refusal_are_the_agreed_ones(self):
         self.cancel('marker@x')
@@ -2960,10 +3145,1086 @@ class SentAgain(Base):
         self.assertEqual((doc['state'], doc['verified_by'], self.saved_entries), ('Rejected', 'eng@x', []))
 
     def test_a_draft_and_an_old_returned_one_are_sent_and_a_repeat_answers_as_before(self):
-        for state, answer in (('Draft', 'Submitted'), ('Returned', 'Submitted'), ('Submitted', 'Submitted'), ('Approved', 'Approved')):
+        for state, answer in (('Draft', 'Submitted'), ('Returned', 'Submitted'), ('Submitted', 'Submitted'), ('Approved', 'Approved'),
+                              ('Cancelled', 'Cancelled')):  # P24: never decided anew
             with self.subTest(state):
                 self.sent(state)
                 self.assertEqual(self.m.service.submit_entry('FAE-1'), {'name': 'FAE-1', 'state': answer})
+
+
+class CancelDay(Base):
+    """P24 (owner, 22 December 2026, #225): HR cancels a wrong approved day. The real cancel_day, exception_rules, guards
+    and hr_writes; HRMS's Attendance is faked with our hooks of hooks.py around it."""
+    DAY = date(2026, 11, 30)
+    WHY = 'He was at the other site'
+
+    def setUp(self):
+        super().setUp()
+        from erpnext_drive_integrations.custom_hr import hooks, hr_writes, work_from_home
+        test, f, base, base_value = self, self.frappe, self.frappe.get_doc, self.frappe.db.get_value
+        self.guards, self.paid, self.logged, self.refuse, self.keeps = self.real_guards(), set(), [], None, None
+        self.w = hr_writes
+        events = hooks.doc_events['Attendance']
+        self.patch(hr_writes, 'payroll_done', lambda employee, first, last=None, locked=False: employee in self.paid)
+        self.patch(hr_writes, 'offline_at', lambda: None)
+        self.patch(work_from_home, 'same_human', lambda user, employee: user == self.employees.get(employee))
+        self.patch(work_from_home, 'on_leave', lambda employee, day: (None, False))
+        f.flags = Row()
+        self.addCleanup(delattr, f, 'flags')
+        f.DocumentLockedError = type('DocumentLockedError', (Refused,), {})
+        self.addCleanup(delattr, f, 'DocumentLockedError')
+
+        class Attendance(Row):
+            def ours(self, event):
+                getattr(test.guards, events[event].rsplit('.', 1)[1])(self, event)
+
+            def is_new(self):
+                return not self.get('name')
+
+            def has_value_changed(self, field):
+                return True
+
+            def get_doc_before_save(self):
+                return self.get('_stored')
+
+            def reload(self):
+                return self
+
+            def insert(self, **kw):
+                test.assertEqual((kw, self['flags'].get('ignore_permissions')), ({}, None), 'as the signed-in person')
+                self['docstatus'] = 0
+                self.ours('before_validate')
+                self.ours('validate')
+                if test.refuse == 'insert':
+                    raise Refused('Attendance for employee EMP-1 is already marked')
+                self['name'] = f'ATT-NEW{len(test.days)}'
+                test.days[self['name']] = self
+                self['status'] = test.keeps or self['status']
+                return self
+
+            def submit(self):
+                self['docstatus'] = 1
+                self.ours('before_submit')
+
+            def cancel(self):
+                test.assertIsNone(self['flags'].get('ignore_permissions'), 'as the signed-in person')
+                self['_stored'] = Row(self)
+                self['docstatus'] = 2
+                self.ours('before_cancel')
+
+        def get_doc(arg, name=None, for_update=False):
+            if isinstance(arg, dict) and arg.get('doctype') == 'Attendance':
+                return Attendance(arg, flags=Row())
+            if isinstance(arg, dict) and arg.get('doctype') == 'Activity Log':
+                return types.SimpleNamespace(insert=lambda **kw: self.logged.append(arg))
+            if arg == 'Attendance':
+                self.assertTrue(for_update, 'the day as it is under its lock')
+                return self.days[name]
+            return base(arg, name)
+
+        def get_value(doctype, filters=None, fields=None, as_dict=False, **kw):
+            if doctype == 'Field Attendance Entry' and kw.get('for_update'):
+                return Row(self.newest.get(filters) or self.entries[filters])
+            return base_value(doctype, filters, fields, as_dict, **kw)
+        self.patch(f, 'get_doc', get_doc)
+        self.patch(f.db, 'get_value', get_value)
+        self.Attendance, self.employees['EMP-1'] = Attendance, 'worker@x'
+        self.approved()
+        f.session.user = 'hrx@x'
+
+    def approved(self, name='FAE-1', **more):
+        """An approved day with the HR Attendance its approval made."""
+        entry = self.entry(name, state='Approved', attendance_status='Present', shift='Day')
+        entry.update({'reviewed_by': 'pm@x', 'review_remarks': 'seen', 'photo': '/private/files/a.jpg', 'check_in_time': NOW,
+                      'attendance': 'ATT-1', 'verified_by': 'eng@x'}, **more)
+        self.days = {'ATT-1': self.Attendance(name='ATT-1', doctype='Attendance', employee='EMP-1', attendance_date=self.DAY,
+                                              shift='Day', company='CO', status='Present', docstatus=1, project='PROJ-1',
+                                              custom_field_entry=name, custom_field_project='PROJ-1', flags=Row())}
+        return entry
+
+    def act(self, user='hrx@x', what='not_there', cause='Supervisor', reason=WHY, revision=2, name='FAE-1'):
+        self.frappe.session.user = user
+        return self.m.exc.cancel_day(name, what, cause, reason, revision)
+
+    def nothing_done(self, why=None):
+        self.assertEqual((self.entries['FAE-1']['state'], self.entries['FAE-1']['revision'], self.saved_entries, self.exceptions,
+                          self.bells, self.logged), ('Approved', 2, [], {}, [], []), why)
+
+    def no(self, code, text=None, **asked):
+        """Refused with this code (and words) before anything is cancelled."""
+        before = {n: d['docstatus'] for n, d in self.days.items()}
+        self.assertEqual(self.code(lambda: self.act(**asked)), code, asked)
+        self.assertEqual({n: d['docstatus'] for n, d in self.days.items()}, before, asked)
+        self.nothing_done(asked)
+        if text:
+            with self.assertRaises((Refused, PermissionError)) as refused:
+                self.act(**asked)
+            self.assertEqual(str(refused.exception), text)
+
+    def test_the_worker_was_not_there(self):
+        answer = self.act()
+        self.assertEqual(self.days['ATT-1']['docstatus'], 2)
+        self.assertEqual(list(self.days), ['ATT-1'], 'no new attendance')
+        entry, [name] = self.entries['FAE-1'], list(self.exceptions)
+        self.assertEqual((entry['state'], entry['revision'], len(self.saved_entries)), ('Cancelled', 3, 1))
+        self.assertEqual([entry[f] for f in ('reviewed_by', 'review_remarks', 'photo', 'check_in_time', 'verified_by', 'attendance')],
+                         ['pm@x', 'seen', '/private/files/a.jpg', NOW, 'eng@x', 'ATT-1'], 'the approval, photo and times stay')
+        self.assertEqual(answer, {'name': 'FAE-1', 'state': 'Cancelled', 'revision': 3, 'attendance': 'ATT-1',
+                                  'attendance_record': None, 'exception': name})
+        self.assertEqual((self.logged[0]['user'], self.logged[0]['reference_name']), ('hrx@x', 'FAE-1'))
+        for part in ('ATT-1', name, self.WHY):
+            self.assertIn(part, self.logged[0]['content'])
+
+    def test_the_worker_worked_half_a_day(self):
+        answer = self.act(what='half_day', cause='Process')
+        old, new = self.days['ATT-1'], self.days[answer['attendance_record']]
+        self.assertEqual((old['docstatus'], new['docstatus'], new['status']), (2, 1, 'Half Day'))
+        self.assertEqual([new.get(f) for f in ('employee', 'attendance_date', 'shift', 'company', 'project', 'custom_field_project')],
+                         ['EMP-1', self.DAY, 'Day', 'CO', 'PROJ-1', 'PROJ-1'])
+        self.assertIsNone(new.get('custom_field_entry'), "HR's own day, not one the site approved")
+        self.assertEqual(self.exceptions[answer['exception']]['attendance_record'], new['name'])
+
+    def test_the_exception_opens_closed_and_waits_for_nobody(self):
+        doc = self.exceptions[self.act(cause='Technical')['exception']]
+        self.assertEqual({f: doc.get(f) for f in ('kind', 'state', 'entry', 'site', 'employee', 'attendance_date', 'captured_by',
+                                                  'cause', 'correction_reason', 'reviewed_by', 'reviewed_at', 'rejected_by')},
+                         dict(kind='Approved day cancelled', state='Closed', entry='FAE-1', site='SITE-1', employee='EMP-1',
+                              attendance_date=self.DAY, captured_by='sup@x', cause='Technical', correction_reason=self.WHY,
+                              reviewed_by='hrx@x', reviewed_at=NOW, rejected_by=None))
+        self.assertEqual([kind for _, kind, *_ in self.inbox], ['inform'], "the worker's silent notice; no decision")
+        self.assertEqual((self.raised, self.m.exc.remind()), ([], 0), 'no alert or reminder')
+        for user in ('pm@x', 'hr@x', 'admin@x'):
+            self.frappe.session.user = user
+            self.assertEqual([r['name'] for r in self.m.exc.listing(state='Closed', kind='Approved day cancelled')], [doc.name])
+            self.assertFalse(self.m.exc.has_permission(doc, 'write', user), 'nobody changes it afterwards')
+        self.frappe.session.user = 'pm@x'
+        self.assertEqual(self.code(lambda: self.m.exc.review(doc.name, 'Other', 'changed')), 'exception_closed')
+        self.assertFalse(self.m.exc.may_record_day(doc, 'hr@x'))
+        self.assertFalse(self.m.exc.allows_hr_attendance('EMP-1', self.DAY, 'hr@x', paid=False), 'the day is not recorded again')
+
+    def test_who_is_told_and_in_the_agreed_words(self):
+        self.act()
+        told = 'HR corrected an approved attendance day. You have nothing to do.'
+        self.assertEqual(self.bells, [
+            ('worker@x', 'HR cancelled one of your attendance days. Open it to see which. If this is wrong, tell HR.', 'FAE-1'),
+            ('pm@x', told, 'FAE-1'), ('sup@x', told, 'FAE-1')])
+        # The word the phone app opens the worker's notice by; only the worker's, not the marker's or the approver's.
+        self.assertEqual([(r['user'], r['kind'], r['reason'], r['reference_name'], r['state'], r['subject'])
+                          for r in self.records.values()],
+                         [('worker@x', 'inform', 'day_cancelled', 'FAE-1', 'Cancelled', self.bells[0][1])])
+        self.records.clear()
+        self.bells.clear()
+        self.approved(captured_by='worker@x', reviewed_by='hr@x')  # their own check-in, confirmed by this HR person
+        self.exceptions.clear()
+        self.act('hr@x', what='half_day')
+        self.assertEqual(self.bells, [('worker@x', 'HR changed one of your attendance days to a Half Day. Open it to see which. '
+                                                   'If this is wrong, tell HR.', 'FAE-1')], 'each person once, never who did it')
+        self.assertEqual([r['subject'] for r in self.records.values()], [self.bells[0][1]])
+        self.records.clear()
+        self.bells.clear()
+        self.approved()
+        self.exceptions.clear()
+        self.employees['EMP-1'] = None
+        self.act()
+        self.assertEqual([b[0] for b in self.bells], ['pm@x', 'sup@x'], 'a worker without the app')
+        self.assertFalse(self.records)
+
+    def test_a_failing_notice_never_undoes_the_cancel(self):
+        def broken(*a, **kw):
+            raise RuntimeError('notification service down')
+        self.patch(self.notices, 'notify', broken)
+        marked, rolled, errors = [], [], []
+        self.patch(self.frappe.db, 'savepoint', marked.append)
+        self.patch(self.frappe.db, 'rollback', lambda **kw: rolled.append(kw.get('save_point')))
+        self.patch(self.frappe, 'log_error', lambda *a, **kw: errors.append(kw.get('title')))
+        self.assertEqual(self.act()['state'], 'Cancelled')
+        self.assertEqual((marked[-1:], rolled, len(errors)), (['cancelled_day_notice'], ['cancelled_day_notice'], 1),
+                         'only its own writes undone, logged')
+        self.assertEqual([b[0] for b in self.bells], ['worker@x', 'pm@x', 'sup@x'], 'everybody is still told')
+
+    def test_a_savepoint_that_cannot_be_made_never_undoes_the_cancel(self):
+        def broken(name):
+            if name == 'cancelled_day_notice':
+                raise RuntimeError('no savepoint')
+        rolled, errors = [], []
+        self.patch(self.frappe.db, 'savepoint', broken)
+        self.patch(self.frappe.db, 'rollback', lambda **kw: rolled.append(kw.get('save_point')))
+        self.patch(self.frappe, 'log_error', lambda *a, **kw: errors.append(kw.get('title')))
+        self.assertEqual(self.act()['state'], 'Cancelled')
+        self.assertEqual((rolled, len(errors), self.records), ([], 1, {}), 'nothing to go back to: no record written, logged')
+        self.assertEqual([b[0] for b in self.bells], ['worker@x', 'pm@x', 'sup@x'], 'everybody is still told')
+
+    def inbox_of(self, user, logs):
+        """(notices, unread on the phone's home) of the real `team_tasks.inbox.items` and `phone_app.home`, for a person
+        without any read right on the Desk; only the task list and the person's level are stood in."""
+        import importlib
+        f, u = self.frappe, sys.modules['frappe.utils']
+        kept = {n: m for n, m in sys.modules.items() if n.startswith(('erpnext_drive_integrations.team_tasks',
+                                                                       'erpnext_drive_integrations.phone_app'))}
+        def restore():
+            for name in [n for n in sys.modules if n.startswith(('erpnext_drive_integrations.team_tasks',
+                                                                 'erpnext_drive_integrations.phone_app'))]:
+                del sys.modules[name]
+            sys.modules.update(kept)
+        for name in kept:
+            del sys.modules[name]
+        base = f.get_all
+
+        def get_all(doctype, filters=None, fields=None, **kw):
+            if doctype == 'Notification Log':
+                return [Row({k: d.get(k) for k in fields}) for d in logs if d['for_user'] == filters['for_user']]
+            if doctype == RECORD:
+                filters = {k: v for k, v in filters.items() if k != 'waiting_since'}
+                return [Row(d) for d in self.records.values() if matches(d, filters)]
+            return base(doctype, filters=filters, fields=fields, **kw)
+        stood = {'get_all': get_all, 'get_list': lambda *a, **k: [], 'has_permission': lambda *a, **k: False,
+                 'get_meta': lambda doctype: types.SimpleNamespace(has_field=lambda field: field in ('subject', 'read_at'),
+                                                                   get_title_field=lambda: 'name'),
+                 'cache': types.SimpleNamespace(), 'get_cached_doc': lambda *a: Row()}
+        missing = object()
+        before = {name: getattr(f, name, missing) for name in stood}
+        exists, count = f.db.exists, getattr(f.db, 'count', missing)
+        try:
+            for name, value in stood.items():
+                setattr(f, name, value)
+            f.db.exists = lambda doctype, name=None: name == RECORD if doctype == 'DocType' else exists(doctype, name)
+            f.db.count = lambda doctype, filters: sum(1 for d in logs if d['for_user'] == filters['for_user'] and not d['read'])
+            f.session.user = user
+            inbox = importlib.import_module('erpnext_drive_integrations.team_tasks.inbox')
+            home = importlib.import_module('erpnext_drive_integrations.phone_app.home')
+            inbox._me = lambda: {'user': user, 'level': inbox.rules.MEMBER, 'team': set(), 'departments': set()}
+            inbox.service = types.SimpleNamespace(today=lambda: NOW.date(), rows=lambda: [], soon_days=lambda: 3)
+            return inbox.items()['inform'], home._own(user)['alerts']['unread']
+        finally:
+            f.db.exists = exists
+            for target, values in ((f, before), (f.db, {'count': count})):
+                for name, value in values.items():
+                    delattr(target, name) if value is missing else setattr(target, name, value)
+            restore()
+
+    def logs(self):
+        return [dict(name=f'N{n}', for_user=user, subject=text, document_type='Field Attendance Entry', document_name=name,
+                     read=0, creation=NOW) for n, (user, text, name) in enumerate(self.bells)]
+
+    def test_the_worker_without_a_read_right_finds_the_notice_in_the_inbox(self):
+        self.act()
+        found, unread = self.inbox_of('worker@x', self.logs())
+        self.assertEqual([(n['doctype'], n['name'], n['reason'], n['title'], n['path']) for n in found],
+                         [('Field Attendance Entry', 'FAE-1', 'day_cancelled', self.bells[0][1], None)],
+                         'the word the app opens it by; nothing opens on the Desk')
+        self.assertEqual(unread, len(found), "the home's bell and the Inbox say the same")
+        self.assertEqual(self.m.exc.own_cancelled('FAE-1', 'worker@x')['name'], 'FAE-1')
+
+    def test_no_other_notice_about_an_entry_reaches_them(self):
+        self.act()
+        earlier = dict(self.logs()[0], name='N9', subject='Attendance approved')  # their own check-in, approved before
+        found, _ = self.inbox_of('worker@x', [earlier, *self.logs()])
+        self.assertEqual([n['key'] for n in found], ['log/N0'], 'the earlier notice does not borrow the word')
+        self.assertEqual(self.inbox_of('sup@x', self.logs())[0], [], 'who marked it: no word, no right, no notice')
+        # The same record in another person's hands, or of a day that is not cancelled, opens nothing.
+        for change in ({'employee': 'EMP-1', 'state': 'Approved'}, {'employee': 'EMP-2', 'state': 'Cancelled'}):
+            self.entries['FAE-1'].update(change)
+            self.assertEqual(self.inbox_of('worker@x', self.logs())[0], [], change)
+
+    def test_only_hr_of_the_site_who_did_not_mark_or_check(self):
+        only = 'Only the HR Exec of this site or the HR Head can cancel an approved day.'
+        self.frappe.roles['other@x'] = {'HR User'}
+        from erpnext_drive_integrations.custom_hr import teams
+        exec_of = teams.is_hr_exec
+        self.patch(teams, 'is_hr_exec', lambda site, user: user != 'other@x' and exec_of(site, user))
+        for user in ('pm@x', 'pmhr@x', 'admin@x', 'sup@x', 'clerk@x', 'other@x'):  # pmhr@x: a project manager who is HR too
+            self.no('not_allowed', only, user=user)
+        self.employees['EMP-1'] = 'hrx@x'
+        mine = 'This is your own day, so you cannot cancel it. Ask another HR person to cancel it.'
+        self.no('own_record', mine)
+        self.entries['FAE-1']['captured_by'] = 'hrx@x'  # their own check-in: still said as their own day
+        self.no('own_record', mine)
+        self.approved()
+        self.employees['EMP-1'] = None
+        own = ('You marked or checked this worker on that day, so you cannot cancel the day yourself. Ask another HR person to '
+               'cancel it.')
+        for field in ('captured_by', 'verified_by'):  # of this entry, or of another one of that day at another site
+            for name in ('FAE-1', 'FAE-2'):
+                with self.subTest(field, entry=name):
+                    self.approved()
+                    self.entry('FAE-2', state='Rejected')['site'] = 'SITE-2'
+                    self.entries[name][field] = 'hrx@x'
+                    self.no('own_record', own)
+        self.approved()
+        del self.entries['FAE-2']
+        self.assertEqual(self.act('hr@x')['state'], 'Cancelled', 'the HR Head')
+        self.approved()
+        self.exceptions.clear()
+        self.assertEqual(self.act('hrx@x')['state'], 'Cancelled', "the site's HR Exec")
+
+    def test_not_after_payroll(self):
+        self.paid = {'EMP-1'}
+        for what in ('not_there', 'half_day'):
+            self.no('payroll_done', str(self.w.PAYROLL_DONE), what=what)
+
+    def test_what_why_and_a_reason_are_needed(self):
+        for reason in (None, '', '  ', '\u200b'):
+            self.no('reason_needed', 'Write why the day is cancelled.', reason=reason)
+        self.no('reason_too_long', reason='x' * 501)
+        self.no('cause_unknown', cause=None)
+        self.no('cause_unknown', cause='Weather')
+        self.no('what_unknown', what=None)
+        self.no('what_unknown', what='Present')
+        self.assertEqual(self.act(reason='x' * 500)['state'], 'Cancelled')
+
+    def test_a_day_that_changed_is_not_cancelled(self):
+        text = 'This day changed after you opened it. Open it again.'
+        for revision in (1, 3, None, ''):
+            self.no('changed', text, revision=revision)
+        for change in ({'status': 'On Leave'}, {'status': 'Half Day'}, {'docstatus': 2}, {'custom_field_entry': 'FAE-9'}):
+            with self.subTest(change):  # a leave approved later writes on the same Attendance
+                self.approved()
+                self.days['ATT-1'].update(change)
+                self.no('changed', text)
+        self.approved(attendance=None)
+        self.no('changed', text)
+        self.approved()
+        self.assertEqual(self.act(revision='2')['revision'], 3, 'as the app sends it, a text')
+
+    def test_of_two_shifts_on_one_date_only_the_one_named_is_cancelled(self):
+        first = self.days['ATT-1']
+        second = self.approved('FAE-2', shift='Night', attendance='ATT-2')
+        self.days = {'ATT-1': first, 'ATT-2': self.Attendance(self.days['ATT-1'], name='ATT-2', shift='Night')}
+        answer = self.act(name='FAE-2', what='half_day')
+        self.assertEqual((second['state'], self.days['ATT-2']['docstatus'], self.days[answer['attendance_record']]['shift']),
+                         ('Cancelled', 2, 'Night'))
+        self.assertEqual((self.entries['FAE-1']['state'], self.entries['FAE-1']['revision'], first['docstatus'], first['status']),
+                         ('Approved', 2, 1, 'Present'), 'the other shift stays')
+
+    def test_two_hr_people_at_once_make_one_cancel(self):
+        # The second read the entry before it waited for the first: the locking read shows what the first one wrote.
+        self.newest['FAE-1'] = Row(self.entries['FAE-1'], state='Cancelled', revision=3)
+        self.no('changed')
+        self.newest.clear()
+        self.act()
+        self.assertEqual(self.code(lambda: self.act('hr@x', revision=3)), 'changed')
+        self.assertEqual((len(self.exceptions), len(self.logged), len(self.saved_entries)), (1, 1, 1))
+
+    def test_the_call_does_it_once_per_request_id(self):
+        import request_log_site as site
+        from erpnext_drive_integrations.custom_hr import api
+        log = site.RealLog(self.frappe).start()
+        self.addCleanup(log.stop)
+        call = lambda what: api.attendance_day_cancel('FAE-1', what, 'Supervisor', self.WHY, 2, 'p24-cancel-000000000001')
+        first, again = call('not_there'), call('not_there')
+        self.assertEqual((first['state'], again.get('repeated'), again['exception']), ('Cancelled', True, first['exception']))
+        log.response.clear()
+        with self.assertRaises((Refused, PermissionError)) as refused:
+            call('half_day')
+        self.assertEqual(getattr(refused.exception, 'code', None) or log.response.get('code')
+                         or self.frappe.local.response.get('code'), 'request_id_mismatch')
+        self.assertEqual((len(self.exceptions), len(self.logged), len(self.saved_entries), list(self.days)), (1, 1, 1, ['ATT-1']))
+
+    def test_the_employee_is_locked_before_the_entry(self):
+        # P332's order, with the real lock_entry_for_submission: only the row locks are stood in.
+        s, f = self.m.service, self.frappe
+        real, get_value = next(v for _, n, v in self.patched if n == 'lock_entry_for_submission'), f.db.get_value
+        self.patch(f.db, 'get_value', lambda doctype, name=None, field=None, *a, **kw: self.entries[name].employee
+                   if (doctype, field) == ('Field Attendance Entry', 'employee') else get_value(doctype, name, field, *a, **kw))
+        self.patch(s, 'lock_entry_for_submission', real)
+        self.patch(s, 'lock_doc', lambda doctype, name: (self.locked.append((f'`tab{doctype}` FOR UPDATE', (name,))), self.entries[name])[1])
+        self.act()
+        self.assertEqual([(re.search(r'`tab(.+?)`', q).group(1), v[0]) for q, v in self.locked if q.endswith('FOR UPDATE')],
+                         [('Employee', 'EMP-1'), ('Field Attendance Entry', 'FAE-1')])
+
+    def test_the_worker_is_not_marked_again_for_the_shift(self):
+        # `capture` itself, as the marker's phone sends it.
+        self.act()
+        from erpnext_drive_integrations.custom_hr import approval_rules, teams
+        s, before = self.m.service, len(self.saved_entries)
+        self.frappe.session.user = 'sup@x'
+        for name, value in (('refuse_project_manager', lambda user: None), ('require_site', lambda name: Row(name='SITE-1')),
+                            ('site_access', lambda site, role, user: role == 'Supervisor'),
+                            ('lock_employee', lambda employee: Row(name=employee, department='Site')),
+                            ('moment', lambda data: NOW), ('supervised_users', lambda *a: {'sup@x'}), ('key', lambda *a: 'KEY'),
+                            ('shift_details', lambda *a: {'attendance_date': self.DAY, 'name': 'Day'}),
+                            ('assignment', lambda *a, **k: (None, None, {'supervisor': 'sup@x'}))):
+            self.patch(s, name, value)
+        self.patch(teams, 'marking_departments', lambda *a: {'Site'})
+        self.patch(approval_rules, 'mark_scope', lambda *a: None)
+        self.entries['FAE-1']['request_id'] = 'first-mark-of-the-day'
+        for state, words in (('Approved', 'already been submitted'), ('Cancelled', 'already been submitted')):
+            self.entries['FAE-1']['state'] = state
+            with self.assertRaisesRegex(Refused, words):
+                s.capture(dict(site='SITE-1', employee='EMP-1', shift='Day', name='FAE-1', request_id='r' * 20, capture_id='c' * 20,
+                               revision=3))
+        self.assertEqual((self.entries['FAE-1']['state'], len(self.saved_entries)), ('Cancelled', before))
+
+    def test_an_older_problem_of_the_entry_does_not_record_the_day_again(self):
+        # HR refused its check-out: that problem is open and lets HR record the day, until the entry's day is cancelled.
+        may = lambda: self.m.exc.allows_hr_attendance('EMP-1', self.DAY, 'hr@x', paid=False)
+        first = self.exceptions[self.m.exc.open_for(self.entries['FAE-1'], 'pm@x')]
+        self.assertEqual((first['state'], may()), ('Open', True))
+        self.act()
+        self.assertFalse(may())
+        self.assertFalse(self.m.exc.may_record_day(first, 'hr@x'))
+        other = self.entry('FAE-2', state='Rejected')  # another entry of that day, rejected, is asked on its own
+        self.m.exc.open_for(other, 'pm@x')
+        self.assertTrue(may())
+
+    # Where P24 meets the P325 follow-ups (#512, #513).
+
+    def nobody_of_hr_told(self, why=None):
+        texts = (self.m.rules.HR_HEADS_TEXT, self.m.rules.HR_CLOSED_TEXT)
+        self.assertEqual([b for b in self.bells if b[1] in texts], [], why)
+        self.assertEqual([r for r in self.records.values() if r.get('subject') in texts], [], why)
+
+    def test_a_cancel_starts_none_of_the_notices_to_hr_and_tells_the_worker_once(self):
+        """The closed exception of a cancel is no rejected day to record: neither the notice of a day closed as the
+        supervisor's mistake nor the one to the HR Heads, whose site here has no HR Exec on record at all."""
+        asked, tell = [], self.m.exc.tell_hr
+        self.patch(self.m.exc, 'tell_hr', lambda doc: asked.append(doc.kind) or tell(doc))
+        for cause in self.m.rules.CAUSES:
+            for what in ('not_there', 'half_day'):
+                with self.subTest(cause, what=what):
+                    self.approved()
+                    self.exceptions.clear(), self.records.clear(), self.bells.clear()
+                    self.act('hr@x', what=what, cause=cause)
+                    self.assertEqual(self.m.exc.remind(), 0)
+                    self.nobody_of_hr_told()
+                    self.assertEqual(asked, [], 'only a rejection asks who of HR is told')
+                    self.assertEqual([r['user'] for r in self.records.values()], ['worker@x'])
+                    self.assertEqual([b[0] for b in self.bells].count('worker@x'), 1)
+        self.m.exc.open_for(self.entry('FAE-2', state='Rejected'), 'pm@x')
+        self.assertEqual((asked, [b[0] for b in self.bells if b[1] == self.m.rules.HR_HEADS_TEXT]), (['Rejection'], ['hr@x']),
+                         'a rejection still asks and tells')
+
+    def test_a_cancelled_day_is_no_open_problem_to_tell_hr_of(self):
+        # HR refused its check-out: that problem stays open beside the cancelled day, but nobody may record it any more.
+        exc = self.m.exc
+        first = self.exceptions[exc.open_for(self.entries['FAE-1'], 'pm@x')]
+        self.assertEqual([b[0] for b in self.bells if b[1] == self.m.rules.HR_HEADS_TEXT], ['hr@x'], 'before the cancel')
+        self.act()
+        self.assertEqual(first['state'], 'Open')
+        self.records.clear(), self.bells.clear()
+        exc.tell_hr(first)
+        self.nobody_of_hr_told('open')
+        first.update(state='Closed', cause='Supervisor', closed_at_reject=1)
+        exc.tell_hr(first)
+        self.nobody_of_hr_told("closed as the supervisor's mistake")
+        self.assertEqual(exc.hr_to_tell(first), [])
+
+    def test_who_marked_a_cancelled_day_is_not_sent_to_another_hr_person(self):
+        """`own_record` says that another HR person records the day: untrue once the day is cancelled."""
+        self.entries['FAE-1']['captured_by'] = 'hrx@x'
+        self.m.exc.open_for(self.entries['FAE-1'], 'pm@x')
+        why = lambda: self.m.exc.hr_attendance_refusal('EMP-1', self.DAY, 'hrx@x', paid=False)
+        self.assertEqual(why(), 'own_record')
+        self.act('hr@x')
+        self.assertEqual(why(), 'not_allowed')
+
+    def test_an_earlier_check_or_a_rejected_capture_counts_as_marking_here_too(self):
+        words = self.guards.CANCEL_BY_ANOTHER
+        base, held = self.frappe.db.exists, {}
+
+        def exists(doctype, filters=None, *a, **k):
+            if doctype == 'Field Attendance Earlier Verifier':
+                return held.get('checked') == (filters['entry'][1], filters['user'])
+            if doctype == 'Field Face Capture':
+                return 'capture' in held and matches(held['capture'], filters)
+            return base(doctype, filters, *a, **k)
+        self.patch(self.frappe.db, 'exists', exists)
+        held['checked'] = (['FAE-1'], 'hrx@x')
+        self.no('own_record', words)
+        for field in ('claimed_employee', 'suggested_employee'):
+            held.clear()
+            held['capture'] = Row(state='Rejected', captured_by='hrx@x', attendance_date=self.DAY, **{field: 'EMP-1'})
+            with self.subTest(field):
+                self.no('own_record', words)
+        held['capture']['state'] = 'Pending'
+        self.assertEqual(self.act()['state'], 'Cancelled', 'a capture that still waits is no mark')
+
+    def test_the_workers_notice_read_in_frappes_bell_is_read(self):
+        """#512 finds the record by document and sentence, so the bell and the record carry one sentence here."""
+        self.act()
+        [record], logs, base = list(self.records.values()), self.logs(), self.frappe.get_all
+        self.patch(self.frappe, 'get_all', lambda doctype, filters=None, **kw: [Row(d) for d in logs if matches(d, filters)]
+                   if doctype == 'Notification Log' else base(doctype, filters=filters, **kw))
+        logs.append(dict(logs[0], name='N9', subject='Attendance approved', read=1))
+        self.notices.read_with_bell('worker@x')
+        self.assertIsNone(record.get('read_at'), 'another notice of that day read')
+        logs[0]['read'] = 1
+        self.notices.read_with_bell('worker@x')
+        self.assertTrue(record.get('read_at'), 'read in the bell: no mail follows')
+
+    def test_a_refused_half_day_leaves_nothing(self):
+        """Each refusal raises, so Frappe rolls the request back, the cancelled attendance too; nothing here commits."""
+        for refuse, keeps, code in (('insert', None, 'refused'), (None, 'On Leave', 'status_changed')):
+            with self.subTest(code):
+                self.approved()
+                self.refuse, self.keeps = refuse, keeps
+                self.assertEqual(self.code(lambda: self.act(what='half_day')), code)
+                self.nothing_done()
+
+    def test_days_that_are_not_this_acts(self):
+        for more in ({'attendance_status': 'Absent'}, {'work_from_home': 1}):
+            self.approved(**more)
+            self.no('not_cancellable')
+        for state in ('Draft', 'Submitted', 'Verified', 'Pending Verification', 'Rejected', 'Cancelled'):
+            self.approved(state=state)
+            self.assertEqual(self.code(lambda: self.act()), 'changed', state)
+            self.assertEqual((self.days['ATT-1']['docstatus'], self.exceptions), (1, {}), state)
+
+    def test_an_entry_whose_check_out_hr_refused_has_an_exception_already(self):
+        first = self.m.exc.open_for(self.entries['FAE-1'], 'hr@x')
+        name = self.act()['exception']
+        self.assertNotEqual(name, first)
+        self.assertEqual((self.exceptions[first]['kind'], self.exceptions[first]['entry']), ('Rejection', 'FAE-1'), 'left as it was')
+        self.assertIsNone(self.exceptions[name]['entry'], 'unique in the database')
+
+    def test_nothing_brings_the_day_back(self):
+        self.act()
+        s = self.m.service
+        self.frappe.session.user = 'pm@x'
+        for decision in ('Approve', 'Reject'):
+            self.assertEqual(self.code(lambda: s.review_entry('FAE-1', decision)), 'not_ready')
+        self.assertEqual(self.entries['FAE-1']['state'], 'Cancelled')
+        from erpnext_drive_integrations.custom_hr import checkout, presence
+        self.entries['FAE-1'].update(entry_type='Self', captured_by='worker@x', check_out_time=None)
+        self.patch(s, '_own_from_key_phone', lambda text: None)
+        self.frappe.session.user = 'worker@x'
+        self.assertEqual(self.code(lambda: s.self_checkout({'name': 'FAE-1'})), 'no_open_check_in', 'a late check-out')
+        for source in ((HR / 'checkout.py').read_text(encoding='utf-8'),):
+            self.assertNotIn('Cancelled', source, 'the automatic check-out names the states it closes')
+        asked = []
+        self.patch(self.frappe.db, 'exists', lambda doctype, filters=None: asked.append(filters) or False)
+        self.patch(presence, 'pending_check_in', lambda day: False)
+        presence.checked_in('EMP-1', self.DAY)
+        self.assertIn('Cancelled', asked[0]['state'][1], 'not a check-in of today')
+
+    def test_a_cancelled_day_is_not_decided_from_a_page_or_sheet_opened_before(self):
+        """Alone (`review_entry`) and in the one step (`review_many`): with the revision of before the cancel, and without one."""
+        self.act()
+        s, made = self.m.service, []
+        self.patch(s, 'hr_attendance', made.append)
+        self.frappe.session.user = 'pm@x'
+        self.saved_entries.clear()
+        now = lambda: (dict(self.entries['FAE-1']), {n: d['docstatus'] for n, d in self.days.items()}, len(self.exceptions), len(self.bells))
+        before = now()
+        self.assertEqual((before[0]['state'], before[0]['revision']), ('Cancelled', 3))
+        for decision in ('Approve', 'Reject'):
+            for revision, code in ((2, 'changed'), (None, 'not_ready')):
+                with self.subTest(decision=decision, revision=revision):
+                    self.assertEqual(self.code(lambda: s.review_entry('FAE-1', decision, '', revision)), code)
+                    one = {'name': 'FAE-1', 'decision': decision, **({'revision': revision} if revision else {})}
+                    for result, in (s.review_many([one]), s.review_many([{k: v for k, v in one.items() if k != 'decision'}], decision)):
+                        self.assertEqual((result['ok'], result['code'], result['rule'], result.get('state')),
+                                         (False, 'changed', code, 'Cancelled') if revision else (False, 'refused', code, None))
+                    self.assertEqual((now(), self.saved_entries, made), (before, [], []))
+
+
+
+class ClosedList(Base):
+    """P24: the list of problems for apps that do and do not know the kind Approved day cancelled, and its newest first."""
+
+    def setUp(self):
+        super().setUp()
+        base = self.frappe.get_all
+
+        def get_all(doctype, filters=None, fields=None, order_by=None, limit=None, **kw):
+            rows = base(doctype, filters=filters, fields=fields, **kw)
+            if doctype == EXCEPTION:
+                field, way = order_by.split()
+                rows = sorted(rows, key=lambda d: d[field], reverse=way == 'desc')[:limit]
+            return rows
+        self.patch(self.frappe, 'get_all', get_all)
+        self.frappe.session.user = 'hr@x'
+
+    def problem(self, name, kind='Rejection', state='Closed', days=0):
+        self.exceptions[name] = Row(name=name, kind=kind, state=state, site='SITE-1', employee='EMP-1',
+                                    opened_at=NOW - timedelta(days=days))
+
+    def names(self, **asked):
+        return [r['name'] for r in self.m.exc.listing(**asked)]
+
+    def test_an_older_app_gets_no_cancelled_day(self):
+        self.problem('new', 'Approved day cancelled')
+        self.problem('old', days=2)
+        self.assertEqual(self.names(state='Closed'), ['old'], 'it could not read the list')
+        for yes in (1, '1', 'true'):
+            self.assertEqual(self.names(state='Closed', cancelled_days=yes), ['new', 'old'])
+        self.assertEqual(self.names(state='Closed', cancelled_days='0'), ['old'])
+        self.assertEqual(self.names(state='Closed', kind='Approved day cancelled'), ['new'], 'who asks for the kind knows it')
+        self.assertEqual(self.names(state='Closed', kind='Rejection', cancelled_days=1), ['old'])
+
+    def test_a_day_cancelled_today_is_in_the_list_after_more_than_200_closed_ones(self):
+        for n in range(230):
+            self.problem(f'old{n:03d}', days=230 - n)
+        self.problem('today', 'Approved day cancelled')
+        found = self.names(state='Closed', cancelled_days=1)
+        self.assertEqual((found[:2], len(found)), (['today', 'old229'], 200))
+
+    def test_what_is_open_stays_oldest_first(self):
+        self.problem('b', state='Open', days=1)
+        self.problem('a', state='Under review', days=5)
+        self.assertEqual(self.names(), ['a', 'b'])
+        self.assertEqual(self.names(state='Open'), ['b'])
+
+
+class OpenDays(Base):
+    """P24 (owner, 23 December 2026, #225): the approved days HR opens to cancel one, and the cancelled day its worker
+    opens from the notice. Worker, site, date, shift and state only: never the photo or the place."""
+    DAY, ROW = date(2026, 11, 30), {'name', 'revision', 'employee', 'employee_name', 'site', 'site_label', 'shift', 'attendance_date', 'state'}
+
+    def setUp(self):
+        super().setUp()
+        test, f, base = self, self.frappe, self.frappe.get_all
+        self.asked, self.days, self.records_of = [], {}, {}
+
+        def get_all(doctype, filters=None, fields=None, pluck=None, **kw):
+            if doctype == 'Attendance':
+                return [Row({k: d.get(k) for k in fields}) for d in test.days.values() if matches(d, filters)]
+            if doctype == 'Employee':
+                rows = [d for d in test.people() if matches(d, filters)]
+                return [d[pluck] for d in rows] if pluck else [Row({k: d.get(k) for k in fields}) for d in rows]
+            if doctype != 'Field Attendance Entry':
+                return base(doctype, filters=filters, fields=fields, pluck=pluck, **kw)
+            test.asked.append((filters, fields, kw))
+            rows = [d for d in test.entries.values()
+                    if matches(dict(d, attendance_date=str(d['attendance_date'])), filters)]
+            rows.sort(key=lambda d: (d['site'], d['employee_name'], d['name']))
+            return [Row({k: d.get(k) for k in fields}) for d in rows]
+        self.patch(f, 'get_all', get_all)
+        value = f.db.get_value
+        self.patch(f.db, 'get_value', lambda doctype, name=None, fields=None, as_dict=False, **kw: next(
+            (Row(d) for d in self.people() if d['name'] == name), None) if doctype == 'Employee' and isinstance(fields, list)
+            else value(doctype, name, fields, as_dict, **kw))
+        self.employees['EMP-1'] = 'worker@x'
+        self.day('FAE-1')
+        self.day('FAE-2', site='SITE-2')
+        f.roles['nosite@x'] = {'HR User'}
+        from erpnext_drive_integrations.custom_hr import teams
+        self.exec_sites = next(v for m, n, v in self.patched if m is teams and n == 'hr_exec_sites')  # the real one
+        self.patch(teams, 'hr_exec_sites', lambda user: ['SITE-1'] if user == 'hrx@x' else [])
+        f.session.user = 'hrx@x'
+
+    def people(self):
+        return [Row({'name': name, 'user_id': user, **self.records_of.get(name, {})}) for name, user in self.employees.items()]
+
+    def day(self, name, site='SITE-1', **more):
+        doc = self.entry(name, state='Approved', attendance_status='Present', work_from_home=0, shift='Day Shift')
+        doc.update({'site': site, 'photo': '/private/files/a.jpg', 'latitude': 17.1, 'longitude': 78.1, 'accuracy_m': 5,
+                    'check_in_time': NOW, 'remarks': 'r', 'review_remarks': 'seen', 'reviewed_by': 'pm@x',
+                    'attendance': 'ATT-' + name}, **more)
+        self.days['ATT-' + name] = Row(name='ATT-' + name, custom_field_entry=name, docstatus=1, status='Present')
+        return doc
+
+    def listed(self, user='hrx@x', **asked):
+        self.frappe.session.user = user
+        return self.m.exc.approved_days(**{'day': '2026-11-30', **asked})
+
+    def names(self, *a, **k):
+        return [r['name'] for r in self.listed(*a, **k)['days']]
+
+    def test_hr_sees_the_approved_days_of_their_sites_only(self):
+        self.assertEqual(self.names(), ['FAE-1'])
+        self.assertEqual(self.names(site='SITE-1'), ['FAE-1'])
+        self.assertEqual(self.names('hr@x'), ['FAE-1', 'FAE-2'], 'the HR Head')
+        self.assertEqual(self.names('hr@x', site='SITE-2'), ['FAE-2'])
+
+    def test_nobody_else_opens_the_list(self):
+        only = 'Only the HR Exec of this site or the HR Head can cancel an approved day.'
+        # pmhr@x: a project manager who is HR Head too; nosite@x: HR without a site.
+        for user, asked in (*((u, {}) for u in ('pm@x', 'pmhr@x', 'admin@x', 'sup@x', 'clerk@x', 'worker@x', 'nosite@x')),
+                            ('hrx@x', {'site': 'SITE-2'})):
+            with self.subTest(user, **asked):
+                self.assertEqual(self.code(lambda: self.listed(user, **asked)), 'not_allowed')
+                with self.assertRaisesRegex(PermissionError, only):
+                    self.listed(user, **asked)
+        self.assertEqual(self.asked, [], 'refused before any day is read')
+
+    def test_the_answer_holds_the_agreed_things_and_nothing_else(self):
+        answer = self.listed()
+        self.assertEqual(set(answer), {'days', 'more'})
+        self.assertEqual(answer['days'], [dict(name='FAE-1', revision=2, employee='EMP-1', employee_name='Asha Worker',
+                                               site='SITE-1', site_label='PROJ-1', shift='Day Shift', attendance_date=self.DAY,
+                                               state='Approved')])
+        self.assertEqual(set(self.asked[0][1]) | {'site_label'}, self.ROW | {'attendance'}, 'nothing else is read')
+
+    def test_two_days_of_one_worker_on_one_date_are_told_apart_by_the_shift(self):
+        # The recorded name of the shift: nothing is looked up, so a Shift Type that is gone still shows; without one: None.
+        self.day('FAE-2', shift='Night Shift')
+        self.day('FAE-3', shift=None)
+        self.assertEqual([(r['name'], r['employee'], r['attendance_date'], r['shift']) for r in self.listed()['days']],
+                         [('FAE-1', 'EMP-1', self.DAY, 'Day Shift'), ('FAE-2', 'EMP-1', self.DAY, 'Night Shift'),
+                          ('FAE-3', 'EMP-1', self.DAY, None)])
+
+    def test_a_day_a_later_leave_changed_is_not_listed(self):
+        # The cancel would answer "This day changed after you opened it. Open it again." at every try.
+        for change in ({'status': 'On Leave'}, {'status': 'Half Day'}, {'docstatus': 2}, {'docstatus': 0}, {'custom_field_entry': 'FAE-9'}):
+            with self.subTest(change):
+                self.day('FAE-1')
+                self.day('FAE-3')
+                self.days['ATT-FAE-1'].update(change)
+                self.assertEqual(self.names(), ['FAE-3'])
+        self.day('FAE-1', attendance=None)
+        self.assertEqual(self.names(), ['FAE-3'])
+
+    def test_hr_does_not_find_their_own_day(self):
+        self.employees['EMP-2'] = 'other@x'
+        self.day('FAE-3', employee='EMP-2')
+        self.assertEqual(self.names(), ['FAE-1', 'FAE-3'])
+        self.employees['EMP-1'] = 'hrx@x'
+        self.assertEqual(self.names(), ['FAE-3'], 'the linked user')
+        self.assertEqual(self.names('hr@x', site='SITE-1'), ['FAE-1', 'FAE-3'], 'another HR person does')
+        # As `same_human`, under any account: a mail on the record, or the mobile of a second record of theirs.
+        self.employees.update({'EMP-1': None, 'EMP-9': 'hrx@x'})
+        self.records_of = {'EMP-1': {'company_email': 'HRX@x '}}
+        self.assertEqual(self.names(), ['FAE-3'])
+        self.records_of = {'EMP-1': {'cell_number': '+91 90000 00001'}, 'EMP-9': {'cell_number': '9000000001'}}
+        self.assertEqual(self.names(), ['FAE-3'])
+        from erpnext_drive_integrations.custom_hr import work_from_home
+        self.assertEqual([work_from_home.same_human('hrx@x', e) for e in ('EMP-1', 'EMP-2')], [True, False], 'the same rule')
+
+    def test_a_page_is_full_also_when_days_were_left_out(self):
+        for n in range(3, 7):
+            self.day(f'FAE-{n}')
+        self.days['ATT-FAE-3']['status'] = 'On Leave'
+        pages = [self.listed(start=start, limit=2) for start in (0, 2)]
+        self.assertEqual([([r['name'] for r in p['days']], p['more']) for p in pages],
+                         [(['FAE-1', 'FAE-4'], True), (['FAE-5', 'FAE-6'], False)])
+
+    def test_a_switched_off_membership_or_site_opens_nothing(self):
+        # The real teams.hr_exec_sites, its SQL run on a small database.
+        import sqlite3
+        from erpnext_drive_integrations.custom_hr import teams
+        self.patch(teams, 'hr_exec_sites', self.exec_sites)
+        self.patch(teams, 'holds_role', lambda user, role: role in self.frappe.roles.get(user, set()))
+        db = sqlite3.connect(':memory:')
+        self.addCleanup(db.close)
+        db.executescript('CREATE TABLE `tabField Site Member` (parent, user, enabled, team_role);'
+                         'CREATE TABLE `tabField Site` (name, enabled);')
+
+        def sql(query, values=None, pluck=False, **kw):
+            rows = db.execute(query.replace('%s', '?'), values).fetchall()
+            return [row[0] for row in rows] if pluck else rows
+        self.patch(self.frappe.db, 'sql', sql)
+        for membership, site, role, names in ((1, 1, 'HR Exec', ['FAE-1']), (0, 1, 'HR Exec', None), (1, 0, 'HR Exec', None),
+                                              (1, 1, 'Supervisor', None)):
+            with self.subTest(membership=membership, site=site, role=role):
+                db.executescript('DELETE FROM `tabField Site Member`; DELETE FROM `tabField Site`;')
+                db.execute('INSERT INTO `tabField Site Member` VALUES (?, ?, ?, ?)', ('SITE-1', 'hrx@x', membership, role))
+                db.execute('INSERT INTO `tabField Site` VALUES (?, ?)', ('SITE-1', site))
+                for asked in ({}, {'site': 'SITE-1'}):
+                    if names:
+                        self.assertEqual(self.names(**asked), names)
+                    else:
+                        self.assertEqual(self.code(lambda: self.listed(**asked)), 'not_allowed')
+
+    def test_only_days_the_cancel_can_take_back(self):
+        for more in ({'state': 'Submitted'}, {'state': 'Cancelled'}, {'state': 'Rejected'}, {'attendance_status': 'Absent'},
+                     {'work_from_home': 1}, {'attendance_date': date(2026, 11, 29)}):
+            with self.subTest(more):
+                self.day('FAE-1', **more)
+                self.assertEqual(self.names(), [])
+
+    def test_one_day_is_asked_for_never_a_later_one(self):
+        for day in (None, '', '2026-12-02'):
+            self.assertEqual(self.code(lambda: self.listed(day=day)), 'day_invalid', day)
+        self.assertTrue(self.refused(lambda: self.listed(day='yesterday')))
+
+    def test_it_is_paged(self):
+        for n in range(3, 6):
+            self.day(f'FAE-{n}')
+        pages = [self.listed(start=start, limit=2) for start in (0, 2, 4)]
+        self.assertEqual([([r['name'] for r in p['days']], p['more']) for p in pages],
+                         [(['FAE-1', 'FAE-3'], True), (['FAE-4', 'FAE-5'], False), ([], False)])
+        for asked in ({'start': -1}, {'limit': 0}, {'limit': 51}, {'limit': 'all'}):
+            self.assertEqual(self.code(lambda: self.listed(**asked)), 'paging_invalid', asked)
+
+    def test_the_worker_opens_their_own_cancelled_day_only(self):
+        self.day('FAE-1', state='Cancelled')
+        opened = lambda user, name='FAE-1': (setattr(self.frappe.session, 'user', user), self.m.exc.cancelled_day(name))[1]
+        self.assertEqual(opened('worker@x'), dict(name='FAE-1', revision=2, employee='EMP-1', employee_name='Asha Worker',
+                                                  site='SITE-1', site_label='PROJ-1', attendance_date=self.DAY, shift='Day Shift', state='Cancelled'))
+        self.assertEqual(set(opened('worker@x')), self.ROW)
+        self.day('FAE-1', state='Cancelled', shift=None)
+        self.assertIsNone(opened('worker@x')['shift'])
+        self.day('FAE-1', state='Cancelled')
+        for user in ('other@x', 'sup@x', 'pm@x', 'hr@x', 'hrx@x', 'admin@x'):  # HR reads it on its exception
+            self.assertEqual(self.code(lambda: opened(user)), 'not_allowed', user)
+        for state in ('Draft', 'Submitted', 'Verified', 'Approved', 'Rejected', 'Returned'):
+            self.day('FAE-1', state=state)
+            self.assertEqual(self.code(lambda: opened('worker@x')), 'not_allowed', state)
+        for name in ('FAE-9', None, '', ['name', 'like', '%']):  # an unknown name says the same: nothing to learn from it
+            self.assertEqual(self.code(lambda: opened('worker@x', name)), 'not_allowed', name)
+        self.day('FAE-1', state='Cancelled')
+        self.employees['EMP-1'] = None
+        self.assertEqual(self.code(lambda: opened('worker@x')), 'not_allowed', 'a worker without an account')
+
+    def test_the_photo_and_the_place_open_to_hr_only_after_the_cancel(self):
+        # `entry` and `entry_photo` ask may_see_entry for HR: no exception yet, so an approved day in the list stays shut.
+        for user in ('hrx@x', 'hr@x'):
+            self.assertFalse(self.m.exc.may_see_entry('FAE-1', user))
+
+    def test_the_calls_are_reads(self):
+        source = (HR / 'api.py').read_text(encoding='utf-8')
+        for name in ('attendance_days_approved', 'attendance_day_cancelled'):
+            self.assertRegex(source, r"@frappe\.whitelist\(methods=\['GET'\]\)\ndef " + name)
+
+
+class HalfDayTold(Base):
+    """P24 (owner, 23 December 2026, #225): `my_attendance`, `team` and `entry` say whether a cancelled day is now a Half Day:
+    one value, to the people who read the row already. The real query on a small database."""
+
+    def setUp(self):
+        super().setUp()
+        import sqlite3
+        from erpnext_drive_integrations.custom_hr import api
+        self.api, self.asked, self.f = api, [], self.frappe
+        self.db = sqlite3.connect(':memory:')
+        self.addCleanup(self.db.close)
+        self.db.executescript('CREATE TABLE `tabField Attendance Entry` (name, employee, attendance_date, shift);'
+                              'CREATE TABLE `tabAttendance` (employee, attendance_date, shift, status, docstatus, custom_field_entry);')
+        self.patch(self.f.db, 'sql', self.sql)
+        self.team_rows = []
+
+    def sql(self, query, values=None, as_dict=False, pluck=False):
+        if 'tabField Worker Assignment' in query:
+            return [Row(total=len(self.team_rows), missing=0)] if 'COUNT(*)' in query else [Row(r) for r in self.team_rows]
+        self.asked.append(values['names'])
+        found = self.db.execute(query.replace('%(names)s', f"({','.join('?' * len(values['names']))})"), values['names']).fetchall()
+        return found
+
+    def add(self, name, shift='Day', state='Cancelled', day='2026-11-30', **attendance):
+        self.db.execute('INSERT INTO `tabField Attendance Entry` VALUES (?, ?, ?, ?)', (name, 'EMP-1', day, shift))
+        a = {'employee': 'EMP-1', 'attendance_date': day, 'on_shift': shift, 'status': 'Half Day', 'docstatus': 1,
+             'custom_field_entry': None, **attendance}
+        self.db.execute('INSERT INTO `tabAttendance` VALUES (?, ?, ?, ?, ?, ?)', tuple(a.values()))
+        return Row(name=name, state=state)
+
+    def told(self, *rows):
+        return {r['name']: r['half_day'] for r in self.m.exc.tell_half_day(list(rows))}
+
+    def test_a_half_day_not_counted_or_something_else_decides(self):
+        # HR's Half Day of the other shift has no entry: nobody is told that the night is not counted.
+        self.assertEqual(self.told(self.add('HALF'), self.add('NIGHT', shift='Night', docstatus=2)), {'HALF': True, 'NIGHT': None})
+        by_hand = {'on_shift': None}  # hr_writes.attendance_mark, a leave and the Desk record a day without a shift
+        approved = {'on_shift': 'Other', 'custom_field_entry': 'FAE-9'}  # the worker's other shift of the date changes nothing
+        for want, cases in (
+                (False, ({'docstatus': 2}, {'docstatus': 0}, {'status': 'Absent'}, {'status': 'Absent', **by_hand}, approved,
+                         {**approved, 'status': 'Present'}, {'on_shift': 'Other', 'status': 'Absent'},
+                         {'on_shift': 'Other', 'status': 'Present', 'docstatus': 2}, {'employee': 'EMP-2'}, {'attendance_date': '2026-11-29'})),
+                (None, ({'status': 'Present', **by_hand}, by_hand, {'on_shift': ''}, {'status': 'On Leave', **by_hand}, {'status': 'Present'},
+                        {'status': 'On Leave'}, {'status': 'Work From Home', **by_hand}, {'on_shift': 'Other'},
+                        {'on_shift': 'Other', 'status': 'Present'}, {'on_shift': 'Other', 'status': 'Present', 'custom_field_entry': ''},
+                        {'on_shift': 'Other', 'status': 'On Leave'}, {'status': 'Present', 'custom_field_entry': 'FAE-9'}))):
+            for more in cases:
+                with self.subTest(more):
+                    self.db.executescript('DELETE FROM `tabAttendance`; DELETE FROM `tabField Attendance Entry`;')
+                    self.assertEqual(self.told(self.add('FAE-1', **more)), {'FAE-1': want})
+
+    def test_a_half_day_hr_corrected_to_present_is_not_called_uncounted(self):
+        row = self.add('FAE-1')
+        self.assertEqual(self.told(row), {'FAE-1': True})
+        self.db.execute("UPDATE `tabAttendance` SET docstatus=2")
+        self.db.execute("INSERT INTO `tabAttendance` VALUES ('EMP-1', '2026-11-30', 'Day', 'Present', 1, NULL)")
+        self.assertEqual(self.told(row), {'FAE-1': None})
+
+    def test_any_other_state_has_no_value_and_nothing_is_read(self):
+        for state in ('Draft', 'Submitted', 'Verified', 'Approved', 'Rejected', 'Returned', None):
+            self.assertEqual(self.told(self.add('FAE-1', state=state)), {'FAE-1': None}, state)
+        self.assertEqual(self.asked, [])
+
+    def test_my_attendance_says_it(self):
+        self.patch(self.api, 'require_user', lambda: 'worker@x')
+        self.employees['EMP-1'] = 'worker@x'
+        rows = [self.add('FAE-1'), self.add('FAE-2', day='2026-11-29', docstatus=2), self.add('FAE-3', state='Approved')]
+        self.patch(self.f.db, 'get_value', lambda *a, **k: 'EMP-1')
+        self.patch(self.f, 'get_all', lambda *a, **k: rows)
+        self.assertEqual([(r['name'], r['half_day']) for r in self.api.my_attendance()],
+                         [('FAE-1', True), ('FAE-2', False), ('FAE-3', None)])
+
+    def test_my_team_says_it_only_where_the_entry_may_be_opened(self):
+        api = self.api
+        for name, value in (('require_user', lambda: 'sup@x'), ('require_site', lambda site: Row(name=site)),
+                            ('site_access', lambda site, role, user: role == 'Supervisor'), ('supervised_users', lambda site, user: [])):
+            self.patch(api, name, value)
+        for name, value in (('may_request', lambda site, user: False), ('marking_departments', lambda site, user: {'Civil'}),
+                            ('project_manager_anywhere', lambda user: False)):
+            self.patch(api.teams, name, value)
+        self.patch(api.service, 'shift_details', lambda site, shift: {'attendance_date': '2026-11-30'})
+        from unittest import mock
+        import erpnext_drive_integrations.custom_hr as package
+        faces = types.SimpleNamespace(may_ask_reregistration=lambda *a: False)
+        with mock.patch.object(package, 'face_sync', faces, create=True):
+            self.team_answer(api)
+
+    def team_answer(self, api):
+        self.patch(self.f, 'get_all', lambda *a, **k: [])
+        self.team_rows = [Row(employee=f'E{n}', department='Civil', supervisor='sup@x', entry=self.add(f'FAE-{n}', **more).name,
+                              state=state, captured_by=by, responsible_supervisor=by)
+                          for n, state, by, more in ((1, 'Cancelled', 'sup@x', {}), (2, 'Cancelled', 'sup@x', {'day': '2026-11-29', 'docstatus': 2}),
+                                                     (3, 'Cancelled', 'sup2@x', {}), (4, 'Approved', 'sup@x', {}))]
+        self.assertEqual([(w.employee, w.entry, w.half_day) for w in api.team('SITE-1', 'Day')['workers']],
+                         [('E1', 'FAE-1', True), ('E2', 'FAE-2', False), ('E3', None, None), ('E4', 'FAE-4', None)])
+        self.assertEqual(self.asked, [['FAE-1', 'FAE-2']], "another supervisor's entry is not even read")
+
+    def test_an_entry_says_it_to_whoever_may_open_it(self):
+        api = self.api
+        self.patch(api, 'require_user', lambda: 'sup@x')
+        for name in ('person_name', 'role_word', 'ready_for_approval'):
+            self.patch(api.service, name, lambda *a: None)
+        doc = self.add('FAE-1')
+        self.patch(self.f, 'get_doc', lambda *a: doc)
+        self.patch(api, 'seen_by', lambda doc: True)
+        self.assertIs(api.entry('FAE-1')['half_day'], True)
+        self.db.execute("UPDATE `tabAttendance` SET docstatus=2")
+        self.assertIs(api.entry('FAE-1')['half_day'], False)
+        self.db.execute("UPDATE `tabAttendance` SET docstatus=1, status='Present', shift=NULL")
+        self.assertIsNone(api.entry('FAE-1')['half_day'])
+        self.asked.clear()
+        self.patch(api, 'seen_by', lambda doc: False)
+        self.assertTrue(self.refused(lambda: api.entry('FAE-1')))
+        self.assertEqual(self.asked, [])
+
+
+class EarlierVerifiers(Base):
+    """P325 (owner's agent, 22 December 2026, on #484): whoever verified an earlier version of an entry is kept when it
+    is sent again and its verifier is cleared, so they neither record that day nor approve it. The entry's real
+    controller runs at every save here, as Frappe runs it."""
+    DAY, EARLIER = date(2026, 11, 30), 'Field Attendance Earlier Verifier'
+    PATHS = ('erpnext_drive_integrations.custom_hr.doctype.field_attendance_entry.field_attendance_entry',
+             'erpnext_drive_integrations.custom_hr.patches.earlier_verifiers')
+
+    def setUp(self):
+        super().setUp()
+        self.guards = self.real_guards()
+        import importlib
+        for path in self.PATHS:
+            sys.modules.pop(path, None)
+            self.addCleanup(sys.modules.pop, path, None)
+        controller, self.patch_module = (importlib.import_module(path) for path in self.PATHS)
+
+        class Entry(Row, controller.FieldAttendanceEntry):
+            def get_doc_before_save(self):
+                return self['_before']
+
+        def entry(name='FAE-1', **more):
+            doc = Entry(self.entry(name, **more), flags=types.SimpleNamespace(field_service=False))
+            doc['_before'] = Row(doc)
+            self.entries[name] = doc
+            return doc
+
+        def save(doc):
+            doc.flags.field_service = True
+            if doc.doctype == self.EARLIER:
+                self.earlier.append((doc.entry, doc.user))
+                return
+            doc.validate()
+            doc.on_update()
+            doc['_before'] = Row(doc)
+
+        self.kept, self.earlier = entry, []
+        from erpnext_drive_integrations.custom_hr import presence
+        s = self.m.service
+        for name, value in (('save', save), ('site_access', lambda *a: True), ('engineer_leads', lambda *a: False),
+                            ('verifier_for', lambda *a: None), ('approve_without_review', lambda doc: False),
+                            ('notify_approvers', lambda *a: None)):
+            self.patch(s, name, value)
+        self.patch(self.m.domain, 'verification_needed', lambda *a: False)
+        self.patch(presence, 'guard', lambda act: None)
+        base = self.frappe.db.exists
+
+        def exists(doctype, filters=None, *a, **k):
+            if doctype != self.EARLIER:
+                return base(doctype, filters, *a, **k)
+            return any(entry in filters['entry'][1] and user == filters['user'] for entry, user in self.earlier)
+        self.patch(self.frappe.db, 'exists', exists)
+
+    def sent_again(self, *verifiers):
+        """FAE-1, verified by each of these in turn, returned and sent again after each."""
+        doc = self.kept(attendance_status='Present', photo='/private/files/a.jpg', check_in_time=NOW)
+        for user in verifiers:
+            doc.update(state='Verified', verified_by=user)
+            self.m.service.save(doc)
+            doc['state'] = 'Returned'
+            self.frappe.session.user = 'sup@x'
+            self.assertEqual(self.m.service.submit_entry('FAE-1')['state'], 'Submitted')
+            self.assertIsNone(doc.verified_by, 'the new version is checked anew')
+        return doc
+
+    def test_every_earlier_verifier_is_kept_once(self):
+        doc = self.sent_again('hr@x', 'eng@x', 'hr@x')
+        self.assertEqual(self.earlier, [('FAE-1', 'hr@x'), ('FAE-1', 'eng@x')])
+        doc.update(verified_by='eng2@x')
+        self.m.service.save(doc)
+        doc.update(verified_by='eng3@x')  # replaced without being cleared: kept too
+        self.m.service.save(doc)
+        self.assertEqual(self.earlier[2:], [('FAE-1', 'eng2@x')])
+
+    def test_an_earlier_verifier_records_that_day_nowhere(self):
+        self.frappe.roles['hr2@x'] = {'HR Manager'}
+        name = self.m.exc.open_for(self.sent_again('hr@x', 'eng@x'), 'pm@x', 'Supervisor')
+        x = self.m.exc
+        self.assertEqual(x.hr_attendance_refusal('EMP-1', self.DAY, 'hr@x', False, name), 'own_record', 'on the phone')
+        self.frappe.session.user = 'hr@x'
+        attendance = Row(employee='EMP-1', attendance_date=self.DAY, status='Present', is_new=lambda: True,
+                         flags=types.SimpleNamespace(field_service=False))
+        self.assertEqual(self.code(lambda: self.guards.validate_attendance(attendance)), 'own_record', 'the Desk')
+        self.assertEqual(x.hr_to_tell(self.exceptions[name]), ['hr2@x'], 'nor told')
+        self.assertIsNone(x.hr_attendance_refusal('EMP-1', self.DAY, 'hr2@x', False, name), 'another HR person')
+
+    def test_nor_approves_the_entry_alone_or_in_a_batch(self):
+        from erpnext_drive_integrations.custom_hr import api
+        s, doc = self.m.service, self.sent_again('pm@x')
+        self.frappe.session.user = 'pm@x'
+        self.assertEqual(self.code(lambda: s.review_entry('FAE-1', 'Approve')), 'own_record')
+        self.assertEqual(s.review_many(['FAE-1'], 'Approve')[0]['rule'], 'own_record')
+        for decision in ('Approve', 'Reject'):
+            with self.assertRaisesRegex(PermissionError, 'You checked an earlier version of this entry'):
+                s.review_entry('FAE-1', decision)
+        doc['verified_by'] = 'pm@x'  # its verifier now: the words they had
+        with self.assertRaisesRegex(PermissionError, 'A different approver must review this verified record'):
+            s.review_entry('FAE-1', 'Approve')
+        doc['verified_by'] = None
+        self.patch(api, 'approval_access', lambda doc, user: True)
+        self.assertEqual((api.can_review(doc, 'pm@x'), api.can_review(doc, 'pm2@x')), (False, True), 'nor offered')
+        self.frappe.session.user = 'pm2@x'
+        self.assertEqual(s.review_entry('FAE-1', 'Approve')['state'], 'Approved', 'another project manager')
+
+    def test_the_patch_gives_the_lost_ones_back_from_the_history_once(self):
+        data = lambda *changes: json.dumps({'changed': [list(c) for c in changes]})
+        versions = [Row(docname='FAE-1', data=data(('state', 'Submitted', 'Verified'), ('verified_by', '', 'hr@x'))),
+                    Row(docname='FAE-1', data=data(('verified_by', 'hr@x', ''), ('state', 'Returned', 'Draft'))),
+                    Row(docname='FAE-1', data=data(('verified_by', 'hr@x', ''))),  # verified again later
+                    Row(docname='FAE-1', data=data(('verified_by', 'eng@x', 'gone@x'), ('verified_by', 'gone@x', ''))),
+                    Row(docname='FAE-GONE', data=data(('verified_by', 'eng@x', '')))]
+        asked, base = [], self.frappe.db.exists
+        self.patch(self.frappe, 'get_all', lambda doctype, filters=None, **kw: asked.append((doctype, filters)) or versions)
+        self.patch(self.frappe.db, 'exists', lambda doctype, name=None, *a: name not in ('gone@x', 'FAE-GONE')
+                   if doctype in ('User', 'Field Attendance Entry') else base(doctype, name))
+        for given in (2, 0):  # run again, nothing changes: only what it writes is counted
+            said = io.StringIO()
+            with contextlib.redirect_stdout(said):
+                self.patch_module.execute()
+            self.assertEqual(self.earlier, [('FAE-1', 'hr@x'), ('FAE-1', 'eng@x')])
+            self.assertIn(f'{given} given back from the version history, 2 skipped', said.getvalue())
+            self.assertNotIn('@x', said.getvalue())
+        self.assertEqual((asked[0][0], asked[0][1]['ref_doctype']), ('Version', 'Field Attendance Entry'))
+        self.assertIn('erpnext_drive_integrations.custom_hr.patches.earlier_verifiers',
+                      (ROOT / 'erpnext_drive_integrations/patches.txt').read_text(encoding='utf-8').split('[post_model_sync]')[1])
+
+    def test_nobody_edits_or_deletes_them(self):
+        import importlib
+        path = 'erpnext_drive_integrations.custom_hr.doctype.field_attendance_earlier_verifier.field_attendance_earlier_verifier'
+        sys.modules.pop(path, None)
+        self.addCleanup(sys.modules.pop, path, None)
+        row = importlib.import_module(path).FieldAttendanceEarlierVerifier()
+        row.flags = types.SimpleNamespace(field_service=False)
+        for change in (row.validate, row.on_trash):
+            with self.assertRaises(PermissionError):
+                change()
+        shape = json.loads((HR / 'doctype/field_attendance_earlier_verifier/field_attendance_earlier_verifier.json')
+                           .read_text(encoding='utf-8'))
+        self.assertEqual((shape['permissions'], {f['fieldname']: (f['fieldtype'], f['options']) for f in shape['fields']}),
+                         ([], {'entry': ('Link', 'Field Attendance Entry'), 'user': ('Link', 'User')}),
+                         'nobody has a right on it; a Link: a renamed account stays')
 
 
 if __name__ == '__main__':

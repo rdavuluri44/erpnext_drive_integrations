@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">{% if not refusal %}<meta name="csrf-token" content="{{ csrf_token|e }}">{% endif %}<meta name="robots" content="noindex,nofollow"><title>{{ title|e }}</title><link rel="icon" type="image/svg+xml" href="/assets/erpnext_drive_integrations/company-favicon.svg"><link rel="stylesheet" href="/assets/erpnext_drive_integrations/custom_hr/admin-computer.css?v=2"><script defer src="/assets/erpnext_drive_integrations/session.js"></script>{% if not refusal %}<script defer src="/assets/erpnext_drive_integrations/custom_hr/admin-computer.js?v=2"></script>{% endif %}</head><body>
+<svg hidden><symbol id="ac-i-ok" viewBox="0 0 24 24"><path d="M4 12.5l5.5 5.5L20 7"/></symbol><symbol id="ac-i-bad" viewBox="0 0 24 24"><path d="M12 3l10 18H2zM12 10v5M12 18v.5"/></symbol><symbol id="ac-i-wait" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></symbol><symbol id="ac-i-stop" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8.5 8.5l7 7M15.5 8.5l-7 7"/></symbol><symbol id="ac-i-lock" viewBox="0 0 24 24"><path d="M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4"/></symbol></svg>
+<header><h1>{{ title|e }}</h1>{% if refusal %}</header>
+<main><p class="ac-line ac-bad"><svg class="ac-icon" aria-hidden="true"><use href="#ac-i-bad"/></svg><span>{{ refusal|e }}</span></p></main>
+{% else %}<p>You can read the settings here. To change one, you confirm it with your key phone.</p>
+<div class="ac-top"><a class="ac-button" id="ac-console" href="/admin-console#/settings" hidden>Back to settings</a>
+<label class="ac-look">Look <select id="ac-look" autocomplete="off"><option value="">Follow the computer</option><option value="light">Light</option><option value="dark">Dark</option><option value="outdoor">Outdoor</option></select></label></div>
+<nav id="ac-tabs" hidden><button type="button" id="ac-settings">Settings</button><button type="button" id="ac-people">People</button><button type="button" id="ac-again">Read again</button></nav></header>
+<noscript><p class="ac-line ac-bad"><svg class="ac-icon" aria-hidden="true"><use href="#ac-i-bad"/></svg><span>This page needs JavaScript. Switch it on in the browser.</span></p></noscript>
+<div id="ac-say" role="status"></div>
+<main id="ac-main"></main>
+{% endif %}</body></html>

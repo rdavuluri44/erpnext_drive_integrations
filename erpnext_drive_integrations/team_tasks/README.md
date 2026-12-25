@@ -16,7 +16,7 @@ The business system knows about recurring jobs, filings, maintenance and renewal
 | For my information | notices that only inform, newest first, last 30 days, unread marked; a notification and a record about the same thing are one notice, with the notification's subject and the record's `reason`; reading it (`read`) also reads the person's `inform` records about that thing, so the 4-hour notice mail does not follow (P325; this also covers the project manager change notice) | Frappe's Notification Log and the notification service's "inform" records |
 | Dashboards | one tile per dashboard | **examples** until the dashboards exist (P53) |
 
-One thing appears once: an approval the notification service also recorded is one line; a notice about something that waits for my decision is not repeated. A thing the person may no longer open is left out. Parts with no source yet show their heading and example content marked "Example", with fixed made-up figures; an example goes when its source answers.
+One thing appears once: an approval the notification service also recorded is one line; a notice about something that waits for my decision is not repeated. A thing the person may no longer open is left out, with one exception: a worker's notice that HR cancelled their own approved day (P24, reason `day_cancelled`), which only the phone app opens, so it has no `path`. Parts with no source yet show their heading and example content marked "Example", with fixed made-up figures; an example goes when its source answers.
 
 The phone shows the same parts in three tabs: Cockpit (dashboards), Tasks (`mine` and `board`) and Inbox (`items`), so a task is never also a line in the phone's Inbox.
 

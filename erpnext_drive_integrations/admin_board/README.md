@@ -27,12 +27,22 @@ is assisted by AI agents (Claude Code).
   "Thin clients" (`/thin-clients`), P369.
 - `../www/admin-board.html`, `../www/admin_board.py`: the page (`/admin-board`), with no form and no script.
 - `../public/app-logos/admin.svg`: the gear.
+- The admin console (`/admin-console`), read only:
+  - `console.py`: `needs_you` (seven queues, each read on its own) and `job_map`; `jobs.py`: the eight groups, no Frappe.
+  - `console_settings.py`: `settings` and `impact` (what one new value would do; saves nothing); `setting_facts.py`: topic,
+    example and "when it counts" of each setting.
+  - `console_history.py`: `history`, put together from the settings versions, Frappe's change history, the computer changes
+    and the Activity Log. `scope` is all, setting, person or site; `next` is the `cursor` of the next page.
+  - `../www/admin-console.html`, `../www/admin_console.py`, `../public/admin_console/`: the page and its views.
+  - Refusal codes: those of `custom_hr/computer_changes.py`, and `scope_unknown`, `cursor_invalid`.
 
 ## Requirements
 
 - The admin alert inbox (`admin_alerts`) switched on; without it the entry and the page are not offered.
 - For the device totals: the private network's settings and a reachable control server (see
   `private_network/README.md`). When the control server does not answer, the board says so and shows the rest.
+- For the console: the modules `custom_hr` (settings, sites, problems, changes from a computer), `phone_app` (new phones) and,
+  for its link, `thinclient_sessions`. A waiting list that is not set up, or not for this person, is not shown.
 
 ## Configuration
 
@@ -43,12 +53,13 @@ links are the inbox's `cloud_alerts.links`. The board shows the five newest open
 
 `tests/test_admin_board.py`: the counts and rows on plain data, and the real module on a fake site (who is refused
 before anything is read, device totals, a control server that is down, the gear shown to administrators only, and
-that the page has no form or script).
+that the page has no form or script). `tests/test_admin_console_*.py`: each call on a fake site, and the page's scripts in
+Node (skipped without Node).
 
 ## Reuse
 
-Depends on the admin alert inbox and, optionally, on the Devices module. `rules.py` takes plain rows and can be used
-by another app as it is.
+The board depends on the admin alert inbox and, optionally, on the Devices module; the console also on the modules named
+under Requirements. `rules.py` takes plain rows and can be used by another app as it is.
 
 ## Licenses
 

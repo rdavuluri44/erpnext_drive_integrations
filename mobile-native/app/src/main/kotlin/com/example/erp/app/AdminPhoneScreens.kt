@@ -43,6 +43,7 @@ import com.example.erp.core.AdminPhone
 import com.example.erp.core.AdminSetting
 import com.example.erp.core.AdminUser
 import com.example.erp.core.BlockLine
+import com.example.erp.core.ComputerChanges
 import com.example.erp.core.Outcome
 import com.example.erp.core.PeopleStep
 import com.example.erp.core.Presence
@@ -65,13 +66,16 @@ import kotlinx.coroutines.withContext
  * is a signed decision: one fingerprint, a reason, one request ID. After a lost answer the outbox keeps it and tries
  * again (core SignedDecision SD6), but the server takes it only within `decision_signature_seconds`, so the page never
  * promises that it is sent; while the outbox keeps one, its page says so and offers nothing (SD13). No list is kept on
- * the phone; no screenshot in any build (AdminPage).
+ * the phone; no screenshot (AdminPage), but for the list of Site setup in a test build (TestPage).
  */
 
-private typealias Sign = (String, (Boolean, String?) -> Unit) -> Unit
+internal typealias Sign = (String, (Boolean, String?) -> Unit) -> Unit
 
 /** A change ready to sign: [key] finds its request ID, [args] go without it, [says] is the fingerprint question's line. */
 internal class AdminChange(val key: String, val method: String, val label: String, val args: Map<String, String?>, val says: String)
+
+/** The answer of a question already answered (P364: the same request once more; its signature was made with it). */
+private val SIGNED: Sign = { _, done -> done(true, null) }
 
 /**
  * One signed change on its own page: [form] draws the fields and calls its argument with the change (or the reason it
@@ -93,6 +97,15 @@ internal fun ChangePage(
     showId: Boolean = false,
     /** A refusal the caller answers itself (its code and words), leaving this page; false: said here, as usual. */
     onRefused: (code: String?, words: String) -> Boolean = { _, _ -> false },
+    /**
+     * P364: a change the outbox never keeps. While its answer is not clear (core ComputerChanges.lost) the page says these
+     * words and sends the same request again by itself (same ID, same signature, no new question). null: "Try again".
+     */
+    askAgain: String? = null,
+    /** With [askAgain]: its words once [asksItself] is false. */
+    askedOut: String = "",
+    /** With [askAgain]: false once it no longer asks by itself (the time is over); then "Try again" sends the same request. */
+    asksItself: () -> Boolean = { true },
     form: @Composable ColumnScope.(submit: (AdminChange?, String?) -> Unit) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -106,23 +119,24 @@ internal fun ChangePage(
     var partly by remember { mutableStateOf<AdminChange?>(null) }
     var lines by remember { mutableStateOf<List<BlockLine>>(emptyList()) }
     var sentId by remember { mutableStateOf<String?>(null) }
+    var timeOver by remember { mutableStateOf(false) }
     // Said beside a "Partly done" that still stands: a second try the fingerprint did not sign.
     var notSigned by remember { mutableStateOf<String?>(null) }
     val shown = remember { AtomicBoolean(true) }
     DisposableEffect(Unit) { onDispose { shown.set(false); FingerprintQuestion.left(asking) } }
     val back = { if (!(onWay || AdminListIds.sending)) (if (sent) onFresh() else onBack()) }
-    WhenHeldEnds(held, onFresh)
+    WhenHeldEnds(held && !onWay, onFresh) // not while this page sends: the answer is its own
 
-    fun send(change: AdminChange) {
+    fun send(change: AdminChange, question: Sign = sign) {
         if (asking || onWay || AdminListIds.sending) return
         asking = true
-        sign(change.says) { signed, trouble ->
-            if (!shown.get()) return@sign
+        question(change.says) { signed, trouble ->
+            if (!shown.get()) return@question
             asking = false
             if (!signed) {
                 val words = trouble ?: "Not signed. Nothing was sent."
                 if (partly != null) notSigned = words else answer = StatusKind.NONE to words
-                return@sign
+                return@question
             }
             // From this moment, not from the call's own start: nothing beside this page may leave it either.
             AdminListIds.sending = true
@@ -144,6 +158,10 @@ internal fun ChangePage(
                         kept = null
                         done = true
                         answer = StatusKind.WAIT to (keptWords?.invoke() ?: got.sentence)
+                    } else if (askAgain != null && ComputerChanges.lost(got, code)) {
+                        kept = change
+                        timeOver = !asksItself()
+                        answer = StatusKind.WAIT to if (timeOver) askedOut else askAgain
                     } else when (got.outcome) {
                         Outcome.SAVED, Outcome.STORED_DIFFERENTLY -> {
                             AdminListIds.forget(change.key)
@@ -168,7 +186,7 @@ internal fun ChangePage(
                         } else {
                             AdminListIds.forget(change.key)
                             kept = null
-                            val words = refusal(code, got.sentence)
+                            val words = refusal(code, got.said.takeIf { askAgain != null } ?: got.sentence)
                             if (!onRefused(code, words)) {
                                 stale = AdminPhone.stale(code)
                                 answer = StatusKind.BAD to words
@@ -186,7 +204,7 @@ internal fun ChangePage(
     AdminPage(back, title) {
         answer?.let { (kind, words) -> Notice(kind, words) }
         notSigned?.let { Notice(StatusKind.NONE, it) }
-        for (line in lines) Status(if (line.ok) StatusKind.OK else StatusKind.BAD, line.words)
+        for (line in lines) Status(if (line.ok) StatusKind.OK else StatusKind.BAD, line.words, report = true)
         if (showId && done) sentId?.let { SelectionContainer { Text("Request ID: $it", style = MaterialTheme.typography.bodyMedium, color = Look.Muted) } }
         val again = kept
         val rest = partly
@@ -200,7 +218,18 @@ internal fun ChangePage(
             held -> Notice(StatusKind.WAIT, keptWords?.invoke() ?: SignedDecision.KEPT)
             again != null -> {
                 Text("Reason: ${again.args["reason"]}", style = MaterialTheme.typography.bodyLarge, color = Look.Ink)
-                MainButton("Try again", { send(again) })
+                if (askAgain == null) MainButton("Try again", { send(again) })
+                else if (timeOver) SmallAction("Try again", { send(again, SIGNED) })
+                else {
+                    AutoRecover(true) {
+                        if (asksItself()) send(again, SIGNED)
+                        else {
+                            timeOver = true
+                            answer = StatusKind.WAIT to askedOut
+                        }
+                    }
+                    QuietRetry { send(again, SIGNED) }
+                }
             }
             else -> form { change, problem -> if (change == null) answer = StatusKind.WARN to (problem ?: Presence.REASON_SHORT) else send(change) }
         }
@@ -237,15 +266,16 @@ private enum class PeopleFilter(val word: String, val takes: (AdminUser) -> Bool
 
 /** Admin: People (A1). Search a person, give or take a role from the allowed list, switch the account off or on. */
 @Composable
-fun PeopleScreen(server: ServerAdminLists, sign: Sign, onLeave: () -> Unit) {
+fun PeopleScreen(server: ServerAdminLists, sign: Sign, onLeave: () -> Unit, /** SD22: this person's page first. */ open: String? = null) {
     var search by remember { mutableStateOf("") }
-    var asked by remember { mutableStateOf("") }
+    // Searched by the sign-in name, so the person is found however long the list is.
+    var asked by remember { mutableStateOf(open.orEmpty()) }
     var version by remember { mutableIntStateOf(0) }
     val read = rememberListed(version) { server.users(asked) }
-    var opened by remember { mutableStateOf<String?>(null) }
+    var opened by remember { mutableStateOf(open) }
     var step by remember { mutableStateOf<PeopleStep?>(null) }
     var filter by remember { mutableStateOf<PeopleFilter?>(null) }
-    val again: () -> Unit = { version++ }
+    val again: () -> Unit = { if (open != null && asked == open) asked = search; version++ }
     val users = read?.value
     val person = users?.items?.firstOrNull { it.user == opened }
     if (person != null && read.problem == null) {
@@ -254,7 +284,7 @@ fun PeopleScreen(server: ServerAdminLists, sign: Sign, onLeave: () -> Unit) {
             PeopleChange(server, sign, person, chosen, users.assignable, onBack = { step = null }, onFresh = { step = null; opened = null; again() })
             return
         }
-        AdminPage({ opened = null }, person.person) {
+        AdminPage({ opened = null; if (open != null && asked == open) again() }, person.person) {
             val (kind, words) = state(person)
             Status(kind, words)
             Text(line(person), style = MaterialTheme.typography.bodyLarge, color = Look.Ink)
@@ -316,7 +346,7 @@ private fun PeopleChange(server: ServerAdminLists, sign: Sign, person: AdminUser
         // what failed may be tried again (the server answers "nothing to do" for the steps already done).
         result = { fields -> if (block) blocked(fields).let { !it.partly to it.headline(false) } else AdminPhone.peopleResult(step, fields) },
         parts = { fields -> if (block) blocked(fields).lines else emptyList() }, againWhenPartly = block, showId = true,
-        keptWords = { AdminPhone.KEPT },
+        keptWords = SignedDecision::noAnswer,
         refusal = { code, sentence -> (if (block) AdminLists.blockRefusal(code) else AdminPhone.refusal(code)) ?: sentence },
     ) { submit ->
         when (step.kind) {
@@ -347,11 +377,12 @@ private fun PeopleChange(server: ServerAdminLists, sign: Sign, person: AdminUser
 @Composable
 fun AdminSettingsScreen(
     server: ServerAdminLists, sign: Sign, onLeave: () -> Unit, settingsVersion: Int? = null, page: String? = null, title: String = "Settings",
+    /** SD22: this setting first ("page", a line break, "key"). */ open: String? = null,
     more: @Composable ColumnScope.() -> Unit = {},
 ) {
     var version by remember { mutableIntStateOf(0) }
     val read = rememberListed(version) { server.settings() }
-    var opened by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var opened by remember { mutableStateOf(open?.let { it.substringBefore("\n") to it.substringAfter("\n") }) }
     var typed by remember { mutableStateOf("") }
     var filters by remember { mutableStateOf<Set<SettingFilter>>(emptySet()) }
     val again: () -> Unit = { version++ }
@@ -447,6 +478,8 @@ private fun SettingPage(server: ServerAdminLists, sign: Sign, item: AdminSetting
     var refused by remember { mutableStateOf<String?>(null) }
     // Review 7: held by page and key (two pages may share a key).
     val held = heldWhere(setOf(AdminPhone.SETTING_SET)) { it["page"] == item.page && it["key"] == item.key }
+    // Here, not only on the page below: opened while held, that page goes with the hold, and this one still shows the old value.
+    WhenHeldEnds(held && !AdminListIds.sending, onFresh)
     if (item.mayChange && (confirming || held)) {
         SettingConfirm(
             server, sign, item, value, reason, { reason = it }, held, onBack = { if (confirming) confirming = false else onBack() }, onFresh,
@@ -491,20 +524,21 @@ private fun SettingLimits(item: AdminSetting) {
     if (item.default.isNotEmpty()) Text("Default: ${item.default.replace("\n", ", ")}", style = MaterialTheme.typography.bodyMedium, color = Look.Muted)
 }
 
-/** The value now and the one after it, side by side; one above the other for long values and large text. */
 @Composable
-private fun NowAndAfter(item: AdminSetting, value: String) {
-    val now = AdminPhone.valueWords(item)
-    val after = AdminPhone.valueWords(item, value)
+private fun NowAndAfter(item: AdminSetting, value: String) = NowAndAfter(AdminPhone.valueWords(item), AdminPhone.valueWords(item, value))
+
+/** The value now and the one after it, side by side; one above the other for long values, long words and large text. */
+@Composable
+internal fun NowAndAfter(now: String, after: String) {
     val box = @Composable { modifier: Modifier, title: String, words: String, next: Boolean ->
         Surface(modifier, shape = RoundedCornerShape(Look.Control), color = if (next) Look.Soft else Look.Track, border = BorderStroke(Look.LineWidth, if (next) Look.Accent else Look.Line)) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(title, style = MaterialTheme.typography.bodyMedium, color = if (next) Look.Accent else Look.Muted)
-                Text(words, style = MaterialTheme.typography.titleMedium, color = if (next) Look.Accent else Look.Ink)
+                MaterialTheme.typography.titleMedium.let { Text(words, style = it, color = if (next) Look.Accent else Look.Ink, autoSize = WholeWords(it.fontSize.value.toInt(), 15, oneLine = false)) }
             }
         }
     }
-    if (LocalDensity.current.fontScale >= 1.5f || maxOf(now.length, after.length) > 16) {
+    if (LocalDensity.current.fontScale >= 1.5f || maxOf(now.length, after.length) > 16 || "$now $after".split(' ').any { it.length > 9 }) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             box(Modifier.fillMaxWidth(), "Now", now, false)
             box(Modifier.fillMaxWidth(), "After", after, true)
@@ -538,7 +572,7 @@ private fun SettingConfirm(
     ChangePage(
         server, sign, item.label, held, onBack, onFresh, result = { AdminPhone.settingResult(item, value, it, ServerAttendance.nested(it["value"])) },
         refusal = { code, sentence -> AdminPhone.settingRefusal(code, sentence) ?: sentence }, doneLabel = "Back to settings", showId = true, onRefused = onRefused,
-        keptWords = { AdminPhone.KEPT },
+        keptWords = SignedDecision::noAnswer,
     ) { submit ->
         NowAndAfter(item, value)
         if (item.ownerOnly) Notice(StatusKind.WARN, "This is a security setting.")
@@ -561,17 +595,18 @@ private sealed interface SiteOpen {
 
 /** Admin: Site setup (A2). The sites; a new one or a change to one (members and shifts too); the two standard shifts. */
 @Composable
-fun SiteSetupScreen(server: ServerAdminLists, sign: Sign, onLeave: () -> Unit) {
+fun SiteSetupScreen(server: ServerAdminLists, sign: Sign, onLeave: () -> Unit, /** SD22: this site first (its name on the server). */ first: String? = null) {
     var version by remember { mutableIntStateOf(0) }
     val read = rememberListed(version) { server.siteSetup() }
-    var open by remember { mutableStateOf<SiteOpen?>(null) }
+    var open by remember { mutableStateOf<SiteOpen?>(first?.let { SiteOpen.Site(it) }) }
     val again: () -> Unit = { version++ }
     val setup = read?.value
-    val held = heldWhere(setOf(AdminPhone.SAVE_SITE, AdminPhone.CREATE_SHIFTS))
+    // Only the page of the site that waits (a new one: "Set up a new site"), or of the shifts.
+    val held = heldWhere(setOf(if (open == SiteOpen.Shifts) AdminPhone.CREATE_SHIFTS else AdminPhone.SAVE_SITE)) { args -> (open as? SiteOpen.Site)?.let { SignedDecision.site(args) == it.name } ?: true }
     when (val now = open) {
         SiteOpen.Shifts -> {
             var reason by remember { mutableStateOf("") }
-            ChangePage(server, sign, "The two standard shifts", held, { open = null }, { open = null; again() }, result = AdminPhone::siteResult) { submit ->
+            ChangePage(server, sign, "The two standard shifts", held, { open = null }, { open = null; again() }, result = AdminPhone::siteResult, keptWords = SignedDecision::noAnswer) { submit ->
                 Text("Makes the day shift (07:00 to 19:00) and the night shift (19:00 to 07:00) where they are missing. Nothing else changes.", style = MaterialTheme.typography.bodyLarge, color = Look.Ink)
                 Reason(reason) { reason = it }
                 OutlineButton("Make the shifts with your fingerprint", {
@@ -586,7 +621,7 @@ fun SiteSetupScreen(server: ServerAdminLists, sign: Sign, onLeave: () -> Unit) {
         }
         null -> Unit
     }
-    AdminPage(onLeave, "Site setup") {
+    AdminPage(onLeave, "Site setup", test = TestPage.SITE_SETUP) {
         when {
             read == null -> Status(StatusKind.WAIT, "Reading the sites.")
             setup == null -> ActionMessage(if (read.offline) StatusKind.NONE else StatusKind.BAD, read.problem ?: "", "Try again", onAct = again)
@@ -626,7 +661,7 @@ private fun SitePage(server: ServerAdminLists, sign: Sign, name: String?, option
     var role by remember { mutableStateOf("Supervisor") }
     var asset by remember { mutableStateOf("") }
     val words = options.users.associate { it.name to it.words }
-    ChangePage(server, sign, if (name == null) "New site" else form.siteName.ifBlank { "Site" }, held, onBack, onFresh, result = AdminPhone::siteResult) { submit ->
+    ChangePage(server, sign, if (name == null) "New site" else form.siteName.ifBlank { "Site" }, held, onBack, onFresh, result = AdminPhone::siteResult, keptWords = SignedDecision::noAnswer) { submit ->
         Field("Site name", form.siteName, { form = form.copy(siteName = it.take(140)) })
         Picks("Company", options.companies, form.company) { form = form.copy(company = it, project = "") }
         Picks("Project", options.projects.filter { it.company == null || it.company == form.company }, form.project, search = true) { form = form.copy(project = it) }

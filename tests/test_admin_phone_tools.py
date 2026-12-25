@@ -509,9 +509,15 @@ class AdminTools(gates.Site):
         case = sop.split('**The phone says the block is still being carried out')[1].split('- **')[0]
         for words in ('Do not wait for the phone', 'within two minutes of your first fingerprint', 'decision_signature_seconds',
                       'goes with the first signature, so it does not give you more time', 'its send-only token is live again',
-                      'This approval could not be sent in time. Open it again and decide again.": the block was not done. '
-                      'Block the person again.'):
+                      'No answer yet. This must reach the company system within 2 minutes. When there is a connection, open this again',
+                      '"Your change was not made: ..." or "It could not be checked whether this was done: ...": block the person again.',
+                      '"This was done: ...": the block was carried out.',
+                      '"Only a part of this was done: ... Do it again: blocking twice does no harm.": block the person again.',
+                      '"The company system has your change: ... If you are not sure that it worked, do it again: blocking twice does no harm."'):
             self.assertIn(words, case)
+        # P368: what the app no longer says for a block.
+        for words in ('by itself.', 'could not be sent in time', 'Approval sent.'):
+            self.assertNotIn(words, case)
         self.assertIn(admin_tools.UNFINISHED, sop)
         self.assertIn(admin_tools.TOKEN_LEFT, sop)
         self.assertNotIn('leave it to the phone', sop)

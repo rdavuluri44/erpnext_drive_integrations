@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import com.example.erp.core.DayWords
 import com.example.erp.core.Format
 import com.example.erp.core.HrKind
 import com.example.erp.core.HrOutcome
@@ -112,26 +113,25 @@ internal fun AskRequestPage(server: ServerHrPeople, writes: ServerAdminLists, si
         }
         if (kind == HrKind.ATTENDANCE) Text(HrRequests.FIELD_WORKERS, style = MaterialTheme.typography.bodyMedium, color = Look.Muted)
         val from = form.from ?: today
-        Stepper("First day", Format.date(from), "First day earlier", "First day later", { form = form.copy(from = from.minusDays(1)) }, { form = form.copy(from = from.plusDays(1)) })
-        if (kind == HrKind.SHIFT) {
-            SwitchRow("Has a last day", "Off: the shift runs on until it is changed.", form.to != null, { form = form.copy(to = if (it) from else null) })
-        }
-        form.to?.let { to ->
-            Stepper("Last day", Format.date(to), "Last day earlier", "Last day later", { form = form.copy(to = to.minusDays(1)) }, { form = form.copy(to = to.plusDays(1)) })
-        }
-        if (kind != HrKind.SHIFT) {
-            val to = form.to ?: today
+        val past = kind != HrKind.SHIFT
+        val to = form.to
+        // P314: the days worked are in the past (HQ3, HQ4); a shift may start on any day and may have no last day (HQ5).
+        val chips = if (past) DayWords.markChips(today) else DayWords.dueChips(today).take(2)
+        val allowed = { day: LocalDate -> !past || !day.isAfter(today) }
+        val why = HrRequests.NOT_FUTURE.takeIf { past }
+        if (to == null) DayPick("First day", from, today, chips, allowed, why, { form = form.copy(from = it) })
+        else DaysPick(from, to, today, chips, allowed, why, emptyList(), { a, b -> form = form.copy(from = a, to = b) }, "First day" to "Last day")
+        if (!past) {
+            SwitchRow("Has a last day", "Off: the shift runs on until it is changed.", to != null, { form = form.copy(to = if (it) from else null) })
+        } else {
             SwitchRow("Half day", "One of the days is half a day.", form.halfDay, { form = form.copy(halfDay = it, halfDayDate = if (it) from else null) })
-            if (form.halfDay && from != to) {
-                val half = form.halfDayDate ?: from
-                Stepper("The half day", Format.date(half), "Half day earlier", "Half day later", { form = form.copy(halfDayDate = half.minusDays(1)) }, { form = form.copy(halfDayDate = half.plusDays(1)) })
-            }
+            if (form.halfDay && to != null && from != to) HalfDayPick(from, to, form.halfDayDate ?: from, today, { form = form.copy(halfDayDate = it) }, HrRequests.HALF_DAY)
         }
         Text(HrRequests.whoDecides(kind), style = MaterialTheme.typography.bodyMedium, color = Look.Muted)
         HrReason(reason) { reason = it }
         MainButton("Ask with your fingerprint", {
             val args = HrRequests.makeArgs(person.name, form, reason, today)
-            val days = form.to?.let { com.example.erp.core.MyHr.span(from, it) } ?: "from ${Format.date(from)}"
+            val days = form.to?.let { com.example.erp.core.MyHr.span(from, it, HrRequests.halfDayOf(form).takeIf { form.halfDay }) } ?: "from ${Format.date(from)}"
             submit(change(HrRequests.MAKE, kind.words, args, "${kind.ask} for $who: ${form.choice}, $days."), HrRequests.problem(form, reason, today))
         })
     }

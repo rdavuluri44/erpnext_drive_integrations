@@ -33,7 +33,7 @@ function shell(title,body,{back=false}={}){
 }
 function filters(){return `<section class="controls"><div><label for="site">Project / team</label><select id="site">${S.context.sites.map(s=>`<option value="${esc(s.name)}" ${s.name===S.site?'selected':''}>${esc(s.label)}</option>`).join('')}</select></div><div><label for="shift">Shift</label><select id="shift">${(site()?.shifts||[]).map(s=>`<option value="${esc(s.name)}" ${s.name===S.shift?'selected':''}>${esc(s.label)}</option>`).join('')}</select></div></section>`;}
 function bindFilters(){if(!$('#site'))return;$('#site').onchange=()=>{S.site=$('#site').value;S.shift=site()?.shifts[0]?.name;S.selected.clear();render();};$('#shift').onchange=()=>{S.shift=$('#shift').value;S.selected.clear();render();};}
-function badge(state){return `<span class="pill ${['Not recorded','Returned','Draft','Rejected'].includes(state)?'warn':''}">${esc(state)}</span>`;}
+function badge(state){return `<span class="pill ${['Not recorded','Returned','Draft','Rejected','Cancelled'].includes(state)?'warn':''}">${esc(state)}</span>`;}
 async function render(){
  if(!alive)return;
  try{

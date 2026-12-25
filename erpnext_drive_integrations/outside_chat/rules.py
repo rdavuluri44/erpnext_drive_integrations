@@ -216,7 +216,8 @@ TEXT_CHECKS = {'working_days': checked_days, 'sensitive_words': checked_words}
 
 def settings_from(values):
     """Every setting from a stored record (a dict or None); a stored value out of range falls back to the default.
-    Working hours that do not end after they start fall back to the default hours."""
+    Working hours that do not end after they start fall back to the default hours; but a start that was never stored
+    gives way to a saved end, and counts from midnight."""
     out = {}
     for key, spec in SETTING.items():
         try:
@@ -228,6 +229,8 @@ def settings_from(values):
             out[key] = TEXT_CHECKS[key]((values or {}).get(key))
         except ValueError:
             out[key] = spec['default']
+    if out['working_end_hour'] <= out['working_start_hour'] and (values or {}).get('working_start_hour') in (None, ''):
+        out['working_start_hour'] = SETTING['working_start_hour']['low']
     if out['working_end_hour'] <= out['working_start_hour']:
         out['working_start_hour'] = SETTING['working_start_hour']['default']
         out['working_end_hour'] = SETTING['working_end_hour']['default']

@@ -185,7 +185,7 @@ class AdminConsoleScreenTest {
                     }
                 }
                 CompositionLocalProvider(LocalWindowInfo provides window) {
-                    AppFrame(state, { _, done -> done(true, null) }, AlertActions({}, {}, {}, {}, {}, {}), {}, {}, {}, inboxChanged = arrived)
+                    AppFrame(state, { _, done -> done(true, null) }, AlertActions({}, {}, {}, {}, { false }, {}), {}, {}, {}, inboxChanged = arrived)
                 }
             }
         }

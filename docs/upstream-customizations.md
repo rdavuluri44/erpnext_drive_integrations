@@ -1107,6 +1107,37 @@ Made against: v16.60.2 (`2df0425`).
 
 Made against: v16.60.0 (`886ab6a`). See also FRAPPE-5, -7, -8, -18.
 
+### FRAPPE-41 Our calls stand in front of Frappe's two "mark as read" calls of the bell (P325)
+
+- **What:** `override_whitelisted_methods` maps `mark_as_read` and `mark_all_as_read` of
+  `frappe.desk.doctype.notification_log.notification_log` to `notifications/entry_points.py`
+  (`bell_mark_as_read`, `bell_mark_all_as_read`). Each runs Frappe's own function first, then marks the signed-in
+  person's `inform` record of the same notice (same document, same sentence) read, so the 4-hour notice mail does not
+  follow.
+- **How:** hooks only; nothing of Frappe's is patched.
+  An error of ours is rolled back to a savepoint and logged; Frappe's own mark stays.
+- **Relies on:** Frappe 16.60.2 and 16.63.1 (both read): in 16.60.2 the bell calls the server only for "Mark all as
+  read"; opening one notice marks nothing. From 16.63.1 opening one notice calls `mark_as_read`. Both functions exist
+  in both versions and write `read` with `frappe.db.set_value`, so no document event of Notification Log runs; the
+  DocType gives no role write.
+- **Upgrade:** **re-check** the two names and their arguments (`docname`; none). **Silent** if Frappe's bell calls
+  another function: a notice read there would be mailed after 4 hours again.
+- **While a migrate runs ahead of the deploy:** the new hooks may already be in the shared cache, and the old image has
+  neither function. **Check on the test site** that "Mark all as read" still works with the old image serving.
+- **Tests:** `tests/test_notification_service.py` (`NoticeMail`, on a fake of Frappe's two functions).
+
+### FRAPPE-42 The load test's made-up accounts rely on Frappe's user limit, contacts and order of notices (P144)
+
+- **What:** test copy only. The command gets past Frappe's limit of new users an hour (`throttle_user_limit`, default 60)
+  for itself; it saves made-up Employees and Field Sites with `flags.ignore_validate`; it deletes the contact Frappe makes
+  for each new user, by its fields `user`, `Contact Email`, `Contact Phone` and `Dynamic Link`; and it refuses while a
+  `Notification` or `Assignment Rule` is on for what it makes, because Frappe writes their notices after the commit.
+  The procedure uses `bench ready-for-migration` to see that no background job waits or runs.
+- **How:** `erpnext_drive_integrations/custom_hr/load_test.py`.
+- **Upgrade:** **re-check** with a run of 10 accounts on the test site before the next load test
+  ([load test](sop/load-test.md)): the accounts are made, and the clean-up answers `still_open: 0`.
+- **Tests:** `tests/test_load_accounts.py`.
+
 ### ERPNEXT-1 Custom fields on Task, Supplier and Contact
 
 - **What:** `hov_baseline_*` after Task `exp_end_date`; the KYC and vendor
@@ -1172,8 +1203,8 @@ Made against: v16.60.0 (`1b2d7e0`). See also FRAPPE-5, -7, -8.
 ### HRMS-3 Attendance guards and our own attendance
 
 - **What:** `Attendance.validate` lets HRMS leave attendance through and blocks other
-  direct edits; cancelling attendance with evidence is blocked; we create and
-  submit Attendance ourselves; Employee hooks.
+  direct edits; cancelling attendance with evidence is blocked, except by HR's own act on the approved day (P24);
+  we create, submit and cancel Attendance ourselves; Employee hooks.
 - **How:** `custom_hr/guards.py`, `custom_hr/service.py`, `custom_hr/hooks.py`; and
   `custom_hr/attendance_exception.py` (`record_day`, P243): HR's worked day of a rejection's exception, a
   new Attendance (Present or Half Day) inserted and submitted as the signed-in person, behind the owner-only
@@ -1181,6 +1212,8 @@ Made against: v16.60.0 (`1b2d7e0`). See also FRAPPE-5, -7, -8.
 - **Relies on:** Frappe running `validate` at a submit as well as at a save; HRMS making leave attendance with
   `ignore_validate` after the leave application is stored as approved; and HRMS only showing a message, not refusing, for On Leave or a Half Day with a leave
   type and no leave (v16.60.2, `attendance.py` `check_leave_record`), so `guards.leave_day` asks for the approved leave.
+  Also on Frappe loading the stored entry before a save (`get_doc_before_save`, read in `on_update`), by which
+  `FieldAttendanceEntry` keeps earlier verifiers (P325).
 - **The other half of a submitted Half Day (P325, v16.60.2):** `override_whitelisted_methods` puts
   `guards.mark_employee_attendance` in place of the Employee Attendance Tool's `mark_employee_attendance`; it asks our
   two rules, then calls HRMS's own with everything it was sent. An approved Attendance Request is caught at `Attendance`
@@ -1210,6 +1243,20 @@ Made against: v16.60.0 (`1b2d7e0`). See also FRAPPE-5, -7, -8.
   `on_cancel`, `leave_application.py` `cancel_attendance`). **Loud** if HRMS changes such a field itself before the cancel.
   Re-check: approve a request, cancel it and a leave in the Desk
   (also with Cancel All), approve a leave over a holiday that has attendance, and amend a day a request made.
+- **Payroll done (P24 review, v16.60.2):** `hr_writes.not_paid` reads `Salary Slip` with `LOCK IN SHARE MODE` (plain SQL, as our other
+  locked reads: `employee`, `docstatus`, `start_date`, `end_date`). Relies on HRMS's index on `employee, start_date, end_date`
+  (`salary_slip.py`, `on_doctype_update`), so it locks that employee's slips, drafts too, and the gap beside them: a new slip for that
+  employee waits until HR's write ends. HRMS submits a payroll run in one transaction (`payroll_entry.py`,
+  `submit_salary_slips_for_employees`), so HR's write waits for the whole run, up to the database's lock timeout. **Loud** if a column
+  goes; slower and more waiting (**silent**) if the index goes.
+- **HR's cancel of an approved day (P24, v16.60.2):** `attendance_exception.cancel_day` cancels the Attendance and, for half
+  a day, inserts and submits a new Half Day, as the signed-in person, with `flags.field_service` for our guard. Relies on
+  HRMS's HR User and HR Manager holding Create, Submit and Cancel on Attendance (`attendance.json`); on HRMS setting the
+  other half of a Half Day without a leave to Absent (`attendance.py`, `check_leave_record`), which payroll then takes off;
+  on Frappe (v16.63.1) letting a record that is not submittable keep a link to a cancelled one (`document.py`,
+  `get_invalid_links`; `delete_doc.py`, `check_if_doc_is_linked`); and on payroll leaving out a day without attendance
+  (`salary_slip.py`, `get_working_days_details`: Payroll Settings, based on Attendance, unmarked as Absent). Re-check: cancel one
+  approved day as not there and one as half a day, then a trial salary slip. **Loud**, except the payroll settings (**silent**).
 - **Upgrade:** **re-check** a leave approval (a full day and a half day) on test, and (switch on, test site only) a Present and a Half Day
   recorded from the phone on an exception: inserted, submitted, HR's own Attendance rules and our guard
   applied. **Loud** if HRMS changes how leave creates attendance or what an Attendance insert or submit checks.

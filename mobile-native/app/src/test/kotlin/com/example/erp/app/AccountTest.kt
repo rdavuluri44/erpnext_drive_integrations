@@ -262,6 +262,7 @@ class AccountTest {
                     val request = Request(first.split(" ").getOrElse(1) { "" }, head.toString(), String(chars, 0, read))
                     requests += request
                     val (status, body) = answer(request)
+                    if (status < 0) return@use // the whole request was read, and its answer is lost
                     val bytes = body.toByteArray()
                     val extra = refusalHeader?.takeIf { status == 401 }?.let { "$it\r\n" }.orEmpty()
                     client.getOutputStream().apply { write("HTTP/1.1 $status Answer\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n$extra\r\n".toByteArray() + bytes); flush() }
@@ -444,6 +445,32 @@ class AccountTest {
         Unit
     }
 
+    /**
+     * SD24 (P364) over the wire: a computer's change with a lost answer is not kept, not even said to be; sent again under
+     * the same request ID it is the same body with the same signature, over exactly the fields shown.
+     */
+    @Test
+    fun sd20_aComputersChangeIsNeverKeptAndGoesAgainWithItsOneSignature() = Pretend().use { server ->
+        OutboxStoreTest.newStore()
+        val account = signedInAndOpen(server)
+        armedNow()
+        val method = com.example.erp.core.AdminPhone.SETTING_SET
+        val args = mapOf("page" to "app", "key" to "late_after", "value" to "20", "before" to "15", "reason" to "Traffic in the rains", "computer_request" to "abcDEF0123456789_-abcd", "request_id" to callId)
+        server.scripted[method] = ArrayDeque(listOf(503 to "{}", 417 to """{"code": "signature_used"}"""))
+        for (time in 1..2) {
+            val lost = Saver(Tracer(), account.transport).save(callId, "Change a setting", method, args)
+            assertFalse("never kept", lost.kept)
+            assertTrue("nothing waits in the outbox", OutboxStore.of(app).waiting.isEmpty())
+        }
+        assertFalse(OutboxStore.of(app).keepDecision(method, args, callId, "eyJ1Ijoi.MEUCIQ"))
+        val sent = server.requests.filter { it.path.endsWith(method) }
+        assertEquals("no second try of the outbox's kind", 2, sent.size)
+        assertEquals("the same body", 1, sent.map { it.body }.toSet().size)
+        assertEquals("one signature", 1, sent.map { signedHeader(it)!! }.toSet().size)
+        assertEquals(args.keys, org.json.JSONObject(sent[0].body).keys().asSequence().toSet())
+        for ((name, value) in args) assertEquals(name, value, org.json.JSONObject(sent[0].body).getString(name))
+    }
+
     /** SD17 with P311 (SD15): a payment (0 hours) answered `busy` is sent again online, but never kept, not even before the waits. */
     @Test
     fun sd17_aBusyPaymentIsTriedAgainButNeverKept() = Pretend().use { server ->
@@ -620,6 +647,50 @@ class AccountTest {
         assertTrue(box.waiting.isEmpty())
         box.forget()
         Unit
+    }
+
+    /**
+     * SD5, SD17, SD22: the outbox finishes the kept decision during the page's wait and its signature is forgotten; the
+     * page's own next try still goes with the first signature: never unsigned, never with the fingerprint given meanwhile
+     * for another question.
+     */
+    @Test
+    fun sd17_aTryAfterTheOutboxFinishedKeepsItsOwnSignature() {
+        for (method in listOf(com.example.erp.core.OtherApprovals.DECIDE, com.example.erp.core.AdminLists.BLOCK)) Pretend().use { server ->
+            OutboxStoreTest.newStore()
+            val account = signedInAndOpen(server)
+            armedNow()
+            busyPauses.clear()
+            val done = 200 to """{"message": {"code": "done"}}"""
+            server.scripted[method] = ArrayDeque(listOf(409 to """{"code": "busy"}""", done, done, done))
+            server.scripted[com.example.erp.core.Requests.STATUS] = ArrayDeque(listOf(200 to """{"message": {"received": false, "state": "not_received", "keep_days": 90}}"""))
+            val box = OutboxStore.of(app).also { it.phoneClock = { com.example.erp.core.ClockMark(START_MS, 50_000, 3) } } // a phone that knows its starts
+            onBusyPause = {
+                box.flush(account.transportFor(account.signInNumber), account.readerFor(account.signInNumber), Tracer(), now = { START_MS }, pause = {})
+                assertTrue("finished by the outbox: ${box.told}", box.waiting.isEmpty())
+                assertNull("and its signature forgotten", DECISIONS.made(callId))
+                armedNow() // the person's next question
+            }
+            fun args(id: String) = mapOf("name" to "PE-1", "user" to "w@example.com", "reason" to "x", "request_id" to id)
+            val result = try {
+                Saver(Tracer(), account.transport).save(callId, "Decide", method, args(callId))
+            } finally {
+                onBusyPause = {}
+            }
+            assertEquals(method, com.example.erp.core.Outcome.SAVED, result.outcome)
+            val sent = server.requests.filter { it.path.endsWith(method) }.map(::signedHeader)
+            assertEquals("$method: the page, the outbox, the page", 3, sent.size)
+            assertNotNull(method, sent[0])
+            assertEquals("$method: one signature", setOf(sent[0]), sent.toSet())
+            // The next question's fingerprint is still there for its own decision.
+            val next = "req_" + "9".repeat(16)
+            Saver(Tracer(), account.transport).save(next, "Decide", method, args(next))
+            val header = signedHeader(server.requests.last { it.path.endsWith(method) })!!
+            assertEquals(next, org.json.JSONObject(String(java.util.Base64.getUrlDecoder().decode(header.substringBeforeLast('.')))).getString("request_id"))
+            box.forget()
+            DECISIONS.forget()
+            OutboxStoreTest.newStore()
+        }
     }
 
     /** Opus b137 (1): `busy`, then `signature_used` on the retry: SD9's status check runs; not done: kept, never "Do it again". */
@@ -1085,6 +1156,81 @@ class AccountTest {
         assertEquals(signedHeader(server.requests.last { it.path.endsWith(method) }), box.decisionHeader(other))
         box.forget()
         Unit
+    }
+
+    /** SD21, SD22: an admin change without an answer, through the real connection: its words, its name, and whether it left the phone. */
+    @Test
+    fun sd22_anAdminChangeKnowsWhetherItLeftThePhone() {
+        val method = com.example.erp.core.AdminLists.BLOCK
+        val words = "No answer yet. This must reach the company system within 2 minutes. When there is a connection, open this again and look before you do it again."
+        fun block(account: Account, id: String) = Saver(Tracer(), account.transport).save(id, "Block this person now", method, mapOf("user" to "w@example.com", "reason" to "x", "request_id" to id))
+        OutboxStoreTest.newStore()
+        val server = Pretend()
+        val account = signedInAndOpen(server)
+        val box = OutboxStore.of(app)
+        try {
+            server.scripted[method] = ArrayDeque(listOf(503 to "{}"))
+            armedNow()
+            val busy = "req_" + "a".repeat(16)
+            assertEquals(words, block(account, busy).sentence)
+            val first = box.keptDecision(busy)!!
+            assertEquals("Approve PE-1", first.about)
+            assertFalse("an answer came: it had left", first.unsent)
+            // The server is gone: the connection is refused, so nothing leaves.
+            server.close()
+            armedNow()
+            val never = "req_" + "b".repeat(16)
+            assertEquals(words, block(account, never).sentence)
+            assertTrue(box.keptDecision(never)!!.unsent)
+        } finally {
+            server.close()
+            box.forget()
+        }
+    }
+
+    /**
+     * SD22 (security review B1): a change kept as "never left the phone", then sent from its own page under the same ID:
+     * its answer lost, answered, or the app stopped in the middle. Its time over without a connection, it is asked about
+     * later and never called "not made".
+     */
+    @Test
+    fun sd22_aPagesSendWhoseAnswerIsLost_isNeverCalledNotMade() = pageSendCountsAsLeft("lost")
+
+    @Test
+    fun sd22_aPagesSendThatWasAnswered_isNeverCalledNotMade() = pageSendCountsAsLeft("answered")
+
+    @Test
+    fun sd22_aPagesSendStoppedHalfway_isNeverCalledNotMade() = pageSendCountsAsLeft("stopped")
+
+    private fun pageSendCountsAsLeft(how: String) {
+        val method = com.example.erp.core.AdminLists.BLOCK
+        Pretend().use { server ->
+            OutboxStoreTest.newStore()
+            val account = signedInAndOpen(server)
+            var clock = com.example.erp.core.ClockMark(START_MS, 50_000, 3)
+            fun box() = OutboxStore.of(app).also { it.user = { "a@example.com" }; it.phoneClock = { clock } }
+            val id = "req_" + how.padEnd(16, '0')
+            val args = mapOf("user" to "w@example.com", "reason" to "x", "request_id" to id)
+            assertTrue(how, box().keepDecision(method, args, id, "kept.signature", mark = clock, unsent = true))
+            val gate = java.util.concurrent.CountDownLatch(1)
+            if (how == "lost") server.scripted[method] = ArrayDeque(listOf(-1 to ""))
+            if (how == "stopped") server.gate = method to gate
+            val send = thread { account.transport.call(method, args, id) }
+            if (how == "stopped") {
+                while (server.gateWaits.get() == 0 && send.isAlive) Thread.sleep(10)
+                OutboxStoreTest.newStore() // the process ends here: only what the safe holds is left
+            } else send.join()
+            assertEquals("$how: the server had it", "kept.signature", signedHeader(server.requests.first { it.path.endsWith(method) }))
+            clock = clock.copy(wallMs = clock.wallMs + 120_000, sinceBootMs = clock.sinceBootMs + 120_000)
+            val offline = com.example.erp.core.Transport { _, _, _ -> Reply.NoConnection("no signal") }
+            box().flush(offline, offline, Tracer(), now = { clock.wallMs }, pause = {})
+            assertEquals(how, emptyList<String>(), box().told.map { it.sentence })
+            assertEquals(how, listOf(id), box().waiting.map { it.id })
+            gate.countDown()
+            send.join()
+            box().forget()
+            OutboxStoreTest.newStore()
+        }
     }
 
     /** S10: a decision with no fingerprint given goes unsigned and is never kept (the server says why). */
@@ -2034,6 +2180,7 @@ class AccountTest {
         app.getSharedPreferences("alerts", Context.MODE_PRIVATE).edit().putStringSet("deciding", setOf("mark-1")).commit()
         app.getSharedPreferences("display", Context.MODE_PRIVATE).edit().putBoolean("outdoor-forced", true).putString(TEXT_SIZE_KEY, TextSize.LARGER.name).commit()
         BatteryAsk(app).apply { ask { true }; card(true) }
+        AlertAsk(app).button {}
         SettingsInUse.now = AppSettings.DEFAULTS.with(AppSettings.REMIND_HOURS, 9)!!
         val leave = StandInDraft.requestId
         val task = StandInTaskDraft.requestId
@@ -2069,7 +2216,7 @@ class AccountTest {
         assertNotEquals("the next task action is a new request", taskAction, TaskIds.of("TASK-1|3|start"))
         assertEquals("the settings in use", AppSettings.DEFAULTS.remindHours, SettingsInUse.now.remindHours)
         assertFalse(account.waiting)
-        assertEquals("the phone's own Outdoor switch, text size (P317) and battery questions (P334) stay", mapOf("outdoor-forced" to true, TEXT_SIZE_KEY to "LARGER", BatteryAsk.ASKED to true, BatteryAsk.CARD_DONE to true), plain("display"))
+        assertEquals("the phone's own Outdoor switch, text size (P317), battery questions (P334) and alerts questions (P382) stay", mapOf("outdoor-forced" to true, TEXT_SIZE_KEY to "LARGER", BatteryAsk.ASKED to true, BatteryAsk.CARD_DONE to true, AlertAsk.PAGE_DONE to true, AlertAsk.BUTTON_ASKED to true), plain("display"))
         assertEquals(Welcome.NeedsSignIn(Account.SIGNED_OUT), screen(KeyState.NONE, false, account))
 
         tellServer()
@@ -2541,6 +2688,7 @@ class AccountTest {
     fun alertsARegistrationOnItsWayDuringSignOutReachesTheServerBeforeTheRemovalNeverAfter() = Pretend().use { server ->
         val account = signedInAndOpen(server)
         val held = java.util.concurrent.CountDownLatch(1)
+        server.gateS = 30 // a slow computer: the held registration never goes by itself
         server.gate = SignIn.REGISTER_PHONE to held
         val first = thread { account.alertsAt("delivery-address-1") }
         until("the registration reached the server") { SignIn.REGISTER_PHONE in server.asked }
@@ -5658,6 +5806,29 @@ class AccountTest {
             assertEquals("nothing else of the person stays", nothing, storedRaw())
             tellServer()
             assertTrue("the session ends after the reports went", server.asked.indexOf(SignIn.REVOKE) > server.asked.lastIndexOf(PhoneReports.METHOD))
+        }
+    }
+
+    /** P388: a red error sentence sends a report by itself under a push's own consent: the notice read, no wipe due. */
+    @Test
+    fun p388_anErrorSentenceIsReportedOnlyAfterTheOkAndNeverWhileAWipeIsDue() = Pretend().use { server ->
+        val account = signedInAndOpen(server)
+        until("A is in") { account.door is Door.In }
+        reportThreadDone()
+        withReports(0, read = false) {
+            oneAccount.set(null, account)
+            Account.reportsContact = CONTACT
+            fun sentAfter(sentence: String): Int {
+                PhoneReports.onError(app, sentence, "1.0.0-test") { true }
+                until("its report ends") { org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle(); Thread.getAllStackTraces().keys.none { it.name == "phone-report" } }
+                return sentReports(server).size
+            }
+            assertEquals("the notice is not read", 0, sentAfter("One."))
+            noticeRead()
+            Account.noteStuck = true
+            assertEquals("a wipe is due", 0, sentAfter("One."))
+            Account.noteStuck = false
+            assertEquals(1, sentAfter("One."))
         }
     }
 

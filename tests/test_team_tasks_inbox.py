@@ -232,6 +232,15 @@ class Grouping(unittest.TestCase):
                                                  'at': stamp(1)}])
         self.assertEqual(read_log, [], 'read in the business system: the record about it does not come back')
 
+    def test_a_records_word_goes_to_its_own_notification_only(self):
+        # P24: an earlier notification about the same entry ("Attendance approved") must not open as the cancelled day.
+        entry = {'doctype': 'Field Attendance Entry', 'docname': 'F-1', 'read': 0, 'at': stamp(1)}
+        found = inbox_rules.notices(
+            logs=[dict(entry, name='N1', subject='Attendance approved'), dict(entry, name='N2', subject='HR cancelled it')],
+            records=[{'record': 'R1', 'doctype': 'Field Attendance Entry', 'name': 'F-1', 'reason': 'day_cancelled',
+                      'subject': 'HR cancelled it', 'at': stamp(1)}])
+        self.assertEqual({n['key']: n['reason'] for n in found}, {'log/N1': None, 'log/N2': 'day_cancelled'})
+
     def test_the_dashboards_are_the_sites_own_names_or_neutral_defaults(self):
         self.assertEqual(inbox_rules.dashboard_names([' One ', {'name': 'Two'}, 'One', '', 5]), ['One', 'Two'])
         self.assertEqual(inbox_rules.dashboard_names(None), list(inbox_rules.DEFAULT_DASHBOARDS))

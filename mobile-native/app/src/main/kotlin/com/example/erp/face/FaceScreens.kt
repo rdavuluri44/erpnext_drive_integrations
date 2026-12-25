@@ -78,8 +78,11 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.erp.app.Look
 import com.example.erp.app.TopBar
 import com.example.erp.app.buzzNo
+import com.example.erp.app.color
+import com.example.erp.core.CameraLook
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.JSONObject
 
@@ -89,17 +92,14 @@ import org.json.JSONObject
  * that shows them; the camera, its provider and the light belong to one capture ([CameraHold]).
  */
 
-internal val GREEN = Color(0xFF1B5E20)
-internal val RED = Color(0xFFB71C1C)
-
 /** The camera is not allowed: said, with the way to the phone's settings and the way back. */
 @Composable
 private fun NoCamera(onClose: () -> Unit) {
     val context = LocalContext.current
     BackHandler { onClose() }
-    Column(Modifier.fillMaxSize().background(Color.White).padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Text("The camera is not allowed", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = Color.Black)
-        Text("The face check needs the camera. Allow the camera for this app in the phone's settings, then come back.", fontSize = 17.sp, color = Color.Black)
+    Column(Modifier.fillMaxSize().background(Look.Ground).padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Text("The camera is not allowed", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = Look.Ink)
+        Text("The face check needs the camera. Allow the camera for this app in the phone's settings, then come back.", fontSize = 17.sp, color = Look.Ink)
         Button(onClick = {
             context.startActivity(
                 android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", context.packageName, null))
@@ -199,7 +199,8 @@ fun FaceCapture(
         kotlinx.coroutines.delay(if (ok == true && !reduced) 1300 else 300) // the tick draws itself first
         showCard = true
     }
-    Box(Modifier.fillMaxSize().background(if (glow) Color.White else if (dark) Color(0xFF0E1512) else Color(0xFFF4F7F5))) {
+    // The capture's own pairs follow the camera, not the look (core CameraLook, held to 10:1 in LookTest).
+    Box(Modifier.fillMaxSize().background(if (glow) Look.ScreenLight else if (dark) CameraLook.DARK_GROUND.color else CameraLook.LIGHT_GROUND.color)) {
         Box(Modifier.fillMaxSize().padding(bottom = 190.dp)) {
             FaceGuide(guide, front, if (ui.result == null) null else ok, dark, reduced) {
                 AndroidView(
@@ -213,29 +214,30 @@ fun FaceCapture(
                 )
             }
         }
-        val ink = if (dark) Color.White else Color.Black
-        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(if (dark) Color(0xE60E1512) else Color.White).padding(20.dp)) {
+        val ink = if (dark) CameraLook.INK_ON_DARK.color else CameraLook.INK_ON_LIGHT.color
+        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(if (dark) CameraLook.DARK_GROUND.color.copy(alpha = 0.9f) else CameraLook.LIGHT_PANEL.color).padding(20.dp)) {
             Text(if (card != null && ui.result != null) outcomeText ?: "Checking" else ui.text, color = ink, fontSize = 26.sp, fontWeight = FontWeight.Bold)
             Text(
                 stepLine(ui.step, ui.steps, if (s.register) "Registration of ${s.label}" else "Attendance check · ${s.tag}") +
                     if (lit) lightNote(s.light) else "",
-                color = if (dark) Color(0xFFDDDDDD) else Color.DarkGray, fontSize = 16.sp,
+                color = if (dark) CameraLook.MUTED_ON_DARK.color else CameraLook.MUTED_ON_LIGHT.color, fontSize = 16.sp,
             )
             below?.invoke(ink)
             Spacer(Modifier.height(12.dp))
-            OutlinedButton(onClick = onClose, modifier = Modifier.fillMaxWidth().height(56.dp)) {
+            // Its edge in the panel's ink: the look's line (black in Outdoor) vanished on the dark panel.
+            OutlinedButton(onClick = onClose, modifier = Modifier.fillMaxWidth().height(56.dp), border = androidx.compose.foundation.BorderStroke(Look.LineWidth, ink)) {
                 Text("Cancel", color = ink, fontSize = 18.sp)
             }
         }
         ui.result?.takeIf { showCard }?.let { r ->
             Column(
-                Modifier.fillMaxSize().background(Color.White).verticalScroll(rememberScrollState()).padding(24.dp),
+                Modifier.fillMaxSize().background(Look.Ground).verticalScroll(rememberScrollState()).padding(24.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 if (card != null) card(r) else {
-                    Text(if (r.ok) "✓" else "✗", fontSize = 64.sp, color = if (r.ok) GREEN else RED)
-                    Text(r.title, fontSize = 28.sp, fontWeight = FontWeight.Bold, color = if (r.ok) GREEN else RED)
-                    for (line in r.lines) Text(line, fontSize = 17.sp, color = Color.Black)
+                    Text(if (r.ok) "✓" else "✗", fontSize = 64.sp, color = if (r.ok) Look.Ok else Look.Bad)
+                    Text(r.title, fontSize = 28.sp, fontWeight = FontWeight.Bold, color = if (r.ok) Look.Ok else Look.Bad)
+                    for (line in r.lines) Text(line, fontSize = 17.sp, color = Look.Ink)
                     r.failedFace?.let { face -> failed(face) }
                     Button(onClick = onAgain, modifier = Modifier.fillMaxWidth().height(56.dp)) { Text("Again", fontSize = 18.sp) }
                     OutlinedButton(onClick = onClose, modifier = Modifier.fillMaxWidth().height(56.dp)) { Text("Done", fontSize = 18.sp) }

@@ -596,8 +596,7 @@ class TasksScreensTest {
         tap("Back to the list")
         tap("File the monthly safety report")
         tap("Move the due date")
-        tap("1 day later")
-        tap("1 day later")
+        compose.pickDays(now.toLocalDate(), java.time.LocalDate.of(2026, 12, 2))
         type("Reason (needed)", "The auditor comes later")
         tap("Move the due date with your fingerprint")
         assertEquals(listOf("Give to Worker A: Check the fire extinguishers", "Move the due date to 02-Dec-26: File the monthly safety report"), signed)
@@ -770,9 +769,13 @@ class TasksScreensTest {
         show()
         tap("New task")
         absent("No due date")
-        repeat(8) { tap("1 day earlier") }
-        shown("30-Nov-26")
-        absent("29-Nov-26")
+        // P314: a day before today cannot be tapped in the calendar; "Today" is the earliest.
+        val today = now.toLocalDate()
+        compose.openCalendar()
+        compose.assertBlocked(today.minusDays(1), today, today)
+        compose.closeCalendar()
+        tap(com.example.erp.core.DayWords.TODAY)
+        shown(com.example.erp.core.DayWords.dayLine(today, today))
     }
 
     /** The buttons are the server's `can` list, even where the app's own rules would offer more (#169 `can`). */
@@ -883,8 +886,8 @@ class TasksScreensTest {
         direct(draft)
         tap("New task")
         type("What is to be done (needed)", "Sweep the store room")
-        repeat(8) { tap("1 day earlier") }
-        shown("30-Nov-26")
+        tap(com.example.erp.core.DayWords.TODAY)
+        shown(com.example.erp.core.DayWords.dayLine(now.toLocalDate(), now.toLocalDate()))
         tap("Add with your fingerprint")
         shown("No answer came back")
         shownNow = now.plusDays(1).withHour(0).withMinute(5)

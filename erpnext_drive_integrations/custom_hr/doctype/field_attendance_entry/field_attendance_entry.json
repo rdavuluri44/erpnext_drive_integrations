@@ -248,7 +248,7 @@
       "fieldtype": "Select",
       "default": "Draft",
       "reqd": 1,
-      "options": "Draft\nSubmitted\nReturned\nApproved\nPending Verification\nVerified\nRejected"
+      "options": "Draft\nSubmitted\nReturned\nApproved\nPending Verification\nVerified\nRejected\nCancelled"
     },
     {
       "fieldname": "work_mode",

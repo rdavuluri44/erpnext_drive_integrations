@@ -501,6 +501,7 @@ METHOD_KINDS = {
     'custom_hr.api.hr_confirm': 'attendance',
     'custom_hr.api.attendance_exception_review': 'attendance',
     'custom_hr.api.attendance_exception_record_day': 'attendance',
+    'custom_hr.api.attendance_day_cancel': 'attendance',
     'custom_hr.api.hr_attendance_mark': 'attendance',
     'custom_hr.api.hr_attendance_correct': 'attendance',
     # team marks: a supervisor's marks of their team, verified; the face queue of those marks

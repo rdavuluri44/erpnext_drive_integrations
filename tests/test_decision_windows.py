@@ -14,6 +14,7 @@ import re
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -34,10 +35,9 @@ def _dotted(node):
     return None
 
 
-def signed_methods():
-    """Every whitelisted function of the app that reaches a verify, approve or pay guard (or the signed-decision check
-    itself), followed through the calls and references between the app's own modules. Over-counting is safe: a call
-    found here needs a kind in the table."""
+def _signing():
+    """The app's functions, what each refers to, those that ask for a signed decision themselves (whether they name a
+    document: `presence.decides`, or a guard given more than the action), and all that reach one."""
     functions, imports = {}, {}
     for path in APP.rglob('*.py'):
         if re.search(r'(^test_|_tests?$)', path.stem):  # the app's own test modules
@@ -70,12 +70,14 @@ def signed_methods():
         full = (known[head] + ('.' + rest if rest else '')) if head in known else module + '.' + name
         return full if full in functions else None
 
-    signing, edges = set(), {}
+    signing, edges, asks = set(), {}, {}
     for full, (module, node) in functions.items():
-        out = set()
+        out, named = set(), False
         for inner in ast.walk(node):
             if isinstance(inner, ast.Call):
                 called = (_dotted(inner.func) or '').rsplit('.', 1)[-1]
+                given = len(inner.args) + sum(k.arg not in ('check_in', 'by_statement') for k in inner.keywords)
+                named = named or called == 'decides' or (called == 'guard' and given > 1)
                 if called == 'guard' and inner.args:
                     words = {getattr(x, 'value', None) for x in ast.walk(inner.args[0]) if isinstance(x, ast.Constant)}
                     words |= {x.attr for x in ast.walk(inner.args[0]) if isinstance(x, ast.Attribute)}
@@ -88,6 +90,8 @@ def signed_methods():
                 if target and target != full:
                     out.add(target)
         edges[full] = out
+        if full in signing:
+            asks[full] = named
     grown = True
     while grown:
         grown = False
@@ -95,9 +99,58 @@ def signed_methods():
             if full not in signing and out & signing:
                 signing.add(full)
                 grown = True
+    return functions, edges, asks, signing
+
+
+def signed_methods():
+    """Every whitelisted function of the app that reaches a verify, approve or pay guard (or the signed-decision check
+    itself), followed through the calls and references between the app's own modules. Over-counting is safe: a call
+    found here needs a kind in the table."""
+    functions, _edges, _asks, signing = _signing()
     whitelisted = {full for full in signing
                    if any('whitelist' in ast.unparse(d) for d in functions[full][1].decorator_list)}
     return {full[len(r.PACKAGE):] for full in whitelisted}
+
+
+def refused_late():
+    """The signed calls the server refuses `decision_too_old` once `decision_signature_seconds` passed: the first guard
+    on their way names no document (`presence.stale_check`)."""
+    _functions, edges, asks, _all = _signing()
+    found = set()
+    for method in signed_methods():
+        level, seen = {r.PACKAGE + method}, set()
+        while level and not level & set(asks):
+            seen |= level
+            level = set().union(*(edges[each] for each in level)) - seen
+        if not any(asks[each] for each in level & set(asks)):
+            found.add(method)
+    return found
+
+
+def listed_late():
+    """API.md's "No late resend" list."""
+    api = (APP / 'custom_hr/API.md').read_text(encoding='utf-8')
+    return set(re.findall(r'`([a-z_]+(?:\.[a-z_]+)+)`', api.split('\nNo late resend', 1)[1].split('; and bulk pay', 1)[0]))
+
+
+class RefusedLate(unittest.TestCase):
+    def test_api_md_lists_every_call_that_is_refused_late(self):
+        # The site walk's close and a drawn zone carry their own signature, never a signed decision's header (API.md).
+        own = {'custom_hr.site_boundary_service.close', 'custom_hr.site_zones.propose_drawn'}
+        methods = phone_calls('val METHODS: Set<String> = ')
+        self.assertFalse(methods & {r.PACKAGE + each for each in own}, 'the phone signs no decision for these')
+        found = refused_late() - own
+        self.assertGreater(len(found), 20, 'the search finds the calls')
+        self.assertEqual(sorted(found), sorted(listed_late()))
+
+    def test_the_phone_has_the_same_list(self):
+        """The phone promises "it will send by itself" only for a call the server takes late (core SignedDecision SD20)."""
+        server = {r.PACKAGE + method for method in listed_late()}
+        no_late = phone_calls('val NO_LATE: Set<String> = ')
+        self.assertGreater(len(no_late), 10)
+        # Every name must resolve to a call (`phone_calls`), so none can drop out of this comparison unseen.
+        self.assertEqual(sorted(no_late | (phone_calls('private val NOT_RESENT = ') & server)),
+                         sorted(server & phone_calls('val METHODS: Set<String> = ')))
 
 
 class EveryCallHasAKind(unittest.TestCase):
@@ -348,26 +401,45 @@ def kotlin_strings():
     return raw, resolve
 
 
+def phone_calls(head):
+    """The full names of the calls in core SignedDecision's set that starts with `head`. A name that does not resolve to
+    one of the server's calls is an error here, never left out."""
+    source = (NATIVE / 'core/src/main/kotlin/com/example/erp/core/SignedDecision.kt').read_text(encoding='utf-8')
+    body = source[source.index(head + 'setOf(') + len(head + 'setOf('):]
+    body = body[:body.index('\n\n')]
+    listed, extra = body.split(') + ', 1) if ') + ' in body else (body[:body.rindex(')')], '')
+    _raw, resolve = kotlin_strings()
+    items = [x.strip() for x in re.sub(r'//[^\n]*', '', listed).replace('\n', ' ').split(',') if x.strip()]
+    items += [x.strip() for x in extra.split('+') if x.strip()]
+    calls = set()
+    for item in items:
+        if item.startswith('HR + '):
+            got = 'erpnext_drive_integrations.custom_hr.api.' + item.split('"')[1]
+        else:
+            got = resolve(item if '.' in item else 'SignedDecision.' + item)
+        got = got if isinstance(got, set) else {got}
+        unknown = sorted(each for each in got if each.removeprefix(r.PACKAGE) not in r.METHOD_KINDS)
+        if unknown:
+            raise AssertionError(f'{item} is not a signed call of the server: {unknown}')
+        calls |= got
+    return calls
+
+
 class ThePhoneKnowsTheSameCalls(unittest.TestCase):
     def test_every_call_the_phone_signs_has_a_kind_on_the_server(self):
         # P311: a renamed call would fall to the fewest hours on the phone without anyone noticing; fail here instead.
-        source = (NATIVE / 'core/src/main/kotlin/com/example/erp/core/SignedDecision.kt').read_text(encoding='utf-8')
-        body = source[source.index('val METHODS: Set<String> = setOf('):]
-        body = body[len('val METHODS: Set<String> = setOf('):body.index('\n\n')]
-        listed, extra = body.split(') + ', 1) if ') + ' in body else (body, '')
-        raw, resolve = kotlin_strings()
-        items = [x.strip() for x in re.sub(r'//[^\n]*', '', listed).replace('\n', ' ').split(',') if x.strip()]
-        items += [x.strip() for x in extra.split('+') if x.strip()]
-        phone = set()
-        for item in items:
-            if item.startswith('HR + '):
-                phone.add('erpnext_drive_integrations.custom_hr.api.' + item.split('"')[1])
-                continue
-            got = resolve(item if '.' in item else 'SignedDecision.' + item)
-            phone |= got if isinstance(got, set) else {got}
-        self.assertGreater(len(phone), 40)
-        server = {r.PACKAGE + m for m in r.METHOD_KINDS}
-        self.assertEqual(sorted(phone - server), [], 'a call the phone signs that the server has no kind for')
+        self.assertGreater(len(phone_calls('val METHODS: Set<String> = ')), 40)
+
+    def test_a_name_that_does_not_resolve_is_an_error(self):
+        source = (NATIVE / 'core/src/main/kotlin/com/example/erp/core/SignedDecision.kt')
+        text = source.read_text(encoding='utf-8')
+        for wrong in ('AdminLists.NO_SUCH_CALL', 'AdminLists.BLOCK_WARNING'):  # unknown; a text that is no call
+            changed = text.replace('AdminLists.LIFT, AdminLists.BLOCK,', f'AdminLists.LIFT, {wrong},', 1)
+            self.assertNotEqual(changed, text)
+            read = Path.read_text
+            with self.subTest(wrong), self.assertRaises((KeyError, AssertionError)), mock.patch.object(
+                    Path, 'read_text', lambda path, *a, **k: changed if path == source else read(path, *a, **k)):
+                phone_calls('val METHODS: Set<String> = ')
 
 
 class TheStartAnswer(unittest.TestCase):

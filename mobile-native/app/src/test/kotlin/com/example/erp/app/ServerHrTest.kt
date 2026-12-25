@@ -11,6 +11,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -18,6 +19,8 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
@@ -156,6 +159,23 @@ class ServerHrTest {
         waitFor(label)
         reach(compose.onNode(hasText(label) and hasClickAction())).performClick()
     }
+    /**
+     * P314: a month chip. The row scrolls sideways and makes only the chips in view; the chip is brought into the row,
+     * then chosen through its own click action (the row may sit above or below the part of the page in view).
+     */
+    private fun month(label: String) {
+        val chip = hasText(label) and hasClickAction()
+        compose.waitUntil(WAIT_MS) { compose.onAllNodes(hasScrollToIndexAction()).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(chip)
+        compose.onNode(chip).performSemanticsAction(SemanticsActions.OnClick)
+    }
+    /** P314: scrolls the month chips to their very end: the last chip is [oldest], and nothing [older] is offered. */
+    private fun oldestMonth(oldest: String, older: String) {
+        compose.onNode(hasScrollToIndexAction()).performSemanticsAction(SemanticsActions.ScrollBy) { it(100_000f, 0f) }
+        compose.waitForIdle()
+        compose.onNode(hasText(oldest) and hasClickAction()).assertExists()
+        assertEquals(0, compose.onAllNodes(hasText(older) and hasClickAction()).fetchSemanticsNodes().size)
+    }
     private fun shown(text: String) {
         waitFor(text)
         reach(compose.onNodeWithText(text, substring = true)).assertIsDisplayed()
@@ -188,12 +208,13 @@ class ServerHrTest {
         shown("Christmas")
         absent("Past")
         checkLayout("$name / HR home")
-        tap("Earlier month")
+        month("Nov")
         shown("November 2026")
         shown("Approved: 1")
         shown("In 08:55, out 18:02.")
-        absent("Earlier month")
-        tap("Later month")
+        // P314: month chips; only the months that exist are offered.
+        oldestMonth("Nov", "Oct")
+        month("Dec")
         shown("December 2026")
 
         tap("Payslips")
@@ -260,6 +281,22 @@ class ServerHrTest {
         assertEquals(false, secure())
     }
 
+    /** P388 (the owner's review of #562): a report the app takes by itself has no picture of the two pay pages; HR's others may be in one. */
+    @Test
+    fun p388_thePayPagesAreInNoPictureTakenByItself() {
+        show()
+        for ((page, words) in listOf("Payslips" to "Net pay hidden", "Pay and bank details" to "•••• 7890")) {
+            shown("4.5 days left of 12 days.")
+            assertEquals(0, PhoneReports.payShown.get())
+            tap(page)
+            shown(words)
+            assertEquals(page, 1, PhoneReports.payShown.get())
+            back()
+        }
+        shown("4.5 days left of 12 days.")
+        assertEquals(0, PhoneReports.payShown.get())
+    }
+
     @Test
     fun aWindowSecureBeforeStaysSecureAfterThePayPages() {
         show()
@@ -293,17 +330,37 @@ class ServerHrTest {
         """{"name": "FAE-$it", "site": "Site A", "shift": "Day", "attendance_date": "$day", "state": "Approved", "check_in_time": "$day 09:00:00", "check_out_time": null}"""
     }
 
+    /** P24: a day HR cancelled, in the month view: not counted, or now a Half Day; from an older server only that HR changed it. */
+    @Test
+    fun aCancelledDaySaysWhatItIsNow() {
+        fun day(n: Int, more: String) = """{"name": "FAE-$n", "site": "Site A", "shift": "Day", "attendance_date": "2026-12-0$n", "state": "Cancelled", "check_in_time": "2026-12-0$n 09:00:00"$more}"""
+        replies[ServerAttendance.MY_ATTENDANCE] = ok("value" to "[${day(2, ", \"half_day\": true")}, ${day(1, ", \"half_day\": false")}]")
+        show()
+        shown("HR changed this day to a Half Day. If this is wrong, tell HR.")
+        shown("HR cancelled this approved day. It is not counted. If this is wrong, tell HR.")
+        absent(com.example.erp.core.ApprovedDays.WORKER_LINE)
+    }
+
+    @Test
+    fun aCancelledDayFromAnOlderServerIsNotGuessed() {
+        replies[ServerAttendance.MY_ATTENDANCE] = ok("value" to """[{"name": "FAE-1", "site": "Site A", "shift": "Day", "attendance_date": "2026-12-01", "state": "Cancelled"}]""")
+        show()
+        shown(com.example.erp.core.ApprovedDays.WORKER_LINE)
+        absent("not counted")
+        absent("to a Half Day")
+    }
+
     /** R3: the newest 100 stop inside a month: that month and earlier ones are read month by month (`month`). */
     @Test
     fun olderMonthsAreReadMonthByMonth() {
         replies[ServerAttendance.MY_ATTENDANCE] = ok("value" to hundredDays())
         show()
         shown("4.5 days left of 12 days.")
-        // 100 days back from 2 Dec 2026 ends in August 2026: four "Earlier month" taps reach it.
-        repeat(4) { tap("Earlier month") }
+        // 100 days back from 2 Dec 2026 ends in August 2026: its chip (P314: month chips, newest first).
+        month("Aug")
         shown("August 2026")
         compose.waitUntil(WAIT_MS) { sent.any { it.first == ServerAttendance.MY_ATTENDANCE && it.second["month"] == "2026-08" } }
-        tap("Earlier month")
+        month("Jul")
         shown("July 2026")
         compose.waitUntil(WAIT_MS) { sent.any { it.first == ServerAttendance.MY_ATTENDANCE && it.second["month"] == "2026-07" } }
         absent(OLDER_NOT_SENT)
@@ -317,9 +374,9 @@ class ServerHrTest {
         replies[ServerAttendance.MY_ATTENDANCE] = ok("value" to hundredDays())
         show()
         shown("4.5 days left of 12 days.")
-        repeat(4) { tap("Earlier month") }
+        month("Aug")
         shown(OLDER_NOT_SENT)
-        absent("Earlier month")
+        oldestMonth("Aug", "Jul")
         assertTrue(sent.none { it.first == ServerAttendance.MY_ATTENDANCE && it.second["month"] != null })
         absent("web")
     }

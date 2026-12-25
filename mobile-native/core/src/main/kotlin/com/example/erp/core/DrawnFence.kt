@@ -20,7 +20,8 @@ import kotlin.math.cos
  * |-----|------------------------------------------------------------|------------------------------------------------------------|
  * | F1  | a tap on the map                                           | a corner at the tap's place (7 decimals), at the end       |
  * | F2  | a corner moved                                             | that corner at its new place, the others as they were      |
- * | F3  | undo                                                       | the drawing before the last change (add, move or close)    |
+ * | F3  | undo                                                       | the drawing before the last change (add, move or close); a |
+ * |     |                                                            | closed shape with nothing before it opens again            |
  * | F4  | close with fewer than 3 corners                            | refused in words, the drawing stays open                   |
  * | F5  | close with two sides crossing                              | refused in words, the drawing stays open                   |
  * | F6  | close with an area below the smallest or above the largest | refused in words (above: the limit in hectares), the       |
@@ -50,11 +51,23 @@ import kotlin.math.cos
  * |     |                                                            | size_bytes, sha256, credit; anything missing or damaged:   |
  * |     |                                                            | not ready ("The site map is not ready yet.")               |
  * | F18 | the picture's credit                                       | the server's `credit`; none: "Contains modified Copernicus |
- * |     |                                                            | Sentinel data <year of scene_date or made_at>"             |
+ * |     |                                                            | Sentinel data <year of scene_date or made_at>"; on the map |
+ * |     |                                                            | that sentence out of the credit (none in it: the whole     |
+ * |     |                                                            | credit), the whole text under "Map data"                   |
  * | F19 | the margin and the after-drawing line                      | `drawn_zones` `margin_m` said in metres; after saving:     |
  * |     |                                                            | [CONFIRM_ON_SITE]                                          |
+ * | F20 | the phone's place on the map                             | a dot only for a real fix, exact to 1 km or better; else   |
+ * |     |                                                            | one line that says what to do ([hereLine])                 |
+ * | F21 | where the map opens                                        | the phone's place when it lies on the map, else the site's |
+ * |     |                                                            | saved point, else the middle                               |
+ * | F22 | the site's saved point and radius                          | from `bootstrap` `check_in_sites[]`, which has only the    |
+ * |     |                                                            | sites where the person checks in; else no pin              |
  * | F16 | a walked boundary's points                                 | the same checks as F4-F7 ([FenceShape.problem]); the walk  |
  * |     |                                                            | screen does not use them before signing yet (cleanup)      |
+ * | F23 | a finger on the map ([MapTouch])                           | a tap means the place where the finger came down; only a   |
+ * |     |                                                            | corner off the middle is dragged, and none while one is    |
+ * |     |                                                            | picked; let go outside the map in view, nothing moves; two |
+ * |     |                                                            | fingers turn and zoom, and never change a corner           |
  */
 
 /** The shape rules of a fence, walked or drawn: the server's site_boundary.validate, so the phone says it first. */
@@ -158,6 +171,13 @@ object FenceShape {
         }
     }
 
+    /** A circle of [metres] around [at], as [n] corners. */
+    fun circle(at: Corner, metres: Double, n: Int = 64): List<Corner> = (0 until n).map { i ->
+        val turn = 2 * Math.PI * i / n
+        val reach = Math.toDegrees(metres / EARTH_M)
+        Corner(at.latitude + reach * cos(turn), at.longitude + reach * kotlin.math.sin(turn) / cos(Math.toRadians(at.latitude)))
+    }
+
     /** The corners as the server keeps them: a corner repeated in place, and a last corner on the first, left out. */
     fun kept(corners: List<Corner>): List<Corner> {
         val out = mutableListOf<Corner>()
@@ -184,9 +204,12 @@ object FenceShape {
 
 /** One drawing on the map: its corners, closed or not, and what undo goes back to. Changes give a new drawing. */
 data class Drawing(val corners: List<FenceShape.Corner> = emptyList(), val closed: Boolean = false, private val before: Drawing? = null) {
-    /** F1, F7: a tap adds a corner at its place; nothing once closed or at the limit. */
+    /**
+     * F1, F7: a tap adds a corner at its place; nothing once closed. One corner past the limit is taken, so that the shape's
+     * problem says it ([FenceShape.tooMany]) and Undo leads back; never a second.
+     */
     fun add(latitude: Double, longitude: Double, limits: FenceShape.Limits): Drawing =
-        if (closed || corners.size >= limits.maxPoints || !latitude.isFinite() || !longitude.isFinite()) this
+        if (closed || corners.size > limits.maxPoints || !latitude.isFinite() || !longitude.isFinite()) this
         else Drawing(corners + DrawnFence.corner(latitude, longitude), false, this)
 
     /** F2: corner [index] moved to a new place; nothing once closed. */
@@ -201,8 +224,8 @@ data class Drawing(val corners: List<FenceShape.Corner> = emptyList(), val close
     /** All corners taken away (undo brings them back). */
     fun clear(): Drawing = if (corners.isEmpty()) this else Drawing(emptyList(), false, this)
 
-    /** F3: back to the drawing before the last change. */
-    fun undo(): Drawing = before ?: this
+    /** F3: back to the drawing before the last change; a closed shape with nothing before it (kept on the phone, then refused) opens again. */
+    fun undo(): Drawing = before ?: if (closed) Drawing(corners) else this
 
     val canUndo: Boolean get() = before != null
 
@@ -211,6 +234,81 @@ data class Drawing(val corners: List<FenceShape.Corner> = emptyList(), val close
         FenceShape.problem(corners, limits, drawn = true)?.let { this to it } ?: (Drawing(FenceShape.kept(corners), true, this) to null)
 
     val areaM2: Double get() = FenceShape.areaM2(FenceShape.kept(corners))
+}
+
+/** A point on the screen, in pixels from the map's top left corner. */
+data class Spot(val x: Float, val y: Float) {
+    fun to(other: Spot): Float = kotlin.math.hypot(x - other.x, y - other.y)
+}
+
+/** A part of the screen, in pixels as [Spot]. */
+data class Area(val left: Float, val top: Float, val right: Float, val bottom: Float) {
+    operator fun contains(spot: Spot): Boolean = spot.x in left..right && spot.y in top..bottom
+}
+
+/**
+ * F23: one finger on the map, from coming down to what it means. The map engine tells a tap about 300 ms late, and by then the
+ * map may have moved under it: the place and the corner are the ones where the finger came down. [reach]: a corner's touch box to each side.
+ */
+class MapTouch(private val reach: Float) {
+    /** What the page then does. */
+    sealed interface Act {
+        data object Nothing : Act
+        data object Flatten : Act
+        data class Add(val place: FenceShape.Corner) : Act
+        data class Pick(val corner: Int) : Act
+        data class Drop(val corner: Int) : Act
+    }
+
+    private var start = Spot(0f, 0f)
+    private var tapped: Act = Act.Nothing
+    private var corner: Int? = null
+    private var held = false
+    private var dragged = false
+
+    /**
+     * The finger came down at [finger], on [place]. True: it holds a corner and the map does not get the touch. Not the corner
+     * under the cross in the [middle], and none while one is [picked]: there a person starts to move the map.
+     */
+    fun down(finger: Spot, place: FenceShape.Corner, flat: Boolean, corners: List<Spot>, picked: Int?, middle: Spot): Boolean {
+        start = finger
+        dragged = false
+        corner = corners.indices.minByOrNull { corners[it].to(finger) }?.takeIf { flat && corners[it].to(finger) <= reach }
+        held = picked == null && corner?.let { corners[it].to(middle) > reach } == true
+        // A held corner's finger is not the engine's: a tap told late now is the one before it.
+        if (!held) tapped = if (!flat) Act.Flatten else corner?.let { Act.Pick(it) } ?: Act.Add(place)
+        return held
+    }
+
+    fun move(finger: Spot) {
+        if (finger.to(start) > reach / 3) dragged = true
+    }
+
+    /** The finger let go of a held corner: nothing moves when the map was tilted meanwhile, or outside the map in view ([seen]). */
+    fun up(flat: Boolean, seen: Boolean): Act {
+        val at = corner
+        if (!held || at == null) return Act.Nothing
+        held = false
+        return if (!flat) Act.Nothing else if (!dragged) Act.Pick(at) else if (seen) Act.Drop(at) else Act.Nothing
+    }
+
+    fun cancel() {
+        held = false
+    }
+
+    val holds: Boolean get() = held
+
+    /**
+     * Another finger came down: from now until all are up and a new one comes down nothing is added, picked or moved, whichever
+     * finger is lifted first. True: a corner was held, so the map does not know the first finger yet.
+     */
+    fun second(): Boolean = held.also {
+        held = false
+        tapped = Act.Nothing
+    }
+
+    /** The engine's late word that it was a tap: the last finger down that held no corner. */
+    fun tap(): Act = tapped
 }
 
 object DrawnFence {
@@ -256,7 +354,8 @@ object DrawnFence {
 
     const val MAP_NOT_READY = "The site map is not ready yet. Walk the edge instead."
     const val CONFIRM_ON_SITE = "Drawn on the map. It counts for attendance only after it is approved and you or the project manager check in inside it once."
-    const val ROUGH = "A line drawn on this picture can be 10 to 20 m off. Draw around the whole working area with extra room."
+    const val ROUGH_OFF = "A line drawn on this picture can be 10 to 20 m off."
+    const val ROUGH = "$ROUGH_OFF Draw around the whole working area with extra room."
 
     /** The largest site map the phone takes (a site's file is a few MB). */
     const val MAP_MAX_BYTES = 64L * 1024 * 1024
@@ -308,9 +407,70 @@ object DrawnFence {
     fun credit(server: String?, day: String?): String = server?.trim()?.takeIf { it.isNotEmpty() }
         ?: ("Contains modified Copernicus Sentinel data" + (day?.trim()?.take(4)?.takeIf { y -> y.length == 4 && y.all(Char::isDigit) }?.let { " $it" } ?: ""))
 
+    /**
+     * F18 (owner, 24 December 2026, #225): what always stands on the map: the Sentinel sentence out of the credit itself, with
+     * its year; the whole [credit] stands under "Map data". A credit without that sentence is shown whole.
+     */
+    fun shortCredit(credit: String): String = Regex("Contains modified Copernicus Sentinel data \\d{4}").find(credit)?.value ?: credit
+
     /** F19: the check-in margin around a drawn fence, in words; null when the server does not say. */
     fun marginWords(limits: FenceShape.Limits): String? =
         limits.marginM?.let { "Check-ins up to ${it.toInt()} m outside the line still count as inside." }
+
+    /** F20: past this the phone does not know its place well enough for a dot (a fix without an accuracy reads as 100 km). */
+    private const val HERE_ROUGH_M = 1_000.0
+
+    /** F20: past this the line asks to go outside. For this hint only: the ring shows how exact the place is, the server judges it. */
+    private const val HERE_WEAK_M = 50.0
+
+    const val HERE_NOT_ALLOWED = "Allow it for this app in the phone's settings."
+    const val HERE_ROUGH_ONLY = "The app may read only an approximate place. Allow the precise location for this app in the phone's settings."
+    const val HERE_GO_OUTSIDE = "Go outside or near a window."
+    const val HERE_OFF_MAP = "You are outside this map."
+
+    /** F20: the fix the map shows as the phone's place: never a made-up one, never one without a useful accuracy. */
+    fun here(place: PlaceRead?): PlaceRead.Fix? = (place as? PlaceRead.Fix)?.takeIf { !it.mock && it.accuracyM <= HERE_ROUGH_M }
+
+    fun onMap(map: SiteMap, at: FenceShape.Corner?): Boolean = at != null && at.latitude in map.south..map.north && at.longitude in map.west..map.east
+
+    /** F22: the site's saved point; [radiusM] null when it has none. */
+    data class SavedPoint(val at: FenceShape.Corner, val radiusM: Double?)
+
+    /** F22: [site]'s saved point in the start answer's `check_in_sites`; null when it is not there or was never set (0, 0). */
+    fun saved(bootstrap: Map<String, Any?>, site: String): SavedPoint? {
+        val fence = Attendance.checkInSites(bootstrap)?.firstOrNull { it.name == site }?.fence ?: return null
+        val at = FenceShape.Corner(fence.latitude ?: return null, fence.longitude ?: return null)
+        if (at.latitude !in -90.0..90.0 || at.longitude !in -180.0..180.0 || (at.latitude == 0.0 && at.longitude == 0.0)) return null
+        return SavedPoint(at, fence.radiusM?.takeIf { it > 0 && it <= SAVED_MAX_M })
+    }
+
+    /** F22: a larger radius would not be seen on a site's map (a few km across). */
+    private const val SAVED_MAX_M = 100_000.0
+
+    fun savedLine(saved: SavedPoint): String =
+        "The pin is the site's saved point." + saved.radiusM?.let { " The dotted circle is its radius, ${Math.round(it)} m." }.orEmpty()
+
+    /** F21: where the map opens: the phone's place when it lies on the map, else the site's saved point, else the middle of the map. */
+    fun opensAt(map: SiteMap, here: PlaceRead.Fix?, saved: SavedPoint?): FenceShape.Corner =
+        listOf(here?.let { FenceShape.Corner(it.latitude, it.longitude) }, saved?.at).firstOrNull { onMap(map, it) }
+            ?: FenceShape.Corner((map.south + map.north) / 2, (map.west + map.east) / 2)
+
+    /** F20: the one line about the phone's place, or null when the dot says it all; [asked]: "Where am I" was tapped; [roughOnly]: the approximate place is allowed. */
+    fun hereLine(map: SiteMap, place: PlaceRead?, asked: Boolean, roughOnly: Boolean = false): String? = when (place) {
+        null -> Recovery.FINDING.takeIf { asked }
+        is PlaceRead.Missing -> when (place.why) {
+            NoPlace.LOCATION_OFF -> place.why.line + " " + Recovery.placeWaiting(PlaceNext.SOON, place)
+            NoPlace.PERMISSION_REFUSED -> if (roughOnly) HERE_ROUGH_ONLY else place.why.line + " " + HERE_NOT_ALLOWED
+            else -> place.why.line
+        }
+        is PlaceRead.Fix -> when {
+            place.mock -> BoundaryWalk.MADE_UP
+            here(place) == null -> NoPlace.NO_FIX.line
+            place.accuracyM > HERE_WEAK_M -> "Location not exact enough (about ${Math.round(place.accuracyM)} m). " + HERE_GO_OUTSIDE
+            asked && !onMap(map, FenceShape.Corner(place.latitude, place.longitude)) -> HERE_OFF_MAP
+            else -> null
+        }
+    }
 
     private fun num(value: Double): String = BigDecimal(value.toString()).stripTrailingZeros().toPlainString()
 

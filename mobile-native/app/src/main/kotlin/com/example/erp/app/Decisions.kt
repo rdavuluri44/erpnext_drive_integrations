@@ -27,8 +27,14 @@ internal class Decisions(
     /** The question the person confirmed for the armed signature (its words, as shown). */
     private var armedWhat: String? = null
 
-    /** By request ID: the method and body digest it was signed for, and its header. */
-    private val made = LinkedHashMap<String, Pair<String, String>>()
+    /** One signed header (null: used up, [done]): the call and body digest it was signed for ([mark]), the question's words, and when ([since]). */
+    private class Made(val mark: String, val header: String?, val what: String?, val at: Long)
+
+    /** By request ID. */
+    private val made = LinkedHashMap<String, Made>()
+
+    /** SD22: the request IDs of which a send may have left the phone whole. IDs only, so they stay until the app stops. */
+    private val left = HashSet<String>()
 
     /** SD4: the decision question's answer; the next decision call (within [ARMED_MS]) signs with it, once. */
     @Synchronized
@@ -66,20 +72,53 @@ internal class Decisions(
     fun header(method: String, requestId: String, body: String, user: String?, clockOffsetS: Long?, kept: String?): String? {
         if (kept != null) return kept
         val mark = method + "\n" + SignedDecision.digest(body)
-        made[requestId]?.let { (was, header) -> return if (was == mark) header else NOT_SIGNED }
+        made[requestId]?.let { if (it.header != null) return if (it.mark == mark) it.header else NOT_SIGNED }
         val key = fresh()
+        val what = armedWhat
         drop()
         if (key == null || user == null) return null
         val document = SignedDecision.document(user, method, requestId, body, SignedDecision.signedAt(wall(), zone()), clockOffsetS)
         val header = SignedDecision.header(document, key.sign(document) ?: return NOT_SIGNED)
-        made[requestId] = mark to header
+        made[requestId] = Made(mark, header, what, since())
         while (made.size > MOST) made.remove(made.keys.first())
         return header
     }
 
     /** The header made in this run for [requestId], or null. */
     @Synchronized
-    fun made(requestId: String): String? = made[requestId]?.second
+    fun made(requestId: String): String? = made[requestId]?.header
+
+    /** SD22: how long ago [requestId] was signed in this run (the server counts from the signature, not from the lost answer); 0 when not known. */
+    @Synchronized
+    fun ageMs(requestId: String): Long = made[requestId]?.let { maxOf(0L, since() - it.at) } ?: 0L
+
+    /** SD22: the words of the question [requestId] was signed for, or null. */
+    @Synchronized
+    fun what(requestId: String): String? = made[requestId]?.what
+
+    /** SD22: [reply] to a send of [requestId]: remembered when the request may have left the phone whole. */
+    @Synchronized
+    fun answered(requestId: String, reply: com.example.erp.core.Reply) {
+        val whole = when (reply) {
+            is com.example.erp.core.Reply.NoConnection -> reply.sent
+            is com.example.erp.core.Reply.Unsafe -> false
+            is com.example.erp.core.Reply.Answer -> true
+        }
+        if (whole) left += requestId
+    }
+
+    /** SD22: signed in this run, and surely no send of it left the phone whole. */
+    @Synchronized
+    fun neverLeft(requestId: String): Boolean = made(requestId) != null && requestId !in left
+
+    /**
+     * The outbox is done with [requestId]: done again under the same ID, it is signed again, never with the old signature.
+     * SD22: its words and time stay, for a page whose own last try gets no answer after that ([OutboxStore.keepDecision]).
+     */
+    @Synchronized
+    fun done(requestId: String) {
+        made[requestId]?.let { made[requestId] = Made(it.mark, null, it.what, it.at) }
+    }
 
     /** At the lock, the sign-out and another person: nothing of it stays in memory. */
     @Synchronized

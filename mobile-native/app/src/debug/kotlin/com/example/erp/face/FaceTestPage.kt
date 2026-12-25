@@ -43,6 +43,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedButton
@@ -62,7 +63,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
@@ -78,6 +78,7 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.erp.app.AppDialog
+import com.example.erp.app.Look
 import com.example.erp.app.TopBar
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.JSONObject
@@ -102,11 +103,11 @@ private val TAGS = listOf("Normal", "Glasses", "Cap", "Mask", "Tape", "Dim light
 fun FaceTestPage(onBack: () -> Unit) {
     val context = LocalContext.current
     if (!remember { FaceKit.available(context) }) {
-        Column(Modifier.fillMaxSize().background(Color.White).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Column(Modifier.fillMaxSize().background(Look.Ground).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             BackHandler { onBack() }
             TopBar(onBack = onBack)
-            Text("Face trial", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = Color.Black)
-            Text(FaceKit.NOT_HERE, fontSize = 16.sp, color = RED)
+            Text("Face trial", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = Look.Ink)
+            Text(FaceKit.NOT_HERE, fontSize = 16.sp, color = Look.Bad)
         }
         return
     }
@@ -165,23 +166,23 @@ fun FaceTestPage(onBack: () -> Unit) {
         }
         "results" -> Results(attempts) { screen = "home" }
         else -> Column(
-            Modifier.fillMaxSize().background(Color.White).verticalScroll(rememberScrollState()).padding(20.dp),
+            Modifier.fillMaxSize().background(Look.Ground).verticalScroll(rememberScrollState()).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             BackHandler { onBack() }
             TopBar(onBack = onBack) // the app's own way back, as every screen under More has
-            Text("Face trial", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = Color.Black)
-            Text("Test only. No internet. No pictures are kept: numbers only, on this phone.", fontSize = 16.sp, color = Color.Black)
-            Text("Every check is also made against 3,336 synthetic strangers: ControlFace10K by HuMInGameLab, CC BY 4.0 (numbers only).", fontSize = 14.sp, color = Color.Black)
-            Text(state, fontSize = 16.sp, color = if (state.startsWith("Self-check passed")) GREEN else RED)
-            broken?.let { Text("⚠ $it", fontSize = 16.sp, color = RED, fontWeight = FontWeight.Bold) }
-            if (!cameraOk) Text("The camera permission is needed.", fontSize = 16.sp, color = RED)
-            Text("Camera", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.Black)
+            Text("Face trial", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = Look.Ink)
+            Text("Test only. No internet. No pictures are kept: numbers only, on this phone.", fontSize = 16.sp, color = Look.Ink)
+            Text("Every check is also made against 3,336 synthetic strangers: ControlFace10K by HuMInGameLab, CC BY 4.0 (numbers only).", fontSize = 14.sp, color = Look.Ink)
+            Text(state, fontSize = 16.sp, color = if (state.startsWith("Self-check passed")) Look.Ok else Look.Bad)
+            broken?.let { Text("⚠ $it", fontSize = 16.sp, color = Look.Bad, fontWeight = FontWeight.Bold) }
+            if (!cameraOk) Text("The camera permission is needed.", fontSize = 16.sp, color = Look.Bad)
+            Text("Camera", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Look.Ink)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(selected = front, onClick = { front = true }, label = { Text("Front (selfie)", fontSize = 16.sp) })
                 FilterChip(selected = !front, onClick = { front = false }, label = { Text("Back", fontSize = 16.sp) })
             }
-            Text("Voice", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.Black)
+            Text("Voice", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Look.Ink)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (k in Voice.Kind.entries) FilterChip(
                     selected = voiceKind == k,
@@ -203,10 +204,10 @@ fun FaceTestPage(onBack: () -> Unit) {
                     voicePrepared < Voice.LINES.size -> "Preparing the sentences: $voicePrepared of ${Voice.LINES.size} (the first time only)."
                     else -> "All ${Voice.LINES.size} sentences ready."
                 } + " " + voice.selfTest + ". Voice: Kokoro by hexgrad and misaki's dictionary (Apache-2.0), on this phone.",
-                fontSize = 14.sp, color = if (voice.kokoro.error != null || voiceFailed > 0) RED else Color.Black,
+                fontSize = 14.sp, color = if (voice.kokoro.error != null || voiceFailed > 0) Look.Bad else Look.Ink,
             )
             HorizontalDivider()
-            Text("1. Register a person", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.Black)
+            Text("1. Register a person", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Look.Ink)
             OutlinedTextField(
                 value = label, onValueChange = { label = it.take(40) }, singleLine = true,
                 label = { Text("Name or code") }, modifier = Modifier.fillMaxWidth(),
@@ -223,9 +224,9 @@ fun FaceTestPage(onBack: () -> Unit) {
             Button(onClick = { FaceKit.keepSayAs(Rules.clean(label), sayAs); start(true) }, enabled = ready && cameraOk && Rules.nameProblem(label) == null, modifier = Modifier.fillMaxWidth().height(56.dp)) {
                 Text("Register", fontSize = 18.sp)
             }
-            Text("One face per person. Registering a name again (a new beard, a shaved head) asks the PM; the old face stays until the PM approves, then the new one replaces it. A deleted name registered again also asks the PM.", fontSize = 15.sp, color = Color.Black)
-            if (pending.isNotEmpty()) Text("Waiting for the PM", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.Black)
-            for (r in pending) Card(Modifier.fillMaxWidth()) {
+            Text("One face per person. Registering a name again (a new beard, a shaved head) asks the PM; the old face stays until the PM approves, then the new one replaces it. A deleted name registered again also asks the PM.", fontSize = 15.sp, color = Look.Ink)
+            if (pending.isNotEmpty()) Text("Waiting for the PM", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Look.Ink)
+            for (r in pending) Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Look.Surface, contentColor = Look.Ink), border = androidx.compose.foundation.BorderStroke(Look.LineWidth, Look.Line)) {
                 // Checked again every time it is shown and at approval (audit T-C3): a request that cannot be
                 // approved says why, and its Approve button stays off.
                 val problem = broken ?: Rules.approvalProblem(r, people, removedMarks, pending, failures, System.currentTimeMillis())
@@ -236,15 +237,15 @@ fun FaceTestPage(onBack: () -> Unit) {
                         Text(
                             if (s >= MATCH_AURA) "✓ Matches ${r.label}'s current face: %.3f".format(s)
                             else "⚠ Does not fully match ${r.label}'s current face (%.3f): check the person in person before approving".format(s),
-                            fontSize = 15.sp, color = if (s >= MATCH_AURA) GREEN else RED,
+                            fontSize = 15.sp, color = if (s >= MATCH_AURA) Look.Ok else Look.Bad,
                         )
                     }
                     removedMarks.lastOrNull { Rules.key(it.label) == Rules.key(r.label) }?.let { d ->
-                        Text("⚠ ${r.label}'s face was deleted on ${if (d.deletedAt > 0) clock(d.deletedAt) else "an unknown date"} (${d.deleted ?: "no reason recorded"}): new consent, and HR checks the identity document in person before approving", fontSize = 15.sp, color = RED)
+                        Text("⚠ ${r.label}'s face was deleted on ${if (d.deletedAt > 0) clock(d.deletedAt) else "an unknown date"} (${d.deleted ?: "no reason recorded"}): new consent, and HR checks the identity document in person before approving", fontSize = 15.sp, color = Look.Bad)
                     }
                     r.failScore?.let { Text("Matches the ${r.fails} failed checks the supervisor said were ${r.label}'s (lowest %.3f)".format(it), fontSize = 15.sp) }
-                    r.lookAlike?.let { Text("⚠ Close to ${it}'s face (%.3f): see both people in person and check their identity documents before approving".format(r.lookAlikeScore ?: 0.0), fontSize = 15.sp, color = RED) }
-                    (problem ?: answer)?.let { Text("✗ Cannot be approved: $it", fontSize = 15.sp, color = RED, fontWeight = FontWeight.Bold) }
+                    r.lookAlike?.let { Text("⚠ Close to ${it}'s face (%.3f): see both people in person and check their identity documents before approving".format(r.lookAlikeScore ?: 0.0), fontSize = 15.sp, color = Look.Bad) }
+                    (problem ?: answer)?.let { Text("✗ Cannot be approved: $it", fontSize = 15.sp, color = Look.Bad, fontWeight = FontWeight.Bold) }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = { answer = store.approve(r); if (answer == null) voice.prepareNames(listOf(r.label)) }, enabled = problem == null) { Text("Approve as PM", fontSize = 16.sp) }
                         OutlinedButton(onClick = { store.reject(r) }, enabled = broken == null) { Text("Reject", fontSize = 16.sp) }
@@ -261,7 +262,7 @@ fun FaceTestPage(onBack: () -> Unit) {
                         mixed -> "⚠ these registrations are not one face: delete and register again"
                         else -> "since ${clock(p.made)}" + failedNote(p.label, failures, System.currentTimeMillis())
                     }
-                    Text("${p.label} · $what", fontSize = 16.sp, color = if (p.aura.isEmpty() || mixed) RED else Color.Black, modifier = Modifier.weight(1f))
+                    Text("${p.label} · $what", fontSize = 16.sp, color = if (p.aura.isEmpty() || mixed) Look.Bad else Look.Ink, modifier = Modifier.weight(1f))
                     TextButton(onClick = { askDelete = p.label }) { Text("Delete", fontSize = 16.sp) }
                 }
                 // A delete needs its reason (MD, 30 Nov): never to change a face; that is re-registration.
@@ -270,11 +271,11 @@ fun FaceTestPage(onBack: () -> Unit) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = { label = p.label; FaceKit.keepSayAs(p.label, voice.sayAs[p.label] ?: ""); start(true) },
                             enabled = open && ready && cameraOk) { Text("Re-register", fontSize = 15.sp) }
-                        Text(hint, fontSize = 14.sp, color = if (open) GREEN else Color.DarkGray, modifier = Modifier.weight(1f))
+                        Text(hint, fontSize = 14.sp, color = if (open) Look.Ok else Look.Muted, modifier = Modifier.weight(1f))
                     }
                 }
                 if (askDelete == p.label) Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Delete ${p.label}? Why? (To change a face, use re-registration after failed checks.)", fontSize = 16.sp, color = Color.Black)
+                    Text("Delete ${p.label}? Why? (To change a face, use re-registration after failed checks.)", fontSize = 16.sp, color = Look.Ink)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         for (why in DELETE_REASONS) Button(onClick = { store.remove(p.label, why); FaceKit.keepSayAs(p.label, "", prepare = false); askDelete = null }, enabled = broken == null) { Text(why, fontSize = 15.sp) }
                         OutlinedButton(onClick = { askDelete = null }) { Text("Do not delete", fontSize = 15.sp) }
@@ -282,8 +283,8 @@ fun FaceTestPage(onBack: () -> Unit) {
                 }
             }
             HorizontalDivider()
-            Text("2. Check attendance", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.Black)
-            Text("What are you testing?", fontSize = 16.sp, color = Color.Black)
+            Text("2. Check attendance", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Look.Ink)
+            Text("What are you testing?", fontSize = 16.sp, color = Look.Ink)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 for (t in TAGS) FilterChip(selected = tag == t, onClick = { tag = t }, label = { Text(t, fontSize = 16.sp) })
             }
@@ -308,13 +309,13 @@ fun FaceTestPage(onBack: () -> Unit) {
             }, enabled = ready && compared?.startsWith("Comparing") != true, modifier = Modifier.fillMaxWidth().height(56.dp)) {
                 Text("Compare with OpenCV: MiniFASNet, AuraFace, image steps", fontSize = 17.sp)
             }
-            compared?.let { Text(it, fontSize = 14.sp, color = Color.Black) }
+            compared?.let { Text(it, fontSize = 14.sp, color = Look.Ink) }
             if (!confirm) {
-                TextButton(onClick = { confirm = true }) { Text("Delete everything", fontSize = 16.sp, color = RED) }
+                TextButton(onClick = { confirm = true }) { Text("Delete everything", fontSize = 16.sp, color = Look.Bad) }
             } else {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Delete all people and results?", fontSize = 16.sp, color = Color.Black, modifier = Modifier.weight(1f))
-                    TextButton(onClick = { store.clear(); confirm = false }) { Text("Yes, delete", color = RED) }
+                    Text("Delete all people and results?", fontSize = 16.sp, color = Look.Ink, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { store.clear(); confirm = false }) { Text("Yes, delete", color = Look.Bad) }
                     TextButton(onClick = { confirm = false }) { Text("No") }
                 }
             }
@@ -330,9 +331,9 @@ private fun FailedCheck(face: FloatArray) {
     val store = FaceKit.trialStore
     val people by store.people.collectAsState()
     var said by rememberSaveable { mutableStateOf<String?>(null) }
-    Text("Whose check was this? (only if you know)", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.Black)
+    Text("Whose check was this? (only if you know)", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Look.Ink)
     val done = said
-    if (done != null) Text(done, fontSize = 16.sp, color = Color.Black)
+    if (done != null) Text(done, fontSize = 16.sp, color = Look.Ink)
     else FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         for (p in Rules.merged(people).filter { Rules.usable(it) }) OutlinedButton(onClick = {
             said = store.addFailure(p.label, face)
@@ -343,18 +344,18 @@ private fun FailedCheck(face: FloatArray) {
 @Composable
 private fun Results(attempts: List<JSONObject>, onBack: () -> Unit) {
     BackHandler { onBack() }
-    LazyColumn(Modifier.fillMaxSize().background(Color.White).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    LazyColumn(Modifier.fillMaxSize().background(Look.Ground).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
-            Text("Results", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = Color.Black)
-            Text("Numbers only, locked on this phone.", fontSize = 14.sp, color = Color.Black)
+            Text("Results", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = Look.Ink)
+            Text("Numbers only, locked on this phone.", fontSize = 14.sp, color = Look.Ink)
             OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Back", fontSize = 18.sp) }
         }
         items(attempts.reversed()) { a ->
-            Card(Modifier.fillMaxWidth()) {
+            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Look.Surface, contentColor = Look.Ink), border = androidx.compose.foundation.BorderStroke(Look.LineWidth, Look.Line)) {
                 Column(Modifier.padding(14.dp)) {
                     Text("${clock(a.optLong("time"))} · ${a.optString("tag")} · ${a.optString("camera")} camera", fontSize = 14.sp)
                     val title = a.optString("title")
-                    Text(title, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = if (resultGood(title)) GREEN else RED)
+                    Text(title, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = if (resultGood(title)) Look.Ok else Look.Bad)
                     a.optJSONObject("aura_scores")?.let { o -> Text("AuraFace: " + o.keys().asSequence().joinToString { "$it %.3f".format(o.getDouble(it)) }, fontSize = 15.sp) }
                     Text("Light: ${a.optString("light", "none")} · brightened frames ${a.optInt("enhanced_frames")}", fontSize = 15.sp)
                     a.optJSONArray("stranger_top5")?.optJSONObject(0)?.let { s -> Text("Closest of ${a.optInt("people_total")} people's strangers: %.3f".format(s.optDouble("aura")), fontSize = 15.sp) }

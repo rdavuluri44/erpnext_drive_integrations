@@ -36,6 +36,11 @@ class OtherApprovalsTest {
         assertEquals("A. Example", one.sentBy?.shown)
         assertEquals(LocalDateTime.of(2026, 12, 2, 8, 0), one.since)
         assertEquals(listOf("Approve", "Reject"), one.actions)
+        // b132 (review): `intents` are optional; sent, they name the actions; an unknown action or a non-word is left out (review of #552).
+        assertEquals(emptyMap<String, String>(), one.intents)
+        assertEquals(mapOf("Approve" to "positive", "Reject" to "negative"), item("intents" to mapOf("Approve" to "positive", "Reject" to "negative")).intents)
+        assertEquals(mapOf("Reject" to "negative"), item("intents" to mapOf("Pay" to "positive", "Reject" to "negative")).intents)
+        assertEquals(emptyMap<String, String>(), item("intents" to mapOf("Approve" to 1, 2 to "positive", "Reject" to "nega\u0007tive")).intents)
         // Never shorter: one damaged item, a missing field, a wrong type, a damaged mark or time.
         for (bad in listOf(raw("version" to null), raw("title" to ""), raw("actions" to "Approve"), raw("actions" to listOf(1)), raw("own" to "maybe"), raw("own" to null),
             raw("mark" to "XYZ"), raw("since" to "yesterday"), raw("sent_by" to "eng"), raw("others" to "B"), raw("name" to 7))) {

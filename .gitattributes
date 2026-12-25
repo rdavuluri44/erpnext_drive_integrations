@@ -4,3 +4,4 @@
 
 # P366: the TPM makers' certificates are kept byte for byte (their SHA-256 is recorded in SHA256SUMS)
 erpnext_drive_integrations/private_network/tpm_roots/** -text
+*.ogg binary

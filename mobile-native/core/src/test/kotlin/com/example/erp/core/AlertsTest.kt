@@ -3,6 +3,7 @@ package com.example.erp.core
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -466,6 +467,119 @@ class AlertsTest {
         // The same alert sent twice rings once; after it went, it rings again.
         assertEquals(AlertAction.Ignore, run(several, several).second[1])
         assertEquals(AlertAction.Show(Slot.DECIDE, Alerts.SEVERAL_WORDS, Strength.RING), run(several, remove(8), several).second[2])
+    }
+
+    // b129: "Remind me later" for one thing on its own.
+
+    @Test
+    fun b129_aSnoozeIsKeptAsMarkTimeAndSort_andAnUnreadableOneIsDropped() {
+        val one = Snooze(mark(1), 1_765_000_000_000, About.ATTENDANCE)
+        assertEquals("${mark(1)}=1765000000000=attendance=1", Snoozes.write(one))
+        assertEquals(mapOf(mark(1) to one), Snoozes.read(setOf(Snoozes.write(one)), 0))
+        // b132: a b129 entry (three parts) is one reminder; the fourth part counts them.
+        assertEquals(Snooze(mark(2), 5, null), Snoozes.read(setOf("${mark(2)}=5="), 0).values.single())
+        assertEquals(Snooze(mark(2), 5, About.LEAVE, 2), Snoozes.read(setOf("${mark(2)}=5=leave=2"), 0).values.single())
+        // Not a server mark, no time, a damaged time, too many parts, a count outside 1..2: dropped (the thing still waits in Inbox).
+        assertEquals(emptyMap<String, Snooze>(), Snoozes.read(setOf("sheet:FAE-2=5=", "${mark(3)}==", "${mark(3)}=-5=", "${mark(3)}=99999999999999999999=", "${mark(3)}=5=a=b=c", "${mark(3)}=0=", "${mark(3)}=5==0", "${mark(3)}=5==3", "${mark(3)}=5==x"), 0))
+        // More than the most: the soonest are kept.
+        val many = (1..Snoozes.MAX + 1).map { Snoozes.write(Snooze(mark(it), it.toLong())) }.toSet()
+        assertEquals((1..Snoozes.MAX).map { mark(it) }.toSet(), Snoozes.read(many, 0).keys)
+    }
+
+    @Test
+    fun b129_addingKeepsEachThingApart_movesTheSameOne_andStopsAtTheMost() {
+        val first = Snoozes.add(emptyMap(), mark(1), 10, null, nowMs = 1)!!
+        val second = Snoozes.add(first, mark(2), 20, About.LEAVE, nowMs = 1)!!
+        assertEquals(setOf(mark(1), mark(2)), second.keys)
+        // Moved before it rang: still the first reminder.
+        assertEquals(Snooze(mark(1), 30, null, 1), Snoozes.add(second, mark(1), 30, null, nowMs = 1)!![mark(1)])
+        assertEquals(null, Snoozes.add(emptyMap(), "not-a-mark", 10, null, nowMs = 1))
+        assertEquals(null, Snoozes.add(emptyMap(), null, 10, null, nowMs = 1))
+        val full = (1..Snoozes.MAX).associate { mark(it) to Snooze(mark(it), it.toLong() + 100) }
+        assertEquals(null, Snoozes.add(full, mark(99), 10, null, nowMs = 1))
+        assertEquals(5L, Snoozes.add(full, mark(1), 5, null, nowMs = 1)!![mark(1)]!!.at)
+    }
+
+    /** b132 (MD, 18 Dec): two reminders per thing; after the second rang it is overdue and cannot be reminded of again. */
+    @Test
+    fun b132_atMostTwoRemindersPerThing_thenOverdue() {
+        assertEquals(2, Snoozes.MAX_TIMES)
+        val one = Snooze(mark(1), 100, About.PAYMENT)
+        // Set again after it rang: the second reminder.
+        val second = Snoozes.add(mapOf(mark(1) to one), mark(1), 300, About.PAYMENT, nowMs = 200)!![mark(1)]!!
+        assertEquals(Snooze(mark(1), 300, About.PAYMENT, 2), second)
+        // The alarm's own path: rang once, the next is set as the second; rang twice, none (kept as spent).
+        assertEquals(Snooze(mark(1), 300, About.PAYMENT, 2), Snoozes.rang(one, 300))
+        assertEquals(null, Snoozes.rang(second, 500))
+        // Before the second rang: not overdue, may still be moved; after: overdue, no third.
+        assertFalse(Snoozes.spent(second, 250))
+        assertTrue(Snoozes.mayRemind(second, 250))
+        assertTrue(Snoozes.spent(second, 300))
+        assertFalse(Snoozes.mayRemind(second, 300))
+        assertEquals(null, Snoozes.add(mapOf(mark(1) to second), mark(1), 900, About.PAYMENT, nowMs = 400))
+        assertTrue(Snoozes.mayRemind(null, 1))
+        // Its words name nothing.
+        assertEquals("Overdue: reminded twice, still waiting", Snoozes.OVERDUE)
+    }
+
+    @Test
+    fun b129_aRemovalEndsTheThingsReminder_aLateOrDamagedOneDoesNot() {
+        val waiting = AlertState(deciding = setOf(mark(1)), seqs = mapOf(mark(1) to 200L))
+        fun ended(data: Map<String, String>, before: AlertState = waiting) = Snoozes.endedBy(data, before, Alerts.handle(data, before).first)
+        assertEquals(mark(1), ended(remove(1)))
+        assertEquals("a late removal", null, ended(remove(1) + ("seq" to "100")))
+        assertEquals("a damaged seq", null, ended(remove(1) + ("seq" to "x")))
+        assertEquals("a thing the phone had no alert for", mark(2), ended(remove(2)))
+        assertEquals(null, ended(remove(2) + ("seq" to "x")))
+        assertEquals(null, ended(approval(1)))
+    }
+
+    @Test
+    fun b129_theReminderOfOneThingRingsWithFixedWordsAndOpensIt() {
+        val show = Snoozes.due(Snooze(mark(1), 5, About.PAYMENT))
+        assertEquals(AlertAction.Show(Slot.DECIDE, "Reminder: an approval is still waiting", Strength.RING, item = mark(1), about = About.PAYMENT), show)
+    }
+
+    @Test
+    fun b129_ringsAgainSaysTheTime_andTheDayWhenItIsNotToday() {
+        val now = java.time.LocalDateTime.of(2026, 12, 17, 13, 40)
+        assertEquals("Rings again at 15:40", Snoozes.ringsAgain(now.plusHours(2), now))
+        assertEquals("Rings again on 18-Dec 00:40", Snoozes.ringsAgain(now.plusHours(11), now))
+    }
+
+    /** Review of 628e1cdd (3): spent (overdue) reminders do not take up the twenty places: they never push a live thing onto the list's reminder. */
+    @Test
+    fun b132_spentRemindersDoNotFillTheTwentyPlaces() {
+        val now = 1_000_000L
+        val spent = (1..Snoozes.MAX).associate { mark(it) to Snooze(mark(it), now - 1, null, Snoozes.MAX_TIMES) }
+        assertEquals(Snoozes.MAX + 1, Snoozes.add(spent, mark(99), now + 10, null, now)?.size)
+        val live = (1..Snoozes.MAX).associate { mark(it) to Snooze(mark(it), now + 10) }
+        assertNull(Snoozes.add(live, mark(99), now + 10, null, now))
+        // Round trip (review of 760fd02f): what add accepts, write and read keep: with 20 spent, and with 1 spent + 19 live.
+        fun roundTrip(kept: Map<String, Snooze>) = Snoozes.read(Snoozes.add(kept, mark(99), now + 10, null, now)!!.values.map(Snoozes::write).toSet(), now)
+        assertEquals(Snoozes.MAX + 1, roundTrip(spent).size)
+        assertTrue(mark(99) in roundTrip(spent))
+        val mixed = spent.filterKeys { it == mark(1) } + (2..Snoozes.MAX).associate { mark(it) to Snooze(mark(it), now + it) }
+        assertEquals(Snoozes.MAX + 1, roundTrip(mixed).size)
+        assertTrue(mark(99) in roundTrip(mixed))
+        // Only live entries past the twenty are dropped (the soonest kept); spent ones never are.
+        val crowd = spent + (21..45).associate { mark(it) to Snooze(mark(it), now + it) }
+        val kept = Snoozes.read(crowd.values.map(Snoozes::write).toSet(), now)
+        assertEquals(Snoozes.MAX * 2, kept.size)
+        assertTrue((1..Snoozes.MAX).all { mark(it) in kept } && (21..40).all { mark(it) in kept } && mark(45) !in kept)
+    }
+
+    /** P320 (Opus review): the automatic second reminder keeps 07:00-21:00; outside it, the next 07:00. */
+    @Test
+    fun p320_anAutomaticReminderWaitsForTheDay() {
+        val zone = java.time.ZoneId.of("Asia/Kolkata")
+        fun at(text: String) = java.time.LocalDateTime.parse(text).atZone(zone).toInstant().toEpochMilli()
+        assertEquals(at("2026-12-22T15:40"), Snoozes.inDay(at("2026-12-22T15:40"), zone))
+        assertEquals(at("2026-12-22T07:00"), Snoozes.inDay(at("2026-12-22T07:00"), zone))
+        assertEquals(at("2026-12-22T20:59"), Snoozes.inDay(at("2026-12-22T20:59"), zone))
+        assertEquals(at("2026-12-23T07:00"), Snoozes.inDay(at("2026-12-22T21:00"), zone))
+        assertEquals(at("2026-12-23T07:00"), Snoozes.inDay(at("2026-12-22T23:30"), zone))
+        assertEquals(at("2026-12-23T07:00"), Snoozes.inDay(at("2026-12-23T02:10"), zone))
     }
 
     /** A4: one push sent twice (a server retry after a lost answer) is known by its id, else by kind, mark and seq. */

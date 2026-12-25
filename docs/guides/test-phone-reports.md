@@ -8,6 +8,9 @@ separately. Agreed by the owner and the MD on 21 December 2026; additions by the
 The phone app sends the developers' agents what a USB cable gave before: our own app's log (redacted on the phone and
 again on the server), its last exit records and, for the first three months, one picture of the screen in front. A
 report is sent after a crash or when the reader account asks a phone for one. Reports are taken on production too.
+A test version ("-test" in its name) also sends one by itself when a red error sentence shows (P388): it arrives with the
+kind `error`, which is kept and counted apart from all the others (section 4). It has no picture where pay or a document's
+amounts may show (`screen_note` `private_screen`), or when the page was left before the drawing (`not_open`).
 
 Once a day each phone also sends how fast the app worked (P336, 22 December 2026): times, sizes, counts and fixed code
 words of its own server calls and of its offline send queue, never a log, a picture or a value. The notice
@@ -84,6 +87,10 @@ back on, and every change is in the page's version history (who, when, old and n
 version. Set to no on the date the decisions file records (three months after the app first sends from production):
 from then on only the log is taken, stored screens are deleted, and `report_screen` answers `screens_off`.
 
+The kind `error` (P388) has the first three numbers for itself, beside the other kinds together: with the defaults up to 5
+reports a phone of its own and 5 others (at most about 28 MB), 6 an hour and 20 a day of each. The store's size holds for all; when
+it is full, stored `error` reports are deleted, the oldest first, to take another report.
+
 `speed_record` (yes) and `speed_record_people_off` (empty; one account a line) are the owner's only too: with no, or for
 a person on the list, the server takes no speed records and the phone deletes what it kept at its next start. Batches
 already on the server go after their 14 days.
@@ -132,12 +139,14 @@ Upload (`upload_test_report`):
 - `length_required` (417): the upload carried no `Content-Length`. The phone always sends one; it deletes the report.
 - `report_too_large` (417): the body (stated or real) is over 2.5 MB, or the log or the screen is over its own cap.
   The phone deletes it.
-- `report_invalid` (417): a field is missing, of the wrong form or out of range. The phone deletes it.
+- `report_invalid` (417): a field is missing, of the wrong form or out of range. The phone deletes it. A server from before
+  P388 also answers this to every report of the kind `error`, so the server is updated before the test app.
 - `report_field_not_allowed` (417): the report carries a field (or an exit-record key) not on the list. Deleted.
 - `screen_invalid` (417): the screen picture is not a JPEG. Deleted.
 - `request_id_mismatch` (417): the `X-Request-ID` is not the report's ID, or the ID was already used for another
   report. Deleted.
-- `report_rate_limited` (429): this phone sent its hour's or day's reports, or its day's speed records (counted apart).
+- `report_rate_limited` (429): this phone sent its hour's or day's reports, or those of the kind `error`, or its day's speed
+  records (each counted apart).
   Kept; sent again at the next start.
 - `report_store_full` (429): the site's store of reports, or of speed records, is full. Kept; sent again at the next start.
 - `speed_off` (417): speed records are switched off for all or for this person. Deleted; at its next start the phone

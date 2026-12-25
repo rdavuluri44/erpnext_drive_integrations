@@ -125,6 +125,7 @@ class SessionsTest {
         for ((code, sentence) in expected) assertEquals(code, Said(sentence, false), Sessions.tabletSaid(result(Outcome.REFUSED, "server words"), code))
         assertTrue(Sessions.tabletSaid(result(Outcome.REFUSED), "in_progress").keepId)
         assertEquals(Said(Sessions.REFUSED, false), Sessions.tabletSaid(result(Outcome.REFUSED, "server words"), "strange"))
+        assertEquals("P311: a phone clock ahead is said as such", Said("server words", false), Sessions.tabletSaid(result(Outcome.REFUSED, "server words", mapOf("code" to SignedDecision.EXPIRED_CODE, "reason" to SignedDecision.CLOCK_AHEAD)), null))
         assertEquals(Said(Sessions.SIGNED_OUT, false), Sessions.tabletSaid(result(Outcome.NOT_SIGNED_IN), null))
         assertEquals(Said(NO_ANSWER, false, keepId = true), Sessions.tabletSaid(result(Outcome.NO_CONNECTION, NO_ANSWER), null))
     }

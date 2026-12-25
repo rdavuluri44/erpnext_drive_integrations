@@ -98,7 +98,7 @@ class ScreensTest {
                         openKind = { alertCalls += "kind ${it.id}" },
                         signal = { alertCalls += "signal ${it["kind"]}" },
                         removeAll = { alertCalls += "remove all" },
-                        remind = { alertCalls += "remind" },
+                        remind = { alertCalls += "remind"; true },
                         seen = { seenCalls += it },
                         registerAgain = { alertCalls += "register again" },
                     ),
@@ -200,7 +200,7 @@ class ScreensTest {
         // Sign in on a computer is reached through its own test (hybrid/ComputerSignInScreenTest.kt); Access requests
         // only with the server's part for the admin or a project manager (AccessRequestsScreenTest.kt); Faces to check only
         // with the server's part for a project manager (FaceChecksScreenTest.kt).
-        for (tool in Tool.entries - Tool.FACES - Tool.PRESENCE - Tool.FACE_CHECKS - Tool.NUMBER - Tool.RECEIVER - Tool.SESSIONS - Tool.COMPUTER - Tool.FILES - Tool.ADMIN_HOME - Tool.ACCESS - Tool.PHONES - Tool.RECEIVERS - Tool.PEOPLE - Tool.ADMIN_SETTINGS - Tool.SITES - Tool.ZONES - Tool.WALK - Tool.EXCEPTIONS - Tool.TEAMS - Tool.HR_PEOPLE) {
+        for (tool in Tool.entries - Tool.FACES - Tool.PRESENCE - Tool.FACE_CHECKS - Tool.NUMBER - Tool.RECEIVER - Tool.SESSIONS - Tool.COMPUTER - Tool.FILES - Tool.ADMIN_HOME - Tool.ACCESS - Tool.PHONES - Tool.RECEIVERS - Tool.PEOPLE - Tool.ADMIN_SETTINGS - Tool.COMPUTER_CHANGE - Tool.SITES - Tool.ZONES - Tool.WALK - Tool.EXCEPTIONS - Tool.TEAMS - Tool.HR_PEOPLE) {
             tool(tool)
             reach(compose.onNode(hasText(tool.title) and !hasClickAction())).assertIsDisplayed()
             checkLayout("$name / ${tool.title}")
@@ -814,7 +814,7 @@ class ScreensTest {
         TestParts.sampleTraces(tracer)
         compose.setContent {
             ErpTheme(Palettes.LIGHT) {
-                AppFrame(FrameState(Palettes.LIGHT, testBuild = false, tracer.all(), phone, "Test Phone", "0.1.0", true, true, false, lux = 24f), { _, done -> done(true, null) }, AlertActions({}, {}, {}, {}, {}, {}), {}, {}, {})
+                AppFrame(FrameState(Palettes.LIGHT, testBuild = false, tracer.all(), phone, "Test Phone", "0.1.0", true, true, false, lux = 24f), { _, done -> done(true, null) }, AlertActions({}, {}, {}, {}, { false }, {}), {}, {}, {})
             }
         }
         // The real app opens on More, its only finished place; no unfinished place and no stand-in can be reached.
@@ -863,7 +863,7 @@ class ScreensTest {
         tool(Tool.DISPLAY)
         place(Place.MORE).performClick()
         compose.onNode(hasText("More") and !hasClickAction()).assertIsDisplayed()
-        for (item in Tool.entries - Tool.FACES - Tool.PRESENCE - Tool.FACE_CHECKS - Tool.NUMBER - Tool.RECEIVER - Tool.SESSIONS - Tool.COMPUTER - Tool.FILES - Tool.ADMIN_HOME - Tool.ACCESS - Tool.PHONES - Tool.RECEIVERS - Tool.PEOPLE - Tool.ADMIN_SETTINGS - Tool.SITES - Tool.ZONES - Tool.WALK - Tool.EXCEPTIONS - Tool.TEAMS - Tool.HR_PEOPLE) reach(compose.onNode(hasText(item.title) and hasClickAction())).assertIsDisplayed()
+        for (item in Tool.entries - Tool.FACES - Tool.PRESENCE - Tool.FACE_CHECKS - Tool.NUMBER - Tool.RECEIVER - Tool.SESSIONS - Tool.COMPUTER - Tool.FILES - Tool.ADMIN_HOME - Tool.ACCESS - Tool.PHONES - Tool.RECEIVERS - Tool.PEOPLE - Tool.ADMIN_SETTINGS - Tool.COMPUTER_CHANGE - Tool.SITES - Tool.ZONES - Tool.WALK - Tool.EXCEPTIONS - Tool.TEAMS - Tool.HR_PEOPLE) reach(compose.onNode(hasText(item.title) and hasClickAction())).assertIsDisplayed()
         // Access requests is not listed without the server's part for the admin or a project manager (state.accessRequests).
         absent(Tool.ACCESS.title)
         absent(Tool.EXCEPTIONS.title)
@@ -1121,7 +1121,7 @@ class ScreensTest {
         val now = java.time.LocalDateTime.of(2026, 11, 28, 9, 15)
         fun payment(id: String, amount: String?) = com.example.erp.core.Item(id, com.example.erp.core.ItemKind.PAYMENT, "50,000.00 cement $id", "Accounts, S. Example", now.minusHours(1), amount = amount)
         val calls = mutableListOf<String>()
-        val actions = InboxActions(sign = { what, done -> calls += what; done(true, null) }, decide = { id, _, _, _ -> calls += id; com.example.erp.core.DecisionResult.NotAllowed }, review = { id, _, _, _ -> calls += id; com.example.erp.core.DecisionResult.NotAllowed }, remind = { calls += "remind" },
+        val actions = InboxActions(sign = { what, done -> calls += what; done(true, null) }, decide = { id, _, _, _ -> calls += id; com.example.erp.core.DecisionResult.NotAllowed }, review = { id, _, _, _ -> calls += id; com.example.erp.core.DecisionResult.NotAllowed }, remind = { calls += "remind"; true },
             delegate = { id, _, _, _ -> calls += id; com.example.erp.core.DecisionResult.NotAllowed }, delegateAll = { _, _ -> calls += "all"; com.example.erp.core.DecisionResult.NotAllowed })
         compose.setContent {
             ErpTheme(Palettes.LIGHT) { InboxScreen(listOf(payment("one", null), payment("two", "12x")), emptyList(), emptyList(), now, online = true, actions = actions) }
@@ -1147,7 +1147,7 @@ class ScreensTest {
         val item = com.example.erp.core.Item("one", com.example.erp.core.ItemKind.PAYMENT, "50,000.00 cement one", "Accounts, S. Example", now.minusHours(1), amount = "50000.00")
         val calls = mutableListOf<String>()
         var answer: ((Boolean, String?) -> Unit)? = null
-        val actions = InboxActions(sign = { what, done -> calls += what; answer = done }, decide = { id, _, _, _ -> calls += id; com.example.erp.core.DecisionResult.Done("Approved.") }, review = { id, _, _, _ -> calls += id; com.example.erp.core.DecisionResult.NotAllowed }, remind = { calls += "remind" },
+        val actions = InboxActions(sign = { what, done -> calls += what; answer = done }, decide = { id, _, _, _ -> calls += id; com.example.erp.core.DecisionResult.Done("Approved.") }, review = { id, _, _, _ -> calls += id; com.example.erp.core.DecisionResult.NotAllowed }, remind = { calls += "remind"; true },
             delegate = { id, _, _, _ -> calls += id; com.example.erp.core.DecisionResult.NotAllowed }, delegateAll = { _, _ -> calls += "all"; com.example.erp.core.DecisionResult.NotAllowed })
         compose.setContent { ErpTheme(Palettes.LIGHT) { InboxScreen(listOf(item), emptyList(), emptyList(), now, online = true, actions = actions) } }
         reach(compose.onNode(hasText("50,000.00 cement one") and hasClickAction())).performClick()
@@ -1170,8 +1170,8 @@ class ScreensTest {
         shown("3 approvals waiting")
         shown("Open the app to see it, behind its lock.")
         checkLayout("ring page")
-        tap("Remind me in 2 hours")
-        tap("Open")
+        tap("Remind in 2 minutes (test)")  // b129: a test build waits minutes, and its page says so
+        tap("Open it")
         assertEquals(listOf("remind", "open"), taps)
         // The page cannot know which of the three is meant.
         absent("Approve")
@@ -1191,16 +1191,16 @@ class ScreensTest {
         tap("Approve")
         tap("Reject")
         tap("Delegate")
-        tap("Remind me in 2 hours")
+        tap("Remind in 2 minutes (test)")
         assertEquals(listOf("approve", "reject", "delegate", "remind"), taps)
-        absent("Open")
+        absent("Open it")
     }
 
     @Test
     fun theFullPageOfATestCanOnlyBeOpenedOrStopped() {
         compose.setContent { ErpTheme(Palettes.DARK) { RingPage("Test alert. This is how an approval rings.", test = true, onOpen = {}, onRemind = {}) } }
         shown("Stop")
-        absent("Remind me in 2 hours")
+        absent("Remind")
         absent("Approve")
         checkLayout("ring page, test")
     }
@@ -1292,11 +1292,19 @@ class ScreensTest {
         // Never the higher official, and nobody who is on leave too.
         absent("Management, R. Example")
         absent("Project manager, V. Example")
-        tap("1 day later") // cannot go past the leave
+        // P314: the stand-in's leave runs from today to today + 4 at 18:00; a day after it cannot be picked, an earlier one can.
+        val now = java.time.LocalDateTime.now()
+        val today = now.toLocalDate()
+        val last = today.plusDays(4)
+        tap(com.example.erp.core.DayWords.UNTIL_LEAVE_ENDS)
+        compose.openCalendar()
+        compose.assertBlocked(last.plusDays(1), last, today)
+        compose.closeCalendar()
+        compose.pickDays(today, today.plusDays(2))
         tap("Project manager, P. Example")
         tap("Delegate with your fingerprint")
-        assertEquals(1, signed.size)
-        assertEquals(true, signed.single().startsWith("Delegate all approvals until ") && signed.single().endsWith(", 18:00 to Project manager, P. Example"))
+        // The picked day keeps the leave's end time, and the touch signs exactly it.
+        assertEquals(listOf("Delegate all approvals until ${com.example.erp.core.Format.dateTime(today.plusDays(2).atTime(18, 0), now)} to Project manager, P. Example"), signed)
         shown("Delegated. Your approvals go to Project manager, P. Example until")
         tap("Back to the list")
         shown("End it under More, Delegation.")
@@ -1399,21 +1407,36 @@ class ScreensTest {
         }
         shown("Machinery working waiting")
         checkLayout("ring page, outdoor, double font")
-        reach(compose.onNode(hasText("Remind me in 2 hours") and hasClickAction())).assertIsDisplayed()
+        reach(compose.onNode(hasText("Remind in 2 minutes (test)") and hasClickAction())).assertIsDisplayed()
     }
 
-    /** b11: a real build has no "Remind me" yet (handbook 4.13): its full page stops the ringing instead. */
+    /** Where reminders are switched off (b132: real builds have them; a test plays a build without), the full page stops the ringing instead. */
     @Test
-    fun theFullPageOfARealBuildOffersOpenAndStopButNoReminder() {
+    fun theFullPageWithoutRemindersOffersOpenAndStop() {
         val taps = mutableListOf<String>()
         compose.setContent { ErpTheme(Palettes.LIGHT) { RingPage("Attendance waiting", remind = false, onOpen = { taps += "open" }, onRemind = { taps += "stop" }) } }
         shown("Attendance waiting")
         absent("Remind me")
         absent("Approve")
         tap("Stop")
-        tap("Open")
+        tap("Open it")
         assertEquals(listOf("stop", "open"), taps)
-        checkLayout("ring page, real build")
+        checkLayout("ring page, without reminders")
+    }
+
+    /** b132 (the designer's H7): after "Remind me" the buttons give way to "Will ring again at 15:40"; the page holds in every look. */
+    @Test
+    fun theFullPageAfterRemindShowsWhenItRingsAgainAndNoButtons() {
+        val look = androidx.compose.runtime.mutableStateOf(Palettes.all.first())
+        compose.setContent { ErpTheme(look.value) { RingPage("Attendance waiting", onOpen = {}, onRemind = {}, ringsAgain = "Will ring again at 15:40") } }
+        for (next in Palettes.all) {
+            look.value = next
+            compose.waitForIdle()
+            shown("Will ring again at 15:40")
+            absent("Open it")
+            absent("Remind")
+            checkLayout("ring page after remind, ${next.name}")
+        }
     }
 
     /**
@@ -1561,7 +1584,7 @@ class ScreensTest {
         var phoneFree = false
         var reads = 0
         var view by mutableStateOf(AlertsView(connected = true, maker = com.example.erp.core.Maker.SAMSUNG, batteryFree = false))
-        val actions = AlertActions({}, {}, {}, {}, {}, {}, reread = { reads++; view = view.copy(batteryFree = phoneFree) })
+        val actions = AlertActions({}, {}, {}, {}, { false }, {}, reread = { reads++; view = view.copy(batteryFree = phoneFree) })
         compose.setContent {
             androidx.compose.runtime.CompositionLocalProvider(androidx.lifecycle.compose.LocalLifecycleOwner provides owner) {
                 ErpTheme(Palettes.LIGHT) { AlertsScreen(view, testBuild = false, actions = actions) }
@@ -1650,7 +1673,7 @@ class ScreensTest {
         compose.setContent {
             ErpTheme(Palettes.LIGHT) {
                 AppFrame(
-                    FrameState(Palettes.LIGHT, testBuild = false, emptyList(), phone, "Test Phone", "0.1.0", true, true, false, lux = 24f), { _, done -> done(true, null) }, AlertActions({}, {}, {}, {}, {}, {}), {}, {}, {},
+                    FrameState(Palettes.LIGHT, testBuild = false, emptyList(), phone, "Test Phone", "0.1.0", true, true, false, lux = 24f), { _, done -> done(true, null) }, AlertActions({}, {}, {}, {}, { false }, {}), {}, {}, {},
                     goTo = goTo, goTool = goTool, goItem = goItem, onWent = { goTo = null; goTool = null; goItem = null },
                 )
             }
@@ -1695,7 +1718,7 @@ class ScreensTest {
                 // A test build has Inbox, but this person's roles do not include it.
                 AppFrame(
                     FrameState(Palettes.LIGHT, testBuild = true, emptyList(), phone, "Test Phone", "0.1.0", true, true, false, lux = 24f, screens = setOf(com.example.erp.core.Screen.MORE, com.example.erp.core.Screen.ALERTS)),
-                    { _, done -> done(true, null) }, AlertActions({}, {}, {}, {}, {}, {}), {}, {}, {},
+                    { _, done -> done(true, null) }, AlertActions({}, {}, {}, {}, { false }, {}), {}, {}, {},
                     goTo = goTo, onWent = { goTo = null },
                 )
             }
@@ -2041,7 +2064,7 @@ class ScreensTest {
     fun aRealBuildHasNoSettingsPreview() {
         compose.setContent {
             ErpTheme(Palettes.LIGHT) {
-                AppFrame(FrameState(Palettes.LIGHT, testBuild = false, emptyList(), phone, "Test Phone", "0.1.0", true, true, false, lux = 24f), { _, done -> done(true, null) }, AlertActions({}, {}, {}, {}, {}, {}), {}, {}, {})
+                AppFrame(FrameState(Palettes.LIGHT, testBuild = false, emptyList(), phone, "Test Phone", "0.1.0", true, true, false, lux = 24f), { _, done -> done(true, null) }, AlertActions({}, {}, {}, {}, { false }, {}), {}, {}, {})
             }
         }
         assertEquals(0, compose.onAllNodesWithText(Tool.SETTINGS.title).fetchSemanticsNodes().size)
@@ -2057,7 +2080,7 @@ class ScreensTest {
         var shown by mutableStateOf(staff)
         compose.setContent {
             ErpTheme(Palettes.LIGHT) {
-                AppFrame(FrameState(Palettes.LIGHT, testBuild = false, emptyList(), phone, "Test Phone", "0.1.0", true, true, false, lux = 24f, attendance = server, screens = shown), { _, done -> done(true, null) }, AlertActions({}, {}, {}, {}, {}, {}), {}, {}, {})
+                AppFrame(FrameState(Palettes.LIGHT, testBuild = false, emptyList(), phone, "Test Phone", "0.1.0", true, true, false, lux = 24f, attendance = server, screens = shown), { _, done -> done(true, null) }, AlertActions({}, {}, {}, {}, { false }, {}), {}, {}, {})
             }
         }
         compose.waitForIdle()
@@ -2092,7 +2115,7 @@ class ScreensTest {
         var everywhere by mutableStateOf(false)
         compose.setContent {
             ErpTheme(Palettes.LIGHT) {
-                AppFrame(FrameState(Palettes.LIGHT, testBuild = false, emptyList(), phone, "Test Phone", "0.1.0", true, true, false, lux = 24f, screens = who, faceEverywhere = everywhere), { _, done -> done(true, null) }, AlertActions({}, {}, {}, {}, {}, {}), {}, {}, {})
+                AppFrame(FrameState(Palettes.LIGHT, testBuild = false, emptyList(), phone, "Test Phone", "0.1.0", true, true, false, lux = 24f, screens = who, faceEverywhere = everywhere), { _, done -> done(true, null) }, AlertActions({}, {}, {}, {}, { false }, {}), {}, {}, {})
             }
         }
         compose.waitForIdle()
@@ -2123,7 +2146,7 @@ class ScreensTest {
         var signedIn by mutableStateOf<ServerAttendance?>(null)
         compose.setContent {
             ErpTheme(Palettes.LIGHT) {
-                AppFrame(FrameState(Palettes.LIGHT, testBuild = false, emptyList(), phone, "Test Phone", "0.1.0", true, true, false, lux = 24f, attendance = signedIn), { _, done -> done(true, null) }, AlertActions({}, {}, {}, {}, {}, {}), {}, {}, {})
+                AppFrame(FrameState(Palettes.LIGHT, testBuild = false, emptyList(), phone, "Test Phone", "0.1.0", true, true, false, lux = 24f, attendance = signedIn), { _, done -> done(true, null) }, AlertActions({}, {}, {}, {}, { false }, {}), {}, {}, {})
             }
         }
         assertEquals(0, compose.onAllNodesWithText(Tool.ATTENDANCE.title).fetchSemanticsNodes().size)
@@ -2206,7 +2229,7 @@ class ScreensTest {
         var line by mutableStateOf<String?>(null)
         compose.setContent {
             ErpTheme(Palettes.LIGHT) {
-                AppFrame(FrameState(Palettes.LIGHT, testBuild = true, emptyList(), phone, "Test Phone", "0.1.0", true, true, false, lux = 24f), { _, done -> done(true, null) }, AlertActions({}, {}, {}, {}, {}, {}), {}, {}, {}, line = line)
+                AppFrame(FrameState(Palettes.LIGHT, testBuild = true, emptyList(), phone, "Test Phone", "0.1.0", true, true, false, lux = 24f), { _, done -> done(true, null) }, AlertActions({}, {}, {}, {}, { false }, {}), {}, {}, {}, line = line)
             }
         }
         val role = compose.onNode(hasText(Day.SUPERVISOR.label) and androidx.compose.ui.test.isSelectable())
@@ -2277,7 +2300,7 @@ class ScreensTest {
         var opened = 0
         var joined = 0
         var join by mutableStateOf<(() -> Unit)?>(null)
-        val actions = AlertActions(fix = { if (it == Fix.BATTERY) opened++ }, openKind = {}, signal = {}, removeAll = {}, remind = {}, seen = {})
+        val actions = AlertActions(fix = { if (it == Fix.BATTERY) opened++ }, openKind = {}, signal = {}, removeAll = {}, remind = { true }, seen = {})
         compose.setContent {
             ErpTheme(Palettes.LIGHT) {
                 PhoneScreen(phone, "Test Phone", "0.1.0", companyNetwork = network, join = join, background = { BackgroundRunning(AlertsView(maker = com.example.erp.core.Maker.XIAOMI), actions) })
@@ -2348,7 +2371,7 @@ class ScreensTest {
         val none = com.example.erp.core.Transport { _, _, _ -> com.example.erp.core.Reply.NoConnection("test") }
         compose.setContent {
             ErpTheme(Palettes.LIGHT) {
-                AppFrame(FrameState(Palettes.LIGHT, testBuild = true, emptyList(), phone, "Test Phone", "0.1.0", true, true, false, lux = 24f, attendance = ServerAttendance(reader, none, Tracer()), inbox = ServerInbox(reader, none, Tracer()) { null }), { _, done -> done(true, null) }, AlertActions({}, {}, {}, {}, {}, {}), {}, {}, {})
+                AppFrame(FrameState(Palettes.LIGHT, testBuild = true, emptyList(), phone, "Test Phone", "0.1.0", true, true, false, lux = 24f, attendance = ServerAttendance(reader, none, Tracer()), inbox = ServerInbox(reader, none, Tracer()) { null }), { _, done -> done(true, null) }, AlertActions({}, {}, {}, {}, { false }, {}), {}, {}, {})
             }
         }
         place(Place.INBOX).performClick()
@@ -2389,7 +2412,7 @@ class ScreensTest {
         val inbox = ServerInbox(reader, none, Tracer()) { null }
         compose.setContent {
             ErpTheme(Palettes.LIGHT) {
-                AppFrame(FrameState(Palettes.LIGHT, testBuild = true, emptyList(), phone, "Test Phone", "0.1.0", true, true, false, lux = 24f, attendance = attendance, inbox = inbox), { _, done -> done(true, null) }, AlertActions({}, {}, {}, {}, {}, {}), {}, {}, {})
+                AppFrame(FrameState(Palettes.LIGHT, testBuild = true, emptyList(), phone, "Test Phone", "0.1.0", true, true, false, lux = 24f, attendance = attendance, inbox = inbox), { _, done -> done(true, null) }, AlertActions({}, {}, {}, {}, { false }, {}), {}, {}, {})
             }
         }
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Marked so far. Not sent yet.").fetchSemanticsNodes().isNotEmpty() }
@@ -2430,6 +2453,7 @@ class ScreensTest {
         absent("It is in Inbox.")
         // My sent records hold the team's rejected entry only, as information (walk R8, R9, b125).
         place(Place.COCKPIT).performClick()
+        compose.waitUntil(30_000) { compose.onAllNodes(hasText("Crew Attendance") and hasClickAction()).fetchSemanticsNodes().isNotEmpty() } // Cockpit reads its cards again
         reach(compose.onNode(hasText("Crew Attendance") and hasClickAction())).performClick()
         tap("My sent records")
         compose.waitUntil(5_000) { compose.onAllNodesWithText("fake-staff3", substring = true).fetchSemanticsNodes().isNotEmpty() }
@@ -2546,6 +2570,23 @@ class ScreensTest {
         compose.onNodeWithContentDescription("Your account, $STAND_IN_PERSON").performClick()
         place(Place.MORE).assertIsSelected()
         heading("More")
+    }
+
+    /** P298: while a fence is drawn on the map the bottom bar is away, and it is back when the page is left. */
+    @Test
+    fun theBottomBarGoesWhileAFenceIsDrawn() {
+        show(Palettes.LIGHT)
+        place(Place.MORE).assertIsDisplayed()
+        try {
+            compose.runOnIdle { MapRoom.pages++ }
+            compose.waitForIdle()
+            place(Place.MORE).assertDoesNotExist()
+            heading("Cockpit")
+        } finally {
+            compose.runOnIdle { MapRoom.pages-- }
+        }
+        compose.waitForIdle()
+        place(Place.MORE).assertIsDisplayed()
     }
 
     /** Walk R12: with the keyboard open on a phone the bottom bar goes, so the screen keeps its room; a rail stays. */

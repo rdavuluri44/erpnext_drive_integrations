@@ -282,11 +282,11 @@ def day_started_at(employee, now):
 def checked_in(employee, day):
     """A check-in that day (owner, D1 of 2 December 2026: counted by its capture time once it arrives): the person's
     own, also one waiting for an approver (a Poor GPS site, an offline one), or a supervisor's mark of Present; not
-    rejected. And one still waiting to sync on the key phone, which the phone shows with its request
+    rejected, and not cancelled by HR (P24). And one still waiting to sync on the key phone, which the phone shows with its request
     (`pending_check_in`)."""
     base = {'employee': employee, 'attendance_date': day, 'attendance_status': 'Present'}
     # One the server could not match to the person's face (taken without signal) counts only once approved.
-    if frappe.db.exists('Field Attendance Entry', dict(base, state=['not in', ['Rejected', 'Draft']],
+    if frappe.db.exists('Field Attendance Entry', dict(base, state=['not in', ['Rejected', 'Draft', 'Cancelled']],
                                                        own_face_problem=['is', 'not set'])):
         return True
     if frappe.db.exists('Field Attendance Entry', dict(base, state='Approved')):

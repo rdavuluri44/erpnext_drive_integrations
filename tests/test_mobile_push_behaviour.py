@@ -29,6 +29,7 @@ limiter.rate_limit = lambda **_: (lambda f: f)
 utils = types.ModuleType('frappe.utils')
 NOW = [datetime.datetime(2026, 11, 29, 12, 0)]
 utils.now_datetime = lambda: NOW[0]
+utils.get_datetime = lambda value: value if isinstance(value, datetime.datetime) else datetime.datetime.fromisoformat(value)
 fake.rate_limiter, fake.utils = limiter, utils
 sys.modules.update({'frappe': fake, 'frappe.rate_limiter': limiter, 'frappe.utils': utils})
 SEND = 'Mobile Push Send'
@@ -59,7 +60,7 @@ class Site:
 
     def __init__(self):
         self.rows, self.sends, self.deleted, self.logged, self.cache, self.lines, self.jobs = {}, {}, [], [], {}, [], []
-        self.locked = []
+        self.locked, self.globals, self.expiry = [], {}, {}
 
     def table(self, doctype):
         return self.sends if doctype == SEND else self.rows
@@ -134,9 +135,22 @@ site = Site()
 fake.get_all, fake.delete_doc, fake.get_doc, fake.log_error = site.get_all, site.delete_doc, site.get_doc, site.log_error
 fake.new_doc = site.new_doc
 fake.db = types.SimpleNamespace(set_value=site.set_value, get_value=site.get_value, exists=site.exists,
-                                count=site.count, delete=site.delete)
-fake.cache = types.SimpleNamespace(get_value=lambda k: site.cache.get(k),
-                                   set_value=lambda k, v, expires_in_sec=None: site.cache.__setitem__(k, v))
+                                count=site.count, delete=site.delete, get_global=lambda key: site.globals.get(key))
+def cache_get(key):
+    """The fake Redis honours expiry (set_value's expires_in_sec, against the test clock)."""
+    if key in site.expiry and site.expiry[key] <= NOW[0]:
+        site.cache.pop(key, None)
+        site.expiry.pop(key)
+    return site.cache.get(key)
+
+
+def cache_set(key, value, expires_in_sec=None):
+    site.cache[key] = value
+    if expires_in_sec:
+        site.expiry[key] = NOW[0] + datetime.timedelta(seconds=expires_in_sec)
+
+
+fake.cache = types.SimpleNamespace(get_value=cache_get, set_value=cache_set)
 fake.enqueue = site.enqueue
 fake.logger = lambda name=None: types.SimpleNamespace(info=site.lines.append)
 
@@ -273,6 +287,15 @@ class Retrying(unittest.TestCase):
         api.register_device(TOKEN)
         site.cache[sender.CACHE_KEY] = ['access', 10 ** 12]
         self.posts = []
+        inbox = sys.modules.get('erpnext_drive_integrations.admin_alerts.api')
+        if inbox is not None:   # loaded by another test file over its own stub Frappe: use this file's here
+            patch = mock.patch.object(inbox, 'frappe', fake)
+            patch.start()
+            self.addCleanup(patch.stop)
+        # imports made inside the watchdog get this file's stub, whichever test file was collected last
+        patch = mock.patch.dict(sys.modules, {'frappe': fake, 'frappe.rate_limiter': limiter, 'frappe.utils': utils})
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def answer(self, *answers):
         """Google answers these, one per try (an exception for network trouble)."""
@@ -468,6 +491,141 @@ class Retrying(unittest.TestCase):
         site.cache[sender.WORKER_KEY] = [1, 0, sender.time.time()]
         sender.watchdog()
         self.assertIsNone(site.cache.get(sender.WATCH_KEY + ':push-queue'), 'set up: resolved')
+
+    def test_the_watchdog_mails_no_second_critical_while_the_host_watch_is_open(self):
+        """P351: one problem, one critical mail: while "Phone alerts are stuck" is open the backlog alert is a warning."""
+        patch = mock.patch.object(sender, '_service', return_value=mock.Mock(
+            unsent=lambda minutes: 0, still_waits=lambda name: True))
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.deliver(Answer(503))
+        later(minutes=15)
+        with mock.patch.object(sender, '_alert') as alert:
+            sender.watchdog()
+            self.assertEqual(alert.call_args_list[0].args[3], 'critical')
+            site.rows['SA-1'] = dict(alert_key='mobile_push:alert-watch', status='Open')
+            sender.watchdog()
+            self.assertEqual(alert.call_args_list[3].args[3], 'warning')   # three alerts a run: backlog first
+            site.rows['SA-1']['status'] = 'Resolved'
+            sender.watchdog()
+            self.assertEqual(alert.call_args_list[6].args[3], 'critical')
+
+    def watch_calls(self, alert):
+        calls = {c.args[0]: c.args for c in alert.call_args_list}
+        alert.reset_mock()
+        return calls
+
+    def test_a_running_watch_does_not_quiet_this_only_its_open_or_just_resolved_alert_does(self):
+        """P351 (recheck of #470): the watch does not see unsent decisions and works, so its check-in alone never
+        demotes this; its own alert open, or resolved less than 15 minutes ago, does."""
+        patch = mock.patch.object(sender, '_service', return_value=mock.Mock(
+            unsent=lambda minutes: 2, still_waits=lambda name: True))
+        patch.start()
+        self.addCleanup(patch.stop)
+        site.globals[sender.WATCH_INSTALLED] = '1'
+        site.cache[sender.WATCH_LAST_RUN] = str(NOW[0])            # the watch runs and says ok
+        with mock.patch.object(sender, '_alert') as alert:
+            sender.watchdog()
+            self.assertEqual(self.watch_calls(alert)['push-backlog'][3], 'critical')
+            site.rows['SA-1'] = dict(alert_key='mobile_push:alert-watch', status='Open', resolved_at=None)
+            sender.watchdog()
+            self.assertEqual(self.watch_calls(alert)['push-backlog'][3], 'warning')
+            site.rows['SA-1'].update(status='Resolved', resolved_at=NOW[0] - datetime.timedelta(minutes=5))
+            sender.watchdog()
+            self.assertEqual(self.watch_calls(alert)['push-backlog'][3], 'warning')   # the tail after it resolved
+            site.rows['SA-1']['resolved_at'] = NOW[0] - datetime.timedelta(minutes=16)
+            sender.watchdog()
+            self.assertEqual(self.watch_calls(alert)['push-backlog'][3], 'critical')
+
+    def run_dog(self, alert, minutes):
+        later(minutes=minutes)
+        sender.watchdog()
+        return self.watch_calls(alert)['alert-watch-stopped'][2] != ''
+
+    def test_both_marks_expired_is_a_stopped_watch_counted_from_a_known_point_never_an_error(self):
+        """Recheck of #470: a week without a gap lets the watchdog's own mark expire; with the watch's stamp also gone
+        (a timer stopped and ignored for a week, a restored site with the marker) nothing may raise and silence P299."""
+        with mock.patch.object(sender, '_alert') as alert:
+            site.globals[sender.WATCH_INSTALLED] = '1'
+            fake.cache.set_value(sender.WATCH_LAST_RUN, str(NOW[0]), expires_in_sec=sender.STAMP_LIFE)
+            for _ in range(7 * 24 * 12 + 10):       # a week of runs every 5 minutes, no check-in: both marks expire
+                later(minutes=5)
+                sender.watchdog()
+            self.assertIsNone(fake.cache.get_value(sender.WATCH_LAST_RUN))
+            alert.reset_mock()
+            later(minutes=5)
+            self.assertEqual(sender.watchdog(), [])  # no exception: P299 goes on
+            self.assertTrue(self.watch_calls(alert)['alert-watch-stopped'][2])
+            site.cache.clear()                       # both gone at once (a flush): counted from now, then raised
+            site.expiry.clear()
+            for _ in range(7):                       # seen missing, then 30 minutes from there
+                self.assertFalse(self.run_dog(alert, 5))
+            self.assertTrue(self.run_dog(alert, 5))
+
+    def test_an_open_stopped_alert_stays_open_until_a_real_check_in(self):
+        """Owner's re-review of #470: the grace after a gap only delays opening; a reboot, a deploy or a flush never
+        closes an open "has stopped" alert (no false [Resolved] mail, no new critical 30 minutes later)."""
+        with mock.patch.object(sender, '_alert') as alert:
+            site.globals[sender.WATCH_INSTALLED] = '1'
+            site.cache[sender.WATCH_LAST_RUN] = str(NOW[0])
+            for _ in range(7):                                             # the first run counts from itself
+                self.assertFalse(self.run_dog(alert, 5))
+            later(minutes=5)                                               # +40: opened, with the agreed text
+            sender.watchdog()
+            self.assertEqual(self.watch_calls(alert)['alert-watch-stopped'][1:4], (
+                'The phone alert check has stopped', 'The phone alert check on the server has not run for more '
+                'than 30 minutes. Please check the server.', 'critical'))
+            site.rows['SA-7'] = dict(alert_key='mobile_push:alert-watch-stopped', status='Open', resolved_at=None)
+            later(minutes=60)                                              # a reboot: the watchdog was off an hour
+            for minute in range(5, 45, 5):
+                self.assertTrue(self.run_dog(alert, 5), f'reboot +{minute}')
+            site.cache.clear()                                             # a flush of every mark
+            site.expiry.clear()
+            self.assertTrue(self.run_dog(alert, 5))
+            site.cache[sender.WATCH_LAST_RUN] = str(NOW[0])                 # a real check-in: resolved
+            self.assertFalse(self.run_dog(alert, 1))
+            site.rows['SA-7'].update(status='Resolved', resolved_at=NOW[0])
+            later(minutes=60)                                              # closed: a new gap has its grace again
+            self.assertFalse(self.run_dog(alert, 5))
+        with mock.patch.object(sender, '_alert') as alert:                 # without the inbox: the logged mark
+            site.rows.pop('SA-7')
+            site.cache[f'{sender.WATCH_KEY}:alert-watch-stopped'] = 'stopped'
+            later(minutes=60)
+            self.assertTrue(self.run_dog(alert, 5))
+
+    def test_a_reboot_and_a_deploy_never_report_a_stopped_watch_and_a_real_stop_does(self):
+        """P351 (recheck of #470), timelines. Reboot: the server is off an hour; the scheduler is back at +2, the
+        watch's first run at +10 and its first stamp at about +20 (the backend settles 10 minutes). Deploy: the
+        watchdog keeps running while the backend is recreated and the watch says `starting` for up to 20 minutes."""
+        with mock.patch.object(sender, '_alert') as alert:
+            sender.watchdog()                                       # never installed: nothing
+            self.assertEqual(self.watch_calls(alert)['alert-watch-stopped'][2], '')
+            site.globals[sender.WATCH_INSTALLED] = '1'
+            site.cache[sender.WATCH_LAST_RUN] = str(NOW[0])
+            self.assertFalse(self.run_dog(alert, 5))
+            # reboot: off for an hour, then the watchdog every 5 minutes; the watch stamps from +20
+            later(minutes=60)
+            for minute in range(5, 45, 5):
+                if minute >= 20:
+                    site.cache[sender.WATCH_LAST_RUN] = str(NOW[0] + datetime.timedelta(minutes=5))
+                self.assertFalse(self.run_dog(alert, 5), f'reboot +{minute}')
+            # deploy: the backend is recreated; no stamp for 20 minutes while the watchdog keeps running
+            for minute in range(5, 25, 5):
+                self.assertFalse(self.run_dog(alert, 5), f'deploy +{minute}')
+            site.cache[sender.WATCH_LAST_RUN] = str(NOW[0])
+            # a cache flush loses every stamp: counted from when this watchdog saw it, not raised at once
+            site.cache.clear()
+            for _ in range(7):                                      # seen missing at +5, then every 5 minutes
+                self.assertFalse(self.run_dog(alert, 5))
+            self.assertTrue(self.run_dog(alert, 5))                 # 35 minutes after it was seen missing
+            site.cache[sender.WATCH_LAST_RUN] = str(NOW[0])          # the timer works again: resolved
+            self.assertFalse(self.run_dog(alert, 1))
+            # a real stop: no check-in for more than 30 minutes while the scheduler runs
+            for _ in range(5):                                      # +6 to +26 after its last check-in
+                self.assertFalse(self.run_dog(alert, 5))
+            self.assertTrue(self.run_dog(alert, 5))                 # +31
+        from erpnext_drive_integrations.mobile_push import alert_watch
+        self.assertEqual((sender.WATCH_LAST_RUN, sender.WATCH_INSTALLED), (alert_watch.LAST_RUN, alert_watch.INSTALLED))
 
     def rq(self, prefix='b7f2c9'):
         """A fake `frappe.utils.background_jobs`: queue names made by its own `generate_qname`, never assumed."""

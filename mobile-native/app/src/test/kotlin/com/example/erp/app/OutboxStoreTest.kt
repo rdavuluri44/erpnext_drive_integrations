@@ -6,6 +6,7 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
 import com.example.erp.core.Approvals
+import com.example.erp.core.ApprovedDays
 import com.example.erp.core.Attendance
 import com.example.erp.core.BackgroundSend
 import com.example.erp.core.LateSave
@@ -2076,7 +2077,7 @@ class OutboxStoreTest {
         val box = store()
         assertTrue(box.keepDecision(sheet, args, ID, "eyJ1Ijoi.MEUCIQ", madeAt = wall))
         flush(box, Server(Requests.STATUS to notReceived, sheet to Reply.Answer(200, fields = mapOf("results" to results, "request_id" to ID))))
-        assertEquals(listOf(com.example.erp.core.Told(ID, words, ok = false)), box.told)
+        assertEquals("with the Open button", listOf(com.example.erp.core.Told(ID, words, ok = false, sheet)), box.told)
         assertTrue(box.waiting.isEmpty())
         box.dismiss(ID)
         // It had arrived: its first answer, from `request_status`; nothing is sent.
@@ -2091,7 +2092,7 @@ class OutboxStoreTest {
         assertTrue(box.keepDecision(sheet, args, ID, "eyJ1Ijoi.MEUCIQ", madeAt = wall))
         val all = """[{"name": "FAE-1", "ok": true, "code": "done", "state": "Approved"}, {"name": "FAE-2", "ok": true, "code": "done", "state": "Approved"}]"""
         flush(box, Server(Requests.STATUS to notReceived, sheet to Reply.Answer(200, fields = mapOf("results" to all, "request_id" to ID))))
-        assertEquals(listOf(com.example.erp.core.Told(ID, com.example.erp.core.SignedDecision.SENT, ok = true)), box.told)
+        assertEquals(listOf(com.example.erp.core.Told(ID, com.example.erp.core.SignedDecision.SENT, ok = true, sheet)), box.told)
     }
 
     /** S16 (P315): a kept step with a Reject is told by each entry's own decision, sent now or found to have arrived. */
@@ -2101,9 +2102,9 @@ class OutboxStoreTest {
         val args = mapOf("names" to """[{"name":"FAE-1","revision":2,"decision":"Reject"},{"name":"FAE-2","revision":5,"decision":"Approve"}]""", "site" to "SITE-A", "request_id" to ID)
         val approved = """{"name": "FAE-2", "ok": true, "code": "done", "state": "Approved"}"""
         val cases = mapOf(
-            """[{"name": "FAE-1", "ok": true, "code": "done", "state": "Rejected"}, $approved]""" to com.example.erp.core.Told(ID, "Done: 1 approved, 1 rejected.", ok = true),
-            """[{"name": "FAE-1", "ok": false, "code": "refused", "rule": "not_ready"}, $approved]""" to com.example.erp.core.Told(ID, "Sent. 1 worker was not changed. Read the sheet again.", ok = false),
-            "not a list" to com.example.erp.core.Told(ID, com.example.erp.core.SheetReview.SENT_NOT_KNOWN_REJECTS, ok = false),
+            """[{"name": "FAE-1", "ok": true, "code": "done", "state": "Rejected"}, $approved]""" to com.example.erp.core.Told(ID, "Done: 1 approved, 1 rejected.", ok = true, sheet),
+            """[{"name": "FAE-1", "ok": false, "code": "refused", "rule": "not_ready"}, $approved]""" to com.example.erp.core.Told(ID, "Sent. 1 worker was not changed. Read the sheet again.", ok = false, sheet),
+            "not a list" to com.example.erp.core.Told(ID, com.example.erp.core.SheetReview.SENT_NOT_KNOWN_REJECTS, ok = false, sheet),
         )
         val box = store()
         for ((results, told) in cases) {
@@ -2154,6 +2155,51 @@ class OutboxStoreTest {
         flush(box, Server(Requests.STATUS to notReceived, com.example.erp.core.OtherApprovals.DECIDE to decided))
         assertTrue(box.waiting.isEmpty())
         assertEquals("Not accepted: Leave Application PE-1 was already decided by someone else.", box.told.single().sentence)
+    }
+
+    private val cancelArgs = mapOf("name" to "FAE-1", "what" to "not_there", "cause" to "Technical", "reason" to "Wrong worker marked", "revision" to "3", "request_id" to ID)
+
+    private fun keepCancel() = assertTrue(store().keepDecision(ApprovedDays.CANCEL, cancelArgs, ID, "eyJ1Ijoi.MEUCIQ", madeAt = wall))
+
+    /** P24 (CD9): a kept cancel is called what it is, everywhere the outbox names it, and never asks HR to approve. */
+    @Test
+    fun p24_aKeptCancelIsNamedAndSentAsACancel() {
+        keepCancel()
+        val kept = store().waiting.single()
+        assertEquals("Waiting to send: Cancel a day.", com.example.erp.core.Outbox.waitingWords(kept, java.time.ZoneOffset.UTC, java.time.LocalDateTime.of(2026, 12, 21, 9, 0)).substringBefore(" Send by"))
+        val server = Server(Requests.STATUS to notReceived, ApprovedDays.CANCEL to Reply.Answer(200, fields = mapOf("name" to "FAE-1", "state" to "Cancelled")))
+        flush(store(), server)
+        assertEquals(1, server.count(ApprovedDays.CANCEL))
+        assertTrue(store().told.single().sentence, store().told.single().sentence.startsWith("Sent: Cancel a day, made at "))
+    }
+
+    @Test
+    fun p24_aKeptCancelPastItsHoursSaysToLookAndCancelAgain() {
+        keepCancel()
+        wall += com.example.erp.core.SignedDecision.RESEND_MS
+        val server = Server(Requests.STATUS to notReceived)
+        flush(store(), server)
+        assertEquals(0, server.count(ApprovedDays.CANCEL))
+        endedAs(ApprovedDays.LATE)
+    }
+
+    @Test
+    fun p24_aKeptCancelTheServerNoLongerTakesHasItsOwnWords() {
+        val ends = listOf("signature_expired" to ApprovedDays.LATE, "decision_too_old" to ApprovedDays.LATE, "stale_decision" to ApprovedDays.LATE,
+            com.example.erp.core.SignedDecision.USED_LOST_CODE to ApprovedDays.LOST)
+        for ((code, words) in ends) {
+            keepCancel()
+            flush(store(), Server(Requests.STATUS to notReceived, ApprovedDays.CANCEL to Reply.Answer(409, "This approval is too old.", mapOf("code" to code))))
+            endedAs(words)
+            store().forget()
+        }
+    }
+
+    private fun endedAs(words: String) {
+        val told = store().told.single().sentence
+        assertTrue(told, told.startsWith("Cancel a day, made at ") && told.endsWith(words))
+        assertFalse(told, told.contains("approve again", ignoreCase = true) || told.contains("This approval"))
+        assertTrue(store().waiting.isEmpty())
     }
 
     /** S10: a zone call keeps no request ID on the server, so it is never kept to send again; nor is anything but a decision. */

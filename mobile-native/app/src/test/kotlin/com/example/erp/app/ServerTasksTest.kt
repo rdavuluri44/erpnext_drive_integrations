@@ -129,7 +129,7 @@ class ServerTasksTest {
                 AppFrame(
                     FrameState(Palettes.LIGHT, testBuild = false, emptyList(), phone, "Test Phone", "0.1.0", true, true, false, lux = 24f, tasks = if (signedIn) server to ME else null),
                     { what, done -> signed += what; done(true, null) },
-                    AlertActions({}, {}, {}, {}, {}, {}), {}, {}, {},
+                    AlertActions({}, {}, {}, {}, { false }, {}), {}, {}, {},
                 )
             }
         }

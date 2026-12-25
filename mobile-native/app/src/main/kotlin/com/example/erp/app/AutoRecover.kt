@@ -232,7 +232,7 @@ internal fun MissingRead(why: Why, again: () -> Unit, text: String = why.sentenc
     if (!auto) return ActionMessage(StatusKind.BAD, text, "Try again", tap)
     AutoRecover(true, again)
     Panel {
-        Status(if (why == Why.NO_CONNECTION) StatusKind.NONE else StatusKind.BAD, text)
+        Status(if (why == Why.NO_CONNECTION) StatusKind.NONE else StatusKind.BAD, text, report = true)
         Text(Recovery.byItself(why), style = MaterialTheme.typography.bodyMedium, color = Look.Muted)
         QuietRetry(tap)
     }

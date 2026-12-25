@@ -63,6 +63,14 @@ Firebase Cloud Messaging (FCM) as data-only messages; the app writes every word 
 2. The phone writes a fixed sentence and rings. It opens the details only after the app lock, by asking the server
    "what waits for me" (`api.waiting`) as the signed-in person.
 3. **While it waits,** the person is reminded every 4 hours, only between 07:00 and 21:00.
+   On the phone (P320) the person may also tap **Remind me in 2 hours** (the hours are the setting `remind_hours`) on
+   the item's page in Inbox (its decision bar), the ring page and the alert banner. It decides nothing. Each item can
+   be put off **at most twice**: the first reminder rings when asked; the second, set by itself, keeps 07:00 to 21:00
+   (outside it, the next 07:00); after the second reminder has rung it stays under "Needs you now" as "Overdue: reminded
+   twice, still waiting" and only "Stop" is left. Inbox shows three groups: "Needs you now", "Reminding later" (with
+   "Rings again at 15:40" and "Decide now") and "Done today" (what this person decided on this phone today, kept in
+   memory only, cleared at sign-out and at midnight). The decision ("I have looked at everything above", then the
+   fingerprint buttons) sits in a fixed bar at the foot of the item's page.
 4. **When it is decided,** by anyone and anywhere, its records close and every phone that got it receives a
    content-free "remove" message. The hourly run closes what the events missed.
 5. **A notice** is kept on its record for the Inbox and is not sent anywhere. If it is still unread after 4 hours,
@@ -91,6 +99,18 @@ Firebase Cloud Messaging (FCM) as data-only messages; the app writes every word 
   mailed.
 - **Alerts stuck or given up:** the 5-minute watchdog raises an admin alert ("Phone alerts are not going out"):
   check that the `push` worker and the scheduler run (`bench doctor`), then the server's outbound network to Google.
+- **The scheduler or a worker stopped** (P351): the host timer `alert-watch` (every 5 minutes, outside the
+  scheduler) raises one serious admin alert, "Phone alerts are stuck", mailed at once, when the push sweep has not
+  started for 3 minutes or a send waits more than 2 minutes past its time; "Phone alerts are going out again." when
+  it clears. Check `bench doctor`, then start the scheduler and workers. Not judged while the scheduler is paused on
+  purpose (maintenance mode, `pause_scheduler`, the scheduler switched off) or the backend has been up for less than
+  10 minutes. **A deploy or migrate that keeps the scheduler or workers down for more than 3 minutes may raise it
+  once** (and "going out again" after), and so may a long job holding the `default` queue (the sweep waits behind
+  it) or a long job on `short` while pushes still use `short` (a face sync), without anything being stopped.
+  "The phone alert check has stopped" (the watch's own check-in missing for 30 minutes) counts again from each time
+  the scheduler comes back after more than 10 minutes, so a scheduler that loses that much in every 30 minutes,
+  together with a stopped timer, delays it; once open it stays open until a real check-in. A scheduler paused on
+  purpose for more than 2 hours raises one warning, "The server's background work is switched off" (not mailed).
 - **The same alert arrives twice** (Google took a try but its answer was lost): every message carries a fixed
   `alert_id`, so the app shows it once.
 - **A removal is lost:** the phone corrects its own list from `items` in "what waits for me".
@@ -139,12 +159,15 @@ Firebase Cloud Messaging (FCM) as data-only messages; the app writes every word 
 
 - **One notification service, one trigger, one record per person and thing** (owner, 27 and 28 November 2026;
   decision "The notification service", P108).
+- **"Remind me in 2 hours" in real builds, at most 2 reminders per item** (MD, 18 December 2026; owner "go" on the
+  P320 texts, 21 December 2026). After the second, the item is overdue and cannot be put off again.
 - **Three kinds; only a decision rings** (owner, 29 November 2026; README of `notifications`, decision "The phone
   app has five places"). ~~Two kinds, decide and inform~~ (28 November 2026).
 - **Notices are read in the Inbox, not in a chat room** (owner, 29 November 2026). ~~Inform goes to the person's
   read-only Notices room in chat~~ (28 November 2026).
 - **A notice not read in the Inbox is mailed once, after 4 hours** (owner, 29 November 2026, evening; decision "A
-  notice not read in the Inbox is mailed once", P108). The numbers were the agent's, and the owner may change them.
+  notice not read in the Inbox is mailed once", P108). Read in Frappe's own bell counts as read too, when
+  the bell had that same notice (P325, 22 and 23 December 2026). The numbers were the agent's, and the owner may change them.
 - **The service's times are admin settings with defaults and limits** (owner, 30 November 2026). A wrong stored
   value falls back to its default and is logged.
 - **Alerts go directly to Google FCM, data only; one phone per person** (owner, 26 November 2026; decision "Mobile

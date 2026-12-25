@@ -12,6 +12,7 @@ refresh worker) do not change; this index groups them by module.
 ## Admin alert inbox (`admin-alerts`)
 
 - `send_alert.py` — Send one alert (or its resolve) to the ERP alert inbox, or wrap a check (`run -- COMMAND`) so its result opens or resolves an alert; mails critical alerts directly when ERP is unreachable (P72, P53).
+- `alert_watch_host.py` — Host side of the phone alert watch (P351): runs its check in the ERP stack's own backend container (compose project and service labels, exactly one), once it has been up 10 minutes, and prints only the check's word or one fixed ERROR line.
 
 ## Upstream watch (`deployment`)
 

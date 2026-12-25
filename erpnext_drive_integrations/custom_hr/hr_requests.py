@@ -629,7 +629,6 @@ def make(employee, doctype, payload, reason):
     values = checked(fields_of, doctype, parsed(payload), frappe.utils.nowdate())
     why = checked(reason_of, reason)
     first, last = span(doctype, values)
-    not_paid(employee, first, last, doctype)
     history_kept(doctype)
     if doctype in APPROVER and employee_refusal(user):
         stop(employee_refusal(user), frappe.PermissionError)
@@ -648,6 +647,7 @@ def make(employee, doctype, payload, reason):
         values['reason'] = why
     from erpnext_drive_integrations.custom_hr import service
     service.lock_employee(employee)  # two HR people at once wait here, so both never pass the duplicate rule
+    not_paid(employee, first, last, doctype)
     no_duplicate(doctype, employee, values)
     mark = {MARK: user} if _marked(doctype) else {}
     doc = frappe.get_doc(dict(values, doctype=doctype, employee=employee, company=company, **mark))
@@ -684,9 +684,9 @@ def decide(doctype, name, decision, modified, reason):
     unchanged(modified, doc.get('modified'))
     if decision == 'approve':
         first, last = span(doctype, doc)
-        not_paid(doc.get('employee'), first, last, doctype)
         from erpnext_drive_integrations.custom_hr import service
         service.lock_employee(doc.get('employee'))
+        not_paid(doc.get('employee'), first, last, doctype)
         no_duplicate(doctype, doc.get('employee'), doc, exclude=doc.name)
         saved(doc.submit)  # as HR: Frappe's Submit permission and Frappe HR's rules decide
         log(user, doctype, doc.name, 'request approved', why)

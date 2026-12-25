@@ -279,13 +279,15 @@ def _bump(key, seconds):
     return int(pipe.execute()[0])
 
 
-def count_phone(user, values):
+def count_phone(user, values, kind=None):
     """Every upload of this phone counts, a refused one too, so a phone that sends in a loop is stopped. Answered 429
-    (`report_rate_limited`): the phone keeps the report and tries again at its next start."""
+    (`report_rate_limited`): the phone keeps the report and tries again at its next start. The kind `error` (P388) has
+    the same limits in a count of its own."""
     now = datetime.now(timezone.utc)
     who = _person(user)
-    hour = _bump(f'phone_app:test_report:hour:{who}:{now:%Y-%m-%d %H}', HOUR)
-    day = _bump(f'phone_app:test_report:day:{who}:{now:%Y-%m-%d}', DAY)
+    count = 'phone_app:test_report' + (':error' if kind == rules.ERROR else '')
+    hour = _bump(f'{count}:hour:{who}:{now:%Y-%m-%d %H}', HOUR)
+    day = _bump(f'{count}:day:{who}:{now:%Y-%m-%d}', DAY)
     if hour > values['test_reports_per_hour'] or day > values['test_reports_per_day']:
         crash.refuse('This phone has sent its reports for now. The rest wait.', 'report_rate_limited',
                      frappe.RateLimitExceededError)
@@ -378,6 +380,31 @@ def keep_newest(user, keep):
         remove(name)
 
 
+def _bytes_of(name):
+    """One stored report's bytes; 0 for one another request has removed meanwhile."""
+    try:
+        with os.scandir(report_path(name)) as entries:
+            return sum(entry.stat().st_size for entry in entries)
+    except FileNotFoundError:
+        return 0
+
+
+def make_room(needed):
+    """P388: `needed` bytes for a report of another kind, from the stored ones of the kind `error`, the oldest first, so
+    these never make it wait; none goes when all of them together are too little."""
+    if needed <= 0:
+        return
+    sizes = [(r['name'], _bytes_of(r['name'])) for r in sorted(all_records(), key=rules.newest_first_key)
+             if r.get('kind') == rules.ERROR]
+    if needed > sum(size for _, size in sizes):
+        return
+    for name, size in sizes:
+        if needed <= 0:
+            return
+        remove(name)
+        needed -= size
+
+
 def expire(values=None):
     """Reports and speed batches older than 14 days, unfinished writes older than an hour, and every stored screen while
     the screen part is off. Run by the daily job, every upload and every reader call. Answers how many went."""
@@ -458,7 +485,7 @@ def receive(fields):
     if (fields or {}).get('kind') == speed_rules.KIND:
         return _receive_speed(user, fields)
     values = settings()
-    count_phone(user, values)
+    count_phone(user, values, (fields or {}).get('kind'))
     fields = {k: v for k, v in (fields or {}).items() if k != 'cmd'}
     now = datetime.now(timezone.utc)
     try:
@@ -483,7 +510,10 @@ def receive(fields):
         record['screen_note'] = rules.SERVER_OFF
     parts = sealed(record, json.dumps({'log': log, 'exits': exits}), keep_screen)
     cap = min(values['test_report_store_mb'], rules.STORE_CEILING_MB) * 1024 * 1024
-    if store_bytes() + sum(len(raw) for raw in parts.values()) > cap:  # the bytes written, escaped and encrypted
+    size = sum(len(raw) for raw in parts.values())  # the bytes written, escaped and encrypted
+    if record['kind'] != rules.ERROR:
+        make_room(store_bytes() + size - cap)
+    if store_bytes() + size > cap:
         crash.refuse('The report store is full for now. The report waits on the phone.', 'report_store_full',
                      frappe.RateLimitExceededError)
     try:

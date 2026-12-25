@@ -1,8 +1,8 @@
 # Instructions for Claude
 
 The development and release policy in AGENTS.md is mandatory and
-nonnegotiable. Read it before making any change, and follow it for every
-change, including urgent fixes:
+nonnegotiable. It is imported at the end of this file, so it is already
+loaded; follow it for every change, including urgent fixes:
 
 repository commit and push → deploy to the permanent test site → validate
 there → promote that same tested revision to production.
@@ -20,9 +20,12 @@ runbooks, handovers (`docs/handover-<date>.md`), deliberations, and clients' bra
 assets such as their logos (our own Unformat brand is public, in `branding/`). It never holds secrets (see AGENTS.md); those stay on the servers
 and in the owner's password manager.
 
-Do these without being asked:
+Do these as part of the work, without a separate request. Reading needs no "go".
+Writing and pushing records, and opening the P list pull request, follow the
+owner's "go" for the work they record (AGENTS.md, "No change of any kind until
+the owner says go"):
 
-1. **At the start of a session:** read AGENTS.md, then the newest handover in the
+1. **At the start of a session:** read the newest handover in the
    private repository, the "How to use this list" and "Priority order" sections at
    the top of its `docs/pending.md`, and the open pull requests here (`gh pr list`).
    Summarise the state briefly. The owner decides what starts; do not push for it.

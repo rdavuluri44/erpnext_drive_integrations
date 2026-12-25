@@ -588,7 +588,7 @@ class ChatLinkTest {
             ErpTheme(com.example.erp.core.Palettes.LIGHT) {
                 AppFrame(
                     FrameState(com.example.erp.core.Palettes.LIGHT, testBuild = true, emptyList(), PhoneCheck(emptyList(), usable = true), "Test Phone", "0.1.0", true, true, false, lux = 24f, settings = STAND_IN_SETTINGS.settings, chat = here),
-                    { _, done -> done(true, null) }, AlertActions({}, {}, {}, {}, {}, {}), {}, {}, {},
+                    { _, done -> done(true, null) }, AlertActions({}, {}, {}, {}, { false }, {}), {}, {}, {},
                     goTo = wish.value?.let { Place.CHAT }, goItem = wish.value, onWent = { wish.value = null },
                 )
             }
@@ -611,6 +611,62 @@ class ChatLinkTest {
         assertFalse("left: not opened later either", shows("Concrete at 11:00"))
         compose.runOnIdle { wish.value = InboxJump("r1") }
         compose.waitUntil(5_000) { shows("Concrete at 11:00") }
+    }
+
+    /**
+     * P387: the phone test's release is no test build, yet it shows the real Chat and Mail as soon as the activity hands
+     * them in, each at its own sign-in; without them neither is there, and no stand-in stands in.
+     */
+    @Test
+    fun p387ANumberedReleaseShowsTheRealChatAndMailAndNeverAStandIn() {
+        val chat = link()
+        val box = MailLink(app, com.example.erp.core.MailSignInConfig("https://$signInHost", "office-mail", appHost, "/mail-signed-in", "https://$appHost/jmap"), HttpTransport("https://$appHost", signIn = "https://$signInHost"), running = { 1_000L }, user = { "pm@example.com" })
+        val chatHere = ChatHere(chat, 0, start = { start(chat) }, open = { true })
+        val mailHere = MailHere(box, 0, gate = { box.gate(listOf("mail"), hasMailbox = true, open = Session.isOpen, offlineDue = false) }, mailboxes = listOf("office@example.com"), open = { true })
+        val real = androidx.compose.runtime.mutableStateOf(false)
+        val screens = androidx.compose.runtime.mutableStateOf<Set<com.example.erp.core.Screen>?>(null)
+        val wish = androidx.compose.runtime.mutableStateOf<Pair<Place, Tool?>?>(null)
+        compose.setContent {
+            ErpTheme(com.example.erp.core.Palettes.LIGHT) {
+                AppFrame(
+                    FrameState(
+                        com.example.erp.core.Palettes.LIGHT, testBuild = false, emptyList(), PhoneCheck(emptyList(), usable = true), "Test Phone", "0.1.0", true, true, false, lux = 24f,
+                        screens = screens.value, chat = chatHere.takeIf { real.value }, mail = mailHere.takeIf { real.value },
+                    ),
+                    { _, done -> done(true, null) }, AlertActions({}, {}, {}, {}, { false }, {}), {}, {}, {},
+                    goTo = wish.value?.first, goTool = wish.value?.second, onWent = { wish.value = null },
+                )
+            }
+        }
+        fun inBar(place: Place) = compose.onAllNodes(androidx.compose.ui.test.hasText(place.label) and androidx.compose.ui.test.isSelectable()).fetchSemanticsNodes().size
+        fun ask(place: Place, tool: Tool? = null) {
+            compose.runOnIdle { wish.value = place to tool }
+            compose.waitForIdle()
+        }
+        // A production release: the activity hands in neither.
+        assertEquals(0, inBar(Place.CHAT))
+        assertFalse(shows(Tool.MAIL.title))
+        ask(Place.CHAT)
+        assertTrue(shows(NOT_IN_THIS_VERSION))
+        compose.onNodeWithText("OK").performClick()
+        // The phone test's release: both are there, real, at their own sign-in.
+        compose.runOnIdle { real.value = true }
+        compose.waitForIdle()
+        assertEquals(1, inBar(Place.CHAT))
+        assertTrue("the row under More", shows(Tool.MAIL.text))
+        ask(Place.CHAT)
+        compose.waitUntil(5_000) { shows(SIGN_IN_TO_CHAT) }
+        ask(Place.MORE, Tool.MAIL)
+        compose.waitUntil(5_000) { shows(SIGN_IN_TO_MAIL) }
+        assertFalse("no stand-in", shows(MADE_UP))
+        assertFalse("no group of the test builds", shows(Group.TEST.title))
+        // Without a mailbox, or with chat switched off: not for this person, never an empty page.
+        compose.runOnIdle { screens.value = com.example.erp.core.Access.PHONE_ONLY }
+        compose.waitForIdle()
+        assertEquals(0, inBar(Place.CHAT))
+        ask(Place.MORE, Tool.MAIL)
+        assertTrue(shows(NOT_FOR_YOU))
+        assertFalse(shows(SIGN_IN_TO_MAIL))
     }
 
     /** The stand-in has read no rooms yet. */

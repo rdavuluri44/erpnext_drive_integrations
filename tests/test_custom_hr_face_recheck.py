@@ -12,12 +12,14 @@ the admin is alerted. The services run for real with Frappe and the records fake
 test_custom_hr_face_rules.py). What only the test site can show (two drains at once, a long history, a forced
 deadlock) is listed in the promotion plan.
 """
+import importlib
 import json
 import sys
 import types
 import unittest
 from datetime import timedelta
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -629,7 +631,25 @@ class Around(Harness):
                 sys.modules.pop('erpnext_drive_integrations.custom_hr.guards', None)
             else:
                 sys.modules['erpnext_drive_integrations.custom_hr.guards'] = saved
-        self.assertEqual(made, [(QUEUE, ['site', 'state', 'next_check_at'])])
+        self.assertEqual(made, [(QUEUE, ['site', 'state', 'next_check_at']), (QUEUE, ['captured_by', 'attendance_date'])])
+
+    def test_a_site_migrated_before_gets_the_new_index_too(self):
+        # Frappe 16.60.2 (modules/import_file.py) skips a DocType whose JSON has the stored hash, and with it
+        # on_doctype_update; an index added in the .py alone reaches such a site only through a patch of patches.txt.
+        made = []
+        self.frappe.db.add_index = lambda doctype, fields, name: made.append((doctype, name, fields))
+        guards = types.ModuleType('erpnext_drive_integrations.custom_hr.guards')
+        guards.ControlledDocument = object
+        sync = (ROOT / 'erpnext_drive_integrations/patches.txt').read_text(encoding='utf-8').split('[post_model_sync]')[1]
+        path = 'erpnext_drive_integrations.custom_hr.doctype.field_face_capture.field_face_capture'
+        with mock.patch.dict(sys.modules, {guards.__name__: guards}):
+            sys.modules.pop(path, None)
+            for line in sync.split('\n'):
+                if line.split('.')[-1] == 'face_capture_day_index':
+                    importlib.import_module(line).execute()
+        self.assertIn((QUEUE, 'captured_by_date_index', ['captured_by', 'attendance_date']), made)
+        steps = json.loads((ROOT / 'deployment' / 'promotion-map.json').read_text(encoding='utf-8'))['rules'][0]['steps']
+        self.assertTrue(any('SHOW INDEX' in s and 'captured_by_date_index' in s for s in steps))
 
     def test_the_record_and_the_promotion_steps(self):
         definition = json.loads((HR / 'doctype' / 'field_face_capture' / 'field_face_capture.json')

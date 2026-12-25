@@ -42,6 +42,7 @@ enum class AdminJob(val title: String, val text: String, val ready: Boolean = tr
     FACE_CHECKS("Faces to check", "New faces and team photos to confirm."),
     FACE_SETTINGS("Face check settings", "How strict the face check is, and its limits."),
     SETTINGS("All settings", "Search a setting, see its value, change it."),
+    COMPUTER_CHANGE(ComputerChanges.TITLE, "Scan the computer's code, then your fingerprint."),
     ADMIN_ALERTS("Problems for the admin", "What the company system reports to the admin.", ready = false),
     ALERTS("Alerts", "Whether alerts reach this phone, and a test."),
     TRACE("Data trace", "Where the data of each action went."),
@@ -57,7 +58,7 @@ enum class AdminGroup(val title: String, val text: String, val jobs: List<AdminJ
     APPROVALS("Approvals", "Who approves what, attendance problems", listOf(AdminJob.APPROVAL_RULES, AdminJob.EXCEPTIONS, AdminJob.PRESENCE, AdminJob.DELEGATION)),
     PHONES("Phones and sign-ins", "Face phones, other devices, receivers", listOf(AdminJob.FACE_PHONES, AdminJob.SESSIONS, AdminJob.RECEIVERS, AdminJob.NETWORK)),
     FACES("Faces", "Registering, checking, face settings", listOf(AdminJob.FACES, AdminJob.FACE_CHECKS, AdminJob.FACE_SETTINGS)),
-    SETTINGS("Settings", "Every setting of the app, by topic", listOf(AdminJob.SETTINGS)),
+    SETTINGS("Settings", "Every setting of the app, by topic", listOf(AdminJob.SETTINGS, AdminJob.COMPUTER_CHANGE)),
     SUPPORT("Alerts and support", "Alerts, data trace, help for a phone", listOf(AdminJob.ADMIN_ALERTS, AdminJob.ALERTS, AdminJob.TRACE, AdminJob.PERSON_PHONE, AdminJob.SCREEN_HELP)),
     HISTORY("History", "Who changed what, when and why", listOf(AdminJob.HISTORY)),
 }

@@ -56,7 +56,7 @@ object TestParts {
         TasksPreviewScreen(sign, onCount = onCount, settings = settings)
 
     @Composable
-    fun Inbox(sign: (String, (Boolean, String?) -> Unit) -> Unit, jump: InboxJump?, onJumped: () -> Unit, state: Any, remind: () -> Unit, onCount: (Int) -> Unit, remindHours: Int) =
+    fun Inbox(sign: (String, (Boolean, String?) -> Unit) -> Unit, jump: InboxJump?, onJumped: () -> Unit, state: Any, remind: () -> Boolean, onCount: (Int) -> Unit, remindHours: Int) =
         InboxPreviewScreen(sign, jump = jump, onJumped = onJumped, standIn = state as DelegationStandIn, remind = remind, onCount = onCount, remindHours = remindHours)
 
     @Composable

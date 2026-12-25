@@ -7,6 +7,9 @@ AGENTS.md (owner, 1 December 2026).
 Each guide is written for roles, not names. Client identity, host names, addresses and people stay in the private
 companion. A pull request that changes a workflow's behaviour updates its guide in the same pull request.
 
+Where things are in the code, and what hangs on what, is on the [pages about the system](../architecture/INDEX.md). Where
+a page there and a guide disagree, the guide holds.
+
 ## How every guide is laid out
 
 1. **What it is for, and who uses it:** the roles involved.
@@ -28,6 +31,7 @@ companion. A pull request that changes a workflow's behaviour updates its guide 
 | [Sign-in](sign-in.md) | Single sign-on with passkeys, on the web and in the phone app |
 | [Inviting and onboarding](invite-and-onboard.md) | Invitations, first sign-in, onboarding and recovery |
 | [Roles and access](roles-and-access.md) | Groups in the sign-in service, roles in the business system |
+| [Device and presence](device-and-presence.md) | Approvals on the key phone only, the right to work tied to the day's check-in, incidents, and the admin's work on the phone and the computer |
 | [Leavers](leavers.md) | Closing every way in when someone leaves |
 | [The backup door](backup-door.md) | Getting in when single sign-on is down |
 | [The private network](private-network.md) | Headscale, the control server for phones, thin clients and admin tools (trial, not on production) |
@@ -39,6 +43,7 @@ companion. A pull request that changes a workflow's behaviour updates its guide 
 | Guide | Covers |
 |:--|:--|
 | [Field attendance](field-attendance.md) | Own check-in, team marking, faces, teams, approvals and exceptions |
+| [Site boundaries](site-boundary.md) | The site's area for check-ins: walking its edge, zones, corner points, drawing on the map, and who approves it (P177, P215, P298, P302) |
 | [The phone app](phone-app.md) | Sign-in, the start answer, settings, alerts, the outbox and downloads |
 | [Reports from phones](test-phone-reports.md) | The app's log and screen picture for the agents, without a cable (P331) |
 

@@ -161,6 +161,7 @@ def team(site,shift,search='',offset=0):
         row.can_transfer = may_move  # P159: asks for a team change; it waits for approval
         row.pop('responsible_supervisor', None)
         row.pop('captured_by',None)
+    attendance_exception.tell_half_day(rows,'entry')  # only where the caller may open the entry
     more=cint(counts.total)>offset+len(rows)
     return dict(workers=rows,total=counts.total,truncated=more,offset=offset,next_offset=offset+len(rows) if more else None,
                 attendance_date=details['attendance_date'],missing=cint(counts.missing))
@@ -187,6 +188,7 @@ def entry(name):
     # the answer, always false, so an older app that reads it offers no Return.
     result['can_reject'] = result['can_review']
     result['can_return'] = False
+    attendance_exception.tell_half_day([result])
     return result
 
 
@@ -213,7 +215,8 @@ def entry_photo(name):
 
 def can_review(doc, user):
     return (approval_access(doc, user) and doc.captured_by != user and doc.verified_by != user
-            and frappe.db.get_value('Employee', doc.employee, 'user_id') != user)
+            and frappe.db.get_value('Employee', doc.employee, 'user_id') != user
+            and not service.verified_before([doc.name], user))
 
 
 @frappe.whitelist()
@@ -361,8 +364,8 @@ def review_many(names, decision=None, remarks='', request_id=None, cause=None, s
 # Attendance exceptions (P156; owner, 1 December 2026): a rejection opens one; HR and the admin review it. Each call
 # checks on the server that the person holds a review role (Field Attendance Exception Settings).
 @frappe.whitelist(methods=['GET'])
-def attendance_exceptions(site=None, state=None, kind=None):
-    return attendance_exception.listing(site, state, kind)
+def attendance_exceptions(site=None, state=None, kind=None, cancelled_days=None):
+    return attendance_exception.listing(site, state, kind, cancelled_days)
 
 
 @frappe.whitelist(methods=['GET'])
@@ -400,6 +403,30 @@ def attendance_exception_record_day(name, status=None, reason=None, revision=Non
                             lambda: attendance_exception.record_day(name, status, reason, revision, attendance_record),
                             content=dict(name=name, status=status, reason=reason, revision=revision,
                                          attendance_record=attendance_record))
+
+
+@frappe.whitelist(methods=['GET'])
+def attendance_days_approved(day=None, site=None, start=0, limit=20):
+    """P24 (owner, 23 December 2026): the approved days of one `day` that HR may open to cancel one: `days[]` (`name`,
+    `revision`, `employee`, `employee_name`, `site`, `site_label`, `shift`, `attendance_date`, `state`) and `more`. The HR Head
+    every site's, an HR Exec their sites'. No photo, no place. Refusals: not_allowed, day_invalid, paging_invalid."""
+    return attendance_exception.approved_days(day, site, start, limit)
+
+
+@frappe.whitelist(methods=['GET'])
+def attendance_day_cancelled(name=None):
+    """P24 (owner, 23 December 2026): the one day HR cancelled, for its own worker, from the notice: a row as in
+    `attendance_days_approved`. No photo, no place. Refusals: not_allowed."""
+    return attendance_exception.cancelled_day(name)
+
+
+@frappe.whitelist(methods=['POST'])
+def attendance_day_cancel(name, what=None, cause=None, reason=None, revision=None, request_id=None):
+    """P24: HR cancels a wrong approved day (`what`: `not_there`, or `half_day`, which records a Half Day in the same
+    step) from the key phone, until payroll. Kept once per `request_id`."""
+    return request_log.once('attendance_day_cancel', request_id,
+                            lambda: attendance_exception.cancel_day(name, what, cause, reason, revision), name,
+                            content=dict(name=name, what=what, cause=cause, reason=reason, revision=revision))
 
 
 @frappe.whitelist(methods=['POST'])
@@ -477,9 +504,9 @@ def my_attendance(month=None):
     employee=frappe.db.get_value('Employee',{'user_id':user,'status':'Active'},'name')
     if not employee:return []
     filters['employee']=employee
-    return frappe.get_all('Field Attendance Entry',filters=filters,
+    return attendance_exception.tell_half_day(frappe.get_all('Field Attendance Entry',filters=filters,
         fields=['name','site','shift','attendance_date','state','check_in_time','auto_checkout_at','check_out_time','checkout_method','captured_offline','location_missing','revision',
-                'review_remarks','attendance'],order_by='attendance_date desc, check_in_time desc',limit=500 if 'attendance_date' in filters else 100)
+                'review_remarks','attendance'],order_by='attendance_date desc, check_in_time desc',limit=500 if 'attendance_date' in filters else 100))
 
 
 # Leave from the phone (P145; S-A on #225): the person's own Leave Application, as them (leave.py).

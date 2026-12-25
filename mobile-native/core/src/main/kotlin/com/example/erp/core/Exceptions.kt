@@ -56,12 +56,17 @@ import java.time.LocalDateTime
  * | X19 | what was done,   | `action_choices` of the chosen cause: one tap sends its     | a choice not in the cause's list, or none sent by   |
  * |     | tapped (P316)    | words as `action_choice` (and closes); typing stays         | the server: not offered, never sent                 |
  * | X18 | Why at Reject    | `cause` only to a server in [CAUSE_CONTRACTS], with Reject  | any other server: no Why row, nothing sent          |
+ * | X20 | a cancelled day  | P24: kind `Approved day cancelled`, opened closed: who      | no day: unreadable; an older problem of the entry   |
+ * |     | (P24)            | cancelled it, why, not counted or now a Half Day, its photo | has no photo here; `not_allowed` on the worked day: |
+ * |     |                  |                                                             | the server's sentence, and the problem read again   |
  */
 
 enum class ExceptionKind(val server: String, val word: String) {
     REJECTION("Rejection", "Day rejected"),
     SUPERVISOR("Supervisor review", "Supervisor review"),
     NO_LOCATION("No-location review", "No location"),
+    /** X20 (P24): opened closed by HR's cancel of an approved day. */
+    DAY_CANCELLED("Approved day cancelled", "Approved day cancelled"),
     ;
 
     companion object {
@@ -154,7 +159,7 @@ object Exceptions {
 
     /** X15: which call reads this exception's photo and with what; null when it has none to read. */
     fun photoCall(x: AttendanceException): Pair<String, Map<String, String?>>? = when {
-        x.kind != ExceptionKind.REJECTION -> null
+        x.kind != ExceptionKind.REJECTION && x.kind != ExceptionKind.DAY_CANCELLED -> null
         x.entry != null -> ENTRY_PHOTO to mapOf("name" to x.entry)
         // Batch S-D: the capture's photo only for someone who may review the exception.
         x.faceCapture != null && x.canReview -> CAPTURE_PHOTO to mapOf("name" to x.name)
@@ -209,7 +214,7 @@ object Exceptions {
     private const val NO_FOLLOW_UP = "Supervisor"
 
     /** X18: the servers that take `cause` with Reject (P316); any other refuses an unknown argument. */
-    val CAUSE_CONTRACTS = setOf("cd5d3d2ab7ee", "8e95269e8bd6", "6798e23f5201", "b931936690b6", "98e28489cc68", "dc89fc661a31", "e3f44921a022", "3140ae79b584", "18bc581c5304", "5612f99a564c", "95a2582b83b6", "29eb5338091d", "b71032abb88e", "132a8f3b2130", "253800c10e1c", "0286ab0788c0", "38d2e50222a1", "d9f69f66ef7c", "cbed8e6f3223", "a425e6c41bbe", "dd07727b38fe", "329b15b3ff9e", "89153dbb3a2b", "6b84afbca833", "015040a7ec2c", "af5aaa1d110a", "fc477f994ced", "adeba4b6ab75", "f23f9c9640d5", "dae1d1feaab7")
+    val CAUSE_CONTRACTS = setOf("cd5d3d2ab7ee", "8e95269e8bd6", "6798e23f5201", "b931936690b6", "98e28489cc68", "dc89fc661a31", "e3f44921a022", "3140ae79b584", "18bc581c5304", "5612f99a564c", "95a2582b83b6", "29eb5338091d", "b71032abb88e", "132a8f3b2130", "253800c10e1c", "0286ab0788c0", "38d2e50222a1", "d9f69f66ef7c", "cbed8e6f3223", "a425e6c41bbe", "dd07727b38fe", "329b15b3ff9e", "89153dbb3a2b", "6b84afbca833", "015040a7ec2c", "af5aaa1d110a", "fc477f994ced", "adeba4b6ab75", "f23f9c9640d5", "6b6a70fde74a", "5d0e217dae26", "dae1d1feaab7", "2e05b45a4edb")
 
     fun takesCause(contract: String?): Boolean = contract != null && contract !in SignIn.KNOWN_CONTRACTS - CAUSE_CONTRACTS
 
@@ -269,6 +274,7 @@ object Exceptions {
     fun title(x: AttendanceException): String = when (x.kind) {
         ExceptionKind.REJECTION -> "${x.person ?: "A worker"}'s day was rejected" + (x.attendanceDate?.let { ", ${Format.date(it)}" } ?: "")
         ExceptionKind.SUPERVISOR -> "${x.supervisor ?: "The supervisor"} marked ${x.handMarks} of ${x.teamMarks} workers by hand"
+        ExceptionKind.DAY_CANCELLED -> "${x.person ?: "A worker"}'s approved day was cancelled" + (x.attendanceDate?.let { ", ${Format.date(it)}" } ?: "")
         ExceptionKind.NO_LOCATION -> "${x.person ?: "Someone"} checked in without a location on ${days(x.noLocationDays ?: 0)}"
     }
 
@@ -368,6 +374,7 @@ object Exceptions {
             val whole = when (kind) {
                 ExceptionKind.REJECTION -> item.entry != null || item.faceCapture != null
                 ExceptionKind.SUPERVISOR -> item.windowFrom != null && item.windowTo != null && item.handMarks != null && item.teamMarks != null && item.handMarkPercent != null
+                ExceptionKind.DAY_CANCELLED -> item.attendanceDate != null
                 ExceptionKind.NO_LOCATION -> item.windowFrom != null && item.windowTo != null && item.noLocationDays != null
             }
             item.takeIf { whole }
@@ -376,7 +383,7 @@ object Exceptions {
         }
     }
 
-    /** X1: `attendance_exceptions`' list in the server's order (oldest first); null when the list or any row cannot be read. */
+    /** X1: `attendance_exceptions`' list in the server's order (oldest first; Closed newest first); null when the list or any row cannot be read. */
     fun list(value: Any?): List<AttendanceException>? = (value as? List<*>)?.map { exception(it) ?: return null }
 
     /** X6: `attendance_exception_detail`'s answer; null when it cannot be read. */
@@ -435,13 +442,17 @@ object Exceptions {
         ExceptionKind.REJECTION -> "${x.person ?: "A worker"}: the day " + (x.attendanceDate?.let { "of ${Format.date(it)} " } ?: "") + "was rejected" +
             (x.rejectedAt?.let { " on ${Format.date(it.toLocalDate())}" } ?: "") + (x.rejectedBy?.let { " by $it" } ?: "") + "."
         ExceptionKind.SUPERVISOR -> "${x.supervisor ?: "The supervisor"} marked ${x.handMarks} of ${x.teamMarks} workers by hand (${x.handMarkPercent?.stripTrailingZeros()?.toPlainString()} %) ${span(x.windowFrom, x.windowTo)}."
+        ExceptionKind.DAY_CANCELLED -> "${x.person ?: "A worker"}: the approved day " + (x.attendanceDate?.let { "of ${Format.date(it)} " } ?: "") + "was cancelled" +
+            (x.reviewedAt?.let { " on ${Format.date(it.toLocalDate())}" } ?: "") + (x.reviewedBy?.let { " by $it" } ?: "") + "."
         ExceptionKind.NO_LOCATION -> "${x.person ?: "Someone"} checked in or out without a location on ${days(x.noLocationDays ?: 0)} ${span(x.windowFrom, x.windowTo)}."
     }
 
     /** X14: who marked the day and who reviewed it last, in words. */
     fun people(x: AttendanceException): List<String> = listOfNotNull(
         x.capturedBy?.let { "Marked by $it." },
-        x.reviewedAt?.let { "Last reviewed ${Format.date(it.toLocalDate())}" + (x.reviewedBy?.let { by -> " by $by" } ?: "") + "." }
+        // X20: a cancelled day's summary says who cancelled it and when; nobody reviewed it.
+        if (x.kind == ExceptionKind.DAY_CANCELLED) null
+        else x.reviewedAt?.let { "Last reviewed ${Format.date(it.toLocalDate())}" + (x.reviewedBy?.let { by -> " by $by" } ?: "") + "." }
             ?: x.reviewedBy?.let { "Last reviewed by $it." },
     )
 
@@ -462,8 +473,8 @@ object Exceptions {
     fun length(text: String): Int = text.codePointCount(0, text.length)
 
     /** X9: what the field keeps of what was typed: one character over the most, so the rule is said; never half an emoji. */
-    fun limit(typed: String): String =
-        if (length(typed) <= ACTION_MAX + 1) typed else typed.substring(0, typed.offsetByCodePoints(0, ACTION_MAX + 1))
+    fun limit(typed: String, most: Int = ACTION_MAX): String =
+        if (length(typed) <= most + 1) typed else typed.substring(0, typed.offsetByCodePoints(0, most + 1))
 
     /** X8, X9: why this review cannot go, or null. */
     fun problem(page: ExceptionPage, review: Review, cause: String?, action: String, choice: String? = null): String? = when {
@@ -504,7 +515,8 @@ object Exceptions {
 
     /** X16: a refusal of `attendance_exception_record_day` in words (its `not_allowed` is not a review's). */
     fun dayRefusal(code: String?): String? = when (code) {
-        "not_allowed" -> "Only the site's HR Exec or the HR Head records the worked day, never the people it is about."
+        // P24: also when HR cancelled the day meanwhile, so the server's own sentence, which fits both.
+        "not_allowed" -> null
         "payroll_done" -> HrWrites.PAYROLL_DONE // #460 review: HR's own sentence for a paid day
         else -> refusal(code)
     }
@@ -517,11 +529,16 @@ object Exceptions {
         listOf(x.name, x.revision.toString(), review.state.server, cause.orEmpty(), action.trim(), choice.orEmpty()).joinToString("\n")
 
     /** X10: the list's arguments; a filter not chosen is not sent. */
-    fun filters(state: ExceptionState?, kind: ExceptionKind?, site: String?): Map<String, String?> =
-        listOfNotNull(state?.let { "state" to it.server }, kind?.let { "kind" to it.server }, site?.let { "site" to it }).toMap()
+    fun filters(state: ExceptionState?, kind: ExceptionKind?, site: String?, cancelledDays: Boolean = false): Map<String, String?> =
+        listOfNotNull(state?.let { "state" to it.server }, kind?.let { "kind" to it.server }, site?.let { "site" to it }, if (cancelledDays) "cancelled_days" to "1" else null).toMap()
+
+    /** P24: the kinds to choose from; a cancelled approved day is always closed, so it is offered only under Done, by a server that has it. */
+    fun kinds(state: ExceptionState?, cancelledDays: Boolean): List<ExceptionKind> =
+        ExceptionKind.entries.filter { it != ExceptionKind.DAY_CANCELLED || (cancelledDays && state == ExceptionState.CLOSED) }
 
     /** X12: the refusals after which what is on screen is out of date: it is read again. */
-    fun stale(code: String?): Boolean = code in setOf("changed", "not_found", "exception_closed", "already_linked")
+    fun stale(code: String?, method: String = REVIEW): Boolean =
+        code in setOf("changed", "not_found", "exception_closed", "already_linked") || (method == RECORD_DAY && code == "not_allowed")
 
     /** X11: the plain sentence for a refusal's code. */
     fun refusal(code: String?): String? = when (code) {

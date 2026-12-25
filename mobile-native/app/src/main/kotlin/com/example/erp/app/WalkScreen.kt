@@ -125,6 +125,10 @@ class ServerWalk(
         reply to (reply as? Reply.Answer)?.takeIf { it.status in 200..299 }?.let { DrawnFence.limits(ServerAttendance.nested(it.fields["drawn_zones"])) }
     }
 
+    /** P298 (F22): [site]'s saved point in the start answer [drawnZones] read; nothing more is asked for it. */
+    fun savedPoint(start: Reply, site: String): DrawnFence.SavedPoint? =
+        (start as? Reply.Answer)?.let { DrawnFence.saved(mapOf("check_in_sites" to ServerAttendance.nested(it.fields["check_in_sites"])), site) }
+
     /**
      * P298 (M1 of the Opus review): the signed fences waiting for an answer, one per request ID, never written over:
      * `{<request_id>: {site, name, reason, args, corners, refused?}}`, from one read (the Opus review of 6e5997a0, 2).

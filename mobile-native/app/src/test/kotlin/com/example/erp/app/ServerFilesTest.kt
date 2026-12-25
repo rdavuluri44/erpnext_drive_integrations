@@ -171,7 +171,7 @@ class ServerFilesTest {
                 AppFrame(
                     FrameState(Palettes.LIGHT, testBuild = false, emptyList(), phone, "Test Phone", "0.1.0", true, true, false, lux = 24f, settings = settings, files = if (signedIn) server else null),
                     { _, done -> done(true, null) },
-                    AlertActions({}, {}, {}, {}, {}, {}), {}, {}, {},
+                    AlertActions({}, {}, {}, {}, { false }, {}), {}, {}, {},
                 )
             }
         }

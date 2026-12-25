@@ -235,6 +235,23 @@ class SecondRules(unittest.TestCase):
         self.assertEqual((values['working_days'], values['working_start_hour'], values['working_end_hour']),
                          ('Mon,Tue,Wed,Thu,Fri,Sat', 9, 18), 'stored values that make no sense fall back to the defaults')
 
+    def test_a_number_that_was_never_stored_is_its_default_and_a_stored_zero_stays(self):
+        """Frappe's get_single_value answers 0 for a number without a row, and here 0 is a value of its own."""
+        def read(doctype, key):
+            value = SINGLES.get(doctype, {}).get(key)
+            return int(value or 0) if key in rules.SETTING else value
+        with unittest.mock.patch.object(fake.db, 'get_single_value', read):
+            for stored, wanted in (
+                    ({}, (9, 18, 10)),                              # a page that was never made
+                    ({'delivery_tries': '5'}, (9, 18, 10)),         # settings that came with an update
+                    ({'working_start_hour': '0', 'move_messages_max': '0'}, (0, 18, 0)),
+                    ({'working_end_hour': '8'}, (0, 8, 10)),        # a saved end is kept, as before
+                    ({'working_start_hour': '20', 'working_end_hour': '8'}, (9, 18, 10))):
+                SINGLES[rules.SETTINGS_DOCTYPE] = stored
+                values = service.settings()
+                self.assertEqual((values['working_start_hour'], values['working_end_hour'], values['move_messages_max']),
+                                 wanted, stored)
+
     def test_only_minutes_inside_working_hours_of_working_days_count(self):
         count = lambda a, b, days={0, 1, 2, 3, 4, 5}: rules.working_minutes(a, b, 9, 18, days)  # noqa: E731
         saturday = datetime(2026, 12, 5)

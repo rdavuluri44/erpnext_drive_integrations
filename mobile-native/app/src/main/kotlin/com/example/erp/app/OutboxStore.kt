@@ -6,18 +6,25 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
+import com.example.erp.core.ApprovedDays
 import com.example.erp.core.BackgroundSend
 import com.example.erp.core.ClockMark
 import com.example.erp.core.Outbox
 import com.example.erp.core.Pending
+import com.example.erp.core.Recovery
 import com.example.erp.core.RefusalCodes
 import com.example.erp.core.Reply
 import com.example.erp.core.Requests
@@ -254,23 +261,51 @@ class OutboxStore private constructor(private val app: Context) {
      */
     fun keepDecision(
         method: String, args: Map<String, String?>, id: String, header: String,
-        /** SD12: the phone's clocks at the first send (its time since boot too, so a wall clock moved never closes it early). */
-        mark: ClockMark? = phoneClock(), madeAt: Long = mark?.wallMs ?: System.currentTimeMillis(),
+        /**
+         * SD12, SD22: the phone's clocks at the signature (the server counts from it, and the answer may have been waited for
+         * long), its time since boot too, so a wall clock moved never closes it early.
+         */
+        mark: ClockMark? = DECISIONS.ageMs(id).let { age -> phoneClock().let { it.copy(wallMs = it.wallMs - age, sinceBootMs = it.sinceBootMs - age) } },
+        madeAt: Long = mark?.wallMs ?: System.currentTimeMillis(),
+        /** SD22: surely no send of it left the phone whole. */
+        unsent: Boolean = DECISIONS.neverLeft(id),
     ): Boolean {
-        if (!SignedDecision.resends(method)) return false
+        if (!SignedDecision.resends(method, args)) return false
         // P311 (SD15): a kind with 0 hours (payments by default), or no table read: never kept.
         val limitMs = SignedDecision.resendMs(SettingsInUse.windows, method, args)
         if (limitMs <= 0) return false
         val me = user() ?: return false
         val item = Pending(
-            id, method, args, SignedDecision.WHAT, doc = "decision|$id", key = "decision|$id", user = me, madeAt = madeAt,
+            id, method, args, if (method == ApprovedDays.CANCEL) ApprovedDays.WHAT_KEPT else SignedDecision.WHAT, doc = "decision|$id", key = "decision|$id", user = me, madeAt = madeAt,
             limitMs = limitMs, tried = true, offsetS = clockOffsetS, decision = header, mark = mark,
+            about = if (method in SignedDecision.NO_LATE) DECISIONS.what(id)?.let { SignedDecision.about(method, it) } else null, unsent = unsent,
         )
         var added = false
         val kept = change { now -> if (now.items.any { it.id == id }) null else { added = true; now.copy(items = now.items + item) } }
+        // SD22: a run of its own right after its time is over, so the person is told then, also without a connection.
+        if (kept && SignedDecision.late(item) && mark != null) sendIn(maxOf(0L, limitMs - (phoneClock().sinceBootMs - mark.sinceBootMs)) + LATE_AFTER_MS)
         // P319 (Opus): kept after the person left the app: the reminder is made now (leaving met an empty outbox).
-        if (kept && added) DecisionReminder.changed(app, this, kept = true)
+        // SD20: never for a change the server takes only within its first minutes: no reminder counts it.
+        if (kept && added) DecisionReminder.changed(app, this, kept = !SignedDecision.late(item))
         return kept
+    }
+
+    /**
+     * SD22: called before every send of a change of `SignedDecision.NO_LATE`, by the outbox or by a screen: a kept one with
+     * [id] may have left the phone from here on, also when the process stops in the middle; an earlier line about [id] is
+     * out of date. False: it could not be written, so it must not be sent. Nothing kept, or a damaged outbox (it can
+     * tell nothing either): true.
+     */
+    fun leaving(id: String): Boolean = change { now ->
+        if (now.items.none { it.id == id && it.unsent } && now.told.none { it.id == id }) null
+        else now.copy(items = now.items.map { if (it.id == id) it.copy(unsent = false) else it }, told = now.told.filterNot { it.id == id })
+    } || unreadable // asked last: a lock meanwhile is "could not be written"
+
+    /** SD22: the time of the kept change [id] is over. Read and closed under this store's lock, so a send noted meanwhile ([leaving]) counts. */
+    @Synchronized
+    private fun closeLate(id: String, sure: (Pending) -> Boolean) {
+        val item = keptDecision(id) ?: return
+        settle(item, if (sure(item)) SignedDecision.lateNotMade(item) else SignedDecision.lateUnknown(item), "past_limit")
     }
 
     /** SD5: the kept decision's header for request ID [id], or null. */
@@ -365,6 +400,8 @@ class OutboxStore private constructor(private val app: Context) {
      */
     private fun park(item: Pending, sentence: String?) {
         parked += item.id
+        // SD22: "It is kept and tried again" would not be true for long; it is told when its time is over.
+        if (SignedDecision.late(item)) return
         // b90 (Opus): the server's words are kept with the item, for what is said if its minutes run out.
         if (sentence != null) change { now -> now.copy(items = now.items.map { if (it.id == item.id) it.copy(refused = sentence) else it }) }
         change { now -> if (now.items.none { it.id == item.id } || now.told.any { it.id == item.id }) null else now.copy(told = now.told + Outbox.notTakenYet(item)) }
@@ -383,6 +420,10 @@ class OutboxStore private constructor(private val app: Context) {
         // Opus: only a write that took the item out counts (a failed write leaves it, so it is settled again later).
         val written = change { now -> if (now.items.none { it.id == item.id }) null else { gone = true; offset = now.clock; now.copy(items = now.items.filterNot { it.id == item.id }, told = now.told.filterNot { it.id == told.id } + told) } }
         gone = gone && written
+        // Done again with the same reason it has the same request ID: a new signature then, never this old one.
+        if (item.decision != null) DECISIONS.done(item.id)
+        // N5: a value set again later (20, 15, then 20) is a new request; the old ID would only give the first answer again.
+        if (SignedDecision.late(item)) for (forget in listOf(AdminListIds::forgetId, NumberCheckIds::forgetId, InboxIds::forgetId)) forget(item.id)
         if (gone && end != null) Speed.waited(item, end, phoneClock, offset)
         ProofPhotos.delete(app, item.args[ProofPhotos.FILE])
         SendBox.remove(app, item.id)
@@ -391,9 +432,9 @@ class OutboxStore private constructor(private val app: Context) {
         if (gone && item.decision != null) DecisionReminder.changed(app, this, kept = false) // b137: the reminder's count follows
     }
 
-    /** P319 (core SheetReview S16): a kept whole sheet the server took, told by its results per entry ([answer]); any other item: [told]. */
+    /** P319 (core SheetReview S16): a kept whole sheet the server took, told by its results per entry ([answer]), with the button of [told] (SD22); any other item: [told]. */
     private fun toldBy(item: Pending, answer: Any?, told: Told): Told =
-        if (item.method == SheetReview.METHOD) SheetReview.told(item.id, ServerAttendance.nested(item.args["names"]), answer) else told
+        if (item.method == SheetReview.METHOD) SheetReview.told(item.id, ServerAttendance.nested(item.args["names"]), answer).copy(method = told.method, about = told.about) else told
 
     /** [Settled.Replaced]: the item goes untold, and [next] (a new request ID) is kept in its place, only while it is still kept. */
     private fun replace(item: Pending, next: Pending?) {
@@ -493,7 +534,7 @@ class OutboxStore private constructor(private val app: Context) {
             for (owner in senders.values) owner.mend()
             tidyPhotos()
             for (round in 1..ROUNDS) {
-                if (!once(writer, reader, tracer, now, progress, boxTried) || round == ROUNDS) return
+                if (!once(writer, reader, tracer, now, progress, boxTried, spread) || round == ROUNDS) return
                 // b56 S1: spread, so the phones of one site do not ask again in the same second.
                 pause(spread.wait(AGAIN_MS))
             }
@@ -513,11 +554,12 @@ class OutboxStore private constructor(private val app: Context) {
     }
 
     /** One pass over what waits; true when something waits for `in_progress` (or a server failure) and is asked again soon. */
-    private fun once(writer: Transport, reader: Transport, tracer: Tracer, now: () -> Long, progress: () -> Unit, boxTried: Set<String>): Boolean {
+    private fun once(writer: Transport, reader: Transport, tracer: Tracer, now: () -> Long, progress: () -> Unit, boxTried: Set<String>, spread: Spread): Boolean {
         val me = user() ?: return false
         val held = mutableSetOf<String>()
         var keepDays = Requests.KEEP_DAYS
         var again = false
+        lateOnes(me, spread)
         for (item in Outbox.order(kept().items, me)) {
             // I7: a document's later items wait for the one before them.
             if (item.doc in held) continue
@@ -530,7 +572,9 @@ class OutboxStore private constructor(private val app: Context) {
             val lastCall = Outbox.lastCallInMs(item, phoneClock())
             // Opus review of b56: a hold that came in an item's last minute never keeps it past its minutes; it is settled
             // at once with its usual words (OB8, I8), so neither it nor the day's next item waits for the hold.
-            val past = own == null && item.online && Outbox.onlinePast(item, phoneClock())
+            // SD22: so is a change the server refuses late, once its time is over.
+            val late = SignedDecision.late(item)
+            val past = own == null && (item.online || late) && Outbox.onlinePast(item, phoneClock())
             val holdMs = slowDown.leftMs(item.method)
             if ((holdMs > 0 || item.id in parked) && lastCall != 0L && !past) {
                 held += item.doc
@@ -542,7 +586,8 @@ class OutboxStore private constructor(private val app: Context) {
                 // Its `request_status` too, so the question before the resend is not held either. A past item is never
                 // sent again, so only its question is released: a later item of the same call still waits (Opus, b58).
                 if (!past) slowDown.release(item.method)
-                slowDown.release(Requests.STATUS)
+                // SD22: the question about a change whose time is over waits as long as the server asked; [lateOnes] set the next run.
+                if (!late) slowDown.release(Requests.STATUS) else if (slowDown.held(Requests.STATUS)) { held += item.doc; continue }
                 parked -= item.id
             }
             // BG-1: tried here or by the job (read once at the run's start).
@@ -561,7 +606,11 @@ class OutboxStore private constructor(private val app: Context) {
                 keepDays = status.keepDays
                 when (status.next) {
                     // A sender reads the first answer by sending again under the same ID (TM-S3).
-                    NextStep.TAKE_THE_FIRST_ANSWER -> if (own == null) { settle(item, toldBy(item, SheetReview.firstAnswer(ServerAttendance.nested((reply as? Reply.Answer)?.fields?.get("found"))), Told(item.id, Outbox.doneWords(item), ok = true))); continue }
+                    NextStep.TAKE_THE_FIRST_ANSWER -> if (own == null) {
+                        val first = ServerAttendance.nested((reply as? Reply.Answer)?.fields?.get("found"))
+                        val told = if (late) SignedDecision.lateMade(item, SignedDecision.partly(firstAnswer(first))) else Told(item.id, Outbox.doneWords(item), ok = true)
+                        settle(item, toldBy(item, SheetReview.firstAnswer(first), told)); continue
+                    }
                     NextStep.ASK_AGAIN_LATER -> {
                         // OB8: a lost own check-in still being saved past its minutes (surely, within one boot) is closed;
                         // it may be saved, so the person looks at My days first.
@@ -577,9 +626,22 @@ class OutboxStore private constructor(private val app: Context) {
                     NextStep.SEND_AGAIN_UNCHANGED -> Unit
                 }
             }
+            // SD22: as it is now: a screen may have sent it since this pass began.
+            val live = if (late) keptDecision(item.id) ?: continue else item
+            if (late) {
+                // SD22: its time is over: never sent again (the server refuses it), and "not made" only when that is certain.
+                // Asked again here: the question above may have taken the last seconds.
+                if (SignedDecision.lateOver(live, phoneClock())) {
+                    // Asked again by itself ([lateOnes]) until a second new site is not possible any more.
+                    if (kept().let { SignedDecision.mayMakeTwo(live, phoneClock(), it.clock, it.clockAt) }) held += item.doc
+                    else closeLate(live.id) { at -> kept().let { SignedDecision.surelyNotMade(at, phoneClock(), it.clock, it.clockAt, keepDays) } }
+                    continue
+                }
+                if (!leaving(live.id)) return again
+            }
             // I8: never sent past its limit (the server would do it again, or refuse it); the person is told what to do.
             // A sender judges its own age.
-            val old = own == null && (Outbox.tooOld(item, now(), keepDays, clockOffsetS) || (item.online && Outbox.onlinePast(item, phoneClock())))
+            val old = own == null && !late && (Outbox.tooOld(item, now(), keepDays, clockOffsetS) || (item.online && Outbox.onlinePast(item, phoneClock())))
             if (old) {
                 settle(item, Told(item.id, Outbox.tooOldWords(item), ok = false), "past_limit")
                 continue
@@ -604,8 +666,10 @@ class OutboxStore private constructor(private val app: Context) {
                 // Refused as not safe before anything left the phone: not "tried", so the next pass sends without asking first.
                 if (result.unsafe && !tried) change { now -> now.copy(items = now.items.map { if (it.id == item.id) it.copy(tried = false) else it }) }
                 if (result.outcome == com.example.erp.core.Outcome.REFUSED || result.outcome == com.example.erp.core.Outcome.NOT_ALLOWED) answered = result.sentence
-                val done = Outbox.settle(item, result, codes.take(item.id))
-                if (done is Settled.Done && done.told.ok) Settled.Done(toldBy(item, ServerAttendance.nested(result.fields["results"]), done.told)) else done
+                val results = ServerAttendance.nested(result.fields["results"])
+                val done = Outbox.settle(live, result, codes.take(item.id), if (late) SignedDecision.partly(result.fields) else null)
+                // SD22: a sheet partly done is told by its results too.
+                if (done is Settled.Done && (done.told.ok || (late && result.outcome == com.example.erp.core.Outcome.SAVED))) Settled.Done(toldBy(item, results, done.told)) else done
             }
             when (settled) {
                 is Settled.Done -> settle(item, settled.told)
@@ -620,7 +684,35 @@ class OutboxStore private constructor(private val app: Context) {
         return again
     }
 
+    /**
+     * SD22, before each pass: a change the server refuses late whose time is over and that surely never left the phone is
+     * told at once, also without a connection; for one still in its time a run is asked for right after it. One that may
+     * have left waits for its question in [once], asked again by itself as long after as it waited already, within the
+     * recovery's shortest and longest wait (a busy server), or when the wait the server named is over; [ResendLost] is asked again, so its passes end. N6: with no readable answer
+     * until the server has forgotten its ID, it is closed as "could not be checked".
+     */
+    private fun lateOnes(me: String, spread: Spread) {
+        for (item in kept().items.filter { it.user == me && SignedDecision.late(it) }) when {
+            !SignedDecision.lateOver(item, phoneClock()) -> nextSend = minOf(nextSend, item.limitMs!! - (phoneClock().sinceBootMs - item.mark!!.sinceBootMs) + LATE_AFTER_MS)
+            item.unsent || Outbox.tooOld(item.copy(limitMs = null), phoneClock().wallMs, Requests.KEEP_DAYS) -> closeLate(item.id) { it.unsent }
+            else -> {
+                changes++
+                val now = phoneClock()
+                val pastMs = item.mark?.takeIf { it.boot == now.boot }?.let { now.sinceBootMs - it.sinceBootMs - (item.limitMs ?: 0L) } ?: Long.MAX_VALUE
+                val askMs = slowDown.leftMs(Requests.STATUS).takeIf { it > 0 } ?: spread.wait(pastMs.coerceIn(Recovery.WAITS_MS.first(), Recovery.WAITS_MS.last()))
+                nextSend = minOf(nextSend, askMs)
+            }
+        }
+    }
+
     companion object {
+        /** SD22: this long after a change's time is over its run comes. */
+        private const val LATE_AFTER_MS = 1_000L
+
+        /** N2: the first answer of the call itself in `request_status`'s `found`; null when it names none. */
+        private fun firstAnswer(found: Any?): Any? = (found as? List<*>)
+            ?.firstNotNullOfOrNull { (it as? Map<*, *>)?.takeIf { row -> row["what"] == "call" } }?.get("answer")
+
         /** The safe's name of the outbox. The safe binds each value to its name. */
         const val NAME = "outbox"
 
@@ -663,11 +755,12 @@ class OutboxStore private constructor(private val app: Context) {
                         .put("user", item.user).put("made_at", item.madeAt).put("limit_ms", item.limitMs ?: JSONObject.NULL).put("tried", item.tried)
                         .put("header", item.header ?: JSONObject.NULL).put("own", item.own).put("offset_s", item.offsetS ?: JSONObject.NULL).put("online", item.online)
                         .put("refused", item.refused ?: JSONObject.NULL).put("decision", item.decision ?: JSONObject.NULL)
+                        .put("about", item.about ?: JSONObject.NULL).put("unsent", item.unsent)
                         .put("mark", item.mark?.let { JSONObject().put("wall_ms", it.wallMs).put("since_boot_ms", it.sinceBootMs).put("boot", it.boot) } ?: JSONObject.NULL)
                         .put("args", JSONObject().apply { for ((name, value) in item.args) put(name, value ?: JSONObject.NULL) }),
                 )
             })
-            .put("told", JSONArray().apply { for (each in kept.told) put(JSONObject().put("id", each.id).put("sentence", each.sentence).put("ok", each.ok)) })
+            .put("told", JSONArray().apply { for (each in kept.told) put(JSONObject().put("id", each.id).put("sentence", each.sentence).put("ok", each.ok).put("method", each.method ?: JSONObject.NULL).put("about", each.about ?: JSONObject.NULL)) })
             .put("clock", kept.clock ?: JSONObject.NULL)
             .put("clock_at", kept.clockAt?.let { JSONObject().put("wall_ms", it.wallMs).put("since_boot_ms", it.sinceBootMs).put("boot", it.boot) } ?: JSONObject.NULL)
             .toString()
@@ -686,10 +779,11 @@ class OutboxStore private constructor(private val app: Context) {
                         if (o.isNull("mark") || !o.has("mark")) null else o.getJSONObject("mark").let { m -> ClockMark(m.getLong("wall_ms"), m.getLong("since_boot_ms"), m.getInt("boot")) },
                         if (!o.has("refused") || o.isNull("refused")) null else o.getString("refused"),
                         if (!o.has("decision") || o.isNull("decision")) null else o.getString("decision"),
+                        if (o.isNull("about")) null else o.getString("about"), o.optBoolean("unsent", false),
                     )
                 }
             }
-            val told = json.getJSONArray("told").let { list -> (0 until list.length()).map { i -> list.getJSONObject(i).let { Told(it.getString("id"), it.getString("sentence"), it.getBoolean("ok")) } } }
+            val told = json.getJSONArray("told").let { list -> (0 until list.length()).map { i -> list.getJSONObject(i).let { Told(it.getString("id"), it.getString("sentence"), it.getBoolean("ok"), if (it.isNull("method")) null else it.getString("method"), if (it.isNull("about")) null else it.getString("about")) } } }
             val at = if (json.isNull("clock_at")) null else json.getJSONObject("clock_at").let { ClockMark(it.getLong("wall_ms"), it.getLong("since_boot_ms"), it.getInt("boot")) }
             Kept(items, told, if (json.isNull("clock")) null else json.getLong("clock"), at)
         } catch (e: JSONException) {
@@ -708,29 +802,40 @@ class OutboxStore private constructor(private val app: Context) {
 @Composable
 internal fun ResendLost(outbox: OutboxStore, send: () -> Unit) =
     // Only while within its minutes: one whose answer never settles cannot keep every screen's passes slow.
-    AutoRecover(outbox.waiting.any { it.online && !Outbox.onlinePast(it, outbox.phoneClock()) }, send)
+    // SD22: so is a change the server refuses late; after its minutes the outbox's own later runs ask about it.
+    AutoRecover(outbox.waiting.any { (it.online || SignedDecision.late(it)) && !Outbox.onlinePast(it, outbox.phoneClock()) }, send)
 
 /**
  * I6: over the bottom of the open app: "Saved on this phone, N waiting to send." while anything waits, and each answer
  * the person has not read yet, with OK. Shown only inside the open app (rule 7: past the offline hours nothing is).
  */
 @Composable
-fun OutboxLines(outbox: OutboxStore, modifier: Modifier = Modifier, online: (Context) -> Boolean = com.example.erp.face.PhoneEnv::online) {
+fun OutboxLines(
+    outbox: OutboxStore, modifier: Modifier = Modifier, online: (Context) -> Boolean = com.example.erp.face.PhoneEnv::online,
+    /** SD22: opens the person or setting a told change is about; null: it only has OK. */
+    opens: (Told) -> (() -> Unit)? = { null },
+) {
     val context = LocalContext.current
     val waiting = outbox.waiting
     val told = outbox.told
     val unreadable = outbox.unreadable
     if (waiting.isEmpty() && told.isEmpty() && DrawnWaiting.count == 0 && !unreadable) return
-    Column(modifier) {
+    // The lines lie over the page: with the largest text they take at most half the window, and the rest scrolls.
+    val half = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() } / 2
+    Column(modifier.heightIn(max = half).verticalScroll(rememberScrollState())) {
         // P370: said for as long as it is so; the store itself is left as it is.
         if (unreadable) Notice(StatusKind.WARN, Outbox.CANNOT_READ, Modifier.padding(horizontal = Look.Gap, vertical = 8.dp))
         // P298 (M1): a fence drawn on the map, signed, waiting to be sent (it goes by itself).
         if (DrawnWaiting.count > 0) Notice(StatusKind.WAIT, com.example.erp.core.DrawnFence.WAITING, Modifier.padding(horizontal = Look.Gap, vertical = 8.dp))
         told.firstOrNull()?.let { each ->
             if (!each.ok) RefusalBuzz(each.sentence)
-            LineBar(each.sentence, "OK", { outbox.dismiss(each.id) }, Modifier.padding(horizontal = Look.Gap, vertical = 8.dp))
+            val open = opens(each)
+            LineBar(each.sentence, if (open == null) "OK" else "Open", { outbox.dismiss(each.id); open?.invoke() }, Modifier.padding(horizontal = Look.Gap, vertical = 8.dp))
         }
-        if (waiting.isNotEmpty()) Notice(StatusKind.WAIT, Outbox.line(waiting.size), Modifier.padding(horizontal = Look.Gap, vertical = 8.dp))
+        // SD21, SD22: "waiting to send" would promise what the server may refuse.
+        val (late, others) = waiting.partition(SignedDecision::late)
+        for (item in late) Notice(StatusKind.WAIT, SignedDecision.lateLine(item), Modifier.padding(horizontal = Look.Gap, vertical = 8.dp))
+        if (others.isNotEmpty()) Notice(StatusKind.WAIT, Outbox.line(others.size), Modifier.padding(horizontal = Look.Gap, vertical = 8.dp))
         // Team marks (b38): offline they wait for signal; online an answer held them and they go again later.
         if (waiting.any { it.method == com.example.erp.core.TeamOffline.SYNC }) {
             val words = if (rememberOnline(context, online).value) com.example.erp.core.TeamOffline.MARKS_AGAIN else com.example.erp.core.TeamOffline.MARKS_WAITING
@@ -762,7 +867,7 @@ private fun rememberOnline(context: Context, online: (Context) -> Boolean): andr
  * (X32), never sent again, so never counted as "not sent yet".
  */
 internal fun unsentWords(waiting: List<Pending>, list: Boolean, others: List<String> = emptyList(), unreadable: Boolean = false, refused: Int = 0): String? {
-    val named = waiting.map { it.what } + others
+    val named = waiting.map { it.about ?: it.what } + others
     return listOfNotNull(
         when {
             named.isEmpty() -> null

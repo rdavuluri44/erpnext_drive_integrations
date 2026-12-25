@@ -38,7 +38,8 @@ package com.example.erp.core
  * |     |                                                             | stays and goes by itself), except sign-in, start, join |
  * | PN21| signed out, or the setting off                              | never held: sign-in uses the public address (3f)    |
  * | PN22| This phone's row                                            | Off / Joining / On / Not joined, with a fixed line  |
- * | PN23| `pn_join` refused with one of the server's codes            | the app's own sentence for that code; else FAILED   |
+ * | PN23| `pn_join` refused with one of the server's codes            | the app's own sentence for that code; else FAILED;  |
+ * |     |                                                             | a phone's clock ahead (P311): the server's sentence |
  * | PN24| the join is a signed decision: no fingerprint yet, or one   | nothing sent / not sent again: This phone offers    |
  * |     | used, expired or too old                                    | "Join", one fingerprint, a new request ID           |
  */
@@ -154,10 +155,13 @@ object PrivateNetwork {
 
     /**
      * PN23: a refused `pn_join`, in the app's own words for each of the server's codes; anything else (no answer, a code
-     * the app does not know) is [FAILED]. Never the server's own sentence.
+     * the app does not know) is [FAILED]. The server's own sentence only for a phone's clock that is ahead (P311), as on
+     * every page that signs: a new fingerprint alone does not help there.
      */
     fun refusal(reply: Reply): String {
-        val code = (reply as? Reply.Answer)?.takeIf { it.status >= 400 }?.fields?.get("code")
+        val refused = (reply as? Reply.Answer)?.takeIf { it.status >= 400 }
+        if (refused != null && SignedDecision.clockAhead(refused.fields)) readable(refused.message)?.let { return it }
+        val code = refused?.fields?.get("code")
         return when (code) {
             "private_network_off" -> REFUSED_OFF
             "phone_only" -> REFUSED_PHONE_ONLY

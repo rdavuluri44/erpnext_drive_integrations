@@ -229,7 +229,7 @@ class Site:
         frappe.utils = types.SimpleNamespace(nowdate=lambda: TODAY)
         self.single = {}
         self.defaults = {}
-        frappe.db = types.SimpleNamespace(get_value=self.get_value, exists=self.exists, set_value=self.set_value,
+        frappe.db = types.SimpleNamespace(get_value=self.get_value, exists=self.exists, set_value=self.set_value, sql=self.sql,
                                           get_default=lambda key: self.defaults.get(key),
                                           get_single_value=lambda doctype, field: self.single.get((doctype, field)))
         frappe.conf = {'custom_hr_owners': [{'user': 'owner@x'}]}
@@ -274,6 +274,13 @@ class Site:
         if not row:
             return None
         return {f: row.get(f) for f in fields} if isinstance(fields, list) else row.get(fields)
+
+    def sql(self, query, values=(), as_dict=False):
+        """hr_writes._locked's share-mode read of the salary slips (hr_writes.not_paid)."""
+        assert '`tabSalary Slip`' in query and query.endswith('LOCK IN SHARE MODE'), query
+        employee, docstatus, last, first = values
+        return [{'name': r['name']} for r in self.rows('Salary Slip') if (r['employee'], r['docstatus']) == (employee, docstatus)
+                and r['start_date'] <= last and r['end_date'] >= first]
 
     def set_value(self, doctype, name, field, value, update_modified=True):
         self.docs[(doctype, name)][field] = value
@@ -565,6 +572,17 @@ class Calls(unittest.TestCase):
         # Withdrawing or rejecting a draft changes no paid day.
         self.as_user('hr2@x')
         self.assertFalse(self.r.cancel(ATT, 'A-1', '2026-12-10 10:00:00', 'Not needed')['already'])
+
+    def test_payroll_is_read_after_the_employee_is_locked(self):
+        # P24 review: a locking read before the wait would hold the slips while waiting, and miss what came meanwhile.
+        self.site.put(doctype=ATT, name='A-1', employee='EMP-1', from_date='2026-12-02', to_date='2026-12-02', owner='hr2@x')
+        seen, sql = [], self.site.frappe.db.sql
+        self.site.frappe.db.sql = lambda *a, **k: seen.append(list(self.site.locks)) or sql(*a, **k)
+        for write in (lambda: self.r.decide(ATT, 'A-1', 'approve', '2026-12-10 10:00:00', 'Checked it'), lambda: self.made(ATT)):
+            self.site.locks.clear()
+            seen.clear()
+            write()
+            self.assertEqual(seen[:1], [['EMP-1']])
 
     def test_a_day_off_for_holiday_work_is_not_refused_after_payroll(self):
         # It adds leave from after the worked days and changes no paid day; Frappe HR needs submitted attendance anyway.

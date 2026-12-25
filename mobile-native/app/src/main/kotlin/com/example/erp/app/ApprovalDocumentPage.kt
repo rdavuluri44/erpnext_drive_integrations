@@ -85,6 +85,7 @@ internal fun DocumentPage(
 ) {
     // A whole document (lines, amounts, attachments) is never in a screenshot, in any build.
     KeepOffScreenshots()
+    NoErrorPicture()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var again by remember { mutableIntStateOf(0) }

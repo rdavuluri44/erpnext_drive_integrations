@@ -207,6 +207,10 @@ CANCEL_BY_ANOTHER=('You marked or checked this worker on that day, so you cannot
 SOURCES=(('attendance_request','Attendance Request'),('leave_application','Leave Application'))
 
 
+# Agreed by the owner, 22 December 2026 (P24): Frappe HR's own Cancel on a day a site's approval made.
+CANCEL_ON_THE_DAY='This day was approved from the site. HR cancels it on the approved day itself, with "Cancel this day".'
+
+
 def before_validate_attendance(doc,method=None):
     """The request or leave a day names decides who may cancel it (`_cancelled_with_its_source`), so nobody sets it by
     hand (P325). Free: Frappe HR's request and leave approval, which insert with `ignore_permissions`; the leave
@@ -340,7 +344,7 @@ def _check_other_halves(employees, day, value):
             refused.setdefault(why, {})[row.employee] = row.employee_name or row.employee
     from frappe.utils import escape_html
     from erpnext_drive_integrations.custom_hr import domain, hr_writes, service
-    for code, sentence, error in (('own_record', domain.OWN_RECORD, frappe.PermissionError),
+    for code, sentence, error in (('own_record', domain.OWN_MARK, frappe.PermissionError),
                                   ('payroll_done', str(hr_writes.PAYROLL_DONE), None)):
         if refused.get(code):
             service.stop(f'{sentence} {OTHER_HALF_NEXT}{escape_html(", ".join(refused[code].values()))}', code, error)
@@ -349,8 +353,8 @@ def _check_other_halves(employees, day, value):
 def before_cancel_attendance(doc,method=None):
     # The stored day decides: Frappe takes a cancel with the caller's own values for every field.
     old=doc.get_doc_before_save() or doc
-    if old.get('custom_field_entry'):
-        frappe.throw('This attendance is linked to approved field evidence. Ask the field approver to review it; direct cancellation is blocked.')
+    if old.get('custom_field_entry') and not doc.flags.field_service:  # attendance_exception.cancel_day (P24)
+        frappe.throw(CANCEL_ON_THE_DAY)
     # and is what stays on the cancelled day, which an amended copy starts from (before_validate_attendance)
     doc.update({f:old.get(f) for f in ('employee','attendance_date',*(f for f,_ in SOURCES))})
     if not doc.flags.ignore_permissions and not _cancelled_with_its_source(old):

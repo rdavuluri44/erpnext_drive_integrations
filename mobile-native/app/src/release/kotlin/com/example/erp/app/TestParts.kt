@@ -39,7 +39,7 @@ object TestParts {
     fun Tasks(sign: (String, (Boolean, String?) -> Unit) -> Unit, onCount: (Int) -> Unit, settings: AppSettings) = Unit
 
     @Composable
-    fun Inbox(sign: (String, (Boolean, String?) -> Unit) -> Unit, jump: InboxJump?, onJumped: () -> Unit, state: Any, remind: () -> Unit, onCount: (Int) -> Unit, remindHours: Int) = Unit
+    fun Inbox(sign: (String, (Boolean, String?) -> Unit) -> Unit, jump: InboxJump?, onJumped: () -> Unit, state: Any, remind: () -> Boolean, onCount: (Int) -> Unit, remindHours: Int) = Unit
 
     @Composable
     fun Chat(open: String?, onOpened: () -> Unit, onCount: (Int) -> Unit, sign: (String, (Boolean, String?) -> Unit) -> Unit, settings: AppSettings) = Unit

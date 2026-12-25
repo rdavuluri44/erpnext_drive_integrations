@@ -1,0 +1,30 @@
+[Unit]
+Description=Phone alert watch (P351): an admin alert when the scheduler or a worker stops or phone alerts wait
+After=docker.service network-online.target
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+# Runs outside the ERP scheduler, so it still works when the scheduler and every worker are stopped. Root: it runs
+# `bench execute` in the ERP stack's backend container (tools/alert_watch_host.py, installed in /opt/cloud-alerts).
+# Replace PROJECT with the ERP stack's compose project (the com.docker.compose.project label of its containers) and
+# SITE with the site; on the test server the test stack and the test site. A backend up for less than 10 minutes
+# (after a reboot, a restart or a deploy) is not judged yet. The check raises and clears "Phone alerts are stuck"
+# itself (admin inbox, serious, mailed at once); a scheduler paused on purpose is not judged.
+# The alert sender (erpnext_drive_integrations/admin_alerts/README.md, "Installing the sender") reports a run that
+# fails (no backend for 15 minutes, no database, a hang, the alert mail not sent) on its own key. It is required here
+# (no --if-configured): a watch that cannot report must not run quietly. `timeout 90` ends a hung run well before
+# systemd would, so the sender still reports it; inside the container bench runs under `timeout 65`. A stopped timer
+# is caught by the ERP side: each run checks in, and the P299 watchdog raises "The phone alert check has stopped"
+# when it has not for 30 minutes. Only one word or one fixed ERROR line is printed: bench's output can name the site.
+ExecStart=/usr/bin/python3 /opt/cloud-alerts/send_alert.py run --key alert-watch-run --title "Phone alert watch could not run" --severity critical -- /usr/bin/timeout 90 /usr/bin/python3 /opt/cloud-alerts/alert_watch_host.py PROJECT SITE
+UMask=0077
+TimeoutStartSec=180
+# Hardening: it only talks to the Docker socket and the alert inbox.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+# The one file it keeps: since when the backend container has been missing (a recreate is not an error).
+StateDirectory=alert-watch

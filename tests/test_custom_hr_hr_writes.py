@@ -538,6 +538,15 @@ class Calls(unittest.TestCase):
         self.assertEqual(self.refused(self.w.attendance_correct, 'ATT-9', 'Absent', '2026-12-10 10:00:00', 'Was away'), 'payroll_done')
         self.assertEqual(self.refused(self.w.leave_apply, 'EMP-1', self.LEAVE, 'Asked at the office'), 'payroll_done')
         self.assertEqual(self.refused(self.w.leave_cancel, 'LA-9', '2026-12-10 10:00:00', 'Came to work'), 'payroll_done')
+
+    def test_a_slip_submitted_while_the_write_waited_for_a_lock_is_seen(self):
+        # P24 review: at REPEATABLE READ a plain read answers from the snapshot taken before the wait.
+        self.site.put(doctype='Salary Slip', name='SS-1', employee='EMP-1', docstatus=1, start_date='2026-12-01', end_date='2026-12-31')
+        exists = self.site.frappe.db.exists
+        self.site.frappe.db.exists = lambda doctype, which=None: None if doctype == 'Salary Slip' else exists(doctype, which)
+        self.assertFalse(self.w.payroll_done('EMP-1', '2026-12-14'), 'the old snapshot')
+        self.assertEqual(self.refused(self.w.attendance_mark, 'EMP-1', '2026-12-14', 'Present', 'Came in'), 'payroll_done')
+        self.assertEqual(self.site.locks, ['EMP-1'], 'asked after the employee is locked')
         # A slip of another month does not count.
         self.site.docs[('Salary Slip', 'SS-1')].update(start_date='2026-11-01', end_date='2026-11-30')
         self.assertEqual(self.w.attendance_mark('EMP-1', '2026-12-14', 'Present', 'Came in')['status'], 'Present')

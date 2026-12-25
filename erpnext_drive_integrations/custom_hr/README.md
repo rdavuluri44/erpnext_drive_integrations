@@ -18,6 +18,8 @@ a photo and location inside the site’s fence. The module also provides HR func
 - `erpnext_drive_integrations/custom_hr/**` (code, DocTypes, the desk page `field-attendance`, the rename patch)
 - `erpnext_drive_integrations/public/custom_hr/**` (the field team web page's script and style)
 - `erpnext_drive_integrations/www/field_team.*` (the web page at `/field-team`)
+- `erpnext_drive_integrations/www/admin-computer.html` and `admin_computer.py`, `public/custom_hr/admin-computer.*` (the
+  admin's page on a computer at `/admin-computer`, P364)
 - `tests/test_custom_hr.py`
 
 Open the field team web page at `/field-team` or the Desk page at `field-attendance`.
@@ -165,7 +167,7 @@ value written around the form gives way to it), and nobody approves their own re
 A rejected attendance is a lapse somewhere: the supervisor, the process or a technical fault. It is reviewed so it
 does not repeat (SOP: [attendance exception review](../../docs/sop/attendance-exception-review.md)).
 
-- **Three kinds** (`kind`): **Rejection** (below), **Supervisor review**: a supervisor who marked many workers by
+- **Four kinds** (`kind`): **Approved day cancelled** (P24, below), **Rejection** (below), **Supervisor review**: a supervisor who marked many workers by
   hand in a rolling seven days, and since 2 December 2026 **No-location review**: a person whose own check-ins
   without a location reached `no_location_review_count` in a rolling seven days
   (`attendance_exception.no_location_check`, called after every own check-in or correction without a location; at
@@ -191,13 +193,32 @@ does not repeat (SOP: [attendance exception review](../../docs/sop/attendance-ex
   it is allowed to a reviewer for the employee and date of an open rejection exception
   (`attendance_exception.allows_hr_attendance`). P325 (owner, 22 December 2026): the guard accepts any matching
   exception of that worker and day; `record_day` asks about its own exception only. Both refuse a person who captured
-  or verified any of that worker's entries of that day, at any site (`own_record`, `hr_attendance_refusal`). The guard
-  asks this of who creates the Attendance, submits a draft, or changes a draft's employee, date or status; On Leave
-  or a Half Day with a leave type is exempt only under an approved leave application for that day (`guards.leave_day`;
-  On Leave: of the whole day). The guide's release checks list the drafts the guard lets nobody submit. The other
-  half of a submitted Half Day (`half_day_status`) follows the own-mark and payroll rules too, through HRMS's attendance
-  tool (`guards.mark_employee_attendance`, in place of HRMS's) and an approved Attendance Request
+  or verified any of that worker's entries of that day, at any site (`own_record`, `hr_attendance_refusal`), also an
+  earlier version: when an entry is captured or sent again its verifier is cleared, and the entry's own save keeps them
+  as a `Field Attendance Earlier Verifier` (`service.keep_verifier`, `verified_before`; they do not approve the entry
+  either); and a person who took a face capture of the worker that day that the project manager rejected
+  (`claimed_employee` or `suggested_employee`; owner, 22 December 2026). The guard asks this of who creates the
+  Attendance, submits a draft, or changes a draft's employee, date or status; On Leave or a Half Day with a leave type
+  is exempt only under an approved leave application for that day (`guards.leave_day`; On Leave: of the whole day). The
+  guide's release checks list the drafts the guard lets nobody submit. The other half of a submitted Half Day
+  (`half_day_status`) follows the own-mark and payroll rules too, through HRMS's attendance tool
+  (`guards.mark_employee_attendance`, in place of HRMS's) and an approved Attendance Request
   (`guards.before_change_attendance`); so does cancelling a submitted day by hand (`guards.before_cancel_attendance`).
+- **HR cancels a wrong approved day** (P24; owner, 22 December 2026): `attendance_exception.cancel_day`, called by
+  `attendance_day_cancel`, a signed decision on the key phone, until payroll. The site's HR Exec or the HR Head; never a
+  project manager, the worker or who marked or checked the worker that day. In one transaction it cancels the HR Attendance
+  (`flags.field_service` lets only this act past `guards.before_cancel_attendance`), records a Half Day when the worker
+  worked half a day, sets the entry to `Cancelled` and opens a closed exception with the cause and the reason. `Cancelled`
+  is never counted and still blocks the shift: `service.capture`, `submit_entry`, `self_checkout`, the automatic
+  check-out and `presence.checked_in` treat it so. Any new code that reads an entry's state must know it.
+  HR finds the day with `attendance_days_approved` (one date, their own sites, paged) and its worker opens it from the notice
+  with `attendance_day_cancelled` (owner, 23 December 2026): both answer `DAY_FIELDS` and the site's name only (the
+  shift too: two days of one worker on one date), never the photo or the place. `tell_half_day` puts `half_day` on the rows of
+  `my_attendance`, `team` and `entry` once the caller may read them: whether a cancelled day is now a Half Day, is not
+  counted, or (`None`) has another HR Attendance that decides it. The list leaves out what the cancel would refuse as changed (its Attendance is no longer as the approval left it) and
+  HR's own day. The worker's notice also writes an `inform` record with the reason `exception_rules.DAY_CANCELLED_REASON`, as
+  P325's does: the app opens the notice by that word, and `team_tasks/inbox.py` lets only that notice through to a worker, who has
+  no read right on the entry (`own_cancelled`); it never carries a Desk link (`notifications/rules.py`, `APP_ONLY`). `entry_access` is unchanged: HR opens an approved entry itself only after the cancel, through its exception.
 
 - **Opened by the server, never by hand.** When the project manager rejects an entry (`review` or `review_many`),
   `service.review_entry` opens one **Field Attendance Exception** for it in the same transaction
@@ -222,12 +243,13 @@ does not repeat (SOP: [attendance exception review](../../docs/sop/attendance-ex
   `Reject`. The exception then opens closed (`Supervisor`) or Under review until the action taken is written
   (`Process`, `Technical`, `Other`).
 - **HR told of a day closed as the supervisor's mistake** (P325; owner and MD, 21 December 2026): when a `Supervisor`
-  cause closes the exception at the Reject, `tell_hr_closed` tells the people who may record that worked day (the HR
+  cause closes the exception at the Reject, `tell_hr` tells the people who may record that worked day (the HR
   Heads and the site's HR Execs, checked on this exception and only those `allows_hr_attendance` lets record that day,
   never the one who rejected): bell plus an `inform` record (reason
   `supervisor_mistake`, state `Closed`, the text `exception_rules.HR_CLOSED_TEXT`, which names nobody). Not after
   that day's payroll; once (one exception per entry); a failure is rolled back to its savepoint and logged, never
-  failing the rejection.
+  failing the rejection. `tell_hr` also tells the HR Heads who may record the day when a rejection's exception opens
+  and no HR Exec of the site may (owner, 22 December 2026): the same two channels, the text `HR_HEADS_TEXT`, no reason.
 - **What was done, tapped** (P316): for `Technical` and `Process` the review may send one of `action_choices` as
   `action_choice`; it is kept apart from the typed note with who tapped it and when (`action_choice_by`, `_at`).
 - **Who is told:** the reviewers (not the project manager who rejected, not the person who marked it) in their bell
@@ -596,7 +618,9 @@ November 2026 (P95).
   runtime render rewrites `example.com`), on a marked test copy only (tier `test` and `cloud_test_copy`). A made-up phone gets
   made-up workers only and loses its face part when the time passes, at the daily sweep or with
   `load_test.remove_keys`. A production profile that sets it is refused, every deploy removes it, and the drift check
-  reports it ([load test](../../docs/sop/load-test.md)).
+  reports it ([load test](../../docs/sop/load-test.md)). `load_test.make_accounts` makes up to 200 accounts on ten
+  made-up sites (owner, 24 December 2026), refuses while mail is not muted or a notice rule of the site watches
+  what it makes, and `remove_keys` closes accounts, workers, teams and sites again.
 - **Pay records** (decisions 13 and 26): payslips and every other pay record (`pay_privacy.PAY_DOCTYPES`) are listed,
   opened, shared and assigned only for the person they are for, the HR Head (HR Manager) and the admin, never by HR
   User or a manager through "reports to". The Employee record's pay fields are at permission level 1 (HR Head and
@@ -892,6 +916,8 @@ list.
   people it names); `key_unused_days` by the app until the server's device keys (P82) are built; `chat_one_to_one`
   and `mail_save_attachments` are the app's display choices, which no server of ours enforces.
 - `latest_app_version` reaches the app as `bootstrap`'s own field only while the download page really offers it.
+- **A setting that comes with an update** gets its default stored after the migrate (`settings_fill.py`), so its box is
+  never empty and the page can be saved. A box that holds anything stays as it is; no settings version is written for it.
 
 - **Modules by role:** the table "Modules by role" gives a role its own list of modules; a person holding listed
   roles sees all their rows' modules together, and the company-wide `modules` when none of their roles is listed.
@@ -993,9 +1019,9 @@ list.
 | `boundary_corner_offset_manual_max_m` | 15 | 5 to 30 | P302 (the owner's agent, 19 December 2026): the longest typed distance with a direction picked by hand (eight directions, about 22 degrees either way, so about 6 m sideways at 15 m); a longer one needs the compass, else `offset_too_far`. The admin. |
 | `boundary_corner_min_stood` | 3 | 3 to 20 | P302 (the owner's agent and us, #430, 20 December 2026): the fewest corners stood on (tapped "This is a corner") in a corner walk; typed corners do not count; fewer are refused at finish (`too_few_stood`). The admin. |
 | `drawn_max_area_m2` | 200000 | 10000 to 500000000 | P298 (owner and MD, 22 December 2026): the largest zone drawn on the map, in m² (20 hectares); a larger drawing is refused `area_too_large`. Never above the site config's `max_area_m2`, which walked zones and circles keep. The admin. Not in `settings`: the phone gets it in `drawn_zones`. A limit that cannot be used switches off drawing only (`drawn_zones` null, `drawing_off`), logged once in 30 days, again after a correction. |
-| `test_reports_per_hour` | 6 | 1 to 60 | P331 (owner and the MD, 21 December 2026): reports one phone may send in an hour, refused ones counted too; more wait on the phone (`report_rate_limited`, 429), so a crash loop cannot fill the disk. The admin. Not in `settings`. |
-| `test_reports_per_day` | 20 | 1 to 100 | P331: reports one phone may send in a day; more wait on the phone (`report_rate_limited`, 429). The admin. Not in `settings`. |
-| `test_reports_kept_per_phone` | 5 | 1 to 10 | P331: reports kept per phone (per person); the oldest is deleted when a new one arrives. The admin. Not in `settings`. |
+| `test_reports_per_hour` | 6 | 1 to 60 | P331 (owner and the MD, 21 December 2026): reports one phone may send in an hour, refused ones counted too; more wait on the phone (`report_rate_limited`, 429), so a crash loop cannot fill the disk. The kind `error` (P388) is counted apart, by the same number. The admin. Not in `settings`. |
+| `test_reports_per_day` | 20 | 1 to 100 | P331: reports one phone may send in a day; more wait on the phone (`report_rate_limited`, 429). The kind `error` (P388) is counted apart, by the same number. The admin. Not in `settings`. |
+| `test_reports_kept_per_phone` | 5 | 1 to 10 | P331: reports kept per phone (per person); the oldest is deleted when a new one arrives. The kind `error` (P388) has as many for itself, so a phone can have twice this number. The admin. Not in `settings`. |
 | `test_report_store_mb` | 1024 | 100 to 4096 | P331: the largest store of reports on the site; a report that would pass it waits on the phone (`report_store_full`, 429). The admin. Not in `settings`. |
 | `phone_report_screens` | yes | yes or no | P331 (the owner's agent, 21 December 2026): no: reports carry only the log, stored screens are deleted and none is served (`screens_off`); the log part is untouched. The owner only; every change is in the version history and a settings version. Not in `settings`. |
 | `speed_record` | yes | yes or no | P336, step 1 (owner and the MD, 22 December 2026): phones record the times, sizes and counts of the app's own calls and send them once a day; no: nothing is recorded or taken (`speed_off`), and what a phone has kept is deleted at its next start. The owner only. The phone is told the word that holds for its own person. |

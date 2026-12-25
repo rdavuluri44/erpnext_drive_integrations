@@ -35,7 +35,7 @@ EXITS_MAX = 16_384  # characters of the `exits` text
 EXITS_MOST = 10
 DESCRIPTION_MAX = 4096
 KEEP_DAYS = 14  # agreed: a report is deleted after 14 days; not a setting
-KEPT_CEILING = 10  # reports kept per phone
+KEPT_CEILING = 10  # reports kept per phone, the ones it sent by itself at an error (`ERROR`) beside the others
 STORE_CEILING_MB = 4096  # the whole store on the site
 # "Send a report now": one wake-up per phone a minute at most, whoever asks, so repeated asks cannot keep a phone busy.
 ASK_GAP_SECONDS = 60
@@ -47,7 +47,10 @@ FIELDS = ('report_id', 'kind', 'occurred_at', 'taken_at', 'app_version', 'app_bu
           'screen', 'screen_captured', 'screen_note', 'screenshot', 'process_started_ms', 'log', 'log_cut', 'exits')
 REQUIRED = ('report_id', 'kind', 'occurred_at', 'taken_at', 'app_version', 'app_build', 'android_sdk',
             'screen_captured', 'log', 'log_cut')
-KINDS = ('request', 'crash', 'anr', 'native')
+# P388: a test version's report by itself at a red error sentence. Kept and counted apart from all the others, so it
+# never pushes one of them out nor makes one wait.
+ERROR = 'error'
+KINDS = ('request', 'crash', 'anr', 'native', ERROR)
 # Why no picture came. `private_screen` and `camera` are taken too (named in the agreed plan); `server_off` is the
 # server's own, never the phone's.
 SCREEN_NOTES = ('not_open', 'app_ended', 'busy', 'too_large', 'failed', 'private_screen', 'camera')
@@ -247,9 +250,11 @@ def newest_first_key(record):
 
 
 def over_kept(reports, keep):
-    """The names of one phone's reports to drop so that only the newest `keep` (at most the ceiling) stay."""
+    """The names of one phone's reports to drop so that only the newest `keep` (at most the ceiling) stay, of the kind
+    `error` (P388) and of all the other kinds together, each for itself."""
     ordered = sorted(reports, key=newest_first_key, reverse=True)
-    return [r['name'] for r in ordered[min(keep, KEPT_CEILING):]]
+    groups = [[r for r in ordered if (r.get('kind') == ERROR) == own] for own in (False, True)]
+    return [r['name'] for group in groups for r in group[min(keep, KEPT_CEILING):]]
 
 
 def expired(received_at, now):

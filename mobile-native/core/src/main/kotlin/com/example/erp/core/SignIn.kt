@@ -524,8 +524,14 @@ object SignIn {
         "adeba4b6ab75",
         // 23 Dec 2026 (additive): f23f9c9640d5, P315 (adeba4b6ab75) merged with P364 on P349 and P298 (#496, 015040a7ec2c); both sides kept.
         "f23f9c9640d5",
+        // 23 Dec 2026 (additive): 6b6a70fde74a, P24 adds attendance_day_cancel, attendance_days_approved and attendance_day_cancelled, the entry state Cancelled, an exception kind (core ApprovedDays), and half_day in my_attendance, team and entry.
+        "6b6a70fde74a",
+        // 24 Dec 2026 (additive): 5d0e217dae26, P24 (6b6a70fde74a, and the shift on the worker's cancelled day) merged with P315 on P364, P349 and P298 (#457, f23f9c9640d5); both sides kept.
+        "5d0e217dae26",
         // 24 Dec 2026 (additive): dae1d1feaab7, one fingerprint for a new zone and its approval (#225) on f23f9c9640d5.
         "dae1d1feaab7",
+        // 24 Dec 2026 (additive): 2e05b45a4edb, P24 (5d0e217dae26) merged with one fingerprint for a new zone and its approval (dae1d1feaab7); both sides kept.
+        "2e05b45a4edb",
     )
 
     private val encoder = Base64.getUrlEncoder().withoutPadding()

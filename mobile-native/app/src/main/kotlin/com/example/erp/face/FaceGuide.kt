@@ -34,6 +34,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.erp.app.color
+import com.example.erp.core.CameraLook
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -41,9 +43,9 @@ import kotlin.math.min
 import kotlin.math.sin
 
 private const val STROKES = 60
-private val NOW = Color(0xFF137461) // the step to do now
-private val DONE = Color(0xFF16A34A)
-private val FIX = Color(0xFFD97706)
+internal val NOW = Color(0xFF137461) // the step to do now
+internal val DONE = Color(0xFF16A34A)
+internal val FIX = Color(0xFFD97706)
 
 /**
  * The face guide (MD, 30 November 2026; our own design, not Apple's): a round camera window, a ring of 60 strokes in
@@ -149,7 +151,8 @@ fun FaceGuide(guide: Guide, front: Boolean, success: Boolean?, dark: Boolean, re
             problem?.startsWith("Move your face to the middle") == true -> "✛"
             else -> null
         }
-        if (symbol != null) Text(symbol, fontSize = 40.sp, color = FIX, modifier = Modifier.align(Alignment.TopCenter))
+        // The mark sits on the capture's ground, not on the ring: its own pair per ground (core CameraLook, LookTest).
+        if (symbol != null) Text(symbol, fontSize = 40.sp, color = (if (dark) CameraLook.HINT_ON_DARK else CameraLook.HINT_ON_LIGHT).color, modifier = Modifier.align(Alignment.TopCenter))
     }
 }
 

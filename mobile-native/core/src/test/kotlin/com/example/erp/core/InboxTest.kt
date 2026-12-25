@@ -618,4 +618,43 @@ class ApprovalsTest {
         assertTrue(Approvals.cautions(Attendance.entryPage(row - "captured_by_name" + ("captured_by_role_word" to "Supervisor"))!!).contains("Marked by someone who no longer marks here."))
         assertNull("a name that is not text: unreadable", Attendance.entryPage(row + ("captured_by_name" to listOf("x"))))
     }
+
+    // b129: "Done today".
+
+    @Test
+    fun b129_doneTodaySaysWhatWasDecidedAndWhen_andForgetsYesterday() {
+        val morning = LocalDateTime.of(2026, 12, 17, 10, 42)
+        val one = DoneHere("a".repeat(32), "Attendance to approve", "Approved", true, morning)
+        assertEquals("Approved 10:42", one.line)
+        val two = DoneHere("b".repeat(32), "Attendance to approve", "Rejected", false, morning.plusMinutes(3))
+        val kept = DoneToday.add(DoneToday.add(emptyList(), one), two)
+        assertEquals(listOf(two, one), DoneToday.of(kept, morning.plusHours(1)))
+        // The same thing again replaces its row.
+        val again = one.copy(word = "Rejected", at = morning.plusMinutes(5))
+        assertEquals(listOf(again, two), DoneToday.of(DoneToday.add(kept, again), morning.plusHours(1)))
+        // After midnight: nothing of yesterday is shown, nor kept once something new is added.
+        val tomorrow = morning.plusDays(1)
+        assertEquals(emptyList<DoneHere>(), DoneToday.of(kept, tomorrow))
+        val next = one.copy(mark = "c".repeat(32), at = tomorrow)
+        assertEquals(listOf(next), DoneToday.add(kept, next))
+        assertEquals(DoneToday.MAX, (1..DoneToday.MAX + 5).fold(emptyList<DoneHere>()) { list, n -> DoneToday.add(list, one.copy(mark = "%032x".format(n))) }.size)
+    }
+
+    @Test
+    fun b129_theWordsOfADecisionDone() {
+        assertEquals("Approved" to true, DoneToday.word(Verdict.APPROVE))
+        assertEquals("Rejected" to false, DoneToday.word(Verdict.REJECT))
+        assertEquals("Verified" to true, DoneToday.word(Verdict.VERIFY))
+        assertEquals("Flagged" to false, DoneToday.word(Verdict.FLAG))
+        assertEquals("Approved" to true, DoneToday.word(Verdict.HR_APPROVE))
+        assertEquals("Rejected" to false, DoneToday.word(Verdict.HR_REJECT))
+        // The mark comes from the server's intents, never from the label (Opus review of P320).
+        assertEquals("Approved" to true, DoneToday.word("Approve", OtherApprovals.POSITIVE))
+        assertEquals("Rejected" to false, DoneToday.word("Reject", OtherApprovals.NEGATIVE))
+        assertEquals("Decline: done" to false, DoneToday.word("Decline", OtherApprovals.NEGATIVE))
+        assertEquals("Submit for payment: done" to true, DoneToday.word("Submit for payment", OtherApprovals.POSITIVE))
+        assertEquals("Approve: done" to null, DoneToday.word("Approve", null))
+        assertEquals("Reject: done" to null, DoneToday.word("Reject", "neutral"))
+        assertEquals("Approve: done" to false, DoneToday.word("Approve", OtherApprovals.NEGATIVE))
+    }
 }

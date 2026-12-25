@@ -9,6 +9,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import com.example.erp.core.ApprovedDays
+import com.example.erp.core.DayWords
 import com.example.erp.core.DocList
 import com.example.erp.core.DocLists
 import com.example.erp.core.Format
@@ -30,6 +32,7 @@ import com.example.erp.core.NumberCard
 import com.example.erp.core.Part
 import com.example.erp.core.Presence
 import com.example.erp.core.Reply
+import com.example.erp.core.TeamSite
 import com.example.erp.core.Transport
 import com.example.erp.core.Why
 import java.time.LocalDate
@@ -71,8 +74,8 @@ internal fun rememberPaged(key: Any?, read: (Int) -> Part<ListPage>): Paged {
 
 /** The rows read so far, then reading, why not, nothing found ([empty]) or "Show more". [onOpen] null: rows are not buttons. */
 @Composable
-internal fun PagedRows(paged: Paged, icon: Int, empty: String, onOpen: ((ListRow) -> Unit)? = null) {
-    for (row in paged.rows) RowCard(icon, row.title, row.line, chevron = onOpen != null, onClick = onOpen?.let { open -> { open(row) } })
+internal fun PagedRows(paged: Paged, icon: Int, empty: String, onOpen: ((ListRow) -> Unit)? = null, pill: Pair<StatusKind, String>? = null) {
+    for (row in paged.rows) RowCard(icon, row.title, row.line, pill = pill, chevron = onOpen != null, onClick = onOpen?.let { open -> { open(row) } })
     val why = paged.trouble
     when {
         paged.reading -> Status(StatusKind.WAIT, "Reading.")
@@ -90,6 +93,7 @@ internal fun PagedRows(paged: Paged, icon: Int, empty: String, onOpen: ((ListRow
 internal fun CardListScreen(
     server: ServerCockpit, card: NumberCard, documents: ServerApprovals?, sign: (String, (Boolean, String?) -> Unit) -> Unit, onBack: () -> Unit,
 ) {
+    NoErrorPicture() // any kind of document, a payslip too
     val list = remember(card) { DocLists.card(card) }
     val paged = rememberPaged(card) { start -> list?.let { server.list(it, start) } ?: Part.Missing(Why.NOT_THERE) }
     var opened by remember(card) { mutableStateOf<ListRow?>(null) }
@@ -118,6 +122,9 @@ class ServerHrPeople(
     val me: () -> String? = { null },
     /** P290 (core NewFaces N1): the server has HR's list of new face registrations. */
     val newFacesOn: () -> Boolean = { false },
+    /** P24 (core ApprovedDays CD1): the server lets HR open approved days to cancel one; [sites] where this person does HR's work. */
+    val cancelDayOn: () -> Boolean = { false },
+    val sites: () -> Part<List<TeamSite>> = { Part.Missing(Why.NOT_THERE) },
 ) {
     fun read(list: DocList, start: Int): Part<ListPage> = readList(reader, list, start)
 
@@ -127,6 +134,14 @@ class ServerHrPeople(
         HrRead.why(reply)?.let { return Part.Missing(it) }
         val fields = (reply as Reply.Answer).fields
         return NewFaces.page(ServerAttendance.nested(fields["registrations"]), fields["more"])?.let { Part.Shown(it) } ?: Part.Missing(Why.UNREADABLE)
+    }
+
+    /** P24: one page of `attendance_days_approved` of [site] on [day] from [start], read as HR (the server decides who sees what). */
+    fun approvedDays(day: LocalDate, site: String, start: Int): Part<ListPage> {
+        val reply = reader.call(ApprovedDays.LIST, ApprovedDays.args(day, site, start), UUID.randomUUID().toString())
+        HrRead.why(reply)?.let { return Part.Missing(it) }
+        val fields = (reply as Reply.Answer).fields
+        return ApprovedDays.page(ServerAttendance.nested(fields["days"]), fields["more"])?.let { Part.Shown(it) } ?: Part.Missing(Why.UNREADABLE)
     }
 
     /** HQ12: where a closed request stands and HR's reason, read as HR. */
@@ -203,6 +218,7 @@ internal fun HrPeopleScreen(
     var person by remember { mutableStateOf<ListRow?>(null) }
     var allocation by remember { mutableStateOf<ListRow?>(null) }
     var newFaces by remember { mutableStateOf(false) }
+    var approvedDays by remember { mutableStateOf(false) }
     var waitingRequests by remember { mutableStateOf(false) }
     val writes = server.writes?.takeIf { server.writesOn() }
     // Q6 (core HrRequests HQ1): HR's requests only where the server has them.
@@ -211,12 +227,15 @@ internal fun HrPeopleScreen(
     val chosen = person
     if (chosen != null) return HrPerson(server, chosen, sign, onBack = { person = null })
     if (newFaces) return NewFacesPage(server, onBack = { newFaces = false })
+    val cancels = server.writes?.takeIf { server.cancelDayOn() }
+    if (approvedDays && cancels != null) return ApprovedDaysPage(server, cancels, sign, onLeave = { approvedDays = false })
     if (waitingRequests && requests != null) return WaitingRequestsScreen(server, requests, sign, onBack = { waitingRequests = false })
     val waiting = allocation
     if (waiting != null && writes != null) return AllocationDecidePage(writes, sign, waiting, onBack = { allocation = null }, onFresh = { allocation = null; round++ })
     AdminPage(onLeave, "People in HR") {
         if (onInbox != null) OutlineButton("Approvals waiting for HR: Inbox", onInbox)
         if (onExceptions != null) OutlineButton("Attendance problems", onExceptions)
+        if (cancels != null) OutlineButton(ApprovedDays.TITLE, { approvedDays = true })
         if (server.newFacesOn()) OutlineButton("New face registrations", { newFaces = true })
         if (requests != null) OutlineButton("Requests waiting for a decision", { waitingRequests = true })
         val waitingRows = HrWrites.waitingFor(pending.rows, server.hrHead(), server.me())
@@ -371,19 +390,18 @@ private fun HrJobPage(
                 }
                 val from = form.from ?: today
                 val to = form.to ?: today
-                Stepper("First day", Format.date(from), "First day earlier", "First day later", { form = form.copy(from = from.minusDays(1)) }, { form = form.copy(from = from.plusDays(1)) })
-                Stepper("Last day", Format.date(to), "Last day earlier", "Last day later", { form = form.copy(to = to.minusDays(1)) }, { form = form.copy(to = to.plusDays(1)) })
+                // P314: HR also records leave that has already started, so no day is blocked here.
+                DaysPick(from, to, today, DayWords.dueChips(today).take(2), { true }, null, emptyList(), { a, b ->
+                    form = form.copy(from = a, to = b)
+                }, "First day" to "Last day")
                 SwitchRow("Half day", "One of the days is half a day.", form.halfDay, { form = form.copy(halfDay = it, halfDayDate = if (it) from else null) })
-                if (form.halfDay && from != to) {
-                    val half = form.halfDayDate ?: from
-                    Stepper("The half day", Format.date(half), "Half day earlier", "Half day later", { form = form.copy(halfDayDate = half.minusDays(1)) }, { form = form.copy(halfDayDate = half.plusDays(1)) })
-                }
+                if (form.halfDay && from != to) HalfDayPick(from, to, form.halfDayDate ?: from, today, { form = form.copy(halfDayDate = it) })
                 ReasonField(form.reason, { form = form.copy(reason = it.take(MyHr.MAX_REASON)) }, "The leave's reason (optional)")
                 Text("Their leave approver decides it, as any leave request.", style = MaterialTheme.typography.bodyMedium, color = Look.Muted)
                 HrReason(reason) { reason = it }
                 MainButton("Ask with your fingerprint", {
                     val args = HrWrites.leaveArgs(contact.employee, form, reason)
-                    submit(change(HrWrites.LEAVE_APPLY, "Leave for someone", args, "Ask for ${form.type} for $who, ${MyHr.span(from, to)}."), HrWrites.leaveProblem(form, reason))
+                    submit(change(HrWrites.LEAVE_APPLY, "Leave for someone", args, "Ask for ${form.type} for $who, ${MyHr.span(from, to, MyHr.halfDayOf(form).takeIf { form.halfDay })}."), HrWrites.leaveProblem(form, reason))
                 })
             }
         }
@@ -392,7 +410,7 @@ private fun HrJobPage(
             var day by remember { mutableStateOf(today) }
             var status by remember { mutableStateOf<String?>(null) }
             page("Mark a day for $who", HrWrites.MARK, { it["employee"] == contact.employee }) { submit ->
-                Stepper("Day", Format.date(day), "Day earlier", "Day later", { day = day.minusDays(1) }, { if (day.isBefore(today)) day = day.plusDays(1) })
+                DayPick("Day", day, today, DayWords.markChips(today), { !it.isAfter(today) }, DayWords.MARK_NOT_FUTURE, { day = it })
                 SectionHeader("Status")
                 for (each in HrWrites.STATUSES) Choice(each, status == each, { status = each })
                 Text(HrWrites.FIELD_WORKERS, style = MaterialTheme.typography.bodyMedium, color = Look.Muted)
@@ -445,8 +463,7 @@ private fun HrJobPage(
                 }
                 val from = form.from ?: today
                 val to = form.to ?: today
-                Stepper("Period from", Format.date(from), "Period starts earlier", "Period starts later", { form = form.copy(from = from.minusDays(1)) }, { form = form.copy(from = from.plusDays(1)) })
-                Stepper("Period to", Format.date(to), "Period ends earlier", "Period ends later", { form = form.copy(to = to.minusDays(1)) }, { form = form.copy(to = to.plusDays(1)) })
+                DaysPick(from, to, today, emptyList(), { true }, null, emptyList(), { a, b -> form = form.copy(from = a, to = b) }, "Period from" to "Period to")
                 Field("Days to give (whole or half days)", form.days, { form = form.copy(days = it.take(6)) })
                 Text("The company system checks the kind's own limits and any days already given for this period.", style = MaterialTheme.typography.bodyMedium, color = Look.Muted)
                 HrReason(reason) { reason = it }

@@ -41,10 +41,31 @@ missing has not reported to the inbox. For devices, follow "Devices". For the fu
 - **Administrators only:** the gear and the page need the alert inbox's admin role, checked on every call.
 - **A control server that does not answer does not stop the board:** the device block says so and the rest shows.
 
+## 4a. The admin console (`/admin-console`)
+
+The Admin board links to it. It is read only as well, and made for a desk: search with `/`, arrows, Enter and Esc.
+
+| View | What it shows | Who gets it |
+|:--|:--|:--|
+| Home | what waits for you (counts and times, never a name), and all admin jobs in eight groups with where each is done | the people of the Admin board |
+| Settings | every setting, what a new value would touch, now and after; a security setting has a lock | an admin on a computer sign-in, as `/admin-computer` |
+| People | names, roles, access on or off | the same |
+| History | who changed what, when and why, and which records keep no history | the same |
+| Support | the alerts, and what is not ready yet | the people of the Admin board |
+
+- **Nothing is saved here.** "Change it with your key phone" and "Change back" open `/admin-computer` with the form filled in;
+  the reason is typed there, and only the key phone saves ([admin work on a computer](../sop/admin-on-a-computer.md)).
+- **"Could not be read"** means exactly that; it is never shown as nothing waiting. "Read it again" asks once more. A list that is
+  not set up here, or not for this person, is not shown.
+- **A job "on your key phone"** has no link, because the computer cannot do it.
+- When the alert inbox is switched off, the page is closed for everybody and says so.
+
 ## 5. In the code
 
 - `erpnext_drive_integrations/admin_board/rules.py`: counts, sources, newest open, device totals, shortcuts.
-- `erpnext_drive_integrations/admin_board/api.py`: `allowed`, `collect`, and the call `board`.
+- `erpnext_drive_integrations/admin_board/api.py`: `allowed`, `collect`, and the call `board`; `refusal`.
+- The console: `admin_board/console.py` (what waits, the job list), `jobs.py` (the eight groups), `console_settings.py`,
+  `console_history.py`, `setting_facts.py` (topic and "when it counts" of each setting), `public/admin_console/` (the views).
 - `erpnext_drive_integrations/admin_board/desk.py`: the menu entry and its tabs (`tabs`, `sections`, P369);
   `api.badges` (GET): the numbers on the icon and the tabs. `www/admin_board.py` and `www/admin-board.html`: the page (Frappe finds a page's Python file under the same name with underscores).
 - Settings: none of its own (see the module README).

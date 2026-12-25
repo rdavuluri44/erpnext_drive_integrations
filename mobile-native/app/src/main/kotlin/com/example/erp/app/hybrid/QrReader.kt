@@ -76,7 +76,7 @@ internal object QrWords {
     const val ONE_CODE = "Keep only one QR code in front of the camera."
 }
 
-/** [readQr]'s answer for two different sign-in codes in one frame: not a code, never handed on (no `FIDO:/` start). */
+/** [readQr]'s answer for two different codes of the kind meant (sign-in codes) in one frame: not a code, never handed on (no `FIDO:/` start). */
 internal const val TWO_SIGN_IN_CODES = "two sign-in codes"
 
 /**
@@ -92,6 +92,7 @@ internal const val TWO_SIGN_IN_CODES = "two sign-in codes"
  * [TWO_SIGN_IN_CODES] (the screen says [QrWords.ONE_CODE]), never a guess between them; a sign-in code beside another
  * code still counts. Without a sign-in code, the other code is handed on (so the screen can say it is not one). A
  * fault inside either reader ([multi]: the tests hand in their own) gives null, as for [reader].
+ * [takes] (P364): the kind of code meant, in place of a sign-in code; the same rules for it.
  */
 internal fun readQr(
     luminance: ByteArray,
@@ -100,6 +101,7 @@ internal fun readQr(
     height: Int,
     reader: Reader = QRCodeReader(),
     multi: MultipleBarcodeReader = QRCodeMultiReader(),
+    takes: (String) -> Boolean = ::isSignInCode,
 ): String? = try {
     val frame = BinaryBitmap(HybridBinarizer(PlanarYUVLuminanceSource(luminance, rowStride, height, 0, 0, width, height, false)))
     val first = try {
@@ -114,10 +116,10 @@ internal fun readQr(
         emptyList()
     }
     val read = (listOfNotNull(first) + more).distinct()
-    val signIn = read.filter(::isSignInCode)
-    when (signIn.size) {
+    val meant = read.filter(takes)
+    when (meant.size) {
         0 -> read.firstOrNull()
-        1 -> signIn.single()
+        1 -> meant.single()
         else -> TWO_SIGN_IN_CODES
     }
 } catch (e: ReaderException) {
@@ -138,9 +140,12 @@ private fun cameraAllowed(context: Context) = ContextCompat.checkSelfPermission(
  * (`FaceCamera`). Only a `FIDO:/` code is handed on ([onRead], once); any other code shows [HybridWords.NOT_A_CODE],
  * two sign-in codes at once [QrWords.ONE_CODE], and reading goes on. Back, or leaving the screen, stops the camera and
  * hands on null.
+ *
+ * P364: the admin's change from the computer is read here too, with its own [takes] and [notTaken]; the sign-in's codes
+ * are then the ones refused, and nothing of the sign-in runs.
  */
 @Composable
-internal fun QrScanner(onRead: (String?) -> Unit) {
+internal fun QrScanner(onRead: (String?) -> Unit, takes: (String) -> Boolean = ::isSignInCode, notTaken: String = HybridWords.NOT_A_CODE) {
     val context = LocalContext.current
     var allowed by remember { mutableStateOf(cameraAllowed(context)) }
     var refused by remember { mutableStateOf(false) }
@@ -155,7 +160,7 @@ internal fun QrScanner(onRead: (String?) -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Look.Gap), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(Modifier.widthIn(max = 640.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             when {
-                allowed -> Finder(onRead)
+                allowed -> Finder(onRead, takes, notTaken)
                 refused -> {
                     Notice(StatusKind.WARN, QrWords.CAMERA_REFUSED)
                     MainButton(ComputerWords.APP_SETTINGS, {
@@ -170,7 +175,7 @@ internal fun QrScanner(onRead: (String?) -> Unit) {
 }
 
 @Composable
-private fun Finder(onRead: (String?) -> Unit) {
+private fun Finder(onRead: (String?) -> Unit, takes: (String) -> Boolean, notTaken: String) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     var line by remember { mutableStateOf(QrWords.POINT) }
@@ -202,11 +207,11 @@ private fun Finder(onRead: (String?) -> Unit) {
                     val plane = it.planes[0]
                     val bytes = ByteArray(plane.rowStride * it.height)
                     plane.buffer.let { b -> b.get(bytes, 0, minOf(b.remaining(), bytes.size)) }
-                    readQr(bytes, plane.rowStride, it.width, it.height)
+                    readQr(bytes, plane.rowStride, it.width, it.height, takes = takes)
                 } ?: return@setAnalyzer
                 main.post {
                     when {
-                        !isSignInCode(text) -> if (alive.get()) refused = if (text == TWO_SIGN_IN_CODES) QrWords.ONE_CODE else HybridWords.NOT_A_CODE
+                        !takes(text) -> if (alive.get()) refused = if (text == TWO_SIGN_IN_CODES) QrWords.ONE_CODE else notTaken
                         alive.compareAndSet(true, false) -> onRead(text)
                     }
                 }

@@ -407,36 +407,37 @@ class LoadAccounts(Harness):
             load.make_accounts(2)  # the stand-in is off
         self.test_site()
         self.patch(load, '_site_and_department', lambda: ('QA-SITE', 'QA - X', 'X'))
-        with self.assertRaises(Refused):
+        self.patch(load, '_nobody_real', lambda site: Doc())
+        with self.assertRaises(Refused) as caught:
             load.make_accounts(2, keys_path=os.path.join(tempfile.gettempdir(), 'elsewhere.json'))
+        self.assertIn('the folder shared with the host', str(caught.exception))
 
     def test_load_workers_carry_the_marker(self):
         body = (ROOT / 'erpnext_drive_integrations' / 'custom_hr' / 'load_test.py').read_text(encoding='utf-8')
         self.assertIn("number = f'{face_phone.LOAD_WORKER_NUMBER}{i:02d}'", body)
         self.assertIn('employee_number=number', body)
 
+    def closing(self, users):
+        """`remove_keys` with only these users in the database (all of its clean-up: tests/test_load_accounts.py)."""
+        load, removed = self.m.load, []
+        sys.modules['frappe.utils.password'].remove_encrypted_password = \
+            lambda doctype, name, fieldname='password': removed.append((name, fieldname))
+        self.frappe.get_all = lambda doctype, filters=None, pluck=None, **kw: \
+            users(filters['name'][1]) if doctype == 'User' and filters['name'][0] == 'like' else []
+        self.frappe.db.delete = lambda *a: None
+        return load, removed
+
     def test_remove_keys_works_without_the_stand_in(self):
-        load = self.m.load
-        password = sys.modules['frappe.utils.password']
-        removed = []
-        password.remove_encrypted_password = lambda doctype, name, fieldname='password': removed.append((name, fieldname))
-        self.frappe.get_all = lambda doctype, filters=None, pluck=None, **kw: [f'fake-load-supervisor01@{QA}']
+        load, removed = self.closing(lambda like: [f'fake-load-supervisor01@{QA}'])
         self.patch(load.face_phone, 'end_stand_in_phones', lambda: 5)
         out = load.remove_keys()
-        self.assertEqual(out, {'accounts_closed': 1, 'stand_in_phones_ended': 5})
+        self.assertEqual((out['accounts_closed'], out['stand_in_phones_ended'], out['still_open']), (1, 5, 0))
         self.assertEqual(removed, [(f'fake-load-supervisor01@{QA}', 'api_secret')])
         self.assertIn(('User', f'fake-load-supervisor01@{QA}', {'api_key': None, 'enabled': 0}), self.frappe.set_values)
 
     def test_remove_keys_closes_accounts_of_the_old_domain_on_a_test_copy_only(self):
-        load = self.m.load
-        sys.modules['frappe.utils.password'].remove_encrypted_password = lambda *a, **k: None
-        old = 'fake-load-supervisor01@attendance-qa.example.invalid'
-        asked = []
-
-        def get_all(doctype, filters=None, pluck=None, **kw):
-            asked.append(filters['name'][1])
-            return [old] if filters['name'][1].endswith('.invalid') else []
-        self.frappe.get_all = get_all
+        old, asked = 'fake-load-supervisor01@attendance-qa.example.invalid', []
+        load, _ = self.closing(lambda like: asked.append(like) or ([old] if like.endswith('.invalid') else []))
         self.patch(load.face_phone, 'end_stand_in_phones', lambda: 0)
         self.assertEqual(load.remove_keys()['accounts_closed'], 0, 'not a test copy: the new domain only')
         self.assertEqual(asked, [f'fake-load-supervisor%@{QA}'])

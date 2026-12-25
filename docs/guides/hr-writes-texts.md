@@ -36,14 +36,14 @@ the person sees the server's sentence. `{...}` is filled in at the time.
 |:--|:--|:--|
 | Page title | Leave for {person} | none |
 | Kinds of leave | Kind of leave (heading); Reading. while read | one choice per kind |
-| Dates | First day · Last day | First day earlier · First day later · Last day earlier · Last day later |
+| Dates (P314) | First day · Last day, each with its weekday and date under it | Today · Tomorrow · Pick a day |
 | Half day | Half day: "One of the days is half a day." | switch |
-| Which half day | The half day | Half day earlier · Half day later |
+| Which half day (P314) | Which day? | one choice per leave day, up to 14 days; longer leave: Pick a day, with "The half day must be one of the leave days." under the calendar |
 | The leave's own reason | The leave's reason (optional) | text field |
 | Note under the form | Their leave approver decides it, as any leave request. | none |
 | HR's reason | Your reason (5 to 1,000 characters) | text field |
 | Sending | none | Ask with your fingerprint |
-| Confirmation line in the queue | Ask for {kind} for {person}, {dates}. Reason: {reason} | none |
+| Confirmation line in the queue | Ask for {kind} for {person}, {dates}. Reason: {reason}. With a half day, after the dates: ", half day {date}", or ", half day" for leave of one day. | none |
 | Checked on the phone first | Choose the kind of leave. · Choose the first and the last day. · The last day is before the first day. · Choose which day is the half day. It must be one of the leave days. · The leave's reason is too long: at most {n} characters. | none |
 | Done | Leave request made. It waits for their leave approver. | none |
 
@@ -66,7 +66,7 @@ the person sees the server's sentence. `{...}` is filled in at the time.
 |:--|:--|:--|
 | Page title | Leave days for {person} | none |
 | Kind of leave | Kind of leave (heading) | one choice per kind |
-| Period | Period from · Period to | Period starts earlier · Period starts later · Period ends earlier · Period ends later |
+| Period (P314) | Period from · Period to, each with its weekday and date under it | Pick a day |
 | Days | Days to give (whole or half days) | text field |
 | Note | The company system checks the kind's own limits and any days already given for this period. | none |
 | Sending | none | Give with your fingerprint |
@@ -97,7 +97,7 @@ the person sees the server's sentence. `{...}` is filled in at the time.
 | Situation | Exact text | Choices (buttons) |
 |:--|:--|:--|
 | Page title | Mark a day for {person} | none |
-| Day | Day | Day earlier · Day later (not past today) |
+| Day (P314) | Day, with its weekday and date under it. Under the calendar: A day in the future cannot be marked. | Today · Yesterday · Pick a day |
 | Status | Status (heading) | Present · Absent · Half Day · Work From Home |
 | Note | Field workers' days come from the site's marking; a wrong one is put right through Attendance exceptions. | none |
 | Sending | none | Mark with your fingerprint |

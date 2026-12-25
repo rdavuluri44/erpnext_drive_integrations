@@ -33,7 +33,12 @@ spaces, P73) are a different thing and stay.
 Inbox). The hourly job `mail_notices` mails each person their notices that are still unread 4 hours after they
 came: one mail per person with each notice's sentence and link, between 07:00 and 21:00 only, and each notice once
 (`mailed_at`). A notice older than 2 days is not mailed, so nobody gets a pile at once (for example on the first
-run after a release). A notice read in the Inbox in time is never mailed.
+run after a release). A notice read in the Inbox in time is never mailed, nor one read in Frappe's own bell (P325:
+`entry_points.bell_mark_as_read` and `bell_mark_all_as_read` stand in front of Frappe's two calls and set `read_at` on
+the same person's `inform` record of the same notice, `service.read_with_bell`: about the same document, with the same
+sentence. So whatever writes both gives them one sentence; a notice with no line of its own in the bell stays unread,
+and so does one about an approval through Apple sign-in whose call named no document, since its bell line has none). A notice only
+the phone app opens (`APP_ONLY`: a worker's cancelled day, P24) has its sentence and no link.
 
 Mail is the fallback for a decision or work when the person has no phone. Each event is sent once per person. When
 something is decided, by anyone and anywhere, its alert is removed from the phones. Since P299 (S2 on #225, 17

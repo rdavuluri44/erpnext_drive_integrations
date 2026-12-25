@@ -1,0 +1,138 @@
+/* The admin console (/admin-console): the shell, the looks and the parts every view uses. The colours are the design's own
+   (section 6 of its spec), light and dark as pairs, Outdoor below. Text 7:1 or more (Outdoor 10:1), edges 3:1, text 15 px or
+   more, targets 48 px: checked in tests/test_admin_console_page.py. session.js sets data-theme inside the Desk; the choice
+   in the header sets data-look; with neither, the computer decides. */
+:root{color-scheme:light dark;--edge:1px;
+  --ground:light-dark(#f6f5f0,#0e1117);--surface:light-dark(#ffffff,#161b24);--nav:light-dark(#ffffff,#131720);
+  --text:light-dark(#11161e,#f4f6fa);--muted:light-dark(#3e4652,#c3ccd9);--line:light-dark(#7e7a6f,#687385);
+  --soft:light-dark(#e3f1ec,#0b2a21);--track:light-dark(#eceae2,#202736);
+  --accent:light-dark(#0d3b2e,#7ee2c3);--on-accent:light-dark(#ffffff,#04261c);
+  --ok:light-dark(#0d3b2e,#7ee2c3);--ok-soft:light-dark(#e8f3ee,#0d372b);
+  --warn:light-dark(#683400,#ffb978);--warn-soft:light-dark(#fae6cf,#472400);
+  --bad:light-dark(#821313,#ffb4ab);--bad-soft:light-dark(#fee2e2,#5a0e0e)}
+:root[data-theme=light],:root[data-look=light]{color-scheme:light}
+:root[data-theme=dark]:not([data-look]),:root[data-look=dark]{color-scheme:dark}
+:root[data-look=outdoor]{color-scheme:light;--edge:2px;
+  --ground:#ffffff;--surface:#ffffff;--nav:#f2f2ee;--text:#000000;--muted:#14181f;--line:#000000;
+  --soft:#d5f2e8;--track:#e6e6e0;--accent:#003b2b;--on-accent:#ffffff;
+  --ok:#003b2b;--ok-soft:#d2f0e5;--warn:#4d2200;--warn-soft:#ffe3c4;--bad:#640606;--bad-soft:#fce0e0}
+
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--ground);color:var(--text);font:1rem/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;-webkit-text-size-adjust:100%}
+h1,h2,h3,p{margin:0}
+h1{font-size:1.5rem;line-height:1.25;letter-spacing:-.01em}
+h2{font-size:1.0625rem;line-height:1.35}
+h1:focus,h2:focus{outline:none}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.ac-symbols{position:absolute;width:0;height:0}
+.ac-icon{flex:none;width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.ac-soft{color:var(--muted);font-size:.9375rem}
+.ac-value{font-size:1.25rem;font-weight:700}
+
+/* header */
+.ac-head{display:flex;flex-wrap:wrap;align-items:center;gap:4px 24px;padding:12px max(16px,calc((100% - 1352px)/2));background:var(--nav);border-bottom:var(--edge) solid var(--line)}
+/* As wide as the longest title, so the bar keeps its place from view to view. */
+.ac-head h1{min-width:6rem}
+#ac-nav{display:flex;flex-wrap:wrap;gap:4px;flex:1 1 auto}
+#ac-nav a{display:inline-flex;align-items:center;min-height:48px;min-width:48px;padding:0 14px;border-radius:14px;color:var(--muted);text-decoration:none;font-weight:600}
+#ac-nav a:hover{background:var(--track);color:var(--text)}
+#ac-nav a[aria-current]{background:var(--soft);color:var(--text);font-weight:700;box-shadow:inset 0 -3px var(--accent)}
+.ac-look{display:inline-flex;align-items:center;gap:8px;color:var(--muted);font-size:.9375rem;max-width:100%}
+.ac-look{flex-wrap:wrap}.ac-look select{min-width:0;padding:10px 8px;font-size:.9375rem}
+@media (max-width:839.98px){.ac-look{margin-left:auto}#ac-nav{order:1;flex-basis:100%;gap:2px}#ac-nav a{padding:0 6px}.ac-search kbd,.ac-keys{display:none}}
+
+/* the page */
+.ac-main-box,#ac-note{max-width:1392px;margin:0 auto;padding:0 16px}
+.ac-main-box{padding-top:16px;padding-bottom:48px}
+#ac-note .ac-line{margin-top:16px;padding:12px 16px;border:var(--edge) solid var(--warn);border-radius:14px;background:var(--warn-soft)}
+.ac-split{display:grid;gap:20px;grid-template-columns:minmax(0,1fr)}
+.ac-split[data-open]>.ac-list,.ac-split:not([data-open])>.ac-detail{display:none}
+.ac-list,.ac-detail{min-width:0}
+.ac-back,.ac-up{margin-bottom:12px}
+@media (min-width:840px){
+  .ac-main-box{padding:20px 20px 48px}#ac-note{padding:0 20px}.ac-head{padding-left:max(20px,calc((100% - 1352px)/2));padding-right:max(20px,calc((100% - 1352px)/2))}
+  .ac-split{grid-template-columns:minmax(0,2fr) minmax(0,3fr);align-items:start}
+  .ac-split[data-open]>.ac-list,.ac-split:not([data-open])>.ac-detail{display:block}
+  /* The detail stays in sight beside a long list; the room around it keeps the focus ring whole. */
+  .ac-detail{position:sticky;top:0;max-height:100vh;overflow-y:auto;padding:4px;margin:-4px}
+  /* The groups are on the right until one is open; then they stand in the list, the open one marked. */
+  .ac-back,.ac-split:not([data-open])>.ac-list .ac-narrow{display:none!important}
+}
+
+/* cards and rows */
+.ac-card{padding:16px;border:var(--edge) solid var(--line);border-radius:20px;background:var(--surface)}
+.ac-card+.ac-card{margin-top:16px}
+.ac-card>h2{padding-bottom:8px}
+.ac-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;min-height:60px;margin:0 -8px;padding:8px;border:0;border-top:var(--edge) solid var(--line);background:none;color:var(--text);font:inherit;text-align:left;text-decoration:none}
+/* The first picture and the arrow keep their own columns, so what does not fit beside the title goes under it. */
+.ac-row{position:relative}
+.ac-row>.ac-icon:first-child,.ac-row>.ac-tile:first-child{position:absolute;left:8px}
+.ac-row:has(>.ac-icon:first-child){padding-left:44px}.ac-row:has(>.ac-tile:first-child){padding-left:60px}
+.ac-row>.ac-icon:last-child:not(:first-child){position:absolute;right:8px;width:20px;height:20px}
+.ac-row:has(>.ac-icon:last-child:not(:first-child)){padding-right:40px}
+a.ac-row,button.ac-row{cursor:pointer}
+a.ac-row:hover,button.ac-row:hover{background:var(--track)}
+.ac-row:focus-visible{outline-offset:-3px;border-radius:12px}
+.ac-row[aria-current=true],.ac-row[data-marked]{background:var(--soft);box-shadow:inset 3px 0 var(--accent)}
+.ac-row-text{display:block;flex:1 1 11rem;min-width:0}
+.ac-row-text>*{display:block}
+.ac-row-text strong{font-weight:600}
+.ac-row[aria-current=true] strong,.ac-row[data-marked] strong{font-weight:800}
+.ac-row>.ac-icon{color:var(--muted)}
+.ac-tile{flex:none;display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;border-radius:12px;background:var(--soft);color:var(--accent)}
+.ac-pill{display:inline-flex;align-items:center;gap:6px;max-width:100%;padding:3px 10px;border-radius:14px;background:var(--track);color:var(--text);font-size:.9375rem;font-weight:600}
+.ac-pill .ac-icon{width:18px;height:18px}
+.ac-pill.ac-ok{background:var(--ok-soft)}.ac-pill.ac-warn{background:var(--warn-soft)}.ac-pill.ac-bad{background:var(--bad-soft)}
+@media (max-width:599.98px){.ac-row:has(>.ac-pill)>.ac-row-text{flex-basis:100%}}
+.ac-line{display:flex;gap:10px;align-items:flex-start}
+.ac-ok{color:var(--ok)}.ac-warn{color:var(--warn)}.ac-bad{color:var(--bad)}
+.ac-state{display:grid;gap:12px;justify-items:start}
+.ac-card .ac-state{padding:8px 0;border:0;border-radius:0}
+
+/* controls */
+.ac-button,select,input,textarea{min-height:48px;max-width:100%;border:var(--edge) solid var(--line);border-radius:14px;background:var(--surface);color:var(--text);font:inherit;padding:10px 16px}
+.ac-button{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-width:48px;border-radius:999px;font-weight:600;text-decoration:none;cursor:pointer}
+.ac-button:hover{border-color:var(--accent);background:var(--track)}
+.ac-main{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.ac-main:hover{background:var(--accent);text-decoration:underline}
+.ac-buttons{display:flex;flex-wrap:wrap;gap:8px}
+select{cursor:pointer}
+.ac-search{position:relative;display:flex;align-items:center;margin-bottom:16px}
+.ac-search .ac-icon{position:absolute;left:14px;color:var(--muted);pointer-events:none}
+.ac-search input{width:100%;padding:10px 52px 10px 48px}
+.ac-search input::placeholder{color:var(--muted);opacity:1}
+.ac-search kbd{position:absolute;right:12px;pointer-events:none}
+.ac-search input:focus~kbd{display:none}
+kbd{display:inline-block;min-width:28px;padding:1px 8px;border:var(--edge) solid var(--line);border-radius:8px;background:var(--surface);color:var(--muted);font:inherit;font-size:.9375rem;text-align:center}
+
+/* the first view */
+.ac-calm{padding:8px 0 12px}
+.ac-none{padding:6px 0}.ac-none>*{display:block}
+@media (min-width:840px){.ac-none{display:flex;justify-content:space-between;gap:0 12px}.ac-none>:last-child{flex:none}}
+.ac-row+.ac-none{margin-top:4px;padding-top:12px;border-top:var(--edge) solid var(--line)}
+.ac-foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;margin-top:8px}
+.ac-title{display:flex;align-items:center;gap:12px;padding-bottom:12px}
+.ac-title h2{font-size:1.375rem}
+.ac-heading{padding:10px 0 14px}
+.ac-groups{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(min(100%,max(15rem,34%)),1fr))}
+.ac-row.ac-group{align-content:flex-start;align-items:flex-start;flex-direction:column;flex-wrap:nowrap;gap:6px;margin:0;padding:16px;border:var(--edge) solid var(--line);border-radius:20px;background:var(--surface)}
+.ac-groups .ac-row.ac-group:has(>.ac-tile){padding-left:72px}
+.ac-row.ac-group>.ac-tile{left:16px;top:16px}
+.ac-row.ac-group>.ac-row-text{flex:1 0 auto;width:100%}
+.ac-row.ac-group:hover{background:var(--track)}
+.ac-row.ac-group:focus-visible{border-radius:20px;outline-offset:2px}
+.ac-keys{margin-top:20px}.ac-keys kbd:not(:first-child){margin-left:12px}
+
+/* Motion only shows what changed: something settles in once. None in Outdoor, none when the computer asks for less. */
+@media (prefers-reduced-motion:no-preference){
+  :root:not([data-look=outdoor]) .ac-detail>*{animation:ac-settle .2s cubic-bezier(.2,0,0,1)}
+  :root:not([data-look=outdoor]) .ac-fewer>span{animation:ac-count .18s cubic-bezier(.2,0,0,1)}
+  :root:not([data-look=outdoor]) .ac-row,:root:not([data-look=outdoor]) .ac-button{transition:background-color .15s}
+}
+@keyframes ac-settle{from{opacity:0;transform:translateY(8px)}}
+@keyframes ac-count{from{transform:translateY(-6px)}}
+
+/* The test site's mark. session.js adds it with its own style, which this page's rules do not allow; the same look here. */
+#cloud-test-marker{position:fixed;top:0;left:0;right:0;height:3px;background:repeating-linear-gradient(135deg,#e8590c 0 12px,#f59f00 12px 24px);z-index:2147483647;pointer-events:none}
+#cloud-test-marker span{position:absolute;top:3px;left:50%;transform:translateX(-50%);padding:0 8px;border-radius:0 0 8px 8px;background:#683400;color:#ffffff;font:600 .9375rem/1.4 system-ui,sans-serif}

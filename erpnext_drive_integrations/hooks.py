@@ -104,3 +104,7 @@ after_migrate.insert(0, "erpnext_drive_integrations.operations.settings_defaults
 # The site's locale (owner, 22 December 2026): once at install; the patch portal.patches.locale_defaults does it
 # once at the update that brings it. Never at every migrate, so a format an admin chose is not written again.
 after_install.append("erpnext_drive_integrations.portal.site_locale.install_defaults")
+# Last: a setting that came with this update is stored empty, and the Desk would send its box as 0. Each gets the value
+# that applies now, whatever features are switched off.
+after_install.append("erpnext_drive_integrations.settings_fill.fill")
+after_migrate.append("erpnext_drive_integrations.settings_fill.fill")

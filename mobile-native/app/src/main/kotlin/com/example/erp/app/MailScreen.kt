@@ -281,7 +281,7 @@ private fun Write(
         TopBar(onBack = onLeave)
         Text(title, style = MaterialTheme.typography.headlineMedium, color = Look.Ink)
         Field(to, onTo, "To", 3)
-        if (unusable.isNotEmpty()) Notice(StatusKind.BAD, "Not a mail address: ${unusable.joinToString(", ")}. Change it to send.")
+        if (unusable.isNotEmpty()) Notice(StatusKind.BAD, "Not a mail address: ${unusable.joinToString(", ")}. Change it to send.", report = false) // shown while it is typed
         if (leaving.isNotEmpty()) Notice(StatusKind.WARN, "This mail goes outside the company: ${leaving.joinToString(", ")}")
         Field(subject, { onSubject(it.replace(Mails.LINE_BREAK, " ")) }, "Subject", 1)
         Field(body, onBody, "Message", 12)

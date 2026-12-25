@@ -330,14 +330,93 @@ def watchdog():
         problems['given_up'] = (f'{given_up} alert(s) for a decision or work (an approval, a check, a returned entry '
                                 'or work given) did not reach the phone in 60 minutes and were given up in the last '
                                 'hour (Error Log "Mobile push given up"); those people were mailed instead.')
+    # P351: while the host watch's "Phone alerts are stuck" is open, or for WATCH_QUIET_MINUTES after it resolved
+    # (this one still sees the tail), the watch owns the critical mail, so this one stays a warning: one problem never
+    # mails twice. Otherwise this stays critical: the watch does not look at everything this does (decisions and works
+    # unsent). A watch that ran on this site and then missed its check-in gets its own critical alert.
+    watch = _watch_state(now)
+    serious = {'stuck', 'unsent'} & set(problems) and not _watch_quiet(now)
     _alert('push-backlog', 'Phone alerts are not going out', '\n'.join(problems.values()),
-           'critical' if {'stuck', 'unsent'} & set(problems) else 'warning', ','.join(problems))
+           'critical' if serious else 'warning', ','.join(problems))
+    _alert('alert-watch-stopped', 'The phone alert check has stopped',
+           f'The phone alert check on the server has not run for more than {WATCH_STALE_MINUTES} minutes. Please '
+           'check the server.' if watch == 'stopped' else '', 'critical', watch)
     named = QUEUE in (frappe.conf.get('workers') or {})
     _alert('push-queue', 'Phone alerts use the short queue', '' if queue() == QUEUE else (
         'The push queue is named under "workers" but no worker listens on it: start `bench worker --queue push`.'
         if named else 'The push queue is not set up: add "push" under "workers" in common_site_config.json and start '
         'a worker for it (guide: notifications and phone alerts).'), 'info', 'named' if named else 'not named')
     return list(problems.values())
+
+
+# P351, the host watch's check-in. Its stamp is in the cache (Redis), not in the site's defaults: writing a global
+# default clears the whole site cache, every 5 minutes (owner's review of #470). The DB holds only a one-time marker
+# that the watch is installed here, so a cache flush cannot hide a stopped watch: a missing stamp counts from when
+# this watchdog saw it missing.
+WATCH_STALE_MINUTES = 30   # above the boot delay (10) + the backend's settle time (10) + two runs (5 each)
+WATCH_QUIET_MINUTES = 15   # this alert stays a warning this long after the watch's own alert resolved
+WATCH_INSTALLED = 'mobile_push_alert_watch_installed'   # alert_watch.INSTALLED (DB, written once)
+WATCH_LAST_RUN = 'mobile_push_alert_watch_last_run'     # alert_watch.LAST_RUN (cache)
+DOG_LAST = 'mobile_push_watchdog_last_run'              # this watchdog's own last run (cache)
+DOG_RESUMED = 'mobile_push_watchdog_resumed'            # when this watchdog last came back after a gap (cache)
+STAMP_LIFE = 7 * 86400
+
+
+def _stamp(key, when):
+    frappe.cache.set_value(key, str(when), expires_in_sec=STAMP_LIFE)
+
+
+def _read(key):
+    value = frappe.cache.get_value(key)
+    return frappe.utils.get_datetime(value) if value else None
+
+
+def _watch_state(now):
+    """'running' while the host watch (P351) checks in, 'stopped' when it is installed here and has not checked in for
+    WATCH_STALE_MINUTES, '' when it was never installed. Time is counted from the newer of its last stamp and the
+    moment this watchdog came back after a gap of its own (a reboot, a deploy, a stopped scheduler, a cache flush), so
+    a server that was off for an hour does not report a stopped watch the minute it is back. That grace only delays
+    opening the alert: once "The phone alert check has stopped" is open it stays open until a real check-in (owner's
+    review of #470), never closed by a reboot, a deploy or a flush of this watchdog's own marks."""
+    last_dog = _read(DOG_LAST)
+    if not last_dog or now - last_dog > datetime.timedelta(minutes=10) or not _read(DOG_RESUMED):
+        # back after a gap, or the mark expired (a week without a gap) or was flushed: count from now
+        _stamp(DOG_RESUMED, now)
+    _stamp(DOG_LAST, now)
+    if not frappe.db.get_global(WATCH_INSTALLED):
+        return ''
+    limit = now - datetime.timedelta(minutes=WATCH_STALE_MINUTES)
+    last_run = _read(WATCH_LAST_RUN)
+    if _open('alert-watch-stopped'):
+        return 'running' if last_run and last_run >= limit else 'stopped'
+    since = max((t for t in (last_run, _read(DOG_RESUMED)) if t is not None), default=now)
+    return 'running' if since >= limit else 'stopped'
+
+
+def _row(key):
+    """This source's admin alert `key` (status, resolved_at); None when there is none or no inbox."""
+    try:
+        return frappe.db.get_value('System Alert', {'alert_key': f'{ALERT_SOURCE}:{key}'},
+                                   ['status', 'resolved_at'], as_dict=True)
+    except Exception:  # noqa: BLE001 - without the inbox there is no alert row
+        return None
+
+
+def _open(key):
+    """Whether this source's alert `key` is open: its inbox row, or without the inbox the once-logged mark of _alert."""
+    row = _row(key)
+    return row.status == 'Open' if row else bool(frappe.cache.get_value(f'{WATCH_KEY}:{key}'))
+
+
+def _watch_quiet(now):
+    """Whether the host watch's own alert is open, or resolved less than WATCH_QUIET_MINUTES ago."""
+    row = _row('alert-watch')
+    if not row:
+        return False
+    if row.status == 'Open':
+        return True
+    resolved = frappe.utils.get_datetime(row.resolved_at) if row.resolved_at else None
+    return bool(resolved and resolved >= now - datetime.timedelta(minutes=WATCH_QUIET_MINUTES))
 
 
 def _named():

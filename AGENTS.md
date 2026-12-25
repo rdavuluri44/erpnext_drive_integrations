@@ -179,7 +179,7 @@ private companion) with why, the P item, the register entry and a log of every c
 3. A post stops being watched only when we no longer use that project: status `stopped` with the reason.
 
 <!-- owner-working-agreements:start -->
-<!-- Generated from the owner's working agreements (0c5a52f 2026-12-20); do not edit. -->
+<!-- Generated from the owner's working agreements (efe4cd6 2026-12-24); do not edit. -->
 
 ## The owner's working agreements (public copy)
 
@@ -257,13 +257,22 @@ the owner's private operations. A project's own rules above add what is specific
   a choice and opened a pull request on its own: "assume we're always in planning until i
   say 'go'".
   - **Go means go** (owner, 18 December 2026: "go means go. anything else is not a go"). Only
-    the word "go" starts work. "Agreed", "ok", "yes", "fine", "as recommended", "add it to the
+    the word "go" starts work, and only the word "build" starts building (see "Build means
+    build"). "Agreed", "ok", "yes", "fine", "as recommended", "add it to the
     next update", a picked option or an answer to my question are not a go, however they read.
     "Agreed, add it to the next update" means: record it on the next-build list and stop. No
     helpers, branches, builds or test rounds start for it; everything on that list is built
-    together, in one build, when the owner says "go" for that build. The owner, after an agent
+    together, in one build, when the owner says "build" for that build (see "Build means build"). The owner, after an agent
     started building on "agreed, add it to next update": "hold your building. i didn't ask you
     to build ... lets add all issues into one build".
+  - **Build means build** (owner, 23 December 2026: "dont build", after an agent took a "go" to cover building, then
+    "you wouldn't build until i say 'build'"). A "go" starts the agreed writing and changes: records, work lists,
+    settings, pull requests for documents. It never starts a build. Building starts only when the owner says "build" and
+    names what to build. Building means: writing code for a feature or fix, making images, sticks or app packages, test
+    rounds and reproductions on the build machine, and deploying a build to test. A "go" for a list that includes building
+    covers only the rest of the list; the building waits for "build". It holds for every agent and helper working for the
+    owner. Automatic checks on pull requests keep running: they check what exists and build nothing new. This replaces
+    "do this now" meaning "build first" (owner, 13 December 2026): only "build" starts a build.
 - **The "go" is for the strategy, not for each command** (owner, 25 November 2026). The
   owner approves the approach, the decisions and the scope before work starts. After the
   "go", carry out the agreed work, including the commands, connections and pushes it needs,
@@ -546,7 +555,8 @@ setting up becomes trial and error.
 - **Written with the decision, once the owner says "go".** A decision taken in a conversation, a pull request
   comment or a meeting is not a "go" (see "An answer is not a go"). After each decision I list the record changes it
   needs (guide, SOP, decision log, work item, records) and where, and wait. Once the owner says "go", it goes into
-  the guide and the decision log in the same change, and into code in the same pull request. Until then it stays on
+  the guide and the decision log in the same change, and into code in the same pull request once the owner
+  says "build" for it (see "Build means build"). Until then it stays on
   that list, so no decision is lost. A decision that exists only in a chat, a comment or an agent's memory counts as
   not recorded. (Owner, 2 December 2026: "recording waits for go too".)
 - **A pull request that changes behaviour updates its guide in the same pull request**, or it is not ready for
@@ -633,6 +643,7 @@ considered" go alternatives that are on record, planned replacements and retired
 | Face attendance | OpenCV with the SFace and YuNet models | MediaPipe, UniFace, Silent-Face-Anti-Spoofing (being evaluated) |
 | Computer certificates | smallstep step-ca (chosen, being set up) | — |
 | Thin clients (diskless) | Debian 13, cut down and built by us, with Chromium in the `cage` kiosk; started from a USB stick, or from a UEFI boot entry on an existing Windows PC, with no boot server (changed 7 December 2026) | Network boot with iPXE (built and tried out, then retired 7 December 2026: it needs a boot server on every branch network); Alpine Linux in diskless mode (the alternative); LTSP, ThinStation, Porteus Kiosk (considered and set aside) |
+| Remote screen viewing (support) | UltraVNC viewer, on a signed-in administrator's Windows computer, view-only (chosen 21 December 2026) | TigerVNC viewer (alternative); noVNC (considered, set aside: needs a web page and a WebSocket bridge to serve) |
 | Languages | Python, Node.js | — |
 
 ### Principles

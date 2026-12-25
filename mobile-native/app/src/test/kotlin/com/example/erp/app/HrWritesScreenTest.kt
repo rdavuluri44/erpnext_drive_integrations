@@ -17,8 +17,12 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.dp
+import com.example.erp.core.DayWords
 import com.example.erp.core.DocLists
+import com.example.erp.core.Format
+import com.example.erp.core.HrRequests
 import com.example.erp.core.HrWrites
+import com.example.erp.core.MyHr
 import com.example.erp.core.Palettes
 import com.example.erp.core.Reply
 import com.example.erp.core.Tracer
@@ -43,6 +47,7 @@ import org.robolectric.annotation.GraphicsMode
 class HrWritesScreenTest {
     private companion object {
         const val WAIT_MS = 30_000L
+        val REQUESTS = setOf("Compensatory Leave Request", "Attendance Request", "Shift Request", "Shift Assignment")
     }
 
     @get:Rule
@@ -90,6 +95,8 @@ class HrWritesScreenTest {
             args["doctype"] == "Leave Allocation" && waitingDays && args["filters"]!!.contains("\"owner\",\"!=\",\"hr2@x\"") -> Reply.Answer(200, fields = mapOf("value" to """[{"name": "LAL-1", "employee": "HR-EMP-0002", "employee_name": "Worker 02", "leave_type": "Casual Leave", "new_leaves_allocated": 12.0, "from_date": "2027-01-01", "to_date": "2027-12-31", "owner": "hr1@x", "modified": "2026-12-14 09:00:00", "docstatus": 0}]"""))
             args["doctype"] == "Leave Allocation" -> Reply.Answer(200, fields = mapOf("value" to "[]"))
             args["doctype"] == "Leave Type" -> Reply.Answer(200, fields = mapOf("value" to """[{"name": "Casual Leave"}, {"name": "Sick Leave"}]"""))
+            args["doctype"] == "Shift Type" -> Reply.Answer(200, fields = mapOf("value" to """[{"name": "Day Shift"}]"""))
+            args["doctype"] in REQUESTS -> Reply.Answer(200, fields = mapOf("value" to "[]"))
             else -> Reply.Answer(404)
         }
     }
@@ -100,7 +107,10 @@ class HrWritesScreenTest {
 
     @Volatile
     private var on = true
-    private val server = ServerHrPeople(reader, ServerAdminLists(reader, writer, Tracer(), openSms = { _, _ -> true }), writesOn = { on }, markOn = { marking }, hrHead = { hrHead }, me = { "hr2@x" })
+
+    @Volatile
+    private var requests = false
+    private val server = ServerHrPeople(reader, ServerAdminLists(reader, writer, Tracer(), openSms = { _, _ -> true }), writesOn = { on }, requestsOn = { requests }, markOn = { marking }, hrHead = { hrHead }, me = { "hr2@x" })
     private val sign: (String, (Boolean, String?) -> Unit) -> Unit = { what, done -> signed += what; done(true, null) }
     private var view: android.view.View? = null
 
@@ -150,6 +160,8 @@ class HrWritesScreenTest {
         shown("Street 1")
         checkLayout("person")
         tap("Mark a day")
+        val day = LocalDate.now().minusDays(3)
+        compose.pickDays(LocalDate.now(), day)
         tap("Absent")
         type("Your reason", "Phoned in sick")
         checkLayout("mark")
@@ -157,7 +169,7 @@ class HrWritesScreenTest {
         shown("Day marked: Absent.")
         val mark = writes().single()
         assertEquals(HrWrites.MARK, mark.method)
-        assertEquals(mapOf("employee" to "HR-EMP-0001", "attendance_date" to LocalDate.now().toString(), "status" to "Absent", "reason" to "Phoned in sick", "request_id" to mark.id), mark.args)
+        assertEquals(mapOf("employee" to "HR-EMP-0001", "attendance_date" to day.toString(), "status" to "Absent", "reason" to "Phoned in sick", "request_id" to mark.id), mark.args)
         assertTrue(signed.single().startsWith("Mark "))
         absent("web")
         absent("computer")
@@ -182,13 +194,69 @@ class HrWritesScreenTest {
         openPerson()
         tap("Ask for leave for them")
         tap("Sick Leave")
+        val today = LocalDate.now()
+        compose.pickDays(today, today.plusDays(1), today.plusDays(3))
         type("Your reason", "No phone, asked at the office")
         tap("Ask with your fingerprint")
         shown("It waits for their leave approver.")
         val ask = writes().single()
         assertEquals(HrWrites.LEAVE_APPLY, ask.method)
-        assertTrue(ask.args["payload"]!!.startsWith("""{"leave_type":"Sick Leave""""))
+        assertTrue(ask.args["payload"]!!.startsWith("""{"leave_type":"Sick Leave","from_date":"${today.plusDays(1)}","to_date":"${today.plusDays(3)}","""))
         assertEquals("HR-EMP-0001", ask.args["employee"])
+    }
+
+    /** P314: the days of an on-duty request on the calendar: none ahead of today, and a new range leaves the half day alone. */
+    @Test
+    fun onDutyDays_onTheCalendarWithAHalfDay() {
+        requests = true
+        openPerson()
+        tap("Ask for on-duty or work-from-home days")
+        tap("On duty (working away from the office)")
+        val today = LocalDate.now()
+        compose.openCalendar()
+        compose.assertBlocked(today.plusDays(1), today, today)
+        shown(HrRequests.NOT_FUTURE)
+        compose.closeCalendar()
+        compose.pickDays(today, today.minusDays(3), today.minusDays(1))
+        tap("Half day")
+        shown(DayWords.WHICH_DAY)
+        // The half day stays where it was (the first day), now outside the days: never moved without a word.
+        compose.pickDays(today, today.minusDays(2), today.minusDays(1))
+        type("Your reason", "Site visit for the client")
+        checkLayout("on duty")
+        tap("Ask with your fingerprint")
+        shown(HrRequests.HALF_DAY)
+        assertTrue(writes().isEmpty())
+        tap(DayWords.halfDayChips(today.minusDays(2), today.minusDays(1))!!.last().first)
+        tap("Ask with your fingerprint")
+        compose.waitUntil(WAIT_MS) { writes().isNotEmpty() }
+        val ask = writes().single()
+        assertEquals(HrRequests.MAKE, ask.method)
+        val payload = org.json.JSONObject(ask.args["payload"]!!)
+        assertEquals(listOf("${today.minusDays(2)}", "${today.minusDays(1)}", "${today.minusDays(1)}"), listOf("from_date", "to_date", "half_day_date").map(payload::getString))
+        assertTrue(signed.last(), signed.last().contains(", ${MyHr.span(today.minusDays(2), today.minusDays(1))}, half day ${Format.date(today.minusDays(1))}. Reason: "))
+    }
+
+    /** P314: a shift without a last day picks one day, also ahead of today; "Has a last day" makes it a range. */
+    @Test
+    fun aShift_oneDayOrARange() {
+        requests = true
+        openPerson()
+        tap("Give a shift")
+        tap("Day Shift")
+        val today = LocalDate.now()
+        absent("Last day")
+        compose.pickDays(today, today.plusDays(4))
+        shown(DayWords.day(today.plusDays(4), today))
+        tap("Has a last day")
+        compose.pickDays(today, today.plusDays(4), today.plusDays(9))
+        type("Your reason", "Night work ends")
+        checkLayout("shift")
+        tap("Ask with your fingerprint")
+        compose.waitUntil(WAIT_MS) { writes().isNotEmpty() }
+        val payload = org.json.JSONObject(writes().single().args["payload"]!!)
+        assertEquals(listOf("${today.plusDays(4)}", "${today.plusDays(9)}"), listOf("start_date", "end_date").map(payload::getString))
+        assertTrue(signed.last(), signed.last().contains(", ${MyHr.span(today.plusDays(4), today.plusDays(9))}. Reason: "))
     }
 
     @Test
@@ -271,13 +339,15 @@ class HrWritesScreenTest {
         openPerson()
         tap("Give leave days")
         tap("Sick Leave")
+        val today = LocalDate.now()
+        compose.pickDays(today, today.plusDays(10), today.plusDays(40))
         type("Days to give", "12")
         type("Your reason", "New year balance")
         tap("Give with your fingerprint")
         shown("Leave days given: 12 days of Sick Leave. Made offline at 2026-12-14 08:05.")
         val give = writes().single()
         assertEquals(HrWrites.ALLOCATE, give.method)
-        assertTrue(give.args["payload"]!!.startsWith("""{"leave_type":"Sick Leave","from_date":""""))
+        assertTrue(give.args["payload"]!!.startsWith("""{"leave_type":"Sick Leave","from_date":"${today.plusDays(10)}","to_date":"${today.plusDays(40)}","""))
         assertTrue(give.args["payload"]!!.endsWith(""""new_leaves_allocated":"12"}"""))
         assertTrue(signed.single().startsWith("Give 12 days of Sick Leave"))
     }

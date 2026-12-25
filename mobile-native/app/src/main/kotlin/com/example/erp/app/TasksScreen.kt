@@ -42,6 +42,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.erp.core.AppSettings
+import com.example.erp.core.DayWords
 import com.example.erp.core.FinishedPage
 import com.example.erp.core.Recovery
 import com.example.erp.core.Format
@@ -741,7 +742,7 @@ private fun ActionPage(
                     if (choices.isEmpty()) Notice(StatusKind.INFO, "There is nobody else you may give this task to.")
                     for (user in choices) Choice(Tasks.name(user, names), user == toUser, { toUser = user })
                 }
-                TaskAction.MOVE_DUE -> Stepper("New due date", Format.date(due), "1 day earlier", "1 day later", { if (due.isAfter(today)) due = due.minusDays(1) }, { due = due.plusDays(1) })
+                TaskAction.MOVE_DUE -> DayPick("New due date", due, today, DayWords.dueChips(today), { !it.isBefore(today) }, DayWords.DUE_NOT_BEFORE_TODAY, { due = it })
                 else -> Unit
             }
             if (action.needsReason) ReasonField(text, { text = it.take(Tasks.MAX_TEXT) }, "Reason (needed)")
@@ -784,16 +785,7 @@ private fun AddPage(
             OutlinedTextField(form.title, { edit(form.copy(title = it.take(140))) }, Modifier.fillMaxWidth(), label = { Text("What is to be done (needed)") }, textStyle = MaterialTheme.typography.bodyLarge, shape = RoundedCornerShape(Look.Corner))
             ReasonField(form.description.orEmpty(), { edit(form.copy(description = it.take(Tasks.MAX_TEXT))) }, "Notes (optional)")
             // The design's date chips, then a day at a time either way; the date itself under them.
-            Text("Due date", style = MaterialTheme.typography.bodyMedium, color = Look.Muted)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                ChoiceChip("Today", due == today, { edit(form.copy(dueDate = today)) })
-                ChoiceChip("Tomorrow", due == today.plusDays(1), { edit(form.copy(dueDate = today.plusDays(1))) })
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlineButton("1 day earlier", { if (due.isAfter(today)) edit(form.copy(dueDate = due.minusDays(1))) }, Modifier.weight(1f))
-                OutlineButton("1 day later", { edit(form.copy(dueDate = due.plusDays(1))) }, Modifier.weight(1f))
-            }
-            Text(Format.date(due), style = MaterialTheme.typography.titleMedium, color = Look.Ink)
+            DayPick("Due date", due, today, DayWords.dueChips(today), { !it.isBefore(today) }, DayWords.DUE_NOT_BEFORE_TODAY, { edit(form.copy(dueDate = it)) })
             SectionHeader("Who will do it")
             for (user in people) Choice(if (user == me.user) "You" else Tasks.name(user, names), form.responsible == user, { edit(form.copy(responsible = user)) })
             // Only supervisors and above leave a task without a person, and then it needs a place where someone sees it.

@@ -51,13 +51,13 @@
       "fieldname": "kind",
       "label": "Kind",
       "fieldtype": "Select",
-      "options": "Rejection\nSupervisor review\nNo-location review",
+      "options": "Rejection\nSupervisor review\nNo-location review\nApproved day cancelled",
       "default": "Rejection",
       "read_only": 1,
       "reqd": 1,
       "in_list_view": 1,
       "in_standard_filter": 1,
-      "description": "Rejection: the project manager rejected an attendance entry. Supervisor review: a supervisor marked many workers by hand in a rolling seven days. No-location review: a person checked in themselves without a location many times in a rolling seven days (owner, 2 December 2026)."
+      "description": "Rejection: the project manager rejected an attendance entry. Supervisor review: a supervisor marked many workers by hand in a rolling seven days. No-location review: a person checked in themselves without a location many times in a rolling seven days (owner, 2 December 2026). Approved day cancelled: HR cancelled a wrong approved day (owner, 22 December 2026)."
     },
     {
       "fieldname": "entry",
@@ -67,7 +67,7 @@
       "read_only": 1,
       "unique": 1,
       "in_list_view": 1,
-      "description": "A rejection only; unique where set.",
+      "description": "A rejection, or an approved day HR cancelled; unique where set.",
       "search_index": 1
     },
     {
@@ -283,8 +283,8 @@
       "fieldname": "correction_reason",
       "label": "Why it was recorded",
       "fieldtype": "Small Text",
-      "depends_on": "eval:doc.attendance_record",
-      "description": "Needed with an attendance record; at most 500 characters."
+      "depends_on": "eval:doc.attendance_record || doc.kind=='Approved day cancelled'",
+      "description": "Needed with an attendance record; at most 500 characters. For an approved day HR cancelled: why."
     },
     {
       "fieldname": "column_review",

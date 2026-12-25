@@ -842,6 +842,18 @@ def registrations_to_confirm(site=None):
 LIST_MOST = 50  # P290: the most rows of `registrations_list` at a time
 
 
+def list_page(start, limit):
+    """(start, limit) of a list read page by page: from 0 on, 1 to LIST_MOST rows (20 when not sent); else
+    `paging_invalid`."""
+    try:
+        start, limit = (0 if start in (None, '') else int(start)), (20 if limit in (None, '') else int(limit))
+    except (TypeError, ValueError):
+        start, limit = -1, 0
+    if start < 0 or not 1 <= limit <= LIST_MOST:
+        refuse(f'Ask for a page of 1 to {LIST_MOST} rows from 0 on.', 'paging_invalid')
+    return start, limit
+
+
 def registrations_list(start=0, limit=20):
     """P290: every first face registration, newest first, for HR (HR Manager, HR User): who, when, registered by
     whom, the closest score against another person's face, and the state: `waiting`, `confirmed`, `rejected`, or
@@ -850,12 +862,7 @@ def registrations_list(start=0, limit=20):
     user = require_user()
     if not is_hr(user):
         refuse('Only HR sees the list of new face registrations.', 'not_allowed', frappe.PermissionError)
-    try:
-        start, limit = (0 if start in (None, '') else int(start)), (20 if limit in (None, '') else int(limit))
-    except (TypeError, ValueError):
-        start, limit = -1, 0
-    if start < 0 or not 1 <= limit <= LIST_MOST:
-        refuse(f'Ask for a page of 1 to {LIST_MOST} rows from 0 on.', 'paging_invalid')
+    start, limit = list_page(start, limit)
     filters = {'registration_kind': FIRST}
     if not is_hr_head(user):
         filters['registration_site'] = ['in', site_ids(user, 'HR Exec') or ['']]

@@ -176,7 +176,7 @@
    "label": "Days a phone key may stay unused",
    "fieldtype": "Int",
    "default": "7",
-   "description": "Default 7; allowed 1 to 90. Then the phone signs in again; the app applies it, and the server too when its device keys (P82) are built.",
+   "description": "Default 7; allowed 1 to 90. Then the phone signs in again; the app applies it, and the server too when its own device keys are built.",
    "permlevel": 1
   },
   {
@@ -402,14 +402,14 @@
    "label": "Days a save kept on the phone without signal may be sent later",
    "fieldtype": "Int",
    "default": "7",
-   "description": "Default 7; allowed 1 to 30. The server refuses an older one (too_old_to_save); decisions are never saved late."
+   "description": "Default 7; allowed 1 to 30. The server refuses an older one; decisions are never saved late."
   },
   {
    "fieldname": "face_approve_on_phone",
    "label": "The project manager may approve a face capture on the key phone",
    "fieldtype": "Select",
    "default": "no",
-   "description": "Default no; allowed yes or no. While no, a face capture can only be rejected (approvals happen only on the key phone): the server refuses every approval from any device, a computer included (approve_off). A rejection always works.",
+   "description": "Default no; allowed yes or no. While no, a face capture can only be rejected (approvals happen only on the key phone): the server refuses every approval from any device, a computer included. A rejection always works.",
    "options": "yes\nno"
   },
   {
@@ -418,7 +418,7 @@
    "fieldtype": "Select",
    "default": "no",
    "permlevel": 1,
-   "description": "Default no; allowed yes or no. Owner only. While no, attendance_exception_record_day is refused (record_day_off) and HR records the day in its Attendance screen; the project manager links it in the review as before.",
+   "description": "Default no; allowed yes or no. Owner only. While no, the server refuses this and HR records the day in its Attendance screen; the project manager links it in the review as before.",
    "options": "yes\nno"
   },
   {
@@ -427,7 +427,7 @@
    "fieldtype": "Select",
    "default": "no",
    "permlevel": 1,
-   "description": "Default no; allowed yes or no. Owner only. While no, hr_attendance_mark and hr_attendance_correct are refused (hr_attendance_off) and the app offers neither; HR marks days in its Attendance screen.",
+   "description": "Default no; allowed yes or no. Owner only. While no, the server refuses both and the app offers neither; HR marks days in its Attendance screen.",
    "options": "yes\nno"
   },
   {
@@ -444,7 +444,7 @@
    "fieldtype": "Small Text",
    "default": "",
    "permlevel": 1,
-   "description": "Default empty; allowed user accounts. Owner only. Empty by default: only the Administrator; name the HR Head's account; a link set by anyone else, or by the person themselves, does not count for HR's requests (link_untrusted) until such an account sets it again; a disabled account never counts. One account per line."
+   "description": "Default empty; allowed user accounts. Owner only. Empty by default: only the Administrator; name the HR Head's account; a link set by anyone else, or by the person themselves, does not count for HR's requests until such an account sets it again; a disabled account never counts. One account per line."
   },
   {
    "fieldname": "hr_link_stamp_since",
@@ -478,7 +478,7 @@
    "fieldname": "latest_app_version",
    "label": "The current app release",
    "fieldtype": "Data",
-   "description": "Default empty; allowed up to 40 letters, digits, . + -. Shown on the download page, and to the app (bootstrap's latest_app_version) only while its file is there and matches; empty: no release offered yet."
+   "description": "Default empty; allowed up to 40 letters, digits, . + -. Shown on the download page, and to the app only while its file is there and matches; empty: no release offered yet."
   },
   {
    "fieldname": "latest_app_sha256",
@@ -741,7 +741,7 @@
    "label": "Sign out when the sign-in service no longer knows the app",
    "fieldtype": "Select",
    "default": "no",
-   "description": "Default no; allowed yes or no. Yes: a renewal answered unauthorized_client ends the sign-in on the phone, as an expired one does; the app applies it.",
+   "description": "Default no; allowed yes or no. Yes: when the sign-in service answers that it does not know the app, the sign-in on the phone ends, as an expired one does; the app applies it.",
    "options": "yes\nno"
   },
   {
@@ -755,7 +755,7 @@
    "fieldtype": "Select",
    "options": "yes\nno",
    "default": "no",
-   "description": "Default no; allowed yes or no. Yes: the app on the key phone asks for a join key (pn_join) and sends its own requests through the private network; also needs the phones' values in the site config. No: exactly as before. Security setting (owner only).",
+   "description": "Default no; allowed yes or no. Yes: the app on the key phone asks for a join key and sends its own requests through the private network; also needs the phones' values in the site config. No: exactly as before. Security setting (owner only).",
    "permlevel": 1
   },
   {
@@ -777,7 +777,7 @@
    "label": "Join keys a person may get in a day",
    "fieldtype": "Int",
    "default": "6",
-   "description": "Default 6; allowed 1 to 48. A phone asks again only when the control server removed its node; more is refused (too_many_joins)."
+   "description": "Default 6; allowed 1 to 48. A phone asks again only when the control server removed its node; more is refused."
   },
   {
    "fieldname": "section_thinclients",
@@ -789,7 +789,7 @@
    "fieldtype": "Int",
    "default": "30",
    "label": "Minutes a waiting thin client stays on the admin's page",
-   "description": "Default 30; allowed 5 to 120. From its first message; after it the entry has expired (entry_expired) and the person restarts the thin client for a new code (P234)."
+   "description": "Default 30; allowed 5 to 120. From its first message; after it the entry has expired and the person restarts the thin client for a new code."
   },
   {
    "fieldname": "thinclient_tpm_self_approve",
@@ -820,7 +820,7 @@
    "fieldtype": "Select",
    "default": "no",
    "permlevel": 1,
-   "description": "Default no; allowed yes or no. Owner only. Yes only after the face and attendance agreement with the entry and exit line (version 6) is set: the key phones of people who check themselves in then record only when they enter or leave their own site's fence, in their shift; no: nothing is recorded or taken (fence_times_off).",
+   "description": "Default no; allowed yes or no. Owner only. Yes only after the face and attendance agreement with the entry and exit line (version 6) is set: the key phones of people who check themselves in then record only when they enter or leave their own site's fence, in their shift; no: nothing is recorded or taken.",
    "options": "yes\nno"
   },
   {
@@ -828,7 +828,7 @@
    "label": "Minutes before and after a shift in which site entry and exit times are recorded",
    "fieldtype": "Int",
    "default": "30",
-   "description": "Default 30; allowed 0 to 180. Outside the shift and this margin the phone records nothing and the server takes nothing (outside_shift)."
+   "description": "Default 30; allowed 0 to 180. Outside the shift and this margin the phone records nothing and the server takes nothing."
   },
   {
    "fieldname": "fence_keep_days",
@@ -843,7 +843,7 @@
    "fieldtype": "Select",
    "default": "no",
    "permlevel": 1,
-   "description": "Default no; allowed yes or no. Owner only. Yes: a person who agrees on their phone keeps a sealed copy of their own registered face there (never in backups) and downloads the face model once, for a \"Looks like you\" hint at their own check-in; the server's check stays final (P349).",
+   "description": "Default no; allowed yes or no. Owner only. Yes: a person who agrees on their phone keeps a sealed copy of their own registered face there (never in backups) and downloads the face model once, for a \"Looks like you\" hint at their own check-in; the server's check stays final.",
    "options": "yes\nno"
   },
   {
@@ -857,35 +857,35 @@
    "fieldtype": "Select",
    "options": "yes\nno",
    "default": "yes",
-   "description": "Default yes; allowed yes or no. No: the app offers only the walk along the edge, and the server refuses the corner way (corner_points_off)."
+   "description": "Default yes; allowed yes or no. No: the app offers only the walk along the edge, and the server refuses the corner way."
   },
   {
    "fieldname": "boundary_corner_offset_max_m",
    "label": "Longest typed distance from where one stands to a corner (m)",
    "fieldtype": "Int",
    "default": "50",
-   "description": "Default 50; allowed 5 to 100. For a corner nobody can reach; a longer one is refused (offset_too_far); the compass error grows with the distance."
+   "description": "Default 50; allowed 5 to 100. For a corner nobody can reach; a longer one is refused; the compass error grows with the distance."
   },
   {
    "fieldname": "boundary_corner_offset_manual_max_m",
    "label": "Longest typed distance to a corner without the compass (m)",
    "fieldtype": "Int",
    "default": "15",
-   "description": "Default 15; allowed 5 to 30. With a direction picked by hand (eight directions, about 22 degrees either way); a longer one needs the compass (offset_too_far)."
+   "description": "Default 15; allowed 5 to 30. With a direction picked by hand (eight directions, about 22 degrees either way); a longer one needs the compass."
   },
   {
    "fieldname": "boundary_corner_min_stood",
    "label": "Fewest corners stood on in a corner walk",
    "fieldtype": "Int",
    "default": "3",
-   "description": "Default 3; allowed 3 to 20. Corners tapped while standing on them; typed corners do not count; fewer are refused at finish (too_few_stood)."
+   "description": "Default 3; allowed 3 to 20. Corners tapped while standing on them; typed corners do not count; fewer are refused at the end."
   },
   {
    "fieldname": "drawn_max_area_m2",
    "label": "Largest zone drawn on the map (m²)",
    "fieldtype": "Int",
    "default": "200000",
-   "description": "Default 200000 (20 hectares); allowed 10000 to 500000000. A larger drawing is refused (area_too_large). Never above the site config's max_area_m2, which walked zones and circles keep (P298)."
+   "description": "Default 200000 (20 hectares); allowed 10000 to 500000000. A larger drawing is refused. Never above the server's own limit, which walked zones and circles keep."
   },
   {
    "fieldname": "section_test_reports",
@@ -897,14 +897,14 @@
    "label": "Reports one phone may send in an hour",
    "fieldtype": "Int",
    "default": "6",
-   "description": "Default 6; allowed 1 to 60. Refused ones counted too; more wait on the phone (report_rate_limited), so a crash loop cannot fill the disk."
+   "description": "Default 6; allowed 1 to 60. Refused ones counted too; more wait on the phone, so a crash loop cannot fill the disk."
   },
   {
    "fieldname": "test_reports_per_day",
    "label": "Reports one phone may send in a day",
    "fieldtype": "Int",
    "default": "20",
-   "description": "Default 20; allowed 1 to 100. More wait on the phone (report_rate_limited)."
+   "description": "Default 20; allowed 1 to 100. More wait on the phone."
   },
   {
    "fieldname": "test_reports_kept_per_phone",
@@ -918,7 +918,7 @@
    "label": "Largest store of reports on this site (MB)",
    "fieldtype": "Int",
    "default": "1024",
-   "description": "Default 1024; allowed 100 to 4096. A report that would pass it waits on the phone (report_store_full)."
+   "description": "Default 1024; allowed 100 to 4096. A report that would pass it waits on the phone."
   },
   {
    "fieldname": "phone_report_screens",

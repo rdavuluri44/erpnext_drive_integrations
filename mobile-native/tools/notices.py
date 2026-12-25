@@ -253,7 +253,9 @@ def generate(modules, ort, cache=CACHE):
     out += ['## 5. The face add-on\'s files (field builds only, never in the regular release)', '',
             'From docs/open-source.json. Apache-2.0 texts: section 6. CC BY 4.0: '
             'https://creativecommons.org/licenses/by/4.0/. MIT (the ICT Face Model): its licence follows the list.', '',
-            '- Face Landmarker model (MediaPipe, Google): Apache-2.0; `face_landmarker.task`, also in the regular app.']
+            '- Face Landmarker model (MediaPipe, Google): Apache-2.0; `face_landmarker.task`, also in the regular app.',
+            '- The spoken sentences of one\'s own check-in (`check_in_*.ogg`), in the regular app: made with Kokoro-82M\'s '
+            'voice Heart and misaki\'s word sounds, both Apache-2.0 (below); neither the model nor the word lists are in the regular app.']
     for p in models:
         out.append(f"- {p['name']}: {p['licence']}; {p['repo']}" + (f"; credit: {p['credit']}" if p.get('credit') else ''))
     out += ['', "ICT-FaceKit's LICENSE, word for word (tools/licences/ICT-FaceKit-LICENSE, from the ICT-VGL/ICT-FaceKit "

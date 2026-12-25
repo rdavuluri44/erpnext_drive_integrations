@@ -198,6 +198,13 @@ class AttendanceTest {
         val rejected = "Your check-in was rejected. A rejection is final: the day is not counted. The project manager reviews it."
         assertEquals(rejected, Attendance.ownNow(site, listOf(entry("Returned", remarks = "Photo unclear"))).line)
         assertEquals(rejected, Attendance.ownNow(site, listOf(entry("Rejected", remarks = "Photo unclear"))).line)
+        // P24: HR cancelled the approved day: nothing to do here, and neither approved nor rejected.
+        val cancelled = Attendance.ownNow(site, listOf(entry("Cancelled")))
+        assertNull(cancelled.action)
+        assertEquals(ApprovedDays.WORKER_LINE, cancelled.line)
+        assertEquals(ApprovedDays.WORKER_HALF, Attendance.ownNow(site, listOf(entry("Cancelled").copy(halfDay = true))).line)
+        assertEquals(ApprovedDays.WORKER_NOT_COUNTED, Attendance.ownNow(site, listOf(entry("Cancelled").copy(halfDay = false))).line)
+        assertEquals(Tone.PLAIN to "Cancelled", Attendance.ownWord("Cancelled", unapprovedWaiting = true))
         // Closed by the system, not by the person: said so.
         assertEquals("Checked in at 08:57, checked out at 20:57 by the system. Approved.", Attendance.ownNow(site, listOf(entry("Approved", out = at.plusHours(12), method = "Automatic (12 hours)"))).line)
         // No shift now: nothing to do, said plainly.
@@ -569,6 +576,8 @@ class AttendanceTest {
         // The person checked out themselves: nothing new. An older server without the field, or a damaged one: nothing.
         assertNull(Attendance.autoCheckOut(closed.copy(checkOutTime = LocalDateTime.of(2026, 12, 10, 18, 5))))
         for (none in listOf(row, row + ("auto_checkout_at" to null), row + ("auto_checkout_at" to "soon"))) assertNull(Attendance.autoCheckOut(Attendance.ownDays(listOf(none))!!.single()))
+        // A cancelled, rejected or older returned day is over: no "checks out" and no "checked out by itself".
+        for (over in listOf("Cancelled", "Rejected", "Returned")) for (day in listOf(open, closed)) assertNull(over, Attendance.autoCheckOut(day.copy(state = over)))
         // Due on another day (a night shift): the date is said too.
         val night = Attendance.ownDays(listOf(row + ("auto_checkout_at" to "2026-12-11 08:00:00")))!!.single()
         assertEquals("Checks out by itself at ${Format.dayTime(night.autoCheckOutAt!!)}.", Attendance.autoCheckOut(night))
@@ -865,6 +874,21 @@ class AttendanceTest {
             next(blink = 0.9)
             assertTrue(next(blink = 0.1))
             assertTrue(held())
+        }
+    }
+
+    /** The round scan's picture: the lean reaches 1 exactly where the turn passes, from the person's own straight start. */
+    @Test
+    fun o30_theLeanDrawnIsTheTurnJudged() {
+        for ((cue, side) in listOf(Cue.TURN_LEFT to 1.0, Cue.TURN_RIGHT to -1.0)) for (own in listOf(0.45, 0.5, 0.55)) {
+            val f = Frames(CueJudge(cue))
+            assertEquals("before the start: from the middle", (own - 0.5) / CueJudge.TURN_GOAL, f.judge.lean(own), 1e-9)
+            repeat(CueJudge.START_FRAMES) { f.next(turn = own) }
+            assertEquals(0.0, f.judge.lean(own), 1e-9)
+            assertEquals(side / 2, f.judge.lean(own + side * CueJudge.TURN_GOAL / 2), 1e-9)
+            assertFalse(f.next(turn = own + side * (CueJudge.TURN_GOAL - 0.001)))
+            assertTrue(f.next(turn = own + side * (CueJudge.TURN_GOAL + 0.001)))
+            assertTrue("asking the lean changes nothing", f.held())
         }
     }
 

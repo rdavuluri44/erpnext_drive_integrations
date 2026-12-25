@@ -211,6 +211,12 @@ then `systemctl enable --now drift-check.timer`. The unit reports to the admin's
 (P72 stage 2: key `drift`, drift a warning, a check that could not run critical); install
 the alert sender in `/opt/cloud-alerts` and the `cloud-alerts` group (`erpnext_drive_integrations/admin_alerts/README.md`, "Installing the sender") first.
 
+**The phone alert watch (P351), on the test server and on production.** Steps and "what to do when it fires":
+[admin alerts and daily checks](sop/admin-alerts-and-daily-checks.md), "The phone alert watch". In short: the alert
+sender with its config first (required: the unit has no `--if-configured`), `tools/alert_watch_host.py` in
+`/opt/cloud-alerts`, the two unit files with the ERP stack's compose project and the site, then
+`systemctl enable --now alert-watch.timer` (first run 10 minutes after boot, then every 5 minutes).
+
 **The ERP core image and the nightly cleanup.** The ERP add-on image is built on the core
 image (`cloud-integrations/erp-core:<version>`). No container runs the core image itself, so
 Coolify's scheduled Docker cleanup, which removes unused images, deletes it, and the next ERP

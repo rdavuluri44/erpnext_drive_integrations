@@ -54,8 +54,8 @@ class Rules(unittest.TestCase):
         self.assertEqual(rules.devices_summary(None), {'total': 0, 'online': 0, 'weak': 0})
 
     def test_the_devices_link_only_when_the_page_is_visible(self):
-        self.assertEqual([s['url'] for s in rules.shortcuts(False)], ['/admin-alerts'])
-        self.assertEqual([s['url'] for s in rules.shortcuts(True)], ['/private-network', '/admin-alerts'])
+        self.assertEqual([s['url'] for s in rules.shortcuts(False)], ['/admin-console', '/admin-alerts'])
+        self.assertEqual([s['url'] for s in rules.shortcuts(True)], ['/private-network', '/admin-console', '/admin-alerts'])
 
 
 class Site:
@@ -152,7 +152,7 @@ class Page(unittest.TestCase):
         self.assertEqual([s['source'] for s in data['sources']], ['backup', 'drift'])
         self.assertEqual(data['tools'][0]['label'], 'Grafana')
         self.assertIsNone(data['devices'])
-        self.assertEqual([s['url'] for s in data['shortcuts']], ['/admin-alerts'])
+        self.assertEqual([s['url'] for s in data['shortcuts']], ['/admin-console', '/admin-alerts'])
 
     def test_others_are_refused_before_anything_is_read(self):
         for kw in ({'roles': ('HR Manager',)}, {'user': 'Guest'}, {'enabled': False}):

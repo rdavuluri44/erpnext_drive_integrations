@@ -58,6 +58,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.erp.core.ApprovedDays
 import com.example.erp.core.AttendanceException
 import com.example.erp.core.ExceptionKind
 import com.example.erp.core.ExceptionPage
@@ -90,6 +91,8 @@ import kotlinx.coroutines.withContext
  */
 class ServerExceptions(
     private val reader: Transport, writer: Transport, tracer: Tracer,
+    /** P24: this server has cancelled approved days; it sends them in the list only to an app that asks. */
+    val cancelledDays: () -> Boolean = { false },
     /** X15 (R17): one picture (GET) in memory only, its refusal handed to the third argument ([Account.picture]). */
     private val picture: (String, Map<String, String?>, (Reply.Answer) -> Unit) -> ByteArray? = { _, _, _ -> null },
 ) {
@@ -190,7 +193,7 @@ fun ExceptionsScreen(server: ServerExceptions, sign: (String, (Boolean, String?)
     LaunchedEffect(version, state, kind, site) {
         read = null
         // b80 (cleanup 3.44b a): a read that hangs ends after OfflineReads.LIMIT_MS with the no-connection words.
-        val now = OfflineReads.within({ Part.Missing(Why.NO_CONNECTION) }) { server.list(Exceptions.filters(state, kind, site)) }
+        val now = OfflineReads.within({ Part.Missing(Why.NO_CONNECTION) }) { server.list(Exceptions.filters(state, kind, site, server.cancelledDays())) }
         (now as? Part.Shown)?.value?.map { it.site }?.let { seen -> if (!sites.containsAll(seen)) sites = (sites + seen).toSortedSet() }
         read = now
     }
@@ -208,11 +211,11 @@ fun ExceptionsScreen(server: ServerExceptions, sign: (String, (Boolean, String?)
                 val many = ((read as? Part.Shown)?.value?.size ?: 0) > 10 || sites.size > 1
                 val filterOpen = filtering || kind != null || site != null
                 FlowRow(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (choice in listOf(null, ExceptionState.CLOSED)) ChoiceChip(if (choice == null) Exceptions.NOT_DONE else Exceptions.DONE, choice == state, { state = choice })
+                    for (choice in listOf(null, ExceptionState.CLOSED)) ChoiceChip(if (choice == null) Exceptions.NOT_DONE else Exceptions.DONE, choice == state, { state = choice; if (kind !in Exceptions.kinds(choice, server.cancelledDays())) kind = null })
                     if (many && !filterOpen) CapsuleButton(Exceptions.FILTER, { filtering = true })
                 }
                 if (filterOpen) {
-                    Chips(listOf(null) + ExceptionKind.entries, kind, { it?.word ?: "All kinds" }) { kind = it }
+                    Chips(listOf(null) + Exceptions.kinds(state, server.cancelledDays()), kind, { it?.word ?: "All kinds" }) { kind = it }
                     if (sites.size > 1) Chips(listOf(null) + sites.toList(), site, { it ?: "All sites" }) { site = it }
                 }
                 when (val shown = read) {
@@ -260,6 +263,7 @@ private fun kindIcon(kind: ExceptionKind) = when (kind) {
     ExceptionKind.REJECTION -> R.drawable.ic_cross_mark
     ExceptionKind.SUPERVISOR -> R.drawable.ic_fact_check
     ExceptionKind.NO_LOCATION -> R.drawable.ic_location_off
+    ExceptionKind.DAY_CANCELLED -> R.drawable.ic_cross_mark
 }
 
 /** One problem in the list (P316 X1): a plain row, at least 72 dp, its sentence, site and age, and its state as a pill. */
@@ -380,7 +384,7 @@ private fun ExceptionPageView(server: ServerExceptions, name: String, sign: (Str
                         answeredElsewhere = code == "changed" && what.method == Exceptions.REVIEW
                         if (what.method == Exceptions.REVIEW && code in setOf("changed", "exception_closed")) lostNote = what.args["action_taken"]?.takeUnless(Exceptions::blank)
                         answer = if (answeredElsewhere) null else StatusKind.BAD to ((if (what.method == Exceptions.RECORD_DAY) Exceptions.dayRefusal(code) else Exceptions.refusal(code)) ?: result.sentence)
-                        if (Exceptions.stale(code)) { onSaved(); version++ }
+                        if (Exceptions.stale(code, what.method)) { onSaved(); version++ }
                     }
                 }
               } finally {
@@ -513,11 +517,12 @@ private fun PageBody(page: ExceptionPage, draft: Draft?, kept: ReviewKept?, busy
         }
         if (page.hasPhoto && Exceptions.photoCall(x) != null) ExceptionPhoto(x, photo)
     }
+    if (x.kind == ExceptionKind.DAY_CANCELLED) Status(StatusKind.NONE, if (x.attendanceRecord == null) ApprovedDays.DONE else ApprovedDays.DONE_HALF)
     // An earlier answer, in words.
     x.cause?.let { Text("Why: ${Exceptions.causeWord(it)}", style = MaterialTheme.typography.bodyLarge, color = Look.Ink) }
     x.actionChoice?.let { Text("What was done (tapped): $it", style = MaterialTheme.typography.bodyLarge, color = Look.Ink) }
     x.actionTaken?.takeIf { it != x.actionChoice }?.let { Text("What was done: $it", style = MaterialTheme.typography.bodyLarge, color = Look.Ink) }
-    val more = plain.drop(shown.size) + listOfNotNull(x.rejectionRemarks?.let { "Remarks when rejected: $it" }, x.correctionReason?.let { "Reason for the record: $it" }) + Exceptions.people(x)
+    val more = plain.drop(shown.size) + listOfNotNull(x.rejectionRemarks?.let { "Remarks when rejected: $it" }, x.correctionReason?.let { (if (x.kind == ExceptionKind.DAY_CANCELLED) "Why the day is cancelled: " else "Reason for the record: ") + it }) + Exceptions.people(x)
     var open by remember(x.name) { mutableStateOf(false) }
     if (more.isNotEmpty() || x.attendanceRecord != null) {
         // Closed at first; its header row opens and closes it, the chevron turned down while open.
