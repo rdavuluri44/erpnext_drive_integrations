@@ -246,11 +246,16 @@ The call relay (`calls.go`, `callDefaults`; the ranges are checked in the code, 
 | Time to give the password | 10 seconds | 2 to 30 |
 | Wrong passwords on one connection | 3 | 1 to 10 |
 
-The three doors on 127.0.0.1 (`door.go`; fixed): connections that have not shown the password or the token have 64 places at the call
-relay, 64 at the helper and 1024 at the proxy. One more takes the place of the oldest of them, once that has had half a second;
-never of one that has shown the secret. So holding connections shuts nobody out. What remains: any program on the PC, also
-another Windows user's, that keeps very many connections coming can delay a **new** connection of the browser, or keep it out while
-it goes on. What is under way is not closed by it.
+The three doors on 127.0.0.1 (`door.go`; fixed): each has 1024 places for connections that have not shown the password or the
+token. One more takes the place of the oldest of them, once that has had half a second; never of one that has shown the secret.
+A stranger can make the proxy and the helper keep 32 KB for a connection, the call relay 8 KB.
+
+What remains: any program on the PC, also another Windows user's, that keeps very many connections coming fills Windows' own
+queue for the port, and new connections are refused while it goes on. What is under way is not closed by it. Measured on GitHub's
+machine (`TestFloods`; 6 tries each, every connection opened again at once): at 600 connections none refused at any door; the
+first refusals at 1000 at the helper (2 of 6) and the proxy (3 of 6) and at 1300 at the relay (4 of 6); all refused at 1100 at the
+proxy and at 1500 at the other two. A PC of another speed gives other numbers. Memory with all 1024 places held: 4 to 23 MB for a door when
+they say nothing, at the most they can send 22 MB at the relay, 75 MB at the helper and 79 MB at the proxy.
 
 ## Licences
 
