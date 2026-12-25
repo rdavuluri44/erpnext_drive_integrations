@@ -127,7 +127,7 @@ class SwitchGlue(unittest.TestCase):
 
     def test_keys_from_the_frames_only_from_a_window_inside_the_desks_frames(self):
         # only the names we know; Ctrl+Tab in the older form (a page not yet updated) means the tabs now
-        self.assertIn("if(!['app-next','app-previous','tab-next','tab-previous','commands','home','ctrl-up'].includes(key))return;", SWITCH)
+        self.assertIn("if(!typed&&!['app-next','app-previous','tab-next','tab-previous','commands','home','ctrl-up'].includes(key))return;", SWITCH)
         self.assertIn("d.type==='app-switch'&&d.key==='ctrl-tab'?'tab-next'", SWITCH)
         self.assertIn("const ours=[...frames.values(),...openFileFrames()].map(f=>f.contentWindow);", SWITCH)
         self.assertIn("if(!found)return;if(key==='ctrl-up')deskKeys.up();else deskKeys.press(key,'page');", SWITCH)
