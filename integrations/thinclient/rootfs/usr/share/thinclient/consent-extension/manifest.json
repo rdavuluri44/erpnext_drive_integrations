@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Thin client support consent",
-  "description": "Asks the person at the thin client before support sees the screen and shows a banner while it does (P194); sends a page the thin client may not open back to the Desk; gives the Desk page the Web app's token (P219) and the desk's number and the thin client's short number for its user menu; sends a tab whose sign-in came back to an empty 400 back to the Desk (P252); reloads the sign-in page once when a part of it fails to load; shows \"An update is ready. Restart to finish it.\" in a corner (P258). On a PC shared by several desks, borrows the PC's Bluetooth for a passkey sign-in or a site's passkey (P310) and shows the agreed texts when another desk has it or it does not work (P281); hands the name the Desk shows to the session lock.",
+  "description": "Asks the person at the thin client before support sees the screen and shows a banner while it does (P194); sends a page the thin client may not open back to the Desk; gives the Desk page the Web app's token (P219) and the desk's number and the thin client's short number for its user menu; sends a tab whose sign-in came back to an empty 400 back to the Desk (P252); reloads the sign-in page once when a part of it fails to load; shows \"An update is ready. Restart to finish it.\" in a corner (P258). On a PC shared by several desks, borrows the PC's Bluetooth for a passkey sign-in or a site's passkey (P310) and shows the agreed texts when another desk has it or it does not work (P281); hands the name the Desk shows to the session lock. In the Desk window, F5, Ctrl+R, Ctrl+F5 and Ctrl+Shift+R do nothing in any frame; a link to our own pages opens in the running Desk without a reload when the Desk can; a window the Desk opened that never showed an allowed page is closed when it meets a page the thin client may not open, and the Desk is told (P198).",
   "version": "1.0",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA0PP6y8vfnE1ODXl+JTQ71OqRTYv9GxbvcByd3NZK806iEFPTG9KnLl3uoN4yu2UjP8CLpF7OBBN+PbBH+z5wy157SLLbTg+INQO606xLfozXKilwqPoiOnJ1nut7ZlBak0WEau/SVXo5PF7jaHl+ikvOtsfLZihzyp3owSkyqYzLc/mM1brOZOABTUuNoz44JorwJvbYGnug+7pJfWEOJfMR6D7rVdsDx9jmOmMvaQUv4ss8B13wBbdo+RRx+prt4EKb8z/Ixg1uiLwc8P5B4VNZ6ipZUzNwj9dnKUAUG+wGDtOI/wIPGOvCTF7vvFscuMoLqxVV9jBou8S6JngYEwIDAQAB",
   "permissions": [
@@ -72,6 +72,27 @@
       "run_at": "document_start",
       "all_frames": false,
       "world": "MAIN"
+    },
+    {
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "no-reload.js"
+      ],
+      "run_at": "document_start",
+      "all_frames": true,
+      "match_origin_as_fallback": true
+    },
+    {
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "desk-link.js"
+      ],
+      "run_at": "document_start",
+      "all_frames": false
     }
   ]
 }

@@ -326,7 +326,40 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
 
 // A page the Web app may not open (blocked by its policy): a site's window goes back, or to the site's own address;
 // any other window closes. At most three times a minute, so a site that keeps leading to a refused page never loops.
+// P198 (owner, 25 December 2026; the way out now that Alt+F4 does nothing): only the top frame counts (a refused frame
+// inside a page closes nothing). A tab that never showed an allowed page closes: a site's tab (opened from the Desk's
+// menu) with its site, and the Desk is told; a site's second window too, silently (a site opened it, not the Desk).
+// A tab that already showed a page goes back instead (the second window too, which closed before). The strip is never
+// closed. The Desk hears of it as it hears of any address of the Desk: BLOCKED_PATH is handed over through the strip's
+// title (st.desk), thinclient-web-ctl brings the Desk to the front and hands the path to the kiosk browser, whose
+// extension never loads it: it tells the Desk ({source: 'thinclient', type: 'blocked'}, when the Desk announced
+// "blocked"; the Desk shows "That page is not allowed on this thin client.").
+const BLOCKED_PATH = '/.thinclient/blocked';   // the consent extension's mark (consent-extension/background.js)
+const SHOWN_MAX = 100;                         // tabs remembered as having shown a page; the oldest are dropped
+chrome.webNavigation.onCommitted.addListener((e) => ready.then(() => {
+  if (e.frameId !== 0 || !/^(https|file):/.test(e.url || '')) return;
+  const list = (st.shown || []).filter((id) => id !== e.tabId);
+  list.push(e.tabId);
+  st.shown = list.slice(-SHOWN_MAX);
+  save();
+}));
+
+function tellDeskBlocked() {
+  if (!cfg.desk) return;
+  st.dseq = (st.dseq || 0) + 1;
+  st.desk = {seq: st.dseq, path: BLOCKED_PATH};
+  save();
+}
+
 const backs = new Map();
+function withinThree(tabId) {
+  const now = Date.now();
+  const recent = (backs.get(tabId) || []).filter((t) => now - t < 60000);
+  if (recent.length >= 3) return false;
+  recent.push(now);
+  backs.set(tabId, recent);
+  return true;
+}
 chrome.webNavigation.onErrorOccurred.addListener((e) => ready.then(() => {
   if (e.frameId !== 0) return;
   if (st.strip && e.tabId === st.strip.tab) {     // the strip is never closed here; refused at the start: again
@@ -334,14 +367,23 @@ chrome.webNavigation.onErrorOccurred.addListener((e) => ready.then(() => {
     return;
   }
   if (e.error !== 'net::ERR_BLOCKED_BY_ADMINISTRATOR') return;
-  toDesk(e.url);      // P276: refused because it is the Desk's: it opens in the Desk
+  const handed = toDesk(e.url);      // P276: refused because it is the Desk's: it opens in the Desk
+  const wasShown = (st.shown || []).includes(e.tabId);
   const entry = st.tabs.find((t) => t.tab === e.tabId);
-  if (!entry) { closeTab(e.tabId); return; }
-  const now = Date.now();
-  const recent = (backs.get(e.tabId) || []).filter((t) => now - t < 60000);
-  if (recent.length >= 3) return;
-  recent.push(now);
-  backs.set(e.tabId, recent);
+  if (!entry) {
+    if (st.second && e.tabId === st.second.tab && wasShown && withinThree(e.tabId)) {
+      chrome.tabs.goBack(e.tabId, () => { if (chrome.runtime.lastError) closeTab(e.tabId); });
+      return;
+    }
+    closeTab(e.tabId);
+    return;
+  }
+  if (!wasShown) {
+    closeSite(entry.site);
+    if (!handed) tellDeskBlocked();
+    return;
+  }
+  if (!withinThree(e.tabId)) return;
   chrome.tabs.goBack(e.tabId, () => {
     const site = (cfg.sites || []).find((s) => s.id === entry.site);
     if (chrome.runtime.lastError && site) chrome.tabs.update(e.tabId, {url: site.url});

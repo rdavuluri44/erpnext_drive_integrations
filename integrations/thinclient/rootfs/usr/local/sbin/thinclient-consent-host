@@ -45,7 +45,15 @@ SOCK = os.environ.get('THINCLIENT_CONSENT_SOCK', '/run/thinclient/consent.sock')
 # extension asks for it for the Desk's page only.
 WEB_TOKEN = os.environ.get('THINCLIENT_WEB_TOKEN', '/run/thinclient/web-token')
 PROFILE_SOCK = os.environ.get('THINCLIENT_PROFILE_SOCK', '/run/thinclient/profile-ctl.sock')
-LINK_EVENTS = {'desk-link-moved-into-the-desk': 'an address of the Desk opened in a new window was loaded in the Desk'}
+LINK_EVENTS = {
+    'desk-link-moved-into-the-desk': 'an address of the Desk opened in a new window was loaded in the Desk',
+    # P198 (owner, 25 December 2026): opened in the running Desk without a reload; a refused window closed
+    'desk-link-opened-in-the-desk': 'an address of the Desk opened in a new window was opened in the running Desk, '
+                                    'without a reload',
+    'blocked-window-closed': 'a window the Desk opened went to a page the thin client may not open and was closed',
+    'blocked-window-closed-desk-told': 'a window the Desk opened went to a page the thin client may not open and was '
+                                       'closed; the Desk said so',
+}
 HOST = __import__('re').compile(r'^[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?$')
 DESK_BT_SOCK = os.environ.get('THINCLIENT_DESK_BT_SOCK', '/run/thinclient/desk-bt.sock')   # P281, desk VMs only
 BT_STATES = ('ready', 'wait', 'busy', 'unavailable', 'done')

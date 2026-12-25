@@ -1319,6 +1319,44 @@ Drive's "Use in the web browser") has its own guide; this part is what the thin 
   policy refuses the Desk's host; the Web extension hands such an address to the Desk (through the strip's title,
   thinclient-web-ctl, and the kiosk browser) and the Web window is hidden. The Desk reloads to show the place (design:
   the Desk opens deep links only as it loads; opening them in place needs a change on the Desk, left for later).
+  **Changed** by P198 (owner, 25 December 2026, "one window, no reload", below): a Desk that announces "open-link"
+  opens a page of the business system in place, without a reload; the reload stays only as the fallback.
+- **Links open in the running Desk** (P198; owner, 25 December 2026: links to our own pages open in the running Desk,
+  without a reload and without a question; nothing unsaved is replaced). The Desk page and the kiosk extension greet
+  each other on the Desk page's own window: the Desk posts `{source: "desk", type: "hello", can: [...]}` at load and in
+  answer to the extension's `{source: "thinclient", type: "hello"}` (posted once, only in the Desk's own page), so the
+  order they load in does not matter. A message counts only from that window and the Desk's origin. When `can` has
+  `"open-link"`, a page of the business system (`/desk/...`, `/insights...`) that opened in a new window is sent as
+  `{source: "thinclient", type: "open-link", path: "/desk/..."}`; the Desk answers `{source: "desk", type:
+  "open-link", ok: true|false}` and keeps anything unsaved. `ok: false`, no answer within 2 seconds, or no
+  `"open-link"` in `can` (a Desk from before): the old way, a reload through the deep link. The extra window closes
+  as before. The Desk page itself (its own address) still loads the old way: it is not a place in the Desk.
+- **Reload keys do nothing in the Desk window** (P198, the keys of 25 December 2026): F5, Ctrl+R, Ctrl+F5 and
+  Ctrl+Shift+R (and F5 with any other modifier, which reloads too) are cancelled in every frame of every page of the
+  kiosk browser, frames without an address of their own included. The Web window keeps them (other sites).
+- **A page the thin client may not open: the window closes, the Desk says so** (P198; owner, 25 December 2026: the
+  way out now that Alt+F4 does nothing; the text "That page is not allowed on this thin client.", owner: "yes, use
+  that text"). Only a refusal of a window's top frame counts (Chromium's `net::ERR_BLOCKED_BY_ADMINISTRATOR`); a
+  refused frame inside a page closes nothing.
+  - Kiosk browser: a window or tab the Desk opened that never showed an allowed page closes; one that already showed
+    a page goes back (at most three times a minute, then it closes). The Desk's own window never closes: a refused
+    page there goes back to the Desk's address, as before. Replaces sending every refused tab to the Desk's address,
+    which made a second Desk in the extra window.
+  - Web window: a site's tab (opened from the Desk's menu) that never showed an allowed page closes with its site; a
+    tab that already showed a page goes back (the site's second window too, which closed before); a second window
+    that never showed a page closes without a text (a site opened it, not the Desk). The strip never closes.
+  - The Desk is told `{source: "thinclient", type: "blocked"}` (no address) when its `can` has `"blocked"`; it shows
+    "That page is not allowed on this thin client.". A Desk that does not announce it gets nothing: the window closes
+    without a text. From the Web window the message travels the way any address of the Desk does (the strip's title,
+    `thinclient-web-ctl`, which brings the Desk to the front, and the kiosk browser) as the mark
+    `/.thinclient/blocked`, which the kiosk extension never loads: it closes that window and tells the Desk.
+  - Chromium's own print preview (Cancel, Esc) is unchanged: it is not a page, no script of ours runs in it, and the
+    print view's window has shown an allowed page, so a refusal inside it never closes it.
+  - Each closed window is logged as `thinclient-links` (a fixed text and the Desk's host only).
+  - Checked with the extensions' tests in Node against a fake browser only. Not checked yet on a real thin client:
+    that Chromium 156 does not reload on the cancelled keys in every kind of frame (the PDF viewer is Chromium's own
+    and runs no script of ours), that a refused page is never reported as a commit, that the print preview keeps
+    working, and the Desk page's side of the messages.
 - A site's second window is never an ordinary browser window: a link to a new window from a site's app window opens
   one with tabs and an address bar, and its tab is moved into a window without them (design, P276).
 - The support report has the Web app's window and link log: each new and closed window with who opened it (the Desk,
@@ -1370,6 +1408,8 @@ Drive's "Use in the web browser") has its own guide; this part is what the thin 
 | `rootfs/usr/local/sbin/thinclient-web-ctl` (P276: `open_in_desk`, `System.open_in_desk`, `desk_origin`) | An address of the Desk from the Web browser: only a path on the Desk's origin (`/etc/thinclient/desk-origin`); the Web window hidden; the kiosk browser (as the kiosk user, without `--kiosk`) hands it to the running Desk browser; "link: ..." log lines |
 | `rootfs/usr/share/thinclient/web-extension/` (P276: `keys.js` (was `manifest.json` `commands`), `background.js` `step`, `toDesk`, `deskPath`; `tabs.js` the title's fifth word) | Ctrl+Tab / Ctrl+Shift+Tab between the strip's tabs (since 25 December 2026; Ctrl+PageUp / Ctrl+PageDown from 20 December 2026, Alt before); a site's second window moved out of an ordinary window; an address of the Desk handed over (`sites.json` `desk`), at most once per address in 5 seconds |
 | `rootfs/usr/share/thinclient/consent-extension/background.js` (P276: `deskTarget`, `toDesk`), `thinclient-consent-host` (`link_line`) | An address of the Desk in an ordinary new kiosk window loads in the Desk's own window (`?thinclient=1`, `#open:` for a page of the business system) and the window closes; the event goes to the system log as `thinclient-links` (a fixed text and the Desk's host only) |
+| `rootfs/usr/share/thinclient/consent-extension/` (P198: `desk-link.js`, `no-reload.js`; `background.js` `linkPath`, `askDesk`, `kioskWindow`, `closeOpened`, `tellDeskBlocked`, `handedBlocked`, `BLOCKED_PATH`, `DESK_ANSWER_MS` 3 s; `desk-link.js` `OPEN_LINK_MS` 2 s), `thinclient-consent-host` (`LINK_EVENTS`) | Hello both ways with the Desk page; `open-link` when the Desk can, else the old reload; the reload keys cancelled in every frame; a window the Desk opened closes on a refused top-level page when it never showed an allowed page (else goes back, three times a minute), and `blocked` goes to the Desk when it can; the Web window's mark `/.thinclient/blocked` is never loaded |
+| `rootfs/usr/share/thinclient/web-extension/background.js` (P198: `st.shown`, `SHOWN_MAX` 100, `withinThree`, `tellDeskBlocked`, `BLOCKED_PATH`) | A refused top-level page: a site's tab that never showed an allowed page closes with its site and the Desk is told (through the strip's title, as a Desk address); a tab that showed a page goes back |
 | `rootfs/usr/local/lib/thinclient/tcsettings.py` (P276: `desk_host`, `desk_origin`, `web_policy`) | The Desk's host in the Web browser's `URLBlocklist`; the Desk's origin in the Web extension's `sites.json` |
 | `rootfs/usr/local/sbin/thinclient-support-report` (P276) | The section "The Web app's windows and links": the last 150 `window:`/`link:` lines of thinclient-web-ctl and the last 50 `thinclient-links` lines |
 | `rootfs/usr/share/thinclient/consent-extension/` (`web-token.js`), `thinclient-consent-host` | The token to the Desk's page only |
