@@ -143,7 +143,8 @@ address (`https://<host>`), the challenge, the session id, the device, the profi
 (`private_network/thinclient_keys.py`) for the same PC: put there by a start that proved an approved TPM (good for
 `thinclient_key_days`, 7; 1 to 30), or, without a TPM or when its
 proof failed, by the administrator's approval of the code after that (until that approval ends).
-`watch` refuses nobody and writes `TPM`, `Approval` or `none` in the session's `proof`; `on` refuses `tc_not_proven`.
+`watch` refuses nobody and writes `TPM`, `Approval` or `none` in the session's `proof`; `on` refuses `tc_not_proven`. When the server refuses a
+proof the Desk sent, the Desk tells the helper once (`POST /session/proof-refused` `{session_id}`; any error is ignored).
 An image without the helper's call shows as `none`: switch on only when `watch` shows no `none`. Sessions that already
 have their ticket go on. A refused ticket leaves the person signed in to the Desk; it gives no session and no record.
 
