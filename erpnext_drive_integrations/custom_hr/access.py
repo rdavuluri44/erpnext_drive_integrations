@@ -44,9 +44,10 @@ def owner_subject(user, owners):
 
 
 def is_owner(user=None):
-    """The owner, who alone changes the security settings (P141 review): a user listed in the server's private site
-    config `custom_hr_owners` (entries {"user": ERP user, "sub": the sign-in service's subject}; set on the server,
-    never from the Desk), enabled, and signed in in this very session through the sign-in service as that subject.
+    """The owner, who alone changes the security settings (P141 review): the owner of the sealed record (P398,
+    ownership.py) or, while that names none, a user listed in the server's private site config `custom_hr_owners`
+    (entries {"user": ERP user, "sub": the sign-in service's subject}; set on the server, never from the Desk),
+    enabled, and signed in in this very session through the sign-in service as that subject.
     A password session, someone else's session, or an ERP account renamed or made again under the owner's name is not
     the owner: the subject comes from the verified sign-in, which the ERP's admin cannot set. The user Administrator
     counts only while the site is installed, migrated or patched (the settings are written then)."""
@@ -54,7 +55,8 @@ def is_owner(user=None):
     if user == 'Administrator':
         flags = getattr(frappe, 'flags', None)
         return bool(flags and (flags.get('in_install') or flags.get('in_migrate') or flags.get('in_patch')))
-    subject = owner_subject(user, frappe.conf.get(OWNERS_KEY) or [])
+    from erpnext_drive_integrations.custom_hr import ownership
+    subject = ownership.subject(user)
     if not subject or user != frappe.session.user or not frappe.db.get_value('User', user, 'enabled'):
         return False
     try:

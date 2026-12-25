@@ -231,43 +231,17 @@ class AdminTools(gates.Site):
         self.assertEqual(self.code(admin_tools.block_person, '', 'phone lost, left'), 'not_found')
         self.assertEqual((self.revoked, self.calls, self.records), ([], [], []))
 
-    def test_an_owners_account_may_be_blocked_and_every_owner_is_told_at_once(self):
-        # P242 (owner, 14 December 2026): an admin may block an owner's account; every owner hears of it, no names.
+    def test_the_owner_is_never_blocked_and_another_administrator_is_paused_p398(self):
+        # P398 (owner, 25 December 2026) replaces P242 of 14 December, when an admin could block the owner's account.
+        from erpnext_drive_integrations.custom_hr import administrators
         self.as_admin()
-        before = getattr(fake.conf, 'custom_hr_owners', None)
-        fake.conf.custom_hr_owners = [{'user': 'Boss@X', 'sub': 's-1'}]
-        told = []
-        try:
-            with mock.patch.object(access, 'is_owner', side_effect=lambda user=None: False), \
-                    mock.patch.object(app_settings, 'tell_owners', side_effect=lambda title, detail: told.append((title, detail)) or 1):
-                self.assertEqual(admin_tools.block_person(PERSON, 'phone lost, person left')['code'], 'done')
-                self.assertEqual(told, [], 'not an owner: nobody told')
-                self.assertEqual(admin_tools.block_person(ADMIN2, 'account taken over')['code'], 'done')
-            self.assertEqual(len(told), 1)
-            self.assertNotIn('boss', str(told).lower())
-            self.assertNotIn('taken over', str(told), 'no reason in the notice either')
-        finally:
-            fake.conf.custom_hr_owners = before
-
-    def test_a_block_of_an_owners_account_that_reaches_no_owner_is_a_critical_alert(self):
-        # P242 review: a missing owner notice is seen beyond the Error Log: a critical alert, and the Activity Log says so.
-        self.as_admin()
-        before = getattr(fake.conf, 'custom_hr_owners', None)
-        fake.conf.custom_hr_owners = [{'user': 'Boss@X', 'sub': 's-1'}]
-        try:
-            for outcome in (lambda title, detail: 0, mock.Mock(side_effect=RuntimeError('mail down'))):
-                self.alerts.clear()
-                self.records.clear()
-                with mock.patch.object(app_settings, 'tell_owners', side_effect=outcome):
-                    self.assertEqual(admin_tools.block_person(ADMIN2, 'account taken over')['code'], 'done')
-                critical = [(k, text) for k, s, text in self.alerts if s == 'critical']
-                self.assertEqual(len(critical), 1)
-                self.assertIn('no owner was told', critical[0][1])
-                self.assertNotIn('boss', critical[0][1].lower())
-                logged = [r for r in self.records if r.get('doctype') == 'Activity Log']
-                self.assertIn('owners not told', logged[0]['content'])
-        finally:
-            fake.conf.custom_hr_owners = before
+        fake.conf.custom_hr_owners = [{'user': 'Pm@X', 'sub': 's-1'}]
+        self.assertEqual(self.code(admin_tools.block_person, PERSON, 'account taken over'), 'owner_only')
+        self.assertEqual((self.revoked, self.calls, self.records), ([], [], []))
+        with mock.patch.object(administrators, 'is_admin', return_value=True), \
+                mock.patch.object(administrators, 'pause', return_value={'code': 'done'}) as pause:
+            admin_tools.block_person('BOSS@X', 'account taken over')
+        pause.assert_called_once_with(ADMIN2, 'account taken over')
 
     def test_a_name_in_another_case_is_the_same_account(self):
         # Review of the admin's phone jobs (#225): `HR@X` is `hr@x` in the database, so it is the caller's own account,
@@ -404,7 +378,7 @@ class AdminTools(gates.Site):
     def test_a_block_the_database_undid_is_not_answered_as_done_and_its_resend_finishes_it(self):
         for where, target in (('the first phone', PERSON), ('the second phone', PERSON), ('the phone key', PERSON),
                               ('the send-only token', PERSON), ('send-token', PERSON), ('block-person', PERSON),
-                              ('the alert', PERSON), ('Notification Log', ADMIN2)):
+                              ('the alert', PERSON)):
             with self.subTest(where):
                 self.doCleanups()
                 self.tearDown()

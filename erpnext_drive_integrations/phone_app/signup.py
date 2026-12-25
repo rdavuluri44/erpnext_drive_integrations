@@ -981,6 +981,8 @@ def check_enrolment(doc):
         # under).
         from erpnext_drive_integrations.custom_hr import send_token
         send_token.end(erp_user(doc), send_token.REKEYED)
+        from erpnext_drive_integrations.custom_hr import owner_recovery
+        owner_recovery.enrolled(doc)   # P398: the administrators hear that the owner uses a new phone
         # P198: the old phone's sign-in is over, so the computers it was used for are signed out.
         try:
             from erpnext_drive_integrations.portal import phone_signout
@@ -1349,6 +1351,9 @@ def _grant(doc, user, account, first_only=False):
     """The approval itself, by `user`: the sign-in service and the flow are checked, the person's keys noted, the
     request set Approved. `first_only` (the first admin's bootstrap): refused when the person already has a key of
     the app."""
+    from erpnext_drive_integrations.custom_hr import owner_recovery
+    if owner_recovery.handles(account):
+        owner_recovery.refuse('owner_only')   # P398: a full sign-up is no way round the owner's own ways
     cfg = config()
     hours = settings()['invitation_valid_hours']
     service = client(cfg)
@@ -1632,6 +1637,9 @@ def rekey_confirmers(doc, fallback=None):
     `rekey_fallback_hours` (P172; the SOP: "Project manager not available: the person's line manager or HR confirms
     instead, and the record says who"); never the person under any account. `fallback=True` lists everyone who may
     ever confirm it (for the request's list of checkers)."""
+    from erpnext_drive_integrations.custom_hr import owner_recovery
+    if owner_recovery.handles(doc.get('account')):
+        return []   # P398: nobody confirms the owner's new phone but the owner's own ways
     managers, role = checkers(doc.get('user'), doc.get('employee'), person_users(doc))
     project_managers = managers if role == 'project_manager' else []
     return rules.rekey_confirmers(project_managers, _line_managers(doc.get('employee')), _hr_heads(),
@@ -1920,6 +1928,8 @@ def rekey_face(signup_id=None, install_id=None, nonce=None, photo=None, cue_phot
     doc.state, doc.face_passed_at, doc.face_cue = rules.FACE_MATCHED, now_datetime(), cue['action']
     doc.face_score, doc.face_cue_score = round(score, 4), round(cue_score, 4)
     doc.face_live, doc.face_turn = round(min(front_live, cue_live), 4), round(cue_turn, 4)
+    from erpnext_drive_integrations.custom_hr import owner_recovery
+    owners = owner_recovery.face_matched(doc)   # P398: the owner's new phone waits for the owner's own ways, for nobody else
     found = rekey_confirmers(doc)
     doc.identity_checkers = '\n'.join(u for u, _ in rekey_confirmers(doc, fallback=True))
     doc.checker_role = found[0][1] if found else None
@@ -1927,7 +1937,7 @@ def rekey_face(signup_id=None, install_id=None, nonce=None, photo=None, cue_phot
     # matched at the automatic line and its sign-in counts (O5), and there is someone to undo it; otherwise it waits
     # for the project manager, as before.
     review, accepted = None, False
-    if doc.get('rekey_signed_in'):
+    if doc.get('rekey_signed_in') and not owners:
         try:
             amr = json.loads(doc.get('signin_amr') or '[]')
         except ValueError:
@@ -1941,8 +1951,11 @@ def rekey_face(signup_id=None, install_id=None, nonce=None, photo=None, cue_phot
     settle(doc)
     # The straight photo, private: for the confirmer's eyes only, deleted at the decision or expiry; after an accept
     # at once, at the end of its Undo window (O9).
-    keep_photo(doc, front, photo_file_name())
-    if accepted:
+    if not owners:   # nobody looks at it
+        keep_photo(doc, front, photo_file_name())
+    if owners:
+        pass   # the phone goes on with the owner's own calls (custom_hr/owner_api.py)
+    elif accepted:
         supersede(doc)
         tell_person(doc, 'rekey_confirmed')
         tell_moved(recorded_confirmers(doc), doc)
@@ -2025,6 +2038,9 @@ def _approve_rekey(doc, user, role):
     server's own accept of a new phone (P217, S10: `user` None, `role` auto). Nothing on the request changes until
     every check has passed: the sign-in service is checked and the person's keys are noted; the invitation is made at
     the app's next `status`, marked as a re-key."""
+    from erpnext_drive_integrations.custom_hr import owner_recovery
+    if role != owner_recovery.CONFIRMED_BY and owner_recovery.handles(doc.get('account')):
+        owner_recovery.refuse('owner_only')   # P398: the owner's new phone is accepted by the owner's own ways only
     if not had_key(doc.get('account')):
         refuse('This person never had a phone key: the first key goes through the full sign-up.', 'not_allowed',
                frappe.PermissionError)

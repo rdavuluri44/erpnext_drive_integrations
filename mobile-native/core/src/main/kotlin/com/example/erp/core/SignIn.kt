@@ -534,6 +534,8 @@ object SignIn {
         "2e05b45a4edb",
         // 25 Dec 2026 (additive): 0bdd580b3682, an optional field sent only by the Desk in the Windows client (P198); no call of the app changed.
         "0bdd580b3682",
+        // 25 Dec 2026 (additive): df1c4ee31634, the calls for the owner and the administrators (P398); no call of the app changed.
+        "df1c4ee31634",
     )
 
     private val encoder = Base64.getUrlEncoder().withoutPadding()

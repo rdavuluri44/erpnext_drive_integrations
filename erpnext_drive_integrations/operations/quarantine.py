@@ -32,6 +32,9 @@ def apply():
     frappe.db.sql('DELETE FROM `__Auth`')
     if frappe.db.exists('DocType','Email Queue'):
         frappe.db.sql("UPDATE `tabEmail Queue` SET status='Error' WHERE status IN ('Not Sent','Sending','Partially Sent')")
+    # P398: production's owner, administrators' pauses and recovery never count here.
+    from erpnext_drive_integrations.custom_hr import ownership
+    ownership.after_test_refresh()
     frappe.db.set_single_value('System Settings','enable_scheduler',0)
     frappe.db.commit()
     return {'quarantined':True,'outbound_definitions_disabled':changed}

@@ -926,6 +926,10 @@ class WhereItIsChecked(unittest.TestCase):
         # Needs 8, 9, 10 on #225: the admin's people, settings and site setup changes from the key phone
         'custom_hr/admin_phone.py': {'set_role': 'approve', 'set_enabled': 'approve', 'change_setting': 'approve',
                                      'site_change': 'approve'},
+        # P398: the owner and the administrators
+        'custom_hr/ownership.py': {'name_owner': 'approve'},
+        'custom_hr/administrators.py': {'leave': 'approve', 'pause': 'approve'},
+        'custom_hr/owner_recovery.py': {'vote': 'approve'},
         # P364: a settings change started on the admin's computer, confirmed on the key phone
         'custom_hr/computer_changes.py': {'confirm': 'approve'},
         # Q6 on #383: HR's requests for other people from the key phone
@@ -942,7 +946,10 @@ class WhereItIsChecked(unittest.TestCase):
         # HR person's decision on a request (hr_requests.decide)
         'hr_leave_allocation_decide', 'hr_request_decide')} | {
         ('notifications/api.py', 'approval_decide'), ('notifications/api.py', 'approval_amend')} | {
-        ('phone_app/mobile_signup.py', n) for n in ('confirm_identity', 'approve', 'refuse', 'confirm_rekey')}
+        ('phone_app/mobile_signup.py', n) for n in ('confirm_identity', 'approve', 'refuse', 'confirm_rekey')} | {
+        # P398: the owner's own calls ask for the key phone and its signature (ownership.signed), not for the day's
+        # rules (test_owner_and_administrators.py)
+        ('custom_hr/owner_api.py', n) for n in ('owner_confirm', 'owner_mail_confirm', 'administrator_lift')}
 
     def test_no_whitelisted_decision_is_left_out(self):
         # A call named like a decision is either guarded itself or one of the delegates above: a new one fails here.

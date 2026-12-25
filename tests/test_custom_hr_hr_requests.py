@@ -444,7 +444,11 @@ class Calls(unittest.TestCase):
                 is_manager=lambda user: user == 'Administrator' or 'System Manager' in site.frappe.get_roles(user), require_user=lambda: self.me[0],
                 OWNERS_KEY='custom_hr_owners', ADMIN_ROLE='System Manager', HR_ROLES=frozenset({'HR Manager', 'HR User'}),
                 holds_role=lambda user, role: user != 'Administrator' and role in site.frappe.get_roles(user)),
+            # P398: who the owner is (ownership.py) is tested in test_owner_and_administrators.py; here only its answer.
+            'erpnext_drive_integrations.custom_hr.ownership': types.SimpleNamespace(
+                users=lambda: [e['user'] for e in site.frappe.conf['custom_hr_owners'] if isinstance(e, dict)]),
         }
+        modules['erpnext_drive_integrations.custom_hr'].ownership = modules['erpnext_drive_integrations.custom_hr.ownership']
         patch = mock.patch.dict(sys.modules, modules)
         patch.start()
         self.addCleanup(patch.stop)
