@@ -88,7 +88,7 @@ The PCs check what the phone signed, so exactly that lies on the update server, 
 - **The reason is always "Approval of updates".** What the administrator typed stays in `Desktop Update List` and the Activity Log.
 - **Open: the approver's sign-in name.** Today's phone app puts it into the signed document (`user`), so nothing here can leave it out. The smallest change that
   solves it: for `page` = `desktop_updates` the app signs `"user": "key:<first 32 hex digits of the SHA-256 of its public key>"`, and the ERP
-  (`presence.verified`) accepts that form for this page only, when it is the signed-in person's own key. The PCs need no change: they ask only that
+  (`presence.require_signed_decision`) accepts that form for this page only, when it is the signed-in person's own key. The PCs need no change: they ask only that
   `user` is not empty. Lists approved before keep the name, and the chain of phones keeps them for good, so make this change before the
   first real approval if the name matters.
 - Also there: times, the computer change's one-time ID, and the phones' public keys. None gives a right.
