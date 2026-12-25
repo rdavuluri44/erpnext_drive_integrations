@@ -247,7 +247,7 @@ if(t==='notifications?'&&kind==='chat')tell({type:'notifications',items:[],unrea
 if(t==='signout')tell({type:'logout'});if(t==='localsend')document.title='localsend '+e.data.on;});
 let on=false;const up=key=>top.postMessage({source:'cloud-desk-keys',type:'key',key},'https://erp.example.com');addEventListener('message',e=>{if(e.data&&e.data.type==='keys')on=e.data.on;if(e.data&&e.data.type==='open')window.OPENED=e.data.path;});
 addEventListener('keydown',e=>{const k=on?deskKey(e):'';if(k){e.preventDefault();if(k!=='none')up(k);}},true);addEventListener('keyup',e=>{if(on&&e.key==='Control')up('ctrl-up');},true);
-tell({type:'ready',signedIn:true});""" + DESK_KEY + '</script>'
+deskField(window,()=>on);tell({type:'ready',signedIn:true});""" + DESK_KEY + '</script>'
 HOME = {'ok': True, 'cards': {'approvals': {'count': 2}, 'mail': {'unread': 0, 'lines': []}, 'chat': {'mentions': 0, 'lines': []}},
         'decide': [{'key': 'a', 'kind': 'approval', 'title': 'Leave of a colleague', 'state': 'Open', 'path': '/desk/x'},
                    {'key': 'b', 'kind': 'approval', 'title': 'Example Supplier', 'state': 'Pending', 'path': '/desk/y'}],
