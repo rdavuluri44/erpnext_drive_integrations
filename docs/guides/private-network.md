@@ -194,17 +194,58 @@ the admin key: without the service configured phones never join, whatever else i
    `cloud_thinclient_approval`, with the two phone calls of switch-on item 1); without it `pn_join` answers
    `private_network_off` and `bootstrap` says no.
 2. The owner sets **Phones connect through the company's private network** (`private_network`) to yes in Phone App
-   Settings. `bootstrap` tells the phones yes only while the phones' values are valid. The admin may name roles in
-   `private_network_roles`; empty means everyone with the app on their key phone.
+   Settings. `bootstrap` tells a phone yes only when it can join: the phones' values are valid, the certificate pins are
+   set, the request comes from the app on the key phone and the person may join (a role that may, and an Active Employee
+   record; **without any Employee record only HR or the admin**: HR Manager, HR User or System Manager; owner, 23 December
+   2026). A site approver without a record is refused until HR makes one. Everyone else is told no, and
+   `private_network_fallback` = no holds nothing for them. The admin may name roles in `private_network_roles`; empty
+   means everyone who may join by that rule, with the app on their key phone.
+   **The app says whether it can join**: it sends the header `X-App-Private-Network: 1` only while it carries the node
+   library and this phone can load it (arm64). Without the header the answer is no, so an app that can never join holds
+   nothing. The header is a statement of the app, no proof: it opens nothing and replaces no check of the server.
 3. Each key phone, signed in and unlocked, asks `pn_join` once with the phone key's signature (as a decision), joins
    with the key, and from then on sends its own requests through the private network. The node stays on the phone
    across locks; after a wipe (sign-out, safety sign-out, key erase) the app leaves and a later sign-in asks again.
-4. An administrator sees each phone node in **Devices** with the person it was made for, and removes a lost phone's
-   node there (SOP `lost-phone-end-all-sessions.md`); at a leaver, the admin checks that no phone node names the
-   person (SOP `leaver-offboarding.md`).
-5. A person's phone nodes are removed by the server, by a job, when all their sessions end (a key suspension, an
-   away-today incident, the admin's block), when the user is disabled or the Employee is no
-   longer Active, and when a new phone key is enrolled. An Activity Log row records each removal.
+4. An administrator sees each phone node in **Devices** and removes a lost phone's node there (SOP
+   `lost-phone-end-all-sessions.md`); at a leaver, the admin checks that no phone node names the person (SOP
+   `leaver-offboarding.md`). The server sends the page the person each node was made for, but the page does not show it
+   yet (switch-on item 12).
+5. A person's phone nodes are removed by the server, by a job on the `short` queue (it needs the site's short-queue
+   worker), when all their sessions end (a key suspension, an away-today incident, the admin's block), when the user
+   is disabled or the Employee is no longer Active, when a person who is neither HR nor the admin is left without an
+   Employee record (the user taken off it, the record deleted, or the HR or admin role taken from a person who has none;
+   `employee_record_check`: the job looks after the save is committed and does nothing to a person who may stay), and
+   when a new phone key is enrolled. The job asks the key service to expire the person's join keys that may still be used (one stays valid for up to 60 minutes) and then to
+   delete the nodes; the Devices page's admin key is not used. It runs at once and again after the commit. A `pn_join` at
+   the same moment checks once more, after its key's record is committed, that the person may still join and is still
+   signed in with the same key; if not, it expires the key and answers `sign_in_ending`. An Activity Log row records
+   each removal.
+   **A removal that fails goes on by itself.** The key service keeps the keys it could not finish in its pending file,
+   never gives them out again, and tries them at every check until their nodes are gone. A key that file does not know
+   (the file was lost, or the key is older) is never expired by its id alone; its nodes are removed, and looked for again
+   until an hour after the key was made, when no key can be used any more. The ERP marks the keys on their
+   **Phone Network Key** records (Removal waiting (why), Removal waiting since) before it asks, and asks again every 5 minutes, person by
+   person, until they are done. That covers a key service that does not answer, one whose setting is switched off or
+   wrong, and a job that was stopped half-way. After an hour the admin alert inbox says so
+   (`phone-nodes-not-removed`), and the entry closes by itself when nothing waits any more. The marks are on keys, so it
+   says that phones *may* still be on the network (one may have left long ago), and it names what stopped the last try:
+   the sign-in service, an Employee record that cannot be read, the key service's setting, something that could not be
+   ended on the control server, or a key service or control server that did not answer. Only the marked keys are
+   asked for, never one the person gets later. At a new phone key, the keys made for the new phone stay (Phone key mark
+   on the record).
+   **Once a day** the same regular job looks at every enabled user who has a join key and no Active Employee record, so a
+   change that no event told (a lost job, a value written straight to the database) is normally found within a day
+   (a day later when that look itself failed). Disabled users are not looked at: their nodes go when they are disabled.
+   **At a leaver, leave the User ID on the Left record; never clear it.** With the record there the person is refused
+   whatever their roles. Without it, a leaver who held an HR or admin role counts as HR or the admin and may join again
+   until that role is taken or their user is disabled.
+   **What does not remove a node:** taking a role out of `private_network_roles`, or one of those roles from a person
+   (except the HR or admin role of a person without an Employee record, above). They cannot
+   join again, and the app stops using the network at its next start answer, because the server then says no. Its device
+   stays listed until the idle limit; remove it in **Devices** if it must go now.
+   A `tag:phone` node for which Headscale names no join key could be anybody's: no removal is finished while one exists,
+   so the alert comes after an hour. The key service's log gives the node's number and
+   `headscale nodes list` its name; remove that device in **Devices**.
 
 **Logic.**
 - Single-use, ephemeral, `tag:phone`, short-lived keys (6 December 2026, "Keys are single-use, expiring and tagged");
@@ -213,28 +254,48 @@ the admin key: without the service configured phones never join, whatever else i
 - Only the key phone's own app sign-in, with the phone key's signature over the request, gets a key: a copied sign-in
   token alone gets none. A suspended key gets none.
 - The day's limit is an atomic per-person, per-day counter in the cache (every ask counts), so calls at once cannot
-  pass it together; each key is recorded before it is made (no record, no key), and a key returned without its id is
-  expired and refused.
-- The signature counts strictly once, even where a kept answer would let a decision's resend pass.
-- The key is never stored or logged; its id and the person go into the Activity Log. A log line names only a status
-  code; any error between making the key and returning it expires the key.
+  pass it together; each key is recorded before it is made (no record, no key), and a key returned without its id
+  and its `createdAt` is refused. The order is record, key, acknowledgement, answer: the ERP tells the key service
+  it recorded the key, and the service expires every key not acknowledged after 120 seconds, at its next check (about 2 minutes).
+- The signature counts strictly once, even where a kept answer would let a decision's resend pass, and is needed also
+  while the owner's `decision_signature` is no.
+- The key is never stored or logged; its id, its `createdAt` and the person go into the record **Phone Network Key**
+  (B3; owner, 21 December 2026), written by the server only, read-only for System Manager, outside the log clean-up;
+  the Devices list and the removal trust only this record, never an Activity Log row (which stays as a plain record of
+  the event). The key's record is committed before the key is acknowledged to the service. A phone node is matched to its person on both, so a rebuilt
+  control server, whose key ids restart, never names the wrong person or removes the wrong node. A log line names
+  only a status code; any error between making the key and returning it expires the key, by its id only.
+- The key service makes the key under its own Headscale user (`PHONE_KEY_USER`, default `phone-keys`), never the
+  Devices page's `admin` (a member of `group:admins`, which reaches every node) and never a person: a node that ever
+  came up without its tag has no rights. It has its own token (`phone_token`), apart from the thin clients' one, and
+  its own daily ceiling (`PHONE_KEYS_PER_DAY_MAX`).
 - The kill switch does not remove phone nodes: it is pressed on the key phone, the only phone that holds a node, and
   ends the other sessions; an old phone's node goes at the new key (`rekeyed`).
 
-**In the code.** `private_network/phone.py` (`join`, `people`, `ready`, `remove_nodes_later`, `remove_nodes_job`),
-the call `custom_hr.api.pn_join`, `rules.phones` and `rules.may_join`, `thinclient_approval.Service.phone_key` and
-`expire_phone_key` (the key service); the removal is
-started from `send_token.end` (`NODES_GO`). Settings:
+**In the code.** `private_network/phone.py` (`join`, `people`, `ready`, `record_changed`, `remove_nodes_later`,
+`remove_nodes_job`, `retry_removals`), the call `custom_hr.api.pn_join`, `rules.phones` and `rules.may_join`,
+`thinclient_approval.Service.phone_key`, `ack_phone_key`, `expire_phone_key` and `remove_phone_nodes` (the ERP's
+side); the key service's phone paths in `integrations/headscale/thinclient_approval.py` (`/phone-key`,
+`/phone-key-ack`, `/phone-key-expire`, `/phone-nodes-remove`), switched on by the drop-in
+`systemd/headscale-thinclient-approval.service.d/phones.conf`; `render.py`'s profile values `relay` and
+`ephemeral_idle` with `compose.relay.yml`. The removal is started from `send_token.end` (`NODES_GO`)
+and, for a person left without an Employee record, from the User and Employee events there. Settings:
 
 | Setting | Where | Default | Range | Who |
 |---|---|---|---|---|
 | `private_network` | Phone App Settings | no | yes, no | owner |
-| `private_network_roles` | Phone App Settings | empty (everyone with the app) | roles that exist | admin |
+| `private_network_roles` | Phone App Settings | empty (everyone with the app and an Active Employee record; HR and the admin also without a record) | roles that exist | admin |
 | `private_network_key_minutes` | Phone App Settings | 10 | 1 to 60 | owner |
 | `private_network_joins_per_day` | Phone App Settings | 6 | 1 to 48 | admin |
+| `private_network_fallback` (B73) | Phone App Settings, sent to the app | yes | yes: the app works the normal way until the phone has joined; no: it waits for the company network (refused `pins_missing` while no pin is set) | owner |
+| `private_network_pins` (B74) | Phone App Settings, sent to the app | empty: phones never join | up to 4 pins of 44 characters (current and next) | owner |
 | `phones.control_url` | site config `cloud_private_network` | absent | a plain https address, port 1 to 65535 or none | operator |
 | `phones.server_address` | site config `cloud_private_network` | absent | `100.x.y.z:443` inside 100.64.0.0/10 (the ERP; port 443 only) | operator |
 | the key service (`url`, `token`) | site config `cloud_thinclient_approval` (P234) | absent | https, or http on a private address; a token of 32+ characters | operator |
+| `phone_token` | site config `cloud_thinclient_approval` | absent (phones never join; taken out of a working setting, removals stop too) | 32+ characters, not the same as `token` | operator |
+| `PHONE_KEY_USER` | key service's env file | `phone-keys` | a Headscale user name; not `admin`, not a person, not `HEADSCALE_USER` | operator |
+| `PHONE_KEYS_PER_DAY_MAX` | key service's env file | 100 (30 proposed on test) | 1 to 1000 | operator |
+| `relay`, `ephemeral_idle` | Headscale deployment profile (`render.py`) | absent: the public relay list, 30m | `true`; `1` to `999` with `m` or `h` (10h agreed) | operator |
 
 Refusal codes: `private_network_off`, `phone_only`, the signature's codes, `key_check_unavailable`, `key_suspended`,
 `private_network_not_allowed`, `sign_in_ending`, `too_many_joins`, `control_unavailable`, `send_only`
@@ -244,21 +305,23 @@ Refusal codes: `private_network_off`, `phone_only`, the signature's codes, `key_
 1. **3c, who makes the keys (owner, 14 December 2026: only a narrow key service on the Headscale host, never the ERP
    with the admin key).** Built in code so that only the narrow service next to the control server makes a phone's key, as P234 does for thin clients
    (`integrations/headscale/thinclient_approval.py`: its own secret, the ERP's addresses only, a daily ceiling); the
-   ERP never uses the control server's admin key for it. To build in that service: `POST /phone-key`
-   (`{"tag": "tag:phone", "seconds": n, "ephemeral": true}`: a single-use key, only `tag:phone`, at most 60 minutes,
-   answering `{"ok": true, "key": ..., "id": ...}`), `POST /phone-key-expire` (`{"id": ...}`), and node removal by key
-   id (today `remove_nodes_job` still lists and deletes with the Devices page's settings). The service caps or expires
-   keys the ERP never acknowledged (the ERP timed out after the service made a key). The service's address in
+   ERP never uses the control server's admin key for it. **Built** (#225 plan 7911990094, reviewed 7912164769):
+   `POST /phone-key` (exactly `{"tag": "tag:phone", "seconds": 60..3600, "ephemeral": true}`; answers the key, its id
+   and its `createdAt`), `/phone-key-ack`, `/phone-key-expire` (`{"id"}` only, only for keys the service made) and
+   `/phone-nodes-remove` (key ids with their `createdAt`; only nodes tagged exactly `tag:phone`). Keys not
+   acknowledged after 120 seconds are expired at the service's next check (about 2 minutes). The service's address in
    `cloud_thinclient_approval.url` is its private-network (tunnel) address or https, never plain http across a local
    network: the join key and the service's token must not cross it in clear. The Devices page's one-time key refuses
    `tag:phone` (a key made by hand would have no key-id record and its node would never be removed).
-2. **The key id to person record.** Today the Activity Log row (`private-network: phone key <id>`). Frappe's log
-   clean-up deletes Activity Log rows after their retention (90 days by default; confirm on the site), anyone who may
-   insert Activity Log rows can link a key id to another person, and Headscale's key ids restart if its database is
-   recreated. Replace it by a small doctype (key id unique, user, created, the key's `createdAt`), outside the log
-   clean-up, written by the system only.
-3. **Removal must not fail open.** Today a control server that is down gives one Error Log line, with no retry. Add a
-   daily sweep of `tag:phone` nodes without a live phone sign-in, and an alert into the one alert inbox.
+2. **The key id to person record (built, B3; owner, 21 December 2026).** The doctype **Phone Network Key** (Key ID,
+   Person, Made at, Control server, Phone key mark; Removal waiting (why) and Removal waiting since while one is not finished), named `<key id> <createdAt>` because Headscale's key ids restart if its
+   database is recreated; written by the server only, read-only for System Manager, outside the log clean-up. The
+   Devices list and the removal read only this record, so a planted Activity Log row names nobody.
+3. **Removal must not fail open (retry and alert built; the daily sweep not).** A removal that fails is tried again
+   until it succeeds, by the key service and by the ERP, with an alert after an hour (workflow step 5). On the test
+   site: stop the control server, end a person's access, start it again, and see the node go by itself. The daily look at
+   Employee records is built (workflow step 5). Still to build: a daily sweep of `tag:phone` nodes without a live phone
+   sign-in, for any other end of access that never asked for a removal.
 4. **The key in a log line (code built):** `headscale._call` errors carry only the HTTP status, the key service's
    errors only its code, and any error between making the key and returning it expires the key and drops it from the
    frame. On the test site, check that the service's error text never holds a key.
@@ -266,13 +329,48 @@ Refusal codes: `private_network_off`, `phone_only`, the signature's codes, `key_
    only `tag:erp:443`, and `phones.server_address` is held to :443. At switch-on: give the ERP's node `tag:erp` (beside
    its `tag:server`), no other node, and set `server_address` to that node's address. The Devices page never makes a
    key with `tag:erp` (nor `tag:phone`), even when the site config's tags list names it.
-6. **3a, Headscale 0.29.8 field checks:** `preAuthKey.id` in the create answer and on nodes, the `preauthkey/expire`
-   body, and that error text has no key.
+6. **3a, Headscale 0.29.8 field checks:** `preAuthKey.id` and `createdAt` in the create answer and on nodes, the
+   `preauthkey/expire` body (the service sends `{"id"}`), that error text has no key, that a key with
+   `aclTags: ["tag:phone"]` under `PHONE_KEY_USER` (not a tag owner in the policy) is accepted and gives a node tagged
+   `tag:phone` only, and that such a node is never owned by a person or an admin user. Also: after a phone has joined
+   a second time (a new key, the same phone), its node shows the **new** key's `id` and `createdAt`; if it still showed the
+   old one, a removal by key would have to name both.
+6b. **The ERP's tunnel address answers only the ERP's host name** (review 7912164769): the proxy on
+   `phones.server_address`:443 serves the ERP's name and refuses every other host name, so a phone never reaches the
+   other apps on a shared proxy. **The same gateway rules must hold there** as on the public name (review of #487): the
+   refused report-reader paths, the 3 MB cap on a phone's report and the sign-in check
+   (`deployment/config/proxy/cloud-native-clients.yaml`). Check each on the test site through the tunnel address before
+   the switch goes on. The ERP's node is a separate `tailscaled` in its own container on the control
+   server's network, never a re-login of the host's own node.
 7. 3c/3d: ephemeral phone nodes and the daily limit (agreed: 10-minute single-use keys, 6 joins a day, with Headscale's
-   `ephemeral_node_inactivity_timeout` raised to about one shift, 10 hours); no removal at a plain sign-out (the app
-   leaves by itself). 3b the own relay on and the public relay list empty in `config.yaml.template`; 3e the
-   certificate pins the app carries; 3f when the public address closes; 3g the background-running page; PN-4 the PC
+   `ephemeral_node_inactivity_timeout` raised to about one shift, 10 hours: profile value `ephemeral_idle: "10h"`); no
+   removal at a plain sign-out (the app leaves by itself). 3b the own relay on and the public relay list empty
+   (profile value `relay: true`, with `compose.relay.yml` for UDP 3478; it relays for this server's own nodes only,
+   `verify_clients: true`; production's rendered config is unchanged
+   without these values); 3e the certificate pins the app carries (for test, the four root keys the app already
+   trusts: that adds nothing beyond normal certificate checks; the narrower pin is a production point); 3f when the public address closes; 3g the background-running page; PN-4 the PC
    tether; B71 the switch.
+8. **The way the app updates stays outside the private network.** Today the notice of a new version comes with
+   `bootstrap`, which the app never holds, and the download page opens in the phone's own browser. If the app later
+   downloads its update itself, that address must be among those it never holds, or a phone that cannot join could not
+   get the version that repairs it.
+9. **Before `private_network_fallback` is set to no: the header `X-App-Private-Network` (built) is seen working on the
+   test site.** An app without the node library and a 32-bit phone are told no and hold nothing; an app with it is told
+   yes. The gateway passes the header on (it removes only the sign-in service's own headers). Until then the fallback
+   stays yes.
+10. **HR makes the missing Employee records first** (owner, 23 December 2026). Every person who uses the app and is
+   neither HR (HR Manager, HR User) nor the admin (System Manager), site approvers included, has an Active Employee
+   record that names their user. Without it their phone is told no and works the normal way.
+11. **Two sentences in the app (follow-up in the app; not in the server's part).** For `private_network_not_allowed` the
+   app says "The company network is not open to your role. ...", also to a person refused because they have no Active
+   Employee record; and for `sign_in_ending` "Your sign-in is about to end, ...", also when their access ended while the
+   key was made. The app shows its own sentence for each code, never the server's, and for a code it does not know only
+   "Could not connect securely." with "Join" offered again; so the server cannot put this right. It is rare:
+   `bootstrap` tells such a person's phone no, so it asks only when the change came after its last start answer.
+   Proposed for the first:
+   "The company network is not open to you. Ask your admin if you need it."
+12. **The Devices page shows the person of a phone node.** The server sends it (`person`), the page has no column for
+   it, and the SOPs for a lost phone and a leaver count on it.
 
 **Setup checklist.** 1. Every item above, and the owner's switch-on date. 2. Own relay on, public relay list empty, on the
 control server. 3. The key service's settings and the phones' values in the site config; deploy. 4. On the test site:

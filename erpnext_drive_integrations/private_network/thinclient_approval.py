@@ -14,8 +14,10 @@ so the page never approves without that match. The ERP then asks the approval se
 Site config `cloud_thinclient_approval` (written by the deployment profile, never in Git):
   {"url": "http://100.64.0.10:8087", "token": "<the service's token, from the password manager>"}
 `enabled: false`, or no block, turns the page off (`not_available`); the typed-code command is not affected.
+`phone_token` (P241, optional): the service's second token, for phones' join keys only; without it phones never join.
 """
 import hashlib
+import http.client
 import ipaddress
 import json
 import re
@@ -36,6 +38,15 @@ FRESH_SECONDS = 180       # fixed: a waiting thin client says so every minute; o
 MAX_WAITING = 50          # fixed: anyone may send the message, so at most this many entries are kept at once
 TIMEOUT = 20
 TOKEN = re.compile(r'[A-Za-z0-9._~-]{32,200}')
+KEY_ID = re.compile(r'[0-9]{1,12}')
+CREATED = re.compile(r'(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(\.\d{1,9})?Z')
+
+
+def created_at(value):
+    """Headscale's `createdAt` of a key, to the second (`YYYY-MM-DDTHH:MM:SSZ`), as the key service keeps it; ''
+    otherwise. With the key id it names one key even after the control server was rebuilt (ids restart)."""
+    match = CREATED.fullmatch(value) if isinstance(value, str) else None
+    return match.group(1) + 'Z' if match else ''
 
 # The service's refusals, as the admin's page shows them (code, sentence).
 SERVICE_REFUSALS = {
@@ -47,13 +58,14 @@ SERVICE_REFUSALS = {
                          'Nothing was approved.',
     'daily_limit': 'The approval service has approved as many thin clients as it may today. Use the typed-code '
                    'command on the control server.',
+    'unknown_key': 'The key service no longer holds this join key: it was expired already.',
 }
 
 
 class RuleError(ValueError):
-    def __init__(self, message, code):
+    def __init__(self, message, code, down=False):
         super().__init__(message)
-        self.code = code
+        self.code, self.down = code, down   # down: nothing answers there now, so no other call is worth trying
 
 
 def service_config(raw):
@@ -82,7 +94,12 @@ def service_config(raw):
     token = raw.get('token')
     if not isinstance(token, str) or not TOKEN.fullmatch(token):
         raise RuleError('cloud_thinclient_approval.token is missing or too short.', 'not_available')
-    return {'url': f'{parts.scheme}://{parts.netloc}', 'token': token}
+    phone_token = raw.get('phone_token')
+    if phone_token is not None and (not isinstance(phone_token, str) or not TOKEN.fullmatch(phone_token)
+                                    or phone_token == token):
+        raise RuleError('cloud_thinclient_approval.phone_token is too short or the same as token.', 'not_available')
+    return {'url': f'{parts.scheme}://{parts.netloc}', 'token': token, **({'phone_token': phone_token}
+                                                                          if phone_token else {})}
 
 
 def announced(code, machine_key, name):
@@ -142,11 +159,14 @@ class Service:
     def __init__(self, config, opener=None):
         self.base = config['url'].rstrip('/')
         self._secret = config['token']
+        self._phone = config.get('phone_token') or ''
         self._open = opener or urllib.request.urlopen
 
-    def _post(self, path, body):
+    def _post(self, path, body, phone=False):
+        if phone and not self._phone:
+            raise RuleError('The key service has no phone token here.', 'not_available')
         request = urllib.request.Request(self.base + path, data=json.dumps(body).encode(), method='POST', headers={
-            'Authorization': 'Bearer ' + self._secret, 'Content-Type': 'application/json',
+            'Authorization': 'Bearer ' + (self._phone if phone else self._secret), 'Content-Type': 'application/json',
             'Accept': 'application/json'})
         try:
             with self._open(request, timeout=TIMEOUT) as answer:
@@ -158,11 +178,11 @@ class Service:
                 code = ''
             if code in SERVICE_REFUSALS:
                 raise RuleError(SERVICE_REFUSALS[code], code) from None
-            raise RuleError('The approval service refused the request. Tell the operator.',
-                            'approval_service_error') from None
-        except (urllib.error.URLError, OSError, ValueError):
+            raise RuleError('The approval service refused the request. Tell the operator.', 'approval_service_error',
+                            down=code == 'headscale_unreachable') from None
+        except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError):
             raise RuleError('The approval service cannot be reached. Try again in a minute, or use the typed-code '
-                            'command on the control server.', 'approval_service_error') from None
+                            'command on the control server.', 'approval_service_error', down=True) from None
         if not isinstance(data, dict) or data.get('ok') is not True:
             raise RuleError('The approval service sent an answer that cannot be read.', 'approval_service_error')
         return data
@@ -176,18 +196,31 @@ class Service:
                 'until': str(data.get('until') or '')}
 
     def phone_key(self, tag, seconds, ephemeral):
-        """P241 (phones join the private network, built ahead and off): a single-use join key for one phone, made by
-        this service so the ERP never needs the control server's admin key for it. Answers (key, its id or '').
-        The service's side of `/phone-key` and `/phone-key-expire` is on P241's switch-on list (not built yet: until
-        then the service refuses and the phone is told `control_unavailable`)."""
-        data = self._post('/phone-key', {'tag': tag, 'seconds': seconds, 'ephemeral': ephemeral})
-        if not isinstance(data.get('key'), str) or not data['key']:
+        """P241 (phones join the private network): a single-use join key for one phone, made by this service with its
+        phone token, so the ERP never needs the control server's admin key for it. Answers (key, its id, its
+        createdAt); a key without both is refused here (the service expires it, unacknowledged, about 2 minutes later)."""
+        data = self._post('/phone-key', {'tag': tag, 'seconds': seconds, 'ephemeral': ephemeral}, phone=True)
+        key_id, created = str(data.get('id') or ''), created_at(data.get('created'))
+        if not isinstance(data.get('key'), str) or not data['key'] or not KEY_ID.fullmatch(key_id) or not created:
             raise RuleError('The approval service sent an answer that cannot be read.', 'approval_service_error')
-        return data['key'], str(data.get('id') or '')
+        return data['key'], key_id, created
 
-    def expire_phone_key(self, key_id, key):
-        """P241: expire a phone's join key the ERP will not hand out (by its id; by the key only when it has none)."""
-        self._post('/phone-key-expire', {'id': key_id} if key_id else {'key': key})
+    def ack_phone_key(self, key_id):
+        """P241: the key's person is recorded; the service keeps the key (it expires one not acknowledged in 120 s)."""
+        self._post('/phone-key-ack', {'id': key_id}, phone=True)
+
+    def expire_phone_key(self, key_id):
+        """P241: expire a phone's join key the ERP will not hand out, by its id only (the key never travels back)."""
+        self._post('/phone-key-expire', {'id': key_id}, phone=True)
+
+    def remove_phone_nodes(self, keys):
+        """P241, 3d: expire these keys, [(id, createdAt), ...] (1 to 200), then delete the `tag:phone` nodes that joined
+        with them. Answers (the removed node ids, how many keys are not finished; the service goes on with them)."""
+        data = self._post('/phone-nodes-remove', {'keys': [{'id': i, 'created': c} for i, c in keys]}, phone=True)
+        removed, failed = data.get('removed'), data.get('failed')
+        if not isinstance(removed, list) or type(failed) is not int or failed < 0:   # never read as "all done"
+            raise RuleError('The approval service sent an answer that cannot be read.', 'approval_service_error')
+        return [str(n) for n in removed if KEY_ID.fullmatch(str(n))], failed
 
     def reject(self, entry):
         """Tell the control server to turn the waiting request down; one it no longer has is fine."""

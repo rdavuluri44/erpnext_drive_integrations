@@ -1331,6 +1331,16 @@ class SignedDecisions(Site):
             self.app_request(header=value)
             self.refused('signature_used', lambda: presence.require_signed_decision('approve', strict=True))
 
+    def test_pn_join_needs_its_signature_also_while_signed_decisions_are_off_P241(self):
+        # Review of #487, 3: the owner's switch waits for the app that signs; a stolen token alone gets no join key.
+        SETTINGS['decision_signature'] = 'no'
+        self.app_request()
+        presence.require_signed_decision('approve')   # a decision: the owner's exception
+        self.app_request()
+        self.refused('signature_needed', lambda: presence.require_signed_decision('approve', strict=True))
+        self.app_request(header=self.header())
+        presence.require_signed_decision('approve', strict=True)
+
     def test_pn_join_through_the_real_signed_decision_P241(self):
         # Review of #360: the join key is made only after the real P217 check passed, and once per signature.
         from erpnext_drive_integrations.custom_hr import app_settings, send_token
@@ -1339,8 +1349,9 @@ class SignedDecisions(Site):
         body = b'{"request_id":"rrrrrrrrrrrrrrrrrrrr"}'
         made = []
         maker = types.SimpleNamespace(
-            phone_key=lambda tag, seconds, ephemeral: made.append(seconds) or ('one-time-key-value', '17'),
-            expire_phone_key=lambda *a: None)
+            phone_key=lambda tag, seconds, ephemeral: made.append(seconds) or ('one-time-key-value', '17',
+                                                                               '2026-12-13T09:59:00Z'),
+            ack_phone_key=lambda key_id: None, expire_phone_key=lambda *a: None)
         values = {'private_network': 'yes', 'private_network_roles': [], 'private_network_key_minutes': 10,
                   'private_network_joins_per_day': 6}
         config = {'phones': {'control_url': 'https://vpn.example.com', 'server_address': '100.100.0.1:443'}}
@@ -1348,11 +1359,13 @@ class SignedDecisions(Site):
                       mock.patch.object(phone, '_config', return_value=config),
                       mock.patch.object(phone, '_maker', return_value=maker),
                       mock.patch.object(phone, 'count_join', return_value=1),
+                      mock.patch.object(phone, '_signed_in_still', return_value=True),
                       mock.patch.object(send_token, 'in_use', return_value=False),
                       mock.patch.object(send_token, 'key_mark', return_value='f' * 64),
                       mock.patch.object(send_token, '_sign_in_ends_at',
                                         return_value=NOW[0] + datetime.timedelta(days=1)),
                       mock.patch.object(presence, 'suspended', return_value=False),
+                      mock.patch.object(phone, '_on_record', return_value=True),
                       mock.patch.object(fake, 'get_roles', create=True, return_value=['Employee'])):
             patch.start()
             self.addCleanup(patch.stop)
@@ -1367,6 +1380,74 @@ class SignedDecisions(Site):
         self.app_request(body=body, path='/api/method/' + method, header=value)
         self.refused('signature_used', phone.join)
         self.assertEqual(len(made), 1, 'one key per signature')
+
+    def test_pn_join_reads_the_real_sign_in_again_after_its_record_P241(self):
+        # Second review of #487: `_signed_in_still` with the real registry, suspension, key mark and key cache.
+        from erpnext_drive_integrations.custom_hr import send_token
+        from erpnext_drive_integrations.private_network import phone
+        values = {'private_network_roles': []}
+        self.sign_in('phone')
+        browser = sso.current_record()
+        binding = _Row(site='site1', client='app', user='pm@x', browser=browser['browser'],
+                       oidc_sid=browser['oidc_sid'], signed_in=int(time.time()),
+                       created=int(time.time()), device='phone')
+        for patch in (mock.patch.object(mobile, 'clients', return_value={'app'}),
+                      mock.patch.object(phone, 'frappe', fake),
+                      mock.patch.object(phone, '_on_record', return_value=True),
+                      mock.patch.object(fake, 'get_roles', create=True, return_value=['Employee'])):
+            patch.start()
+            self.addCleanup(patch.stop)
+        mark = send_token.key_mark('pm@x')
+        still = lambda: phone._signed_in_still('pm@x', binding, mark, values)  # noqa: E731
+        self.assertTrue(still())
+        with mock.patch.object(signin_service, 'phone_public_key', side_effect=signin_service.Unavailable('down')):
+            self.refused('key_check_unavailable', still)   # the sign-in service down: no key, never a pass
+        with mock.patch.object(signin_service, 'phone_public_key', return_value={'spki': 'another'}):
+            self.assertFalse(still(), 'a new phone key')
+        fake.cache.set_value(signin_service._key_cache('pm@x'), {'spki': 'old'})
+        still()
+        self.assertIsNone(fake.cache.get_value(signin_service._key_cache('pm@x')), 'asked, not the cache')
+        fake.db.incidents['INC-1'] = Bag(user='pm@x', state=presence.SUSPENDED)
+        presence.forget_suspended('pm@x')
+        self.assertFalse(still(), 'suspended')
+        fake.db.incidents.clear()
+        presence.forget_suspended('pm@x')
+        self.assertTrue(still())
+        sso.end_sessions('pm@x')
+        self.assertFalse(still(), 'the sign-in ended')
+
+    def test_pn_join_with_the_sign_in_service_down_after_the_commit_gives_no_key_P241(self):
+        from erpnext_drive_integrations.custom_hr import app_settings, send_token
+        from erpnext_drive_integrations.private_network import phone
+        method = 'erpnext_drive_integrations.custom_hr.api.pn_join'
+        body = b'{"request_id":"rrrrrrrrrrrrrrrrrrrr"}'
+        expired, acked = [], []
+        maker = types.SimpleNamespace(phone_key=lambda *a: ('one-time-key-value', '17', '2026-12-13T09:59:00Z'),
+                                      ack_phone_key=acked.append, expire_phone_key=expired.append)
+        values = {'private_network': 'yes', 'private_network_roles': [], 'private_network_key_minutes': 10,
+                  'private_network_joins_per_day': 6}
+        config = {'phones': {'control_url': 'https://vpn.example.com', 'server_address': '100.100.0.1:443'}}
+
+        def gone(user):
+            if fake.db.commits:
+                raise signin_service.Unavailable('down')
+            return self.jwk
+        for patch in (mock.patch.object(app_settings, 'values', return_value=values),
+                      mock.patch.object(phone, '_config', return_value=config),
+                      mock.patch.object(phone, '_maker', return_value=maker),
+                      mock.patch.object(phone, 'count_join', return_value=1),
+                      mock.patch.object(mobile, 'active', return_value=True),
+                      mock.patch.object(send_token, 'in_use', return_value=False),
+                      mock.patch.object(send_token, '_sign_in_ends_at',
+                                        return_value=NOW[0] + datetime.timedelta(days=1)),
+                      mock.patch.object(signin_service, 'phone_public_key', side_effect=gone),
+                      mock.patch.object(phone, '_on_record', return_value=True),
+                      mock.patch.object(fake, 'get_roles', create=True, return_value=['Employee'])):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.app_request(body=body, path='/api/method/' + method, header=self.header(body=body, method=method))
+        self.refused('key_check_unavailable', phone.join)
+        self.assertEqual((expired, acked), (['17'], []))
 
     def test_the_one_use_mark_outlives_every_time_the_signature_could_still_pass_M5(self):
         kept = []

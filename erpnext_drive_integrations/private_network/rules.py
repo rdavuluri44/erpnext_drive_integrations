@@ -12,6 +12,8 @@ import ipaddress
 import re
 import urllib.parse
 
+from erpnext_drive_integrations.private_network.thinclient_approval import created_at
+
 DEFAULT_ROLE = 'System Manager'
 DEFAULT_USER = 'admin'                      # the Headscale user that owns tagged devices (the policy's tag owner)
 DEFAULT_TAGS = ('tag:thinclient', 'tag:phone', 'tag:server', 'tag:admin')
@@ -188,6 +190,7 @@ def device(node):
     name = str(node.get('givenName') or node.get('name') or '')
     user = node.get('user') if isinstance(node.get('user'), dict) else {}
     tags = [t for t in (node.get('tags') or []) if isinstance(t, str)]
+    made = node.get('preAuthKey') if isinstance(node.get('preAuthKey'), dict) else {}
     return {
         'id': str(node.get('id') or ''),
         'name': name,
@@ -200,7 +203,9 @@ def device(node):
         'weak_fingerprint': name.endswith(WEAK_SUFFIX),
         # The single-use key the device joined with: its id only, never the key. A phone's id leads to the person
         # it was made for (phone.people, P241).
-        'key_id': str((node.get('preAuthKey') if isinstance(node.get('preAuthKey'), dict) else {}).get('id') or ''),
+        'key_id': str(made.get('id') or ''),
+        # With the id, the key's creation time names one key even after a rebuilt control server restarted its ids.
+        'key_created': created_at(made.get('createdAt')),
     }
 
 

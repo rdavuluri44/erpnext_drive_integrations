@@ -37,6 +37,7 @@ and a setting could hand them back (`face_phone.needs_face_part` decides).
 
 This module's rules need no Frappe; the functions after "on a site" read and write a site.
 """
+import base64
 import json
 import math
 import re
@@ -96,7 +97,7 @@ class Setting:
                 return 'a date and time, YYYY-MM-DD HH:MM:SS'
             return '64 hexadecimal characters' if self.pattern is SHA256 else 'up to 40 letters, digits, . + -'
         return {'roles': 'roles that exist', 'domains': 'domain names', 'rooms': 'room addresses',
-                'users': 'user accounts'}[self.kind]
+                'users': 'user accounts', 'pins': 'up to 4 pins of 44 characters'}[self.kind]
 
     def fallback(self):
         return list(self.default) if isinstance(self.default, list) else self.default
@@ -329,17 +330,30 @@ SETTINGS = (
     # in the site config (`cloud_private_network.phones`), not here.
     # OWNER-AGENT: B71 - confirm the switch is the owner's only (owner_only=True here) and the moment it goes on.
     Setting('private_network', 'no', 'yes_no', 'Phones connect through the company\'s private network',
-            'yes: the app on the key phone asks for a join key (pn_join) and sends its own requests through the private '
-            'network; also needs the phones\' values in the site config; no: exactly as before', owner_only=True),
+            'yes: the app on the key phone joins the company\'s private network and sends its own requests through it. This '
+            'works only with the certificate pins below, and only when the operator has set up the key service for phones '
+            'and the phones\' addresses on the server. no: exactly as before', owner_only=True),
     # OWNER-AGENT: 3c - who may use the private network. Default: every person with the key phone's app.
     Setting('private_network_roles', [], 'roles', 'Roles whose key phones may join the private network',
-            'empty: every person with the app on their key phone', phone=False),
+            'empty: every person with the app on their key phone and an Active Employee record. HR and the admin need no '
+            'record.', phone=False),
     # OWNER-AGENT: 3c - the join key's lifetime (our proposal: 10 minutes, single use; the app accepts up to 60).
     Setting('private_network_key_minutes', 10, 'number', 'Minutes a phone\'s join key stays valid',
             'single use; the phone joins at once', 1, 60, owner_only=True, phone=False),
     Setting('private_network_joins_per_day', 6, 'number', 'Join keys a person may get in a day',
             'a phone asks again only when the control server removed its node; more is refused (too_many_joins)',
             1, 48, phone=False),
+    # P241 B73 and B74 (#225 plan Part E; owner, 21 December 2026: "go"): the app's fallback and its certificate pins
+    # (core AppSettings.kt; the app takes pins only from the server, and never joins without them).
+    Setting('private_network_fallback', 'yes', 'yes_no',
+            'Use the normal connection while the company network is not joined',
+            'yes: the app works the normal way until this phone has joined. no: the app waits for the company network; '
+            'unsent work stays on the phone and goes by itself once joined. no needs the certificate pins below first; a '
+            'phone that may not join still works the normal way.',
+            owner_only=True),
+    Setting('private_network_pins', [], 'pins', 'Certificate pins of the company network (current and next)',
+            'One per line, at most 4. Each is the checked fingerprint of a certificate key, 44 characters. Empty: '
+            'phones never join.', owner_only=True),
     # P331 (owner and the MD, 21 December 2026): reports from phones (phone_app/test_reports.py), on production too.
     # The ceilings in phone_app/test_report_rules.py hold whatever these say; 14 days' keeping is fixed there.
     Setting('test_reports_per_hour', 6, 'number', 'Reports one phone may send in an hour',
@@ -373,7 +387,15 @@ SETTINGS = (
 BY_KEY = {s.key: s for s in SETTINGS}
 DEFAULTS = {s.key: s.default for s in SETTINGS}
 OWNER_ONLY = tuple(s.key for s in SETTINGS if s.owner_only)
-LIST_KINDS = ('choices', 'roles', 'domains', 'rooms')
+LIST_KINDS = ('choices', 'roles', 'domains', 'rooms', 'pins')
+PINS_MAX = 4
+PIN = re.compile(r'[A-Za-z0-9+/]{43}=')   # base64 of a 32-byte SHA-256, as the app checks it (PrivateNetwork.pinOk)
+
+
+def _pin(value):
+    """A SHA-256 in base64 exactly as an encoder writes it: a last character that no 32 bytes give is a typing mistake
+    (it would decode to the same bytes, and the app compares the text)."""
+    return bool(PIN.fullmatch(value)) and base64.b64encode(base64.b64decode(value)).decode() == value
 
 
 def _lines(raw):
@@ -441,6 +463,10 @@ def check(setting, raw, existing_roles=None):
             raise SettingError(f'{label}: {value} is not one of {", ".join(setting.choices)}.', 'setting_out_of_range')
         if setting.kind == 'domains' and not DOMAIN.fullmatch(value.lower()):
             raise SettingError(f'{label}: {value} is not a domain name.', 'setting_out_of_range')
+        if setting.kind == 'pins' and len(values) > PINS_MAX:
+            raise SettingError(f'{label}: at most {PINS_MAX}.', 'setting_out_of_range')
+        if setting.kind == 'pins' and not _pin(value):
+            raise SettingError('Each pin must be 44 characters, as the operator gave it.', 'setting_out_of_range')
         if setting.kind == 'rooms' and not ROOM.fullmatch(value):
             raise SettingError(f'{label}: {value} is not a room address (#room:server).', 'setting_out_of_range')
         # Only a role someone chose is checked: the defaults may name a role a site has not made yet (it is then
@@ -469,11 +495,21 @@ def module_rule(role, modules, existing_roles=None):
     return role, chosen
 
 
+# The settings that go back to their defaults, by the code of the broken rule (`resolve_leniently`).
+BETWEEN = {'release_incomplete': ('latest_app_version', 'latest_app_sha256'),
+           'pins_missing': ('private_network_fallback',)}
+
+
 def between(values):
     """The rules between settings."""
     if bool(values['latest_app_version']) != bool(values['latest_app_sha256']):
         raise SettingError('The current release needs both its version and its SHA-256, or neither.',
                            'release_incomplete')
+    # P241: without pins no phone ever joins (`open_to` tells each one no), so "wait for the company network" would be a
+    # setting that does nothing.
+    if values['private_network_fallback'] == 'no' and not values['private_network_pins']:
+        raise SettingError('Enter the certificate pins of the company network, or set "Use the normal connection while the '
+                           'company network is not joined" to yes. Without pins no phone can join.', 'pins_missing')
 
 
 def resolve(stored=None, existing_roles=None):
@@ -488,9 +524,11 @@ def resolve(stored=None, existing_roles=None):
     return values
 
 
-def resolve_leniently(stored=None):
+def resolve_leniently(stored=None, hold=None):
     """Every setting as it applies when reading (never failing): a stored value that is out of range falls back to
-    its default, key by key, and is named in the second answer; an incomplete release offers none."""
+    its default, key by key, and is named in the second answer; an incomplete release offers none, and "wait for the
+    company network" without pins is not followed. `hold(values, bad)` runs before the rules between settings: what it
+    puts back must obey them too, and none of theirs looks changed to it."""
     stored = stored or {}
     values, bad = {}, []
     for setting in SETTINGS:
@@ -500,11 +538,16 @@ def resolve_leniently(stored=None):
             value = None
             bad.append(setting.key)
         values[setting.key] = setting.fallback() if value is None else value
-    try:
-        between(values)
-    except SettingError:
-        values['latest_app_version'], values['latest_app_sha256'] = '', ''
-        bad.append('latest_app_version')
+    if hold:
+        hold(values, bad)
+    for _ in BETWEEN:   # each broken rule between settings falls back once
+        try:
+            between(values)
+            break
+        except SettingError as error:
+            keys = BETWEEN[error.code]
+            values.update({key: BY_KEY[key].fallback() for key in keys})
+            bad.append(keys[0])
     return values, bad
 
 
@@ -742,8 +785,11 @@ def values(trust_stored=False, report=None):
     value (unless `trust_stored`: right after the page's own checked save). Nothing is alerted here (`check_settings`
     does, hourly); `report`, a dict, receives the keys under `bad` and `held`."""
     stored, _ = _stored()
-    found, bad = resolve_leniently(stored)
-    held = [] if trust_stored else held_back(found, (newest_record() or {}).get('app'), bad)
+    held = []
+
+    def hold(found, bad):
+        held.extend(held_back(found, (newest_record() or {}).get('app'), bad))
+    found, bad = resolve_leniently(stored, None if trust_stored else hold)
     if report is not None:
         report.update(bad=bad, held=held)
     return found
@@ -962,9 +1008,10 @@ def for_phone(user):
     found = values()
     settings = phone_values(found, face_settings.values(), frappe.get_roles(user), rules, _existing_roles())
     if settings.get('private_network') == 'yes':
-        # P241: yes only where phones can join (the phones' values set and valid), so a phone never asks in vain.
+        # P241: yes only to a phone that can join, so it never asks in vain; with the fallback "no" a yes to anyone else
+        # would hold every call of their app.
         from erpnext_drive_integrations.private_network import phone
-        if not phone.ready():
+        if not phone.open_to(user, found):
             settings['private_network'] = 'no'
     settings['speed_record'] = speed_record_for(found, user)
     from erpnext_drive_integrations.custom_hr import presence_rules

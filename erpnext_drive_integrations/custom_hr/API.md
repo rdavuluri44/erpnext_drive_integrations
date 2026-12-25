@@ -28,6 +28,9 @@ the same pull request.
   40 of `A-Z a-z 0-9 . _ + -`) with every call. The server keeps it on the request log row of a save with a
   `request_id` and on the Field Attendance Entry it saves (`app_version`), so a fault can be traced to the app
   version that made it. Without the header nothing changes.
+- **Whether the app can join the private network** (P241): the app sends `X-App-Private-Network: 1` with every call
+  while it carries the node library and the phone can load it, and nothing otherwise; without it `bootstrap` answers
+  `private_network` no. It is a statement of the app and no proof: it opens nothing and replaces no check.
 - **Answer:** Frappe wraps every answer as `{"message": <answer>}`. The tables below show `<answer>`.
 - **Lists and objects as arguments** (`payload`, `names`, `photos`, `consent`) may be sent as JSON or as a JSON string.
 - **Times** are strings on the server's clock, `YYYY-MM-DD HH:MM:SS` (some with fractions of a second).
@@ -406,7 +409,9 @@ each key by its type and never falls back to its own default for a value it mere
 | `boundary_corner_offset_max_m` | whole number | 5 to 100 (P302: the longest typed distance to a corner nobody can reach; longer: `offset_too_far`) | `50` |
 | `boundary_corner_offset_manual_max_m` | whole number | 5 to 30 (P302: the longest typed distance with a direction picked by hand; longer needs the compass: `offset_too_far`) | `15` |
 | `boundary_corner_min_stood` | whole number | 3 to 20 (P302, #430: the fewest corners stood on, not typed, in a corner walk; fewer: `close` is refused `too_few_stood`) | `3` |
-| `private_network` | text, `"yes"` or `"no"` | `"yes"`, `"no"` (P241, B71, owner only: yes only where phones can join, then the app on the key phone asks `pn_join` and sends its own requests through the private network; no: exactly as before) | `"no"` |
+| `private_network` | text, `"yes"` or `"no"` | `"yes"`, `"no"` (P241, B71, owner only: yes only to a phone that can join: the site is ready, the pins are set, the request comes from the key phone's app and the person may join (`pn_join`); then the app on the key phone asks `pn_join` and sends its own requests through the private network; no: exactly as before) | `"no"` |
+| `private_network_fallback` | text, `"yes"` or `"no"` | `"yes"`, `"no"` (P241, B73, owner only: yes, the app works the normal way until the phone has joined; no, it waits for the company network and unsent work goes by itself once joined) | `"yes"` |
+| `private_network_pins` | list of texts | up to 4 pins, each 44 characters of base64 (a certificate key's SHA-256) (P241, B74, owner only; empty: phones never join, `private_network` is answered no and `private_network_fallback` cannot be no) | `[]` |
 | `match_line` | decimal number | 0.38 to 0.7 | `0.45` |
 | `match_margin` | decimal number | 0.02 to 0.2 | `0.05` |
 | `resembles_floor` | decimal number | 0.2 to 0.4 | `0.3` |
@@ -3646,7 +3651,8 @@ enrolled: the token is not ended, try again later); `key_suspended`; the signatu
 **What ends it** (written on its record and in the Activity Log, subject `send-token`): a new one (`replaced`),
 `send_token_revoke` (`revoked`), the phone app's sign-out or the end of the sign-in it came from at the sign-in
 service, or that sign-in's maximum age (`signed_out`: checked at every use), the user disabled or the Employee no
-longer Active (`user_disabled`), a suspended key (`key_suspended`), every session of the person ended: a suspension,
+longer Active, also when the same save takes the user off it, but not while the user has another, Active Employee
+(`user_disabled`), a suspended key (`key_suspended`), every session of the person ended: a suspension,
 an away-today incident, the admin's `person_block` (`sessions_ended`), the kill switch `end_other_sessions`
 (`kill_switch`), a new phone key: a re-key or a replacement enrolled, or another key enrolled than at its issue
 (`rekeyed`), and its time (`expired`).
@@ -3664,16 +3670,21 @@ every live one of the person. **Answers** `ended` (how many).
 ### `pn_join` (POST): the key phone joins the private network (P241; built ahead, off)
 
 The app carries its own private-network node (a userspace node, no VPN). Signed in and unlocked, with `private_network`
-(B71) yes in `bootstrap`'s `settings` (yes only where phones can join: the switch on, the phones' values and the narrow key service set), it
-asks once for a join key, joins, and keeps the node sealed on the phone; later starts need no key. It asks again only
+(B71) yes in `bootstrap`'s `settings` (yes only to a phone that can join: the switch on, the phones' values, the narrow key service and the pins set, the key
+phone's app saying that it can (`X-App-Private-Network: 1`), a role that may join and an Active Employee record, or
+without any record the role HR Manager, HR User or System Manager), it asks once for a join key, joins, and keeps the
+node sealed on the phone; later starts need no key. It
+asks again only
 when the kept node was removed (the control server deletes a silent phone node after 30 minutes; the server removes a
-person's phone nodes at a suspension, a deactivation or a new phone key) or after a wipe.
+person's phone nodes at a suspension, a deactivation or a new phone key, and when they are left without an Employee
+record and are neither HR nor the admin) or after a wipe.
 
 **Takes** `request_id`, and is **signed by the phone key like a decision** (P217): the header `X-Signed-Decision` over
 the method `erpnext_drive_integrations.custom_hr.api.pn_join`, the `request_id` and the SHA-256 of the exact body,
 which is the JSON `{"request_id":"<id>"}` (the app's signed-decision body, keys sorted). Only from the key phone's own
 app sign-in (as `send_token_issue`). A signature counts once: a resend after a lost answer is refused `signature_used`
-(the key is never kept for a repeat answer), so the app signs a new request. **Answers:**
+(the key is never kept for a repeat answer), so the app signs a new request. The signature is needed also while the
+owner's `decision_signature` is no. **Answers:**
 
 | Field | Meaning |
 |---|---|
@@ -3691,8 +3702,8 @@ app sign-in (as `send_token_issue`). A signature counts once: a resend after a l
 | `signature_needed`, `signature_invalid`, `signature_mismatch`, `signature_expired`, `signature_used`, `decision_too_old` | 417 | the phone key's signature over this request is missing or does not hold (as for a decision) |
 | `key_check_unavailable` | 417 | the sign-in service could not say which phone key is enrolled |
 | `key_suspended` | 401 | the person's key is suspended |
-| `private_network_not_allowed` | 403 | `private_network_roles` names roles and the person has none of them |
-| `sign_in_ending` | 401 | the phone sign-in ends within a minute: sign in again |
+| `private_network_not_allowed` | 403 | `private_network_roles` names roles and the person has none of them; or the person has an Employee record and none is Active; or they have no Employee record and are neither HR (HR Manager, HR User) nor the admin (System Manager) (owner, 23 December 2026) |
+| `sign_in_ending` | 401 | the phone sign-in ends within a minute, or it ended while the key was made (the key is expired): sign in again |
 | `too_many_joins` | 417 | `private_network_joins_per_day` keys today already (admin, default 6, 1 to 48) |
 | `control_unavailable` | 417 | the control server could not make a key |
 | `send_only` | 403 | asked with the send-only token |

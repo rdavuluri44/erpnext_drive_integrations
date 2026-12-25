@@ -79,6 +79,8 @@ on_session_creation.append("erpnext_drive_integrations.phone_app.test_reports.re
 # phone_app feature is switched off; enrolments of approved phones are found by the same job.
 scheduler_events.setdefault("cron", {}).setdefault("*/5 * * * *", []).append(
     "erpnext_drive_integrations.phone_app.signup.sweep")
+# P241 (3d): phone nodes of people without access that could not be removed are tried again, whatever is switched off.
+scheduler_events["cron"]["*/5 * * * *"].append("erpnext_drive_integrations.private_network.phone.retry_removals")
 # P82: a sign-up request's face photo is opened only through the sign-up's own call, never as a file.
 # P217 (S10, B2): a queued face capture's photo likewise, only through `face_queue_photo`. Both rules, beside any a
 # feature's hooks named for File (a list: Frappe 16 asks each, and any falsy answer, None included, refuses; these

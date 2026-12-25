@@ -575,15 +575,35 @@ def end_job(name, user, why):
 # ---------- document events and the scheduler ----------
 
 def user_changed(doc, method=None):
-    """User, on_update: a disabled user's send-only tokens end."""
+    """User, on_update: a disabled user's send-only tokens end. An enabled one who no longer has the HR or admin role that
+    let them on the private network without an Employee record leaves it (P241)."""
     if not doc.get('enabled'):
         end(doc.name, USER_DISABLED)
+        return
+    from erpnext_drive_integrations.private_network import phone
+    phone.record_changed(doc.name)
 
 
 def employee_changed(doc, method=None):
-    """Employee, on_update: an Employee no longer Active ends their user's send-only tokens."""
-    if doc.get('user_id') and doc.get('status') and doc.get('status') != 'Active':
-        end(doc.get('user_id'), USER_DISABLED)
+    """Employee, on_update: an Employee no longer Active ends their user's send-only tokens, also when the same save takes
+    the user off the Employee. Not for a user who has another, Active Employee (as `private_network.phone._on_record`): an
+    old Left record that is tidied up ends nobody's work. A user taken off an Active Employee keeps their token, but
+    leaves the private network when they may not be on it without a record (P241)."""
+    before = doc.get_doc_before_save()
+    was = before.get('user_id') if before else None
+    if doc.get('status') and doc.get('status') != 'Active':
+        for user in dict.fromkeys((doc.get('user_id'), was)):
+            if user and 'Active' not in frappe.get_all('Employee', filters={'user_id': user}, pluck='status'):
+                end(user, USER_DISABLED)
+    elif was and was != doc.get('user_id'):
+        from erpnext_drive_integrations.private_network import phone
+        phone.record_changed(was)
+
+
+def employee_deleted(doc, method=None):
+    """Employee, after_delete: the user it named may have no record left (P241)."""
+    from erpnext_drive_integrations.private_network import phone
+    phone.record_changed(doc.get('user_id'))
 
 
 WAKE_MARK = 'unformat:send_wake:'

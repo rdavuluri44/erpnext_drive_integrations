@@ -22,8 +22,9 @@ doc_events = {
     "Promoter Exemption": {"validate": P + "check_exemption", "on_update": P + "exemption_changed",
                            "on_trash": P + "exemption_changed"},
     # BG-1b (owner, 6 December 2026): a disabled user, or an Employee no longer Active, ends their send-only tokens.
+    # P241: they, and a person left without an Employee record who is neither HR nor the admin, leave the private network.
     "User": {"on_update": S + "user_changed"},
-    "Employee": {"on_update": S + "employee_changed"},
+    "Employee": {"on_update": S + "employee_changed", "after_delete": S + "employee_deleted"},
 }
 # AP3 (owner, 2 December 2026): the day's Apple-sign-in approvals to the owner, every day.
 # BG-1b: send-only tokens past their time are marked ended (a use is refused at its expiry anyway).

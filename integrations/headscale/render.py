@@ -20,6 +20,11 @@ Profile keys (JSON; no secret belongs in it):
   admins          Headscale user names of the administrators (sign-in accounts), added to group:admins
   oidc            optional: {"issuer": ..., "client_id": ..., "allowed_groups": [...]}. The client secret is never in
                   the profile: it is a root-only file in the data volume, /var/lib/headscale/oidc-client-secret.
+  relay           optional, true: the own relay on the same https name with STUN on UDP 3478, and the public relay
+                  list empty (P241 3b; compose.relay.yml publishes the STUN port). Absent: the public relay list.
+  ephemeral_idle  optional: the idle time after which an ephemeral (phone) node is removed, e.g. 10h (P241 3d;
+                  1 to 999 minutes or hours). Absent: the template's 30m.
+Without relay and ephemeral_idle, config.yaml is exactly as before (production unchanged).
 
 Writes DIR/config.yaml, DIR/policy.hujson, DIR/cloud-headscale.yaml (for the proxy's dynamic folder) and
 DIR/rendered-from.json (the repository commit the files came from; the drift check reads it, P201). Refuses a
@@ -41,6 +46,25 @@ COMMIT = re.compile(r'[0-9a-f]{40}')
 OIDC_MARK = '# __OIDC_BLOCK__'
 PLACEHOLDER = re.compile(r'__[A-Z][A-Z0-9_]*__')
 SECRET_WORDS = re.compile(r'secret|password|private_key|token', re.I)
+PUBLIC_RELAY = '''derp:
+  server:
+    enabled: false                    # the trial uses the public relay list; an own relay is a later decision
+  urls:
+    - https://controlplane.tailscale.com/derpmap/default
+'''
+OWN_RELAY = '''derp:
+  server:
+    enabled: true                     # the own relay (P241 3b): /derp on the same https name, STUN on UDP 3478
+    verify_clients: true              # it relays for this server's own nodes only (also Headscale 0.29.8's default)
+    region_id: 999
+    region_code: own
+    region_name: Own relay
+    stun_listen_addr: 0.0.0.0:3478
+    private_key_path: /var/lib/headscale/derp_server_private.key
+    automatically_add_embedded_derp_region: true
+  urls: []                            # no public relay list
+'''
+IDLE = "    inactivity_timeout: 30m   # a removed phone's node is deleted after this idle time"
 
 
 class ProfileError(ValueError):
@@ -102,6 +126,20 @@ def render_config(profile, template=None):
         raise ProfileError('the template has no sign-in marker')
     oidc = profile.get('oidc')
     text = text.replace(OIDC_MARK, oidc_block(oidc) if oidc else '# (no sign-in: the profile has no oidc)')
+    relay = profile.get('relay')
+    if relay not in (None, False, True):
+        raise ProfileError('relay is true (the own relay) or absent')
+    if relay:
+        if text.count(PUBLIC_RELAY) != 1:
+            raise ProfileError('the template has no public relay block')
+        text = text.replace(PUBLIC_RELAY, OWN_RELAY)
+    idle = profile.get('ephemeral_idle')
+    if idle is not None:
+        if not isinstance(idle, str) or not re.fullmatch(r'[1-9][0-9]{0,2}[mh]', idle):
+            raise ProfileError('ephemeral_idle is minutes or hours, e.g. 10h')
+        if text.count(IDLE) != 1:
+            raise ProfileError('the template has no ephemeral idle line')
+        text = text.replace(IDLE, IDLE.replace('30m', idle))
     left = [line for line in text.splitlines() if PLACEHOLDER.search(line) and not line.lstrip().startswith('#')]
     if left:
         raise ProfileError('placeholder left: ' + left[0].strip())

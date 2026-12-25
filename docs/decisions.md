@@ -350,6 +350,87 @@ discussion that led to a decision is not repeated here.
   `ChatStore`, `AlertCenter`, `Account.wipe`; `mobile-native/README.md`, guide `docs/guides/phone-app.md`. AI-assisted by
   Claude Code.
 
+### Phones' join keys from the key service, for the test site — P241 (owner's go for test, 21 December 2026)
+
+- **Owner (21 December 2026, 12:20Z):** "go" for phones on the private network on the **test** site only. Plan in #225
+  (7911990094), agreed by the owner's agent with changes (7912164769).
+- **Decision:**
+  - The key service (P234's, on the control server's host) makes, acknowledges, expires and removes phones' keys and
+    nodes: `/phone-key`, `/phone-key-ack`, `/phone-key-expire`, `/phone-nodes-remove`. The ERP never uses the
+    Devices page's admin key for phones, not even for removal.
+  - **Its own token** (`phone_token`, credential `erp-phone-token-sha256` through a drop-in) opens only the phone
+    paths; the thin clients' token opens only `/approve` and `/reject`. No drop-in, no phone paths: production's unit
+    is unchanged.
+  - **A dedicated Headscale user** for the keys (`PHONE_KEY_USER`, default `phone-keys`), outside `group:admins`;
+    the service refuses `admin`, a person's name and the thin clients' user (review blocker 1).
+  - **Key id plus `createdAt`** names a key (review blocker 3), in the record **Phone Network Key** (B3; owner, 21
+    December 2026: "go"), written by the server only and committed before the key is acknowledged. The Devices list
+    and the removal trust only this record, never an Activity Log row (an Activity Log row could be planted).
+  - Keys not acknowledged after 120 seconds are expired (about 2 minutes); expiry is by id only (the key never travels
+    back). A key the service cannot hold in its pending file is expired at once.
+  - The own relay and the phones' idle time are profile values (`relay`, `ephemeral_idle`); without them the rendered
+    config is byte for byte as before (a test pins it).
+  - **The app's settings B73 and B74** on the server (owner, 21 December 2026, "go" to Part E's texts):
+    `private_network_fallback` (yes/no, default yes) and `private_network_pins` (up to 4 pins of 44 characters, default empty: phones never
+    join), both owner only and sent in `bootstrap`.
+  - **Owner, 21 December 2026 (#225, "go" to his agent's recommendations):** if UDP 3478 cannot be opened on the test
+    VM, test uses the public relay list (test only); P201 blocks production only; the app's status line in its own log
+    (B6.3) comes with the app's part.
+  - **After the review of #487 (22 December 2026):** `bootstrap` says `private_network` yes only to a phone that can join
+    (pins set, the key phone's app, a role that may join), and the fallback cannot be no without pins; the removal
+    expires the person's open join keys before it deletes the nodes, and a `pn_join` running meanwhile checks the
+    sign-in again after its record is committed; `pn_join` needs its signature also while `decision_signature` is no;
+    reports from phones lose any `hskey-…` key; a pin must be the exact base64 of 32 bytes; the own relay serves this
+    server's own nodes only, written in the config and not left to Headscale's default.
+  - **After its second review (22 December 2026):** a removal that fails is tried again until it succeeds, by the
+    key service (its pending file) and by the ERP (marks on the key's record, every 5 minutes, an alert after an hour),
+    because nobody would see one log line; a person with an Employee record joins only while one is Active (without a
+    record: the owner's answer of 23 December 2026, below).
+  - **After the security review of that (22 December 2026):** the keys are marked before the service is asked, so a job
+    that dies, a setting that is off or wrong and an answer that cannot be read never lose a removal; only taking
+    `phone_token` out stops them. Every key of the person is asked for, person by person. A key the service's pending
+    file does not know is watched until an hour after it was made. A new phone key spares the keys made for that phone
+    (a digest of the phone's public key on the key's record), because the enrolment is noticed up to 5 minutes late.
+    An Employee set to Left ends the access of the user the record named before the save, but not of a user who has
+    another, Active Employee. While a phone node names no readable join key, no removal counts as finished.
+  - **The app says whether it can join (22 December 2026):** the header `X-App-Private-Network: 1`, only while the node
+    library is in the app and the phone can load it; without it `bootstrap` says no, so an app that can never join holds
+    no call. It is a statement of the app, no proof: `pn_join` does not read it, and no call is refused without it.
+    `private_network_fallback` stays yes until this is tested on the test site (guide, switch-on item 9).
+  - **Owner, 23 December 2026 (7978439811):** "P241: yes. With no Employee record, only a manager or HR may join.
+    This replaces the written line 'people without a record stay allowed'. A site approver without an Employee record is
+    refused until HR makes one, so HR makes the missing records first." The roles are the same as
+    `bootstrap` lets in without a record (P158): HR Manager, HR User, System Manager (and the user Administrator); a project manager is a site approver, not
+    one of them. It closes this way in: a leaver whose user was taken off the Employee
+    record counted as "no record" while the user stayed enabled. Who has a record needs an Active one, HR too. Someone
+    already joined who falls under it (the user taken off the record, the record deleted, or the HR or admin role taken
+    from a person without a record) loses their phone nodes as at a deactivation (`phone.record_changed`): a job
+    decides after the save is committed, and everyone with a join key is looked at once a day for a change no event told.
+    A leaver who held an HR or admin role and is taken off the record still counts as HR or the admin until the role is
+    taken or the user is disabled; so the User ID stays on the Left record (SOP `leaver-offboarding.md`).
+  - **When the send-only token ends changes too (BG-1b; agreed: owner, 24 December 2026, #225).** On every site from the first
+    update with this change, whatever `private_network` says. A save that leaves an Employee not Active also ends the token
+    of the user it takes off the record; before, that token stayed. Not for a user who has another, Active Employee:
+    otherwise taking a person who was hired again off their old record would stop their phone's sending. What the
+    token can do does not change. Two gaps stay open. (1) The user taken off a record that is still Active, which is set
+    to Left in a later save: neither ends the token. (2) `send_token.issue` does not read the Employee record: until
+    the admin disables the user, a leaver who can still open the app (still in a site's team, or with an HR or admin role)
+    gets a new token at the next opening. Agreed for both as a pull request of its own with P371 (owner, 24 December 2026), not built here: refuse the token at each use by the private
+    network's rule (`phone._on_record`: an Active Employee, HR too; without any record only HR or the admin). A leaver with
+    an HR or admin role whose User ID was cleared would then still pass, until the role is taken or the user is disabled.
+  - **Follow-ups found while reading the texts for the owner (23 December 2026):** two of the app's sentences and
+    the person on the Devices page (guide, switch-on items 11 and 12).
+- **Why:** the owner's 14 December rule (only a narrow service makes phone keys); one leaked token must not open the
+  other kind; an untagged node under `admin` would reach every server; a rebuilt Headscale restarts its ids.
+- **Where:** guide `docs/guides/private-network.md` section 8; SOP `docs/sop/thin-client-approval.md` C1;
+  `integrations/headscale/thinclient_approval.py`, `.service.d/phones.conf`, `render.py`, `compose.relay.yml`;
+  `erpnext_drive_integrations/private_network/` (`phone.py`, `thinclient_approval.py`, `rules.py`, `api.py`), doctype
+  `cloud_integrations/doctype/phone_network_key`, `custom_hr/app_settings.py`; tests `tests/test_thinclient_approval.py`,
+  `tests/test_private_network.py`, `tests/test_headscale_module.py`, `tests/test_custom_hr_app_settings.py`,
+  `tests/test_presence_gates.py`, `tests/test_phone_test_reports.py`; the send-only token:
+  `custom_hr/send_token.py` (`employee_changed`), guide `docs/guides/device-and-presence.md`, `tests/test_send_token.py`.
+  AI-assisted by Claude Code.
+
 ### Sorting is shared (ONLYOFFICE limit), owner 22 December 2026
 
 - **Decided (owner, 22 December 2026):** "go for all three", on the agreed table of texts: filters stay private,
@@ -2426,7 +2507,8 @@ Numbered P237 in this pull request; the owner renumbers it if taken.
 - **Who:** only the key phone's own app sign-in (`phone_only`), with the phone key's signature over the request as for
   a decision (P217: a stolen sign-in token alone gets no key), a readable enrolled key, a key not suspended, and a
   person with one of `private_network_roles` when it names roles (admin, default empty: every person with the app on
-  their key phone). At most `private_network_joins_per_day` keys a person a day (admin, default 6, 1 to 48), counted
+  their key phone; since 22 and 23 December 2026 also an Active Employee record, or without a record HR or the admin
+  only). At most `private_network_joins_per_day` keys a person a day (admin, default 6, 1 to 48), counted
   in an atomic per-person, per-day counter in the cache (every ask counts, so calls at once cannot pass the limit
   together), and recorded before the key is made (no record, no key). A key returned without its id is expired and
   refused, and so is a key after any other error before it is returned. The signature counts strictly once
@@ -3301,7 +3383,8 @@ wrote from the first boot entry. The rest stands.*
   refused `send_only`. One live token per person; its life is `late_save_max_days` at most (no new setting); it ends
   at a new one, the app's revoke, the phone app's sign-out (checked at every use), a disabled user, a suspended key,
   the end of every session (suspension, away-today incident, the admin's block), the kill switch, a new phone key and
-  expiry. Only digests are stored (DocType Phone Send Token); every issue and end is in the Activity Log
+  expiry. (Also at an Employee no longer Active, #225, 7460382061; changed with P241, "Phones' join keys from the key
+  service" above.) Only digests are stored (DocType Phone Send Token); every issue and end is in the Activity Log
   (`send-token`). Replaces "entries go only when the app is next opened and unlocked".
 - **Why:** field people finish entries without signal and lock the phone; asking for the fingerprint again to send
   what was already made and signed loses entries and time. The full session stays behind the fingerprint; a token

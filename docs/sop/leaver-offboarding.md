@@ -30,12 +30,17 @@ told where that is possible; steps 2 and 3 first.
 
 1. **HR:** record the separation in Frappe HR (an **Employee Separation** record, made from the separation
    template, which lists every step below as an activity) and set the employee's status to Left with the relieving
-   date. Tell the admin and the project manager.
+   date. **Leave the User ID on the Left record; never clear it**: through it the server stops the person's phone
+   sending while it is locked, and keeps it off the private network (P241). Until the admin disables the user (step 3), a
+   leaver who can still open the app gets a new pass for this sending at the next opening. Tell the admin and the
+   project manager.
 2. **Sign-in service (admin):** **deactivate** the person's account, **never delete it** (owner, 1 December 2026:
    a deleted account's names could later be given to someone else, for example their chat name). Remove their
    passkeys and any recovery invitation; end all their sessions; remove them from every group (approved users,
    exception group, testers, archive readers).
-3. **ERP (admin):** disable the person's ERP user; check that no API key or token is left on it.
+3. **ERP (admin):** disable the person's ERP user; check that no API key or token is left on it. Until the user is
+   disabled, a leaver who held an HR or admin role (HR Manager, HR User, System Manager) and whose User ID was cleared
+   from the record still counts as HR or the admin, and their phone may join the private network again (P241).
 4. **Attendance (HR Exec, then the admin):** if the person was a supervisor or engineer, the HR Exec asks for their
    workers' team changes to another supervisor of the same department and has them approved first (the system
    refuses to remove a supervisor who still has active workers; [teams](field-teams.md)); the admin then removes them

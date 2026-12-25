@@ -25,8 +25,9 @@ def is_manager(user=None):
 
 
 def is_hr_or_admin(user=None):
-    """HR (HR Manager, HR User) or the admin. Since P159 no right rests on this alone: faces are removed only when an
-    employee leaves, and team changes are requests (teams.py)."""
+    """HR (HR Manager, HR User) or the admin. Since P159 no right in HR work rests on this alone: faces are removed only
+    when an employee leaves, and team changes are requests (teams.py). P241: it alone lets a person without an Employee
+    record on the private network (`private_network.phone._on_record`)."""
     user = user or frappe.session.user
     return is_manager(user) or bool(HR_ROLES & set(frappe.get_roles(user)))
 

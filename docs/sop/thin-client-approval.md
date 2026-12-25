@@ -93,6 +93,32 @@ account (not the built-in Administrator), and the presence rule of an approval (
 9. **Try it** with a thin client waiting (or a stand-in, as in the pull request's live test): approve one on the
    page, refuse one, and approve one with the typed code.
 
+### C1. Phones' join keys (P241; the test site first, production only with the owner's date)
+
+The same service makes the phones' single-use join keys, only where this step is done. Without it the service makes
+no phone key (its phone paths answer 404) and the unit stays as in C.
+1. **The phone keys' own Headscale user:** `docker exec <container> headscale users create phone-keys`. It must not
+   be `admin`, a person's sign-in name, or `thinclient-approvals`, and it is never added to `group:admins` in the
+   profile: a phone node that ever came up without its tag must have no rights.
+2. **The second secret, for phones only:** make it as in C4, write its SHA-256 into
+   `/etc/headscale-thinclient-approval/erp-phone-token-sha256` (root-only), and put the secret in the ERP's site
+   config as `cloud_thinclient_approval.phone_token` through the deployment profile. It must differ from `token`.
+3. **The drop-in:** copy `integrations/headscale/systemd/headscale-thinclient-approval.service.d/phones.conf` to
+   `/etc/systemd/system/headscale-thinclient-approval.service.d/`.
+4. **The settings** in `/etc/headscale-thinclient-approval.env`: `PHONE_KEY_USER=phone-keys` (the default) and
+   `PHONE_KEYS_PER_DAY_MAX` (30 on test).
+5. `systemctl daemon-reload; systemctl restart headscale-thinclient-approval.service`; the journal says "phone keys
+   on, at most N a day".
+6. **Check:** the Headscale field checks of the private-network guide (section 8, item 6), then one join from a test
+   phone: the key list (`headscale preauthkeys list`) shows the key under `phone-keys`, tagged `tag:phone`, used once;
+   the node is tagged `tag:phone` only. Stop the ERP between key and acknowledgement once: the key shows as expired
+   about 2 minutes later (the service checks every 10 seconds after 120 seconds).
+7. **Turning phones off again:** remove the drop-in and `phone_token`, restart. Removals stop too, also those that
+   wait for another try, so first remove the phone nodes in Devices and wait until the alert "Phones that should be off the
+   private network may still be on it" has closed (the next try, within 5 minutes). Once `phone_token` is out nothing closes
+   an alert that is still open: an admin deletes it in the Desk's **System Alert** list.
+   This is the only way to stop removals: a setting that is switched off (`enabled: false`), missing or wrong keeps every removal waiting, with an alert after an hour.
+
 ### C2. The desks of a multi-desk PC (P295, owner, 18 and 19 December 2026)
 
 **One approval per desk, no service.** A PC with several desks (P281) is approved once, with its own code ("This
@@ -121,7 +147,7 @@ the node list show which PC it belongs to. Nothing is set up on the server for t
 ### D. Rotating the secret or the key (operator)
 
 1. Secret: make a new one (C4), write its SHA-256, change the ERP's site config through the profile, restart the
-   service. The old one stops working at once.
+   service. The old one stops working at once. The phones' secret (C1) is rotated the same way, on its own.
 2. Key: make a new one (C3), restart the service, then `headscale apikeys expire --prefix <old prefix>`.
 
 ## Checks

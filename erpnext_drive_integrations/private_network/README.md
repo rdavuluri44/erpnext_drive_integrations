@@ -32,8 +32,9 @@ Development is assisted by AI agents (Claude Code).
 - `phone.py` (P241, built ahead and merged off; the owner decides the switch-on date): the key phone's single-use join key, made
   only by the narrow key service (`thinclient_approval.Service.phone_key`, never with the API key below), the call `custom_hr.api.pn_join`
   (signed by the phone key, as a decision); `people`, which names the person each phone node in the list was made for
-  (`person` in `devices`); and the removal of a person's phone nodes at a suspension, a deactivation or a new phone key
-  (from `send_token.end`). Off unless the Phone App Settings switch `private_network` is yes, `phones` is set below
+  (`person` in `devices`); and the removal of a person's open join keys and phone nodes at a suspension, a deactivation or a new phone key
+  (from `send_token.end`), and when a person who is neither HR nor the admin is left without an Employee record (`record_changed`; everyone is looked at once a day too).
+  Without a record only HR or the admin may join. Off unless the Phone App Settings switch `private_network` is yes, `phones` is set below
   and the key service (`cloud_thinclient_approval`) is set (checked only there, so a wrong value never hides this page). Guide:
   `docs/guides/private-network.md`, section 8.
 - `thinclient_approval.py` (no Frappe; unit-tested) and `waiting.py`: thin clients waiting for the admin's approval
@@ -98,6 +99,7 @@ Site settings (`site_config.json`, written by the deployment profile), never in 
 |---|---|---|---|
 | (whole block) | absent: no page; the calls answer `not_available` | `enabled: false` turns it off | operator |
 | `url` | none (required) | https on any name; http only on a private or tailnet address | operator |
+| `phone_token` | absent: phones never join; taken out of a working setting, no phone node is removed either | the key service's second token (32+ characters, never the same as `token`), for phones' join keys only (P241; SOP `thin-client-approval.md` C1) | operator |
 | `token` | none (required) | 32 to 200 characters of `A-Z a-z 0-9 . _ ~ -` (secret; never shown, logged or returned) | operator |
 | `thinclient_waiting_minutes` (Phone App Settings) | 30 | 5 to 120 | admin |
 

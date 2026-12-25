@@ -71,6 +71,8 @@ the sign-in service (authentik) client for the optional sign-in section.
 | `server_url`, `base_domain` | config | from the profile | an HTTPS address; a name different from the server's |
 | `prefixes.v4` | config | `100.100.0.0/16` | a range inside 100.64.0.0/10 that the company's existing private network does not use |
 | `node.ephemeral.inactivity_timeout` | config | 30m | a removed phone's node is deleted after this idle time |
+| `relay` | profile (`render.py`) | absent: the public relay list | `true`: the own relay on Headscale's https name (`/derp`), STUN on UDP 3478 (`compose.relay.yml`, `HEADSCALE_STUN_BIND`), and no public relay list (P241 3b) |
+| `ephemeral_idle` | profile (`render.py`) | absent: the template's 30m | 1 to 999 with `m` or `h`, for example `10h` (P241 3d); without `relay` and `ephemeral_idle` the rendered config is byte for byte as before |
 | `HEADSCALE_THINCLIENT_EXPIRY_DAYS` | `/etc/headscale-thinclient.env`, read by `expire_thinclients.py` | 30 | 1 to 365 days; a thin-client node must join again with a fresh single-use key after this (owner, 7 December 2026) |
 | `HEADSCALE_DUPLICATE_MINUTES` | `/etc/headscale-thinclient.env`, read by `duplicate_nodes.py` | 5 | 2 to 60 minutes one node must hold two or more connections before the alert; shorter than 2 would alert on a PC whose network dropped and came back (P227) |
 
@@ -115,7 +117,8 @@ profile's names; the repository's `policy.hujson` names nobody, and lets `group:
 The admin approves a waiting thin client on the ERP's page "Thin clients waiting", after the person at the PC reads
 the code out over the phone (guide `docs/guides/thin-clients.md`, section 4; SOP `docs/sop/thin-client-approval.md`).
 Headscale 0.29.8 has no scoped API keys: every key may do everything. So the ERP gets no key; this service on the
-Headscale host holds one and does two things. Headscale 0.29.8 also cannot list waiting requests, so the list on the
+Headscale host holds one and does only the calls listed below (the thin clients' two, and the phones' calls when
+the phone token is set). Headscale 0.29.8 also cannot list waiting requests, so the list on the
 ERP's page comes from the thin clients themselves (each tells the ERP its code, name and machine key while it waits);
 this service only acts on a code the ERP sends.
 
@@ -135,10 +138,31 @@ this service only acts on a code the ERP sends.
   policy gives no rights: it reaches nothing until an administrator tags or deletes it.
 - `POST /reject` with exactly `{"code"}`: `POST /api/v1/auth/reject`, so the waiting request is turned down; it
   registers nothing. A code Headscale no longer has: `unknown_code` (404).
+- **Phones' join keys (P241), only with the credential `erp-phone-token-sha256`** (the drop-in `phones.conf`; without it
+  these four answer 404). They take only the ERP's second token (`phone_token`); `/approve` and `/reject` take only the
+  first, so a leaked token of one kind opens nothing of the other. Bodies up to 16 KB.
+  - `POST /phone-key` with exactly `{"tag": "tag:phone", "seconds": 60..3600, "ephemeral": true}`: a single-use,
+    ephemeral key with `aclTags: ["tag:phone"]` under `PHONE_KEY_USER`, under the day's `PHONE_KEYS_PER_DAY_MAX`;
+    Headscale's answer is checked (id, `createdAt`, tags, single use, ephemeral) or the key is expired. Answers
+    `{"ok", "key", "id", "created"}`; the pending file in the state folder keeps id, `createdAt` and expiry, never the
+    key.
+  - `POST /phone-key-ack` with `{"id"}`: the ERP recorded the key's person. A key not acknowledged after 120 seconds
+    is expired at the next check between requests (about 2 minutes).
+  - `POST /phone-key-expire` with `{"id"}`: only a key this service made; never a thin client's or a hand-made one.
+  - `POST /phone-nodes-remove` with `{"keys": [{"id", "created"}, ...]}` (1 to 200): expires those of these keys that
+    may still be used, then deletes the nodes tagged exactly `tag:phone` that joined with one of these keys, matched on
+    id **and** `createdAt`. Answers `{"ok", "removed", "failed"}` (`failed`: the keys not finished), or
+    `headscale_unreachable` at the first request the control server does not answer, or answers with no list of nodes.
+    The keys not finished stay in the pending file, are never acknowledged again, and are tried at every check between
+    requests until they are done. A key the file does not know is never expired by its id; it counts as not finished until
+    an hour after its `createdAt`, and its nodes are removed until then. While a node tagged exactly `tag:phone` names no
+    readable join key, every key asked for counts as not finished (the journal names the node's number).
+  - More codes: `unknown_key` (404).
 - `GET /healthz`: `{"ok": true}`. Nothing else is served.
 - It answers only addresses in `APPROVAL_ALLOW_FROM` (its own check) and systemd's IP firewall allows only what the
   drop-in `allow.conf` lists (the ERP's addresses, Headscale's address, and, with Docker's published port, the
-  Headscale container's own addresses). One request at a time, a body of at most 1 KB, 10 seconds per request.
+  Headscale container's own addresses). One request at a time, a body of at most 1 KB (16 KB on the phone paths), 10 seconds per
+  request.
 - Its journal names the device number and name for each approval and the code of each refusal, never the code, key
   or token. Install, rotate and remove: the SOP, sections C and D.
 
@@ -153,6 +177,9 @@ this service only acts on a code the ERP sends.
 | `APPROVALS_PER_DAY_MAX` | same | 100 | 1 to 100 (the ERP's own `thinclient_approvals_per_day` is usually lower) |
 | `HEADSCALE_THINCLIENT_EXPIRY_DAYS` | `/etc/headscale-thinclient.env` (shared with the expiry job) | 30 | 1 to 365 |
 | `headscale-api-key`, `erp-token-sha256` | root-only files in `/etc/headscale-thinclient-approval/`, passed with `LoadCredential=` | none | a Headscale API key; the SHA-256 (hex) of the ERP's token |
+| `erp-phone-token-sha256` | root-only file there, passed by the drop-in `headscale-thinclient-approval.service.d/phones.conf` | absent: no phone paths (404) | the SHA-256 (hex) of the ERP's `phone_token`, never the same as `erp-token-sha256` |
+| `PHONE_KEY_USER` | `/etc/headscale-thinclient-approval.env` | `phone-keys` | a Headscale user outside `group:admins`; never `admin`, a person's name (no `@`) or `HEADSCALE_USER` |
+| `PHONE_KEYS_PER_DAY_MAX` | same | 100 | 1 to 1000 (30 proposed on test); its own counter file |
 
 **Tried on the test VM, 13 December 2026** (Headscale `v0.29.8`, Tailscale `v1.104.4` stand-ins in userspace
 containers, the test ERP): the service under the unit, the ERP's backend reaching it and nothing else; the results

@@ -323,13 +323,14 @@ class Redaction(Base):
                'token eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTYifQ.c2lnbmF0dXJlLXZhbHVl\n'
                'open https://erp.example.com/erp-mobile-invite?itoken=zzz\n'
                'callback?code=4/0AbCdEf&state=1\n'
+               'joining with hskey-auth-AbC_12-dEf failed\n'
                'screen team.mark opened\n')
         exits = json.dumps([{'at': iso(), 'reason': 4, 'description': 'died with password=letmein1'}])
         name = self.send(log=log, exits=exits)['name']
         self.as_reader()
         read = web('report_log')(name)
         for secret in ('abc123secret', 'abcdefghijklmnop', 'system_user=yes', 'hunter22', 'eyJhbGciOiJIUzI1NiJ9',
-                       'itoken=zzz', '4/0AbCdEf'):
+                       'itoken=zzz', '4/0AbCdEf', 'hskey-', 'AbC_12-dEf'):
             self.assertNotIn(secret, read['log'])
         self.assertIn('screen team.mark opened', read['log'])
         self.assertNotIn('letmein1', read['exits'][0]['description'])

@@ -81,9 +81,9 @@ def devices():
     rows = rules.devices(nodes)
     # P241: a phone node names the person its join key was made for (empty for any other device).
     from erpnext_drive_integrations.private_network import phone
-    who = phone.people([row['key_id'] for row in rows if rules.PHONE_TAG in row['tags']])
+    who = phone.people([(row['key_id'], row['key_created']) for row in rows if rules.PHONE_TAG in row['tags']])
     for row in rows:
-        row['person'] = who.get(row['key_id'], '') if rules.PHONE_TAG in row['tags'] else ''
+        row['person'] = who.get((row['key_id'], row['key_created']), '') if rules.PHONE_TAG in row['tags'] else ''
     return {'devices': rows, 'settings': rules.public(settings)}
 
 

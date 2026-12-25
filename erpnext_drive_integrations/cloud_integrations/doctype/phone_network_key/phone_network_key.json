@@ -1,0 +1,99 @@
+{
+  "doctype": "DocType",
+  "name": "Phone Network Key",
+  "module": "Cloud Integrations",
+  "engine": "InnoDB",
+  "description": "Which person each phone's one-time join key for the private network was made for (P241). Only the server writes here: when a key is made, and while the phone's removal is not finished. The key itself is never kept. A record's name is the key's number and the time it was made, because a rebuilt control server starts its numbers again. The log clean-up does not delete these records.",
+  "field_order": [
+    "key_id",
+    "user",
+    "made_at",
+    "control_server",
+    "phone_key",
+    "removal",
+    "removal_since"
+  ],
+  "fields": [
+    {
+      "fieldname": "key_id",
+      "label": "Key ID",
+      "fieldtype": "Data",
+      "length": 12,
+      "reqd": 1,
+      "read_only": 1,
+      "search_index": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "user",
+      "label": "Person",
+      "fieldtype": "Link",
+      "options": "User",
+      "reqd": 1,
+      "read_only": 1,
+      "search_index": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "made_at",
+      "label": "Made at",
+      "fieldtype": "Data",
+      "length": 20,
+      "reqd": 1,
+      "read_only": 1,
+      "in_list_view": 1,
+      "description": "When the control server made the key (UTC, not local time)."
+    },
+    {
+      "fieldname": "control_server",
+      "label": "Control server",
+      "fieldtype": "Data",
+      "length": 140,
+      "read_only": 1
+    },
+    {
+      "fieldname": "phone_key",
+      "label": "Phone key mark",
+      "fieldtype": "Data",
+      "length": 64,
+      "read_only": 1,
+      "description": "Which phone the key was made for: a mark made from that phone's own key, not the key itself."
+    },
+    {
+      "fieldname": "removal",
+      "label": "Removal waiting (why)",
+      "fieldtype": "Data",
+      "length": 140,
+      "read_only": 1,
+      "search_index": 1,
+      "in_list_view": 1,
+      "in_standard_filter": 1,
+      "description": "Filled in while the server cannot confirm yet that a phone with this key is off the private network. It tries again every 5 minutes; empty when done."
+    },
+    {
+      "fieldname": "removal_since",
+      "label": "Removal waiting since",
+      "fieldtype": "Datetime",
+      "read_only": 1
+    }
+  ],
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1,
+      "write": 0,
+      "create": 0,
+      "delete": 0,
+      "report": 1
+    }
+  ],
+  "autoname": "Prompt",
+  "in_create": 1,
+  "sort_field": "creation",
+  "sort_order": "DESC",
+  "creation": "2026-12-21 18:00:00.000000",
+  "modified": "2026-12-23 16:00:00.000000",
+  "modified_by": "Administrator",
+  "owner": "Administrator",
+  "states": []
+}

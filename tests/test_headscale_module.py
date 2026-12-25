@@ -95,6 +95,33 @@ class RenderTest(unittest.TestCase):
         self.assertNotRegex(text, r"(?m)^oidc:")
         self.assertIn("no sign-in", text)
 
+    def test_without_relay_and_idle_the_config_is_byte_for_byte_as_before(self):
+        # Review 7912164769: production's rendered config must not change. These are the renderings of main 6e7fe5b7
+        # (before relay and ephemeral_idle); change them only with a deliberate change of the template.
+        import hashlib
+        for profile, digest in ((PROFILE, "d64f5ca49bdced5821b4a569fb12d88a91447e0ce24e013b386413911b1b2b18"),
+                                ({k: v for k, v in PROFILE.items() if k != "oidc"},
+                                 "829516ef28ab8f2b51c38b6ebae3dda3025b1e4c488a877fb69850ff25f02b92")):
+            text = render.render_config(dict(profile, relay=False)).replace("\r\n", "\n")
+            self.assertEqual(hashlib.sha256(text.encode()).hexdigest(), digest)
+
+    def test_own_relay_and_the_phones_idle_time_from_the_profile(self):
+        text = render.render_config(dict(PROFILE, relay=True, ephemeral_idle="10h"))
+        config = yaml.safe_load(text)
+        self.assertTrue(config["derp"]["server"]["enabled"])
+        self.assertIs(config["derp"]["server"]["verify_clients"], True, "only this server's own nodes")
+        self.assertEqual(config["derp"]["server"]["stun_listen_addr"], "0.0.0.0:3478")
+        self.assertEqual(config["derp"]["urls"], [], "no public relay list")
+        self.assertEqual(config["node"]["ephemeral"]["inactivity_timeout"], "10h")
+        self.assertNotIn("controlplane.tailscale.com", text)
+        for bad in ({"relay": "yes"}, {"ephemeral_idle": "10d"}, {"ephemeral_idle": "0h"}, {"ephemeral_idle": 10}):
+            with self.assertRaises(render.ProfileError, msg=bad):
+                render.render_config(dict(PROFILE, **bad))
+        relay = (MODULE / "compose.relay.yml").read_text(encoding="utf-8")
+        self.assertIn('"${HEADSCALE_STUN_BIND:?', relay)
+        self.assertIn(":3478:3478/udp", relay)
+        self.assertNotIn("0.0.0.0:", relay)
+
     def test_policy_names_the_admins_from_the_profile_and_lets_them_reach_every_node(self):
         policy = _policy(render.render_policy(PROFILE))
         self.assertEqual(policy["groups"]["group:admins"], ["admin@", "admin-person@example.com"])

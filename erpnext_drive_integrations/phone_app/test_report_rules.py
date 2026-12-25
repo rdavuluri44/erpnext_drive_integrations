@@ -188,6 +188,8 @@ REMOVED = '[removed]'
 REDACTIONS = (
     # a signed token (JWT): three dot-separated base64url parts, the first a JSON header
     (re.compile(r'eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}'), REMOVED),
+    # a key of the private network's control server (a phone's join key, an API key, a waiting device's code)
+    (re.compile(r'hskey-[a-z]+-\S+'), REMOVED),
     (re.compile(r'(?i)\b(bearer|basic|token)\s+[A-Za-z0-9._~+/=:-]{8,}'), r'\1 ' + REMOVED),
     # a whole header line whose value is a credential
     (re.compile(r'(?im)\b(authorization|proxy-authorization|cookie|set-cookie|x-unformat-send-token|x-frappe-csrf-token)'

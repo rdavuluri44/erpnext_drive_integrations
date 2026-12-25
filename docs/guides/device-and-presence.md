@@ -370,9 +370,17 @@ late save, so a token never outlives the entries it may send.
   sent under the token and again with the session after an unlock, it gets the first answer.
 - *What ends it:* a new token, the app's revoke, the end of the phone app's sign-in it came from (sign-out, the
   sign-in service's logout, the sign-in's maximum age; checked at every use), a disabled user or an Employee no longer
-  Active, a suspended key, every session of the person ended (a suspension, an away-today incident, the admin's
+  Active (next point), a suspended key, every session of the person ended (a suspension, an away-today incident, the admin's
   block), the kill switch, a new phone key (a re-key or replacement; also checked against the key enrolled at issue),
   and its time. Each issue and end is written in the Activity Log (subject `send-token`).
+- *An Employee no longer Active (changed with P241, on every site, whatever the private network's switch says):* saving an
+  Employee that is not Active ends the token of the user it names and, new, of the user this same save takes off it
+  (before, that token stayed). Not of a user who has another, Active Employee: a person hired again keeps sending when HR
+  takes them off the old record. **Still open:** HR takes the user off a record that is still Active and sets it to Left
+  in a later save: neither save ends the token. It then ends when the user is disabled, at the admin's block or with
+  its time. So the User ID stays on the Left record (SOP [leaver offboarding](../sop/leaver-offboarding.md)).
+  **Also open:** the issue of a token does not look at the Employee record. Until the admin disables the user, a leaver who
+  can still open the app (still in a site's team, or with an HR or admin role) gets a new token at the next opening.
 - *Why a token of its own:* the full session must stay behind the fingerprint; a token that can only send, cannot
   read, and is tied to the phone's sign-in and key keeps the loss to "entries already made" if the phone is taken.
 

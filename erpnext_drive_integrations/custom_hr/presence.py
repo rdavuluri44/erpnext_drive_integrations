@@ -473,9 +473,11 @@ def require_signed_decision(action, doctype=None, name=None, strict=False):
     signed decisions are on in production only once every decision screen is native). Refusals: `signature_needed`,
     `signature_invalid`, `signature_mismatch`, `signature_expired`, `signature_used`, `key_check_unavailable`.
 
-    `strict` (P241, `pn_join` only): the signature counts once, with no exception for a request whose answer is kept
-    (the private network's join key is never kept for a repeat answer)."""
-    if action not in rules.PHONE_ONLY_ACTIONS or _local(SIGNED_DECISION_LOCAL) or not signed_decisions_on():
+    `strict` (P241, `pn_join` only): the signature is always needed, also while the owner's `decision_signature` is no
+    (that switch waits for the app that signs; the app that joins signs), and it counts once, with no exception for a
+    request whose answer is kept (the private network's join key is never kept for a repeat answer)."""
+    if action not in rules.PHONE_ONLY_ACTIONS or _local(SIGNED_DECISION_LOCAL) or \
+            not (strict or signed_decisions_on()):
         return
     from erpnext_drive_integrations.portal import mobile
     device = request_device()

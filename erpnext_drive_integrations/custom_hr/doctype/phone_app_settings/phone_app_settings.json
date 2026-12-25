@@ -95,6 +95,8 @@
   "private_network_roles",
   "private_network_key_minutes",
   "private_network_joins_per_day",
+  "private_network_fallback",
+  "private_network_pins",
   "section_thinclients",
   "thinclient_waiting_minutes",
   "section_fence",
@@ -753,14 +755,14 @@
    "fieldtype": "Select",
    "options": "yes\nno",
    "default": "no",
-   "description": "Default no; allowed yes or no. Yes: the app on the key phone asks for a join key (pn_join) and sends its own requests through the private network; also needs the phones' values in the site config. No: exactly as before. Security setting (owner only).",
+   "description": "Default no; allowed yes or no. Yes: the app on the key phone joins the company's private network and sends its own requests through it. This works only with the certificate pins below, and only when the operator has set up the key service for phones and the phones' addresses on the server. No: exactly as before. Security setting (owner only).",
    "permlevel": 1
   },
   {
    "fieldname": "private_network_roles",
    "label": "Roles whose key phones may join the private network",
    "fieldtype": "Small Text",
-   "description": "Default empty; allowed roles that exist, one per line. Empty: every person with the app on their key phone."
+   "description": "Default empty; allowed roles that exist, one per line. Empty: every person with the app on their key phone and an Active Employee record. HR and the admin need no record."
   },
   {
    "fieldname": "private_network_key_minutes",
@@ -776,6 +778,22 @@
    "fieldtype": "Int",
    "default": "6",
    "description": "Default 6; allowed 1 to 48. A phone asks again only when the control server removed its node; more is refused (too_many_joins)."
+  },
+  {
+   "fieldname": "private_network_fallback",
+   "label": "Use the normal connection while the company network is not joined",
+   "fieldtype": "Select",
+   "options": "yes\nno",
+   "default": "yes",
+   "description": "Default yes; allowed yes or no. Yes: the app works the normal way until this phone has joined. No: the app waits for the company network; unsent work stays on the phone and goes by itself once joined. No needs the certificate pins below first; a phone that may not join still works the normal way. Security setting (owner only).",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "private_network_pins",
+   "label": "Certificate pins of the company network (current and next)",
+   "fieldtype": "Small Text",
+   "description": "Default empty; allowed up to 4 pins of 44 characters. One per line, at most 4. Each is the checked fingerprint of a certificate key, 44 characters. Empty: phones never join. Security setting (owner only).",
+   "permlevel": 1
   },
   {
    "fieldname": "section_thinclients",

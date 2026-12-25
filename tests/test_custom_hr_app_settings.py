@@ -214,6 +214,23 @@ class Ranges(unittest.TestCase):
         self.assertEqual((found['lock_misses'], found['remind_hours']), (5, 4))  # only the owner's numbers
         self.assertEqual(a.held_back(a.resolve({}), None), [])
 
+    def test_a_rule_between_settings_never_looks_like_a_change_around_the_page(self):
+        # Second review of #487, 4: a version saved before the rule (no pins, fallback no), and pins written away.
+        from unittest import mock
+        pin = 'A' * 43 + '='
+        for stored, version, fallback, held, bad in (
+                ({'private_network_fallback': 'no'}, {'private_network_fallback': 'no', 'private_network_pins': []},
+                 'yes', [], ['private_network_fallback']),
+                ({'private_network_fallback': 'no'}, {'private_network_fallback': 'no', 'private_network_pins': [pin]},
+                 'no', ['private_network_pins'], []),
+                ({}, {'private_network_fallback': 'no', 'private_network_pins': []},
+                 'yes', ['private_network_fallback'], ['private_network_fallback'])):
+            with mock.patch.object(a, '_stored', return_value=(stored, None)), \
+                    mock.patch.object(a, 'newest_record', return_value={'app': version}):
+                report = {}
+                self.assertEqual(a.values(report=report)['private_network_fallback'], fallback, version)
+                self.assertEqual((report['held'], report['bad']), (held, bad), version)
+
     def test_a_version_saved_under_older_limits_is_never_held_P311(self):
         # Owner, 21 December 2026: every kind at most 24 hours. A version saved under the old 0-72 keeps no 72 alive.
         from unittest import mock
@@ -562,6 +579,8 @@ class Records(unittest.TestCase):
             default = '\n'.join(setting.default) if isinstance(setting.default, list) else str(setting.default)
             self.assertEqual(field.get('default', ''), default, setting.key)
             self.assertIn(setting.range_text(), field['description'], setting.key)
+            if setting.key.startswith('private_network'):   # the owner agrees to one text, not two
+                self.assertIn(setting.why.lower(), field['description'].lower(), setting.key)
         self.assertEqual(fields['module_rules']['options'], 'Phone App Module Rule')
         self.assertTrue(doc['issingle'] and doc['track_changes'])
         writers = {p['role'] for p in doc['permissions'] if p.get('write')}
@@ -609,6 +628,65 @@ class Records(unittest.TestCase):
             'custom_hr.app_release.page'))
         self.assertTrue(http['middlewares']['cloud-native-app-file']['replacePath']['path'].endswith(
             'custom_hr.app_release.file'))
+
+
+
+class PrivateNetworkPins(unittest.TestCase):
+    """P241 B73 and B74 (#225 Part E, owner 21 December 2026): owner only, sent to the phone, pins checked."""
+
+    def test_fallback_and_pins(self):
+        fallback, pins = a.BY_KEY['private_network_fallback'], a.BY_KEY['private_network_pins']
+        self.assertEqual((fallback.default, fallback.owner_only, fallback.phone), ('yes', True, True))
+        self.assertEqual((pins.default, pins.owner_only, pins.phone), ([], True, True))
+        good = ['A' * 43 + '=', 'b+/' + 'c' * 40 + '=']
+        self.assertEqual(a.check(pins, '\n'.join(good)), good)
+        self.assertIsNone(a.check(pins, ''))
+        for bad in (['A' * 44], ['A' * 42 + '=='], ['A' * 43 + '=', 'x'], ['A' * 42 + c + '=' for c in 'BCDEF']):
+            with self.assertRaises(a.SettingError, msg=bad) as refused:
+                a.check(pins, bad)
+            self.assertEqual(refused.exception.code, 'setting_out_of_range')
+        with self.assertRaises(a.SettingError) as refused:
+            a.check(pins, ['A' * 44])
+        self.assertEqual(str(refused.exception), 'Each pin must be 44 characters, as the operator gave it.')
+        with self.assertRaises(a.SettingError):   # 44 characters, and no 32 bytes end in this one
+            a.check(pins, ['A' * 42 + 'B='])
+
+    def test_bootstrap_asks_whether_this_phone_can_join(self):
+        # Review of #487, 1; the rule itself is tested in tests/test_private_network.py (`open_to`).
+        from unittest import mock
+        import erpnext_drive_integrations.private_network as package
+        asked = []
+        for can in (True, False):
+            phone = types.SimpleNamespace(open_to=lambda user, values: asked.append((user, values)) or can)
+            frappe = types.SimpleNamespace(get_roles=lambda user: ['Employee'])
+            values = a.resolve({'private_network': 'yes'})
+            with mock.patch.dict(sys.modules, {'frappe': frappe, package.__name__ + '.phone': phone}), \
+                    mock.patch.object(package, 'phone', phone, create=True), \
+                    mock.patch.object(a, '_stored', return_value=({}, [])), \
+                    mock.patch.object(a, '_existing_roles', return_value=set()), \
+                    mock.patch.object(a, 'settings_version', return_value=1), \
+                    mock.patch('erpnext_drive_integrations.custom_hr.face_settings.values', return_value=FACE), \
+                    mock.patch.object(a, 'values', return_value=values):
+                self.assertEqual(a.for_phone('worker@example.com')['settings']['private_network'],
+                                 'yes' if can else 'no')
+            self.assertEqual(asked[-1], ('worker@example.com', values))
+
+    def test_no_waiting_for_the_company_network_without_pins(self):
+        pin = 'A' * 43 + '='
+        with self.assertRaises(a.SettingError) as refused:
+            a.resolve({'private_network_fallback': 'no'})
+        self.assertEqual(refused.exception.code, 'pins_missing')
+        # Without pins the server tells the app "no", so nothing waits: the refusal never says it would.
+        self.assertEqual(str(refused.exception), 'Enter the certificate pins of the company network, or set "Use the normal '
+                         'connection while the company network is not joined" to yes. Without pins no phone can join.')
+        self.assertEqual(a.resolve({'private_network_fallback': 'no', 'private_network_pins': pin})
+                         ['private_network_fallback'], 'no')
+        found, bad = a.resolve_leniently({'private_network_fallback': 'no', 'latest_app_version': '1.4.0'})
+        self.assertEqual((found['private_network_fallback'], found['latest_app_version']), ('yes', ''))
+        self.assertEqual(bad, ['latest_app_version', 'private_network_fallback'])
+        found, bad = a.resolve_leniently({'private_network_fallback': 'no', 'latest_app_version': '1.4.0',
+                                          'latest_app_sha256': 'a' * 64})
+        self.assertEqual((found['latest_app_version'], bad), ('1.4.0', ['private_network_fallback']))
 
 
 if __name__ == '__main__':

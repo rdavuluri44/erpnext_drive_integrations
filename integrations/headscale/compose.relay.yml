@@ -1,0 +1,8 @@
+# The own relay's STUN port (P241 3b), only with render.py's profile value `relay: true`:
+#   docker compose -f compose.yml -f compose.relay.yml up -d
+# UDP 3478 on the one address phones reach (the host's public address), never on all interfaces. The relay's /derp
+# path needs nothing here: it is on Headscale's https name, which the proxy route already sends to Headscale.
+services:
+  headscale:
+    ports:
+      - "${HEADSCALE_STUN_BIND:?set HEADSCALE_STUN_BIND to the address phones reach for STUN}:3478:3478/udp"
