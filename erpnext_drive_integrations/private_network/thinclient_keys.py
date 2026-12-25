@@ -68,15 +68,24 @@ def after_approval(entry, result):
                  1 if frappe.cache.get_value(FAILED + entry['renew_key']) else 0)
 
 
-def after_failure(entry):
+def start_message(origin, challenge_id, machine_key, name, key):
+    return '\n'.join(('tc-start-v1', origin, challenge_id, machine_key, name, key)).encode('utf-8')
+
+
+def after_failure(entry, challenge_id, key_signature):
     """`tpm.prove` refused this start: an approval from before counts no more for its key. One given after a failure of this
     same start (a key is one start's) stays: the thin client tries again every few hours and the same failure is no news.
-    Only the very key this request named goes, so a stranger's failed proof ends nobody's."""
-    key = (entry or {}).get('session_key')
-    if not key:
+    A public half is no secret, so only its holder speaks for it: `key_signature` is this key's own over this challenge
+    (used once), and the record must be of the same thin client. Without one (an older image) nothing changes here."""
+    from erpnext_drive_integrations.private_network import client_renewal
+    key, origin = (entry or {}).get('session_key'), client_renewal.site_origin()
+    if not key or not origin or not client_renewal.signed(
+            key, key_signature, start_message(origin, challenge_id, entry['machine_key'], entry['name'], key)):
         return
     if frappe.db.exists(RECORD, key):
         doc = frappe.get_doc(RECORD, key)
+        if (doc.node_name, doc.machine_key) != (entry['name'], entry['machine_key']):
+            return
         if doc.proof == APPROVAL and not doc.after_failure:
             frappe.delete_doc(RECORD, key, ignore_permissions=True, force=True)
     frappe.cache.set_value(FAILED + key, 1, expires_in_sec=86400)
