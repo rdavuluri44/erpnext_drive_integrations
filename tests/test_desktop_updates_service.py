@@ -192,6 +192,14 @@ class AnUpdate(Site):
         self.assertEqual(fake.local.response.get('code'), 'approval_other')
         self.assertIsNone(service.published())
 
+    def test_the_first_phones_made_again(self):
+        self.later(minutes=1)
+        again = self.begin()
+        self.turned_away('release_phones', updates.add_release, build('1.0.0', self.config))
+        self.config = again
+        self.release('1.0.0', again)
+        self.assertEqual(self.out()[0]['version'], '1.0.0')
+
     def test_the_computer_is_refused(self):
         for text, code in (('x', 'release_invalid'), (build('1.0.0', self.config, channel='trial'), 'release_trial'),
                            (build('1.0.0', self.config, product='other'), 'product_invalid'),

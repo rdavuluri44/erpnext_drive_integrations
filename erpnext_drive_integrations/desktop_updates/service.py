@@ -266,8 +266,11 @@ def approve(row, user, note):
 # ---------- the PCs ----------
 
 def _chain(first=False):
+    """The approved lists of phones, oldest first; `first`: with the one that lies in config.json."""
     rows = frappe.get_all(LISTS, filters={'kind': KINDS[rules.PHONES], 'state': APPROVED}, fields=ROW, order_by='serial asc')
-    return [row for row in rows if first or row.approval]
+    # A first list that was made again leads nowhere: only the last one without an approval begins the chain.
+    begin = max((i for i, row in enumerate(rows) if not row.approval), default=0)
+    return rows[begin:] if first else [row for row in rows[begin:] if row.approval]
 
 
 def published():

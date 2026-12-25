@@ -113,8 +113,7 @@ puts the window away. `paused` comes before `too-old` when both hold. When eithe
 ## 5. App and updater
 
 - Settings: `config.json` beside the program, written when the package is built for a deployment: server address, own
-  sites, control server, product name, `publisher`, `update_url`, `update_key` (public half), optional `update_channel`
-  and `update_key_spare`. `sign_in_site` (`https://name`, one of `hosts`): only over it do the no-Bluetooth and
+  sites, control server, product name, `publisher`, `update_url`, `trusted_phones` (section 11), optional `update_channel`. `sign_in_site` (`https://name`, one of `hosts`): only over it do the no-Bluetooth and
   sign-in-failed pages appear. The repository holds only `config.example.json`.
 - The updater writes `update-ready.json` (`{"version"}`) when a checked update is ready; the app reads it at start and
   every 15 minutes. `update.exe apply` ends the app, switches and starts it again. `update.exe check` looks for one.
@@ -127,7 +126,7 @@ puts the window away. `paused` comes before `too-old` when both hold. When eithe
   version did not come up here), `not_checked`, or a code of `update/README.md`.
 - `chromium_min` in `app/cef.lock.json`: a release with an older engine is refused. A trial build (`-Trial`) has its own
   channel `trial` and file names, and never mixes with the release.
-- A pause comes from the signed update list: `paused` (`true`) pauses every version, `paused_below` (a version) every version older
+- A pause comes from the approved update list: `paused` (`true`) pauses every version, `paused_below` (a version) every version older
   than that one, and stays in every later list. While the running version is paused, the updater keeps `paused.json` at the top;
   only its presence counts. It goes when a good version starts, and is back before an older one starts. Only a newer good list
   changes a pause. The app reads the file at start, every 15 minutes and after every check, and shows `paused` instead of the Desk
@@ -227,16 +226,23 @@ Where it differs from the sections above, this part counts. The owner of a part 
 
 ## 11. An update is approved on a phone; no key of ours elsewhere
 
-- The update list's first line becomes `wc-update-v2`, then the approval (JSON on one line), then the list's exact bytes. The Ed25519 keys and
-  `pack keygen` go. The approval holds what the phone sent: the exact request body, the signed document and its signature.
+- The published file: the line `wc-update-v2`, then `{"chain":[{"list","approval"}…],"approval":{"body","signed","signature"}}` on one line, then the
+  list's exact bytes (JSON without spaces, the fields in one order). There is no Ed25519 key and no `pack keygen`. The approval holds what the phone
+  sent: the exact request body (base64), the signed document and its signature (base64url; DER, or r and s side by side).
 - What a phone signs today (`custom_hr.presence_rules`): ECDSA P-256 with SHA-256 over `unformat-decision-v1\n` and a JSON document with `user`,
-  `method`, `request_id`, `body_sha256`, `signed_at`, `clock_offset_s`. The updater checks the signature, that `method` is the approving call and
-  nothing else, that `body_sha256` is the body's, and that the body's value names this list's version **and** its SHA-256.
-- The phones that count are a list too (`trusted phones`: public key and key id, a serial). The first list is in `config.json` when the package is
-  made; every later one is approved by a phone that counts already, and travels with the update list as a chain the updater checks from the last it knows.
-- No list, an old serial, a broken chain or an unknown phone: nothing changes on the PC, with a code of `update/README.md`.
-- ERP: `desktop_updates` (new module): a list waits, an administrator starts the approval on the computer (P364's way) and confirms on their key phone; the
-  file is published only after it. A trial channel stays apart, with a throw-away key made in the test run.
+  `method`, `request_id`, `body_sha256`, `signed_at`, `clock_offset_s`. `method` is `…custom_hr.api.admin_setting_set`; the body's `page` is
+  `desktop_updates`, its `key` `release` or `phones`, and it has a `computer_request` (P364). Its `value` is the text the phone showed. The updater makes the
+  same text from the list (`Shown`; `rules.shown_release`): product and version, `Code`, `Channel`, `Pause`, any last day, and `List` with the SHA-256 of
+  the list. It takes the list only when the two are equal.
+- `Code`: the first 80 bits of the package's SHA-256, four groups of four letters. The build prints it too.
+- The phones that count: `{"v":1,"product","channel","serial","prev","phones":[public keys]}`. The first list is `trusted_phones` in `config.json`; every
+  later one names the one before it (`prev`, its SHA-256), is approved by a phone of that one, and travels in `chain`. The updater keeps the newest in
+  `phones.json`, also when the update list with it is refused.
+- An approval counts for 60 days. No list, an old serial, a broken chain or an unknown phone: nothing changes on the PC, with a code of `update/README.md`.
+- ERP: `desktop_updates`: a build's `release-<version>.json` is added, an administrator whose phone counts starts the approval on the computer (P364's way)
+  and confirms on their key phone; only then `desktop_updates.api.published` gives the file. Trial builds have their own channel and a throw-away test phone
+  (`update/cmd/testphone`).
+- The node's `GET /updates/status` answers `{"machine_key","version","last_good","reason"}`; the Desk gives it to `desktop_updates.api.pc_told` once an hour.
 
 ## 12. The approval's key in the TPM
 
