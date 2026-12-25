@@ -952,6 +952,7 @@ list.
 | `chat_archive_hours` | 72 | 1 to 720 | Hours before a quiet room is archived in the app. |
 | `chat_keep_days` | 7 | 1 to 30 | Days of chat kept on the phone. |
 | `chat_make_task` | managers | nobody, managers | Who may make a task from a message. |
+| `chat_calls_outside` | no | yes or no | Calls with people on other Matrix servers: Yes opens the call server to the internet. Changing it changes nothing by itself: the operator deploys it on the chat server ([calls in chat](../../docs/sop/chat-calls.md)). |
 | `mail_save_attachments` | no | yes or no | Attachments may be saved to the phone: a display choice the app applies; no server of ours enforces it. |
 | `mail_company_domains` |  | domain names | The company's mail domains: one per line; left out when empty, so the app uses its own default. |
 | `auto_check_out_hours` | 12 | 1 to 24 | Hours after a check-in before the automatic check-out: the server checks out at this time; fixed for each entry at its check-in. |

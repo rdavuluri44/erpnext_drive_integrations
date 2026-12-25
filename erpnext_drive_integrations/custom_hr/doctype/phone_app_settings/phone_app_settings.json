@@ -39,6 +39,7 @@
   "chat_archive_hours",
   "chat_keep_days",
   "chat_make_task",
+  "chat_calls_outside",
   "section_7",
   "mail_save_attachments",
   "mail_company_domains",
@@ -359,6 +360,14 @@
    "options": "nobody\nmanagers",
    "default": "managers",
    "description": "Default managers; allowed nobody, managers."
+  },
+  {
+   "fieldname": "chat_calls_outside",
+   "label": "Calls with people on other Matrix servers",
+   "fieldtype": "Select",
+   "options": "yes\nno",
+   "default": "no",
+   "description": "Yes opens the call server to the internet. Default no; allowed yes or no."
   },
   {
    "fieldname": "section_7",
@@ -799,7 +808,7 @@
    "options": "yes\nno",
    "default": "yes",
    "permlevel": 1,
-   "description": "Default yes; allowed yes or no. After an update, a reinstall, an expired or moved stick or a Secure Boot update, when the TPM proof and the start log pass; no: every one waits for the admin, with the TPM's code (P366). The owner."
+   "description": "Default yes; allowed yes or no. After an update, a reinstall, an expired or moved stick or a Secure Boot update, when the TPM proof and the start log pass; no: every one waits for the admin, with the TPM's code. The owner."
   },
   {
    "fieldname": "thinclient_tpm_renew",
@@ -808,7 +817,7 @@
    "options": "yes\nno",
    "default": "yes",
    "permlevel": 1,
-   "description": "Default yes; allowed yes or no. So the person always meets the sign-in screen; no: the key runs out after its days and the admin approves again, or the TPM does (P366). The owner."
+   "description": "Default yes; allowed yes or no. So the person always meets the sign-in screen; no: the key runs out after its days and the admin approves again, or the TPM does. The owner."
   },
   {
    "fieldname": "section_fence",

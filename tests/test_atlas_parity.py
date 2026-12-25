@@ -29,7 +29,7 @@ ADDRESSES = {'DrawnFence.kt', 'HttpTransport.kt', 'KeyFlow.kt', 'PrivateLink.kt'
 HOLE = '\0'  # stands for `$x` or `${...}` in the text of a string
 STOP = re.compile(r'"""|"|//|/\*|\{|\}|\'(?:\\u\w{4}|\\.|[^\'\\\n])\'')
 # The two places where a wrapper of frappe.whitelist is made, and the one where functions are made from a table.
-WRAPPERS = {'custom_hr/presence.py', 'private_network/waiting.py'}
+WRAPPERS = {'custom_hr/presence.py', 'private_network/tpm.py', 'private_network/waiting.py'}
 TABLE = 'notifications/entry_points.py'
 
 
