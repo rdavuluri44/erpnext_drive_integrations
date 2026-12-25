@@ -68,7 +68,7 @@ password, a key, a person or a page's text.
 
 ## How it works
 
-- **Window** (`src/app.cc`). Full screen on the monitor with the pointer; a strip with Close only. Close and Alt+F4 put it
+- **Window** (`src/app.cc`). Full screen on the monitor with the pointer; a strip with Close only. Close puts it
   away: minimised, with an icon beside the clock (Open, Quit). The taskbar, the icon, a notification or a second start
   bring it back. It ends by Quit, by an update or with Windows.
 - **Keys** (`Route` in `src/core/core.cc`). The window sees a key only when Windows gives it to our window. There is no
@@ -76,13 +76,37 @@ password, a key, a person or a page's text.
 
   | Key | Goes to |
   |:--|:--|
-  | Ctrl+Tab, Ctrl+PageDown, Ctrl+PageUp | the Desk's page, whichever frame has the keyboard |
-  | Alt+Home | the Desk's Home button; from another page, the Desk's address |
-  | Alt+F4 | puts the window away; in a window a page opened, closes that one |
-  | Alt+PageDown, Alt+PageUp | the page (the editor's sheets), untouched |
-  | Ctrl+N, T, W, S, Ctrl+Shift+Tab, F11, F12 and the browser's other commands | the page only |
-  | Copy, paste, print, find, zoom, reload | the page, then the engine |
+  | Ctrl and the key above Tab, with Shift too (by its scan code 0x29, whatever is printed on it) | the Desk, event `key`: `app-next`, `app-previous` |
+  | Ctrl+Tab, Ctrl+Shift+Tab | the Desk: `tab-next`, `tab-previous` |
+  | Alt+Space | the Desk: `commands`; Windows' menu of the window never opens |
+  | Alt+Home | the Desk: `home`; from another page, the Desk's address is loaded |
+  | Alt+F4, F5, Ctrl+R, Ctrl+F5, Shift+F5, Ctrl+Shift+R, Ctrl+N, a keyboard's own reload key | nobody, in every frame and in the print window; the menu of the right mouse button has no Reload |
+  | Ctrl+PageDown, Ctrl+PageUp, Alt+PageDown, Alt+PageUp | the page that has the keyboard (the editor's sheets) |
+  | Ctrl+T, W, S, Ctrl+Shift+N, F11, F12 and the browser's other commands | the page only |
+  | Copy, paste, print, find, zoom | the page, then the engine |
 
+  The first five rows are taken from the messages of our own page areas' windows (`App::TookKey`), before the engine: its print
+  window and its picker lie in the same window and tell us nothing of their keys. Alt+Space would press the button that has the focus there.
+  A key of the Desk's reaches no page as a key, so the Desk never gets it twice. Held down, app and tab keys go on; `commands`
+  and `home` come once. While one of our own pages or the print window is in front they do nothing.
+- **One window** (`App::NewWindow`, `App::LinkTaken`, `LinkOf`). No page gets a window, a small video window neither. Where a new
+  window's address goes, and a link that a person clicks and that would take the Desk's place or lead an app's frame to another of our sites:
+
+  | Address | Goes to |
+  |:--|:--|
+  | `/desk/...` or `/insights...` on the Desk's own origin (the rule of `#open:`; `/app/...` counts as `/desk/...`; also inside `?open=` and `#open:` of the Desk's page) | event `open-link` `{path}` |
+  | another of `sites` | event `open-link` `{site, path}`, `site` its origin (`https://files.example.com`) |
+  | the Desk's page itself | nowhere: it is there |
+  | anything else on the Desk's origin, and `blob:` | Downloads when a file comes; a page is dropped and logged |
+  | another website | the person's own browser, only by their own click |
+  | none (`window.open()`) | refused, but see below |
+
+  The Desk's page is never loaded again for a link, so unsaved work stays. Left alone: the steps of signing in and out
+  (`LeavesDesk`), forms, a reload the Desk asks for itself. While nobody is signed in a new window's address loads in the window.
+- **Printing from "a new window"** (`kWindowScript` in `src/bridge.cc`). The business system writes a report into an empty new
+  window, or opens `/printview`. In frames of the Desk's own origin that window is a frame nobody sees, and the engine's print
+  window opens with what is in it. For everything else `window.open` gives such a page a stand-in, so it does not ask for pop-ups.
+- **Lock** (`desktopClient.lock()`): `LockWorkStation`; `{ok}` says whether Windows took it. `desktopClient.can` is `["lock","keys-1225"]`.
 - **Own sites** (`Decide`). Only `desk` and `sites` load, in the page, a frame or a new window. Another web address opens
   in the person's own browser when they clicked it themselves; everything else is blocked and logged. Chromium counts a
   script's step up to 5 seconds after a click or key as the person's, and shows no more than that. So one click or key
@@ -114,23 +138,27 @@ password, a key, a person or a page's text.
   Windows can still warn; without the mark it shows the folder instead.
 - **Sign-in failed** (`SignInFailed`): `sign_in_site` or the Desk's `/login` answers with 400 to 499, or sends the person back with `error=`.
 - **Calls** (`kCallScript` in `src/bridge.cc`, `App::GiveCalls`). In every frame whose real origin is `chat_site`, before any
-  script of the page, `RTCPeerConnection` (made new, and `setConfiguration`) gets the node's relay first; the page's own
-  servers stay. The browser process gives port and password only to a frame that shows `chat_site` at that moment, and
+  script of the page, `RTCPeerConnection` (made new, and `setConfiguration`) gets the node's relay and nothing else: calls go over the
+  private network only, so the page's own servers are left out, and without a node there is none. The browser process gives port and password only to a frame that shows `chat_site` at that moment, and
   the page's process only to a page with that origin. After a restart of the node, new and open connections get its new way.
   A call that was running then stands still until its page restarts the connection (ICE restart; LiveKit does it by
   itself) or makes a new one. Element Call is a frame of Chat's own origin inside Element Web, so it is covered; workers have no `RTCPeerConnection`.
 - **A sign-out ends Chat** (`App::EndChats`): whether the Desk says so or the window leaves the Desk (session over, sign-in
-  elsewhere, the sign-in service). Every window a page opened is closed without asking, whatever its address says, and for 5
-  seconds none can be opened, longer while the app still waits for Chat to go. Chat's frame in the Desk is emptied; if it is still there after 2 seconds, the Desk loads again.
+  elsewhere, the sign-in service). Chat's frame in the Desk is emptied; if it is still there after 2 seconds, the Desk loads again.
+  For 5 seconds, longer while the app still waits for Chat to go, no link opens and no page may ask to stay.
+- **Our own window is not in the picker for screens** (`WM_GETTEXTLENGTH` in `App::OnMain`). The picker photographs each window on a
+  thread of its own. For a window of ours that is not Chromium's, Windows sends that request to our window's thread, and at
+  "Share" that thread waits for the picker's thread to end: both waited for ever, once in 10 to 24 quick picks in the test. The picker leaves
+  windows without a title out, so ours has none when it asks. Whoever wants to share the Desk shares the whole screen.
 - **Page processes** (`isolate-origins`): the Desk and `chat_site` each have their own, apart from the other sites.
 - **Camera, microphone, screen** (`MayCapture`). Decided by the origin of the frame that asks, whatever page is around it:
   `chat_site` gets camera and microphone without a question; for the screen Chrome's own picker comes each time. Every
   other site, the Desk too, is refused. In the Desk, Chat's frame does not get the *names* of the devices: Chromium looks
   that up under the page around a frame, and the Desk stays blocked there.
 - **Paused** (`paused.json` beside `versions`, written by the updater) and **too old**: our page instead of the Desk; the Desk
-  is emptied without asking it and the windows it opened are closed. Read at the start, every 15 minutes and after each
+  is emptied without asking it. Read at the start, every 15 minutes and after each
   look for an update. Over, the Desk comes back by itself. Close on the page "paused" puts the window away.
-  A pause that comes while a page has unsaved work asks the question about it first; after "Keep working" the pause comes when
+  A pause that comes while a page has unsaved work asks about it first, with the time it comes and the apps' names; after "Keep working" the pause comes when
   the work is saved, and the question again every 15 minutes. **It waits 30 minutes at most** (`PauseWait`, a constant), counted
   from the first look that asked for it while work was open; sleep counts, the PC's clock does not matter, and only a pause that
   was lifted and set again starts anew. Then it comes, and what is not saved is lost. After a restart it comes at once. It
@@ -154,7 +182,7 @@ password, a key, a person or a page's text.
 - When an area inside our window closes, the engine sends "close" to the outermost window. So strips are hidden, not closed.
 - A new area takes the keyboard, even in a minimised window, unless it is made with `WS_EX_NOACTIVATE`.
 - For a print the engine makes a second copy of the page, scripts and bridge included. Forgetting the first cuts it off.
-- After a key we took, the engine keeps the releases to itself: the end of Ctrl+Tab comes from the window's own key state.
+- After a key we took, the engine keeps the releases to itself.
 - The print window's picture is a frame at `chrome://print/`; a rule about frames must let it through.
 - Without `disable-chrome-login-prompt` the proxy's question becomes a password box of Chrome's.
 - Chrome keeps some keys for itself. `OnPreKeyEvent` sees them first; the page gets them through the engine's own
@@ -164,7 +192,7 @@ password, a key, a person or a page's text.
 
 - **Unit tests** (`tests/unit`): every rule in `src/core`, and the file mark. `build.ps1` runs them.
 - **End to end** (`tests/e2e/check.py`): the real window, keys and mouse against TLS sites, a proxy and a stand-in node on
-  the same machine, in seven parts that run side by side. For the build machine only: it trusts a test certificate and uses
+  the same machine, in nine parts that run side by side. For the build machine only: it trusts a test certificate and uses
   the mouse. It leaves pictures. Its part `calls` runs a second build of our code, `wc-fake-media.dll`, with Chromium's made-up
   camera and microphone and, for the part `wait`, a shorter wait before a pause; `build.ps1` and the checks refuse a `wc.dll` that has this switch.
   Its part `node` uses the real `wc-node.exe` on Tailscale's test network, all on this computer (`tests/e2e/network`): the sites,

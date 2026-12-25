@@ -58,8 +58,6 @@ class App {
   void PageProcessEnded(View& view);
   void Started(View& view);   // another page took the place of the one before
   void Said(View& view, const std::string& name, const std::string& args);
-  // One of the Desk's keys.
-  void DeskKey(const Key& key);
   // Where a view may go. Opens the person's own browser when that is the answer. True: the view may load it.
   bool MayGo(const Move& move, const char* what);
   void Act() { outside_.Act(); }     // a click or a key in a page
@@ -67,7 +65,7 @@ class App {
   // running Desk, to the person's own browser, or to Downloads. `frame`: the page that asked.
   void NewWindow(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, const std::string& address, bool click);
   // Whether a page's step by the person's click is a link of that kind; it is dealt with then.
-  bool LinkTaken(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, const std::string& address);
+  bool LinkTaken(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, const std::string& address, const std::string& source);
   // A download that NewWindow began, by its address; asked once.
   bool WasNewWindow(const std::string& address) { return new_windows_.erase(address) > 0; }
   bool MayTakeKeyboard(View& view, bool by_itself);
@@ -93,8 +91,9 @@ class App {
   static LRESULT CALLBACK MainProc(HWND, UINT, WPARAM, LPARAM);
   static LRESULT CALLBACK ViewProc(HWND, UINT, WPARAM, LPARAM);
   static LRESULT CALLBACK OtherProc(HWND, UINT, WPARAM, LPARAM, UINT_PTR, DWORD_PTR);
-  // A key that Windows gives to a window and not to a page: the same rules. `desk`: the Desk may have it.
-  bool TookKey(UINT message, WPARAM w, LPARAM l, bool desk);
+  // The keys that no page gets, before the engine sees them: its print window and its picker have no other place for that.
+  // `ours`: one of our page areas, so the Desk may have its keys.
+  bool TookKey(HWND window, UINT message, WPARAM w, LPARAM l, bool ours);
   LRESULT OnMain(UINT message, WPARAM w, LPARAM l);
   void MakeWindow(bool put_away);
   void FitMonitor(HMONITOR monitor);
@@ -115,6 +114,7 @@ class App {
   std::string PageNow(Json& state);
   void ShowPage(std::shared_ptr<View>& slot, View::Role role, const std::string& page, const Json& state, bool above = false);
   void HidePage(std::shared_ptr<View>& slot);
+  void DeskKey(const Key& key);
   bool DeskInFront() const;
   bool DeskRuns() const;      // the person is signed in and at work in it
   bool InFront() const;
@@ -192,6 +192,7 @@ class App {
   time_t pause_at_ = 0;                               // when it comes all the same
   bool asking_ = false, then_update_ = false, ending_ = false;
   uint64_t end_by_ = 0;
+  WPARAM taken_ = 0;      // the key of ours that is down
   std::set<std::wstring> given_;
   // The strip about the last download: how long it still stays, what became of it, and the file while it can be opened.
   int note_left_ = 0;

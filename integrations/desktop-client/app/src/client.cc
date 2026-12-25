@@ -76,7 +76,7 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefRequestHan
     if (view_->role != View::kDesk) return address != "about:blank" && !(frame->IsMain() && address.starts_with(std::string(kPagesOrigin) + "/"));
     int how = request->GetTransitionType();
     bool step = (how & TT_SOURCE_MASK) == TT_RELOAD || (how & TT_FORWARD_BACK_FLAG);      // the page again, or back to one
-    if (gesture && !redirect && !step && request->GetMethod() == "GET" && App::Get()->LinkTaken(browser, frame, address)) return true;
+    if (gesture && !redirect && !step && request->GetMethod() == "GET" && App::Get()->LinkTaken(browser, frame, address, request->GetReferrerURL().ToString())) return true;
     return !App::Get()->MayGo({address, !frame->IsMain(), gesture, redirect}, frame->IsMain() ? "page" : "frame");
   }
   bool OnOpenURLFromTab(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, const CefString& url, cef_window_open_disposition_t, bool gesture) override {
@@ -123,36 +123,27 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefRequestHan
 
   // ---- keys ----
 
+  // The Desk's keys and those that do nothing never come this far (App::TookKey).
   bool OnPreKeyEvent(CefRefPtr<CefBrowser> browser, const CefKeyEvent& e, CefEventHandle message, bool*) override {
     bool held = message && (message->lParam & (1 << 30));
     if (e.type == KEYEVENT_RAWKEYDOWN && !held && view_->role == View::kDesk) App::Get()->Act();
     if (e.type == KEYEVENT_CHAR) return taken_ != 0;
-    Key key{e.windows_key_code, bool(e.modifiers & EVENTFLAG_CONTROL_DOWN), bool(e.modifiers & EVENTFLAG_ALT_DOWN), bool(e.modifiers & EVENTFLAG_SHIFT_DOWN),
-            message ? int(message->lParam >> 16 & 0xFF) : int(MapVirtualKeyW(e.windows_key_code, MAPVK_VK_TO_VSC))};
+    Key key{e.windows_key_code, bool(e.modifiers & EVENTFLAG_CONTROL_DOWN), bool(e.modifiers & EVENTFLAG_ALT_DOWN), bool(e.modifiers & EVENTFLAG_SHIFT_DOWN)};
     if (e.type == KEYEVENT_KEYUP) {
-      if (key.code != taken_) return false;
-      taken_ = 0;
-      return release_;
+      if (key.code == taken_) taken_ = 0;
+      return false;
     }
-    auto action = Route(key);
-    taken_ = action == KeyAction::kDefault ? 0 : key.code;
+    taken_ = Route(key) == KeyAction::kPageOnly ? key.code : 0;
     if (!taken_) return false;
-    release_ = action != KeyAction::kPageOnly;
-    if (action == KeyAction::kDesk) {
-      // Held down it goes on through the apps or tabs; the box and Home come once.
-      auto word = DeskWord(key);
-      if (!held || (word != "commands" && word != "home")) OnWindowThread([key] { if (App::Get()) App::Get()->DeskKey(key); });
-    } else if (action == KeyAction::kPageOnly) {
-      // Given to the page through the engine's own developer interface, inside this program: the engine never acts on it.
-      auto names = NamesOf(key);
-      auto p = CefDictionaryValue::Create();
-      p->SetString("type", "rawKeyDown");
-      p->SetInt("modifiers", (key.alt ? 1 : 0) | (key.ctrl ? 2 : 0) | (key.shift ? 8 : 0));
-      p->SetInt("windowsVirtualKeyCode", key.code);
-      p->SetString("key", names.key);
-      p->SetString("code", names.code);
-      browser->GetHost()->ExecuteDevToolsMethod(0, "Input.dispatchKeyEvent", p);
-    }
+    // Given to the page through the engine's own developer interface, inside this program: the engine never acts on it.
+    auto names = NamesOf(key);
+    auto p = CefDictionaryValue::Create();
+    p->SetString("type", "rawKeyDown");
+    p->SetInt("modifiers", (key.alt ? 1 : 0) | (key.ctrl ? 2 : 0) | (key.shift ? 8 : 0));
+    p->SetInt("windowsVirtualKeyCode", key.code);
+    p->SetString("key", names.key);
+    p->SetString("code", names.code);
+    browser->GetHost()->ExecuteDevToolsMethod(0, "Input.dispatchKeyEvent", p);
     return true;
   }
   bool OnChromeCommand(CefRefPtr<CefBrowser>, int id, cef_window_open_disposition_t) override { return !MayRun(id); }
@@ -249,8 +240,7 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefRequestHan
 
   std::shared_ptr<View> view_;
   std::set<uint32_t> ended_;
-  int taken_ = 0;        // the key we took: its character and, for our own keys, its release are not the page's either
-  bool release_ = false;
+  int taken_ = 0;        // the key we gave the page ourselves: its character is not the page's
   IMPLEMENT_REFCOUNTING(Client);
 };
 

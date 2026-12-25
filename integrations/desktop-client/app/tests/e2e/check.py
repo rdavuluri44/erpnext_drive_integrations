@@ -1,6 +1,6 @@
 """End-to-end checks with the real wc.exe, its window, keys and mouse. For the build machine only: it trusts a test
 certificate, opens windows and uses the mouse.
-   check.py <package folder> <build folder> <empty work folder> [part ...]      parts: window, links, files, calls, paused, fix, wait, node (needs
+   check.py <package folder> <build folder> <empty work folder> [part ...]      parts: window, links, files, calls, shares, paused, fix, wait, node (needs
    wc-node.exe and network.exe in the build folder, and a work folder inside the user's local app data); none: all
 Where the package has no pages of ours yet, plain ones with the agreed button texts stand in."""
 import faulthandler
@@ -447,6 +447,43 @@ def files(wc):
     time.sleep(1)
 
 
+def print_closes(wc):
+    """The print window has two ways out, Esc and its own Cancel: Alt+F4 does nothing there. The Desk is then as it was."""
+    top, before = strip(wc), loads()
+    for who in ("desk", "frame"):
+        sites.run(who, "window.work = 'not saved'; 0")
+    find = lambda name: [f for f in win.named(wc.window, name) if f[0] == "Button"]
+    for where, x, y in (("the Desk", 700, 500), ("an app's frame", 220, 350)):
+        for way in ("Esc", "Cancel", "Esc after Alt+F4 and Tab"):
+            name = f"print window from {where}, {way}"
+            win.click(x, top + y)
+            win.press("ctrl+p")
+            if not check(f"{name}: it opens", until(lambda: find("Cancel"), 40)):
+                return
+            time.sleep(2)
+            if way == "Cancel":
+                win.click(*find("Cancel")[-1][1:])
+            else:
+                if way != "Esc":
+                    win.press("alt+f4")
+                    win.press("tab")
+                    time.sleep(0.5)
+                    check(f"{name}: still open before", find("Cancel"))
+                win.press("escape")
+            if not check(f"{name}: it closes", until(lambda: not find("Cancel"), 10)):
+                picture("5-print-stays")
+                return
+            check(f"{name}: nothing loaded again, the work is there, the window too", loads() == before and [sites.run(w, "window.work") for w in ("desk", "frame")] == ["not saved"] * 2
+                  and len(win.windows(wc.process.pid)) == 1 and not wc.away(), (before, loads()))
+            desk("got.length = 0; keys.length = 0; 0")
+            sites.run("frame", "keys.length = 0")
+            for combo in ("ctrl+tab", "alt+space", "ctrl+grave", "f5", "b"):      # without a click first
+                win.press(combo)
+                time.sleep(0.3)
+            page = {"the Desk": "desk", "an app's frame": "frame"}[where]
+            check(f"{name}: the keys work again at once", words() == ["tab-next", "commands", "app-next"] and "b" in sites.run(page, "keys") and loads() == before, (words(), sites.run(page, "keys")))
+
+
 def printing(wc):
     win.click(700, strip(wc) + 500)
     win.press("ctrl+p")
@@ -612,7 +649,7 @@ def bar_above(wc):
     other = until(lambda: [h for h in win.windows(wc.process.pid) if h not in before], 10)
     if not check("the engine's own window for a list comes up while support is viewing", other):
         return
-    win.user32.SetWindowPos(other[0], 0, 0, 0, right, bottom + 300, 0x10)
+    win.user32.SetWindowPos(other[0], 0, 0, 0, right, bottom + 300, 0x410)      # without asking the engine, which would keep it below
     time.sleep(1)
     a, b, c, d = win.rect(other[0])
     check("it covers the place of the bar", a <= left and b <= top and c >= right and d >= bottom, (win.rect(other[0]), win.rect(bar)))
@@ -998,7 +1035,7 @@ def screen(wc, top):
 
 
 def shares(wc):
-    """The window hung once right after "Share" (25 December 2026). Not one of the usual parts: many picks in a row, to find it again."""
+    """The window hung right after "Share": without App::OnMain's answer to WM_GETTEXTLENGTH after 10 to 24 picks in a row."""
     top = strip(wc)
     if not open_chat():
         return
@@ -1008,7 +1045,7 @@ def shares(wc):
     def button(name):
         found = [f for h in [wc.window, *[h for h in win.windows(wc.process.pid) if h != wc.window]] for f in win.named(h, name)]
         return found and found[0][1:]
-    end, turn, good, picker, share = time.monotonic() + 1200, 0, 0, None, None
+    end, turn, good, picker, share = time.monotonic() + 300, 0, 0, None, None
     while time.monotonic() < end:
         turn += 1
         sites.run("call", "window.shared = ''")
@@ -1030,7 +1067,7 @@ def shares(wc):
             picture(f"share-{turn}")
             win.press("escape")
             time.sleep(1)
-    print(f"  {turn} picks, {good} shared")
+    check("many picks in a row, and most of them share the screen", turn > 40 and good > turn * 0.8, (turn, good))
 
 
 # ---- with the real node, on a private network of its own ----
@@ -1337,9 +1374,9 @@ def too_long():
     os._exit(2)
 
 
-PARTS = {"window": (bridge, keys, sites_rule, elsewhere, sign_in_failed, printing, away_and_back, update_ready, outside_link, quit_it),
+PARTS = {"window": (bridge, keys, sites_rule, elsewhere, sign_in_failed, print_closes, printing, away_and_back, update_ready, outside_link, quit_it),
          "links": (one_window,), "files": (files, node_ends, support, lock_windows), "calls": (calls, sign_outs, processes), "shares": (shares,), "paused": (), "fix": (), "wait": (), "node": ()}
-parts = sys.argv[4:] or [p for p in PARTS if p not in ("shares",)]
+parts = sys.argv[4:] or list(PARTS)
 work.mkdir(parents=True, exist_ok=True)
 watch = threading.Timer(1500 * len(parts) if len(parts) < 3 else 2400, too_long)
 watch.daemon = True

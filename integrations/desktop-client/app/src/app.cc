@@ -136,24 +136,31 @@ LRESULT CALLBACK App::MainProc(HWND h, UINT m, WPARAM w, LPARAM l) {
   return g_app->OnMain(m, w, l);
 }
 
-LRESULT CALLBACK App::OtherProc(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR) {
+LRESULT CALLBACK App::OtherProc(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR ours) {
   if (m == WM_NCDESTROY) RemoveWindowSubclass(h, OtherProc, 1);
-  else if (g_app && g_app->TookKey(m, w, l, h == g_app->close_)) return 0;
+  else if (g_app && g_app->TookKey(h, m, w, l, ours)) return 0;
   return DefSubclassProc(h, m, w, l);
 }
 
-bool App::TookKey(UINT m, WPARAM w, LPARAM l, bool desk) {
+bool App::TookKey(HWND window, UINT m, WPARAM w, LPARAM l, bool ours) {
   if (m == WM_SYSCOMMAND) return (w & 0xFFF0) == SC_KEYMENU;      // the window's menu
   if (m == WM_SYSCHAR) return w == VK_SPACE;
+  if ((m == WM_KEYUP || m == WM_SYSKEYUP) && w == taken_) { taken_ = 0; return true; }
   if (m != WM_KEYDOWN && m != WM_SYSKEYDOWN) return false;
   Key key{int(w), GetKeyState(VK_CONTROL) < 0, GetKeyState(VK_MENU) < 0, GetKeyState(VK_SHIFT) < 0, int(l >> 16 & 0xFF)};
   auto action = Route(key);
-  if (action == KeyAction::kDesk && desk && !(l & (1 << 30))) DeskKey(key);
-  return action == KeyAction::kDesk || action == KeyAction::kNothing;
+  if (action != KeyAction::kDesk && action != KeyAction::kNothing) return false;
+  taken_ = w;
+  MSG sign;      // Windows has already put the key's character in line
+  PeekMessageW(&sign, window, WM_CHAR, WM_DEADCHAR, PM_REMOVE);
+  PeekMessageW(&sign, window, WM_SYSCHAR, WM_SYSDEADCHAR, PM_REMOVE);
+  // Held down it goes on through the apps or tabs; the command box and Home come once.
+  if (auto word = DeskWord(key); action == KeyAction::kDesk && ours && (!(l & (1 << 30)) || (word != "commands" && word != "home"))) DeskKey(key);
+  return true;
 }
 
 LRESULT App::OnMain(UINT m, WPARAM w, LPARAM l) {
-  if (TookKey(m, w, l, true)) return 0;
+  if (TookKey(window_, m, w, l, false)) return 0;
   if (m == taskbar_created_ && m) { tray_ = false; Tray(away_); return 0; }
   switch (m) {
     case WM_COMMAND:
@@ -168,7 +175,7 @@ LRESULT App::OnMain(UINT m, WPARAM w, LPARAM l) {
     case WM_DISPLAYCHANGE:
     case WM_DPICHANGED: FitMonitor(MonitorFromWindow(window_, MONITOR_DEFAULTTONEAREST)); Layout(); return 0;
     case WM_ACTIVATE:
-      // The engine's own window (its print view) takes the keyboard: our keys do nothing there.
+      // Another window of the engine's takes the keyboard: our keys do nothing there.
       if (HWND other = reinterpret_cast<HWND>(l); LOWORD(w) == WA_INACTIVE && other && GetWindowThreadProcessId(other, nullptr) == GetCurrentThreadId()) {
         wchar_t kind[20]{};
         GetClassNameW(other, kind, ARRAYSIZE(kind));
@@ -180,9 +187,6 @@ LRESULT App::OnMain(UINT m, WPARAM w, LPARAM l) {
     // out. Ours has to be left out: the picker's second thread takes its picture through this thread, and at "Share" this
     // one waits for that one to end, so both could wait for ever. Everybody else asks from elsewhere and gets the title.
     case WM_GETTEXTLENGTH:
-#ifdef WC_FAKE_MEDIA
-      if (GetEnvironmentVariableW(L"WC_LIST_OWN", nullptr, 0) > 1) break;
-#endif
       if (!InSendMessage()) return 0;
       break;
     case WM_NOTIFY: {
@@ -404,7 +408,9 @@ void App::Browse(View& view, const std::string& address) {
 void App::Created(View& view) {
   RECT r;
   GetClientRect(view.host, &r);
-  SetWindowPos(view.browser->GetHost()->GetWindowHandle(), nullptr, 0, 0, r.right, r.bottom, SWP_NOZORDER | SWP_NOACTIVATE);
+  HWND engine = view.browser->GetHost()->GetWindowHandle();
+  SetWindowPos(engine, nullptr, 0, 0, r.right, r.bottom, SWP_NOZORDER | SWP_NOACTIVATE);
+  SetWindowSubclass(engine, OtherProc, 1, 1);
   if (ending_) { view.browser->GetHost()->CloseBrowser(true); return; }
   if (auto next = std::exchange(view.next, ""); !next.empty()) view.browser->GetMainFrame()->LoadURL(next);
   if (InFront()) Focus();
@@ -759,7 +765,7 @@ void App::NewWindow(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, co
 }
 
 // Not the steps of a sign-in, and not a frame inside an app, which may lead from one of our sites to another by itself.
-bool App::LinkTaken(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, const std::string& address) {
+bool App::LinkTaken(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, const std::string& address, const std::string& source) {
   if (!DeskRuns() || Leaving() || address.starts_with("about:") || address.starts_with("blob:") || Decide(config_, {address, !frame->IsMain(), true, false}) != Go::kLoad ||
       LeavesDesk(config_, address))
     return false;
@@ -769,6 +775,10 @@ bool App::LinkTaken(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, co
     if (!parent || !parent->IsMain() || !from || !to || from->Origin() == to->Origin() || LeavesDesk(config_, frame->GetURL().ToString())) return false;
     auto link = LinkOf(config_, address);
     if (!link || link->path.empty()) return false;
+  } else if (auto link = LinkOf(config_, address); link && link->path.empty()) {
+    // The Desk itself: a link of an app's leads nowhere. When the Desk loads itself again the engine names where it once came
+    // from: nowhere, or the sign-in.
+    if (source.empty() || Decide(config_, {source}) != Go::kLoad || LeavesDesk(config_, source)) return false;
   }
   NewWindow(browser, frame, address, true);
   return true;

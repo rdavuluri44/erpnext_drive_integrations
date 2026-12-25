@@ -31,6 +31,7 @@ if (role === 'desk') {
   take = (name, value) => {
     if (name === 'helper') { helper = value ? freeze(value) : null; value = undefined; }
     if (name === 'update') last.update = value;
+    if (name === 'key' && !document.hasFocus()) return;      // the engine's own print window or picker has the keyboard
     if (name === 'locked') { const done = locks.shift(); if (done) done(freeze(value)); return; }
     if (!fire(name, value) && waits(name)) last[name] = value;
   };
@@ -53,6 +54,12 @@ defineProperty(window, role === 'desk' ? 'desktopClient' : 'wcPage', {value: fre
 say('hello');
 return (name, json) => take(name, parse(json));
 }))js";
+
+// In every frame: one window, so no video in a small window of its own. The engine has no switch for it.
+constexpr char kNoVideoWindow[] = R"js((function() {
+delete HTMLVideoElement.prototype.requestPictureInPicture;
+Object.defineProperty(Document.prototype, 'pictureInPictureEnabled', {value: false, enumerable: true});
+})())js";
 
 // In every frame of the Desk's own origin, before any script of the page. There is one window, so the business system's
 // "new window to print from" is a frame nobody sees, and the engine's print view shows what is in it. What the app opens
@@ -227,6 +234,7 @@ class PageSide : public CefApp, public CefRenderProcessHandler {
   void Windows(CefRefPtr<CefV8Context> context) {
     CefRefPtr<CefV8Value> value;
     CefRefPtr<CefV8Exception> error;
+    context->Eval(kNoVideoWindow, "", 0, value, error);
     if (!context->Eval("self.origin", "", 0, value, error) || !value->IsString() || value->GetStringValue() != desk_) return;
     if (context->Eval(kWindowScript, "", 0, value, error) && value->IsFunction()) value->ExecuteFunction(nullptr, {});
   }

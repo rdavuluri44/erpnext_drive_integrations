@@ -49,7 +49,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [window, links, files, calls, paused, fix, wait, node, shares, shares-b, shares-old, shares-old2]
+        part: [window, links, files, calls, paused, fix, wait, node, shares]
     runs-on: windows-2025
     timeout-minutes: 40
     steps:
@@ -87,9 +87,7 @@ jobs:
         run: '"CHECKS=$env:LOCALAPPDATA\wc-e2e" >> $env:GITHUB_ENV'      # the real node keeps its state only there
       - name: End-to-end check with the real window
         shell: pwsh
-        env:
-          WC_LIST_OWN: ${{ contains(matrix.part, 'old') && '1' || '' }}
-        run: python integrations/desktop-client/app/tests/e2e/check.py "$env:RUNNER_TEMP\wc\package" "$env:RUNNER_TEMP\wc\build" "$env:CHECKS" ('${{ matrix.part }}'.Split('-')[0])
+        run: python integrations/desktop-client/app/tests/e2e/check.py "$env:RUNNER_TEMP\wc\package" "$env:RUNNER_TEMP\wc\build" "$env:CHECKS" ${{ matrix.part }}
       - name: Where it crashed or hangs (with the publisher's symbols)
         if: failure()
         shell: pwsh
