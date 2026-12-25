@@ -4,6 +4,8 @@
 #include <shellapi.h>
 #include <shlobj.h>
 
+#include <ctime>
+
 #include "app.h"
 #include "bridge.h"
 #include "include/cef_command_line.h"
@@ -24,7 +26,7 @@ class BrowserSide : public CefApp, public CefBrowserProcessHandler {
                           "disable-field-trial-config",
                           // Password questions (the node's proxy) come to us, never as a box of Chrome's.
                           "disable-chrome-login-prompt",
-                          // The Desk goes on reading its counts while the window is put away.
+                          // The Desk goes on reading its counts, and a call goes on, while the window is put away.
                           "disable-background-timer-throttling", "disable-renderer-backgrounding"})
       line->AppendSwitch(s);
     // Keys outside our window: media keys, and Keyboard Lock, which this Chromium gives without asking unless its question
@@ -33,6 +35,19 @@ class BrowserSide : public CefApp, public CefBrowserProcessHandler {
     // area was made (ActorUiContentsContainerController::OnWebContentsAttached: the page is in no tab yet).
     line->AppendSwitchWithValue("disable-features", "HardwareMediaKeyHandling,Glic,GlicActor,GlicActorUi,BackForwardCache");
     line->AppendSwitchWithValue("enable-features", "KeyboardLockPrompt");
+    // The Desk and Chat each get a page process of their own. Without this, sites under one domain share one, and what
+    // takes over Chat's page would be in the Desk's.
+    auto& config = wc::App::Get()->config();
+    std::string apart = config.DeskOrigin();
+    if (!config.chat_site.empty()) apart += "," + config.chat_site;
+#ifdef WC_FAKE_MEDIA
+    if (GetEnvironmentVariableW(L"WC_TOGETHER", nullptr, 0)) apart.clear();      // to measure what it costs
+#endif
+    if (!apart.empty()) line->AppendSwitchWithValue("isolate-origins", apart);
+#ifdef WC_FAKE_MEDIA
+    // Only in the build machine's own copy (wc-fake-media.dll), which no package gets: a made-up camera and microphone.
+    line->AppendSwitch("use-fake-device-for-media-stream");
+#endif
   }
   void OnContextInitialized() override {
     wc::SetPreferences(wc::App::Get()->config());
@@ -87,6 +102,11 @@ int Run(HINSTANCE instance, const CefMainArgs& args, void* sandbox) {
   if (GetLastError() == ERROR_ALREADY_EXISTS) {
     if (!put_away) { AllowSetForegroundWindow(ASFW_ANY); SetEvent(show); }
     return 0;
+  }
+  // After an update that the app started by itself (paused) the window is as it was before.
+  if (auto kept = ReadWhole(PauseFile(root), 4096)) {
+    auto tried = PauseTry::Read(*kept);
+    if (tried && tried->StartsAway(time(nullptr))) put_away = true;
   }
   Log("start: " + version + (config ? "" : ", settings " + problem));
   if (config && !config->product.empty()) SetCurrentProcessExplicitAppUserModelID(Wide(config->product).c_str());

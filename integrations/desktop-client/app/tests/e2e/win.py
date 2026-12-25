@@ -1,5 +1,6 @@
 """The Windows calls the checks need, by ctypes: processes and what each may do, windows, keys."""
 import ctypes
+import msvcrt
 import ctypes.wintypes as w
 import subprocess
 from ctypes import byref, c_void_p, sizeof
@@ -198,6 +199,37 @@ def press(combo):
             kernel32.Sleep(40)
 
 
+def private_bytes(pid):
+    """Memory that only this process uses."""
+    class Counters(ctypes.Structure):
+        _fields_ = [("size", w.DWORD), ("faults", w.DWORD)] + [(f"n{i}", ctypes.c_size_t) for i in range(9)]
+    c, process = Counters(sizeof(Counters)), kernel32.OpenProcess(0x1000, False, pid)
+    kernel32.K32GetProcessMemoryInfo(c_void_p(process), byref(c), sizeof(c))
+    kernel32.CloseHandle(process)
+    return c.n8
+
+
+def move_clock(seconds):
+    """The build machine's clock, forward or back."""
+    now = ctypes.c_ulonglong()
+    kernel32.GetSystemTimeAsFileTime(byref(now))
+    then, parts = ctypes.c_ulonglong(now.value + seconds * 10_000_000), (w.WORD * 8)()
+    return bool(kernel32.FileTimeToSystemTime(byref(then), parts) and kernel32.SetSystemTime(parts))
+
+
+def answers(window, seconds=5):
+    """Whether the window's thread still takes messages."""
+    result = ctypes.c_size_t()
+    return bool(user32.SendMessageTimeoutW(ctypes.c_void_p(window), 0, 0, 0, 2, seconds * 1000, ctypes.byref(result)))
+
+
+def dump(pid, path):
+    """The stacks of a process that hangs, for crash.py. It stays on the build machine."""
+    process = kernel32.OpenProcess(0x1F0FFF, False, pid)
+    with open(path, "wb") as f:
+        ctypes.WinDLL("dbghelp").MiniDumpWriteDump(ctypes.c_void_p(process), pid, ctypes.c_void_p(msvcrt.get_osfhandle(f.fileno())), 0x1000, None, None, None)
+
+
 def click(x, y):
     user32.SetCursorPos(int(x), int(y))
     kernel32.Sleep(80)
@@ -244,6 +276,15 @@ foreach ($e in $root.FindAll([Windows.Automation.TreeScope]::Descendants, $is)) 
   if (-not $r.IsEmpty) {{ "$($e.Current.ControlType.ProgrammaticName) $([int]($r.X + $r.Width / 2)) $([int]($r.Y + $r.Height / 2))" }} }}""")
     found = [line.split() for line in out.splitlines() if line.strip()]
     return sorted(((k.removeprefix("ControlType."), int(x), int(y)) for k, x, y in found), key=lambda f: f[2])
+
+
+def names(window):
+    """Everything in a window that has a name for a screen reader."""
+    out = _powershell(f"""
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+$root = [Windows.Automation.AutomationElement]::FromHandle([IntPtr]{window})
+foreach ($e in $root.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition)) {{ if ($e.Current.Name) {{ "$($e.Current.ControlType.ProgrammaticName): $($e.Current.Name)" }} }}""")
+    return [line.removeprefix("ControlType.") for line in out.splitlines()]
 
 
 def role(window):

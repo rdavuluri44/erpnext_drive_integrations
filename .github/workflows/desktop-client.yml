@@ -12,7 +12,7 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  app:
+  build:
     runs-on: windows-2025
     timeout-minutes: 60
     steps:
@@ -33,11 +33,90 @@ jobs:
           name: windows-client-package
           path: ${{ runner.temp }}/wc/package
           retention-days: 5
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-client-checks     # what the checks need beside the package: never a part of it
+          path: |
+            ${{ runner.temp }}/wc/build/node-standin.exe
+            ${{ runner.temp }}/wc/build/update-standin.exe
+            ${{ runner.temp }}/wc/build/wc-fake-media.dll
+            ${{ runner.temp }}/wc/build/wc*.pdb
+          retention-days: 1
+  window:
+    name: The real window (${{ matrix.part }})
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [window, files, calls, paused, fix, wait, node]
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-client-package
+          path: ${{ runner.temp }}/wc/package
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-client-checks
+          path: ${{ runner.temp }}/wc/build
+      - name: Go, the version of go.mod, checksum checked
+        if: matrix.part == 'node'
+        shell: pwsh
+        run: |
+          $sum = 'd32fac0b088b92c35df5c230fd5e8a71f3b68c5196c5c53dd349cbcb989e1847'
+          Invoke-WebRequest https://go.dev/dl/go1.27.5.windows-amd64.zip -OutFile "$env:RUNNER_TEMP\go.zip"
+          if ((Get-FileHash "$env:RUNNER_TEMP\go.zip").Hash -ne $sum) { throw 'checksum' }
+          Expand-Archive "$env:RUNNER_TEMP\go.zip" "$env:RUNNER_TEMP\sdk"
+          "$env:RUNNER_TEMP\sdk\go\bin" >> $env:GITHUB_PATH
+      - name: The real node, and a private network on this computer for it
+        if: matrix.part == 'node'
+        shell: pwsh
+        working-directory: integrations/desktop-client/node
+        run: |
+          $env:CGO_ENABLED = '0'
+          $tags = (Get-Content ../../../mobile-native/pn/tags.txt -Raw).Trim() -replace ',ts_omit_health'
+          go build -mod=readonly -trimpath -tags $tags -ldflags '-s -w -H windowsgui' -o "$env:RUNNER_TEMP\wc\build\wc-node.exe" .; if ($LASTEXITCODE) { throw 'the node' }
+          go build -mod=readonly -trimpath -tags ($tags -replace ',ts_omit_tailnetlock') -o "$env:RUNNER_TEMP\wc\build\network.exe" ../app/tests/e2e/network/main.go; if ($LASTEXITCODE) { throw 'the network' }
+      - name: Where the checks work
+        shell: pwsh
+        run: '"CHECKS=$env:LOCALAPPDATA\wc-e2e" >> $env:GITHUB_ENV'      # the real node keeps its state only there
       - name: End-to-end check with the real window
         shell: pwsh
-        run: python integrations/desktop-client/app/tests/e2e/check.py "$env:RUNNER_TEMP\wc\package" "$env:RUNNER_TEMP\wc\build" "$env:RUNNER_TEMP\wc\e2e"
+        run: python integrations/desktop-client/app/tests/e2e/check.py "$env:RUNNER_TEMP\wc\package" "$env:RUNNER_TEMP\wc\build" "$env:CHECKS" ${{ matrix.part }}
+      - name: Where it crashed or hangs (with the publisher's symbols)
+        if: failure()
+        shell: pwsh
+        run: |
+          $hung = @(Get-Item "$env:CHECKS\hung.dmp" -ErrorAction SilentlyContinue)
+          if (-not $hung -and -not (Test-Path "$env:CHECKS\crashed")) { "it did not"; exit }
+          $s = "$env:RUNNER_TEMP\symbols"; New-Item -ItemType Directory $s | Out-Null
+          $u = (Get-Content integrations/desktop-client/app/cef.lock.json | ConvertFrom-Json).url -replace '_minimal\.', '_release_symbols.'
+          curl.exe -sfo "$s\s.tar.xz" $u; $want = (curl.exe -sf "$u.sha1").Trim()
+          if ((Get-FileHash "$s\s.tar.xz" -Algorithm SHA1).Hash -ne $want) { throw 'checksum' }
+          C:\Windows\System32\tar.exe -xf "$s\s.tar.xz" -C $s --strip-components 1; Remove-Item "$s\s.tar.xz"
+          python integrations/desktop-client/app/tests/e2e/crash.py "$env:RUNNER_TEMP\wc\package" "$env:RUNNER_TEMP\wc\build;$s" @hung
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: windows-client-pictures-${{ matrix.part }}
+          path: ${{ env.CHECKS }}\pictures
+          retention-days: 5
+  package:
+    name: The full package, installed, updated and removed
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build
+        shell: pwsh
+        run: integrations/desktop-client/app/tools/build.ps1 -Work "$env:RUNNER_TEMP\wc"
       - name: Go, the version of go.mod, checksum checked
-        if: ${{ !cancelled() }}
         shell: pwsh
         run: |
           $sum = 'd32fac0b088b92c35df5c230fd5e8a71f3b68c5196c5c53dd349cbcb989e1847'
@@ -46,25 +125,11 @@ jobs:
           Expand-Archive "$env:RUNNER_TEMP\go.zip" "$env:RUNNER_TEMP\sdk"
           "$env:RUNNER_TEMP\sdk\go\bin" >> $env:GITHUB_PATH
       - name: The full package with the real app and node, installed, updated and removed
-        if: ${{ !cancelled() }}
         shell: pwsh
         run: integrations/desktop-client/app/tests/e2e/package.ps1 -Built "$env:RUNNER_TEMP\wc" -Work "$env:RUNNER_TEMP\wc\full"
-      - name: Where it crashed (with the publisher's symbols)
-        if: failure()
-        shell: pwsh
-        run: |
-          if (-not (Test-Path "$env:RUNNER_TEMP\wc\e2e\crashed")) { "it did not"; exit }
-          $s = "$env:RUNNER_TEMP\symbols"; New-Item -ItemType Directory $s | Out-Null
-          $u = (Get-Content integrations/desktop-client/app/cef.lock.json | ConvertFrom-Json).url -replace '_minimal\.', '_release_symbols.'
-          curl.exe -sfo "$s\s.tar.xz" $u; $want = (curl.exe -sf "$u.sha1").Trim()
-          if ((Get-FileHash "$s\s.tar.xz" -Algorithm SHA1).Hash -ne $want) { throw 'checksum' }
-          C:\Windows\System32\tar.exe -xf "$s\s.tar.xz" -C $s --strip-components 1; Remove-Item "$s\s.tar.xz"
-          python integrations/desktop-client/app/tests/e2e/crash.py "$env:RUNNER_TEMP\wc\package" "$env:RUNNER_TEMP\wc\build;$s"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: windows-client-pictures
-          path: |
-            ${{ runner.temp }}/wc/e2e/pictures
-            ${{ runner.temp }}/wc/full/pictures
+          name: windows-client-pictures-package
+          path: ${{ runner.temp }}/wc/full/pictures
           retention-days: 5

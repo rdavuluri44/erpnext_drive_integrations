@@ -79,7 +79,7 @@ static void Settings() {
   std::string why;
   std::ifstream in(std::string(WC_APP_FOLDER) + "/config.example.json", std::ios::binary);
   auto example = ParseConfig(std::string((std::istreambuf_iterator<char>(in)), {}), why);
-  CHECK(example && example->HasNode() && example->offline_hours == 12 && example->support_admins.size() == 1 && example->HostNames().size() == 3 && example->sign_in_site == "https://sso.example.com");
+  CHECK(example && example->HasNode() && example->offline_hours == 12 && example->support_admins.size() == 1 && example->HostNames().size() == 3 && example->sign_in_site == "https://sso.example.com" && example->chat_site == "https://chat.example.com");
   auto c = ParseConfig(With(",\"update_url\":\"https://x.example\""), why);     // the updater's own settings are in the same file
   CHECK(c && !c->HasNode() && c->offline_hours == 12 && c->sites == std::vector<std::string>{"https://erp.example.com"});
   CHECK(ParseConfig("\xEF\xBB\xBF" + With(""), why));
@@ -112,6 +112,38 @@ static void Settings() {
   CHECK(sign_in("https://erp.example.com"));
   for (auto bad : {"https://other.example.com", "https://sso.example.com:444", "http://sso.example.com", "https://sso.example.com/x", "sso.example.com", "https://so.example.com"}) CHECK(!sign_in(bad));
   CHECK(!ParseConfig(With(",\"sign_in_site\":\"https://erp.example.com\""), why));      // without hosts
+}
+
+static const char kNode[] = ",\"control_url\":\"https://net.example.com\",\"approval_url\":\"https://erp.example.com/announce\",\"hosts\":[\"erp.example.com:443=100.64.0.1:443\",\"sso.example.com:443=100.64.0.1:443\"],"
+                            "\"sign_in_site\":\"https://sso.example.com\",\"sites\":[\"https://chat.example.com\",\"https://sso.example.com\",\"https://erp.example.com\",\"https://mail.example.com\"]";
+
+static void CallSettings() {
+  std::string why;
+  auto read = [&](const std::string& more, const char* node = kNode) { return ParseConfig(With((node + more).c_str()), why); };
+  auto both = [](const char* site, const char* server) { return std::string(",\"chat_site\":\"") + site + "\",\"call_server\":\"" + server + "\""; };
+  auto c = read(both("https://CHAT.example.com/", "100.64.0.9:3478"));
+  CHECK(c && c->chat_site == "https://chat.example.com" && c->call_server == "100.64.0.9:3478");
+  CHECK(read("") && read("")->chat_site.empty() && read(both("", "")));
+  CHECK(!read(",\"chat_site\":\"https://chat.example.com\"") && !read(",\"call_server\":\"100.64.0.9:3478\"") && !read(both("https://chat.example.com", "")));
+  CHECK(!read(",\"chat_site\":5,\"call_server\":\"100.64.0.9:3478\""));
+  for (auto site : {"https://other.example.com", "chat.example.com", "http://chat.example.com", "https://chat.example.com/x", "https://chat.example.com:444", "https://erp.example.com", "https://sso.example.com"})
+    CHECK(!read(both(site, "100.64.0.9:3478")));
+  for (auto server : {"100.64.0.9", "192.0.2.1:3478", "100.64.0.9:0", "100.64.0.9:70000", "call.example.com:3478", "127.0.0.1:3478", "100.64.0.9:3478:1", ":3478"}) {
+    CHECK(!read(both("https://chat.example.com", server)));
+    CHECK(why.find("example") == why.npos && why.find("192.") == why.npos);
+  }
+  CHECK(!read(both("https://chat.example.com", "100.64.0.9:3478"), ",\"sites\":[\"https://chat.example.com\"]"));      // no node
+
+  CHECK(IsChat(*c, "https://chat.example.com/x?y#z") && !IsChat(*c, "https://erp.example.com/") && !IsChat(*c, "about:blank") && !IsChat(*c, "https://chat.example.com:444/"));
+  CHECK(!IsChat(*read(""), "https://chat.example.com/") && !IsChat(*read(""), ""));
+  const char* chat = "https://chat.example.com/";
+  for (unsigned asked = 0; asked < 32; asked++) {
+    auto right = asked >= 1 && asked <= 3 ? Capture::kGive : asked == 8 || asked == 12 ? Capture::kPick : Capture::kNo;
+    CHECK(MayCapture(*c, chat, asked) == right);
+    for (auto origin : {"https://erp.example.com/", "https://mail.example.com/", "https://sso.example.com/", "https://other.example.com/", "https://xchat.example.com/", "http://chat.example.com/", "null", ""})
+      CHECK(MayCapture(*c, origin, asked) == Capture::kNo);
+    CHECK(MayCapture(*read(""), chat, asked) == Capture::kNo);
+  }
 }
 
 static void Kinds() {
@@ -209,15 +241,23 @@ static void NodeLines() {
   Config c;
   c.control_url = "https://net.example.com";
   c.hosts = {"erp.example.com:443=100.64.0.1:443"};
-  auto line = NodeHello(c, {"p", "h", "C:\\s", "PC \"1\"\n", "C:\\d"});
+  auto line = NodeHello(c, {"p", "h", "q", "C:\\s", "PC \"1\"\n", "C:\\d"});
   CHECK(line.find('\n') == line.npos);
   std::set<std::string> names;
   auto sent = Json::Read(line);
   for (auto& [n, v] : sent->object) names.insert(n);
   CHECK((names == std::set<std::string>{"t", "v", "proxy_password", "helper_token", "control_url", "state_dir", "hosts", "device_name", "downloads_dir", "approval_url",
                                          "support_admins", "support_consent_seconds", "support_session_minutes"}));
+  c.call_server = "100.64.0.9:3478";
+  auto calls = Json::Read(NodeHello(c, {"p", "h", "q", "C:\\s", "PC", "C:\\d"}));
+  CHECK(calls->object.size() == sent->object.size() + 2 && calls->Text("call_server") == "100.64.0.9:3478" && calls->Text("call_password") == "q");
+  CHECK(ParseNodeLine("{\"t\":\"ports\",\"proxy\":51234,\"helper\":51235,\"calls\":51236}").calls == 51236);
+  for (auto odd : {"80", "\"51236\"", "70000", "null"}) {
+    auto s = ParseNodeLine(std::string("{\"t\":\"ports\",\"proxy\":51234,\"helper\":51235,\"calls\":") + odd + "}");
+    CHECK(s.what == NodeSays::kPorts && s.calls == 0);
+  }
   auto p = ParseNodeLine("{\"t\":\"ports\",\"proxy\":51234,\"helper\":51235}");
-  CHECK(p.what == NodeSays::kPorts && p.proxy == 51234 && p.helper == 51235);
+  CHECK(p.what == NodeSays::kPorts && p.proxy == 51234 && p.helper == 51235 && p.calls == 0);
   for (auto s : {"{\"t\":\"ports\",\"proxy\":80}", "{\"t\":\"ports\",\"proxy\":\"51234\"}", "{\"t\":\"ports\",\"proxy\":70000}", "[1]", "nonsense", "", "{\"t\":\"new\"}",
                  "{\"t\":\"state\",\"state\":\"odd\"}", "{\"t\":\"support_ask\",\"name\":\"x\"}"})
     CHECK(ParseNodeLine(s).what == NodeSays::kOther);
@@ -291,6 +331,10 @@ static void Calls() {
   CHECK(t.Tell("task", 1, true));
   CHECK(!t.Tell("chat", 0, true));
   for (auto kind : {"approval", "mail", "chat", "task"}) CHECK(NoticeText(kind));
+  CHECK(std::wstring(NoticeText("file")) == L"Someone wants to send you a file.");
+  CHECK(std::wstring(NoticeText("signin")) == L"Sign in again to keep getting notifications.");
+  CHECK(what("notify", "[\"file\",1]") == Call::kNotify && what("notify", "[\"signin\",1]") == Call::kNotify);
+  CHECK(IsPage("paused") && ParsePageCall("paused", "act", "[\"close\"]").what == Call::kAct && ParsePageCall("paused", "act", "[\"update_now\"]").what == Call::kBad);
 }
 
 static void Offline() {
@@ -339,6 +383,37 @@ static void Versions() {
   CHECK(ReadyVersion("{\"version\":\"0.3.0\"}", "0.2.0") == "0.3.0");
   CHECK(!ReadyVersion("{\"version\":\"0.2.0\"}", "0.2.0"));
   CHECK(!ReadyVersion("{\"version\":\"<b>9\"}", "0.2.0"));
+
+  constexpr uint64_t kMinute = 60 * 1000;
+  PauseWait wait;
+  CHECK(!wait.Waits(false, true, 1000));               // no pause
+  CHECK(!wait.Waits(true, false, 1000));               // nothing open: at once
+  CHECK(wait.Waits(true, true, 5000));                 // from here 30 minutes
+  CHECK(wait.Waits(true, true, 5000 + 15 * kMinute));  // asked again
+  CHECK(!wait.Waits(true, false, 5000 + 16 * kMinute));
+  CHECK(wait.Waits(true, true, 5000 + 17 * kMinute));  // the page claims work again: the same 30 minutes
+  CHECK(wait.Waits(true, true, 4999 + 30 * kMinute));
+  CHECK(!wait.Waits(true, true, 5000 + 30 * kMinute));
+  CHECK(wait.Over(5000 + 30 * kMinute));
+  CHECK(!wait.Waits(true, true, 5000 + 600 * kMinute));      // the PC slept in between
+  CHECK(!wait.Waits(false, true, 5000 + 601 * kMinute));     // lifted
+  CHECK(!wait.Over(5000 + 601 * kMinute));
+  CHECK(wait.Waits(true, true, 5000 + 602 * kMinute));       // and set again: anew
+  CHECK(!wait.Waits(true, true, 5000 + 632 * kMinute));
+  CHECK(kPauseWaitSeconds == 1800);
+
+  auto tried = PauseTry::Read(PauseTry{"2027-01-10T12:00:00Z", "1000300"}.Write());
+  CHECK(tried && tried->good == "2027-01-10T12:00:00Z" && tried->until == "1000300");
+  CHECK(tried->StartsAway(1000000));
+  CHECK(!tried->StartsAway(1000300));      // too late
+  CHECK(!tried->StartsAway(999999));       // the clock was set back
+  CHECK(!(PauseTry{"", ""}.StartsAway(0)));
+  CHECK(!(PauseTry{"", "12x"}.StartsAway(0)));
+  CHECK(!PauseTry::Read("{\"good\":\"a\"}"));
+  CHECK(!PauseTry::Read("x"));
+  CHECK(LastGood("{\"last_good\":\"2027-01-10T12:00:00Z\",\"reason\":\"ok\"}") == "2027-01-10T12:00:00Z");
+  CHECK(LastGood("{}").empty());
+  CHECK(LastGood("x").empty());
 }
 
 static void JsonText() {
@@ -351,7 +426,7 @@ static void JsonText() {
 
 int main() {
   setvbuf(stdout, nullptr, _IONBF, 0);
-  Keys(); NoHooks(); Addresses(); Settings(); Sites(); Outside(); Kinds(); Question(); Proxy(); NodeLines(); Calls(); Offline(); Files(); Versions(); JsonText();
+  Keys(); NoHooks(); Addresses(); Settings(); CallSettings(); Sites(); Outside(); Kinds(); Question(); Proxy(); NodeLines(); Calls(); Offline(); Files(); Versions(); JsonText();
   printf("%d checks, %d wrong\n", g_done, g_wrong);
   return g_wrong != 0;
 }

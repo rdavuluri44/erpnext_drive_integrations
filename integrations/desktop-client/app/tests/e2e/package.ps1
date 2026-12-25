@@ -39,10 +39,10 @@ try {
   $config.product = $product; $config.name = $name; $config.update_key = $public
   $config.update_url = 'https://localhost:18443/updates.list'; $config.control_url = 'https://localhost:9'
   $config | ConvertTo-Json | Set-Content "$Work\config.json"
-  function Release($version) {
+  function Release($version, [switch]$First) {
     # In a program of its own: build.ps1 takes in the compiler's settings.
     pwsh -NoProfile -File "$module\app\tools\build.ps1" -Work $Built -Version $version -Name $name | Out-Null; if ($LASTEXITCODE) { throw 'the app' }
-    & "$module\update\build.ps1" -App "$Built\package" -Config "$Work\config.json" -Version $version -Out "$Work\pub" -Key "$Work\keys\wc-update.pem" @trial
+    & "$module\update\build.ps1" -App "$Built\package" -Config "$Work\config.json" -Version $version -Out "$Work\pub" -Key "$Work\keys\wc-update.pem" -First:$First @trial
   }
   # An engine older than chromium_min makes no release; a trial build has the same parts, but its own names and list.
   $lock = Get-Content "$module\app\cef.lock.json" -Raw | ConvertFrom-Json
@@ -51,9 +51,9 @@ try {
   $wrong = $false
   try { & "$module\update\build.ps1" -App "$Built\package" -Config "$Work\config.json" -Version 1.0.0 -Out "$Work\none" } catch { $wrong = "$_" -match 'wc.exe says' }
   Check 'an app built under another name is refused' $wrong
-  Release '1.0.0'
+  Release '1.0.0' -First
   if ($old) {
-    $said = pwsh -NoProfile -File "$module\update\build.ps1" -App "$Built\package" -Config "$Work\config.json" -Version 1.0.0 -Out "$Work\refused" -Key "$Work\keys\wc-update.pem" 2>&1 | Out-String
+    $said = pwsh -NoProfile -File "$module\update\build.ps1" -App "$Built\package" -Config "$Work\config.json" -Version 1.0.0 -Out "$Work\refused" -Key "$Work\keys\wc-update.pem" -First 2>&1 | Out-String
     $no = $LASTEXITCODE -ne 0 -and $said -match 'REFUSED: the browser engine is Chromium' -and -not (Test-Path "$Work\refused\*")
     if (-not $no) { $said | Write-Host }
     Check 'the same build without -Trial is refused for its engine, and leaves no file' $no
@@ -79,6 +79,24 @@ try {
   Await 'it came up: no longer on trial' { -not (Get-Content "$root\current.json" -Raw | ConvertFrom-Json).trial }
   Check 'nothing of the old one runs' (@(Ours | Where-Object Path -like "$root\versions\1.0.0\*").Count -eq 0)
   Picture 'package-2-updated'
+
+  # A pause reaches the running program at its first look, 2 minutes after its start; the version with the fix then installs
+  # by itself, at the app's next look at the files (every 15 minutes), and the window stays put away.
+  $list = "updates$(if ($old) { '-trial' }).list"; $more = @(if ($old) { '--trial' })
+  & "$Work\pack.exe" pause --list "$Work\pub\$list" --config "$Work\config.json" --key "$Work\keys\wc-update.pem" --out "$Work\paused" @more
+  if ($LASTEXITCODE) { throw 'the pause' }
+  Copy-Item "$Work\paused\$list" "$Work\pub\$list" -Force
+  Await 'the pause reaches the running program' { (Log) -match 'page: paused' } 240
+  Start-Sleep 3; Picture 'package-3-paused'
+  (Main '1.1.0')[0].CloseMainWindow() | Out-Null
+  Await 'Close puts it away' { (Log) -match '(?s)page: paused.*window: put away' } 20
+  Release '1.2.0'
+  $p = Start-Process "$root\versions\1.1.0\update.exe" check -PassThru; $null = $p.Handle; $p.WaitForExit(120000) | Out-Null
+  Check 'the version with the fix is ready, and it is still paused' ((Test-Path "$root\update-ready.json") -and (Test-Path "$root\paused.json"))
+  Await 'it installs by itself' { (Main '1.2.0').Count -eq 1 -and (Main '1.1.0').Count -eq 0 } 1020
+  Await 'and ends the pause' { -not (Test-Path "$root\paused.json") -and -not (Get-Content "$root\current.json" -Raw | ConvertFrom-Json).trial }
+  $new = ((Log) -split 'start: 1\.2\.0')
+  Check 'started once, put away as before, and not paused' ($new.Count -eq 2 -and $new[1] -match 'window: put away' -and $new[1] -notmatch 'page: paused|window: in front')
 
   cmd /c (Get-ItemProperty $entry).UninstallString
   Await 'removed: no folder, no process' { -not (Test-Path $root) -and (Ours).Count -eq 0 }

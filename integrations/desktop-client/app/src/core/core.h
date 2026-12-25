@@ -32,6 +32,7 @@ struct Config {
   std::vector<std::string> sites;   // origins that may load; the Desk's own is always one
   std::string sign_in_site;         // the origin where people sign in; always one of sites too
   std::string control_url, approval_url;
+  std::string chat_site, call_server;   // calls: the origin that may have them, and "100.x.y.z:port"; both or neither
   std::vector<std::string> hosts;   // "name:port=100.x.y.z:port": these go through the node only
   std::string product, name;        // the updater's too: Windows' app id, and the program's name
   int offline_hours = 12;           // 0 to 12
@@ -119,14 +120,27 @@ class ProxyRule {
 };
 std::string Base64(std::string_view bytes);
 
+// ---- calls ----------------------------------------------------------------------------------------------------------
+
+// Whether this address is a page of chat_site: only such a page gets the way to the call server.
+bool IsChat(const Config& config, std::string_view address);
+// What a frame may have that asks for the camera (2), the microphone (1), the screen (8) or the PC's sound (4), by the
+// origin of the frame itself, not of the page around it.
+enum class Capture {
+  kNo,
+  kGive,  // camera and microphone, without a question
+  kPick,  // the engine's own picker decides; without a pick nothing is shared
+};
+Capture MayCapture(const Config& config, std::string_view origin, unsigned asked);
+
 // ---- the node's lines ----------------------------------------------------------------------------------------------
 
-struct NodeStart { std::string proxy_password, helper_token, state_dir, device_name, downloads_dir; };
+struct NodeStart { std::string proxy_password, helper_token, call_password, state_dir, device_name, downloads_dir; };
 std::string NodeHello(const Config& config, const NodeStart& start);
 struct NodeSays {
   enum What { kOther, kState, kPorts, kSupportAsk, kSupportStarted, kSupportEnded } what = kOther;
   std::string state, code, id, name;
-  int proxy = 0, helper = 0;
+  int proxy = 0, helper = 0, calls = 0;
 };
 // kOther for an unknown or damaged line.
 NodeSays ParseNodeLine(std::string_view line);
@@ -213,5 +227,31 @@ int CompareVersions(std::string_view a, std::string_view b);
 bool IsTooOld(std::string_view json, std::string_view version, std::string_view today);
 // update-ready.json: the version when it is newer than this one.
 std::optional<std::string> ReadyVersion(std::string_view json, std::string_view version);
+
+// How long a security pause waits for unsaved work: 30 minutes from the first look that asked for it while work was open.
+// After that it comes anyway. Nothing starts the time anew but a pause that was lifted and set again. `now` counts sleep and
+// does not follow the PC's clock. After a restart nothing is open, so the pause comes at once.
+constexpr uint64_t kPauseWaitSeconds = 30 * 60;
+class PauseWait {
+ public:
+  bool Waits(bool pause, bool open, uint64_t now, uint64_t seconds = kPauseWaitSeconds);      // milliseconds
+  bool Over(uint64_t now, uint64_t seconds = kPauseWaitSeconds) const { return since_ && now - *since_ >= seconds * 1000; }
+
+ private:
+  std::optional<uint64_t> since_;
+};
+
+// While paused the app installs a waiting update by itself: once for each good look of the updater, so an update that does
+// not take, or a previous version that comes back, never makes it start again and again. data\pause.json keeps this over
+// the restart: the last good look at that time (update-status.json) and whether the window was put away.
+constexpr int64_t kStartsAwaySeconds = 5 * 60;
+struct PauseTry {
+  std::string good, until;      // until: seconds since 1970; the window starts put away before that, "" for in front
+  static std::optional<PauseTry> Read(std::string_view json);
+  std::string Write() const;
+  bool StartsAway(int64_t now) const;
+};
+// update-status.json: when the updater last looked with success, "" when it never did.
+std::string LastGood(std::string_view json);
 
 }  // namespace wc

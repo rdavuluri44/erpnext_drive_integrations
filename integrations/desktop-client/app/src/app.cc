@@ -5,6 +5,7 @@
 #include <shlobj.h>
 
 #include <algorithm>
+#include <ctime>
 #include <thread>
 #include <utility>
 
@@ -19,6 +20,15 @@ constexpr wchar_t kMainClass[] = L"wc-window", kViewClass[] = L"wc-view";
 constexpr UINT kTrayId = 1, kCloseId = 10, kOpenItem = 100, kQuitItem = 101;
 constexpr int kStrip = 22, kStripButton = 46, kBarHeight = 44, kNoteSeconds = 20;
 constexpr uint64_t kMinute = 60 * 1000;
+
+uint64_t PauseWaitSeconds() {
+#ifdef WC_FAKE_MEDIA
+  // Only in the build machine's own copy (wc-fake-media.dll), which no package gets.
+  wchar_t seconds[8] = L"";
+  if (GetEnvironmentVariableW(L"WC_PAUSE_WAIT", seconds, 8)) return _wtoi(seconds);
+#endif
+  return kPauseWaitSeconds;
+}
 
 int Scaled(HWND w, int logical) { return MulDiv(logical, GetDpiForWindow(w), 96); }
 RECT MonitorRect(HMONITOR m) {
@@ -157,7 +167,7 @@ LRESULT App::OnMain(UINT m, WPARAM w, LPARAM l) {
         case NIN_BALLOONUSERCLICK: {
           auto kind = notice_kind_;
           Bring();
-          if (!kind.empty()) TellDesk("open", kind);
+          if (!kind.empty()) OpenNotice(kind);
           break;
         }
         case WM_CONTEXTMENU: TrayMenu(); break;
@@ -213,6 +223,7 @@ void App::AwayChanged(bool away) {
   TellDesk("visible", !away);
   if (node_) node_->Send(Json::Object().Set("t", "window").Set("hwnd", std::to_string(reinterpret_cast<uintptr_t>(window_))).Set("visible", !away));
   if (away) return;
+  ForgetAway();
   QuestionShown();
   OnWindowThread([] {
     if (!g_app || g_app->ending_) return;
@@ -309,6 +320,19 @@ void App::Notice(const std::string& kind) {
   Log(Shell_NotifyIconW(NIM_MODIFY, &n) ? "notice: " + kind : "notice: Windows did not take it");
 }
 
+// The window may have left the Desk meanwhile, for the page after a sign-in that ended: nobody hears us there, so the Desk
+// is loaded again, which leads to the sign-in.
+void App::OpenNotice(const std::string& kind) {
+  if (Stopped() || !desk_ || !desk_->browser) return;
+  auto a = ParseAddress(desk_->browser->GetMainFrame()->GetURL().ToString());
+  if (a && a->Origin() == config_.DeskOrigin()) { TellDesk("open", kind); return; }
+  Log("notice: the window had left the Desk");
+  desk_loaded_ = desk_trying_ = false;
+  retry_at_ = 0;
+  Tick();      // loads it now, or as soon as there is a connection
+  Refresh();
+}
+
 // ---- views -----------------------------------------------------------------------------------------------------------
 
 std::shared_ptr<View> App::MakeView(View::Role role, bool above) {
@@ -338,7 +362,7 @@ void App::Browse(View& view, const std::string& address) {
   info.ex_style = WS_EX_NOACTIVATE;     // it would take the keyboard, even while we are put away; Created gives it when it is due
   CefBrowserSettings settings;
   settings.chrome_status_bubble = STATE_DISABLED;
-  auto extra = CefDictionaryValue::Create();
+  auto extra = view.role == View::kDesk || view.role == View::kPopup ? PageExtra() : CefDictionaryValue::Create();
   if (view.role != View::kPopup) {
     extra->SetString("role", view.role == View::kDesk ? "desk" : "page");
     extra->SetString("origin", view.role == View::kDesk ? config_.DeskOrigin() : kPagesOrigin);
@@ -351,7 +375,7 @@ void App::Created(View& view) {
   RECT r;
   GetClientRect(view.host, &r);
   SetWindowPos(view.browser->GetHost()->GetWindowHandle(), nullptr, 0, 0, r.right, r.bottom, SWP_NOZORDER | SWP_NOACTIVATE);
-  if (ending_) { view.browser->GetHost()->CloseBrowser(true); return; }
+  if (ending_ || view.doomed || (Leaving() && view.role == View::kPopup)) { view.browser->GetHost()->CloseBrowser(true); return; }
   if (auto next = std::exchange(view.next, ""); !next.empty()) view.browser->GetMainFrame()->LoadURL(next);
   if (view.role != View::kPopup && InFront()) Focus();
 }
@@ -444,6 +468,7 @@ void App::LoadDesk() {
 
 std::string App::PageNow(Json& s) {
   if (!configured_) return "not-set-up";
+  if (paused_) { s.Set("product", config_.name); return "paused"; }
   if (too_old_) { s.Set("code", update_state_); return "too-old"; }
   if (asking_) { s.Set("app", Json::Strings(unsaved_)); return "unsaved"; }
   if (question_.open()) { s.Set("name", question_.name()).Set("id", question_.id()); return "support-ask"; }
@@ -481,7 +506,7 @@ void App::Refresh() {
   if (!note_left_) {
     HidePage(note_);
   } else {
-    ShowPage(note_, View::kBar, "download", Json::Object().Set("code", note_saved_ ? "saved" : "failed"));
+    ShowPage(note_, View::kBar, "download", Json::Object().Set("code", note_code_));
   }
 }
 
@@ -541,7 +566,7 @@ void App::Moved(View& view, const std::string& address) {
 }
 
 void App::Loaded(View& view, int status, const std::string& address) {
-  if (view.role != View::kDesk) return;
+  if (view.role != View::kDesk || !ParseAddress(address)) return;     // about:blank while we are stopped
   // The way in to the server is down: as good as no connection.
   if (status == 407 || status == 502 || status == 503 || status == 504) { LoadFailed(view, -status, ""); return; }
   if (status < 100) return;     // the engine's own error page
@@ -638,6 +663,7 @@ void App::SignedOut() {
   notices_.Clear();
   unsaved_.clear();
   question_.Clear();
+  EndChats();
   if (node_) node_->Send(Json::Object().Set("t", "signed_out"));
   Refresh();
 }
@@ -654,6 +680,7 @@ void App::Act(const std::string& action, const std::string& id) {
   }
   else if (action == "bluetooth_settings") OpenBluetoothSettings();
   else if (action == "update_now" || action == "retry") Update(false);
+  else if (action == "close" && paused_) PutAway();      // it goes on looking whether the pause is over
   else if (action == "close") OnWindowThread([] { if (g_app) g_app->End(); });    // not from inside the page's own message
   else if (action == "allow" || action == "decline") {
     bool allow = action == "allow";
@@ -665,8 +692,13 @@ void App::Act(const std::string& action, const std::string& id) {
     if (node_) node_->Send(Json::Object().Set("t", "support_end").Set("id", on_id_));
     on_id_.clear();
     Refresh();
-  } else if (action == "keep_working") { asking_ = false; Refresh(); }
-  else if (action == "close_anyway") { asking_ = false; unsaved_.clear(); Quit(false, then_update_); }
+  } else if (action == "keep_working") { asking_ = for_pause_ = false; Refresh(); }
+  else if (action == "close_anyway") {
+    asking_ = false;
+    unsaved_.clear();
+    if (std::exchange(for_pause_, false)) OnWindowThread([] { if (g_app) g_app->ReadUpdateFiles(); });
+    else Quit(false, then_update_);
+  }
 }
 
 void App::Do(View& view, KeyAction action, const Key& key, bool down) {
@@ -722,10 +754,83 @@ void App::DownloadEnded(const std::wstring& file, bool complete) {
   given_.erase(file);
   if (ending_) return;
   note_marked_ = complete && MarkForeign(file);
-  note_saved_ = complete;
+  note_code_ = complete ? "saved" : "failed";
   note_file_ = complete ? file : L"";
   note_left_ = kNoteSeconds;
   Log(!complete ? "download: did not finish" : note_marked_ ? "download: saved" : "download: saved, without Windows' mark");
+  Refresh();
+}
+
+// Refused for where it comes from. The log has said so, without the address.
+void App::DownloadBlocked() {
+  if (ending_) return;
+  note_code_ = "blocked";
+  note_file_.clear();
+  note_left_ = kNoteSeconds;
+  Refresh();
+}
+
+// ---- calls -----------------------------------------------------------------------------------------------------------
+
+CefRefPtr<CefDictionaryValue> App::PageExtra() const {
+  auto extra = CefDictionaryValue::Create();
+  if (!config_.chat_site.empty()) extra->SetString("chat", config_.chat_site);
+  return extra;
+}
+
+void App::GiveCalls(View& view, CefRefPtr<CefFrame> frame) {
+  if ((view.role != View::kDesk && view.role != View::kPopup) || !frame->IsValid() || !IsChat(config_, frame->GetURL().ToString())) return;
+  view.chats.insert(frame->GetIdentifier().ToString());
+  auto m = CefProcessMessage::Create("wc-calls");
+  m->GetArgumentList()->SetInt(0, calls_port_);
+  m->GetArgumentList()->SetString(1, calls_password_);
+  frame->SendProcessMessage(PID_RENDERER, m);
+}
+
+// After every kind of sign-out nothing of Chat lives on: it would call again by itself, or use the camera, in the time of the
+// next person. Every window a page opened goes, whatever its address says (about:blank and blob: belong to who opened them),
+// also one the engine is still making. In the Desk only Chat's frame is emptied: the Desk still has things to do.
+void App::EndChats() {
+  chats_end_ = GetTickCount64() + 5000;
+  auto popups = popups_;
+  for (auto& v : popups) {
+    v->doomed = true;
+    if (v->browser) v->browser->GetHost()->CloseBrowser(true);
+  }
+  if (!popups.empty()) Log("window: " + std::to_string(popups.size()) + " closed with the sign-out");
+  if (config_.chat_site.empty() || !desk_ || !desk_->browser) return;
+  bool elsewhere = false;
+  for (auto& frame : ChatFrames()) {
+    // One that had left its address: whether it is gone cannot be seen from its address.
+    elsewhere |= !IsChat(config_, frame->GetURL().ToString());
+    frame->LoadURL("about:blank");
+  }
+  OnWindowThread([elsewhere] { if (g_app) g_app->ChatsEnded(elsewhere, 0); }, 2000);
+}
+
+// The frames of the Desk that show Chat now, or did.
+std::vector<CefRefPtr<CefFrame>> App::ChatFrames() {
+  std::vector<CefRefPtr<CefFrame>> out;
+  std::vector<CefString> ids;
+  desk_->browser->GetFrameIdentifiers(ids);
+  for (auto& id : ids) {
+    auto frame = desk_->browser->GetFrameByIdentifier(id);
+    if (frame && !frame->IsMain() && (desk_->chats.contains(id.ToString()) || IsChat(config_, frame->GetURL().ToString()))) out.push_back(frame);
+  }
+  return out;
+}
+
+void App::ChatsEnded(bool sure_not, int turn) {
+  if (ending_ || !desk_ || !desk_->browser || left_desk_ || Stopped()) return;
+  auto frames = ChatFrames();
+  bool there = !frames.empty() && (sure_not || std::any_of(frames.begin(), frames.end(), [&](auto& f) { return f->GetURL().ToString() != "about:blank"; }));
+  if (!there) return;
+  // The Desk may be on its way to the server's own sign-out: that comes first, for a while.
+  if (desk_->browser->IsLoading() && turn < 4) { OnWindowThread([sure_not, turn] { if (g_app) g_app->ChatsEnded(sure_not, turn + 1); }, 2000); return; }
+  Log("calls: Chat did not go, so the Desk loads again");
+  chats_end_ = GetTickCount64() + 5000;
+  desk_loaded_ = false;
+  LoadDesk();
   Refresh();
 }
 
@@ -740,6 +845,16 @@ void App::StartNode() {
       helper_port_ = port;
       helper_token_ = token;
       TellDesk("helper", port ? Json::Object().Set("base", "http://127.0.0.1:" + std::to_string(port)).Set("token", token) : Json());
+    };
+    e.calls = [this](int port, const std::string& password) {
+      calls_port_ = config_.call_server.empty() ? 0 : port;
+      calls_password_ = calls_port_ ? password : "";
+      for (auto& v : all_) {
+        if (!v->browser) continue;
+        std::vector<CefString> frames;
+        v->browser->GetFrameIdentifiers(frames);
+        for (auto& id : frames) if (auto frame = v->browser->GetFrameByIdentifier(id)) GiveCalls(*v, frame);
+      }
     };
     e.says = [this](const NodeSays& s) { NodeSaid(s); };
     e.ended = [this](int seconds) {
@@ -765,7 +880,7 @@ void App::NodeSaid(const NodeSays& s) {
     node_connected_ = s.state == "connected";
     if (node_connected_) { lost_at_ = 0; retry_at_ = 0; }
     else if (!lost_at_) lost_at_ = GetTickCount64();
-    if (node_connected_ && !desk_loaded_ && !desk_trying_) { if (node_open_ && !too_old_) LoadDesk(); }
+    if (node_connected_ && !desk_loaded_ && !desk_trying_) { if (node_open_ && !Stopped()) LoadDesk(); }
   } else if (s.what == NodeSays::kSupportAsk) {
     if (!question_.open() && on_id_.empty()) { question_.Ask(s.id, s.name); if (away_) Bring(); }
   } else if (s.what == NodeSays::kSupportStarted) {
@@ -788,7 +903,7 @@ void App::UseProxy(int port, const std::string& password) {
   }
   node_open_ = port > 0;
   SetProxyScript(script);
-  if (node_open_ && node_connected_ && !desk_loaded_ && !desk_trying_ && !too_old_) LoadDesk();
+  if (node_open_ && node_connected_ && !desk_loaded_ && !desk_trying_ && !Stopped()) LoadDesk();
 }
 
 std::optional<std::string> App::ProxyAnswer(bool is_proxy, const std::string& host, int port, const std::string& realm, const std::string& scheme) {
@@ -808,7 +923,7 @@ void App::Tick() {
   if (note_left_ && !away_ && !--note_left_) { note_file_.clear(); Refresh(); }     // it waits for a person who is away
   if (!configured_) return;
   offline_.Check(now, config_.offline_hours);
-  if (now >= files_at_) { files_at_ = now + 15 * kMinute; ReadUpdateFiles(); }
+  if (now >= files_at_ || (pause_waits_ && (unsaved_.empty() || pause_wait_.Over(now, PauseWaitSeconds())))) { files_at_ = now + 15 * kMinute; ReadUpdateFiles(); }
   if (!check_at_) check_at_ = now + 2 * kMinute;
   if (now >= check_at_) {
     check_at_ = now + 4 * 60 * kMinute;
@@ -819,7 +934,7 @@ void App::Tick() {
     }); });
   }
   bool may = !config_.HasNode() || (node_connected_ && node_open_);
-  if (may && !too_old_ && !desk_loaded_ && !desk_trying_ && now >= retry_at_) LoadDesk();
+  if (may && !Stopped() && !desk_loaded_ && !desk_trying_ && now >= retry_at_) LoadDesk();
   if (sign_in_ && !bluetooth_asked_ && now >= bluetooth_at_) {
     bluetooth_asked_ = true;
     std::thread([] {
@@ -840,18 +955,79 @@ void App::Tick() {
 
 void App::ReadUpdateFiles() {
   auto old = ReadWhole(root_ + L"\\too-old.json", 4096), ready = ReadWhole(root_ + L"\\update-ready.json", 4096);
-  bool too_old = old && IsTooOld(*old, version_, Today());
+  bool pause = Exists(root_ + L"\\paused.json"), too_old = old && IsTooOld(*old, version_, Today());
   auto version = ready ? ReadyVersion(*ready, version_).value_or("") : "";
   if (version != ready_version_) {
     ready_version_ = version;
     if (!version.empty()) TellDesk("update", Json::Object().Set("version", version));
   }
-  if (too_old != too_old_) {
-    too_old_ = too_old;
-    Log(too_old ? "update: this version is too old" : "update: this version may go on");
-    if (too_old && desk_ && desk_->browser) { desk_loaded_ = false; desk_->ready = false; desk_->browser->GetMainFrame()->LoadURL("about:blank"); }
+  // A pause that comes in the middle of the work asks about what is not saved first, and again at every look at the files.
+  // After 30 minutes it comes all the same, and what is not saved is lost (PauseWait).
+  uint64_t now = GetTickCount64();
+  pause_waits_ = pause_wait_.Waits(pause && !paused_, !unsaved_.empty() && !too_old_, now, PauseWaitSeconds());
+  if (pause && !paused_ && !pause_waits_ && !unsaved_.empty()) Log("update: the pause waited long enough for unsaved work");
+  bool paused = pause && !pause_waits_;
+  if (pause_waits_ && !asking_) {
+    Log("update: the pause waits for unsaved work");
+    asking_ = for_pause_ = true;
+    Refresh();
+    Bring();
+  } else if (!pause && for_pause_) {
+    asking_ = for_pause_ = false;
     Refresh();
   }
+  if (too_old == too_old_ && paused == paused_) { ApplyWhilePaused(); return; }
+  if (too_old != too_old_) Log(too_old ? "update: this version is too old" : "update: this version may go on");
+  if (paused != paused_) Log(paused ? "update: paused" : "update: no longer paused");
+  bool stopped = Stopped();
+  too_old_ = too_old;
+  paused_ = paused;
+  if (Stopped() && !stopped) Stop();
+  if (!Stopped()) retry_at_ = 0;      // Tick brings the Desk back
+  Refresh();
+  ApplyWhilePaused();
+}
+
+// Only a version with the fix ends a pause, and that needs a restart: nobody has work open on the page "paused".
+void App::ApplyWhilePaused() {
+  if (!paused_ || ready_version_.empty() || ending_) return;
+  auto status = ReadWhole(root_ + L"\\update-status.json", 4096), kept = ReadWhole(PauseFile(root_), 4096);
+  auto tried = kept ? PauseTry::Read(*kept) : std::nullopt;
+  PauseTry now{status ? LastGood(*status) : "", away_ ? std::to_string(time(nullptr) + kStartsAwaySeconds) : ""};
+  if (tried && tried->good == now.good) return;
+  if (!WriteWhole(PauseFile(root_), now.Write())) { Log("update: the try could not be kept, so there is none"); return; }
+  Log("update: installs while paused");
+  auto over = std::make_shared<bool>(false);
+  RunQuietly(ProgramFolder() + L"\\update.exe", L"apply", [over](int) { OnWindowThread([over] {
+    *over = true;
+    if (!g_app || g_app->ending_) return;
+    Log("update: did not work");
+    g_app->ForgetAway();
+  }); });
+  OnWindowThread([over] { if (g_app && !*over) g_app->End(); }, 2000);
+}
+
+// The next start is a person's own, or the window came to the front.
+void App::ForgetAway() {
+  auto kept = ReadWhole(PauseFile(root_), 4096);
+  auto tried = kept ? PauseTry::Read(*kept) : std::nullopt;
+  if (!tried || tried->until.empty()) return;
+  tried->until.clear();
+  WriteWhole(PauseFile(root_), tried->Write());
+}
+
+// Nothing of the sites runs on: not the Desk under our page, and no window one of them opened.
+void App::Stop() {
+  asking_ = for_pause_ = pause_waits_ = false;
+  unsaved_.clear();
+  desk_loaded_ = desk_trying_ = false;
+  if (desk_) {
+    desk_->ready = false;
+    desk_->next.clear();
+    if (desk_->browser) desk_->browser->GetMainFrame()->LoadURL("about:blank"); else if (desk_->asked) desk_->next = "about:blank";
+  }
+  auto popups = popups_;
+  for (auto& v : popups) if (v->browser) v->browser->GetHost()->CloseBrowser(true);
 }
 
 // Gets the update if need be, then lets the updater switch: it waits for this program to end and starts the new one.
@@ -882,9 +1058,11 @@ void App::Update(bool ready) {
 
 void App::Quit(bool ask, bool update) {
   if (ending_) return;
+  ForgetAway();
   then_update_ = update;
   if (ask && !unsaved_.empty()) {
     asking_ = true;
+    for_pause_ = false;
     Refresh();
     Bring();
     return;

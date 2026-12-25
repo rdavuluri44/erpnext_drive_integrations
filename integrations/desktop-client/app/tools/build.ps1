@@ -28,6 +28,8 @@ if ($LASTEXITCODE) { throw 'the build failed' }
 & "$Work\build\unit.exe"
 if ($LASTEXITCODE) { throw "a unit test failed ($LASTEXITCODE)" }
 
+if (Select-String -LiteralPath "$Work\build\wc.dll" -Pattern 'fake-device' -SimpleMatch -Quiet) { throw 'wc.dll has the switch of the checks' }
+
 $out = New-Item -ItemType Directory -Force "$Work\package"
 Copy-Item "$cef\Release\bootstrap.exe" "$out\wc.exe"
 Copy-Item "$Work\build\wc.dll" $out

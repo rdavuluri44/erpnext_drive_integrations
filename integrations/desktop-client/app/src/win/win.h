@@ -19,6 +19,7 @@ bool Exists(const std::wstring& path);
 void MakeFolders(const std::wstring& path);
 // Nothing when it is missing or larger than `most`.
 std::optional<std::string> ReadWhole(const std::wstring& path, size_t most);
+bool WriteWhole(const std::wstring& path, const std::string& text);
 std::string Today();            // "2026-12-24", this PC's date
 std::string RandomHex(int bytes);
 std::string ComputerName();

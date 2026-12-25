@@ -1,6 +1,7 @@
 #include "core/core.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cctype>
 
 namespace wc {
@@ -139,7 +140,7 @@ std::optional<Config> ParseConfig(std::string_view text, std::string& problem) {
   };
   auto list = [&](const char* name, std::vector<std::string>& out) { auto v = json->Find(name); return !v || Texts(*v, 100, 500, out); };
   if (!take("desk", c.desk) || !take("control_url", c.control_url) || !take("approval_url", c.approval_url) ||
-      !take("sign_in_site", c.sign_in_site) || !take("product", c.product) || !take("name", c.name) || !list("sites", c.sites) || !list("hosts", c.hosts) ||
+      !take("sign_in_site", c.sign_in_site) || !take("chat_site", c.chat_site) || !take("call_server", c.call_server) || !take("product", c.product) || !take("name", c.name) || !list("sites", c.sites) || !list("hosts", c.hosts) ||
       !list("support_admins", c.support_admins))
     return no("a setting is not of the right kind");
   if (!IsAppAddress(c.desk)) return no("desk is not an https address");
@@ -150,9 +151,21 @@ std::optional<Config> ParseConfig(std::string_view text, std::string& problem) {
     return true;
   };
   for (auto& s : c.sites) if (!site(s)) return no("sites holds something that is not https://name");
+  if (c.chat_site.empty() != c.call_server.empty()) return no("chat_site and call_server: one without the other");
+  if (!c.chat_site.empty()) {
+    if (!site(c.chat_site)) return no("chat_site is not https://name");
+    if (std::find(c.sites.begin(), c.sites.end(), c.chat_site) == c.sites.end()) return no("chat_site is not one of sites");
+    // Camera and microphone are for Chat alone, and the site's name is all that tells it apart.
+    if (c.chat_site == c.DeskOrigin()) return no("chat_site is the Desk's own");
+    size_t colon = c.call_server.find(':');
+    if (colon == c.call_server.npos || !PortOf(std::string_view(c.call_server).substr(colon + 1)) || !IsPrivateNetwork(std::string_view(c.call_server).substr(0, colon)))
+      return no("call_server is not 100.x.y.z:port");
+    if (!c.HasNode()) return no("call_server without control_url");
+  }
   c.sites.push_back(c.DeskOrigin());
   if (!c.sign_in_site.empty()) {
     if (!site(c.sign_in_site)) return no("sign_in_site is not https://name");
+    if (c.sign_in_site == c.chat_site) return no("chat_site is the sign-in site");
     auto a = ParseAddress(c.sign_in_site);
     auto entry = a->host + ":" + std::to_string(a->port) + "=";
     if (std::none_of(c.hosts.begin(), c.hosts.end(), [&](auto& h) { return Lower(h).starts_with(entry); })) return no("hosts does not hold sign_in_site");
@@ -309,6 +322,21 @@ std::string Base64(std::string_view in) {
   return out;
 }
 
+// ---- calls ----------------------------------------------------------------------------------------------------------
+
+bool IsChat(const Config& config, std::string_view address) {
+  auto a = ParseAddress(address);
+  return a && !config.chat_site.empty() && a->Origin() == config.chat_site;
+}
+
+Capture MayCapture(const Config& config, std::string_view origin, unsigned asked) {
+  constexpr unsigned kDevices = 1 | 2, kScreen = 8, kSound = 4;
+  if (!asked || !IsChat(config, origin)) return Capture::kNo;
+  if (!(asked & ~kDevices)) return Capture::kGive;
+  // The PC's sound only together with a picture that was picked; never mixed with the camera or the microphone.
+  return (asked & kScreen) && !(asked & ~(kScreen | kSound)) ? Capture::kPick : Capture::kNo;
+}
+
 // ---- the node's lines ----------------------------------------------------------------------------------------------
 
 std::string NodeHello(const Config& config, const NodeStart& start) {
@@ -318,6 +346,7 @@ std::string NodeHello(const Config& config, const NodeStart& start) {
   j.Set("device_name", start.device_name).Set("downloads_dir", start.downloads_dir).Set("approval_url", config.approval_url);
   j.Set("support_admins", Json::Strings(config.support_admins)).Set("support_consent_seconds", config.support_consent_seconds);
   j.Set("support_session_minutes", config.support_session_minutes);
+  if (!config.call_server.empty()) j.Set("call_server", config.call_server).Set("call_password", start.call_password);
   return j.Write();
 }
 
@@ -333,9 +362,10 @@ NodeSays ParseNodeLine(std::string_view line) {
     s.code = text("code", 80);
     if (s.state == "starting" || s.state == "needs_approval" || s.state == "connected" || s.state == "lost" || s.state == "failed") s.what = NodeSays::kState;
   } else if (t == "ports") {
-    auto a = j->Find("proxy"), b = j->Find("helper");
+    auto a = j->Find("proxy"), b = j->Find("helper"), c = j->Find("calls");
     s.proxy = a ? a->Whole(1024, 65535).value_or(0) : 0;
     s.helper = b ? b->Whole(1024, 65535).value_or(0) : 0;
+    s.calls = c ? c->Whole(1024, 65535).value_or(0) : 0;
     if (s.proxy) s.what = NodeSays::kPorts;
   } else if (t == "support_ask" || t == "support_started" || t == "support_ended") {
     s.id = text("id", 200);
@@ -357,6 +387,8 @@ const wchar_t* NoticeText(std::string_view kind) {
   if (kind == "mail") return L"You have new mail.";
   if (kind == "chat") return L"You have a new chat message.";
   if (kind == "task") return L"A task is overdue.";
+  if (kind == "file") return L"Someone wants to send you a file.";
+  if (kind == "signin") return L"Sign in again to keep getting notifications.";
   return nullptr;
 }
 
@@ -386,7 +418,7 @@ namespace {
 struct PageActs { std::string_view page, acts; };
 constexpr PageActs kPages[] = {
     {"start", ""}, {"approval", ""}, {"signin-failed", " sign_in "}, {"no-bluetooth", " bluetooth_settings "}, {"offline", ""},
-    {"too-old", " update_now retry "}, {"not-set-up", " close "}, {"support-ask", " allow decline "}, {"support-bar", " end_support "},
+    {"too-old", " update_now retry "}, {"not-set-up", " close "}, {"paused", " close "}, {"support-ask", " allow decline "}, {"support-bar", " end_support "},
     {"unsaved", " keep_working close_anyway "}, {"download", " open_file show_file "}};
 }  // namespace
 
@@ -555,6 +587,35 @@ std::optional<std::string> ReadyVersion(std::string_view json, std::string_view 
   auto v = j ? j->Text("version") : std::nullopt;
   if (!v || v->empty() || v->size() > 24 || !std::all_of(v->begin(), v->end(), [](char c) { return c == '.' || (c >= '0' && c <= '9'); })) return std::nullopt;
   return CompareVersions(*v, version) > 0 ? v : std::nullopt;
+}
+
+bool PauseWait::Waits(bool pause, bool open, uint64_t now, uint64_t seconds) {
+  if (!pause) { since_.reset(); return false; }
+  if (!open) return false;
+  if (!since_) since_ = now;
+  return !Over(now, seconds);
+}
+
+std::optional<PauseTry> PauseTry::Read(std::string_view json) {
+  auto j = Json::Read(json);
+  auto good = j ? j->Text("good") : std::nullopt, until = j ? j->Text("until") : std::nullopt;
+  if (!good || !until) return std::nullopt;
+  return PauseTry{*good, *until};
+}
+
+std::string PauseTry::Write() const { return Json::Object().Set("good", good).Set("until", until).Write(); }
+
+bool PauseTry::StartsAway(int64_t now) const {
+  int64_t end = 0;
+  auto r = std::from_chars(until.data(), until.data() + until.size(), end);
+  // Not further ahead than we ever write it: the PC's clock may have been set back.
+  return !until.empty() && r.ec == std::errc() && r.ptr == until.data() + until.size() && now < end && end - now <= kStartsAwaySeconds;
+}
+
+std::string LastGood(std::string_view json) {
+  auto j = Json::Read(json);
+  auto good = j ? j->Text("last_good") : std::nullopt;
+  return good && good->size() <= 40 ? *good : "";
 }
 
 }  // namespace wc

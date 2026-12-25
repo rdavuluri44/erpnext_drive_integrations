@@ -1,4 +1,6 @@
-"""Says where wc.exe crashed: starts it in Windows' debugger and prints the stack.  crash.py <package> <folder with wc.pdb>"""
+"""Says where wc.exe crashed: starts it in Windows' debugger and prints the stack.  crash.py <package> <folder with wc.pdb>
+
+With a third word, hung.dmp: what the threads of a program that hung were doing."""
 import pathlib
 import subprocess
 import sys
@@ -10,6 +12,11 @@ import win
 cdb = pathlib.Path(r"C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe")
 if not cdb.exists():
     sys.exit("no cdb.exe here")
+hung = pathlib.Path(sys.argv[3]) if len(sys.argv) > 3 and sys.argv[3].endswith(".dmp") else None
+if hung:
+    out = subprocess.run([cdb, "-z", hung, "-y", sys.argv[2], "-c", "~0s; .echo HANGS; k 80; .echo THE OTHERS; ~*k 14; qq"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, text=True, errors="replace").stdout
+    print(out[out.find("HANGS"):][:40000])
+    sys.exit()
 stop = '.echo CRASHED; .lastevent; r rip; lm m wc; k 60; qq'
 run = subprocess.Popen([cdb, "-G", "-o", "-y", sys.argv[2], "-c", f'sxd ibp; sxe -c "{stop}" av; sxe -c "{stop}" c0000409; g', pathlib.Path(sys.argv[1]) / "wc.exe", *sys.argv[3:]],
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, text=True, errors="replace")
