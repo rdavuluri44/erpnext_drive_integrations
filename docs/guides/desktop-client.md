@@ -257,7 +257,7 @@ whoever is on the list.
 **Set when a list is signed** (operator): `--expires-days` 60 (1 to 365), `--too-old-after` none (a date),
 `--serial` the clock's seconds (never lower than the last one). `--last` is the list that is out now, our own copy; without one, or
 `--first` for the very first release, nothing is signed. `--paused-below`, the lowest good version, is carried over from that list;
-a version or `none` changes it. `--last-key` reads a last list whose key the new settings no longer name (a change of keys). `--false-alarm` ends the pause of the version that is out. `pack pause` signs the published
+a version or `none` changes it. `--last-key` reads a last list whose key the new settings no longer name (a change of keys); the tool then shows that list beside the new one and stops when it is not our own copy in the `--out` folder. `--false-alarm` ends the pause of the version that is out. `pack pause` signs the published
 version again as paused.
 
 **Set in the repository** (developer, by pull request): `chromium_min` in `app/cef.lock.json`, the oldest Chromium a release may
@@ -276,7 +276,7 @@ counted apart for Windows clients) are the thin clients' settings, shared
 | Looks for an update; reads whether one is ready, or a pause | 2 minutes after the start, then every 4 hours; every 15 minutes and after each look |
 | A pause waits for unsaved work | 30 minutes at most, from the first look that asked for it; the question comes again every 15 minutes; sleep counts, the PC's clock does not; after a restart it does not wait |
 | A fix during a pause | one try after each good look for updates; the window stays put away if it was, for 5 minutes at most |
-| After a sign-out | no page may open a window for 5 seconds; a chat still in the Desk after 2 seconds: the Desk loads again |
+| After a sign-out | no page may open a window for 5 seconds, longer while Chat is not gone yet; a chat still in the Desk after 2 seconds: the Desk loads again (up to 10 seconds later while the Desk is leaving for the server's sign-out) |
 | A new version is accepted | when its window stayed 5 seconds, within 90; after two failed starts the previous version is back |
 | "No connection" appears | after 5 seconds without the private network, once the Desk has been open |
 | The Desk is tried again | after 2, 5, 15, then every 30 seconds |
@@ -427,8 +427,8 @@ real document):
 - on GitHub's Windows: the setup, update, going back and removal with a stand-in app; the node with Tailscale's own test
   control server, LocalSend both ways against the thin client's code, support viewing of a window.
 
-**The window's own check** (GitHub's Windows, real keys and mouse, a stand-in Desk; commit `029790dbd`, run
-51739306256; P198): 381 of 381 points pass, in seven parts. Among them: approval, the Desk through the node's port, sandbox and bridge, every
+**The window's own check** (GitHub's Windows, real keys and mouse, a stand-in Desk; commit `74580c509`, run
+51744705833; P198): 395 of 395 points pass, in seven parts. Among them: approval, the Desk through the node's port, sandbox and bridge, every
 key of section 4, other sites blocked or opened outside, one address per click, a download from another site blocked, a refused sign-in,
 downloads with Windows' mark, the print window
 and a print to PDF, putting away and coming back, a notification and the click on it, the last copy, support's question

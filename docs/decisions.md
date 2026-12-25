@@ -4,6 +4,23 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### The Windows client's second round: the last look at it (P198, 25 December 2026)
+
+A last review of our own code by agents (AI) after everything was joined, not an outside audit. Nothing was released, so nobody was
+affected. The points are design, not the owner's words.
+
+| Found | Done |
+|:--|:--|
+| At a sign-out, a frame of Chat that had moved itself to an address of its own making (`blob:`, `about:blank`) was not recognised and could stay | it is found too, and the Desk then always loads again |
+| After the 5 seconds without new windows a page could open one while the program still waited for Chat to go | none opens until that is over |
+| When a signing key may be stolen, a thief's list given as the last one could make our next release drop a pause or the lowest good version | with the old key named, the tool prints both lists and stops when the last one is not our own copy. The [release steps](sop/windows-client-release.md) say what a stolen key means and what to do with a PC that took a foreign list |
+
+- **What stays:** without our own copy beside it the tool cannot compare, and nothing collects from the PCs which list they took.
+- **On the call server's own branch** (P140): the relay checks its addresses only when it starts, so `call` is restarted after any change of
+  the server's addresses; that workflow's actions are pinned by commit.
+- **Where:** [the guide](guides/desktop-client.md) section 5; [the contract](../integrations/desktop-client/CONTRACT.md) section 7; the
+  [updater's README](../integrations/desktop-client/update/README.md).
+
 ### The Windows client's second round: its security review (P198, 25 December 2026)
 
 A second review of our own code by agents (AI), of the parts built in the second round, not an outside audit. No high finding, two

@@ -142,7 +142,7 @@ it knows the new settings only. To replace both keys, make two releases. When th
 goes, give that key's public half as `--last-key`. Never use `--first` for this: it forgets a pause and the lowest good version.
 
 With `--last-key` the tool prints the last list beside the new one: version, date, serial, `paused`, `paused_below`. When our own
-copy lies in `--out` and `--last` is not the same file, byte for byte, it says so and stops; `--last-differs` goes on. Without
+copy lies in `--out` and `--last` is not the same file, byte for byte, it says so and stops; `--last-differs` goes on: stop and ask before using it. Without
 a copy there it cannot compare, and says that.
 
 **When a key may be stolen**, `--last` is our own copy only, never a file from the server: the thief can sign a list without the

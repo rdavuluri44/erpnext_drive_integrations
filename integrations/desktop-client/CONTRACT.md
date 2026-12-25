@@ -170,8 +170,10 @@ file in the Windows user's own folder, `support-record.jsonl`, at most 1000 line
   the pages `paused` and `too-old`.
 - The browser process gives port and password only to a frame that shows `chat_site` at that moment. When the node starts again,
   new and open connections get the new ones; a call that runs goes on once its page restarts the connection (ICE restart).
-- At a sign-out the app closes every window a page opened, without asking, opens none for 5 seconds, and empties Chat's frame in the
-  Desk; if it is still there after 2 seconds, the Desk loads again.
+- At a sign-out the app closes every window a page opened, without asking, opens none for 5 seconds (longer while it still waits for Chat to go),
+  and empties Chat's frame in the Desk from outside its page. If the frame is still there after 2 seconds, the Desk loads again, up to 10
+  seconds later when the Desk is just leaving for the server's sign-out. A frame of Chat that had moved itself to `blob:` or
+  `about:blank` is found too; then the Desk always loads again.
 
 ## 8. Approval that renews by itself
 

@@ -49,16 +49,28 @@ version. Check that the tool prints the right last version, and the lowest good 
 **The first key is lost during a pause without a fix yet:** `pack pause` with the settings that are out and the spare renews the pause.
 
 **A key may have been seen by someone.**
-1. Tell the owner at once. Check who can write to the place where the updates are published, and lock it: the key alone is
-   not enough to reach the PCs.
+1. Tell the owner at once. Check who can write to the place where the updates are published, and lock it first.
+   **What a stolen key means:** until a PC runs the version with the new settings, it takes everything the seen key signs. The key alone
+   reaches no PC. Together with the place of the updates (its server, or its name and certificate) a thief can
+   - install any program and run it with the person's rights;
+   - end a pause, or make one;
+   - sign so high a serial that the PC refuses all our later lists.
+
+   A new release helps only the PCs that get it before the thief's list.
 2. Make one new key; two if you cannot be sure which was seen. **Both keys cannot be replaced in one release,** because the PCs know
    neither new key. Make two releases: first one that keeps one old key and brings one new, signed with that old key; then one that
    brings the second new key and drops the old one, signed with the first new key. A PC that missed the first release cannot take
    the second, and an old setup file cannot either: both need the new setup file.
 3. Release a version whose settings no longer name the seen key, signed with the key that is still safe, and with
    `--too-old-after` in a few days. A PC stops trusting the seen key only when it runs that version.
-4. If a foreign list was published: compare its `serial`. PCs refuse a lower one than they have seen, so sign ours with a higher
-   `--serial`. Its version must be higher too.
+   Use only our own copy of the published `updates.list` as `-Last`, **never one downloaded from the server**: the thief can sign one
+   without the pause or the lowest good version. Put our copy into the `-Out` folder too. With `-LastKey` the tool prints the last list,
+   the new one and our copy (version, date, serial, `paused`, `paused_below`), and stops when `-Last` is not the same file as our copy.
+   Find out why. `-LastDiffers` (`--last-differs`) goes on in spite of it: **stop and ask before using it.** Without our copy in that
+   folder the tool cannot compare, and only says so.
+4. If a foreign list was published: **a PC that took it is treated as broken into.** Take it off the network and set Windows up again; a
+   new release does not repair it, and its log may be false. Nothing collects from the PCs which list they took. For the other PCs sign
+   with a higher `--serial` and a higher version than the foreign list.
 5. Follow [secret exposure](secret-exposure-and-rotation.md).
 
 ### B. A release
