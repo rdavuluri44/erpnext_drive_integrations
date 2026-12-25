@@ -877,6 +877,65 @@ def screen(wc, top):
         sites.run("call", "window.shown.getTracks().forEach((t) => t.stop()); 0")
 
 
+def shares(wc):
+    """The window hung once right after "Share" (25 December 2026). Not one of the usual parts: many picks in a row, to find it again."""
+    top = strip(wc)
+    if not open_chat():
+        return
+    win.click(300, top + 40)
+    sites.run("call", "call()", 40)
+    sites.run("call", "document.getElementById('do').onclick = () => { window.shared = 'asked'; navigator.mediaDevices.getDisplayMedia({video: true}).then((s) => { window.shared = s.getVideoTracks()[0].getSettings().displaySurface; window.shown = s }, (e) => { window.shared = 'no: ' + e.name }) }; 0")
+    def button(name):
+        found = [f for h in [wc.window, *[h for h in win.windows(wc.process.pid) if h != wc.window]] for f in win.named(h, name)]
+        return found and found[0][1:]
+    end, turn, good, picker, share = time.monotonic() + 1200, 0, 0, None, None
+    while time.monotonic() < end:
+        turn += 1
+        sites.run("call", "window.shared = ''")
+        win.click(510, top + 230)
+        picker = picker or until(lambda: button("Entire Screen"), 15)
+        time.sleep(1.2)
+        win.click(*picker)
+        time.sleep(0.3 + turn % 14 / 10)
+        win.click(picker[0] - 190, picker[1] + 120)
+        time.sleep(0.3)
+        share = share or button("Share")
+        win.click(*share)
+        got = until(lambda: (s := sites.run("call", "window.shared", 8)) != "asked" and s, 10)
+        good += got == "monitor"
+        if not alive(wc, f"after pick {turn}"):
+            raise SystemExit("it hangs")
+        sites.run("call", "window.shown && window.shown.getTracks().forEach((t) => t.stop()); 0")
+        if got != "monitor":
+            picture(f"share-{turn}")
+            win.press("escape")
+            time.sleep(1)
+    print(f"  {turn} picks, {good} shared")
+
+
+def look(wc):
+    import ctypes
+    def all_():
+        return [(hex(h), win.class_of(h), win.text_of(h), hex(win.user32.GetWindowLongW(h, -16) & 0xFFFFFFFF), hex(win.user32.GetWindowLongW(h, -20) & 0xFFFFFFFF), "owner", win.user32.GetWindow(h, 4), win.rect(h)) for h in win.windows(wc.process.pid)]
+    win.click(700, strip(wc) + 500)
+    for combo in ("alt+f4", "f5", "ctrl+r", "alt+space", "ctrl+n", "ctrl+tab"):
+        win.press("ctrl+p")
+        until(lambda: [f for f in win.named(wc.window, "Print") if f[0] == "Button"], 40)
+        time.sleep(3)
+        print("  LOOK before", combo, "main", hex(wc.window), all_(), "front", hex(win.user32.GetForegroundWindow() or 0), len(log()))
+        desk("keys.length = 0")
+        win.press(combo)
+        time.sleep(2)
+        print("  LOOK after", combo, all_(), "front", hex(win.user32.GetForegroundWindow() or 0), "away", wc.away(), desk("keys"), log()[-200:])
+        picture("look-" + combo.replace("+", "-"))
+        win.press("escape")
+        time.sleep(1)
+        win.press("escape")
+        time.sleep(1)
+        wc.away() and back()
+        win.click(700, strip(wc) + 500)
+
+
 # ---- with the real node, on a private network of its own ----
 
 def real_node():
@@ -1176,8 +1235,8 @@ def too_long():
 
 
 PARTS = {"window": (bridge, keys, sites_rule, pop_up, sign_in_failed, printing, away_and_back, update_ready, outside_link, quit_it),
-         "files": (files, node_ends, support), "calls": (calls, sign_outs, processes), "paused": (), "fix": (), "wait": (), "node": ()}
-parts = sys.argv[4:] or list(PARTS)
+         "files": (files, node_ends, support), "calls": (calls, sign_outs, processes), "shares": (shares,), "look": (look,), "paused": (), "fix": (), "wait": (), "node": ()}
+parts = sys.argv[4:] or [p for p in PARTS if p not in ("shares", "look")]
 work.mkdir(parents=True, exist_ok=True)
 watch = threading.Timer(1500 * len(parts) if len(parts) < 3 else 2400, too_long)
 watch.daemon = True
@@ -1194,7 +1253,7 @@ try:
         if not PARTS[name]:
             continue
         # Only here a camera and a microphone, made up: a copy of wc.dll that no package gets.
-        shutil.copy(build / "wc-fake-media.dll" if name == "calls" else package / "wc.dll", program / "wc.dll")
+        shutil.copy(build / "wc-fake-media.dll" if name in ("calls", "shares") else package / "wc.dll", program / "wc.dll")
         for seen in (sites.jobs, node.asked, node.heard):
             seen.clear()
         running = first_start()
