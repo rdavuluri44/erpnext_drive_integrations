@@ -1062,6 +1062,14 @@ def chromium_policy(s, wifi=False, consent=True):
         # 2026).
         'VideoCaptureAllowedUrls': media_urls(s),
         'AudioCaptureAllowedUrls': media_urls(s),
+        # P140 (owner, 25 December 2026: calls over the private network only, with screen sharing in the Desk window):
+        # sharing the screen, a window or a tab (getDisplayMedia) only from our own sites, the same list as the camera
+        # and the microphone (the Desk's host and media.hosts, each exactly). Every other page is refused without a
+        # question (ScreenCaptureAllowed false; a site in ScreenCaptureAllowedByOrigins is not held to it, Chromium 95
+        # and later on Linux). The person still picks what to share in Chromium's own picker. The Web window keeps
+        # ScreenCaptureAllowed false with no exception (web_policy).
+        'ScreenCaptureAllowed': False,
+        'ScreenCaptureAllowedByOrigins': media_urls(s),
         # P310 review (20 December 2026): no page may use Web Bluetooth (the system bus is visible for passkeys by
         # phone). Passkeys by phone do not need it: Chromium's device/fido asks the adapter directly
         # (device::BluetoothAdapterFactory in fido_request_handler_base.cc); the guard is read by Web Bluetooth only.

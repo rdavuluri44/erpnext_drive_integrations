@@ -4740,6 +4740,61 @@ from the ERP"); (3) the private network's policy with the `tag:server` rule; (4)
 `cloud_thinclient_settings_publisher`; (5) open the page, check the list read from the publisher, Save once, and see a
 thin client fetch within seconds.
 
+## 23b. Calls in Chat over the private network only, and screen sharing in the Desk window (P140, 25 December 2026)
+
+The owner's decision of 25 December 2026: calls in Chat go only over the private network, and the call server's
+internet relay is switched off (this replaces "tailnet and relayed internet" of 1 December 2026, decision log P140).
+Screen sharing is wanted in the Desk window. This section is the thin client's half; the call server is in the chat
+stack (`integrations/chat/README.md`); the Windows client's line (`tag:desktopclient`) comes with the Windows client's work.
+
+### Workflow
+
+1. A person on a thin client starts or joins a call in the Desk's chat. Camera and microphone work as in section 23
+   (no question for the Desk's host and `media.hosts`).
+2. The thin client sends sound and pictures over the private network to the call server's UDP port 7882, on the ERP's
+   node. The private network's policy lets a thin client reach that one port by UDP and nothing else of the ERP's node;
+   the server only answers. Nothing goes through the internet relay.
+3. Screen sharing: only a page from the Desk's host or `media.hosts` may ask for it; every other page is refused
+   without a question. The person picks what to share in Chromium's own picker. The Web window never shares.
+
+### Logic
+
+- **The policy line** (`integrations/headscale/policy.hujson`): `{"action": "accept", "src": ["tag:thinclient"],
+  "proto": "udp", "dst": ["tag:erp:7882"]}`, the same as the Windows client's line for `tag:desktopclient`, so a call
+  between a thin client and a Windows client goes through the call server on the private network.
+- **Screen sharing only from our own sites** (Chromium 95 and later on Linux): in the Desk window
+  `ScreenCaptureAllowed` is false and `ScreenCaptureAllowedByOrigins` lists the same sites as the camera and the
+  microphone (`media_urls`: the Desk's host and each host of `media.hosts`, exactly). No `WindowCaptureAllowedByOrigins`,
+  `TabCaptureAllowedByOrigins` or `SameOriginTabCaptureAllowedByOrigins` is set, so nothing widens that list. The Web
+  window keeps `ScreenCaptureAllowed` false with no exception.
+- **Sharing the screen or a window needs more in the image, and waits.** Chromium on Wayland shares the screen or a
+  window only through PipeWire and the desktop portal (`xdg-desktop-portal` with `xdg-desktop-portal-wlr` for sway,
+  and WirePlumber to join the two). None of them is in the image. Their Debian 13 packages were checked on
+  25 December 2026 (image snapshot 20261201T000000Z: pipewire 1.4.2-1, wireplumber 0.5.8-2, xdg-desktop-portal
+  1.20.3+ds-1, xdg-desktop-portal-wlr 0.7.1-2; 55 new packages, about 47 MB installed, about 11 MB compressed,
+  measured from Debian's packages, not from a built image) and have open advisories rated high or critical by CVSS,
+  with no fixed trixie build: in PipeWire itself (CVE-2026-5674, 8.8, fixed in 1.6.6), in xdg-desktop-portal
+  (CVE-2026-55888, CVE-2026-55889, fixed in 1.22.1) and in what xdg-desktop-portal pulls in (GStreamer's base and
+  good plugins, libsoup 3, glib-networking). Under our security rule they are not added until the owner decides.
+  Until then, sharing a browser tab may work in Chromium's picker without them (not checked on a thin client).
+- **Sound stays as it is.** When the packages are added, PipeWire is to carry the screen's picture only: WirePlumber
+  with its ALSA, Bluetooth, V4L2 and libcamera parts off, no `pipewire-pulse` and no `pipewire-alsa`, so Chromium keeps
+  playing and recording through ALSA itself (section 23) and the camera stays Chromium's own.
+
+### Code
+
+- `integrations/headscale/policy.hujson` (the line above); `tcsettings.chromium_policy` (`ScreenCaptureAllowed`,
+  `ScreenCaptureAllowedByOrigins`, from `media_urls`); `tcsettings.web_policy` (`ScreenCaptureAllowed` false).
+- Tests: `tests/test_headscale_module.py` (the thin clients' rules, the call server's port by UDP only, nothing from
+  the ERP's node); `tests/test_thinclient_sound.py` (screen sharing from our own sites in the Desk window only).
+
+### What only a real call shows (not checked)
+
+- A call from a thin client to another thin client and to a Windows client with the internet relay off: sound,
+  picture, and (once the packages are in) a shared screen.
+- Whether Chromium's picker offers the Desk's own tab in the Desk window, and its texts (Chromium's, not agreed with
+  the owner).
+
 ## 24. The locale: India by default; dates as dd-MMM-yy (owner, 22 December 2026)
 
 The owner's words, 22 December 2026: "build 'locale' as configurable item with default set to india / force date format

@@ -15890,3 +15890,22 @@ check themselves in keep their existing workflows.
   `thinclient.py` (`OWN_DEBS`, `build_env`), `tcbase.py` (`BASE_ENV_KEYS`, `key_document`), `build.sh`,
   `customize-base.sh`, `tools/upstream_watch.py` (`pins`, `debian`); tests `tests/test_thinclient_base.py`,
   `tests/test_thinclient.py`, `tests/test_upstream_watch.py`. AI-assisted by Claude Code.
+
+### Thin clients: calls in Chat over the private network only; screen sharing from our own sites (P140, 25 December 2026)
+
+- **Decided:** the owner, 25 December 2026: calls only over the private network, the call server's internet relay
+  switched off (replaces "tailnet and relayed internet" of 1 December 2026 in "Calls in chat" above), with screen
+  sharing in the Desk window. This entry is the thin client's part.
+- **What:** the private network's policy lets thin clients reach the call server's UDP port 7882 on the ERP's node, UDP
+  and that port only (the same line as the Windows client's). The Desk window's Chromium refuses screen sharing to every
+  page but the Desk's host and `media.hosts` (`ScreenCaptureAllowed` false, `ScreenCaptureAllowedByOrigins`, the same
+  list as the camera and the microphone); the Web window keeps `ScreenCaptureAllowed` false.
+- **Held:** sharing the screen or a window on sway needs PipeWire, WirePlumber, `xdg-desktop-portal` and
+  `xdg-desktop-portal-wlr` in the image (55 new Debian packages, about 47 MB installed, about 11 MB compressed). Their
+  Debian 13 versions at the image's snapshot have open advisories rated high or critical by CVSS with no fixed trixie
+  build (PipeWire CVE-2026-5674; xdg-desktop-portal CVE-2026-55888 and CVE-2026-55889; GStreamer's base and good
+  plugins, libsoup 3 and glib-networking, which xdg-desktop-portal pulls in; Debian tracker and OSV, 25 December 2026).
+  Under our security rule they are not added until the owner decides (accept in writing, build our own, or wait).
+- **Where:** guide [thin clients](guides/thin-clients.md), section 23b; `integrations/headscale/policy.hujson`;
+  `tcsettings.chromium_policy`; tests `tests/test_headscale_module.py`, `tests/test_thinclient_sound.py`. AI-assisted
+  by Claude Code.

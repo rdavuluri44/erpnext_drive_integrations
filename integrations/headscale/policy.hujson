@@ -34,6 +34,11 @@
     // key's signature and only fetches what is published. UDP only ("proto", Headscale 0.29): a server never reaches
     // the thin client's LocalSend file server (TCP 53317) or anything else of it.
     {"action": "accept", "src": ["tag:server"], "proto": "udp", "dst": ["tag:thinclient:53317"]},
+    // Calls in Chat on thin clients (P140; owner, 25 December 2026: calls only over the private network, the internet
+    // relay switched off): sound, pictures and a shared screen to the call server's UDP port, which is on the ERP's
+    // node. UDP only, this one port; one way, as every rule here: the server only answers. The same line as the Windows
+    // client's (tag:desktopclient), so a call between the two goes through the call server on the private network.
+    {"action": "accept", "src": ["tag:thinclient"], "proto": "udp", "dst": ["tag:erp:7882"]},
     // Phones reach the ERP only, on 443 (P241; owner, 14 December 2026: "the ERP only, no other server"). Only the
     // ERP's node carries tag:erp (beside tag:server); phones never reach another server, each other or admin devices.
     {"action": "accept", "src": ["tag:phone"], "dst": ["tag:erp:443"]},
