@@ -4,7 +4,40 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### Calls only over the private network, without a relay on the internet (owner, 25 December 2026, P140)
+
+- **Decided (owner, 25 December 2026):** calls run "only over the private network; the internet relay is switched off". **Replaces** "over
+  the tailnet and through a relay from anywhere" (owner, 1 December 2026: "let people have both options") and the two entries
+  below. A setting "Calls with people on other Matrix servers", No or Yes, default **No**, with the line "Yes opens the call
+  server to the internet." Company rooms stay closed to outside people either way.
+- **Why:** nothing of a call should be reachable from the internet, and our own clients bring the private network with them.
+- **What it costs:** a device without the private network opens the chat page but gets no sound and no picture. That includes the office
+  network, and the phone app until it has a rule of its own for the call server.
+- **Settled while building (design, not the owner's words):**
+  - **Media over TCP is off too.** LiveKit opens that port on every address of the server and offers no way to narrow it.
+  - **ICE lite:** without it the call server opened extra ports of any number during a call (found by the test).
+  - **By range and interface, not by an address in a setting:** the private network's address is found by the server itself, so there
+    is nothing to type and nothing to get wrong.
+  - **No address, no call server.** It waits for the private network and does not start without it.
+  - **Checked by what really listens,** not by what the configuration says: the container's health check, and `check_calls.py` for the
+    operator, which also looks at the server's tag and at other Matrix servers.
+  - **What is left of the relay in a profile is refused,** so nobody believes it is there.
+  - **The setting in the business system records the choice; the operator deploys it.** The business system has no access to the
+    chat server's configuration, and giving it one would let anyone who takes over the business system open the call server.
+  - **"Yes" needs the server's public address in the profile as well,** so that switching on chat with other Matrix servers does not
+    open the call server by the way.
+- **Set aside:** the office network as a second way (it would be a second address that a router can change); a firewall rule alone (it
+  is outside this repository and nothing would notice when it goes).
+- **Tried** on GitHub's runner with the pinned LiveKit 1.14.0, our configuration and Chrome: sound over UDP to the private address; from
+  another computer no connection to any call port; the relay, media over TCP and other interfaces, put back by hand, are
+  noticed by both checks. **Not tried:** our own server, its firewall and tag, a real thin client, a second Matrix server.
+- **Where:** `integrations/chat/configure.py` (`call_server`, `call_start`, `call_check`, `public_address`), `integrations/chat/check_calls.py`,
+  `integrations/chat/call-test/`, `tools/prepare_runtime.py`, `integrations/headscale/policy.hujson`, `custom_hr/app_settings.py`
+  (`chat_calls_outside`), register CHAT-11, [the chat guide](guides/chat.md), [the SOP](sop/chat-calls.md).
+
 ### Calls: the relay may reach the call server's own address, and nothing else (owner, 25 December 2026, P140)
+
+**Replaced the same day** by the entry above: the relay is gone, and this setting with it.
 
 - **Decided (owner):** "build the ... call relay setting", to the proposal of the same day. A call server without a public IPv4 address
   names its own address in a setting. Empty by default, so nothing changes elsewhere.
@@ -32,6 +65,8 @@ discussion that led to a decision is not repeated here.
   [the SOP](sop/chat-calls.md).
 
 ### Calls: no outside STUN server (P140, 25 December 2026)
+
+**Still so, with another name:** since the relay is gone (top entry), the server named is each device itself (`127.0.0.1:9`).
 
 - **What:** the call server names our own relay name as the only STUN server (`stun_servers: <chat-turn host>:5349`), where
   nothing answers. Before, every person's app got Google's and Twilio's public STUN servers with the join answer, and the call
@@ -5783,7 +5818,8 @@ ERPNext screens that submitted documents directly, and the face files limited to
   `integrations/chat/README.md`).
   **Changed 22 December 2026** ("Calls only for the room's members", above): the token service is lk-jwt-service
   0.11.0, an application service of Synapse, and gives a ticket only to a person joined to the call's room.
-- **How people reach it:** directly over the office network or the tailnet (UDP, best quality), or from anywhere
+- **How people reach it (replaced 25 December 2026: "Calls only over the private network", above):** directly over the
+  office network or the tailnet (UDP, best quality), or from anywhere
   through the call server's relay (TURN over TLS on port 443, slower). The test VM has no public address; its
   relay name goes through the production relay host, which ends its TLS and passes the stream over the tailnet.
   People switch to the tailnet when quality matters (SOP [calls in chat](sop/chat-calls.md)). Staff devices on

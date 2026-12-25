@@ -932,7 +932,7 @@ class Calls(unittest.TestCase):
         server = configure.call_server(values)
         self.assertEqual(server['rtc'], {
             'udp_port': 7882, 'tcp_port': 0, 'use_external_ip': False, 'stun_servers': ['127.0.0.1:9'],
-            'ips': {'includes': ['100.64.0.0/10']}, 'interfaces': {'includes': ['tailscale0']}},
+            'use_ice_lite': True, 'ips': {'includes': ['100.64.0.0/10']}, 'interfaces': {'includes': ['tailscale0']}},
             'no media over TCP: LiveKit listens for it on every address of the host')
         self.assertEqual(server['turn'], {'enabled': False}, 'no relay')
         self.assertEqual(server['room'], {'auto_create': False}, 'only the token service makes call rooms')

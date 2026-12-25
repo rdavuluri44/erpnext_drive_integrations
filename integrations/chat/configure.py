@@ -428,6 +428,9 @@ def call_server(values):
     signal, service = call_addresses(values)
     public = values['CALL_PUBLIC_ADDRESS']
     rtc = {'udp_port': CALL_UDP_PORT, 'tcp_port': 0, 'use_external_ip': False, 'stun_servers': [NO_STUN],
+           # Every device reaches this server directly, so the server need not search for its own addresses. Without this it
+           # opens two more UDP ports, of any number, for each person in a call (seen).
+           'use_ice_lite': True,
            'ips': {'includes': [CALL_NETWORK] + ([public + '/32'] if public else [])}}
     if not public:  # the public address is on another interface, whose name nobody has to know
         rtc['interfaces'] = {'includes': [CALL_INTERFACE]}

@@ -102,7 +102,26 @@ def listening():
     return {(p, str(a or '*'), n) for p, a, n, ours in found if ours}, found
 
 
-def call(library):
+def call(library, seen=None):
+    """One call; `seen` gathers everything the call server listens on while it lasts."""
+    over = threading.Event()
+
+    def watch():
+        while not over.wait(0.3):
+            seen.update(listening()[0])
+
+    watcher = threading.Thread(target=watch)
+    if seen is not None:
+        watcher.start()
+    try:
+        return the_call(library)
+    finally:
+        over.set()
+        if seen is not None:
+            watcher.join()
+
+
+def the_call(library):
     got = subprocess.run(['node', str(HERE / 'call.mjs'), SIGNAL, library, KEY, SECRET], capture_output=True, text=True, timeout=180)
     if got.returncode or not got.stdout.strip():
         print(got.stderr[-1500:], logs()[-1500:], sep='\n')
@@ -141,14 +160,15 @@ def main(library):
         for port in (7880, 7881, 7882, 5349, 3478):
             check('the other computer gets no connection on port %d' % port,
                   not any(from_the_other(address, port) for address in (HERE_FOR_OTHER, PUBLIC, OWN)))
-        out = call(library)
+        seen = set()
+        out = call(library, seen)
         check('a call has sound', out['sound'])
         check('over UDP to the address on the private network', bool(out.get('ways')) and all(
             way.endswith(' udp %s:7882' % OWN) for way in out['ways']))
         check('no relay and no outside server is named to the app', bool(out['given']) and set(out['given']) == {'stun:' + configure.NO_STUN},
               str(out['given']))
-        ours, _ = listening()
-        check('it listens on nothing more after a call', ours == {signal, media}, str(sorted(ours)))
+        check('it listens on nothing more during a call', seen == {signal, media}, str(sorted(seen)))
+        check('the health check is content right after a call', health()[0] == 0, str(health()))
 
         print('\n2. With a public address, for calls with people on other Matrix servers')
         start(folder, PUBLIC)
@@ -156,7 +176,9 @@ def main(library):
         ours, found = listening()
         check('the same port on that one address more', ours == {signal, media, open_media}, str(sorted(ours)))
         check('the health check is content', health()[0] == 0, str(health()))
-        check('a call has sound', call(library)['sound'])
+        seen = set()
+        check('a call has sound', call(library, seen)['sound'])
+        check('it listens on nothing more during a call', seen == {signal, media, open_media}, str(sorted(seen)))
         import ipaddress
         check("the server's own check takes it when told", checks.listeners(found, ipaddress.IPv4Address(PUBLIC)) == [])
         check('and says that it is open when not', bool(checks.listeners(found)), str(checks.listeners(found)))

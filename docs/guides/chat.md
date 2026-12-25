@@ -137,14 +137,19 @@ module). The ERP's bot `@erp` keeps the spaces and rooms in step with the sites 
   (owner, 27 and 28 November 2026; CHAT-5).
 - **Calls: an admin switch, off; on our own call server** (owner, 1 December 2026, P140; register CHAT-11;
   `CI_CHAT_CONFIGURE_CALLS`). Voice and video with screen sharing, in one-to-one chats and rooms, through Element
-  Call; over the tailnet or the office network when quality matters, through the relay on port 443 from anywhere
-  (SOP [calls in chat](../sop/chat-calls.md)).
-- **A call contacts no outside server** (P140, 25 December 2026; register CHAT-11). The call server names only our own relay
-  name to apps, never the public STUN servers it would use by default, and does not ask those itself.
-- **The call relay reaches the call server's own named address and nothing else** (owner, 25 December 2026, P140: "build the ... call
-  relay setting"; register CHAT-11). Needed where the call server has no public IPv4 address: LiveKit refuses private ones, and calls
-  through the relay were silent. Empty by default. Use the private network's address, because an office network's can change by
-  itself. If the address is not the server's own when it starts, the relay stays closed and direct calls go on.
+  Call. ~~Over the tailnet or the office network when quality matters, through the relay on port 443 from anywhere~~
+  (1 December 2026; replaced below).
+- **Calls only over the private network** (owner, 25 December 2026, P140; register CHAT-11; SOP
+  [calls in chat](../sop/chat-calls.md)). No relay and no public port: the call server's media port is on the server's private
+  network address only, and its health check fails when it listens anywhere else. A device without the private network gets
+  no sound and no picture. Thin clients and Windows clients reach that one port on `tag:erp`. ~~The call relay reaches the
+  call server's own named address and nothing else~~ (the same day; the relay is gone).
+- **Calls with people on other Matrix servers: No or Yes, default No** (owner, 25 December 2026, P140). Under it: "Yes opens the
+  call server to the internet." The admin chooses in the business system; that records the choice, and the operator deploys it
+  on the chat server, because the business system cannot change that server. Company rooms stay closed to outside people
+  either way.
+- **A call contacts no outside server** (P140, 25 December 2026; register CHAT-11). Apps get no public STUN server, and the call
+  server asks none itself.
 - **A call only for the room's members** (owner's "go", 22 December 2026, P140; register CHAT-11; decision "Calls
   only for the room's members"). The token service gives a person a ticket into a call only when they are joined to
   the call's room, on every way it is asked; otherwise it answers 403 `M_FORBIDDEN`, without saying whether the room
@@ -161,7 +166,7 @@ module). The ERP's bot `@erp` keeps the spaces and rooms in step with the sites 
 | MAS page templates (consent) | `integrations/chat/mas-templates/` |
 | Rooms and spaces | `erpnext_drive_integrations/chat_rooms/` (`rules.py`, `matrix.py`, `sync.py`, hourly `sync_all`) |
 | Tests | `tests/test_chat_stack.py`, `test_chat_web_module.py`, `test_chat_mas_templates.py`, `test_chat_rooms.py` |
-| Calls: the call server, its token service and its registration with Synapse | `call`, `call-auth` in `deployment/stacks/chat.compose.json`; `call_server`, `call_auth`, `write_calls` in `integrations/chat/configure.py`; `tests/test_chat_stack.py` (`Calls`) |
+| Calls: the call server, its token service and its registration with Synapse | `call`, `call-auth` in `deployment/stacks/chat.compose.json`; `call_server`, `call_start`, `call_check`, `call_auth`, `write_calls` in `integrations/chat/configure.py`; the operator's check `integrations/chat/check_calls.py`; `integrations/chat/call-test/`; `tests/test_chat_stack.py` (`Calls`) |
 | Files sent in chat (the room check, the room's folder) | `erpnext_drive_integrations/file_links/inside.py`, `inside_rules.py`; the bot's `membership` and `alias` in `chat_rooms/matrix.py`; `tests/test_chat_files.py` |
 | Upstream register | CHAT-1 to CHAT-17 |
 
@@ -175,7 +180,8 @@ module). The ERP's bot `@erp` keeps the spaces and rooms in step with the sites 
 | `cloud_native_app.fingerprints` (ERP site config) | none: `assetlinks.json` answers 404 and the link opens in a browser | deployment, private ([native-app-link.md](../sop/native-app-link.md)) |
 | `CI_CHAT_CONFIGURE_NETWORK_SUBNET` | `172.30.250.0/24` | deployment, where that range is taken |
 | `CI_CHAT_CONFIGURE_CALLS` | `off` (`on` or `off`) | admin (deployment setting) |
-| `CI_CHAT_CONFIGURE_CALL_RELAY_ADDRESSES` | empty: for a call server with a public IPv4 address. Otherwise its own address, up to 4 single ones in `100.64.0.0/10`, `10.0.0.0/8` or `192.168.0.0/16` | admin (deployment setting, private profile) |
+| `chat_calls_outside` ("Calls with people on other Matrix servers") | `no` (`yes` or `no`) | admin, on the settings page; takes effect when the operator has deployed it |
+| `CI_CHAT_CONFIGURE_CALL_PUBLIC_ADDRESS` | empty: calls only over the private network. For Yes above: the server's own single public IPv4 address; needs `FEDERATION` and `CALLS` on | operator (deployment setting, private profile) |
 | `CI_CHAT_CONFIGURE_CALL_AS_TOKEN`, `CI_CHAT_CONFIGURE_CALL_HS_TOKEN` | made by the renderer (at least 32 characters, different from each other and from the bot's); only used with calls on | deployment secret, never typed |
 | `chat_rooms` (`url`, `server_name`, `token`) | none: the module does nothing without them | admin, site config |
 | `chat_spaces` | none | admin, site config (private list) |
@@ -188,7 +194,7 @@ module). The ERP's bot `@erp` keeps the spaces and rooms in step with the sites 
 - SOPs: [chat-spaces-and-rooms.md](../sop/chat-spaces-and-rooms.md) (the list of spaces and rooms; what the bot
   keeps), [phone-alert-key.md](../sop/phone-alert-key.md) (the alert gateway's key),
   [native-app-link.md](../sop/native-app-link.md) (the app's key fingerprints for its return links),
-  [chat-calls.md](../sop/chat-calls.md) (calls: the tailnet when quality matters), the chat names SOP
+  [chat-calls.md](../sop/chat-calls.md) (calls: only over the private network), the chat names SOP
   (`chat-names.md`, with P146), [invite-a-user.md](../sop/invite-a-user.md) (chat name at onboarding),
   [leaver-offboarding.md](../sop/leaver-offboarding.md) (deactivate the sign-in account, never delete it).
 - Guides: [team-tasks-and-inbox.md](team-tasks-and-inbox.md), [notifications-and-phone-alerts.md](notifications-and-phone-alerts.md).

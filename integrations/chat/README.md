@@ -48,7 +48,7 @@ Services of the stack:
 | `mas` | the sign-in service for chat | `chat-mas:8080` on the workspace network |
 | `web` | the chat screen for browsers (Element Web): static pages and one configuration file | `chat-web:8080` on the workspace network |
 | `alerts` | optional: the alert gateway (Sygnal), which passes chat alerts to Google for the phone app | `alerts-gateway:5000` inside the stack only |
-| `call` | optional (calls, P140): the call server (LiveKit), on the host's own network | signalling `7880` on the host, behind the proxy; media UDP `7882` and TCP `7881` on the office network and the tailnet; relay `5349` (plain, behind the proxy's TLS) |
+| `call` | optional (calls, P140): the call server (LiveKit), on the host's own network | signalling `7880` on the host, behind the proxy; media UDP `7882` on the host's private network address only |
 | `call-auth` | optional (calls): Element's token service (lk-jwt-service), Synapse's application service: a ticket into a call only for a person joined to the call's room | `chat-call-auth:8080` on the workspace network |
 | `links` | a small web server (nginx, read-only, no privileges, no proxy) for the server name's discovery files `configure` writes (the app's link proof and return page it served until 6 December 2026 moved to the ERP host, C2) | `chat-links:8080` on the workspace network |
 | `alerts-filter` | optional, with `alerts`: our filter in front of the gateway; passes on only IDs, counts and the phone's push details (CHAT-16) | `alerts-gateway:5000` inside the stack only |
@@ -107,50 +107,44 @@ After the `configure` service has rewritten the files, restart `synapse` and `ma
 one-to-one chats and in rooms, through Element Call (inside Element Web) and our own call server. Off unless
 the administrator turns it on:
 
-1. Give the profile two more hosts, `chat-call` (the call server and its token service) and `chat-turn` (the
-   call relay for people elsewhere, TURN over TLS on port 443).
-2. In the profile's `settings`: `CI_CHAT_CONFIGURE_CALLS` = `on`; `CI_CHAT_CONFIGURE_CALL_INTERFACES` = the host's
-   network interfaces people may reach the call server on, comma-separated (default `eth0,tailscale0`; the test
-   VM's is `ens3,tailscale0`); `CI_CHAT_CONFIGURE_CALL_SIGNAL_ADDRESS` = the host's address on Docker's default
-   bridge (`docker0`), where the proxy reaches the call server's signalling as `host.docker.internal` (default
-   `172.17.0.1`; the test VM's is `10.0.0.1`). The signalling port `7880` listens only there, so it can't be
-   reached from the office network or the tailnet without the proxy. The call server's key and secret, and the
-   token service's two application-service tokens (`CI_CHAT_CONFIGURE_CALL_AS_TOKEN`, `..._CALL_HS_TOKEN`), are made
-   by the renderer.
-   **Has the server a public IPv4 address on one of those interfaces?** Then leave `CI_CHAT_CONFIGURE_CALL_RELAY_ADDRESSES` empty
-   (the default). If not, name the server's own address there, or calls through the relay have no sound (below).
+1. The server is on the private network and its node carries `tag:erp`. Give the profile one more host, `chat-call` (the call
+   server's signalling and its token service).
+2. In the profile's `settings`: `CI_CHAT_CONFIGURE_CALLS` = `on`; `CI_CHAT_CONFIGURE_CALL_SIGNAL_ADDRESS` = the host's address on
+   Docker's default bridge (`docker0`), where the proxy reaches the call server's signalling as `host.docker.internal`
+   (default `172.17.0.1`; the test VM's is `10.0.0.1`). The signalling port `7880` listens only there. The call server's key
+   and secret, and the token service's two application-service tokens (`CI_CHAT_CONFIGURE_CALL_AS_TOKEN`, `..._CALL_HS_TOKEN`),
+   are made by the renderer.
 3. Render, deploy and start the stack with the `calls` profile (`COMPOSE_PROFILES=calls`, with `alerts` where
    alerts are on), then restart `synapse` so it reads its file.
 
-How people reach it: on the office network or the tailnet, media goes straight to the call server (UDP `7882`,
-or TCP `7881`), the best quality. From anywhere else, through the relay name on port 443 (TCP), which works
-behind any firewall but adds delay and is choppier on a weak line. The call server must be reachable on those
-two ports from the office network and the tailnet; nothing else of it is published except through the proxy. A
-test site behind the relay host gets the relay name there (`tools/prepare_test_relay.py`): the relay host ends its
-TLS and passes the stream over the tailnet to port `5349`. People switch to the tailnet when quality matters
-(SOP [calls in chat](../../docs/sop/chat-calls.md)).
+**Only over the private network** (owner, 25 December 2026; replaces the relay of 1 December 2026). Sound, pictures and shared screens
+go to UDP `7882` on the server's own address on the private network (`100.64.0.0/10` on `tailscale0`), and nowhere else:
 
-**No outside STUN server.** LiveKit would send people's apps, and itself, to Google's and Twilio's public STUN servers; they
-would see the address of everyone who joins a call. `configure` names the relay's own name instead (`stun_servers`,
-`<chat-turn host>:5349`), where nothing answers over UDP. That is on purpose: do not "repair" it with a listener or a public
-port, and do not empty it, because an empty list brings the public servers back. Nothing here needs STUN: it only tells a device
-its public address. At its start the call server asks nobody outside (`use_external_ip` is off).
+- No relay: `CALL_TURN_HOST`, `CALL_INTERFACES`, `CALL_RELAY_ADDRESSES` and the host name `chat-turn` are gone, with port `5349`. A
+  profile that still names one is refused when rendering.
+- No media over TCP: LiveKit opens that port (`7881`) on every address of the host, whatever its other settings say.
+- `start.sh` starts the call server only once the server has that address (it waits a minute, ends with "CALLS CLOSED", and
+  Docker starts it again).
+- **It is watched:** the container's health check (`check.sh`) fails with "CALLS OPEN" when the call server listens anywhere else, and
+  the operator proves it on the server after each deployment with `check_calls.py`, which also looks at the node's tag and
+  at other Matrix servers (SOP [calls in chat](../../docs/sop/chat-calls.md)).
+- **No outside STUN server.** LiveKit would send people's apps, and itself, to Google's and Twilio's public STUN servers; they
+  would see the address of everyone who joins a call. It has no setting for "none", and an empty list brings them back. So
+  `stun_servers` names `127.0.0.1:9`: each device itself, where nothing answers. Do not empty it.
 
-**The relay on a server without a public IPv4 address** (owner, 25 December 2026). LiveKit's relay passes nothing to private
-addresses. `CI_CHAT_CONFIGURE_CALL_RELAY_ADDRESSES` names the call server's own, comma-separated, at most 4:
+**Calls with people on other Matrix servers** (owner, 25 December 2026: No or Yes, default No; "Yes opens the call server to the
+internet."). The admin chooses it in the business system (`chat_calls_outside`). That is a record of the choice: the ERP cannot
+reach this stack's configuration, so the operator deploys it (same SOP).
 
-- **Use the private network's address** (`100.x.y.z`, of `tailscale0`). It stays the same; an office or home network can give the
-  server another one any day. One address is enough: the relay runs on the server itself.
-- Allowed: single IPv4 addresses in `100.64.0.0/10`, `10.0.0.0/8` or `192.168.0.0/16`. Refused when rendering and by `configure`: ranges,
-  IPv6, public and loopback addresses, `172.16.0.0/12` and the stack's own networks (Docker's), and Docker's interfaces in
-  `CALL_INTERFACES`. A server whose own network is in `172.16.0.0/12` uses its private network's address.
-- With it, the relay reaches those addresses and nothing else, there only the media port UDP `7882`. Without it, LiveKit's relay
-  also passes a caller's packets to any public address.
-- **The address must be the server's own.** A setting cannot tell, so the container looks when it starts (`start.sh`). If the
-  address is not on one of `CALL_INTERFACES` within a minute, calls start with the relay closed and the log says "CALL RELAY CLOSED".
-  Direct calls go on. After changing the address, or once it is there, restart `call`.
+- **No** needs nothing: `CI_CHAT_CONFIGURE_FEDERATION` is `off` and `CI_CHAT_CONFIGURE_CALL_PUBLIC_ADDRESS` empty by default.
+- **Yes** is `CI_CHAT_CONFIGURE_FEDERATION` = `on` and `CI_CHAT_CONFIGURE_CALL_PUBLIC_ADDRESS` = the server's own single public IPv4
+  address. The call server then also listens on UDP `7882` of that address, and people of other servers may speak, not only
+  listen (`LIVEKIT_REMOTE_CAN_PUBLISH_HOMESERVERS`, set by the renderer, never by hand). There is no relay either way. The address
+  is refused without `FEDERATION` and `CALLS`, and when it is not public. `FEDERATION` alone means chat with other servers, with
+  calls still on the private network only.
+- The company's rooms stay closed to outside people either way.
 
-`call-test/` tries all this with the pinned LiveKit image and a real browser, on GitHub's runner only (workflow "Call server").
+`call-test/` tries this with the pinned LiveKit image and a real browser, on GitHub's runner only (workflow "Call server").
 
 What changes with calls on: Synapse names the call server to apps, keeps a "has left" message waiting for an
 app that vanishes, serves its OpenID check and `/.well-known/matrix/server` (the token service finds it there;
