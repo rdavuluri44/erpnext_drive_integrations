@@ -89,6 +89,11 @@ password, a key, a person or a page's text.
   window and its picker lie in the same window and tell us nothing of their keys. Alt+Space would press the button that has the focus there.
   A key of the Desk's reaches no page as a key, so the Desk never gets it twice. Held down, app and tab keys go on; `commands`
   and `home` come once. While one of our own pages or the print window is in front they do nothing.
+- **What is typed right after such a key** (`KeyHold`). The command box and the switcher's strip open a moment after the app took
+  the key. Until the Desk's own part has the keyboard, 1.5 seconds at most, no page hears a key: letters are kept and go to the box
+  in order, Enter, Tab, Escape and all others do nothing. After a key of the switcher letters do nothing either. The bridge
+  sees by itself who has the keyboard (a text field in an open modal box of the Desk's page), so the Desk needs nothing for it.
+  Ctrl, Alt and Shift pass. Not held: what an input method (Chinese, Japanese) composes.
 - **One window** (`App::NewWindow`, `App::LinkTaken`, `LinkOf`). No page gets a window, a small video window neither. Where a new
   window's address goes, and a link that a person clicks and that would take the Desk's place or lead an app's frame to another of our sites:
 
@@ -118,6 +123,9 @@ password, a key, a person or a page's text.
 - **Bridge** (`src/bridge.cc`). `window.desktopClient` exists only in the top page of the Desk's own origin,
   `window.wcPage` only in our own pages. The page's process is not trusted: `src/client.cc` checks again which page speaks
   and `ParseDeskCall` / `ParsePageCall` check every value.
+  **Every page of the ERP's own origin can reach the Desk's powers.** A frame there shares the Desk's origin, so its scripts can
+  use `top.desktopClient`: the helper's password (LocalSend among it), the lock, the last copy, sign-out. No check here can tell them apart, so a script
+  hole anywhere in the ERP gives all of these. They are no more than the list in `../CONTRACT.md`, section 3; pages of the other `sites` have none of it.
 - **Private network** (`src/win/node.cc`, `ProxyRule`). Its secrets are new at each start and go to the node on stdin. It
   inherits only its pipes and ends with the app. While it is absent its hosts fail; they never go another way. The
   password answers only the node's own question. It is started again after 1, 2, 5, 15, 30, then 60 seconds.
@@ -131,12 +139,28 @@ password, a key, a person or a page's text.
 - **Support's question** (`SupportQuestion`). Allow counts only after the question has been in front for a second, and only
   for the question that was shown; the page and the app each check it. Decline always counts.
 - **Support's bar** is a window of its own above every other window of ours, as long as the viewing runs
-  (`App::KeepBarAbove` looks five times a second). It goes and comes with our window.
+  (`App::KeepBarAbove` looks five times a second). It goes and comes with our window. `App::SayBar` tells the node (`support_bar`) when it is
+  on the screen: its page has spoken, its window shows and ours is not put away. Without that the node sends nothing.
 - **Downloads** come only from `desk`, `sites` and `sign_in_site`, or from a page of theirs that made the file itself
   (`MayDownload`). They go to the Downloads folder under a cleaned name that never replaces a file, with Windows' mark for files
   from another computer; CEF does not set it, and Office's protected view depends on it. A strip at the bottom says so
   for 20 seconds in front of the person, also when a download was blocked for where it comes from. Its Open is only for the person's own click and only for a file with the mark, so
   Windows can still warn; without the mark it shows the folder instead.
+- **Open starts documents and pictures only** (`MayOpen`): pdf, txt, csv, rtf, md, docx, xlsx, pptx, jpg, jpeg, png, gif, webp,
+  heic, heif, bmp, tif, tiff. These are the types LocalSend takes without doc, xls, ppt, odt, ods and odp, which can hold macros.
+  For every other type the same button shows the file in its folder. The type is what Windows takes for it (`FileType`): the last extension
+  of the final name, without dots, spaces and ":" streams at the end.
+- **Types that make Explorer ask a server are never saved** (`ReachesOut`): lnk, url, scf, pif, website, library-ms, search-ms,
+  searchconnector-ms, theme, themepack, deskthemepack, `{...}` and desktop.ini, and also download, the name that the engine itself gives to a lnk, url, scf or local file. The file names an icon, a picture or a place on
+  somebody's server; when its folder is only shown, Windows may sign in there and so give away a hash of the person's password.
+  Known on Windows 11 for [scf](https://0patch.com/blog/scf-file-ntlm-hash-disclosure), [url](https://0patch.com/blog/url-file-ntlm-hash-disclosure)
+  and [theme](https://0patch.com/blog/we-patched-cve-2024-38030-found-another), and used in attacks with [library-ms](https://research.checkpoint.com/2025/cve-2025-24054/)
+  and [lnk](https://www.helpnetsecurity.com/2026/04/29/windows-cve-2026-32202-exploited/). Microsoft fixed most of them, several only at the second try.
+  The others of the list are of the same kind; no public proof was found for them. The strip says "blocked", as for another site. A zip with such a file in it is not looked into.
+- **Variables left in the person's environment** (`WeakensUs`) are cleared first in every process, and the node inherits none of
+  them: `SSLKEYLOGFILE` (the engine, and the node's library, would write the keys of all connections into that file), `CHROME_LOG_FILE`,
+  `CHROME_HEADLESS`, `GOOGLE_API_KEY`, `GOOGLE_DEFAULT_CLIENT_*`, `CEF_CRASH_REPORTER_*`, `BREAKPAD_DUMP_LOCATION`, `VK_*`, `ANGLE_*`, `DAWN_*`, `ICU_DATA`,
+  `GODEBUG`. Chromium has none for extra switches, a proxy or root certificates on Windows. This stops a setting somebody left behind, not a program that runs as the same person.
 - **Sign-in failed** (`SignInFailed`): `sign_in_site` or the Desk's `/login` answers with 400 to 499, or sends the person back with `error=`.
 - **Calls** (`kCallScript` in `src/bridge.cc`, `App::GiveCalls`). In every frame whose real origin is `chat_site`, before any
   script of the page, `RTCPeerConnection` (made new, and `setConfiguration`) gets the node's relay and nothing else: calls go over the
@@ -144,6 +168,10 @@ password, a key, a person or a page's text.
   the page's process only to a page with that origin. After a restart of the node, new and open connections get its new way.
   A call that was running then stands still until its page restarts the connection (ICE restart; LiveKit does it by
   itself) or makes a new one. Element Call is a frame of Chat's own origin inside Element Web, so it is covered; workers have no `RTCPeerConnection`.
+- **A sign-out ends the calls for good** (`Node::SignedOut`): the node cuts them and takes a new password from then on. Only a page of
+  Chat made after the old one is gone gets it (`chats_go_`), so an old page cannot call again however slow it or the PC is.
+- **What outlives a sign-out:** a download that runs goes on, lands in the Downloads folder of the Windows user, and its strip shows then.
+  The counts of the notifications start anew; a notification that Windows shows already stays until Windows takes it away.
 - **A sign-out ends Chat** (`App::EndChats`): whether the Desk says so or the window leaves the Desk (session over, sign-in
   elsewhere, the sign-in service). Chat's frame in the Desk is emptied; if it is still there after 2 seconds, the Desk loads again.
   For 5 seconds, longer while the app still waits for Chat to go, no link opens and no page may ask to stay.

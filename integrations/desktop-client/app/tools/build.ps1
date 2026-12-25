@@ -28,14 +28,14 @@ if ($LASTEXITCODE) { throw 'the build failed' }
 & "$Work\build\unit.exe"
 if ($LASTEXITCODE) { throw "a unit test failed ($LASTEXITCODE)" }
 
-# What only the checks' own build may have. That build has to show all three, or this would look for the wrong words.
+# What only the checks' own build may have. That build has to show all four, or this would look for the wrong words.
 function Switches($dll) {
   $text = [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes("$Work\build\$dll"))
   $wide = { param($s) [Text.Encoding]::Latin1.GetString([Text.Encoding]::Unicode.GetBytes($s)) }
-  @('fake-device', (& $wide 'WC_PAUSE_WAIT'), (& $wide 'WC_TOGETHER') | Where-Object { $text.Contains($_, [StringComparison]::Ordinal) }).Count
+  @('fake-device', (& $wide 'WC_PAUSE_WAIT'), (& $wide 'WC_TOGETHER'), (& $wide 'WC_HOLD_CHAT') | Where-Object { $text.Contains($_, [StringComparison]::Ordinal) }).Count
 }
 if (Switches 'wc.dll') { throw 'wc.dll has a switch of the checks' }
-if ((Switches 'wc-fake-media.dll') -ne 3) { throw 'the look for the switches of the checks finds too few' }
+if ((Switches 'wc-fake-media.dll') -ne 4) { throw 'the look for the switches of the checks finds too few' }
 
 $out = New-Item -ItemType Directory -Force "$Work\package"
 Copy-Item "$cef\Release\bootstrap.exe" "$out\wc.exe"

@@ -8,6 +8,9 @@
 
 #include <mutex>
 #include <thread>
+#include <vector>
+
+#include "core/core.h"
 
 extern "C" IMAGE_DOS_HEADER __ImageBase;
 
@@ -194,7 +197,20 @@ void RunQuietly(const std::wstring& program, const std::wstring& argument, std::
   }).detach();
 }
 
+// The engine asks Windows for these when it needs them, so this comes first in every process. What the app starts, the node
+// among them, inherits the rest only.
+static void ClearVariables() {
+  std::vector<std::wstring> names;
+  if (wchar_t* all = GetEnvironmentStringsW()) {
+    for (const wchar_t* p = all; *p; p += wcslen(p) + 1)
+      if (auto name = std::wstring_view(p).substr(0, std::wstring_view(p).find(L'=', 1)); WeakensUs(name)) names.emplace_back(name);
+    FreeEnvironmentStringsW(all);
+  }
+  for (auto& name : names) SetEnvironmentVariableW(name.c_str(), nullptr);
+}
+
 void HardenProcess() {
+  ClearVariables();
   SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
   SetDllDirectoryW(L"");
   SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);

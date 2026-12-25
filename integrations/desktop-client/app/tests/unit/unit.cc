@@ -100,6 +100,40 @@ static void Links() {
   CHECK(!IsFile("text/html", "") && !IsFile("Text/HTML; charset=utf-8", "inline; filename=x") && !IsFile("", "") && !IsFile("application/xhtml+xml", ""));
 }
 
+static void Held() {
+  using H = KeyHold;
+  H h;
+  CHECK(!h.Holds(5) && !h.Start("tab-next", 5) && !h.Start("home", 5) && !h.Holds(6));
+  auto n = std::to_string(h.Start("commands", 1000));
+  CHECK(n == "1" && h.box() && h.Holds(1000) && h.Holds(2499) && !h.Holds(2500));
+  for (wchar_t c : {L'a', L'\r', L'\t', L'\x1B', L'\b', L'\x03', L' ', L'\x7F', L'\u00E4', L'b'}) h.Type(c);
+  CHECK(h.Said("7", "box", true, 1100) == H::kDone && h.Holds(1100));      // an answer to another key
+  CHECK(h.Said(n, "page", false, 1100) == H::kAsk && h.Said(n, "desk", true, 1100) == H::kAsk);
+  CHECK(h.Said(n, "box", false, 1100) == H::kAsk);      // the engine does not know yet
+  CHECK(h.Said(n, "box", true, 1200) == H::kType && h.Take() == L"a \u00E4b" && h.Holds(1200));
+  h.Type(L'c');      // while those were on their way
+  CHECK(h.Said(n, "box", true, 1210) == H::kType && h.Take() == L"c");
+  CHECK(h.Said(n, "box", true, 1220) == H::kDone && !h.Holds(1220));
+  n = std::to_string(h.Start("commands", 5000));
+  h.Type(L'x');
+  CHECK(h.Said(n, "free", false, 5010) == H::kDone && !h.Holds(5010) && h.Take().empty());
+  h.Start("commands", 6000);
+  h.Type(L'x');
+  CHECK(h.Said("3", "box", true, 7500) == H::kDone);      // too late
+  n = std::to_string(h.Start("app-next", 8000));
+  h.Type(L'x');
+  CHECK(!h.box() && h.Holds(8000) && h.Take().empty());      // no box: letters go nowhere
+  CHECK(h.Said(n, "desk", false, 8010) == H::kAsk && h.Said(n, "desk", true, 8020) == H::kDone && !h.Holds(8020));
+  n = std::to_string(h.Start("app-previous", 9000));
+  CHECK(h.Said(n, "page", false, 9010) == H::kAsk && h.Said(n, "page", false, 9020) == H::kDone);
+  h.Start("app-next", 9100);
+  CHECK(!h.Start("tab-next", 9110) && !h.Holds(9110));
+  for (int code : {0x10, 0x11, 0x12, 0xA0, 0xA5, 0x14, 0x5B}) CHECK(H::Passes(code));
+  for (int code : {13, 9, 27, 0x20, 0x41, 0x2E, 0x74, 0xE7}) CHECK(!H::Passes(code));
+  CHECK(ParseDeskCall("held", "[\"12\",\"box\"]").what == Call::kHeld && ParseDeskCall("held", "[\"12\",\"box\"]").id == "12");
+  for (auto a : {"[12,\"box\"]", "[\"\",\"box\"]", "[\"1\",\"x\"]", "[\"1a\",\"box\"]", "[\"12345678901\",\"box\"]", "[\"1\"]"}) CHECK(ParseDeskCall("held", a).what == Call::kBad);
+}
+
 static void NoHooks() {
   int files = 0;
   for (auto& f : std::filesystem::recursive_directory_iterator(std::string(WC_APP_FOLDER) + "/src")) {
@@ -411,6 +445,28 @@ static void Files() {
   std::set<std::wstring> taken{L"C:\\d\\a.pdf", L"C:\\d\\a (1).pdf"};
   CHECK(DownloadTarget(L"C:\\d", L"a.pdf", [&](auto& p) { return taken.contains(p); }) == L"C:\\d\\a (2).pdf");
   CHECK(DownloadTarget(L"C:\\d", std::wstring(500, L'x') + L".pdf", none).size() < 140);
+  // A cut leaves no dot at the end: Windows would drop it, and the file would be of another type than its name says.
+  CHECK(DownloadTarget(L"C:\\d", std::wstring(115, L'x') + L".lnk." + std::wstring(40, L'y'), none) == L"C:\\d\\" + std::wstring(115, L'x') + L".lnk");
+
+  struct { const wchar_t *path, *type; } types[] = {
+      {L"C:\\d.x\\a", L""}, {L"C:\\d\\a.PDF", L"pdf"}, {L"a.pdf.js", L"js"}, {L"a.js. . ", L"js"}, {L"a.exe:b.pdf", L"exe"}, {L"a.pdf::$DATA", L"pdf"}, {L".lnk", L"lnk"},
+      {L"C:/d/a.tar.gz", L"gz"}, {L"a.pdf ", L"pdf"}, {L"", L""}};
+  for (auto& t : types) CHECK(FileType(t.path) == t.type);
+  for (auto t : {L"pdf", L"PDF", L"txt", L"csv", L"rtf", L"md", L"docx", L"xlsx", L"pptx", L"jpg", L"jpeg", L"png", L"gif", L"webp", L"heic", L"heif", L"bmp", L"tif", L"tiff"})
+    CHECK(MayOpen(std::wstring(L"C:\\d\\a.") + t) && !ReachesOut(std::wstring(L"C:\\d\\a.") + t));
+  for (auto t : {L"js", L"jse", L"vbs", L"wsf", L"hta", L"exe", L"com", L"scr", L"bat", L"cmd", L"ps1", L"msi", L"msix", L"appinstaller", L"py", L"pyw", L"pyz", L"jar", L"reg", L"chm", L"iso",
+                 L"vhdx", L"zip", L"rar", L"7z", L"html", L"htm", L"mht", L"xhtml", L"svg", L"xml", L"doc", L"docm", L"dotm", L"xls", L"xlsm", L"xlsb", L"xlam", L"xll", L"ppt", L"pptm", L"ppsx",
+                 L"odt", L"ods", L"odp", L"one", L"rdp", L"ics", L"eml", L"msg", L"lnk", L"url", L"pdf.exe", L"pdf.js.", L"exe ", L"pdfx", L""})
+    CHECK(!MayOpen(std::wstring(L"C:\\d\\a.") + t));
+  CHECK(!MayOpen(L"C:\\d.pdf\\a") && !MayOpen(L"pdf") && !MayOpen(L"C:\\d\\a.js:x.pdf"));
+  for (auto t : {L"a.lnk", L"a.LNK", L"a.url", L"a.scf", L"a.pif", L"a.website", L"a.library-ms", L"a.Library-MS", L"a.search-ms", L"a.searchConnector-ms", L"a.theme", L"a.themepack",
+                 L"a.deskthemepack", L"a.download", L"a.pdf.lnk", L"a.url. ", L"a.scf:x.pdf", L"desktop.ini", L"Desktop.INI", L"desktop.ini.", L"a.{645FF040-5081-101B-9F08-00AA002F954E}"})
+    CHECK(ReachesOut(std::wstring(L"C:\\d\\") + t));
+  for (auto t : {L"a.lnk.pdf", L"download", L"theme", L"a.ini", L"my desktop.ini", L"a.exe", L"a.zip", L"a", L"a {1}.pdf"}) CHECK(!ReachesOut(std::wstring(L"C:\\d\\") + t));
+
+  for (auto v : {L"SSLKEYLOGFILE", L"SslKeyLogFile", L"CHROME_LOG_FILE", L"CHROME_HEADLESS", L"GOOGLE_API_KEY", L"CEF_CRASH_REPORTER_SERVER_URL", L"VK_ADD_LAYER_PATH", L"VK_INSTANCE_LAYERS",
+                 L"ANGLE_DEFAULT_PLATFORM", L"GODEBUG"}) CHECK(WeakensUs(v));
+  for (auto v : {L"PATH", L"TEMP", L"LOCALAPPDATA", L"HTTPS_PROXY", L"CHROME_CRASHPAD_PIPE_NAME", L"MY_SSLKEYLOGFILE", L"VK", L""}) CHECK(!WeakensUs(v));
 
   auto file = std::filesystem::temp_directory_path() / "wc-unit-mark.txt";
   std::ofstream(file) << "a,b";
@@ -480,7 +536,7 @@ static void JsonText() {
 
 int main() {
   setvbuf(stdout, nullptr, _IONBF, 0);
-  Keys(); Links(); NoHooks(); Addresses(); Settings(); CallSettings(); Sites(); Outside(); Kinds(); Question(); Proxy(); NodeLines(); Calls(); Offline(); Files(); Versions(); JsonText();
+  Keys(); Held(); Links(); NoHooks(); Addresses(); Settings(); CallSettings(); Sites(); Outside(); Kinds(); Question(); Proxy(); NodeLines(); Calls(); Offline(); Files(); Versions(); JsonText();
   printf("%d checks, %d wrong\n", g_done, g_wrong);
   return g_wrong != 0;
 }

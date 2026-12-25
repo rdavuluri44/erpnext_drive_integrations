@@ -27,6 +27,8 @@ class Node {
   // All on the window's thread.
   void Start();
   void Send(const Json& message);
+  // The person left. Calls get another password, and only pages made from now on may have it: the answer, "" without a node.
+  std::string SignedOut();
   // Ends it by closing its stdin, and waits a little for it.
   void Stop();
 

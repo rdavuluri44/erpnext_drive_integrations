@@ -63,9 +63,13 @@ def logged(text, since=0, seconds=20):
     return until(lambda: text in log()[since:], seconds)
 
 
+# What somebody left in the person's environment. The program must not take it: checked at the end.
+LEFT = {"SSLKEYLOGFILE": str(work / "keys.txt"), "CHROME_LOG_FILE": str(work / "engine-log.txt")}
+
+
 class Wc:
     def __init__(self, *args):
-        self.process = subprocess.Popen([program / "wc.exe", *args], env={**os.environ, "WC_CHECK_PORT": str(node.control.getsockname()[1])})
+        self.process = subprocess.Popen([program / "wc.exe", *args], env={**os.environ, **LEFT, "WC_CHECK_PORT": str(node.control.getsockname()[1])})
         started.append(self.process)
         self.window = until(lambda: next((h for h in win.windows(self.process.pid) if win.class_of(h) == "wc-window"), None), 40)
 
@@ -107,7 +111,7 @@ def picture(name):
 
 
 def lay_out():
-    check("the package has no switch of the checks", not any(s in (package / "wc.dll").read_bytes() for s in (b"fake-device", "WC_PAUSE_WAIT".encode("utf-16-le"), "WC_TOGETHER".encode("utf-16-le"))))
+    check("the package has no switch of the checks", not any(s in (package / "wc.dll").read_bytes() for s in (b"fake-device", "WC_PAUSE_WAIT".encode("utf-16-le"), "WC_TOGETHER".encode("utf-16-le"), "WC_HOLD_CHAT".encode("utf-16-le"))))
     shutil.copytree(package, program)
     shutil.copy(build / "node-standin.exe", program / "wc-node.exe")
     (work / "pictures").mkdir()
@@ -255,6 +259,81 @@ def keys(wc):
     check("the menu of the right mouse button has no Reload", any("Print" in n for n in menu) and not any("Reload" in n for n in menu), menu)
     win.press("escape")
     time.sleep(0.5)
+
+
+def held_keys(wc):
+    """What is typed right after a key of the Desk's, before the Desk's own part has the keyboard, reaches no page."""
+    top = strip(wc)
+    desk("""document.body.insertAdjacentHTML('beforeend', '<dialog id=box><input id=find></dialog>'); window.wait = 0; window.busy = 0; window.inputs = 0;
+      document.getElementById('find').addEventListener('input', () => window.inputs++);
+      desktopClient.on('key', (k) => { if (k !== 'commands') return; const b = document.getElementById('box'); if (b.open) { b.close(); return; }
+        const open = () => { document.getElementById('find').value = ''; b.showModal(); document.getElementById('find').focus(); }; if (wait) setTimeout(open, wait); else open(); }); 0""")
+    sites.run("frame", "window.pressed = 0; document.querySelector('button').onclick = () => window.pressed++; 0")
+    find = lambda: desk("document.getElementById('box').open && document.getElementById('find').value")
+
+    def ready(where):
+        time.sleep(1.6)
+        desk("document.getElementById('box').close(); keys.length = 0; got.length = 0; 0")
+        win.click(*where)
+        sites.run("frame", "document.querySelector('button').focus(); keys.length = 0; pressed = 0; 0")
+        if where[0] == 220:
+            win.click(*where)
+            sites.run("frame", "document.querySelector('button').focus(); 0")
+        time.sleep(0.3)
+
+    def heard():
+        bare = lambda all_: [k for k in all_ if k.split("+")[-1].removeprefix("up ") not in ("control", "alt", "shift")]
+        return bare(sites.run("frame", "keys")), sites.run("frame", "pressed"), bare(desk("keys"))
+    for name, where in (("an app's frame", (220, top + 350)), ("the Desk's page", (700, top + 500))):
+        ready(where)
+        desk("wait = 900; 0")
+        for key in ("alt+space", "a", "enter", "b", "tab", "escape", "c"):
+            win.press(key)
+        check(f"{name}: the box waits, and no page hears a key", heard() == ([], 0, []) and find() is False, (heard(), find()))
+        check(f"{name}: the box gets the letters in order, nothing else", until(lambda: find() == "abc", 3), find())
+        win.press("d")
+        time.sleep(0.3)
+        check(f"{name}: then it has the keyboard itself", find() == "abcd" and heard()[:2] == ([], 0) and desk("inputs") > 1, (find(), heard()))
+        ready(where)
+        desk("wait = 0; 0")
+        for key in ("alt+space", "x", "y"):
+            win.press(key)
+        check(f"{name}: at an ordinary speed too", until(lambda: find() == "xy", 3) and heard()[:2] == ([], 0), (find(), heard()))
+        win.press("alt+space")      # closes it
+        win.press("z")
+        # The engine does not give the keyboard back to an app's frame when a dialog closes, with or without a key of ours:
+        # the page has it, until it gives it to the frame itself.
+        check(f"{name}: closed again, the next key is not held", until(lambda: "z" in heard()[0] + heard()[2], 1) and find() is False, heard())
+        if where[0] == 220:
+            desk("document.querySelector('iframe').focus(); 0")
+            time.sleep(0.3)
+            win.press("w")
+            check(f"{name}: and it has the keyboard again when the Desk gives it", until(lambda: "w" in heard()[0], 1), heard())
+    ready((220, top + 350))
+    desk("wait = 60000; 0")
+    win.press("alt+space")
+    win.press("e")
+    win.press("enter")
+    check("a box that never comes: nothing meanwhile", heard() == ([], 0, []), heard())
+    time.sleep(1.6)
+    win.press("f")
+    time.sleep(0.3)
+    check("and after 1.5 seconds the page has its keys back, without the lost ones", heard()[0] == ["f", "up f"] and not heard()[1], heard())
+    # The switcher and its stop for the person's menu: the Desk is busy before it can take the keyboard.
+    ready((220, top + 350))
+    desk("setTimeout(() => { const end = Date.now() + 900; while (Date.now() < end); document.getElementById('ph-home').focus(); }, 150); 0")
+    time.sleep(0.2)
+    for key in ("ctrl+place", "enter", "g"):
+        win.press(key)
+    check("the switcher: no letter and no Enter in the page behind", heard()[:2] == ([], 0), heard())
+    check("and the Desk was told once", words() == ["app-next"], words())
+    ready((220, top + 350))
+    win.press("ctrl+place")
+    time.sleep(0.3)
+    win.press("h")
+    time.sleep(0.3)
+    check("where nothing switches, the page has its keys back at once", heard()[0] == ["h", "up h"], heard())
+    desk("document.getElementById('box').remove(); 0")
 
 
 def sites_rule(wc):
@@ -461,12 +540,32 @@ def files(wc):
     # A kind of file that only this check knows, with a program that notes what it was given.
     opened, note = work / "opened.txt", work / "note.py"
     note.write_text(f"import sys; open({str(opened)!r}, 'w').write(sys.argv[1])", "utf-8")
-    for key, value in ((".wctest", "wctest"), (r"wctest\shell\open\command", f'"{sys.executable}" "{note}" "%1"')):
+    for key, value in ((".wctest", "wctest"), (".md", "wctest"), (r"wctest\shell\open\command", f'"{sys.executable}" "{note}" "%1"')):
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER, rf"Software\Classes\{key}") as k:
             winreg.SetValueEx(k, "", 0, winreg.REG_SZ, value)
     desk(f"a.href = 'https://desk.example.com/{name}.wctest'; a.click(); 0")
     third = downloads / f"{name}.wctest"
     check("a second kind of file", until(third.exists) and logged("download: saved", at))
+    time.sleep(1.5)
+    explorer = lambda: [h for h in win.windows() if win.class_of(h) == "CabinetWClass"]
+    check("Open shows a file that may be a program in its folder", wc.press_button("Open") and until(explorer))
+    time.sleep(3)
+    check("and does not start it", not opened.exists())
+    for h in explorer():
+        win.user32.PostMessageW(h, 0x10, 0, 0)
+    time.sleep(1)
+    win.click(500, 10)
+    for kind in ("url", "lnk", "library-ms", "theme"):
+        at = len(log())
+        desk(f"a.href = 'https://desk.example.com/{name}.{kind}'; a.click(); 0")
+        check(f"a .{kind}, for which Explorer may ask a server, is blocked", logged("download: blocked, a type that reaches out", at), log()[at:])
+        check("and the strip says that it was blocked", until(lambda: win.named(wc.window, "This file was blocked. It is not from one of our sites."), 10))
+        time.sleep(1)
+        check("no such file", not [p.name for p in downloads.iterdir() if p.name.startswith(name) and (kind in p.name or p.suffix == ".download")])
+    at = len(log())
+    desk(f"a.href = 'https://desk.example.com/{name}.md'; a.click(); 0")
+    third = downloads / f"{name}.md"
+    check("a document", until(third.exists) and logged("download: saved", at))
     time.sleep(1.5)
     check("Open opens it in the person's own program", wc.press_button("Open") and until(lambda: opened.exists() and opened.read_text() == str(third)),
           [(win.class_of(h), win.text_of(h)) for h in win.windows()])
@@ -635,7 +734,15 @@ def support(wc):
     check("the bar is there", logged("page: support-bar", at))
     time.sleep(1.5)
     picture("10-support-bar")
+    said = lambda: [(m["id"], m["shown"]) for m in node.said("support_bar")]
+    check("the node hears that the bar is there, once", said() == [("s1", True)], said())
     bar_above(wc)
+    check("and again after the window was put away", until(lambda: said() == [("s1", True)] * 2, 5), said())
+    bar = next(h for h in win.windows(wc.process.pid) if win.class_of(h) == "wc-view" and win.rect(h)[3] - win.rect(h)[1] < 100)
+    win.user32.ShowWindow(bar, 0)
+    check("a bar that goes is told at once", until(lambda: said()[-1] == ("s1", False), 3), said())
+    win.user32.ShowWindow(bar, 8)
+    check("and when it is back", until(lambda: said()[-1] == ("s1", True), 3), said())
     check("End now goes to the node", wc.press_button("End now") and until(lambda: node.said("support_end")))
     time.sleep(2)
     check("the bar goes, not the window", not wc.away() and not wc.named("End now"))
@@ -968,6 +1075,8 @@ def sign_outs(wc):
             links = [g[1] for g in desk("got") if g[0] == "open-link"]
             check(f"{name}: Chat gets no window of its own, {where[:12]}", len(win.windows(wc.process.pid)) == 1 and links == ([] if n else [{"site": "https://chat.example.com", "path": "/pop"}]), links)
         got = sites.run("call", "addEventListener('beforeunload', (e) => { e.preventDefault(); e.returnValue = 'x' }); call()", 40)
+        given = sites.run("call", "a.getConfiguration().iceServers[0].credential")
+        check(f"{name}: Chat has the password for calls that counts now", given == node.call_password)
         check(f"{name}: a call runs", got == ["connected", "connected"], got)
         time.sleep(6)      # it is not the person's click that leads away
         at = len(log())
@@ -980,7 +1089,7 @@ def sign_outs(wc):
         for who in ("chat", "call"):
             sites.jobs[who] = servers.queue.Queue()
         check(f"{name}: no page of Chat is left", all("no answer" in str(sites.run(who, "1", 3)) for who in ("chat", "call")), log()[at:])
-        check(f"{name}: the node is told", node.said("signed_out"))
+        check(f"{name}: the node is told, with a new password for calls", node.said("signed_out") and node.call_password != given and all(len(m["call_password"]) == 64 for m in node.said("signed_out")))
         here = "desk" if "desktopClient.signedOut(); 0" == leave else re.search(r"/(login|page|signin)'", leave)[1]
 
 
@@ -1112,7 +1221,10 @@ def real_node():
                                                      "call_server": f"{network.ip}:7882"}), "utf-8")
     sites.jobs.clear()
     at = len(log())
+    # Chat's page stays for so long after a sign-out, as on a PC that is very slow: the node alone has to keep it out.
+    os.environ["WC_HOLD_CHAT"] = "50"
     wc = Wc()
+    del os.environ["WC_HOLD_CHAT"]
     try:
         if not check("the real node connects, and the Desk comes through it", until(lambda: "desk" in sites.jobs, 120), log()[at:]) or not open_chat():
             return
@@ -1133,6 +1245,7 @@ def real_node():
         for p in win.tree(wc.process.pid):
             if win.processes().get(p, (0, ""))[1] == "wc-node.exe":
                 os.kill(p, 9)
+        sites.fresh()       # what waited on the old way would take the next job and lose it
         fresh = lambda: str(got := sites.run("call", now, 5)).startswith("turn:127.0.0.1:") and got != was
         check("the real node is started again: the page gets its new way", until(fresh, 90))
         until(lambda: log().rfind("node: connected") > log().rfind("node: ended"), 60)
@@ -1140,11 +1253,38 @@ def real_node():
         check("and the running call goes on after its page restarted the connection", got, log()[at:])
         flows("real node: over the new way", 5)
 
-        desk("desktopClient.signedOut(); 0")
-        time.sleep(3)
+        before, left = sites.run("call", now), time.monotonic()
+        check("real node: the person signs out", desk("desktopClient.signedOut(); 'said'") == "said")
+        # What went through every quarter of a second, so that a failure says whether it slowly runs dry or goes on.
+        series = []
+        for _ in range(28):
+            time.sleep(0.25)
+            series.append(network.bytes)
+        steps = [b - a for a, b in zip(series, series[1:])]
+        if not check("real node: after the sign-out nothing flows", series[-1] == series[11], steps):
+            time.sleep(20)
+            last = network.bytes
+            time.sleep(4)
+            print("  after 20 s more:", last - series[-1], "and in 4 s:", network.bytes - last, flush=True)
+        got = sites.run("call", "connect(true)", 30)
+        check("real node: Chat's old page is still there, and gets no call back", isinstance(got, list) and "connected" not in got and time.monotonic() - left < 45, got)
+        check("real node: nor a new password", sites.run("call", now) == before)
         carried = network.bytes
-        time.sleep(4)
-        check("real node: after the sign-out nothing flows", network.bytes == carried, network.bytes - carried)
+        time.sleep(1)
+        check("real node: and still nothing flows", network.bytes == carried == series[-1], network.bytes - series[-1])
+        time.sleep(max(0, 54 - (time.monotonic() - left)))
+        for who in ("chat", "call"):
+            sites.jobs[who] = servers.queue.Queue()
+        check("real node: later the old page is emptied", all("no answer" in str(sites.run(who, "1", 3)) for who in ("chat", "call")), log()[at:])
+        for who in ("chat", "call", "mail"):
+            sites.jobs.pop(who, None)
+        load = sites.loads.get("desk")
+        desk("setTimeout(() => { location.href = 'https://desk.example.com/app' }, 100); 0")
+        if until(lambda: sites.loads.get("desk") != load) and open_chat():
+            win.click(300, strip(wc) + 40)
+            got = sites.run("call", f"window.callServer = ['{network.ip}', '7882']; call()", 60)
+            check("real node: a call of the next person works", got == ["connected", "connected"], got)
+            flows("real node: and carries sound and picture", 5)
         check("real node: no address, name or password in the log", not re.search(r"100\.64|localhost|turn:", log()))
     finally:
         picture("16-real-node-end")
@@ -1404,7 +1544,7 @@ def too_long():
     os._exit(2)
 
 
-PARTS = {"window": (bridge, keys, sites_rule, elsewhere, sign_in_failed, print_closes, printing, away_and_back, update_ready, outside_link, quit_it),
+PARTS = {"window": (bridge, keys, held_keys, sites_rule, elsewhere, sign_in_failed, print_closes, printing, away_and_back, update_ready, outside_link, quit_it),
          "links": (one_window, ends_in_print), "files": (files, node_ends, support, lock_windows), "calls": (calls, sign_outs, processes), "shares": (shares,), "paused": (), "fix": (), "wait": (), "node": ()}
 parts = sys.argv[4:] or list(PARTS)
 work.mkdir(parents=True, exist_ok=True)
@@ -1455,6 +1595,7 @@ try:
         pause_wait()
     if "node" in parts:
         real_node()
+    check("no keys and no log for a variable that somebody left", not any(pathlib.Path(f).exists() for f in LEFT.values()))
     check("the log names no site and no path", not re.search(r"example|secret|[/\\]", log()), re.findall(r".*(?:example|secret|[/\\]).*", log())[:5])
 finally:
     picture("last")

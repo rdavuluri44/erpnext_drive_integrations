@@ -74,6 +74,7 @@ type callRelay struct {
 	server  *turn.Server
 
 	mu     sync.Mutex
+	key    []byte               // of the password that counts now; nil: nobody is let in
 	conns  map[string]*callConn // by the browser's end
 	ports  int
 	closed bool
@@ -84,7 +85,7 @@ func newCallRelay(ln net.Listener, password string, to netip.AddrPort, set callL
 	bytes := set.Mbit * 1e6 / 8
 	r := &callRelay{Listener: newDoor(ln, doorPlaces, doorKnown+set.Allocations), to: to, open: open, set: set, conns: map[string]*callConn{},
 		in: rate.NewLimiter(rate.Limit(bytes), bytes/4), out: rate.NewLimiter(rate.Limit(bytes), bytes/4)}
-	key := turn.GenerateAuthKey(callUser, callRealm, password)
+	r.setPassword(password)
 	silent := logging.NewDefaultLoggerFactory()
 	silent.DefaultLogLevel, silent.ScopeLevels = logging.LogLevelDisabled, nil // also what the environment asks for
 	server, err := turn.NewServer(turn.ServerConfig{
@@ -94,7 +95,10 @@ func newCallRelay(ln net.Listener, password string, to netip.AddrPort, set callL
 				r.passwordGiven(a.SrcAddr, false)
 				return "", nil, false
 			}
-			return callUser, key, true
+			r.mu.Lock()
+			key := r.key
+			r.mu.Unlock()
+			return callUser, key, key != nil
 		},
 		EventHandler: turn.EventHandler{
 			OnAuth:           func(from, _ net.Addr, _, _, _, _ string, good bool) { r.passwordGiven(from, good) },
@@ -114,7 +118,22 @@ func newCallRelay(ln net.Listener, password string, to netip.AddrPort, set callL
 	return r, nil
 }
 
-// end closes every call; the listener stays for the next person.
+func (r *callRelay) setPassword(password string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.key = nil; password != "" {
+		r.key = turn.GenerateAuthKey(callUser, callRealm, password)
+	}
+}
+
+// renew ends every call and takes another password from now on; "" lets nobody in any more. The password goes first: a
+// connection that had shown the old one is closed after that, and none can show it again.
+func (r *callRelay) renew(password string) {
+	r.setPassword(password)
+	r.end()
+}
+
+// end closes every call; the listener stays.
 func (r *callRelay) end() {
 	r.mu.Lock()
 	defer r.mu.Unlock()

@@ -217,6 +217,7 @@ func (r *rig) open(encodings ...int32) (*viewer, string) {
 	id := r.next("support_ask").ID
 	r.Answer(id, true)
 	r.next("support_started")
+	r.Bar(id, true)
 	if err := v.handshake(); err != nil {
 		r.t.Fatal(err)
 	}
@@ -339,6 +340,7 @@ func TestTakenOffTheList(t *testing.T) {
 			r, list, v, id := start(t)
 			r.Answer(id, true)
 			r.next("support_started")
+			r.Bar(id, true)
 			if err := v.handshake(); err != nil {
 				t.Fatal(err)
 			}
@@ -404,6 +406,7 @@ func TestNothingBeforeAllow(t *testing.T) {
 	if m := r.next("support_started"); m.ID != id || m.Name != "desk-1 (boss@example.com)" {
 		t.Fatalf("%+v", m)
 	}
+	r.Bar(id, true)
 	if err := v.handshake(); err != nil || v.title != "Windows client" {
 		t.Fatal(err, v.title)
 	}
@@ -433,6 +436,7 @@ func TestOneAtATimeAndAskedEachTime(t *testing.T) {
 	r.quiet()
 	r.Answer(id, true)
 	r.next("support_started")
+	r.Bar(id, true)
 	if err := first.handshake(); err != nil {
 		t.Fatal(err)
 	}
@@ -491,7 +495,7 @@ func TestPictureInBothEncodings(t *testing.T) {
 
 func TestPutAwayIsBlank(t *testing.T) {
 	r := newRig(t, nil, faster(nil))
-	v, _ := r.open(16, -223)
+	v, id := r.open(16, -223)
 	v.request(false)
 	if err := v.update(5 * time.Second); err != nil || !v.same(r.win) {
 		t.Fatal(err)
@@ -507,6 +511,10 @@ func TestPutAwayIsBlank(t *testing.T) {
 		t.Fatal("something was sent while the window is put away")
 	}
 	r.Window(7, true)
+	if err := v.update(200 * time.Millisecond); err == nil {
+		t.Fatal("something was sent before the bar was back")
+	}
+	r.Bar(id, true)
 	if err := v.update(5 * time.Second); err != nil || !v.same(r.win) {
 		t.Fatal("not back", err)
 	}
@@ -520,15 +528,112 @@ func TestPutAwayIsBlank(t *testing.T) {
 }
 
 func TestStartsPutAway(t *testing.T) {
-	r := newRig(t, nil)
+	r := newRig(t, nil, faster(func(w *timing) { w.barWait = 200 * time.Millisecond }))
 	r.Window(7, false)
+	v := r.dial()
+	id := r.next("support_ask").ID
+	r.Answer(id, true)
+	r.next("support_started")
+	r.Bar(id, true) // it cannot be on the screen
+	v.closed(t)
+	r.next("support_ended")
+	r.wantLog("accept, session over (bar not shown)")
+	if r.win.grabs != 0 {
+		t.Fatal("a window that is put away was read")
+	}
+}
+
+// Put away right after the first picture's size was asked for: blank, in the usual size.
+func TestPutAwayBeforeTheFirstPicture(t *testing.T) {
+	r := newRig(t, nil, faster(nil))
+	r.win.ok = false
 	v, _ := r.open(16)
+	r.Window(7, false)
 	v.request(false)
 	if err := v.update(5 * time.Second); err != nil || !v.blank() || v.w != defaultW || v.h != defaultH {
 		t.Fatal(err, v.w, v.h)
 	}
-	if r.win.grabs != 0 {
-		t.Fatal("a window that is put away was read")
+}
+
+func TestNothingBeforeTheBar(t *testing.T) {
+	start := func(t *testing.T) (*rig, *viewer, string) {
+		r := newRig(t, nil, faster(func(w *timing) { w.barWait = 400 * time.Millisecond }))
+		v := r.dial()
+		id := r.next("support_ask").ID
+		r.Bar(id, true) // before the view starts it says nothing
+		r.Answer(id, true)
+		r.next("support_started")
+		return r, v, id
+	}
+	for name, do := range map[string]func(r *rig, id string){
+		"never said":     func(*rig, string) {},
+		"another id":     func(r *rig, _ string) { r.Bar("0", true) },
+		"said not shown": func(r *rig, id string) { r.Bar(id, false) },
+		"window moves":   func(r *rig, _ string) { r.Window(7, false); r.Window(7, true) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, v, id := start(t)
+			do(r, id)
+			v.closed(t) // not one byte
+			r.next("support_ended")
+			r.wantLog("accept, session over (bar not shown)")
+			if r.win.grabs != 0 {
+				t.Fatal("the window was read without the bar")
+			}
+		})
+	}
+	t.Run("End now while waiting", func(t *testing.T) {
+		r, v, id := start(t)
+		r.End(id)
+		v.closed(t)
+		r.next("support_ended")
+		r.wantLog("accept, session over (ended)")
+	})
+	t.Run("said in time", func(t *testing.T) {
+		r, v, id := start(t)
+		time.Sleep(200 * time.Millisecond)
+		if r.win.grabs != 0 {
+			t.Fatal("the window was read without the bar")
+		}
+		r.Bar(id, true)
+		if err := v.handshake(); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(600 * time.Millisecond) // longer than the wait
+		r.quiet()
+	})
+}
+
+func TestViewEndsWithoutTheBar(t *testing.T) {
+	for name, c := range map[string]struct {
+		do   func(r *rig, id string)
+		ends bool
+	}{
+		"the bar goes":                 {func(r *rig, id string) { r.Bar(id, false) }, true},
+		"it does not come back":        {func(r *rig, _ string) { r.Window(7, false); r.Window(7, true) }, true},
+		"another window":               {func(r *rig, _ string) { r.Window(8, true) }, true},
+		"it is back":                   {func(r *rig, id string) { r.Window(7, false); r.Window(7, true); r.Bar(id, true) }, false},
+		"put away":                     {func(r *rig, _ string) { r.Window(7, false) }, false},
+		"the same window told twice":   {func(r *rig, _ string) { r.Window(7, true) }, false},
+		"put away, and the bar is not": {func(r *rig, id string) { r.Window(7, false); r.Bar(id, false) }, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t, nil, faster(func(w *timing) { w.barWait = 200 * time.Millisecond }))
+			v, id := r.open(16, -223)
+			v.request(false)
+			if err := v.update(5 * time.Second); err != nil || !v.same(r.win) {
+				t.Fatal(err)
+			}
+			c.do(r, id)
+			if !c.ends {
+				time.Sleep(500 * time.Millisecond)
+				r.quiet()
+				return
+			}
+			v.ends(t)
+			r.next("support_ended")
+			r.wantLog("accept, session over (bar not shown)")
+		})
 	}
 }
 
@@ -650,8 +755,10 @@ func TestSlowMessageAndSlowHandshakeEnd(t *testing.T) {
 
 	time.Sleep(50 * time.Millisecond)
 	v = r.dial()
-	r.Answer(r.next("support_ask").ID, true)
+	id := r.next("support_ask").ID
+	r.Answer(id, true)
 	r.next("support_started")
+	r.Bar(id, true)
 	v.ends(t) // it never says its version
 	r.next("support_ended")
 }
@@ -660,8 +767,10 @@ func TestBadHandshake(t *testing.T) {
 	for _, reply := range []string{"RFB 003.003\n", "RFB 003.007\n", "GET / HTTP/1", "RFB 003.008\n\x02", "RFB 003.008\n\x10"} {
 		r := newRig(t, nil)
 		v := r.dial()
-		r.Answer(r.next("support_ask").ID, true)
+		id := r.next("support_ask").ID
+		r.Answer(id, true)
 		r.next("support_started")
+		r.Bar(id, true)
 		v.c.Write([]byte(reply))
 		v.ends(t)
 		r.next("support_ended")

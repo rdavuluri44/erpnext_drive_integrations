@@ -104,7 +104,9 @@ type app struct {
 	support supporter
 	hwnd    uintptr
 	visible bool
-	signOut func()
+	signOut func(callPassword string)
+	left    bool   // somebody signed out in this run
+	next    string // and the password for calls since then
 }
 
 func newApp(out io.Writer) *app {
@@ -163,6 +165,8 @@ func (a *app) line(raw []byte) {
 		Visible bool   `json:"visible"`
 		ID      string `json:"id"`
 		Allow   bool   `json:"allow"`
+		Shown   bool   `json:"shown"`
+		Calls   string `json:"call_password"`
 	}
 	if json.Unmarshal(raw, &m) != nil {
 		return
@@ -183,6 +187,10 @@ func (a *app) line(raw []byte) {
 		if a.support != nil {
 			a.support.Answer(m.ID, m.Allow)
 		}
+	case "support_bar":
+		if a.support != nil {
+			a.support.Bar(m.ID, m.Shown)
+		}
 	case "support_end":
 		if a.support != nil {
 			a.support.End(m.ID)
@@ -191,8 +199,11 @@ func (a *app) line(raw []byte) {
 		if a.support != nil {
 			a.support.SignedOut()
 		}
+		if a.left, a.next = true, m.Calls; len(a.next) < minSecret {
+			a.next = "" // no calls any more in this run, rather than the old password
+		}
 		if a.signOut != nil {
-			a.signOut()
+			a.signOut(a.next)
 		}
 	}
 }
@@ -304,10 +315,15 @@ func (a *app) serve(stdin io.Reader, ok checks) error {
 	}
 
 	a.mu.Lock()
-	a.signOut = func() {
+	if a.left && calls != nil {
+		calls.renew(a.next) // before this was ready
+	}
+	a.signOut = func(callPassword string) {
 		h.signOut("sign-out")
 		if calls != nil {
-			calls.end() // the call was the person's who left: nobody after them may hear it, or be heard in it
+			// The call was the person's who left: nobody after them may hear it, or be heard in it. Their page may still be
+			// there for a while, but the password it has is worth nothing now.
+			calls.renew(callPassword)
 		}
 	}
 	if s, err := startSupport(n, in, mayView(renew, erp), a.send); err == nil {
