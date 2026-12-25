@@ -418,7 +418,7 @@ class InABrowser(unittest.TestCase):
         self.status['incoming'], self.status['received'] = [], [{'id': 'f1', 'name': 'plan.pdf'}]
         self.run_on(page, 5000)
         self.assertEqual(page.locator('#ph-saved').inner_text(), 'The file is in your downloads.')
-        self.assertTrue(all(re.match('http://127.0.0.1:5123/(localsend|session|renewal)/', a[1]) for a in self.local()))
+        self.assertTrue(all(re.match('http://127.0.0.1:5123/(localsend|session|renewal|updates)/', a[1]) for a in self.local()))
         begun = [json.loads(a[3]) for a in self.local() if a[1].endswith('/session/begin') and a[0] == 'POST']
         self.assertEqual(begun, [{'session_id': 'a' * 32, 'ticket': 'v1.x.y', 'profile': 'work', 'user': 'asha@example.net'}])
         tickets = lambda: [json.loads(a[3]) for a in self.asked if 'windows_ticket' in a[1]]

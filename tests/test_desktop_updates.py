@@ -106,7 +106,7 @@ class Lists(unittest.TestCase):
         def last(version, below=None, paused=False):
             return {'version': version, 'paused_below': below, 'paused': paused}
         no = 'pause_invalid'
-        for what, before, version, paused, alarm, want in (
+        for what, before, version, paused, alarm, want, *told in (
                 ('the first list', None, '1.0', False, False, None),
                 ('nothing was ever paused', last('1.0'), '1.1', False, False, None),
                 ('the fix', last('1.0', None, True), '1.1', False, False, '1.1'),
@@ -121,9 +121,13 @@ class Lists(unittest.TestCase):
                 ('a false alarm without a pause', last('1.0'), '1.0', False, True, no),
                 ('a false alarm with another version', last('1.0', None, True), '1.1', False, True, no),
                 ('a paused version', last('1.2', '1.1'), '1.0', False, False, no),
-                ('by number, not by letter', last('1.9', '1.9'), '1.10', False, False, '1.9')):
+                ('by number, not by letter', last('1.9', '1.9'), '1.10', False, False, '1.9'),
+                ('raised by hand', last('1.2'), '1.2', False, False, '1.1', '1.1'),
+                ('taken away by hand', last('1.2', '1.2'), '1.2', False, False, None, 'none'),
+                ('above the version itself', last('1.2'), '1.2', False, False, no, '1.3'),
+                ('no version', last('1.2'), '1.2', False, False, no, 'all')):
             try:
-                got = rules.lowest_good(before, version, paused, alarm)
+                got = rules.lowest_good(before, version, paused, alarm, *told)
             except rules.RuleError as error:
                 got = error.code
             self.assertEqual(got, want, what)

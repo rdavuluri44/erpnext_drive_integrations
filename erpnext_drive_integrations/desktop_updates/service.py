@@ -139,9 +139,9 @@ def add_release(text):
     return {'version': data['version'], 'code': rules.code(data['package']['sha256'])}
 
 
-def start_release(version, reason, paused=0, false_alarm=0, too_old_after=None):
+def start_release(version, reason, paused=0, false_alarm=0, too_old_after=None, paused_below=None):
     """Ask for the approval of a version: a new one, the same again before its 60 days end, or a pause (`paused`) and its
-    end. Answers P364's code for the phone."""
+    end. `paused_below`: another lowest good version, or `none`. Answers P364's code for the phone."""
     from erpnext_drive_integrations.custom_hr import computer_changes
     user, record = _computer()
     _row, phones = _phones()
@@ -160,7 +160,7 @@ def start_release(version, reason, paused=0, false_alarm=0, too_old_after=None):
     except ValueError:
         _refuse(rules.RuleError('A day like 2027-01-31 is needed.', 'day_invalid'))
     try:
-        below = rules.lowest_good(last, release['version'], paused, false_alarm)
+        below = rules.lowest_good(last, release['version'], paused, false_alarm, paused_below)
         data = rules.release_list(release, _serial(before), _utc(), too_old_after, paused, below)
     except rules.RuleError as error:
         _refuse(error)

@@ -31,11 +31,11 @@ def add_release(release):
 
 @frappe.whitelist(methods=['POST'])
 @computer_changes.limited(60, 'POST')
-def start_release(version, reason=None, paused=0, false_alarm=0, too_old_after=None):
+def start_release(version, reason=None, paused=0, false_alarm=0, too_old_after=None, paused_below=None):
     """The administrator's computer: ask for the approval of a version, a pause or its end. Answers as
     `custom_hr.api.computer_change_start`, whose status and cancel calls serve here too."""
     require_user()
-    return service.start_release(version, reason, paused, false_alarm, too_old_after)
+    return service.start_release(version, reason, paused, false_alarm, too_old_after, paused_below)
 
 
 @frappe.whitelist(methods=['POST'])

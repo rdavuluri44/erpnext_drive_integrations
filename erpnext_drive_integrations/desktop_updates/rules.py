@@ -152,9 +152,10 @@ def shown_phones(data):
                       *(f'Phone {phone_code(key)}' for key in data['phones']), f'List {digest(written(data))}'])
 
 
-def lowest_good(last, version, paused, false_alarm=False):
+def lowest_good(last, version, paused, false_alarm=False, told=None):
     """`paused_below` of a new list: the last one's lives on, and a version that ends a pause raises it, because those
-    before it are not good. Only a false alarm frees the paused version itself."""
+    before it are not good. Only a false alarm frees the paused version itself. `told`: another one, by hand, for example
+    when a flaw is found late, or `none`; the phone shows it."""
     last = last or {}
     lowest, was = last.get('paused_below'), last.get('version')
     if false_alarm and (not last.get('paused') or paused or version != was):
@@ -166,6 +167,10 @@ def lowest_good(last, version, paused, false_alarm=False):
             raise RuleError(f'Version {was} is paused. A newer one ends that, or a false alarm.', 'pause_invalid')
         if numbers(version) > numbers(was) and (not lowest or numbers(version) > numbers(lowest)):
             lowest = version
+    if told:
+        if told != 'none' and not VERSION.fullmatch(str(told)):
+            raise RuleError('A version like 1.2.3 is needed, or none.', 'pause_invalid')
+        lowest = None if told == 'none' else told
     if lowest and numbers(version) < numbers(lowest):
         raise RuleError(f'Versions older than {lowest} are paused.', 'pause_invalid')
     return lowest
