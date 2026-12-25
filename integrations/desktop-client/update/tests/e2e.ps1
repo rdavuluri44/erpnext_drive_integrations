@@ -54,6 +54,7 @@ $public = (& "$work\pack.exe" keygen --out "$work\keys") -replace '.*"([^"]+)"$'
 function Release($version, $app = 'app', $more = @(), $kind = '', $trial = @()) {
   & "$work\pack.exe" build --app "$work\$app" --pages "$update\..\app\pages" --node "$work\node.exe" --node-tags standin --update "$work\update.exe" --config "$work\config.json" --version $version --icons "$update\..\..\..\branding\unformat" --out $pub --engine "$update\..\app\cef.lock.json" @trial
   if ($LASTEXITCODE) { throw 'build' }
+  if (-not (Test-Path "$pub\updates$(if ($kind) { '-trial' }).list")) { $more += '--first' }
   & "$work\pack.exe" sign --package "$pub\wc-$kind$version.zip" --key "$work\keys\wc-update.pem" --out $pub --engine "$update\..\app\cef.lock.json" @trial @more
   if ($LASTEXITCODE) { throw 'sign' }
 }
@@ -113,6 +114,8 @@ try {
   Updater '1.1.0' 'check'; Check 'it is not offered again' ($answer.result -eq 'none')
 
   Start-Sleep 2      # the status file counts in whole seconds
+  $list = [IO.File]::ReadAllBytes("$pub\updates.list")
+  Check 'the later list still names the lowest good version' ([Text.Encoding]::UTF8.GetString($list) -match '"paused_below": *"1.1.0"')
   Add-Content "$pub\updates.list" ' '
   Updater '1.1.0' 'check'; Check 'a changed list is refused' ($answer.code -eq 'list_signature')
   $status = Get-Content "$root\update-status.json" -Raw | ConvertFrom-Json
@@ -120,6 +123,7 @@ try {
 
   $renamed = "$([Environment]::GetFolderPath('Programs'))\ERP Desktop 2.lnk"
   $config = Get-Content "$work\config.json" -Raw | ConvertFrom-Json; $config.name = 'ERP Desktop 2'; $config | ConvertTo-Json | Set-Content "$work\config.json"
+  [IO.File]::WriteAllBytes("$pub\updates.list", $list)
   Release '1.3.0' 'app' @('--too-old-after', '2020-01-31')
   Updater '1.1.0' 'check'
   Check 'too-old.json names the day' ((Get-Content "$root\too-old.json" -Raw | ConvertFrom-Json).after -eq '2020-01-31')

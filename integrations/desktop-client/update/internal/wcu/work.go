@@ -186,25 +186,20 @@ func (s *Store) note(l List, now time.Time) (bool, error) {
 	}
 	defer free()
 	st := s.state()
-	if l.Serial < st.Serial || (l.Serial == st.PauseSerial && l.Paused != (st.Paused && st.PausedUntil == "")) {
+	if l.Serial < st.Serial || (l.Serial == st.PauseSerial && l.Paused != st.Paused) {
 		return false, Error("list_serial")
 	}
 	p, _ := s.pointer()
 	if l.Serial > st.Serial || l.Serial > st.PauseSerial {
-		st.Serial, st.PauseSerial = l.Serial, l.Serial
-		// A list without the pause ends it at once when it offers nothing newer than what runs: then it was a false alarm.
-		// Otherwise it brings the fix, and what runs is still the version that we paused.
-		if fix := !l.Paused && st.Paused && Compare(l.Version, p.cameUp()) > 0; fix {
-			st.PausedUntil = l.Version
-		} else {
-			st.Paused, st.PausedUntil = l.Paused, ""
+		was := st.pausedFor(p.cameUp())
+		st.Serial, st.PauseSerial, st.Paused, st.PausedBelow = l.Serial, l.Serial, l.Paused, l.PausedBelow
+		// A list that ends the pause without naming the lowest good version, and offers a newer one: that one is the fix.
+		if was && !l.Paused && l.PausedBelow == "" && Compare(l.Version, p.cameUp()) > 0 {
+			st.PausedBelow = l.Version
 		}
 		if err := s.writeJSON(stateIn, st); err != nil {
 			return false, err
 		}
-	}
-	if err := s.endPause(); err != nil {
-		return false, err
 	}
 	newer := Compare(l.Version, p.Current) > 0
 	if newer && l.TooOldAfter != "" {
@@ -344,7 +339,6 @@ func (s *Store) launchOnce(args []string) (again bool, err error) {
 			return false, err
 		}
 	}
-	s.endPause() // the power went between the two writes below
 	s.showPause()
 	s.writeStatus(func(*Status) {})
 	s.step("start the app")
@@ -370,10 +364,7 @@ func (s *Store) launchOnce(args []string) (again bool, err error) {
 	}
 	if now, ok := s.pointer(); ok && now.Current == p.Current && now.Trial {
 		now.Trial, now.Starts = false, 0
-		if err := s.writeJSON(pointerIn, now); err != nil {
-			return false, err
-		}
-		return false, s.endPause()
+		return false, s.writeJSON(pointerIn, now)
 	}
 	return false, nil
 }

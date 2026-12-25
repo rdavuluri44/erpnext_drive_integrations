@@ -38,6 +38,7 @@ type List struct {
 	Expires     time.Time `json:"expires"`
 	TooOldAfter string    `json:"too_old_after,omitempty"` // a date: after it, versions older than Version stop
 	Paused      bool      `json:"paused,omitempty"`        // the app shows its page "paused" instead of the Desk
+	PausedBelow string    `json:"paused_below,omitempty"`  // the same for every version older than this one, the lowest good one
 	Package     Package   `json:"package"`
 }
 
@@ -163,7 +164,7 @@ func ReadList(data []byte, c Config, now time.Time) (List, error) {
 		return l, Error("list_channel")
 	case !versionRE.MatchString(l.Version), l.Serial <= 0, err != nil, len(sum) != 32, l.Package.SHA256 != strings.ToLower(l.Package.SHA256),
 		!packageRE.MatchString(l.Package.Name), l.Package.Size <= 0, l.Package.Size > packageMax,
-		l.TooOldAfter != "" && date != nil, l.Issued.IsZero(), !l.Expires.After(l.Issued):
+		l.TooOldAfter != "" && date != nil, l.PausedBelow != "" && !versionRE.MatchString(l.PausedBelow), l.Issued.IsZero(), !l.Expires.After(l.Issued):
 		return l, Error("list_invalid")
 	case now.After(l.Expires):
 		return l, Error("list_expired")
