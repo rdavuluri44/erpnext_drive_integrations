@@ -373,6 +373,28 @@ KeyHold::Next KeyHold::Said(std::string_view number, std::string_view state, boo
   return kDone;
 }
 
+bool FileRequests::Asked(const std::string& address) {
+  if (closed_) return false;
+  if (!address.starts_with("data:")) asked_.insert(address);      // that one is in the page already, and may be very long
+  return true;
+}
+
+bool FileRequests::Came(const std::string& first, const std::string& last) {
+  Failed(first, last);
+  return !(before_.erase(first) + before_.erase(last)) && !closed_;
+}
+
+void FileRequests::Failed(const std::string& first, const std::string& last) {
+  asked_.erase(first);
+  asked_.erase(last);
+}
+
+void FileRequests::SignedOut(bool page_stays) {
+  before_.merge(asked_);
+  asked_.clear();
+  closed_ = page_stays;
+}
+
 KeyNames NamesOf(const Key& k) {
   if (k.code >= 'A' && k.code <= 'Z') return {std::string(1, char(k.shift ? k.code : k.code + 32)), std::string("Key") + char(k.code)};
   if (k.code >= '0' && k.code <= '9') return {std::string(1, char(k.code)), std::string("Digit") + char(k.code)};

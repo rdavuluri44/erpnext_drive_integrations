@@ -96,8 +96,9 @@ Set by the app before any page script, in the top frame of the Desk's own origin
 - `unsaved(names)`: the apps with unsaved work (`[]` when none), for the question on Quit
 - `keepOffline(inbox, tasks)`: the last-read lists, already without pay and amounts, kept in the app's memory only; each
   is at most 50 of `{title, detail}`, strings of up to 200 characters; two empty lists clear the copy
-- `signedOut()`: the person signed out; the app clears the offline copy and the notification counts, tells the node and ends
-  Chat (section 7). The same happens when the window leaves the Desk's address or goes to its `/login`. It may be called more than once
+- `signedOut()`: the person signed out; the app clears the offline copy and the notification counts, tells the node, stops
+  running downloads and deletes their unfinished part, takes the strip about the last one away (finished files stay), and ends
+  Chat (section 7). Until the next page loads no download begins. The same happens when the window leaves the Desk's address or goes to its `/login`. It may be called more than once
 - `on(event, fn)`: `helper` (the helper came or went), `open` (`kind`: a notification was clicked), `visible` (`true` or
   `false`), `update` (`{version}`: an update is ready; sent again after each load of the Desk while one waits)
 - `restartForUpdate()`

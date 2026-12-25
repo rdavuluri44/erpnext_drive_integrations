@@ -162,9 +162,13 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefRequestHan
 
   // ---- files ----
 
-  bool CanDownload(CefRefPtr<CefBrowser>, const CefString& url, const CefString&) override { return MayKeep(url.ToString()); }
+  bool CanDownload(CefRefPtr<CefBrowser>, const CefString& url, const CefString&) override { return MayKeep(url.ToString()) && App::Get()->files().Asked(url.ToString()); }
   bool OnBeforeDownload(CefRefPtr<CefBrowser>, CefRefPtr<CefDownloadItem> item, const CefString& name, CefRefPtr<CefBeforeDownloadCallback> callback) override {
     // Without an answer the engine gives the file up.
+    if (!App::Get()->files().Came(item->GetOriginalUrl().ToString(), item->GetURL().ToString())) {
+      Log("download: not begun, its person signed out");
+      return true;
+    }
     if (App::Get()->WasNewWindow(item->GetOriginalUrl().ToString()) && !IsFile(item->GetMimeType().ToString(), item->GetContentDisposition().ToString())) {
       Log("window: a page the Desk has no place for");
       return true;
@@ -172,12 +176,15 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefRequestHan
     // Again, for where a server sent it on to.
     if (!MayKeep(item->GetURL().ToString())) return true;
     // A path given here makes the engine take any type for harmless: which ones may come, and be opened, is up to us.
-    if (auto path = App::Get()->DownloadPlace(name.ToWString()); !path.empty()) callback->Continue(path, false);
+    if (auto path = App::Get()->DownloadPlace(item->GetId(), name.ToWString()); !path.empty()) callback->Continue(path, false);
     return true;
   }
-  void OnDownloadUpdated(CefRefPtr<CefBrowser>, CefRefPtr<CefDownloadItem> item, CefRefPtr<CefDownloadItemCallback>) override {
-    if (item->IsInProgress() || !(item->IsComplete() || item->IsCanceled() || item->IsInterrupted()) || !App::Get()) return;
-    if (auto path = item->GetFullPath().ToWString(); !path.empty() && ended_.insert(item->GetId()).second) App::Get()->DownloadEnded(path, item->IsComplete());
+  void OnDownloadUpdated(CefRefPtr<CefBrowser>, CefRefPtr<CefDownloadItem> item, CefRefPtr<CefDownloadItemCallback> callback) override {
+    if (!App::Get()) return;
+    if (item->IsInProgress()) { App::Get()->DownloadRuns(item->GetId(), callback); return; }
+    if (!(item->IsComplete() || item->IsCanceled() || item->IsInterrupted()) || !ended_.insert(item->GetId()).second) return;
+    App::Get()->files().Failed(item->GetOriginalUrl().ToString(), item->GetURL().ToString());
+    App::Get()->DownloadEnded(item->GetId(), item->GetFullPath().ToWString(), item->IsComplete());
   }
 
   // ---- questions for permission: no, except what the plan needs, and nobody is asked ----

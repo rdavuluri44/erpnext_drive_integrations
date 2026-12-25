@@ -575,6 +575,46 @@ def files(wc):
     time.sleep(1)
 
 
+def files_and_sign_out(wc):
+    """The next person sees nothing of the files of the one before: no strip, no part of a file, and none that comes later."""
+    strips = lambda: [h for h in win.windows(below=wc.window) if win.class_of(h) == "wc-view"]
+    fetch = "for (const [f, d] of %s) { const a = document.createElement('a'); a.href = 'https://desk.example.com/' + f; if (d) a.download = f; document.body.append(a); a.click(); await new Promise((r) => setTimeout(r, 700)); }"
+    ways = {"the Desk's own sign-out": ("desktopClient.signedOut(); 0", True), "a session that ended": ("location.href = '/login'; 0", False)}
+    for way, (leave, stays) in ways.items():
+        sites.jobs.pop("login", None)
+        name, at, load = f"wc-{secrets.token_hex(4)}", len(log()), sites.loads.get("desk")
+        desk("setTimeout(() => { location.href = 'https://desk.example.com/app' }, 100); 0")
+        until(lambda: sites.loads.get("desk") != load)
+        time.sleep(1)
+        begun = lambda kind: [p.name for p in downloads.iterdir() if p.name.startswith(name) and kind in p.name]
+        desk("(async () => { " + fetch % f"[['{name}-late.csv', 1], ['{name}-slow.csv', 0], ['{name}-done.csv', 0]]" + " })(); 0")
+        check(f"{way}: one file is there, with its strip", until((downloads / f"{name}-done.csv").exists) and until(lambda: len(strips()) == 2, 5), begun(""))
+        check(f"{way}: one is on its way", bool(begun("slow")) and "download: did not" not in log()[at:], (begun(""), log()[at:]))
+        desk(leave)
+        check(f"{way}: it stops, the strip goes", logged("download: stopped at the sign-out", at, 5) and until(lambda: len(strips()) == 1, 3), log()[at:])
+        check(f"{way}: no unfinished file", until(lambda: not begun("slow"), 3), begun(""))
+        if stays:
+            desk("(async () => { " + fetch % f"[['{name}-after.csv', 0]]" + " })(); 0")
+            time.sleep(1)
+            desk("setTimeout(() => { location.href = '/login' }, 100); 0")
+        until(lambda: "login" in sites.jobs)
+        load = sites.loads.get("desk")
+        sites.run("login", "setTimeout(() => { location.href = 'https://desk.example.com/app' }, 100); 0")
+        check(f"{way}: another signs in", until(lambda: sites.loads.get("desk") != load))
+        seen = [len(strips()) for _ in range(24) if not time.sleep(0.5)]
+        picture("4-next-person")
+        check(f"{way}: no strip in their time, and no file but the finished one", set(seen) == {1} and begun("") == [f"{name}-done.csv"], (seen, begun(""), log()[at:]))
+        desk("(async () => { " + fetch % f"[['{name}-done.csv', 0], ['{name}-new.csv', 0]]" + " })(); 0")
+        check(f"{way}: their own files come, with the strip", until(lambda: begun("new") and (downloads / f"{name}-done (1).csv").exists()) and until(lambda: len(strips()) == 2, 5), (begun(""), log()[at:]))
+        wc.press_button("Show in folder")
+        time.sleep(2)
+        for h in win.windows():
+            if win.class_of(h) == "CabinetWClass":
+                win.user32.PostMessageW(h, 0x10, 0, 0)
+        time.sleep(1)
+        win.click(500, 10)
+
+
 def print_closes(wc):
     """The print window has two ways out, Esc and its own Cancel: Alt+F4 does nothing there. The Desk is then as it was."""
     top, before = strip(wc), loads()
@@ -1545,7 +1585,7 @@ def too_long():
 
 
 PARTS = {"window": (bridge, keys, held_keys, sites_rule, elsewhere, sign_in_failed, print_closes, printing, away_and_back, update_ready, outside_link, quit_it),
-         "links": (one_window, ends_in_print), "files": (files, node_ends, support, lock_windows), "calls": (calls, sign_outs, processes), "shares": (shares,), "paused": (), "fix": (), "wait": (), "node": ()}
+         "links": (one_window, ends_in_print), "files": (files, files_and_sign_out, node_ends, support, lock_windows), "calls": (calls, sign_outs, processes), "shares": (shares,), "paused": (), "fix": (), "wait": (), "node": ()}
 parts = sys.argv[4:] or list(PARTS)
 work.mkdir(parents=True, exist_ok=True)
 watch = threading.Timer(1500 * len(parts) if len(parts) < 3 else 2400, too_long)

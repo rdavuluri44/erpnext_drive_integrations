@@ -355,6 +355,15 @@ void App::TrayMenu() {
   if (chosen == kQuitItem) Quit(true, false);
 }
 
+void App::TakeNotice() {
+  NOTIFYICONDATAW n{sizeof n};
+  n.hWnd = window_;
+  n.uID = kTrayId;
+  n.uFlags = NIF_INFO;      // without a text: Windows takes ours away
+  Shell_NotifyIconW(NIM_MODIFY, &n);
+  notice_kind_.clear();
+}
+
 void App::Notice(const std::string& kind) {
   auto text = NoticeText(kind);
   if (!text || !tray_) return;
@@ -603,7 +612,7 @@ void App::Moved(View& view, const std::string& address) {
   left_desk_ = left;
   sign_in_ = sign_in;
   // A session that ended elsewhere leaves the Desk without a word, or with one that comes too late.
-  if (leaves && desk_ever_) SignedOut(); else if (changed) Refresh();
+  if (leaves && desk_ever_) SignedOut(false); else if (changed) Refresh();
 }
 
 void App::Loaded(View& view, int status, const std::string& address) {
@@ -641,6 +650,7 @@ void App::Started(View& view) {
   if (view.role != View::kDesk) return;
   unsaved_.clear();
   chats_go_ = false;      // the page before is gone, and every frame in it
+  files_.NewPage();
 }
 
 void App::PageProcessEnded(View& view) {
@@ -691,7 +701,11 @@ void App::Said(View& view, const std::string& name, const std::string& args) {
       break;
     case Call::kUnsaved: unsaved_ = call.names; if (asking_) Refresh(); break;
     case Call::kKeepOffline: offline_.Keep(std::move(call.inbox), std::move(call.tasks), GetTickCount64()); break;
-    case Call::kSignedOut: SignedOut(); break;
+    case Call::kSignedOut:
+      // The one that asks to sign in again is for whoever comes. A session that ended by itself leaves them all: a click leads back.
+      if (tray_ && notice_kind_ != "signin") TakeNotice();
+      SignedOut(true);
+      break;
     case Call::kHeld: {
       auto front = view.browser ? view.browser->GetFocusedFrame() : nullptr;
       auto next = hold_.Said(call.id, call.text, front && front->IsMain(), GetTickCount64());
@@ -710,7 +724,7 @@ void App::Said(View& view, const std::string& name, const std::string& args) {
   }
 }
 
-void App::SignedOut() {
+void App::SignedOut(bool page_stays) {
   offline_.Clear();
   notices_.Clear();
   unsaved_.clear();
@@ -718,7 +732,23 @@ void App::SignedOut() {
   // First of all: the node ends the calls and takes no old password any more, however long Chat's old page stays.
   if (auto next = node_ ? node_->SignedOut() : ""; calls_port_) calls_password_ = next;
   EndChats();
+  ForgetDownloads(page_stays);
   Refresh();
+}
+
+// The next person sees nothing of the one before: what runs stops, and the engine deletes the part that is there. A finished
+// file stays in Downloads, which is the Windows user's.
+void App::ForgetDownloads(bool page_stays) {
+  for (auto& a : new_windows_) files_.Asked(a);
+  new_windows_.clear();
+  files_.SignedOut(page_stays);
+  for (auto& [id, one] : running_) {
+    one.dropped = true;
+    if (one.stop) one.stop->Cancel();
+  }
+  note_left_ = 0;
+  note_code_.clear();
+  note_file_.clear();
 }
 
 void App::Act(const std::string& action, const std::string& id) {
@@ -821,15 +851,31 @@ bool App::LinkTaken(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, co
   return true;
 }
 
-std::wstring App::DownloadPlace(const std::wstring& suggested) {
+std::wstring App::DownloadPlace(uint32_t id, const std::wstring& suggested) {
   auto path = DownloadTarget(DownloadsFolder(), suggested, [&](const std::wstring& p) { return given_.contains(p) || Exists(p); });
   if (ReachesOut(path)) { Log("download: blocked, a type that reaches out"); DownloadBlocked(); return L""; }
   given_.insert(path);
+  running_[id].path = path;
   return path;
 }
 
-void App::DownloadEnded(const std::wstring& file, bool complete) {
+void App::DownloadRuns(uint32_t id, CefRefPtr<CefDownloadItemCallback> stop) {
+  auto one = running_.find(id);
+  if (one == running_.end()) return;
+  if (one->second.dropped) stop->Cancel();      // it had not said anything yet at the sign-out
+  else one->second.stop = stop;
+}
+
+void App::DownloadEnded(uint32_t id, const std::wstring& path, bool complete) {
+  auto one = running_.extract(id);
+  auto file = path.empty() && one ? one.mapped().path : path;
+  if (file.empty()) return;
   given_.erase(file);
+  if (one && one.mapped().dropped) {
+    if (complete) MarkForeign(file);      // it was in just before
+    Log(complete ? "download: saved as the person signed out" : "download: stopped at the sign-out");
+    return;
+  }
   if (ending_) return;
   note_marked_ = complete && MarkForeign(file);
   note_code_ = complete ? "saved" : "failed";
@@ -841,7 +887,7 @@ void App::DownloadEnded(const std::wstring& file, bool complete) {
 
 // Refused for where it comes from, or for its type. The log has said so, without the address.
 void App::DownloadBlocked() {
-  if (ending_) return;
+  if (ending_ || files_.closed()) return;
   note_code_ = "blocked";
   note_file_.clear();
   note_left_ = kNoteSeconds;
@@ -1176,6 +1222,7 @@ void App::Gone() {
   Tray(false);
   g_app = nullptr;
   desk_ = page_ = bar_ = note_ = nullptr;
+  running_.clear();
   all_.clear();
   DestroyWindow(window_);
 }

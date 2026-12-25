@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -132,6 +133,24 @@ class KeyHold {
   uint64_t at_ = 0;
   bool box_ = false, asked_ = false;
   std::wstring text_;
+};
+
+// ---- whose download it is --------------------------------------------------------------------------------------------
+
+// What a page asked for before a sign-out may be answered only after it, in the next person's time: that file does not come.
+class FileRequests {
+ public:
+  bool Asked(const std::string& address);      // a page asks for a file; false: not now
+  bool Came(const std::string& first, const std::string& last);      // its answer is there; false: it was the person's before
+  void Failed(const std::string& first, const std::string& last);
+  // page_stays: the Desk said so itself, and its page is there until the next one starts.
+  void SignedOut(bool page_stays);
+  void NewPage() { closed_ = false; }
+  bool closed() const { return closed_; }
+
+ private:
+  std::set<std::string> asked_, before_;
+  bool closed_ = false;
 };
 
 // ---- the proxy to the node -----------------------------------------------------------------------------------------
