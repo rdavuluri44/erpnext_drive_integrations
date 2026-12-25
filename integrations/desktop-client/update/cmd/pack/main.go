@@ -4,7 +4,7 @@
 //	pack build  --app DIR --pages DIR --node FILE --node-tags TAGS --update FILE --config FILE --version 1.2.3 --out DIR
 //	            --engine app\cef.lock.json [--logo FILE] [--icons DIR]   -> DIR\wc-1.2.3.zip
 //	pack sign   --package ZIP --key FILE --out DIR --engine app\cef.lock.json [--expires-days 60]
-//	            --last updates.list | --first   [--paused-below 1.2.3] [--paused | --false-alarm]
+//	            --last updates.list [--last-key OLD-PUBLIC-KEY] | --first   [--paused-below 1.2.3] [--paused | --false-alarm]
 //	            [--too-old-after 2027-01-31] [--serial N]   -> DIR\updates.list and DIR\setup-1.2.3.exe
 //	pack pause  --list updates.list --config FILE --key FILE --out DIR [--expires-days 60]
 //	                                      -> DIR\updates.list: the same version, and the program is paused
@@ -347,6 +347,7 @@ func sign(f *flag.FlagSet, args []string) error {
 	trial := f.Bool("trial", false, "sign a trial build")
 	paused := f.Bool("paused", false, "the program stays paused with this version too")
 	lastFile := f.String("last", "", "the list that is published now, best our own copy; without it the one in --out")
+	lastKey := f.String("last-key", "", "the public key that --last is signed with, when the package's settings no longer name it")
 	first := f.Bool("first", false, "there is no published list yet")
 	below := f.String("paused-below", "", "versions older than this one are paused; \"none\" for no such version. Without it the last list's stays")
 	falseAlarm := f.Bool("false-alarm", false, "end the pause of the version that is out: it was good after all")
@@ -390,7 +391,7 @@ func sign(f *flag.FlagSet, args []string) error {
 		return err
 	}
 	now := time.Now().UTC().Truncate(time.Second)
-	last, err := lastList(*lastFile, filepath.Join(*out, listName(*trial)), *first, c)
+	last, err := lastList(*lastFile, filepath.Join(*out, listName(*trial)), *first, *lastKey, c)
 	if err != nil {
 		return err
 	}

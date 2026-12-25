@@ -92,7 +92,8 @@ collects these files can see that: it compares `version` and `list_issued` with 
 When signing: `--expires-days` 60 (1 to 365), after which PCs refuse the list until it is signed again;
 `--too-old-after` none (a day); `--serial` the clock's seconds (never lower than the last).
 `--last` the list that is published now (without it, the one in `--out`), or `--first` when there is none yet: signing does not
-go on without one of them. `--paused-below` stays as in that list.
+go on without one of them. `--paused-below` stays as in that list. `--last-key` (`build.ps1 -LastKey`) names the old public
+key when the package's settings no longer name the key that the last list is signed with. It counts for reading that list only.
 
 ## Making a release
 
@@ -134,6 +135,11 @@ copy the tool cannot know of the pause. Only these change it:
 
 `-TooOldAfter` is not needed for a pause. It is for versions that are not dangerous but must go by a certain day, for example
 before the server changes: the PC knows the day beforehand, and it also counts when the PC cannot reach the update server then.
+
+**A change of keys**, planned or because one is lost: PCs take only the keys in the settings they have, so the release that
+brings the new settings is signed with a key that is in both, the old settings and the new ones. The tool cannot check this:
+it knows the new settings only. To replace both keys, make two releases. When the published list is signed with the key that
+goes, give that key's public half as `--last-key`. Never use `--first` for this: it forgets a pause and the lowest good version.
 
 **A trial build**, for our own test PCs only: `build.ps1 ... -Trial` (`pack build --trial`, `pack sign --trial`) takes any
 engine and says so loudly. Its channel is `trial`, whatever the settings say, and its files are `wc-trial-1.2.3.zip`,
