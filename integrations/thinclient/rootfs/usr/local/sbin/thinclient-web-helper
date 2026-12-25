@@ -35,7 +35,16 @@ P236 (Work and Personal; thinclient-profile-ctl):
                                       Desk. &late=1 (profile=work): the start page waited for the ERP's answer on
                                       Personal and went on without it; the Desk opens even if thinclient-profile-ctl
                                       is not running
-    GET  /session/status              {available, device, tz, chosen, offered, current, next_id}
+    GET  /session/status              {available, device, was, tz, chosen, offered, current, next_id}; was (P394):
+                                      the old name from the network card when it differs from the node's name
+                                      (device), else ""; the Desk sends it with the ticket
+    POST /session/proof               P394 (CONTRACT.md section 14): {"challenge", "session_id", "device", "profile"}:
+                                      {"key", "signature"}, this start's session key over the ERP's one-time
+                                      challenge, for this thin client's next session only (thinclient-profile-ctl
+                                      signs, as root); refusals bad-request 400, not-this-session 409, no-key 409
+    POST /session/proof-refused       P394: {"session_id"}: the ERP answered tc_not_proven although the proof was
+                                      sent; {"ok": true}; this start's key no longer counts (a new code once the
+                                      switch is on and nobody is signed in)
     POST /session/begin               {"session_id", "ticket", "profile", "user"}: the ERP's ticket for the session
     POST /session/end                 {"reason": "sign-out"}: the Desk's sign-out ends the Work session; with
                                       "note": "other-computer" (P172) the session was ended by the person's sign-in on
@@ -201,8 +210,8 @@ class Handler(BaseHTTPRequestHandler):
                     if exc.code != 'not-running':
                         raise
                     return self._json(200, {'available': False})
-                return self._json(200, {k: answer.get(k) for k in ('available', 'device', 'tz', 'chosen', 'offered',
-                                                                    'current', 'next_id')})
+                return self._json(200, {k: answer.get(k) for k in ('available', 'device', 'was', 'tz', 'chosen',
+                                                                    'offered', 'current', 'next_id')})
             if path == '/web/status':
                 answer, _ = self.ctl.call('status')
                 return self._json(200, {k: answer.get(k) for k in ('available', 'open', 'shown', 'sites', 'unsaved',
@@ -284,6 +293,15 @@ class Handler(BaseHTTPRequestHandler):
                     args['top'] = top
                 answer, _ = self.ctl.call('show', args)
                 return self._json(200, {'open': True})
+            if path == '/session/proof':      # P394
+                data = self._body_json()
+                args = {k: data.get(k) for k in ('challenge', 'session_id', 'device', 'profile')}
+                answer, _ = self.profile.call('proof', args)
+                return self._json(200, {k: answer.get(k) for k in ('key', 'signature')})
+            if path == '/session/proof-refused':      # P394
+                data = self._body_json()
+                self.profile.call('proof-refused', {'session_id': data.get('session_id')})
+                return self._json(200, {'ok': True})
             if path == '/session/begin':
                 data = self._body_json()
                 args = {k: data.get(k) for k in ('session_id', 'ticket', 'profile', 'user')}
