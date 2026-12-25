@@ -89,7 +89,7 @@ CROSSED = {
         'custom_hr/admin_phone.py custom_hr/owner_recovery.py custom_hr/signin_service.py'),
     ('custom-hr', 'portal-sso'): (
         "who is signed in, on which device and by which session is the portal's knowledge",
-        'custom_hr/access.py custom_hr/admin_tools.py custom_hr/administrators.py custom_hr/api.py custom_hr/computer_changes.py '
+        'custom_hr/access.py custom_hr/admin_tools.py custom_hr/api.py custom_hr/computer_changes.py '
         'custom_hr/kill_switch.py custom_hr/mail_reach.py custom_hr/own_face.py custom_hr/ownership.py custom_hr/presence.py custom_hr/real_database_integration_tests.py '
         'custom_hr/send_token.py'),
     ('custom-hr', 'private-network-devices'): (
