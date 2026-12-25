@@ -284,6 +284,11 @@ class InABrowser(unittest.TestCase):
         page.on('pageerror', lambda e: self.errors.append(str(e)))
         page.clock.install()
 
+        page.waiting = set()    # asked and not answered yet, but for those a test holds back
+        page.on('request', lambda r: page.waiting.add(r) if '/api/' in r.url or '//127.0.0.1' in r.url else None)
+        for over in ('requestfinished', 'requestfailed'):
+            page.on(over, lambda r: page.waiting.discard(r))
+
         def answer(route):
             url, method = route.request.url, route.request.method
             self.asked.append((method, url, route.request.headers.get('x-thinclient-web-token'), route.request.post_data))
@@ -297,6 +302,7 @@ class InABrowser(unittest.TestCase):
             if '.check_statement' in url:
                 body = json.loads(route.request.post_data)
                 if self.held is not None:
+                    page.waiting.discard(route.request)
                     return self.held.append((route, send))
                 if self.erp_down:
                     return route.abort()
@@ -334,9 +340,15 @@ class InABrowser(unittest.TestCase):
 
     @staticmethod
     def run_on(page, ms):
+        """The page's clock goes on by ms, second by second. Its answers come in real time, on a busy computer later than
+        many of its seconds, so each second waits for them (P198: the question was still empty once on GitHub)."""
         for _ in range(max(1, ms // 1000)):
             page.clock.run_for(1000)
             page.wait_for_timeout(15)
+            for _ in range(500):
+                if not page.waiting:
+                    break
+                page.wait_for_timeout(10)
 
     def said(self, page, name):
         return [s[1:] for s in page.evaluate('SAID') if s[0] == name]
