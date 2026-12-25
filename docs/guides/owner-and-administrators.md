@@ -19,15 +19,18 @@ to another one, and how the owner comes back after losing their phone.
 
 1. **Clean up first.** List everyone who holds System Manager, service accounts too. Each one counts as an administrator and in the vote
    (section 3). Take the role from those who should not have it **before** the release: afterwards only the owner can, on the phone.
-2. The first administrator exists and has a key phone ([first administrator](../sop/first-administrator-and-emergency-sign-in.md),
+2. **A new site, in this order:** (a) install the site and the apps; (b) run Frappe's setup wizard as the built-in Administrator: it makes the first administrator; (c) only then
+   `operations/bootstrap.py configure`, which turns single sign-on on and makes the administrator of the profile; (d) that person signs in with their key phone and names the owner. After (c) the wizard is
+   refused in the browser (`server_only`).
+3. The first administrator exists and has a key phone ([first administrator](../sop/first-administrator-and-emergency-sign-in.md),
    [founding phone keys](../sop/first-admin-phone-key.md)).
-3. The owner has an account, a key phone and a registered face.
-4. The administrator names the owner; the owner confirms: [the SOP](../sop/owner-setup-and-passing-on.md).
-5. **A system that already names its owner in the site config** (`custom_hr_owners`): after the migrate that owner confirms once
+4. The owner has an account, a key phone and a registered face.
+5. The administrator names the owner; the owner confirms: [the SOP](../sop/owner-setup-and-passing-on.md).
+6. **A system that already names its owner in the site config** (`custom_hr_owners`): after the migrate that owner confirms once
    (`owner_confirm`) and accepts their registered face (`owner_face_accept`). With several names in the config nobody can
    confirm (`several_owners`): leave one. Until this is done, getting ownership back is closed.
-6. The owner adds a recovery email outside the company's own mail.
-7. `decision_signature` is on. Without it the owner's calls answer `signature_needed`.
+7. The owner adds a recovery email outside the company's own mail.
+8. `decision_signature` is on. Without it the owner's calls answer `signature_needed`.
 
 Check at the end: `owner_state` on the owner's phone says `owner`, `master_password` true, `face_ready` true and a `recovery_mail`; the list of
 administrators holds exactly the people you expect.
@@ -107,11 +110,16 @@ larger number of administrators, of the start and of now, so removing people doe
 - Frappe's setup wizard runs on a new site only.
 - The owner's employee record and saved face are not renamed, merged or given to another record, also not by the owner (`server_only`). After a rename on the server the owner accepts their face again
   (`owner_face_accept`).
-- An OAuth client that asks nobody, and any change to one, is made on the server only. Every person, an administrator too, sees only their own tokens, and no console query or report reads those tables.
+- An OAuth client that asks nobody, and any change to one, is made on the server only. Every person, an administrator too, sees only their own tokens, and no System Console query, report or Insights query reads the tables of sessions, tokens and
+  passwords. No record type may be called `Sessions`, because it would list that table.
 - Account names count the same in capital and small letters, as in the database.
 
-**Known:** a database backup an administrator downloads still holds sessions and tokens in the clear. Whoever has such a file can use them while they are valid: treat it like a key, and end
-the sessions when one is lost.
+- No database backup and no copy of the site configuration leaves the business system through a request, for anybody, also not by a mailed link (`server_only`). The server's own backup job and
+  Frappe's nightly backup go on as before.
+
+**Known:** a copy of such a table that Insights imported into its own store earlier stays there until somebody deletes it.
+
+**Still possible, the owner decides (P398):** the archive of private files that Frappe's backup makes can be downloaded by an administrator.
 
 **What cannot be closed:** full access to the server. Whoever has it can name another owner. Keep that access with as few people as possible.
 
@@ -129,7 +137,7 @@ the sessions when one is lost.
 
 **Ways round that are refused on the server:** saving a user, a role, a role profile, a user's permissions, the rights of a record type, a share, or the
 sign-in accounts of an administrator; the import of a package; server scripts, and the System Console except reading SQL; the sign-in and directory
-settings; OAuth clients except a new one that asks the person; reports that read sign-in tables; the setup wizard on a site in use; the download of the site's configuration; the built-in Administrator. Each names a refusal code:
+settings; OAuth clients except a new one that asks the person; reports and Insights queries that read sign-in tables; the download of a database backup; the setup wizard on a site in use; the download of the site's configuration; the built-in Administrator. Each names a refusal code:
 `owner_phone_only`, `leave_on_phone_only`, `administrator_protected` or `server_only`. What they rely on in Frappe is in the
 [register](../upstream-customizations.md), FRAPPE-43.
 
