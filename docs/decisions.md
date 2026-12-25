@@ -4,6 +4,37 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### The contract fingerprint covers everything the phone app calls — P390, the wider contract (24 December 2026)
+
+- **Decided:** ordered by the MD in writing, 24 December 2026; registered as P390 by the owner the same day (#225, "go",
+  comment 8037114588). A small change of its own, after #541, #542, #564, #569 and #565, so the value is renewed once
+  (agreed on #225, 25 December 2026, comment 8061413649).
+- **Before:** the fingerprint covered the calls of 12 modules, the shape of a phone alert and the fields of three records.
+- **Now also:** the app's calls in `file_links/api.py` and `custom_hr/pay_privacy.py`; what the admin's calls answer and take
+  (`admin_phone.py`); the settings part of the start answer (`app_settings.py`); the lists of checks that run before the app's
+  requests; and 12 more records whose own fields the app reads: Field Site with its members and assets, Field Site Zone,
+  Field Attendance Exception, Field Face Enrolment, Field Team Request, Presence Incident, Phone Sign-up Request, Number Check
+  Receiver, Team Task with its steps.
+- **Left out, with the reason:** `phone_app/vendor_check.py` (only the open web page `/verify-my-number` calls it); the whole
+  list of settings (it is changed often, and an app leaves a setting it does not know aside); Phone Number Check (the app knows
+  its name, and `number_check.py` turns every field into an answer of its own); Phone App Module Rule and Phone Send Token (no
+  field of theirs reaches the app).
+- **Kept so by a test:** it reads the app's source, and fails when the app names a call of ours, or a record, that is not covered,
+  and when a module's list of checks before a request is not. A record whose rows a call gives on without the app naming it is
+  added by hand.
+- **No call, field or answer changed.** The value is new (`0782269b987a`, on `2e05b45a4edb`), the new app knows it, no minimum app
+  version is raised.
+- **What an installed app does with a value it does not know:** it works on. This phone says: "The company system is newer
+  than this app. If something looks wrong, ask for the new version of the app." Until the new app is installed **and opened**
+  it records no site entry and exit times (and offers no missed check-in with them), offers no corner way in a walk, and does
+  not go on with a walk by itself after a lost answer. So this change goes to a server only together with, or after, the app
+  that knows the value.
+- **How often it will be renewed:** counted on 25 December 2026 over the last 30 days of the main branch, 53 merges instead of
+  49 would have renewed it.
+- **Where:** `custom_hr/contract.py`, `custom_hr/API.md`, `custom_hr/README.md`; guide `docs/guides/phone-app.md`; the known
+  values in `mobile-native` core (`SignIn.KNOWN_CONTRACTS` and the sets of each part); tests `tests/test_mobile_contract.py`,
+  `AppHomeContractTest`, `ApprovedDaysTest`. AI-assisted by Claude Code.
+
 ### The load test plays a morning of 200 phones on ten made-up sites, from another computer (P144, 24 December 2026)
 
 - **Decided:** the owner's side, 24 December 2026, on #225 (comment 8039322051): up to 200 made-up accounts on ten made-up

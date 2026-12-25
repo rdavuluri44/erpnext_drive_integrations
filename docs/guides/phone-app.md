@@ -127,6 +127,11 @@ colleague signs the app and we exchange the keys after the development", 1 Decem
   protecting the face service, not a setting.
 - **The contract and the version** (owner, 27 November 2026; P104): the server answers a fingerprint of the calls
   the app uses and the minimum version; the app shows "update needed"; the server refuses no call by version.
+  Since P390 the fingerprint covers every module of ours the app calls and the records whose fields it reads. An installed
+  app that does not know a new fingerprint works on and says on This phone: "The company system is newer than this app. If
+  something looks wrong, ask for the new version of the app." Until the new app is installed and opened it records no site
+  entry and exit times (and offers no missed check-in with them), offers no corner way in a walk, and does not go on with
+  a walk by itself after a lost answer.
 - **Every save once** (owner and management, 1 December 2026: "like how Razorpay works"; P103, P157): a request ID on
   every write, a resend gets the first answer, the same ID with other content is refused.
 - **First-release server points** (owner, 1 December 2026; P158): codes on every refusal, the app version on every

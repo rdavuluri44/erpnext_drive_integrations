@@ -31,14 +31,44 @@ MODULES = ('custom_hr/api.py', 'custom_hr/face_api.py', 'drive_store/api.py', 't
            # P215 (10 December 2026): the zones of a site, the walk invitations list and the people search.
            'custom_hr/site_zones.py',
            # P298 (19 December 2026): each site's map file for drawing a zone on the map.
-           'custom_hr/site_map.py')
+           'custom_hr/site_map.py',
+           # P390 (24 December 2026): the app's Files page and its pay page call these two, so every call of ours
+           # the app makes is covered (tests/test_mobile_contract.py keeps it so).
+           'file_links/api.py', 'custom_hr/pay_privacy.py')
 # P331: the reader calls in `phone_app/test_reports.py` are left out on purpose: only the agents' reader account calls them.
 # P158: functions that are no calls but whose output the app reads, by name: what a phone alert carries.
-SHAPES = (('mobile_push/rules.py', ('message', 'priority')),)
+# P390 (24 December 2026): also what the admin's calls answer and take (admin_phone.py holds no call itself: the
+# calls are in api.py), the settings part of the start answer, and the lists of checks that run before the app's
+# requests or switch a part of it on or off (constants of a hooks file, by name; only a plain `name = [...]` is read, so
+# such a list is never added to further down in its file).
+SHAPES = (('mobile_push/rules.py', ('message', 'priority')),
+          ('custom_hr/admin_phone.py', ('read_users', 'read_settings', 'set_role', 'set_enabled', 'change_setting', 'write_site')),
+          ('custom_hr/app_settings.py', ('for_phone', 'phone_values')),
+          ('hooks.py', ('_ALWAYS', '_OFF_UNLESS_ON')),
+          ('portal/hooks.py', ('before_request', 'auth_hooks')),
+          ('custom_hr/presence_hooks.py', ('auth_hooks',)),
+          ('phone_app/hooks.py', ('before_request', 'website_route_rules')),
+          ('notifications/hooks.py', ('auth_hooks',)),
+          ('onboarding/hooks.py', ('before_request',)))
 RECORDS = ('custom_hr/doctype/field_attendance_entry/field_attendance_entry.json',
            'custom_hr/doctype/field_face_capture/field_face_capture.json',
-           'drive_store/doctype/drive_photo/drive_photo.json')
-FINGERPRINT = '2e05b45a4edb'  # renewed 24 December 2026: P24 ('5d0e217dae26': `attendance_day_cancel`, `attendance_days_approved`, `attendance_day_cancelled` with `shift`; entry state Cancelled and exception kind Approved day cancelled, sent only to an app that asks (`cancelled_days`); `half_day` in `my_attendance`, `team` and `entry`) merged with one fingerprint for a new zone and its approval ('dae1d1feaab7', #225: `approve_signed` in `zones`, `may_decide` in `propose_drawn` and `close`), both on 'f23f9c9640d5' (#457); both sides kept, additive, no minimum raised.
+           'drive_store/doctype/drive_photo/drive_photo.json',
+           # P390 (24 December 2026): only records whose own fields the app reads. The site as the admin's phone
+           # reads it, with its two tables, ...
+           'custom_hr/doctype/field_site/field_site.json',
+           'custom_hr/doctype/field_site_member/field_site_member.json',
+           'custom_hr/doctype/field_site_asset/field_site_asset.json',
+           # ... and those whose rows a call gives on under the fields' own names.
+           'custom_hr/doctype/field_site_zone/field_site_zone.json',
+           'custom_hr/doctype/field_attendance_exception/field_attendance_exception.json',
+           'custom_hr/doctype/field_face_enrolment/field_face_enrolment.json',
+           'custom_hr/doctype/field_team_request/field_team_request.json',
+           'custom_hr/doctype/presence_incident/presence_incident.json',
+           'phone_app/doctype/phone_sign_up_request/phone_sign_up_request.json',
+           'phone_app/doctype/number_check_receiver/number_check_receiver.json',
+           'team_tasks/doctype/team_task/team_task.json',
+           'team_tasks/doctype/team_task_step/team_task_step.json')
+FINGERPRINT = '0782269b987a'  # renewed 25 December 2026: P390, more modules, hooks and records are covered, on '2e05b45a4edb' (P24 merged with #225); no call, field or answer changed, no minimum raised.
 VERSION = re.compile(r'\d{1,4}\.\d{1,4}\.\d{1,4}')
 NO_MINIMUM = '0.0.0'
 
@@ -50,7 +80,7 @@ def _whitelisted(node):
 def _function_text(lines, node):
     """The function as written, from its first decorator to its last line, without comment-only lines, blank lines
     and trailing spaces: so a comment or an empty line does not change the fingerprint, and code does."""
-    start = min([node.lineno] + [d.lineno for d in node.decorator_list])
+    start = min([node.lineno] + [d.lineno for d in getattr(node, 'decorator_list', ())])
     kept = [line.rstrip() for line in lines[start - 1:node.end_lineno]]
     return '\n'.join(line for line in kept if line.strip() and not line.strip().startswith('#'))
 
@@ -66,7 +96,9 @@ def parts(app=APP):
     for module, names in SHAPES:
         source = (Path(app) / module).read_text(encoding='utf-8')
         lines = source.splitlines()
-        nodes = {n.name: n for n in ast.parse(source).body if isinstance(n, ast.FunctionDef)}
+        body = ast.parse(source).body
+        nodes = {n.name: n for n in body if isinstance(n, ast.FunctionDef)}
+        nodes.update({n.targets[0].id: n for n in body if isinstance(n, ast.Assign) and isinstance(n.targets[0], ast.Name)})
         for name in names:
             found.append((f'{module}:{name}', _function_text(lines, nodes[name])))
     for record in RECORDS:

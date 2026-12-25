@@ -4,6 +4,7 @@ These checks fail when a function the mobile apps call, or a field of a record t
 recorded fingerprint being renewed; when `bootstrap` stops telling the apps the version, the fingerprint and the
 oldest accepted app version; or when a mistyped setting could turn every phone away. No live site.
 """
+import json
 import re
 import shutil
 import sys
@@ -39,6 +40,37 @@ class Fingerprint(unittest.TestCase):
         self.assertIn('mobile_push/api.py:register_device', names)
         self.assertEqual(names[-len(contract.RECORDS):], list(contract.RECORDS))
         self.assertEqual(len(names), len(set(names)))
+
+    def test_it_covers_every_call_the_app_names_and_every_record_it_reads(self):
+        # P390 (24 December 2026): read from the app's source, so a call of a new module is not forgotten here.
+        from tests import test_atlas_parity as atlas
+        calls, server = atlas.app_calls()[0], atlas.server_calls()
+        covered = {f'{atlas.SERVER}.{what[:-len(".py")].replace("/", ".")}' for what in contract.MODULES}
+        self.assertEqual([], sorted(name for name in calls if name in server and name.rpartition('.')[0] not in covered))
+        app = '\n'.join(p.read_text(encoding='utf-8') for p in (ROOT / 'mobile-native').glob('*/src/main/**/*.kt'))
+        named = [p.relative_to(APP).as_posix() for p in APP.glob('*/doctype/*/*.json') if p.stem == p.parent.name
+                 and f'"{json.loads(p.read_text(encoding="utf-8"))["name"]}"' in app]
+        self.assertGreater(len(named), 5)
+        # Only a record the app names is found here. One whose rows a call gives on unnamed is added to RECORDS by hand.
+        # The app knows this one by its name only: number_check.py turns every field into an answer of its own.
+        by_name_only = {'phone_app/doctype/phone_number_check/phone_number_check.json'}
+        self.assertEqual(by_name_only, set(named) - set(contract.RECORDS))
+
+    def test_the_admins_answers_the_settings_and_the_hooks_of_every_request_are_in_it(self):
+        names = [what for what, _ in contract.parts()]
+        for expected in ('custom_hr/admin_phone.py:write_site', 'custom_hr/app_settings.py:phone_values',
+                         'portal/hooks.py:auth_hooks', 'custom_hr/presence_hooks.py:auth_hooks', 'hooks.py:_ALWAYS'):
+            self.assertIn(expected, names)
+        lists = {f'{p.relative_to(APP).as_posix()}:{name}' for p in APP.glob('*/*hooks.py')
+                 for name in re.findall(r'^(auth_hooks|before_request)\b', p.read_text(encoding='utf-8'), re.M)}
+        self.assertEqual(set(), lists - set(names), 'a list of checks before a request is not covered')
+        folder = self.copy()
+        before = contract.compute(folder)
+        self.change(folder, 'custom_hr/presence_hooks.py', 'auth_hooks = [S + "authenticate", P + "check_request"]',
+                    'auth_hooks = [S + "authenticate"]')
+        self.assertNotEqual(contract.compute(folder), before, 'a check at every request is gone')
+        for record in contract.RECORDS:
+            self.assertTrue((APP / record).is_file(), record)
 
     def test_a_changed_phone_alert_changes_it(self):
         # P158: what a phone alert carries is no call, but the app reads it: rules.message and rules.priority count.

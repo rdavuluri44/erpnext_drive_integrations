@@ -532,6 +532,8 @@ object SignIn {
         "dae1d1feaab7",
         // 24 Dec 2026 (additive): 2e05b45a4edb, P24 (5d0e217dae26) merged with one fingerprint for a new zone and its approval (dae1d1feaab7); both sides kept.
         "2e05b45a4edb",
+        // 25 Dec 2026 (additive): 0782269b987a, P390: the fingerprint covers more modules, hooks and records, on 2e05b45a4edb; no call changed.
+        "0782269b987a",
     )
 
     private val encoder = Base64.getUrlEncoder().withoutPadding()

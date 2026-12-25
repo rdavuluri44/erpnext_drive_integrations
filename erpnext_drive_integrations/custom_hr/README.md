@@ -382,8 +382,15 @@ engineer assignment changes.
     `custom_hr/api.py`, `custom_hr/face_api.py` and `drive_store/api.py`, since P158 also in `team_tasks/api.py`,
     `team_tasks/inbox.py`, `notifications/api.py` and `mobile_push/api.py`, the functions that shape a phone alert
     (`mobile_push/rules.py`: `message`, `priority`), and the fields of Field Attendance Entry, Field Face Capture and
-    Drive Photo. It is recorded in `contract.py`; a test fails when the code changes and the record does not. An
+    Drive Photo. Since P390 it covers every module of ours the app calls (`contract.MODULES`), what the admin's calls and
+    the settings part of the start answer give and the lists of checks that run before the app's requests
+    (`contract.SHAPES`), and the records whose fields the app reads, with the site and its members (`contract.RECORDS`).
+    It is recorded in `contract.py`; a test fails when the code changes and the record does not. An
     app keeps the value it was built against and can tell from a different one that the server has moved on.
+    **An installed app that does not know the value** works on and shows one line on This phone ("The company system is
+    newer than this app. If something looks wrong, ask for the new version of the app."). Three parts stop until the new
+    app is installed and opened: site entry and exit times (and the missed check-in with them), the corner way of a walk,
+    and a walk that goes on by itself after a lost answer.
   - `minimum_app_version` is the oldest app version the site accepts, from the site setting
     `mobile_minimum_app_version` (`number.number.number`). An app below it shows "update needed". Without the
     setting, or with a mistyped one, it is `0.0.0` and no app is turned away. The app applies it; the server does
