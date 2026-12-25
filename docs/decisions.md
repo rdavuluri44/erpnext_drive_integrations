@@ -15940,7 +15940,7 @@ check themselves in keep their existing workflows.
 - **Alternatives considered:** a TPM quote for every session (slower sign-in; replaced by a key the TPM vouches for
   once per start); a direct call from the thin client to the ERP's private address (a new address and setting; not
   needed); a Python Ed25519 library in the image (a new package; the image's openssl does it).
-- **Where:** guide `docs/guides/thin-clients.md`, section 30 (and section 26 item 6, replaced); code
+- **Where:** guide `docs/guides/thin-clients.md`, section 31 (and section 26 item 6, replaced); code
   `integrations/thinclient/rootfs/usr/local/lib/thinclient/tcproof.py`, `tctpm.py`, `tcwaiting.py`, `tcsession.py`,
   `tcdesks.py`, `thinclient-tailnet`, `thinclient-profile-ctl`, `thinclient-web-helper`, units
   `thinclient-tpm-reprove.timer`, `thinclient-tailnet-new-code.service`; tests
