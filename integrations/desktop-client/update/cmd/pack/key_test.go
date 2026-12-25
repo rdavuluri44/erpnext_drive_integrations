@@ -138,6 +138,37 @@ func TestAKeyIsReplaced(t *testing.T) {
 				t.Errorf("%s: %s is taken", c.what, what)
 			}
 		}
+
+		// A is stolen, and the "published" list comes from the thief: newer, or an old one, and without a pause.
+		for what, serial := range map[string]int64{"a newer list": l.Serial + 1, "an older list": l.Serial - 1, "the same serial": l.Serial} {
+			forged := l
+			forged.Serial, forged.Paused, forged.PausedBelow = serial, false, ""
+			fake, _ := wcu.SignList(forged, private["A"])
+			theirs, to := filepath.Join(t.TempDir(), "updates.list"), t.TempDir()
+			os.WriteFile(theirs, fake, 0o600)
+			own := filepath.Join(to, "updates.list")
+			args := []string{"--package", next, "--key", file["B"], "--engine", lock, "--out", to, "--last-key", public["A"]}
+			for name, ours := range map[string][]byte{"our copy": data, "a damaged copy": []byte("x")} {
+				os.WriteFile(own, ours, 0o600)
+				if run(sign, append(args, "--last", theirs)...) == nil {
+					t.Errorf("%s: %s is taken beside %s", c.what, what, name)
+				}
+				if now, _ := os.ReadFile(own); string(now) != string(ours) {
+					t.Errorf("%s: refused, and %s is changed", c.what, name)
+				}
+			}
+			if err := run(sign, append(args, "--last", theirs, "--last-differs")...); err != nil {
+				t.Errorf("%s: %s, as told: %v", c.what, what, err)
+			}
+			os.WriteFile(own, data, 0o600)
+			if err := run(sign, append(args, "--last", last)...); err != nil {
+				t.Errorf("%s: the same list as our copy: %v", c.what, err)
+			}
+			os.WriteFile(own, data, 0o600)
+			if err := run(sign, args...); err != nil {
+				t.Errorf("%s: our copy itself: %v", c.what, err)
+			}
+		}
 	}
 
 	// The spare is lost or replaced: the first key stays, and nothing is needed.

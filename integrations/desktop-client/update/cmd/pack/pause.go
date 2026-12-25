@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"flag"
 	"fmt"
@@ -114,6 +115,57 @@ func lastList(path, inOut string, first bool, key string, c wcu.Config) (wcu.Lis
 		return l, fmt.Errorf("--last: this is not a list of ours for this channel: %w", err)
 	}
 	return l, nil
+}
+
+// compareLast shows what a list signed with the old key brings along. That key may be in other hands, and then its
+// signature proves nothing: a list that is not our own copy, when that lies in --out, is taken only when told.
+func compareLast(path, own, key string, c wcu.Config, last, next wcu.List, told bool) error {
+	row := func(name string, l wcu.List) {
+		below := l.PausedBelow
+		if below == "" {
+			below = "none"
+		}
+		fmt.Printf("%-16s version %s, %s, serial %d, paused %v, paused_below %s\n", name, l.Version, l.Issued.Format(time.DateTime), l.Serial, l.Paused, below)
+	}
+	row("the last list:", last)
+	row("the new list:", next)
+	ours, err := os.ReadFile(own)
+	if os.IsNotExist(err) {
+		fmt.Println("no copy of ours in --out to compare with. If the old key may be stolen, --last must be our own copy, never one from the server")
+		return nil
+	}
+	if err != nil {
+		return errors.New("our own copy in --out cannot be read")
+	}
+	if path == "" {
+		return nil // the last list is that copy
+	}
+	given, err := os.ReadFile(path)
+	if err != nil {
+		return errors.New("--last: the list cannot be read")
+	}
+	if bytes.Equal(ours, given) {
+		return nil
+	}
+	mine, err := wcu.ReadKept(ours, c)
+	if err != nil {
+		c.Key, c.SpareKey = key, ""
+		mine, err = wcu.ReadKept(ours, c)
+	}
+	why := "--last is not the same as our own copy in --out"
+	if err != nil {
+		why += ", which is not a good list"
+	} else {
+		row("our own copy:", mine)
+		if last.Serial < mine.Serial {
+			why += ", and older"
+		}
+	}
+	if told {
+		fmt.Println("*** " + why + ": taken, as told ***")
+		return nil
+	}
+	return errors.New(why + ": it may drop a pause, and a stolen key can sign such a list. Find out why; --last-differs goes on with it")
 }
 
 // lowestGood is the paused_below of a new list: the last one's, raised by a fix, and lowered only when told.

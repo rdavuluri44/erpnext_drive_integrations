@@ -31,7 +31,7 @@ library used here is `golang.org/x/sys` (BSD-3-Clause), at the node's version.
   version, counts as if it named that version. A setup file decides nothing. What the list said, and its serial, are kept in
   both `state.json` and `paused.json`, so a PC that loses one of them stays paused and still refuses older lists.
   Limits: a PC first has to read the list, about 2 minutes after its start. **An update server, or whoever stands in front of
-  it, can hold back a pause, but cannot make one.** The rule in the network is the control that does not depend on it.
+  it, can hold back a pause, but cannot make one** (unless it has the key, see "A change of keys"). The rule in the network is the control that does not depend on it.
 - **A waiting update** is also finished when the program starts next time, for example after a restart of the PC.
 - **Removal** takes away the programs, the app's data in `data\`, the autostart and the entries. Files in the person's
   Downloads stay.
@@ -140,6 +140,22 @@ before the server changes: the PC knows the day beforehand, and it also counts w
 brings the new settings is signed with a key that is in both, the old settings and the new ones. The tool cannot check this:
 it knows the new settings only. To replace both keys, make two releases. When the published list is signed with the key that
 goes, give that key's public half as `--last-key`. Never use `--first` for this: it forgets a pause and the lowest good version.
+
+With `--last-key` the tool prints the last list beside the new one: version, date, serial, `paused`, `paused_below`. When our own
+copy lies in `--out` and `--last` is not the same file, byte for byte, it says so and stops; `--last-differs` goes on. Without
+a copy there it cannot compare, and says that.
+
+**When a key may be stolen**, `--last` is our own copy only, never a file from the server: the thief can sign a list without the
+pause or the lowest good version, and the tool would carry that on. Until a PC runs the version with the new settings, it
+takes everything the stolen key signs. Alone that reaches no PC. Together with the place of `update_url` (its server, or its name and
+certificate) the thief can:
+- install any program and run it with the rights of the person at the PC. Such a PC is not repaired by our next release;
+- end a pause, or make one;
+- sign so high a serial that the PC refuses all our later lists.
+
+So lock that place first. A new release helps only the PCs that get it before the thief's list. One that took a foreign list
+is treated as broken into: take it off the network and set Windows up again. Nothing collects this from the PCs, and on such a PC
+the version and the log may be false too.
 
 **A trial build**, for our own test PCs only: `build.ps1 ... -Trial` (`pack build --trial`, `pack sign --trial`) takes any
 engine and says so loudly. Its channel is `trial`, whatever the settings say, and its files are `wc-trial-1.2.3.zip`,
