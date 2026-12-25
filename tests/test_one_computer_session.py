@@ -296,7 +296,7 @@ class FreshPasskeyAfterTheEnd(Rule):
     def test_the_callback_checks_before_anything_else_and_then_starts_a_new_browser(self):
         source = (ROOT / 'erpnext_drive_integrations/portal/sso.py').read_text(encoding='utf-8')
         callback = source[source.index('def callback('):source.index('def signin_username(')]
-        self.assertIn('if old and old["revoked"] and ended_by_newer_signin(bid):\n', callback)
+        self.assertIn('if old and old["revoked"] and ended_at(bid) is not None:\n', callback)
         self.assertLess(callback.index('require_signin_after_end(bid, claims, redirect_to)'),
                         callback.index('host_only_cookie()'))
         self.assertIn('require_signin_after_end(bid, claims, redirect_to)\n            frappe.flags.cloud_reset_local_browser = True',

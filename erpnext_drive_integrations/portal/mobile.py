@@ -117,7 +117,8 @@ def init_state():
         add_column(db,'mobile_tokens','last_seen INTEGER')
         # RT-1: the pair this one renewed, when its refresh token was first used, when its access token was first
         # used, and `reuses` (1: a grace was given for it; 2: it may never be renewed again).
-        for column in ('parent TEXT','replaced INTEGER','used INTEGER','reuses INTEGER'):
+        # P198: `out_at`: when this app sign-in ended (phone_signout.claim); no pair of it is live after that.
+        for column in ('parent TEXT','replaced INTEGER','used INTEGER','reuses INTEGER','out_at INTEGER'):
             add_column(db,'mobile_tokens',column)
         db.execute('CREATE INDEX IF NOT EXISTS mobile_parent ON mobile_tokens(parent)')
         db.execute('CREATE INDEX IF NOT EXISTS mobile_sign_in ON mobile_tokens(browser,oidc_sid)')
@@ -136,6 +137,7 @@ def method_path(path):
 
 def active(binding):
     if not binding or binding['site']!=frappe.local.site or binding['client'] not in clients():return False
+    if 'out_at' in binding.keys() and binding['out_at']:return False
     if too_old(binding):return False
     if not frappe.db.get_value('User',binding['user'],'enabled'):return False
     with sso.registry() as db:
@@ -203,6 +205,10 @@ def token_created(doc,method=None):
     with sso.registry() as db:  # one transaction: the race check, the other pairs and the insert
         # IMMEDIATE: the write lock first, so no grace can be given between the check and the insert.
         db.execute('BEGIN IMMEDIATE')
+        # P198: signed out while this renewal ran: its pair would outlive the sign-out.
+        if renewed and db.execute('SELECT out_at FROM mobile_tokens WHERE hash=?',(binding['hash'],)).fetchone()['out_at']:
+            frappe.local.response['code']='sign_in_ended'
+            raise frappe.AuthenticationError('This sign-in on the phone has ended. Sign in again.')
         if renewed and note=='first' and db.execute('SELECT reuses FROM mobile_tokens WHERE hash=?',
                                                       (binding['hash'],)).fetchone()['reuses']:
             # A grace was given for this old token while this renewal ran: its pair must not exist beside the
@@ -281,6 +287,8 @@ def refuse_expired_refresh():
         row=db.execute('SELECT * FROM mobile_tokens WHERE refresh_hash=? AND site=?',
             (digest(form['refresh_token']),frappe.local.site)).fetchone()
     if not row or row['client'] not in clients() or not too_old(row):return
+    from . import phone_signout
+    phone_signout.safely(phone_signout.ended,row)
     frappe.db.set_value('OAuth Bearer Token',{'refresh_token':form['refresh_token'],'client':row['client']},
                         'status','Revoked',update_modified=False)
     frappe.db.commit()
@@ -308,11 +316,17 @@ def revoke_sign_in(row):
         hashes={r['hash'] for r in db.execute(f'SELECT hash FROM mobile_tokens WHERE {where}',keys)}
     return _revoke(row['user'],row['client'],hashes|{row['hash']})
 
+def end_sign_in(row):
+    """Every pair of the native sign-in is revoked, and it was the phone's sign-out (P198)."""
+    from . import phone_signout
+    phone_signout.safely(phone_signout.ended,row)
+    revoke_sign_in(row)
+
 def _refuse_refresh(row,code,message,revoke=True):
     """Refuse with the code; with `revoke`, every pair of the sign-in first, committed (the refusal rolls the
     request back)."""
     if revoke:
-        revoke_sign_in(row)
+        end_sign_in(row)
         frappe.db.commit()
     trace_as(row,code)
     frappe.local.response['code']=code
@@ -411,7 +425,7 @@ def checked_token():
         binding=db.execute('SELECT * FROM mobile_tokens WHERE hash=? AND site=?',
             (digest(header[1]),frappe.local.site)).fetchone()
     if binding is not None and binding['reuses']==2 and binding['client'] in clients():
-        revoke_sign_in(binding)
+        end_sign_in(binding)
         frappe.db.commit()
         frappe.local.response['code']=REUSED
         raise frappe.AuthenticationError(REUSED_MESSAGE)
@@ -453,10 +467,12 @@ def check_access():
 def cleanup():
     """Also revoke native refresh grants for known ended SSO bindings."""
     if not clients():return
+    from . import phone_signout
     init_state()
     for token in frappe.get_all('OAuth Bearer Token',filters={'client':['in',sorted(clients())],'status':'Active'},pluck='name'):
         with sso.registry() as db:
             binding=db.execute('SELECT * FROM mobile_tokens WHERE hash=? AND site=?',
                 (digest(token),frappe.local.site)).fetchone()
         if binding and not active(binding):
+            phone_signout.safely(phone_signout.ended,binding)  # P198: before this token's own end, which it counts
             frappe.db.set_value('OAuth Bearer Token',token,'status','Revoked',update_modified=False)

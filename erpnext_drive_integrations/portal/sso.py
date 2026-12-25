@@ -89,7 +89,7 @@ def init_state():
         # P172: the device the sign-in service says the session is on (`unformat_device`), and a second device's last
         # use and address (idle time, hard cap, the network rule).
         for column in ('sub TEXT', 'device TEXT', 'last_seen INTEGER', 'last_address TEXT', 'apple_group INTEGER',
-                       'auth_time INTEGER', 'amr TEXT', 'login TEXT', 'login_at INTEGER'):
+                       'auth_time INTEGER', 'amr TEXT', 'login TEXT', 'login_at INTEGER', 'idp TEXT'):
             add_column(db, 'sessions', column)
         # P172 (one computer session per person): why a browser was ended (ENDED_BY_NEWER_SIGNIN), so the computer it
         # was on can say so on its sign-in page.
@@ -194,8 +194,9 @@ def callback(code, state):
     if bid:
         with registry() as db:
             old = db.execute("SELECT user,revoked FROM browsers WHERE id=?", (bid,)).fetchone()
-        if old and old["revoked"] and ended_by_newer_signin(bid):
-            # P172: this computer was signed out because the person signed in on another one. Its next sign-in must
+        if old and old["revoked"] and ended_at(bid) is not None:
+            # P172: this computer was signed out because the person signed in on another one, or (P198) because the
+            # person's phone was signed out. Its next sign-in must
             # be a fresh passkey (never the sign-in service's older login on this computer, one click away); then it
             # starts a new browser id.
             require_signin_after_end(bid, claims, redirect_to)
@@ -363,6 +364,12 @@ def on_session_creation(login_manager):
         except sqlite3.OperationalError as error:
             if "no such column" not in str(error).lower():
                 raise
+        # P198: the sign-in service's own name of this session, so that exactly this one can be ended there.
+        try:
+            db.execute("UPDATE sessions SET idp=? WHERE site=? AND hash=?", (claim_session(claims), *row[:2]))
+        except sqlite3.OperationalError as error:
+            if "no such column" not in str(error).lower():
+                raise
         # P172: one second device at a time: a new laptop, desktop, thin client or tablet ends the person's older
         # second-device browsers here (the sign-in service ends its own); the phone's sign-in is never pushed out.
         if claim_device(claims) in SECOND_DEVICES:
@@ -413,6 +420,7 @@ SECOND_DEVICES = ("tablet", "qr")
 COMPUTER_DEVICES = (None, "qr")
 NOT_COMPUTERS = ("phone", "tablet", "apple")
 ENDED_BY_NEWER_SIGNIN = "newer-sign-in"
+ENDED_BY_PHONE = "phone-sign-out"      # P198 (portal/phone_signout.py)
 # The computer that was signed out shows the agreed line on its sign-in page until the next sign-in there (screens
 # agreed by the owner, 24 December 2026). The mark is a cookie the page may read (no secret in it); the next sign-in
 # on that computer clears it. ELSEWHERE_MAX_AGE only bounds how long an unused mark is kept.
@@ -437,16 +445,21 @@ def computer_signin(claims):
 
 
 def end_older_computers(db, user, keep):
-    """P172: a newer computer sign-in ends this person's older computer browsers on this site. Never ended: the
+    """P172: a newer computer sign-in ends this person's older computer browsers on this site."""
+    return end_computers(db, user, keep, ENDED_BY_NEWER_SIGNIN)
+
+
+def end_computers(db, user, keep, why):
+    """This person's computer browsers on this site end (P172; P198: also at the phone's sign-out). Never ended: the
     browser signing in now (`keep`: another tab of the same browser, or signing in again on it), a browser that holds a
     phone, tablet or Apple session, and a browser the phone app's sign-in came from (it holds an app code or token,
-    portal/mobile.py). Each ended browser is marked ENDED_BY_NEWER_SIGNIN. Before the migrate that adds the device
+    portal/mobile.py). Each ended browser is marked with `why`. Before the migrate that adds the device
     column nothing is ended (no session can then be told from the phone's). Answers the browsers ended."""
     site = frappe.local.site
     try:
         rows = db.execute("""SELECT DISTINCT s.browser FROM sessions s JOIN browsers b ON b.id=s.browser
             WHERE s.site=? AND s.user=? AND b.revoked=0 AND s.browser<>? AND (s.device IS NULL OR s.device='qr')""",
-                          (site, user, keep)).fetchall()
+                          (site, user, keep or '')).fetchall()
         marks = ",".join("?" * len(NOT_COMPUTERS))
         kept = {row["browser"] for row in db.execute(
             f"SELECT DISTINCT browser FROM sessions WHERE site=? AND user=? AND device IN ({marks})",
@@ -464,7 +477,7 @@ def end_older_computers(db, user, keep):
     for browser in ended:
         try:
             db.execute("UPDATE browsers SET revoked=1, ended=?, ended_at=? WHERE id=?",
-                       (ENDED_BY_NEWER_SIGNIN, int(time.time()), browser))
+                       (why, int(time.time()), browser))
         except sqlite3.OperationalError as error:   # before the migrate that adds `ended`: ended without the line
             if "no such column" not in str(error).lower():
                 raise
@@ -487,7 +500,8 @@ def ended_by_newer_signin(bid):
 
 
 def ended_at(bid):
-    """P172: when this browser was ended by a newer sign-in elsewhere (seconds), or None."""
+    """When this browser was ended by a newer sign-in elsewhere (P172) or by the phone's sign-out (P198), in seconds,
+    or None."""
     try:
         with registry() as db:
             row = db.execute("SELECT ended, ended_at FROM browsers WHERE id=?", (bid,)).fetchone()
@@ -495,7 +509,7 @@ def ended_at(bid):
         if "no such column" not in str(error).lower():
             raise
         return None
-    return int(row["ended_at"] or 0) if row and row["ended"] == ENDED_BY_NEWER_SIGNIN else None
+    return int(row["ended_at"] or 0) if row and row["ended"] in (ENDED_BY_NEWER_SIGNIN, ENDED_BY_PHONE) else None
 
 
 REASK_KEY = "cloud:p172-reask:"
@@ -649,6 +663,15 @@ def claim_login(claims):
     """P198: `passkey` when the verified ID token says that this sign-in used one (integrations/authentik/login-claim),
     else None: no other word, form or claim counts, `amr` neither."""
     return "passkey" if (claims or {}).get(LOGIN_CLAIM) == "passkey" else None
+
+
+SESSION_CLAIM = "unformat_session"
+
+
+def claim_session(claims):
+    """P198: the sign-in service's own name (a UUID, no key) of the session this verified ID token was made in, or None."""
+    value = (claims or {}).get(SESSION_CLAIM)
+    return value if isinstance(value, str) and re.fullmatch(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", value) else None
 
 
 def claim_login_at(claims):
@@ -873,6 +896,12 @@ def before_request():
             raise frappe.AuthenticationError("Your SSO session has ended. Sign in again.")
 
 
+def phone_browser_over(**which):
+    """P198: when the phone app's sign-in came from this browser sign-in, the phone is signed out with it."""
+    from . import phone_signout
+    return phone_signout.safely(lambda: phone_signout.browser_over(**which))
+
+
 def on_logout(login_manager):
     if not enabled() or frappe.flags.get("cloud_local_clear") or frappe.session.user == "Guest":
         return
@@ -880,6 +909,7 @@ def on_logout(login_manager):
     if record:
         with registry() as db:
             db.execute("UPDATE browsers SET revoked=1 WHERE id=?", (record["browser"],))
+        phone_browser_over(browser=record["browser"])
     frappe.flags.cloud_logout_cleanup = True
     cookie(PENDING_COOKIE, "1", httponly=False, max_age=600)
     cookie("cloud_logout_epoch", secrets.token_hex(16), httponly=False, max_age=604800)
@@ -918,6 +948,8 @@ def finish_logout():
     if bid:
         with registry() as db:
             db.execute("UPDATE browsers SET revoked=1 WHERE id=?", (bid,))
+        if phone_browser_over(browser=bid):
+            frappe.db.commit()   # a GET is not committed by Frappe
     cookie(BROWSER_COOKIE, "", max_age=0)
     cookie(PENDING_COOKIE, "", httponly=False, max_age=0)
     cookie("cloud_logout_epoch", secrets.token_hex(16), httponly=False, max_age=604800)
@@ -938,6 +970,7 @@ def backchannel(logout_token):
             db.execute("INSERT INTO logout_events VALUES(?,?)", (claims["jti"], int(time.time())))
             db.execute("INSERT OR IGNORE INTO revoked_oidc VALUES(?,?)", (claims["sid"], int(time.time())))
             db.execute("UPDATE browsers SET revoked=1 WHERE id IN (SELECT browser FROM sessions WHERE oidc_sid=?)", (claims["sid"],))
+    phone_browser_over(oidc_sid=claims["sid"])
     return {"status": "ok"}
 
 
