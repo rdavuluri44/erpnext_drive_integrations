@@ -62,8 +62,9 @@ enrolment bundle. Section 8 and the SOP "Enrolling a company's thin clients" hav
   company is removed and the first-start page follows (section 8).
 - **Every morning:** a person switches the PC on. In under a minute the Desk is on the screen. They sign in with the
   passkey on their phone: the PC shows a QR code, the phone scans it and must be near (Bluetooth).
-- **During the day:** only the browser exists. Closing it (Alt+F4) opens a fresh, empty one. Pages outside the
-  allowed hosts show "blocked by administrator".
+- **During the day:** only the browser exists. Pages outside the allowed hosts show "blocked by administrator".
+  Closing it with Alt+F4 opened a fresh, empty one until 25 December 2026; since then Alt+F4 does nothing (P198, the
+  keys of 25 December 2026, section 18.12.6).
 - **A sign-in left waiting** (P252, owner 14 December 2026): when the passkey prompt waited longer than the sign-in
   gateway's cookie lives (5 minutes), the gateway's return address answered with an empty 400 and the screen showed
   "HTTP ERROR 400". The thin client's own extension now sends that tab back to the Desk, which starts the sign-in
@@ -136,7 +137,9 @@ enrolment bundle. Section 8 and the SOP "Enrolling a company's thin clients" hav
   reports Ctrl+N's window as "normal" with no opener tab). The Desk's own windows stay: `window.open` with a size
   (print view, sign-in) opens a "popup" window that its page opened, and a link or `window.open` without a size
   opens in the same window. Ctrl+Shift+N opens nothing (private windows are off by policy). Under sway the Ctrl+N
-  window is a hidden one (0x0, behind the Desk); the rule closes it too (checked in the test container).
+  window is a hidden one (0x0, behind the Desk); the rule closes it too (checked in the test container). Since
+  25 December 2026 (P198, section 18.12.6) sway takes Ctrl+N and does nothing, so no window opens at all; the rule stays
+  for any other way a normal window could open.
 - **Our own extensions load again** (P194, owner's go of 11 December 2026: "go, remove the no-extn rule"). The
   kiosk's policy had `ExtensionInstallBlocklist ["*"]`, and Chromium 156 then refuses every `--load-extension`, our
   consent extension included ("Loading of unpacked extensions is disabled by the administrator"): the consent prompt,
@@ -1218,8 +1221,9 @@ Drive's "Use in the web browser") has its own guide; this part is what the thin 
   from Drive"); while a Desk menu or dialog is open the Web window is hidden. A file from Drive ("Use in the web
   browser") lands in the Web app's folder, where the site's upload dialog finds it; a download from a site is saved to
   the person's Drive (Personal, Downloads) by the Desk.
-- **Keys and windows (P276):** Ctrl+PageUp / Ctrl+PageDown (Alt+PageUp / Alt+PageDown until 20 December 2026, section
-  18.12.3) move to the previous / next tab of the strip (the tiles, then the open sites in their order, round). The Desk bar always keeps the screen's full width: nothing is ever placed
+- **Keys and windows (P276):** Ctrl+Tab / Ctrl+Shift+Tab (since 25 December 2026, section 18.12.6; Ctrl+PageDown /
+  Ctrl+PageUp from 20 December 2026, section 18.12.3; Alt+PageDown / Alt+PageUp before) move to the next / previous tab
+  of the strip (the tiles, then the open sites in their order, round). The Desk bar always keeps the screen's full width: nothing is ever placed
   beside the Desk. A window a site opens (a payment or sign-in page) shows under the strip, in its site's tab, without
   tabs or an address bar of Chromium's own. A link to our own ERP, from a site or from a Desk application's "open in
   new tab", opens in the Desk (the Desk loads that place; any app open there starts again), never in a second window
@@ -1298,6 +1302,8 @@ Drive's "Use in the web browser") has its own guide; this part is what the thin 
   extension's own keys (Chromium `commands`), so sway still has no binding and the Desk keeps the keys for itself.
   **Changed** again on 20 December 2026 (owner: "keep Ctrl+Pg.up/down on image to change between tabs of one app"):
   Ctrl+PageUp / Ctrl+PageDown, read by the Web extension's `keys.js` (section 18.12.3); sway still has no binding.
+  **Changed** again on 25 December 2026 (P198, the keys of 25 December 2026, section 18.12.6): Ctrl+Tab /
+  Ctrl+Shift+Tab, read by the same `keys.js`; Ctrl+\` switches apps. sway's only bindings do nothing (Alt+F4, Ctrl+N).
 - The Desk bar always keeps its full width, whatever app runs; any window the Web browser opens stays under the Desk
   bar in our tab strip, never tiled beside the Desk; the kiosk's own windows never tile either (owner, 16 December
   2026, P276, after photos of a thin client on 20261215: the Desk bar on the left half, and an ordinary browser window
@@ -1362,7 +1368,7 @@ Drive's "Use in the web browser") has its own guide; this part is what the thin 
 | `rootfs/usr/local/sbin/thinclient-web-ctl` (P257: `open_site`, `open_from_strip`), `rootfs/usr/local/bin/thinclient-web-browser` | The Web browser starts on the strip (`#open=SITE` for the Desk's site); a site's window is `chromium --app=<its address>`; an open site comes to the front instead of opening again |
 | `rootfs/usr/local/lib/thinclient/tcwindow.py` (P276: `keep_desk_alone`, `_under_bar`, `refuse_fullscreen`, `label`, `app_host`, `desk_path`, `take_desk_link`, `on_desk`, `DESK_PATH_MAX` 2000) | The Desk is the only tiled window; a kiosk window other than the Desk floats under the Desk bar before its full screen and when it leaves it; a Web window found tiled is placed again; "window: ..." log lines (who, host only); the strip title's fifth word `SEQ:PATH` (base64url) hands an address of the Desk over once |
 | `rootfs/usr/local/sbin/thinclient-web-ctl` (P276: `open_in_desk`, `System.open_in_desk`, `desk_origin`) | An address of the Desk from the Web browser: only a path on the Desk's origin (`/etc/thinclient/desk-origin`); the Web window hidden; the kiosk browser (as the kiosk user, without `--kiosk`) hands it to the running Desk browser; "link: ..." log lines |
-| `rootfs/usr/share/thinclient/web-extension/` (P276: `keys.js` (was `manifest.json` `commands`), `background.js` `step`, `toDesk`, `deskPath`; `tabs.js` the title's fifth word) | Ctrl+PageUp / Ctrl+PageDown between the strip's tabs (Alt until 20 December 2026); a site's second window moved out of an ordinary window; an address of the Desk handed over (`sites.json` `desk`), at most once per address in 5 seconds |
+| `rootfs/usr/share/thinclient/web-extension/` (P276: `keys.js` (was `manifest.json` `commands`), `background.js` `step`, `toDesk`, `deskPath`; `tabs.js` the title's fifth word) | Ctrl+Tab / Ctrl+Shift+Tab between the strip's tabs (since 25 December 2026; Ctrl+PageUp / Ctrl+PageDown from 20 December 2026, Alt before); a site's second window moved out of an ordinary window; an address of the Desk handed over (`sites.json` `desk`), at most once per address in 5 seconds |
 | `rootfs/usr/share/thinclient/consent-extension/background.js` (P276: `deskTarget`, `toDesk`), `thinclient-consent-host` (`link_line`) | An address of the Desk in an ordinary new kiosk window loads in the Desk's own window (`?thinclient=1`, `#open:` for a page of the business system) and the window closes; the event goes to the system log as `thinclient-links` (a fixed text and the Desk's host only) |
 | `rootfs/usr/local/lib/thinclient/tcsettings.py` (P276: `desk_host`, `desk_origin`, `web_policy`) | The Desk's host in the Web browser's `URLBlocklist`; the Desk's origin in the Web extension's `sites.json` |
 | `rootfs/usr/local/sbin/thinclient-support-report` (P276) | The section "The Web app's windows and links": the last 150 `window:`/`link:` lines of thinclient-web-ctl and the last 50 `thinclient-links` lines |
@@ -1387,7 +1393,8 @@ Settings (in the signed file; who changes them: the operator, with the owner's a
    upload dialog, another app and "Web" again (the page kept), sign-out with an unsaved download.
 5. P257: three sites open as tabs, switched with the tabs (a typed text stays), one closed with its × and opened again
    from the Desk's menu, sign-out (every tab gone).
-6. P276: Ctrl+PageUp / Ctrl+PageDown switch the tabs; a Desk application's "open in new tab", then "Web": the Desk bar
+6. P276: Ctrl+Tab / Ctrl+Shift+Tab switch the tabs (Ctrl+PageUp / Ctrl+PageDown until 25 December 2026); a Desk
+   application's "open in new tab", then "Web": the Desk bar
    keeps the full width and the place opens in the Desk; the support report shows the window and link lines.
 
 **Tried in the virtual PC for P231 (12 December 2026):** see the pull request and the private release record.
@@ -3810,6 +3817,10 @@ Owner, 20 December 2026: "ALL GOES INTO THIS BUILD ... FULL SPEED". Each change 
 
 #### 18.12.3 Ctrl+PageUp / Ctrl+PageDown switch the Web app's tabs
 
+**Replaced on 25 December 2026** (P198, the keys of 25 December 2026, section 18.12.6): Ctrl+Tab / Ctrl+Shift+Tab
+switch the Web app's tabs; Ctrl+PageUp / Ctrl+PageDown are no longer taken by us and are left to the pages (the editor's
+previous / next sheet). The decision of 20 December 2026 below is kept for the record.
+
 - **Logic** (owner, 20 December 2026: "keep Ctrl+Pg.up/down on image to change between tabs of one app"): in every
   window of the Web app (a site's page, in any frame, and the tab strip with the tiles), Ctrl+PageUp / Ctrl+PageDown
   move to the previous / next tab of the strip (the tiles, then the open sites, round). Replaces P276's Alt+PageUp /
@@ -3876,43 +3887,74 @@ Owner, 20 December 2026: "ALL GOES INTO THIS BUILD ... FULL SPEED". Each change 
   `web-token.js`), `sway/config`; tests `tests/test_thinclient_desk_screens.py` (`DeskLabel`),
   `tests/test_thinclient_host.py` (`Screen`).
 
-#### 18.12.6 Ctrl+Tab between the Desk's apps and the Web window
+#### 18.12.6 The keys: Ctrl+\` between the apps, Ctrl+Tab between the tabs (keys of 25 December 2026)
 
-- **Workflow:** Ctrl+Tab switches between the apps, most recent first: hold Ctrl, press Tab to move through the
-  list, release Ctrl to switch. **Changed 24 December 2026** (owner, P198: "yes, go" to the keys shared with the
-  Windows client): Ctrl+Tab replaces Alt+Tab of 20 December 2026; Alt+Tab no longer switches on the thin client (on a
-  Windows PC it stays Windows' own). The other shared keys are unchanged: Ctrl+PageDown / Ctrl+PageUp switch tabs,
-  Alt+PageDown / Alt+PageUp switch sheets in the editor, Alt+Home goes back to the Desk (the list in
-  `docs/guides/desk-portal.md`, "Ctrl+Tab between the Desk's applications"). The list is the Desk page's own
-  switcher (built in the Desk page, the ERP app); it includes "Web" while the Web window is open, and the Calculator
-  always. Ctrl+Tab pressed while the Web window is in front opens the same switcher on the Desk, with "Web" as the app
-  just left. Chromium keeps no key for itself in the Web window (`--app`); in the Desk's kiosk (full screen) it hands
-  Ctrl+Tab to the page first, as it does Ctrl+PageDown (to be seen on a real thin client).
+- **Workflow** (P198, the agreed list of 25 December 2026; the same keys as the Windows client):
+
+  | Keys | On the thin client |
+  |:--|:--|
+  | Ctrl+\` (the key above Tab, by its place) | Switches the apps in rotation; the person's menu ("User") is one of the stops. The Desk page owns the rotation; in the Web window the key hands over to it |
+  | Ctrl+Tab / Ctrl+Shift+Tab | The next / previous tab of the app in front, in rotation; in the Web window, its tab strip |
+  | Ctrl+PageUp / Ctrl+PageDown | Not taken by us: left to the pages (the editor's previous / next sheet) |
+  | Alt+PageUp / Alt+PageDown | No job from us; the editor's own stays |
+  | Alt+F4, Ctrl+N | Nothing: sway takes them and does nothing |
+  | Alt+Tab, Win+L | Nothing: not set by us (no sway binding, and Chromium gives them no job). The screen is locked with **Lock** in the person's menu, or by itself after the idle time (section 25) |
+  | F5, Ctrl+R | Reload the page in the Web window (other sites). In the Desk window they do nothing (the consent extension, another part of this update) |
+
+  The Desk page's own keys (the rotation's stops, Alt+Home, the command box) are in `docs/guides/desk-portal.md`. The
+  Desk page keeps its older keys on an image that does not announce "keys-1225" (another part of this update).
+- **Replaced** (each kept in its section for the record):
+  - Ctrl+Tab between the apps (owner, 24 December 2026, P198: "yes, go"; Alt+Tab of 20 December 2026 before it) ->
+    Ctrl+\`. Ctrl+Tab now switches tabs.
+  - Ctrl+PageUp / Ctrl+PageDown between the Web window's tabs (owner, 20 December 2026: "keep Ctrl+Pg.up/down on image
+    to change between tabs of one app", section 18.12.3) -> Ctrl+Tab / Ctrl+Shift+Tab. Ctrl+Shift+Tab, dropped on
+    24 December 2026, is now the previous tab.
+  - Win+L locks (owner, 21 December 2026: "setup win+L for locking", section 25) -> Win+L does nothing; **Lock** in the
+    person's menu and the idle lock stay.
+  - Alt+F4 closes a blocked page's window (P194, 11 December 2026, `docs/sop/thin-client-image.md`) and Alt+F4 opens a
+    fresh browser (section 1) -> Alt+F4 does nothing ("we dont need this anywhere").
+- **A blocked page closes by itself** (another part of this update, in the extensions): a "This page is blocked" window
+  opened from the Desk closes, and the Desk says "That page is not allowed on this thin client." (owner, 25 December
+  2026: "yes, use that text"); a Web-window tab that already showed a page goes back. No key is needed to leave it.
+- **Logic:**
+  - Ctrl+\` by the key's place, not its character: the page reads `KeyboardEvent.code` "Backquote", the key above Tab
+    whatever the keyboard layout types there (on some layouts another character). sway never binds it.
+  - Alt+F4 and Ctrl+N in sway: Chromium's own Alt+F4 closes the window in front and a page cannot cancel it; Ctrl+N
+    would open a window that the extensions then close (P194). sway takes both in its default mode (`nop`) before any
+    window sees them. The lock's own mode is unchanged (Win+L and the closing keys there do nothing, section 25).
+  - Nothing relied on these keys any more (checked in this repository, 25 December 2026): Win+L was the one manual lock
+    (now **Lock** in the menu); Alt+F4 was the way out of a blocked page (now it closes by itself) and the print view
+    keeps Chromium's own Cancel and Esc; Ctrl+N was only ever blocked (P194); Alt+Tab did nothing since 24 December
+    2026. The Web window's hand-over to the Desk ("to-desk") is the same as before, asked by Ctrl+\`.
 - **How the windows are shown (sway):** one workspace, `desk`. The Desk (the kiosk browser) fills it; the Web app's
   windows (the tab strip and one app window per open site) float above it, under the Desk bar, and wait in sway's
   scratchpad while another app is in front. The Desk bar's "Web" button calls the thin client's helper
   (`POST http://127.0.0.1:8768/web/show {"top": px}`), which shows them; any other app on the Desk bar calls
-  `POST /web/hide`. sway has no key bindings at all, so Ctrl+Tab reaches the window that has the keyboard: the Desk page
+  `POST /web/hide`. sway binds no key that does something, so Ctrl+\` reaches the window that has the keyboard: the
+  Desk page
   when the Desk is in front, a Web window when the Web window is.
 - **The bridge** (one switcher, the Desk page's; no second one in sway):
   - Desk to Web: the Desk page's switcher shows "Web" when `GET /web/status` says `open: true`; choosing it does what
     the "Web" button does (`POST /web/show` with `top`, and the page marks Web as the app in front).
-  - Web to Desk: the Web extension's `keys.js` takes Ctrl+Tab (not Ctrl+Shift+Tab) in every Web window and asks its
+  - Web to Desk: the Web extension's `keys.js` takes Ctrl+\` (not Ctrl+Shift+\`) in every Web window and asks its
     background for `to-desk`; the count goes into the strip's title (its sixth word); tcwindow sees the new number and
     thinclient-web-ctl hides the Web window (pages kept) and adds one to `switched` in `GET /web/status`. sway gives the
     keyboard to the Desk, Ctrl still held.
   - **What the Desk page must do:** keep the last `switched` it saw (the first answer after the page loads is only
     the start value). When a later `GET /web/status` (the page already asks again on `focus`, which the Desk window
-    gets at that moment) answers a higher `switched`, the Web window was left by Ctrl+Tab: mark Web as no longer in
+    gets at that moment) answers a higher `switched`, the Web window was left by Ctrl+\`: mark Web as no longer in
     front (as `appShown` does), put "Web" first in the most-recent list and open the switcher with the next app
-    selected, as if Ctrl+Tab had been pressed in the Desk; the Tab presses while Ctrl is still held and the Ctrl release
+    selected, as if Ctrl+\` had been pressed in the Desk; the \` presses while Ctrl is still held and the Ctrl release
     then reach the Desk page as usual. If Ctrl is already up when the answer comes, switch straight to the selected app.
 - **Code (image side):** `rootfs/usr/share/thinclient/web-extension/keys.js`, `background.js` (`to-desk`, `st.sw`),
   `tabs.js` (the title's sixth word), `rootfs/usr/local/lib/thinclient/tcwindow.py` (`STRIP_TITLE`, `take_switch`,
   `on_switch`), `rootfs/usr/local/sbin/thinclient-web-ctl` (`switch_to_desk`, `status` `switched`),
   `thinclient-web-helper` (`/web/status` `switched`); tests `tests/test_thinclient_web.py` (`WebKeys`,
-  `test_alt_tab_in_the_web_window_goes_to_the_desk`, `test_the_whole_contract`), `tests/test_thinclient_sway.py`
-  (`test_alt_tab_in_a_web_window_asks_for_the_desk_once_per_press`).
+  `test_ctrl_backquote_in_the_web_window_goes_to_the_desk`, `test_the_whole_contract`), `tests/test_thinclient_sway.py`
+  (`Config`), `tests/test_thinclient_lock.py` (`SwayConfigTest`), `tests/test_thinclient_windows.py`; `sway/config`
+  (`Mod1+F4`, `Ctrl+n` bound to `nop`).
+- **Not tested:** a real keyboard on a real thin client (Ctrl+\` on other layouts, that sway's `nop` holds Alt+F4 and
+  Ctrl+N before Chromium, that Chromium hands Ctrl+Tab to the page in the Web window).
 
 #### 18.12.7 The start list on the PC's own disk, and "Press Space for the start menu" on a stick (P330)
 
@@ -4724,7 +4766,7 @@ in dd-mmm-yy format as far as possible".
 
 ## 25. The session lock, unlocked with the person's passkey (owner, 21 December 2026; screens agreed 22 December 2026)
 
-**In use from 23 December 2026 (P373, owner: "disable the lock until phone unlock comes through"):** the company's settings set `lock.idle_minutes` to 120, so the screen does not lock by itself (the session ends at 60 minutes first); Win+L still locks. Until the phone-app unlock exists. The rest of this section describes the lock as built.
+**In use from 23 December 2026 (P373, owner: "disable the lock until phone unlock comes through"):** the company's settings set `lock.idle_minutes` to 120, so the screen does not lock by itself (the session ends at 60 minutes first); Win+L still locked until 25 December 2026, and since then **Lock** in the person's menu does (P198, section 18.12.6). Until the phone-app unlock exists. The rest of this section describes the lock as built.
 
 The owner, 21 December 2026: "we didn't build a session lock. we need it and unlocking by the passkey again"; "setup
 win+L for locking / also, make 15min as autolock interval / this is not changing our already setup screen off time and
@@ -4735,7 +4777,8 @@ screens and option a"), with the first name shown and no sign-out button. Decisi
 
 ### Workflow
 
-- **Locking.** A signed-in person presses Win+L, or nobody touches the keyboard, mouse or touchpad for 15 minutes
+- **Locking.** A signed-in person chooses **Lock** in their menu (Win+L until 25 December 2026, P198), or nobody
+  touches the keyboard, mouse or touchpad for 15 minutes
   (`lock.idle_minutes`). The screen shows the organization's logo, "Locked. <first name> is signed in." and **Unlock**.
   Nothing of the Desk or the Web window is visible, and no key does anything but type into the lock.
 - **Unlocking.** The person presses **Unlock**: the sign-in service's passkey page opens, as at sign-in (phone or
@@ -4747,14 +4790,14 @@ screens and option a"), with the first name shown and no sign-out button. Decisi
   this PC right now. Ask your administrator." (agreed 18 December 2026, shown by the sign-in page as at sign-in).
 - **An hour away.** One hour without input (`web.idle_minutes`, 60): the session ends. The Web window is saved and
   wiped (as before, now at 60 minutes), and the sign-in page shows, with no extra text.
-- **Nobody signed in.** Win+L does nothing and nothing locks by itself.
+- **Nobody signed in.** Nothing locks.
 - **Several desks.** Each desk locks on its own; the others are not affected.
 - The monitor still goes off after `power.screen_off_minutes` (10) and the PC powers off at the sign-in page after
   `power.poweroff_minutes` (60), as before.
 
 | Situation | Text shown | What the person can do |
 |---|---|---|
-| Signed in, Win+L, or 15 min without input | the organization's logo, "Locked. <first name> is signed in." and "Unlock" | press Unlock |
+| Signed in, Lock in the menu, or 15 min without input | the organization's logo, "Locked. <first name> is signed in." and "Unlock" | press Unlock |
 | Unlock pressed | the sign-in service's passkey prompt, as at sign-in | use the phone or key |
 | The same person's passkey | back exactly where they were | work |
 | Locked, no name known (the Desk did not say, no e-mail) | the organization's logo, "Locked." and "Unlock" (owner, 22 December 2026) | press Unlock |
@@ -4763,7 +4806,7 @@ screens and option a"), with the first name shown and no sign-out button. Decisi
 | Passkey cancelled, timed out or failed | "Unlock did not work. The screen is still locked." and "Unlock" | press Unlock again |
 | Phone sign-in not available (desks, Bluetooth) | "Phone sign-in is not available on this PC right now. Ask your administrator." | ask the administrator |
 | 1 hour without input | the session ends; the sign-in page | sign in |
-| Nobody signed in | Win+L does nothing; no lock | none |
+| Nobody signed in | no lock | none |
 
 ### Logic
 
@@ -4796,7 +4839,7 @@ screens and option a"), with the first name shown and no sign-out button. Decisi
 - **Nothing else comes forward.** While locked, sway is in a binding mode without any acting binding (Win+L does
   nothing there), the lock window is full screen over every monitor with the keyboard and is put back in front at
   once if anything else gets it, and every other service's sway commands leave out focus, full screen and workspace
-  switches. Ctrl+Tab and Alt+Tab are not sway bindings: in the lock window they reach only the lock page. The keys that close a
+  switches. Ctrl+\`, Ctrl+Tab and Alt+Tab are not sway bindings: in the lock window they reach only the lock page. The keys that close a
   Chromium window or tab or quit it (Ctrl+W, Ctrl+Shift+W, Ctrl+F4, Ctrl+Q, Ctrl+Shift+Q, Alt+F4) are bound to "nop"
   in the lock's mode, so sway takes them and a passer-by cannot end someone's session from the lock screen (review of
   22 December 2026; before, Ctrl+W closed the lock browser and ended the session). A page cannot cancel these keys and
@@ -4815,10 +4858,10 @@ screens and option a"), with the first name shown and no sign-out button. Decisi
 
 | Where | What |
 |---|---|
-| `rootfs/usr/local/sbin/thinclient-lock`, `thinclient-lock.service` | The root service: `now` (Win+L), `name`, `status` on `/run/thinclient/lock.sock` (kiosk user and root); the idle lock and the session's end; the lock window, its control pipe and the unlock check; the watchdog |
+| `rootfs/usr/local/sbin/thinclient-lock`, `thinclient-lock.service` | The root service: `now` (lock at once; Win+L until 25 December 2026), `name`, `status` on `/run/thinclient/lock.sock` (kiosk user and root); the idle lock and the session's end; the lock window, its control pipe and the unlock check; the watchdog |
 | `rootfs/usr/local/lib/thinclient/tclock.py` | The texts (`TEXTS`, `TEXT_PENDING_OWNER`), `same_person`, `account`, `signin_url`, `whoami`, `due`, the lock state for `tcwindow` (`locked_pid`, `while_locked`), `Cdp` |
 | `rootfs/usr/share/thinclient/pages/lock.html` | The lock page: logo, text, Unlock |
-| `rootfs/usr/share/thinclient/sway/config` | `bindsym --to-code Mod4+l exec /usr/local/sbin/thinclient-lock now`; the mode `thinclient-lock` (Win+L and the closing keys bound to `nop`) |
+| `rootfs/usr/share/thinclient/sway/config` | The mode `thinclient-lock` (Win+L and the closing keys bound to `nop`). Win+L's `exec /usr/local/sbin/thinclient-lock now` in the default mode is gone since 25 December 2026 (P198, section 18.12.6) |
 | `rootfs/usr/local/lib/thinclient/tcwindow.py` | `Sway.locked`, `is_lock_window`; `command` filtered while locked |
 | `consent-extension/content.js`, `background.js`, `sbin/thinclient-consent-host` | `tc-name`: the Desk's full name and user to the lock |
 | `tcsettings.py` (`DEFAULTS['lock']`, `LIMITS`, `lock_settings`, `files`), `thinclient.py` (`leave_out_defaults`) | The settings and `/etc/thinclient/lock.json` (group `lock`: nothing restarts) |
@@ -4832,13 +4875,14 @@ Settings (in the signed file; who changes them: the company's administrator):
 | `lock.phone_unlock` | false | true or false (keep false until the phone app exists) |
 | `web.idle_minutes` (the session's end) | 60 | 5 to 240 |
 
-Tests: `tests/test_thinclient_lock.py`; `tests/test_thinclient_sway.py` (the one binding); `tests/test_thinclient_web.py`.
+Tests: `tests/test_thinclient_lock.py`; `tests/test_thinclient_sway.py` (the bindings); `tests/test_thinclient_web.py`.
 
 ### Setup checklist
 
-1. Nothing to set: the lock is in the image and on by default (Win+L and 15 minutes).
+1. Nothing to set: the lock is in the image and on by default (Lock in the menu and 15 minutes).
 2. A different idle time: `"lock": {"idle_minutes": 10}` in the company's settings profile, then sign the file.
-3. After the update, on a real PC (cannot be tested without one): sign in, press Win+L, unlock with the own passkey;
+3. After the update, on a real PC (cannot be tested without one): sign in, choose Lock in the menu, unlock with the
+   own passkey;
    try another person's passkey; cancel the passkey prompt; leave the lock for 2 minutes on the passkey page; wait 15
    minutes without input; on a PC with two desks, lock one desk and use the other.
 

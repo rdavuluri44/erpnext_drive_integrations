@@ -4,6 +4,28 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### The thin client's keys of 25 December 2026: Ctrl+\` between the apps, Ctrl+Tab between the tabs (P198, owner, 25 December 2026)
+
+- **Decided (owner, 25 December 2026, the agreed list of the Windows client and the thin client, section 1; "4= go"):**
+  Ctrl+\` (the key above Tab, by its place) switches the apps in rotation; Ctrl+Tab / Ctrl+Shift+Tab switch the tabs
+  of the app in front; Ctrl+PageUp / Ctrl+PageDown are left to the pages (the editor's sheets); Alt+PageUp /
+  Alt+PageDown have no job from us; Alt+F4 and Ctrl+N do nothing ("we dont need this anywhere"); Alt+Tab and Win+L do
+  nothing on the thin client ("not set by us"); F5 and Ctrl+R keep working in the Web window.
+- **Replaces:** Ctrl+Tab between the apps (24 December 2026, the entry below; Alt+Tab of 20 December 2026 before it);
+  Ctrl+PageUp / Ctrl+PageDown between the Web window's tabs (owner, 20 December 2026: "keep Ctrl+Pg.up/down on image
+  to change between tabs of one app"); Win+L locks (owner, 21 December 2026: "setup win+L for locking"); "Alt+F4
+  closes a blocked page's window" (P194, 11 December 2026). The lock stays: **Lock** in the person's menu and the idle
+  lock. A blocked window closes by itself (another part of the same update).
+- **Why:** one set of keys on the Windows client and the thin client; Ctrl+Tab is what people know from browsers for
+  tabs, and the editor gets its sheet keys back.
+- **How (image side):** the Web extension's `keys.js` reads Ctrl+\` by `KeyboardEvent.code` "Backquote" (any keyboard
+  layout) and asks for the Desk (`to-desk`, as before), and Ctrl+Tab / Ctrl+Shift+Tab step the tab strip (`step`).
+  sway's default mode binds only Alt+F4 and Ctrl+N, to `nop`, so they never reach Chromium (whose Alt+F4 a page cannot
+  cancel); Win+L's binding is gone; the lock's own mode is unchanged.
+- **Not checked:** a real keyboard on a real thin client.
+- **Where:** guide `docs/guides/thin-clients.md` (section 18.12.6; sections 18.12.3 and 25 marked), SOP
+  `docs/sop/thin-client-image.md`, `integrations/thinclient/README.md` ("Keys"). AI-assisted by Claude Code.
+
 ### A production render refuses an ERP without a private route to the mail server (P261, owner, 15 and 19 December 2026)
 
 - **Why:** production sent no mail for about a month: the ERP roles resolved the mail server's name to its public
