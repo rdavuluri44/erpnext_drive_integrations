@@ -37,7 +37,8 @@ def part(name):
 
 def keys_of(text):
     text = text[text.index(BEGIN):text.index(END)]
-    return re.sub(r'\s+', ' ', text.replace('(e: KeyboardEvent): string {', '(e){'))
+    return re.sub(r'\s+', ' ', text.replace('(e: KeyboardEvent): string {', '(e){').replace('(w: Window, on: () => boolean): void {', '(w,on){')
+                  .replace(': HTMLElement | null', '').replace(' as HTMLElement', ''))
 
 
 @unittest.skipUnless(wc.shutil.which('node'), 'needs node')
@@ -387,6 +388,77 @@ class InABrowser(unittest.TestCase):
             self.assertFalse(page.locator('#ph-commands').is_visible())
             self.assertEqual(self.at(page), '#' + app)
 
+    NESTED = ('()=>{const i=document.createElement("iframe");i.name="inner";i.srcdoc=%s;document.body.append(i);}' % json.dumps(
+        "<input id=g><script>" + wc.DESK_KEY + "deskField(window,()=>true);addEventListener('keydown',e=>{const k=deskKey(e);if(k){e.preventDefault();e.stopImmediatePropagation();"
+        "if(k!=='none')top.postMessage({source:'cloud-desk-keys',type:'key',key:k},'*');}},true);</script>"))
+
+    def test_the_page_in_front_has_the_keyboard_again_when_something_closes(self):
+        def box(page):
+            page.keyboard.press('Alt+Space')
+            self.opens(page)
+            page.keyboard.press('Escape')
+
+        def menu_by_keys(page):
+            page.keyboard.press('Control+Shift+Backquote')
+            page.locator('#ph-user-menu').wait_for(state='visible')
+            page.keyboard.press('Escape')
+
+        def menu_by_mouse(page):
+            page.click('#ph-user')
+            page.mouse.click(600, 500)
+
+        def about(page):
+            page.click('#ph-user')
+            page.click('#ph-about-open')
+            page.click('#ph-about-close')
+
+        def calculator(page):
+            page.click('#ph-calc-open')
+            page.keyboard.type('12')
+            page.click('#ph-calc-close')
+
+        def question(page, off=False):
+            page.click('#ph-user')
+            page.click('#ph-switch-off' if off else '#ph-signout')
+            self.settle(page, 2000)
+            page.click(('#ph-off' if off else '#ph-leave') + ' button[value=stay]')
+        for thin, steps in ((False, (box, menu_by_keys, menu_by_mouse, about, question)), (True, (box, calculator, lambda p: question(p, True)))):
+            for app, where in (('erpnext', '/desk/setup/home'), ('drive', 'drive.example.com')):
+                page = self.thin() if thin else self.desk()
+                page.evaluate("id=>document.querySelector('[data-app-id='+id+']').click()", app)
+                self.settle(page, 2000)
+                front = self.frame(page, where)
+                front.evaluate('DIRTY=true')
+                text = ''
+                for i, step in enumerate(steps):
+                    front.click('#f')
+                    step(page)
+                    self.settle(page, 300)
+                    page.keyboard.type(str(i))
+                    text += str(i)
+                    self.assertEqual(front.input_value('#f'), text, (thin, app, i))
+                # a frame inside the page, as the editor in Drive
+                front.evaluate(self.NESTED)
+                for _ in range(100):
+                    inner = [f for f in front.child_frames if f.name == 'inner']
+                    if inner and inner[0].query_selector('#g'):
+                        break
+                    page.wait_for_timeout(20)
+                inner[0].click('#g')
+                steps[0](page)
+                self.settle(page, 300)
+                page.keyboard.type('n')
+                self.assertEqual((inner[0].input_value('#g'), front.input_value('#f')), ('n', text), (thin, app))
+                front.click('#f')
+                # a field of the Desk's own that had the keyboard keeps it
+                if not thin:
+                    page.evaluate("const i=document.createElement('input');i.id='own';document.getElementById('ph-top').append(i);i.focus()")
+                    page.keyboard.press('Alt+Space')
+                    page.keyboard.press('Escape')
+                    self.settle(page, 300)
+                    page.keyboard.type('z')
+                    self.assertEqual((page.input_value('#own'), front.input_value('#f')), ('z', text))
+
     def opens(self, page):
         """The command box after Alt+Space in an application's page: the Desk hears of the key by a message, a moment later."""
         page.locator('#ph-commands').wait_for(state='visible')
@@ -439,6 +511,29 @@ class InABrowser(unittest.TestCase):
             if opened is menu:
                 page.keyboard.press('Escape')
                 self.assertFalse(page.locator(what).is_visible())
+
+    def test_a_page_that_has_the_keyboard_already_is_not_disturbed(self):
+        # seen on GitHub: taken away and given back once more, and a letter typed just then was lost
+        page = self.desk()
+        page.evaluate("document.querySelector('[data-app-id=erpnext]').click()")
+        self.settle(page, 2000)
+        front = self.frame(page, '/desk/setup/home')
+        front.click('#f')
+        page.keyboard.press('Alt+Space')
+        self.opens(page)
+        front.evaluate("()=>{window.LOST=0;document.getElementById('f').addEventListener('blur',()=>LOST++);"
+                       "top.document.getElementById('ph-commands').close();document.getElementById('f').focus();}")
+        self.settle(page, 500)
+        page.keyboard.type('ab')
+        self.assertEqual((front.input_value('#f'), front.evaluate('LOST')), ('ab', 0))
+
+    def test_a_thin_client_without_volume_leaves_the_persons_menu_open(self):
+        # it is asked at the start and given up after 5 seconds; that closed any menu that was open just then
+        page = self.thin()
+        page.click('#ph-user')
+        self.run_on(page, 6000)
+        self.assertTrue(page.locator('#ph-vol').is_hidden())
+        self.assertTrue(page.locator('#ph-user-menu').is_visible())
 
     def test_a_click_beside_an_open_menu_closes_it_and_the_next_one_is_the_pages(self):
         page = self.desk()

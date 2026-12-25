@@ -15,6 +15,12 @@ return deskTyped(e);}
 let deskBoxAt=-1;
 function deskBoxAsked(e: KeyboardEvent): string {if(e.view&&e.view!==e.view.top){deskBoxAt=e.timeStamp;e.view.addEventListener('blur',()=>{deskBoxAt=-1;},{once:true});}return'commands';}
 function deskTyped(e: KeyboardEvent): string {if(deskBoxAt<0||e.timeStamp-deskBoxAt>1500||/^(Alt|AltGraph|Control|Shift|Meta)$/.test(e.key))return'';return Array.from(e.key).length===1&&e.ctrlKey===e.altKey?'type:'+e.key:'none';}
+/* The field that had the keyboard when it went to the Desk (a box, a menu): the browser forgets it, so the page takes it up again
+   when the keyboard comes back, unless the person clicked. A frame in this page counts as a field. */
+function deskField(w: Window, on: () => boolean): void {let left: HTMLElement | null=null,at=0,here=false;
+ w.addEventListener('blur',e=>{if(e.target!==w){left=e.target as HTMLElement;at=e.timeStamp;return;}here=false;if(e.timeStamp-at>50)left=null;setTimeout(()=>{const a=w.document.activeElement as HTMLElement;if(a&&a.tagName==='IFRAME')left=a;},0);},true);
+ w.addEventListener('pointerdown',()=>{left=null;},true);
+ w.addEventListener('focus',e=>{if(e.target!==w){left=null;return;}here=true;setTimeout(()=>{const a=w.document.activeElement as HTMLElement,frame=!!a&&a.tagName==='IFRAME',t=frame?a:left;if(!here||!on()||!t||!t.isConnected||(a&&a!==w.document.body&&!frame))return;if(frame)t.blur();t.focus({preventScroll:true});},0);},true);}
 /* DESK-KEYS-END */
 export function CloudSessionGuard() {
   useEffect(() => {
@@ -37,6 +43,7 @@ export function CloudSessionGuard() {
     let on = false;
     const toDesk = (key: string) => { try { window.top?.postMessage({ source: 'cloud-desk-keys', type: 'key', key }, DESK); } catch { /* no Desk */ } };
     const told = (e: MessageEvent) => { if (e.origin === DESK && e.source === window.parent && e.data?.source === 'cloud-desk' && e.data.type === 'keys') on = e.data.on === true; };
+    deskField(window, () => on);
     const down = (e: KeyboardEvent) => { const key = on ? deskKey(e) : ''; if (!key) return; e.preventDefault(); e.stopImmediatePropagation(); if (key !== 'none') toDesk(key); };
     const up = (e: KeyboardEvent) => { if (on && e.key === 'Control') toDesk('ctrl-up'); };
     window.addEventListener('message', told); window.addEventListener('keydown', down, true); window.addEventListener('keyup', up, true);

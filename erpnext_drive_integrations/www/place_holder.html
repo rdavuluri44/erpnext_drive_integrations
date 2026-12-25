@@ -144,6 +144,12 @@ return deskTyped(e);}
 let deskBoxAt=-1;
 function deskBoxAsked(e){if(e.view&&e.view!==e.view.top){deskBoxAt=e.timeStamp;e.view.addEventListener('blur',()=>{deskBoxAt=-1;},{once:true});}return'commands';}
 function deskTyped(e){if(deskBoxAt<0||e.timeStamp-deskBoxAt>1500||/^(Alt|AltGraph|Control|Shift|Meta)$/.test(e.key))return'';return Array.from(e.key).length===1&&e.ctrlKey===e.altKey?'type:'+e.key:'none';}
+/* The field that had the keyboard when it went to the Desk (a box, a menu): the browser forgets it, so the page takes it up again
+   when the keyboard comes back, unless the person clicked. A frame in this page counts as a field. */
+function deskField(w,on){let left=null,at=0,here=false;
+ w.addEventListener('blur',e=>{if(e.target!==w){left=e.target;at=e.timeStamp;return;}here=false;if(e.timeStamp-at>50)left=null;setTimeout(()=>{const a=w.document.activeElement;if(a&&a.tagName==='IFRAME')left=a;},0);},true);
+ w.addEventListener('pointerdown',()=>{left=null;},true);
+ w.addEventListener('focus',e=>{if(e.target!==w){left=null;return;}here=true;setTimeout(()=>{const a=w.document.activeElement,frame=!!a&&a.tagName==='IFRAME',t=frame?a:left;if(!here||!on()||!t||!t.isConnected||(a&&a!==w.document.body&&!frame))return;if(frame)t.blur();t.focus({preventScroll:true});},0);},true);}
 /* DESK-KEYS-END */
 const apps=JSON.parse($('ph-app-data').textContent).filter(a=>!a.external),manifest=new Map(apps.map(a=>[a.id,a])),frames=new Map(),container=$('ph-frames'),strip=$('ph-apps');
 /* P170 (owner, 2 December 2026): the Frappe app's five Desk controls are shown as icons in this top bar, only while
@@ -221,13 +227,15 @@ function closePops(except){for(const[b,p]of pops)if(p!==except){$(p).hidden=true
 for(const[b,p]of pops)$(b).addEventListener('click',()=>{const open=$(p).hidden;closePops();if(open){$(p).hidden=false;$(b).setAttribute('aria-expanded','true');}});
 document.addEventListener('pointerdown',e=>{if(!e.target.closest('.ph-pop,.ph-test-refresh,#ph-top'))closePops();});
 /* DESK-FOCUS-BEGIN */
-/* Only the person moves the keyboard (P198, 25 December 2026). Two rules, for every application's page:
+/* Only the person moves the keyboard (P198, 25 December 2026). Three rules, for every application's page:
    1. A page gets the keyboard from the Desk (giveFocus) once it can hand the Desk's keys over: after its "ready", when it has
       loaded (our own address), or 1.5 seconds after that (another address that says nothing). Until then the keyboard stays
       here, so Alt+Space, Ctrl + the key above Tab and the others work while a page is still loading.
    2. While a question, the command box, a menu or the applications' strip is open, a page that takes the keyboard (its own
       focus() or autofocus as it finishes loading) loses it again at once: what is typed never lands in the page behind.
-      Under an open menu the pages take no mouse either: a click beside the menu closes it, and nothing else. */
+      Under an open menu the pages take no mouse either: a click beside the menu closes it, and nothing else.
+   3. When the last of them closes (the calculator too), the page that had the keyboard before has it again: the browser leaves
+      it with the Desk. Not when the person went to a field of the Desk, or on to another page. */
 const canHear=new WeakSet();let focusDue=null,heldLast=null,heldWatch=0,stripOpen=()=>false;
 const inFrame=()=>document.activeElement?.tagName==='IFRAME',menuNow=()=>[...pops.map(p=>$(p[1])),$('ph-tab-menu')].find(p=>p&&!p.hidden);
 function heldBox(){return[...document.querySelectorAll('dialog[open]')].filter(d=>d.matches(':modal')).pop()||(stripOpen()?$('ph-switcher'):null)||menuNow()||null;}
@@ -238,10 +246,17 @@ container.addEventListener('load',e=>{const f=e.target;if(f.tagName!=='IFRAME')r
 addEventListener('message',e=>{if(e.data?.source==='cloud-session'&&e.data.type==='ready')hears([...container.querySelectorAll('iframe')].find(f=>f.contentWindow===e.source&&originOf(f)===e.origin));});
 function keepFocus(){const b=heldBox();if(!b||!inFrame())return;const to=heldLast&&heldLast.isConnected&&b.contains(heldLast)?heldLast:b.querySelector('[autofocus],input:not([hidden]),button:not([hidden])')||b;to.focus({preventScroll:true});}
 document.addEventListener('focusin',e=>{const b=heldBox();if(b&&b.contains(e.target))heldLast=e.target;});
+let hadIt=null,wasHeld=false,wasCalc=false;const OPENERS=[...pops.map(p=>p[0]),'ph-calc-open'];
+/* here: this page itself has the keyboard, not a page in it. */
+let here=document.hasFocus()&&!inFrame();addEventListener('focus',()=>{here=true;});addEventListener('blur',()=>{here=false;if(inFrame()&&!heldBox())hadIt=document.activeElement;});
+document.addEventListener('focusin',e=>{if(!heldBox()&&!e.target.closest('dialog')&&e.target.matches('input,textarea,select,[contenteditable]'))hadIt=null;});
+document.addEventListener('keydown',e=>{if(e.key==='Tab'&&!heldBox())hadIt=null;},true);
+function giveBack(){const f=hadIt,a=document.activeElement;if(!f||focusDue||heldBox()||!f.isConnected||f.hidden||!container.contains(f))return;
+ if(a&&a!==body&&a!==f&&!OPENERS.includes(a.id)&&a.getClientRects().length)return;if(a===f){if(!here)return;a.blur();}f.focus();}
 /* After the event, not in it: the browser finishes moving the keyboard after "blur", over a focus() called here. */
 addEventListener('blur',()=>setTimeout(keepFocus,0));
 /* The watch is for a page that takes the keyboard while the Desk's window is not in front: no event tells of that. */
-const heldChanged=()=>{container.inert=!!menuNow();const b=heldBox();if(b&&!heldWatch)heldWatch=setInterval(keepFocus,200);else if(!b&&heldWatch){clearInterval(heldWatch);heldWatch=0;}if(!b){heldLast=null;setTimeout(payFocus,0);}};
+const heldChanged=()=>{container.inert=!!menuNow();const b=heldBox();if(b&&!heldWatch)heldWatch=setInterval(keepFocus,200);else if(!b&&heldWatch){clearInterval(heldWatch);heldWatch=0;}const calc=!!$('ph-calc')?.open;if(!b){heldLast=null;setTimeout(payFocus,0);if(wasHeld||(wasCalc&&!calc))setTimeout(giveBack,0);}wasHeld=!!b;wasCalc=calc;};
 new MutationObserver(heldChanged).observe(body,{subtree:true,attributes:true,attributeFilter:['open','hidden']});
 /* DESK-FOCUS-END */
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closePops();});
@@ -1251,7 +1266,7 @@ const ask=lv=>new Promise(resolve=>{const id='v'+(++seq);let t=0;const on=e=>{co
  addEventListener('message',on);t=setTimeout(()=>{removeEventListener('message',on);resolve(null);},5000);window.postMessage(lv===null?{type:'thinclient-volume-ask',id}:{type:'thinclient-volume-ask',id,level:lv},location.origin);});
 function paintVol(){vol.replaceChildren(draw(T.speaker(level)));range.value=String(level);number.textContent=String(level);}
 async function volume(lv){if(lv!==null){level=lv;paintVol();wanted=lv;if(busy)return;}busy=true;try{for(;;){const want=wanted;wanted=null;const d=await ask(want);
- if(d&&d.ok&&d.available&&Number.isInteger(d.level)){vol.hidden=false;if(wanted===null){level=d.level;paintVol();}}else if(want===null){vol.hidden=true;closePops();}
+ if(d&&d.ok&&d.available&&Number.isInteger(d.level)){vol.hidden=false;if(wanted===null){level=d.level;paintVol();}}else if(want===null){vol.hidden=true;/* only its own menu: the answer may come while another one is open */if(!$('ph-vol-menu').hidden)closePops();}
  if(wanted===null)break;}}finally{busy=false;}}
 vol.addEventListener('click',()=>{const pop=$('ph-vol-menu');if(pop.hidden)return;paintVol();place(pop,vol);range.focus();void volume(null);});
 range.addEventListener('input',()=>void volume(Math.max(0,Math.min(100,Math.round(Number(range.value)||0)))));

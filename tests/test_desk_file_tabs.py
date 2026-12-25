@@ -350,7 +350,7 @@ const editorWin={},editorFrame={contentWindow:editorWin},inner={parent:editorWin
 const document={getElementById:id=>id==='owncloud'?app:null,body:{children:[]},documentElement:{},querySelector:()=>null,querySelectorAll:q=>q==='iframe'?[editorFrame]:[],addEventListener:(t,f)=>{docListeners[t]=f;}};
 const parent={postMessage:(m,o)=>sent.push([m.type,Object.assign({},m,{source:undefined,type:undefined}),o])};
 const opened=[];const window={top:{},parent,__ufFileTabs:false,open:(u,t)=>{opened.push(String(u));return {};}};window.self=window;
-const addEventListener=(t,f)=>{listeners[t]=f;};
+window.addEventListener=()=>{};const addEventListener=(t,f)=>{listeners[t]=f;};
 const history={back:()=>sent.push(['back'])};
 class MutationObserver{observe(){}}const requestAnimationFrame=f=>f();
 const timers=[];const setTimeout=(f,ms)=>{timers.push(f);return timers.length;};const intervals=[];const setInterval=(f)=>{intervals.push(f);return 1;};const clearInterval=()=>{};
@@ -619,7 +619,7 @@ class DeskGlue(unittest.TestCase):
         part = EDITOR[EDITOR.index('/* DESK-KEYS-BEGIN */'):EDITOR.index('/* SHEET-VIEW-FILTER-GUARD-BEGIN */')]
         code = r"""
 const out={},mine={},parentWin={};const window={addEventListener:(t,f)=>{mine[t]=f;},parent:parentWin};
-const ls={keydown:[],keyup:[]};let posted=[];const w={document:{body:{}},top:{postMessage:m=>posted.push(m)},addEventListener:(t,f)=>ls[t].push(f)};
+const ls={keydown:[],keyup:[]};let posted=[];const w={document:{body:{}},top:{postMessage:m=>posted.push(m)},addEventListener:(t,f)=>ls[t]?.push(f)};
 const document={querySelector:()=>({contentWindow:w})},setInterval=f=>{Promise.resolve().then(f);return 1;},clearInterval=()=>{};
 PART
 cloudFileTabKeys();
