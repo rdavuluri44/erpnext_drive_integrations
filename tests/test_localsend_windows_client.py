@@ -6,6 +6,7 @@ client; if the ticket opened anything but the reports; if it outlived the sign-o
 its hour; or if what only the PC says were shown as proved. Written with AI assistance.
 """
 import sys
+import time
 import types
 import unittest
 from pathlib import Path
@@ -287,10 +288,28 @@ class WindowsClient(one.Rule):
         self.assertFalse(signed_in(None, 'qr'))
         self.assertFalse(signed_in('passkey', 'phone'), 'the phone app is no computer')
 
+    def test_when_the_passkey_was_used_is_the_tokens_own_word(self):
+        """Not the session's start, which `auth_time` in the registry falls back to; an old one stays old."""
+        now = int(time.time())
+
+        def signed_in(**claims):
+            fake.session = one.gates.Bag(user='pm@x', sid='when')
+            fake.flags.cloud_oidc_claims = dict({'sid': 'when', 'sub': 's', 'unformat_login': 'passkey'}, **claims)
+            sso.on_session_creation(types.SimpleNamespace(user='pm@x'))
+            return sso.passkey_signed_in_at()
+        for told in (now - 200 * 86400, now, now + 900):
+            self.assertEqual(signed_in(auth_time=told), told)
+        for none in ({}, {'auth_time': None}, {'auth_time': 0}, {'auth_time': -5}, {'auth_time': str(now)}, {'auth_time': True},
+                     {'auth_time': 1.5}, {'auth_time': 2**60}):
+            self.assertIsNone(signed_in(**none), none)
+            self.assertIsNotNone(sso.current_record()['auth_time'], 'P172 counts from the session then, as before')
+        self.assertIsNone(signed_in(auth_time=now, unformat_login=None))
+
     def test_a_registry_from_before_the_migrate(self):
         """The new column is missing: the sign-in, its device and P172's rule work as before; it renews nothing."""
         with sso.registry() as db:
             db.execute('ALTER TABLE sessions DROP COLUMN login')
+            db.execute('ALTER TABLE sessions DROP COLUMN login_at')
         a = self.on('', None, sid='a')
         self.assertFalse(sso.signed_in_by_passkey())
         self.on('', 'qr', sid='b')

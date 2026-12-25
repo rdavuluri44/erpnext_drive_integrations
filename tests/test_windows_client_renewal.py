@@ -4,7 +4,8 @@
 The real `private_network.client_renewal` and `thinclient_approval` on a fake site; the real signing key (Ed25519). These
 checks fail if a client the administrator removed, one that ran out, a switched-off person, another person, or a sign-in
 that was not with a passkey renewed anything; if a proof could be used twice, for another sign-in, another client or another
-site; or if more than one renewal a day were asked for. Written with AI assistance.
+site; if more than one renewal a day were asked for; if an old sign-in renewed; or if the lock did not cover what was read
+and written. Written with AI assistance.
 """
 import datetime
 import importlib
@@ -34,6 +35,7 @@ class Site(unittest.TestCase):
     def setUp(self):
         self.now = datetime.datetime(2026, 12, 25, 9, 0)
         self.logs, self.docs, self.steps, self.asked = [], {}, [], []
+        self.signed_in_at = self.now
         self.enabled, self.by_passkey, self.session, self.free = {PM: 1, HR: 1}, True, 'sess-1', True
         frappe = self.frappe = types.ModuleType('frappe')
         frappe.conf = {'host_name': 'https://ERP.example.com', 'cloud_thinclient_approval': {
@@ -80,13 +82,16 @@ class Site(unittest.TestCase):
             return [[1 if self.free else 0]]
         frappe.db = types.SimpleNamespace(
             exists=lambda doctype, what: bool(match(what)) if isinstance(what, dict) else what in docs, sql=sql,
-            commit=lambda: self.steps.append('commit'), get_value=lambda doctype, user, field: self.enabled.get(user))
+            commit=lambda: self.steps.append('commit'), rollback=lambda: self.steps.append('rollback'),
+            get_value=lambda doctype, user, field: (self.steps.append('read'), self.enabled.get(user))[1])
         utils = types.ModuleType('frappe.utils')
         utils.now_datetime = lambda: self.now
         frappe.utils = utils
         sso = types.ModuleType('erpnext_drive_integrations.portal.sso')
         sso.computer_session = lambda: self.session
         sso.signed_in_by_passkey = lambda: self.by_passkey
+        at = lambda moment: int(moment.replace(tzinfo=datetime.timezone.utc).timestamp())
+        sso.passkey_signed_in_at = lambda: at(self.signed_in_at) if isinstance(self.signed_in_at, datetime.datetime) else None
         import erpnext_drive_integrations.portal as portal
         import erpnext_drive_integrations.private_network as package
         old = portal.__dict__.get('sso')
@@ -104,6 +109,7 @@ class Site(unittest.TestCase):
         forget()
         self.addCleanup(forget)
         self.m = importlib.import_module(full)
+        self.m._utc = lambda: self.now.replace(tzinfo=datetime.timezone.utc)
         self.answer = {'node_id': NODE, 'name': NAME, 'until': '2027-01-24'}
         test = self
 
@@ -115,10 +121,10 @@ class Site(unittest.TestCase):
                 return dict(test.answer)
         self.m.rules = types.SimpleNamespace(**dict(vars(rules), Service=Service))
 
-    def approve(self, **over):
+    def approve(self, until='2027-01-24', **over):
         by, self.frappe.session.user = self.frappe.session.user, 'admin@x'
         self.m.remember(dict({'machine_key': MKEY, 'name': NAME, 'renew_key': PUBLIC}, **over),
-                        {'node_id': NODE, 'name': NAME, 'until': '2027-01-20'})
+                        {'node_id': NODE, 'name': NAME, 'until': until})
         self.frappe.session.user = by
 
     def proof(self, challenge, origin='https://erp.example.com', mkey=MKEY, name=NAME, key=KEY):
@@ -152,6 +158,58 @@ class Renewal(Site):
         self.now += datetime.timedelta(minutes=1)
         self.assertEqual(self.renew(), {'ok': True})
         self.assertEqual(len(self.asked), 2)
+
+    def test_how_old_the_sign_in_may_be(self):
+        """The reviewer's case: an ERP session still open, its passkey sign-in 200 days old."""
+        day, second = datetime.timedelta(days=1), datetime.timedelta(seconds=1)
+        for ago, ok in ((200 * day, False), (30 * day + second, False), (30 * day, True), (second, True),
+                        (-120 * second, True), (-121 * second, False), (-day, False)):
+            self.approve()
+            self.signed_in_at = self.now - ago
+            self.assertEqual(self.renew(), {'ok': True} if ok else {'ok': False, 'code': 'sign_in_too_old'}, ago)
+        self.signed_in_at = None
+        self.assertEqual(self.renew(), {'ok': False, 'code': 'sign_in_too_old'}, 'a token that does not say when')
+        self.signed_in_at = self.now
+        self.assertEqual(self.renew()['ok'], True, 'the next real sign-in renews')
+
+    def test_never_older_than_the_approvals_own_period(self):
+        for until, days in (('2027-01-01', 7), ('2027-03-25', 30), ('', 0), ('soon', 0), ('2026-12-01', 0)):
+            self.approve(until=until)
+            for ago, ok in ((days, days > 0), (days + 0.01, False)):
+                self.signed_in_at = self.now - datetime.timedelta(days=ago)
+                self.assertEqual(self.renew().get('code'), None if ok else 'sign_in_too_old', (until, ago))
+                self.approve(until=until)
+        self.approve(until='2027-03-25')
+        self.signed_in_at, self.answer['until'] = self.now, '2027-01-01'
+        self.renew()
+        self.assertEqual(self.docs[MKEY].period_days, 7, 'the renewal\'s own period from then on')
+
+    def test_the_sign_in_ages_between_the_question_and_the_proof(self):
+        self.approve()
+        got = self.m.challenge()['challenge']
+        self.signed_in_at = self.now - datetime.timedelta(days=31)
+        self.assertEqual(self.m.renew(got, MKEY, NAME, self.proof(got))['code'], 'sign_in_too_old')
+        self.assertEqual((self.asked, self.docs[MKEY].person), ([], None))
+
+    def test_the_lock_covers_what_is_read_and_written(self):
+        self.approve()
+        got = self.m.challenge()['challenge']
+        self.steps.clear()
+        self.assertEqual(self.m.renew(got, MKEY, NAME, self.proof(got)), {'ok': True})
+        self.assertEqual(self.steps, ['read', 'GET_LOCK', 'commit', 'read', 'commit', 'RELEASE_LOCK'])
+        got = self.m.challenge()['challenge']
+        real, self.frappe.db.sql = self.frappe.db.sql, None
+        def while_waiting(query, values):
+            self.enabled[PM] = 0
+            return real(query, values)
+        self.frappe.db.sql = while_waiting
+        self.assertEqual(self.m.renew(got, MKEY, NAME, self.proof(got))['code'], 'not_signed_in', 'left during the wait')
+        self.enabled[PM], self.frappe.db.sql = 1, real
+        got = self.m.challenge()['challenge']
+        self.m._renew = lambda *_: 1 / 0
+        with self.assertRaises(ZeroDivisionError):
+            self.m.renew(got, MKEY, NAME, self.proof(got))
+        self.assertEqual(self.steps[-2:], ['rollback', 'RELEASE_LOCK'])
 
     def test_who_may_not(self):
         self.approve()
@@ -225,7 +283,7 @@ class Renewal(Site):
         with self.m.ended(NODE, NAME):
             self.assertEqual(self.docs, {}, 'the record goes before the device')
             self.steps.append('device')
-        self.assertEqual(self.steps, ['GET_LOCK', 'dropped', 'commit', 'device', 'RELEASE_LOCK'])
+        self.assertEqual(self.steps, ['GET_LOCK', 'commit', 'dropped', 'commit', 'device', 'commit', 'RELEASE_LOCK'])
         self.now += datetime.timedelta(days=3)
         self.assertEqual(self.renew(), {'ok': False, 'code': 'not_known'})
         self.assertEqual(len(self.asked), 1)
@@ -233,7 +291,7 @@ class Renewal(Site):
         with self.assertRaises(ValueError), self.m.ended(NODE, 'renamed by hand'):
             raise ValueError('the control server did not answer')
         self.assertEqual(self.docs, {}, 'it stays ended')
-        self.assertEqual(self.steps[-1], 'RELEASE_LOCK')
+        self.assertEqual(self.steps[-2:], ['rollback', 'RELEASE_LOCK'])
 
     def test_while_another_approval_runs_nothing_is_ended_or_renewed(self):
         self.approve()

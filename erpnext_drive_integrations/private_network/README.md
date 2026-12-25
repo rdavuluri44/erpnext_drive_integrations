@@ -79,7 +79,7 @@ Development is assisted by AI agents (Claude Code).
   - `client_renewal.challenge` POST: `{ok, challenge}` (random, for this sign-in, once, 2 minutes; at most 20 an hour).
     `client_renewal.renew` POST `challenge`, `machine_key`, `name`, `signature` (over `wc-renew-v1`, this site's
     `host_name` as an origin, the challenge, the machine key and the name, joined by newlines): `{ok}`. Otherwise
-    `{ok: false, code}`: `not_signed_in` (also an account switched off), `not_by_passkey`, `not_available`, `too_many`,
+    `{ok: false, code}`: `not_signed_in` (also an account switched off), `not_by_passkey`, `sign_in_too_old`, `not_available`, `too_many`,
     `bad_challenge`, `busy`, `not_known`, `bad_proof`, `other_person`, or the approval service's code. The Desk shows none.
   - The service's `/renew-desktopclient` moves the expiry on. After `unknown_node`, `not_a_desktop_client` and `node_expired` the
     record goes: the next approval is the administrator's. Remove and Expire on the Devices page delete the record first,
@@ -91,6 +91,11 @@ Development is assisted by AI agents (Claude Code).
     is not used: it says `mfa` for a passkey and for a code alike. **Which passkeys count (phone keys only, or others too)
     is the sign-in service's rule, not this module's.** Where the claim is not installed, and for sign-ins made before it:
     `not_by_passkey`; everything else works as before.
+  - **The sign-in itself is at most 30 days old** (`SIGN_IN_DAYS`), and never older than the period of the client's approval
+    (`period_days`): by the token's own `auth_time` (registry column `login_at`), not by the ERP session. A sign-in without a
+    new passkey (single sign-on) keeps the old time. Missing, more than 2 minutes in the future, or older: `sign_in_too_old`. The
+    person sees nothing; the next real sign-in renews.
+  - Approval, renewal, Remove and Expire read anew once they have the lock and commit before they give it back.
   - **Two people on one Windows account:** the second gets `other_person`; nothing is renewed and the first stays its person,
     also when the first has left. Remove, or a new approval, clears it.
   - `tests/test_windows_client_renewal.py`. No setting.

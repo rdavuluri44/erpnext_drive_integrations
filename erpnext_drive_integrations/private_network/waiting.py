@@ -260,6 +260,8 @@ def _approve(config, entry_id, last6):
     if not frappe.db.sql('SELECT GET_LOCK(%s, %s)', (LOCK, LOCK_SECONDS))[0][0]:
         _refuse('Another approval is being carried out. Try again in a moment.', 'busy')
     try:
+        if rules.is_desktop(entry['name']):   # P198: its record is read anew under the lock, and committed under it
+            frappe.db.commit()
         try:
             result = _service(config).approve(entry)
         except rules.RuleError as error:
@@ -275,6 +277,7 @@ def _approve(config, entry_id, last6):
         if rules.is_desktop(entry['name']):   # P198: from now on its person can renew it (client_renewal)
             from erpnext_drive_integrations.private_network import client_renewal
             client_renewal.remember(entry, result)
+            frappe.db.commit()
     finally:
         frappe.db.sql('SELECT RELEASE_LOCK(%s)', (LOCK,))
     _record('approved', result['name'], rules.worded(

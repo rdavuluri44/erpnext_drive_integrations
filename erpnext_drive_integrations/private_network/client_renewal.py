@@ -1,6 +1,6 @@
 """The renewal of a Windows client's approval, the ERP's side (P198; integrations/desktop-client/CONTRACT.md, section 8):
 an approval lasts the approval service's days; while its person signs in there with a passkey, it is renewed without an
-administrator.
+administrator. The sign-in itself must be recent (`_recent`): by the token's own time, not by how long the ERP has been open.
 
 What proves the device: a signing key (Ed25519) the client's node made. Its public half comes with every waiting message
 and is kept here only when an administrator approved that very request (`remember`). Each renewal signs a fresh random
@@ -37,6 +37,8 @@ CHALLENGE = re.compile(r'[0-9a-f]{64}')
 SIGNATURE = re.compile(r'[0-9a-f]{128}')
 CHALLENGE_SECONDS = 120
 CHALLENGES_PER_HOUR = 20      # a person's Desk asks at its start and then every few hours
+SIGN_IN_DAYS = 30            # the passkey sign-in is at most this old, and never older than the approval's own period
+CLOCK_SECONDS = 120          # the sign-in service's clock may be this far ahead
 AGAIN_HOURS = 24              # a client is renewed at most once in this time
 LOCK = 'p234-thinclient-approval'   # the approval's own lock (waiting.LOCK)
 LOCK_SECONDS = 30
@@ -61,10 +63,19 @@ def _no(code):
 
 @contextlib.contextmanager
 def _locked(seconds=LOCK_SECONDS):
-    """The approval's lock; answers False when it is not free in time."""
+    """The approval's lock; answers False when it is not free in time. What is read under it is read anew (the request's
+    transaction would still show how it was before the wait), and what is written is committed before the lock is free."""
     got = bool(frappe.db.sql('SELECT GET_LOCK(%s, %s)', (LOCK, seconds))[0][0])
     try:
+        if got:
+            frappe.db.commit()
         yield got
+        if got:
+            frappe.db.commit()
+    except BaseException:
+        if got:
+            frappe.db.rollback()
+        raise
     finally:
         if got:
             frappe.db.sql('SELECT RELEASE_LOCK(%s)', (LOCK,))
@@ -84,6 +95,7 @@ def remember(entry, result):
         if entry.get('renew_key'):
             frappe.get_doc({'doctype': RECORD, 'machine_key': entry['machine_key'], 'node_name': result['name'],
                             'node_id': result['node_id'], 'renew_key': entry['renew_key'], 'until': result['until'] or None,
+                            'period_days': _period(result['until']),
                             'approved_by': frappe.session.user, 'approved_on': _now()}).insert(ignore_permissions=True)
     except Exception:  # noqa: BLE001 - the approval is done and stands; without the record it is approved again later
         frappe.log_error(title='Windows client renewal: the approval was not recorded')
@@ -100,7 +112,7 @@ def ended(node_id, name):
         if not got:
             frappe.throw('Another approval is being carried out. Try again in a moment.')
         _drop({'node_id': node_id}, 'ended by the administrator')
-        frappe.db.commit()      # it stays gone, also when the control server does not answer
+        frappe.db.commit()      # before the device: it stays gone, also when the control server does not answer
         yield
 
 
@@ -128,6 +140,25 @@ def signed(public_hex, signature, text):
         return False
 
 
+def _period(until):
+    """The days of the period that just began, from its last day as the service names it (UTC); 0 when it cannot be read."""
+    try:
+        return max(0, (datetime.date.fromisoformat(str(until)) - _utc().date()).days)
+    except ValueError:
+        return 0
+
+
+def _utc():
+    return datetime.datetime.now(datetime.timezone.utc)
+
+
+def _recent(days=SIGN_IN_DAYS):
+    """Whether this request's passkey sign-in was made within these days; one without a time, or from the future, was not."""
+    from erpnext_drive_integrations.portal import sso
+    at = sso.passkey_signed_in_at()
+    return at is not None and days > 0 and -CLOCK_SECONDS <= _utc().timestamp() - at <= min(days, SIGN_IN_DAYS) * 86400
+
+
 def _within():
     key = frappe.cache.make_key(f'{COUNTS}{frappe.session.user}:{_now():%Y%m%d%H}')
     count = frappe.cache.incr(key)
@@ -145,6 +176,8 @@ def _who():
         return None, 'not_signed_in'
     if not sso.signed_in_by_passkey():
         return None, 'not_by_passkey'
+    if not _recent():
+        return None, 'sign_in_too_old'
     return key, None
 
 
@@ -188,6 +221,9 @@ def renew(challenge=None, machine_key=None, name=None, signature=None):  # noqa:
     with _locked(5) as got:
         if not got:
             return _no('busy')
+        session, why = _who()                   # again: the wait may have changed it
+        if why:
+            return _no(why)
         key = _challenge_key(challenge)
         kept = frappe.cache.get_value(key)
         frappe.cache.delete_value(key)          # used up, whatever follows
@@ -210,6 +246,8 @@ def _renew(challenge_, machine_key, name, signature):
         return _no('bad_proof')
     if doc.person and doc.person != user:
         return _no('other_person')
+    if not _recent(int(doc.period_days or 0)):
+        return _no('sign_in_too_old')
     now = _now()
     if doc.person and doc.asked_on and now - _time(doc.asked_on) < datetime.timedelta(hours=AGAIN_HOURS):
         return {'ok': True, 'code': 'renewed_recently'}
@@ -224,7 +262,7 @@ def _renew(challenge_, machine_key, name, signature):
     first = not doc.person
     values = {'person': user, 'asked_on': now}
     if until:
-        values.update(until=until, renewed_on=now)
+        values.update(until=until, renewed_on=now, period_days=_period(until))
     doc.db_set(values)
     if first:
         _log('its person', doc.node_name, True, {'node_id': doc.node_id, 'person': user})

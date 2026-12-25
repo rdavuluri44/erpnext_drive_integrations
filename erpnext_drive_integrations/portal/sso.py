@@ -89,7 +89,7 @@ def init_state():
         # P172: the device the sign-in service says the session is on (`unformat_device`), and a second device's last
         # use and address (idle time, hard cap, the network rule).
         for column in ('sub TEXT', 'device TEXT', 'last_seen INTEGER', 'last_address TEXT', 'apple_group INTEGER',
-                       'auth_time INTEGER', 'amr TEXT', 'login TEXT'):
+                       'auth_time INTEGER', 'amr TEXT', 'login TEXT', 'login_at INTEGER'):
             add_column(db, 'sessions', column)
         # P172 (one computer session per person): why a browser was ended (ENDED_BY_NEWER_SIGNIN), so the computer it
         # was on can say so on its sign-in page.
@@ -355,9 +355,11 @@ def on_session_creation(login_manager):
             if "no column named" not in str(error).lower():
                 raise
             db.execute("INSERT OR REPLACE INTO sessions(site,hash,browser,oidc_sid,user,created) VALUES(?,?,?,?,?,?)", row)
-        # P198: that this sign-in used a passkey (claim_login), on its own, so a registry before the migrate keeps the rest.
+        # P198: that this sign-in used a passkey (claim_login), and when by the token itself (never this session's start,
+        # as auth_time falls back to); on its own, so a registry before the migrate keeps the rest.
         try:
-            db.execute("UPDATE sessions SET login=? WHERE site=? AND hash=?", (claim_login(claims), *row[:2]))
+            db.execute("UPDATE sessions SET login=?, login_at=? WHERE site=? AND hash=?",
+                       (claim_login(claims), claim_login_at(claims), *row[:2]))
         except sqlite3.OperationalError as error:
             if "no such column" not in str(error).lower():
                 raise
@@ -647,6 +649,19 @@ def claim_login(claims):
     """P198: `passkey` when the verified ID token says that this sign-in used one (integrations/authentik/login-claim),
     else None: no other word, form or claim counts, `amr` neither."""
     return "passkey" if (claims or {}).get(LOGIN_CLAIM) == "passkey" else None
+
+
+def claim_login_at(claims):
+    """P198: the verified ID token's own `auth_time`, as it stands, or None: no fallback, unlike `auth_time` above. A
+    sign-in without a new passkey (single sign-on) keeps the time of the real one."""
+    value = (claims or {}).get("auth_time")
+    return value if type(value) is int and 0 < value < 2**53 else None
+
+
+def passkey_signed_in_at():
+    """P198: when this request's live passkey sign-in was made, by the token (epoch seconds), else None."""
+    record = current_record() if signed_in_by_passkey() else None
+    return record["login_at"] if record and "login_at" in record.keys() else None
 
 
 def signed_in_by_passkey():
