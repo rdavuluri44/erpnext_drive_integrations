@@ -8,7 +8,8 @@ signature over the request, `X-Signed-Decision`), the admin, a reason (5 to 1,00
 
 * People: `users` (read), `set_role` (give or take one role from the allowed list, the owner's setting
   `phone_admin_roles`), `set_enabled` (switch an account off or on; off also ends their sessions here). Never one's own
-  account, never Administrator or Guest, never the last enabled admin (`last_admin`).
+  account, never Administrator or Guest. An administrator's account and role only by the owner (P398): the owner
+  becomes the administrator when the last one goes (administrators.py).
 * Settings: `settings` (read: every documented key of each settings page, its value, default and range) and
   `change_setting` (one key). The page's own checks decide (the doctype's `validate`: ranges, owner-only keys, the
   rules between settings); an owner-only key is refused `owner_only` here first for anyone but the owner.
@@ -17,10 +18,13 @@ signature over the request, `X-Signed-Decision`), the admin, a reason (5 to 1,00
   `enabled` unless sent, honours each member's `enabled` and reads a yes/no strictly.
 
 Refusals: `phone_only`, `not_allowed`, `own_request`, `reason_needed`, `not_found`, `last_admin`, `role_not_allowed`,
-`role_profile`, `not_desk_user`, `signin_service_error` (the last-admin check could not read the sign-in service),
+`role_profile`, `not_desk_user`, `owner_phone_needed`, `signin_service_error` (the
+last-administrator check could not read the sign-in service),
 `page_unknown`, `setting_unknown`, `owner_only`, `setting_invalid`, `stale_decision`, and those of every approval
 (`no_check_in`, `away_today`, `key_suspended`, `signature_*`).
 """
+import contextlib
+
 import frappe
 from frappe import _
 
@@ -31,7 +35,8 @@ RECORD = 'admin-phone'
 LIST_CAP = 500
 # Who may do these jobs from the phone: the admin only. P242 (owner, 14 December 2026): the HR Head (HR Manager) does
 # not manage people from the phone.
-MAY = ('System Manager',)
+ADMIN_ROLE = 'System Manager'
+MAY = (ADMIN_ROLE,)
 PROTECTED_USERS = ('Administrator', 'Guest')
 # Roles Frappe gives by itself: never given or taken here, whatever the allowed list says.
 AUTOMATIC_ROLES = ('Administrator', 'Guest', 'All', 'Desk User')
@@ -110,7 +115,14 @@ def read_users(actor, search=None):
               'roles': sorted(roles.get(r['name'], ())), 'admin': 'System Manager' in roles.get(r['name'], ()),
               'own': r['name'] == actor} for r in rows]
     return {'items': items, 'count': len(items), 'limit': LIST_CAP,
-            'assignable': [r for r in allowed_roles() if r in existing]}
+            'assignable': [r for r in _assignable() if r in existing]}
+
+
+def _assignable():
+    """The roles this person may give: the owner's list, and for the owner the administrator's role too (P398)."""
+    from erpnext_drive_integrations.custom_hr import access
+    mine = [r for r in allowed_roles() if r != ADMIN_ROLE]
+    return mine + ([ADMIN_ROLE] if access.is_owner() else [])
 
 
 def _same(a, b):
@@ -131,20 +143,21 @@ def _target(user, actor):
         _refuse(_('This account is never changed from the phone.'), 'not_allowed', frappe.PermissionError)
     if _same(user, actor):
         _refuse(_('Another admin changes your own account.'), 'own_request')
-    # OWNER-AGENT: the owner's own accounts (site config `custom_hr_owners`) are changed only by the owner.
-    owners = frappe.conf.get(access.OWNERS_KEY) or []
-    if any(isinstance(e, dict) and _same(e.get('user'), user) for e in owners if isinstance(owners, (list, tuple))) \
-            and not access.is_owner(actor):
+    # P398: the owner's account and every administrator's are changed only by the owner (administrators are equal).
+    from erpnext_drive_integrations.custom_hr import administrators, ownership
+    if ownership.is_owner_account(user) and not access.is_owner(actor):
         _refuse(_('This is the owner\'s account: only the owner changes it.'), 'owner_only', frappe.PermissionError)
+    if administrators._protected(user) and not access.is_owner(actor):
+        _refuse(_('This account holds roles that only the owner gives ({0}). Only the owner can do this. It touches the '
+                  'owner\'s account or rights only the owner gives.').format(ADMIN_ROLE), 'owner_only',
+                frappe.PermissionError)
     return user
 
 
-def _another_admin(target):
-    """Whether another enabled admin with an enrolled phone key is left, as `person_block` counts (the user
-    Administrator never counts; it stays the fallback on the server). Read with locks, so two admins switching each
-    other off at the same moment are taken one after the other and the second is refused."""
-    from erpnext_drive_integrations.custom_hr import admin_tools
-    return admin_tools._other_enrolled_admin(target, lock=True)
+def _owner_changes(user, goes, admin):
+    """An administrator's account is saved under the owner's authority and the one lock; any other as it always was."""
+    from erpnext_drive_integrations.custom_hr import administrators
+    return administrators.owner_changes(user, goes) if admin else contextlib.nullcontext()
 
 
 def set_role(user, role, action, reason):
@@ -157,7 +170,11 @@ def set_role(user, role, action, reason):
     role = str(role or '').strip()
     if action not in ('add', 'remove'):
         _refuse(_('Say add or remove.'), 'action_invalid')
-    if role not in allowed_roles() or not frappe.db.exists('Role', role) or frappe.db.get_value('Role', role, 'disabled'):
+    from erpnext_drive_integrations.custom_hr import access
+    owner = access.is_owner(actor)
+    # P398: the administrator's role is given and taken by the owner alone, whatever the list says.
+    may_give = [r for r in allowed_roles() if r != ADMIN_ROLE] + ([ADMIN_ROLE] if owner else [])
+    if role not in may_give or not frappe.db.exists('Role', role) or frappe.db.get_value('Role', role, 'disabled'):
         _refuse(_('This role cannot be given or taken on the phone.'), 'role_not_allowed', frappe.PermissionError)
     doc = frappe.get_doc('User', user)
     if doc.get('user_type') != 'System User':
@@ -167,13 +184,12 @@ def set_role(user, role, action, reason):
     beyond_before = _beyond(doc)
     if (role in held) == (action == 'add'):
         return {'code': 'nothing_to_do', 'user': user, 'role': role, 'action': action, 'roles': sorted(held)}
-    if action == 'remove' and role == 'System Manager' and not _another_admin(user):
-        _refuse(_('This is the last admin. Taking the role would leave nobody to manage the system.'), 'last_admin')
-    if action == 'add':
-        doc.append('roles', {'role': role})
-    else:
-        doc.set('roles', [r for r in doc.get('roles') or [] if r.role != role])
-    _save_account(doc)
+    with _owner_changes(user, action == 'remove' and role == ADMIN_ROLE, ADMIN_ROLE in held | {role}):
+        if action == 'add':
+            doc.append('roles', {'role': role})
+        else:
+            doc.set('roles', [r for r in doc.get('roles') or [] if r.role != role])
+        _save_account(doc)
     now = {r.role for r in doc.get('roles') or []}
     if (role in now) != (action == 'add'):
         # A role profile on the account sets its roles: the change did not hold (rolled back with the refusal).
@@ -246,10 +262,9 @@ def set_enabled(user, enabled, reason):
         _refuse(_('This account holds roles that only the owner gives ({0}). Only the owner can do this. It touches the '
                   'owner\'s account or rights only the owner gives.').format(', '.join(beyond)), 'owner_only',
                 frappe.PermissionError)
-    if not enabled and 'System Manager' in {r.role for r in doc.get('roles') or []} and not _another_admin(user):
-        _refuse(_('This is the last admin. Switching them off would leave nobody to manage the system.'), 'last_admin')
-    doc.enabled = int(enabled)
-    _save_account(doc)
+    with _owner_changes(user, not enabled, ADMIN_ROLE in {r.role for r in doc.get('roles') or []}):
+        doc.enabled = int(enabled)
+        _save_account(doc)
     if enabled:
         _no_new_rights(doc, actor)
     if not enabled:

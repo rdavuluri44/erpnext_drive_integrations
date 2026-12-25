@@ -8,7 +8,7 @@ otherwise; an Apple sign-in never counts). The lists change nothing, hold no sec
   `face_phone.revoke`), `phone_key` (the sign-in service suspends the person's phone key, as an HR-confirmed
   presence incident does) and `sessions` (every sign-in session of the person ends: at once in the ERP's registry
   with their app tokens, and at the sign-in service in every application, as the kill switch does). Never for
-  oneself; another admin only while a second admin with an enrolled phone key is left. Recorded in the Activity Log
+  oneself, never the owner; another administrator is paused instead (administrators.pause, P398). Recorded in the Activity Log
   (subject `block-person`) and the admin alerted (no names); a block the database undid is alerted as not finished
   until the person is blocked (`tell_unfinished`). Lifting is as before: `face_phone_lift` and
   `presence_incident_decide` (Lift) or the sign-in service's lift.
@@ -238,17 +238,22 @@ def block_person(user, reason):
     presence.guard(rules.APPROVE)
     admin = require_admin()
     # The stored name (the database matches names in any case, so `HR@X` is `hr@x`): the own-account and last-admin
-    # checks and every step run on it. P242 (owner, 14 December 2026): an admin may block an owner's account, and every
-    # owner is told at once (`tell_owners`); role and on/off changes of an owner's account keep `owner_only`.
+    # checks and every step run on it. P398 (owner, 25 December 2026; replaces P242 of 14 December): the owner is never
+    # blocked, and a block of another administrator is the emergency pause, which only the owner lifts.
     sent = str(user or '').strip()
     user = sent and frappe.db.get_value('User', {'name': sent}, 'name')
     if not user:
         presence.refuse(_('There is no such person.'), 'not_found', frappe.DoesNotExistError)
     if user.casefold() == str(admin).casefold():
         presence.refuse(_('Another admin blocks you.'), 'own_request')
+    from erpnext_drive_integrations.custom_hr import administrators, ownership
+    if _an_owner(user):
+        ownership.refuse('owner_only')
     reason = str(reason or '').strip()
     if rules.reason_problem(reason):
         presence.refuse(_('Give the reason in 5 to 1,000 characters.'), 'reason_needed', frappe.ValidationError)
+    if ownership.users() and administrators.is_admin(user):
+        return administrators.pause(user, reason)
     if access.is_manager(user) and not _other_enrolled_admin(user):
         presence.refuse(_('This is the last admin with an enrolled phone key. Blocking them would lock everyone out.'),
                         'last_admin', frappe.ValidationError)
@@ -256,9 +261,7 @@ def block_person(user, reason):
              'phone_key': _step(lambda: _suspend_key(user, reason)),
              'sessions': _step(lambda: _end_sessions(user, reason))}
     failed = sorted(name for name, step in steps.items() if step['outcome'] == FAILED)
-    # P242: the owners first, so the Activity Log row says when none was told.
-    told = _tell_owners_blocked() if _an_owner(user) else True
-    record(admin, user, steps, reason, failed, owners_told=told)
+    record(admin, user, steps, reason, failed)
     if not failed:
         _unfinished(user, 'resolved')
     return {'code': 'partly' if failed else 'done', 'user': user, 'steps': steps}
@@ -297,37 +300,9 @@ def _not_done(steps, failed):
 
 
 def _an_owner(user):
-    """Whether `user` is one of the owner's accounts (site config `custom_hr_owners`), in any case."""
-    from erpnext_drive_integrations.custom_hr import access
-    owners = frappe.conf.get(access.OWNERS_KEY) or []
-    return isinstance(owners, (list, tuple)) and any(
-        isinstance(e, dict) and str(e.get('user') or '').casefold() == str(user).casefold() for e in owners)
-
-
-def _tell_owners_blocked():
-    """P242 (owner, 14 December 2026): every owner hears at once that an owner's account was blocked, in their ERP
-    notifications (a push to their phone) and by mail. No name in it (the notification rule): who blocked whom and why
-    is in the Activity Log (`block-person`). It never stops the block. When no owner could be told (none named or
-    enabled, or every notice failed), a critical admin alert says so (P242 review), and the answer is False."""
-    from erpnext_drive_integrations.custom_hr import app_settings
-    told = 0
-    try:
-        told = app_settings.tell_owners(_("An owner's account was blocked"),
-                                        _("An admin blocked one of the owner's accounts from the phone just now. Who, "
-                                          "whom and why are in the Activity Log (block-person). If this was not "
-                                          "expected, act at once."))
-    except Exception:  # noqa: BLE001 - the block stands; the failure is logged
-        frappe.log_error(title="The owners could not be told of a block")
-    if not told:
-        try:
-            stamp = frappe.utils.now_datetime().strftime('%Y%m%d%H%M%S')
-            app_settings.alert(f'{RECORD}-owners-{stamp}', "An owner's account was blocked and no owner was told",
-                               'The notice to the owners could not be sent (no enabled owner, or it failed). Tell the '
-                               'owner yourself; who and why is in the Activity Log (subject "' + RECORD + '").',
-                               severity='critical')
-        except Exception:  # noqa: BLE001
-            frappe.log_error(title="The owners could not be told of a block")
-    return bool(told)
+    """Whether `user` is the owner's account (P398, ownership.py), in any case."""
+    from erpnext_drive_integrations.custom_hr import ownership
+    return ownership.is_owner_account(user)
 
 
 def record(admin, user, steps, reason, failed, owners_told=True):

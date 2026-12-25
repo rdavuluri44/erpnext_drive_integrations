@@ -3,7 +3,8 @@
 
 These checks fail if a person's roles, account or a setting can be changed from anything but the admin's key phone, or
 without a reason; if one's own account, Administrator or Guest can be changed; if a role off the owner's list (or a
-Frappe role, whatever the list says) can be given or taken; if the last admin can lose the role or be switched off;
+Frappe role, whatever the list says) can be given or taken; if an administrator's role or account is changed by anyone
+but the owner, or the last one goes without the owner becoming it (P398);
 if a change the account's role profile undid is reported done; if a security setting is changed by anyone but the
 owner, or a page's own checks are bypassed; if a change is not written in the Activity Log.
 """
@@ -17,7 +18,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_presence_gates as gates  # noqa: E402  (the fake site; imported as a module so its tests run once, there)
 
 from erpnext_drive_integrations.custom_hr import (  # noqa: E402
-    access, admin_phone, app_settings, face_settings, presence, signin_service)
+    access, admin_phone, app_settings, face_settings, ownership, presence, signin_service)
+
+password = types.ModuleType('frappe.utils.password')
+password.get_encryption_key = lambda: 'the-site-secret'
 
 fake = gates.fake
 Bag = gates.Bag
@@ -71,7 +75,7 @@ class Jobs(gates.Site):
         self.owner = False
         self.enrolled = {ADMIN, ADMIN2}
         self.disabled_roles = set()
-        self.sql = []
+        self.sql, self.sealed, self.told = [], '', []
         self.page = SettingsDoc({'lock_misses': 5, 'remind_hours': 2})
         patches = [
             mock.patch.object(fake, 'get_doc', side_effect=self.get_doc),
@@ -88,6 +92,9 @@ class Jobs(gates.Site):
             mock.patch.object(presence, 'end_all_sessions', side_effect=self.ended.append),
             mock.patch.object(fake.db, 'sql', create=True, side_effect=self.run_sql),
             mock.patch.object(signin_service, 'phone_public_key', side_effect=self.key),
+            mock.patch.object(fake.db, 'set_value', side_effect=lambda d, n, f, v: setattr(self, 'sealed', v)),
+            mock.patch.object(ownership, 'tell', side_effect=lambda people, code, **_: self.told.append((list(people), code))),
+            mock.patch.dict(sys.modules, {'frappe.utils.password': password}),
         ]
         for patch in patches:
             patch.start()
@@ -116,6 +123,8 @@ class Jobs(gates.Site):
 
     def run_sql(self, query, values=None, pluck=False, **_):
         self.sql.append(query)
+        if 'tabOwner Record' in query:
+            return [[self.sealed]]
         if 'tabSingles' in query:
             return [[self.page[values[1]]]] if values[1] in self.page else []
         return [u for u, d in self.users.items() if values[0] in {r.role for r in d.roles}]
@@ -214,19 +223,40 @@ class Jobs(gates.Site):
             self.assertEqual(self.code(admin_phone.set_enabled, user, 0, REASON), code, user)
         self.assertEqual(self.records, [])
 
-    def test_the_last_admin_keeps_the_role_and_the_account(self):
-        self.allowed.append('System Manager')  # the owner allowed it on the phone
+    def owner_of_the_site(self):
+        """The owner of the site config, signed in on their own key phone."""
+        self.users['owner@x'] = UserDoc('owner@x', ['System Manager', 'Employee'])
+        fake.db.employees['owner@x'] = 'EMP-OWNER'
+        fake.conf.custom_hr_owners = [{'user': 'owner@x', 'sub': 'sub-owner@x'}]
+        with ownership.change() as state:
+            state['admins'] = [ADMIN, ADMIN2, 'owner@x']
+        self.owner = True
+        self.as_admin(user='owner@x')
+
+    def test_only_the_owner_gives_or_takes_the_administrators_role_p398(self):
+        self.allowed.append('System Manager')  # the owner's list no longer opens it to an administrator
         self.as_admin()
+        for user in (PERSON, ADMIN2):
+            self.assertIn(self.code(admin_phone.set_role, user, 'System Manager', 'add', REASON), ('role_not_allowed', 'owner_only'))
+        for call in ((admin_phone.set_role, ADMIN2, 'System Manager', 'remove', REASON),
+                     (admin_phone.set_role, 'BOSS@X', 'HR User', 'add', REASON), (admin_phone.set_enabled, ADMIN2, 0, REASON)):
+            self.assertEqual(self.code(*call), 'owner_only', 'administrators are equal')
+        self.assertNotIn('System Manager', admin_phone.users()['assignable'])
+        self.assertEqual(self.roles(ADMIN2), ['System Manager'])
+
+    def test_nobody_goes_while_no_other_administrator_can_act_p398(self):
+        # The hand-over to the owner itself: test_owner_and_administrators.py.
+        self.owner_of_the_site()
+        self.enrolled = {ADMIN, ADMIN2, 'owner@x'}
         self.assertEqual(admin_phone.set_role(ADMIN2, 'System Manager', 'remove', REASON)['code'], 'done')
-        self.assertIn('FOR UPDATE', self.sql[-1], 'the admins are read with locks')
-        self.users[ADMIN2].roles.append(Bag(role='System Manager'))
-        self.enrolled = {ADMIN2}  # as person_block: only an admin with an enrolled phone key counts
-        self.assertEqual(self.code(admin_phone.set_role, ADMIN2, 'System Manager', 'remove', REASON), 'last_admin')
-        self.assertEqual(self.code(admin_phone.set_enabled, ADMIN2, 0, REASON), 'last_admin')
-        self.assertEqual(self.code(admin_phone.set_enabled, 'BOSS@X', 0, REASON), 'last_admin', 'in any case')
-        self.assertEqual(self.users[ADMIN2].enabled, 1)
+        self.assertTrue([q for q in self.sql if 'tabOwner Record' in q and 'FOR UPDATE' in q], 'read with a lock')
+        self.enrolled = {ADMIN}  # only one with an enrolled phone key counts, and the owner has none
+        self.assertEqual(self.code(admin_phone.set_enabled, ADMIN, 0, REASON), 'owner_phone_needed')
         with mock.patch.object(signin_service, 'phone_public_key', side_effect=signin_service.Unavailable('down')):
-            self.assertEqual(self.code(admin_phone.set_enabled, ADMIN2, 0, REASON), 'signin_service_error')
+            self.assertEqual(self.code(admin_phone.set_enabled, ADMIN, 0, REASON), 'signin_service_error')
+        self.assertEqual(self.users[ADMIN].enabled, 1)
+        self.enrolled = {ADMIN, 'owner@x'}
+        self.assertEqual(admin_phone.set_enabled(ADMIN, 0, REASON)['code'], 'done')
 
     def test_a_name_in_another_case_is_the_same_account(self):
         self.as_admin()
@@ -244,6 +274,7 @@ class Jobs(gates.Site):
         self.assertEqual(self.code(admin_phone.set_role, 'boss@x', 'HR User', 'add', REASON), 'owner_only')
         self.owner = True
         self.assertEqual(admin_phone.set_role(ADMIN2, 'HR User', 'add', REASON)['code'], 'done')
+        self.assertEqual(self.roles(ADMIN2), ['HR User', 'System Manager'])
 
     def test_disabled_roles_and_website_users_are_refused(self):
         self.as_admin()

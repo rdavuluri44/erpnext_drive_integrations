@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 NOW = datetime(2026, 12, 1, 9)
 PKG = 'erpnext_drive_integrations.custom_hr'
-FRESH = (f'{PKG}.access', f'{PKG}.app_release', f'{PKG}.app_start',
+FRESH = (f'{PKG}.access', f'{PKG}.ownership', f'{PKG}.app_release', f'{PKG}.app_start',
          f'{PKG}.doctype.phone_app_settings.phone_app_settings',
          f'{PKG}.doctype.phone_app_settings_version.phone_app_settings_version',
          f'{PKG}.doctype.field_face_settings.field_face_settings')
@@ -200,6 +200,7 @@ def install(site, owners=OWNERS, limiter=True):
     frappe.sendmail = lambda recipients=None, subject=None, message=None, delayed=True: site.mails.append(
         (tuple(recipients), subject))
     sso = types.ModuleType('erpnext_drive_integrations.portal.sso')
+    sso.enabled = lambda: False  # P398: no copy of the owner record in a sign-in registry here
     sso.session_subject = lambda: site.subjects.get(frappe.session.user)
     modules = {'frappe': frappe, 'frappe.utils': utils, 'frappe.utils.response': response, 'frappe.model': model,
                'frappe.model.document': document, 'werkzeug': werkzeug, 'werkzeug.wrappers': wrappers,

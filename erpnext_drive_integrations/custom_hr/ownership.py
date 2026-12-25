@@ -1,0 +1,557 @@
+"""The owner (P398; owner, 25 December 2026): a record the system keeps itself.
+
+**The record** is one row (`Owner Record`), one sealed text: who the owner is (the ERP user *and* the verified subject
+of their sign-in), who the administrators are, who is paused, who was named as the next owner, and what getting
+ownership back needs. The text is encrypted and signed (Fernet) with a key made from the site's own encryption key, so
+a form, an import, a report, a database backup or a template that writes to the table can neither read nor make one. A
+copy lies in the sign-in registry, a file outside the database (`_mirror`): it heals a damaged row and wins over an
+older one put back. One row is also the one lock: every change of the owner, the administrators, a pause or a recovery
+runs through `change()`, one after the other, and reads what the one before it wrote.
+
+**Who is the owner:** `access.is_owner` asks `verified` here. Until a record names an owner, the site config entry
+`custom_hr_owners` counts as before, so a site that has it needs no step. Once a record names an owner, only the record
+counts; the entry is then the last resort: `take_from_server` (bench, never a request or a job) makes it count again.
+
+**Becoming the owner:** an administrator names a person once, while there is no owner (`name_owner`); the person
+confirms in the app on their own key phone, with the phone key's signature and a master password (`confirm`). After
+that only the owner passes it on (`pass_on`), and the next one confirms the same way. The owner of the site config
+confirms without being named.
+
+Rules without a database, and every text: `owner_rules.py`. Administrators and the guards: `administrators.py`. Getting
+ownership back: `owner_recovery.py`. Calls: `owner_api.py`. Guide: docs/guides/roles-and-access.md.
+"""
+import base64
+import contextlib
+import datetime
+import hashlib
+import hmac
+import json
+
+import frappe
+
+from erpnext_drive_integrations.custom_hr import owner_rules as rules
+
+DOCTYPE, ROW, FIELD = 'Owner Record', 'owner', 'sealed'
+RECORD = 'owner'   # the Activity Log's subject
+PAD = 8192         # the sealed text's length tells nobody what is in it
+OPEN_LOCAL, READ_LOCAL = 'p398_open', 'p398_read'
+UNREADABLE = object()
+EMPTY = {'v': 0, 'owner': None, 'private': {}, 'next': None, 'admins': [], 'paused': {}, 'recovery': None}
+SERVER = ('Administrator', 'Guest')
+
+
+def refuse(code, exc=None):
+    """The one refusal here: the agreed text of the code, or the code while there is no text."""
+    from erpnext_drive_integrations.custom_hr import presence
+    presence.refuse(rules.text(code), code, exc or frappe.PermissionError)
+
+
+def refuse_suspended():
+    from erpnext_drive_integrations.custom_hr import presence
+    presence.refuse('Your sign-in key is suspended. HR or the admin will contact you.', 'key_suspended',
+                    frappe.AuthenticationError)
+
+
+def now():
+    return frappe.utils.now_datetime().replace(microsecond=0)
+
+
+def when(value):
+    return datetime.datetime.fromisoformat(value) if value else None
+
+
+# ---------- the sealed text ----------
+
+def _secret(purpose):
+    from frappe.utils.password import get_encryption_key
+    return hmac.new(str(get_encryption_key()).encode(), f'owner-record:{purpose}:{frappe.local.site}'.encode(),
+                    hashlib.sha256)
+
+
+def secret(purpose):
+    return _secret(purpose).hexdigest()
+
+
+def _box():
+    from cryptography.fernet import Fernet
+    return Fernet(base64.urlsafe_b64encode(_secret('seal').digest()))
+
+
+def seal(state):
+    raw = json.dumps(state, sort_keys=True, default=str).encode()
+    return _box().encrypt(raw + b' ' * (-len(raw) % PAD)).decode()
+
+
+def unseal(text):
+    """The record of a sealed text; None for none; UNREADABLE for a text this server did not write."""
+    if not isinstance(text, str) or not text:
+        return None
+    try:
+        return dict(EMPTY, **json.loads(_box().decrypt(text.encode())))
+    except Exception:  # noqa: BLE001 - whatever is wrong with it, it is not ours
+        return UNREADABLE
+
+
+# ---------- the copy outside the database ----------
+
+@contextlib.contextmanager
+def _registry():
+    from erpnext_drive_integrations.portal import sso
+    with sso.registry() as db:
+        db.execute('CREATE TABLE IF NOT EXISTS owner_record (site TEXT PRIMARY KEY, v INTEGER NOT NULL, '
+                   'sealed TEXT NOT NULL)')
+        yield db
+
+
+def _mirror():
+    """The copy in the sign-in registry, or None (none yet, or a site without the sign-in service)."""
+    from erpnext_drive_integrations.portal import sso
+    if not sso.enabled():
+        return None
+    try:
+        with _registry() as db:
+            row = db.execute('SELECT sealed FROM owner_record WHERE site=?', (frappe.local.site,)).fetchone()
+    except Exception:  # noqa: BLE001 - the database's row then stands alone
+        return None
+    found = unseal(row['sealed']) if row else None
+    return None if found is UNREADABLE else found
+
+
+def _keep_mirror(state, sealed):
+    from erpnext_drive_integrations.portal import sso
+    if not sso.enabled():
+        return
+    try:
+        with _registry() as db:
+            db.execute('INSERT INTO owner_record (site, v, sealed) VALUES (?, ?, ?) ON CONFLICT(site) DO UPDATE SET '
+                       'v=excluded.v, sealed=excluded.sealed WHERE excluded.v>=owner_record.v',
+                       (frappe.local.site, state['v'], sealed))
+    except Exception:  # noqa: BLE001 - the row stands; `check` says when the copy stays behind
+        frappe.log_error(title='The copy of the owner record was not written')
+
+
+def _newer(stored, copy):
+    """The one that counts, and whether the row was tampered with or put back older."""
+    if copy is None:
+        return stored, stored is UNREADABLE
+    if stored in (None, UNREADABLE) or stored['v'] < copy['v']:
+        return copy, True
+    return stored, False
+
+
+# ---------- reading and changing ----------
+
+def _table_missing(error):
+    missing = getattr(frappe.db, 'is_table_missing', None)
+    return bool(callable(missing) and missing(error) is True)
+
+
+def read():
+    """The record as this request sees it: a dict, None (no record yet) or UNREADABLE. Kept for the request."""
+    opened = getattr(frappe.local, OPEN_LOCAL, None)
+    if opened is not None:
+        return opened
+    kept = getattr(frappe.local, READ_LOCAL, None)
+    if kept is not None:
+        return kept[0]
+    try:
+        stored = unseal(frappe.db.get_value(DOCTYPE, ROW, FIELD))
+    except Exception as error:  # noqa: BLE001
+        if not _table_missing(error):
+            raise
+        return None   # before this update's migrate
+    state, damaged = _newer(stored, _mirror())   # an emptied row too: the copy then counts
+    if damaged:   # or only a change committed after this request's snapshot: a locking read sees the newest row
+        rows = frappe.db.sql(f'SELECT `{FIELD}` FROM `tab{DOCTYPE}` WHERE name=%s LOCK IN SHARE MODE', (ROW,))
+        state, damaged = _newer(unseal(rows[0][0]) if rows else None, _mirror())
+        if damaged:
+            tampering('the row')
+    if state is not None:
+        setattr(frappe.local, READ_LOCAL, (state,))
+    return state
+
+
+def current():
+    """The record, or None when there is none or it cannot be read."""
+    state = read()
+    return state if isinstance(state, dict) else None
+
+
+def forget():
+    for name in (READ_LOCAL, OPEN_LOCAL):
+        if hasattr(frappe.local, name):
+            delattr(frappe.local, name)
+
+
+@contextlib.contextmanager
+def change():
+    """The one way to change the record: its row is locked first (InnoDB gives the newest committed text to a locking
+    read), so two people acting at the same moment run one after the other and the second sees what the first did. What
+    the block leaves in the yielded dict is sealed and written in the caller's own transaction; a refusal inside writes
+    nothing. A change inside a change is part of it."""
+    from erpnext_drive_integrations.custom_hr import request_log
+    opened = getattr(frappe.local, OPEN_LOCAL, None)
+    if opened is not None:
+        yield opened
+        return
+    try:
+        rows = frappe.db.sql(f'SELECT `{FIELD}` FROM `tab{DOCTYPE}` WHERE name=%s FOR UPDATE', (ROW,))
+    except request_log._busy():
+        request_log.in_progress()
+    if not rows:
+        refuse('owner_record_unreadable')   # `setup` makes the row at every install and migrate
+    state, _damaged = _newer(unseal(rows[0][0]), _mirror())
+    if state is UNREADABLE:
+        refuse('owner_record_unreadable')
+    state = json.loads(json.dumps(state or EMPTY))
+    before = json.dumps(state, sort_keys=True)
+    setattr(frappe.local, OPEN_LOCAL, state)
+    try:
+        yield state
+    finally:
+        forget()
+    if json.dumps(state, sort_keys=True, default=str) == before:
+        return
+    state['v'] += 1
+    sealed = seal(state)
+    frappe.db.set_value(DOCTYPE, ROW, FIELD, sealed)
+    after_commit = getattr(frappe.db, 'after_commit', None)
+    if after_commit is not None and hasattr(after_commit, 'add'):
+        after_commit.add(lambda: _keep_mirror(state, sealed))
+
+
+def setup():
+    """At every install and migrate: the row, and with the first one the list of the administrators as they are."""
+    if not frappe.db.exists('DocType', DOCTYPE):
+        return
+    if not frappe.db.exists(DOCTYPE, ROW):
+        doc = frappe.get_doc({'doctype': DOCTYPE, '__newname': ROW, 'name': ROW, FIELD: ''})
+        doc.flags.field_service = True
+        doc.insert(ignore_permissions=True, set_name=ROW)
+    from erpnext_drive_integrations.custom_hr import administrators
+    if unseal(frappe.db.get_value(DOCTYPE, ROW, FIELD)) is None and _mirror() is None:
+        with change() as state:
+            state['admins'] = administrators.holders()
+    else:
+        administrators.check()
+
+
+def console():
+    """Work on the server itself: a bench command, never a request and never a background job (a job runs what
+    somebody asked for in a request). Installing, migrating and patching count too."""
+    flags = getattr(frappe, 'flags', None) or {}
+    if flags.get('in_install') or flags.get('in_migrate') or flags.get('in_patch') or flags.get('in_setup_wizard'):
+        return True
+    return getattr(frappe.local, 'request', None) is None and getattr(frappe.local, 'job', None) is None
+
+
+# ---------- who is the owner ----------
+
+def _config():
+    from erpnext_drive_integrations.custom_hr import access
+    owners = frappe.conf.get(access.OWNERS_KEY) or []
+    return [e for e in owners if isinstance(e, dict) and e.get('user')] if isinstance(owners, (list, tuple)) else []
+
+
+def users():
+    """The owner's account: the record's, else those of the site config. For "is this the owner's account" and for
+    telling them; never a proof of who is signed in (`access.is_owner`)."""
+    state = read()
+    if state is UNREADABLE:
+        return sorted({str(e['user']) for e in _config()})   # still protected and told, though nobody acts as owner
+    if state and state['owner']:
+        return [state['owner']['user']]
+    return sorted({str(e['user']) for e in _config()})
+
+
+def is_owner_account(user):
+    return any(str(user or '').casefold() == str(each).casefold() for each in users())
+
+
+def subject(user):
+    """The sign-in subject that makes `user` the owner; None when they are not. Nobody while the record is unreadable."""
+    from erpnext_drive_integrations.custom_hr import access
+    state = read()
+    if state is UNREADABLE:
+        return None
+    if state and state['owner']:
+        return state['owner']['sub'] if state['owner']['user'] == user else None
+    return access.owner_subject(user, _config())
+
+
+def owner():
+    """The owner of the record ({user, sub, employee, since}), else None (a site that runs on its config)."""
+    state = current()
+    return state['owner'] if state else None
+
+
+# ---------- the phone ----------
+
+def require_app():
+    """The person in the app itself on their key phone, not suspended: their user name."""
+    from erpnext_drive_integrations.custom_hr import admin_tools, presence
+    from erpnext_drive_integrations.portal import mobile
+    admin_tools.require_phone()
+    if mobile.token_binding_now() is None:
+        refuse('phone_only')
+    user = frappe.session.user
+    if user in SERVER:
+        refuse('not_allowed')
+    if presence.suspended(user):
+        refuse_suspended()
+    return user
+
+
+def signed():
+    """The person's own signed decision, without the day's rules (check-in, leave): what the owner does about ownership
+    must not hang on somebody marking them absent. While signatures are switched off nothing proves it: refused."""
+    from erpnext_drive_integrations.custom_hr import presence
+    from erpnext_drive_integrations.custom_hr import presence_rules
+    user = require_app()
+    if not presence.signed_decisions_on():
+        refuse('signature_needed')
+    presence.require_signed_decision(presence_rules.APPROVE)
+    return user
+
+
+def signed_owner():
+    from erpnext_drive_integrations.custom_hr import access
+    user = signed()
+    if not access.is_owner(user):
+        refuse('owner_only')
+    return user
+
+
+# ---------- telling people ----------
+
+def record(text, reason=''):
+    from erpnext_drive_integrations.custom_hr import admin_phone
+    admin_phone.record(frappe.session.user, f'{RECORD}: {text}', reason)
+
+
+def tell(people, code, link=None, **values):
+    """A notice in the ERP (the phone shows it) and by mail to each of these users. It never stops what it tells of.
+    Answers how many were told."""
+    title, told = rules.text(code, **values), 0
+    for user in sorted({str(u) for u in people if u and u not in SERVER}):
+        try:
+            if not frappe.db.get_value('User', user, 'enabled'):
+                continue
+            frappe.get_doc({'doctype': 'Notification Log', 'subject': title, 'email_content': title, 'for_user': user,
+                            'type': 'Alert'}).insert(ignore_permissions=True)
+            told += 1
+            frappe.sendmail(recipients=[user], subject=title, message=title, delayed=True)
+        except _busy():
+            raise
+        except Exception:  # noqa: BLE001
+            frappe.log_error(title='A notice about the owner or an administrator was not sent')
+    return told
+
+
+def _busy():
+    from erpnext_drive_integrations.custom_hr import request_log
+    return request_log._busy()
+
+
+def tampering(what):
+    """The record or the administrators' list was changed around the system: one critical alert, repeated by the inbox."""
+    try:
+        from erpnext_drive_integrations.custom_hr import app_settings
+        app_settings.alert('owner-record-changed-around', rules.text('notice_tampering'), what, severity='critical')
+    except Exception:  # noqa: BLE001
+        frappe.log_error(title='The owner record was changed around the system')
+
+
+# ---------- becoming the owner ----------
+
+def _person(user):
+    """The stored name of an enabled desk user; refused otherwise."""
+    sent = str(user or '').strip()
+    found = sent and frappe.db.get_value('User', {'name': sent}, 'name')
+    if not found or found in SERVER:
+        refuse('not_found', frappe.DoesNotExistError)
+    if not frappe.db.get_value('User', found, 'enabled') or \
+            frappe.db.get_value('User', found, 'user_type') != 'System User':
+        refuse('person_inactive', frappe.ValidationError)
+    return found
+
+
+def _named(state):
+    """The person named to be the owner, while it still counts."""
+    found = state['next']
+    if found and when(found['at']) + datetime.timedelta(days=rules.NAMED_DAYS) < now():
+        return None
+    return found
+
+
+def name_owner(user):
+    """An administrator names the owner, once, while there is none. The person confirms on their own phone."""
+    from erpnext_drive_integrations.custom_hr import administrators, presence
+    presence.guard('approve')
+    actor = administrators.require_admin()
+    with change() as state:
+        if state['owner'] or _config():
+            refuse('owner_exists')
+        if _named(state):
+            refuse('owner_named_already', frappe.ValidationError)
+        person = _person(user)
+        state['next'] = {'user': person, 'by': actor, 'at': now().isoformat()}
+    record(f'{person} named as the owner')
+    tell([person] + administrators.active(state, but=actor), 'notice_owner_named')
+    return {'code': 'done', 'user': person}
+
+
+def withdraw_name():
+    """The naming is taken back: by any administrator while there is no owner, by the owner when passing on, or by the
+    person named."""
+    from erpnext_drive_integrations.custom_hr import access, administrators
+    user = signed()
+    with change() as state:
+        if not _named(state):
+            refuse('not_named', frappe.ValidationError)
+        allowed = state['next']['user'] == user or (
+            access.is_owner(user) if state['owner'] else administrators.is_admin(user, state))
+        if not allowed:
+            refuse('not_allowed')
+        person, state['next'] = state['next']['user'], None
+    record(f'the naming of {person} was taken back')
+    return {'code': 'done'}
+
+
+def pass_on(user):
+    """The owner names the next owner. Nothing changes until that person has confirmed on their own phone."""
+    actor = signed_owner()
+    with change() as state:
+        if not state['owner']:
+            refuse('no_owner')     # an owner of the site config confirms first (`confirm`), then there is a record
+        person = _person(user)
+        if person == actor:
+            refuse('own_request', frappe.ValidationError)
+        if person in state['paused']:
+            refuse('admin_paused')
+        state['next'] = {'user': person, 'by': actor, 'at': now().isoformat()}
+    record(f'{person} named as the next owner')
+    tell([person], 'notice_owner_named')
+    return {'code': 'done', 'user': person}
+
+
+def names_of(user):
+    """What a master password must not hold: the person's and the company's names."""
+    row = frappe.db.get_value('User', user, ['full_name', 'first_name', 'last_name', 'username'], as_dict=True) or {}
+    found = [row.get(key) for key in ('full_name', 'first_name', 'last_name', 'username')] + [user.split('@')[0]]
+    found.append(frappe.db.get_value('Employee', {'user_id': user}, 'employee_name'))
+    found += frappe.get_all('Company', pluck='name') or []
+    return [str(n) for n in found if n]
+
+
+def new_password(user, master_password):
+    if not master_password:
+        refuse('password_needed', frappe.ValidationError)
+    problem = rules.password_problem(master_password, names_of(user))
+    if problem:
+        refuse(problem, frappe.ValidationError)
+    return rules.password_hash(master_password)
+
+
+def confirm(master_password):
+    """The person named (or the owner of the site config) becomes the owner: in the app on their own key phone, signed
+    by its key, with a master password. Bound to the subject of this verified sign-in, never to what was typed."""
+    from erpnext_drive_integrations.custom_hr import access, administrators, owner_recovery
+    from erpnext_drive_integrations.portal import sso
+    user = signed()
+    sub = sso.session_subject()
+    if not sub:
+        refuse('phone_not_confirmed')
+    kept = new_password(user, master_password)   # slow: before the lock
+    with change() as state:
+        named = _named(state)
+        before = state['owner']
+        if before and before['user'] == user:
+            refuse('owner_exists', frappe.ValidationError)
+        by_config = not before and access.is_owner(user)
+        if not by_config and not (named and named['user'] == user):
+            refuse('not_named')
+        if by_config and len({str(e['user']).casefold() for e in _config()}) > 1:
+            refuse('several_owners')   # the server names one of them first; the record holds one owner
+        if not before and _config() and not by_config:
+            refuse('owner_exists')
+        if user in state['paused']:
+            refuse('admin_paused')
+        owner_recovery.cancel(state)
+        state.update(owner={'user': user, 'sub': sub, 'employee': None, 'since': now().isoformat()}, next=None,
+                     private={'password': kept})
+        owner_recovery.keep_face(state)
+        admins = administrators.active(state, but=user)
+    record(f'{user} is the owner' + (f', after {before["user"]}' if before else ''))
+    tell(admins, 'notice_owner_changed')
+    if before:
+        tell([before['user']], 'notice_owner_was')
+    return dict({'code': 'done'}, **view())
+
+
+def view():
+    """What the phone shows its own person: whether they are the owner, were named, and what is still to be set up. The
+    master password and the recovery email are told to the owner alone."""
+    from erpnext_drive_integrations.custom_hr import access, administrators, owner_recovery
+    user, state = frappe.session.user, current()
+    owner_now = access.is_owner(user)
+    named = _named(state) if state else None
+    answer = {'owner': owner_now, 'administrator': administrators.is_admin(user), 'has_owner': bool(users()),
+              'owner_name': full_name(users()[0]) if users() else None,
+              'named': bool(named and named['user'] == user)}
+    if named and (owner_now or not users()) and (owner_now or answer['administrator']):
+        answer['named_user'], answer['named_name'] = named['user'], full_name(named['user'])
+    if owner_now:
+        private = state['private'] if state and state['owner'] else {}
+        answer.update(to_confirm=not (state and state['owner']), master_password=bool(private.get('password')),
+                      recovery_mail=private.get('mail'), face_ready=owner_recovery.face_ready(state))
+    return answer
+
+
+def full_name(user):
+    return frappe.db.get_value('User', user, 'full_name') or user
+
+
+# ---------- the server's last resort ----------
+
+def take_from_server():
+    """The last way back (bench only): forget the record's owner, so the site config entry `custom_hr_owners` counts
+    again. The administrators and pauses stay. Written in the Activity Log; the administrators and both owners hear."""
+    if not console():
+        refuse('server_only')
+    if not _config():
+        raise RuntimeError('Name the owner in the site config first (custom_hr_owners).')
+    from erpnext_drive_integrations.custom_hr import administrators
+    with change() as state:
+        before = state['owner']
+        state.update(owner=None, private={}, next=None, recovery=None)
+        admins = administrators.active(state)
+    record('taken back on the server' + (f', from {before["user"]}' if before else ''))
+    tell(admins + users() + ([before['user']] if before else []), 'notice_owner_changed')
+    frappe.db.commit()
+    return users()
+
+
+def accept_on_server():
+    """Bench only: after a repair made on the server (a restored database, roles changed by SQL), take the
+    administrators as they are now. A record that cannot be read starts afresh, on the site config's owner."""
+    if not console():
+        refuse('server_only')
+    from erpnext_drive_integrations.custom_hr import administrators
+    found = administrators.holders()
+    try:
+        with change() as state:
+            state['admins'] = found
+    except Exception:  # noqa: BLE001
+        copy = {'v': 0}
+        with contextlib.suppress(Exception), _registry() as db:
+            row = db.execute('SELECT v FROM owner_record WHERE site=?', (frappe.local.site,)).fetchone()
+            copy = {'v': row['v'] if row else 0}
+        state = dict(json.loads(json.dumps(EMPTY)), v=copy['v'] + 1, admins=found)
+        sealed = seal(state)
+        frappe.db.set_value(DOCTYPE, ROW, FIELD, sealed)
+        _keep_mirror(state, sealed)
+        forget()
+    record('administrators taken over as they are on the server')
+    frappe.db.commit()
+    return found

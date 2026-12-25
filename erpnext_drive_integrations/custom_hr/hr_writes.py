@@ -334,14 +334,10 @@ def own(employee, user):
 
 
 def owners_record(employee):
-    """Q10: the employee is one of the owners named in the site config `custom_hr_owners` (any of their accounts, by
+    """Q10: the employee is the owner (P398, ownership.py; any of their accounts, by
     `work_from_home.same_human`)."""
-    from erpnext_drive_integrations.custom_hr import work_from_home
-    from erpnext_drive_integrations.custom_hr.access import OWNERS_KEY
-    owners = frappe.conf.get(OWNERS_KEY) or []
-    return bool(employee) and any(isinstance(entry, dict) and entry.get('user')
-                                  and work_from_home.same_human(entry['user'], employee)
-                                  for entry in (owners if isinstance(owners, (list, tuple)) else ()))
+    from erpnext_drive_integrations.custom_hr import ownership, work_from_home
+    return bool(employee) and any(work_from_home.same_human(user, employee) for user in ownership.users())
 
 
 def not_own(employee, user):

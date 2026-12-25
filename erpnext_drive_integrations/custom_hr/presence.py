@@ -1210,7 +1210,11 @@ def decide_incident(name, decision, reason, version=None):
     if doc.state not in sources:
         refuse(_('This incident is already decided.'), 'decided', frappe.ValidationError)
     guard(rules.APPROVE, INCIDENT, name)
-    from erpnext_drive_integrations.custom_hr import signin_service
+    from erpnext_drive_integrations.custom_hr import administrators, ownership, signin_service
+    if decision == 'Suspend' and ownership.is_owner_account(doc.user):
+        ownership.refuse('owner_only')      # P398: nobody suspends the owner
+    if decision == 'Lift' and administrators.paused(doc.user):
+        ownership.refuse('admin_paused')    # P398: only the owner lifts an administrator's pause
     result = None
     try:
         if decision == 'Suspend':
