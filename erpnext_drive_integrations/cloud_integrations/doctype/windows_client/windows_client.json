@@ -1,0 +1,114 @@
+{
+  "doctype": "DocType",
+  "name": "Windows Client",
+  "module": "Cloud Integrations",
+  "custom": 0,
+  "autoname": "field:machine_key",
+  "in_create": 1,
+  "sort_field": "approved_on",
+  "sort_order": "DESC",
+  "title_field": "node_name",
+  "search_fields": "node_name,person",
+  "description": "P198: an approved Windows client whose approval its person renews by using it. Delete a row to end that: the next approval is the administrator's. Written only by the approval and the renewal.",
+  "field_order": [
+    "machine_key",
+    "node_name",
+    "node_id",
+    "person",
+    "until",
+    "approved_by",
+    "approved_on",
+    "renewed_on",
+    "asked_on",
+    "renew_key"
+  ],
+  "fields": [
+    {
+      "fieldname": "machine_key",
+      "fieldtype": "Data",
+      "label": "Machine key",
+      "read_only": 1,
+      "reqd": 1,
+      "unique": 1,
+      "length": 32
+    },
+    {
+      "fieldname": "node_name",
+      "fieldtype": "Data",
+      "label": "Windows client",
+      "read_only": 1,
+      "reqd": 1,
+      "in_list_view": 1,
+      "in_standard_filter": 1,
+      "length": 80
+    },
+    {
+      "fieldname": "node_id",
+      "fieldtype": "Data",
+      "label": "Device",
+      "read_only": 1,
+      "in_list_view": 1,
+      "length": 12
+    },
+    {
+      "fieldname": "person",
+      "fieldtype": "Link",
+      "label": "Person",
+      "read_only": 1,
+      "options": "User",
+      "in_list_view": 1,
+      "in_standard_filter": 1
+    },
+    {
+      "fieldname": "until",
+      "fieldtype": "Date",
+      "label": "Until",
+      "read_only": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "approved_by",
+      "fieldtype": "Data",
+      "label": "Approved by",
+      "read_only": 1,
+      "length": 140
+    },
+    {
+      "fieldname": "approved_on",
+      "fieldtype": "Datetime",
+      "label": "Approved on",
+      "read_only": 1
+    },
+    {
+      "fieldname": "renewed_on",
+      "fieldtype": "Datetime",
+      "label": "Renewed on",
+      "read_only": 1
+    },
+    {
+      "fieldname": "asked_on",
+      "fieldtype": "Datetime",
+      "label": "Last asked on",
+      "read_only": 1,
+      "hidden": 1
+    },
+    {
+      "fieldname": "renew_key",
+      "fieldtype": "Data",
+      "label": "Signing key",
+      "read_only": 1,
+      "reqd": 1,
+      "hidden": 1,
+      "length": 64
+    }
+  ],
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1,
+      "delete": 1,
+      "report": 1
+    }
+  ],
+  "track_changes": 1
+}

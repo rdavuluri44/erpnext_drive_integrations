@@ -634,6 +634,23 @@ def computer_session_live(key, user):
     return bool(record and "device" in record.keys() and record["device"] in COMPUTER_DEVICES and not revoked(record))
 
 
+def signed_in_by_phone():
+    """P198: whether the sign-in service itself says that this request's live computer sign-in was made with the phone: its
+    device mark `qr`, or `hybrid` (WebAuthn's cross-device sign-in) among the verified ID token's `amr`. False when it
+    says neither: a passkey sign-in without them may have been made with a key on the computer."""
+    if not computer_session():
+        return False
+    record = current_record()
+    if record["device"] == "qr":
+        return True
+    from erpnext_drive_integrations.phone_app import signup_rules
+    try:
+        amr = json.loads(record["amr"] or "[]") if "amr" in record.keys() else []
+    except ValueError:
+        amr = []
+    return signup_rules.signin_way(amr) == signup_rules.SIGNIN_HYBRID
+
+
 TOUCH_EVERY = 60  # seconds: a session's last use is written at most once a minute
 
 
@@ -914,7 +931,7 @@ def after_request(response, request):
         response.headers["Clear-Site-Data"] = '"cache", "storage"'
     if enabled() and response.content_type and "text/html" in response.content_type and not response.direct_passthrough:
         html = response.get_data(as_text=True)
-        script = '<script defer src="/assets/erpnext_drive_integrations/session.js?v=20261224-p198wc"></script>'
+        script = '<script defer src="/assets/erpnext_drive_integrations/session.js?v=20261225-p198wc"></script>'
         if "</head>" in html and "/assets/erpnext_drive_integrations/session.js" not in html:
             html = html.replace("</head>", script + "</head>", 1)
         # P172: the sign-in page of a computer signed out by a newer sign-in elsewhere shows the agreed line.
