@@ -16,6 +16,7 @@
     "node_id",
     "person",
     "until",
+    "period_days",
     "approved_by",
     "approved_on",
     "renewed_on",
@@ -65,6 +66,13 @@
       "label": "Until",
       "read_only": 1,
       "in_list_view": 1
+    },
+    {
+      "fieldname": "period_days",
+      "fieldtype": "Int",
+      "label": "Days of one approval",
+      "read_only": 1,
+      "hidden": 1
     },
     {
       "fieldname": "approved_by",

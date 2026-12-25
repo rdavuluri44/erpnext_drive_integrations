@@ -115,6 +115,22 @@ class ErpCalls(unittest.TestCase):
         self.assertEqual(json.loads(row['content'])['device'], 'FRONT-DESK')
         self.assertEqual(self.listed(module), [])
 
+    def test_the_lock_covers_the_whole_approval(self):
+        module = self.load()
+        db, steps = self.frappe.db, []
+        sql, commit = db.sql, db.commit
+        db.sql = lambda query, values=None: (steps.append(query.split('(')[0].split()[-1]), sql(query, values))[1]
+        db.commit = lambda: (steps.append('commit'), commit())[1]
+        from erpnext_drive_integrations.private_network import client_renewal
+        self.addCleanup(mock.patch.stopall)
+        mock.patch.object(client_renewal, 'remember', lambda *_: steps.append('kept')).start()
+        self.service_answer = {'node_id': '31', 'name': NAME, 'until': '2027-01-12'}
+        self.announce(module)
+        found = self.listed(module)[0]
+        steps.clear()
+        module.approve(found['id'], thin.CODE[-6:])
+        self.assertEqual(steps[:5], ['GET_LOCK', 'commit', 'kept', 'commit', 'RELEASE_LOCK'])
+
     def test_its_signing_key_is_kept_with_the_approval_only(self):
         from erpnext_drive_integrations.private_network import thinclient_approval as fresh
         self.assertTrue(fresh.is_desktop(NAME))
