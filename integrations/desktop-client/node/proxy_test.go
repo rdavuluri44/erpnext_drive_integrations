@@ -25,9 +25,12 @@ type pretend struct {
 	mu     sync.Mutex
 	dialed []string
 	seen   http.Header
+	door   *door
 }
 
-func newPretend(t *testing.T, dial dialFunc) *pretend {
+func newPretend(t *testing.T, dial dialFunc) *pretend { return newPretendWith(t, dial, proxyPlaces) }
+
+func newPretendWith(t *testing.T, dial dialFunc, places int) *pretend {
 	t.Helper()
 	p := &pretend{}
 	if dial == nil {
@@ -60,7 +63,8 @@ func newPretend(t *testing.T, dial dialFunc) *pretend {
 	}
 	p.addr = ln.Addr().String()
 	srv := newProxy(testPassword, hosts, dial)
-	go srv.Serve(ln)
+	p.door = newDoor(ln, places, 0)
+	go srv.Serve(p.door)
 	t.Cleanup(func() { srv.Close() })
 	return p
 }

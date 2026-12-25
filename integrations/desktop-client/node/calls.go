@@ -55,9 +55,6 @@ func (l callLimits) inRange() callLimits {
 	}
 }
 
-// callWaiting: connections at once that have not given the password yet.
-const callWaiting = 16
-
 // parseCallServer reads call_server: an address of the private network and a port.
 func parseCallServer(s string) (netip.AddrPort, error) {
 	to, err := netip.ParseAddrPort(s)
@@ -85,7 +82,7 @@ type callRelay struct {
 func newCallRelay(ln net.Listener, password string, to netip.AddrPort, set callLimits, open func() (net.PacketConn, error)) (*callRelay, error) {
 	set = set.inRange()
 	bytes := set.Mbit * 1e6 / 8
-	r := &callRelay{Listener: ln, to: to, open: open, set: set, conns: map[string]*callConn{},
+	r := &callRelay{Listener: newDoor(ln, doorPlaces, doorPlaces+set.Allocations), to: to, open: open, set: set, conns: map[string]*callConn{},
 		in: rate.NewLimiter(rate.Limit(bytes), bytes/4), out: rate.NewLimiter(rate.Limit(bytes), bytes/4)}
 	key := turn.GenerateAuthKey(callUser, callRealm, password)
 	silent := logging.NewDefaultLoggerFactory()
@@ -137,49 +134,40 @@ func (r *callRelay) close() {
 // ---------- the browser's side ----------
 
 type callConn struct {
-	net.Conn
+	*visitor
 	r        *callRelay
-	began    time.Time
-	signed   bool // the password was right
 	wrong    int
 	channels int
 }
 
 func (r *callRelay) Accept() (net.Conn, error) {
 	for {
-		c, err := r.Listener.Accept()
+		c, err := r.Listener.Accept() // the door's
 		if err != nil {
 			return nil, err
 		}
+		mine := &callConn{visitor: c.(*visitor), r: r}
 		r.mu.Lock()
-		waiting := 0
-		for _, x := range r.conns {
-			if !x.signed {
-				waiting++
-			}
+		closed := r.closed
+		if !closed {
+			r.conns[c.RemoteAddr().String()] = mine
 		}
-		if r.closed || waiting >= callWaiting || len(r.conns) >= callWaiting+r.set.Allocations {
-			r.mu.Unlock()
-			c.Close()
-			continue
-		}
-		mine := &callConn{Conn: c, r: r, began: time.Now()}
-		r.conns[c.RemoteAddr().String()] = mine
 		r.mu.Unlock()
-		return mine, nil
+		if !closed {
+			return mine, nil
+		}
+		c.Close()
 	}
 }
 
 func (c *callConn) Read(b []byte) (int, error) {
-	c.r.mu.Lock()
 	until := c.began.Add(c.r.set.SignIn)
-	if c.signed {
+	if c.isIn() {
 		until = c.began.Add(c.r.set.Longest)
 		if idle := time.Now().Add(c.r.set.Idle); idle.Before(until) {
 			until = idle
 		}
 	}
-	c.r.mu.Unlock()
 	c.SetReadDeadline(until)
 	return c.Conn.Read(b)
 }
@@ -201,7 +189,7 @@ func (c *callConn) Close() error {
 		delete(c.r.conns, key)
 	}
 	c.r.mu.Unlock()
-	return c.Conn.Close()
+	return c.visitor.Close()
 }
 
 // passwordGiven: guessing is limited on each connection, not for the whole PC. A program that guesses must not be able
@@ -214,7 +202,7 @@ func (r *callRelay) passwordGiven(from net.Addr, good bool) {
 		return
 	}
 	if good {
-		c.signed = true
+		c.letIn()
 		return
 	}
 	if c.wrong++; c.wrong >= r.set.WrongTries {

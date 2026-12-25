@@ -246,7 +246,11 @@ The call relay (`calls.go`, `callDefaults`; the ranges are checked in the code, 
 | Time to give the password | 10 seconds | 2 to 30 |
 | Wrong passwords on one connection | 3 | 1 to 10 |
 
-At most 16 connections without the password wait at once (fixed).
+The three doors on 127.0.0.1 (`door.go`; fixed): connections that have not shown the password or the token have 64 places at the call
+relay, 64 at the helper and 1024 at the proxy. One more takes the place of the oldest of them, once that has had half a second;
+never of one that has shown the secret. So holding connections shuts nobody out. What remains: any program on the PC, also
+another Windows user's, that keeps very many connections coming can delay a **new** connection of the browser, or keep it out while
+it goes on. What is under way is not closed by it.
 
 ## Licences
 

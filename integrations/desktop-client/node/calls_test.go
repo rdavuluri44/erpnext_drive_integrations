@@ -22,9 +22,9 @@ const testCallPassword = "call-password-0123456789abcdef-0123456789"
 // callAs signs in to the relay and asks for a port, as a browser does at the start of a call.
 func callAs(t *testing.T, at, user, password string) (net.PacketConn, net.Conn, error) {
 	t.Helper()
-	conn, err := net.Dial("tcp", at)
+	conn, err := knock(at)
 	if err != nil {
-		t.Fatal(err)
+		return nil, nil, err
 	}
 	t.Cleanup(func() { conn.Close() })
 	silent := logging.NewDefaultLoggerFactory()
@@ -237,6 +237,37 @@ func TestCallLimits(t *testing.T) {
 	if conn, err := net.Dial("tcp", x.at); err == nil {
 		conn.Close()
 		t.Error("the port still answers")
+	}
+}
+
+// From the security review of 25 December 2026: another Windows user on the PC, without the password, held every place for
+// a new connection, and no call came through.
+func TestHeldPlacesDoNotStopCalls(t *testing.T) {
+	x := startCalls(t, callDefaults)
+	running, _, err := callAs(t, x.at, callUser, testCallPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fresh := func() bool {
+		pc, conn, err := callAs(t, x.at, callUser, testCallPassword)
+		if conn != nil {
+			defer conn.Close()
+		}
+		if err != nil {
+			t.Log(err)
+		}
+		return err == nil && answers(pc, x.to)
+	}
+	holdPlaces(t, x.at, doorPlaces+40)
+	if n := ofSix(fresh); n != 0 {
+		t.Errorf("%d of 6 calls refused while every place is held", n)
+	}
+	if onGitHub() { // the worst case, not on a computer in use. No promise, a number.
+		holdPlaces(t, x.at, 1000)
+		t.Log("calls refused while 1104 connections come back at once:", ofSix(fresh), "of 6")
+	}
+	if !answers(running, x.to) {
+		t.Error("a call under way was closed")
 	}
 }
 
