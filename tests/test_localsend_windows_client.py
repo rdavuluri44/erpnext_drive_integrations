@@ -251,18 +251,39 @@ class WindowsClient(one.Rule):
         self.assertEqual(self.vouched(at=60, statement='', peer_verified=True, peer_full_name='Priya'), ('', 0),
                          'the PC\'s own word counts for nothing')
 
-    def test_sign_in_by_phone_is_only_what_the_sign_in_service_says(self):
-        self.on('', None)
-        self.assertFalse(sso.signed_in_by_phone(), 'a passkey: with the phone or a key on the PC, it does not say')
-        self.on('', 'qr')
-        self.assertTrue(sso.signed_in_by_phone())
-        self.on('', 'phone')
-        self.assertFalse(sso.signed_in_by_phone(), 'the phone itself is no computer sign-in')
-        for amr, by_phone in (('["webauthn"]', False), ('["hybrid"]', True), ('broken', False), (None, False)):
-            self.on('', None)
-            with sso.registry() as db:
-                db.execute('UPDATE sessions SET amr=?', (amr,))
-            self.assertEqual(sso.signed_in_by_phone(), by_phone, amr)
+    def test_a_passkey_sign_in_is_what_the_signed_token_says(self):
+        """From a real signed ID token, through sso's own check of it, into the registry, and out again."""
+        import json
+        import time
+        import jwt
+        from cryptography.hazmat.primitives.asymmetric import rsa
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+        def signed_in(amr, device=None):
+            now = int(time.time())
+            claims = {'iss': 'https://sso.example.com/', 'aud': 'erp', 'iat': now, 'exp': now + 60, 'sub': 's', 'sid': 'o'}
+            claims.update({} if amr is None else {'amr': amr})
+            claims.update({'unformat_device': device} if device else {})
+            token = jwt.encode(claims, key, algorithm='RS256')
+            client = types.SimpleNamespace(get_signing_key_from_jwt=lambda _: types.SimpleNamespace(key=key.public_key()))
+            with one.mock.patch.object(sso, 'issuer', lambda: claims['iss']), \
+                    one.mock.patch.object(sso, 'get_oauth_keys', lambda _: {'client_id': 'erp'}), \
+                    one.mock.patch.object(sso.jwt, 'PyJWKClient', lambda *a, **k: client):
+                read = sso.decode_token(token)
+            fake.session = one.gates.Bag(user=PM, sid='s%d' % len(self.set_cookies))
+            fake.flags.cloud_oidc_claims = read
+            fake.local.request = fake.request = types.SimpleNamespace(path='/x', method='GET', headers={}, cookies=one.Cookies())
+            sso.on_session_creation(types.SimpleNamespace(user=PM))
+            fake.flags.cloud_oidc_claims = None
+            self.assertEqual(sso.current_record()['amr'], json.dumps(amr) if isinstance(amr, list) and amr else None,
+                             'the token\'s own words, nothing when it has none')
+            return sso.signed_in_by_passkey()
+        for amr in (['user'], ['user', 'mfa'], ['webauthn'], ['hybrid']):
+            self.assertTrue(signed_in(amr), amr)
+        for amr in (None, [], ['pwd'], ['otp'], ['mfa'], ['pwd', 'mfa'], ['user', 'pwd'], ['user', 'otp'], ['sc'], ['x'], 'user'):
+            self.assertFalse(signed_in(amr), amr)
+        self.assertFalse(signed_in(None, 'qr'))
+        self.assertFalse(signed_in(['user'], 'phone'), 'the phone app is no computer')
 
 
 if __name__ == '__main__':

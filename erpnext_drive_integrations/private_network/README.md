@@ -71,23 +71,27 @@ Development is assisted by AI agents (Claude Code).
   days run out it waits again and is approved again, as a thin client without a TPM proof; `/renew` stays the thin
   clients'. The PC's name is in the approval's Activity Log row; the control server does not know it, so an approved
   row shows the node's name only.
-- `client_renewal.py` (P198; contract, section 8): **a Windows client's approval goes on while its person signs in there by
-  phone.** `announce` also takes `renew_key`, the public half of the client's signing key (Ed25519, 64 hex digits); it is kept
+- `client_renewal.py` (P198; contract, section 8): **a Windows client's approval goes on while its person signs in there with
+  a passkey.** `announce` also takes `renew_key`, the public half of the client's signing key (Ed25519, 64 hex digits); it is kept
   only when every message of that request carried the same one. The administrator's approval stores it in the DocType
-  `Windows Client` (machine key, name, device, until, person). The first person who then proves the device in a sign-in by
-  phone is its person; only that person renews it, at most once in 24 hours.
+  `Windows Client` (machine key, name, device, until, person). The first person who then proves the device in a passkey
+  sign-in is its person; only that person renews it, at most once in 24 hours.
   - `client_renewal.challenge` POST: `{ok, challenge}` (random, for this sign-in, once, 2 minutes; at most 20 an hour).
     `client_renewal.renew` POST `challenge`, `machine_key`, `name`, `signature` (over `wc-renew-v1`, this site's
     `host_name` as an origin, the challenge, the machine key and the name, joined by newlines): `{ok}`. Otherwise
-    `{ok: false, code}`: `not_signed_in` (also an account switched off), `not_by_phone`, `not_available`, `too_many`,
+    `{ok: false, code}`: `not_signed_in` (also an account switched off), `not_by_passkey`, `not_available`, `too_many`,
     `bad_challenge`, `busy`, `not_known`, `bad_proof`, `other_person`, or the approval service's code. The Desk shows none.
   - The service's `/renew-desktopclient` moves the expiry on. After `unknown_node`, `not_a_desktop_client` and `node_expired` the
     record goes: the next approval is the administrator's. Remove and Expire on the Devices page delete the record first,
     under the approval's lock.
   - An Activity Log row "Windows client renewal: ..." for each change: `its person`, `renewed`, `approved again`, `ended by
     the administrator`, the service's end codes, and `bad proof` (failed).
-  - "By phone" is only what the sign-in service says (`portal.sso.signed_in_by_phone`: the device mark `qr`, or `hybrid` in
-    `amr`). **Today it says neither for a passkey sign-in on a computer, so nothing is renewed yet.**
+  - "With a passkey" is what the verified ID token's `amr` says, kept at the sign-in (`portal.sso.signed_in_by_passkey`).
+    **Which passkeys count (phone keys only, or others too) is the sign-in service's rule, not this module's.** authentik
+    says `user` only when the passkey itself named the person. After a typed user name it says `mfa`, as for a code: that
+    renews nothing. Neither does a password, a code, a recovery sign-in or no `amr`.
+  - **Two people on one Windows account:** the second gets `other_person`; nothing is renewed and the first stays its person,
+    also when the first has left. Remove, or a new approval, clears it.
   - `tests/test_windows_client_renewal.py`. No setting.
 - `../www/thinclient-approvals.html`, `../www/thinclient_approvals.py`, `../public/private_network/waiting.js`: the
   page "Thin clients waiting" (`/thinclient-approvals`), still reachable; in the Desk it is the section Thin clients of

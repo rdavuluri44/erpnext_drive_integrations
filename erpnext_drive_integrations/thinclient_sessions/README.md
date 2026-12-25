@@ -227,7 +227,10 @@ A statement is 256 random bits; the ERP keeps only its SHA-256 (the Redis cache)
 the time, for 2 hours: 10 minutes for the check, the rest for reports that arrive late. Used from another device it fails on
 the address, which the receiver takes from the private network. When an address passes to another PC, a statement of the PC
 before is good there for what is left of its 10 minutes, and only if that sign-in still stands. What is left: whoever
-received someone's statement can, in their own report, name a transfer with that person in those minutes. All fixed in code.
+received someone's statement can, in their own report, name a transfer with that person that never happened, with its time in
+the statement's 10 minutes (2 more either way) and within 2 hours. It is recorded under the reporter's own name and device,
+with the other person marked ✓. The other person's own report of the same file (same SHA-256) is then missing: compare the two
+before relying on such a line. All fixed in code.
 
 ## The web sites list (P374)
 

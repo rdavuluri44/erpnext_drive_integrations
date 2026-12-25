@@ -1,5 +1,5 @@
 """The renewal of a Windows client's approval, the ERP's side (P198; integrations/desktop-client/CONTRACT.md, section 8):
-an approval lasts the approval service's days; while its person signs in there by phone, it is renewed without an
+an approval lasts the approval service's days; while its person signs in there with a passkey, it is renewed without an
 administrator.
 
 What proves the device: a signing key (Ed25519) the client's node made. Its public half comes with every waiting message
@@ -7,14 +7,14 @@ and is kept here only when an administrator approved that very request (`remembe
 challenge, given to one person's one sign-in, used once, good for two minutes, together with this site's own address.
 The private address of a request proves nothing here: it depends on the proxies, and it can pass to another device.
 
-Whose client it is: the administrator approves a device, not a person, so the first person who signs in by phone on it
-after an approval and passes the proof is its person. Another person works there as before and renews nothing. A new
-approval starts over.
+Whose client it is: the administrator approves a device, not a person, so the first person who signs in with a passkey
+on it after an approval and passes the proof is its person. Another person on the same Windows account works there as
+before, renews nothing (`other_person`) and changes nothing. A new approval starts over.
 
 Never by itself: a client the administrator removed or ended (`ended`: its record goes first, under the approval's own
 lock, because the control server would bring an ended device back when its date is moved on), one that ran out, and one
-whose person's account is switched off. "By phone" is what the sign-in service says of the sign-in
-(`sso.signed_in_by_phone`); when it does not say, nothing is renewed.
+whose person's account is switched off. "With a passkey" is what the verified ID token says of the sign-in
+(`sso.signed_in_by_passkey`); which passkeys count is the sign-in service's rule. When it does not say, nothing is renewed.
 
 Every change is an Activity Log row. Written with AI assistance (Claude).
 """
@@ -137,14 +137,14 @@ def _within():
 
 
 def _who():
-    """(this request's computer sign-in, why not): a live one, made by phone, of a person whose account is on."""
+    """(this request's computer sign-in, why not): a live one, made with a passkey, of a person whose account is on."""
     from erpnext_drive_integrations.portal import sso
     user = frappe.session.user
     key = sso.computer_session() if user and user != 'Guest' else None
     if not key or not frappe.db.get_value('User', user, 'enabled'):
         return None, 'not_signed_in'
-    if not sso.signed_in_by_phone():
-        return None, 'not_by_phone'
+    if not sso.signed_in_by_passkey():
+        return None, 'not_by_passkey'
     return key, None
 
 

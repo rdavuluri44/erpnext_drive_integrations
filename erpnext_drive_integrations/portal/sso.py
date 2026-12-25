@@ -634,21 +634,21 @@ def computer_session_live(key, user):
     return bool(record and "device" in record.keys() and record["device"] in COMPUTER_DEVICES and not revoked(record))
 
 
-def signed_in_by_phone():
-    """P198: whether the sign-in service itself says that this request's live computer sign-in was made with the phone: its
-    device mark `qr`, or `hybrid` (WebAuthn's cross-device sign-in) among the verified ID token's `amr`. False when it
-    says neither: a passkey sign-in without them may have been made with a key on the computer."""
+def signed_in_by_passkey():
+    """P198: whether this request's live computer sign-in was made with a passkey, by the `amr` of its verified ID token
+    (kept at the sign-in). Which passkeys count is the sign-in service's rule, not checked here. A password, a code, a
+    recovery sign-in, `mfa` alone (which the service also says for a code) and no `amr` are no passkey."""
     if not computer_session():
         return False
     record = current_record()
-    if record["device"] == "qr":
-        return True
     from erpnext_drive_integrations.phone_app import signup_rules
     try:
         amr = json.loads(record["amr"] or "[]") if "amr" in record.keys() else []
     except ValueError:
         amr = []
-    return signup_rules.signin_way(amr) == signup_rules.SIGNIN_HYBRID
+    # authentik's own word for a passkey sign-in is `user` (its AMR_WEBAUTHN, 2026.8.7); signin_way does not know it.
+    words = ["webauthn" if word == "user" else word for word in amr] if isinstance(amr, list) else []
+    return signup_rules.signin_way(words) != signup_rules.SIGNIN_UNKNOWN
 
 
 TOUCH_EVERY = 60  # seconds: a session's last use is written at most once a minute

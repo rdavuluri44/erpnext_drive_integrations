@@ -1,9 +1,9 @@
-"""P198: a Windows client's approval renewed by its person's phone sign-in, the ERP's side
+"""P198: a Windows client's approval renewed by its person's passkey sign-in, the ERP's side
 (integrations/desktop-client/CONTRACT.md, section 8).
 
 The real `private_network.client_renewal` and `thinclient_approval` on a fake site; the real signing key (Ed25519). These
 checks fail if a client the administrator removed, one that ran out, a switched-off person, another person, or a sign-in
-that was not by phone renewed anything; if a proof could be used twice, for another sign-in, another client or another
+that was not with a passkey renewed anything; if a proof could be used twice, for another sign-in, another client or another
 site; or if more than one renewal a day were asked for. Written with AI assistance.
 """
 import datetime
@@ -34,7 +34,7 @@ class Site(unittest.TestCase):
     def setUp(self):
         self.now = datetime.datetime(2026, 12, 25, 9, 0)
         self.logs, self.docs, self.steps, self.asked = [], {}, [], []
-        self.enabled, self.by_phone, self.session, self.free = {PM: 1, HR: 1}, True, 'sess-1', True
+        self.enabled, self.by_passkey, self.session, self.free = {PM: 1, HR: 1}, True, 'sess-1', True
         frappe = self.frappe = types.ModuleType('frappe')
         frappe.conf = {'host_name': 'https://ERP.example.com', 'cloud_thinclient_approval': {
             'url': 'http://100.64.0.5:8087', 'token': 'tok_' + 'b' * 44}}
@@ -86,7 +86,7 @@ class Site(unittest.TestCase):
         frappe.utils = utils
         sso = types.ModuleType('erpnext_drive_integrations.portal.sso')
         sso.computer_session = lambda: self.session
-        sso.signed_in_by_phone = lambda: self.by_phone
+        sso.signed_in_by_passkey = lambda: self.by_passkey
         import erpnext_drive_integrations.portal as portal
         import erpnext_drive_integrations.private_network as package
         old = portal.__dict__.get('sso')
@@ -133,7 +133,7 @@ class Site(unittest.TestCase):
 
 
 class Renewal(Site):
-    def test_its_person_by_phone_renews_it(self):
+    def test_its_person_renews_it(self):
         self.approve()
         self.assertEqual(self.renew(), {'ok': True})
         self.assertEqual(self.asked, [('/renew-desktopclient', {'node_id': NODE, 'machine_key': MKEY, 'name': NAME})])
@@ -155,9 +155,9 @@ class Renewal(Site):
 
     def test_who_may_not(self):
         self.approve()
-        self.by_phone = False
-        self.assertEqual(self.renew(), {'ok': False, 'code': 'not_by_phone'})
-        self.by_phone, self.enabled[PM] = True, 0
+        self.by_passkey = False
+        self.assertEqual(self.renew(), {'ok': False, 'code': 'not_by_passkey'})
+        self.by_passkey, self.enabled[PM] = True, 0
         self.assertEqual(self.renew()['code'], 'not_signed_in', 'a switched-off person')
         self.enabled[PM], self.session = 1, None
         self.assertEqual(self.renew()['code'], 'not_signed_in')
@@ -168,6 +168,23 @@ class Renewal(Site):
         self.frappe.session.user = HR
         self.assertEqual(self.renew(), {'ok': False, 'code': 'other_person'})
         self.assertEqual((self.asked, self.docs[MKEY].person), ([], PM))
+
+    def test_two_people_on_one_windows_account(self):
+        self.approve()
+        self.renew()
+        before = dict(vars(self.docs[MKEY]))
+        self.frappe.session.user, self.session = HR, 'sess-hr'
+        for days in (0, 2):     # also later, and when the first person has left
+            self.now += datetime.timedelta(days=days)
+            self.enabled[PM] = 0 if days else 1
+            self.assertEqual(self.renew(), {'ok': False, 'code': 'other_person'})
+        self.assertEqual((vars(self.docs[MKEY]), len(self.asked)), (before, 1))
+        with self.m.ended(NODE, NAME):
+            pass
+        self.assertEqual(self.renew()['code'], 'not_known')
+        self.approve()
+        self.assertEqual(self.renew(), {'ok': True})
+        self.assertEqual(self.docs[MKEY].person, HR)
 
     def test_a_person_who_leaves_between_the_question_and_the_proof(self):
         self.approve()

@@ -1135,12 +1135,12 @@ function wcVouch(item,address,again){if(!item||item.verified===true)return item;
 let wcOffers=[];
 function wcFiles(list){const ids=list.map(o=>String((o&&o.id)||'')).filter(Boolean),fresh=ids.some(x=>!wcOffers.includes(x));if(!fresh&&ids.length===wcOffers.length)return;
  if(fresh&&ids.length<=wcOffers.length)wcCall('notify','file',0);wcOffers=ids;wcCall('notify','file',ids.length);}
-/* This PC's approval on the private network goes on while its person signs in here by phone (section 8): the helper signs a
+/* This PC's approval on the private network goes on while its person signs in here with a passkey (section 8): the helper signs a
    challenge of the ERP, and the ERP decides everything. Nothing is shown either way. */
 let wcRenewNext=0;
 async function wcRenew(h){if(Date.now()<wcRenewNext)return;wcRenewNext=Date.now()+3600000;const api='private_network.client_renewal.';
  try{let a=await wcErp(api+'challenge');if(a.ok===true){const p=await wcHelp(h,'/renewal/proof',{challenge:a.challenge});a=await wcErp(api+'renew',{challenge:a.challenge,machine_key:p.machine_key,name:p.name,signature:p.signature});}
-  if(a.ok===true||['not_by_phone','not_known','other_person'].includes(a.code))wcRenewNext=Date.now()+21600000;}catch(_){}}
+  if(a.ok===true||['not_by_passkey','not_known','other_person'].includes(a.code))wcRenewNext=Date.now()+21600000;}catch(_){}}
 /* A number painted on the bar, told as it is read; for tasks only the overdue ones (quiet: none is overdue). */
 function wcCount(key,n,quiet){const kind={approvals:'approval',mail:'mail',chat:'chat',tasks:'task'}[key];if(kind&&Number.isInteger(n)&&n>=0)wcCall('notify',kind,key==='tasks'&&quiet?0:n);}
 if(window.desktopClient&&!ownWindow){
