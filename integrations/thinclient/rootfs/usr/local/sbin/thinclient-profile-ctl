@@ -403,7 +403,8 @@ class Ctl:
         with self.lock:
             next_id = self.next_id
         try:
-            return tcproof.proof(args, self._device or tcproof.node_device(), next_id, self._desk_url())
+            return tcproof.proof(args, self._device or tcproof.node_device(), next_id, self._desk_url(),
+                                 was=self.was())
         except tcproof.Refused as exc:
             raise CtlError(exc.code, exc.message, exc.status) from None
 

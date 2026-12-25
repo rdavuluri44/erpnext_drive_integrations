@@ -9,7 +9,7 @@ thin client is asked and every 20 seconds while a view runs:
 
 `signature` is this start's session key (section 14, made and kept by P394's tcproof; `tcproof.sign_with_session_key`)
 over five lines: `tc-support-v1`, the site, the machine key, the node name and the viewer. A session's proof
-(`tc-session-v1`) is never a question here, nor the other way round. Only the gate signs this, itself, as root (the
+(`tc-session-v2`) is never a question here, nor the other way round. Only the gate signs this, itself, as root (the
 key is root only): the `/session/proof` helper and thinclient-profile-ctl still sign session proofs only, so the
 browser and the page never reach this signature.
 

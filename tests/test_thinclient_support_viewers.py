@@ -453,7 +453,7 @@ class GateWithTheList(unittest.TestCase):
     def test_a_session_signature_is_no_question_here(self):
         """A replay across the two questions: the session proof's lines never verify as a support question."""
         key = Ed25519PrivateKey.from_private_bytes(PRIVATE)
-        session = '\n'.join(('tc-session-v1', SITE, MACHINE_KEY, NAME, VIEWER)).encode()
+        session = '\n'.join(('tc-session-v2', SITE, MACHINE_KEY, NAME, VIEWER)).encode()
 
         class SessionSigner(FakeProof):
             def sign_with_session_key(self, data):

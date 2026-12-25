@@ -5553,14 +5553,17 @@ checked here: the app's side of P364 is not on this branch.) What still protects
 
 The owner, 25 December 2026: "the ERP gives a thin client session only to a TC that proves itself; with a security chip
 (TPM) by the chip's proof, without a chip the approved private-network key counts". **The exchange itself is the
-shared contract, `integrations/desktop-client/CONTRACT.md` section 14** (written with the ERP's side; this section is a
-draft that follows it and describes the thin client's part; where they differ, section 14 counts).
+shared contract, `integrations/desktop-client/CONTRACT.md` section 14** (written with the ERP's side, final at commit
+c8464c0c5; this section follows it and describes the thin client's part; where they differ, section 14 counts).
 
 ### Workflow
 
 - **At each start** the thin client has an Ed25519 session key (`thinclient-tailnet`, `session_key`). With a TPM it is
   new at each start and stays in memory; the start's TPM proof (section 28) carries its public half (`session_key`),
-  and the quote covers it, so the ERP keeps it for this thin client. Without a TPM, and on a desk, it is kept beside the
+  and the quote covers it, so the ERP keeps it for this thin client. The prove call also carries `key_signature`: the
+  session key's own signature over six lines (`tc-start-v1`, the site, the challenge's `id`, the machine key, the name,
+  the session key), which the ERP reads only when the proof fails, so a failed proof ends an earlier approval only with
+  the key holder's word. Without a TPM, and on a desk, it is kept beside the
   node's saved state (root only) and counts once an administrator approves the waiting entry that carried it.
 - **Waiting for an administrator's code** (a new PC, no TPM, a desk, a TPM not approved yet, a proof that failed): every
   waiting message carries the key (`renew_key`), with or without the TPM's six, under the name the thin client joins
@@ -5572,7 +5575,9 @@ draft that follows it and describes the thin client's part; where they differ, s
 - **Each session:** the Desk asks the ERP for a one-time challenge, hands it to the thin client's helper
   (`POST /session/proof` on 127.0.0.1:8768, with the same checks as `/session/begin`), and sends the answer with its
   ticket request. The helper passes it to `thinclient-profile-ctl` (root), which signs only for its own next session
-  id, its own device, Work or Personal. The person sees nothing.
+  id, its own device, Work or Personal, over seven lines: `tc-session-v2`, the site, the challenge, the session id, the
+  device, the profile and its own old name `was` (as `/session/status` gives it, never from the page; empty when there
+  is none, so the text then ends with a line feed). The person sees nothing.
 - **When the ERP asks every session for a proof** (its switch on: `offer` says `"ticket_proof": "on"`) and this start's
   key does not count, the thin client asks for a new code: once per start, only while nobody is signed in on it (the
   new join request cuts its private network), never on a PC that only hosts desks. It gives up its login and joins
@@ -5607,14 +5612,16 @@ draft that follows it and describes the thin client's part; where they differ, s
 
 ### Code
 
-- `rootfs/usr/local/lib/thinclient/tcproof.py`: the signed bytes (`session_text`: `tc-session-v1`, the site, the
-  challenge, the session id, the device, the profile, joined by line feeds), the site (`site`: `https://<host>` in
+- `rootfs/usr/local/lib/thinclient/tcproof.py`: the signed bytes (`session_text`: `tc-session-v2`, the site, the
+  challenge, the session id, the device, the profile, `was`, joined by line feeds; `start_text` and `start_signature`
+  for `key_signature`), the site (`site`: `https://<host>` in
   lower case from the image's own Desk address), the key (`ensure_key`, `public_key`, `sign`), when it counts
   (`accept`, `note_failed`, `refused_by_erp`, `counted`), the helper's checks (`proof`; refusals `bad-request` 400, `not-this-session`
   409, `no-key` 409), signing given bytes with this start's key for another contract section (`sign_with_session_key`,
   root only), the device (`node_device`) and the new code (`needs_new_code`).
 - `tctpm.py`: `session_key` in `challenge`; the quote's bytes end with a zero byte and the key only when the ERP
-  answers `"session_key": true` (`nonce`); `kept` in `prove`'s answer.
+  answers `"session_key": true` (`nonce`); `key_signature` in the prove call whenever `session_key` was sent
+  (`key_signer`); `kept` in `prove`'s answer.
 - `tcwaiting.py`: `renew_key` in every waiting message. `tcsession.py`: `was` and the switch (`proof_switch`, the one
   place that reads it; "on" or "off", missing = off) in `offer`.
 - `thinclient-tailnet`: `session_key`, `approved_with_key`, `cmd_prove`, `cmd_new_code`; the PC's node name before the

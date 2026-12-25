@@ -36,12 +36,18 @@ import tcwaiting  # noqa: E402
 from erpnext_drive_integrations.private_network import tpm_proof as P  # noqa: E402
 
 OPENSSL = shutil.which('openssl')
-# CONTRACT.md section 14, "Test values"
+# CONTRACT.md section 14, "Test values" (final at c8464c0c5)
 RAW = b'\x07' * 32
 SITE, CHALLENGE, SID, DEVICE, PROFILE = 'https://erp.example.com', 'c' * 64, 'a' * 32, 'thinclient-a1b2c3', 'work'
 KEY = 'ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c'
-SIGNATURE = ('37216caa911e5dad006366705792e8fbdbee8f73814d83ebeb69a0728c144cc2'
-             '7403f4dffb373bc66e7c8e43f46eca5720154b8dd2facccc0d0c634956e79600')
+SIGNATURE = ('e48820a02e4a4502da3f3055a935b399db3cd51dcf647cf2120baac9c43a3718'
+             'a5878ee90b0e9f47d7c0d283768eb83e2269ebd808545ba1791b30be126f980a')
+WAS = 'thinclient-0d0d0d'
+SIGNATURE_WAS = ('fb2f6f71c46ef2e60f7b86837c4a413479eab03f66264b579d808ecb94aa79ff'
+                 '752f10508b0a958249d20a73914c46f50fc70242a2df283a65111b89151f3805')
+START_ID = 'd' * 32
+KEY_SIGNATURE = ('88a1b864f41f83a2d8878709fbea77f301848cfc20afbadba482cc8253ddafff'
+                 '9c433dc7798417c566d1e7a1ac570e424f2abe26dae853af230d22c745fcd909')
 QUOTE_DATA = '029b724ec348d3eb51eec214ec02ca7c0e2dee8d30583d32bfca3f7741b8bf1d'
 SECRET, CODE, MKEY = b'\x73' * 32, 'LAzpnEyHxUd6DONgAbCdEfGh', 'ab' * 16
 
@@ -76,9 +82,15 @@ class Bytes(unittest.TestCase):
         for bad in ('', 'http://erp.example.com', 'https://user:pw@erp.example.com', 'erp.example.com', 'https://'):
             self.assertEqual(tcproof.site(bad), '', bad)
 
-    def test_six_lines_none_at_the_end(self):
+    def test_seven_lines_the_last_was(self):
         self.assertEqual(tcproof.session_text(SITE, CHALLENGE, SID, DEVICE, PROFILE),
-                         f'tc-session-v1\n{SITE}\n{CHALLENGE}\n{SID}\n{DEVICE}\n{PROFILE}'.encode())
+                         f'tc-session-v2\n{SITE}\n{CHALLENGE}\n{SID}\n{DEVICE}\n{PROFILE}\n'.encode())
+        self.assertEqual(tcproof.session_text(SITE, CHALLENGE, SID, DEVICE, PROFILE, WAS),
+                         f'tc-session-v2\n{SITE}\n{CHALLENGE}\n{SID}\n{DEVICE}\n{PROFILE}\n{WAS}'.encode())
+
+    def test_the_start_text_six_lines_none_at_the_end(self):
+        self.assertEqual(tcproof.start_text(SITE, START_ID, MKEY, DEVICE, KEY),
+                         f'tc-start-v1\n{SITE}\n{START_ID}\n{MKEY}\n{DEVICE}\n{KEY}'.encode())
 
     def test_the_quote_covers_the_session_key(self):
         self.assertEqual(tctpm.nonce(SECRET, CODE, MKEY, DEVICE, KEY).hex(), QUOTE_DATA)
@@ -92,6 +104,16 @@ class Key(Folder):
         key = self.key_file()
         self.assertEqual(tcproof.public_key(key), KEY)
         self.assertEqual(tcproof.sign(key, tcproof.session_text(SITE, CHALLENGE, SID, DEVICE, PROFILE)), SIGNATURE)
+        self.assertEqual(tcproof.sign(key, tcproof.session_text(SITE, CHALLENGE, SID, DEVICE, PROFILE, WAS)),
+                         SIGNATURE_WAS)
+
+    def test_the_contracts_key_signature(self):
+        state = str(self.dir / 'session-key.json')
+        tcproof.write_state(self.key_file(), KEY, '', state)   # counted or not: the proof is what makes it count
+        self.assertEqual(tcproof.start_signature('https://ERP.example.com/app', START_ID, MKEY, DEVICE, KEY, state),
+                         KEY_SIGNATURE)
+        self.assertEqual(tcproof.start_signature(SITE, START_ID, MKEY, DEVICE, 'e' * 64, state), '')   # another key
+        self.assertEqual(tcproof.start_signature(SITE, '', MKEY, DEVICE, KEY, state), '')
 
     def test_a_new_key_is_root_only_and_verifies(self):
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
@@ -101,7 +123,7 @@ class Key(Folder):
         self.assertEqual(tcproof.ensure_key(path), (public, False))
         if os.name == 'posix':
             self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
-        data = b'tc-session-v1\nx'
+        data = b'tc-session-v2\nx'
         Ed25519PublicKey.from_public_bytes(bytes.fromhex(public)).verify(bytes.fromhex(tcproof.sign(path, data)), data)
 
 
@@ -112,9 +134,9 @@ class HelperChecks(Folder):
         self.state = str(self.dir / 'session-key.json')
         tcproof.write_state(self.key_file(), KEY, 'tpm', self.state)
 
-    def ask(self, own=DEVICE, next_id=SID, desk='https://erp.example.com/app', **change):
+    def ask(self, own=DEVICE, next_id=SID, desk='https://erp.example.com/app', was='', **change):
         args = dict({'challenge': CHALLENGE, 'session_id': SID, 'device': DEVICE, 'profile': PROFILE}, **change)
-        return tcproof.proof(args, own, next_id, desk, self.state)
+        return tcproof.proof(args, own, next_id, desk, self.state, was=was)
 
     def refused(self, code, **kw):
         with self.assertRaises(tcproof.Refused) as got:
@@ -124,6 +146,10 @@ class HelperChecks(Folder):
 
     def test_it_signs_its_own_next_session(self):
         self.assertEqual(self.ask(), {'key': KEY, 'signature': SIGNATURE})
+        self.assertEqual(self.ask(was=WAS), {'key': KEY, 'signature': SIGNATURE_WAS})
+        # a `was` in the request is not read: only the helper's own counts
+        args = {'challenge': CHALLENGE, 'session_id': SID, 'device': DEVICE, 'profile': PROFILE, 'was': WAS}
+        self.assertEqual(tcproof.proof(args, DEVICE, SID, SITE, self.state), {'key': KEY, 'signature': SIGNATURE})
 
     def test_bad_request(self):
         for change in ({'challenge': 'C' * 64}, {'challenge': 'c' * 63}, {'session_id': 'x'}, {'device': 'A-1'},
@@ -199,7 +225,7 @@ class TpmChallenge(unittest.TestCase):
             patch.start()
             self.addCleanup(patch.stop)
 
-    def run_prove(self, takes, result='renewed', key=KEY):
+    def run_prove(self, takes, result='renewed', key=KEY, signer=None):
         from test_thinclient_tpm_proof import Answer
         sent = []
 
@@ -216,7 +242,7 @@ class TpmChallenge(unittest.TestCase):
                 return Answer({'message': body})
             return Answer({'message': {'ok': True, 'result': result, 'tpm': P.tpm_code(self.f.ek_area)}})
         got = tctpm.prove('https://desk.example.com', DEVICE, MKEY, '', opener=opener, log=lambda text: None,
-                          session_key=key)
+                          session_key=key, key_signer=signer)
         return got, sent
 
     def test_a_newer_erp_takes_the_key_and_the_quote_covers_it(self):
@@ -232,9 +258,27 @@ class TpmChallenge(unittest.TestCase):
         self.assertFalse(got['kept'])
 
     def test_a_malformed_key_is_not_sent(self):
-        got, sent = self.run_prove(True, key='XYZ')
+        got, sent = self.run_prove(True, key='XYZ', signer=lambda cid: KEY_SIGNATURE)
         self.assertNotIn('session_key', sent[0])
+        self.assertNotIn('key_signature', sent[1])
         self.assertFalse(got['kept'])
+
+    def test_key_signature_whenever_the_key_was_sent(self):
+        ids = []
+
+        def signer(cid):
+            ids.append(cid)
+            return KEY_SIGNATURE
+        for takes, result in ((True, 'failed'), (False, 'renewed')):
+            ids.clear()
+            _, sent = self.run_prove(takes, result=result, signer=signer)
+            self.assertEqual(ids, ['c' * 32])                     # the id the challenge answered
+            self.assertEqual(sent[1]['key_signature'], KEY_SIGNATURE)
+        # none to give, or a broken one: left out, the proof goes on
+        for broken in (lambda cid: '', lambda cid: 'XYZ', mock.Mock(side_effect=OSError('openssl'))):
+            got, sent = self.run_prove(True, signer=broken)
+            self.assertNotIn('key_signature', sent[1])
+            self.assertTrue(got['kept'])
 
 
 class DeskNames(unittest.TestCase):
@@ -281,6 +325,7 @@ class ProfileCtl(unittest.TestCase):
                 got = self.ctl.dispatch(1000, {'verb': 'proof', 'args': {'challenge': CHALLENGE}})
         self.assertEqual(got, {'key': KEY, 'signature': SIGNATURE})
         self.assertEqual(proof.call_args[0][1:], (DEVICE, self.ctl.next_id, 'https://erp.example.com/app'))
+        self.assertEqual(proof.call_args[1], {'was': self.ctl.was()})   # the helper's own `was`, as in /session/status
 
     def test_a_refusal_keeps_its_code_and_status(self):
         with mock.patch.object(tcproof, 'node_device', return_value=DEVICE):

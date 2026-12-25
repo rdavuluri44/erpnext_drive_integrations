@@ -10,9 +10,10 @@ Two keys, two steps:
      TPM, a desk, a TPM not approved yet, a proof that failed), every waiting message carries it (`renew_key`), and the
      administrator's approval of that waiting entry makes it count.
   2. For each session the Desk asks the ERP for a one-time challenge and hands it to this thin client
-     (thinclient-web-helper `POST /session/proof`, passed to thinclient-profile-ctl, root), which signs six lines:
-     `tc-session-v1`, the site, the challenge, the session id, the device, the profile. The ERP checks the signature
-     with the key it kept for that device.
+     (thinclient-web-helper `POST /session/proof`, passed to thinclient-profile-ctl, root), which signs seven lines:
+     `tc-session-v2`, the site, the challenge, the session id, the device, the profile, its own old name `was`. The
+     ERP checks the signature with the key it kept for that device. With a TPM, `tpm.prove` also carries
+     `key_signature` (`tc-start-v1`, `start_signature`), read only when the proof fails.
 
 The signature binds this thin client (its key, which the TPM or an administrator vouched for), this session id (made
 by this thin client: its `next_id`), this device and profile, and the ERP's challenge (used once). A person's own PC
@@ -42,7 +43,8 @@ STATE = os.environ.get('THINCLIENT_SESSION_KEY_STATE', os.path.join(RUN, 'sessio
 NEW_CODE_ASKED = os.environ.get('THINCLIENT_NEW_CODE_ASKED', os.path.join(RUN, 'new-code-asked'))
 JOINED = os.path.join(RUN, 'tailnet-ip')     # thinclient-tailnet writes it once the node has joined (and proved)
 KEY_NAME = 'session-key.pem'
-SESSION_LINE = 'tc-session-v1'
+SESSION_LINE = 'tc-session-v2'
+START_LINE = 'tc-start-v1'
 PROFILES = ('work', 'personal')
 HOWS = ('tpm', 'approval')       # what made the ERP keep the key: the TPM's proof, or an administrator's approval
 CHALLENGE = re.compile(r'^[0-9a-f]{64}$')
@@ -77,9 +79,32 @@ def site(desk):
     return 'https://' + parts.hostname.lower() + (f':{port}' if port is not None else '')
 
 
-def session_text(site_, challenge, session_id, device, profile):
-    """The signed bytes: six lines joined by a line feed, none at the end, UTF-8."""
-    return '\n'.join((SESSION_LINE, site_, challenge, session_id, device, profile)).encode('utf-8')
+def session_text(site_, challenge, session_id, device, profile, was=''):
+    """A session's signed bytes (CONTRACT.md section 14, final at c8464c0c5): seven lines joined by a line feed,
+    nothing after the last, UTF-8: `tc-session-v2`, the site, challenge, session_id, device, profile, was. `was` is the
+    helper's own old name as /session/status gives it, never the page's; without one the last line is empty, so the
+    text ends with the line feed after the profile."""
+    return '\n'.join((SESSION_LINE, site_, challenge, session_id, device, profile, was or '')).encode('utf-8')
+
+
+def start_text(site_, challenge_id, machine_key, name, session_key):
+    """`key_signature`'s signed bytes (section 14, step 1): six lines joined by a line feed, none at the end, UTF-8:
+    `tc-start-v1`, the site, the `id` tpm.challenge answered, machine_key, name, session_key."""
+    return '\n'.join((START_LINE, site_, challenge_id, machine_key, name, session_key)).encode('utf-8')
+
+
+def start_signature(desk_url, challenge_id, machine_key, name, session_key, state_path=None):
+    """`key_signature` for tpm.prove: this start's session key over `start_text`, whether or not the ERP counts the
+    key yet (that is what the proof is for); '' when it cannot be made (the ERP then refuses nothing)."""
+    state = read_state(state_path)
+    site_ = site(desk_url)
+    if not (site_ and state.get('key') and state.get('public') == session_key and isinstance(challenge_id, str)
+            and challenge_id):
+        return ''
+    try:
+        return sign(state['key'], start_text(site_, challenge_id, machine_key, name, session_key))
+    except OSError:
+        return ''
 
 
 # ---------- the key (openssl) ----------
@@ -278,9 +303,10 @@ def node_device(line=None):
 
 # ---------- the helper's request ----------
 
-def proof(args, own_device, next_id, desk_url, state_path=None):
+def proof(args, own_device, next_id, desk_url, state_path=None, was=''):
     """`POST /session/proof` (thinclient-profile-ctl's "proof"): {key, signature}, or Refused. Signs only for this
-    thin client's own next session id, its own device, Work or Personal, and a 64-hex challenge."""
+    thin client's own next session id, its own device, Work or Personal, and a 64-hex challenge; `was` is the
+    helper's own (thinclient-profile-ctl's `was`), never a field of the request."""
     if not isinstance(args, dict):
         raise Refused('bad-request', 'not an object', 400)
     challenge, sid, device, profile = (args.get(k) for k in ('challenge', 'session_id', 'device', 'profile'))
@@ -293,7 +319,7 @@ def proof(args, own_device, next_id, desk_url, state_path=None):
     site_ = site(desk_url)
     if not site_:
         raise Refused('no-key', 'the session key is not made or not accepted yet', 409)
-    return sign_with_session_key(session_text(site_, challenge, sid, device, profile), state_path)
+    return sign_with_session_key(session_text(site_, challenge, sid, device, profile, was), state_path)
 
 
 def sign_with_session_key(data, state_path=None):

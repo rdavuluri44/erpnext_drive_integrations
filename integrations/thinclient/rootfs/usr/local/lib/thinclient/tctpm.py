@@ -256,10 +256,11 @@ def post(url, fields, opener=None):
     return message
 
 
-def prove(desk, name, machine_key, code='', opener=None, log=print, session_key=''):
+def prove(desk, name, machine_key, code='', opener=None, log=print, session_key='', key_signer=None):
     """The proof, both halves. {'result': 'approved' | 'renewed' | 'recorded' | 'failed', 'tpm': six, 'code': why,
     'kept': the ERP keeps `session_key` (P394)}. Never raises: the caller shows today's page on anything but
-    "approved"."""
+    "approved". Whenever `session_key` was sent, `key_signature` goes with the prove call: `key_signer(id)` with the
+    `id` the challenge answered (tcproof.start_signature; CONTRACT.md section 14), left out when it gives none."""
     out = {'result': 'failed', 'tpm': '', 'code': '', 'kept': False}
     session_key = session_key if re.fullmatch(r'[0-9a-f]{64}', session_key or '') else ''
     base = base_url(desk)
@@ -286,10 +287,19 @@ def prove(desk, name, machine_key, code='', opener=None, log=print, session_key=
             raise Failed('erp_answer') from None
         secret = activate(credential)
         message, signature = quote(nonce(secret, code, machine_key, name, covered))
+        challenge_id = str(asked.get('id') or '')
+        key_signature = ''
+        if session_key and key_signer:
+            try:
+                key_signature = key_signer(challenge_id) or ''
+            except Exception:  # noqa: BLE001 - read only when the proof fails; missing refuses nothing
+                key_signature = ''
+            key_signature = key_signature if re.fullmatch(r'[0-9a-f]{128}', key_signature) else ''
         answer = post(base + PROVE_PATH, {
-            'id': str(asked.get('id') or ''), 'secret': base64.b64encode(secret).decode(),
+            'id': challenge_id, 'secret': base64.b64encode(secret).decode(),
             'quote': base64.b64encode(message).decode(), 'signature': base64.b64encode(signature).decode(),
-            'log': base64.b64encode(start_log()).decode(), 'cmdline': cmdline()}, opener)
+            'log': base64.b64encode(start_log()).decode(), 'cmdline': cmdline(),
+            **({'key_signature': key_signature} if key_signature else {})}, opener)
         if answer.get('result') in ('approved', 'renewed', 'recorded'):
             out['result'] = answer['result']
             out['kept'] = bool(covered) and out['result'] in ('approved', 'renewed')

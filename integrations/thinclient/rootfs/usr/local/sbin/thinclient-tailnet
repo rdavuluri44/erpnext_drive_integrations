@@ -1186,8 +1186,9 @@ def tpm_proof(name, code=''):
     public = session_public()
     try:
         desk = desk_url() or first_approval().get('desk', '')
-        got = tctpm.prove(desk, name, tcwaiting.machine_key_fingerprint(state_file()), code, log=log,
-                          session_key=public)
+        machine_key = tcwaiting.machine_key_fingerprint(state_file())
+        got = tctpm.prove(desk, name, machine_key, code, log=log, session_key=public,
+                          key_signer=lambda cid: tcproof.start_signature(desk, cid, machine_key, name, public))
     except Exception as exc:  # noqa: BLE001 - the approval page as today, whatever went wrong
         log(f'TPM proof: not made ({exc.__class__.__name__})')
         return {'result': 'failed', 'tpm': '', 'code': 'error'}
