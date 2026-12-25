@@ -78,7 +78,7 @@ class App {
   // The way to the call server, to a frame that shows a page of chat_site now; every other frame gets nothing.
   void GiveCalls(View& view, CefRefPtr<CefFrame> frame);
   // A page may not stay because it asks to: a stop for security, or Chat after a sign-out.
-  bool Leaving() const { return Stopped() || GetTickCount64() < chats_end_; }
+  bool Leaving() const { return ending_ || Stopped() || GetTickCount64() < chats_end_; }
   // This version may not show the Desk: paused, or too old.
   bool Stopped() const { return paused_ || too_old_; }
 

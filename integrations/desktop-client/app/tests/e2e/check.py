@@ -345,16 +345,24 @@ def one_window(wc):
     paper = lambda: until(lambda: [f for f in win.named(wc.window, "Print") if f[0] == "Button"], 30)
     for name, js in (("a page it writes itself", "const p = window.open(); p.document.write('<title>r</title><p>A report</p>'); p.document.close()"),
                      ("its page for paper", "window.open('/printview?doctype=x')")):
-        go("desk", "e.preventDefault(); " + js)
-        if not check(f"{name}: the print view comes, and no window", paper() and safe(), sites.loads.get("printview")):
+        desk(f"document.getElementById('do').onclick = (e) => {{ e.preventDefault(); {js} }}; 0")
+        win.click(*places["desk"])
+        # Not asked in the page: it stands still while a print from a script is open.
+        if not check(f"{name}: the print view comes, and no window", paper() and len(win.windows(wc.process.pid)) == 1):
             picture("4-no-print")
             continue
         time.sleep(1)
         picture("4-print-" + name.split()[-1])
         win.press("escape")
         check(f"{name}: and goes again, once", until(lambda: not win.named(wc.window, "Cancel"), 10) and time.sleep(2) is None and not win.named(wc.window, "Cancel"))
-    check("the Desk still answers", desk("1 + 1") == 2)
-    desk("addEventListener('beforeunload', (e) => e.stopImmediatePropagation(), true); 0")
+    check("the Desk still answers, with its work", desk("1 + 1") == 2 and safe())
+
+
+def ends_in_print(wc):
+    """Work that is not saved, in the Desk and in a frame, and the print window: Windows shuts down all the same."""
+    win.click(220, strip(wc) + 350)
+    win.press("ctrl+p")
+    check("the print window is open when Windows shuts down", until(lambda: [f for f in win.named(wc.window, "Cancel") if f[0] == "Button"], 40))
 
 
 def elsewhere(wc):
@@ -745,26 +753,6 @@ def quit_it(wc):
     still = until(lambda: not [p for p in left if p in win.processes() and p != os.getpid()], 10)
     check("nothing of it is left", still, [win.processes().get(p) for p in left])
     check("it ended in order", log().rstrip().endswith("end"), log()[-200:])
-
-
-def look(wc):
-    """For now: what a script's print does."""
-    make = "const f = document.createElement('iframe'); f.id = 'x'; f.style.cssText = '%s'; f.src = '/printview'; f.onload = () => setTimeout(() => f.contentWindow.print(), 500); document.body.append(f)"
-    for name, js in (("own", "setTimeout(() => print(), 100)"), ("click", None), ("seen", make % "width:300px;height:200px"), ("far", make % "position:fixed;left:-20000px;width:1100px;height:800px"),
-                     ("hidden", make % "position:fixed;left:-20000px;width:1100px;height:800px;visibility:hidden"),
-                     ("here", make % "position:fixed;left:0;top:0;width:1100px;height:800px;visibility:hidden"), ("ours", "window.open('/printview?x')"),
-                     ("written", "const p = window.open(); p.document.write('<title>r</title><p>A report</p>'); p.document.close()")):
-        start = time.monotonic()
-        if js:
-            desk("document.getElementById('x')?.remove(); " + js + "; 0")
-        else:
-            desk("document.getElementById('do').onclick = () => window.open('/printview?y'); 0")
-            win.click(300, strip(wc) + 40)
-        shown = until(lambda: [f for f in win.named(wc.window, "Cancel") if f[0] == "Button"], 12)
-        print("  look", name, bool(shown), round(time.monotonic() - start, 1), sites.loads.get("printview"), desk("[document.hasFocus(), document.querySelectorAll('iframe').length]", 5), [win.class_of(h) for h in win.windows(wc.process.pid)])
-        picture("look-" + name)
-        win.press("escape")
-        time.sleep(2)
 
 
 def lock_windows(wc):
@@ -1411,7 +1399,7 @@ def too_long():
 
 
 PARTS = {"window": (bridge, keys, sites_rule, elsewhere, sign_in_failed, print_closes, printing, away_and_back, update_ready, outside_link, quit_it),
-         "links": (one_window,), "look": (look,), "files": (files, node_ends, support, lock_windows), "calls": (calls, sign_outs, processes), "shares": (shares,), "paused": (), "fix": (), "wait": (), "node": ()}
+         "links": (one_window, ends_in_print), "files": (files, node_ends, support, lock_windows), "calls": (calls, sign_outs, processes), "shares": (shares,), "paused": (), "fix": (), "wait": (), "node": ()}
 parts = sys.argv[4:] or list(PARTS)
 work.mkdir(parents=True, exist_ok=True)
 watch = threading.Timer(1500 * len(parts) if len(parts) < 3 else 2400, too_long)
@@ -1443,8 +1431,9 @@ try:
                 check(f"{part.__name__} went through", False, f"{type(e).__name__} {e}")
                 traceback.print_exc()
         if running.process.poll() is None:
+            at = len(log())
             win.user32.SendMessageW(running.window, 0x16, 1, 0)
-            running.ended()
+            check(f"{name}: Windows ends the session, and the program ends in order", running.ended() == 0 and "took too long" not in log()[at:], log()[at:])
         if name == "window":
             next_start()
         if name == "calls":
