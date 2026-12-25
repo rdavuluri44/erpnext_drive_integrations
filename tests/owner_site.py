@@ -308,7 +308,7 @@ class OwnerSite(gates.Site):
     def act(self, user, claim='phone', app=True):
         """This person's next request: a new transaction, signed in as they are."""
         self.world.rollback()
-        for name in ('p398_authority', 'p398_power_roles'):
+        for name in ('p398_authority', 'p398_power_roles', 'p398_wizard'):
             if hasattr(fake.local, name):
                 delattr(fake.local, name)
         self.sign_in(claim, user=user, sid=f'{claim}-{user}')
