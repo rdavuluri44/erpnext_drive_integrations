@@ -448,7 +448,11 @@ class Calls(unittest.TestCase):
             'erpnext_drive_integrations.custom_hr.access': types.SimpleNamespace(
                 is_hr=lambda user: user == 'hr@x' or bool(self.roles.get(user)), require_user=lambda: self.me[0], OWNERS_KEY='custom_hr_owners',
                 holds_role=lambda user, role: user != 'Administrator' and role in site.frappe.get_roles(user)),
+            # P398: who the owner is (ownership.py) is tested in test_owner_and_administrators.py; here only its answer.
+            'erpnext_drive_integrations.custom_hr.ownership': types.SimpleNamespace(
+                users=lambda: [e['user'] for e in site.frappe.conf['custom_hr_owners'] if isinstance(e, dict)]),
         }
+        modules['erpnext_drive_integrations.custom_hr'].ownership = modules['erpnext_drive_integrations.custom_hr.ownership']
         patch = mock.patch.dict(sys.modules, modules)
         patch.start()
         self.addCleanup(patch.stop)

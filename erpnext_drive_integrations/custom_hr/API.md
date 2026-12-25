@@ -2896,6 +2896,9 @@ runs on the phone alone, and the invitation is made only after the face check an
    `request_id_invalid`, `rate_limited`, `not_found`, `decided`, `rekey_tries_exceeded`, `cue_expired`, `cue_invalid`,
    `photo_invalid`, `engine_off`, `rekey_not_available` (the face engine on this server cannot give its own points or
    its live check), `no_clear_face`, `not_live`, `cue_not_followed`, `face_not_matched`.
+   **For the owner's account** (P398) nobody confirms it: `confirm_rekey` and `approve` answer `owner_only`, it is
+   never accepted at once, and a face that is not the one the owner accepted is `face_not_usable`; the new phone goes on
+   with `owner_recover_state` ("The owner and the administrators").
 4. The project manager (signed in) gets it in the Inbox (`waiting`, `about: "signup"`) and calls
    **`confirm_rekey`** (POST): `name`, `version`, `request_id`. Who may confirm: the project managers of the person's
    sites; the person's line manager (Employee "Reports To") and the HR Head only when the person has no project
@@ -3447,6 +3450,71 @@ between sites: every team change is a team request (P159), and `enroll` asks for
 a supervisor or engineer (`pm_also_marks`). Other ERPNext approvals use Frappe's own
 `frappe.model.workflow.get_transitions` and `apply_workflow`; those take no request ID and no revision from us yet.
 
+## The owner and the administrators (P398; owner, 25 December 2026)
+
+Method path `erpnext_drive_integrations.custom_hr.owner_api.<call>`. New calls: an app that does not know them works as
+before. Everything a person sees comes from the server: a refusal and some answers carry the agreed `text`; a refusal
+whose message is only its code has no agreed text yet, and the app shows its general "not possible" line for it.
+Every POST of a signed-in person takes `request_id`, is signed by the phone key (`X-Signed-Decision`, as an approval) and
+is made in the app itself on the key phone (`phone_only` otherwise). "Approval" below: the day's rules hold too (check-in,
+not away). The owner's own calls do not hang on them, so nobody can lock the owner out by marking them absent. With
+`decision_signature` switched off the calls signed by the owner answer `signature_needed`.
+
+### The screens and their calls
+
+| Screen | Call | Takes | Answers |
+|---|---|---|---|
+| Profile: what am I | `owner_state` (GET) | | `owner`, `administrator`, `named` (asked to become the owner), `has_owner`, `owner_name`; for the owner also `to_confirm`, `master_password` (true once made), `recovery_mail`, `face_ready`; `named_user`, `named_name` for who may take a naming back |
+| An administrator names the owner (only while there is none) | `owner_name` (approval) | `user` | `code`, `user`; ends by itself after 7 days |
+| Take the naming back (an administrator, the owner, or the person named) | `owner_name_withdraw` | | `code` |
+| "Make your master password" (text `make_password`), for the person named, and for the owner of the site config (`to_confirm`) | `owner_confirm` | `master_password` | `code` and the fields of `owner_state` |
+| The owner passes it on; the next one confirms with `owner_confirm` | `owner_pass_on` | `user` | `code`, `user` |
+| The owner: a new master password | `owner_password_set` | `master_password` | `code` |
+| The owner: a recovery email (text `add_mail`) | `owner_mail_set`, then `owner_mail_confirm` | `address`; `code` | `code` `mail_code_sent` with `text`; `code` |
+| The owner: accept the face registered for me (while `face_ready` is false, and before the project manager's confirmation puts a new one in use) | `owner_face_accept` | | `code`, `waiting`, `face_ready` |
+| Administrators | `administrators_list` (GET) | | `items` (`user`, `full_name`, `own`, `administrator`, `owner`, `enabled`, `paused`, `paused_at`, `paused_by_name`, `paused_reason`, `may_remove`, `may_lift`, `may_pause`), `count`, `may_add`, `may_leave` |
+| The owner adds or removes one | `administrator_add`, `administrator_remove` | `user` | `code`, `user`; remove also `owner_is_administrator` |
+| Step down | `administrator_leave` (approval) | | `code`, `owner_is_administrator` |
+| Emergency pause | `administrator_pause` (approval) | `user`, `reason` (5 to 1,000 characters) | as `person_block`, with `paused` |
+| The owner lifts it | `administrator_lift` | `user` | `code`, `user` |
+
+### Getting ownership back
+
+1. **The new phone** does the ordinary re-key: `rekey_request`, `rekey_cue`, `rekey_face`. After `face_matched` it calls
+   `owner_recover_state`; `not_found` means "not the owner": go on as for everybody (`status`).
+2. `owner_recover_*` (POST, **open**, no `request_id`): each takes `signup_id` and `install_id` of that re-key, is limited
+   as `status`, and answers `state`:
+   - `choose`, with `ways` in the agreed order: `old_phone`, `master_password`, `recovery_email`, `vote`;
+   - `face_needed`: the face check is older than an hour, or the 24 hours are over: `rekey_cue` and `rekey_face` again
+     with the same `signup_id`, then `owner_recover_state`;
+   - `voting` (`votes`, `needed`); `waiting` (`text`, `accepted_from`); `stopped` (`text`);
+   - `accepted`: go on with `status`, which gives the invitation.
+3. The ways: on the **old phone** the owner calls `owner_new_phone_accept` (signed). `owner_recover_password`
+   (`master_password`): at once; five wrong ones close it for an hour. `owner_recover_code_send`, then
+   `owner_recover_code` (`code`, 8 digits, 15 minutes, five tries, five mails a day): then 24 hours.
+   `owner_recover_vote_ask`: the administrators are asked; enough votes start the 24 hours. After a lost answer the app
+   asks `owner_recover_state` first and never sends a password or a code again by itself.
+4. **An administrator, or the owner's old phone:** `owner_recovery_pending` (GET): `running`, `state`, `text`,
+   `accepted_from`, `votes`, `needed`, `may_vote`, `may_stop`. `owner_recovery_vote` (approval): `votes`, `needed`,
+   `reached`. `owner_recovery_stop`: `code` `stopped`, `text`; also between the acceptance and the new phone's key.
+   Nothing here names the way, nor that there is a master password.
+
+### Refusals
+
+With an agreed text: `password_weak`, `password_common`, `password_wrong`, `password_locked`, `owner_phone_needed`.
+Without one yet: `owner_only`, `not_allowed`, `phone_only`, `signature_needed`, `phone_not_confirmed`, `owner_exists`,
+`owner_named_already`, `not_named`, `no_owner`, `several_owners`, `own_request`, `not_found`, `person_inactive`,
+`already_admin`, `not_admin`, `last_admin`, `role_profile`, `already_paused`, `not_paused`, `admin_paused`,
+`password_needed`, `mail_invalid`, `mail_not_outside`, `mail_not_sent`, `code_wrong`, `code_expired`, `code_limit`,
+`way_not_available`, `request_running`, `request_too_old`, `already_voted`, `nothing_to_stop`, `face_needed`,
+`face_not_usable`, `face_owner_only` (a face registered over the owner's), `owner_record_unreadable` (the kept record is
+damaged: any call of an administrator, and every step about ownership, until the server repairs it). With the text they
+had: `reason_needed`, `key_suspended`, `signin_service_error`, `stale_decision`, `account_rule`, `rate_limited`,
+`not_available`, `install_id_invalid`, the approval's and the signature's. **Any call** may answer `admin_paused` (401: a
+paused person; the app signs out) or `admin_not_confirmed` (403: the role was given around the owner). Desk and API
+saves of accounts, roles, profiles, permissions and server code answer `owner_phone_only`, `leave_on_phone_only`,
+`administrator_protected` or `server_only`.
+
 ## Device and presence security (P172; owner, 2 December 2026)
 
 The rules: [the guide](../../docs/guides/device-and-presence.md) and the SOPs
@@ -3522,6 +3590,14 @@ the phone's own list with it): `custom_hr.api.admin_role_set`, `custom_hr.api.ad
 `custom_hr.api.admin_user_enable`, `custom_hr.api.create_shifts`, `custom_hr.api.person_block`,
 `custom_hr.api.pn_join`, `custom_hr.api.review_many`, `custom_hr.api.save_site`, `custom_hr.api.tablet_allow`,
 `custom_hr.face_api.face_phone_lift`, `custom_hr.face_api.face_unblock`, `custom_hr.pay_privacy.review_document`,
+`custom_hr.owner_api.administrator_add`, `custom_hr.owner_api.administrator_leave`,
+`custom_hr.owner_api.administrator_lift`, `custom_hr.owner_api.administrator_pause`,
+`custom_hr.owner_api.administrator_remove`, `custom_hr.owner_api.owner_confirm`,
+`custom_hr.owner_api.owner_face_accept`, `custom_hr.owner_api.owner_mail_confirm`,
+`custom_hr.owner_api.owner_mail_set`, `custom_hr.owner_api.owner_name`,
+`custom_hr.owner_api.owner_name_withdraw`, `custom_hr.owner_api.owner_new_phone_accept`,
+`custom_hr.owner_api.owner_pass_on`, `custom_hr.owner_api.owner_password_set`,
+`custom_hr.owner_api.owner_recovery_stop`, `custom_hr.owner_api.owner_recovery_vote`,
 `custom_hr.site_zones.decide_zone`, `custom_hr.site_zones.propose_circle`, `custom_hr.site_zones.retire_zone`,
 `custom_hr.site_zones.zone_settings`, `phone_app.api.number_check_in_person`,
 `phone_app.api.number_check_receiver_add`, `phone_app.api.number_check_receiver_remove`,
@@ -3766,9 +3842,11 @@ with a new request ID. One critical admin alert without a name
 ("A block of a person was not finished. ...") stays open until a block of that person is `done`. Recorded in the
 Activity Log (subject `block-person`); a critical alert when a step failed. Lifting: `face_phone_lift`, the
 sign-in service's lift, `tablet_allow`. `user` is matched as the database stores it, in any case (`HR@X` is
-`hr@x`), and every check and step uses the stored name. An admin may block one of the owner's accounts; every owner is
-then told at once (an ERP notification, which the phone gets as a push, and a mail; no names; P242, owner, 14 December
-2026). Refusals: `not_allowed`, `own_request`, `reason_needed`, `not_found`,
+`hr@x`), and every check and step uses the stored name. **Since P398 (owner, 25 December 2026):** the owner is never
+blocked (`owner_only`; it replaces P242 of 14 December), and a block of another administrator is the emergency pause
+(`administrator_pause` below: the answer also has `paused: true` and the step `api_key`), which only the owner lifts.
+While a site has no owner at all, an administrator is blocked as before. Refusals also: `admin_paused`,
+`already_paused`. Refusals: `not_allowed`, `own_request`, `reason_needed`, `not_found`,
 `last_admin` (the person is an admin and no other admin with an enrolled phone key is left), `signin_service_error`
 (the sign-in service could not be read for that check), `phone_only`, `no_check_in`, `away_today`, `key_suspended`.
 
@@ -3874,11 +3952,11 @@ only, without Administrator and Guest; disabled accounts included. Refusals: `no
 
 Takes `user`, `role`, `action` (`add` or `remove`), `reason`, `request_id`. Answers `code` (`done`, or `nothing_to_do`
 when the person already had it or did not), `user`, `role`, `action`, `roles` (the person's roles now). Never one's
-own account (`own_request`), never Administrator or Guest (`not_allowed`), an owner's account only by the owner
-(`owner_only`); desk users only (`not_desk_user`); only an enabled role on `assignable` (`role_not_allowed`;
-Administrator, Guest, All and Desk User never, whatever the list says); never the role System Manager from the last
-admin (`last_admin`: as for `person_block`, only another enabled admin with an enrolled phone key counts; the user
-Administrator never counts and stays the fallback on the server). The name is matched as the database stores it, in
+own account (`own_request`), never Administrator or Guest (`not_allowed`), the owner's and an administrator's account
+only by the owner (`owner_only`, P398), and the role System Manager only by the owner, whatever the list says; desk users only (`not_desk_user`); only an enabled role on `assignable` (`role_not_allowed`;
+Administrator, Guest, All and Desk User never, whatever the list says). When the last administrator who can act loses
+the role (enabled, not paused, with an enrolled phone key), the owner becomes one in the same step (P398;
+`owner_phone_needed` while the owner's phone is not set up, `last_admin` for the owner themselves). The name is matched as the database stores it, in
 any case (`HR@X` is `hr@x`). An account whose role profile sets its roles is refused `role_profile` (change the
 profile on a computer). Refusals also: `not_found`, `action_invalid`, `signin_service_error` (the last-admin check
 could not read the sign-in service).
@@ -3890,7 +3968,7 @@ Takes `user`, `enabled` (`0` off, `1` on), `reason`, `request_id`. Answers `code
 their phone `account_disabled`, and **the phone wipes its faces and unsent work** (DA-1), while `person_block` wipes
 nothing on the phone. **It does not switch off the person's account at the sign-in service: their mail and files still
 work there.** `person_block` cuts a person off completely. Never one's own account, Administrator or Guest, an owner's
-account only by the owner; never the last admin (`last_admin`, as above). Switching **on** an account that holds a role
+account and an administrator's only by the owner; for the last administrator as above. Switching **on** an account that holds a role
 outside `phone_admin_roles` (System Manager, for one) is the owner's only (`owner_only`): it would give those rights
 back. Refusals also: `not_found`, `action_invalid`, `owner_only`, `signin_service_error`.
 

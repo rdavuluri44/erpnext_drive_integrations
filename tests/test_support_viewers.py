@@ -260,15 +260,15 @@ class AThinClient(Site):
             'c7870ce22023c6d95bf023127e79bb9ef79a540fd1bca012e01cfca3234abf04'))
 
     def test_no_other_signature_counts(self):
-        session = '\n'.join(('tc-session-v1', ORIGIN, 'c' * 64, 'a' * 32, self.TC, 'work'))
-        for text in (session, self.lines('tc-session-v1'), self.lines('wc-support-v1')):
+        session = '\n'.join(('tc-session-v2', ORIGIN, 'c' * 64, 'a' * 32, self.TC, 'work', ''))
+        for text in (session, self.lines('tc-session-v2'), self.lines('wc-support-v1')):
             self.assertEqual(self.gate(text=text)['code'], 'bad_proof')
         self.assertEqual(self.gate(key=KEY)['code'], 'bad_proof')
 
     def test_a_support_question_is_no_session_proof(self):
-        """Another first line and five lines instead of six: `ticket_proof.message` can never give this text."""
+        """Another first line and five lines instead of seven: `ticket_proof.message` can never give this text."""
         ticket = (ROOT / APP / 'thinclient_sessions/ticket_proof.py').read_text(encoding='utf-8')
-        self.assertIn("('tc-session-v1', origin, challenge, session_id, device, profile)", ticket)
+        self.assertIn("('tc-session-v2', origin, challenge, session_id, device, profile, was)", ticket)
         self.assertEqual(self.module.message(ORIGIN, self.MACHINE, self.TC, BOSS).decode().split('\n')[0], 'tc-support-v1')
 
     def test_only_with_a_kept_key_that_counts(self):

@@ -740,7 +740,7 @@
    "fieldtype": "Small Text",
    "permlevel": 1,
    "default": "Employee\nField Supervisor\nField Attendance Approver\nField Attendance Verifier\nHR User",
-   "description": "Default Employee, Field Supervisor, Field Attendance Approver, Field Attendance Verifier, HR User; allowed roles that exist. One per line; System Manager only if the owner adds it here; Administrator, Guest, All and Desk User never. Changed by the owner only."
+   "description": "Default Employee, Field Supervisor, Field Attendance Approver, Field Attendance Verifier, HR User; allowed roles that exist. One per line; System Manager never: only the owner gives it; Administrator, Guest, All and Desk User never. Changed by the owner only."
   },
   {
    "fieldname": "face_report_roles",

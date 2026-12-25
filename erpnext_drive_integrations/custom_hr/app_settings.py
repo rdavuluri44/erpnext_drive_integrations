@@ -335,8 +335,8 @@ SETTINGS = (
     # 14 December 2026): HR Manager is not in the default either; the owner adds it here if wanted.
     Setting('phone_admin_roles', ['Employee', 'Field Supervisor', 'Field Attendance Approver',
                                   'Field Attendance Verifier', 'HR User'], 'roles',
-            'Roles the admin may give or take on the key phone', 'one per line; System Manager only if the owner adds '
-            'it here; Administrator, Guest, All and Desk User never', owner_only=True, phone=False),
+            'Roles the admin may give or take on the key phone', 'one per line; System Manager never: only the owner '
+            'gives it; Administrator, Guest, All and Desk User never', owner_only=True, phone=False),
     # P355 (owner, 21 December 2026, #225): who may open the face check report on the computer: the admin and the HR
     # Head, and the owner may narrow it to one of them; no other role can be named.
     Setting('face_report_roles', list(FACE_REPORT_ROLES), 'choices', 'Roles that may open the face check report',
@@ -791,16 +791,13 @@ HELD_SEEN = 'custom_hr_settings_held'  # the held keys the owner was last told a
 
 
 def tell_owners(title, detail):
-    """A notice to every owner named on the server (`custom_hr_owners`): in their ERP notifications and by mail, so
-    an admin who changed a security setting around the page cannot be the only one who hears of it. Answers how many
+    """A notice to the owner (P398, ownership.py; else every owner of `custom_hr_owners`): in their ERP
+    notifications and by mail, so an admin who changed a security setting around the page cannot be the only one who hears of it. Answers how many
     owners were told (0: none is named, none is enabled, or every notice failed)."""
     import frappe
-    from erpnext_drive_integrations.custom_hr.access import OWNERS_KEY
-    owners = frappe.conf.get(OWNERS_KEY) or []
-    users = sorted({e.get('user') for e in owners if isinstance(e, dict) and e.get('user')}) \
-        if isinstance(owners, (list, tuple)) else []
+    from erpnext_drive_integrations.custom_hr import ownership
     told = 0
-    for user in users:
+    for user in ownership.users():
         if not frappe.db.get_value('User', user, 'enabled'):
             continue
         try:

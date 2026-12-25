@@ -94,6 +94,58 @@ http:
       middlewares:
       - cloud-native-clean-headers
       tls: {}
+    # P398: getting ownership back on a new phone, for the owner whose key is gone. POST only, these exact paths only;
+    # each asks for the same phone's own re-key after its face check, and answers `not_found` to anybody else.
+    cloud-native-owner-recover-state:
+      rule: Host(`erp.example.com`) && Path(`/api/method/erpnext_drive_integrations.custom_hr.owner_api.owner_recover_state`)
+        && Method(`POST`)
+      entryPoints:
+      - https
+      priority: 335
+      service: public-erp@file
+      middlewares:
+      - cloud-native-clean-headers
+      tls: {}
+    cloud-native-owner-recover-password:
+      rule: Host(`erp.example.com`) && Path(`/api/method/erpnext_drive_integrations.custom_hr.owner_api.owner_recover_password`)
+        && Method(`POST`)
+      entryPoints:
+      - https
+      priority: 335
+      service: public-erp@file
+      middlewares:
+      - cloud-native-clean-headers
+      tls: {}
+    cloud-native-owner-recover-code-send:
+      rule: Host(`erp.example.com`) && Path(`/api/method/erpnext_drive_integrations.custom_hr.owner_api.owner_recover_code_send`)
+        && Method(`POST`)
+      entryPoints:
+      - https
+      priority: 335
+      service: public-erp@file
+      middlewares:
+      - cloud-native-clean-headers
+      tls: {}
+    cloud-native-owner-recover-code:
+      rule: Host(`erp.example.com`) && Path(`/api/method/erpnext_drive_integrations.custom_hr.owner_api.owner_recover_code`)
+        && Method(`POST`)
+      entryPoints:
+      - https
+      priority: 335
+      service: public-erp@file
+      middlewares:
+      - cloud-native-clean-headers
+      tls: {}
+    cloud-native-owner-recover-vote-ask:
+      rule: Host(`erp.example.com`) && Path(`/api/method/erpnext_drive_integrations.custom_hr.owner_api.owner_recover_vote_ask`)
+        && Method(`POST`)
+      entryPoints:
+      - https
+      priority: 335
+      service: public-erp@file
+      middlewares:
+      - cloud-native-clean-headers
+      tls: {}
     # P82 (#225 L9): the invitation's App Link page, for a browser only (the app opens the link itself; the token is
     # in the fragment, never sent). GET, this exact path, static.
     cloud-native-signup-invite:

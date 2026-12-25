@@ -1,0 +1,481 @@
+"""P398: getting ownership back (`custom_hr/owner_recovery.py`) over the real new-phone flow of `test_phone_signup`.
+
+These fail if anything but the owner's own ways gives the owner's account a new phone key; if a step works without the
+owner's own fresh, live face or with a face changed since the owner accepted it; if a wrong master password is not
+counted, or a sixth try works within the hour; if a code, the address or the password is kept or shown anywhere; if the
+24 hours can be cut short or not be stopped; if fewer than 3 of 4 votes are enough, or pausing or removing someone
+makes the vote smaller; if administrators can learn that a master password exists; or if any way through it ends with
+another person being the owner.
+"""
+import json
+import sys
+import types
+import unittest
+from datetime import timedelta
+from pathlib import Path
+from unittest import mock
+
+import test_phone_signup as base
+from test_phone_signup import INSTALL, NOW, OTHER_INSTALL, SERVICE, TABLES, code_of, fake, mobile_signup, rules, signup
+
+sessions = types.ModuleType('frappe.sessions')
+sessions.clear_sessions = None
+sys.modules.setdefault('frappe.sessions', sessions)
+base.utils.getdate = lambda value=None: base.utils.get_datetime(value or NOW[0]).date()
+
+from erpnext_drive_integrations.custom_hr import (owner_api, owner_recovery, owner_rules, ownership,  # noqa: E402
+                                                  presence, send_token, work_from_home)
+from erpnext_drive_integrations.portal import sso  # noqa: E402
+
+OWNER, PASSWORD, MAIL = 'ravi@example.com', 'Quartz!Lemon7&Otter', 'ravi@mail.example.net'
+ADMINS = sorted(['admin@example.com', 'admin2@example.com', 'admin3@example.com', 'admin4@example.com'])
+FACE = 'Field Face Enrolment'
+
+
+class Site(unittest.TestCase):
+    ask, cue, face = base.Rekey.ask, base.Rekey.cue, base.Rekey.face
+
+    def setUp(self):
+        base.reset()
+        self.faces, before = base.FakeFaces(), signup._face_service
+        signup._face_service = lambda: self.faces
+        self.addCleanup(setattr, signup, '_face_service', before)
+        SERVICE[0].key('old-key', 7)
+        TABLES['Notification Log'], TABLES['Activity Log'], TABLES['Company'] = {}, {}, {}
+        TABLES['Email Domain'] = {'d': {'name': 'example.com'}}
+        TABLES['Email Account'] = {}
+        TABLES['Phone Sign-up Request']['PSU-FIRST'] = {
+            'name': 'PSU-FIRST', 'state': rules.ENROLLED, 'kind': rules.FIRST, 'account': OWNER, 'user': OWNER,
+            'employee': 'EMP-1', 'signup_hash': 'first', 'modified': NOW[0]}
+        for user in ADMINS[1:3]:
+            TABLES['User'][user] = dict(TABLES['User']['admin@example.com'], name=user, email=user)
+            base.ROLES[user] = ['System Manager']
+        TABLES['User'][OWNER]['full_name'] = 'Ravi Kumar'
+        TABLES[FACE] = {'EMP-1': {'name': 'EMP-1', 'employee': 'EMP-1', 'templates': 'locked:[1]', 'model_id': 'm'}}
+        self.mails, self.paused = [], set()
+        fake.local.site = 'site1'
+        ownership.forget()
+        fake.db.sql = lambda query, values=None, **_: [[TABLES['Owner Record']['owner']['sealed']]]
+        TABLES['Owner Record'] = {'owner': {'name': 'owner', 'sealed': ownership.seal(ownership.EMPTY)}}
+        for patch in (
+                mock.patch.object(base.password, 'decrypt', create=True, side_effect=lambda text: text[len('locked:'):]),
+                mock.patch.object(owner_recovery, '_send', side_effect=lambda *m: self.mails.append(m) or True),
+                mock.patch.object(ownership, 'require_app', side_effect=lambda: fake.session.user),
+                mock.patch.object(ownership, 'signed', side_effect=lambda: fake.session.user),
+                mock.patch.object(presence, 'guard'),
+                mock.patch.object(presence, 'suspended', return_value=False),
+                mock.patch.object(sso, 'session_subject', side_effect=lambda: 'sub-' + fake.session.user),
+                mock.patch.object(send_token, 'end'),
+                mock.patch.object(owner_rules, 'SCRYPT', {'n': 2 ** 4, 'r': 8, 'p': 1}),
+                mock.patch.object(owner_rules.password_problem, '__defaults__', ((), lambda *_: False)),
+                mock.patch.object(work_from_home, 'same_human',
+                                  side_effect=lambda user, employee: TABLES['Employee'][employee]['user_id'] == user)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        with ownership.change() as state:
+            state.update(admins=list(ADMINS), owner={'user': OWNER, 'sub': 'sub-' + OWNER, 'employee': 'EMP-1', 'since': None},
+                         private={'password': owner_rules.password_hash(PASSWORD), 'mail': MAIL})
+            owner_recovery.keep_face(state)
+
+    # ---------- the new phone ----------
+    def phone(self, install=INSTALL):
+        """The owner's new phone after its face check: its sign-up ID and its request."""
+        self.answer = self.ask(install=install)
+        self.assertEqual(self.face(self.answer, install=install)['state'], 'face_matched')
+        self.name = next(n for n, r in TABLES['Phone Sign-up Request'].items()
+                         if r['signup_hash'] == rules.signup_hash(self.answer['signup_id']))
+        return self.answer['signup_id']
+
+    def face_again(self):
+        self.assertEqual(self.face(self.answer)['state'], 'face_matched')
+
+    def row(self):
+        return TABLES['Phone Sign-up Request'][self.name]
+
+    def new(self, call, *args, install=INSTALL, signup_id=None):
+        """A call of the phone without a key."""
+        fake.session.user = 'Guest'
+        fake.local.response = {}
+        ownership.forget()
+        return call(signup_id or self.answer['signup_id'], install, *args)
+
+    def refused(self, call, *args, **more):
+        code = code_of(lambda: self.new(call, *args, **more))[0]
+        ownership.forget()
+        return code
+
+    def as_(self, user, call, *args):
+        fake.session.user = user
+        fake.local.response = {}
+        ownership.forget()
+        return call(*args)
+
+    def as_refused(self, user, call, *args):
+        code = code_of(lambda: self.as_(user, call, *args))[0]
+        ownership.forget()
+        return code
+
+    def step(self):
+        return self.new(owner_api.owner_recover_state)
+
+    def notices(self, code):
+        text = owner_rules.TEXTS.get(code, code)
+        return sorted(n['for_user'] for n in TABLES['Notification Log'].values() if n['subject'] == text)
+
+    def code_mailed(self):
+        return [m[2] for m in self.mails if m[1] == 'mail_code'][-1]
+
+    def everything_stored(self):
+        return json.dumps([TABLES, base.LOGGED, base.SENT, fake.cache.store], default=str)
+
+
+class NobodyElse(Site):
+    def test_the_owners_new_phone_is_nobody_elses_to_confirm(self):
+        self.phone()
+        self.assertEqual(base.TOLD, [], 'nobody is asked')
+        self.assertEqual(self.row()['identity_checkers'], '')
+        self.assertFalse(self.row().get('photo'), 'and no photo is kept for anybody')
+        for user in ('pm@example.com', 'hrhead@example.com', *ADMINS):
+            base.as_user(user)
+            self.assertIsNotNone(code_of(lambda: signup.confirm_rekey(self.name, base.version(self.name)))[0], user)
+        doc = fake.get_doc('Phone Sign-up Request', self.name)
+        self.assertEqual(code_of(lambda: signup._approve_rekey(doc, 'pm@example.com', 'project_manager'))[0], 'owner_only')
+        self.assertEqual(self.row()['state'], rules.FACE_MATCHED)
+
+    def test_a_full_sign_up_is_no_way_round(self):
+        doc = types.SimpleNamespace(state=rules.CONFIRMED, account=OWNER)
+        with mock.patch.object(signup, 'config', side_effect=AssertionError('too late')):
+            self.assertEqual(code_of(lambda: signup._grant(doc, ADMINS[0], OWNER))[0], 'owner_only')
+
+    def test_it_only_ever_works_for_the_owners_own_account(self):
+        # An administrator's own re-key, right password or not, right code or not: not found, as for nobody.
+        TABLES['Employee']['EMP-A'] = {'name': 'EMP-A', 'user_id': ADMINS[0], 'status': 'Active', 'cell_number': '9111111111',
+                                       'employee_name': 'Admin'}
+        self.phone()
+        self.row().update(account=ADMINS[0], user=ADMINS[0], employee='EMP-A')
+        for call, *args in ((owner_api.owner_recover_state,), (owner_api.owner_recover_password, PASSWORD),
+                            (owner_api.owner_recover_code_send,), (owner_api.owner_recover_code, '1'),
+                            (owner_api.owner_recover_vote_ask,)):
+            self.assertEqual(self.refused(call, *args), 'not_found', call.__name__)
+        self.row().update(account=OWNER, user=OWNER, employee='EMP-A')
+        self.assertEqual(self.refused(owner_api.owner_recover_password, PASSWORD), 'not_found', 'the pinned employee only')
+        self.assertEqual(ownership.current()['owner']['user'], OWNER)
+
+    def test_another_phone_cannot_use_the_request(self):
+        signup_id = self.phone()
+        self.assertEqual(self.refused(owner_api.owner_recover_password, PASSWORD, install=OTHER_INSTALL), 'not_found')
+        self.assertEqual(self.refused(owner_api.owner_recover_password, PASSWORD, signup_id=signup_id[:-2] + 'zz'), 'not_found')
+
+    def test_no_step_ever_changes_who_the_owner_is(self):
+        before = dict(ownership.current()['owner'])
+        self.phone()
+        self.new(owner_api.owner_recover_password, PASSWORD)
+        ownership.forget()
+        self.assertEqual(ownership.current()['owner'], before)
+        source = Path(owner_recovery.__file__).read_text(encoding='utf-8')
+        self.assertNotIn("state['owner'] =", source)
+        self.assertNotIn("['sub']", source)
+        self.assertNotIn('owner=', source)
+
+
+class TheFace(Site):
+    def test_no_step_without_a_fresh_face(self):
+        self.phone()
+        NOW[0] += timedelta(minutes=61)
+        for call, *args in ((owner_api.owner_recover_password, PASSWORD), (owner_api.owner_recover_code_send,),
+                            (owner_api.owner_recover_code, '1'), (owner_api.owner_recover_vote_ask,)):
+            self.assertEqual(self.refused(call, *args), 'face_needed', call.__name__)
+        self.assertEqual(self.as_refused(OWNER, owner_recovery.by_old_phone), 'face_needed')
+        self.assertEqual(self.step()['state'], 'face_needed')
+        self.face_again()
+        self.assertEqual(self.new(owner_api.owner_recover_password, PASSWORD)['state'], 'accepted')
+
+    def test_a_face_changed_since_the_owner_accepted_it_opens_nothing(self):
+        self.phone()
+        TABLES[FACE]['EMP-1']['templates'] = 'locked:[2]'      # written around the guards
+        self.assertEqual(self.refused(owner_api.owner_recover_password, PASSWORD), 'face_not_usable')
+        answer = self.ask(install=OTHER_INSTALL)
+        self.assertEqual(code_of(lambda: self.face(answer, install=OTHER_INSTALL))[0], 'face_not_usable')
+
+    def test_without_a_registered_face_there_is_no_way_here(self):
+        self.phone()
+        TABLES[FACE].clear()
+        self.assertEqual(self.refused(owner_api.owner_recover_password, PASSWORD), 'face_not_usable')
+
+
+class OldPhone(Site):
+    def test_the_owner_accepts_the_new_phone_on_the_old_one(self):
+        self.phone()
+        for user in (*ADMINS, 'pm@example.com'):
+            self.assertEqual(self.as_refused(user, owner_recovery.by_old_phone), 'owner_only')
+        self.as_(OWNER, owner_recovery.by_old_phone)
+        self.assertEqual(self.row()['state'], rules.APPROVED)
+        self.assertEqual(self.step()['state'], 'accepted')
+
+    def test_the_new_key_ends_the_story_and_the_administrators_hear_of_it(self):
+        signup_id = self.phone()
+        self.as_(OWNER, owner_recovery.by_old_phone)
+        fake.session.user = 'Guest'
+        self.assertIn('invitation_url', json.dumps(mobile_signup.status(signup_id=signup_id, install_id=INSTALL)))
+        SERVICE[0].key('new-key', 7)
+        NOW[0] += timedelta(minutes=1)
+        mobile_signup.status(signup_id=signup_id, install_id=INSTALL)
+        self.assertEqual(self.row()['state'], rules.ENROLLED)
+        self.assertEqual(self.notices('new_phone'), ADMINS)
+        self.assertEqual([k['pk'] for k in SERVICE[0].keys], ['new-key'], 'the old phone key is gone')
+        self.assertEqual([m for m in self.mails if 'old_phone' in m[2]][0][0], MAIL, 'the reason goes to the owner only')
+        ownership.forget()
+        self.assertIsNone(ownership.current()['recovery'])
+
+
+class MasterPassword(Site):
+    def test_right_at_once_wrong_counted_and_closed_for_an_hour(self):
+        self.phone()
+        for _ in range(4):
+            self.assertEqual(self.refused(owner_api.owner_recover_password, 'Wrong!Lemon7&Otter'), 'password_wrong')
+        self.assertEqual(self.notices('asked'), [])
+        self.assertEqual(self.refused(owner_api.owner_recover_password, 'Wrong!Lemon7&Otter'), 'password_locked')
+        self.assertEqual(self.notices('asked'), sorted([*ADMINS, OWNER]), 'the administrators hear that somebody tries')
+        self.assertEqual(self.refused(owner_api.owner_recover_password, PASSWORD), 'password_locked', 'the right one too')
+        NOW[0] += timedelta(minutes=59)
+        self.assertEqual(self.refused(owner_api.owner_recover_password, PASSWORD), 'password_locked')
+        NOW[0] += timedelta(minutes=2)
+        self.assertEqual(self.step()['state'], 'face_needed')
+        self.face_again()
+        self.assertEqual(self.new(owner_api.owner_recover_password, PASSWORD)['state'], 'accepted')
+        self.assertEqual(self.row()['state'], rules.APPROVED)
+
+    def test_the_count_holds_for_another_request_too(self):
+        self.phone()
+        for _ in range(4):
+            self.refused(owner_api.owner_recover_password, 'Wrong!Lemon7&Otter')
+        self.phone(install=OTHER_INSTALL)
+        self.assertEqual(self.refused(owner_api.owner_recover_password, 'x', install=OTHER_INSTALL), 'password_locked')
+
+    def test_the_count_is_written_before_the_refusal(self):
+        self.phone()
+        base.COMMITS.clear()
+        self.refused(owner_api.owner_recover_password, 'Wrong!Lemon7&Otter')
+        self.assertEqual(len(base.COMMITS), 1)
+
+    def test_nobody_else_learns_that_one_exists(self):
+        self.phone()
+        for _ in range(5):
+            self.refused(owner_api.owner_recover_password, 'Wrong!Lemon7&Otter')
+        pending = self.as_(ADMINS[0], owner_recovery.pending)
+        told = json.dumps([pending, list(TABLES['Notification Log'].values()), list(TABLES['Activity Log'].values()), self.row()],
+                          default=str).lower()
+        self.assertNotIn('password', told)
+        self.assertNotIn('master', told)
+
+    def test_the_text_itself_is_kept_nowhere(self):
+        self.phone()
+        self.refused(owner_api.owner_recover_password, 'Wrong!Lemon7&Otter')
+        self.new(owner_api.owner_recover_password, PASSWORD)
+        for text in (PASSWORD, 'Wrong!Lemon7'):
+            self.assertNotIn(text, self.everything_stored())
+
+    def test_the_owner_changes_it(self):
+        self.assertEqual(self.as_refused(ADMINS[0], owner_recovery.set_password, 'Another!Lemon7&Otter'), 'owner_only')
+        self.assertEqual(self.as_refused(OWNER, owner_recovery.set_password, 'Kumar!Kumar7&Kumar'), 'password_common', 'the own name')
+        self.as_(OWNER, owner_recovery.set_password, 'Another!Lemon7&Otter')
+        self.phone()
+        self.assertEqual(self.refused(owner_api.owner_recover_password, PASSWORD), 'password_wrong')
+        self.assertEqual(self.new(owner_api.owner_recover_password, 'Another!Lemon7&Otter')['state'], 'accepted')
+
+
+class RecoveryMail(Site):
+    def test_an_address_outside_our_own_mail_confirmed_with_its_code(self):
+        for address, code in (('ravi@example.com', 'mail_not_outside'), ('x@mail.example.com', 'mail_not_outside'),
+                              ('nothing', 'mail_invalid')):
+            self.assertEqual(self.as_refused(OWNER, owner_recovery.set_mail, address), code, address)
+        self.assertEqual(self.as_refused(ADMINS[0], owner_recovery.set_mail, 'x@mail.example.net'), 'owner_only')
+        self.as_(OWNER, owner_recovery.set_mail, 'new@mail.example.net')
+        self.assertEqual(ownership.read()['private']['mail'], MAIL, 'not before its code was entered')
+        self.assertEqual(self.as_refused(OWNER, owner_recovery.confirm_mail, '00000000'), 'code_wrong')
+        self.as_(OWNER, owner_recovery.confirm_mail, self.code_mailed())
+        ownership.forget()
+        self.assertEqual(ownership.read()['private']['mail'], 'new@mail.example.net')
+
+    def test_the_code_then_24_hours_then_a_face_again(self):
+        self.phone()
+        answer = self.new(owner_api.owner_recover_code_send)
+        self.assertEqual(answer['text'], 'We sent a code to your recovery email. Enter it here.')
+        self.assertNotIn(MAIL, json.dumps(answer))
+        self.assertNotIn(self.code_mailed(), self.everything_stored())
+        self.assertEqual(self.refused(owner_api.owner_recover_code, '00000000'), 'code_wrong')
+        answer = self.new(owner_api.owner_recover_code, self.code_mailed())
+        self.assertEqual((answer['state'], answer['text']), (
+            'waiting', 'Your request is accepted. You are the owner again in 24 hours, unless someone stops it.'))
+        self.assertEqual(self.notices('asked'), sorted([*ADMINS, OWNER]))
+        self.assertIn(MAIL, [m[0] for m in self.mails if m[1] == owner_rules.TEXTS['asked']])
+        NOW[0] += timedelta(hours=23, minutes=59)
+        self.assertEqual((self.step()['state'], self.row()['state']), ('waiting', rules.FACE_MATCHED))
+        NOW[0] += timedelta(minutes=2)
+        self.assertEqual(self.step()['state'], 'face_needed')
+        self.face_again()
+        self.assertEqual((self.step()['state'], self.row()['state']), ('accepted', rules.APPROVED))
+
+    def test_a_code_is_for_one_request_once_and_five_tries(self):
+        self.phone()
+        self.new(owner_api.owner_recover_code_send)
+        code = self.code_mailed()
+        for _ in range(5):
+            self.assertEqual(self.refused(owner_api.owner_recover_code, '00000000'), 'code_wrong')
+        self.assertEqual(self.refused(owner_api.owner_recover_code, code), 'code_expired')
+        self.new(owner_api.owner_recover_code_send)
+        NOW[0] += timedelta(minutes=16)
+        self.assertEqual(self.refused(owner_api.owner_recover_code, self.code_mailed()), 'code_expired')
+        for _ in range(3):
+            self.new(owner_api.owner_recover_code_send)
+        self.assertEqual(self.refused(owner_api.owner_recover_code_send), 'code_limit')
+
+    def test_no_address_no_way(self):
+        with ownership.change() as state:
+            state['private']['mail'] = None
+        self.phone()
+        self.assertNotIn('recovery_email', self.step()['ways'])
+        self.assertEqual(self.refused(owner_api.owner_recover_code_send), 'way_not_available')
+
+    def test_a_request_too_old_to_end_is_refused(self):
+        self.phone()
+        self.row()['expires_at'] = NOW[0] + timedelta(hours=24)
+        self.assertEqual(self.refused(owner_api.owner_recover_code_send), 'request_too_old')
+
+
+class TheVote(Site):
+    def asked(self):
+        self.phone()
+        self.assertEqual(self.new(owner_api.owner_recover_vote_ask)['needed'], 3)
+
+    def test_three_of_four_then_24_hours(self):
+        self.asked()
+        self.assertEqual(self.notices('vote'), [])
+        text = 'Ravi Kumar lost their phone and asks to be the owner again. Call them first to be sure. Approve?'
+        self.assertEqual(sorted(n['for_user'] for n in TABLES['Notification Log'].values() if n['subject'] == text), ADMINS)
+        self.assertEqual(self.as_(ADMINS[0], owner_recovery.pending)['text'], text)
+        self.assertFalse(self.as_(ADMINS[0], owner_recovery.vote)['reached'])
+        self.assertEqual(self.as_refused(ADMINS[0], owner_recovery.vote), 'already_voted')
+        self.assertFalse(self.as_(ADMINS[1], owner_recovery.vote)['reached'])
+        self.assertEqual(self.step()['state'], 'voting')
+        self.assertTrue(self.as_(ADMINS[2], owner_recovery.vote)['reached'])
+        self.assertEqual(self.step()['state'], 'waiting')
+        NOW[0] += timedelta(hours=24, minutes=1)
+        self.assertEqual(self.step()['state'], 'face_needed')
+        self.face_again()
+        self.assertEqual(self.step()['state'], 'accepted')
+
+    def test_only_an_administrator_who_was_asked_votes(self):
+        self.asked()
+        for user in (OWNER, 'pm@example.com'):
+            self.assertEqual(self.as_refused(user, owner_recovery.vote), 'not_allowed', user)
+        with ownership.change() as state:
+            state['admins'].append('hrhead@example.com')
+        self.assertEqual(self.as_refused('hrhead@example.com', owner_recovery.vote), 'not_allowed', 'added since')
+
+    def test_pausing_or_removing_somebody_makes_the_vote_no_smaller(self):
+        self.asked()
+        with ownership.change() as state:
+            state['paused'] = {ADMINS[3]: {'by': ADMINS[0], 'at': None, 'reason': 'x'}}
+        self.assertEqual(self.as_refused(ADMINS[3], owner_recovery.vote), 'not_allowed')
+        self.as_(ADMINS[0], owner_recovery.vote)
+        with ownership.change() as state:
+            state['admins'], state['paused'] = ADMINS[:3], {}
+        self.assertEqual(self.as_(ADMINS[1], owner_recovery.vote), {'code': 'done', 'votes': 2, 'needed': 3, 'reached': False})
+
+    def test_paused_ones_count_from_the_start(self):
+        with ownership.change() as state:
+            state['paused'] = {ADMINS[3]: {'by': ADMINS[0], 'at': None, 'reason': 'x'},
+                               ADMINS[2]: {'by': ADMINS[0], 'at': None, 'reason': 'x'}}
+        self.asked()   # still 3 of 4, though two can vote
+
+    def test_a_vote_of_one_paused_since_no_longer_counts(self):
+        self.asked()
+        self.as_(ADMINS[0], owner_recovery.vote)
+        with ownership.change() as state:
+            state['paused'] = {ADMINS[0]: {'by': ADMINS[1], 'at': None, 'reason': 'x'}}
+        self.as_(ADMINS[1], owner_recovery.vote)
+        self.assertFalse(self.as_(ADMINS[2], owner_recovery.vote)['reached'])
+
+    def test_the_owner_under_another_account_never_votes(self):
+        with ownership.change() as state:
+            state['admins'].append(OWNER)
+        self.asked()
+
+
+class Stopping(Site):
+    def waiting(self):
+        self.phone()
+        self.new(owner_api.owner_recover_code_send)
+        self.new(owner_api.owner_recover_code, self.code_mailed())
+
+    def test_the_old_phone_or_any_administrator_stops_it(self):
+        for user in (OWNER, ADMINS[3]):
+            with self.subTest(user):
+                self.doCleanups()
+                self.setUp()
+                self.waiting()
+                self.assertEqual(self.as_refused('pm@example.com', owner_recovery.stop), 'not_allowed')
+                self.assertEqual(self.as_(user, owner_recovery.stop)['text'], 'The request was stopped. Nothing was changed.')
+                self.assertEqual((self.step()['state'], self.row()['state']), ('stopped', rules.REFUSED))
+                NOW[0] += timedelta(hours=25)
+                self.assertEqual(self.step()['state'], 'stopped')
+                self.assertEqual(self.as_refused(user, owner_recovery.stop), 'nothing_to_stop')
+
+    def test_a_paused_one_stops_nothing(self):
+        self.waiting()
+        with ownership.change() as state:
+            state['paused'] = {ADMINS[3]: {'by': ADMINS[0], 'at': None, 'reason': 'x'}}
+        self.assertEqual(self.as_refused(ADMINS[3], owner_recovery.stop), 'not_allowed')
+
+    def test_also_between_the_acceptance_and_the_new_key(self):
+        signup_id = self.phone()
+        self.new(owner_api.owner_recover_password, PASSWORD)
+        fake.session.user = 'Guest'
+        mobile_signup.status(signup_id=signup_id, install_id=INSTALL)
+        self.assertTrue(SERVICE[0].invitations)
+        self.as_(ADMINS[0], owner_recovery.stop)
+        self.assertFalse(SERVICE[0].invitations, 'the link no longer works')
+        self.assertEqual(self.row()['state'], rules.REFUSED)
+
+    def test_one_slow_way_at_a_time(self):
+        self.waiting()
+        self.assertEqual(self.refused(owner_api.owner_recover_vote_ask), 'request_running')
+
+    def test_a_new_owner_ends_what_ran(self):
+        self.waiting()
+        with ownership.change() as state:
+            owner_recovery.cancel(state)
+        self.assertEqual(self.step()['state'], 'choose')
+
+
+class TheOpenCalls(unittest.TestCase):
+    def test_exactly_the_five_open_calls_pass_the_sign_in_gateway(self):
+        import re
+        import yaml
+        root = Path(__file__).resolve().parents[1]
+        routers = yaml.safe_load((root / 'deployment/config/proxy/cloud-native-clients.yaml').read_text(encoding='utf-8'))['http']['routers']
+        mine = {n: r for n, r in routers.items() if 'owner_api' in r['rule']}
+        source = (root / 'erpnext_drive_integrations/custom_hr/owner_api.py').read_text(encoding='utf-8')
+        is_open = re.findall(r"allow_guest=True, methods=\['POST'\]\)\ndef (\w+)", source)
+        self.assertEqual((source.count('allow_guest=True)') + len(is_open), len(is_open)), (5, 5))
+        self.assertEqual(sorted(is_open), sorted(re.search(r'owner_api\.(\w+)`', r['rule']).group(1) for r in mine.values()))
+        for name, router in mine.items():
+            self.assertIn('Method(`POST`)', router['rule'], name)
+            self.assertNotIn('PathPrefix', router['rule'])
+            self.assertEqual(router['middlewares'], ['cloud-native-clean-headers'])
+
+    def test_every_call_and_code_is_in_the_page_for_the_app(self):
+        import re
+        folder = Path(owner_api.__file__).parent
+        page = (folder / 'API.md').read_text(encoding='utf-8')
+        source = (folder / 'owner_api.py').read_text(encoding='utf-8')
+        for name in re.findall(r'\ndef ([a-z]\w+)\(', source):
+            self.assertIn(f'`{name}`', page)
+        notices = [c for c in owner_rules.NO_TEXT_YET if not c.startswith('notice_') and c != 'mail_code']
+        for code in [*notices, 'password_weak', 'password_common', 'password_wrong', 'password_locked', 'owner_phone_needed']:
+            self.assertIn(f'`{code}`', page)
+
+
+if __name__ == '__main__':
+    unittest.main()

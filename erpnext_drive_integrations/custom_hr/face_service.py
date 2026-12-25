@@ -535,6 +535,9 @@ def enrol(employee, photos, consent, live_step=None, override_reason=None, point
         # finds it is the same person as the confirmed old face; otherwise it waits for the project manager.
         if not same_person_after_upgrade(model, worker.name, templates, limits['match']):
             kind = MODEL_CHANGE
+    from erpnext_drive_integrations.custom_hr import owner_recovery
+    if kind is None and existing and owner_recovery.must_wait(worker.name):
+        kind = MODEL_CHANGE   # P398: the owner's saved face is replaced only once the owner accepted the new one
     failed_check = None
     if kind == 'reregistration':
         # At least one photo of a failed attempt the server checked, and the new face must reach the match line

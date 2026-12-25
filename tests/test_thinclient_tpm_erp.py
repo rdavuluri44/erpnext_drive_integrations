@@ -15,6 +15,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / 'tests'))
@@ -174,12 +176,13 @@ class Erp(unittest.TestCase):
             self.frappe.docs.setdefault('Thin Client Released Start', {})[row['version']] = types.SimpleNamespace(
                 **row)
         self.fx = Fixture()
+        self.frappe.conf['host_name'] = 'https://erp.example.com'
         marks = {}
         self.frappe.cache.set_value = lambda key, value, expires_in_sec=None: marks.__setitem__(key, value)
         self.frappe.cache.get_value = marks.get
 
     # the thin client's two calls, with the fixture's software TPM
-    def proof(self, code=CODE, name=NAME, log=None, cmdline=CMDLINE, ek_cert=None, key=None, quoted=None):
+    def proof(self, code=CODE, name=NAME, log=None, cmdline=CMDLINE, ek_cert=None, key=None, quoted=None, holds=True):
         f = self.fx
         self.frappe.session.user = 'Guest'
         asked = self.tpm.challenge(name=name, machine_key=MKEY, code=code, ek_cert=ek_cert, session_key=key,
@@ -191,8 +194,9 @@ class Erp(unittest.TestCase):
         events = P.parse_log(log)
         attest, signature = f.tpm.quote(P.nonce(secret, code, MKEY, name, key or '' if quoted is None else quoted),
                                         {p: P.replay(events, p) for p in P.QUOTED_PCRS})
+        said = importlib.import_module('erpnext_drive_integrations.private_network.thinclient_keys').start_message('https://erp.example.com', asked['id'], MKEY, name, key or '')
         try:
-            return self.tpm.prove(id=asked['id'], secret=base64.b64encode(secret).decode(),
+            return self.tpm.prove(id=asked['id'], key_signature=self.HOLDERS[key].sign(said).hex() if holds and key in self.HOLDERS else None, secret=base64.b64encode(secret).decode(),
                                   quote=base64.b64encode(attest).decode(),
                                   signature=base64.b64encode(signature).decode(),
                                   log=base64.b64encode(log).decode(), cmdline=cmdline)
@@ -269,7 +273,8 @@ class Erp(unittest.TestCase):
         self.assertEqual(self.service_calls, [])
 
     # P394: the key a proven thin client signs its sessions with
-    A, B = 'a1' * 32, 'b2' * 32
+    HOLDERS = {k.public_key().public_bytes_raw().hex(): k for k in (Ed25519PrivateKey.from_private_bytes(bytes([n]) * 32) for n in (1, 2))}
+    A, B = HOLDERS
 
     def keys(self):
         return {k: (d.node_name, d.proof, str(d.valid_until)[:10]) for k, d in self.frappe.docs.get('Thin Client Key', {}).items()}
@@ -324,6 +329,9 @@ class Erp(unittest.TestCase):
         self.assertEqual(approve((None, None), (None, self.A)), {}, 'someone added one')
         self.assertEqual(approve((None, None)), {}, 'an older image')
         self.assertEqual(approve(('ABCDEF', None), ('ABCDEF', self.A)), {}, 'and with a TPM no less strictly')
+
+    def bad(self):
+        return {'log': self.fx.log.replace(P.cmdline_digest(CMDLINE), P.cmdline_digest(CMDLINE + ' x')), 'cmdline': CMDLINE + ' x'}
 
     def approved_with(self, key):
         six = P.tpm_code(self.fx.ek_area)
@@ -390,6 +398,20 @@ class Erp(unittest.TestCase):
         self.assertEqual(sorted(k[0] for k in self.keys().values()), [NAME, other], 'a desk goes alone')
         self.tpm.forget(NAME)
         self.assertEqual(self.keys(), {}, 'a PC takes its desks along')
+
+    def test_a_guest_who_knows_the_key_ends_no_approval(self):
+        self.pinned()
+        self.approved_with(self.A)
+        self.refused_proof('start_cmdline', key=self.A, holds=False, **self.bad())
+        self.assertIn(self.A, self.keys(), 'the public half is no secret: only its holder speaks for it')
+        doc = self.frappe.docs['Thin Client Key'][self.A]
+        for field, other in (('machine_key', 'ff' * 16), ('node_name', 'tc-ffffff')):
+            mine, _ = getattr(doc, field), setattr(doc, field, other)
+            self.refused_proof('start_cmdline', key=self.A, **self.bad())
+            self.assertIn(self.A, self.frappe.docs['Thin Client Key'], 'another thin client\'s record')
+            setattr(doc, field, mine)
+        self.refused_proof('start_cmdline', key=self.A, **self.bad())
+        self.assertEqual(self.keys(), {})
 
     def test_the_owners_switches(self):
         self.pinned()
