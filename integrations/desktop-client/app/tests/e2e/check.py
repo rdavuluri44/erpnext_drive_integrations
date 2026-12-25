@@ -1,6 +1,6 @@
 """End-to-end checks with the real wc.exe, its window, keys and mouse. For the build machine only: it trusts a test
 certificate, opens windows and uses the mouse.
-   check.py <package folder> <build folder> <empty work folder> [part ...]      parts: window, files, calls, paused, fix, node (needs
+   check.py <package folder> <build folder> <empty work folder> [part ...]      parts: window, files, calls, paused, fix, wait, node (needs
    wc-node.exe and network.exe in the build folder, and a work folder inside the user's local app data); none: all
 Where the package has no pages of ours yet, plain ones with the agreed button texts stand in."""
 import faulthandler
@@ -107,7 +107,7 @@ def picture(name):
 
 
 def lay_out():
-    check("the package has no switch of the checks", b"fake-device" not in (package / "wc.dll").read_bytes())
+    check("the package has no switch of the checks", not any(s in (package / "wc.dll").read_bytes() for s in (b"fake-device", "WC_PAUSE_WAIT".encode("utf-16-le"), "WC_TOGETHER".encode("utf-16-le"))))
     shutil.copytree(package, program)
     shutil.copy(build / "node-standin.exe", program / "wc-node.exe")
     (work / "pictures").mkdir()
@@ -798,7 +798,7 @@ def screen(wc, top):
     check("the Desk may not share the screen", until(lambda: desk("window.shared") == "no: NotAllowedError", 10), desk("window.shared"))
     check("and gets no picker", not button("Entire Screen"))
     sites.run("call", ask)
-    for turn in range(4):
+    for turn in range(12):      # the window hung once in this place (25 December 2026), cause unknown
         pick = turn > 0
         sites.run("call", "window.shared = ''")
         win.click(510, top + 230)
@@ -1018,6 +1018,62 @@ def paused_fix():
     ready.unlink()
 
 
+def pause_wait():
+    """A pause waits for unsaved work, but not for ever. Here 50 seconds in place of 30 minutes, in the checks' own build."""
+    shutil.copy(build / "wc-fake-media.dll", program / "wc.dll")
+    shutil.copy(build / "update-standin.exe", program / "update.exe")
+    noted, ready = program / "update.log", root / "update-ready.json"
+    asked = lambda: noted.read_text().split().count("apply") if noted.exists() else 0
+    os.environ["WC_PAUSE_WAIT"] = "50"
+
+    def day(number, name, work, then):
+        (root / "update-status.json").write_text(json.dumps({"last_good": f"2027-02-{number:02}T12:00:00Z"}), "utf-8")
+        ready.unlink(missing_ok=True)
+        noted.unlink(missing_ok=True)
+        sites.jobs.clear()
+        configs = len(node.said("config"))
+        wc = Wc()
+        until(lambda: len(node.said("config")) > configs, 20)
+        node.up()
+        check(f"{name}: the Desk is there", until(lambda: "desk" in sites.jobs, 40))
+        desk(work)
+        pause(True)
+        ready.write_text('{"version":"0.2.0"}')
+        at = len(log())
+        check(f"{name}: the question comes first", logged("page: unsaved", at, 150) and "page: paused" not in log()[at:], log()[at:])
+        begin = time.monotonic()
+        then(wc)
+        time.sleep(max(0, 38 - (time.monotonic() - begin)))
+        check(f"{name}: the work is still there shortly before the end", "page: paused" not in log()[at:] and desk("1 + 1") == 2 and not asked(), log()[at:])
+        came = logged("page: paused", at, 30)
+        check(f"{name}: after the time the pause comes all the same", came and 45 < time.monotonic() - begin < 60, (time.monotonic() - begin, log()[at:]))
+        check(f"{name}: and then the update", until(lambda: asked() == 1, 10) and wc.ended(20) == 0)
+
+    def clock(wc):
+        moved = win.move_clock(45 * 60)
+        try:
+            time.sleep(15)
+            check("the PC's clock goes on by 45 minutes: that does not end the wait", moved and "page: unsaved" in log().splitlines()[-1], (moved, log()[-300:]))
+        finally:
+            win.move_clock(-45 * 60)
+
+    def keeps_on(wc):
+        check("Keep working is pressed", wc.press_button("Keep working"))
+
+    day(1, "never answered", "desktopClient.unsaved(['Drive']); 0", clock)
+    sites.jobs.clear()
+    at = len(log())
+    wc = Wc()
+    check("a start in between, with the pause still there: it comes at once, without the Desk", logged("page: paused", at) and not until(lambda: "desk" in sites.jobs, 6), log()[at:])
+    win.user32.SendMessageW(wc.window, 0x16, 1, 0)
+    wc.ended()
+    pause(False)
+    day(2, "a page that claims work again and again", "let n = 0; setInterval(() => desktopClient.unsaved(['Drive', 'Mail'].slice(n++ % 2)), 300); 0", keeps_on)
+    del os.environ["WC_PAUSE_WAIT"]
+    pause(False)
+    ready.unlink()
+
+
 # ---- 3: the next start ----
 
 def next_start():
@@ -1071,7 +1127,7 @@ def too_long():
 
 
 PARTS = {"window": (bridge, keys, sites_rule, pop_up, sign_in_failed, printing, away_and_back, update_ready, outside_link, quit_it),
-         "files": (files, node_ends, support), "calls": (calls, sign_outs, processes), "paused": (), "fix": (), "node": ()}
+         "files": (files, node_ends, support), "calls": (calls, sign_outs, processes), "paused": (), "fix": (), "wait": (), "node": ()}
 parts = sys.argv[4:] or list(PARTS)
 work.mkdir(parents=True, exist_ok=True)
 watch = threading.Timer(1500 * len(parts) if len(parts) < 3 else 2400, too_long)
@@ -1116,6 +1172,8 @@ try:
         too_old()
     if "fix" in parts:
         paused_fix()
+    if "wait" in parts:
+        pause_wait()
     if "node" in parts:
         real_node()
     check("the log names no site and no path", not re.search(r"example|secret|[/\\]", log()), re.findall(r".*(?:example|secret|[/\\]).*", log())[:5])

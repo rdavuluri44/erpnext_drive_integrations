@@ -228,6 +228,19 @@ bool IsTooOld(std::string_view json, std::string_view version, std::string_view 
 // update-ready.json: the version when it is newer than this one.
 std::optional<std::string> ReadyVersion(std::string_view json, std::string_view version);
 
+// How long a security pause waits for unsaved work: 30 minutes from the first look that asked for it while work was open.
+// After that it comes anyway. Nothing starts the time anew but a pause that was lifted and set again. `now` counts sleep and
+// does not follow the PC's clock. After a restart nothing is open, so the pause comes at once.
+constexpr uint64_t kPauseWaitSeconds = 30 * 60;
+class PauseWait {
+ public:
+  bool Waits(bool pause, bool open, uint64_t now, uint64_t seconds = kPauseWaitSeconds);      // milliseconds
+  bool Over(uint64_t now, uint64_t seconds = kPauseWaitSeconds) const { return since_ && now - *since_ >= seconds * 1000; }
+
+ private:
+  std::optional<uint64_t> since_;
+};
+
 // While paused the app installs a waiting update by itself: once for each good look of the updater, so an update that does
 // not take, or a previous version that comes back, never makes it start again and again. data\pause.json keeps this over
 // the restart: the last good look at that time (update-status.json) and whether the window was put away.

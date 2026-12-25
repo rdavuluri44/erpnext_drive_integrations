@@ -589,6 +589,13 @@ std::optional<std::string> ReadyVersion(std::string_view json, std::string_view 
   return CompareVersions(*v, version) > 0 ? v : std::nullopt;
 }
 
+bool PauseWait::Waits(bool pause, bool open, uint64_t now, uint64_t seconds) {
+  if (!pause) { since_.reset(); return false; }
+  if (!open) return false;
+  if (!since_) since_ = now;
+  return !Over(now, seconds);
+}
+
 std::optional<PauseTry> PauseTry::Read(std::string_view json) {
   auto j = Json::Read(json);
   auto good = j ? j->Text("good") : std::nullopt, until = j ? j->Text("until") : std::nullopt;

@@ -384,6 +384,24 @@ static void Versions() {
   CHECK(!ReadyVersion("{\"version\":\"0.2.0\"}", "0.2.0"));
   CHECK(!ReadyVersion("{\"version\":\"<b>9\"}", "0.2.0"));
 
+  constexpr uint64_t kMinute = 60 * 1000;
+  PauseWait wait;
+  CHECK(!wait.Waits(false, true, 1000));               // no pause
+  CHECK(!wait.Waits(true, false, 1000));               // nothing open: at once
+  CHECK(wait.Waits(true, true, 5000));                 // from here 30 minutes
+  CHECK(wait.Waits(true, true, 5000 + 15 * kMinute));  // asked again
+  CHECK(!wait.Waits(true, false, 5000 + 16 * kMinute));
+  CHECK(wait.Waits(true, true, 5000 + 17 * kMinute));  // the page claims work again: the same 30 minutes
+  CHECK(wait.Waits(true, true, 4999 + 30 * kMinute));
+  CHECK(!wait.Waits(true, true, 5000 + 30 * kMinute));
+  CHECK(wait.Over(5000 + 30 * kMinute));
+  CHECK(!wait.Waits(true, true, 5000 + 600 * kMinute));      // the PC slept in between
+  CHECK(!wait.Waits(false, true, 5000 + 601 * kMinute));     // lifted
+  CHECK(!wait.Over(5000 + 601 * kMinute));
+  CHECK(wait.Waits(true, true, 5000 + 602 * kMinute));       // and set again: anew
+  CHECK(!wait.Waits(true, true, 5000 + 632 * kMinute));
+  CHECK(kPauseWaitSeconds == 1800);
+
   auto tried = PauseTry::Read(PauseTry{"2027-01-10T12:00:00Z", "1000300"}.Write());
   CHECK(tried && tried->good == "2027-01-10T12:00:00Z" && tried->until == "1000300");
   CHECK(tried->StartsAway(1000000));

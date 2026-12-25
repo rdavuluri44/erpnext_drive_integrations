@@ -48,7 +48,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [window, files, calls, paused, fix, node]
+        part: [window, files, calls, paused, fix, wait, node]
     runs-on: windows-2025
     timeout-minutes: 40
     steps:

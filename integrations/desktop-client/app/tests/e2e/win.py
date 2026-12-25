@@ -209,6 +209,14 @@ def private_bytes(pid):
     return c.n8
 
 
+def move_clock(seconds):
+    """The build machine's clock, forward or back."""
+    now = ctypes.c_ulonglong()
+    kernel32.GetSystemTimeAsFileTime(byref(now))
+    then, parts = ctypes.c_ulonglong(now.value + seconds * 10_000_000), (w.WORD * 8)()
+    return bool(kernel32.FileTimeToSystemTime(byref(then), parts) and kernel32.SetSystemTime(parts))
+
+
 def answers(window, seconds=5):
     """Whether the window's thread still takes messages."""
     result = ctypes.c_size_t()

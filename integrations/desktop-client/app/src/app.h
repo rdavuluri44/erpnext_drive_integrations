@@ -184,6 +184,7 @@ class App {
   OutsideRule outside_;
   std::string ready_version_, update_state_;   // update_state_: "", "working", "failed"
   bool too_old_ = false, paused_ = false;
+  PauseWait pause_wait_;
   bool pause_waits_ = false, for_pause_ = false;      // for unsaved work; the question about it is because of the pause
   bool asking_ = false, then_update_ = false, ending_ = false;
   uint64_t end_by_ = 0;

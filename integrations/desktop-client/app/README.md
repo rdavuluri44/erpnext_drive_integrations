@@ -131,7 +131,10 @@ password, a key, a person or a page's text.
   is emptied without asking it and the windows it opened are closed. Read at the start, every 15 minutes and after each
   look for an update. Over, the Desk comes back by itself. Close on the page "paused" puts the window away.
   A pause that comes while a page has unsaved work asks the question about it first; after "Keep working" the pause comes when
-  the work is saved, and the question again every 15 minutes. A call ends with the page "paused".
+  the work is saved, and the question again every 15 minutes. **It waits 30 minutes at most** (`PauseWait`, a constant), counted
+  from the first look that asked for it while work was open; sleep counts, the PC's clock does not matter, and only a pause that
+  was lifted and set again starts anew. Then it comes, and what is not saved is lost. After a restart it comes at once. It
+  does not wait for a call without unsaved work: the call ends with the page "paused".
 - **An update while paused** installs by itself (`App::ApplyWhilePaused`): `update.exe apply` when `update-ready.json` is there,
   once for each `last_good` of `update-status.json`. `data\pause.json` remembers that over the restart, so a version that does
   not take is tried again only after the next good look. The window starts put away if it was (for 5 minutes at most).
@@ -161,9 +164,9 @@ password, a key, a person or a page's text.
 
 - **Unit tests** (`tests/unit`): every rule in `src/core`, and the file mark. `build.ps1` runs them.
 - **End to end** (`tests/e2e/check.py`): the real window, keys and mouse against TLS sites, a proxy and a stand-in node on
-  the same machine, in six parts that run side by side. For the build machine only: it trusts a test certificate and uses
+  the same machine, in seven parts that run side by side. For the build machine only: it trusts a test certificate and uses
   the mouse. It leaves pictures. Its part `calls` runs a second build of our code, `wc-fake-media.dll`, with Chromium's made-up
-  camera and microphone; `build.ps1` and the checks refuse a `wc.dll` that has this switch.
+  camera and microphone and, for the part `wait`, a shorter wait before a pause; `build.ps1` and the checks refuse a `wc.dll` that has this switch.
   Its part `node` uses the real `wc-node.exe` on Tailscale's test network, all on this computer (`tests/e2e/network`): the sites,
   a call through the node's relay to a stand-in call server, the sign-out and a node that ended.
 - **The full package** (`tests/e2e/package.ps1`), there too: the release with the real app and the real node, signed with a

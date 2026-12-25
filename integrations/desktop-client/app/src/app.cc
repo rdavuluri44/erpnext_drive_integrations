@@ -21,6 +21,15 @@ constexpr UINT kTrayId = 1, kCloseId = 10, kOpenItem = 100, kQuitItem = 101;
 constexpr int kStrip = 22, kStripButton = 46, kBarHeight = 44, kNoteSeconds = 20;
 constexpr uint64_t kMinute = 60 * 1000;
 
+uint64_t PauseWaitSeconds() {
+#ifdef WC_FAKE_MEDIA
+  // Only in the build machine's own copy (wc-fake-media.dll), which no package gets.
+  wchar_t seconds[8] = L"";
+  if (GetEnvironmentVariableW(L"WC_PAUSE_WAIT", seconds, 8)) return _wtoi(seconds);
+#endif
+  return kPauseWaitSeconds;
+}
+
 int Scaled(HWND w, int logical) { return MulDiv(logical, GetDpiForWindow(w), 96); }
 RECT MonitorRect(HMONITOR m) {
   MONITORINFO i{sizeof i};
@@ -914,7 +923,7 @@ void App::Tick() {
   if (note_left_ && !away_ && !--note_left_) { note_file_.clear(); Refresh(); }     // it waits for a person who is away
   if (!configured_) return;
   offline_.Check(now, config_.offline_hours);
-  if (now >= files_at_ || (pause_waits_ && unsaved_.empty())) { files_at_ = now + 15 * kMinute; ReadUpdateFiles(); }
+  if (now >= files_at_ || (pause_waits_ && (unsaved_.empty() || pause_wait_.Over(now, PauseWaitSeconds())))) { files_at_ = now + 15 * kMinute; ReadUpdateFiles(); }
   if (!check_at_) check_at_ = now + 2 * kMinute;
   if (now >= check_at_) {
     check_at_ = now + 4 * 60 * kMinute;
@@ -953,7 +962,10 @@ void App::ReadUpdateFiles() {
     if (!version.empty()) TellDesk("update", Json::Object().Set("version", version));
   }
   // A pause that comes in the middle of the work asks about what is not saved first, and again at every look at the files.
-  pause_waits_ = pause && !paused_ && !too_old_ && !unsaved_.empty();
+  // After 30 minutes it comes all the same, and what is not saved is lost (PauseWait).
+  uint64_t now = GetTickCount64();
+  pause_waits_ = pause_wait_.Waits(pause && !paused_, !unsaved_.empty() && !too_old_, now, PauseWaitSeconds());
+  if (pause && !paused_ && !pause_waits_ && !unsaved_.empty()) Log("update: the pause waited long enough for unsaved work");
   bool paused = pause && !pause_waits_;
   if (pause_waits_ && !asking_) {
     Log("update: the pause waits for unsaved work");
