@@ -221,7 +221,8 @@ func end(p running) {
 }
 
 // Register makes autostart, the Start menu entry and the entry in Windows' list of installed apps. After an update
-// (first = false) only the list entry follows: a person who switched the autostart off keeps it off.
+// (first = false) only the list entry follows, and the name of a Start menu entry that is still there: a person who
+// switched the autostart off or deleted the entry keeps it so.
 func (Windows) Register(c Config, root, version string, first bool) error {
 	program := filepath.Join(root, starter)
 	k, _, err := registry.CreateKey(registry.CURRENT_USER, removeKey+c.Product, registry.SET_VALUE|registry.QUERY_VALUE)
@@ -249,6 +250,14 @@ func (Windows) Register(c Config, root, version string, first bool) error {
 		defer run.Close()
 		errs = append(errs, shortcut(link, program, c.Product), k.SetStringValue("Shortcut", link),
 			run.SetStringValue(c.Product, `"`+program+`" --autostart`))
+	} else if next := filepath.Join(filepath.Dir(link), c.Name+".lnk"); link != "" && link != next {
+		if _, err := os.Stat(link); err == nil {
+			if err := shortcut(next, program, c.Product); err != nil {
+				errs = append(errs, err)
+			} else {
+				errs = append(errs, k.SetStringValue("Shortcut", next), os.Remove(link))
+			}
+		}
 	}
 	for name, value := range map[string]string{"DisplayName": c.Name, "DisplayVersion": version, "Publisher": c.Publisher,
 		"DisplayIcon": program + ",0", "InstallLocation": root, "UninstallString": `"` + program + `" --remove`,

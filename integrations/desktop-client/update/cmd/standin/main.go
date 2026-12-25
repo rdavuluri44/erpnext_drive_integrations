@@ -1,10 +1,9 @@
 // A stand-in for the app in the end-to-end test: a wc.exe with a window and nothing in it. It writes each start (its
-// folder and its words) to data\starts.txt. If "crash" stands behind the program, it ends at once instead.
+// folder and its words) to data\starts.txt. Built with -X main.crash=yes it ends at once instead.
 // Never part of a release. Written with AI assistance (Claude).
 package main
 
 import (
-	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -15,6 +14,8 @@ import (
 
 	"golang.org/x/sys/windows"
 )
+
+var crash string
 
 func main() {
 	runtime.LockOSThread()
@@ -32,7 +33,7 @@ func main() {
 		fmt.Fprintln(f, strings.TrimSpace(version+" "+rights+" "+strings.Join(os.Args[1:], " ")))
 		f.Close()
 	}
-	if program, err := os.ReadFile(self); err == nil && bytes.HasSuffix(program, []byte("crash")) {
+	if crash != "" {
 		os.Exit(3)
 	}
 	user := windows.NewLazySystemDLL("user32.dll")

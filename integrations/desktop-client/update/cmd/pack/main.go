@@ -5,6 +5,8 @@
 //	            --engine app\cef.lock.json [--logo FILE] [--icons DIR]   -> DIR\wc-1.2.3.zip
 //	pack sign   --package ZIP --key FILE --out DIR --engine app\cef.lock.json [--expires-days 60]
 //	            [--too-old-after 2027-01-31] [--serial N]   -> DIR\updates.list and DIR\setup-1.2.3.exe
+//	pack pause  --list updates.list --config FILE --key FILE --out DIR [--expires-days 60]
+//	                                      -> DIR\updates.list: the same version, and the program is paused
 //	pack check  --setup FILE              reads a finished setup file as a PC would, and installs nothing
 //
 // Both refuse a browser engine older than chromium_min in cef.lock.json. "--trial" on both makes a build for our own test
@@ -47,7 +49,7 @@ func main() {
 		fail(errors.New("keygen, build, sign or check"))
 	}
 	f := flag.NewFlagSet(os.Args[1], flag.ExitOnError)
-	jobs := map[string]func(*flag.FlagSet, []string) error{"keygen": keygen, "build": build, "sign": sign, "check": check}
+	jobs := map[string]func(*flag.FlagSet, []string) error{"keygen": keygen, "build": build, "sign": sign, "pause": pause, "check": check}
 	job, ok := jobs[os.Args[1]]
 	if !ok {
 		fail(errors.New("keygen, build, sign or check"))
@@ -232,19 +234,30 @@ func build(f *flag.FlagSet, args []string) error {
 	if err := os.MkdirAll(*out, 0o700); err != nil {
 		return err
 	}
-	branded := filepath.Join(*out, "update.exe")
-	data, err := os.ReadFile(*update)
-	if err == nil {
-		err = os.WriteFile(branded, data, 0o700)
-	}
-	if err == nil {
-		err = brand(branded, c, *version, *icons)
-	}
+	branded, err := os.MkdirTemp(*out, "branded-")
 	if err != nil {
 		return err
 	}
-	defer os.Remove(branded)
-	files["update.exe"] = branded
+	defer os.RemoveAll(branded)
+	files["update.exe"] = *update
+	for _, name := range []string{"update.exe", "wc.exe", "wc.dll", "wc-node.exe"} { // ours; what others made keeps their names
+		data, err := os.ReadFile(files[name])
+		if err != nil {
+			return err
+		}
+		files[name] = filepath.Join(branded, name)
+		if err := os.WriteFile(files[name], data, 0o700); err != nil {
+			return err
+		}
+		if name == "update.exe" {
+			err = brand(files[name], c, *version, *icons)
+		} else {
+			err = property(files[name], c, *version)
+		}
+		if err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+	}
 
 	names := make([]string, 0, len(files)+1)
 	for name := range files {
@@ -331,6 +344,7 @@ func sign(f *flag.FlagSet, args []string) error {
 	serial := f.Int64("serial", 0, "default: the seconds of the clock, so a later list always counts more")
 	engine := f.String("engine", "", "app/cef.lock.json: the lowest engine a release may have")
 	trial := f.Bool("trial", false, "sign a trial build")
+	paused := f.Bool("paused", false, "the program stays paused with this version too")
 	if err := need(f, args, "package", "key", "out", "engine"); err != nil {
 		return err
 	}
@@ -375,7 +389,7 @@ func sign(f *flag.FlagSet, args []string) error {
 		*serial = now.Unix()
 	}
 	l := wcu.List{V: 1, Product: c.Product, Channel: c.Channel, Serial: *serial, Version: version, Issued: now,
-		Expires: now.AddDate(0, 0, *days), TooOldAfter: *tooOld, Package: p}
+		Expires: now.AddDate(0, 0, *days), TooOldAfter: *tooOld, Paused: *paused, Package: p}
 	list, err := wcu.SignList(l, private)
 	if err != nil {
 		return err
@@ -410,11 +424,7 @@ func sign(f *flag.FlagSet, args []string) error {
 	}
 	// Last, and as one step: a published folder never holds a list whose package is not there yet.
 	name := listName(*trial)
-	tmp := filepath.Join(*out, name+".new")
-	if err := os.WriteFile(tmp, list, 0o600); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, filepath.Join(*out, name)); err != nil {
+	if err := writeList(*out, name, list); err != nil {
 		return err
 	}
 	fmt.Printf("version %s, serial %d, counts until %s\n", version, l.Serial, l.Expires.Format(time.DateOnly))

@@ -16,8 +16,10 @@ from `wcPage.state()`, and says with `wcPage.act()`:
 | `offline` | `items`: `{inbox: [...], tasks: [...]}`, each entry a text or `{title, detail}`; left out or empty: "Trying again" only | |
 | `too-old` | `code`: empty, `working` (the button is off while the update runs) or `failed` | `update_now`, after a failure `retry` |
 | `not-set-up` | | `close` |
+| `paused` | `product`: the program's name (`name` in config.json) | `close` |
 | `support-ask` | `name`: who asks | `allow`, `decline` |
 | `support-bar` | `name`: who is viewing; a strip, about 44 pixels high | `end_support` |
+| `download` | `code`: `saved`, `failed`, or `blocked` (no buttons); a strip | `open_file`, `show_file` |
 | `unsaved` | `app`: a name or a list of names | `keep_working` (also Escape), `close_anyway` |
 
 - Everything the app gives is shown as text, never as HTML, with control characters taken out and cut to a length.
