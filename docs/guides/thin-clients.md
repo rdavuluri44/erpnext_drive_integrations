@@ -62,7 +62,7 @@ enrolment bundle. Section 8 and the SOP "Enrolling a company's thin clients" hav
   company is removed and the first-start page follows (section 8).
 - **Every morning:** a person switches the PC on. In under a minute the Desk is on the screen. They sign in with the
   passkey on their phone: the PC shows a QR code, the phone scans it and must be near (Bluetooth).
-- **During the day:** only the browser exists. Closing it (Alt+F4) opens a fresh, empty one. Pages outside the
+- **During the day:** only the browser exists. Closing it (Alt+F4 until the image after 25 December 2026; then that key does nothing) opens a fresh, empty one. Pages outside the
   allowed hosts show "blocked by administrator".
 - **A sign-in left waiting** (P252, owner 14 December 2026): when the passkey prompt waited longer than the sign-in
   gateway's cookie lives (5 minutes), the gateway's return address answered with an empty 400 and the screen showed
@@ -3804,6 +3804,9 @@ Owner, 20 December 2026: "ALL GOES INTO THIS BUILD ... FULL SPEED". Each change 
 
 #### 18.12.3 Ctrl+PageUp / Ctrl+PageDown switch the Web app's tabs
 
+- **To be replaced** (owner, 25 December 2026, P198): the tabs of the application in front are on Ctrl+Tab on both programs ([the Desk](desk-portal.md)). This Web
+  app's own keys change with the thin client's next image; until then the text below holds.
+
 - **Logic** (owner, 20 December 2026: "keep Ctrl+Pg.up/down on image to change between tabs of one app"): in every
   window of the Web app (a site's page, in any frame, and the tab strip with the tiles), Ctrl+PageUp / Ctrl+PageDown
   move to the previous / next tab of the strip (the tiles, then the open sites, round). Replaces P276's Alt+PageUp /
@@ -4172,6 +4175,8 @@ others have no number to set.
   `tests/test_thinclient_sway.py`. Whether 0.25 feels right is checked on a real PC.
 
 ### 20.3 Support sessions are view-only
+
+- **Who may view** is the owner's list in the business system from the next image on: section 30.
 
 - **Workflow:** unchanged for the person (Accept or Decline, the banner, End now). The administrator sees the screen
   and cannot type, click or paste into it, whatever viewer is used.
@@ -5026,6 +5031,8 @@ next to Windows removed from the image".
   message and the update notice are the Desk's own and come to both by themselves; what only the thin client draws (start,
   approval, support question) has its own page in the Windows client ([guide](desktop-client.md)). The support question's
   button "Accept" becomes "Allow" on the thin client at its next update, as on the Windows client.
+  ~~The Ctrl+Tab strip~~ has another key since 25 December 2026 ([the Desk](desk-portal.md)). **Updates approved on a phone:** the owner's "go, for TC too" of that day; the
+  thin client keeps its present signing key until that is built for it ([guide](updates-approved-on-a-phone.md)).
 - A PC is a thin client alone or a Windows PC with our Windows client (owner, 23 December 2026). The thin client next
   to Windows stays, kept simple: one desk, its updates, its start list and the vault.
 - `tchost.decide`: next to Windows (`tc_route=desktop`) the mode is native, "next to Windows: one desk (desks run only
@@ -5194,3 +5201,52 @@ approved yet: the page shows).
 - **Code:** `thinclient-menu` (`installed_once`), `thinclient-stick` (`windows_found`, `menu`, `sd_conf`,
   `sealed_for_next`, `boot_sealed`), `tcseal.py` (`initrd_digest`); tests `tests/test_thinclient_menu.py`,
   `tests/test_thinclient_install.py`, `tests/test_thinclient_seal.py`.
+
+## 30. A session only for a thin client that proves itself, desks, and who may view for support (P394, P198; owner, 25 December 2026)
+
+**State:** the server's part is built and off by default, not released. The thin client's part comes with its next image. Tried with stand-ins and made-up keys, not on a
+real TPM and not with a real control server.
+
+### Workflow
+
+- **A person** notices nothing. When a PC cannot prove itself and the setting is `on`, the PC shows a code for the administrator once nobody is signed in on it.
+- **The administrator** sees in the session list, column "Proof of the thin client", how each session was proven: `TPM`, `Approval` or `none`. An approval also takes over
+  the PC's key ([SOP](../sop/thin-client-approval.md)).
+- **The owner** switches off, `watch`, `on` in that order ([SOP](../sop/thin-client-tpm.md), E).
+- **Support:** the thin client asks the business system before the question to the person, after Allow, and every 20 seconds, whether this administrator may view. It waits at most 10
+  seconds; no answer is a no. An older image does not ask.
+
+### Logic
+
+| Rule | Who decided, why |
+| --- | --- |
+| A session is given only to a thin client that proves itself | Owner, 25 December 2026. Before, whoever had the person's sign-in could ask for a session from any computer in the name of a thin client |
+| The security chip vouches for the PC's session key; without a chip the key taken over at the approval counts | Owner, 25 December 2026 |
+| After a failed proof an administrator's code is needed | Owner, 25 December 2026 |
+| `watch` first: nobody is refused | Design: older images and forgotten PCs show before anybody is locked out |
+| `on` when every remaining `none` is a known PC and an administrator is there | Design, 25 December 2026; replaces ~~"on when no session says none"~~: during `watch` such a PC never asks for a new code |
+| Every desk has a key of its own; the approval of one never counts for another | Design: a desk's key taken from a PC opens nothing on the others |
+| Removing a PC, or its end, deletes its keys and its desks' keys | Design |
+| Who may view is the list "Who may view screens for support" | Owner, 25 December 2026; the owner's setting, administrators only (design) |
+
+### Code
+
+- `thinclient_sessions/ticket_proof.py`, `private_network/thinclient_keys.py`, doctype **Thin Client Key**. The PC signs a challenge of the business system for this one session, good for two minutes and once;
+  the helper's calls are `POST /session/proof` (`bad-request` 400, `not-this-session` and `no-key` 409) and `/session/proof-refused`. Refusal of the business system: `tc_not_proven` (403; text to be agreed).
+- A desk is a name of its own, `<PC>-d<number>`, and sends its key itself.
+- `private_network/support_viewers.py`, `may_view`: `allowed`, or the codes `bad_request`, `not_known`, `bad_proof`, `too_many`, `not_available`. A device with a tag names no person and is refused.
+- Interface: `integrations/desktop-client/CONTRACT.md`, sections 14 and 15.
+
+| Setting (Phone App Settings) | Default | Allowed | Who |
+| --- | --- | --- | --- |
+| `thinclient_ticket_proof` | `off` | `off`, `watch`, `on` | owner |
+| `thinclient_key_days`: how long a key vouched for by the chip counts | 7 | 1 to 30 days | owner |
+| `support_viewers`, "Who may view screens for support" | empty: nobody | accounts of administrators | owner |
+
+### Setup checklist
+
+1. Update the approval service, then the business system with its migrate.
+2. The owner fills the support list **before** the new image goes out, or nobody can view.
+3. The image on every thin client; `watch` for a week at least; then `on` ([SOP](../sop/thin-client-tpm.md), E). Agree the text for a refused person first.
+
+**What it does not do:** it shows that the PC is one we approved, not who sits at it, and not that a program running on it is unaltered beyond what the chip measured at the start (section 28).

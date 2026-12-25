@@ -1179,6 +1179,34 @@ Made against: v16.60.0 (`886ab6a`). See also FRAPPE-5, -7, -8, -18.
   from a chat message keeps the room and the event in `source_key` (`chat:<room>/<event>`). Nothing upstream is
   changed. **Upgrade: none** beyond the line above. Tests: `tests/test_team_tasks_inbox.py`.
 
+### FRAPPE-43 The owner and the administrators: guards on every way to the administrator role, and a System Console that only reads (P398)
+
+- **What and why:** only the owner may give or take System Manager (owner, 25 December 2026). Frappe lets every System Manager do that in many places, so each place where it is written is
+  guarded. Once an owner is set up:
+  - document events on User, Has Role, User Role Profile, User Social Login, Block Module, User Email, Role Profile, Role, Custom DocPerm, DocShare, DocType, OAuth Client, User Permission,
+    Server Script, Package Import, Social Login Key and LDAP Settings; on Employee and Field Face Enrolment for the owner's saved face;
+  - `auth_hooks` (`check_request`, after every other hook that signs a caller in) and `on_login`: a paused administrator and the built-in Administrator get no further;
+  - `override_whitelisted_methods` puts `administrators.console_execute` in front of `frappe.desk.doctype.system_console.system_console.execute_code`: only SQL that reads goes through, else
+    `server_only`;
+  - `before_request` refuses the download of a site configuration under `/backups/`: it holds the key that seals the owner's record;
+  - an hourly check compares the administrators in the database with the record, for what was written past the document events.
+- **How:** hooks only, `custom_hr/owner_hooks.py`, always loaded and last; `custom_hr/administrators.py`, `owner_recovery.py`. Nothing of Frappe's is patched.
+- **Relies on:** those document types and their event names; the order in which Frappe runs `auth_hooks`; the console's method name; backups served under `/backups/`; the site's
+  `encryption_key`; zxcvbn as Frappe ships it (common passwords); that Frappe's own permission check still runs.
+- **Upgrade:** **re-check** on every Frappe release: search its source for new writers of `Has Role` and for new ways to run code or sign in from the browser. **Silent** when a new way
+  appears: only the hourly check sees the result. **Loud** when a method is renamed: the tests fail. On the test site: an administrator tries to add one on the user page, with a role profile, a data
+  import and the API; each is refused.
+- **Tests:** `tests/test_owner_and_administrators.py`, `tests/test_owner_recovery.py`, on a stand-in of Frappe. Not run on a real site yet.
+- **Upstream:** nothing to report: Frappe treats all System Managers as equal on purpose.
+
+### FRAPPE-44 Our call stands in front of Frappe's OAuth `revoke_token` (P198)
+
+- **What and why:** the phone app signs out with `frappe.integrations.oauth2.revoke_token`. When that ends the phone's sign-in, the person's computers must end too (owner, 25 December 2026).
+  `override_whitelisted_methods` maps it to `portal/phone_signout.py` (`revoke_token`), which runs Frappe's own function first; events of OAuth Bearer Token catch a token revoked or deleted by hand.
+- **Relies on:** the function's name and arguments; the fields `status`, `user` and `client` of OAuth Bearer Token, and its events.
+- **Upgrade:** **re-check:** on the test site a sign-out on a phone ends a computer's session within seconds. **Silent** if Frappe signs tokens out another way: computers would stay signed in.
+- **Tests:** `tests/test_phone_signout.py`. Upstream issue: none.
+
 ## HRMS (Frappe HR)
 
 Made against: v16.60.0 (`1b2d7e0`). See also FRAPPE-5, -7, -8.
@@ -2539,7 +2567,8 @@ every authentik upgrade.**
 - **What and why:** `amr` in authentik 2026.8.7 is `mfa` for a passkey given after a user name and for a code alike. The
   ERP renews a Windows client's approval only after a passkey sign-in. `integrations/authentik/login-claim/login_claim.py`
   adds the scope mapping `unformat-login-claim` (scope `openid`) to the ERP's provider: `"unformat_login": "passkey"`, from the
-  session's own login event, absent whenever it is not certain. Object made live by the tool: `plan`, `apply` with a
+  session's own login event, absent whenever it is not certain. Since 25 December 2026 also `unformat_session` (authentik's name for this session, so that a sign-out on the phone
+  ends exactly that one through `core/authenticated_sessions`) and `unformat_gate` (the sign-in came from the thin clients' gate, `gate_addresses`). Object made live by the tool: `plan`, `apply` with a
   receipt, `check`, `rollback`.
 - **Relies on (2026.8.7):** `authentik.events.signals.get_login_event`; the event's `action` `login`, `user.pk`, and in its
   context `auth_method` (`auth_mfa`, `auth_webauthn_pwl`, `password`), `auth_method_args.mfa_devices` and `.device`, each a
@@ -2550,7 +2579,7 @@ every authentik upgrade.**
   single sign-on must keep the old time, because a renewal needs a passkey sign-in at most 30 days old.
 - **Upgrade:** **re-check** on an authentik upgrade: read those places in the new source, then on the test site
   `check(profile)` is `[]`, a passkey sign-in to the ERP gives `login` = `passkey` in its sign-in registry, and a recovery
-  sign-in and a code give none. A renamed field is **silent**: no claim, so no renewal, and approvals run out after their days;
+  sign-in and a code give none; `unformat_session` is the uuid the sessions list shows, and deleting it signs Drive, mail and chat out. A renamed field is **silent**: no claim, so no renewal, and approvals run out after their days;
   it never lets one through. **The one thing that would let a wrong one through** is a remembered step or a code recorded as a
   passkey device: look at that first. Look too that a silent single sign-on does not give a new `auth_time`.
 - **Workaround to retire** if authentik's `amr` names the second step itself.
@@ -4452,7 +4481,8 @@ behaves today.
 - **What and why:** `wc.exe` is CEF's own `bootstrap.exe` with our name and icon, because on Windows it holds Chromium's
   sandbox; our code is `wc.dll`. We rely on: the exported call `RunWinMain`; `OnPreKeyEvent` seeing a key before Chrome does;
   the numbers of Chrome's commands (`IDC_...`) for the list of commands that may run; giving a key to the page through
-  `Input.dispatchKeyEvent`; the features `KeyboardLockPrompt`, `HardwareMediaKeyHandling`, `BackForwardCache` and others by name;
+  `Input.dispatchKeyEvent`; every new window and link passing our own handler first, so that only the print view opens one; our window left out of Chrome's list for
+  screen sharing, because its picker photographs every window and ours waited for the picker (it hung); the features `KeyboardLockPrompt`, `HardwareMediaKeyHandling`, `BackForwardCache` and others by name;
   preferences by name (`proxy`, `credentials_enable_service`, `safebrowsing.enabled` and others); a proxy script that is
   `pac_mandatory`; the permission `LOOPBACK_NETWORK` for the Desk's calls to this PC.
 - **How:** `integrations/desktop-client/app/src/client.cc`, `main.cc`, `bridge.cc`, `core/core.cc`; pinned in `app/cef.lock.json`
@@ -4495,6 +4525,16 @@ behaves today.
 - **Upgrade:** **re-check** on each yearly Windows version, on a test PC before staff get it: install, start with Windows, a
   notification, phone sign-in, an update, removal. **Silent:** Windows may turn a start entry off (Task Manager, Startup apps).
 - **Tests:** `update/tests/e2e.ps1` on GitHub's Windows; phone sign-in by hand only.
+
+### WINCLIENT-5 The approval's key lies in the TPM through Windows' own key store (P198)
+
+- **What and why:** the key that renews a PC's approval cannot be copied away (owner, 25 December 2026). The node makes an ECDSA P-256 key, not exportable, in Windows' "Microsoft Platform Crypto
+  Provider"; without a usable chip an Ed25519 key sealed by DPAPI stays.
+- **How:** `integrations/desktop-client/node/`, through Windows' CNG calls.
+- **Relies on:** that provider's name, a per-user key without administrator rights, and its refusal to export. A cleared chip loses the key: the node then says `no-key`.
+- **Upgrade:** **re-check** on each yearly Windows version on a PC with a chip: a new approval shows the chip's kind, a renewal works, and it still does after a restart. **Silent:** a chip Windows no
+  longer offers gives the other kind at the next new approval.
+- **Tests:** the node's own; **never on a real chip yet.**
 
 ## Headscale (private network control server)
 
@@ -4647,6 +4687,15 @@ read from the trial server that day).
   `webRequest` (the page then shows no blocked addresses; nothing else breaks) or starts asking about capture again.
 - **Not tried on a PC yet** (24 December 2026: unit tests only). Upstream issue: none.
 - **Workaround to retire:** no.
+
+### HEADSCALE-4 The approval's key of a Windows client, and who asks to view, rest on what Headscale says of a device (P198)
+
+- **What and why:** the approval service keeps the kind and SHA-256 of each Windows client's key beside Headscale's own record of the device (`desktopclient-keys.json`), and refuses another key (`key_changed`).
+  For support viewing the client asks its own node who the caller is (`WhoIs`): the sign-in name and the tags come from Headscale.
+- **Relies on:** the device's id staying the same for as long as it is registered; the sign-in name in `WhoIs` equal to the business system's account; a tagged device naming no person.
+- **Upgrade:** **re-check** at every Headscale or Tailscale upgrade on the test network: one renewal; one viewing by a listed administrator; one refused from a tagged device. A changed form of
+  the name is **loud:** nobody may view.
+- **Tests:** `tests/test_thinclient_approval.py`, `tests/test_support_viewers.py`, the node's own, with stand-ins. **The real name was not looked at yet.**
 
 ## FusionPBX and FreeSWITCH (office phone system)
 

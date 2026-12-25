@@ -1,6 +1,6 @@
 # Support: viewing a person's Windows client window
 
-**Status:** draft, applies when built (P198; the UltraVNC viewer has not been tried against a Windows client yet) ·
+**Status:** draft, applies when built (P198; the UltraVNC viewer has not been tried against a Windows client yet, nor the list with a real one) ·
 **Owner of this SOP:** admin · **Last reviewed:** 25 December 2026
 
 ## Purpose
@@ -20,9 +20,13 @@ A person asks for help and describing the screen is not enough. Never without ha
 
 **Once per administrator and computer:** join the private network as yourself and install the UltraVNC viewer, checked against
 its SHA-256 and signature: [thin-client image](thin-client-image.md), "Support with the person's consent", steps 1 and 2. In
-addition, for Windows clients: the operator puts your sign-in name, exactly as the control server shows it, into
-`support_admins` in the Windows client's settings, and releases a version with it. Without that, the Windows client refuses
-you, unless your computer is a device tagged `tag:admin`.
+addition:
+
+1. **The owner** puts you on the list "Who may view screens for support" (Phone App Settings). You must be an administrator. It counts from the next question on; no
+   new version is needed. ~~`support_admins` in the Windows client's settings, changed with a release.~~ *Replaced* (owner, 25 December 2026).
+2. **The control server's administrator** puts you into `group:admins` of the network's policy. The list alone does not let you reach a PC.
+3. **Join as yourself.** A computer that joined with a tag, `tag:admin` too, names no person and is refused.
+4. Try it once with a colleague. Is the answer no: the control server must show exactly the account name you have in the business system.
 
 **Each session:**
 
@@ -39,8 +43,13 @@ you, unless your computer is a device tagged `tag:admin`.
 6. While you look, the person sees "Support (<name>) is seeing this window." with **End now**, above every window of ours.
    Another program's window can cover it. When they put the window away,
    you see nothing until it is back.
-7. Close the viewer when you are done. It also ends by itself: End now, sign-out, Quit, after 60 minutes, or after 5 minutes
+7. Close the viewer when you are done. It also ends by itself: End now, sign-out, Quit, a no from the owner's list, after 60 minutes, or after 5 minutes
    without a sign of life from the viewer.
+
+**Taking somebody off:** the owner takes the name off the list. A view that runs ends within about 20 seconds. Somebody who is paused, switched off or no
+longer an administrator does not count from that moment, also while the name is still on the list. Take the name off all the same.
+
+**A thin client** asks the same list from its next image on; an older image does not ask it.
 
 ## Checks
 
@@ -55,8 +64,10 @@ session matters for a complaint or an incident, copy the lines into the incident
 
 ## When it goes wrong
 
-- **Refused at once:** your sign-in name is not in `support_admins`, or the name differs from the control server's; or another
-  administrator is viewing.
+- **Refused at once, and the person saw nothing:** you are not on the owner's list; you are not (any more) an administrator; your computer joined with a tag; the
+  name on the control server differs from your account; the PC could not ask the business system; or another administrator is viewing. The PC's record says
+  which. Never loosen the comparison of names: correct the name at the sign-in service and join again.
+- **It ends by itself after a while:** the PC asks again every 20 seconds. Without an answer for 50 seconds the view ends. Look at the network.
 - **Nothing answers:** the program is not running, or the PC is off the private network (Devices shows it offline). Ask the
   person to open it.
 - **A black or empty picture:** the window is put away. Ask the person to open it.

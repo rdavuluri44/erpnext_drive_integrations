@@ -104,6 +104,28 @@ Desk and every application behind it (the business system, Drive, the DMS, mail,
 - Every sign-out ends on the company website.
 - A back-channel sign-out from the sign-in service also ends the business system's session.
 
+**Signing out on the phone ends the computers too** (owner, 25 December 2026, P198; built, not released): when the phone's sign-in ends, wanted or not, also when the
+server ended it, the person's thin-client, Windows-client and browser sessions end at once.
+- **It counts:** the phone app's own sign-out; its sign-in ended by the server (a token used twice, too old, revoked or deleted by an administrator, the account switched off, the
+  browser sign-in it came from ended); a new phone that took the old one's place.
+- **It does not count:** an empty battery, no network, a closed app, a tablet or second device, a renewal of the app's tokens, and the end of a sign-in
+  that a newer one of the same phone app has already replaced.
+- **Drive, mail and chat** end with the session at the sign-in service: the business system asks for that at once, then after 2 and 8 seconds; when all three fail it is
+  written to the error log and those apps stay signed in on the computer until their own session ends.
+- The phone's own question at the sign-out, a tablet's, and a phone without signal are the phone app's side and not agreed yet.
+
+**Browser sign-in on PCs can be blocked** (owner, 25 December 2026, P198; built and **off**; "only after the WC is in production"): for a person on the list, a sign-in in
+an ordinary browser on a PC is refused with "Use ERP Desktop on this PC to sign in. Ask your administrator if you do not have it." Phones and thin clients are not affected.
+1. The owner switches `browser_signin_block` on once the Windows client is in production. Before, nobody is blocked, also when listed.
+2. The administrator reads `report` (30 days: who signs in how), then puts a person on the list "PC Browser Block" once their PC has the client and they have used it. The
+   list refuses a person who would be locked out (`no_windows_client`, `thin_client_not_ready`, `last_administrator`).
+3. Somebody without their PC: the administrator gives a pass of at most 24 hours with a reason. **The pass was built as a proposal; the owner has not agreed it.**
+4. Everybody locked out: the operator, on the server, `browser_block.off` (all), `on_again`, or `let_in` for one person
+   (`bench --site <site> execute erpnext_drive_integrations.portal.browser_block.let_in --kwargs "{'user': '...', 'hours': 4}"`).
+
+**What the block does not stop:** a browser that says it is a phone; Drive, mail and chat opened at their own addresses. It keeps people on the client; it is not a wall against somebody
+who tries.
+
 **One computer session per person (P172; owner, 24 December 2026, built in the next ERP release):** "we dont want to
 keep people signedin in more than one sessions, not counting mobile client".
 - A sign-in on a computer (a thin client or a PC browser, by passkey or by the phone's QR code; later the Windows
@@ -339,6 +361,23 @@ works end to end on the test site and the owner decides. Steps for people: SOP
 | `cloud_signup_authentik` (profile `site_settings`; on test from `signup_authentik`) | none (approving a phone sign-up is refused) | `url` https, `token` (from a root-only file), `erp_mobile_aaguid`, optional `flow` | operator |
 | `landing_url` (profile) | `https://www.<domain>/` | any https address | operator |
 | `identity_brand`, `identity_template_prefix` (profile) | `Cloud`, `cloud-` | names the sign-in service's templates use | operator |
+
+**The phone's sign-out and the browser block** (P198):
+
+| Setting or claim | Default | Allowed | Who |
+|:--|:--|:--|:--|
+| `browser_signin_block` (Phone App Settings) | no | yes or no | owner |
+| list "PC Browser Block" | empty | people with a Windows client of their own | administrators |
+| `gate_addresses` (the sign-in service's profile, `login-claim`) | none: thin clients are then not known as such | the addresses of the thin clients' sign-in gate | operator |
+| `unformat_session` (claim) | always there once `login-claim` is applied | the sign-in service's name for this session, not its key; the business system ends exactly this one | operator |
+| `unformat_gate` (claim) | absent | `true`: this sign-in came through the thin clients' gate | operator |
+
+**Code:** `portal/phone_signout.py` (also stands in front of Frappe's `revoke_token`), `portal/browser_block.py`, the way of each sign-in in the registry's `sessions.way`
+(a session from before this release has none: it ends at its next request once the block holds for that person, unless proven). Codes: `browser_signin_blocked`, `wc_not_proven`,
+`bad_challenge`, `not_needed`. Tests: `tests/test_phone_signout.py`, `tests/test_browser_block.py`, with stand-ins; **not tried with the real sign-in service.**
+
+**Setup checklist:** (1) apply `login-claim` with `gate_addresses`; (2) release the business system; (3) sign out on a phone and see a thin client and a PC end; (4) leave the block off
+until the Windows client is in production and `report` shows nobody who still needs a browser.
 
 **Phone sign-up settings** (Phone Sign-up Settings, the admin; ranges checked on save, changes in the versions):
 
