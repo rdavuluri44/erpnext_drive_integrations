@@ -194,6 +194,8 @@ thin client next to Windows or Linux). The boot state that follows keeps each sl
 | `rootfs/usr/local/sbin/thinclient-power`, `rootfs/usr/local/lib/thinclient/tcpower.py`, `tcpower-bar` | P251: the monitor off after `power.screen_off_minutes` without input, and the PC off after `power.poweroff_minutes` at the sign-in page only, with a notice in the last minute (see "The monitor and the power-off when idle"). |
 | `rootfs/usr/local/sbin/thinclient-buildvm`, `rootfs/usr/local/lib/thinclient/tcbuildvm.py`, `thinclient-buildvm{-check.service,-proxy.socket,-proxy@.service,.service,-idle.timer}` | P279: the build VM, on demand and for the admin only: the check at start, the build port on the private-network interface only, one proxy per connection (source logged), QEMU with the capped share at the lowest priority, the idle stop (see "The build VM"). |
 | `rootfs/usr/local/lib/thinclient/tcupdate.py`, `rootfs/usr/share/thinclient/consent-extension/update-notice.js` | P258: "An update is ready. Restart to finish it." once an update is in the spare slot, with Restart now (after the Desk's own sign-out) and Later (see "The restart notice after an update"). |
+| `rootfs/usr/share/thinclient/consent-extension/no-reload.js` | P198 (the keys of 25 December 2026): F5 (with any modifier), Ctrl+R, Ctrl+F5 and Ctrl+Shift+R do nothing in every frame of the Desk window's browser (all frames, frames without an address of their own too, document start, capture phase). The Web window's browser does not load it: there reload keeps working. |
+| `rootfs/usr/share/thinclient/consent-extension/desk-link.js` | P198 (owner, 25 December 2026): in the Desk's own page only, hello both ways with the Desk (`{source: "desk", type: "hello", can}`, `{source: "thinclient", type: "hello"}`), only from the page's own window and the Desk's origin; on the background's ask, `{source: "thinclient", type: "open-link", path}` when `can` has `"open-link"` (the Desk's `{source: "desk", type: "open-link", ok}` within 2 seconds decides; otherwise the old reload) and `{source: "thinclient", type: "blocked"}` (no address) when `can` has `"blocked"`. See "Nothing beside the Desk" below. |
 | `rootfs/usr/share/thinclient/consent-extension/signin-reload.js` | The sign-in page (the sign-in service's flow pages, `/if/flow/...`, top frame) reloads itself once when a part of it fails to load (a script, style or lazily loaded module of its own; owner, 21 December 2026). Once per sign-in: a mark in the tab's session storage, cleared when the page is opened afresh and kept across the reload it makes, so it never loops. A part that fails again shows the agreed "The sign-in page did not load. Check the network, then press Try again." with a "Try again" button (owner, 22 December 2026, Table 8), which loads the page again. |
 | `rootfs/` | Fixed files copied into the system (kiosk, printer and status services, PAM, logind, journald, sysctl, network, initramfs). |
 
@@ -784,7 +786,20 @@ SMB share or the office network.
   - the kiosk's extension loads an address of the Desk that opened in an ordinary new window (the Desk page itself, or
     a page of the business system under `/desk/` or `/insights`) in the Desk's own window, through the Desk's deep
     links with `?thinclient=1` (so the Desk loads again and opens that place), and closes the window; pop-ups (print
-    view, sign-in) and other addresses keep their windows;
+    view, sign-in) and other addresses keep their windows; **since P198** (owner, 25 December 2026, "one window, no
+    reload") a page of the business system goes to a Desk that announced `"open-link"` as a message
+    (`desk-link.js`) and opens there without a reload; the reload through the deep link stays as the fallback (the
+    Desk answers `ok: false`, does not answer within 2 seconds, or does not announce it);
+  - **a page the thin client may not open** (P198; replaces sending every refused tab to the Desk's address): a
+    refusal (`net::ERR_BLOCKED_BY_ADMINISTRATOR`) of the top frame of a window or tab the Desk opened closes it when
+    it never showed an allowed page (`webNavigation.onCommitted` in the top frame), and otherwise goes back (three
+    times a minute, then it closes); the Desk's own window (the kiosk's first ordinary or app window, and its first
+    tab) never closes and goes back to the Desk's address as before; a refused frame inside a page closes nothing. The
+    Web extension does the same for a site's tab (closed with its site) and its second window (back when it showed a
+    page, else closed without a text). The Desk is told `{source: "thinclient", type: "blocked"}` when it announced
+    `"blocked"` and shows "That page is not allowed on this thin client." (owner, 25 December 2026). The Web window
+    hands the fixed path `/.thinclient/blocked` over like any Desk address (`SEQ:PATH` in the strip's title); the
+    kiosk extension never loads it, closes its window and tells the Desk. Chromium's print preview is unchanged;
   - the Web browser's policy refuses the Desk's host (`URLBlocklist`, more specific than a site's domain); the Web
     extension hands such an address over through a fifth word of the strip's title, `SEQ:PATH` (base64url, at most 2000
     characters, once per SEQ); `thinclient-web-ctl` accepts only a path on the Desk's origin, hides the Web window and
