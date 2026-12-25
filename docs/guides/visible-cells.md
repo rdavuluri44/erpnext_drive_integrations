@@ -124,9 +124,9 @@ then "all good. go with your recommend"; the same on a PC and a thin client)
 
 | Key | What happens |
 |---|---|
-| Alt+PageUp / Alt+PageDown | ONLYOFFICE's own: the previous / next sheet. |
+| Alt+PageUp / Alt+PageDown | ONLYOFFICE's own: the previous / next sheet. No job from the plugin (kept by the owner, 25 December 2026). |
 | Alt+↑ / Alt+↓ | ONLYOFFICE's own, as before: on a cell with a drop-down list it opens the list, on a filter heading cell the column's filter, elsewhere the pick-from-list. |
-| Ctrl+PageUp / Ctrl+PageDown | Not touched by the plugin. On a thin client they are for the open files' tabs (P277); in Chrome on a PC the browser keeps them for its own tabs. |
+| Ctrl+PageUp / Ctrl+PageDown | The editor's own: the previous / next sheet, on thin clients and in the Windows client (owner, 25 December 2026, P198; ~~on a thin client they were for the open files' tabs, P277~~). In Chrome on a PC the browser keeps them for its own tabs. |
 | ~~Alt+Home / Alt+End~~ | No longer the plugin's (replaced 20 December 2026): Chrome takes Alt+Home for its home page. |
 
 After Alt+;, Alt+PageUp, Alt+PageDown, Alt+↑ and Alt+↓, letting go of Alt no longer shows ONLYOFFICE's key tips (the

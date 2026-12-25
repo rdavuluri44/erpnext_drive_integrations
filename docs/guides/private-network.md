@@ -97,8 +97,8 @@ and the settings-signing key (it stays on the production host, root-only).
 - **Deny by default** (6 December 2026): admins reach everything; phones and thin clients reach only the server tag
   on 443. Each wider rule is a decision of its own.
 - **Thin clients reach the call server's media port** (owner, 25 December 2026, P140: calls only over the private network): UDP
-  7882 on `tag:erp`, one way. The operator's `check_calls.py` proves that the server carries the tag
-  ([calls in chat](../sop/chat-calls.md)).
+  7882 on `tag:erp`, one way. The operator's `check_calls.py` proves that the server carries the tag, and the
+  server's own firewall lets that port in from the private network's interface only ([calls in chat](../sop/chat-calls.md), step 4).
 - **A build VM, reached only by a developer PC on SSH** (owner, 8 December 2026, "go headscale"): `tag:builddev`
   reaches `tag:buildvm` on port 22; the VM reaches nothing and the PC reaches nothing else. Decision log, "A build VM
   on the private network, reached only by a developer PC on SSH (P29)". How to add one: the
@@ -107,7 +107,8 @@ and the settings-signing key (it stays on the production host, root-only).
   the ERP on TCP 443, the call server beside it on UDP 7882 (calls in Chat, since 25 December 2026) and LocalSend (TCP 53317) on
   Windows clients and thin clients, which reach it there too. It never reaches
   the thin clients' sign-in gate (so "thin client only" holds) or another server. `tag:admin` devices reach its viewing port
-  (TCP 5900), where the person must allow each session. **Replaced** the same day: "the ERP and nothing else", the trial's
+  (TCP 5900), where the person must allow each session. Since 25 December 2026 the program also asks the business system whether that administrator is on the
+  owner's list and refuses a device with a tag, because a tag names no person: viewing works from an administrator's own sign-in (`group:admins`) only. **Replaced** the same day: "the ERP and nothing else", the trial's
   rule, before LocalSend and viewing came into the first version. The first rules were tried on the test network; all of them
   on a real Headscale 0.29.8 on GitHub's runner (`.github/workflows/headscale-real.yml`). **A rule without `"proto"` lets UDP
   through as well** (seen there): the client's rule for 443 therefore says `"proto": "tcp"`. The phones' rule for 443 does not.
@@ -122,7 +123,8 @@ and the settings-signing key (it stays on the production host, root-only).
   moves to a full period from then, at most once a day. **The passkey sign-in must be recent:** at most 30 days old, and never older
   than one period of the approval (security review, 25 December 2026; fixed in the code). Older: nothing is renewed until they sign in
   again. So an approval ends at the latest two periods after the last passkey sign-in. Not used for 30 days: approve again. **Remove** or **Expire** on the Devices page
-  ends it for good. Two people on one Windows account: only its person renews it. Without the sign-in service's claim
+  ends it for good. **The key that renews lies in the PC's security chip where there is one** (owner, 25 December 2026); another key is never
+  accepted for a running approval (`key_changed`): a new code. Two people on one Windows account: only its person renews it. Without the sign-in service's claim
   `unformat_login` ([sign-in](sign-in.md)) nothing is renewed.
 - **End a Windows client on the page, not on the control server.** Headscale revives an ended device when its end is moved on, so
   a renewal at the same moment could undo an end made on the server itself (seen); a deleted device stays deleted. On the page,

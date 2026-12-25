@@ -1,7 +1,7 @@
 # A thin client's TPM: reading it, taking its trust away, registering a release's starts
 
 **Status:** draft, applies when built (P366 steps 1-4, the thin-client update after 24 December 2026) · **Owner of
-this SOP:** admin · **Last reviewed:** 24 December 2026
+this SOP:** admin · **Last reviewed:** 25 December 2026
 
 ## Purpose
 
@@ -15,7 +15,8 @@ section 28.
 ## Who
 
 - **The admin** (System Manager): reads a TPM, blocks or removes a pin, registers a release's starts.
-- **The owner**: the two switches `thinclient_tpm_self_approve` and `thinclient_tpm_renew` (Phone App Settings).
+- **The owner**: the switches `thinclient_tpm_self_approve` and `thinclient_tpm_renew`, and since 25 December 2026 `thinclient_ticket_proof` and
+  `thinclient_key_days` (Phone App Settings).
 
 ## When
 
@@ -59,6 +60,23 @@ section 28.
    and run `tests/test_thinclient_tpm_makers.py`; through a pull request, like any change.
 3. Records already approved keep what they say; a TPM approved again is checked anew.
 
+### E. From "watch" to "on": only a thin client that proves itself gets a session (P394)
+
+The owner's switch `thinclient_ticket_proof`; built, not released; needs the thin clients' next image. Rules: guide
+[Thin clients](../guides/thin-clients.md), section 30.
+
+1. Every thin client runs the image that can prove itself. Then the owner sets **watch**. Nobody is refused.
+2. For at least a week the admin looks at the session list, column "Proof of the thin client": `TPM`, `Approval` or `none`.
+3. For each PC with `none`: find out which one it is and why (an older image; no TPM and approved before this image; a failed proof, see the Activity Log
+   rows "Thin client TPM proof"). A PC no one knows is looked for first.
+4. **Agree the text a refused person sees before the next step;** today it is only the code `tc_not_proven`.
+5. When every remaining `none` is a known PC, choose a morning with an administrator on the phone. The owner sets **on**. Those PCs then show a new code
+   once nobody is signed in on them; approve it ([SOP](thin-client-approval.md)).
+6. Trouble that cannot be solved at once: the owner sets **watch** again. Sessions that are open go on in any case.
+
+~~"On" only when no session says `none`.~~ *Replaced* 25 December 2026: during "watch" a PC whose key does not count never asks for a new code, so its `none`
+would never go away.
+
 ## Checks
 
 - The weekly line in the admins' alert inbox: counts by result, and how many approved TPMs are trusted by their
@@ -75,6 +93,7 @@ section 28.
 - **A PC its TPM approved shows the approval page:** see its Activity Log row for the reason (guide section 28's
   codes). Approve it as today (SOP [Approving a thin client](thin-client-approval.md)); a known TPM's pin is renewed by
   that approval.
+- **People are refused after "on" (`tc_not_proven`):** the PC restarts and proves itself again, or shows a code: approve it. Many at once: set **watch** again.
 - **A PC whose TPM was replaced** (repair): it is a new TPM; the admin approves it once, and the old pin is removed.
 
 ## Private companion

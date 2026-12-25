@@ -266,8 +266,8 @@ Desk menu; their pages stay where they are, so links and bookmarks still open th
 | Sign-out with unsaved work | The existing sign-out dialog | As before |
 | Closing the browser while a file is saving | The browser's own "Leave site?" | Stay or leave |
 | Signing in again, or reloading | Nothing reopens | — |
-| Ctrl+PageUp / Ctrl+PageDown | The previous / next tab of the application in front, round the end (thin client; a PC's browser keeps these keys for its own tabs) | — |
-| Ctrl+Tab | The Desk's applications (P198, unchanged) | — |
+| ~~Ctrl+PageUp / Ctrl+PageDown~~ Ctrl+Tab, with Shift back (25 December 2026) | The next / previous tab of the application in front, round the end (thin client and Windows client; a PC's browser keeps the key) | — |
+| ~~Ctrl+Tab~~ Ctrl + the key above Tab (25 December 2026) | The Desk's applications | — |
 
 **The Admin tab "Thin clients"** (`/thin-clients`), up to three sections, each for those the page it replaces let in:
 
@@ -295,8 +295,8 @@ Desk menu; their pages stay where they are, so links and bookmarks still open th
 - An application with only its own page shows no row. Admin with one tab still shows its row, as Drive does.
 - Nothing about the tabs is kept for the next sign-in or a reload.
 - A file in its own window no longer counts against the limit of open files in the Desk; it is a separate page.
-- The Admin pages are our own pages at the Desk's address: the Desk reads Ctrl+PageUp / Ctrl+PageDown pressed in them
-  itself, and Ctrl+Tab for a page without the shared session script (`session.js`), which passes it on itself.
+- The Admin pages are our own pages at the Desk's address: the Desk reads its keys pressed in them itself when a page has
+  not the shared session script (`session.js`), which passes them on.
 - Sign-out waits only for pages that answer (another application's page, or one of ours with `session.js`).
 
 **Not decided by the screens, done this way** (to be confirmed by the owner): "Web sites on thin clients" (P374) stays
@@ -350,7 +350,8 @@ Ctrl+Pg.up/down"):
 | Another file opened | Another tab | — |
 | Closing a file with changes still saving | "Saving… the file closes when it's saved." (unchanged) | Wait |
 | One file more than the limit (default **8**; Drive's tab does not count) | "Close a file first: up to 8 files can be open at once." (only the number changed; it is the setting's) | Close a tab |
-| Ctrl+PageUp / Ctrl+PageDown | The previous / next tab: Drive, then the files, round the end; from the Desk, from Drive and from the editor (every editor, by its start page; in spreadsheets the tab switch wins over ONLYOFFICE's own Ctrl+PageUp / Ctrl+PageDown) | — |
+| Ctrl+Tab, with Shift back (25 December 2026) | The next / previous tab; Ctrl+PageUp / Ctrl+PageDown are the editor's own again | — |
+| ~~Ctrl+PageUp / Ctrl+PageDown~~ (replaced 25 December 2026) | The previous / next tab: Drive, then the files, round the end; from the Desk, from Drive and from the editor (every editor, by its start page; in spreadsheets the tab switch wins over ONLYOFFICE's own Ctrl+PageUp / Ctrl+PageDown) | — |
 
 Alt+PageUp / Alt+PageDown no longer do anything in the Desk or the editor's start page; in spreadsheets they go back to
 ONLYOFFICE's own sheet keys with the "Visible cells" add-on's own change (branch p275/sheet-keys-1220; until it ships
@@ -360,8 +361,8 @@ editor frame `{source:'cloud-desk-tabs', on:true}` once the Desk said "file-tabs
 a PC the keys stay ONLYOFFICE's and the browser's, as before. The row now shows whenever Drive is the application in front, even with no file
 open (Drive's tab alone): "always there" (the owner's words). Drive's own page is never turned into a file's page any
 more: a file opened from it always gets a page of its own.
-**Not checked:** whether Chromium in the thin client's kiosk hands Ctrl+PageUp / Ctrl+PageDown to the page (in an
-ordinary Chrome window they switch the browser's tabs and never reach a page); to be checked on a thin client.
+**Replaced on 25 December 2026** (P198): the Desk and the editor take these keys no more; tabs are on Ctrl+Tab, see
+["The Desk's keys"](#the-desks-keys-the-menu-the-command-box-and-links-p198-third-build).
 
 
 **Where:** on every computer since P369 step 1 (owner, 22 December 2026: "editor tabbed view we built for TC / pl make it default on pc too"; see "The Desk's tab row for every application" above). ~~On thin clients only (owner, 18 December 2026, answer "A": "tabbed editor i asked only in thinstation. looks like miscommunication. on OS browser dont need it").~~ *Replaced* 22 December 2026. ~~The same on a PC and on a thin
@@ -490,7 +491,11 @@ the limit, default 4 (owner, 16 December 2026), for 4 GB thin clients.
 changes it; a value an admin already saved stays as saved). Deploy the Desk (ERP image), Drive's script (its new file name in
 `web-with-picker.json`) and the editor's start page together; any of them alone behaves as before.
 
-## Ctrl+Tab between the Desk's applications (P277, P198; thin clients only)
+## Switching between the Desk's applications (P277, P198; thin client and Windows client)
+
+**The key is replaced (owner, 25 December 2026, P198):** Ctrl + the key above Tab, by its place, with Shift one back; Ctrl+Tab is
+for tabs now. The strip, its order and the "Web" window below stay; "User", the person's menu, is its last stop. All keys: ["The Desk's keys"](#the-desks-keys-the-menu-the-command-box-and-links-p198-third-build).
+Where this section says Ctrl+Tab, read the new key.
 
 **Why:** on a thin client the Desk is the whole screen, and the person moves between Mail, Chat, Drive, the business
 system and the other applications of the Desk bar many times a day.
@@ -502,8 +507,8 @@ no longer opens the strip on a thin client. The shared keys:
 
 | Keys | Does | Since |
 | --- | --- | --- |
-| Ctrl+Tab | Switches between the Desk's applications (this section) | 24 December 2026 (Alt+Tab before) |
-| Ctrl+PageDown / Ctrl+PageUp | The next / previous tab (Drive and its files; the Web window's tabs) | 20 December 2026, unchanged |
+| ~~Ctrl+Tab~~ | ~~Switches between the Desk's applications~~ | 24 December 2026; replaced 25 December 2026 |
+| ~~Ctrl+PageDown / Ctrl+PageUp~~ | ~~The next / previous tab (Drive and its files; the Web window's tabs)~~ | 20 December 2026; replaced 25 December 2026 |
 | Alt+PageDown / Alt+PageUp | The next / previous sheet in the spreadsheet editor (ONLYOFFICE's own; the "Visible cells" add-on's `sheetkeys.js` leaves them to it) | 20 December 2026, unchanged |
 | Alt+Home | Back to the Desk | unchanged |
 
@@ -518,7 +523,8 @@ the lower / upper header) in documents.
 | Ctrl held, Tab pressed | A strip in the middle of the screen: each application's icon and name, most recently used first, the chosen one marked | Tab: next (round the end); let go of Ctrl: switch to the chosen one; Escape: close without switching |
 | A quick Ctrl+Tab (Ctrl let go at once) | No strip (it shows only after 150 ms) | Swaps the two most recent applications |
 | From Home | The first Tab picks the most recent application | — |
-| Alt+Tab, or Ctrl+Shift+Tab | Nothing on the Desk (no strip; there is no step back, as agreed for P198) | — |
+| With Shift (25 December 2026; ~~there is no step back~~) | One application back | — |
+| Alt+Tab | Nothing on a thin client; Windows' own in the Windows client | — |
 | On a PC | Nothing: the browser's own Ctrl+Tab, the computer's own Alt+Tab | — |
 
 - The list holds every application of the Desk bar that opens inside the Desk (Mail and Chat included), most recently
@@ -549,6 +555,77 @@ the lower / upper header) in documents.
 - Code: `www/place_holder.html`, the model `appSwitchModel()` (between `P277-SWITCH-BEGIN` and `-END`) and its glue
   (`stepSwitch`, `finishSwitch`, `#ph-switcher`), run only when `thinClient` is set. Tests:
   `tests/test_desk_app_switch.py`. No setting.
+
+## The Desk's keys, the menu, the command box and links (P198, third build)
+
+**State:** built 25 December 2026, not released. Tried with real key presses in a headless browser; not on a thin client. The Windows
+client's side is built and was tried with a stand-in Desk; the thin client's side (Lock, Switch off, `open-link`) comes with its next image.
+
+### Workflow
+
+| Keys (thin client and Windows client; a plain browser keeps its own) | What they do |
+| --- | --- |
+| Ctrl + the key above Tab, by its place on the keyboard (Shift: back) | The applications in rotation; "User", the person's menu, is a stop |
+| Ctrl+Tab (Shift: back) | The tabs of the application in front |
+| Alt+Space | The command box; in the Windows client only while it is in front |
+| Alt+Home | The Desk's Home |
+| Ctrl+PageUp / PageDown, Alt+PageUp / PageDown | Not ours: the editor's own |
+| Alt+F4, F5, Ctrl+R, Ctrl+F5, Ctrl+Shift+R, Ctrl+N | Nothing, in every frame |
+
+| Situation | Text | Choices |
+| --- | --- | --- |
+| The person's menu, at the bottom | "Commands", "Lock", "Sign out"; on a thin client also "Switch off" | |
+| The command box | "Type a command"; nothing fits: "No command found." | Arrows, Enter, Escape |
+| Lock did not work | "It did not work. The screen is not locked. Try again." | "OK" |
+| Switch off with unsaved work | "You have unsaved work in Mail. If you switch off now, it will be lost." | "Keep working", "Switch off anyway" |
+| Switch off, another desk is in use | "Someone else is still signed in on this thin client. It was not switched off." | "OK" |
+| Switch off during an installation | "The thin client is installing something. Try again in a few minutes." | "OK" |
+| Switch off did not work | "It did not work. The thin client is still on. Try again." | "OK" |
+| Administrator's page "Commands", a wrong address | "Only pages of our own apps can be opened. Nothing was saved." | Correct it |
+
+- **Adding a command** (administrator): the page "Commands", with "Name", "Page it opens" and "Who sees it" (a role; "All" is everyone; a second role is a second row).
+  It shows in the box the next time a person's Desk opens.
+- **A link to one of our own pages** opens in the running Desk, in its application, without a reload and without a question. On a thin client the Desk opens no other
+  website; the Windows client gives those to the PC's own browser.
+- **What counts as unsaved** at Sign out, at Switch off and for the Windows client, each named by its application: an open form of the business system, a mail being written, a chat
+  draft, a Drive file whose changes are not saved yet or with a cell still being typed in, a file that is open but does not answer in 1.5 seconds, and in Admin something typed or chosen and
+  not saved. **Not named:** an upload that still runs, a form of the business system behind another form, and a file in a browser window of its own on a PC. Look at these yourself.
+- **A link to the Desk's own address** does not load the Desk again: it comes to the front as it is.
+- **With unsaved work in the way,** the link waits and opens once that is saved. **Nothing shows while it waits: text to be agreed.** Also to be agreed: the names
+  "Light mode" and "Dark mode" in the box, and the words when a thin client answers that it was not switched off for another reason (today "It did not work ...").
+  "That page is not allowed on this thin client." is built, but its agreement is not in the written record of 25 December 2026.
+
+### Logic
+
+| Rule | Who decided, why |
+| --- | --- |
+| The same keys on both programs | Owner, 24 and 25 December 2026 |
+| Reload keys and Alt+F4 do nothing | Owner, 25 December 2026: "we dont need this anywhere"; a reload loses what is not saved |
+| The tab shown last stays when applications are switched | Owner, 25 December 2026 |
+| One window: "users never need 2nd window of the WC" | Owner, 25 December 2026. Only the print view and Windows' phone sign-in are their own |
+| Lock stands just above Sign out | Owner, 25 December 2026 |
+| Commands open pages of our own apps; no scripts; a command gives no right | Owner, 25 December 2026; the page itself still checks who may see it |
+| The quick jump outside the program (Ctrl+Shift+Space) is on record only | Owner, 25 December 2026 |
+| Lock and Switch off show only when the program says it can do them | Design: an older thin client shows neither |
+| An open file that does not answer counts as unsaved | Design: it cannot say that it is saved |
+| A press reported twice within 400 ms counts once; a strip whose release is never seen switches after 5 seconds; no answer from the thin client in 20 seconds is a failure | Design |
+
+### Code
+
+- `www/place_holder.html`: `deskKey` (the same words in every page it shows, between `DESK-KEYS-BEGIN` and `DESK-KEYS-END`; a test compares them), `keyGate`, `lockNow`,
+  `switchOff`, `commandMatches`, `deskLink` and `openLink` (one rule for every way a link comes in; `/desk/../api` and the like are refused).
+- Unsaved work: `askUnsaved` in `place_holder.html`; our own pages answer with `window.cloudUnsaved()` through `session.js`; Drive with `window.__ufUnsaved` (`integrations/drive/workspace.js`); the
+  sheet editor's start page says when a cell is being typed in (`cloudCellTyping`, register ONLYOFFICE entry). A page with something to type must answer; a test checks that.
+- `portal/commands.py`, doctypes **Commands** and **Desk Command** (at most 200 rows; only the administrators' role reads and writes; changes are kept in its history). Refusal:
+  `NotOurPage`. Checked at saving, each time the Desk opens, and by the Desk.
+- Between the Desk and the two programs: `integrations/desktop-client/CONTRACT.md`, sections 9 and 10; `portal/README.md`.
+- Tests: `tests/test_desk_keys.py`, `tests/test_desk_commands.py`.
+
+### Setup checklist
+
+1. Release the ERP, Drive's script, Mail, Chat, Documents and the editor's start page together: until an application's release is out, the keys do nothing inside it.
+2. The Windows client's version with these keys, and the thin client's next image. An older one keeps its own keys and shows no Lock or Switch off.
+3. The administrator fills the page "Commands", if any are wanted.
 
 ## The person's menu on a thin client: desk and version (P277; owner, 20 December 2026)
 
@@ -584,7 +661,7 @@ Before the person's icon, from the left: the calculator, the speaker, the date a
 | Another month than today's | That month, no day marked (today is marked only in its own month) | ‹ › ← → again; opening it again shows this month |
 | Click on the speaker | A slider 0 to 100 and the number | Move it: the level applies at once; at 0 the icon shows muted |
 | Click on the calculator | Its window over the application in front | Type or click; a click on the result (or Ctrl+C) copies it; × closes it; a click on the icon while it is in front puts it behind |
-| Ctrl+Tab, the Calculator never opened yet | "Calculator" in the strip, after the other applications | Choose it: it opens, in front |
+| Switching applications (now Ctrl + the key above Tab), the Calculator never opened yet | "Calculator" in the strip, after the other applications | Choose it: it opens, in front |
 | Ctrl+Tab, the Calculator open or closed with × | "Calculator" in the strip with the applications | Choose it or another application; choosing another puts the Calculator behind |
 | Calculator closed with × | It stays in the Ctrl+Tab strip; its numbers are cleared | — |
 | Division by 0 | "Cannot divide by 0" in the calculator | Any digit or C starts again |
