@@ -35,10 +35,11 @@ class DeskSide(unittest.TestCase):
         # The new bar has its own row; the applications start below it.
         self.assertIn("#ph-frames{display:none;position:fixed;inset:var(--ph-bar) 0 0 0;", DESK)
 
-    def test_sign_out_is_the_last_item_of_the_menu(self):
+    def test_the_bottom_of_the_menu(self):
+        # P198 (25 December 2026): Commands, Lock just above Sign out, and on a thin client Switch off
         menu = re.search(r'<div id="ph-user-menu".*?</div><dialog', DESK, re.S).group(0)
-        last = re.findall(r'<button class="ph-row" id="([a-z-]+)"', menu)[-1]
-        self.assertEqual(last, "ph-signout")
+        rows = re.findall(r'<button class="ph-row" id="([a-z-]+)" type="button" role="menuitem"( hidden)?>', menu)
+        self.assertEqual(rows[-4:], [('ph-commands-open', ''), ('ph-lock', ' hidden'), ('ph-signout', ''), ('ph-switch-off', ' hidden')])
 
     def test_it_asks_for_unsaved_work_before_it_signs_out(self):
         self.assertIn("tell(f,'unsaved?')", DESK)

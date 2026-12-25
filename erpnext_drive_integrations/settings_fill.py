@@ -19,7 +19,7 @@ Every settings page (Single) of the app is in `PAGES` or named here; tests/test_
 that is neither:
 * Field Face Settings and Thin Client Profile Settings have their own step (`custom_hr.face_settings.materialise`,
   `thinclient_sessions.setup.store_defaults`);
-* Desk App Access and Mailbox Administration have no setting with a default;
+* Desk App Access, Commands and Mailbox Administration have no setting with a default;
 * Cockpit Settings has one, the tick box `use_own_cards`, and Thin Client Web Sites one, `seeded`. Both are off by
   default: empty is off already, and saves.
 

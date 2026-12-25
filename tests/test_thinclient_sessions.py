@@ -1116,6 +1116,12 @@ els['ph-tc-data'].textContent=JSON.stringify({user:'ann@example.com',csrf:'tok',
 globalThis.fetch=async(url,init)=>{if(url.includes('ticket_proof.challenge')){await plain(url,init);return{ok:true,status:200,json:async()=>({message:{ok:true,challenge:'W'}})};}
  if(url.endsWith('/session/proof')){await plain(url,init);return signs?{ok:true,status:200,json:async()=>({key:'K',signature:'S'})}:{ok:false,status:404,json:async()=>({error:'not-found'})};}return plain(url,init);};
 out.proven=await run(st,{ok:true,ticket:'TK'});signs=false;out.cannot=await run(st,{ok:true,ticket:'TK'});
+// the server refuses the proof: the helper is told once; an older helper answers 404, or nothing at all; without a proof it is not told
+const no={ok:false,error:'tc_not_proven',message:'tc_not_proven'};out.untold=await run(st,no);signs=true;out.told=await run(st,no);
+out.toldPersonal=await run(Object.assign({},st,{chosen:'personal'}),no);out.otherRefusal=await run(st,{ok:false,error:'tc_bad_request',message:'x'});
+const lost=[];process.on('unhandledRejection',e=>lost.push(String(e)));const known=globalThis.fetch;let gone=false;
+globalThis.fetch=async(url,init)=>{if(url.endsWith('/session/proof-refused')){await plain(url,init);if(gone)throw new TypeError('no answer');return{ok:false,status:404,json:async()=>({error:'not-found'})};}return known(url,init);};
+out.told404=await run(st,no);gone=true;out.toldLost=await run(st,no);await new Promise(r=>setImmediate(r));out.lost=lost;
 console.log(JSON.stringify(out));})();
 """
 
@@ -1477,6 +1483,15 @@ class DeskPage(unittest.TestCase):
             self.assertTrue(calls[1][0].endswith('thinclient_sessions.ticket_proof.challenge'))
             self.assertEqual([c[1] for c in calls[1:4]], [who, dict(who, challenge='W'), dict(ask, **proof)], name)
             self.assertEqual([calls[2][0], calls[4][0]], ['/session/proof', '/session/begin'])
+        refused = lambda name: [c for c in out[name]['calls'] if c[0] == '/session/proof-refused']
+        for name in ('told', 'told404', 'toldLost', 'toldPersonal'):
+            self.assertEqual(refused(name), [['/session/proof-refused', {'session_id': sid}]], name)
+            self.assertNotIn('/session/begin', [c[0] for c in out[name]['calls']], name)
+        self.assertEqual(out['told']['headers'][-1], {'X-Thinclient-Web-Token': 'T1', 'Content-Type': 'application/json'})
+        for name in ('proven', 'cannot', 'untold', 'otherRefusal'):
+            self.assertEqual(refused(name), [], name)
+        self.assertEqual((out['lost'], out['told']['note'], out['told404']['note']), ([], [], []), 'nothing more on the screen')
+        self.assertEqual(out['toldPersonal']['note'], ['Personal could not start: tc_not_proven', 'Continue to Work'], 'as before')
 
 
 class Page(unittest.TestCase):

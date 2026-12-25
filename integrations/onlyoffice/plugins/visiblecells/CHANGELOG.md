@@ -1,5 +1,10 @@
 # Change log
 
+## 1.6.0
+
+- Alt+PageUp / Alt+PageDown have no job from this add-on any more: the key and the release of Alt are the editor's own.
+  Ctrl+PageUp / Ctrl+PageDown stay the editor's previous / next sheet; the Desk no longer takes them for its tabs (P198).
+
 ## 1.5.0
 
 - Extra spaces at the start or end of cell text, a temporary workaround until ONLYOFFICE's filter stops merging "MS"

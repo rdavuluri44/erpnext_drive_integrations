@@ -42,6 +42,8 @@ GAPS = (
                                                    'from the history of the settings page.'),
     ('Desk App Access Rule', 'Who sees which app on the start page', 'Changes are not shown here. They are in the '
                                                                      'history of the page Desk App Access.'),
+    ('Desk Command', 'Commands of the command box', 'Changes are not shown here. They are in the history of the page '
+                                                    'Commands.'),
     ('Cockpit Card', 'Figures on the Cockpit', 'Changes are not shown here. They are in the history of the page Cockpit '
                                                'Settings.'),
     ('Thin Client Device', 'Thin clients', 'Changes are not shown here. They are in the history of the page Thin Client '

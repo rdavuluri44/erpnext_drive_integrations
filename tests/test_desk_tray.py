@@ -210,10 +210,10 @@ class TheBar(unittest.TestCase):
         self.assertIn("Object.assign(calcForSwitch,{listed:()=>shown,front:()=>inFront,show:showCalc,", GLUE)
         self.assertNotIn('inRotation', GLUE)
         self.assertIn("function closeCalc(){hideCalc();C=T.calc();paintCalc();}", GLUE)
-        self.assertIn("...(calcForSwitch.listed&&calcForSwitch.listed()?['calc']:[])];", SCRIPT)
+        self.assertIn("...(calcForSwitch.listed&&calcForSwitch.listed()?['calc']:[]),'user'];", SCRIPT)
         self.assertIn("appShown.push(()=>{if(inFront)hideCalc();});", GLUE)
         self.assertIn("if(id==='calc'){afterWeb=false;if(calcForSwitch.show)calcForSwitch.show();return;}", SCRIPT)
-        self.assertIn("const front=()=>calcForSwitch.front&&calcForSwitch.front()?'calc':webFront()?'web':current;", SCRIPT)
+        self.assertIn("front=()=>menuOpen()?'user':calcForSwitch.front&&calcForSwitch.front()?'calc':webFront()?'web':current;", SCRIPT)
         self.assertLess(SCRIPT.index('const calcForSwitch={};'), SCRIPT.index('/* P277-SWITCH-BEGIN */'))
 
     def test_no_markup_written_by_script(self):

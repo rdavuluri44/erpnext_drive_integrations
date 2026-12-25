@@ -191,10 +191,10 @@ const sheets = require('../integrations/onlyoffice/plugins/visiblecells/scripts/
 const alt = (key, extra) => Object.assign({ key, altKey: true, ctrlKey: false, metaKey: false, shiftKey: false }, extra);
 const plain = { editing: false };
 
-test('sheet keys: Alt+PageUp / Alt+PageDown and Alt+Up / Alt+Down go on to ONLYOFFICE; only Alt\'s release is kept', () => {
-    assert.equal(sheets.decide(alt('PageUp'), plain), 'quiet');
-    assert.equal(sheets.decide(alt('PageDown'), plain), 'quiet');
-    assert.equal(sheets.decide(alt('', { keyCode: 34 }), plain), 'quiet');
+test('sheet keys: Alt+Up / Alt+Down go on to ONLYOFFICE, only Alt\'s release is kept; Alt+PageUp / Alt+PageDown have no job from us', () => {
+    assert.equal(sheets.decide(alt('PageUp'), plain), null); // P198, 25 December 2026
+    assert.equal(sheets.decide(alt('PageDown'), plain), null);
+    assert.equal(sheets.decide(alt('', { keyCode: 34 }), plain), null);
     assert.equal(sheets.decide(alt('ArrowDown'), plain), 'quiet');
     assert.equal(sheets.decide(alt('ArrowUp'), plain), 'quiet');
     assert.equal(sheets.decide(alt('PageDown'), { editing: true }), null);
@@ -205,7 +205,7 @@ test('sheet keys: Alt+Home / Alt+End are no longer ours (20 December 2026); othe
     assert.equal(sheets.decide(alt('Home'), plain), null);
     assert.equal(sheets.decide(alt('End'), plain), null);
     assert.equal(sheets.decide(alt('', { keyCode: 35 }), plain), null);
-    // Ctrl+PageUp / Ctrl+PageDown (the file tabs, P277) and Shift+PageUp / Shift+PageDown are never touched
+    // Ctrl+PageUp / Ctrl+PageDown and Shift+PageUp / Shift+PageDown are never touched
     assert.equal(sheets.decide({ key: 'PageUp', ctrlKey: true }, plain), null);
     assert.equal(sheets.decide({ key: 'PageDown', ctrlKey: true }, plain), null);
     assert.equal(sheets.decide({ key: 'PageUp', shiftKey: true }, plain), null);
@@ -249,10 +249,10 @@ test('sheet keys: in the editor no sheet, file-tab or Ctrl key is stopped and no
 test('sheet keys: the release of Alt after a key of ours is kept from the editor (no key tips)', () => {
     const { editor, fire } = fakeEditor();
     sheets.attach(editor, () => false);
-    // Alt, Alt+PageDown (ONLYOFFICE's next sheet), release Alt: the key goes on, the release is swallowed
+    // Alt+PageDown has no job from us (P198, 25 December 2026): the key and the release both go on
     fire('keydown', { key: 'Alt', altKey: true });
     assert.equal(fire('keydown', alt('PageDown')), false);
-    assert.equal(fire('keyup', { key: 'Alt' }), true);
+    assert.equal(fire('keyup', { key: 'Alt' }), false);
     // Alt pressed and released alone: the editor sees the release (its own key tips)
     fire('keydown', { key: 'Alt', altKey: true });
     assert.equal(fire('keyup', { key: 'Alt' }), false);

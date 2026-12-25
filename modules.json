@@ -232,6 +232,10 @@
       "paths": [
         "tests/test_phone_signout.py",
         "tests/test_browser_block.py",
+        "tests/test_desk_keys.py",
+        "tests/test_desk_commands.py",
+        "erpnext_drive_integrations/cloud_integrations/doctype/commands/**",
+        "erpnext_drive_integrations/cloud_integrations/doctype/desk_command/**",
         "tests/test_app_menu_link.py",
         "tests/test_logout_and_signin.py",
         "tests/test_desk_signout.py",
@@ -731,6 +735,8 @@
         "tests/test_desk_app_access.py"
       ],
       "exclude": [
+        "erpnext_drive_integrations/cloud_integrations/doctype/commands/**",
+        "erpnext_drive_integrations/cloud_integrations/doctype/desk_command/**",
         "erpnext_drive_integrations/cloud_integrations/doctype/desktop_release/**",
         "erpnext_drive_integrations/cloud_integrations/doctype/desktop_update_list/**"
       ],

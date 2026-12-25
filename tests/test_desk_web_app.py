@@ -139,7 +139,7 @@ class TheMark(unittest.TestCase):
         self.assertIn("q.delete('thinclient')", MARK)
 
     def test_the_mark_comes_before_the_deep_link_code_takes_the_address(self):
-        self.assertLess(SCRIPT.index('const thinClient='), SCRIPT.index("new URLSearchParams(location.search).get('open')"))
+        self.assertLess(SCRIPT.index('const thinClient='), SCRIPT.index("link=deskLink({path:'/'+location.search"))
 
     def test_the_mark_survives_the_sign_in(self):
         self.assertIn("back = '/place_holder?thinclient=1' if frappe.form_dict.get('thinclient') == '1' else '/place_holder'", CODE)

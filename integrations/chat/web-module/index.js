@@ -85,17 +85,25 @@ async function until(test, ms) {
 const tell = (message) => {
     if (FRAMED) window.parent.postMessage({ source: 'cloud-session', ...message }, DESK);
 };
-// P277 (owner, 20 December 2026), P198 (24 December 2026: Ctrl+Tab replaces Alt+Tab, the same keys as the Windows
-// client): Ctrl+Tab and the release of Ctrl go to the Desk's application switcher (thin clients; on a
-// PC the browser keeps Ctrl+Tab and the Desk ignores these).
+// P198 (25 December 2026, replaces Ctrl+Tab as the application switcher of P277): the Desk's keys, also
+// with the focus in this page. They and the release of Ctrl go to the Desk once it said that it has them (a thin client,
+// the Windows client: onMessage, "keys"); in a plain browser nothing is taken.
+let deskKeysOn = false;
+/* DESK-KEYS-BEGIN */
+function deskKey(e){const c=e.ctrlKey,a=e.altKey,s=e.shiftKey,k=e.key||'',code=e.code||'',l=k.length===1&&k<'\u0080'?k.toLowerCase():code.replace(/^Key/,'').toLowerCase();if(e.metaKey)return'';
+if(k==='F5'||k==='BrowserRefresh')return a?'':'none';
+if(c&&!a){if(code==='Backquote')return s?'app-previous':'app-next';if(k==='Tab')return s?'tab-previous':'tab-next';if(l==='r'||(l==='n'&&!s))return'none';}
+if(a&&!c&&!s){if(code==='Space')return'commands';if(k==='Home')return'home';if(k==='F4')return'none';}
+return'';}
+/* DESK-KEYS-END */
 if (FRAMED) {
-    const toDesk = (extra) => { try { window.top.postMessage({ source: 'cloud-desk-keys', type: 'app-switch', ...extra }, DESK); } catch (_) { /* no Desk */ } };
+    const toDesk = (key) => { try { window.top.postMessage({ source: 'cloud-desk-keys', type: 'key', key }, DESK); } catch (_) { /* no Desk */ } };
     window.addEventListener('keydown', (event) => {
-        if (event.key === 'Tab' && event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey) {
-            event.preventDefault(); event.stopImmediatePropagation(); toDesk({ key: 'ctrl-tab' });
-        }
+        const key = deskKeysOn ? deskKey(event) : '';
+        if (!key) return;
+        event.preventDefault(); event.stopImmediatePropagation(); if (key !== 'none') toDesk(key);
     }, true);
-    window.addEventListener('keyup', (event) => { if (event.key === 'Control') toDesk({ key: 'ctrl-up' }); }, true);
+    window.addEventListener('keyup', (event) => { if (deskKeysOn && event.key === 'Control') toDesk('ctrl-up'); }, true);
 }
 const byName = (a, b) => (a.name || '').localeCompare(b.name || '', undefined, { sensitivity: 'base' });
 const joinedOrInvited = (room) => ['join', 'invite'].includes(room.getMyMembership());
@@ -300,7 +308,12 @@ function applyLook() {
 function onMessage(event) {
     if (!FRAMED || event.origin !== DESK || event.source !== window.parent || !event.data || event.data.source !== 'cloud-desk') return;
     const data = event.data;
-    if (data.type === 'look') {
+    if (data.type === 'keys') {
+        deskKeysOn = data.on === true;
+    } else if (data.type === 'open' && typeof data.path === 'string' && /^\/(#\/[^\s\\]*)?$/.test(data.path)) {
+        // P198: a link to a room, opened in the running Desk; Element's own address after the #.
+        if (data.path.length > 1) window.location.hash = data.path.slice(1);
+    } else if (data.type === 'look') {
         wantedLook = { font: data.font, theme: data.theme };
         applyLook();
     } else if (data.type === 'notifications?') {

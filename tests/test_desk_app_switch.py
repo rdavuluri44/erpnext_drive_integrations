@@ -9,10 +9,11 @@ On a PC the computer keeps Alt+Tab and the menu has no such line. The applicatio
 Documents, the business system, the editor) pass Alt+Tab, Alt+Shift+Tab and the release of Alt to the Desk:
 {source:'cloud-desk-keys', type:'app-switch', key:'tab'|'alt-up', back}.
 
-Changed 24 December 2026 (owner, P198: "yes, go" to the keys shared with the Windows client): Ctrl+Tab replaces Alt+Tab.
-Hold Ctrl, Tab steps, letting go of Ctrl switches, Escape closes; no step back (Ctrl+Shift+Tab was dropped); Alt+Tab
-no longer opens the strip. The frames pass {source:'cloud-desk-keys', type:'app-switch', key:'ctrl-tab'|'ctrl-up'}; the older
-'tab' / 'alt-up' are ignored. The Calculator is always in the list (after the other applications until first used). The thin client hands the Desk tc_desk and
+~~Changed 24 December 2026 (P198): Ctrl+Tab replaces Alt+Tab, no step back.~~
+Changed 25 December 2026 (owner, P198, third build): Ctrl + the key above Tab opens the strip, with Shift backwards, and
+"User", the person's menu, is its last stop; Ctrl+Tab now moves between tabs. The frames pass
+{source:'cloud-desk-keys', type:'key', key}; tests/test_desk_keys.py presses the keys in a real browser. The Calculator is
+always in the list (after the other applications until first used). The thin client hands the Desk tc_desk and
 tc_version as window.thinclientInfo with the event "thinclient-info" (its consent extension, as P219's token). The Web
 window is in the list while it is open.
 Written with AI assistance.
@@ -107,19 +108,16 @@ m.known(['mail','chat','drive','calc']);m.used('mail');console.log(JSON.stringif
 
 class SwitchGlue(unittest.TestCase):
     def test_thin_clients_only(self):   # and the Windows client (P198, tests/test_desk_windows_client.py)
-        self.assertIn('const webForSwitch={};\nif(thinClient||window.desktopClient){', SWITCH)
+        self.assertIn('if(keyClient){\nconst switcher=appSwitchModel()', SWITCH)
+        self.assertIn('const keyClient=thinClient||!!window.desktopClient;window.__cloudDeskKeys=keyClient;', SCRIPT)
         self.assertLess(SCRIPT.index('const thinClient=(()=>{'), SCRIPT.index('/* P277-SWITCH-BEGIN */'))
 
     def test_keys_on_the_desk(self):
-        # Ctrl+Tab from 24 December 2026 (P198), Alt+Tab before
-        # no step back: Ctrl+Shift+Tab is not taken (owner, 24 December 2026: "follow the plan")
-        self.assertIn("document.addEventListener('keydown',e=>{if(e.key==='Tab'&&e.ctrlKey&&!e.shiftKey&&!e.altKey&&!e.metaKey){e.preventDefault();e.stopPropagation();stepSwitch(false);return;}", SWITCH)
-        self.assertNotIn('stepSwitch(e.shiftKey)', SWITCH)
-        self.assertNotIn('d.back', SWITCH)
+        self.assertIn("document.addEventListener('keydown',e=>{const k=deskKey(e);if(k){e.preventDefault();e.stopPropagation();deskKeys.press(k,'page');return;}", SWITCH)
         self.assertIn("if(switcher.open&&e.key==='Escape')", SWITCH)
-        self.assertIn("document.addEventListener('keyup',e=>{if(switcher.open&&(e.key==='Control'||!e.ctrlKey)){e.preventDefault();finishSwitch();}},true);", SWITCH)
+        self.assertIn("document.addEventListener('keyup',e=>{if(e.key==='Control')upAt=Date.now();if(switcher.open&&(e.key==='Control'||!e.ctrlKey)){e.preventDefault();finishSwitch();}},true);", SWITCH)
         self.assertIn("document.addEventListener('pointermove',e=>{if(switcher.open&&!e.ctrlKey&&idle)finishSwitch();},true);", SWITCH)
-        # a quick Ctrl+Tab swaps without the strip flashing up
+        # a quick press swaps without the strip flashing up
         self.assertIn('later=setTimeout(paintSwitch,150);', SWITCH)
 
     def test_alt_tab_no_longer_opens_the_strip(self):
@@ -128,13 +126,14 @@ class SwitchGlue(unittest.TestCase):
         self.assertNotIn("!e.altKey&&idle", SWITCH)
 
     def test_keys_from_the_frames_only_from_a_window_inside_the_desks_frames(self):
-        # the older key:'tab' / 'alt-up' (Alt+Tab, pages not yet updated) are ignored
-        self.assertIn("if(d?.source!=='cloud-desk-keys'||d.type!=='app-switch'||(d.key!=='ctrl-tab'&&d.key!=='ctrl-up'))return;", SWITCH)
+        # only the names we know; Ctrl+Tab in the older form (a page not yet updated) means the tabs now
+        self.assertIn("if(!['app-next','app-previous','tab-next','tab-previous','commands','home','ctrl-up'].includes(key))return;", SWITCH)
+        self.assertIn("d.type==='app-switch'&&d.key==='ctrl-tab'?'tab-next'", SWITCH)
         self.assertIn("const ours=[...frames.values(),...openFileFrames()].map(f=>f.contentWindow);", SWITCH)
-        self.assertIn("if(!found)return;if(d.key==='ctrl-tab')stepSwitch(false);else if(switcher.open)finishSwitch();", SWITCH)
+        self.assertIn("if(!found)return;if(key==='ctrl-up')deskKeys.up();else deskKeys.press(key,'page');", SWITCH)
 
     def test_the_strip_names_and_icons_as_text_and_copies(self):
-        self.assertIn("const nameOf=id=>id==='web'?'Web':id==='calc'?'Calculator':(manifest.get(id)?.name||id);", SWITCH)
+        self.assertIn("const nameOf=id=>id==='web'?'Web':id==='calc'?'Calculator':id==='user'?'User':(manifest.get(id)?.name||id);", SWITCH)
         self.assertIn("name.textContent=nameOf(id);", SWITCH)
         self.assertIn("b.setAttribute('aria-selected',String(i===st.at));", SWITCH)
         self.assertIn('return own.cloneNode(true);', SWITCH)
@@ -144,7 +143,7 @@ class SwitchGlue(unittest.TestCase):
 
     def test_the_most_recent_follows_the_desks_one_show(self):
         self.assertIn("appShown.push(id=>{current=manifest.has(id)?id:'';switcher.used(current);});", SWITCH)
-        self.assertIn("const back=afterWeb;afterWeb=false;if(back||id!==front())show(id);else frames.get(id)?.focus();}", SWITCH)
+        self.assertIn("const back=afterWeb;afterWeb=false;if(back||id!==front())show(id);focusFront();}", SWITCH)
 
     def test_every_application_in_a_frame_passes_the_keys_on(self):
         msg = 'cloud-desk-keys'
@@ -154,12 +153,11 @@ class SwitchGlue(unittest.TestCase):
                      'integrations/onlyoffice/editor-wopi.ejs'):
             text = (ROOT / path).read_text(encoding='utf-8')
             self.assertIn(msg, text, path)
-            # Ctrl+Tab and the release of Ctrl (P198, 24 December 2026); Alt+Tab no longer taken
+            # the keys (the same text everywhere, tests/test_desk_keys.py) and the release of Ctrl; Alt+Tab is not taken
             self.assertIn("'ctrl-up'", text, path)
-            self.assertIn("'ctrl-tab'", text, path)
+            self.assertNotIn("'ctrl-tab'", text, path)
             self.assertNotIn("'alt-up'", text, path)
-            self.assertRegex(text, r"e(vent)?\.key ?=== ?'Tab' ?&& ?e(vent)?\.ctrlKey ?&& ?!e(vent)?\.shiftKey ?&& ?!e(vent)?\.altKey ?&& ?!e(vent)?\.metaKey", path)
-            self.assertNotRegex(text, r"back: ?e(vent)?\.shiftKey", path)
+            self.assertIn('/* DESK-KEYS-BEGIN */', text, path)
             self.assertNotRegex(text, r"e(vent)?\.key ?=== ?'Tab' ?&& ?e(vent)?\.altKey", path)
             self.assertRegex(text, r"e(vent)?\.key ?=== ?'Control'", path)
 
@@ -172,7 +170,7 @@ class WebInTheSwitcher(unittest.TestCase):
     WEB = SCRIPT[SCRIPT.index('/* P219 (owner, 10 December 2026): the Web app on a thin client.'):]
 
     def test_listed_while_its_window_is_open(self):
-        self.assertIn("const ids=()=>[...apps.map(a=>a.id).filter(id=>manifest.has(id)),...(webOpen()||webFront()?['web']:[]),...(calcForSwitch.listed&&calcForSwitch.listed()?['calc']:[])];", SWITCH)
+        self.assertIn("const ids=()=>[...apps.map(a=>a.id).filter(id=>manifest.has(id)),...(webOpen()||webFront()?['web']:[]),...(calcForSwitch.listed&&calcForSwitch.listed()?['calc']:[]),'user'];", SWITCH)
         self.assertIn("if(typeof webForSwitch==='object')Object.assign(webForSwitch,{open:()=>state.open,front:()=>current,show:()=>void openWeb(''),leave:()=>{current=false;sent=false;mark(false);}});", self.WEB)
 
     def test_chosen_it_shows_as_the_web_button_does(self):
@@ -183,11 +181,12 @@ class WebInTheSwitcher(unittest.TestCase):
         self.assertIn("if(Number.isInteger(s?.switched)){if(switched!==null&&s.switched>switched){const was=current;current=false;sent=false;mark(false);if(was||state.open)webForSwitch.cameBack?.();}switched=s.switched;}".replace("webForSwitch.cameBack", "if(typeof webForSwitch==='object')webForSwitch.cameBack"), self.WEB)
         # the status is read again whenever the Desk gets the focus back
         self.assertIn("addEventListener('focus',()=>void tick(true));", self.WEB)
-        self.assertIn("webForSwitch.cameBack=()=>{if(switcher.open)return;switcher.used('web');afterWeb=true;switcher.known(ids());if(!switcher.step(false,'web'))return;paintSwitch();idle=setTimeout(finishSwitch,3000);};", SWITCH)
+        self.assertIn("webForSwitch.cameBack=()=>{if(switcher.open)return;switcher.used('web');afterWeb=true;known();if(!switcher.step(false,'web'))return;paintSwitch();idle=setTimeout(finishSwitch,3000);};", SWITCH)
 
     def test_a_key_reaching_the_desk_while_web_was_in_front(self):
         self.assertIn("function fromWeb(){if(!webFront())return false;if(webForSwitch.leave)webForSwitch.leave();switcher.used('web');afterWeb=true;return true;}", SWITCH)
-        self.assertIn("if(!switcher.step(back,came?'web':front()))return;", SWITCH)
+        self.assertIn("const came=fromWeb(),at=came?'web':front();", SWITCH)
+        self.assertIn("if(!switcher.step(back,at))return;", SWITCH)
 
     @unittest.skipUnless(shutil.which('node'), 'needs node')
     def test_web_the_most_recent_letting_go_lands_on_the_app_before_it(self):

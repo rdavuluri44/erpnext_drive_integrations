@@ -199,7 +199,7 @@ One tab row under the Desk bar for every application that has tabs, its own page
 2026). Step 1: Drive with its files, now on every computer, and on a PC "Open in its own window" on a file's tab (a new
 window of the same browser, Drive's page without the Desk bar: `/place_holder?own_window=1#drive:<file>`); Admin with
 the tabs Admin, Alerts, Devices and Thin clients (`/thin-clients`: Thin clients, Sessions, LocalSend transfers), each
-for those its page lets in, with badges. Ctrl+PageUp / Ctrl+PageDown move between the tabs. Workflow, texts, rules
+for those its page lets in, with badges. Ctrl+Tab moves between the tabs (see "The Desk's keys" below). Workflow, texts, rules
 and code: `docs/guides/desk-portal.md`, "The Desk's tab row for every application"; tests `tests/test_desk_tabs.py`.
 
 ### Files open at once: the file tabs (P277)
@@ -209,7 +209,7 @@ opens goes to a new browser tab and Drive's page in the Desk stays where it was;
 Alt+PageUp / Alt+PageDown do nothing in the Desk.~~ Replaced 22 December 2026 by P369 step 1: the same tabs on every
 computer. On a thin client: with two or more files open in the editor, a row of file tabs under the Desk bar: ▦ (every open file as a tile),
 then one tab per file; a click switches, × closes that file (after its changes are saved:
-"Saving… the file closes when it's saved."); Ctrl+PageUp / Ctrl+PageDown move between the tabs (Alt+PageUp / Alt+PageDown until 20 December 2026; see docs/guides/desk-portal.md for Drive as the fixed first tab and Ctrl+Tab, which replaced Alt+Tab on 24 December 2026). Each open file keeps
+"Saving… the file closes when it's saved."); Ctrl+Tab moves between the tabs (~~Ctrl+PageUp / Ctrl+PageDown~~ until 25 December 2026, P198). Each open file keeps
 its own Drive page and editor alive. At most `files_open_max` files are open at once (default 4); one more is refused
 with "Close a file first: up to 4 files can be open at once." (the number is the setting's). Workflow, rules, messages
 and code: `docs/guides/desk-portal.md`, "Files open at once"; tests `tests/test_desk_file_tabs.py`.
@@ -283,7 +283,7 @@ The Desk recognises the Windows client only by `window.desktopClient`, which tha
 before any script (`integrations/desktop-client/CONTRACT.md`, section 3). Elsewhere it is missing and nothing changes.
 The code is the marked block `P198-WC` at the end of `www/place_holder.html`, with small conditions at the shared parts:
 
-- **As on a thin client:** the tab row, the Ctrl+Tab strip, Ctrl+PageUp / Ctrl+PageDown, also from inside an
+- **As on a thin client:** the tab row and the Desk's keys ("The Desk's keys" below), also from inside an
   application's page and the office editor; no "Open in its own window". **Left out:** the calculator, clock, calendar,
   volume, the Web app and the "Thin client v1.N" line; none of the thin client's helpers is called, also when the
   address says `?thinclient=1`.
@@ -319,6 +319,55 @@ claim, or `qr`, as any browser on a computer. No mark is sent or read, so none c
 in the "thin client only" group is refused by the sign-in service, as in any browser. No setting.
 
 `tests/test_desk_windows_client.py`.
+
+### The Desk's keys, the menu, the command box and links (P198, third build, 25 December 2026)
+
+The same on a thin client and in the Windows client; a plain browser keeps all its own keys. Interface with the two
+programs: `integrations/desktop-client/CONTRACT.md`, sections 9 and 10.
+
+| Keys | What they do | Replaced |
+|---|---|---|
+| Ctrl + the key above Tab, by its place (Shift: back) | the applications in rotation, most recent first; "User", the person's menu, is the last stop | ~~Ctrl+Tab~~ (24 December 2026) |
+| Ctrl+Tab (Shift: back) | the tabs of the application in front | ~~Ctrl+PageUp / Ctrl+PageDown~~ (20 December 2026) |
+| Alt+Space | the command box | new |
+| Alt+Home | the Desk's Home | new |
+| F5, Ctrl+R, Ctrl+F5, Ctrl+Shift+R, Ctrl+N, Alt+F4 | nothing | new |
+| Ctrl+PageUp / PageDown, Alt+PageUp / PageDown | not ours: the editor's own | |
+
+- **Wherever the focus is.** One function, `deskKey(event)`, stands in the same words in the Desk and in every page it
+  shows (between `DESK-KEYS-BEGIN` and `DESK-KEYS-END`; a test compares them). Our own pages read
+  `window.top.__cloudDeskKeys` (`session.js`), or the Desk listens in them itself; another site's page is told
+  `{source:'cloud-desk', type:'keys', on:true}` together with the look; Drive tells the office editor
+  `{source:'cloud-desk-tabs', keys:true}`. A page answers `window.top` with `{source:'cloud-desk-keys', type:'key', key}`,
+  `key` one of `app-next`, `app-previous`, `tab-next`, `tab-previous`, `commands`, `home`, or `ctrl-up`.
+- **Never twice.** The Windows client sends the same names as its event `key`. A press reported by both within 400 ms counts once
+  (`keyGate`). It may tell of a quick press after Ctrl was let go: the strip then switches at once; if the release is never
+  seen, after 5 seconds.
+- **Menu:** Commands; Lock (`desktopClient.lock()`, on a thin client the message `lock`); Sign out; Switch off (thin client,
+  message `switch-off`). Lock and Switch off show only when the program's list `can` names them. The
+  Desk posts `{type:'thinclient-lock-ask' | 'thinclient-switch-off-ask', id}` to its own window, as for the volume, and takes
+  `{type:'thinclient-lock' | 'thinclient-switch-off', id, ok, error?}` only from that window, its own origin and with that
+  `id`; no answer in 20 seconds is a failure. Switch off asks first when there is unsaved work, a file is saving, or a download of the Web browser could
+  not be saved; after the thin client's yes the Desk signs out as always, without a second question, and the PC powers off
+  once nobody is signed in.
+- **Command box:** every application and tab, the administrators' commands, Lock, Sign out, Switch off, light and dark
+  mode. It finds commands, not content. Arrows, Enter, Escape; for a screen reader a combobox with its list.
+- **Administrators' page "Commands"** (doctype `Commands`, rows `Desk Command`; only System Manager reads and writes it;
+  changes are in its history): Name, Page it opens, Who sees it (a role; "All" is everyone; a second role is a second row).
+  `portal/commands.py` accepts an address of the business system (`/desk/…`, `/insights`), Drive, Mail, DMS, Chat, Admin
+  and Cameras, written as the browser shows it. Refusal: `NotOurPage`, "Only pages of our own apps can be opened. Nothing
+  was saved." It is checked at saving, each time the Desk opens, and by the Desk. No scripts, and a command gives no right.
+- **Links to our own pages** open in the running Desk: the Windows client's event `open-link`, the thin client's message
+  `open-link`, a new address after the `#`. One rule for all of them (`deskLink`), also for `#open:`, `?open=` and the commands:
+  `/desk/../api` and the like are refused. An open page of the business system goes there through its own router, without
+  loading again. The thin client is answered at once, before unsaved work
+  is asked about: without an answer in 2 seconds it loads the Desk again. After the thin client's message `blocked` (it closed a window
+  whose page is not allowed) the Desk says "That page is not allowed on this thin client."
+- **Nothing unsaved is replaced.** A file opens in a tab of its own. An application with one place is asked first; with
+  unsaved work the link waits and opens once the work is saved (looked at every 2 seconds; the newest link counts). A
+  file for which there is no room waits until one is closed.
+
+`tests/test_desk_keys.py` (real key presses in a headless browser), `tests/test_desk_commands.py`.
 
 ### Isolated test identity
 
