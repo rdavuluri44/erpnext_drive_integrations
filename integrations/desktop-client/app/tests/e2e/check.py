@@ -710,6 +710,53 @@ def refuses(wc):
     check("and answers", desk("document.querySelectorAll('iframe').length") == 1)
 
 
+def move_chat(to_blob=True):
+    """Chat's frame leaves its address by itself and keeps its origin. In the blob: its page goes on answering."""
+    load = sites.loads.get("chat")
+    if not to_blob:
+        sites.run("chat", "setTimeout(() => { location.href = 'about:blank' }, 100); 0")
+        time.sleep(1)
+        return True
+    sites.run("chat", """const text = document.scripts[0].textContent.replaceAll('`/next', '`https://chat.example.com/next').replaceAll("'/said'", "'https://chat.example.com/said'");
+      const there = URL.createObjectURL(new Blob(['<title>b</title><script>' + text + '</scr' + 'ipt>'], {type: 'text/html'}));
+      setTimeout(() => { location.href = there }, 100); 0""")
+    until(lambda: sites.loads.get("chat") != load)
+    said = sites.run("chat", "location.protocol + self.origin")
+    return check("Chat's frame moved itself to a blob:, with Chat's origin", said == "blob:https://chat.example.com", said)
+
+
+def moved(wc, to_blob=True):
+    """The sign-out finds a frame of Chat that no longer shows Chat's address."""
+    if not move_chat(to_blob):
+        return
+    name, at, load = "blob:" if to_blob else "about:blank", len(log()), sites.loads.get("desk")
+    desk("desktopClient.signedOut(); 0")
+    check(f"Chat at {name}: found, and the Desk loads again", until(lambda: sites.loads.get("desk") != load, 20) and "Chat did not go" in log()[at:], log()[at:])
+    sites.jobs["chat"] = servers.queue.Queue()
+    check(f"Chat at {name}: it is gone", "no answer" in str(sites.run("chat", "1", 3)) and desk("document.querySelectorAll('iframe').length") == 1)
+
+
+def moved_blank(wc):
+    moved(wc, False)
+
+
+def waits(wc):
+    """The Desk still loads something, so the app waits longer for Chat to go: no window opens in that time either."""
+    if not move_chat():
+        return
+    desk("document.getElementById('do').onclick = () => { window.clicks = (window.clicks || 0) + 1; window.open('https://app.example.com/page', '_blank', 'width=500,height=300') };"
+         "const f = document.createElement('iframe'); f.src = 'https://app.example.com/slow'; document.body.append(f); 0")
+    back()
+    at, load, begin = len(log()), sites.loads.get("desk"), time.monotonic()
+    desk("desktopClient.signedOut(); 0")
+    time.sleep(max(0, 6.5 - (time.monotonic() - begin)))
+    win.click(300, strip(wc) + 40)
+    clicks, opened = desk("window.clicks", 2), all_windows(wc)
+    late = time.monotonic() - begin
+    check("after more than 5 seconds, still waiting: a click opens no window", clicks == 1 and not opened and late > 5 and sites.loads.get("desk") == load, (clicks, opened, late))
+    check("then the Desk loads again, with no window left", until(lambda: sites.loads.get("desk") != load, 20) and not all_windows(wc) and "Chat did not go" in log()[at:], log()[at:])
+
+
 def sign_outs(wc):
     """However the person leaves, nothing of Chat lives on: it would call by itself in the next person's time."""
     ways = {"the Desk's own sign-out, while its page is still there": "desktopClient.signedOut(); 0",
@@ -756,8 +803,8 @@ def sign_outs(wc):
 
 
 def processes(wc):
-    """Both need the Desk with Chat in it."""
-    for here, part in (("signin", apart), ("desk", refuses)):
+    """All need the Desk with Chat in it."""
+    for here, part in (("signin", apart), ("desk", refuses), ("desk", moved), ("desk", moved_blank), ("desk", waits)):
         for who in ("chat", "call", "mail"):
             sites.jobs.pop(who, None)
         load = sites.loads.get("desk")

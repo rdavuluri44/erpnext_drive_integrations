@@ -121,7 +121,7 @@ password, a key, a person or a page's text.
   itself) or makes a new one. Element Call is a frame of Chat's own origin inside Element Web, so it is covered; workers have no `RTCPeerConnection`.
 - **A sign-out ends Chat** (`App::EndChats`): whether the Desk says so or the window leaves the Desk (session over, sign-in
   elsewhere, the sign-in service). Every window a page opened is closed without asking, whatever its address says, and for 5
-  seconds none can be opened. Chat's frame in the Desk is emptied; if it is still there after 2 seconds, the Desk loads again.
+  seconds none can be opened, longer while the app still waits for Chat to go. Chat's frame in the Desk is emptied; if it is still there after 2 seconds, the Desk loads again.
 - **Page processes** (`isolate-origins`): the Desk and `chat_site` each have their own, apart from the other sites.
 - **Camera, microphone, screen** (`MayCapture`). Decided by the origin of the frame that asks, whatever page is around it:
   `chat_site` gets camera and microphone without a question; for the screen Chrome's own picker comes each time. Every

@@ -228,7 +228,12 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefRequestHan
   // ---- what our bridge says: only from the top page of the right place ----
 
   bool OnProcessMessageReceived(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, CefProcessId from, CefRefPtr<CefProcessMessage> message) override {
-    if (from == PID_RENDERER && message->GetName() == "wc-calls") { App::Get()->GiveCalls(*view_, frame); return true; }
+    if (from == PID_RENDERER && message->GetName() == "wc-calls") {
+      // Only a page with Chat's own origin asks, whatever its address says now (blob:, about:blank): a sign-out has to find it.
+      view_->chats.insert(frame->GetIdentifier().ToString());
+      App::Get()->GiveCalls(*view_, frame);
+      return true;
+    }
     if (from != PID_RENDERER || message->GetName() != "wc") return false;
     auto address = ParseAddress(frame->GetURL().ToString());
     std::string place = view_->role == View::kDesk ? App::Get()->config().DeskOrigin() : view_->role == View::kPopup ? "" : kPagesOrigin;

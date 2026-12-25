@@ -791,13 +791,7 @@ void App::GiveCalls(View& view, CefRefPtr<CefFrame> frame) {
 // next person. Every window a page opened goes, whatever its address says (about:blank and blob: belong to who opened them),
 // also one the engine is still making. In the Desk only Chat's frame is emptied: the Desk still has things to do.
 void App::EndChats() {
-  chats_end_ = GetTickCount64() + 5000;
-  auto popups = popups_;
-  for (auto& v : popups) {
-    v->doomed = true;
-    if (v->browser) v->browser->GetHost()->CloseBrowser(true);
-  }
-  if (!popups.empty()) Log("window: " + std::to_string(popups.size()) + " closed with the sign-out");
+  ClosePopups();
   if (config_.chat_site.empty() || !desk_ || !desk_->browser) return;
   bool elsewhere = false;
   for (auto& frame : ChatFrames()) {
@@ -806,6 +800,17 @@ void App::EndChats() {
     frame->LoadURL("about:blank");
   }
   OnWindowThread([elsewhere] { if (g_app) g_app->ChatsEnded(elsewhere, 0); }, 2000);
+}
+
+// Every window a page opened, and for the next 5 seconds each new one.
+void App::ClosePopups() {
+  chats_end_ = GetTickCount64() + 5000;
+  auto popups = popups_;
+  for (auto& v : popups) {
+    v->doomed = true;
+    if (v->browser) v->browser->GetHost()->CloseBrowser(true);
+  }
+  if (!popups.empty()) Log("window: " + std::to_string(popups.size()) + " closed with the sign-out");
 }
 
 // The frames of the Desk that show Chat now, or did.
@@ -826,9 +831,13 @@ void App::ChatsEnded(bool sure_not, int turn) {
   bool there = !frames.empty() && (sure_not || std::any_of(frames.begin(), frames.end(), [&](auto& f) { return f->GetURL().ToString() != "about:blank"; }));
   if (!there) return;
   // The Desk may be on its way to the server's own sign-out: that comes first, for a while.
-  if (desk_->browser->IsLoading() && turn < 4) { OnWindowThread([sure_not, turn] { if (g_app) g_app->ChatsEnded(sure_not, turn + 1); }, 2000); return; }
+  if (desk_->browser->IsLoading() && turn < 4) {
+    chats_end_ = GetTickCount64() + 5000;      // no new window while Chat may still be there
+    OnWindowThread([sure_not, turn] { if (g_app) g_app->ChatsEnded(sure_not, turn + 1); }, 2000);
+    return;
+  }
   Log("calls: Chat did not go, so the Desk loads again");
-  chats_end_ = GetTickCount64() + 5000;
+  ClosePopups();
   desk_loaded_ = false;
   LoadDesk();
   Refresh();

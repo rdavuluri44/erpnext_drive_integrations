@@ -119,6 +119,7 @@ class App {
   void Act(const std::string& action, const std::string& id);
   void SignedOut();
   void EndChats();
+  void ClosePopups();
   std::vector<CefRefPtr<CefFrame>> ChatFrames();
   void ChatsEnded(bool sure_not, int turn);
   void TellDesk(const std::string& name, const Json& value);
