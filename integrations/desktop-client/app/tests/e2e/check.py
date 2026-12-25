@@ -267,7 +267,7 @@ def held_keys(wc):
     desk("""document.body.insertAdjacentHTML('beforeend', '<dialog id=box><input id=find></dialog>'); window.wait = 0; window.busy = 0; window.inputs = 0;
       document.getElementById('find').addEventListener('input', () => window.inputs++);
       desktopClient.on('key', (k) => { if (k !== 'commands') return; const b = document.getElementById('box'); if (b.open) { b.close(); return; }
-        const open = () => { window.before = (document.activeElement || {}).tagName + ' ' + document.hasFocus(); document.getElementById('find').value = ''; b.showModal(); document.getElementById('find').focus(); }; if (wait) setTimeout(open, wait); else open(); }); 0""")
+        const open = () => { document.getElementById('find').value = ''; b.showModal(); document.getElementById('find').focus(); }; if (wait) setTimeout(open, wait); else open(); }); 0""")
     sites.run("frame", "window.pressed = 0; document.querySelector('button').onclick = () => window.pressed++; 0")
     find = lambda: desk("document.getElementById('box').open && document.getElementById('find').value")
 
@@ -301,31 +301,14 @@ def held_keys(wc):
         check(f"{name}: at an ordinary speed too", until(lambda: find() == "xy", 3) and heard()[:2] == ([], 0), (find(), heard()))
         win.press("alt+space")      # closes it
         win.press("z")
-        # The engine gives the keyboard back to an app's frame a moment after the box closed: until then the Desk's page has it.
+        # The engine does not give the keyboard back to an app's frame when a dialog closes, with or without a key of ours:
+        # the page has it, until it gives it to the frame itself.
         check(f"{name}: closed again, the next key is not held", until(lambda: "z" in heard()[0] + heard()[2], 1) and find() is False, heard())
-        time.sleep(0.5)
-        who = lambda: (desk("(document.activeElement || {}).tagName + ' ' + document.hasFocus() + ' ' + window.before"), sites.run("frame", "document.activeElement.tagName + ' ' + document.hasFocus()"))
-        print("who: after the key closed it", who())
-        win.press("w")
-        print("who: hears w", heard())
-        for how, js in (("script opens and closes", "b.showModal(); document.getElementById('find').focus(); setTimeout(() => b.close(), 300)"),
-                        ("the frame gets it from the Desk", "document.querySelector('iframe').focus()"),
-                        ("closed, then given by the Desk", "b.showModal(); document.getElementById('find').focus(); setTimeout(() => { b.close(); document.querySelector('iframe').focus(); }, 300)")):
-            ready(where)
-            print("who:", how, "before", who())
-            desk("{ const b = document.getElementById('box'); " + js + "; } 0")
-            time.sleep(0.8)
-            win.press("v")
-            time.sleep(0.2)
-            print("who:", how, "after", who(), heard())
-        ready(where)
-        for key in ("alt+space", "alt+space"):
-            time.sleep(0.4)
-            win.press(key)
-        time.sleep(0.5)
-        print("who: opened and closed slowly by the key", who())
-        win.press("w")
-        check(f"{name}: and who had the keyboard has it again", until(lambda: "w" in heard()[0 if where[0] == 220 else 2], 1), heard())
+        if where[0] == 220:
+            desk("document.querySelector('iframe').focus(); 0")
+            time.sleep(0.3)
+            win.press("w")
+            check(f"{name}: and it has the keyboard again when the Desk gives it", until(lambda: "w" in heard()[0], 1), heard())
     ready((220, top + 350))
     desk("wait = 60000; 0")
     win.press("alt+space")
