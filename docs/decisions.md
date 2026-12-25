@@ -21,7 +21,7 @@ medium, four low. Nothing was released, so nobody was affected. The points are d
 - **Added with it:** packing refuses an address for updates that lies on the private network or has the name of one of our sites there. A
   paused PC has lost the private way to the ERP and must still get the fix.
 - **What stays, and why:** a program on the same PC that floods the ports with connections can keep new ones out while it lasts
-  (1,104 that keep coming back: 6 of 6 new calls refused). Windows' own queue is full before our program sees them. It gains no access
+  (none refused at 600 that keep coming back, first refusals at 1000; [table](guides/desktop-client.md)). Windows' own queue is full before our program sees them. It gains no access
   and closes nothing that is open. And an update server can hold a pause back, so the network's policy goes with every pause.
 - **Not tried:** the lock with two requests at once on a real MariaDB; a real token's `auth_time`; a pause on a person's PC.
 - **Where:** [the guide](guides/desktop-client.md), sections 4 and 5; [the contract](../integrations/desktop-client/CONTRACT.md) sections 5 and

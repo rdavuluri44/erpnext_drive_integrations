@@ -40,16 +40,21 @@ from `integrations/desktop-client/update/cmd/pack`.
 **The first key is lost.** Every PC also takes the spare's signature. Make a new spare (A1). Set `update_key` to the old spare's
 public half and `update_key_spare` to the new one's. Release a version with these settings, signed with the old spare (B).
 
-**In both cases (lost, or seen), before that release:** the tool takes the last list only when it is signed with a key the new settings name.
-So first sign the published version again with the key that stays (section C; during a pause `pack pause`, with the settings that are
-out), into an empty folder, and give **that** list as `-Last`. If section C refuses the published engine: release with `-First`, and if a
-version was paused, sign once more with `--paused-below <the lowest good version>` before publishing. (Read from the code; not
-tried yet.)
+**In both cases (lost, or seen), for that release:** sign with the key that stays: it must be in the settings the PCs have now **and** in
+the new ones. The tool cannot check the first half; another key makes a list that every PC refuses. Give our own copy of the published
+`updates.list` as `-Last`. If it is signed with the key that goes, add `-LastKey <that key's public half>` (`--last-key` of `pack sign`),
+from the settings before. It counts for reading that list only. **Never use `-First` here:** it forgets a pause and the lowest good
+version. Check that the tool prints the right last version, and the lowest good version if there is one.
+
+**The first key is lost during a pause without a fix yet:** `pack pause` with the settings that are out and the spare renews the pause.
 
 **A key may have been seen by someone.**
 1. Tell the owner at once. Check who can write to the place where the updates are published, and lock it: the key alone is
    not enough to reach the PCs.
-2. Make two new keys if you cannot be sure which was seen; otherwise one.
+2. Make one new key; two if you cannot be sure which was seen. **Both keys cannot be replaced in one release,** because the PCs know
+   neither new key. Make two releases: first one that keeps one old key and brings one new, signed with that old key; then one that
+   brings the second new key and drops the old one, signed with the first new key. A PC that missed the first release cannot take
+   the second, and an old setup file cannot either: both need the new setup file.
 3. Release a version whose settings no longer name the seen key, signed with the key that is still safe, and with
    `--too-old-after` in a few days. A PC stops trusting the seen key only when it runs that version.
 4. If a foreign list was published: compare its `serial`. PCs refuse a lower one than they have seen, so sign ours with a higher

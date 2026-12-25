@@ -251,7 +251,7 @@ whoever is on the list.
 **Set when a list is signed** (operator): `--expires-days` 60 (1 to 365), `--too-old-after` none (a date),
 `--serial` the clock's seconds (never lower than the last one). `--last` is the list that is out now, our own copy; without one, or
 `--first` for the very first release, nothing is signed. `--paused-below`, the lowest good version, is carried over from that list;
-a version or `none` changes it. `--false-alarm` ends the pause of the version that is out. `pack pause` signs the published
+a version or `none` changes it. `--last-key` reads a last list whose key the new settings no longer name (a change of keys). `--false-alarm` ends the pause of the version that is out. `pack pause` signs the published
 version again as paused.
 
 **Set in the repository** (developer, by pull request): `chromium_min` in `app/cef.lock.json`, the oldest Chromium a release may
@@ -277,7 +277,7 @@ counted apart for Windows clients) are the thin clients' settings, shared
 | Renewal | the Desk asks at the sign-in, then every 6 hours; a client is renewed at most once in 24 hours (the service: not within 20); a challenge is good for 2 minutes, once, 20 an hour. The passkey sign-in is at most 30 days old, or one period of the approval if that is shorter; after `sign_in_too_old` the Desk asks again after 6 hours or at the next sign-in |
 | The ERP's word for the tick | good for 10 minutes and while that sign-in stands; 60 an hour per person; 1200 checks an hour |
 | Calls | 16 relayed ports at once, 20 Mbit/s each way in all, 12 hours per connection; the other limits in the node's README |
-| Connections to the node that have not shown the password | 64 at the call relay, 64 at the helper, 1024 at the browser's port. One more takes the place of the oldest, once that has had half a second; never of one that has shown it |
+| Connections to the node that have not shown the password | 1024 each at the call relay, the helper and the browser's port. One more takes the place of the oldest, once that has had half a second; never of one that has shown it |
 | Support viewing | TCP 5900 on the private network only; ends after 5 minutes with an idle viewer; the last 1000 lines are kept in `support-record.jsonl`, a refused device once a minute, refused ones dropped first |
 | Allow | after one second in front, checked by the page and by the program |
 | The support strip | a window of its own above every other window of ours, put back there five times a second; it goes and comes with our window |
@@ -306,9 +306,16 @@ Desk's calls to the node on this PC.
   that cannot reach the updates hears of none (`last_good` in its `update-status.json` is then old). Whoever holds the update server
   can hold a pause back, but cannot make one. The network's policy does not depend on either.
 - **A program on the same PC, also another Windows user's, that floods the node's ports with connections** can keep new ones out while
-  it lasts: new calls, LocalSend, and with more connections the ERP too. It gains no access and closes nothing that is open. Seen on
-  GitHub's machine with 1,104 connections that keep coming back: 6 of 6 new calls refused. Windows' own queue for the port is full
-  then, before the node sees anything.
+  it lasts: calls, LocalSend and new connections to the ERP. It gains no access and closes nothing that is open. Windows' own queue for
+  the port is full then, before the node sees anything. **None refused at 600 connections** that keep coming back; measured on GitHub's
+  machine, 6 tries each (nothing between 600 and 1000 was measured, and a PC of another speed gives other numbers):
+
+  | Port | None refused up to | First refusals | All refused |
+  |:--|:--|:--|:--|
+  | Browser (the Desk) | 600 | 1000 (3 of 6) | 1100 |
+  | Helper (LocalSend) | 600 | 1000 (2 of 6) | 1500 |
+  | Call relay | 1200 | 1300 (4 of 6) | 1500 |
+
 - **The tick can stay up to about 2.5 minutes** in a Desk that is already open after the other person signed out.
 - **An approval can outlive the last passkey sign-in by up to two periods,** 60 days with the usual 30: renewed for the last time on
   the sign-in's 30th day. For a leaver or a lost PC, remove the device.
@@ -409,8 +416,7 @@ the node did not connect.
   tag reaches, and the pause's policy there and back;
 - the node's tests, among them a stand-in call through the running program over Tailscale's test network, and the ERP's and the
   updater's tests with stand-ins;
-- after the security review: with more connections than places, holding on and coming back at once (104 at the relay and the helper;
-  72 at the browser's port, its places set to 32), none of 6 new requests failed at any of the three; the updater's new pause,
+- after the security review: with 300, and with 600, connections that come back at once, none of 6 new requests failed at any of the node's three ports; the updater's new pause,
   with stand-ins;
 - before it, with throw-away code on one laptop: 720p video and sound through a relay in the node, about 4 Mbit/s, no loss.
 
