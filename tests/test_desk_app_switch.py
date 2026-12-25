@@ -130,7 +130,9 @@ class SwitchGlue(unittest.TestCase):
         self.assertIn("if(!typed&&!['app-next','app-previous','tab-next','tab-previous','commands','home','ctrl-up'].includes(key))return;", SWITCH)
         self.assertIn("d.type==='app-switch'&&d.key==='ctrl-tab'?'tab-next'", SWITCH)
         self.assertIn("const ours=[...frames.values(),...openFileFrames()].map(f=>f.contentWindow);", SWITCH)
-        self.assertIn("if(!found)return;if(key==='ctrl-up')deskKeys.up();else deskKeys.press(key,'page');", SWITCH)
+        # a letter on its way to the command box counts from the same windows only, and only while the box is open
+        self.assertIn("if(!found)return;if(typed){if($('ph-commands').open){", SWITCH)
+        self.assertIn("return;}if(key==='ctrl-up')deskKeys.up();else deskKeys.press(key,'page');", SWITCH)
 
     def test_the_strip_names_and_icons_as_text_and_copies(self):
         self.assertIn("const nameOf=id=>id==='web'?'Web':id==='calc'?'Calculator':id==='user'?'User':(manifest.get(id)?.name||id);", SWITCH)
