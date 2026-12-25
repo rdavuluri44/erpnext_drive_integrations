@@ -246,6 +246,15 @@ foreach ($e in $root.FindAll([Windows.Automation.TreeScope]::Descendants, $is)) 
     return sorted(((k.removeprefix("ControlType."), int(x), int(y)) for k, x, y in found), key=lambda f: f[2])
 
 
+def names(window):
+    """Everything in a window that has a name for a screen reader."""
+    out = _powershell(f"""
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+$root = [Windows.Automation.AutomationElement]::FromHandle([IntPtr]{window})
+foreach ($e in $root.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition)) {{ if ($e.Current.Name) {{ "$($e.Current.ControlType.ProgrammaticName): $($e.Current.Name)" }} }}""")
+    return [line.removeprefix("ControlType.") for line in out.splitlines()]
+
+
 def role(window):
     """What Windows itself tells screen readers a control is: (kind, name). 43 is a push button."""
     out = _powershell(f"""

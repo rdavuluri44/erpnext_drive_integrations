@@ -1,12 +1,15 @@
 """What the checks put around wc.exe: the sites (TLS, one server for every name), the node's proxy and helper, and the
 other end of the stand-in node. Everything listens on this computer only."""
 import base64
+import hashlib
+import hmac
 import http.server
 import itertools
 import json
 import queue
 import socket
 import ssl
+import struct
 import subprocess
 import threading
 import urllib.parse
@@ -30,6 +33,32 @@ PAGES = {
             "<script>for (const n of ['helper','open','visible','update']) window.desktopClient && desktopClient.on(n, (v) => got.push([n, v === undefined ? null : v]))</script>",
     "frame": "<title>f</title><button>in the frame</button>",
     "page": "<title>Other page</title><p>page",
+    # Chat in the Desk, and in it a frame as Element Web makes it for Element Call.
+    "chat": "<title>c</title><style>*{margin:0;border:0}</style><iframe src=/call style='width:500px;height:350px' "
+            "allow='microphone; camera; encrypted-media; autoplay; display-capture; clipboard-write; clipboard-read;' "
+            "sandbox='allow-forms allow-popups allow-popups-to-escape-sandbox allow-same-origin allow-scripts allow-presentation allow-downloads'></iframe>",
+    "call": """<title>call</title><button id=do style='position:fixed;left:10px;top:10px;width:100px;height:40px'>do</button><script>
+const theirs = [{urls: 'stun:192.0.2.1:3478'}];
+async function call() {
+  const stream = await navigator.mediaDevices.getUserMedia({audio: true, video: {width: 320, height: 240}});
+  const a = new RTCPeerConnection({iceTransportPolicy: 'relay', iceServers: theirs}), b = new RTCPeerConnection();
+  b.setConfiguration({iceTransportPolicy: 'relay', iceServers: theirs});      // later, as LiveKit does
+  Object.assign(window, {a, b, stream});
+  a.onicecandidate = (e) => b.addIceCandidate(e.candidate); b.onicecandidate = (e) => a.addIceCandidate(e.candidate);
+  b.ontrack = (e) => { if (e.track.kind !== 'video') return; const v = document.createElement('video'); v.muted = true; v.srcObject = e.streams[0]; document.body.append(v); v.play(); };
+  for (const t of stream.getTracks()) a.addTrack(t, stream);
+  await a.setLocalDescription(); await b.setRemoteDescription(a.localDescription);
+  await b.setLocalDescription(); await a.setRemoteDescription(b.localDescription);
+  for (let n = 0; n < 60 && !(a.connectionState === 'connected' && b.connectionState === 'connected'); n++) await new Promise((d) => setTimeout(d, 250));
+  return [a.connectionState, b.connectionState];
+}
+async function count() {
+  const n = {};
+  (await a.getStats()).forEach((s) => { if (s.type === 'outbound-rtp' && s.kind === 'video') n.sent = s.framesSent; if (s.type === 'local-candidate') n.from = s.candidateType + '/' + s.relayProtocol; });
+  (await b.getStats()).forEach((s) => { if (s.type !== 'inbound-rtp') return; n[s.kind] = s.packetsReceived; if (s.kind === 'audio') n.sound = s.totalAudioEnergy; else n.seen = s.framesDecoded; });
+  return n;
+}
+</script>""",
 }
 
 
@@ -118,7 +147,8 @@ class Node:
 
     def __init__(self, sites):
         self.sites, self.heard, self.asked, self.wrong, self.starts, self.line = sites, [], [], 0, 0, None
-        self.password = self.token = ""
+        self.password = self.token = self.call_password = ""
+        self.relay = Relay(lambda: self.call_password)
         self.control = socket.create_server(("127.0.0.1", 0))
         self.proxy = socket.create_server(("127.0.0.1", 0))
         for loop in (self._control, self._proxy):
@@ -150,7 +180,7 @@ class Node:
 
     def up(self):
         self.say(t="state", state="connected", code="")
-        self.say(t="ports", proxy=self.proxy.getsockname()[1], helper=self.helper.server_port)
+        self.say(t="ports", proxy=self.proxy.getsockname()[1], helper=self.helper.server_port, calls=self.relay.port)
 
     def end(self):
         self.line.sendall(b"end\n")
@@ -170,6 +200,7 @@ class Node:
                 message = json.loads(text)
                 if message["t"] == "config":
                     self.password, self.token = message["proxy_password"], message["helper_token"]
+                    self.call_password = message["call_password"]
                     self.starts += 1
                 self.heard.append(message)
         except OSError:
@@ -212,3 +243,116 @@ class Node:
             pass
         for s in (a, b):
             s.close()
+
+
+class Relay:
+    """A small TURN server over TCP, as the node's: what its users send each other passes through this program and nowhere
+    else. Its addresses are made up, so a picture that arrives came through here."""
+    ADDRESS = "100.64.0.9"
+
+    def __init__(self, password):
+        self.password, self.bytes, self.good, self.wrong, self.users, self.next = password, 0, 0, 0, {}, 40000
+        self.lock = threading.Lock()
+        self.server = socket.create_server(("127.0.0.1", 0))
+        self.port = self.server.getsockname()[1]
+        threading.Thread(target=self._accept, daemon=True).start()
+
+    def _accept(self):
+        while True:
+            line, _ = self.server.accept()
+            line.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            threading.Thread(target=self._serve, args=(line,), daemon=True).start()
+
+    @staticmethod
+    def _attributes(body):
+        found, at = {}, 0
+        while at + 4 <= len(body):
+            kind, size = struct.unpack_from("!HH", body, at)
+            found.setdefault(kind, (body[at + 4:at + 4 + size], at))
+            at += 4 + (size + 3 & ~3)
+        return found
+
+    @staticmethod
+    def _message(kind, number, attributes, key=None):
+        body = b"".join(struct.pack("!HH", k, len(v)) + v + bytes(-len(v) % 4) for k, v in attributes)
+        if key:
+            head = struct.pack("!HHI", kind, len(body) + 24, 0x2112A442) + number
+            body += struct.pack("!HH", 8, 20) + hmac.new(key, head + body, hashlib.sha1).digest()
+        return struct.pack("!HHI", kind, len(body), 0x2112A442) + number + body
+
+    def _place(self, port, address=ADDRESS):
+        return struct.pack("!BBHI", 0, 1, port ^ 0x2112, struct.unpack("!I", socket.inet_aton(address))[0] ^ 0x2112A442)
+
+    def _peer(self, value):
+        return struct.unpack("!H", value[2:4])[0] ^ 0x2112
+
+    def _serve(self, line):
+        user = {"line": line, "channels": {}, "port": 0, "lock": threading.Lock()}
+        try:
+            data = line.makefile("rb")
+            while head := data.read(4):
+                kind, size = struct.unpack("!HH", head)
+                if kind >= 0x4000:
+                    body = data.read(size + 3 & ~3)[:size]
+                    self._pass(user, user["channels"].get(kind), body)
+                    continue
+                rest = data.read(16 + size)
+                number, body = rest[4:16], rest[16:]
+                self._answer(user, kind, number, body, head + rest[:16])
+        except (OSError, struct.error):
+            pass
+        with self.lock:
+            self.users.pop(user["port"], None)
+        line.close()
+
+    def _say(self, user, message):
+        with user["lock"]:
+            user["line"].sendall(message)
+
+    def _answer(self, user, kind, number, body, head):
+        has = self._attributes(body)
+        if kind == 0x0016:
+            self._pass(user, self._peer(has[0x12][0]), has[0x13][0])
+            return
+        if kind == 0x0001:
+            self._say(user, self._message(0x0101, number, [(0x20, self._place(9, "127.0.0.1"))]))
+            return
+        if kind not in (3, 4, 8, 9):
+            return
+        key = hashlib.md5(f"wc:wc:{self.password()}".encode()).digest()
+        right = False
+        if 8 in has:
+            given, at = has[8]
+            signed = head[:2] + struct.pack("!H", at + 24) + head[4:] + body[:at]
+            right = has.get(6, (b"",))[0] == b"wc" and hmac.compare_digest(given, hmac.new(key, signed, hashlib.sha1).digest())
+            self.good, self.wrong = self.good + right, self.wrong + (not right)
+        if not right:
+            self._say(user, self._message(kind | 0x110, number, [(9, b"\0\0\x04\x01Unauthorized"), (0x14, b"wc"), (0x15, b"once")]))
+            return
+        more = []
+        if kind == 3:
+            with self.lock:
+                self.next += 1
+                user["port"] = self.next
+                self.users[self.next] = user
+            more = [(0x16, self._place(user["port"])), (0x20, self._place(9, "127.0.0.1")), (0x0D, struct.pack("!I", 600))]
+        elif kind == 4:
+            more = [(0x0D, has.get(0x0D, (struct.pack("!I", 600),))[0])]
+        elif kind == 9:
+            user["channels"][struct.unpack("!H", has[0x0C][0][:2])[0]] = self._peer(has[0x12][0])
+        self._say(user, self._message(kind | 0x100, number, more, key))
+
+    def _pass(self, user, to, body):
+        with self.lock:
+            other = self.users.get(to)
+        if not other:
+            return
+        self.bytes += len(body)
+        channel = next((c for c, port in other["channels"].items() if port == user["port"]), None)
+        try:
+            if channel:
+                self._say(other, struct.pack("!HH", channel, len(body)) + body + bytes(-len(body) % 4))
+            else:
+                self._say(other, self._message(0x0017, bytes(12), [(0x12, self._place(user["port"])), (0x13, body)]))
+        except OSError:
+            pass

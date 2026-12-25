@@ -1,6 +1,6 @@
 """End-to-end checks with the real wc.exe, its window, keys and mouse. For the build machine only: it trusts a test
 certificate, opens windows and uses the mouse.
-   check.py <package folder> <build folder> <empty work folder>
+   check.py <package folder> <build folder> <empty work folder> [part ...]      parts: window, files, calls, paused; none: all
 Where the package has no pages of ours yet, plain ones with the agreed button texts stand in."""
 import faulthandler
 import json
@@ -28,11 +28,11 @@ downloads = pathlib.Path.home() / "Downloads"
 results, started = [], []
 AWAY, TRAY, BALLOON_CLICK = "window: put away", 0x8001, 0x405
 CONFIG = {
-    "desk": "https://desk.example.com/app", "sites": ["https://app.example.com"], "control_url": "https://net.example.com",
+    "desk": "https://desk.example.com/app", "sites": ["https://app.example.com", "https://chat.example.com"], "chat_site": "https://chat.example.com", "call_server": "100.64.0.9:3478", "control_url": "https://net.example.com",
     "sign_in_site": "https://sso.example.com",
     "approval_url": "https://desk.example.com/announce",
-    "hosts": ["desk.example.com:443=100.64.0.1:443", "app.example.com:443=100.64.0.1:443", "sso.example.com:443=100.64.0.1:443"], "product": "WcCheck", "name": "WC check"}
-BUTTONS = {"not-set-up": [("close", "Close")], "too-old": [("update_now", "Update now")], "unsaved": [("keep_working", "Keep working"), ("close_anyway", "Close anyway")],
+    "hosts": ["desk.example.com:443=100.64.0.1:443", "app.example.com:443=100.64.0.1:443", "sso.example.com:443=100.64.0.1:443", "chat.example.com:443=100.64.0.1:443"], "product": "WcCheck", "name": "WC check"}
+BUTTONS = {"not-set-up": [("close", "Close")], "paused": [("close", "Close")], "too-old": [("update_now", "Update now")], "unsaved": [("keep_working", "Keep working"), ("close_anyway", "Close anyway")],
            "support-ask": [("allow", "Allow"), ("decline", "Decline")], "support-bar": [("end_support", "End now")],
            "start": [], "approval": [], "offline": [], "signin-failed": [("sign_in", "Sign in again")], "no-bluetooth": [],
            "download": [("open_file", "Open"), ("show_file", "Show in folder")]}
@@ -106,6 +106,7 @@ def picture(name):
 
 
 def lay_out():
+    check("the package has no switch of the checks", b"fake-device" not in (package / "wc.dll").read_bytes())
     shutil.copytree(package, program)
     shutil.copy(build / "node-standin.exe", program / "wc-node.exe")
     (work / "pictures").mkdir()
@@ -137,9 +138,11 @@ def first_start():
     wc = Wc()
     check("the window comes up", wc.window)
     hello = until(lambda: node.said("config"), 30)
+    check("the node gets the call server and a password of its own for calls", hello and hello[0]["call_server"] == CONFIG["call_server"] and len(hello[0]["call_password"]) >= 32
+          and hello[0]["call_password"] not in (hello[0]["proxy_password"], hello[0]["helper_token"]))
     check("the node gets its settings and long secrets", hello and len(hello[0]["proxy_password"]) >= 32 and len(hello[0]["helper_token"]) >= 32 and hello[0]["hosts"] == CONFIG["hosts"])
     check("the start page is in front", logged("page: start"))
-    check("no secret on a command line", not any(node.password in win.command_line(p) for p in win.tree(wc.process.pid)))
+    check("no secret on a command line", not any(s in win.command_line(p) for s in (node.password, node.token, node.call_password) for p in win.tree(wc.process.pid)))
     node.say(t="state", state="needs_approval", code="AB12-CD34")
     check("the approval page", logged("page: approval"))
     check("with the code", until(lambda: win.named(wc.window, "AB12-CD34"), 15))
@@ -301,6 +304,8 @@ def files(wc):
         win.alt_click(300, strip(wc) + 40)
         if site == "other":
             check("the same with the engine's own download of a link", logged("download: blocked, outside", at), log()[at:])
+            check("the strip says that it was blocked", until(lambda: win.named(wc.window, "This file was blocked. It is not from one of our sites."), 10))
+            picture("4-blocked")
             check("still nothing asked, no file", not any(downloads.glob(f"{name}-x*")) and not any(a.startswith("other.") for a in node.asked), node.asked)
         else:
             check("which works for our own site", until((downloads / f"{name}-x.csv").exists), log()[at:])
@@ -375,6 +380,16 @@ def away_and_back(wc):
     check("a click on it brings the window", until(lambda: not wc.away(), 5))
     check("and the Desk is told which", until(lambda: ["open", "mail"] in desk("got")), desk("got"))
     check("the icon is gone", until(lambda: not win.tray_icon(wc.window), 5))
+    for kind in ("file", "signin"):
+        win.user32.PostMessageW(wc.window, 0x10, 0, 0)
+        until(wc.away, 5)
+        at = len(log())
+        desk(f"desktopClient.notify('{kind}', 1); 0")
+        check(f"{kind}: a notification", logged(f"notice: {kind}", at))
+        time.sleep(2)
+        picture(f"7-notification-{kind}")
+        win.user32.PostMessageW(wc.window, TRAY, 0, BALLOON_CLICK)
+        check(f"{kind}: a click brings the window and tells the Desk", until(lambda: not wc.away(), 5) and until(lambda: ["open", kind] in desk("got")), desk("got"))
     win.click(700, top + 500)
     win.press("alt+f4")
     check("Alt+F4 puts it away", until(wc.away, 5))
@@ -548,6 +563,168 @@ def quit_it(wc):
     check("it ended in order", log().rstrip().endswith("end"), log()[-200:])
 
 
+# ---- calls: with a made-up camera and microphone ----
+
+OURS = "(new RTCPeerConnection({iceServers: [{urls: 'stun:192.0.2.1:3478'}]})).getConfiguration().iceServers.map((s) => [[].concat(s.urls)[0], s.username, s.credential])"
+CAMERA = "navigator.mediaDevices.getUserMedia({audio: true, video: true}).then((s) => { const n = s.getTracks().map((t) => t.kind).sort().join(); s.getTracks().forEach((t) => t.stop()); return n }, (e) => 'no: ' + e.name)"
+
+
+def calls(wc):
+    top = strip(wc)
+    desk("""for (const [src, left, sandbox] of [['https://chat.example.com/chat', 450, 1], ['https://app.example.com/mail', 960, 0]]) {
+      const f = document.createElement('iframe'); f.src = src; f.style = `position:fixed;left:${left}px;top:200px;width:500px;height:350px;border:0`;
+      f.allow = 'fullscreen; clipboard-read; clipboard-write; camera; microphone; display-capture; autoplay';
+      if (sandbox) f.sandbox = 'allow-same-origin allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals allow-top-navigation-by-user-activation';
+      document.body.append(f); } 0""")
+    if not check("Chat, a call in it and another site are there", until(lambda: {"chat", "call", "mail"} <= set(sites.jobs))):
+        return
+    way = [f"turn:127.0.0.1:{node.relay.port}?transport=tcp", "wc", node.call_password]
+    page = ["stun:192.0.2.1:3478", None, None]
+    plain = lambda list_: [[u, n or None, c or None] for u, n, c in list_] if isinstance(list_, list) else list_
+    for who in ("chat", "call"):
+        check(f"{who}: our relay comes first, the page's own server stays", until(lambda: plain(sites.run(who, OURS)) == [way, page], 10), sites.run(who, OURS))
+    for who in ("desk", "mail", "frame"):
+        got = plain(sites.run(who, OURS))
+        check(f"{who}: no relay and no password", got == [page], got)
+    check("nor a frame without an origin, inside Chat", sites.run("chat", """new Promise((done) => { onmessage = (e) => done(e.data); const f = document.createElement('iframe');
+      f.sandbox = 'allow-scripts'; f.srcdoc = '<script>setTimeout(() => parent.postMessage([self.origin, new RTCPeerConnection().getConfiguration().iceServers.length], "*"), 1000)</' + 'script>'; document.body.append(f); })""") == ["null", 0])
+    check("a worker cannot call at all", sites.run("call", "new Promise((done) => { new Worker(URL.createObjectURL(new Blob(['postMessage(typeof RTCPeerConnection)']))).onmessage = (e) => done(e.data) })") == "undefined")
+    at = len(log())
+    desk("const o = document.createElement('iframe'); o.src = 'https://other.example.com/chat'; o.allow = 'camera; microphone'; document.body.append(o); 0")
+    check("a frame from outside does not even load", logged("site: blocked in a frame, outside", at))
+
+    for who in ("chat", "call"):
+        got = sites.run(who, CAMERA)
+        check(f"{who}: camera and microphone, without a question", got == "audio,video", got)
+    for who in ("desk", "mail", "frame"):
+        got = sites.run(who, CAMERA)
+        check(f"{who}: neither camera nor microphone, though there are both", got == "no: NotAllowedError", got)
+    for name in ("camera", "microphone", "geolocation", "notifications"):
+        got = desk("navigator.permissions.query({name: '%s'}).then((p) => p.state)" % name)
+        check(f"{name}: the Desk is still refused by the engine", got == "denied", got)
+    got = sites.run("call", "new Promise((d) => navigator.geolocation.getCurrentPosition(() => d('given'), (e) => d(e.code)))")
+    check("Chat has no location either", got == 1, got)
+    print("  devices as the call sees them:", sites.run("call", "navigator.mediaDevices.enumerateDevices().then((l) => l.map((d) => d.kind + ' ' + (d.label || '(no name)')))"),
+          "permission:", sites.run("call", "navigator.permissions.query({name: 'camera'}).then((p) => p.state)"))
+
+    got = sites.run("call", "call()", 40)
+    check("two ends connect through our relay", got == ["connected", "connected"], (got, node.relay.good, node.relay.wrong))
+    check("the relay knew the password", node.relay.good > 0 and node.relay.wrong == 0, (node.relay.good, node.relay.wrong))
+    time.sleep(4)
+    flows("picture and sound flow", 5)
+    picture("13-call")
+    screen(wc, top)
+
+    win.user32.PostMessageW(wc.window, 0x10, 0, 0)
+    check("the window is put away during the call", until(wc.away, 5))
+    time.sleep(20)
+    flows("the call goes on while the window is put away", 15)
+    back()
+    flows("and after it came back", 5)
+
+    old = node.call_password
+    node.end()
+    until(lambda: node.call_password != old, 15)
+    sites.fresh()
+    node.up()
+    way[2] = node.call_password
+    now = "(%s).getConfiguration().iceServers.map((s) => [[].concat(s.urls)[0], s.username, s.credential])"
+    check("a node that started again: new connections get its new way", until(lambda: plain(sites.run("call", now % "new RTCPeerConnection()")) == [way], 20), sites.run("call", now % "new RTCPeerConnection()"))
+    check("and those that were open", plain(sites.run("call", now % "a")) == [way, page], sites.run("call", now % "a"))
+    got = sites.run("call", "call()", 40)
+    check("a new call works over it", got == ["connected", "connected"] and node.relay.wrong == 0, (got, node.relay.wrong))
+    check("no password for calls in the log", old not in log() and node.call_password not in log())
+
+
+def flows(name, seconds):
+    """The picture that is sent, what arrives and what the relay carried all have to grow."""
+    first, carried = sites.run("call", "count()"), node.relay.bytes
+    time.sleep(seconds)
+    second, carried = sites.run("call", "count()"), node.relay.bytes - carried
+    ok = isinstance(first, dict) and isinstance(second, dict) and second.get("from") == "relay/tcp" and carried > 10000 * seconds and \
+        all(second.get(k, 0) - first.get(k, 0) > least * seconds for k, least in (("sent", 5), ("seen", 5), ("video", 5), ("audio", 20), ("sound", 0)))
+    check(name, ok, (first, second, carried))
+    print(f"  in {seconds} s: {first} -> {second}, {carried} bytes through the relay")
+
+
+def screen(wc, top):
+    ask = "document.getElementById('do').onclick = () => { window.shared = 'asked'; navigator.mediaDevices.getDisplayMedia({video: true}).then((s) => { window.shared = s.getVideoTracks()[0].getSettings().displaySurface; window.shown = s }, (e) => { window.shared = 'no: ' + e.name }) }; 0"
+    before = win.windows(wc.process.pid)
+    news = lambda: [h for h in win.windows(wc.process.pid) if h not in before]
+    desk(ask)
+    win.click(300, top + 40)
+    check("the Desk may not share the screen", until(lambda: desk("window.shared") == "no: NotAllowedError", 10), desk("window.shared"))
+    check("and gets no picker", not news())
+    sites.run("call", ask)
+    for pick in (False, True):
+        sites.run("call", "window.shared = ''")
+        win.click(510, top + 230)
+        picker = until(news, 15)
+        time.sleep(2)
+        picture(f"14-picker-{int(pick)}")
+        if not check("Chat gets the engine's picker" + (", again the second time" if pick else ""), picker and sites.run("call", "window.shared") == "asked", (picker, sites.run("call", "window.shared"))):
+            return
+        if not pick:
+            win.press("escape")
+            got = until(lambda: (s := sites.run("call", "window.shared")) != "asked" and s, 10)
+            check("without a pick nothing is shared", got == "no: NotAllowedError", got)
+            until(lambda: not news(), 5)
+            continue
+        print("  the picker has:", win.names(picker[0]))
+
+
+# ---- paused ----
+
+def pause(on):
+    file = root / "paused.json"
+    file.write_text('{"paused":true}') if on else file.unlink()
+
+
+def paused():
+    """The app looks at its start and after every look for an update: the first is two minutes after the start."""
+    text = "WC check is paused for a security update. Use the ERP in your browser for now."
+    shutil.copy(r"C:\Windows\System32\hostname.exe", program / "update.exe")      # any program that ends at once
+    pause(True)
+    at, asked = len(log()), len(node.asked)
+    configs = len(node.said("config"))
+    wc = Wc()
+    check("paused at the start: the page that says so", logged("page: paused", at), log()[at:])
+    until(lambda: len(node.said("config")) > configs, 20)
+    node.up()
+    check("with the agreed text", until(lambda: win.named(wc.window, text), 15))
+    picture("15-paused")
+    time.sleep(5)
+    check("and no site is asked for", len(node.asked) == asked, node.asked[asked:])
+    check("its Close puts the window away", wc.press_button("Close") and until(wc.away, 5) and wc.process.poll() is None)
+    back()
+    pause(False)
+    check("the pause is over: the Desk comes back by itself", until(lambda: "desk" in sites.jobs, 150), log()[at:])
+    check("and our page is gone", until(lambda: not win.named(wc.window, text), 10))
+    win.user32.SendMessageW(wc.window, 0x16, 1, 0)
+    wc.ended()
+
+    sites.jobs.clear()
+    at, configs = len(log()), len(node.said("config"))
+    wc = Wc()
+    until(lambda: len(node.said("config")) > configs, 20)
+    node.up()
+    check("the Desk is there", until(lambda: "desk" in sites.jobs, 40))
+    top = strip(wc)
+    desk("addEventListener('beforeunload', (e) => { e.preventDefault(); e.returnValue = 'x' }); document.getElementById('do').onclick = () => window.open('https://app.example.com/page', '_blank', 'width=500,height=300'); 0")
+    win.click(300, top + 40)
+    check("with a window that it opened", until(lambda: "page" in sites.jobs))
+    pause(True)
+    check("paused in the middle of the work: the page comes", logged("page: paused", at, 150), log()[at:])
+    check("the window that it opened is closed", until(lambda: len(win.windows(wc.process.pid)) == 1, 10), [win.class_of(h) for h in win.windows(wc.process.pid)])
+    sites.fresh()
+    check("the Desk behind it is gone, though it wanted to stay", desk("1 + 1", 8) == "no answer from desk")
+    picture("15-paused-later")
+    win.user32.SendMessageW(wc.window, 0x16, 1, 0)
+    check("it ends", wc.ended() == 0)
+    pause(False)
+    (program / "update.exe").unlink()
+
+
 # ---- 3: the next start ----
 
 def next_start():
@@ -568,7 +745,7 @@ def next_start():
         check("remote debugging cannot be switched on", s.connect_ex(("127.0.0.1", 9333)) != 0)
     pages = [win.rights(p) for p in win.tree(wc.process.pid) if win.kind(p) == "renderer"]
     check("nor the sandbox off", pages and all(r and r["integrity"] == "0x0" and r["restricting"] for r in pages), pages)
-    check("no secret in the log", not any(m[k] in log() for m in node.said("config") for k in ("proxy_password", "helper_token")))
+    check("no secret in the log", not any(m[k] in log() for m in node.said("config") for k in ("proxy_password", "helper_token", "call_password")))
     node.end()
     until(lambda: "page: offline" in log()[at:], 15)
     check("Windows may end the session", win.user32.SendMessageW(wc.window, 0x11, 0, 0) == 1)
@@ -596,32 +773,48 @@ def too_long():
     os._exit(2)
 
 
+PARTS = {"window": (bridge, keys, sites_rule, pop_up, sign_in_failed, printing, away_and_back, update_ready, outside_link, quit_it),
+         "files": (files, node_ends, support), "calls": (calls,), "paused": ()}
+parts = sys.argv[4:] or list(PARTS)
 work.mkdir(parents=True, exist_ok=True)
-watch = threading.Timer(900, too_long)
+watch = threading.Timer(900 * len(parts) if len(parts) < 3 else 2400, too_long)
 watch.daemon = True
 watch.start()
 sites = servers.Sites(work)
 node = servers.Node(sites)
 lay_out()
-not_set_up()
+if "paused" in parts:
+    not_set_up()
 (program / "config.json").write_text(json.dumps(CONFIG), "utf-8")
 running = None
 try:
-    running = first_start()
-    if "desk" not in sites.jobs:
-        raise SystemExit("without the Desk nothing else can be checked")
-    for part in (bridge, keys, sites_rule, pop_up, sign_in_failed, files, printing, away_and_back, node_ends, support, update_ready, outside_link, quit_it):
-        print("--", part.__name__, flush=True)
-        try:
-            part(running)
-        except Exception as e:      # the other parts still say what they find
-            check(f"{part.__name__} went through", False, f"{type(e).__name__} {e}")
-            traceback.print_exc()
-    if running.process.poll() is None:
-        win.user32.SendMessageW(running.window, 0x16, 1, 0)
-        running.ended()
-    next_start()
-    too_old()
+    for name in parts:
+        if not PARTS[name]:
+            continue
+        # Only here a camera and a microphone, made up: a copy of wc.dll that no package gets.
+        shutil.copy(build / "wc-fake-media.dll" if name == "calls" else package / "wc.dll", program / "wc.dll")
+        for seen in (sites.jobs, node.asked, node.heard):
+            seen.clear()
+        running = first_start()
+        if "desk" not in sites.jobs:
+            raise SystemExit("without the Desk nothing else can be checked")
+        for part in PARTS[name]:
+            print("--", part.__name__, flush=True)
+            try:
+                part(running)
+            except Exception as e:      # the other parts still say what they find
+                check(f"{part.__name__} went through", False, f"{type(e).__name__} {e}")
+                traceback.print_exc()
+        if running.process.poll() is None:
+            win.user32.SendMessageW(running.window, 0x16, 1, 0)
+            running.ended()
+        if name == "window":
+            next_start()
+    shutil.copy(package / "wc.dll", program / "wc.dll")
+    if "paused" in parts:
+        sites.jobs.clear()
+        paused()
+        too_old()
     check("the log names no site and no path", not re.search(r"example|secret|[/\\]", log()), re.findall(r".*(?:example|secret|[/\\]).*", log())[:5])
 finally:
     picture("last")

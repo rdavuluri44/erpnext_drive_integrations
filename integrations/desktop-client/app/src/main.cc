@@ -24,7 +24,7 @@ class BrowserSide : public CefApp, public CefBrowserProcessHandler {
                           "disable-field-trial-config",
                           // Password questions (the node's proxy) come to us, never as a box of Chrome's.
                           "disable-chrome-login-prompt",
-                          // The Desk goes on reading its counts while the window is put away.
+                          // The Desk goes on reading its counts, and a call goes on, while the window is put away.
                           "disable-background-timer-throttling", "disable-renderer-backgrounding"})
       line->AppendSwitch(s);
     // Keys outside our window: media keys, and Keyboard Lock, which this Chromium gives without asking unless its question
@@ -33,6 +33,10 @@ class BrowserSide : public CefApp, public CefBrowserProcessHandler {
     // area was made (ActorUiContentsContainerController::OnWebContentsAttached: the page is in no tab yet).
     line->AppendSwitchWithValue("disable-features", "HardwareMediaKeyHandling,Glic,GlicActor,GlicActorUi,BackForwardCache");
     line->AppendSwitchWithValue("enable-features", "KeyboardLockPrompt");
+#ifdef WC_FAKE_MEDIA
+    // Only in the build machine's own copy (wc-fake-media.dll), which no package gets: a made-up camera and microphone.
+    line->AppendSwitch("use-fake-device-for-media-stream");
+#endif
   }
   void OnContextInitialized() override {
     wc::SetPreferences(wc::App::Get()->config());

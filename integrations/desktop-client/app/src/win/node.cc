@@ -12,7 +12,7 @@ namespace wc {
 
 struct Node::Run {
   HANDLE process = nullptr, job = nullptr, in = nullptr, out = nullptr;
-  std::string password, token;
+  std::string password, token, call_password;
   uint64_t connected_at = 0;
   // The writer has its own thread: a node that does not read must never hold up the window.
   std::mutex lock;
@@ -22,7 +22,7 @@ struct Node::Run {
 
   ~Run() {
     for (HANDLE h : {process, job, out}) if (h) CloseHandle(h);
-    for (auto* s : {&password, &token}) SecureZeroMemory(s->data(), s->size());
+    for (auto* s : {&password, &token, &call_password}) SecureZeroMemory(s->data(), s->size());
   }
 
   void Say(std::string line) {
@@ -70,6 +70,7 @@ void Node::Start() {
   auto run = std::make_shared<Run>();
   run->password = RandomHex(32);
   run->token = RandomHex(32);
+  run->call_password = RandomHex(32);
 
   // It inherits its two pipes and an empty stderr, and nothing else of ours: a handle that leaks would keep it alive.
   SECURITY_ATTRIBUTES inherit{sizeof inherit, nullptr, TRUE};
@@ -117,7 +118,7 @@ void Node::Start() {
     return;
   }
   run_ = run;
-  run->Say(NodeHello(config_, {run->password, run->token, Utf8(state_dir_), ComputerName(), Utf8(DownloadsFolder())}));
+  run->Say(NodeHello(config_, {run->password, run->token, run->call_password, Utf8(state_dir_), ComputerName(), Utf8(DownloadsFolder())}));
   std::thread([run] { run->Write(); }).detach();
 
   auto post = [this, alive = alive_, to_window = events_.post](std::function<void()> act) {
@@ -152,6 +153,7 @@ void Node::Line(std::shared_ptr<Run> run, const std::string& line) {
   if (says.what == NodeSays::kPorts) {
     events_.proxy(says.proxy, run->password);
     events_.helper(says.helper, run->token);
+    events_.calls(says.calls, run->call_password);
     return;
   }
   if (says.what == NodeSays::kState && says.state == "connected" && !run->connected_at) run->connected_at = GetTickCount64();
@@ -165,6 +167,7 @@ void Node::Ended(std::shared_ptr<Run> run) {
   // At once: another program could take the port over and be offered the password.
   events_.proxy(0, "");
   events_.helper(0, "");
+  events_.calls(0, "");
   if (run->connected_at && GetTickCount64() - run->connected_at > 60000) failures_ = 0;
   Log("node: ended by itself");
   events_.ended(RestartPause(failures_++));
@@ -177,6 +180,7 @@ void Node::Stop() {
   if (!run) return;
   events_.proxy(0, "");
   events_.helper(0, "");
+  events_.calls(0, "");
   run->Close();
   if (WaitForSingleObject(run->process, 3000) != WAIT_OBJECT_0) TerminateProcess(run->process, 1);
 }

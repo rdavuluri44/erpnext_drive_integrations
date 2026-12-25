@@ -17,6 +17,7 @@ class Node {
     std::function<void(std::function<void()>)> post;  // runs something on the window's thread
     std::function<void(int port, const std::string& password)> proxy;            // port 0: do not use it any more
     std::function<void(int port, const std::string& token)> helper;              // the same
+    std::function<void(int port, const std::string& password)> calls;            // the same, for calls
     std::function<void(const NodeSays&)> says;
     std::function<void(int seconds)> ended;           // it ended; start it again after so many seconds
   };

@@ -41,7 +41,7 @@ bool MayRun(int id) {
 
 class Client : public CefClient, public CefLifeSpanHandler, public CefRequestHandler, public CefKeyboardHandler, public CefCommandHandler,
                public CefDownloadHandler, public CefPermissionHandler, public CefDisplayHandler, public CefLoadHandler, public CefContextMenuHandler,
-               public CefFocusHandler {
+               public CefFocusHandler, public CefJSDialogHandler {
  public:
   explicit Client(std::shared_ptr<View> view) : view_(std::move(view)) {}
   CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
@@ -54,6 +54,7 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefRequestHan
   CefRefPtr<CefLoadHandler> GetLoadHandler() override { return this; }
   CefRefPtr<CefContextMenuHandler> GetContextMenuHandler() override { return this; }
   CefRefPtr<CefFocusHandler> GetFocusHandler() override { return this; }
+  CefRefPtr<CefJSDialogHandler> GetJSDialogHandler() override { return this; }
 
   // ---- windows ----
 
@@ -71,7 +72,7 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefRequestHan
     info.ex_style = WS_EX_NOACTIVATE;
     settings.chrome_status_bubble = STATE_DISABLED;
     client = new Client(popup);
-    extra = CefDictionaryValue::Create();   // nothing of the Desk's goes with it
+    extra = App::Get()->PageExtra();   // nothing of the Desk's goes with it
     popups_[popup_id] = popup;
     return false;
   }
@@ -116,7 +117,15 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefRequestHan
   bool OnRenderProcessUnresponsive(CefRefPtr<CefBrowser>, CefRefPtr<CefUnresponsiveProcessCallback> callback) override { Log("page: slow to answer"); callback->Wait(); return true; }
   void OnRenderProcessTerminated(CefRefPtr<CefBrowser>, TerminationStatus, int, const CefString&) override { App::Get()->PageProcessEnded(*view_); }
 
+  // A stop for security does not wait for a page that wants to stay. Every other time the engine asks the person.
+  bool OnBeforeUnloadDialog(CefRefPtr<CefBrowser>, const CefString&, bool, CefRefPtr<CefJSDialogCallback> callback) override {
+    if (!App::Get()->Stopped()) return false;
+    callback->Continue(true, "");
+    return true;
+  }
+
   void OnLoadStart(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, TransitionType) override {
+    App::Get()->GiveCalls(*view_, frame);
     if (frame->IsMain()) App::Get()->Started(*view_);
     if (frame->IsMain() && frame->GetURL().ToString() != "about:blank") App::Get()->ShowPopup(*view_);
   }
@@ -192,8 +201,14 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefRequestHan
 
   // ---- questions for permission: no, except what the plan needs, and nobody is asked ----
 
-  bool OnRequestMediaAccessPermission(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, const CefString&, uint32_t, CefRefPtr<CefMediaAccessCallback> callback) override {
-    callback->Cancel();
+  bool OnRequestMediaAccessPermission(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, const CefString& origin, uint32_t asked, CefRefPtr<CefMediaAccessCallback> callback) override {
+    static_assert(CEF_MEDIA_PERMISSION_DEVICE_AUDIO_CAPTURE == 1 && CEF_MEDIA_PERMISSION_DEVICE_VIDEO_CAPTURE == 2 &&
+                  CEF_MEDIA_PERMISSION_DESKTOP_AUDIO_CAPTURE == 4 && CEF_MEDIA_PERMISSION_DESKTOP_VIDEO_CAPTURE == 8);
+    auto may = MayCapture(App::Get()->config(), origin.ToString(), asked);
+    // Never "yes" from us for a screen: that would share all of it without a pick. The engine goes on to its picker.
+    if (may == Capture::kPick) return false;
+    if (may == Capture::kGive) callback->Continue(asked);
+    else { Log("permission: camera, microphone or screen refused, " + std::to_string(asked)); callback->Cancel(); }
     return true;
   }
   bool OnShowPermissionPrompt(CefRefPtr<CefBrowser>, uint64_t, const CefString& origin, uint32_t asked, CefRefPtr<CefPermissionPromptCallback> callback) override {
@@ -201,9 +216,9 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefRequestHan
     auto& config = App::Get()->config();
     bool ours = from && std::find(config.sites.begin(), config.sites.end(), from->Origin()) != config.sites.end();
     bool desk = ours && from->Origin() == config.DeskOrigin();
-    // Copy and paste, several files after one click, and the Desk's calls to the node's helper on this PC.
+    // Copy and paste, several files after one click, and the Desk's and Chat's ways to the node on this PC.
     uint32_t allowed = (ours ? CEF_PERMISSION_TYPE_CLIPBOARD | CEF_PERMISSION_TYPE_MULTIPLE_DOWNLOADS : 0) |
-                       (desk ? CEF_PERMISSION_TYPE_LOOPBACK_NETWORK : 0);
+                       (desk || IsChat(config, origin.ToString()) ? CEF_PERMISSION_TYPE_LOOPBACK_NETWORK : 0);
     bool yes = asked && !(asked & ~allowed);
     if (!yes) Log("permission: refused, " + std::to_string(asked));
     callback->Continue(yes ? CEF_PERMISSION_RESULT_ACCEPT : CEF_PERMISSION_RESULT_DENY);
@@ -213,6 +228,7 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefRequestHan
   // ---- what our bridge says: only from the top page of the right place ----
 
   bool OnProcessMessageReceived(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, CefProcessId from, CefRefPtr<CefProcessMessage> message) override {
+    if (from == PID_RENDERER && message->GetName() == "wc-calls") { App::Get()->GiveCalls(*view_, frame); return true; }
     if (from != PID_RENDERER || message->GetName() != "wc") return false;
     auto address = ParseAddress(frame->GetURL().ToString());
     std::string place = view_->role == View::kDesk ? App::Get()->config().DeskOrigin() : view_->role == View::kPopup ? "" : kPagesOrigin;
@@ -230,6 +246,7 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefRequestHan
   static bool MayKeep(const std::string& address) {
     if (MayDownload(App::Get()->config(), address)) return true;
     Log("download: blocked, " + Kind(App::Get()->config(), address));
+    OnWindowThread([] { if (App::Get()) App::Get()->DownloadBlocked(); });
     return false;
   }
 
@@ -314,6 +331,12 @@ void SetPreferences(const Config& config) {
     context->SetContentSetting("", "", type, CEF_CONTENT_SETTING_VALUE_BLOCK);
   if (auto desk = config.DeskOrigin(); !desk.empty())
     context->SetContentSetting(desk, desk, CEF_CONTENT_SETTING_TYPE_LOOPBACK_NETWORK, CEF_CONTENT_SETTING_VALUE_ALLOW);
+  // For a frame the engine looks these up under the page around it, so they count only for a Chat window of its own. In the
+  // Desk the camera and the microphone are given by OnRequestMediaAccessPermission, which knows the frame that asks; the
+  // Desk itself stays blocked here too.
+  if (auto& chat = config.chat_site; !chat.empty())
+    for (auto type : {CEF_CONTENT_SETTING_TYPE_MEDIASTREAM_MIC, CEF_CONTENT_SETTING_TYPE_MEDIASTREAM_CAMERA, CEF_CONTENT_SETTING_TYPE_LOOPBACK_NETWORK})
+      context->SetContentSetting(chat, chat, type, CEF_CONTENT_SETTING_VALUE_ALLOW);
 }
 
 void SetProxyScript(const std::string& script_address) {

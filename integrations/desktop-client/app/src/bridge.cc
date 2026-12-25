@@ -52,6 +52,59 @@ say('hello');
 return (name, json) => take(name, parse(json));
 }))js";
 
+// In every frame of chat_site, before any script of the page: the way to the call server that the node on this PC opens is
+// put first in the page's own list. ask() => take(port, password). The list may come after the connection (LiveKit gives its
+// own later), and our way may change when the node starts again: then what is open gets the new one.
+constexpr char kCallScript[] = R"js((function(ask) {
+'use strict';
+const Real = window.RTCPeerConnection;
+if (!Real) return null;
+const {apply, construct, defineProperty, getOwnPropertyDescriptor} = Reflect, {create, freeze} = Object, {from} = Array, Ref = WeakRef;
+const proto = Real.prototype, set = proto.setConfiguration, get = proto.getConfiguration, mark = 'turn:127.0.0.1:';
+const state = getOwnPropertyDescriptor(proto, 'signalingState').get;
+let ours = null, open = [];
+const isOurs = (s) => { const u = s && s.urls; return (typeof u === 'string' ? [u] : from(u || [])).some((x) => String(x).startsWith(mark)); };
+const add = (c) => {
+  if (c === undefined || c === null) c = {};
+  if (typeof c !== 'object' && typeof c !== 'function') return c;      // the engine says what is wrong with it
+  const theirs = c.iceServers, list = theirs === undefined ? [] : from(theirs).filter((s) => !isOurs(s));
+  return create(c, {iceServers: {value: ours ? [ours, ...list] : list, enumerable: true}});
+};
+defineProperty(proto, 'setConfiguration', {value: function setConfiguration(configuration) { return apply(set, this, [add(configuration)]); },
+  enumerable: true, writable: true, configurable: true});
+const Ours = new Proxy(Real, {construct(target, args, as) {
+  const made = construct(target, [add(args[0]), ...args.slice(1)], as);
+  open = open.filter((r) => r.deref());
+  open.push(new Ref(made));
+  return made;
+}});
+defineProperty(proto, 'constructor', {value: Ours, enumerable: false, writable: true, configurable: true});
+for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection'])
+  if (window[name]) defineProperty(window, name, {value: Ours, enumerable: false, writable: true, configurable: true});
+ask();
+return (port, password) => {
+  ours = port ? freeze({urls: mark + port + '?transport=tcp', username: 'wc', credential: password}) : null;
+  if (!ours) return;
+  for (const r of open) {
+    const c = r.deref();
+    try { if (c && apply(state, c, []) !== 'closed') apply(set, c, [add(apply(get, c, []))]); } catch (_) {}
+  }
+};
+}))js";
+
+class AskCalls : public CefV8Handler {
+ public:
+  explicit AskCalls(CefRefPtr<CefFrame> frame) : frame_(frame) {}
+  bool Execute(const CefString&, CefRefPtr<CefV8Value>, const CefV8ValueList&, CefRefPtr<CefV8Value>&, CefString&) override {
+    if (frame_->IsValid()) frame_->SendProcessMessage(PID_BROWSER, CefProcessMessage::Create("wc-calls"));
+    return true;
+  }
+
+ private:
+  CefRefPtr<CefFrame> frame_;
+  IMPLEMENT_REFCOUNTING(AskCalls);
+};
+
 class Send : public CefV8Handler {
  public:
   explicit Send(CefRefPtr<CefFrame> frame) : frame_(frame) {}
@@ -77,6 +130,7 @@ class PageSide : public CefApp, public CefRenderProcessHandler {
 
   void OnBrowserCreated(CefRefPtr<CefBrowser> browser, CefRefPtr<CefDictionaryValue> extra) override {
     // It may come again for the same number, after its page has opened: what is open stays.
+    if (extra && extra->HasKey("chat")) chat_ = extra->GetString("chat");
     if (!extra || !extra->HasKey("role")) return;
     auto& page = pages_[browser->GetIdentifier()];
     page.role = extra->GetString("role");
@@ -86,6 +140,7 @@ class PageSide : public CefApp, public CefRenderProcessHandler {
   // Nothing at OnBrowserDestroyed: it comes for a page that is gone, under the number of the one that took its place.
 
   void OnContextCreated(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, CefRefPtr<CefV8Context> context) override {
+    if (!chat_.empty()) Calls(browser, frame, context);
     auto found = pages_.find(browser->GetIdentifier());
     if (found == pages_.end() || !frame->IsMain()) return;
     auto& page = found->second;
@@ -97,10 +152,22 @@ class PageSide : public CefApp, public CefRenderProcessHandler {
     if (auto deliver = value->ExecuteFunction(nullptr, args); deliver && deliver->IsFunction()) page.open.push_back({context, deliver});
   }
   void OnContextReleased(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame>, CefRefPtr<CefV8Context> context) override {
+    std::erase_if(calls_, [&](auto& c) { return c.open.context->IsSame(context); });
     auto found = pages_.find(browser->GetIdentifier());
     if (found != pages_.end()) std::erase_if(found->second.open, [&](auto& o) { return o.context->IsSame(context); });
   }
   bool OnProcessMessageReceived(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, CefProcessId from, CefRefPtr<CefProcessMessage> message) override {
+    if (from == PID_BROWSER && message->GetName() == "wc-calls") {
+      auto args = message->GetArgumentList();
+      // Only to the pages of chat_site that are in this frame now, never to one that took its place.
+      auto calls = calls_;
+      for (auto& c : calls) {
+        if (c.browser != browser->GetIdentifier() || c.frame != frame->GetIdentifier() || !c.open.context->Enter()) continue;
+        c.open.deliver->ExecuteFunction(nullptr, {CefV8Value::CreateInt(args->GetInt(0)), CefV8Value::CreateString(args->GetString(1))});
+        c.open.context->Exit();
+      }
+      return true;
+    }
     if (from != PID_BROWSER || message->GetName() != "wc") return false;
     auto found = pages_.find(browser->GetIdentifier());
     if (found == pages_.end() || !frame->IsMain()) return true;
@@ -115,10 +182,23 @@ class PageSide : public CefApp, public CefRenderProcessHandler {
   }
 
  private:
+  void Calls(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, CefRefPtr<CefV8Context> context) {
+    CefRefPtr<CefV8Value> value;
+    CefRefPtr<CefV8Exception> error;
+    // The origin the page really has: a frame in a sandbox has none, whatever its address says.
+    if (!context->Eval("self.origin", "", 0, value, error) || !value->IsString() || value->GetStringValue() != chat_) return;
+    if (!context->Eval(kCallScript, "", 0, value, error) || !value->IsFunction()) return;
+    auto take = value->ExecuteFunction(nullptr, {CefV8Value::CreateFunction("ask", new AskCalls(frame))});
+    if (take && take->IsFunction()) calls_.push_back({browser->GetIdentifier(), frame->GetIdentifier(), {context, take}});
+  }
+
   // More than one at a time: for a print, the engine makes a second copy of the page, and drops it again.
   struct Open { CefRefPtr<CefV8Context> context; CefRefPtr<CefV8Value> deliver; };
   struct Page { CefString role, origin, version; std::vector<Open> open; };
+  struct Call { int browser; CefString frame; Open open; };
   std::map<int, Page> pages_;
+  std::vector<Call> calls_;
+  CefString chat_;
   IMPLEMENT_REFCOUNTING(PageSide);
 };
 

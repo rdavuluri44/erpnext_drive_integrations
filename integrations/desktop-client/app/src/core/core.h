@@ -32,6 +32,7 @@ struct Config {
   std::vector<std::string> sites;   // origins that may load; the Desk's own is always one
   std::string sign_in_site;         // the origin where people sign in; always one of sites too
   std::string control_url, approval_url;
+  std::string chat_site, call_server;   // calls: the origin that may have them, and "100.x.y.z:port"; both or neither
   std::vector<std::string> hosts;   // "name:port=100.x.y.z:port": these go through the node only
   std::string product, name;        // the updater's too: Windows' app id, and the program's name
   int offline_hours = 12;           // 0 to 12
@@ -119,14 +120,27 @@ class ProxyRule {
 };
 std::string Base64(std::string_view bytes);
 
+// ---- calls ----------------------------------------------------------------------------------------------------------
+
+// Whether this address is a page of chat_site: only such a page gets the way to the call server.
+bool IsChat(const Config& config, std::string_view address);
+// What a frame may have that asks for the camera (2), the microphone (1), the screen (8) or the PC's sound (4), by the
+// origin of the frame itself, not of the page around it.
+enum class Capture {
+  kNo,
+  kGive,  // camera and microphone, without a question
+  kPick,  // the engine's own picker decides; without a pick nothing is shared
+};
+Capture MayCapture(const Config& config, std::string_view origin, unsigned asked);
+
 // ---- the node's lines ----------------------------------------------------------------------------------------------
 
-struct NodeStart { std::string proxy_password, helper_token, state_dir, device_name, downloads_dir; };
+struct NodeStart { std::string proxy_password, helper_token, call_password, state_dir, device_name, downloads_dir; };
 std::string NodeHello(const Config& config, const NodeStart& start);
 struct NodeSays {
   enum What { kOther, kState, kPorts, kSupportAsk, kSupportStarted, kSupportEnded } what = kOther;
   std::string state, code, id, name;
-  int proxy = 0, helper = 0;
+  int proxy = 0, helper = 0, calls = 0;
 };
 // kOther for an unknown or damaged line.
 NodeSays ParseNodeLine(std::string_view line);

@@ -66,8 +66,16 @@ class App {
   void OpenWindow(const std::string& address);
   std::wstring DownloadPlace(const std::wstring& suggested);
   void DownloadEnded(const std::wstring& file, bool complete);
+  void DownloadBlocked();
   // On CEF's network thread too.
   std::optional<std::string> ProxyAnswer(bool is_proxy, const std::string& host, int port, const std::string& realm, const std::string& scheme);
+
+  // The way to the call server, to a frame that shows a page of chat_site now; every other frame gets nothing.
+  void GiveCalls(View& view, CefRefPtr<CefFrame> frame);
+  // What the page's process is told about a page area that is not the Desk's or ours.
+  CefRefPtr<CefDictionaryValue> PageExtra() const;
+  // This version may not show the Desk: paused, or too old.
+  bool Stopped() const { return paused_ || too_old_; }
 
   void Bring();
   void PutAway();
@@ -112,6 +120,7 @@ class App {
   void WatchCtrl();
   void Tick();
   void ReadUpdateFiles();
+  void Stop();
   void Update(bool ready);
   void Quit(bool ask, bool update);
   void End();
@@ -134,6 +143,8 @@ class App {
   ProxyRule proxy_;
   int helper_port_ = 0;
   std::string helper_token_;
+  int calls_port_ = 0;
+  std::string calls_password_;
   bool node_connected_ = false, node_open_ = false;
   std::string approval_code_;
   bool needs_approval_ = false;
@@ -158,14 +169,15 @@ class App {
   uint64_t files_at_ = 0, check_at_ = 0;
   OutsideRule outside_;
   std::string ready_version_, update_state_;   // update_state_: "", "working", "failed"
-  bool too_old_ = false;
+  bool too_old_ = false, paused_ = false;
   bool asking_ = false, then_update_ = false, ending_ = false;
   uint64_t end_by_ = 0;
   bool ctrl_tab_ = false;
   std::set<std::wstring> given_;
   // The strip about the last download: how long it still stays, what became of it, and the file while it can be opened.
   int note_left_ = 0;
-  bool note_saved_ = false, note_marked_ = false;
+  std::string note_code_;
+  bool note_marked_ = false;
   std::wstring note_file_;
 };
 
