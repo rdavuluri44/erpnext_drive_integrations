@@ -167,9 +167,15 @@ function linkRule(path){if(typeof path!=='string'||path.length>4000||!/^\/(desk\
  let u;try{u=new URL(path,'https://desk.invalid');}catch(_){return'';}
  return u.origin==='https://desk.invalid'&&/^\/(desk\/|insights(\/|$))/.test(u.pathname)?u.pathname+u.search+u.hash:'';}
 /* The Desk's own address ("/", "/place_holder", with or without a place in it): never loaded again, see openLink. */
-function deskOwn(d,origin){if(!d||d.site||typeof d.path!=='string'||d.path.length>4000||!/^\/(?!\/)[^\s\\]*$/.test(d.path))return false;try{const u=new URL(d.path,origin);return u.origin===origin&&(u.pathname==='/'||u.pathname==='/place_holder');}catch(_){return false;}}
+function deskOwn(d,origin){if(!d||(d.site&&d.site!==origin)||typeof d.path!=='string'||d.path.length>4000||!/^\/(?!\/)[^\s\\]*$/.test(d.path))return false;try{const u=new URL(d.path,origin);return u.origin===origin&&(u.pathname==='/'||u.pathname==='/place_holder');}catch(_){return false;}}
+/* `site` is an app's id or, from the Windows client and the thin client, which know no apps, the origin of one of our sites
+   ("https://files.example.com"): it counts only when it is exactly the origin of an app of this person. Several apps on one
+   origin: the one whose own address or tab is the longest beginning of the path, else the first. */
+function siteApp(site,path,apps,origin){let at;try{const s=new URL(site);if(s.protocol!=='https:'||s.origin!==site)return'';at=new URL(path,site).pathname;}catch(_){return'';}
+ let best='',most=-1;for(const a of apps)for(const x of[a.url,...(a.tabs||[]).map(t=>t.url)]){let u;try{u=new URL(x,origin);}catch(_){continue;}if(u.origin!==site)continue;
+  const p=u.pathname.replace(/\/+$/,''),n=at===p||at.startsWith(p+'/')?p.length:0;if(n>most){most=n;best=a.id;}}return best;}
 function deskLink(d,apps,origin){if(!d||typeof d.path!=='string'||d.path.length>4000||!/^\/(?!\/)[^\s\\]*$/.test(d.path))return null;
- const byId=id=>apps.find(a=>a.id===id);let site=typeof d.site==='string'?d.site:'',path=d.path,u;
+ const byId=id=>apps.find(a=>a.id===id);let site=typeof d.site==='string'?d.site:'',path=d.path,u;if(site===origin)site='';else if(site.includes(':')){site=siteApp(site,path,apps,origin);if(!site)return null;}
  if(!site){try{u=new URL(path,origin);}catch(_){return null;}if(u.origin!==origin)return null;
   /* the Desk's own address with a place in it */
   if(u.pathname==='/'||u.pathname==='/place_holder'){const h=u.hash.slice(1),i=h.indexOf(':'),open=u.searchParams.get('open');let id=i>0?h.slice(0,i):h;try{id=decodeURIComponent(id);}catch(_){}
@@ -177,7 +183,7 @@ function deskLink(d,apps,origin){if(!d||typeof d.path!=='string'||d.path.length>
  if(!site){path=linkRule(path);if(!path)return null;const top=/^\/insights(?=[\/?#]|$)/.test(path),a=(top&&apps.find(x=>x.url.split('?')[0]==='/insights'))||byId('erpnext')||apps.find(x=>x.url.startsWith('/desk/'));return a?{id:a.id,path,href:path}:null;}
  const app=byId(site);if(!app||!/^\/(?!\/)[^\s\\]*$/.test(path))return null;try{const base=new URL(app.url,origin);u=new URL(path,base);if(u.origin!==base.origin)return null;}catch(_){return null;}
  if(u.origin===origin){const p=linkRule(path);if(p)return{id:site,path:p,href:p};if(![app.url,...(app.tabs||[]).map(t=>t.url)].some(x=>String(x).split('?')[0]===u.pathname))return null;}
- path=u.pathname+u.search+u.hash;return{id:site,path,href:u.href};}
+ path=u.pathname+u.search+u.hash;/* the bare address of another site: its application as it is */if(u.origin!==origin&&path==='/')return{id:site,path:'',href:''};return{id:site,path,href:u.href};}
 /* P198-LINK-END */
 let pendingOpen=null,mailAsked=null;
 function frameFor(id){const app=manifest.get(id);if(!app)return null;let frame=frames.get(id);if(!frame){frame=document.createElement('iframe');frame.className='ph-frame';frame.title=app.name;frame.name='place-holder-'+id;frame.hidden=true;frame.src=(pendingOpen&&pendingOpen.id===id)?pendingOpen.path:app.url;if(pendingOpen&&pendingOpen.id===id)pendingOpen=null;frame.setAttribute('allow','fullscreen; clipboard-read; clipboard-write'+(app.calls?'; camera; microphone; display-capture; autoplay':''));frame.setAttribute('sandbox',SANDBOX);frame.addEventListener('load',()=>{try{if(originOf(frame)===location.origin)deskKeys.listen(frame.contentWindow);}catch(_){}sendLook(frame);for(const ms of[1500,5000,12000])setTimeout(()=>sendLook(frame),ms);});container.append(frame);frames.set(id,frame);cover(id);}return frame;}
