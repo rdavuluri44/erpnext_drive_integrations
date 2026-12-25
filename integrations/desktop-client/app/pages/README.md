@@ -16,11 +16,14 @@ from `wcPage.state()`, and says with `wcPage.act()`:
 | `offline` | `items`: `{inbox: [...], tasks: [...]}`, each entry a text or `{title, detail}`; left out or empty: "Trying again" only | |
 | `too-old` | `code`: empty, `working` (the button is off while the update runs) or `failed` | `update_now`, after a failure `retry` |
 | `not-set-up` | | `close` |
+| `paused` | `product`: the program's name (`name` in config.json) | `close` |
 | `support-ask` | `name`: who asks | `allow`, `decline` |
 | `support-bar` | `name`: who is viewing; a strip, about 44 pixels high | `end_support` |
+| `download` | `code`: `saved`, `failed`, or `blocked` (no buttons); a strip | `open_file`, `show_file` |
 | `unsaved` | `app`: a name or a list of names | `keep_working` (also Escape), `close_anyway` |
 
 - Everything the app gives is shown as text, never as HTML, with control characters taken out and cut to a length.
+- `paused` begins with the program's name. It has no text for a missing one, so always give `product`.
 - Only a real click or key counts, and one press speaks once until the app gives a new state (or 3 seconds pass).
   Nobody allows support by an Enter meant for another window: no button there has the focus. Allow waits a second after
   the question appears or changes; Decline works at once.

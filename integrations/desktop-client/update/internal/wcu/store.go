@@ -24,6 +24,7 @@ import (
 //	update-ready.json  a checked version waits for a restart (for the app)
 //	waiting.list       the signed list that offered it: read again before the switch
 //	update-status.json what runs, when the last good check was, and why the last one failed (for the app and the Desk)
+//	paused.json        is there while we have paused the program (for the app)
 //	too-old.json       from which date the running version stops (for the app)
 //	download\          the package being fetched
 //	data\              the app's and the node's own files
@@ -56,6 +57,16 @@ type pointer struct {
 type state struct {
 	Serial int64    `json:"serial"`
 	Failed []string `json:"failed,omitempty"`
+	// Whether we have paused the program, and the serial of the list that said so. Only a check decides this: a setup file
+	// may carry a list that is past its date.
+	Paused      bool  `json:"paused,omitempty"`
+	PauseSerial int64 `json:"pause_serial,omitempty"`
+	// The version with the fix, once a list has offered one: the pause ends when it, or a later one, has come up.
+	PausedUntil string `json:"paused_until,omitempty"`
+}
+
+type paused struct {
+	Paused bool `json:"paused"`
 }
 
 type ready struct {
@@ -75,6 +86,7 @@ const (
 	offerIn    = "waiting.list"
 	statusIn   = "update-status.json"
 	tooOldIn   = "too-old.json"
+	pausedIn   = "paused.json"
 	downloadIn = "download"
 	partMark   = ".part-"
 	trashMark  = ".old-"
@@ -162,7 +174,52 @@ func (s *Store) readJSON(name string, v any) bool {
 	return err == nil && json.Unmarshal(data, v) == nil
 }
 
-func (s *Store) state() (st state) { s.readJSON(stateIn, &st); return st }
+func (s *Store) exists(name string) bool { _, err := os.Stat(s.path(name)); return err == nil }
+
+func (s *Store) state() state {
+	var st state
+	if !s.readJSON(stateIn, &st) { // lost: a pause stands until a good list ends it
+		return state{Paused: s.exists(pausedIn)}
+	}
+	return st
+}
+
+// cameUp is the version that is known to work here: not one that is still on trial.
+func (p pointer) cameUp() string {
+	if p.Trial && p.Previous != "" {
+		return p.Previous
+	}
+	return p.Current
+}
+
+func (st state) fixedIn(v string) bool {
+	return st.PausedUntil != "" && Compare(v, st.PausedUntil) >= 0
+}
+
+// endPause ends the pause for good once the version with the fix has come up.
+func (s *Store) endPause() error {
+	st := s.state()
+	if p, ok := s.pointer(); !ok || !st.Paused || !st.fixedIn(p.cameUp()) {
+		return nil
+	}
+	st.Paused, st.PausedUntil = false, ""
+	return s.writeJSON(stateIn, st)
+}
+
+// showPause makes paused.json follow the state, which is written first: after a power cut the next start does the rest.
+// The version with the fix is started without the file, already on trial: the app reads it at its start. If that version
+// does not come up, the file is back before the old one starts.
+func (s *Store) showPause() error {
+	st := s.state()
+	p, _ := s.pointer()
+	switch on := st.Paused && !st.fixedIn(p.Current); {
+	case on && !s.exists(pausedIn):
+		return s.writeJSON(pausedIn, paused{true})
+	case !on && s.exists(pausedIn):
+		s.removeFile(pausedIn)
+	}
+	return nil
+}
 
 // usable: a version whose files were all written (they are not read again here).
 func (s *Store) usable(v string) bool {

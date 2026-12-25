@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"example.com/erp/wc-update/internal/wcu"
 )
@@ -148,6 +149,52 @@ func TestSigningLooksAgain(t *testing.T) {
 	}
 	if _, err := run(sign, "--package", filepath.Join(dir, "wc-1.0.0.zip"), "--key", filepath.Join(dir, "wc-update.pem"), "--out", out); err == nil {
 		t.Error("signed without a look at the engine")
+	}
+	// The version that is out has too old an engine by now: it cannot be signed again, but it can be paused.
+	conf := filepath.Join(dir, "config.json")
+	os.WriteFile(conf, []byte(strings.Replace(strings.Replace(release, "KEY", public, 1), "%s", "", 1)), 0o600)
+	c, _ := wcu.ParseConfig([]byte(strings.Replace(strings.Replace(release, "KEY", public, 1), "%s", "", 1)))
+	key, _ := readKey(filepath.Join(dir, "wc-update.pem"))
+	published := filepath.Join(out, "updates.list")
+	data, _ := os.ReadFile(published)
+	before, err := wcu.ReadKept(data, c)
+	if err != nil || before.Paused {
+		t.Fatal("no list to begin with", err)
+	}
+	was := before
+	was.Issued, was.Expires, was.TooOldAfter = was.Issued.AddDate(0, 0, -90), was.Issued.AddDate(0, 0, -30), "2027-01-31"
+	data, _ = wcu.SignList(was, key) // even past its date
+	os.WriteFile(published, data, 0o600)
+	keyArgs := []string{"--key", filepath.Join(dir, "wc-update.pem"), "--config", conf, "--out", out}
+	if _, err := run(pause, append(keyArgs, "--list", published)...); err != nil {
+		t.Fatal(err)
+	}
+	data, _ = os.ReadFile(published)
+	l, err := wcu.ReadList(data, c, time.Now())
+	if err != nil || !l.Paused || l.Serial <= was.Serial || l.Package != was.Package || l.Version != was.Version || l.TooOldAfter != was.TooOldAfter ||
+		time.Until(l.Expires) < 59*24*time.Hour {
+		t.Errorf("%+v %v", l, err)
+	}
+	for what, args := range map[string][]string{
+		"the trial's list":      {"--list", filepath.Join(out, "updates-trial.list")},
+		"the release's as such": {"--list", published, "--trial"},
+		"no list of ours":       {"--list", conf},
+		"400 days":              {"--list", published, "--expires-days", "400"},
+	} {
+		if _, err := run(pause, append(append([]string{}, keyArgs...), args...)...); err == nil {
+			t.Errorf("%s is taken", what)
+		}
+	}
+	if _, err := run(pause, append(keyArgs, "--list", filepath.Join(out, "updates-trial.list"), "--trial")...); err != nil {
+		t.Error("a trial's pause:", err)
+	}
+	if _, err := run(sign, "--package", filepath.Join(dir, "wc-1.0.0.zip"), "--key", filepath.Join(dir, "wc-update.pem"), "--out", out,
+		"--engine", "../../../app/cef.lock.json"); err != nil {
+		t.Fatal(err)
+	}
+	data, _ = os.ReadFile(published)
+	if l, err := wcu.ReadList(data, c, time.Now()); err != nil || l.Paused {
+		t.Error("a release does not end the pause", err)
 	}
 	made, _ := os.ReadDir(out)
 	var names []string

@@ -38,14 +38,44 @@ const manifest = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <longPathAware xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">true</longPathAware>
 </windowsSettings></application></assembly>`
 
+type entry struct {
+	kind, id uintptr
+	data     []byte
+}
+
+// property writes the deployment's name and publisher and the version into a program or library, where Windows reads them
+// (file properties, Task Manager, its own questions), and reads them again as Windows does.
+func property(path string, c wcu.Config, version string) error {
+	if err := resources(path, []entry{{16, 1, versionInfo(c, version)}}); err != nil {
+		return err
+	}
+	return checkProperty(path, c, version)
+}
+
+func checkProperty(path string, c wcu.Config, version string) error {
+	size, err := windows.GetFileVersionInfoSize(path, nil)
+	if err != nil {
+		return err
+	}
+	data := make([]byte, size)
+	if err := windows.GetFileVersionInfo(path, 0, size, unsafe.Pointer(&data[0])); err != nil {
+		return err
+	}
+	for name, want := range map[string]string{"CompanyName": c.Publisher, "FileDescription": c.Name, "ProductName": c.Name, "FileVersion": version} {
+		var text *uint16
+		var n uint32
+		err := windows.VerQueryValue(unsafe.Pointer(&data[0]), `\StringFileInfo\040904b0\`+name, unsafe.Pointer(&text), &n)
+		if err != nil || windows.UTF16PtrToString(text) != want {
+			return fmt.Errorf("%s: Windows does not show our %s", filepath.Base(path), name)
+		}
+	}
+	return nil
+}
+
 // brand writes the manifest, the deployment's name and version, and its icon into the updater's program file.
 func brand(exe string, c wcu.Config, version, icons string) error {
 	if xml.Unmarshal([]byte(manifest), new(struct{})) != nil {
 		return errors.New("manifest")
-	}
-	type entry struct {
-		kind, id uintptr
-		data     []byte
 	}
 	list := []entry{{24, 1, []byte(manifest)}, {16, 1, versionInfo(c, version)}}
 	if icons != "" {
@@ -65,6 +95,13 @@ func brand(exe string, c wcu.Config, version, icons string) error {
 		}
 		list = append(list, entry{14, 1, dir})
 	}
+	if err := resources(exe, list); err != nil {
+		return err
+	}
+	return checkProperty(exe, c, version)
+}
+
+func resources(exe string, list []entry) error {
 	name, err := windows.UTF16PtrFromString(exe)
 	if err != nil {
 		return err
@@ -82,7 +119,27 @@ func brand(exe string, c wcu.Config, version, icons string) error {
 	if ok, _, err := endUpdate.Call(h, 0); ok == 0 {
 		return err
 	}
-	return nil
+	return noSymbols(exe)
+}
+
+// noSymbols: Windows drops Go's empty symbol table when it writes the resources, but leaves its place in the header. The
+// program runs, but the tools that read which modules and which flaws are in it (go version, govulncheck) then fail.
+func noSymbols(path string) error {
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	at := make([]byte, 4)
+	if _, err := f.ReadAt(at, 0x3C); err != nil {
+		return err
+	}
+	header := int64(binary.LittleEndian.Uint32(at))
+	if _, err := f.ReadAt(at, header); err != nil || string(at) != "PE\x00\x00" {
+		return errors.New("not a Windows program")
+	}
+	_, err = f.WriteAt(make([]byte, 8), header+12) // where the table is, and how long
+	return err
 }
 
 // versionInfo is Windows' VS_VERSIONINFO: blocks of [length][value length][is text][name][value][blocks].

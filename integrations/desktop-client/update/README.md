@@ -21,6 +21,12 @@ library used here is `golang.org/x/sys` (BSD-3-Clause), at the node's version.
 - **A new version is on trial** until its window has shown and stayed for 5 seconds (90 seconds at most). After two starts
   without that, the previous version is back by itself. The failed one is offered again only when a newer one is
   published, or when the running one is too old to go on.
+- **A pause** (`"paused": true` in the signed list) makes `paused.json`, and the app shows its page "paused" instead of the
+  Desk. Only a newer good list ends it. A list that is unsigned, older, past its date or not reachable changes nothing,
+  neither way, so a pause does not end after 60 days either. Updates still install.
+  A good list that offers a newer version does not end it: the PC stays paused until that version has come up here, also when
+  it cannot be fetched or the old version comes back. A good list that offers the running version ends it at once (a false
+  alarm). A setup file decides nothing; the version it installs ends the pause as soon as a good list agrees.
 - **A waiting update** is also finished when the program starts next time, for example after a restart of the PC.
 - **Removal** takes away the programs, the app's data in `data\`, the autostart and the entries. Files in the person's
   Downloads stay.
@@ -36,6 +42,7 @@ library used here is `golang.org/x/sys` (BSD-3-Clause), at the node's version.
 | `data\` | **for the app and the node** (browser profile, node state). Anything put elsewhere is not removed |
 | `update-ready.json` | `{"version":"1.2.3"}`: a checked update waits for a restart |
 | `too-old.json` | `{"version":"1.2.3","after":"2027-01-31"}`: from the day after `after`, versions older than `version` stop |
+| `paused.json` | `{"paused":true}`: we have paused the program. Only that it is there counts; read it at the start and after each check |
 | `update-status.json` | what runs and whether updates still arrive, see below; for the app and the Desk |
 | `current.json`, `state.json`, `waiting.list`, `update.log` | the updater's own; the log holds times, versions and codes only |
 
@@ -52,11 +59,12 @@ From `versions\<version>\` the app finds the others at `..\..\`. The app:
 Whoever controls the update server cannot give a PC anything that we did not sign, but can keep it on an old version. So
 every check, good or failed, and every start writes this file. No screen shows it; the app or the Desk passes it on:
 
-`{"version":"1.2.3","channel":"stable","offered":"1.2.4","list_issued":"2027-01-10T11:00:00Z","last_good":"2027-01-10T12:00:00Z","last_try":"2027-01-10T16:00:00Z","reason":"network"}`
+`{"version":"1.2.3","channel":"stable","paused":false,"offered":"1.2.4","list_issued":"2027-01-10T11:00:00Z","last_good":"2027-01-10T12:00:00Z","last_try":"2027-01-10T16:00:00Z","reason":"network"}`
 
 | Field | What |
 |:--|:--|
 | `version`, `channel` | what was started last; `trial` is a build that no ordinary PC should have |
+| `paused` | whether the PC knows of a pause |
 | `offered`, `list_issued` | the version in the last list that was good, and when that list was signed |
 | `last_good` | the last check in which everything went well, the download of a new version included; empty for never |
 | `last_try`, `reason` | the last check: `ok`, `version_failed` (the offered version did not come up here), `not_checked`, or a code below |
@@ -88,12 +96,26 @@ When signing: `--expires-days` 60 (1 to 365), after which PCs refuse the list un
    It builds the node with the command in [the node's README](../node/README.md), and refuses a `wc-node.exe` with other
    build tags or with a console window. It also refuses an `approval_url` that is not a full `https` address (with its
    path) on the Desk's own origin, and `hosts` without the Desk's name and port, and a
-   `sign_in_site` that is missing, not `https://name`, or not in `hosts`.
+   `sign_in_site` that is missing, not `https://name`, or not in `hosts`. `chat_site` (one of `sites`) and `call_server`
+   (`100.x.y.z:port`, from 100.64.0.0/10) come together, or not at all for a release without calls.
+   It writes `name`, `publisher` and the version into the file properties of our own four programs, and reads them again.
    **It refuses a browser engine older than `chromium_min` in `../app/cef.lock.json`**, and so does signing. What counts is
    the version inside `libcef.dll`. Raise `chromium_min` whenever Chrome fixes a critical or an exploited flaw.
 3. Publish `wc-1.2.3.zip` first and `updates.list` last. `setup-1.2.3.exe` is for new PCs.
 4. Before 60 days are over, sign again: `pack sign --package wc-1.2.3.zip --key <key file> --engine
    ../app/cef.lock.json --out <folder>`. If the engine has become too old since, this is refused: make a new release.
+
+**A pause**, for example when the browser engine that is out turns out to have a critical flaw:
+`pack pause --list <the published updates.list> --config <config.json> --key <key file> --out <folder>`, then publish only the
+new `updates.list`. It is the same list, version and package, signed again as paused, so it needs no package and works with an
+engine older than `chromium_min`. Use our own copy of the list: the tool prints its version and date. PCs read it at their
+next check, within 4 hours. It counts for 60 days (`--expires-days`); a PC that has read it stays paused after that, but for PCs
+that come later it must be made again before. `--trial` with `updates-trial.list` pauses the trial builds.
+
+To end a pause, sign a release. A paused PC goes on once the new version runs. For a false alarm sign the version that is out:
+that ends it at the next check. Recommended with a fix: `build.ps1 ... -TooOldAfter <yesterday>`. A PC that was off or blocked
+during the pause never heard of it; without the day it runs the old version until the update installs, as with any update.
+`pack sign --paused` publishes a version that stays paused.
 
 **A trial build**, for our own test PCs only: `build.ps1 ... -Trial` (`pack build --trial`, `pack sign --trial`) takes any
 engine and says so loudly. Its channel is `trial`, whatever the settings say, and its files are `wc-trial-1.2.3.zip`,
@@ -105,6 +127,18 @@ remove the program first. (This is not the trial of a new version above.)
 previous version. Every update is a full download. Sending only the changed parts was measured between two neighbouring
 CEF builds: 79 MB instead of 111 MB for the browser library (zstd 1.6.0, level 9), so it is not worth a second way that
 can fail.
+
+## Where the name and the publisher show
+
+| Place in Windows | Comes from |
+|:--|:--|
+| Start menu, search, pinned icon, the name above a notification | the Start menu entry's file name, `name`. Windows finds it by the app's id, `product` |
+| list of installed apps | `name`, `publisher` |
+| file properties, Task Manager, autostart list, the firewall's question | `name` and `publisher` in each program |
+| the icon beside the clock | `name`, read by the app |
+
+A new `name` reaches the Start menu with the next update. The `product` stays as it is. The warning Windows may show for a
+downloaded setup file says "unknown publisher" whatever is set here: only a Windows signing certificate changes that.
 
 ## Codes (log only, never on a screen)
 

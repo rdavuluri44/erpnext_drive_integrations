@@ -10,16 +10,18 @@ if ($node -match '-tags "\$\(cat ') {   # step 0's command, until the node's bra
 $work = Join-Path ([IO.Path]::GetTempPath()) "wc-release-$([guid]::NewGuid().ToString('N'))"
 New-Item -ItemType Directory "$work\app" | Out-Null
 try {
-  foreach ($f in 'wc.exe', 'wc.dll', 'libcef.dll') { [IO.File]::WriteAllText("$work\app\$f", 'a stand-in') }
   $least = (Get-Content "$update\..\app\cef.lock.json" -Raw | ConvertFrom-Json).chromium_min
   function Engine($version) { [IO.File]::WriteAllText("$work\app\libcef.dll", "chromium-$version", [Text.Encoding]::Unicode) }
   Engine $least
   New-Item -ItemType Directory "$work\app\licences" | Out-Null
   foreach ($f in 'LICENSE.txt', 'CEF-LICENSE.txt', 'CEF-CREDITS.html') { [IO.File]::WriteAllText("$work\app\licences\$f", 'a stand-in ' * 100) }
   Push-Location $update
-  try { go build -o "$work\pack.exe" ./cmd/pack; if ($LASTEXITCODE) { throw 'pack' } } finally { Pop-Location }
+  try {
+    go build -o "$work\pack.exe" ./cmd/pack; if ($LASTEXITCODE) { throw 'pack' }
+    foreach ($f in 'wc.exe', 'wc.dll') { go build -ldflags '-H=windowsgui' -o "$work\app\$f" ./cmd/standin; if ($LASTEXITCODE) { throw 'standin' } }
+  } finally { Pop-Location }
   $public = (& "$work\pack.exe" keygen --out "$work\keys") -replace '.*"([^"]+)"$', '$1'
-  $settings = @{ product = 'release-test'; name = 'Release test'; publisher = 'Test'; update_url = 'https://updates.example.com/updates.list'
+  $settings = @{ product = 'release-test'; name = 'ERP Desktop'; publisher = 'Example Publisher Ltd.'; update_url = 'https://updates.example.com/updates.list'
     update_key = $public; desk = 'https://erp.example.com/app'; approval_url = 'https://erp.example.com/api/method/x.y'
     sign_in_site = 'https://erp.example.com'; control_url = 'https://net.example.com'; hosts = @('erp.example.com:443=100.64.0.1:443') }
   $settings | ConvertTo-Json | Set-Content "$work\config.json"
@@ -30,7 +32,12 @@ try {
   try { & "$update\build.ps1" -App "$work\app" -Config "$work\config.json" -Version 1.0.1 -Out "$work\out" -Node "$work\pack.exe" } catch { $refused = $true }
   if (-not $refused -or (Test-Path "$work\out\wc-*1.0.1.zip")) { throw 'a wrong node was taken' }
   $node = "$work\wc-node.exe"
-  Expand-Archive "$work\out\wc-1.0.0.zip" "$work\made"; Copy-Item "$work\made\wc-node.exe" $node
+  Expand-Archive "$work\out\wc-1.0.0.zip" "$work\made"
+  foreach ($f in 'wc.exe', 'wc.dll', 'wc-node.exe', 'update.exe') {
+    $i = (Get-Item "$work\made\$f").VersionInfo
+    if ($i.FileDescription -ne 'ERP Desktop' -or $i.ProductName -ne 'ERP Desktop' -or $i.CompanyName -ne 'Example Publisher Ltd.') { throw "$f has not our names" }
+  }
+  Copy-Item "$work\made\wc-node.exe" $node
   $refused = $false
   try { & "$update\build.ps1" -App "$work\app" -Config "$work\config.json" -Version 1.0.1 -Out "$work\out" -Node $node -Key "$work\keys\wc-update.pem" } catch { $refused = $true }
   if (-not $refused -or (Test-Path "$work\out\*1.0.1*")) { throw 'a release with an old browser engine was made' }

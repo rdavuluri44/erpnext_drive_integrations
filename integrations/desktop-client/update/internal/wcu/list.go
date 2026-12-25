@@ -37,6 +37,7 @@ type List struct {
 	Issued      time.Time `json:"issued"`
 	Expires     time.Time `json:"expires"`
 	TooOldAfter string    `json:"too_old_after,omitempty"` // a date: after it, versions older than Version stop
+	Paused      bool      `json:"paused,omitempty"`        // the app shows its page "paused" instead of the Desk
 	Package     Package   `json:"package"`
 }
 
@@ -177,13 +178,14 @@ func (l List) TooOld(version string, now time.Time) bool {
 	return l.TooOldAfter != "" && Compare(version, l.Version) < 0 && now.Format(time.DateOnly) > l.TooOldAfter
 }
 
-func listIssued(data []byte) (time.Time, error) {
+// ReadKept reads a list that is kept, not fetched: everything counts but today's date.
+func ReadKept(data []byte, c Config) (List, error) {
 	var l List
 	_, body, _ := bytes.Cut(data, []byte("\n"))
 	if json.Unmarshal(body, &l) != nil {
-		return time.Time{}, Error("list_damaged")
+		return List{}, Error("list_damaged")
 	}
-	return l.Issued, nil
+	return ReadList(data, c, l.Issued)
 }
 
 // GoodVersion: two to four numbers with dots, like 1.2.3.

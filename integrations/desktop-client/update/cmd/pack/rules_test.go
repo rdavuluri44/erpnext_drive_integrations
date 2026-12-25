@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
@@ -41,6 +42,36 @@ func TestSettingsForTheNode(t *testing.T) {
 		if err := checkNetwork(data); (err == nil) != ok {
 			t.Errorf("sign_in_site %q: %v", site, err)
 		}
+	}
+	sites := []string{"https://erp.example.com", "https://chat.example.com"}
+	for _, c := range []struct {
+		chat, server string
+		ok           bool
+	}{
+		{"", "", true},
+		{"https://chat.example.com", "100.64.0.1:3478", true},
+		{"https://CHAT.example.com:443/", "100.127.255.254:1", true},
+		{"https://chat.example.com", "", false},
+		{"", "100.64.0.1:3478", false},
+		{"https://other.example.com", "100.64.0.1:3478", false},
+		{"https://chat.example.com:8443", "100.64.0.1:3478", false},
+		{"https://chat.example.com/x", "100.64.0.1:3478", false},
+		{"http://chat.example.com", "100.64.0.1:3478", false},
+		{"https://chat.example.com", "100.64.0.1", false},
+		{"https://chat.example.com", "100.64.0.1:0", false},
+		{"https://chat.example.com", "100.128.0.1:3478", false},
+		{"https://chat.example.com", "192.0.2.1:3478", false},
+		{"https://chat.example.com", "calls.example.com:3478", false},
+		{"https://chat.example.com", "[fd7a::1]:3478", false},
+	} {
+		data, _ := json.Marshal(map[string]any{"desk": "https://erp.example.com/app", "approval_url": method, "hosts": good,
+			"sign_in_site": "https://files.example.com", "sites": sites, "chat_site": c.chat, "call_server": c.server})
+		if err := checkNetwork(data); (err == nil) != c.ok {
+			t.Errorf("%+v: %v", c, err)
+		}
+	}
+	if example, err := os.ReadFile("../../../app/config.example.json"); err != nil || checkNetwork(example) != nil {
+		t.Error("the example settings are refused")
 	}
 	if checkNetwork([]byte(`{"hosts":"x"}`)) == nil {
 		t.Error("hosts as a text")

@@ -49,6 +49,7 @@ func (s *Store) Check(ctx context.Context, f Fetcher, now time.Time) (string, er
 type Status struct {
 	Version    string `json:"version"` // what was started last
 	Channel    string `json:"channel"`
+	Paused     bool   `json:"paused"`
 	Offered    string `json:"offered"`     // the version in the last good list
 	ListIssued string `json:"list_issued"` // when that list was signed
 	LastGood   string `json:"last_good"`   // the last check without any failure, its download included; "" for never
@@ -75,7 +76,7 @@ func (s *Store) writeStatus(change func(*Status)) {
 	}
 	st := old
 	if p, ok := s.pointer(); ok {
-		st.Version = p.Current
+		st.Version, st.Paused = p.Current, s.exists(pausedIn)
 		if c, err := s.config(p.Current); err == nil {
 			st.Channel = c.Channel
 		}
@@ -167,11 +168,7 @@ func (s *Store) offered(v string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	issued, err := listIssued(data)
-	if err != nil {
-		return "", err
-	}
-	l, err := ReadList(data, c, issued)
+	l, err := ReadKept(data, c)
 	if err != nil {
 		return "", err
 	}
@@ -189,16 +186,26 @@ func (s *Store) note(l List, now time.Time) (bool, error) {
 	}
 	defer free()
 	st := s.state()
-	if l.Serial < st.Serial {
+	if l.Serial < st.Serial || (l.Serial == st.PauseSerial && l.Paused != (st.Paused && st.PausedUntil == "")) {
 		return false, Error("list_serial")
 	}
-	if l.Serial > st.Serial {
-		st.Serial = l.Serial
+	p, _ := s.pointer()
+	if l.Serial > st.Serial || l.Serial > st.PauseSerial {
+		st.Serial, st.PauseSerial = l.Serial, l.Serial
+		// A list without the pause ends it at once when it offers nothing newer than what runs: then it was a false alarm.
+		// Otherwise it brings the fix, and what runs is still the version that we paused.
+		if fix := !l.Paused && st.Paused && Compare(l.Version, p.cameUp()) > 0; fix {
+			st.PausedUntil = l.Version
+		} else {
+			st.Paused, st.PausedUntil = l.Paused, ""
+		}
 		if err := s.writeJSON(stateIn, st); err != nil {
 			return false, err
 		}
 	}
-	p, _ := s.pointer()
+	if err := s.endPause(); err != nil {
+		return false, err
+	}
 	newer := Compare(l.Version, p.Current) > 0
 	if newer && l.TooOldAfter != "" {
 		if err := s.writeJSON(tooOldIn, tooOld{l.Version, l.TooOldAfter}); err != nil {
@@ -206,6 +213,9 @@ func (s *Store) note(l List, now time.Time) (bool, error) {
 		}
 	} else if _, err := os.Stat(s.path(tooOldIn)); err == nil {
 		s.removeFile(tooOldIn)
+	}
+	if err := s.showPause(); err != nil {
+		return false, err
 	}
 	// A version that did not come up here is offered again only when the running one may not go on.
 	want := newer && (!contains(st.Failed, l.Version) || l.TooOld(p.Current, now))
@@ -334,6 +344,8 @@ func (s *Store) launchOnce(args []string) (again bool, err error) {
 			return false, err
 		}
 	}
+	s.endPause() // the power went between the two writes below
+	s.showPause()
 	s.writeStatus(func(*Status) {})
 	s.step("start the app")
 	proc, err := s.Host.Start(s.program(p.Current), args...)
@@ -358,7 +370,10 @@ func (s *Store) launchOnce(args []string) (again bool, err error) {
 	}
 	if now, ok := s.pointer(); ok && now.Current == p.Current && now.Trial {
 		now.Trial, now.Starts = false, 0
-		return false, s.writeJSON(pointerIn, now)
+		if err := s.writeJSON(pointerIn, now); err != nil {
+			return false, err
+		}
+		return false, s.endPause()
 	}
 	return false, nil
 }
@@ -421,11 +436,7 @@ func (p Payload) Open() (Config, List, error) {
 	if err != nil {
 		return c, List{}, err
 	}
-	issued, err := listIssued(p.List)
-	if err != nil {
-		return c, List{}, err
-	}
-	l, err := ReadList(p.List, c, issued) // a setup file may be older than its list allows; the first check goes on from there
+	l, err := ReadKept(p.List, c) // a setup file may be older than its list allows; the first check goes on from there
 	if err != nil {
 		return c, l, err
 	}
