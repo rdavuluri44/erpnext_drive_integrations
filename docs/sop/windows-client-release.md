@@ -32,11 +32,12 @@ other keys apart from the one stored on the user phone". There is no key to keep
 2. **`update_url` is an address on the ordinary internet, at a name of its own:** not one of `hosts`, not a private address. A paused PC has lost the private
    way to the ERP and must still get the fix. Packing refuses the wrong kind; it cannot see what a name resolves to, so open it from a computer that is not
    on the private network.
-3. Only the operator can write to that place.
+3. Only the operator and the business system's timer can write to that place: `desktop_updates_folder` and `write_published`, every 5 minutes (guide, section 5).
+4. **The approving person's sign-in name is in the public list** until the phone app is changed; the owner decides about that before the first real approval.
 
 ## Steps
 
-**There is no page for this in the business system yet;** steps 6 and 7 are calls (guide, section 5) until it exists.
+**There is no page for this in the business system yet;** steps 7 and 8 are calls (guide, section 5) until it exists.
 
 ### A. A release
 
@@ -52,15 +53,14 @@ other keys apart from the one stored on the user phone". There is no key to keep
    notice and an old engine.
 5. **Test first:** a trial build of the same commit on a test PC (below), as far as that goes: sign in, print, download, LocalSend, the keys, Close, Quit,
    restart. The owner says "go".
-6. **The administrator opens the run on GitHub itself,** by typing the address or from their own bookmark, never by a link the business system or a message
-   gave, and writes down **version and code**. Then, on their own signed-in computer, adds `release-1.2.3.json` and starts the approval with a reason. Write
-   nothing private there: the published list carries it.
-7. **On the phone:** compare the version, the code (all 16 characters) and the line "Pause" with the note. The same: fingerprint. **Anything different: "Not me", and
+6. **The operator puts `wc-1.2.3.zip` on the update server first** and checks from outside that it downloads and its size fits. After the approval the list goes out by itself; the other way
+   round PCs are told of a package that is not there (`package_missing`).
+7. **The administrator opens the run on GitHub itself,** by typing the address or from their own bookmark, never by a link the business system or a message
+   gave, and writes down **version and code**. Then, on their own signed-in computer, adds `release-1.2.3.json` and starts the approval with a reason. The
+   reason stays in the business system; the published list always says "Approval of updates".
+8. **On the phone:** compare the version, the code (all 16 characters) and the line "Pause" with the note. The same: fingerprint. **Anything different: "Not me", and
    nothing else.** Then treat the business system's server as broken into.
-8. **The operator publishes in this order:** `wc-1.2.3.zip` first; check from outside that it downloads and its size fits; then the new list from the business
-   system (`published`, product `windows`) as `updates.list`. The other way round PCs are told of a package that is not there (`package_missing`). **Nobody does
-   this copy by itself yet.**
-9. Look at a test PC: it takes the update.
+9. Within about 5 minutes the new `updates.list` is on the update server. Look at it from outside, and at a test PC: it takes the update.
 10. Put `setup-1.2.3.exe` and its SHA-256 where installers get them ([installing](windows-client-install.md)).
 11. Keep the last two packages in the published place and every package in the release archive (GitHub deletes the run's files after 30 days). Put the next
     approval in the calendar: 45 days from now.
@@ -78,7 +78,7 @@ PCs look every 4 hours. The person is told and restarts when it suits them; othe
 ### C. Approving the same version again
 
 1. Start the approval of the version that is out (`start_release` with the same version). The code is the same as in the release record: compare it with that.
-2. Publish the new `updates.list` only.
+2. The new `updates.list` goes out by itself; look at it from outside.
 3. **During a pause** ask for the pause again ([late fix](windows-client-late-browser-fix.md)); without it the server refuses the same version (`pause_invalid`). If the list had a last day, give it again. The lowest good
    version is carried on by itself.
 
@@ -101,6 +101,7 @@ pauses, the advisories checked, the test PC's result, the previous version.
 
 - **The code on the phone differs from GitHub's:** "Not me". Do not try again. Take the business system off the network, look for what was changed, and approve nothing
   until that is clear. PCs run on with the version they have.
+- **The new list does not appear on the update server:** run `write_published` by hand and read its answer. `off`: the setting is missing. An error: the folder is not there or not writable.
 - **`list_expired`** on the PCs: section C. The program goes on working; it only gets no updates.
 - **`phone_removed` in the overview:** the update that is out was approved on a phone that no longer counts. Section C, on another phone.
 - **`phone_not_trusted`:** your phone does not count: [adding a phone](update-approval-phones.md).

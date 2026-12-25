@@ -70,9 +70,9 @@ one). The policy does not depend on it.
 
 **1. The pause list**
 
-1. An administrator, on their own computer: `start_release` with the version that is out and `paused`, and a reason without private detail.
+1. An administrator, on their own computer: `start_release` with the version that is out and `paused`, and a reason (it stays in the business system).
 2. On the phone: the version is the one that is out, the code the one in the release record, and the line says **"Pause: every version"**. Fingerprint.
-3. The operator publishes only the new `updates.list`, under the same name. It needs no package and no build.
+3. The new `updates.list` goes out by the server's timer within about 5 minutes; the operator looks at it from outside. It needs no package and no build.
 4. The approval counts for 60 days. Still paused then: do it again before that day, for PCs that come later. A PC
    that is paused stays so.
 

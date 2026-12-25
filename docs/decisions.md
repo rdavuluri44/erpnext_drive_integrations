@@ -25,6 +25,8 @@ discussion that led to a decision is not repeated here.
     administrators.
   - Every way to the administrator role is guarded where it is written, not in the screens: user page, role profiles, permissions, imports, scripts, sharing, sign-in
     sources. The built-in Administrator signs in no more, and the System Console only reads.
+  - After an independent review by an AI agent: a request never counts as the server; nobody refuses, undoes or uses up the owner's new phone, and every stop shows who made it; the owner's employee record and
+    saved face keep their name; names count in any letters; the setup wizard runs on a new site only.
   - Before an owner is confirmed everything works as before, with one warning a day.
 - **Not closable:** whoever has the server can do everything; whoever administers the sign-in service can become anybody.
 - **Differs from what was agreed, still to be settled:** a removed administrator's phone still counts for updates until somebody takes it off; an owner who is not an administrator cannot
@@ -57,6 +59,8 @@ discussion that led to a decision is not repeated here.
   - Each PC checks the approval itself, from a first list of phones in its own setup file on. The business system cannot forge one.
   - The phone shows version, a short code, the channel and the pause line. The administrator compares the code with the one **GitHub** shows. That comparison is the only guard against a server in wrong hands.
   - A pause, its end and a last day for old versions are part of the same approved text.
+  - The approved list goes to the update server by the server's own timer, no call gives it to a guest, and the reason in it is always the same words; what was typed stays inside.
+- **Open, to be decided before the first real approval (P198):** the approving person's sign-in name is in the public list, because the phone signs it.
 - **Known:** whoever holds two lost phones of the list has PCs to visit.
 - **Differs, still to be settled:** when all phones on the list are lost, the server cannot begin a new list.
 - **Tried** with made-up keys by the server's and the PCs' tests from the same example files. **Not tried** with a real phone or a real PC.

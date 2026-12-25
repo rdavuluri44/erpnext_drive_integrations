@@ -40,8 +40,10 @@ The owner's phone is lost, broken or replaced. A stolen phone first: [lost phone
 1. **"Someone asks to become the owner again. If this is not right, stop it now."** Call the owner on a number you know from before, never one from
    the message. No answer, or a doubt: **stop it**. A stopped request costs the owner a day; a wrong one costs the system.
 2. **Asked for your vote:** call first and hear the owner's voice. A video call or a visit is better. Then approve or leave it.
-3. A paused administrator can neither vote nor stop, but counts in the number that is needed.
-4. **Today the same text also comes after five wrong tries of the master password,** although nobody has asked for anything yet. "Stop" then finds nothing to
+3. **You can stop only a request with 24 hours.** One that the old phone or the master password accepted at once is the owner's alone; "stop" then finds nothing. Nobody but the owner refuses or undoes the
+   owner's new phone. Who stopped a request is shown to the owner and to all administrators.
+4. A paused administrator can neither vote nor stop, but counts in the number that is needed.
+5. **Today the same text also comes after five wrong tries of the master password,** although nobody has asked for anything yet. "Stop" then finds nothing to
    stop. Call the owner all the same: somebody is guessing.
 
 ## Checks

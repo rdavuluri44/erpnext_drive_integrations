@@ -1188,10 +1188,14 @@ Made against: v16.60.0 (`886ab6a`). See also FRAPPE-5, -7, -8, -18.
   - `auth_hooks` (`check_request`, after every other hook that signs a caller in) and `on_login`: a paused administrator and the built-in Administrator get no further;
   - `override_whitelisted_methods` puts `administrators.console_execute` in front of `frappe.desk.doctype.system_console.system_console.execute_code`: only SQL that reads goes through, else
     `server_only`;
+  - Frappe's setup wizard (`frappe.desk.page.setup_wizard.setup_wizard`: `setup_complete`, `complete_app_setup`, `initialize_system_settings_and_user`) runs through ours, on a new site only; Installed
+    Applications and Report are guarded too;
+  - `has_permission` and `permission_query_conditions` on OAuth Bearer Token and OAuth Authorization Code: each person sees only their own; console queries and reports do not read those tables;
+  - `before_rename` of Employee and Field Face Enrolment for the owner's;
   - `before_request` refuses the download of a site configuration under `/backups/`: it holds the key that seals the owner's record;
   - an hourly check compares the administrators in the database with the record, for what was written past the document events.
 - **How:** hooks only, `custom_hr/owner_hooks.py`, always loaded and last; `custom_hr/administrators.py`, `owner_recovery.py`. Nothing of Frappe's is patched.
-- **Relies on:** those document types and their event names; the order in which Frappe runs `auth_hooks`; the console's method name; backups served under `/backups/`; the site's
+- **Relies on:** those document types and their event names; the order in which Frappe runs `auth_hooks`; the console's and the wizard's method names and arguments; backups served under `/backups/`; the site's
   `encryption_key`; zxcvbn as Frappe ships it (common passwords); that Frappe's own permission check still runs.
 - **Upgrade:** **re-check** on every Frappe release: search its source for new writers of `Has Role` and for new ways to run code or sign in from the browser. **Silent** when a new way
   appears: only the hourly check sees the result. **Loud** when a method is renamed: the tests fail. On the test site: an administrator tries to add one on the user page, with a role profile, a data
@@ -2987,6 +2991,9 @@ on the pinned image 26 November 2026).
   (upstream registers it only when the WOPI host asks for edit notifications, and our handler still sends those only
   then); it posts `{source: 'cloud-editor-ui', type: 'saving', value}` to Drive (true while changes are saving,
   false once saved). **Re-apply** with the page; **silent** if the event stops firing (a × then closes at once).
+- **A cell still being typed in** (P198, 25 December 2026): in spreadsheets the page listens to ONLYOFFICE's internal, undocumented callback `asc_onEditCell` on `Asc.editor`
+  (`Asc.c_oAscCellEditorState.editEnd` means done) and posts `{source: 'cloud-editor-ui', type: 'typing', value}`, so the Desk's question about unsaved work names Drive. **Re-check** at every
+  ONLYOFFICE upgrade: type in a cell, do not press Enter, choose Sign out: Drive is named. **Silent** if the callback goes.
 - **File-tab keys in the other editors** (P277, 16 December 2026): in text documents, presentations, PDFs and diagrams
   (spreadsheets: the "Visible cells" add-on, P275) the page listens on the editor frame's window, before ONLYOFFICE,
   for Alt+PageUp / Alt+PageDown, posts `{source: 'cloud-editor-keys', type: 'file-tab', step}` to `window.top` and

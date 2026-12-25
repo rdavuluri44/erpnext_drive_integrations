@@ -23,8 +23,9 @@ once for all PCs. No signing key of ours lies on a server, on GitHub or on a com
 3. The answer, `trusted_phones`, goes into `config.json` in the private deployment profile. It reaches the PCs with the setup file.
 4. The owner adds an administrator's phone and approves that on their own ([SOP](../sop/update-approval-phones.md)). From then on two
    phones count, and one may be lost.
-5. The update server has a name of its own on the ordinary internet ([release SOP](../sop/windows-client-release.md)). Copying the approved list there is
-   a step a person does; nothing does it by itself yet.
+5. The update server has a name of its own on the ordinary internet ([release SOP](../sop/windows-client-release.md)). The operator names the
+   folder `desktop_updates_folder` in the site config, serves it there (or a copy of it), and starts `write_published` every 5 minutes by the server's timer (section 5). Try it once: it answers
+   `nothing approved`.
 6. The first version is built, approved and published by the same SOP.
 
 Check at the end: `overview` shows two phones and the version that is out; a test PC installs it, and its `update-status.json` says `"reason": "ok"`.
@@ -35,7 +36,8 @@ Check at the end: `overview` shows two phones and the version that is out; a tes
 2. An administrator opens that build **on GitHub itself**, not through the business system, and notes the version and the code.
 3. On their own signed-in computer they add the release file and start the approval with a reason.
 4. Their phone shows what will be signed. They compare version, code and pause with the note, then give the fingerprint.
-5. The server checks the approval as a PC would and offers the list. The operator copies it to the update server.
+5. The server checks the approval as a PC would and the list is out. The server's timer writes it into the update server's folder. **So the package must lie
+   there before the approval.** No call gives the list to a guest.
 6. Every PC checks everything again by itself before it installs.
 7. **Before 60 days are over** the version that is out is approved again. The code stays the same.
 
@@ -93,8 +95,15 @@ and pauses; the 60 days are the limit of that.
 | Setting | Default | Range | Who |
 |:--|:--|:--|:--|
 | `windows_update_alert_days` (Phone App Settings) | 7 | 3 to 30 | the administrators |
+| `desktop_updates_folder` (site config) | none: nothing is written | a whole path that exists and that only the business system can write to | the operator |
 | `trusted_phones` (`config.json`) | none, needed | 1 to 20 phones, as `first_phones` gives them | the operator, with a new setup file |
 | the product `thinclient` (`products.py`) | off | on or off | the developer, after the owner's decision |
+
+**The timer's command:** `bench --site <site> execute erpnext_drive_integrations.desktop_updates.service.write_published`. It writes `windows/updates.list` in one step, only when it changed, and
+never takes one away. It answers `off`, or for each product `written`, `the same` or `nothing approved`.
+
+**What the public can read in the list:** what the phone signed, because the PCs check exactly that. The reason is always "Approval of updates"; what the administrator typed stays in the business
+system. Also there: times, a one-time ID, the phones' public keys, and **the approving person's sign-in name** (section 6).
 
 **Refusal codes, server:** `release_invalid`, `release_trial`, `release_exists`, `release_unknown`, `release_older`, `release_phones` (the build trusts phones that are not
 known here), `pause_invalid`, `day_invalid`, `product_invalid`, `product_unknown`, `product_off`, `field_not_possible`, `phones_invalid`, `phones_exist`,
@@ -115,13 +124,14 @@ These wait for the owner's decision (P198):
   ([SOP](../sop/update-approval-phones.md)).
 - **When every phone is lost, the server cannot begin a new list.** `first_phones` answers `phones_exist` once an update was approved, and there is no command for
   it. Agreed was that the PCs then need a visit; that visit needs a new first list.
+- **The approving person's sign-in name is in the public list.** Today's phone app signs it. A small change in the app and the server can put a mark of the phone's key there instead. Lists approved before
+  keep the name, so it is to be decided before the first real approval.
 - **A PC that never had a good check raises no alert.** `overview` shows it with an empty date.
 - **Not agreed yet:** a reminder before the 60 days end, and a notice to the owner when a phone is added. Neither exists.
 
 ## 7. Not tried yet
 
-The approval's text on a real phone; the migrate; a real update server; who can read the published list there: it holds the approving person's sign-in name and
-the reason, so write no private detail into the reason.
+The approval's text on a real phone; the migrate; a real update server and the timer that fills its folder.
 
 ## 8. SOPs and related guides
 

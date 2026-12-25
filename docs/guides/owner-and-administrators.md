@@ -53,7 +53,8 @@ administrators holds exactly the people you expect.
 | 4 | the yes of at least 3 of 4 of the other administrators (rounded up; paused ones count in the total) and a face check | after 24 hours |
 | 5 | somebody with full access to the server ([SOP](../sop/ownership-last-resort-on-the-server.md)) | at once |
 
-During the 24 hours all administrators, the old phone and the recovery email are told, and the old phone or an administrator can stop it.
+During the 24 hours all administrators, the old phone and the recovery email are told, and the old phone or an administrator can stop it. What the old phone or the
+master password accepted at once (steps 1 and 2) only the owner stops. The last ten stops are kept with who made them and shown to the owner and the administrators.
 **This part is agreed for now only and is to be revisited** (section 4).
 
 **Agreed texts** (owner, 25 December 2026; names are examples):
@@ -98,6 +99,16 @@ All by the owner on 25 December 2026, unless a line says otherwise.
 counts 15 minutes and 5 tries, and goes out at most 5 times a day; the password may have up to 200 characters; the vote counts the
 larger number of administrators, of the start and of now, so removing people does not make it easier.
 
+**After the security review of 25 December 2026** (design):
+- Nobody else refuses or undoes the owner's new phone, no administrator, project manager or HR, and nobody uses up the owner's tries of the day: the daily numbers per person do not hold for it; those per phone and
+  network address do. Such a request waits at least 48 hours.
+- Who stopped a request is always shown, so nobody stops the owner unseen.
+- The server itself means a command on the server. A request or a background job never counts as that.
+- Frappe's setup wizard runs on a new site only.
+- The owner's employee record and saved face are not renamed, merged or given to another record, also not by the owner (`server_only`).
+- An OAuth client that asks nobody, and any change to one, is made on the server only. Nobody sees another person's token, and no console query or report reads those tables.
+- Account names count the same in capital and small letters, as in the database.
+
 **What cannot be closed:** full access to the server. Whoever has it can name another owner. Keep that access with as few people as possible.
 
 ## 5. In the code
@@ -114,7 +125,7 @@ larger number of administrators, of the start and of now, so removing people doe
 
 **Ways round that are refused on the server:** saving a user, a role, a role profile, a user's permissions, the rights of a record type, a share, or the
 sign-in accounts of an administrator; the import of a package; server scripts, and the System Console except reading SQL; the sign-in and directory
-settings; the phone app's own sign-in client; the download of the site's configuration; the built-in Administrator. Each names a refusal code:
+settings; OAuth clients except a new one that asks the person; reports that read sign-in tables; the setup wizard on a site in use; the download of the site's configuration; the built-in Administrator. Each names a refusal code:
 `owner_phone_only`, `leave_on_phone_only`, `administrator_protected` or `server_only`. What they rely on in Frappe is in the
 [register](../upstream-customizations.md), FRAPPE-43.
 
