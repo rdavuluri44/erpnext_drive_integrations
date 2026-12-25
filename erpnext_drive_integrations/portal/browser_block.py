@@ -26,6 +26,8 @@ import time
 
 import frappe
 
+from erpnext_drive_integrations.private_network import once
+
 from . import sso
 
 TEXT = 'Use ERP Desktop on this PC to sign in. Ask your administrator if you do not have it.'
@@ -41,9 +43,7 @@ APP_PATHS = ('/api/method/frappe.integrations.oauth2.authorize', '/api/method/fr
              '/api/method/logout', '/signed-in', '/login', '/signed-out')
 END, REFUSE = 'end', 'refuse'
 COOKIE = '__Secure-cloud_signin_check'
-HELD, CHALLENGES = 'p198:held-sign-in:', 'p198:desktop-challenge:'
-HELD_SECONDS = 120
-HEX = re.compile(r'[0-9a-f]{64}')
+HELD, CHALLENGES = 'held-sign-in', 'desktop-client'     # the kinds in once.py
 PASS_HOURS = 24
 REPORT_DAYS = 30
 
@@ -133,7 +133,7 @@ def proven(challenge, machine_key, name, signature):
     """The approved Windows client that signed this challenge, or None. It stands for the PC, not for a person."""
     from erpnext_drive_integrations.private_network import client_renewal, thinclient_approval
     origin = client_renewal.site_origin()
-    if (not origin or not isinstance(challenge, str) or not HEX.fullmatch(challenge) or not isinstance(machine_key, str)
+    if (not origin or not isinstance(challenge, str) or not once.WORD.fullmatch(challenge) or not isinstance(machine_key, str)
             or not thinclient_approval.MACHINE_KEY.fullmatch(machine_key)
             or not frappe.db.exists(client_renewal.RECORD, machine_key)):
         return None
@@ -147,34 +147,23 @@ def proven(challenge, machine_key, name, signature):
     return doc.node_name
 
 
-def take(key):
-    """What was kept under this key, once: of two requests with the same key only one gets it."""
-    kept = frappe.cache.get_value(key)
-    if not isinstance(kept, dict) or not frappe.cache.set(frappe.cache.make_key(key + ':used'), 1, nx=True,
-                                                          ex=2 * HELD_SECONDS):
-        return None
-    frappe.cache.delete_value(key)
-    return kept
-
-
 def hold(email, info, claims, redirect_to):
     """The sign-in waits, without a session, for the proof that this is our Windows client: the page asks its node, and a
     browser without one gets the agreed text."""
-    secret, challenge = secrets.token_hex(32), secrets.token_hex(32)
-    frappe.cache.set_value(HELD + sso.digest(secret), {
+    challenge = secrets.token_hex(32)
+    secret = once.keep(HELD, {
         'email': email, 'info': info, 'claims': claims, 'redirect_to': redirect_to, 'challenge': challenge,
-        'reset': bool(frappe.flags.get('cloud_reset_local_browser'))}, expires_in_sec=HELD_SECONDS)
-    sso.cookie(COOKIE, secret, max_age=HELD_SECONDS)
+        'reset': bool(frappe.flags.get('cloud_reset_local_browser'))})
+    sso.cookie(COOKIE, secret, max_age=once.SECONDS)
     data = getattr(frappe.session, 'data', None) or {}
     answer(page(challenge, data.get('csrf_token') or ''), 200)
 
 
 def _held():
     raw = frappe.request.cookies.get(COOKIE, '')
-    if not HEX.fullmatch(raw or ''):
-        return None
-    sso.cookie(COOKIE, '', max_age=0)
-    return take(HELD + sso.digest(raw))
+    if raw:
+        sso.cookie(COOKIE, '', max_age=0)
+    return once.take(HELD, raw)
 
 
 def refused(kept, code):
@@ -222,15 +211,13 @@ def challenge():
     record = sso.current_record() if sso.computer_session() else None
     if not record or 'way' not in record.keys() or record['way'] in (THIN, WINDOWS):
         return {'ok': False, 'code': 'not_needed'}
-    value = secrets.token_hex(32)
-    frappe.cache.set_value(CHALLENGES + sso.digest(value), {'session': record['hash']}, expires_in_sec=HELD_SECONDS)
-    return {'ok': True, 'challenge': value}
+    return {'ok': True, 'challenge': once.keep(CHALLENGES, {'session': record['hash']})}
 
 
 @frappe.whitelist(methods=['POST'])
 def prove_session(challenge=None, machine_key=None, name=None, signature=None):
     session = sso.computer_session()
-    kept = take(CHALLENGES + sso.digest(challenge)) if isinstance(challenge, str) and HEX.fullmatch(challenge) else None
+    kept = once.take(CHALLENGES, challenge)
     if not session or not kept or kept['session'] != session:
         return {'ok': False, 'code': 'bad_challenge'}
     if not proven(challenge, machine_key, name, signature):

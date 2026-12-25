@@ -176,3 +176,4 @@ thinclient_sessions.api.sessions
 thinclient_sessions.api.ticket
 thinclient_sessions.api.totals
 thinclient_sessions.localsend_api.report
+thinclient_sessions.ticket_proof.challenge

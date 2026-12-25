@@ -253,3 +253,53 @@ Where it differs from the sections above, this part counts. The owner of a part 
 - Who may ask to view a screen: the ERP's list, read by the node through the approval service; no list reached, nobody new.
 - Calls run over the private network only. The call server offers no public relay, so `chat_site` pages get only the node's relay as ICE server.
 - `paused` text and the question before it have the time and the app's name (`unsaved`: `until`, `items`).
+
+## 14. A thin client proves itself for a session's ticket (P394)
+
+**Who asks whom.** The ERP never calls the thin client. The Desk page in the thin client's browser carries it:
+Desk -> ERP `ticket_proof.challenge` -> Desk -> the thin client's helper `POST /session/proof` -> Desk -> ERP `api.ticket` with the proof ->
+helper `/session/begin` as today. (Both ERP calls: `erpnext_drive_integrations.thinclient_sessions.`, POST, signed in, CSRF token.)
+
+**Two keys, two steps.** The TPM signs once per start; a session key it vouched for signs each session, so a sign-in does not wait for the TPM.
+
+*Step 1, the session key.* At each start the thin client makes an Ed25519 key pair (private half: memory, root only). Public half: 64 lower-case hex.
+- **With a TPM 2.0:** `private_network.tpm.challenge` gets one more field, `session_key`. When the answer has `"session_key": true`, the quote's
+  qualifying data (what the TPM's AK signs over, RSASSA with SHA-256, PCRs as today) becomes
+  `SHA-256("thinclient-tpm-proof-v1" 00 secret 00 code 00 machine_key 00 name 00 session_key)`: today's bytes, then `00` and the 64 hex characters in ASCII.
+  Without `"session_key": true` (an older ERP): today's bytes. `tpm.prove` is unchanged. The ERP keeps the key only when the TPM is Approved, the
+  start is a released one and the name is the TPM's: results `approved` and `renewed`, not a first `recorded`. So after an administrator's first
+  approval the thin client proves itself once more, with `code` empty. The key counts `thinclient_key_days` (7; 1 to 30): prove again (`code` empty, the
+  same or a new key) at least daily while running. A newer key replaces the older one of the same machine key.
+- **Without a TPM** (and on a desk `-d<N>`): no chip signs. `private_network.waiting.announce` gets `renew_key` = the public half, the same in **every** message
+  of that code; a message without it, or with another, and none is kept. No `tpm` field (with one, `renew_key` is ignored). The administrator's approval
+  keeps it until the approval's last day. The private half is kept beside the node's saved state, root only. One approved before this image has no
+  key and needs one new approval.
+- Removing or expiring the thin client on the Devices page deletes its key.
+
+*Step 2, each session.*
+- `ticket_proof.challenge` `{session_id, device, profile}` answers `{ok: true, challenge}`: 32 random bytes as 64 lower-case hex, good for 120 seconds and once (a
+  wrong try uses it up too), only for this signed-in session, person, `session_id`, `device` and `profile`. Else `{ok: false, code}`: `not_needed` (the
+  switch is off, or not signed in) or `tc_bad_request`.
+- Helper: `POST /session/proof` `{challenge, session_id, device, profile}`, with the origin and token checks of `/session/begin`, answers 200 `{key, signature}`:
+  `key` the public half, `signature` 128 lower-case hex. Ed25519 over these UTF-8 bytes, six lines joined by `\n`, none at the end:
+  `tc-session-v1`, the site, challenge, session_id, device, profile.
+- The site is `https://<host>` in lower case (with a port only if the address has one) from the image's own configuration, never from the page.
+- The helper signs only when `session_id` is its own `next_id`, `device` its own, `profile` `work` or `personal`, and `challenge` 64 hex. It signs nothing else.
+- `device` is the node's name or its PC's: a desk's node `x-d2` may say `x-d2` or `x`, not a name made from its own network card.
+- `api.ticket` `{profile, session_id, device, tz}` as today plus `challenge`, `key`, `signature`. The rest of its answer is unchanged.
+
+**Refusal codes.** Helper: `bad-request` 400, `not-this-session` 409, `no-key` 409 (the key is not made or not accepted yet), its usual origin and token
+refusals; the Desk treats every one, a 404 and no answer alike: it asks for the ticket without a proof. ERP: `tc_not_proven` 403 for every missing
+or wrong proof (unknown, used, old or foreign challenge; unknown, expired or removed key; another PC; bad signature), on purpose without saying which.
+`tpm.challenge` and `tpm.prove` keep their codes; a wrong session key is `quote_nonce`; a malformed one counts as none. `announce`: `not_a_thin_client`.
+
+**The switch** `thinclient_ticket_proof` (owner; Phone App Settings), default `off`:
+- `off`: the Desk asks for no challenge and never calls `/session/proof`; `ticket` ignores a proof. An older image works exactly as today. Keys sent in
+  step 1 are kept already, so a new image can go out first.
+- `watch`: asked, nobody refused; the session's row says `TPM`, `Approval` or `none` (an older image: `none`, after one 404 from its helper).
+- `on`: without a proof `tc_not_proven`; an older image gets no ticket. Sessions that have their ticket go on. Only when `watch` shows no `none`.
+
+**Test values.** Private key 32 bytes `07`; site `https://erp.example.com`; challenge 64 x `c`; session_id 32 x `a`; device `thinclient-a1b2c3`; profile `work`:
+- key `ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c`
+- signature `37216caa911e5dad006366705792e8fbdbee8f73814d83ebeb69a0728c144cc27403f4dffb373bc66e7c8e43f46eca5720154b8dd2facccc0d0c634956e79600`
+- quote data with that key, secret 32 bytes `73`, code `LAzpnEyHxUd6DONgAbCdEfGh`, machine_key 16 x `ab`, name `thinclient-a1b2c3`: `029b724ec348d3eb51eec214ec02ca7c0e2dee8d30583d32bfca3f7741b8bf1d`

@@ -132,9 +132,12 @@ def _service():
 
 @_whitelist(allow_guest=True, methods=['POST'])
 @_limited
-def challenge(name=None, machine_key=None, code=None, ek=None, ak=None, ek_cert=None, facts=None):
+def challenge(name=None, machine_key=None, code=None, ek=None, ak=None, ek_cert=None, facts=None, session_key=None):
     """The first half: a credential for this TPM and AK. Answers {"ok", "id", "credential" (base64, tpm2-tools' file
-    format), "seconds"}."""
+    format), "seconds"}. session_key (P394): the public half of the key this start signs its sessions with; the answer
+    then has "session_key": true, and the quote is over it too (`tpm_proof.nonce`)."""
+    from erpnext_drive_integrations.private_network import thinclient_keys
+    session_key = session_key if thinclient_keys.well_formed(session_key) else ''
     if not frappe.conf.get('cloud_thinclient_approval'):
         _refuse('Not available.', 'not_available')
     code = re.sub(r'\s+', '', code or '')
@@ -169,8 +172,9 @@ def challenge(name=None, machine_key=None, code=None, ek=None, ak=None, ek_cert=
     frappe.cache.hset(CHALLENGES, challenge_id, {
         'secret_sha256': hashlib.sha256(secret).hexdigest(), 'ak': base64.b64encode(ak_raw).decode(),
         'ek_name': proof.name(ek_area).hex(), 'ek_id': proof.tpm_id(ek_area), 'ek': base64.b64encode(ek_raw).decode(), 'six': proof.tpm_code(ek_area), 'code': code, 'machine_key': machine_key,
-        'name': name, 'at': now, 'ek_cert': base64.b64encode(cert).decode(), 'facts': _facts(facts), 'address': _address()})
-    return {'ok': True, 'id': challenge_id, 'seconds': proof.CHALLENGE_SECONDS,
+        'name': name, 'at': now, 'ek_cert': base64.b64encode(cert).decode(), 'facts': _facts(facts), 'address': _address(), 'session_key': session_key})
+    more = {'session_key': True} if session_key else {}
+    return {**more, 'ok': True, 'id': challenge_id, 'seconds': proof.CHALLENGE_SECONDS,
             'credential': base64.b64encode(proof.credential_file(id_object, encrypted_seed)).decode()}
 
 
@@ -213,6 +217,9 @@ def prove(id=None, secret=None, quote=None, signature=None, log=None, cmdline=No
         _log('tpm_other_name', name, False, dict(detail, approved_as=record.node_name))
         frappe.db.commit()
         _refuse('This TPM was approved for another thin client; it waits for an approval.', 'tpm_other_name')
+    from erpnext_drive_integrations.private_network import thinclient_keys
+    thinclient_keys.after_tpm(entry)
+    frappe.db.commit()     # it stays, also when the renewal below is refused
     if entry['code']:
         if not _setting('thinclient_tpm_self_approve'):
             return _recorded(entry, checked, dict(detail, self_approve='off'))
@@ -321,7 +328,9 @@ def trust_counts():
 
 def forget(name):
     """The Devices page removed or expired thin client `name`: its TPM records go, so it cannot approve or renew
-    itself back (P366's way around the admin's remove, closed)."""
+    itself back (P366's way around the admin's remove, closed); its signing keys go too (P394)."""
+    from erpnext_drive_integrations.private_network import thinclient_keys
+    thinclient_keys.forget(name)
     try:
         for row in frappe.get_all(RECORD, filters={'node_name': name}, pluck='name'):
             frappe.delete_doc(RECORD, row, ignore_permissions=True)

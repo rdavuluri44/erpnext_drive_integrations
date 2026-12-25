@@ -1,0 +1,82 @@
+{
+  "doctype": "DocType",
+  "name": "Thin Client Key",
+  "module": "Cloud Integrations",
+  "custom": 0,
+  "autoname": "field:public_key",
+  "in_create": 1,
+  "sort_field": "kept_on",
+  "sort_order": "DESC",
+  "title_field": "node_name",
+  "search_fields": "node_name",
+  "description": "The key an approved thin client signs its sessions with. Written only by its proof or its approval. Delete a row to make that thin client prove itself again.",
+  "field_order": [
+    "public_key",
+    "node_name",
+    "machine_key",
+    "proof",
+    "valid_until",
+    "kept_on"
+  ],
+  "fields": [
+    {
+      "fieldname": "public_key",
+      "fieldtype": "Data",
+      "label": "Public key",
+      "read_only": 1,
+      "reqd": 1,
+      "unique": 1,
+      "length": 140
+    },
+    {
+      "fieldname": "node_name",
+      "fieldtype": "Data",
+      "label": "Thin client",
+      "read_only": 1,
+      "reqd": 1,
+      "in_list_view": 1,
+      "in_standard_filter": 1,
+      "length": 80
+    },
+    {
+      "fieldname": "machine_key",
+      "fieldtype": "Data",
+      "label": "Machine key",
+      "read_only": 1,
+      "reqd": 1,
+      "hidden": 1,
+      "length": 32
+    },
+    {
+      "fieldname": "proof",
+      "fieldtype": "Select",
+      "label": "Proven by",
+      "read_only": 1,
+      "options": "TPM\nApproval",
+      "in_list_view": 1,
+      "in_standard_filter": 1
+    },
+    {
+      "fieldname": "valid_until",
+      "fieldtype": "Datetime",
+      "label": "Until",
+      "read_only": 1,
+      "reqd": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "kept_on",
+      "fieldtype": "Datetime",
+      "label": "Kept on",
+      "read_only": 1
+    }
+  ],
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1,
+      "delete": 1,
+      "report": 1
+    }
+  ]
+}

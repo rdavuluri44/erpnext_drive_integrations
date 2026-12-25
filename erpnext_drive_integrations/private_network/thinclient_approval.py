@@ -125,7 +125,7 @@ RENEW_KEY = re.compile(r'[0-9a-f]{64}')   # P198: the public half of a Windows c
 def announced(code, machine_key, name, tpm=None, device=None, renew_key=None):
     """The thin client's message, checked: {code, machine_key, name} and, from a PC with a TPM 2.0 (P366), tpm: the
     six characters its screen adds to the code. A Windows client's (P198) may carry device, the PC's own name,
-    and renew_key, and no tpm. Refused `not_a_thin_client` otherwise."""
+    and no tpm; both a signing key (renew_key; a thin client's: P394). Refused `not_a_thin_client` otherwise."""
     code = re.sub(r'\s+', '', code) if isinstance(code, str) else ''
     if code.startswith('hskey-authreq-'):
         code = code[len('hskey-authreq-'):]
@@ -136,11 +136,11 @@ def announced(code, machine_key, name, tpm=None, device=None, renew_key=None):
         raise RuleError('This is not a thin client\'s message.', 'not_a_thin_client')
     if tpm not in (None, '') and not (isinstance(tpm, str) and TPM_CODE.fullmatch(tpm)):
         raise RuleError('This is not a thin client\'s message.', 'not_a_thin_client')
-    if is_desktop(name) and renew_key not in (None, '') and not (
+    if renew_key not in (None, '') and not (
             isinstance(renew_key, str) and RENEW_KEY.fullmatch(renew_key)):
         raise RuleError('This is not a thin client\'s message.', 'not_a_thin_client')
     out = {'code': code, 'machine_key': machine_key, 'name': name}
-    if is_desktop(name) and renew_key:
+    if renew_key and not tpm:     # P394: a thin client with a TPM brings its key with the TPM's proof
         out['renew_key'] = renew_key
     if tpm:
         out['tpm'] = tpm

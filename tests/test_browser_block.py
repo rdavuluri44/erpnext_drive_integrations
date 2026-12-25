@@ -27,7 +27,7 @@ import test_presence_gates as gates  # noqa: E402
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey  # noqa: E402
 
 from erpnext_drive_integrations.portal import browser_block as block, mobile, phone_signout, sso  # noqa: E402
-from erpnext_drive_integrations.private_network import client_renewal  # noqa: E402
+from erpnext_drive_integrations.private_network import client_renewal, once  # noqa: E402
 
 fake, Bag = gates.fake, gates.Bag
 KEY = Ed25519PrivateKey.from_private_bytes(b'\x07' * 32)
@@ -222,7 +222,7 @@ class AtTheSignIn(Case):
 
         def one():
             gate.wait()
-            results.append(block.take(block.HELD + sso.digest(keep[block.COOKIE])))
+            results.append(once.take(block.HELD, keep[block.COOKIE]))
         threads = [threading.Thread(target=one) for _ in range(2)]
         [t.start() for t in threads], [t.join() for t in threads]
         self.assertEqual(sorted(r is None for r in results), [False, True])

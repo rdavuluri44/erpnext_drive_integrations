@@ -99,6 +99,8 @@
   "thinclient_waiting_minutes",
   "thinclient_tpm_self_approve",
   "thinclient_tpm_renew",
+  "thinclient_ticket_proof",
+  "thinclient_key_days",
   "browser_signin_block",
   "section_fence",
   "fence_times",
@@ -809,6 +811,23 @@
    "default": "yes",
    "permlevel": 1,
    "description": "Default yes; allowed yes or no. So the person always meets the sign-in screen; no: the key runs out after its days and the admin approves again, or the TPM does (P366). The owner."
+  },
+  {
+   "fieldname": "thinclient_ticket_proof",
+   "label": "A thin client proves itself before a session starts on it",
+   "fieldtype": "Select",
+   "options": "off\nwatch\non",
+   "default": "off",
+   "permlevel": 1,
+   "description": "Default off; allowed off, watch, on. Off: not asked. Watch: the list of sessions says which thin clients could not, and nobody is refused. On: refused. On only when watch shows none that could not. The owner."
+  },
+  {
+   "fieldname": "thinclient_key_days",
+   "label": "Days a thin client's proof by its TPM lasts",
+   "fieldtype": "Int",
+   "default": "7",
+   "permlevel": 1,
+   "description": "Default 7; allowed 1 to 30. Each start of the thin client proves it anew. The owner."
   },
   {
    "fieldname": "browser_signin_block",
