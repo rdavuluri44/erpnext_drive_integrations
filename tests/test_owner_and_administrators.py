@@ -690,7 +690,7 @@ class WaysRound(OwnerSite):
         for doctype in ('Server Script', 'Package Import', 'Social Login Key', 'LDAP Settings'):
             self.refused('server_only', doctype, ('validate', 'before_rename', 'on_trash'), Row(name='x'))
         with mock.patch('erpnext_drive_integrations.portal.mobile.clients', return_value={'app-client'}):
-            self.refused('server_only', 'OAuth Client', ('validate', 'on_trash'), Row(name='app-client'))
+            self.refused('server_only', 'OAuth Client', ('validate', 'on_trash'), Row(name='app-client', is_new=lambda: False))
         self.act(A, 'qr')
         with mock.patch.dict('sys.modules', self.console()):
             self.assertEqual(self.code(administrators.console_execute, json.dumps({'type': 'Python', 'console': 'x'})), 'server_only')
@@ -769,12 +769,178 @@ class WaysRound(OwnerSite):
         self.world.event('Employee', 'validate', employee(cell_number='1'))
 
 
+class TheReview(OwnerSite):
+    """The security review of 25 December 2026: each test is one of its findings."""
+
+    def account(self, name=PERSON, row=None, **changes):
+        doc = Account(self.world, name, row)
+        for field, value in changes.items():
+            doc.set(field, value)
+        return doc
+
+    def new_admin(self, name='evil@x'):
+        return self.account(name, row={'enabled': 1, 'user_type': 'System User', 'email': name, 'roles': ['System Manager']})
+
+    def test_no_flag_makes_a_request_or_a_job_the_server(self):
+        for flag in ('in_setup_wizard', 'in_migrate', 'in_install', 'in_patch', 'in_import', 'in_test', 'in_fixtures'):
+            for user in (A, 'Administrator'):
+                with self.subTest(flag=flag, user=user):
+                    self.act(user, 'qr', app=False)
+                    fake.flags[flag] = True
+                    try:
+                        self.assertFalse(ownership.console())
+                        self.assertFalse(access.is_owner('Administrator'))
+                        self.assertEqual(self.code(self.new_admin().save), 'owner_phone_only')
+                        with self.on_server():
+                            fake.local.job = {'method': 'x'}
+                            self.assertFalse(ownership.console(), 'a background job')
+                            self.assertFalse(access.is_owner('Administrator'))
+                            fake.local.job = None
+                            self.assertTrue(ownership.console(), 'the server itself')
+                    finally:
+                        fake.flags.pop(flag)
+
+    def test_the_setup_wizard_does_not_run_again_on_a_site_in_use(self):
+        ran = []
+        with mock.patch.dict('sys.modules', self.wizard(ran)):
+            for user in (A, 'Administrator'):
+                for call in (administrators.setup_complete, administrators.initialize_system_settings_and_user,
+                             administrators.complete_app_setup):
+                    self.act(user, 'qr', app=False)
+                    self.assertEqual(self.code(call), 'server_only', call.__name__)
+            for doctype in ('Installed Applications', 'Installed Application'):
+                for event in ('validate', 'on_trash'):
+                    self.act(A, 'qr', app=False)
+                    self.assertEqual(self.code(self.world.event, doctype, event, Row(name='frappe', is_setup_complete=0)),
+                                     'server_only')
+            self.assertEqual(ran, [])
+        for call in ('setup_complete', 'complete_app_setup', 'initialize_system_settings_and_user'):
+            self.assertIn('frappe.desk.page.setup_wizard.setup_wizard.' + call, owner_hooks.override_whitelisted_methods)
+
+    def test_a_new_site_runs_its_wizard_and_gets_its_first_administrator(self):
+        for user in (A, B, C):
+            self.world.committed['User'].pop(user)
+        with self.on_server(), ownership.change() as state:
+            state['admins'] = []
+        self.world.commit()
+        ran = []
+        with mock.patch.dict('sys.modules', self.wizard(ran)):
+            self.act('Administrator', 'qr', app=False)
+            administrators.setup_complete(args='{}')
+            administrators.initialize_system_settings_and_user(system_settings_data='{}', user_data='{}')
+            administrators.complete_app_setup(country='x')
+        self.assertEqual(ran, ['setup_complete', 'initialize_system_settings_and_user', 'complete_app_setup'])
+        self.act('Administrator', 'qr', app=False)
+        fake.flags['in_setup_wizard'] = True
+        self.addCleanup(fake.flags.pop, 'in_setup_wizard', None)
+        self.new_admin('first@x').save()
+        self.world.commit()
+        self.act('Administrator', 'qr', app=False)
+        self.assertEqual(self.code(self.new_admin('second@x').save), 'owner_phone_only', 'once')
+
+    def wizard(self, ran):
+        module = types.ModuleType('frappe.desk.page.setup_wizard.setup_wizard')
+        for name in ('setup_complete', 'initialize_system_settings_and_user', 'complete_app_setup'):
+            setattr(module, name, lambda name=name, **_: ran.append(name))
+        names = ('frappe.desk', 'frappe.desk.page', 'frappe.desk.page.setup_wizard')
+        parents = {name: types.ModuleType(name) for name in names}
+        parents[names[-1]].setup_wizard = module
+        return dict(parents, **{module.__name__: module})
+
+    def test_an_account_name_counts_in_whatever_letters_it_is_written(self):
+        self.done(A, ownership.name_owner, OWNER)
+        self.done(OWNER, ownership.confirm, PASSWORD)
+        for whom in (B.upper(), OWNER.upper(), 'ADMINISTRATOR'):
+            self.act(A, 'qr')
+            self.assertEqual(self.code(administrators.refuse_login, types.SimpleNamespace(user=whom)),
+                             'administrator_protected', whom)
+            self.act(A, 'qr')
+            self.assertEqual(self.code(self.world.event, 'User Social Login', 'before_insert',
+                                       Row(parent=whom, parenttype='User')), 'administrator_protected', whom)
+        self.done(A, administrators.pause, B.upper(), 'phone was stolen')
+        self.act(A, 'qr')
+        self.assertEqual(self.code(administrators.refuse_login, types.SimpleNamespace(user=B.upper())), 'admin_paused')
+        with mock.patch.object(fake, 'get_roles', side_effect=lambda user=None: ['System Manager']):
+            self.act(B.upper(), 'qr')
+            self.assertEqual(self.code(administrators.check_request), 'admin_paused')
+            self.act(A.upper(), 'qr')
+            administrators.check_request()
+        state = ownership.current()
+        self.assertTrue(administrators.is_admin(A.upper(), state))
+        self.assertTrue(administrators.paused(B.upper()))
+
+    def test_a_name_the_database_takes_for_another_is_that_other(self):
+        """MariaDB also reads `anna@x ` and `ánna@x` as `anna@x`."""
+        found = fake.db.get_value
+        same = lambda doctype, filters, *more, **named: found(
+            doctype, {'name': B} if filters == {'name': 'bína@x '} else filters, *more, **named)
+        with mock.patch.object(fake.db, 'get_value', side_effect=same):
+            self.act(A, 'qr')
+            self.assertEqual(self.code(administrators.refuse_login, types.SimpleNamespace(user='bína@x ')),
+                             'administrator_protected')
+
+    def test_no_sign_in_client_that_asks_nobody(self):
+        for doc in (Row(name='c', skip_authorization=1, is_new=lambda: True),
+                    Row(name='c', skip_authorization=0, is_new=lambda: False)):   # its return address could change
+            for user in (A, OWNER):
+                self.act(user, 'qr', app=False)
+                self.assertEqual(self.code(self.world.event, 'OAuth Client', 'validate', doc), 'server_only')
+        for event in ('before_rename', 'on_trash'):
+            self.act(A, 'qr', app=False)
+            self.assertEqual(self.code(self.world.event, 'OAuth Client', event, Row(name='c', is_new=lambda: False)), 'server_only')
+        self.act(A, 'qr', app=False)
+        self.world.event('OAuth Client', 'validate', Row(name='c', skip_authorization=0, is_new=lambda: True))
+        with self.on_server():
+            self.world.event('OAuth Client', 'validate', Row(name='c', skip_authorization=1, is_new=lambda: True))
+
+    def test_another_persons_token_is_shown_to_nobody(self):
+        for doctype in ('OAuth Bearer Token', 'OAuth Authorization Code'):
+            allowed = owner_hooks.has_permission[doctype].rsplit('.', 1)[1]
+            shown = owner_hooks.permission_query_conditions[doctype].rsplit('.', 1)[1]
+            self.act(A, 'qr', app=False)
+            self.assertFalse(getattr(administrators, allowed)(Row(user=OWNER), 'read', A))
+            self.assertTrue(getattr(administrators, allowed)(Row(user=A), 'read', A))
+            with mock.patch.object(fake.db, 'escape', create=True, side_effect=lambda text: f"'{text}'"):
+                self.assertEqual(getattr(administrators, shown)(A, doctype=doctype), f"`tab{doctype}`.`user` = '{A}'")
+
+    def test_no_query_reads_sessions_or_tokens(self):
+        queries = ('select sid from tabSessions', 'SELECT * FROM `tabOAuth Bearer Token`',
+                   'select 1 from `TABOAUTH AUTHORIZATION CODE`', 'select sid from tabsessions s')
+        with mock.patch.dict('sys.modules', WaysRound.console(self)):
+            for query in queries:
+                self.act(A, 'qr', app=False)
+                self.assertEqual(self.code(administrators.console_execute, json.dumps({'type': 'SQL', 'console': query})), 'server_only')
+                self.act(A, 'qr', app=False)
+                self.assertEqual(self.code(self.world.event, 'Report', 'validate', Row(query=query)), 'server_only')
+            self.act(A, 'qr', app=False)
+            self.assertEqual(administrators.console_execute(json.dumps({'type': 'SQL', 'console': 'select 1'})), 'ran')
+            self.world.event('Report', 'validate', Row(query='select name from tabCustomer'))
+
+    def test_a_personal_data_request_neither_switches_off_nor_renames_an_administrator(self):
+        """Frappe's own steps: `disable_user` in the request, then a job that renames the account."""
+        self.done(A, ownership.name_owner, OWNER)
+        self.done(OWNER, ownership.confirm, PASSWORD)
+        for user in (A, 'Administrator'):
+            for whom in (B, OWNER):
+                self.act(user, 'qr', app=False)
+                self.assertEqual(self.code(self.account(whom, enabled=False).save), 'administrator_protected')
+                with self.on_server():
+                    fake.local.job = {'method': 'x'}
+                    fake.session.user = user
+                    fake.flags['in_personal_data_deletion'] = True
+                    self.assertEqual(self.code(self.world.event, 'User', 'before_rename', self.account(whom), old=whom,
+                                               new='deleted-user-0001@x', merge=False), 'administrator_protected')
+                    fake.flags.pop('in_personal_data_deletion')
+                    fake.local.job = None
+
+
 class Wiring(unittest.TestCase):
     def test_every_registered_handler_exists_and_loads_always(self):
         import importlib
         from pathlib import Path
         paths = [p for events in owner_hooks.doc_events.values() for p in events.values()]
         paths += owner_hooks.auth_hooks + owner_hooks.before_request + owner_hooks.on_login + owner_hooks.after_install
+        paths += list(owner_hooks.has_permission.values()) + list(owner_hooks.permission_query_conditions.values())
         paths += owner_hooks.scheduler_events['hourly'] + list(owner_hooks.override_whitelisted_methods.values())
         for path in paths:
             module, name = path.rsplit('.', 1)

@@ -106,11 +106,11 @@ def _cache_key(key):
     return cache.make_key(key) if hasattr(cache, 'make_key') else key
 
 
-def bump(key, seconds):
+def bump(key, seconds, by=1):
     """Add one to a count in the cache that lasts `seconds`; answers the new count (INCR and EXPIRE together)."""
     pipe = frappe.cache.pipeline()
     name = _cache_key(key)
-    pipe.incrby(name, 1)
+    pipe.incrby(name, by)
     pipe.expire(name, seconds + 60)
     return int(pipe.execute()[0])
 
@@ -122,6 +122,11 @@ def _bucket(seconds):
 def count(what, value, seconds, limit):
     """Count one call of this kind in the current hour or day; True while within the limit."""
     return bump(rules.count_key(secret(), what, value, _bucket(seconds)), seconds) <= limit
+
+
+def give_back(what, value, seconds):
+    """One call less in the current hour or day (P398: a request of the owner that somebody stopped)."""
+    bump(rules.count_key(secret(), what, value, _bucket(seconds)), seconds, by=-1)
 
 
 def limited(what, value, seconds, limit):
@@ -1085,6 +1090,9 @@ def actions(doc, user):
     if is_person(user, doc):
         return []
     admin = holds_role(user, ADMIN_ROLE)
+    from erpnext_drive_integrations.custom_hr import owner_recovery
+    if doc.kind == rules.REKEY and owner_recovery.handles(erp_user(doc)):
+        return []   # P398: the owner's new phone is nobody else's to refuse or undo (`owner_recovery.stop`)
     if doc.kind == rules.REKEY:
         # P172: the confirmer decides a re-key once its face matched; the admin may refuse it until it enrolled.
         # Nobody "approves" a re-key: `approve` refuses it.
@@ -1675,6 +1683,14 @@ def had_key(user):
     return bool(user) and bool(frappe.db.exists(DOCTYPE, {'state': rules.ENROLLED, 'account': user}))
 
 
+def rekey_hours(values):
+    """How long a re-key waits: the setting, and never less than getting ownership back needs (P398: a day for the votes
+    or the code and the 24 hours after them), or whoever sets it to an hour closes those ways. The same for everyone,
+    because the answer says when it ends and must not tell who the owner is."""
+    from erpnext_drive_integrations.custom_hr import owner_rules
+    return max(values['request_expiry_hours'], 2 * owner_rules.WAIT_HOURS)
+
+
 def rekey_request(email=None, mobile=None, install_id=None, reason=None, confirmation_version=None,
                   request_id=None):
     """Answers {signup_id, state: face_needed, expires_at} for everyone alike, after the same minimum time. A request
@@ -1709,16 +1725,20 @@ def rekey_request(email=None, mobile=None, install_id=None, reason=None, confirm
         version = rules.confirmation(confirmation_version)
     except SignupError as error:
         refuse_error(error)
-    hours = values['request_expiry_hours']
+    hours = rekey_hours(values)
     expires_epoch = int(time.time()) + hours * 3600
     signup_id = rules.make_signup_id(secret(), install_digest, expires_epoch, rekey=True)
-    person = find_person(mail, number)
+    from erpnext_drive_integrations.custom_hr import owner_recovery
+    person = owner_recovery.asked_by_mail(mail) or find_person(mail, number)
     user = person and (person.get('user') or (person.get('employee') and frappe.db.get_value(
         'Employee', person['employee'], 'user_id')))
     if person and person.get('employee') and _registered(person['employee']) and _enabled_user(user) and had_key(user):
-        if count('person', person['key'], 86400, values['requests_per_person_day']):
+        # P398: the owner's are counted, and the alert comes, but nobody keeps the owner out by asking or stopping often
+        # (each phone and each address still has its own number).
+        within = count('person', person['key'], 86400, values['requests_per_person_day'])
+        if within or owner_recovery.handles(user):
             make_rekey(person, signup_id, install_digest, mail, number, why, version, hours, handshake.app_version())
-        else:
+        if not within:
             alert('person-limit', 'Phone sign-up requests for one person went over the day\'s limit',
                   'Someone asked for a phone sign-up or re-key for the same person more often than the setting allows '
                   'today. See the Phone Sign-up Request list.')
@@ -1906,14 +1926,21 @@ def rekey_face(signup_id=None, install_id=None, nonce=None, photo=None, cue_phot
                    'cue_not_followed')
         # The person's own count only for live photos that followed the cue, so garbage sent to someone's request
         # cannot use up their day; kept silently (answered as a face that does not match).
-        person_over = doc is not None and not count('rekey-face', doc.employee, FACE_TRIES_DAY,
-                                                    values['rekey_face_tries_day'])
+        over = doc is not None and not count('rekey-face', doc.employee, FACE_TRIES_DAY,
+                                             values['rekey_face_tries_day'])
+        # P398: for the owner the number per request stands, not the one per person: whoever knows their address could
+        # use it up every day, and a face alone gives the owner's account nothing (owner_recovery.py asks for more).
+        from erpnext_drive_integrations.custom_hr import owner_recovery
+        person_over = over and not owner_recovery.handles(erp_user(doc))
         templates = _registration(model, doc.employee) if doc is not None else []
         line = rules.rekey_line(values['rekey_match_percent'], limits['match'])
         score = cue_score = 0.0
         if templates:
             score = face.worker_score(face.normalise(front_unit, len(templates[0])), templates)
             cue_score = face.worker_score(face.normalise(cue_unit, len(templates[0])), templates)
+        if over and not person_over:
+            alert(doc.name + '-face-tries', 'A phone re-key failed its face check too often today',
+                  f'Re-key {doc.name}: more face checks for this person today than the setting allows.')
         if person_over:
             tell_person(doc, 'rekey_locked')
             alert(doc.name + '-face-tries', 'A phone re-key failed its face check too often today',
@@ -1928,7 +1955,6 @@ def rekey_face(signup_id=None, install_id=None, nonce=None, photo=None, cue_phot
     doc.state, doc.face_passed_at, doc.face_cue = rules.FACE_MATCHED, now_datetime(), cue['action']
     doc.face_score, doc.face_cue_score = round(score, 4), round(cue_score, 4)
     doc.face_live, doc.face_turn = round(min(front_live, cue_live), 4), round(cue_turn, 4)
-    from erpnext_drive_integrations.custom_hr import owner_recovery
     owners = owner_recovery.face_matched(doc)   # P398: the owner's new phone waits for the owner's own ways, for nobody else
     found = rekey_confirmers(doc)
     doc.identity_checkers = '\n'.join(u for u, _ in rekey_confirmers(doc, fallback=True))
@@ -1970,7 +1996,7 @@ def rekey_face(signup_id=None, install_id=None, nonce=None, photo=None, cue_phot
              else rules.APP_STATE[rules.FACE_MATCHED])
     answer = {'signup_id': signup_id, 'state': state}
     frappe.cache.set_value(key, json.dumps({'digest': content, 'answer': answer}),
-                           expires_in_sec=values['request_expiry_hours'] * 3600)
+                           expires_in_sec=rekey_hours(values) * 3600)
     quiet()
     return answer
 
@@ -2165,9 +2191,11 @@ def rekey_start(reason=None, install_id=None, request_id=None):
             refuse('This account is no longer active.', 'person_inactive')
         if not had_key(user) or not _registered(employee):
             refuse('A first phone key goes through the full sign-up.', 'not_allowed', frappe.PermissionError)
-        if not count('person', rules.person_key(user, employee), 86400, values['requests_per_person_day']):
+        from erpnext_drive_integrations.custom_hr import owner_recovery
+        if not count('person', rules.person_key(user, employee), 86400, values['requests_per_person_day']) \
+                and not owner_recovery.handles(user):
             refuse('Too many requests. Try again later.', 'rate_limited', _rate_error())
-        hours = values['request_expiry_hours']
+        hours = rekey_hours(values)
         expires_epoch = int(time.time()) + hours * 3600
         signup_id = rules.make_signup_id(secret(), install_digest, expires_epoch, rekey=True)
         row = frappe.db.get_value('User', user, ['email', 'mobile_no'], as_dict=True) or {}
@@ -2266,6 +2294,9 @@ def rekey_undo(name, reason):
     if doc.kind != rules.REKEY or doc.get('rekey_confirmer_role') != rules.AUTO:
         refuse('Only a new phone accepted at once can be undone.', 'not_allowed', frappe.PermissionError)
     _not_own(doc, user)
+    from erpnext_drive_integrations.custom_hr import owner_recovery
+    if owner_recovery.handles(erp_user(doc)):
+        owner_recovery.refuse('owner_only')   # P398
     if user not in recorded_confirmers(doc):
         refuse('Only the person\'s project manager (or their line manager or the HR Head) undoes a new phone.',
                'not_allowed', frappe.PermissionError)

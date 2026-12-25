@@ -50,11 +50,13 @@ def is_owner(user=None):
     enabled, and signed in in this very session through the sign-in service as that subject.
     A password session, someone else's session, or an ERP account renamed or made again under the owner's name is not
     the owner: the subject comes from the verified sign-in, which the ERP's admin cannot set. The user Administrator
-    counts only while the site is installed, migrated or patched (the settings are written then)."""
+    counts only while the server itself installs, migrates or patches the site (the settings are written then), never in
+    a request or a background job, whatever flag is set there."""
     user = user or frappe.session.user
     if user == 'Administrator':
+        from erpnext_drive_integrations.custom_hr import ownership
         flags = getattr(frappe, 'flags', None)
-        return bool(flags and (flags.get('in_install') or flags.get('in_migrate') or flags.get('in_patch')))
+        return bool(ownership.console() and flags and (flags.get('in_install') or flags.get('in_migrate') or flags.get('in_patch')))
     from erpnext_drive_integrations.custom_hr import ownership
     subject = ownership.subject(user)
     if not subject or user != frappe.session.user or not frappe.db.get_value('User', user, 'enabled'):
