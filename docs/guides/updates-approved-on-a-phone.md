@@ -86,6 +86,9 @@ things rest on the person:** comparing the code, and approving a new phone only 
 code anywhere else, so a foreign phone looks like the expected one. Once approved, it signs every later update. The server can also hold back updates
 and pauses; the 60 days are the limit of that.
 
+**On the Windows client the approval protects against** the download server and the network, **not against a program that runs as the same Windows user.** The client is installed in that person's own folder, without administrator
+rights, so such a program can change its files, the updater and the phones it trusts.
+
 **When every phone that counts is lost,** each PC needs a new setup file. Known and accepted (owner, 25 December 2026).
 
 ## 5. In the code

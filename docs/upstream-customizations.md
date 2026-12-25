@@ -4497,10 +4497,12 @@ behaves today.
   screen sharing, because its picker photographs every window and ours waited for the picker (it hung); the features `KeyboardLockPrompt`, `HardwareMediaKeyHandling`, `BackForwardCache` and others by name;
   preferences by name (`proxy`, `credentials_enable_service`, `safebrowsing.enabled` and others); a proxy script that is
   `pac_mandatory`; the permission `LOOPBACK_NETWORK` for the Desk's calls to this PC.
+  Since 25 December 2026 also: the names of environment variables that the engine and the node's library read (`SSLKEYLOGFILE`, `CHROME_LOG_FILE`, `GODEBUG` and others, cleared by `WeakensUs`); and the engine renaming a
+  downloaded shortcut to "download", which is refused (`ReachesOut`).
 - **How:** `integrations/desktop-client/app/src/client.cc`, `main.cc`, `bridge.cc`, `core/core.cc`; pinned in `app/cef.lock.json`
   (156.0.35, Chromium 156.0.8078.149).
 - **Upgrade:** **re-check** at every CEF build: `.github/workflows/desktop-client.yml` (unit tests and the window on GitHub's
-  Windows), then by hand phone sign-in, a print and a download. A new branch (160 next): read CEF's and Chrome's release notes.
+  Windows), then by hand phone sign-in, a print and a download. A new branch (160 next): read CEF's and Chrome's release notes. Look for new environment variables.
   **Silent:** a renamed feature or preference is ignored without an error (the log says `engine: setting refused` for a
   preference only); the checks for Keyboard Lock, the proxy and the refused permissions are the guard.
 - **Tests:** `integrations/desktop-client/app/tests/unit`, `app/tests/e2e/check.py`.
@@ -4530,6 +4532,8 @@ behaves today.
 
 ### WINCLIENT-4 Setup, updates and phone sign-in rely on Windows 11
 
+- **Also relied on** (25 December 2026): Windows' answer whether the session is locked (`WTSQuerySessionInformation`, session info level 1): only a clear "unlocked" shows a picture. **Re-check:** which file types Windows opens or reads
+  when their folder is only shown; a newly known one goes into `ReachesOut` (`app/src/core/core.cc`).
 - **What and why:** no administrator rights: `HKCU\...\Run` for the start with Windows, a per-user entry in the list of installed
   apps, the app id for notifications, DPAPI for the sealed keys, and
   Windows' own window for sign-in with a phone (Windows 11, 23H2 or newer).

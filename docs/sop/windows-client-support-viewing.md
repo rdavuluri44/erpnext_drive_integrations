@@ -40,7 +40,7 @@ addition:
 5. The person's window comes to the front and asks: "Support wants to see your screen", with your name. They press **Allow**.
    Allow can be pressed only after the question has been in front for one second, so a click meant for something else allows
    nothing; Decline works at once. No answer in 30 seconds counts as no.
-6. While you look, the person sees "Support (<name>) is seeing this window." with **End now**, above every window of ours.
+6. You get a picture only once the strip is on the person's screen. While you look, the person sees "Support (<name>) is seeing this window." with **End now**, above every window of ours.
    Another program's window can cover it. When they put the window away,
    you see nothing until it is back.
 7. Close the viewer when you are done. It also ends by itself: End now, sign-out, Quit, a no from the owner's list, after 60 minutes, or after 5 minutes
@@ -70,7 +70,9 @@ session matters for a complaint or an incident, copy the lines into the incident
 - **It ends by itself after a while:** the PC asks again every 20 seconds. Without an answer for 50 seconds the view ends. Look at the network.
 - **Nothing answers:** the program is not running, or the PC is off the private network (Devices shows it offline). Ask the
   person to open it.
-- **A black or empty picture:** the window is put away. Ask the person to open it.
+- **A black or empty picture:** the window is put away, or the PC is locked, or Windows did not say whether it is. Ask the person to open the window.
+- **It ends within 5 seconds of Allow** (record: `bar not shown`): the strip with "End now" was not on the person's screen, and without it nothing is shown. Ask the person to restart the program, then try again. Tell the operator
+  when it happens twice.
 - **Somebody asks to view and nobody called:** Decline. Tell the admin; treat it as an incident.
 
 ## Private companion
