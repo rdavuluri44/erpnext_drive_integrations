@@ -13,9 +13,17 @@ address (and nowhere else; a firewall rule also drops the port on every other in
    person sees a banner with "End now". The session ends when they press it, when the administrator disconnects, or
    after max_session_minutes.
 
+Who may ask at all (P198; owner, 25 December 2026; CONTRACT.md section 15, tcsupport): before the person is asked,
+a caller with any tag (`tag:admin` included) or without a sign-in name is refused, and the ERP is asked whether this
+person is on the owner's list "Who may view screens for support" (empty until the owner fills it). Only its yes lets
+the person be asked; anything else closes the connection and the person sees nothing. While the prompt is open and
+the view runs, the ERP is asked again every 20 seconds: a no ends the view at once, and so does a last yes that is 50
+seconds old.
+
 Every request and its answer is logged (who, which device, when, the answer): one line in the journal and one JSON
-line in support-log.jsonl on the stick's or desktop's TC_DATA partition (in memory on a network-booted PC).
-No password: the person is the lock, and the tag and the private network stay the outer gates.
+line in support-log.jsonl on the stick's or desktop's TC_DATA partition (in memory on a network-booted PC), also a
+refusal before the prompt and an end by the list. No password: the person is the lock, and the owner's list and the
+private network are the outer gates.
 """
 import json
 import os
@@ -26,6 +34,9 @@ import sys
 import threading
 import time
 import uuid
+
+sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient'))
+import tcsupport  # noqa: E402  P198: who may view, asked of the ERP (CONTRACT.md section 15)
 
 RUN = os.environ.get('THINCLIENT_RUN', '/run/thinclient')
 DATA = os.environ.get('THINCLIENT_DATA', '/run/thinclient-data')
@@ -60,7 +71,8 @@ def support_settings(path=None):
 
 
 def whois(peer_ip):
-    """The connecting node's name and user, from the private network ('' when it cannot be told)."""
+    """The connecting node's name, user (its sign-in name, `UserProfile.LoginName`) and tags, from the private network
+    (user '' and no tags when it cannot be told: such a caller names no person)."""
     try:
         done = subprocess.run(['tailscale', 'whois', '--json', peer_ip], capture_output=True, text=True, timeout=5)
         info = json.loads(done.stdout) if done.returncode == 0 else {}
@@ -69,7 +81,9 @@ def whois(peer_ip):
     node = (info.get('Node') or {})
     user = (info.get('UserProfile') or {})
     name = node.get('ComputedName') or (node.get('Name') or '').split('.')[0]
-    return {'node': name or peer_ip, 'user': user.get('LoginName') or '', 'address': peer_ip}
+    tags = node.get('Tags')
+    return {'node': name or peer_ip, 'user': user.get('LoginName') or '', 'address': peer_ip,
+            'tags': [str(t) for t in tags] if isinstance(tags, list) else []}
 
 
 def log_path():
@@ -81,9 +95,16 @@ def log_path():
     return os.path.join(DATA if mounted or DATA != '/run/thinclient-data' else RUN, 'support-log.jsonl')
 
 
+def shown(text):
+    """A caller's name for the journal line: printable ASCII as it is, everything else as an escape (a refused name may
+    carry a line break or an invisible character; the JSON line escapes them by itself)."""
+    return ''.join(ch if ' ' <= ch <= '~' else ch.encode('unicode_escape').decode('ascii') for ch in str(text))
+
+
 def record(entry, path=None):
     entry = dict(entry, time=time.strftime('%Y-%m-%dT%H:%M:%S%z'))
-    log(f"support request from {entry.get('node')} ({entry.get('user') or 'no user'}): {entry.get('answer')}")
+    log(f"support request from {shown(entry.get('node'))} ({shown(entry.get('user') or 'no user')}): "
+        f"{entry.get('answer')}")
     target = path or log_path()
     os.makedirs(os.path.dirname(target), exist_ok=True)
     with open(target, 'a', encoding='utf-8') as handle:
@@ -169,13 +190,17 @@ class Screen:
             self.answers.pop(rid, None)
 
 
-def join(a, b, stop, deadline):
-    """Copy bytes both ways until either side closes, stop is set, or the deadline passes."""
+def join(a, b, stop, deadline, over=None):
+    """Copy bytes both ways until either side closes, stop is set, the deadline passes, or over() names why the view
+    must end (P198: the owner's list, tcsupport.Watch.reason)."""
     sel = selectors.DefaultSelector()
     sel.register(a, selectors.EVENT_READ, b)
     sel.register(b, selectors.EVENT_READ, a)
     try:
         while not stop.is_set() and time.monotonic() < deadline:
+            why = over() if over else ''
+            if why:
+                return why
             for key, _ in sel.select(timeout=0.5):
                 try:
                     chunk = key.fileobj.recv(65536)
@@ -224,8 +249,11 @@ def connect_share(socket_path):
 
 class Gate:
     def __init__(self, screen, settings, device, whois_fn=whois, share_fn=start_share, record_fn=record,
-                 socket_path=None, connect_fn=connect_share, desk_fn=show_desk):
+                 socket_path=None, connect_fn=connect_share, desk_fn=show_desk, ask_fn=None,
+                 every=tcsupport.EVERY_SECONDS, grace=tcsupport.GRACE_SECONDS):
         self.screen, self.settings, self.device = screen, settings, device
+        self.ask = ask_fn or tcsupport.Asker()
+        self.every, self.grace = every, grace
         self.desk = desk_fn
         self.whois, self.share, self.record, self.connect = whois_fn, share_fn, record_fn, connect_fn
         self.busy = threading.Lock()
@@ -236,17 +264,34 @@ class Gate:
         if not self.busy.acquire(blocking=False):
             conn.close()
             return self.record({'node': peer_ip, 'user': '', 'device': self.device, 'answer': 'refused: busy'})
+        watch = None
         try:
             who = self.whois(peer_ip)
+            base = {'node': who['node'], 'user': who.get('user', ''), 'address': peer_ip, 'device': self.device}
+            # P198 (CONTRACT.md section 15): a caller that names no person, or one the ERP does not say yes for, is
+            # refused before the person at the thin client is asked; they see nothing.
+            refused = tcsupport.refusal(who)
+            if refused:
+                conn.close()
+                return self.record(dict(base, answer=refused))
+            watch = tcsupport.Watch(lambda: self.ask(who['user']), self.every, self.grace)
+            first, sent = watch.question()
+            if first != tcsupport.ALLOWED:
+                conn.close()
+                return self.record(dict(base, answer='refused: ' + tcsupport.ended_by(first), erp=first))
+            watch.start(sent)
             label = who['node'] + (f" ({who['user']})" if who.get('user') else '')
             if self.screen.present():
                 self.desk()
             answer = self.screen.ask(label, self.device, self.settings['consent_timeout_seconds'])
-            entry = self.record({'node': who['node'], 'user': who.get('user', ''), 'address': peer_ip,
-                                 'device': self.device, 'answer': answer})
+            entry = self.record(dict(base, answer=answer))
             if answer != 'accept':
                 conn.close()
                 return entry
+            why = watch.reason()   # the list changed, or the ERP fell silent, while the prompt was open
+            if why:
+                conn.close()
+                return self.record(dict(entry, answer='refused: ' + why, erp=watch.last))
             proc = self.share(self.socket_path)
             if proc is None:
                 conn.close()
@@ -257,7 +302,7 @@ class Gate:
                 self.screen.ended.clear()
                 self.screen.send({'type': 'active', 'who': label})
                 how = join(conn, local, self.screen.ended,
-                           time.monotonic() + self.settings['max_session_minutes'] * 60)
+                           time.monotonic() + self.settings['max_session_minutes'] * 60, watch.reason)
             except OSError:
                 how = 'the screen could not be shared'
             finally:
@@ -266,8 +311,13 @@ class Gate:
                 conn.close()
                 proc.terminate()
                 self.screen.send({'type': 'ended'})
-            return self.record(dict(entry, answer=f'session over ({how})'))
+            over = dict(entry, answer=f'session over ({how})')
+            if how in (tcsupport.NOT_LISTED, tcsupport.NO_ANSWER):
+                over['erp'] = watch.last
+            return self.record(over)
         finally:
+            if watch is not None:
+                watch.stop()
             self.busy.release()
 
 
