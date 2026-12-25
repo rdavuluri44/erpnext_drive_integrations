@@ -67,6 +67,11 @@ LINK_EVENTS = {
     # P198 (owner, 25 December 2026): opened in the running Desk without a reload; a refused window closed
     'desk-link-opened-in-the-desk': 'an address of the Desk opened in a new window was opened in the running Desk, '
                                     'without a reload',
+    # P198, CONTRACT section 10: a link to another of our sites shown in the Desk, or shown by no app (closed)
+    'site-link-opened-in-the-desk': 'a link to another of our sites opened in a new window was opened in the running '
+                                    'Desk',
+    'site-link-not-shown-closed': 'a link to another of our sites opened in a new window is shown by no app of this '
+                                  'person; the window was closed',
     'blocked-window-closed': 'a window the Desk opened went to a page the thin client may not open and was closed',
     'blocked-window-closed-desk-told': 'a window the Desk opened went to a page the thin client may not open and was '
                                        'closed; the Desk said so',

@@ -9,6 +9,10 @@
 //   {source: 'thinclient', type: 'open-link', path: '/desk/...'}  only when the Desk's can has "open-link"; the Desk
 //       answers {source: 'desk', type: 'open-link', ok: true|false}. ok:false, no answer within OPEN_LINK_MS, or no
 //       "open-link" in can: the background loads the address the old way (a reload of the Desk);
+//   {source: 'thinclient', type: 'open-link', site: 'https://files.example.com', path: '/f/123'}  the same for a link
+//       to another of our own sites (CONTRACT section 10): site is its exact origin. Here an answered ok:false means no
+//       app of this person shows it, and the background closes the window; no answer or no "open-link": it stays.
+// The background gets {ok, answered}: answered is true only when the Desk itself answered.
 //   {source: 'thinclient', type: 'blocked'}  (no address) only when the Desk's can has "blocked"; the Desk shows
 //       "That page is not allowed on this thin client." (owner, 25 December 2026).
 // A message counts only when it comes from this window (event.source) and from the Desk's origin (event.origin).
@@ -26,7 +30,7 @@
       can = d.can.filter((x) => typeof x === 'string').slice(0, 50);
     } else if (d.type === 'open-link' && typeof d.ok === 'boolean') {
       const answer = waiting.shift();
-      if (answer) answer(d.ok);
+      if (answer) answer(d.ok, true);
     }
   });
 
@@ -39,20 +43,23 @@
   chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     if (!msg || sender.id !== chrome.runtime.id || typeof msg.origin !== 'string' || msg.origin !== location.origin) return false;
     if (msg.type === 'desk-open-link') {
-      if (!can || !can.includes('open-link') || typeof msg.path !== 'string' || !msg.path.startsWith('/')) {
-        reply({ok: false});
+      const siteOk = msg.site === undefined ||
+        (typeof msg.site === 'string' && /^https:\/\/[a-z0-9.-]{1,253}(:[0-9]{1,5})?$/.test(msg.site));
+      if (!can || !can.includes('open-link') || !siteOk || typeof msg.path !== 'string' || !msg.path.startsWith('/') ||
+          msg.path.startsWith('//')) {
+        reply({ok: false, answered: false});
         return false;
       }
       let timer = null;
-      const answer = (ok) => {
+      const answer = (ok, answered) => {
         clearTimeout(timer);
         const i = waiting.indexOf(answer);
         if (i >= 0) waiting.splice(i, 1);
-        reply({ok});
+        reply({ok, answered});
       };
-      timer = setTimeout(() => answer(false), OPEN_LINK_MS);
+      timer = setTimeout(() => answer(false, false), OPEN_LINK_MS);
       waiting.push(answer);
-      post({type: 'open-link', path: msg.path});
+      post(msg.site === undefined ? {type: 'open-link', path: msg.path} : {type: 'open-link', site: msg.site, path: msg.path});
       return true;   // the answer comes later
     }
     if (msg.type === 'desk-blocked') {

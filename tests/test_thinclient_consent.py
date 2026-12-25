@@ -556,13 +556,26 @@ class DeskWindowScripts(unittest.TestCase):
         out = self.run_link([self.HELLO, self.ask('desk-open-link', path=path),
                              {'page': {'source': 'desk', 'type': 'open-link', 'ok': True}}])
         self.assertEqual(out['posted'][1:], [[{'source': 'thinclient', 'type': 'open-link', 'path': path}, self.ORIGIN]])
-        self.assertEqual(out['replies'], [{'ok': True}])
+        self.assertEqual(out['replies'], [{'ok': True, 'answered': True}])
         out = self.run_link([self.HELLO, self.ask('desk-open-link', path=path),
                              {'page': {'source': 'desk', 'type': 'open-link', 'ok': False}}])
-        self.assertEqual(out['replies'], [{'ok': False}])
+        self.assertEqual(out['replies'], [{'ok': False, 'answered': True}])
         # no answer within the wait: not opened (the background loads it the old way)
         out = self.run_link([self.HELLO, dict(self.ask('desk-open-link', path=path), wait=2300)])
-        self.assertEqual(out['replies'], [{'ok': False}])
+        self.assertEqual(out['replies'], [{'ok': False, 'answered': False}])
+
+    def test_open_link_to_another_of_our_sites_passes_site_on(self):
+        # CONTRACT section 10
+        out = self.run_link([self.HELLO, self.ask('desk-open-link', site='https://files.example.com', path='/f/123'),
+                             {'page': {'source': 'desk', 'type': 'open-link', 'ok': False}}])
+        self.assertEqual(out['posted'][1:], [[{'source': 'thinclient', 'type': 'open-link', 'site': 'https://files.example.com',
+                                               'path': '/f/123'}, self.ORIGIN]])
+        self.assertEqual(out['replies'], [{'ok': False, 'answered': True}])
+        for site, path in (('https://files.example.com/x', '/f'), ('http://files.example.com', '/f'),
+                           ('https://files.example.com', '//evil.example/f'), (7, '/f')):
+            with self.subTest(site=site, path=path):
+                out = self.run_link([self.HELLO, self.ask('desk-open-link', site=site, path=path)])
+                self.assertEqual((out['posted'][1:], out['replies']), ([], [{'ok': False, 'answered': False}]))
 
     def test_without_open_link_in_can_nothing_is_posted(self):
         for hello in ([], [{'page': {'source': 'desk', 'type': 'hello', 'can': ['blocked']}}],
@@ -571,7 +584,7 @@ class DeskWindowScripts(unittest.TestCase):
             with self.subTest(hello=hello):
                 out = self.run_link(hello + [self.ask('desk-open-link', path='/desk/x')])
                 self.assertEqual(out['posted'][1:], [])
-                self.assertEqual(out['replies'], [{'ok': False}])
+                self.assertEqual(out['replies'], [{'ok': False, 'answered': False}])
 
     def test_blocked_only_when_the_desk_announced_it_and_without_an_address(self):
         out = self.run_link([self.HELLO, self.ask('desk-blocked')])

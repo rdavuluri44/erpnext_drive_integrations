@@ -375,11 +375,14 @@ const chrome = {
            const fail = () => { chrome.runtime.lastError = {message: 'no receiver'}; cb && cb(); chrome.runtime.lastError = undefined; };
            if (c.page === 'none') return setImmediate(fail);
            if (c.page === 'silent') return;
-           if (m.type === 'desk-open-link') return setImmediate(() => cb({ok: c.page === 'ok'}));
+           if (c.page === 'nocan') return setImmediate(() => cb({ok: false, answered: false}));
+           if (m.type === 'desk-open-link') return setImmediate(() => cb({ok: c.page === 'ok', answered: true}));
            if (m.type === 'desk-blocked') return setImmediate(() => cb({told: c.page === 'ok'}));
          },
          update: (id, o, cb) => { updates.push([id, o.url]); cb && cb(); },
          remove: (id, cb) => { removedTabs.push(id); for (const w of W.values()) w.tabs = w.tabs.filter((t) => t.id !== id); cb && cb(); },
+         get: (id, cb) => setImmediate(() => { const t = [...W.values()].flatMap((w) => w.tabs).find((x) => x.id === id);
+           if (!t) chrome.runtime.lastError = {message: 'no tab'}; cb(t || null); chrome.runtime.lastError = undefined; }),
          goBack: (id, cb) => { if (history.has(id)) { back.push(id); cb && cb(); return; }
            chrome.runtime.lastError = {message: 'no history'}; cb && cb(); chrome.runtime.lastError = undefined; }},
   webNavigation: {onErrorOccurred: ev(), onCommitted: ev()}, webRequest: {onCompleted: ev()},
@@ -388,7 +391,9 @@ const chrome = {
 };
 let clock = 0;
 const FakeDate = {now: () => clock};
-const sandbox = {chrome, fetch: () => Promise.resolve({json: () => ({desk: 'https://desk.example.com/place_holder?thinclient=1'})}),
+const deskJson = {desk: 'https://desk.example.com/place_holder?thinclient=1'};
+if (c.own) deskJson.own_hosts = c.own;
+const sandbox = {chrome, fetch: () => Promise.resolve({json: () => deskJson}),
                  setTimeout: (f, ms) => setTimeout(f, Math.min(ms || 0, 20)), setInterval: () => 0, Map, Set,
                  Date: FakeDate, URL, URLSearchParams, console};
 vm.runInNewContext(fs.readFileSync(script, 'utf-8'), sandbox);
@@ -404,6 +409,8 @@ for (const w of c.windows) W.set(w.id, w);
                                                 (r) => isDesk.push(r === undefined ? 'none' : r));
     if (s.open) { W.set(s.open.win.id, s.open.win); chrome.windows.onCreated.fire({id: s.open.win.id, type: s.open.win.type});
                   chrome.tabs.onCreated.fire(s.open.win.tabs[0]); }
+    if (s.go) { const t = [...W.values()].flatMap((w) => w.tabs).find((x) => x.id === s.go.tabId);
+                t.url = s.go.url; t.pendingUrl = s.go.url; chrome.tabs.onUpdated.fire(t.id, {url: s.go.url}, t); }
     await settle();
   }
   console.log(JSON.stringify({updates, removedWins, removedTabs, back, asked, isDesk,
@@ -428,12 +435,12 @@ class DeskOneWindow(unittest.TestCase):
     can; a window the Desk opened that meets a page the thin client may not open closes (or goes back), and the Desk is
     told; the Desk's own window and the print view are never closed."""
 
-    def run_case(self, steps, page='ok', windows=None, history=()):
+    def run_case(self, steps, page='ok', windows=None, history=(), own=None):
         script = RFS / 'usr/share/thinclient/consent-extension/background.js'
         with tempfile.TemporaryDirectory() as d:
             harness = Path(d) / 'harness.js'
             harness.write_text(DESK_HARNESS, encoding='utf-8')
-            case = {'steps': steps, 'page': page, 'windows': windows or [DESK], 'history': list(history)}
+            case = {'steps': steps, 'page': page, 'windows': windows or [DESK], 'history': list(history), 'own': own}
             done = subprocess.run(['node', str(harness), str(script), json.dumps(case)], capture_output=True, text=True,
                                   timeout=60)
         self.assertEqual(done.returncode, 0, done.stderr[:800])
@@ -475,6 +482,49 @@ class DeskOneWindow(unittest.TestCase):
                 self.assertEqual(out['updates'], [[10, 'https://desk.example.com/place_holder?thinclient=1'
                                                        '#drive:/files/a']])
                 self.assertEqual(out['removedWins'], [3])
+
+    OWN = ['desk.example.com', 'example.com', 'files.example.org', 'meet.example.net']
+
+    def test_a_link_to_another_of_our_sites_opens_in_the_running_desk(self):
+        # CONTRACT section 10: Mail to a Drive file, Chat to the Drive
+        out = self.run_case([{'open': {'win': extra(3, 30, 'https://drive.example.com/f/123?x=1#y')}}], own=self.OWN)
+        self.assertEqual(out['asked'], [[10, 0, {'origin': ORIGIN, 'type': 'desk-open-link',
+                                                 'site': 'https://drive.example.com', 'path': '/f/123?x=1#y'}]])
+        self.assertEqual((out['updates'], out['removedWins'], out['logs']), ([], [3], ['site-link-opened-in-the-desk']))
+        # a port only when the address has one; an exact host from the list, or under one
+        out = self.run_case([{'open': {'win': extra(3, 30, 'https://files.example.org:8443/s/a')}}], own=self.OWN)
+        self.assertEqual(out['asked'][0][2]['site'], 'https://files.example.org:8443')
+
+    def test_no_app_shows_it_the_window_closes_without_a_reload(self):
+        out = self.run_case([{'open': {'win': extra(3, 30, 'https://drive.example.com/f/1')}}], page='refuse', own=self.OWN)
+        self.assertEqual((out['updates'], out['removedWins'], out['logs']), ([], [3], ['site-link-not-shown-closed']))
+
+    def test_no_answer_or_no_open_link_the_window_stays_as_today(self):
+        for page in ('silent', 'none', 'nocan'):
+            with self.subTest(page=page):
+                out = self.run_case([{'open': {'win': extra(3, 30, 'https://drive.example.com/f/1')}},
+                                     {'go': {'tabId': 30, 'url': 'https://drive.example.com/f/2'}}], page=page, own=self.OWN)
+                self.assertEqual((out['updates'], out['removedWins'], out['removedTabs']), ([], [], []))
+                self.assertEqual(len(out['asked']), 1)          # asked once per window, not at every page
+        # left alone, then the site sends the window on to an address of the Desk: it still moves into the Desk
+        out = self.run_case([{'open': {'win': extra(3, 30, 'https://drive.example.com/f/1')}},
+                             {'go': {'tabId': 30, 'url': 'https://desk.example.com/place_holder#drive:/f/1'}}],
+                            page='none', own=self.OWN)
+        self.assertEqual(out['updates'], [[10, 'https://desk.example.com/place_holder?thinclient=1#drive:/f/1']])
+        self.assertEqual(out['removedWins'], [3])
+
+    def test_not_our_sites_and_older_images_are_left_alone(self):
+        for url in ('https://outside.example/x', 'http://drive.example.com/f/1', 'https://example.com.evil.example/f',
+                    'https://user:pw@drive.example.com/f', 'https://notexample.com/f'):
+            with self.subTest(url=url):
+                out = self.run_case([{'open': {'win': extra(3, 30, url)}}], own=self.OWN)
+                self.assertEqual((out['asked'], out['removedWins']), ([], []))
+        # a desk.json from before (no own_hosts): as before
+        out = self.run_case([{'open': {'win': extra(3, 30, 'https://drive.example.com/f/1')}}])
+        self.assertEqual((out['asked'], out['removedWins']), ([], []))
+        # pop-ups (print view, sign-in) keep their windows
+        out = self.run_case([{'open': {'win': extra(3, 30, 'https://drive.example.com/f/1', kind='popup')}}], own=self.OWN)
+        self.assertEqual((out['asked'], out['removedWins']), ([], []))
 
     def test_other_addresses_of_the_desks_site_are_not_sent(self):
         out = self.run_case([{'open': {'win': extra(3, 30, 'https://desk.example.com/printview?doc=1')}}])
@@ -553,6 +603,8 @@ class DeskOneWindow(unittest.TestCase):
                          'link: an address of the Desk opened in a new window was opened in the running Desk, '
                          'without a reload (desk.example.com)')
         self.assertTrue(consent_host.link_line({'event': 'blocked-window-closed'}).startswith('link: a window the Desk'))
+        self.assertTrue(consent_host.link_line({'event': 'site-link-opened-in-the-desk'}).endswith('in the running Desk'))
+        self.assertTrue(consent_host.link_line({'event': 'site-link-not-shown-closed'}).endswith('window was closed'))
         self.assertTrue(consent_host.link_line({'event': 'blocked-window-closed-desk-told'}).endswith('the Desk said so'))
 
 

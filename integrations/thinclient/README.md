@@ -808,7 +808,10 @@ SMB share or the office network.
     reload") a page of the business system, and a link to the Desk's own address (with its query and fragment),
     goes to a Desk that announced `"open-link"` as a message
     (`desk-link.js`) and opens there without a reload; the reload through the deep link stays as the fallback (the
-    Desk answers `ok: false`, does not answer within 2 seconds, or does not announce it);
+    Desk answers `ok: false`, does not answer within 2 seconds, or does not announce it); a link in an ordinary new window to
+    another of our own sites (`desk.json` `own_hosts`: the Desk's host and `allowed_hosts`, each with subdomains, and
+    `media.hosts`; CONTRACT section 10) goes as `open-link` with `site` (its exact origin); an answered `ok: false`
+    closes the window without a reload, no answer leaves it as before;
   - **a page the thin client may not open** (P198; replaces sending every refused tab to the Desk's address): a
     refusal (`net::ERR_BLOCKED_BY_ADMINISTRATOR`) of the top frame of a window or tab the Desk opened closes it when
     it never showed an allowed page (`webNavigation.onCommitted` in the top frame), and otherwise goes back (three

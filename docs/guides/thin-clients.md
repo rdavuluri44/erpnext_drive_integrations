@@ -1338,6 +1338,15 @@ Drive's "Use in the web browser") has its own guide; this part is what the thin 
   `"open-link"` in `can` (a Desk from before): the old way, a reload through the deep link. The extra window closes
   as before. A link to the Desk's own address goes the same way, with its query and fragment (the Desk's team, 25
   December 2026): the Desk only comes to the front and opens what the address names; an older Desk keeps the reload.
+  **Links to our other sites** (CONTRACT section 10, the Desk's team, 25 December 2026; for example Mail to a Drive
+  file, Chat to the Drive): an https address whose host is one of our own (`own_hosts` in the extension's
+  `desk.json`, from `tcsettings.own_hosts`: the Desk's host and `allowed_hosts` without "*.", each with its
+  subdomains, as in the Desk window's allow list, then `media.hosts`) is sent as `{source: "thinclient", type:
+  "open-link", site: "https://files.example.com", path: "/f/123"}` (`site` the exact origin, a port only when the
+  address has one; `path` with its query and fragment). `ok: true`: the window closes. An answered `ok: false` means
+  no app of this person shows it: the window closes and the Desk is not reloaded (the Desk will say so once its text
+  is agreed). No answer within 2 seconds, or no `"open-link"`: the window stays, as before, and is not asked again.
+  Pop-ups (print view, sign-in) are never sent.
 - **Reload keys do nothing in the Desk window** (P198, the keys of 25 December 2026): F5, Ctrl+R, Ctrl+F5 and
   Ctrl+Shift+R (and F5 with any other modifier, which reloads too) are cancelled in every frame of every page of the
   kiosk browser, frames without an address of their own included. The Web window keeps them (other sites).

@@ -199,9 +199,14 @@ setInterval(askUpdate, 30000);   // P258
 // such tab was sent to the Desk's address, which made a second Desk in the extra window.
 let desk = '';
 let deskOrigin = '';   // P219: the only page that gets the Web app's token
+// P198 (CONTRACT section 10): the hosts of our own sites (tcsettings.own_hosts: the Desk's host, allowed_hosts, each
+// with its subdomains, and media.hosts); a link to one of them opens in the running Desk. An older desk.json has none.
+let ownHosts = [];
 const deskReady = fetch(chrome.runtime.getURL('desk.json')).then((r) => r.json()).then((d) => {
   desk = (d && d.desk) || '';
   try { deskOrigin = desk ? new URL(desk).origin : ''; } catch (e) { deskOrigin = ''; }
+  ownHosts = (d && Array.isArray(d.own_hosts) ? d.own_hosts : [])
+    .filter((h) => typeof h === 'string' && /^[a-z0-9.-]{1,253}$/.test(h) && h.includes('.')).slice(0, 60);
 }).catch(() => {});
 const BLOCKED = 'net::ERR_BLOCKED_BY_ADMINISTRATOR';
 const backs = new Map();
@@ -223,7 +228,7 @@ chrome.webNavigation.onCommitted.addListener((e) => {
   shown.add(e.tabId);
   if (shown.size > 500) shown.delete(shown.values().next().value);
 });
-chrome.tabs.onRemoved.addListener((tabId) => { shown.delete(tabId); backs.delete(tabId); });
+chrome.tabs.onRemoved.addListener((tabId) => { shown.delete(tabId); backs.delete(tabId); leftAlone.delete(tabId); });
 
 // The Desk's own window: the kiosk's first (its lowest id) ordinary or app window. Pop-ups (print view, sign-in) and
 // later windows are windows the Desk opened.
@@ -380,7 +385,23 @@ function linkPath(url) {
   let path = u.pathname + u.search;
   if (u.pathname === d.pathname || u.pathname === '/' || u.pathname === '/place_holder') path += u.hash;
   else if (!/^\/(desk\/|insights(?=[\/?]|$))/.test(path)) return '';
-  return !/[\s\\]/.test(path) && path.length <= 2000 ? path : '';
+  return goodPath(path) ? path : '';
+}
+function goodPath(path) { return path.startsWith('/') && !path.startsWith('//') && !/[\s\\]/.test(path) && path.length <= 2000; }
+
+// P198 (CONTRACT section 10, the Desk's team, 25 December 2026): a link to another of our own sites (Mail to a Drive
+// file, Chat to the Drive) opens in the running Desk too: {site, path} for an https address whose host is one of
+// ownHosts or under one (an address exactly), or null. site is the exact origin (a port only when the address has one).
+function ownSite(url) {
+  if (!deskOrigin || !url || !ownHosts.length) return null;
+  let u;
+  try { u = new URL(url); } catch (e) { return null; }
+  if (u.protocol !== 'https:' || u.origin === deskOrigin || u.username || u.password) return null;
+  const h = u.hostname.toLowerCase();
+  const ip = /^[0-9.]+$/.test(h);
+  if (!ownHosts.some((d) => h === d || (!ip && h.endsWith('.' + d)))) return null;
+  const path = u.pathname + u.search + u.hash;
+  return goodPath(path) ? {site: u.origin, path} : null;
 }
 
 // P198: the Web window's way to tell the Desk that a page was not allowed. The Web extension hands this path of the
@@ -390,10 +411,12 @@ const BLOCKED_PATH = '/.thinclient/blocked';
 function blockedMark(url) { return !!deskOrigin && url === deskOrigin + BLOCKED_PATH; }
 
 const moving = new Set();
+const leftAlone = new Set();   // P198: tabs on another of our sites the Desk did not answer for: their window stays
 function toDesk(tab, url) {
   if (blockedMark(url)) { handedBlocked(tab); return; }
   const target = deskTarget(url);
-  if (!target || moving.has(tab.id)) return;
+  const other = target ? null : ownSite(url);
+  if ((!target && !other) || moving.has(tab.id) || (other && leftAlone.has(tab.id))) return;
   chrome.windows.getAll({populate: true}, (all) => {
     if (chrome.runtime.lastError || !all) return;
     // The Desk's own window: the kiosk's first (its lowest id), which shows the Desk.
@@ -414,6 +437,23 @@ function toDesk(tab, url) {
       void chrome.runtime.lastError;
       done('desk-link-moved-into-the-desk');
     });
+    if (other) {
+      // ok: shown in the Desk; an answered ok:false: no app of this person shows it, so the window closes and the
+      // Desk is not reloaded; no answer within the wait, or no "open-link": as before, the window stays.
+      askDesk(deskTab.id, {type: 'desk-open-link', site: other.site, path: other.path}, (answer) => {
+        if (answer && answer.ok === true) { done('site-link-opened-in-the-desk'); return; }
+        if (answer && answer.answered === true) { done('site-link-not-shown-closed'); return; }
+        leftAlone.add(tab.id);
+        moving.delete(tab.id);
+        // meanwhile the window may have gone on to an address of the Desk (a site's own redirect): that still moves
+        chrome.tabs.get(tab.id, (now) => {
+          if (chrome.runtime.lastError || !now) return;
+          const at = now.pendingUrl || now.url;
+          if (deskTarget(at)) toDesk(now, at);
+        });
+      });
+      return;
+    }
     const path = linkPath(url);
     if (!path) { reload(); return; }
     // The Desk opens it in place when it announced "open-link" and answers ok; otherwise the old way (a reload).
