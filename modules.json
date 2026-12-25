@@ -94,6 +94,27 @@
       ]
     },
     {
+      "id": "desktop-updates",
+      "title": "Updates approved on a phone",
+      "summary": "An administrator approves each update of the Windows client and the thin client on their key phone; the computers check the approval by themselves, so no signing key lies on a server (P198; the thin client is switched off).",
+      "readme": "erpnext_drive_integrations/desktop_updates/README.md",
+      "paths": [
+        "erpnext_drive_integrations/desktop_updates/**",
+        "erpnext_drive_integrations/cloud_integrations/doctype/desktop_release/**",
+        "erpnext_drive_integrations/cloud_integrations/doctype/desktop_update_list/**",
+        "tests/test_desktop_updates*.py",
+        "tests/desktop_update_vectors.py"
+      ],
+      "depends_on": [
+        "custom-hr"
+      ],
+      "tests": [
+        "tests/test_desktop_updates.py",
+        "tests/test_desktop_updates_service.py"
+      ],
+      "upstream": []
+    },
+    {
       "id": "desktop-client",
       "title": "Desktop client (Windows)",
       "summary": "A Windows 11 app that opens the workspace in its own full-screen browser window and joins the private network with a node of its own, without administrator rights: the window on CEF, the network node with LocalSend and support viewing, and the setup and signed updates (P198; the first version is built, nothing released).",
@@ -708,6 +729,10 @@
         "tests/test_mail_waits_for_signin.py",
         "tests/test_webmail_back_to_desk.py",
         "tests/test_desk_app_access.py"
+      ],
+      "exclude": [
+        "erpnext_drive_integrations/cloud_integrations/doctype/desktop_release/**",
+        "erpnext_drive_integrations/cloud_integrations/doctype/desktop_update_list/**"
       ],
       "depends_on": [
         "authentik-identity",
