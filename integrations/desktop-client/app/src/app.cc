@@ -399,7 +399,11 @@ void App::Browse(View& view, const std::string& address) {
   extra->SetString("origin", view.role == View::kDesk ? config_.DeskOrigin() : kPagesOrigin);
   extra->SetString("version", "v" + version_);
   if (view.role == View::kDesk) {
-    extra->SetString("desk", config_.DeskOrigin());
+    extra->SetString("desk", config_.desk);
+    extra->SetString("sign_in", config_.sign_in_site);
+    auto sites = CefListValue::Create();
+    for (size_t i = 0; i < config_.sites.size(); i++) sites->SetString(i, config_.sites[i]);
+    extra->SetList("sites", sites);
     if (!config_.chat_site.empty()) extra->SetString("chat", config_.chat_site);
   }
   if (!CefBrowserHost::CreateBrowser(info, NewClient(shared), address, settings, extra, nullptr)) Log("engine: a page area was not made");
@@ -766,19 +770,17 @@ void App::NewWindow(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, co
 
 // Not the steps of a sign-in, and not a frame inside an app, which may lead from one of our sites to another by itself.
 bool App::LinkTaken(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, const std::string& address, const std::string& source) {
-  if (!DeskRuns() || Leaving() || address.starts_with("about:") || address.starts_with("blob:") || Decide(config_, {address, !frame->IsMain(), true, false}) != Go::kLoad ||
-      LeavesDesk(config_, address))
-    return false;
+  if (!DeskRuns() || Leaving()) return false;
   if (!frame->IsMain()) {
     auto parent = frame->GetParent();
-    auto from = ParseAddress(frame->GetURL().ToString()), to = ParseAddress(address);
-    if (!parent || !parent->IsMain() || !from || !to || from->Origin() == to->Origin() || LeavesDesk(config_, frame->GetURL().ToString())) return false;
-    auto link = LinkOf(config_, address);
-    if (!link || link->path.empty()) return false;
+    if (!parent || !parent->IsMain() || !TakenLink(config_, address, frame->GetURL().ToString())) return false;
+  } else if (!TakenLink(config_, address, std::nullopt)) {
+    return false;
   } else if (auto link = LinkOf(config_, address); link && link->path.empty()) {
-    // The Desk itself: a link of an app's leads nowhere. When the Desk loads itself again the engine names where it once came
-    // from: nowhere, or the sign-in.
-    if (source.empty() || Decide(config_, {source}) != Go::kLoad || LeavesDesk(config_, source)) return false;
+    // The Desk itself: a link of an app's leads nowhere. When the Desk loads itself again the engine names the Desk itself,
+    // or where it once came from: nowhere, or the sign-in.
+    auto self = LinkOf(config_, source);
+    if (source.empty() || Decide(config_, {source}) != Go::kLoad || LeavesDesk(config_, source) || (self && self->site.empty() && self->path.empty())) return false;
   }
   NewWindow(browser, frame, address, true);
   return true;

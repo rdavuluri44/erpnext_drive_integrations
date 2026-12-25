@@ -88,6 +88,14 @@ static void Links() {
   for (auto s : {"/login", "/login/x", "/logout", "/api/method/x", "/?cmd=web_logout"}) CHECK(LeavesDesk(c, erp + s));
   for (auto s : {"/place", "/desk/x", "/loginx", "/files/a.pdf", "/printview"}) CHECK(!LeavesDesk(c, erp + s));
   CHECK(LeavesDesk(c, "https://sso.example.com/x") && !LeavesDesk(c, "https://files.example.com/login") && !LeavesDesk(c, "about:blank"));
+  // A link over the Desk is taken, one that leads an app's frame to another of our sites too; not the steps of a sign-in.
+  const std::string files = "https://files.example.com";
+  for (auto s : {"/desk/x", "/place", "/me", "/files/a.pdf"}) CHECK(TakenLink(c, erp + s, std::nullopt));
+  CHECK(TakenLink(c, files + "/f/1", std::nullopt) && TakenLink(c, erp + "/desk/x", files + "/f") && TakenLink(c, files + "/f/1", erp + "/desk/x"));
+  for (auto s : {"/login", "/api/method/x"}) CHECK(!TakenLink(c, erp + s, std::nullopt) && !TakenLink(c, erp + s, files + "/f"));
+  for (auto s : {"https://sso.example.com/x", "https://other.example.com/x", "about:blank", "blob:https://erp.example.com/1", "javascript:alert(1)", ""}) CHECK(!TakenLink(c, s, std::nullopt) && !TakenLink(c, s, files + "/f"));
+  CHECK(!TakenLink(c, files + "/f/2", files + "/f/1") && !TakenLink(c, erp + "/desk/y", erp + "/desk/x") && !TakenLink(c, erp + "/me", files + "/f") && !TakenLink(c, erp + "/place", files + "/f"));
+  CHECK(!TakenLink(c, erp + "/desk/x", "https://sso.example.com/x") && !TakenLink(c, erp + "/desk/x", "about:blank"));
   CHECK(IsFile("application/pdf", "") && IsFile("text/html; charset=utf-8", "Attachment; filename=x") && IsFile("text/csv", "inline"));
   CHECK(!IsFile("text/html", "") && !IsFile("Text/HTML; charset=utf-8", "inline; filename=x") && !IsFile("", "") && !IsFile("application/xhtml+xml", ""));
 }

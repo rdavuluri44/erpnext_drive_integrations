@@ -287,6 +287,15 @@ bool LeavesDesk(const Config& config, std::string_view address) {
   return a->path == "/login" || a->path.starts_with("/login/") || a->path == "/logout" || a->path.starts_with("/api/") || address.find("cmd=web_logout") != address.npos;
 }
 
+bool TakenLink(const Config& config, const std::string& address, std::optional<std::string> from) {
+  if (address.starts_with("about:") || address.starts_with("blob:") || Decide(config, {address, from.has_value(), true, false}) != Go::kLoad || LeavesDesk(config, address)) return false;
+  if (!from) return true;
+  auto here = ParseAddress(*from), to = ParseAddress(address);
+  if (!here || !to || here->Origin() == to->Origin() || LeavesDesk(config, *from)) return false;
+  auto link = LinkOf(config, address);
+  return link && !link->path.empty();
+}
+
 bool IsFile(std::string_view type, std::string_view disposition) {
   if (Lower(disposition.substr(0, 10)) == "attachment") return true;
   auto t = Lower(type.substr(0, type.find(';')));

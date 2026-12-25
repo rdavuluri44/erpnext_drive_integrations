@@ -101,7 +101,8 @@ password, a key, a person or a page's text.
   | another website | the person's own browser, only by their own click |
   | none (`window.open()`) | refused, but see below |
 
-  The Desk's page is never loaded again for a link, so unsaved work stays. Left alone: the steps of signing in and out
+  The Desk's page is never loaded again for a link, so unsaved work stays.
+  A click on such a link is handed over by `kLinkScript` in `src/bridge.cc`, as the engine asks about unsaved work before it tells the app of a link. Left alone: the steps of signing in and out
   (`LeavesDesk`), forms, a reload the Desk asks for itself. While nobody is signed in a new window's address loads in the window.
 - **Printing from "a new window"** (`kWindowScript` in `src/bridge.cc`). The business system writes a report into an empty new
   window, or opens `/printview`. In frames of the Desk's own origin that window is a frame nobody sees, and the engine's print

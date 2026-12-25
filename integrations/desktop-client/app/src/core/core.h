@@ -70,6 +70,9 @@ struct Link { std::string site, path; };
 std::optional<Link> LinkOf(const Config& config, std::string_view address);
 // The steps of signing in and out: only these take the place of the running Desk.
 bool LeavesDesk(const Config& config, std::string_view address);
+// A link that a person clicks and that opens in the running Desk instead. `from`: the address of the app's frame it would
+// lead away, nothing when it would take the Desk's own place.
+bool TakenLink(const Config& config, const std::string& address, std::optional<std::string> from);
 // What came for a page's new window is kept as a file, or is a page and has no place.
 bool IsFile(std::string_view type, std::string_view disposition);
 

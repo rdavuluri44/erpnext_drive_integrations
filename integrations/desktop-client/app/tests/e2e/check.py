@@ -299,14 +299,27 @@ def one_window(wc):
     page, room = {"path": "/desk/task/1?a=1#b"}, {"site": "https://chat.example.com", "path": "/room/1"}
     ours, chat = "https://desk.example.com/desk/task/1?a=1#b", "https://chat.example.com/room/1"
     for who in ("desk", "frame"):
-        for name, got, want in (("a link to a new window", link(who, ours, "_blank"), page), ("a link over the whole window", link(who, ours, "_top"), page),
-                                ("a link without a target", link(who, ours, ""), page), ("Ctrl and a click", link(who, ours, "", key="ctrl"), page),
-                                ("Shift and a click", link(who, ours, "", key="shift"), page), ("the middle button", link(who, ours, "", button=32), page),
-                                ("another site of ours", link(who, chat, "_blank"), room), ("another site of ours, over the whole window", link(who, chat, "_top"), room),
-                                ("a script's new window", go(who, f"e.preventDefault(); window.open('{ours}', 'x', 'width=500,height=300')"), page),
-                                ("an old address", link(who, "https://desk.example.com/app/task/1", "_blank"), {"path": "/desk/task/1"}),
-                                ("the Desk with a place in it", link(who, "https://desk.example.com/app#open:/desk/task/1", "_blank"), {"path": "/desk/task/1"})):
-            check(f"{who}: {name} opens in the running Desk, and the work stays", got == [want] and safe(), (got, loads() == before, [win.class_of(h) for h in win.windows(wc.process.pid)]))
+        for name, do, want in (("a link to a new window", lambda: link(who, ours, "_blank"), page), ("a link over the whole window", lambda: link(who, ours, "_top"), page),
+                                ("a link without a target", lambda: link(who, ours, ""), page), ("Ctrl and a click", lambda: link(who, ours, "", key="ctrl"), page),
+                                ("Shift and a click", lambda: link(who, ours, "", key="shift"), page), ("the middle button", lambda: link(who, ours, "", button=32), page),
+                                ("another site of ours", lambda: link(who, chat, "_blank"), room), ("another site of ours, over the whole window", lambda: link(who, chat, "_top"), room),
+                                ("a script's new window", lambda: go(who, f"e.preventDefault(); window.open('{ours}', 'x', 'width=500,height=300')"), page),
+                                ("an old address", lambda: link(who, "https://desk.example.com/app/task/1", "_blank"), {"path": "/desk/task/1"}),
+                                ("the Desk with a place in it", lambda: link(who, "https://desk.example.com/app#open:/desk/task/1", "_blank"), {"path": "/desk/task/1"})):
+            got = do()
+            if not check(f"{who}: {name} opens in the running Desk, and the work stays", got == [want] and safe(), (got, loads() == before, [win.class_of(h) for h in win.windows(wc.process.pid)])):
+                picture(f"4-link-{who}")
+                return
+        if who == "desk":
+            # A page's own script leaves only after the engine's question; also then the Desk stays.
+            desk(f"got.length = 0; document.getElementById('do').onclick = (e) => {{ e.preventDefault(); location.href = '{ours}' }}; 0")
+            win.click(*places[who])
+            time.sleep(1.5)
+            picture("4-question")
+            win.press("enter")
+            time.sleep(1.5)
+            got = [g[1] for g in desk("got") if g[0] == "open-link"]
+            check("a script that leaves the Desk after a click: the work stays, whatever is answered", got == [page] and safe(), got)
         got = link(who, "https://desk.example.com/app?x=1", "_top")
         check(f"{who}: a link to the Desk itself does nothing", got == [] and safe(), (got, before, loads()))
         at = len(log())
@@ -644,12 +657,11 @@ def bar_above(wc):
     seen = lambda: all(win.root_at(x, (top + bottom) // 2) == bar for x in (left + 40, (left + right) // 2, right - 40))
     check("the bar is in sight", seen())
     before = win.windows(wc.process.pid)
-    desk("document.getElementById('do').outerHTML = '<select id=do style=\"position:fixed;left:200px;top:20px;width:200px;height:40px\">' + '<option>x'.repeat(40) + '</select>'; 0")
-    win.click(300, strip(wc) + 40)
+    desk("document.getElementById('do').outerHTML = '<select id=do style=\"position:fixed;left:0;bottom:0;width:100%;height:40px;font-size:30px\">' + '<option>x'.repeat(40) + '</select>'; 0")
+    win.click(300, win.rect(wc.window)[3] - 20)      # there is no room below, so the list opens upwards, over the bar
     other = until(lambda: [h for h in win.windows(wc.process.pid) if h not in before], 10)
     if not check("the engine's own window for a list comes up while support is viewing", other):
         return
-    win.user32.SetWindowPos(other[0], 0, 0, 0, right, bottom + 300, 0x410)      # without asking the engine, which would keep it below
     time.sleep(1)
     a, b, c, d = win.rect(other[0])
     check("it covers the place of the bar", a <= left and b <= top and c >= right and d >= bottom, (win.rect(other[0]), win.rect(bar)))

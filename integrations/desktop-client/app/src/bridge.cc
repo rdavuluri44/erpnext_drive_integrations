@@ -5,6 +5,7 @@
 #include <map>
 #include <vector>
 
+#include "core/core.h"
 #include "include/cef_v8.h"
 
 namespace wc {
@@ -60,6 +61,26 @@ constexpr char kNoVideoWindow[] = R"js((function() {
 delete HTMLVideoElement.prototype.requestPictureInPicture;
 Object.defineProperty(Document.prototype, 'pictureInPictureEnabled', {value: false, enumerable: true});
 })())js";
+
+// In every frame, before any script of the page: a click on a link that opens in the running Desk instead goes there as a new
+// window's address would. The app would take the same link when it starts to load, but only after the engine has asked the
+// person whether to leave the work that is not saved. taken(address, whether it would take the Desk's place)
+constexpr char kLinkScript[] = R"js((function(taken) {
+'use strict';
+const {apply} = Reflect, open = window.open, top = window === window.top, app = !top && window.parent === window.top;
+addEventListener('click', (e) => {
+  if (e.defaultPrevented || !e.isTrusted || e.button || e.ctrlKey || e.shiftKey || e.altKey || e.metaKey) return;
+  const a = e.composedPath().find((n) => n instanceof HTMLAnchorElement || n instanceof HTMLAreaElement);
+  if (!a || !a.href || a.hasAttribute('download')) return;
+  const base = document.querySelector('base[target]'), target = String(a.target || base && base.target || '_self').toLowerCase();
+  const whole = target === '_top' || (target === '_parent' ? top || app : target === '_self' && top), to = String(a.href);
+  if (!whole && !(app && target === '_self')) return;
+  if (top && to.includes('#') && to.split('#')[0] === location.href.split('#')[0]) return;      // a place in this page
+  if (!taken(to, whole)) return;
+  e.preventDefault();
+  apply(open, window, [to, '_blank']);
+});
+}))js";
 
 // In every frame of the Desk's own origin, before any script of the page. There is one window, so the business system's
 // "new window to print from" is a frame nobody sees, and the engine's print view shows what is in it. What the app opens
@@ -152,6 +173,22 @@ class AskCalls : public CefV8Handler {
   IMPLEMENT_REFCOUNTING(AskCalls);
 };
 
+// Only which links to hand over; the browser process decides again what happens to them.
+class Taken : public CefV8Handler {
+ public:
+  Taken(CefRefPtr<CefFrame> frame, const Config& config) : frame_(frame), config_(config) {}
+  bool Execute(const CefString&, CefRefPtr<CefV8Value>, const CefV8ValueList& args, CefRefPtr<CefV8Value>& answer, CefString&) override {
+    bool good = args.size() == 2 && args[0]->IsString() && args[1]->IsBool() && frame_->IsValid();
+    answer = CefV8Value::CreateBool(good && TakenLink(config_, args[0]->GetStringValue().ToString(), args[1]->GetBoolValue() ? std::nullopt : std::optional(frame_->GetURL().ToString())));
+    return true;
+  }
+
+ private:
+  CefRefPtr<CefFrame> frame_;
+  Config config_;
+  IMPLEMENT_REFCOUNTING(Taken);
+};
+
 class Send : public CefV8Handler {
  public:
   explicit Send(CefRefPtr<CefFrame> frame) : frame_(frame) {}
@@ -178,7 +215,13 @@ class PageSide : public CefApp, public CefRenderProcessHandler {
   void OnBrowserCreated(CefRefPtr<CefBrowser> browser, CefRefPtr<CefDictionaryValue> extra) override {
     // It may come again for the same number, after its page has opened: what is open stays.
     if (extra && extra->HasKey("chat")) chat_ = extra->GetString("chat");
-    if (extra && extra->HasKey("desk")) desk_ = extra->GetString("desk");
+    if (extra && extra->HasKey("desk")) {
+      links_.desk = extra->GetString("desk").ToString();
+      links_.sign_in_site = extra->GetString("sign_in").ToString();
+      links_.sites.clear();
+      auto sites = extra->GetList("sites");
+      for (size_t i = 0; sites && i < sites->GetSize(); i++) links_.sites.push_back(sites->GetString(i).ToString());
+    }
     if (!extra || !extra->HasKey("role")) return;
     auto& page = pages_[browser->GetIdentifier()];
     page.role = extra->GetString("role");
@@ -189,7 +232,7 @@ class PageSide : public CefApp, public CefRenderProcessHandler {
 
   void OnContextCreated(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, CefRefPtr<CefV8Context> context) override {
     if (!chat_.empty()) Calls(browser, frame, context);
-    if (!desk_.empty()) Windows(context);
+    if (!links_.desk.empty()) Windows(frame, context);
     auto found = pages_.find(browser->GetIdentifier());
     if (found == pages_.end() || !frame->IsMain()) return;
     auto& page = found->second;
@@ -231,11 +274,12 @@ class PageSide : public CefApp, public CefRenderProcessHandler {
   }
 
  private:
-  void Windows(CefRefPtr<CefV8Context> context) {
+  void Windows(CefRefPtr<CefFrame> frame, CefRefPtr<CefV8Context> context) {
     CefRefPtr<CefV8Value> value;
     CefRefPtr<CefV8Exception> error;
     context->Eval(kNoVideoWindow, "", 0, value, error);
-    if (!context->Eval("self.origin", "", 0, value, error) || !value->IsString() || value->GetStringValue() != desk_) return;
+    if (context->Eval(kLinkScript, "", 0, value, error) && value->IsFunction()) value->ExecuteFunction(nullptr, {CefV8Value::CreateFunction("taken", new Taken(frame, links_))});
+    if (!context->Eval("self.origin", "", 0, value, error) || !value->IsString() || value->GetStringValue().ToString() != links_.DeskOrigin()) return;
     if (context->Eval(kWindowScript, "", 0, value, error) && value->IsFunction()) value->ExecuteFunction(nullptr, {});
   }
   void Calls(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, CefRefPtr<CefV8Context> context) {
@@ -254,7 +298,8 @@ class PageSide : public CefApp, public CefRenderProcessHandler {
   struct Call { int browser; CefString frame; Open open; };
   std::map<int, Page> pages_;
   std::vector<Call> calls_;
-  CefString chat_, desk_;
+  CefString chat_;
+  Config links_;      // only the addresses that decide about links
   IMPLEMENT_REFCOUNTING(PageSide);
 };
 
