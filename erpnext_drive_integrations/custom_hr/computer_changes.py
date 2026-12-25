@@ -236,7 +236,7 @@ def start(page, key, value, reason):
     """Keep one waiting change of this person and answer its QR code (`keep`). No setting is saved."""
     user, record = require_admin_computer()
     _signatures_on()
-    reason = _visible_reason(reason)
+    reason = typed_reason(reason)
     doctype, _label, default, _span, owner_only = admin_phone.known_setting(page, key)
     if owner_only:
         _owner_only()
@@ -246,7 +246,7 @@ def start(page, key, value, reason):
     return keep(user, record, page, key, before, after, reason)
 
 
-def _visible_reason(reason):
+def typed_reason(reason):
     reason = admin_phone._reason(reason)
     _visible(reason)
     return reason
@@ -258,7 +258,7 @@ def keep(user, record, page, key, before, after, reason, also=None):
     `also` is told the new change's ID and writes what belongs to it in the same transaction."""
     from erpnext_drive_integrations.custom_hr import app_release
     _signatures_on()
-    reason = _visible_reason(reason)
+    reason = typed_reason(reason)
     _visible(after, value=True)
     if len(after) > VALUE_MAX:
         _refuse(_('This value is too long.'), 'setting_invalid')

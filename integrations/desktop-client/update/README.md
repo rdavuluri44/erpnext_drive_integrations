@@ -129,7 +129,7 @@ program. Every later update of that PC needs the phone.
    It writes `wc-1.2.3.zip`, `setup-1.2.3.exe` (for new PCs) and `release-1.2.3.json`, and prints the code.
 3. Put the package beside `updates.list`, in the folder of `update_url`.
 4. Give `release-1.2.3.json` to the ERP and approve it on the phone. The ERP then offers the new `updates.list`
-   (`desktop_updates.api.published`); the update server copies it, after the package.
+   (`desktop_updates.service.write_published`), so the package has to be on the update server before.
 5. Before 60 days are over, approve the same version again. The code stays the same.
 
 **A pause**, for example when the browser engine that is out turns out to have a critical flaw, is one more approval of the
