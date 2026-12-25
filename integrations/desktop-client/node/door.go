@@ -4,6 +4,7 @@ package main
 // another Windows user's. A secret keeps strangers out; this keeps them from standing in the way.
 
 import (
+	"container/list"
 	"context"
 	"net"
 	"net/http"
@@ -22,19 +23,21 @@ type door struct {
 	net.Listener
 	places, most int
 
-	mu    sync.Mutex
-	conns map[*visitor]struct{}
+	mu      sync.Mutex
+	waiting *list.List // of *visitor, the oldest first
+	in      int        // how many have shown the secret
 }
 
 type visitor struct {
 	net.Conn
 	d     *door
 	began time.Time
-	in    bool // it has shown the secret
+	wait  *list.Element // nil: no longer among the waiting
+	in    bool          // it has shown the secret
 }
 
 func newDoor(ln net.Listener, places, most int) *door {
-	return &door{Listener: ln, places: places, most: most, conns: map[*visitor]struct{}{}}
+	return &door{Listener: ln, places: places, most: most, waiting: list.New()}
 }
 
 func (d *door) Accept() (net.Conn, error) {
@@ -53,41 +56,51 @@ func (d *door) Accept() (net.Conn, error) {
 func (d *door) place(c net.Conn) *visitor {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	for {
-		waiting := 0
-		var oldest *visitor
-		for v := range d.conns {
-			if !v.in {
-				waiting++
-				if oldest == nil || v.began.Before(oldest.began) {
-					oldest = v
-				}
-			}
+	for d.waiting.Len() >= d.places {
+		oldest := d.waiting.Front().Value.(*visitor)
+		if left := doorGrace - time.Since(oldest.began); left > 0 {
+			d.mu.Unlock()
+			time.Sleep(left)
+			d.mu.Lock()
+			continue // it may have shown the secret, or be gone
 		}
-		if d.most > 0 && len(d.conns)-waiting >= d.most {
-			return nil // only those with the secret can reach this
-		}
-		if waiting >= d.places {
-			if left := doorGrace - time.Since(oldest.began); left > 0 {
-				d.mu.Unlock()
-				time.Sleep(left)
-				d.mu.Lock()
-				continue // it may have shown the secret, or be gone
-			}
-			delete(d.conns, oldest) // now, so its place is free
-			oldest.Conn.Close()
-		}
-		v := &visitor{Conn: c, d: d, began: time.Now()}
-		d.conns[v] = struct{}{}
-		return v
+		d.stopWaiting(oldest)
+		oldest.Conn.Close()
+	}
+	if d.most > 0 && d.in >= d.most {
+		return nil // only those with the secret can reach this
+	}
+	v := &visitor{Conn: c, d: d, began: time.Now()}
+	v.wait = d.waiting.PushBack(v)
+	return v
+}
+
+func (d *door) stopWaiting(v *visitor) bool {
+	if v.wait == nil {
+		return false
+	}
+	d.waiting.Remove(v.wait)
+	v.wait = nil
+	return true
+}
+
+func (v *visitor) letIn() {
+	v.d.mu.Lock()
+	defer v.d.mu.Unlock()
+	if v.d.stopWaiting(v) { // else it was let in before, or is closed
+		v.in = true
+		v.d.in++
 	}
 }
 
-func (v *visitor) letIn()     { v.d.mu.Lock(); v.in = true; v.d.mu.Unlock() }
 func (v *visitor) isIn() bool { v.d.mu.Lock(); defer v.d.mu.Unlock(); return v.in }
+
 func (v *visitor) Close() error {
 	v.d.mu.Lock()
-	delete(v.d.conns, v)
+	if !v.d.stopWaiting(v) && v.in {
+		v.in = false
+		v.d.in--
+	}
 	v.d.mu.Unlock()
 	return v.Conn.Close()
 }

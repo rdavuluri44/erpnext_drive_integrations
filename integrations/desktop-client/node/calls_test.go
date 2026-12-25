@@ -22,9 +22,9 @@ const testCallPassword = "call-password-0123456789abcdef-0123456789"
 // callAs signs in to the relay and asks for a port, as a browser does at the start of a call.
 func callAs(t *testing.T, at, user, password string) (net.PacketConn, net.Conn, error) {
 	t.Helper()
-	conn, err := net.Dial("tcp", at)
+	conn, err := knock(at)
 	if err != nil {
-		t.Fatal(err)
+		return nil, nil, err
 	}
 	t.Cleanup(func() { conn.Close() })
 	silent := logging.NewDefaultLoggerFactory()
@@ -250,7 +250,12 @@ func TestHeldPlacesDoNotStopCalls(t *testing.T) {
 	}
 	fresh := func() bool {
 		pc, conn, err := callAs(t, x.at, callUser, testCallPassword)
-		defer conn.Close()
+		if conn != nil {
+			defer conn.Close()
+		}
+		if err != nil {
+			t.Log(err)
+		}
 		return err == nil && answers(pc, x.to)
 	}
 	holdPlaces(t, x.at, doorPlaces+40)

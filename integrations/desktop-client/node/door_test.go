@@ -42,6 +42,18 @@ func holdPlaces(t *testing.T, at string, n int) {
 	time.Sleep(time.Second)
 }
 
+// knock connects as other programs do. To an address of the PC itself Go gives up at once when Windows' queue is full,
+// others try again for about two seconds: Windows does that for them.
+func knock(at string) (c net.Conn, err error) {
+	for range 4 {
+		if c, err = net.Dial("tcp", at); err == nil {
+			return c, nil
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	return nil, err
+}
+
 // ofSix asks six times, each on a connection of its own, and counts the failures.
 func ofSix(ask func() bool) (failed int) {
 	for range 6 {
@@ -77,8 +89,9 @@ func TestHeldPlacesDoNotStopTheHelper(t *testing.T) {
 		return resp.StatusCode == 200 && strings.Contains(string(b), "true")
 	}
 	fresh := func() bool {
-		c, err := net.Dial("tcp", at)
+		c, err := knock(at)
 		if err != nil {
+			t.Log(err)
 			return false
 		}
 		defer c.Close()
@@ -124,8 +137,9 @@ func TestHeldPlacesDoNotStopTheProxy(t *testing.T) {
 		failed = ofSix(func() bool {
 			began := time.Now()
 			defer func() { slowest = max(slowest, time.Since(began)) }()
-			c, err := net.Dial("tcp", p.addr)
+			c, err := knock(p.addr)
 			if err != nil {
+				t.Log(err)
 				return false
 			}
 			defer c.Close()
@@ -134,6 +148,9 @@ func TestHeldPlacesDoNotStopTheProxy(t *testing.T) {
 				base64.StdEncoding.EncodeToString([]byte(good))+"\r\n\r\n")
 			r := bufio.NewReader(c)
 			resp, err := http.ReadResponse(r, &http.Request{Method: http.MethodConnect})
+			if err != nil {
+				t.Log(err)
+			}
 			return err == nil && resp.StatusCode == 200 && fetch(c, r)
 		})
 		if !fetch(conn, open) {
@@ -141,8 +158,9 @@ func TestHeldPlacesDoNotStopTheProxy(t *testing.T) {
 		}
 		p.door.mu.Lock()
 		defer p.door.mu.Unlock()
-		if len(p.door.conns) > places+7 {
-			t.Error("more connections than places:", len(p.door.conns))
+		t.Log("waiting:", p.door.waiting.Len(), "let in:", p.door.in)
+		if p.door.waiting.Len() > places || p.door.in > 7 {
+			t.Error("more connections than places:", p.door.waiting.Len(), p.door.in)
 		}
 		return failed, slowest
 	}
