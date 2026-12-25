@@ -314,7 +314,8 @@ def by_password(signup_id, install_id, master_password):
                 wrong = 'password_locked'
                 until = ownership.now() + datetime.timedelta(hours=rules.PASSWORD_LOCK_HOURS)
                 private.update(tries=0, locked_until=until.isoformat())
-                _tell_all(state, 'asked')
+                # Nothing runs that anybody could stop; the code names no password, because it is what people see for now.
+                _tell_all(state, 'notice_owner_tries')
     if wrong:
         _counted(wrong)
     return _answer(doc, 'accepted')

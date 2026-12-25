@@ -239,8 +239,11 @@ class MasterPassword(Site):
             self.assertEqual(self.refused(owner_api.owner_recover_password, 'Wrong!Lemon7&Otter'), 'password_wrong')
         self.assertEqual(self.notices('asked'), [])
         self.assertEqual(self.refused(owner_api.owner_recover_password, 'Wrong!Lemon7&Otter'), 'password_locked')
-        self.assertEqual(self.notices('asked'), sorted([*ADMINS, OWNER]), 'the administrators hear that somebody tries')
+        self.assertEqual(self.notices('notice_owner_tries'), sorted([*ADMINS, OWNER]), 'the administrators hear that somebody tries')
+        self.assertEqual(self.notices('asked'), [], 'nothing runs that they could stop')
+        self.assertEqual(self.as_refused(ADMINS[0], owner_recovery.stop), 'nothing_to_stop')
         self.assertEqual(self.refused(owner_api.owner_recover_password, PASSWORD), 'password_locked', 'the right one too')
+        self.assertEqual(len(self.notices('notice_owner_tries')), len(ADMINS) + 1, 'once for each lock')
         NOW[0] += timedelta(minutes=59)
         self.assertEqual(self.refused(owner_api.owner_recover_password, PASSWORD), 'password_locked')
         NOW[0] += timedelta(minutes=2)
@@ -588,6 +591,28 @@ class NobodyKeepsTheOwnerOut(Site):
         with mock.patch.object(signup, 'lock', side_effect=meanwhile):
             self.assertEqual(self.as_refused(ADMINS[0], owner_recovery.stop), 'nothing_to_stop')
         self.assertEqual(self.row()['state'], rules.FACE_MATCHED)
+
+
+class WhatIsTold(Site):
+    def test_asked_goes_out_only_while_a_request_can_be_stopped(self):
+        told, tell = [], owner_recovery._tell_all
+
+        def noted(state, code):
+            told.append((code, bool(state['recovery'] and not state['recovery']['granted'])))
+            tell(state, code)
+        with mock.patch.object(owner_recovery, '_tell_all', side_effect=noted):
+            self.phone()
+            for _ in range(5):
+                self.refused(owner_api.owner_recover_password, 'Wrong!Lemon7&Otter')
+            self.new(owner_api.owner_recover_code_send)
+            self.new(owner_api.owner_recover_code, self.code_mailed())
+            self.as_(ADMINS[0], owner_recovery.stop)
+            self.phone()
+            self.new(owner_api.owner_recover_vote_ask)
+            for user in ADMINS[:3]:
+                self.as_(user, owner_recovery.vote)
+            self.as_(ADMINS[0], owner_recovery.stop)
+        self.assertEqual(told, [('notice_owner_tries', False), ('asked', True), ('stopped', False), ('asked', True), ('stopped', False)])
 
 
 class TheOwnersEmployeeRecord(Site):

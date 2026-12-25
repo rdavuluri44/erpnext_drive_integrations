@@ -42,7 +42,7 @@ NO_TEXT_YET = (
     # notices
     'notice_owner_named', 'notice_owner_changed', 'notice_owner_was', 'notice_admin_paused', 'notice_admin_lifted',
     'notice_admin_added', 'notice_admin_removed', 'notice_admin_left', 'notice_you_are_admin', 'notice_new_phone_reason',
-    'notice_tampering', 'mail_code',
+    'notice_tampering', 'notice_owner_tries', 'mail_code',
 )
 
 
