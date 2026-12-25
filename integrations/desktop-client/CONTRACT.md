@@ -307,7 +307,7 @@ or wrong proof (unknown, used, old or foreign challenge; unknown, expired or rem
 - `off`: the Desk asks for no challenge and never calls `/session/proof`; `ticket` ignores a proof. An older image works exactly as today. Keys sent in
   step 1 are kept already, so a new image can go out first.
 - `watch`: asked, nobody refused; the session's row says `TPM`, `Approval` or `none` (an older image: `none`, after one 404 from its helper).
-- `on`: without a proof `tc_not_proven`; an older image gets no ticket. Sessions that have their ticket go on. Only when `watch` shows no `none`.
+- `on`: without a proof `tc_not_proven`; an older image gets no ticket. Sessions that have their ticket go on. When to turn it on: "From `watch` to `on`" below.
 
 **Test values.** Private key 32 bytes `07`; site `https://erp.example.com`; challenge 64 x `c`; session_id 32 x `a`; device `thinclient-a1b2c3`; profile `work`:
 - key `ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c`
@@ -319,6 +319,14 @@ or wrong proof (unknown, used, old or foreign challenge; unknown, expired or rem
 failed and no approval came since) **and nobody is signed in on that thin client**, it asks for a new code, once per start: a new
 join request, then the approval page with the code and the waiting messages with `renew_key`. While a person is signed in it waits
 until they are out, because the new join request cuts the private network.
+
+**When the ERP no longer has the key** (a row removed by hand, a PC removed with its desks): `api.ticket` answers `tc_not_proven` although the
+Desk sent a proof. The Desk then calls the helper once: `POST /session/proof-refused` `{session_id}`, with the origin and token checks of
+`/session/begin`; answer 200 `{ok: true}`, and nothing more is told. From then on this start's key does not count, as after a failed proof: the
+rule above applies, until a good proof or an approval. Without a proof sent, the Desk does not call it. An older image answers 404: ignored.
+
+**From `watch` to `on`.** A PC whose key does not count asks for no code during `watch`, so it stays `none`. Turn it on when every remaining
+`none` is a known PC, and an administrator is there to approve its code.
 
 ## 15. Who may view a thin client's screen (P198)
 
