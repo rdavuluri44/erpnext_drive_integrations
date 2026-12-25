@@ -2,6 +2,7 @@
 # in order. Read by tests/test_atlas_parity.py: a new server function gets its line here, or its call in the app.
 
 admin_alerts.api.report
+admin_board.api.badges
 admin_board.api.board
 admin_board.console.job_map
 admin_board.console.needs_you
@@ -164,10 +165,16 @@ private_network.api.devices
 private_network.api.expire
 private_network.api.one_time_key
 private_network.api.remove
+private_network.client_renewal.challenge
+private_network.client_renewal.renew
 private_network.support_viewers.may_view
+private_network.tpm.challenge
+private_network.tpm.prove
+private_network.tpm.register_released_start
 private_network.waiting.announce
 private_network.waiting.approve
 private_network.waiting.refuse
+private_network.waiting.thin_clients
 private_network.waiting.waiting_list
 team_tasks.inbox.home
 thinclient_sessions.api.event
@@ -176,5 +183,13 @@ thinclient_sessions.api.offer
 thinclient_sessions.api.sessions
 thinclient_sessions.api.ticket
 thinclient_sessions.api.totals
+thinclient_sessions.localsend_api.check_statement
+thinclient_sessions.localsend_api.peer_statement
 thinclient_sessions.localsend_api.report
+thinclient_sessions.localsend_api.transfers
+thinclient_sessions.localsend_api.windows_ticket
 thinclient_sessions.ticket_proof.challenge
+thinclient_sessions.web_sites_api.blocked
+thinclient_sessions.web_sites_api.get
+thinclient_sessions.web_sites_api.ignore
+thinclient_sessions.web_sites_api.save

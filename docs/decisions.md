@@ -4,6 +4,127 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### Calls only over the private network, without a relay on the internet (owner, 25 December 2026, P140)
+
+- **Decided (owner, 25 December 2026):** calls run "only over the private network; the internet relay is switched off". **Replaces** "over
+  the tailnet and through a relay from anywhere" (owner, 1 December 2026: "let people have both options") and the two entries
+  below. A setting "Calls with people on other Matrix servers", No or Yes, default **No**, with the line "Yes opens the call
+  server to the internet." Company rooms stay closed to outside people either way.
+- **Why:** nothing of a call should be reachable from the internet, and our own clients bring the private network with them.
+- **What it costs:** a device without the private network opens the chat page but gets no sound and no picture. That includes the office
+  network, and the phone app until it has a rule of its own for the call server.
+- **Settled while building (design, not the owner's words):**
+  - **Media over TCP is off too.** LiveKit opens that port on every address of the server and offers no way to narrow it.
+  - **ICE lite:** without it the call server opened extra ports of any number during a call (found by the test).
+  - **By range and interface, not by an address in a setting:** the private network's address is found by the server itself, so there
+    is nothing to type and nothing to get wrong.
+  - **No address, no call server.** It waits for the private network and does not start without it.
+  - **Checked by what really listens,** not by what the configuration says: the container's health check, and `check_calls.py` for the
+    operator, which also looks at the server's tag and at other Matrix servers.
+  - **What is left of the relay in a profile is refused,** so nobody believes it is there.
+  - **The setting in the business system records the choice; the operator deploys it.** The business system has no access to the
+    chat server's configuration, and giving it one would let anyone who takes over the business system open the call server.
+  - **"Yes" needs the server's public address in the profile as well,** so that switching on chat with other Matrix servers does not
+    open the call server by the way.
+- **Set aside:** the office network as a second way (it would be a second address that a router can change); a firewall rule alone (it
+  is outside this repository and nothing would notice when it goes).
+- **Tried** on GitHub's runner with the pinned LiveKit 1.14.0, our configuration and Chrome: sound over UDP to the private address; from
+  another computer no TCP connection to any call port (UDP was not tried from there); the relay, media over TCP and other interfaces, put back by hand, are
+  noticed by both checks. **Not tried:** our own server, its firewall and tag, a real thin client, a second Matrix server.
+- **Limit:** a computer on the server's own office network that sends packets for the private address straight to the server may still
+  reach the media port, because Linux answers for all its addresses on every interface. From the internet that address cannot be
+  reached. The server's firewall closes it: UDP 7882 only from `tailscale0`.
+- **Where:** `integrations/chat/configure.py` (`call_server`, `call_start`, `call_check`, `public_address`), `integrations/chat/check_calls.py`,
+  `integrations/chat/call-test/`, `tools/prepare_runtime.py`, `integrations/headscale/policy.hujson`, `custom_hr/app_settings.py`
+  (`chat_calls_outside`), register CHAT-11, [the chat guide](guides/chat.md), [the SOP](sop/chat-calls.md).
+
+### Calls: the relay may reach the call server's own address, and nothing else (owner, 25 December 2026, P140)
+
+**Replaced the same day** by the entry above: the relay is gone, and this setting with it.
+
+- **Decided (owner):** "build the ... call relay setting", to the proposal of the same day. A call server without a public IPv4 address
+  names its own address in a setting. Empty by default, so nothing changes elsewhere.
+- **Why:** LiveKit's relay refuses private addresses. On such a server a call through the relay had no sound and no picture, and the
+  relay is the way in for everyone who is not on the office network or the tailnet.
+- **Settled while building (design, not the owner's words):**
+  - **Single addresses, never a range,** and everything else is denied in the same file: LiveKit's own list guards private addresses
+    only, and its relay passes a caller's packets to any public address.
+  - **The private network's address, not the office or home network's:** a router can change the second by itself, and it did on the
+    test server.
+  - **The server looks when it starts whether the address is its own.** LiveKit keeps the relay to its media port only for addresses
+    the host has at that moment; for any other every UDP port is open (seen). If it is not there within a minute, the relay stays
+    closed and direct calls go on: a silent relay is better than an open one, and calls need not stop.
+  - **`172.16.0.0/12` is refused,** because Docker's networks are there.
+- **Set aside:** allowing the whole private range (other computers would be reachable through the relay); finding the address by itself
+  (which of several is the right one is the administrator's choice, and a wrong guess opens something); a public address or IPv6 for
+  relayed calls (LiveKit's relay speaks IPv4 only here).
+- **Corrected:** the register had said, from our records, that such a server has only private addresses. The test server also has a
+  public IPv6 address. It serves direct calls at most, never the relay.
+- **Tried** on GitHub's runner with the pinned LiveKit 1.14.0, our configuration and Chrome: without the setting no sound, with it
+  sound through the relay; another computer, the server's other addresses, Docker's network, loopback, public addresses and the
+  server's other ports refused. **Not tried:** our own server, the proxy's encrypted way to the relay, a phone, two real networks.
+- **Where:** `integrations/chat/configure.py` (`relay_addresses`, `call_server`, `call_start`), `tools/prepare_runtime.py` (`check_call_relay`),
+  `integrations/chat/call-test/`, register CHAT-11, `integrations/chat/README.md`, [the chat guide](guides/chat.md),
+  [the SOP](sop/chat-calls.md).
+
+### Calls: no outside STUN server (P140, 25 December 2026)
+
+**Still so, with another name:** since the relay is gone (top entry), the server named is each device itself (`127.0.0.1:9`).
+
+- **What:** the call server names our own relay name as the only STUN server (`stun_servers: <chat-turn host>:5349`), where
+  nothing answers. Before, every person's app got Google's and Twilio's public STUN servers with the join answer, and the call
+  server asked them itself for each connection. **Found** while calls for the Windows client were tried out; design, not the
+  owner's words.
+- **Why:** those companies would see the address of everyone who joins a call, and when. Nothing here needs STUN: it tells a
+  device its public address, which is of use only for a direct way through two routers, and we promise none ("directly over the
+  office network or the tailnet, or through the relay").
+- **Why a name where nothing answers:** LiveKit has no setting for "none"; an empty list brings the public servers back.
+- **Set aside:** the relay's UDP port, which counts as STUN for apps (a new public listener, and the call server would still ask
+  outside); a STUN server of our own (one more public service, for nothing); a LiveKit built by us (to carry at each upgrade).
+- **Cost:** each app sends a few small packets to our own address and gets no answer. On a call server behind a router, a direct
+  way from outside that happened to work through the public servers is gone; such a call takes the relay.
+- **Tried** (LiveKit 1.14.0, Windows release checked against its checksum, loopback only): the join answer names the three public
+  servers before and only our own name after; the server's own list likewise; a call with sound connects directly, and through
+  the relay when the relay may reach the address (entry above). **Not tried:** a real host, a browser, a phone.
+- **Where:** `integrations/chat/configure.py` (`call_server`), `tests/test_chat_stack.py`, register CHAT-11,
+  `integrations/chat/README.md`, [the chat guide](guides/chat.md).
+
+### Calls only for the room's members (P140, 22 December 2026)
+
+- **Decided (owner, 22 December 2026, "go"):** build the fix for the open finding of P140 (any person of our chat
+  server who knew a room's ID could join a call in a room they were not in), with the application-service mode
+  recorded as the fix. **Replaces** "only people of this server may start a call" as the whole rule of "Calls in chat"
+  (P140, 1 December 2026): a person now gets a ticket into a call only when joined to the call's room.
+- **What:** lk-jwt-service **0.10.0 -> 0.11.0** (`ghcr.io/element-hq/lk-jwt-service@sha256:72fe4465...f037`), run
+  as an application service of Synapse (MSC4502 membership look-ups, MSC4512 proxying of `rtc/livekit`). For every
+  ticket, on every endpoint, it asks Synapse whether the person is joined to the room, else 403 `M_FORBIDDEN`. Two new
+  generated secrets, `CI_CHAT_CONFIGURE_CALL_AS_TOKEN` and `CI_CHAT_CONFIGURE_CALL_HS_TOKEN`; the registration file
+  is written by `configure` for Synapse and for the token service only (the call server never sees it).
+- **Why this way (upstream, checked 22 December 2026):** 0.9.0 added the membership check on the old endpoints when
+  the service runs as an application service with a single home server
+  (https://github.com/element-hq/lk-jwt-service/releases/tag/v0.9.0); 0.10.0 deprecated running without one; 0.11.0
+  (9 December 2026, https://github.com/element-hq/lk-jwt-service/releases/tag/v0.11.0) runs only that way and checks
+  membership on every request (`docs/security.md` at v0.11.0; `enforce_legacy_membership` in `src/handler.rs`). So
+  the upstream version closes it by design and cannot be configured back open; no code of ours. 0.11.0 also carries
+  the fix of RUSTSEC-2026-0650 (in 0.10.1 too). Licence unchanged (AGPL-3.0, LICENSE file read at v0.10.0 and
+  v0.11.0).
+- **Advisories checked (22 December 2026):** lk-jwt-service: GHSA-rq24-fh66-rq7x (fixed in 0.8.0) and
+  GHSA-hgg4-fhqx-cj2p (fixed in 0.5.0), none open at 0.11.0; OSV: none. LiveKit server: no GitHub advisory and
+  nothing in OSV for 1.13.11 or 1.14.0; but the 1.14.0 release notes (10 December 2026,
+  https://github.com/livekit/livekit/releases/tag/v1.14.0) say it fixes security issues (#5335) and recommend
+  upgrading from 1.13.11.
+- **LiveKit 1.13.11 -> 1.14.0, in the same change** (owner, 22 December 2026: "go, upgrade livekit to 1.14.0 in
+  #504"): pinned by digest (`livekit/livekit-server@sha256:b0d5e14b...3df2`); licence unchanged (Apache-2.0, LICENSE
+  file read at v1.13.11 and v1.14.0); the same Alpine image with `wget` for our health check; no setting of ours changed
+  (register CHAT-11). 1.14.1 (16 December 2026) exists, with no security fix listed; the owner named 1.14.0.
+- **Alternatives:** 0.10.1 configured as an application service with one full-access server (closes it too, but only
+  while that setting stays right, on a line upstream has deprecated); our own check in front of the token service (code
+  to carry, when upstream already does it).
+- **Where:** `integrations/chat/configure.py` (`call_auth`, `write_calls`, `homeserver`),
+  `deployment/stacks/chat.compose.json` (`call-auth`, volume `call-auth-config`), `deployment/stacks/inputs.json`;
+  register CHAT-11; guide `docs/guides/chat.md`; SOP `docs/sop/chat-calls.md`; tests `tests/test_chat_stack.py`
+  (`Calls.test_a_call_ticket_only_for_the_room_s_members`). AI-assisted by Claude Code.
+
 ### The Windows client's second round: the last look at it (P198, 25 December 2026)
 
 A last review of our own code by agents (AI) after everything was joined, not an outside audit. Nothing was released, so nobody was
@@ -7272,7 +7393,10 @@ ERPNext screens that submitted documents directly, and the face files limited to
   server (LiveKit 1.13.11) with Element's token service (lk-jwt-service 0.10.0), two optional services of the chat
   stack. Synapse names the call server to apps. A switch for the administrator, off by default (register CHAT-11;
   `integrations/chat/README.md`).
-- **How people reach it:** directly over the office network or the tailnet (UDP, best quality), or from anywhere
+  **Changed 22 December 2026** ("Calls only for the room's members", above): the token service is lk-jwt-service
+  0.11.0, an application service of Synapse, and gives a ticket only to a person joined to the call's room.
+- **How people reach it (replaced 25 December 2026: "Calls only over the private network", above):** directly over the
+  office network or the tailnet (UDP, best quality), or from anywhere
   through the call server's relay (TURN over TLS on port 443, slower). The test VM has no public address; its
   relay name goes through the production relay host, which ends its TLS and passes the stream over the tailnet.
   People switch to the tailnet when quality matters (SOP [calls in chat](sop/chat-calls.md)). Staff devices on
@@ -16716,6 +16840,8 @@ check themselves in keep their existing workflows.
 
 ### Settings pages come with their defaults after every update; the five values decided on 23 December 2026 set by a release patch (P371, 24 December 2026)
 
+- **Replaced in part (owner, 25 December 2026: "3 = go"):** the step `settings_defaults.fill` is gone. `settings_fill.fill`,
+  on main since 23 December, does the same job as the last after-migrate step. The patch with the five values stays.
 - **Decided:** the owner, 23 December 2026: "go, fix production and add the code fix to next build"; for the five
   values, "yes" to "take the five P371 settings as recommended in the table?", then "go". Built from 24 December 2026
   ("go, record it and build the erp"). No screen changes.

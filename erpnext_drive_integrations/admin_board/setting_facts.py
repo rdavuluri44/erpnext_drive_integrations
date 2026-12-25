@@ -55,7 +55,7 @@ _BY_TOPIC = {
         number_check_receiver_beat_minutes number_check_late_hours vendor_check_tries_day vendor_check_per_address_hour
         vendor_check_status_per_address_hour vendor_check_token_minutes photo_views_per_hour
         photo_detail_views_per_hour photo_orphan_hours'''},
-    'chat': {'app': '''chat_one_to_one chat_announcement_posters chat_pin_announcements chat_pinned_rooms
+    'chat': {'app': '''chat_one_to_one chat_calls_outside chat_announcement_posters chat_pin_announcements chat_pinned_rooms
         chat_own_site_first chat_archive_hours chat_keep_days chat_make_task mail_save_attachments mail_company_domains
         tasks_small_step_fingerprint tasks_count tasks_soon_days trace_visible_to''',
              'notifications': '''mail_read_every_seconds mail_sound_every_seconds mail_max_age_seconds
@@ -66,7 +66,8 @@ _BY_TOPIC = {
                'crash': 'retention_days max_report_kb reports_per_person_hour rising_per_hour new_kind_alerts_per_hour',
                'notifications': '''day_start day_end notice_mail reminder_hours notice_mail_after_hours
         notice_mail_within_days keep_days'''},
-    'network': {'app': '''thinclient_waiting_minutes support_viewers thinclient_ticket_proof thinclient_key_days
+    'network': {'app': '''thinclient_waiting_minutes thinclient_tpm_self_approve thinclient_tpm_renew
+        support_viewers thinclient_ticket_proof thinclient_key_days
         browser_signin_block private_network
         private_network_roles private_network_key_minutes private_network_joins_per_day'''},
     'display': {'app': 'modules language date_format time_format photo_max_side_px'},
@@ -79,7 +80,8 @@ _NOW = {
         check_in_grace_minutes presence_day_start_hour check_in_cue_seconds second_device_idle_minutes
         second_device_max_hours phone_request_keep_hours apple_pay_limit apple_signin_approvals decision_signature
         decision_signature_seconds pay_resend_after_rollback decision_web_view_unsigned send_key_idle_days
-        late_signature_kinds thinclient_waiting_minutes support_viewers thinclient_ticket_proof browser_signin_block phone_admin_roles face_report_roles private_network_roles
+        late_signature_kinds thinclient_waiting_minutes thinclient_tpm_self_approve thinclient_tpm_renew
+        support_viewers thinclient_ticket_proof browser_signin_block phone_admin_roles face_report_roles private_network_roles
         private_network_joins_per_day test_reports_per_hour test_reports_per_day test_reports_kept_per_phone
         test_report_store_mb phone_report_screens computer_change_keep_days hr_link_stamp_since''',
     'face': '''hand_mark_review_percent attestation_list_max_days identify_per_hour capture_per_hour enrol_per_hour
@@ -101,7 +103,7 @@ _NOW = {
 
 # The end is written down when the request, code or key is made, so one already made keeps it.
 _NEW_ONES = {
-    'app': 'computer_change_minutes private_network_key_minutes',
+    'app': 'computer_change_minutes private_network_key_minutes thinclient_key_days',
     'signup': '''request_expiry_hours invitation_valid_hours rekey_cue_seconds rekey_undo_hours
         number_check_code_minutes''',
 }
@@ -140,6 +142,7 @@ _ALONE = {
     ('app', 'location_max_age_minutes'): STRICTER,
     ('app', 'language'): NO_EFFECT,                      # one choice only
     ('app', 'chat_announcement_posters'): NO_EFFECT,     # sent to the app; neither the server nor the app decides by it
+    ('app', 'chat_calls_outside'): NO_EFFECT,            # recorded here; the operator deploys the chat server with it
     ('face', 'adaptive_templates'): NEW_CAPTURES,        # `face_sync._kept_limits`: a waiting capture keeps its own
     ('face', 'recheck_stale_minutes'): RETRY_WAITS,      # `face_sync`: only the time after a failed try is written down before it
     ('notifications', 'mail_read_every_seconds'): WAITS_FINISH,   # `mail._once`: the wait's end is set when it begins
