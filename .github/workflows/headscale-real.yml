@@ -1,0 +1,44 @@
+# Our approval service and our access policy against the real Headscale release we pin (P198): approval and renewal of a
+# Windows client, an administrator who is faster, the policy and the policy of a pause. Everything on 127.0.0.1 of the
+# runner. Read-only, nothing private.
+name: Real Headscale
+on:
+  push:
+    branches: ['p198/**', main]
+    paths: &paths ['integrations/headscale/**', 'integrations/desktop-client/node/trialnode/**', 'integrations/desktop-client/node/go.mod', 'mobile-native/pn/tags.txt', '.github/workflows/headscale-real.yml']
+  pull_request:
+    paths: *paths
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Headscale (the version of compose.yml) and Go, checksums checked
+        run: |
+          grep -q 'headscale/headscale:v0.29.8@' integrations/headscale/compose.yml   # another version there: change it here too
+          curl -fsSL -o "$RUNNER_TEMP/headscale" https://github.com/juanfont/headscale/releases/download/v0.29.8/headscale_0.29.8_linux_amd64
+          curl -fsSL -o "$RUNNER_TEMP/go.tar.gz" https://go.dev/dl/go1.27.5.linux-amd64.tar.gz
+          sha256sum -c - <<SUMS
+          4f55dc066924bdc234a4b300c7330df4fbd89d42ba180176b6335d4a3c19759b  $RUNNER_TEMP/headscale
+          174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91  $RUNNER_TEMP/go.tar.gz
+          SUMS
+          chmod +x "$RUNNER_TEMP/headscale"
+          mkdir "$RUNNER_TEMP/sdk" && tar -C "$RUNNER_TEMP/sdk" -xzf "$RUNNER_TEMP/go.tar.gz"
+      - name: The test nodes, with the Windows client's build tags
+        working-directory: integrations/desktop-client/node
+        env:
+          CGO_ENABLED: '0'
+          GOTOOLCHAIN: local
+        run: |
+          "$RUNNER_TEMP/sdk/go/bin/go" build -trimpath -o "$RUNNER_TEMP/trialnode" \
+            -tags "$(sed 's/,ts_omit_health//;s/,ts_omit_tailnetlock//' ../../../mobile-native/pn/tags.txt)" ./trialnode
+      - run: pip install 'PyYAML==6.0.3'
+      - run: python3 -u integrations/headscale/trial/real_headscale.py "$RUNNER_TEMP/headscale" "$RUNNER_TEMP/trialnode"
