@@ -426,9 +426,9 @@ static void Files() {
     CHECK(!MayOpen(std::wstring(L"C:\\d\\a.") + t));
   CHECK(!MayOpen(L"C:\\d.pdf\\a") && !MayOpen(L"pdf") && !MayOpen(L"C:\\d\\a.js:x.pdf"));
   for (auto t : {L"a.lnk", L"a.LNK", L"a.url", L"a.scf", L"a.pif", L"a.website", L"a.library-ms", L"a.Library-MS", L"a.search-ms", L"a.searchConnector-ms", L"a.theme", L"a.themepack",
-                 L"a.deskthemepack", L"a.pdf.lnk", L"a.url. ", L"a.scf:x.pdf", L"desktop.ini", L"Desktop.INI", L"desktop.ini.", L"a.{645FF040-5081-101B-9F08-00AA002F954E}"})
+                 L"a.deskthemepack", L"a.download", L"a.pdf.lnk", L"a.url. ", L"a.scf:x.pdf", L"desktop.ini", L"Desktop.INI", L"desktop.ini.", L"a.{645FF040-5081-101B-9F08-00AA002F954E}"})
     CHECK(ReachesOut(std::wstring(L"C:\\d\\") + t));
-  for (auto t : {L"a.lnk.pdf", L"theme", L"a.ini", L"my desktop.ini", L"a.exe", L"a.zip", L"a", L"a {1}.pdf"}) CHECK(!ReachesOut(std::wstring(L"C:\\d\\") + t));
+  for (auto t : {L"a.lnk.pdf", L"download", L"theme", L"a.ini", L"my desktop.ini", L"a.exe", L"a.zip", L"a", L"a {1}.pdf"}) CHECK(!ReachesOut(std::wstring(L"C:\\d\\") + t));
 
   for (auto v : {L"SSLKEYLOGFILE", L"SslKeyLogFile", L"CHROME_LOG_FILE", L"CHROME_HEADLESS", L"GOOGLE_API_KEY", L"CEF_CRASH_REPORTER_SERVER_URL", L"VK_ADD_LAYER_PATH", L"VK_INSTANCE_LAYERS",
                  L"ANGLE_DEFAULT_PLATFORM", L"GODEBUG"}) CHECK(WeakensUs(v));

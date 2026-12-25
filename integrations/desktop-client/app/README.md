@@ -146,7 +146,7 @@ password, a key, a person or a page's text.
   For every other type the same button shows the file in its folder. The type is what Windows takes for it (`FileType`): the last extension
   of the final name, without dots, spaces and ":" streams at the end.
 - **Types that make Explorer ask a server are never saved** (`ReachesOut`): lnk, url, scf, pif, website, library-ms, search-ms,
-  searchconnector-ms, theme, themepack, deskthemepack, `{...}` and desktop.ini. The file names an icon, a picture or a place on
+  searchconnector-ms, theme, themepack, deskthemepack, `{...}` and desktop.ini, and also download, the name that the engine itself gives to a lnk, url, scf or local file. The file names an icon, a picture or a place on
   somebody's server; when its folder is only shown, Windows may sign in there and so give away a hash of the person's password.
   Known on Windows 11 for [scf](https://0patch.com/blog/scf-file-ntlm-hash-disclosure), [url](https://0patch.com/blog/url-file-ntlm-hash-disclosure)
   and [theme](https://0patch.com/blog/we-patched-cve-2024-38030-found-another), and used in attacks with [library-ms](https://research.checkpoint.com/2025/cve-2025-24054/)
@@ -163,6 +163,10 @@ password, a key, a person or a page's text.
   the page's process only to a page with that origin. After a restart of the node, new and open connections get its new way.
   A call that was running then stands still until its page restarts the connection (ICE restart; LiveKit does it by
   itself) or makes a new one. Element Call is a frame of Chat's own origin inside Element Web, so it is covered; workers have no `RTCPeerConnection`.
+- **A sign-out ends the calls for good** (`Node::SignedOut`): the node cuts them and takes a new password from then on. Only a page of
+  Chat made after the old one is gone gets it (`chats_go_`), so an old page cannot call again however slow it or the PC is.
+- **What outlives a sign-out:** a download that runs goes on, lands in the Downloads folder of the Windows user, and its strip shows then.
+  The counts of the notifications start anew; a notification that Windows shows already stays until Windows takes it away.
 - **A sign-out ends Chat** (`App::EndChats`): whether the Desk says so or the window leaves the Desk (session over, sign-in
   elsewhere, the sign-in service). Chat's frame in the Desk is emptied; if it is still there after 2 seconds, the Desk loads again.
   For 5 seconds, longer while the app still waits for Chat to go, no link opens and no page may ask to stay.

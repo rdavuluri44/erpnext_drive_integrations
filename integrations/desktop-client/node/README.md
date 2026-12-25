@@ -147,8 +147,9 @@ the call server. TCP on 127.0.0.1, not UDP: the engine binds UDP to the PC's net
 - **The password first:** a connection without it is closed after 10 seconds, or after 3 wrong tries. Wrong tries on one
   connection do not stop others, or any program on the PC could stop the person's calls.
 - **It ends** with the browser's connection, with the node, and at `signed_out`: the call belongs to the person who left, and
-  nobody after them may hear it or be heard in it. Putting the window away ends nothing. The page of the chat must close
-  too, or it calls again by itself. The Desk's `/session/end` alone ends LocalSend only.
+  nobody after them may hear it or be heard in it. Putting the window away ends nothing. `signed_out` brings
+  the next `call_password`: the old one is worthless from that moment, also on a connection that was made before, so the page of the chat
+  that is still there cannot call again. Without a good new one there are no calls any more until the node starts again. The Desk's `/session/end` alone ends LocalSend only.
 - Nothing is logged.
 
 ## Support viewing

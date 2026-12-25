@@ -662,7 +662,8 @@ bool MayOpen(std::wstring_view path) {
 // (sources in the README), so no fix is relied on here.
 bool ReachesOut(std::wstring_view path) {
   static const std::set<std::wstring> types{L"lnk", L"url", L"scf", L"pif", L"website", L"library-ms", L"search-ms", L"searchconnector-ms",
-                                            L"theme", L"themepack", L"deskthemepack"};
+                                            L"theme", L"themepack", L"deskthemepack",
+                                            L"download"};     // the engine's own new name for a lnk, url, scf or local file
   auto type = FileType(path);
   return types.contains(type) || type.starts_with(L'{') || WindowsName(path) == L"desktop.ini";     // {...}: a place in Windows by its number
 }

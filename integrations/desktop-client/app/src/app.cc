@@ -635,7 +635,11 @@ void App::Ended(View& view) {
 }
 
 // Not at the page's hello: a print says it too, from its copy of the page.
-void App::Started(View& view) { if (view.role == View::kDesk) unsaved_.clear(); }
+void App::Started(View& view) {
+  if (view.role != View::kDesk) return;
+  unsaved_.clear();
+  chats_go_ = false;      // the page before is gone, and every frame in it
+}
 
 void App::PageProcessEnded(View& view) {
   Log("page: its process ended by itself");
@@ -702,8 +706,9 @@ void App::SignedOut() {
   notices_.Clear();
   unsaved_.clear();
   question_.Clear();
+  // First of all: the node ends the calls and takes no old password any more, however long Chat's old page stays.
+  if (auto next = node_ ? node_->SignedOut() : ""; calls_port_) calls_password_ = next;
   EndChats();
-  if (node_) node_->Send(Json::Object().Set("t", "signed_out"));
   Refresh();
 }
 
@@ -832,6 +837,7 @@ void App::DownloadBlocked() {
 void App::GiveCalls(View& view, CefRefPtr<CefFrame> frame) {
   if (view.role != View::kDesk || !frame->IsValid() || !IsChat(config_, frame->GetURL().ToString())) return;
   view.chats.insert(frame->GetIdentifier().ToString());
+  if (chats_go_) return;
   auto m = CefProcessMessage::Create("wc-calls");
   m->GetArgumentList()->SetInt(0, calls_port_);
   m->GetArgumentList()->SetString(1, calls_password_);
@@ -843,6 +849,20 @@ void App::GiveCalls(View& view, CefRefPtr<CefFrame> frame) {
 void App::EndChats() {
   chats_end_ = GetTickCount64() + 5000;
   if (config_.chat_site.empty() || !desk_ || !desk_->browser) return;
+  chats_go_ = true;
+#ifdef WC_FAKE_MEDIA
+  // For the check that the node alone keeps the old page out: as if this PC were very slow.
+  wchar_t hold[8] = L"";
+  if (int seconds = GetEnvironmentVariableW(L"WC_HOLD_CHAT", hold, 8) ? _wtoi(hold) : 0; seconds > 0) {
+    OnWindowThread([] { if (g_app && !g_app->ending_) g_app->EmptyChats(); }, seconds * 1000);
+    return;
+  }
+#endif
+  EmptyChats();
+}
+
+void App::EmptyChats() {
+  if (!desk_ || !desk_->browser) return;
   bool elsewhere = false;
   for (auto& frame : ChatFrames()) {
     // One that had left its address: whether it is gone cannot be seen from its address.
@@ -869,7 +889,7 @@ void App::ChatsEnded(bool sure_not, int turn) {
   auto frames = ChatFrames();
   // sure_not: a frame that had left its address. Emptied it may have another number, so not finding it says nothing.
   bool there = sure_not || std::any_of(frames.begin(), frames.end(), [&](auto& f) { return f->GetURL().ToString() != "about:blank"; });
-  if (!there) return;
+  if (!there) { chats_go_ = false; return; }
   // The Desk may be on its way to the server's own sign-out: that comes first, for a while.
   if (desk_->browser->IsLoading() && turn < 4) {
     chats_end_ = GetTickCount64() + 5000;      // a page that wants to stay does not

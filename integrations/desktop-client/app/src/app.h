@@ -124,6 +124,7 @@ class App {
   void Act(const std::string& action, const std::string& id);
   void SignedOut();
   void EndChats();
+  void EmptyChats();
   std::vector<CefRefPtr<CefFrame>> ChatFrames();
   void ChatsEnded(bool sure_not, int turn);
   void TellDesk(const std::string& name, const Json& value);
@@ -163,6 +164,7 @@ class App {
   int calls_port_ = 0;
   std::string calls_password_;
   uint64_t chats_end_ = 0;
+  bool chats_go_ = false;           // a sign-out empties Chat: until it is gone nobody gets the way to the call server
   bool node_connected_ = false, node_open_ = false;
   std::string approval_code_;
   bool needs_approval_ = false;

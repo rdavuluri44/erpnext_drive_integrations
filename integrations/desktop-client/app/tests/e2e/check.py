@@ -111,7 +111,7 @@ def picture(name):
 
 
 def lay_out():
-    check("the package has no switch of the checks", not any(s in (package / "wc.dll").read_bytes() for s in (b"fake-device", "WC_PAUSE_WAIT".encode("utf-16-le"), "WC_TOGETHER".encode("utf-16-le"))))
+    check("the package has no switch of the checks", not any(s in (package / "wc.dll").read_bytes() for s in (b"fake-device", "WC_PAUSE_WAIT".encode("utf-16-le"), "WC_TOGETHER".encode("utf-16-le"), "WC_HOLD_CHAT".encode("utf-16-le"))))
     shutil.copytree(package, program)
     shutil.copy(build / "node-standin.exe", program / "wc-node.exe")
     (work / "pictures").mkdir()
@@ -480,13 +480,13 @@ def files(wc):
         win.user32.PostMessageW(h, 0x10, 0, 0)
     time.sleep(1)
     win.click(500, 10)
-    for kind in ("url", "library-ms", "theme"):
+    for kind in ("url", "lnk", "library-ms", "theme"):
         at = len(log())
         desk(f"a.href = 'https://desk.example.com/{name}.{kind}'; a.click(); 0")
         check(f"a .{kind}, for which Explorer may ask a server, is blocked", logged("download: blocked, a type that reaches out", at), log()[at:])
         check("and the strip says that it was blocked", until(lambda: win.named(wc.window, "This file was blocked. It is not from one of our sites."), 10))
         time.sleep(1)
-        check("no such file", not [p.name for p in downloads.iterdir() if p.name.startswith(name) and kind in p.name])
+        check("no such file", not [p.name for p in downloads.iterdir() if p.name.startswith(name) and (kind in p.name or p.suffix == ".download")])
     at = len(log())
     desk(f"a.href = 'https://desk.example.com/{name}.md'; a.click(); 0")
     third = downloads / f"{name}.md"
@@ -1000,6 +1000,8 @@ def sign_outs(wc):
             links = [g[1] for g in desk("got") if g[0] == "open-link"]
             check(f"{name}: Chat gets no window of its own, {where[:12]}", len(win.windows(wc.process.pid)) == 1 and links == ([] if n else [{"site": "https://chat.example.com", "path": "/pop"}]), links)
         got = sites.run("call", "addEventListener('beforeunload', (e) => { e.preventDefault(); e.returnValue = 'x' }); call()", 40)
+        given = sites.run("call", "a.getConfiguration().iceServers[0].credential")
+        check(f"{name}: Chat has the password for calls that counts now", given == node.call_password)
         check(f"{name}: a call runs", got == ["connected", "connected"], got)
         time.sleep(6)      # it is not the person's click that leads away
         at = len(log())
@@ -1012,7 +1014,7 @@ def sign_outs(wc):
         for who in ("chat", "call"):
             sites.jobs[who] = servers.queue.Queue()
         check(f"{name}: no page of Chat is left", all("no answer" in str(sites.run(who, "1", 3)) for who in ("chat", "call")), log()[at:])
-        check(f"{name}: the node is told", node.said("signed_out"))
+        check(f"{name}: the node is told, with a new password for calls", node.said("signed_out") and node.call_password != given and all(len(m["call_password"]) == 64 for m in node.said("signed_out")))
         here = "desk" if "desktopClient.signedOut(); 0" == leave else re.search(r"/(login|page|signin)'", leave)[1]
 
 
@@ -1144,7 +1146,10 @@ def real_node():
                                                      "call_server": f"{network.ip}:7882"}), "utf-8")
     sites.jobs.clear()
     at = len(log())
+    # Chat's page stays for so long after a sign-out, as on a PC that is very slow: the node alone has to keep it out.
+    os.environ["WC_HOLD_CHAT"] = "50"
     wc = Wc()
+    del os.environ["WC_HOLD_CHAT"]
     try:
         if not check("the real node connects, and the Desk comes through it", until(lambda: "desk" in sites.jobs, 120), log()[at:]) or not open_chat():
             return
@@ -1165,6 +1170,7 @@ def real_node():
         for p in win.tree(wc.process.pid):
             if win.processes().get(p, (0, ""))[1] == "wc-node.exe":
                 os.kill(p, 9)
+        sites.fresh()       # what waited on the old way would take the next job and lose it
         fresh = lambda: str(got := sites.run("call", now, 5)).startswith("turn:127.0.0.1:") and got != was
         check("the real node is started again: the page gets its new way", until(fresh, 90))
         until(lambda: log().rfind("node: connected") > log().rfind("node: ended"), 60)
@@ -1172,11 +1178,38 @@ def real_node():
         check("and the running call goes on after its page restarted the connection", got, log()[at:])
         flows("real node: over the new way", 5)
 
-        desk("desktopClient.signedOut(); 0")
-        time.sleep(3)
+        before, left = sites.run("call", now), time.monotonic()
+        check("real node: the person signs out", desk("desktopClient.signedOut(); 'said'") == "said")
+        # What went through every quarter of a second, so that a failure says whether it slowly runs dry or goes on.
+        series = []
+        for _ in range(28):
+            time.sleep(0.25)
+            series.append(network.bytes)
+        steps = [b - a for a, b in zip(series, series[1:])]
+        if not check("real node: after the sign-out nothing flows", series[-1] == series[11], steps):
+            time.sleep(20)
+            last = network.bytes
+            time.sleep(4)
+            print("  after 20 s more:", last - series[-1], "and in 4 s:", network.bytes - last, flush=True)
+        got = sites.run("call", "connect(true)", 30)
+        check("real node: Chat's old page is still there, and gets no call back", isinstance(got, list) and "connected" not in got and time.monotonic() - left < 45, got)
+        check("real node: nor a new password", sites.run("call", now) == before)
         carried = network.bytes
-        time.sleep(4)
-        check("real node: after the sign-out nothing flows", network.bytes == carried, network.bytes - carried)
+        time.sleep(1)
+        check("real node: and still nothing flows", network.bytes == carried == series[-1], network.bytes - series[-1])
+        time.sleep(max(0, 54 - (time.monotonic() - left)))
+        for who in ("chat", "call"):
+            sites.jobs[who] = servers.queue.Queue()
+        check("real node: later the old page is emptied", all("no answer" in str(sites.run(who, "1", 3)) for who in ("chat", "call")), log()[at:])
+        for who in ("chat", "call", "mail"):
+            sites.jobs.pop(who, None)
+        load = sites.loads.get("desk")
+        desk("setTimeout(() => { location.href = 'https://desk.example.com/app' }, 100); 0")
+        if until(lambda: sites.loads.get("desk") != load) and open_chat():
+            win.click(300, strip(wc) + 40)
+            got = sites.run("call", f"window.callServer = ['{network.ip}', '7882']; call()", 60)
+            check("real node: a call of the next person works", got == ["connected", "connected"], got)
+            flows("real node: and carries sound and picture", 5)
         check("real node: no address, name or password in the log", not re.search(r"100\.64|localhost|turn:", log()))
     finally:
         picture("16-real-node-end")

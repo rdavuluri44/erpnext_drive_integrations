@@ -34,8 +34,9 @@ App to node:
   while the window is shown, the view ends. `window` with `visible` false makes the picture blank and takes `true` back: the
   view goes on, and the app says it again once the window is there. Before `support_started` and while the window is put
   away the message does nothing.
-- `{"t":"signed_out"}` ends support viewing, forgets the LocalSend person and their statement (section 2), and ends the calls. The
-  call relay stays open for the next person. The app closes the chat page too, or it could call again by itself. The Desk's
+- `{"t":"signed_out","call_password"}` ends support viewing, forgets the LocalSend person and their statement (section 2), and ends
+  the calls. `call_password` is new each time (32 characters or more; only when `config` had one): from then on the call relay takes this one
+  and never the old one again (section 7). When it is missing or too short, the relay takes nobody until the node starts again. The Desk's
   `POST /session/end` alone ends LocalSend only.
 
 Node to app:
@@ -166,6 +167,9 @@ file in the Windows user's own folder, `support-record.jsonl`, at most 1000 line
   password `call_password`. It relays UDP over the private network to `call_server` only: address **and** port of every packet are
   checked, both ways, everything else is dropped. No TCP relaying, no port of the browser's choice, nothing logged. Its limits
   are fixed in the node (its README), not fields of `config`.
+- **After a sign-out the person's call cannot come back.** `signed_out` closes every connection to the relay and replaces the
+  password. The app gives the new one to no page until Chat's old page is gone (its frame is empty, or another page took the
+  Desk's place), and then only to a page of `chat_site` made since. So nothing depends on how fast the old page goes.
 - A call ends with the browser's connection, with the node, and at `signed_out`. Putting the window away ends nothing.
 - The app gives it to pages of `chat_site` only, in frames too, by putting `turn:127.0.0.1:<calls>?transport=tcp` first in the
   ICE servers of `RTCPeerConnection` (constructor and `setConfiguration`), before any page script. The page's own servers

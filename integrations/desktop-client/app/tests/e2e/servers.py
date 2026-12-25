@@ -111,7 +111,7 @@ class Sites:
                         self.give(204)
                 elif "oauth2_logins" in url.path:
                     self.give(403, b"refused")
-                elif url.path.endswith((".wctest", ".md", ".url", ".library-ms", ".theme")):
+                elif url.path.endswith((".wctest", ".md", ".url", ".lnk", ".library-ms", ".theme")):
                     self.give(200, b"text\r\n", "application/octet-stream", Content_Disposition=f'attachment; filename="{url.path[1:]}"')
                 elif url.path == "/api/method/pdf":
                     self.give(200, b"%PDF-1.4\n%%EOF\n", "application/pdf", Content_Disposition=f'inline; filename="{url.query}.pdf"')
@@ -220,6 +220,8 @@ class Node:
                     self.password, self.token = message["proxy_password"], message["helper_token"]
                     self.call_password = message["call_password"]
                     self.starts += 1
+                if message["t"] == "signed_out" and "call_password" in message:
+                    self.call_password = message["call_password"]      # its relay goes on with a running call, unlike the node's: the app has to end it too
                 self.heard.append(message)
         except OSError:
             pass
