@@ -16,7 +16,7 @@ stands up the server, its policy and the approval service.
 - `config.yaml.template`: the server's settings; every `__NAME__` comes from the deployment profile. No secret.
 - `policy.hujson`: the access policy (deny by default; tags decide who reaches what). P374: `tag:server` reaches a
   thin client only on UDP 53317 (`"proto": "udp"`), for the signed nudge. The Windows clients
-  (`tag:desktopclient`, P198) reach the ERP on 443, the call server on the ERP's node on UDP 7882 (calls in Chat) and, with the thin clients, each other's LocalSend port (TCP 53317);
+  (`tag:desktopclient`, P198) reach the ERP on TCP 443, the call server on the ERP's node on UDP 7882 (calls in Chat) and, with the thin clients, each other's LocalSend port (TCP 53317);
   only `tag:admin` reaches their viewing port (TCP 5900); they never reach the sign-in gate.
 - `systemd/thinclient-settings-publisher.service` (P374): the settings publisher (`integrations/thinclient/settings_publisher.py`)
   on the settings server: the ERP's web sites list is signed there with the settings key, which never leaves the host,
@@ -168,8 +168,11 @@ this service only acts on a code the ERP sends.
     PC proves itself with a signing key whose public half the approval bound to the node
     (`integrations/desktop-client/node/README.md`, "Renewal").
   - Headscale 0.29.8 **revives** an expired node when its expiry is moved on, and has no "only if unchanged". The service
-    reads the node just before it writes. So that an administrator's removal in that moment is not undone, the ERP must
-    drop its own record of the client before it ends or removes the node, under the lock its renewals take.
+    reads the node just before it writes. Seen on the real Headscale (25 December 2026): a node an administrator **ends**
+    between the two is back for a full period, without a new approval; one that is **deleted** in between stays deleted, and the
+    service answers `headscale_refused` with status 500. So the ERP must drop its own record of the client before it ends
+    the node, under the lock its renewals take; and an administrator who ends a node on the server itself, past the ERP,
+    looks once more afterwards, or deletes it.
 - `GET /healthz`: `{"ok": true}`. Nothing else is served.
 - It answers only addresses in `APPROVAL_ALLOW_FROM` (its own check) and systemd's IP firewall allows only what the
   drop-in `allow.conf` lists (the ERP's addresses, Headscale's address, and, with Docker's published port, the
@@ -229,8 +232,15 @@ database in the restore drill; the server's health address is in the outside pro
 digest, that the one published port is bound to a required single address, that the template holds no secret, and that
 the policy denies by default and lets phones reach only the servers' web port, and that a build VM (`tag:buildvm`) is reached only by a developer PC (`tag:builddev`) on
 SSH, and reaches nothing itself (owner, 8 December 2026), and that the Windows client (`tag:desktopclient`, P198)
-reaches only the ERP on 443, the call server's UDP port 7882 there and the LocalSend port of Windows clients and thin clients, never the sign-in gate. The behaviour of the running server
+reaches only the ERP on TCP 443, the call server's UDP port 7882 there and the LocalSend port of Windows clients and thin clients, never the sign-in gate. The behaviour of the running server
 (health, a node joining, the policy applied) is tried on the test VM, not by this test.
+
+`trial/real_headscale.py` runs the real Headscale release (the version of `compose.yml`), the approval service and real
+nodes on 127.0.0.1 of GitHub's runner (`.github/workflows/headscale-real.yml`; not meant for a computer in use): a Windows
+client approved and renewed; every refusal, with the node as it was; an administrator who ends or deletes the node between
+the service's check and its write; the policy, by Headscale's own filter rules and by what really gets through; the policy of a
+pause loaded into the running server, and back. Another Headscale version: change it in the workflow too, which fails
+until then.
 
 `python3 -m unittest tests.test_thinclient_approval` checks the approval service (only `tag:thinclient`, the
 checks after the register, the refusal, the secret, the addresses, the daily cap, the settings and the unit's

@@ -59,10 +59,11 @@
     // makes for it; never the thin client's identity). Only the admin's build machines reach their SSH; a build VM
     // reaches no node (it has no rule as a source), so a VM is never a way into the private network.
     {"action": "accept", "src": ["tag:admin-builder"], "dst": ["tag:builder:22"]},
-    // The Windows client (P198): its own node, one per Windows user, reaches the ERP on 443, as the phones. It has no
+    // The Windows client (P198): its own node, one per Windows user, reaches the ERP on TCP 443 (without "proto" UDP 443
+    // would be open too: seen on the real Headscale, 25 December 2026). It has no
     // rule to the sign-in gate, so "thin client only" stays (owner, 24 December 2026), nor to an admin device or
     // another server.
-    {"action": "accept", "src": ["tag:desktopclient"], "dst": ["tag:erp:443"]},
+    {"action": "accept", "src": ["tag:desktopclient"], "proto": "tcp", "dst": ["tag:erp:443"]},
     // Calls in Chat on the Windows client (P140, P198; owner, 25 December 2026): sound and pictures to the call server's
     // UDP port, which is on the ERP's node; the node on the PC sends to this one address and port only (call_server).
     // One way, as every rule here: the server only answers. A pause of the Windows client takes this line out too, or

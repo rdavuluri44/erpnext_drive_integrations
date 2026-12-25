@@ -34,7 +34,7 @@ from pathlib import Path
 import yaml
 
 MODULE = Path(__file__).resolve().parents[1]
-PAUSE = ('"src": ["tag:desktopclient"], "dst": ["tag:erp:443"]',
+PAUSE = ('"src": ["tag:desktopclient"], "proto": "tcp", "dst": ["tag:erp:443"]',
          '"src": ["tag:desktopclient"], "proto": "udp", "dst": ["tag:erp:7882"]')
 WC, OTHER, ERP = 'wc-0a1b2c3d', 'wc-1a2b3c4d', 'erp'
 DAYS = 30
@@ -334,9 +334,7 @@ class RealHeadscale(unittest.TestCase):
         print(self.cli('policy', 'check', '--file', str(self.policy)).strip())
         rules = self.allowed(WC, ERP)
         print('Headscale: a Windows client to the ERP:', sorted(rules))
-        self.assertEqual({(first, last) for _, first, last in rules}, {(443, 443), (7882, 7882)})
-        self.assertEqual({p for p, first, _ in rules if first == 7882}, {(UDP,)})
-        self.assertTrue(all(not p or TCP in p for p, first, _ in rules if first == 443))
+        self.assertEqual(rules, {((TCP,), 443, 443), ((UDP,), 7882, 7882)})
         self.assertEqual(self.allowed(ERP, WC), set())
 
         every = [('tcp', 443), ('udp', 7882), ('udp', 443), ('tcp', 7882), ('tcp', 22), ('tcp', 80), ('udp', 7881), ('tcp', 53317)]
@@ -344,9 +342,7 @@ class RealHeadscale(unittest.TestCase):
         self.node(OTHER, 'listen', ports=[{'proto': 'tcp', 'port': '53317'}])
         reached = {(p, n) for p, n in every if self.reach(WC, ERP, p, n)}
         print('really reached:', sorted(reached))
-        self.assertLessEqual({('tcp', 443), ('udp', 7882)}, reached)
-        self.assertEqual({n for _, n in reached}, {443, 7882})
-        self.assertNotIn(('tcp', 7882), reached)
+        self.assertEqual(reached, {('tcp', 443), ('udp', 7882)})
         self.assertTrue(self.reach(WC, OTHER, 'tcp', 53317))
 
         # A pause: the SOP's two lines less. Loaded as the SOP does it, into the same file and with SIGHUP.

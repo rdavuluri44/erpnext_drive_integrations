@@ -121,7 +121,7 @@ class RenderTest(unittest.TestCase):
         self.assertEqual(policy["tagOwners"]["tag:desktopclient"], ["group:admins"])
         mine = [r for r in policy["acls"] if any("desktopclient" in s or s == "*" for s in r["src"])]
         self.assertEqual(mine, [
-            {"action": "accept", "src": ["tag:desktopclient"], "dst": ["tag:erp:443"]},
+            {"action": "accept", "src": ["tag:desktopclient"], "proto": "tcp", "dst": ["tag:erp:443"]},
             {"action": "accept", "src": ["tag:desktopclient"], "proto": "udp", "dst": ["tag:erp:7882"]},
             {"action": "accept", "src": ["tag:desktopclient"], "proto": "tcp",
              "dst": ["tag:desktopclient:53317", "tag:thinclient:53317"]}])
@@ -140,7 +140,7 @@ class RenderTest(unittest.TestCase):
         self.assertEqual([r for r in policy["acls"] if "tag:erp" in r["src"]], [])
         # A pause takes out exactly these two lines (docs/sop/windows-client-late-browser-fix.md): then no rule joins a
         # Windows client and the ERP, and the rest is as before.
-        pause = ('"src": ["tag:desktopclient"], "dst": ["tag:erp:443"]',
+        pause = ('"src": ["tag:desktopclient"], "proto": "tcp", "dst": ["tag:erp:443"]',
                  '"src": ["tag:desktopclient"], "proto": "udp", "dst": ["tag:erp:7882"]')
         lines = text.splitlines(keepends=True)
         kept = [line for line in lines if not any(p in line for p in pause)]

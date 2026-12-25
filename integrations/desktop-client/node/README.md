@@ -193,6 +193,9 @@ signed-in person readable in the folder; a file each way over the private networ
 stand-in call through the relay to a node there, not to its other ports nor to an address no device has, ended by the
 sign-out; the proof of a renewal, with the key told while waiting.
 
+`trialnode/` is not part of the program: test nodes for the check against the real Headscale
+(`integrations/headscale/trial/`), built and run on GitHub's runner only.
+
 Two tests use this repository's real Python code (they need Python): `TestWithTheThinClientsCode` sends both ways against
 the thin client's `tclocalsend.py`; `TestTheERPTakesTheRecords` lets the ERP's own rules sign the ticket and check the
 transfer records. They take the files from the checkout named in `WC_TEST_SOURCES`, else from this
@@ -210,7 +213,8 @@ watched, never direct.
 control server, all on one PC): sound and pictures both ways through the relay. That was the trial's code; `calls.go` was
 written from it and is tested with a TURN client, not yet with a browser.
 
-**Not covered:** a real call in the app with this code; renewal by a real control server; approval by our real control server and approval service, LocalSend between two real PCs, the app, a direct connection, another PC or network, sleep and network changes, large downloads,
+**Not covered:** a real call in the app with this code; approval and renewal through the ERP (the approval service and the real
+Headscale are tested together on GitHub, without the ERP and this program), LocalSend between two real PCs, the app, a direct connection, another PC or network, sleep and network changes, large downloads,
 many users at once.
 
 ## Settings
