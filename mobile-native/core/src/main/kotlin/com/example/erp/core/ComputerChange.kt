@@ -81,7 +81,7 @@ object ComputerChanges {
     fun id(text: String): String? = CODE.matchEntire(text)?.groupValues?.get(1)
 
     /** CC2: P364's server part (22 December 2026) and every contract of the owner's main since that has it. */
-    val CONTRACTS = setOf("89153dbb3a2b", "6b84afbca833", "015040a7ec2c", "f23f9c9640d5", "dae1d1feaab7", "5d0e217dae26", "2e05b45a4edb")
+    val CONTRACTS = setOf("89153dbb3a2b", "6b84afbca833", "015040a7ec2c", "f23f9c9640d5", "dae1d1feaab7", "5d0e217dae26", "2e05b45a4edb", "0bdd580b3682")
 
     fun server(contract: String?): Boolean = contract != null && contract !in SignIn.KNOWN_CONTRACTS - CONTRACTS
 

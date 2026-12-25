@@ -203,46 +203,6 @@ class TheFill(unittest.TestCase):
         self.assertEqual(settings_defaults.to_fill(page, {'a': '0', 'b': None, 'c': ' '}), {'b': '1', 'c': 'Either'})
         self.assertEqual(settings_defaults.to_fill(page, {'a': '3', 'b': '0', 'c': 'HR Head'}), {})
 
-    def test_fill_writes_each_empty_box_and_notes_it_on_the_timeline(self):
-        written, notes = [], []
-        stored = {'Outside Chat Settings': {'working_start_hour': '0'}}
-        with mock.patch.object(frappe.db, 'sql', lambda q, args: list(stored.get(args[0], {}).items())), \
-                mock.patch.object(frappe.db, 'set_single_value',
-                                  lambda d, f, v, update_modified=True: written.append((d, f, v)), create=True), \
-                mock.patch.object(frappe, 'get_doc', lambda doc: notes.append(doc) or mock.MagicMock(), create=True):
-            done = settings_defaults.fill()
-        self.assertEqual(set(done), set(PAGES) - {d for d, m in PAGES.items() if not settings_defaults.defaults(m)})
-        self.assertNotIn(('Outside Chat Settings', 'working_start_hour', '9'), written)  # a stored 0 is kept
-        self.assertIn(('Outside Chat Settings', 'move_messages_max', '10'), written)
-        comments = [n for n in notes if n['doctype'] == 'Comment']
-        versions = [n for n in notes if n['doctype'] == 'Version']
-        self.assertEqual((len(comments), len(versions)), (len(done), len(done)))
-        self.assertTrue(all('P371' in n['content'] for n in comments))
-        chat = next(json.loads(v['data']) for v in versions if v['ref_doctype'] == 'Outside Chat Settings')
-        self.assertIn(['move_messages_max', None, '10'], chat['changed'])
-        self.assertNotIn('working_start_hour', [c[0] for c in chat['changed']])
-
-    def test_one_page_that_fails_does_not_stop_the_others(self):
-        logged = []
-
-        def sql(query, args):
-            if args[0] == 'File Link Settings':
-                raise RuntimeError('broken')
-            return []
-        with mock.patch.object(frappe.db, 'sql', sql), \
-                mock.patch.object(frappe.db, 'set_single_value', lambda *a, **kw: None, create=True), \
-                mock.patch.object(frappe, 'get_doc', lambda doc: mock.MagicMock(), create=True), \
-                mock.patch.object(frappe, 'log_error', lambda **kw: logged.append(kw['title'])), \
-                mock.patch.object(frappe, 'get_traceback', lambda: '', create=True):
-            done = settings_defaults.fill()
-        self.assertNotIn('File Link Settings', done)
-        self.assertIn('Outside Chat Settings', done)
-        self.assertEqual(logged, ['P371: the defaults of File Link Settings could not be filled'])
-
-    def test_it_runs_first_after_every_migrate(self):
-        from erpnext_drive_integrations import hooks
-        self.assertEqual(hooks.after_migrate[0], 'erpnext_drive_integrations.operations.settings_defaults.fill')
-
 
 def code_defaults():
     """{doctype: {field: the code's default}} from each module's default table, where one exists."""
@@ -403,10 +363,9 @@ class TheDecidedValuesAtTheRelease(unittest.TestCase):
             ('File Link Settings', 'erp_mail_print_as_link'): 0})
 
     def update(self, stored):
-        """The update's migrate on a site that stores `stored`: the patch, then the after-migrate fill."""
+        """The site's values after the update's patch. The after-migrate `settings_fill.fill` touches empty boxes only."""
         with fake_site(stored) as site:
             self.patch().execute()
-            settings_defaults.fill()
         return site.values
 
     def decided(self, values):

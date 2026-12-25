@@ -19,7 +19,7 @@ OUTSIDE = 'Outside Chat Settings'
 # These two have a step of their own (custom_hr.face_settings.materialise, thinclient_sessions.setup.store_defaults).
 OWN_STEP = {'Field Face Settings', 'Thin Client Profile Settings'}
 # Nothing to fill: no default at all, or only a tick box whose default is off (empty is off already, and saves).
-NOTHING_TO_FILL = {'Desk App Access', 'Mailbox Administration', 'Cockpit Settings'}
+NOTHING_TO_FILL = {'Desk App Access', 'Mailbox Administration', 'Cockpit Settings', 'Thin Client Web Sites'}
 
 
 class Row(dict):

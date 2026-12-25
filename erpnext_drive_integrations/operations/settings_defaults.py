@@ -1,16 +1,8 @@
-"""P371: our settings pages come with their defaults.
+"""P371: values the owner decided for the sites, set once at a release, and what our settings pages' defaults are.
 
-Frappe 16 writes a Single's defaults (the doctype JSON's `default`) only while the page has no saved values at all
-(`frappe/model/document.py`), so a number, tick or choice box added to a page later stays empty on every site where
-the page was saved before. The form shows such a box as 0 and sends 0 on Save, and the page's range check refuses 0:
-the page cannot be saved (found on Phone App Settings, 23 December 2026). And a reader that reads the box with
-`get_single_value` takes the empty box as 0, not as its default.
-
-`fill()` runs after every migrate (the main hooks, first of the after-migrate steps): for every Single doctype of this
-app it writes each number, tick and choice box that is stored empty with the doctype's own default, the one place the
-page's defaults are kept. A value someone stored is never touched, 0 included. What it filled is written on the
-page's history as a settings change is (a Version row: field, empty -> value) and on its timeline (a note naming
-P371), so who, what and when can be read on the page. One page that cannot be filled is named in the error log and does not stop the migrate.
+Every number, tick and choice box of our settings pages (Single doctypes) has a default in its doctype JSON, checked by
+tests/test_settings_defaults.py, which also saves every page as its form sends it. Boxes that an update leaves empty are
+filled by `settings_fill.fill`. A step of the same purpose stood here until 25 December 2026 (owner: one step is enough).
 """
 import json
 import pathlib
@@ -67,42 +59,13 @@ def log(frappe, doctype, changes, text):
                     'reference_name': doctype, 'content': text}).insert(ignore_permissions=True)
 
 
-def note(filled):
-    """The timeline comment's text."""
-    return 'Filled at the update with their defaults, because they were empty (P371): ' + ', '.join(
-        f'{field} = {value}' for field, value in sorted(filled.items()))
-
-
-def fill():
-    """After migrate: every empty number, tick and choice box of our Single pages gets its default. Answers
-    {doctype: {field: value}} of what was filled."""
-    import frappe
-    done = {}
-    for doctype, meta in single_doctypes().items():
-        try:
-            if not frappe.db.exists('DocType', doctype):
-                continue
-            filled = to_fill(defaults(meta), _stored(frappe, doctype))
-            if not filled:
-                continue
-            for field, value in filled.items():
-                frappe.db.set_single_value(doctype, field, value, update_modified=False)
-            log(frappe, doctype, [(field, None, value) for field, value in sorted(filled.items())], note(filled))
-            done[doctype] = filled
-        except Exception:  # noqa: BLE001 - one page must not stop the migrate; it is named in the error log
-            frappe.log_error(title=f'P371: the defaults of {doctype} could not be filled', message=frappe.get_traceback())
-    if done:
-        print('P371: settings defaults filled: ' + '; '.join(f'{d}: {", ".join(sorted(f))}' for d, f in done.items()))
-    return done
-
-
 # --- Values decided for a release ----------------------------------------------------------------------------------
 # A value the owner decides for the sites is set at a release by a one-time patch (patches.txt, post_model_sync), never
 # as a code default: the code keeps the defaults for every site. A patch runs once per site, in the update's migrate,
-# on the test site first and then production, and before the after-migrate `fill` above, so a box the owner decided
+# on the test site first and then production, and before the after-migrate `settings_fill.fill`, so a box the owner decided
 # to keep at 0 is stored as 0 before the fill could give it its default. Each change is [doctype, field, new value,
 # [values it may replace]] ('' is empty); it is set only while the page still holds one of them, so a value someone
-# set since is kept and reported. Written directly and logged with `log`, as the fill is. Example:
+# set since is kept and reported. Written directly and logged with `log`. Example:
 # operations/patches/decided_settings_values.py.
 
 
