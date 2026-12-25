@@ -1,7 +1,7 @@
 # A critical browser fix is late for the Windows client
 
 **Status:** draft, applies when built (P198; never used) · **Owner of this SOP:** operator; the owner decides ·
-**Last reviewed:** 24 December 2026
+**Last reviewed:** 25 December 2026
 
 ## Purpose
 
@@ -11,7 +11,7 @@ PCs. Whether people go on working is the owner's decision (owner, 24 December 20
 
 ## Who
 
-The operator watches and prepares; the owner decides; the admin carries out a pause.
+The operator watches, prepares and signs the pause list; the owner decides; the admin changes the private network's policy.
 
 ## When
 
@@ -38,29 +38,50 @@ it. The day CEF has a build with it, that build is reported as urgent, whatever 
 4. **The owner decides: go on, or pause.**
 5. **A pause:** tell people first: what to use meanwhile (their own browser with the phone sign-in, updated the same day; or
    a thin client), and that they need not do anything. Then follow "Pause" below.
-6. **When CEF has the fix:** make a release at once ([release](windows-client-release.md), section B), with `--too-old-after` set
-   to a near date, so nobody stays on the old one. The updates come over the ordinary internet, so a pause does not stop them,
+6. **When CEF has the fix:** make a release at once ([release](windows-client-release.md), section B), without a pause with
+   `-TooOldAfter` set to a near date, so nobody stays on the old one; after a pause as under "End the pause". The updates come over the ordinary internet, so a pause does not stop them,
    provided the address of the updates is not one of `hosts`.
 7. **End the pause:** when a test PC has the new version, follow "End the pause" below, and tell people.
 
 ### Pause
 
-There is no switch for it in the program, and the update list can stop old versions only when a newer one exists. So the
-ERP is taken away from the Windows clients in the private network's access policy. Nothing else changes: phones, thin
-clients, updates, LocalSend and support viewing go on.
+Two things together, **in this order:**
 
-On the control server, as root, in the host folder (`/opt/headscale`). The commands on the file were tried on a sample
-policy; the rest is read from the code of Headscale 0.29.8 and not yet tried on a server.
+1. **The pause list** (the operator who holds the signing key). It puts "<name> is paused for a security update. Use the ERP in your
+   browser for now." in place of the Desk, so people know why and what to do. But a PC hears of it only at its next check: 2
+   minutes after a start, otherwise within 4 hours; and never when it cannot reach the updates.
+2. **The private network's policy** (the admin), right after it. It takes the ERP and the calls away from every Windows client at
+   once, also from one that has not heard of the pause. Alone it would leave people with "Waiting for the network" and no
+   reason. It does not hinder the list: updates come over the ordinary internet.
 
-1. Keep the present policy, and make the new one, which lacks exactly one line:
+When the flaw is being used in attacks, do not wait for the PCs' checks between the two. **Before both:** tell people, and that
+**calls in Chat stop too**, running ones as well; ask them to save.
+
+**1. The pause list**
+
+1. Take our own copy of the published `updates.list` (for trial PCs `updates-trial.list`).
+2. `pack pause --list <that file> --config <private profile>\config.json --key <key file> --out <folder>`. It signs the same version
+   again as paused; it needs no package and does not mind an old engine. Check that the version it prints is the one that is out.
+3. Publish only the new `updates.list`, under the same name.
+4. The list counts for 60 days (`--expires-days`). Still paused then: do it again before that day, for PCs that come later. A PC
+   that is paused stays so.
+
+**2. The policy**
+
+On the control server, as root, in the host folder (`/opt/headscale`). Tried on 25 December 2026 with the real Headscale 0.29.8 on
+GitHub's runner; `docker exec` and `docker kill` themselves, and our own server, not yet.
+
+1. Keep the present policy, and make the new one, which lacks exactly two lines:
 
    ```
    cp -p policy.hujson policy.hujson.before-pause
-   grep -vF '"src": ["tag:desktopclient"], "dst": ["tag:erp:443"]' policy.hujson.before-pause > policy.hujson.pause
+   grep -vF -e '"src": ["tag:desktopclient"], "proto": "tcp", "dst": ["tag:erp:443"]' -e '"src": ["tag:desktopclient"], "proto": "udp", "dst": ["tag:erp:7882"]' policy.hujson.before-pause > policy.hujson.pause
    diff policy.hujson.before-pause policy.hujson.pause
    ```
 
-   `diff` must show one removed line, the one with `tag:desktopclient` and `tag:erp:443`. Anything else: stop.
+   `diff` must show exactly two removed lines, both with `tag:desktopclient` and `tag:erp`: one with tcp 443, one with udp 7882.
+   Anything else: stop. **Both must go:** with only the first one out, the ERP's machine stays a known device and the calls' port
+   stays open (seen).
 2. Let the running server check it. `<container>` is the Headscale container's name (`HEADSCALE_CONTAINER`):
 
    ```
@@ -80,20 +101,27 @@ policy; the rest is read from the code of Headscale 0.29.8 and not yet tried on 
    The log says "Received SIGHUP, reloading ACL policy" and no error. With an error the old policy stays in force.
 4. Look at a test Windows client (Checks).
 
-**What people see** (read from the code; not yet tried with a real pause). The program stays connected to the private
-network, but the ERP is no longer among the devices it knows, so every new connection is refused at once.
+Phones, thin clients, updates, LocalSend and support viewing go on. **Do not end the Windows clients one by one on the control server**
+for a pause: each would need a new approval, and a renewal at the same moment could bring an ended one back. If one must go, remove it on
+the Devices page ([devices](private-network-devices.md)).
+
+**What people see** (expected from the code; not yet tried with a real pause):
 
 | The person | sees |
 |:--|:--|
-| has the Desk open | the page stays as it is until it loads again (reload, sign-in); what they click or save meanwhile fails. Ask people to save before the pause starts |
-| the Desk loads again in the same run of the program | "No connection. Trying again by itself.", or the last copy of the Inbox and tasks with "No connection. This is the last copy." |
-| starts the program during the pause | "Starting", after 8 seconds "Waiting for the network", for as long as the pause lasts |
-
-No page says that it is a pause: only our message to people does. The program tries again every 30 seconds.
+| on a PC that has read the pause list | the pause's page with "Close" |
+| on a PC that has not yet, with the Desk open | the page stays until it loads again; what they click or save meanwhile fails; a running call breaks off |
+| on such a PC, when the Desk loads again | "No connection. Trying again by itself.", or the last copy with "No connection. This is the last copy." |
+| on such a PC, starting the program | "Starting", then "Waiting for the network", until its check 2 minutes later |
 
 ### End the pause
 
-1. In the same folder. If a release changed the policy meanwhile, use that release's file instead of the kept one:
+**With a fixed version:**
+
+1. Build and sign the version with the fix ([release](windows-client-release.md), B), with `-TooOldAfter <yesterday>`: a PC that was
+   off during the pause never heard of it, and would otherwise run the old version until the update is in.
+2. Publish the package first, `updates.list` last. No `--paused` this time.
+3. When a test PC runs the fixed version, put the policy back:
 
    ```
    cat policy.hujson.before-pause > policy.hujson
@@ -101,13 +129,21 @@ No page says that it is a pause: only our message to people does. The program tr
    docker logs --since 1m <container>
    ```
 
-2. The Desk comes back by itself, within about 30 seconds of the new policy; nobody has to restart the program for it.
-3. Check, then delete `policy.hujson.pause` and `policy.hujson.before-pause`.
+   If a release changed the policy meanwhile, use that release's file instead of the kept one. In this order the old version does
+   not get the ERP back before its replacement is out.
+4. **Each PC stays paused until the fixed version has come up there**, also when the download fails or the new version does not
+   start. An installed update needs a restart of the program: ask people to quit and open it once.
+5. Tell people that they can go on, and that calls work again. Check, then delete `policy.hujson.pause` and
+   `policy.hujson.before-pause`.
+
+**A false alarm, or the owner lets the present version go on:** sign it again with `pack sign --package <its package> ... --engine
+app\cef.lock.json`, publish `updates.list`, put the policy back. PCs on that version go on at their next check. It is refused when its
+engine is older than `chromium_min`: then only a new version ends the pause.
 
 ## Checks
 
-- During a pause: a test Windows client that is started new shows "Waiting for the network"; a phone and a thin client
-  still open the ERP.
+- During a pause: a test Windows client shows the pause's page after its check (start it and wait 2 minutes), and its
+  `update-status.json` says `"paused": true`. A phone and a thin client still open the ERP.
 - Afterwards: the policy equals the repository's again, and the old version stops on its date.
 
 ## Record
@@ -117,6 +153,10 @@ decision to go on with a known critical flaw is an exception and is recorded as 
 
 ## When it goes wrong
 
+- **A PC stays paused after the fix is out:** its `update-status.json` says why. `version_failed`: the fix does not start on that PC;
+  publish a newer one. An old `last_good`: it cannot reach the updates. `ok`: restart the program.
+- **A PC does not pause:** it cannot reach the updates, or our list is not good (`list_` code in `update.log`). The policy still
+  keeps it from the ERP.
 - **CEF has no build after a week:** ask the owner again. Look whether another supported CEF branch has the fix.
 - **People cannot work during a pause:** the owner may end it for some by letting them use a browser.
 

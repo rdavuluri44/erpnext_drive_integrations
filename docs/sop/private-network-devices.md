@@ -96,7 +96,8 @@ several thin clients. Optional: without it the VM is reached through the thin cl
 ## A Windows client is removed: a leaver, a lost PC, or the program is no longer used (P198)
 
 Each Windows user of a PC is a device of its own: `wc-` and eight characters, `tag:desktopclient`. **Removing the program from
-Windows does not remove the device here.** It stays until somebody removes it or its 30 days end.
+Windows does not remove the device here.** It stays until somebody removes it or its 30 days end. **Those 30 days renew by
+themselves while its person signs in there with a passkey**, so a leaver's or a lost PC does not run out in time: remove it.
 
 1. Find the device by the record made at its approval (person, PC, device name); the list shows no person and no PC name.
 2. **Devices**, find it, **Remove** (type its name). It is off the network at once. Another Windows user of the same PC is not
@@ -108,6 +109,11 @@ Windows does not remove the device here.** It stays until somebody removes it or
    Installed apps). If the device is removed first, the program shows a new code: do not approve it.
 
 There is no way to approve a Windows client with a command on the control server; the page is the only way.
+
+**End or remove a Windows client on this page, not on the control server.** The page also ends the ERP's record of it, so nothing can
+renew it. If the page is down and it must be done on the server, **delete** the device (`headscale nodes delete`), do not end it: a
+renewal at the same moment would bring an ended one back for a full period; a deleted one stays deleted (both seen, 25 December
+2026).
 
 ## A new device needs a one-time key
 

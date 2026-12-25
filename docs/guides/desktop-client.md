@@ -2,7 +2,9 @@
 
 **State:** step 1, the first version, is built (P198, 25 December 2026). **Nothing is released, on test or on production.**
 The program and its full package pass their checks on GitHub's Windows; with the real private network, server and phone it
-has not run yet (section 7). Development of this part is assisted by AI agents (see the repository README).
+has not run yet (section 7). **Its second round** (calls in Chat, the tick between Windows clients, approval that renews by
+itself, two more notifications, the pause) is built in the node, the updater and the ERP; the window's part of it is still
+being joined. Development of this part is assisted by AI agents (see the repository README).
 
 ## 1. What it is for, and who uses it
 
@@ -27,17 +29,22 @@ calendar and volume. Also not: the thin client's Web app, Wi-Fi, sticks and star
 Operator, once per company:
 
 1. **The private network** runs ([guide](private-network.md)) with this repository's policy: the tag `tag:desktopclient`
-   and its rules. Load the policy, then check that a device with this tag cannot reach the thin clients' sign-in gate.
-2. **The approval service** on the control server is the version with `/approve-desktopclient`, and
+   and its rules. Load the policy, then check that a device with this tag cannot reach the thin clients' sign-in gate. For
+   calls, the call server must be on the device tagged `tag:erp`, on UDP 7882.
+2. **The approval service** on the control server is the version with `/approve-desktopclient` and `/renew-desktopclient`, and
    `desktopclient_approval.py` lies beside `thinclient_approval.py`
    ([SOP](../sop/thin-client-approval.md), section C).
 3. **The ERP** is the version with the Windows client's calls (section 5). `approval_url` is its call
    `private_network.waiting.announce`, which takes a post without a sign-in. It must answer on the ordinary internet: a
-   waiting PC is not on the private network yet.
+   waiting PC is not on the private network yet. **Migrate** (the record Windows Client and a column of the sign-in registry).
+   Renewal needs the site settings `host_name` (https) and `cloud_thinclient_approval`.
+   **The sign-in service** gets the claim `unformat_login` ([README](../../integrations/authentik/login-claim/README.md)). Without it
+   everything works but the renewal: each PC is approved again after 30 days. The order of the two does not matter.
 4. **The signing key and its spare** are made and kept ([SOP](../sop/windows-client-release.md), section A).
 5. **The settings** (`config.json`, section 5) are written in the private deployment profile. In `hosts`, name every
    address of ours that must go through the private network, the sign-in service too, and name that service as
    `sign_in_site`: a release without it is refused. Name the administrators who may view in `support_admins`.
+   For calls in Chat name `chat_site` and `call_server`.
 6. **Build, sign, publish** a version ([SOP](../sop/windows-client-release.md), section B).
 
 For each PC:
@@ -55,25 +62,33 @@ belong to Windows.
 1. **Install.** The person runs the setup file once. It asks nothing: it adds the Start menu entry, starts with Windows
    from then on, and opens the window.
 2. **Approval.** The first time, the window shows a code. An administrator approves it as a Windows client. The page goes
-   on by itself. The approval is for this Windows user on this PC, and ends after 30 days unless it is approved again.
+   on by itself. The approval is for this Windows user on this PC, for 30 days. **It renews by itself** while its person signs in
+   there with a passkey: the first person who does so after the approval. Not used for 30 days, or ended by an
+   administrator: the code comes again.
 3. **Sign-in** by phone only. No password and no passkey is kept on the PC. A newer sign-in on another computer ends
    this one, with the Desk's own message (P172).
 4. **Work.** The Desk full screen, with Close as the only window button. Files a page downloads go to the PC's Downloads.
+   **Calls in Chat** have camera, microphone and screen sharing, there and nowhere else. For screen sharing the person picks
+   each time what to share. A call goes on while the window is put away and ends at the sign-out.
 5. **Close** puts the window away: it stays on the taskbar, in Alt+Tab and as an icon beside the clock ("Open", "Quit").
    The person stays signed in. Notifications come only now.
 6. **With Windows** it starts put away, ready on the taskbar.
 7. **No connection.** It says so and tries again by itself. The Inbox and tasks read last can still be read.
 8. **LocalSend.** As on a thin client, between Windows clients and thin clients. Received files go to the PC's Downloads.
+   Between Windows clients the tick and the full name appear when the ERP itself vouches for the person at the other PC.
 9. **Support.** An administrator asks to view; the window comes to the front and the person answers Allow or Decline,
    each time. Allow works after one second. A strip with "End now" stays while it runs. While the window is put away,
    nothing is shown.
 10. **Update.** The Desk says that one is ready: "Restart now" or "Later" (it asks again after 4 hours). A version that
-    is too old does not open the Desk until it is updated.
+    is too old does not open the Desk until it is updated. **A pause** (a critical browser flaw without a fix yet, the owner's
+    decision) shows its own page instead of the Desk until the version with the fix runs
+    ([SOP](../sop/windows-client-late-browser-fix.md)).
 11. **Quit, sign-out or restart.** The last copy of the Inbox and tasks is gone. With unsaved work, Quit asks first.
 12. **Removal** from Windows' list of installed apps takes the program and its data away. **The PC's device stays on the
     private network until an administrator removes it** ([SOP](../sop/private-network-devices.md)).
 
-**The person's screens** (agreed by the owner on 24 December 2026; the texts are in `app/pages/` and the Desk):
+**The person's screens** (agreed by the owner on 24 December 2026; the blocked download, the pause and the last two notifications
+on 25 December 2026; the texts are in `app/pages/`, the app and the Desk):
 
 | Situation | Text | The person can |
 |:--|:--|:--|
@@ -89,10 +104,12 @@ belong to Windows.
 | The engine does not start | "The program could not start. Restart the PC. If it happens again, ask your administrator." | "Close" |
 | A LocalSend file arrived (the Desk's) | "The file is in your downloads." Failed: "Could not save the file. Nothing was saved." | |
 | A page's download, 20 seconds at the bottom of the window | "The file is in your downloads." Failed: "The file was not downloaded. Try again." | "Open", "Show in folder" |
+| A download from another site is blocked | "This file was blocked. It is not from one of our sites." | |
+| Paused | "<name> is paused for a security update. Use the ERP in your browser for now." | "Close" |
 | Support asks | "Support wants to see your screen" "<name> asks to see this window. Nothing is shown unless you allow it. You can end it at any time." | "Allow", "Decline" |
 | Support is viewing | "Support (<name>) is seeing this window." | "End now" |
 | Quit with unsaved work | "You have unsaved work in <app>. If you close now, it will be lost." | "Keep working", "Close anyway" |
-| Something waits, window put away | "An approval is waiting for you." "You have new mail." "You have a new chat message." "A task is overdue." | click it |
+| Something waits, window put away | "An approval is waiting for you." "You have new mail." "You have a new chat message." "A task is overdue." "Someone wants to send you a file." "Sign in again to keep getting notifications." | click it |
 
 ## 4. The rules (logic)
 
@@ -115,13 +132,17 @@ unless a line says otherwise.
 | No release to staff before CEF has Chromium 156.0.8078.159 or later | It fixes a critical flaw (CVE-2026-155242). Enforced: `chromium_min` in `app/cef.lock.json`; a release with an older engine can be neither put together nor signed |
 | A trial build, for our own test PCs, may have an older engine. It has its own channel and file names, and never mixes with a release | Testing must go on while CEF is late, without a way for that build to reach staff |
 | Approval per Windows user, for 30 days | One person cannot use another's device; a forgotten device ends by itself |
+| It renews by itself while its person signs in there with a passkey (owner, 25 December 2026: "go = all others", to the recommendation). At most once in 24 hours, never past one full period, never after an administrator's Remove or Expire | A PC in daily use needs no monthly visit; an unused or removed one still ends |
+| Camera, microphone and screen sharing for Chat's site only (owner, 25 December 2026: "webcam /mic th user ever need in the app is for matrix calls") | Every other page has no need of them |
+| Calls go over the private network to our call server only | [Calls in chat](../sop/chat-calls.md); the relay in the program checks address and port of every packet |
+| A pause comes in the signed update list and lasts until the version with the fix runs | A PC must not go on with the old engine because the fix failed to install |
 | A tag of its own, `tag:desktopclient`, never the thin client's | "Thin client only" (P193) is enforced by the network, not by a check in a program people can change |
 | The private network's port on the PC asks a password made new at each start | Every program on the PC can try that port |
 | Support sees our window only, view only, after Allow each time, and nothing while the window is put away | The rest of a person's screen is theirs |
 | Allow counts only once the question has been in front for one second, and only for the question shown; Decline counts at once (security review, 25 December 2026) | The question can come up under a hand that is already clicking |
 | The last copy is in memory only, up to 12 hours with sleep counted; own decisions and own tasks; no line with pay or an amount ("The last copy", section 5) | A file on a PC can be opened by any program running as the same person |
 | LocalSend only with our own thin clients and Windows clients, over the private network, while signed in | Those devices were approved by an administrator |
-| A Windows client's name is never shown as checked; a thin client's is (security review, 25 December 2026) | On a PC any program of the person can speak for the app ([LocalSend](thin-client-localsend.md)) |
+| A Windows client's own word is never believed. The tick between Windows clients comes from the ERP, for the person signed in there and exactly that address (owner, 25 December 2026: "need it now", replacing "no tick for now") | On a PC any program of the person can speak for the app ([LocalSend](thin-client-localsend.md)) |
 | Copy and paste with other programs allowed | People work with other programs beside it |
 | Every update is checked against our own key. A new version that does not start gives way to the previous one | Whoever takes over the download address cannot give the PCs a program |
 | No paid code signing. Without a signature, test PCs only | Staff should not learn to click past Windows' warning |
@@ -135,6 +156,9 @@ unless a line says otherwise.
 | ~~The developer's side builds it~~ | Replaced 24 December 2026: our side builds it |
 | ~~A sealed offline copy on the PC~~ | Replaced 24 December 2026 by "in memory only" |
 | ~~Alt+Tab switches the WC's apps~~ | Replaced 24 December 2026: Windows keeps Alt+Tab |
+| ~~Camera and microphone blocked everywhere~~ | Replaced 25 December 2026: allowed for Chat's calls |
+| ~~An approval ends after 30 days unless an administrator approves again~~ | Replaced 25 December 2026: it renews by itself while in use |
+| ~~A pause is made on the control server only~~ | Replaced 25 December 2026: the program has a pause of its own; the control server's comes with it |
 
 **The keys, the same as on the thin client:**
 
@@ -158,14 +182,16 @@ a browser.
 | How the parts talk to each other | [CONTRACT.md](../../integrations/desktop-client/CONTRACT.md) |
 | The window, on CEF 156 (C++) | [`app/`](../../integrations/desktop-client/app/README.md) |
 | Our own pages: start, approval, no connection and the others | [`app/pages/`](../../integrations/desktop-client/app/pages/README.md) |
-| Private network, LocalSend, support viewing: `wc-node.exe` (Go) | [`node/`](../../integrations/desktop-client/node/README.md) |
+| Private network, LocalSend, support viewing, the call relay (`calls.go`), the renewal's proof (`renewal.go`): `wc-node.exe` (Go) | [`node/`](../../integrations/desktop-client/node/README.md) |
 | Setup, updates, removal (Go) | [`update/`](../../integrations/desktop-client/update/README.md) |
 | The Desk's part: notifications, unsaved work, last copy, update notice, LocalSend | `erpnext_drive_integrations/www/place_holder.html` (`P198-WC`), `public/session.js`; it knows the WC only by `window.desktopClient` |
 | Which lines may be kept for reading without a connection | `erpnext_drive_integrations/team_tasks/offline_copy.py`, asked with `home?offline=1` |
 | Waiting and approval, shared with the thin clients | `erpnext_drive_integrations/private_network/waiting.py`, `thinclient_approval.py`; `integrations/headscale/desktopclient_approval.py` |
-| LocalSend's record | `erpnext_drive_integrations/thinclient_sessions/localsend.py`, `localsend_api.py` |
+| Renewal: who may, the proof, the record Windows Client | `erpnext_drive_integrations/private_network/client_renewal.py`; the service's `/renew-desktopclient` in `integrations/headscale/desktopclient_approval.py` |
+| "Signed in with a passkey" | `integrations/authentik/login-claim/`, read by `erpnext_drive_integrations/portal/sso.py` (`claim_login`) |
+| LocalSend's record, and the ERP's word for a person (`peer_statement`, `check_statement`) | `erpnext_drive_integrations/thinclient_sessions/localsend.py`, `localsend_api.py` |
 | What each device may reach | `integrations/headscale/policy.hujson` |
-| Builds and checks on GitHub's Windows | `.github/workflows/desktop-client.yml`, `desktop-client-update.yml`, `wc-node.yml` |
+| Builds and checks on GitHub's Windows | `.github/workflows/desktop-client.yml`, `desktop-client-update.yml`, `wc-node.yml`; the rules and the approval service on a real Headscale (Linux): `headscale-real.yml` |
 
 Installed in `%LOCALAPPDATA%\Programs\<product>\`: the starter `wc.exe`, `versions\<version>\`, and `data\` (browser
 profile, the node's sealed identity, `app.log`, the support record). Beside them, the updater's own files:
@@ -173,7 +199,7 @@ profile, the node's sealed identity, `app.log`, the support record). Beside them
 `update-status.json`. Nothing of ours is written elsewhere but Downloads.
 
 **`update-status.json`: does this PC still get updates?** Written at each start and each look for an update: `version`,
-`channel`, `offered`, `list_issued`, `last_good`, `last_try` and `reason` (`ok`, `not_checked`, `version_failed` or a code
+`channel`, `paused`, `offered`, `list_issued`, `last_good`, `last_try` and `reason` (`ok`, `not_checked`, `version_failed` or a code
 below); times by the PC's clock, in UTC. **Nothing reads it yet:** no screen shows it and no server collects it. A PC on which
 updates stopped is found only by opening the file. Also, an old list that is still in date looks good to the PC.
 
@@ -199,13 +225,15 @@ on this PC"; the log names the rule, never the value.
 | `control_url` | empty: no private network | the control server, `https` |
 | `approval_url` | none; needed with `control_url` | the ERP's call `…private_network.waiting.announce` (a post, without a sign-in), on the Desk's own origin |
 | `hosts` | none; needed with `control_url` | `name:port=100.x.y.z:port`, the Desk's name among them. These go through the private network only |
+| `chat_site` | empty: no calls | `https://name`, one of `sites`; together with `call_server` or not at all |
+| `call_server` | empty: no calls | `100.x.y.z:port`, the call server's address on the private network; the port must be the one the policy names (7882) |
 | `offline_hours` | 12 | 0 (off) to 12 |
 | `support_admins` | none: only devices tagged `tag:admin` | sign-in names, exactly as the control server gives them. **A new administrator needs a new release** (below) |
 | `support_consent_seconds` | 30 | 10 to 120 |
 | `support_session_minutes` | 60 | 5 to 480 |
 | `product` | none, needed to install | 2 to 40 letters, digits, `.`, `_`, `-`; folder, registry and Windows id. **Never change it later** |
-| `name` | none, needed to install | up to 60 characters: Start menu, installed apps, icon beside the clock |
-| `publisher` | none, needed to install | up to 60 characters |
+| `name` | none, needed to install | up to 60 characters: Start menu, notifications, installed apps, icon beside the clock, file properties, the pause's text; a change reaches the Start menu with the next update |
+| `publisher` | none, needed to install | up to 60 characters: installed apps and file properties. The real one stands only in the private profile. Windows' warning on a downloaded setup file says "unknown publisher" until the file has a Windows signature |
 | `update_url` | none, needed to install | the `https` address of `updates.list`; the package lies beside it |
 | `update_channel` | `stable` | small letters, digits, `-`, up to 20; a name that begins with `trial` is refused (a trial build sets its own) |
 | `update_key` | none, needed to install | the public half of the signing key, base64 |
@@ -219,14 +247,15 @@ one who has left: take that person's account and devices out of the private netw
 whoever is on the list.
 
 **Set when a list is signed** (operator): `--expires-days` 60 (1 to 365), `--too-old-after` none (a date),
-`--serial` the clock's seconds (never lower than the last one).
+`--serial` the clock's seconds (never lower than the last one). `pack pause` signs the published version again as paused.
 
 **Set in the repository** (developer, by pull request): `chromium_min` in `app/cef.lock.json`, the oldest Chromium a release may
 have, now 156.0.8078.159. It is raised whenever Chrome fixes a critical flaw or one that is used in attacks
 ([SOP](../sop/windows-client-release.md), B1).
 
 **Set on the control server** (operator): `HEADSCALE_DESKTOPCLIENT_EXPIRY_DAYS` 30 (1 to 365), in
-`/etc/headscale-thinclient.env`. Waiting time and approvals per day are the thin clients' settings, shared
+`/etc/headscale-thinclient.env`. Waiting time, approvals per day and renewals per day (`RENEWALS_PER_DAY_MAX`, 500; 1 to 2000;
+counted apart for Windows clients) are the thin clients' settings, shared
 ([private network README](../../erpnext_drive_integrations/private_network/README.md)).
 
 **Fixed in the code:**
@@ -240,13 +269,16 @@ have, now 156.0.8078.159. It is raised whenever Chrome fixes a critical flaw or 
 | The node is started again if it ends | after 1, 2, 5, 15, 30, then every 60 seconds |
 | Waiting for approval: tells the ERP | every minute |
 | LocalSend | 10 MB, documents and images; 60 seconds to answer, 120 for the other device; 20 requests a minute; 3 going out at once; records wait up to 30 days; one record per offer that came to nothing, at most 40 of one address and 200 in all waiting |
+| Renewal | the Desk asks at the sign-in, then every 6 hours; a client is renewed at most once in 24 hours (the service: not within 20); a challenge is good for 2 minutes, once, 20 an hour |
+| The ERP's word for the tick | good for 10 minutes and while that sign-in stands; 60 an hour per person; 1200 checks an hour |
+| Calls | 16 relayed ports at once, 20 Mbit/s each way in all, 12 hours per connection; the other limits in the node's README |
 | Support viewing | TCP 5900 on the private network only; ends after 5 minutes with an idle viewer; the last 1000 lines are kept in `support-record.jsonl`, a refused device once a minute, refused ones dropped first |
 | Allow | after one second in front, checked by the page and by the program |
 | The support strip | a window of its own above every other window of ours, put back there five times a second; it goes and comes with our window |
 | A version is switched to | only if its folder came from the package the signed list names; the list's signature and every file are read again just before |
 | The Desk's part | counts once a minute, unsaved work every 5 seconds, at most 50 decisions and 50 tasks in the last copy |
 
-**Refused without asking the person:** camera, microphone, location, notifications of pages, Keyboard Lock, client
+**Refused without asking the person:** camera and microphone outside Chat, location, notifications of pages, Keyboard Lock, client
 certificates, password boxes, wrong certificates. Given: the clipboard, several downloads after one click, and the
 Desk's calls to the node on this PC.
 
@@ -258,7 +290,13 @@ Desk's calls to the node on this PC.
 - **Another program's window can cover the support strip.** It stays above our own windows only.
 - **Any program of the same Windows user can use that person's connection** to the private network ("What protects the
   device's identity").
-- **No camera and no microphone**, so no calls and no scanning in this program.
+- **Camera and microphone in Chat only**, so no scanning in this program.
+- **Whose client it is** is decided by the first passkey sign-in after the approval that passes the proof. Two people on one
+  Windows account: only that one renews it.
+- **The proof of a renewal shows the PC and the Windows user, not an unaltered program.**
+- **Someone who got the ERP's word can report a transfer that never happened** ([LocalSend](thin-client-localsend.md)): compare both
+  sides' records before relying on one line.
+- **A PC that is off or cannot reach the updates hears of no pause.** `last_good` in its `update-status.json` is then old.
 - **No release to staff until CEF has Chromium 156.0.8078.159** (section 4).
 
 **Refusal and failure codes.** For logs and callers; a person sees only the texts of section 3.
@@ -268,6 +306,9 @@ Desk's calls to the node on this PC.
 | Window, exit code | 0 ended normally or already running; 3 the engine did not start |
 | Node | `bad_config`, `join_failed`, `state_unreadable`, `already_running`, `listen_failed` |
 | Node's door for the browser | 407 no or wrong password, 403 not one of `hosts`, 502 not reachable on the private network, 400 |
+| Node's call relay | none of ours: the browser gets TURN's own answers; after 3 wrong passwords the connection is closed |
+| Node, `/renewal/proof` | `bad-request` (400), `not-ready` (409), `too-many` (429) |
+| Node, `/localsend/statement` | `bad-request` (400), `not-signed-in` (409) |
 | LocalSend helper | the thin client's codes ([guide](thin-client-localsend.md)); new: `old-session` (409), and 500 to the sender when the file could not be saved |
 | Support record | refused before asking: `not an administrator`, `busy`, `nobody` (no window); the answer: accepted, declined, timeout, closed; the end: ended, signed out, quit, time limit, `viewer idle`, protocol error |
 | Update: the list | `list_missing`, `list_too_large`, `list_damaged`, `list_signature`, `list_invalid`, `list_product`, `list_channel`, `list_serial`, `list_expired`, `list_not_yet` |
@@ -276,6 +317,9 @@ Desk's calls to the node on this PC.
 | Update: settings | `config_missing`, `config_damaged`, `config_invalid`, `config_key` |
 | Update: switching | `nothing_ready`, `version_incomplete`, `version_damaged`, `version_unsigned`, `other_channel`, `older`, `still_running`, `start`, `register`, `busy`, `not_installed`, `windows_too_old`, `unexpected` |
 | Approval service `/approve-desktopclient` | `bad_request` (400), `unauthorised` (401), `not_allowed_from` (403), `unknown_code` (404), `key_mismatch`, `not_a_desktop_client` (409), `daily_limit` (429), `headscale_unreachable` (502), `headscale_refused` |
+| Approval service `/renew-desktopclient` | `bad_request` (400), `unauthorised` (401), `not_allowed_from` (403), `unknown_node` (404), `not_a_desktop_client`, `node_expired`, `renewed_recently` (409), `daily_limit` (429), `headscale_unreachable` (502), `headscale_refused` (Headscale's own status) |
+| ERP `client_renewal.challenge` and `renew`, in the answer; no screen shows them | `not_signed_in`, `not_by_passkey`, `not_available`, `too_many`, `bad_challenge`, `busy`, `not_known`, `bad_proof`, `other_person`, or the approval service's code. After `unknown_node`, `not_a_desktop_client` and `node_expired` only a new approval helps |
+| ERP `localsend_api.peer_statement` | `ls_signed_out` (403), `ls_bad_request` (400), `ls_too_many` (429); `check_statement` never says why |
 | ERP `localsend_api.windows_ticket` | `ls_signed_out` (403), `ls_bad_request` (400); in `report`: `tc_old_ticket` (403), `ls_signed_out` (403), `ls_id_taken` |
 
 What each means is in the part's README.
@@ -284,8 +328,8 @@ What each means is in the part's README.
 Another ordinary user, and a copy of the file on another PC, cannot open it. **Not protected:** any program running as
 the same person, and an administrator of the PC. Such a program can open the file and join as this PC, or read the port's
 password from memory and use the connection while the program runs. It reaches what the network's rules give a Windows client
-(the ERP's address and LocalSend), and the ERP still asks for its own sign-in. That is why a Windows client's word is never
-shown as checked. For a lost PC, an administrator removes its device; the file is then
+(the ERP's address, the calls' port and LocalSend), and the ERP still asks for its own sign-in. That is why a Windows client's
+own word is never believed, and why a renewal needs the person's passkey sign-in as well. For a lost PC, an administrator removes its device; the file is then
 worthless.
 
 ## 6. Why these parts
@@ -345,7 +389,21 @@ a trial build, the real app and the real node built, signed with a key made on t
 started with an ordinary user's rights, updated from 1.0.0 to 1.1.0 and removed without a trace. No control server was there, so
 the node did not connect.
 
+**The second round** (25 December 2026):
+- the real Headscale 0.29.8 on GitHub's runner, with our approval service, our policy and real nodes: approval, renewal, what each
+  tag reaches, and the pause's policy there and back;
+- the node's tests, among them a stand-in call through the running program over Tailscale's test network, and the ERP's and the
+  updater's tests with stand-ins;
+- before it, with throw-away code on one laptop: 720p video and sound through a relay in the node, about 4 Mbit/s, no loss.
+
 **Not tried yet** (P198, step 1's test on real PCs):
+- a real call between two PCs, in Chat, with our call server; sleep and a changed network during a call;
+- the real sign-in service: installing the claim and its way back, and what a real passkey, code or recovery sign-in gives. So no
+  renewal has gone through from end to end;
+- the migrate and the new record on a real site;
+- the tick with the real Desk, node and ERP together;
+- the pause, the new policy lines and `/renew-desktopclient` on our own server; `docker exec` and `docker kill` as the SOP has them;
+- the two new notifications as a person sees them, and the publisher as Windows shows it;
 - phone sign-in in this program (only in the trial window), and ERP Mobile as the passkey;
 - the real Desk as the counterpart, and the real node with a control server, the approval service and the ERP;
 - sites that are not in `hosts`, which go directly over the ordinary internet;

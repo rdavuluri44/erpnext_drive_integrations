@@ -22,20 +22,28 @@ the private network. The person sees the same questions in the same Desk. What d
 - it talks only to devices the control server has tagged `tag:desktopclient` or `tag:thinclient`, and does not listen for
   LS_broadcast;
 - its limits are fixed: 10 MB, documents and images;
-- its transfers are in the same record on Admin's tab "Thin clients", as "Windows client <name>"; the name is only what the PC
-  says, so they never carry the ✓, and the time is the server's own. The ticket for these reports is
+- its transfers are in the same record on Admin's tab "Thin clients", as "Windows client <name>"; that name is only what the PC
+  says, and the time is the server's own. The ticket for these reports is
   `localsend_api.windows_ticket` (one hour, renewed every 30 minutes; refusals `ls_signed_out` 403, `ls_bad_request` 400).
-- **A Windows client's name is never shown as checked** (security review, 25 December 2026): on a PC any program of its user
-  can speak for the app and claim a name. It has the yellow question mark, no full name, and "desktop" as its kind of device;
-  that holds in the list, in the question and in the record, on Windows clients and on thin clients. It is not told the full
-  name of the person at the other device either. A device with both tags counts as a Windows client. A thin client is still
-  shown as checked on a Windows client;
+- **What a Windows client says of itself is never believed** (security review, 25 December 2026): on a PC any program of its user
+  can speak for the app and claim a name. By itself it has the yellow question mark, no full name, and "desktop" as its kind of
+  device. It is not told the full name of the person at the other device either. A device with both tags counts as a Windows
+  client. A thin client is still shown as checked on a Windows client;
+- **the tick between Windows clients comes from the ERP** (owner, 25 December 2026: "need it now"; built, not released). The
+  sender's Desk gets a random statement from the ERP, good for 10 minutes, for the person signed in and this PC's address on the
+  private network. The PC sends it along; the receiving Desk asks the ERP about it, together with the address the private network
+  itself reports. Only the ERP's yes shows the tick and the full name, in the list, in the question and in the record; no
+  answer means the question mark. An offer appears at once with the question mark and changes when the answer comes;
+- **a gap that stays:** whoever got such a statement can report a transfer with that person that never happened, within its 10
+  minutes (2 more either way). It stands under the reporter's own name and PC. The other person's own line for the same file (same
+  SHA-256) is then missing: **compare the two before relying on such a line.** And when an address passes to another PC, the old
+  statement can work there for the rest of its 10 minutes, while that sign-in stands;
 - symbols and invisible characters are taken out of every device's LocalSend name, so no name brings a tick of its own;
 - **one record per offer that came to nothing** (refused, taken back or not answered), however many files it named: the first
   file's name, how many files, the total size. At most 20 refused offers a minute from one address are recorded; at most 40 of
   one address and 200 in all wait for the ERP, and they give way before any other record;
-- a thin client lists Windows clients, to send files to them, **only from its own next update on**, never as verified. Until
-  then a Windows client can send to a thin client, not the other way round (P198).
+- a thin client lists Windows clients, to send files to them, **only from its own next update on**, never as verified: a
+  thin client does not ask the ERP about statements. Until then a Windows client can send to a thin client, not the other way round (P198).
 
 ## 1. What it is for, and who uses it
 

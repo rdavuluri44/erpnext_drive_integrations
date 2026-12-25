@@ -101,17 +101,26 @@ and the settings-signing key (it stays on the production host, root-only).
   on the private network, reached only by a developer PC on SSH (P29)". How to add one: the
   [devices SOP](../sop/private-network-devices.md), "A build VM or a developer PC joins".
 - **The Windows client has its own tag** (owner, 24 December 2026, P198; not on production): `tag:desktopclient` reaches
-  the ERP on 443 and LocalSend (TCP 53317) on Windows clients and thin clients, which reach it there too. It never reaches
+  the ERP on TCP 443, the call server beside it on UDP 7882 (calls in Chat, since 25 December 2026) and LocalSend (TCP 53317) on
+  Windows clients and thin clients, which reach it there too. It never reaches
   the thin clients' sign-in gate (so "thin client only" holds) or another server. `tag:admin` devices reach its viewing port
   (TCP 5900), where the person must allow each session. **Replaced** the same day: "the ERP and nothing else", the trial's
-  rule, before LocalSend and viewing came into the first version. The first rules were tried on the test network; the two
-  new ones are checked by `tests/test_headscale_module.py` only.
+  rule, before LocalSend and viewing came into the first version. The first rules were tried on the test network; all of them
+  on a real Headscale 0.29.8 on GitHub's runner (`.github/workflows/headscale-real.yml`). **A rule without `"proto"` lets UDP
+  through as well** (seen there): the client's rule for 443 therefore says `"proto": "tcp"`. The phones' rule for 443 does not.
 - **A Windows client is approved per Windows user, for 30 days** (`HEADSCALE_DESKTOPCLIENT_EXPIRY_DAYS`, 1 to 365), on the
   page the thin clients use, by an administrator who types the code's last six characters. Its node is named `wc-` and
   eight hex digits. The approval service has a call of its own for it, so a Windows client can never be approved as a thin
   client or the other way round. Its keys are sealed on the PC by Windows for that user; an administrator removes the node of
   a leaver or a lost PC here ([SOP](../sop/private-network-devices.md)): removing the program does not. See
   [The Windows client](desktop-client.md).
+- **That approval renews by itself while it is used** (owner, 25 December 2026; built, not released). The administrator approves
+  once. The first person who signs in on that PC with a passkey afterwards is its person; each such sign-in moves the end
+  to a full period from then, at most once a day. Not used for 30 days: approve again. **Remove** or **Expire** on the Devices page
+  ends it for good. Two people on one Windows account: only its person renews it. Without the sign-in service's claim
+  `unformat_login` ([sign-in](sign-in.md)) nothing is renewed.
+- **End a Windows client on the page, not on the control server.** Headscale revives an ended device when its end is moved on, so
+  a renewal at the same moment could undo an end made on the server itself (seen); a deleted device stays deleted.
 - **The tag proves the PC, not the person or the program** (security review, 25 December 2026): any program of the same Windows
   user can use the Windows client's connection. So nothing a Windows client says of its person is shown as checked, in
   LocalSend or in its record; a thin client's word is.
@@ -133,8 +142,8 @@ and the settings-signing key (it stays on the production host, root-only).
   2026), and since P198 thin clients and Windows clients reach each other there too; see
   [LocalSend on thin clients](thin-client-localsend.md).
 - `tests/test_headscale_module.py`: the image is pinned, the port is bound to one address, the template holds no
-  secret, the policy is deny-by-default, and the Windows client reaches the ERP and LocalSend only, never the sign-in
-  gate.
+  secret, the policy is deny-by-default, and the Windows client reaches the ERP, the calls' port and LocalSend only, never the
+  sign-in gate.
 
 ## 6. SOPs and related guides
 

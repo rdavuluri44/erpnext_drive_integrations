@@ -2424,6 +2424,28 @@ every authentik upgrade.**
   `tools/prepare_ingress.py` (`outpost-return`, `signin-restart`), `erpnext_drive_integrations/public/signin-restart.html`
   and `.js`, `docs/guides/sign-in.md`.
 
+### AUTHENTIK-22 The ERP's ID token says that a sign-in used a passkey (P198)
+
+- **What and why:** `amr` in authentik 2026.8.7 is `mfa` for a passkey given after a user name and for a code alike. The
+  ERP renews a Windows client's approval only after a passkey sign-in. `integrations/authentik/login-claim/login_claim.py`
+  adds the scope mapping `unformat-login-claim` (scope `openid`) to the ERP's provider: `"unformat_login": "passkey"`, from the
+  session's own login event, absent whenever it is not certain. Object made live by the tool: `plan`, `apply` with a
+  receipt, `check`, `rollback`.
+- **Relies on (2026.8.7):** `authentik.events.signals.get_login_event`; the event's `action` `login`, `user.pk`, and in its
+  context `auth_method` (`auth_mfa`, `auth_webauthn_pwl`, `password`), `auth_method_args.mfa_devices` and `.device`, each a
+  device as `{app, model_name, pk, name}` (`authentik_stages_authenticator_webauthn`, `webauthndevice`); `source`, `outpost`,
+  `is_user_switch`; `http_request.path` with the flow's slug (`/api/v3/flows/executor/<slug>/`); a remembered second step
+  (`last_auth_threshold`) being skipped before `auth_method` is written; scope mappings of one provider merged into one
+  answer; `WebAuthnDevice.user` and `.confirmed`.
+- **Upgrade:** **re-check** on an authentik upgrade: read those places in the new source, then on the test site
+  `check(profile)` is `[]`, a passkey sign-in to the ERP gives `login` = `passkey` in its sign-in registry, and a recovery
+  sign-in and a code give none. A renamed field is **silent**: no claim, so no renewal, and approvals run out after their days;
+  it never lets one through. **The one thing that would let a wrong one through** is a remembered step or a code recorded as a
+  passkey device: look at that first.
+- **Workaround to retire** if authentik's `amr` names the second step itself.
+- **Files:** `integrations/authentik/login-claim/`, `erpnext_drive_integrations/portal/sso.py` (`claim_login`),
+  `tests/test_login_claim.py`. The profile is in the private companion.
+
 ## ownCloud oCIS and ownCloud Web (Drive)
 
 Made against: oCIS 8.2.3, ownCloud Web 12.5.0. Being moved to 9.0 (P126): checked from the source of

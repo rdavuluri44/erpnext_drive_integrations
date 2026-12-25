@@ -33,7 +33,9 @@ Desk and every application behind it (the business system, Drive, the DMS, mail,
      `public_replacements`);
    - the passkey sign-in flow and its gate;
    - the providers and applications of the business system, Drive, the DMS and mail;
-   - the scope mapping that sends the **approval claim**.
+   - the scope mapping that sends the **approval claim**;
+   - with Windows clients, the scope mapping that sends `unformat_login` (its own tool with `plan`, `apply`, `check` and `rollback`:
+     [README](../../integrations/authentik/login-claim/README.md); not run on any sign-in service yet).
 4. **Check the approved passkey providers** in `integrations/authentik/passkey-providers.json`. If you change it, run
    `tools/sync_passkey_providers.py`, which rewrites every copy the sign-in service needs.
 5. **Install the invitation companion** (`integrations/authentik/invite-recovery/`, `install_native.py` in `ak shell`,
@@ -75,6 +77,9 @@ Desk and every application behind it (the business system, Drive, the DMS, mail,
    - the mail address is set and matches the person's identity;
    - the account exists and is enabled;
    - the passkey sign-in is less than 10 minutes old.
+   It also keeps, when the sign-in service says so, that this sign-in used a passkey (claim `unformat_login`, P198). Nothing is
+   refused without it; only a Windows client's approval is then not renewed ([private network](private-network.md)). A sign-in from
+   before the claim was installed renews nothing: the person signs in once more.
 5. The browser is bound to that person: a browser that signed out, or belongs to someone else, must start a new
    single sign-on session.
 6. The Desk opens. Every application inside it uses the same sign-in session.

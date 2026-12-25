@@ -2,7 +2,7 @@
 
 **Status:** draft, applies when built (P234): the admin's page "Thin clients waiting" and the approval service are
 built and tried on the test site; the typed-code command is in use · **Owner of this SOP:** admin ·
-**Last reviewed:** 24 December 2026 (Windows clients added, P198; not tried with the real service yet)
+**Last reviewed:** 25 December 2026 (Windows clients added, P198; not tried with the real service yet)
 
 ## Purpose
 
@@ -70,8 +70,13 @@ The same page and the same steps as A, for our Windows app ([guide](../guides/de
   whether they are expected to have the program.
 - Type the code's last six characters and press **Approve**. The device gets `tag:desktopclient`: it reaches the ERP, and
   LocalSend on other Windows clients and thin clients, never the thin clients' sign-in gate.
-- The approval ends after 30 days (`HEADSCALE_DESKTOPCLIENT_EXPIRY_DAYS`). The PC then shows a new code: approve it again, and
-  remove the old device if it is still in the list.
+- The approval is for 30 days (`HEADSCALE_DESKTOPCLIENT_EXPIRY_DAYS`) and **renews by itself** while the person signs in there with
+  a passkey. **The first one who does so after your approval is that client's person**, so approve only while the right person
+  sits at the PC, and let them sign in right away. After 30 days without use, or after Expire, the PC shows a new code: approve
+  it again, and remove the old device if it is still in the list.
+- A PC that asks for approval every month although it is used: it was approved without the program's signing key, or another
+  person signs in on that Windows account, or the sign-in service does not send its claim. An Activity Log row "Windows client
+  renewal: ..." exists for each change.
 - **There is no typed-code fallback:** `approve-thinclient.sh` makes thin clients only and undoes a Windows client's code. When
   the page or the service is down, the Windows client waits; the person uses a thin client or, while that is allowed, a browser.
 - Record who it is for: the device is named `wc-` and eight characters, which name neither the PC nor the person. A leaver's

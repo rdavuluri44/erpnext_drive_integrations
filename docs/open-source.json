@@ -2095,6 +2095,21 @@
       ]
     },
     {
+      "name": "pion/turn (Go)",
+      "repo": "https://github.com/pion/turn",
+      "licence": "MIT (LICENSE, read 25 December 2026)",
+      "used_in": [
+        "P198",
+        "P140",
+        "desktop-client"
+      ],
+      "status": "adopted",
+      "watch": [
+        "pion/turn"
+      ],
+      "note": "the call relay inside the Windows client's node (P198): v5.1.5, on the PC itself only, to our call server only. With it come pion's stun v4.0.1, dtls v3.1.14, transport v5.1.7, logging v0.2.4 and randutil v0.1.0 (MIT) and wlynxg/anet v0.0.5 (BSD-3-Clause, last change January 2025), pinned with checksums in go.sum. OSV lists nothing for the versions of turn, stun, dtls, transport and anet (25 December 2026). The package carries every notice, made from what is built in. LiveKit, our call server, uses the same project's libraries"
+    },
+    {
       "name": "golang.org/x/sys (Go)",
       "repo": "https://github.com/golang/sys",
       "licence": "BSD-3-Clause (LICENSE, read 24 December 2026)",

@@ -27,12 +27,14 @@ Who: everyone who signs in; HR and the admin (incidents, promoters); the owner (
 
 1. **The sign-in service** sends the claim `unformat_device` (`phone`, `tablet`, `qr`, `apple`) and `auth_time` in the
    ERP's ID token, and `groups` (already mapped); the issuing account `erp-signup-issuer` runs the access check of the
-   application `app-keys-commands` (its CONTRACT.md 8.2; no extra right).
+   application `app-keys-commands` (its CONTRACT.md 8.2; no extra right). Beside them stands `unformat_login` (`passkey` or
+   absent; P198, AUTHENTIK-22): how the person signed in, not on which device. No rule of this guide uses it; the renewal of a
+   Windows client's approval does.
 2. **Site config** (from the private profile): `cloud_signup_authentik` (the issuing account the business system
    already uses for phone sign-up) and `cloud_apple_exception_group` (the Apple exception group's name, from the
    private companion).
 3. **Migrate**: the registry gets its new columns (the session's device, last use, address, the Apple group; the
-   phone's heartbeat), the site switches are removed (patch `photo_check_in_everywhere`, which logs the sites whose
+   phone's heartbeat; `login`, P198: `passkey` or empty), the site switches are removed (patch `photo_check_in_everywhere`, which logs the sites whose
    switches allowed less), and the new records exist: **Presence Incident** and **Promoter Exemption**.
 4. **Phone App Settings** (section 5): check the defaults; the owner checks the security ones.
 5. **Promoter Exemption:** the admin adds each promoter, exempt (the default), with the reason

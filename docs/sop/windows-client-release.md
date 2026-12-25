@@ -89,7 +89,8 @@ PCs look every 4 hours. The person is told and restarts when it suits them; othe
 
 `pack sign --package wc-<the published version>.zip --key <key file> --engine <checkout>\integrations\desktop-client\app\cef.lock.json
 --out <folder>`, then publish `updates.list` only. It is refused when the published version's browser engine has become older
-than `chromium_min`: then make a new release (B). If
+than `chromium_min`: then make a new release (B). **During a pause** use `pack pause` instead ([late fix](windows-client-late-browser-fix.md)):
+a list signed the ordinary way ends the pause. If
 the published list had a `--too-old-after` date, give it again: a new list without it lets old versions go on. Put the next
 date in the operator's calendar: 45 days from now.
 
@@ -104,7 +105,7 @@ date in the operator's calendar: 45 days from now.
 ## Record
 
 The release record: version, commit, CEF and Chromium version, SHA-256 of package and setup file, which key signed (first or
-spare, never the key), the list's serial and end date, the advisories checked, the test PC's result, the previous version.
+spare, never the key), the list's serial and end date (and whether it pauses), the advisories checked, the test PC's result, the previous version.
 
 ## When it goes wrong
 

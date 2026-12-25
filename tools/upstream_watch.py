@@ -252,6 +252,18 @@ def inventory(source, profile):
         else:
             notices.append(spec.get('name', key) + ': no pin in ' + spec['requirements'])
 
+    # Go libraries built into our own programs, pinned in a go.mod (P198: the Windows client's call relay).
+    for key, spec in sorted(sources.items()):
+        if not spec.get('go_mod'):
+            continue
+        path = source / spec['go_mod']
+        pin = re.search(r'^\s*(?:require\s+)?' + re.escape(spec['osv']['name']) + r'\s+(v[^\s/]+)',
+                        path.read_text(encoding='utf-8') if path.is_file() else '', re.M)
+        if pin:
+            add(key, version=pin[1], used_in=[spec['go_mod']])
+        else:
+            notices.append(spec.get('name', key) + ': no pin in ' + spec['go_mod'])
+
     files = sorted((source / 'deployment/stacks').glob('*.json')) + [source / 'deployment/build-lock.json']
     files += sorted(p for d in ('deployment', 'integrations') for p in (source / d).rglob('Dockerfile*'))
     # Module compose files (monitoring, identity support): pinned images run there too (P91).

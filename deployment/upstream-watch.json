@@ -433,6 +433,16 @@
       "name": "ClamAV",
       "github": "Cisco-Talos/clamav",
       "exposure": "internal"
+    },
+    "pion/turn": {
+      "name": "pion/turn (the Windows client's call relay)",
+      "github": "pion/turn",
+      "osv": {
+        "ecosystem": "Go",
+        "name": "github.com/pion/turn/v5"
+      },
+      "go_mod": "integrations/desktop-client/node/go.mod",
+      "exposure": "internal"
     }
   }
 }

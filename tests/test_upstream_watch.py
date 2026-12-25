@@ -377,6 +377,10 @@ class RepositoryInventoryTests(unittest.TestCase):
         cef = next(c for c in items if c['key'] == 'cef')
         self.assertTrue(lock['version'].startswith(cef['version'] + '+'))
         self.assertTrue(lock['version'].endswith('chromium-' + cef['chromium']))
+        # P198: a Go library built into our own program takes its version from that program's go.mod.
+        relay = next(c for c in items if c['key'] == 'pion/turn')
+        self.assertIn('\t' + relay['osv']['name'] + ' ' + relay['version'] + '\n',
+                      (ROOT / relay['go_mod']).read_text(encoding='utf-8'))
         # P135: the build-only tools of the MiniFASNet LiteRT files take their versions from the pinned requirements.
         build = {c['key']: c for c in items if c.get('requirements')}
         self.assertEqual({k: build[k]['version'] for k in build},

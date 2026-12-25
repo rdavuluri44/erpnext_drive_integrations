@@ -61,7 +61,7 @@ told where that is possible; steps 2 and 3 first.
    names the person (the server removes them when the user is disabled; remove any that is left).
    **Windows clients (P198, when in use):** remove each of the person's devices (`wc-...`, from the approval record) as in
    [the private network's devices](private-network-devices.md). Disabling the user does not do it, and neither does
-   removing the program from the PC.
+   removing the program from the PC. Without a sign-in nothing renews it any more, but it stays for the rest of its 30 days.
 8. **Face data (P95, when in use):** it is deleted **automatically when the employee's status is set to Left**
    (resignation or termination), and only then: nobody removes a face by hand, HR and the admin included (owner,
    1 December 2026: "there's no removing a face. It happens only upon resignation or termination"; P159). Inactive

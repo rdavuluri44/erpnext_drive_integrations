@@ -23,11 +23,13 @@ App to node:
   first, once. Both secrets are new at each start, 32 characters or more. `support_admins` holds sign-in names exactly as
   the control server gives them (empty: only devices tagged `tag:admin` may view); the two support limits are optional
   (defaults 30 s and 60 min, ranges 10-120 s and 5-480 min). `call_server` (`100.x.y.z:port`, the call server's address on
-  the private network) and `call_password` (new at each start, 32 characters or more) come together or not at all; without
-  them the node opens no call relay (section 7).
+  the private network, from 100.64.0.0/10) and `call_password` (new at each start, 32 characters or more) come together or not
+  at all, else `bad_config`; without them the node opens no call relay (section 7).
 - `{"t":"window","hwnd":"<decimal>","visible":true|false}` when the window is made, put away or shown.
 - `{"t":"support_answer","id","allow":true|false}`, `{"t":"support_end","id"}`
-- `{"t":"signed_out"}` ends support viewing and forgets the LocalSend person.
+- `{"t":"signed_out"}` ends support viewing, forgets the LocalSend person and their statement (section 2), and ends the calls. The
+  call relay stays open for the next person. The app closes the chat page too, or it could call again by itself. The Desk's
+  `POST /session/end` alone ends LocalSend only.
 
 Node to app:
 - `{"t":"state","state":"starting"|"needs_approval"|"connected"|"lost"|"failed","code":"<approval code or error code>"}`
@@ -52,18 +54,25 @@ because any program of that PC's user can claim a name. The person's own full na
 
 **The tick for Windows clients: the ERP vouches, never the other PC.**
 - The sender's Desk asks `localsend_api.peer_statement` (POST `address`: this node's private address, from
-  `/localsend/status`, field `address`): `{ok, statement, expires_in}`. `statement` is random and says nothing by itself; the
-  ERP keeps who asked, from which computer sign-in, for which address. Good for 10 minutes and only while that sign-in stands.
-- The Desk hands it to its node: `POST /localsend/statement` `{statement}`, every 5 minutes and at each sign-in; the node
-  forgets it at the sign-out. The node sends it as the extra field `statement` in its device information and offers, to
-  devices of the private network only.
+  `/localsend/status`, field `address`, `""` until connected): `{ok, statement, expires_in}`. An address is one of the private
+  network's (`100.64.0.0/10` or `fd7a:115c:a1e0::/48`), in its one written form. `statement` is random and says nothing by
+  itself; the ERP keeps who asked, from which computer sign-in, for which address. Good for 10 minutes (`expires_in` 600) and
+  only while that sign-in stands; the ERP keeps only its SHA-256, for 2 hours, to check a report that comes later. Refusals:
+  `ls_signed_out` 403, `ls_bad_request` 400, `ls_too_many` 429.
+- The Desk hands it to its node: `POST /localsend/statement` `{statement}` (`^[A-Za-z0-9_-]{16,128}$`), every 5 minutes and at
+  each sign-in: `{"stored": true}`, or `bad-request` 400, `not-signed-in` 409. The node forgets it at the sign-out, and after 10
+  minutes. The node sends it as the extra field `statement` in its device information and offers, to devices tagged
+  `tag:desktopclient` or `tag:thinclient` only.
 - The receiving node lists it as `statement` beside `address` (the address the private network itself reports, never one the
-  other side wrote) in peers and offers, and still says `verified: false`.
+  other side wrote): in a peer's row both, in an offer `from.address` and `statement` beside `verified`. `statement` is `""`
+  when there is none or its form is wrong. The node still says `verified: false`.
 - The receiving Desk asks `localsend_api.check_statement` (POST `statement`, `address`): `{ok, full_name}` only for a live
-  statement made for exactly that address; every other case is one and the same answer without a reason. Only then the
+  statement made for exactly that address; every other case, also past its limit, is one and the same answer without a reason
+  (`{ok: false}`). An offer is shown at once with the question mark; the Desk asks again after 2 minutes. Only with a yes the
   Desk shows the tick and the name. No answer, or an error: the question mark.
-- The node's transfer report carries `peer_statement`; the ERP checks it itself against the time of the transfer. A
-  `peer_verified` from a Windows client counts for nothing, as before.
+- The node's transfer report carries `peer_statement` (`""` when none). It counts when it was made for exactly `peer_address` and
+  the transfer's time lies in its 10 minutes, 2 more either way. A `peer_verified` from a Windows client counts for nothing, as
+  before. An ERP that knows the field comes before nodes that send it.
 
 ## 3. App and Desk: `window.desktopClient`
 
@@ -72,8 +81,9 @@ Set by the app before any page script, in the top frame of the Desk's own origin
 - `version`: like `"v0.1"`
 - `helper()`: `{base:"http://127.0.0.1:N", token}` or `null` while the node is not connected
 - `notify(kind, count)`: `kind` is `approval`, `mail`, `chat`, `task`, `file` (someone wants to send a file) or `signin`
-  (the sign-in ended while the window was put away). The app owns the texts and shows one only while
-  the window is put away; it shows nothing for a `count` that did not grow
+  (the sign-in ended while the window was put away; sent once, never after the person's own sign-out). The app owns the texts and
+  shows one only while the window is put away; it shows nothing for a `count` that did not grow. A click on `signin` loads the
+  Desk again when the window is not on the Desk's address: after an expired session it is on the company website
 - `unsaved(names)`: the apps with unsaved work (`[]` when none), for the question on Quit
 - `keepOffline(inbox, tasks)`: the last-read lists, already without pay and amounts, kept in the app's memory only; each
   is at most 50 of `{title, detail}`, strings of up to 200 characters; two empty lists clear the copy
@@ -94,7 +104,8 @@ the app puts no mark in its User-Agent.
 `close_anyway`. Pages: `start`, `approval`, `signin-failed`, `no-bluetooth`, `offline`, `too-old`, `not-set-up`,
 `support-ask`, `support-bar`, `unsaved`, `paused`. `support-ask` and
 `support-bar` read `name` (the question also has an `id`, which the bridge adds to the answer by itself); `no-bluetooth` reads the codes `off` and `none`; `too-old` reads `working` and `failed`. The page
-`download` (the strip at the bottom) reads `saved`, `failed` and `blocked` and has the actions `open_file` and `show_file`. If the engine itself cannot start, the app shows Windows' own message box.
+`download` (the strip at the bottom) reads `saved`, `failed` and `blocked` and has the actions `open_file` and `show_file`
+(`blocked` has no button). `paused` reads `product`, the shown name (`name` in `config.json`), and has only `close`. If the engine itself cannot start, the app shows Windows' own message box.
 
 ## 5. App and updater
 
@@ -108,12 +119,20 @@ the app puts no mark in its User-Agent.
   a small starter `wc.exe` (the one autostart and the Start menu use), `update-ready.json` and `too-old.json`
   (`{"version","after"}`) at the top. A waiting update is also finished at the next start.
 - The app runs `update.exe check` every 4 hours, outside any job object that ends with the app.
-- `update-status.json` at the top: the running version, the last good check and the reason of the last failure.
+- `update-status.json` at the top: `{"version","channel","paused","offered","list_issued","last_good","last_try","reason"}`, the
+  PC's clock in UTC. `paused`: whether the program that was started last is paused. `reason`: `ok`, `version_failed` (the offered
+  version did not come up here), `not_checked`, or a code of `update/README.md`.
 - `chromium_min` in `app/cef.lock.json`: a release with an older engine is refused. A trial build (`-Trial`) has its own
   channel `trial` and file names, and never mixes with the release.
-- `paused` (`true`) in the signed update list: the updater writes `paused.json` at the top and removes it when a newer list no
-  longer says so; the app reads it at start and at every check, and shows `paused` instead of the Desk while it is there.
-- `chat_site` (one of `sites`) and `call_server` in `config.json`: both or neither (section 7).
+- `paused` (`true`) in the signed update list: the updater writes `paused.json` (`{"paused":true}`, only its presence counts) at
+  the top. A newer good list without `paused` ends the pause at once when it offers nothing newer than the running version; when
+  it offers a newer version, the PC stays paused until that version has come up, also when it cannot be fetched or the previous
+  version comes back. Every start and every good check puts a missing `paused.json` back. The app reads it at start and after
+  every check, and shows `paused` instead of the Desk while it is there.
+  - A good list is signed with our key, for this product and channel, in date and not older than one already seen. Any other
+    neither begins nor ends a pause; neither does a setup file. A pause outlasts its list's end date.
+  - The version with the fix starts without `paused.json`, on trial. If it does not come up twice, the file is back first.
+- `chat_site` (`https://name`, one of `sites`) and `call_server` (`100.x.y.z:port`) in `config.json`: both or neither (section 7).
 - `too_old_after` (a date) in the signed update list stops an old version: the app shows `too-old`.
 - Autostart: `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, `wc.exe --autostart`, which starts minimised.
 
@@ -125,8 +144,11 @@ file in the Windows user's own folder, `support-record.jsonl`, at most 1000 line
 
 ## 7. Calls in Chat (P140)
 
-- The node opens a call relay (TURN) on 127.0.0.1, TCP, user `wc`, password `call_password`. It relays UDP over the private
-  network to `call_server` only: address **and** port are checked, everything else is refused.
+- The node opens a call relay (TURN) on 127.0.0.1, TCP only (the engine binds UDP to the network cards), user and realm `wc`,
+  password `call_password`. It relays UDP over the private network to `call_server` only: address **and** port of every packet are
+  checked, both ways, everything else is dropped. No TCP relaying, no port of the browser's choice, nothing logged. Its limits
+  are fixed in the node (its README), not fields of `config`.
+- A call ends with the browser's connection, with the node, and at `signed_out`. Putting the window away ends nothing.
 - The app gives it to pages of `chat_site` only, in frames too, by putting `turn:127.0.0.1:<calls>?transport=tcp` first in the
   ICE servers of `RTCPeerConnection` (constructor and `setConfiguration`), before any page script. The page's own servers
   stay, so the office network and the relay on 443 still work.
@@ -135,6 +157,23 @@ file in the Windows user's own folder, `support-record.jsonl`, at most 1000 line
 
 ## 8. Approval that renews by itself
 
-An approval lasts 30 days (a setting of the approval service). While the person signed in by phone within that time, the ERP
-renews it: only for a Windows client that is approved now, only for the person that client belongs to, never one an
-administrator removed, never longer than one full period. Unused for 30 days: approve again.
+An approval lasts 30 days (a setting of the approval service). While its person signs in there with a passkey the sign-in
+service accepts, the ERP renews it: only for a Windows client that is approved now, only for the person that client belongs
+to, never one an administrator removed or ended, never longer than one full period. Unused for 30 days: approve again.
+
+- The administrator approves a device, not a person. The first person who signs in with a passkey on it afterwards and passes
+  the proof is its person. Another person on the same Windows account gets `other_person` and changes nothing. Remove, Expire
+  or a new approval clears it.
+- The node's waiting message carries `renew_key` every time: the public half of its Ed25519 signing key, 64 lower-case hex
+  digits. A message without it, or with a different one, once: that approval is never renewed.
+- The Desk asks `private_network.client_renewal.challenge` (POST): `{ok, challenge}`, 64 hex digits, for this person's this
+  sign-in, used once, good for 2 minutes.
+- The Desk hands it to the node: `POST /renewal/proof` `{challenge}`: `{machine_key, name, signature}`. Refusals: `bad-request`
+  400, `not-ready` 409, `too-many` 429.
+- The signed text is five lines joined by a line feed, none at the end: `wc-renew-v1`, the Desk's origin (the node's own setting;
+  the ERP's side takes the site's `host_name`), the challenge, the machine key, the name. The signature is 128 hex digits.
+- The Desk sends `private_network.client_renewal.renew` (POST `challenge`, `machine_key`, `name`, `signature`). The ERP checks it
+  against its own record and asks the approval service: `POST /renew-desktopclient` `{node_id, machine_key, name}`:
+  `{ok, node_id, name, until}`.
+- "With a passkey" is the signed claim `unformat_login: "passkey"` of the sign-in service. Without it nothing is renewed.
+- The proof shows this PC and this Windows user, not that the program is unaltered.

@@ -4,6 +4,36 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### The Windows client, second round: calls in Chat, a tick the ERP vouches for, approval that renews, a pause (owner, 25 December 2026, P198)
+
+- **Decided (owner):** to the list of open decisions with a recommendation for each: "go = all others / 6,7= need it now"; then
+  "build with multiple agents". **Nothing is released.**
+  - **An approval renews by itself** while its person signs in there with a passkey within the 30 days; unused for 30 days it must
+    be approved again.
+  - **Camera and microphone** (point 6): "webcam /mic th user ever need in the app is for matrix calls". So only Chat's site has
+    them, with screen sharing. **Replaces** "camera and microphone blocked".
+  - **A tick for Windows clients in LocalSend** (point 7). **Replaces** the recommendation "none for now".
+  - **Two notifications more:** "Someone wants to send you a file." and "Sign in again to keep getting notifications."
+  - **The pause has a page of its own,** and a blocked download says so. The shown name and the publisher are settings.
+  - **Later version:** administrators are warned when a PC stops getting updates.
+- **Settled while building (design, not the owner's words):**
+  - **Calls** go through a small relay inside the client's node, over the private network, to our call server's one address and port.
+    TCP on the PC itself, because the engine binds UDP to the network cards. It adds one rule for UDP 7882 to the network's policy.
+  - **The tick comes from the ERP, never from the other PC:** a random statement, for one person, one sign-in and one address, good
+    for 10 minutes. The security review's finding stands: what a Windows client says of itself is not believed.
+  - **"With a passkey" is a signed claim** (`unformat_login`) the sign-in service makes from its own login event, because its usual
+    field (`amr`) says the same for a passkey and a code. Any doubt means no claim, and no claim means no renewal.
+  - **Whose client it is:** the first passkey sign-in after the approval that passes the PC's signed proof.
+  - **A pause lasts until the fixed version runs,** also when its download or its start fails. It goes together with taking the
+    client's two rules for the ERP's machine out of the network's policy: the list tells people why, the policy works at once.
+- **Set aside:** a renewal by the approval service alone (it cannot know whether the person still signs in); trusting `amr`; a pause by
+  the network only (no reason on the screen); ending each client on the control server (a renewal could revive it, seen).
+- **Belongs with it, on a branch of its own:** the call server names no outside STUN server (P140, `p140/call-own-stun`, on top of pull
+  request #504).
+- **Not tried:** a real call between two PCs, the real sign-in service, the migrate on a real site, all of it on our own servers.
+- **Where:** [the contract](../integrations/desktop-client/CONTRACT.md) sections 2, 7 and 8; [the guide](guides/desktop-client.md); register
+  AUTHENTIK-22; [the pause](sop/windows-client-late-browser-fix.md).
+
 ### The Windows client's security review: what was found and what was done (P198, 25 December 2026)
 
 A review of our own code by agents (AI) before anyone uses it, not an outside audit. Nothing was released, so nobody was
@@ -14,7 +44,7 @@ affected. The points are design, not the owner's words.
 | A release could be made with a browser engine that has a known critical flaw | `chromium_min` in `app/cef.lock.json`: an older engine is refused when packing and when signing. Trial builds, for our test PCs, have their own channel and never mix with releases |
 | A PC could stay on an old version without anyone noticing | each PC writes `update-status.json`. **Open:** nothing reads it yet |
 | The folder of a waiting version was trusted by itself | it must come from the package the signed list names; list and files are read again before the switch |
-| A Windows client's name in LocalSend was shown as checked, though any program of that Windows user can claim one | never checked; no full name in either direction. Thin clients follow with their next update |
+| A Windows client's name in LocalSend was shown as checked, though any program of that Windows user can claim one | never checked by its own word; no full name in either direction. Thin clients follow with their next update. (Changed the same day: the ERP may vouch for it, entry above) |
 | A device could put a tick or invisible characters into its own LocalSend name | taken out in the node, the Desk and the ERP |
 | Many failed offers, or refused support callers, could push out the records that matter | one record per offer, limits per address, and they give way first |
 | Allow could be hit by a click meant for something else | one second in front first, and only for the question shown. Decline works at once |
