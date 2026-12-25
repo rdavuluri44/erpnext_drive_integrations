@@ -16,6 +16,7 @@ on:
       config: {type: string, required: true, description: 'config.json in the calling repository'}
       logo: {type: string, default: '', description: 'logo.svg in the calling repository'}
       icons: {type: string, default: '', description: 'folder with favicon-*.png in the calling repository'}
+      trial_phones: {type: string, default: '', description: 'only for a trial build for our own test PCs: phones-trial.json in the calling repository'}
 permissions:
   contents: read
 jobs:
@@ -28,6 +29,7 @@ jobs:
       CONFIG: ${{ inputs.config }}
       LOGO: ${{ inputs.logo }}
       ICONS: ${{ inputs.icons }}
+      TRIAL_PHONES: ${{ inputs.trial_phones }}
     steps:
       - name: A whole commit, not a name that can move
         shell: pwsh
@@ -62,11 +64,12 @@ jobs:
           $more = @{}
           if ($env:LOGO) { $more.Logo = (Resolve-Path "private\$env:LOGO").Path }
           if ($env:ICONS) { $more.Icons = (Resolve-Path "private\$env:ICONS").Path }
+          if ($env:TRIAL_PHONES) { $more.Trial = $true; $more.TrialPhones = (Resolve-Path "private\$env:TRIAL_PHONES").Path }
           $said = & public\integrations\desktop-client\update\build.ps1 -App "$env:RUNNER_TEMP\wc\package" -Config "private\$env:CONFIG" -Version $env:VERSION -Out "$env:RUNNER_TEMP\release" @more
           $said
           $code = @($said) -cmatch '^Code [0-9A-Z-]{19}$'
           if ($code.Count -ne 1) { throw 'no code' }
-          "# $env:VERSION", '', "## $($code[0])", '', "Commit $env:COMMIT", '', 'Files:', '' >> $env:GITHUB_STEP_SUMMARY
+          "# $env:VERSION$(if ($env:TRIAL_PHONES) { ', a trial build' })", '', "## $($code[0])", '', "Commit $env:COMMIT", '', 'Files:', '' >> $env:GITHUB_STEP_SUMMARY
           Get-ChildItem "$env:RUNNER_TEMP\release" -File | ForEach-Object { "- $($_.Name), $($_.Length) bytes, SHA-256 $((Get-FileHash $_).Hash.ToLower())" } >> $env:GITHUB_STEP_SUMMARY
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
