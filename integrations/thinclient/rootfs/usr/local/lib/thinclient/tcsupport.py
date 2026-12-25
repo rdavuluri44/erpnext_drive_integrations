@@ -7,9 +7,11 @@ thin client is asked and every 20 seconds while a view runs:
   POST https://<site>/api/method/erpnext_drive_integrations.private_network.support_viewers.may_view
   {machine_key, name, viewer, signature}
 
-`signature` is this start's session key (section 14, made and kept by P394's tcproof) over five lines: `tc-support-v1`,
-the site, the machine key, the node name and the viewer. A session's proof (`tc-session-v1`) is never a question here,
-nor the other way round. Only the gate signs this: the browser and the page never reach it.
+`signature` is this start's session key (section 14, made and kept by P394's tcproof; `tcproof.sign_with_session_key`)
+over five lines: `tc-support-v1`, the site, the machine key, the node name and the viewer. A session's proof
+(`tc-session-v1`) is never a question here, nor the other way round. Only the gate signs this, itself, as root (the
+key is root only): the `/session/proof` helper and thinclient-profile-ctl still sign session proofs only, so the
+browser and the page never reach this signature.
 
 The rules here hold whatever the private network's policy lets through:
 - A node with any tag (`tag:admin` included) or without a sign-in name names no person: refused, nobody is asked.
@@ -30,6 +32,7 @@ import unicodedata
 import urllib.error
 import urllib.request
 
+import tcproof   # P394 (CONTRACT.md section 14): the site, the node's name and this start's session key
 import tcwaiting
 
 SUPPORT_LINE = 'tc-support-v1'
@@ -140,16 +143,6 @@ def desk_url(path=None):
         return ''
 
 
-def session_proof():
-    """P394's module (CONTRACT.md section 14): the site, the node's name and this start's session key, all from one
-    place. None until that part is in the image: then no question can be signed and nobody can view."""
-    try:
-        import tcproof
-    except ImportError:
-        return None
-    return tcproof
-
-
 # ---------- the question ----------
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -188,16 +181,16 @@ def within(fn, seconds):
 
 class Asker:
     """One question to the ERP about one viewer: 'allowed', 'refused', one of CODES, 'no key' (this thin client cannot
-    sign: no session key counts yet, or P394's part is missing) or 'none' (no usable answer in time)."""
+    sign: its session key is not made or does not count, tcproof's `no-key`) or 'none' (no usable answer in time)."""
 
-    def __init__(self, proof=None, machine_key_fn=machine_key, desk_url_fn=desk_url, post_fn=post,
+    def __init__(self, proof=tcproof, machine_key_fn=machine_key, desk_url_fn=desk_url, post_fn=post,
                  seconds=ASK_SECONDS):
-        self.proof = proof if proof is not None else session_proof()
+        self.proof = proof
         self.machine_key, self.desk_url, self.post, self.seconds = machine_key_fn, desk_url_fn, post_fn, seconds
 
     def fields(self, viewer):
         """The four fields, or None when this thin client cannot sign the question."""
-        if self.proof is None or not viewer_ok(viewer):
+        if not viewer_ok(viewer):
             return None
         site = self.proof.site(self.desk_url())
         key, name = self.machine_key(), self.proof.node_device()
@@ -205,7 +198,7 @@ class Asker:
             return None
         try:
             signed = self.proof.sign_with_session_key(support_text(site, key, name, viewer))
-        except (getattr(self.proof, 'Refused', OSError), OSError):
+        except (self.proof.Refused, OSError):
             return None
         signature = (signed or {}).get('signature') if isinstance(signed, dict) else None
         if not (isinstance(signature, str) and re.fullmatch(r'[0-9a-f]{128}', signature)):

@@ -25,6 +25,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey,
 ROOT = Path(__file__).resolve().parents[1]
 LIB = ROOT / 'integrations/thinclient/rootfs/usr/local/lib/thinclient'
 sys.path.insert(0, str(LIB))
+import tcproof  # noqa: E402
 import tcsupport  # noqa: E402
 import tcwaiting  # noqa: E402
 
@@ -171,11 +172,8 @@ class NoQuestion(unittest.TestCase):
         self.assertEqual(asker(erp, proof=FakeProof(counted=False))(VIEWER), 'no key')
         self.assertEqual(erp.calls, [])
 
-    def test_without_p394s_part_or_a_machine_key_or_a_site(self):
+    def test_without_a_machine_key_or_a_site(self):
         erp = FakeERP(listed=[VIEWER])
-        ask = asker(erp)
-        ask.proof = None
-        self.assertEqual(ask(VIEWER), 'no key')
         ask = asker(erp)
         ask.machine_key = lambda: ''
         self.assertEqual(ask(VIEWER), 'no key')
@@ -204,11 +202,9 @@ class NoQuestion(unittest.TestCase):
         self.assertEqual(tcsupport.machine_key(os.path.join(tmp, 'none')), '')
 
 
-@unittest.skipUnless(shutil.which('openssl') and importlib.util.find_spec('tcproof'),
-                     "P394's tcproof and openssl (once both parts are in one branch)")
+@unittest.skipUnless(shutil.which('openssl'), 'openssl (the image has it; CI has it)')
 class WithTheRealSessionKey(unittest.TestCase):
     def test_tcproof_signs_the_contracts_value(self):
-        import tcproof
         tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, tmp)
         key = os.path.join(tmp, 'session-key.pem')
@@ -221,7 +217,11 @@ class WithTheRealSessionKey(unittest.TestCase):
             ask = tcsupport.Asker(proof=tcproof, machine_key_fn=lambda: MACHINE_KEY,
                                   desk_url_fn=lambda: 'https://Desk.Example.com/app', post_fn=erp)
             self.assertEqual(ask(VIEWER), 'allowed')
+            self.assertIs(tcsupport.Asker().proof, tcproof, 'the gate signs with tcproof itself')
+            Path(state).write_text(json.dumps({'key': key, 'public': KEY, 'accepted': ''}), encoding='utf-8')
+            self.assertEqual(ask(VIEWER), 'no key', "a key the ERP does not count signs nothing (tcproof's no-key)")
         self.assertEqual(erp.calls[0][1]['signature'], SIGNATURE)
+        self.assertEqual(len(erp.calls), 1)
 
 
 class TimeOut(unittest.TestCase):

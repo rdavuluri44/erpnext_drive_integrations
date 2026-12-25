@@ -724,6 +724,16 @@ computer is not tagged `tag:admin`. Administrators view for now; a support role 
 later. **View-only is the baseline:** the screen is shared, nothing else; the administrator never types, clicks or
 runs anything on the thin client.
 
+**Who may view, from the next thin-client update (P198; owner, 25 December 2026):** only a person on the owner's list
+in the ERP, "Who may view screens for support". The thin client asks the ERP before the person at the screen is asked;
+the list is empty until the owner puts names on it, so nobody can view before that. Join the private network as
+yourself (step 1): a computer joined with a tag (`tag:admin` included) is refused. If a request is refused before the
+person sees anything, the thin client's `support-log.jsonl` says why (`refused: not on the list`, `refused: no answer
+from the ERP`, `refused: tagged device`, `refused: no person`). A thin client whose key the ERP did not keep (no TPM
+proof and no approval since this update) cannot be viewed until its next proof or approval. A name taken off the list
+ends a running view within about 20 seconds; with no answer from the ERP it ends after 50 seconds. Guide
+`thin-clients.md`, section 32.
+
 **Once per administrator and computer, before the first session:**
 
 1. **Join the private network as yourself:** install the Tailscale client, then

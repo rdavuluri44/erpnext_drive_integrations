@@ -199,6 +199,10 @@ enrolment bundle. Section 8 and the SOP "Enrolling a company's thin clients" hav
 - **A support session is view-only** (owner, 21 December 2026: "only the screen is shared. remote admin can't operate
   or execute any commands in the remote session. thats the baseline"). The thin client itself refuses the viewer's
   keys, clicks and pasted text (wayvnc `--disable-input`), so it does not depend on the viewer. See section 20.
+- **Who may view: the owner's list in the ERP** (P198; owner, 25 December 2026): from the next thin-client update only
+  a person on the list "Who may view screens for support" can view, empty until the owner fills it; a computer joined
+  with a tag (`tag:admin` included) can no longer view by its tag alone. The person still allows or declines. This
+  replaces "a signed-in administrator looks" (above) for thin clients with that update. See section 32.
 - **The image holds no operational values; they come from a signed settings file** (owner, 7 December 2026): the image
   carries only the file's address and the public key that signs it. The Desk, hosts, printers, control server, consent
   rules and update address are in the file, fetched at every start and every few minutes, applied only with a good
@@ -1095,6 +1099,7 @@ client](../sop/thin-client-approval.md).
 | `rootfs/usr/local/sbin/thinclient-tailnet` (`on_trial`, `cmd_weak_wipe`, `ids_line`, `note_ids`, `STICK_ID`, `stick_serial`, `fingerprint`), `thinclient-stick` (`trial`, `trial_kind`, the end of `good`), `thinclient-support-report` (`hardware_ids`) | P227 follow-up (14 December 2026): a weak PC's old vault is kept untouched during a trial (`/run/thinclient/weak-vault-kept`) and wiped once the start is marked good; `thinclient-stick trial` exits 0 (a trial), 1 (not one) or 3 (cannot tell: nothing is wiped); the IDs found, by label, in the start log and `/run/thinclient/hardware-ids`; the stick's USB serial (`stick_serial`) on a stick PC short of two IDs; tests `tests/test_thinclient_tailnet.py`, `tests/test_thinclient_seal.py`, `tests/test_thinclient_report.py` |
 | `integrations/headscale/duplicate_nodes.py` (+ `systemd/headscale-duplicate-nodes.*`) | On the control server, every minute: a critical alert when one node holds two or more connections for `HEADSCALE_DUPLICATE_MINUTES` (5, 2 to 60), naming the node; changes nothing (P227) |
 | `rootfs/usr/local/sbin/thinclient-vnc-gate` (+ `thinclient-vnc.service`) | The consent gate on the private-network address only: asks the person, logs, then joins the connection to wayvnc (P194) |
+| `rootfs/usr/local/lib/thinclient/tcsupport.py` | P198: who may view, asked of the ERP (CONTRACT.md section 15; guide section 32) |
 | `rootfs/usr/local/sbin/thinclient-vnc` | wayvnc as the kiosk user on a private socket, started by the gate only after consent |
 | `rootfs/usr/share/thinclient/consent-extension/`, `thinclient-consent-host` | The prompt and banner over the page, the return to the Desk from a refused page and from the sign-in gateway's empty 400 (P252), and the Ctrl+N rule (our extension, loaded from the image; no other can arrive), and its native-messaging link to the gate |
 | `rootfs/usr/local/lib/thinclient/tcsettings.py`, `rootfs/usr/local/sbin/thinclient-settings` (+ two services) | The signed settings file: checks, signature (gpgv), last good copy, serial, what each setting becomes on the PC |
@@ -1142,7 +1147,7 @@ than tailscaled's `mem:`: still memory, still gone at the next start, but readab
 `tests/test_thinclient_waiting.py`.
 
 Tests: `tests/test_thinclient.py`, `tests/test_thinclient_tailnet.py`, `tests/test_headscale_expiry.py`,
-`tests/test_thinclient_consent.py`, `tests/test_thinclient_settings.py` (P194), `tests/test_thinclient_stick.py` (updates,
+`tests/test_thinclient_consent.py`, `tests/test_thinclient_support_viewers.py` (P198: the owner's list), `tests/test_thinclient_settings.py` (P194), `tests/test_thinclient_stick.py` (updates,
 sticks and desktops), `tests/test_thinclient_desktop.py` (the desktop menu and installers), `tests/test_thinclient_report.py`
 (the support report), `tests/test_thinclient_touchpad.py` (P247: the touchpad), `tests/test_thinclient_start_screen.py` (the built-in logo), `tests/test_thinclient_install.py`
 (P218: TC_INSTALL, its refresh, the install mode, the menu settings; P249: the hidden menus and Space; P250: the signed-list check and `status`), `tests/test_thinclient_sdboot.py` (P223, P249: systemd-boot's lines), `tests/test_thinclient_stick_xz.py` (P239: the
@@ -5621,3 +5626,88 @@ draft that follows it and describes the thin client's part; where they differ, s
 **Not shown yet, only on a real PC:** the TPM proof with `session_key` and the 12-hourly try on a real TPM; the new join
 request after `tailscale logout` on the real control server (same node and name kept, today's page shown); a desk's
 new name at its next start.
+
+## 32. Who may view a thin client's screen: the owner's list in the ERP (P198; owner, 25 December 2026)
+
+The owner's list "Who may view screens for support" (the agreed list of the Windows client and the thin client of 25
+December 2026, section 6) holds for thin clients too. **The exchange is the shared contract,
+`integrations/desktop-client/CONTRACT.md` section 15**; where this section and the contract differ, section 15 counts.
+The ERP's side is `erpnext_drive_integrations/private_network/support_viewers.py`.
+
+### Workflow
+
+- **The owner** puts the persons who may view screens for support on the list in the ERP. **The list is empty until
+  then: with this update nobody can view a thin client before the owner fills it.**
+- **A person on the list** joins the private network as themselves (SOP `thin-client-image.md`, "Support with the
+  person's consent", step 1) and connects their viewer to the thin client as before.
+- **The thin client** (`thinclient-vnc-gate`) checks the caller before the person at the screen is asked:
+  1. a node with any tag (`tag:admin` included) or without a sign-in name names no person: refused, nobody is asked.
+     A computer joined with a tag can no longer view by its tag alone;
+  2. a sign-in name over 140 characters, or with a control or invisible formatting character: refused;
+  3. it asks the ERP, waiting at most 10 seconds. Only a yes lets the person be asked; anything else closes the
+     connection, and the person sees nothing.
+- **The person at the thin client** still allows or declines ("Support wants to see your screen: Allow / Decline", as
+  before); the banner with **End now** and both time limits stay.
+- **While the prompt is open and while the view runs** the thin client asks the ERP again every 20 seconds, beside the
+  copying of the picture: a no (or the ERP no longer knowing this thin client's key) ends the view at once; with any
+  other answer, or none, the view goes on and ends when the last yes is 50 seconds old. A name the owner takes off the
+  list ends a running view within about 20 seconds.
+- **A thin client whose key the ERP did not keep** (no TPM proof and no administrator's approval with this image,
+  section 31) gets `not_known` and cannot be viewed until its next proof or approval. An older image does not ask, so
+  nothing changes on it.
+
+### Logic
+
+- The list decides who views, not the computer (owner, 25 December 2026; the contract's section 15). This replaces,
+  for thin clients with this update, "a signed-in administrator looks" (P348, 21 December 2026, the bullets at the top
+  of this guide): a person on the owner's list looks. The private network's rules still decide who can reach the port.
+- The question is signed with this start's session key (section 31; no second key), under its own first line
+  `tc-support-v1`, so a session's proof is never a question here, nor the other way round. Only the gate signs it,
+  itself, as root: `/session/proof` and `thinclient-profile-ctl` still sign session proofs only, so the browser and
+  the page never reach this signature.
+- The question holds no time and no nonce (the ERP's side: it only reads). A recorded question asks only about the same
+  person on the same thin client; every connection asks again, and a late yes counts from when its question was
+  sent, never from when it arrived.
+- Asking while the prompt is open too (the contract asks only while the view runs) keeps the last yes fresh when the
+  view starts, so a slow "Allow" (the prompt waits up to `support.consent_timeout_seconds`, at most 120) does not end
+  the view at once. A no that arrives while the prompt is open refuses the view after an "Allow".
+
+### Code
+
+- `integrations/thinclient/rootfs/usr/local/lib/thinclient/tcsupport.py`: `refusal` (the checks before the
+  prompt), `support_text` (the five lines), `Asker` (the call), `read_answer`, `machine_key` (from tailscaled's state
+  file, named on its own command line: the same 32 hex digits `waiting.announce` and `tpm.prove` send), `Watch` (every
+  20 seconds, the 50-second rule on a monotonic clock).
+- `integrations/thinclient/rootfs/usr/local/sbin/thinclient-vnc-gate`: `whois` (now with the node's tags), `Gate.handle`
+  (the checks, the first question, the prompt, the view), `join` (ends the view when `Watch.reason` says so).
+- **The call:** `POST https://<site>/api/method/erpnext_drive_integrations.private_network.support_viewers.may_view`,
+  JSON `{machine_key, name, viewer, signature}`: `machine_key` 32 lower-case hex, `name` the node name the key was kept
+  under (`tcproof.node_device`), `viewer` the sign-in name unchanged, `signature` 128 lower-case hex,
+  `tcproof.sign_with_session_key` over `tc-support-v1`, the site (`tcproof.site` of `/etc/thinclient/desk-url`), the
+  machine key, the name and the viewer, joined by line feeds, none at the end. No cookie, the normal TLS check, no
+  redirect followed. The answer, in `message`: `{"ok":true,"allowed":true|false}` or `{"ok":false,"code"}` with
+  `bad_request`, `not_known`, `bad_proof`, `too_many`, `not_available`. Another HTTP status, a time-out or an unreadable
+  text is no usable answer.
+- **Numbers** (the contract's, constants in `tcsupport.py`, not settings): `ASK_SECONDS` 10, `EVERY_SECONDS` 20,
+  `GRACE_SECONDS` 50, `VIEWER_MAX` 140.
+- **The record:** the journal and `support-log.jsonl`, one line per request and answer as before, also for a refusal
+  before the prompt and an end by the list. New `answer` values (log words, on no screen): `refused: tagged device`,
+  `refused: no person`, `refused: not on the list` (`allowed: false` or `not_known`), `refused: no answer from the ERP`
+  (every other answer, and a thin client whose key does not count, `no key`), `session over (not on the list)`,
+  `session over (no answer from the ERP)`. The line's `erp` field holds the ERP's answer. A refused name is escaped in
+  the journal line, so it cannot forge another line.
+- **No new text on any screen.**
+- Tests: `tests/test_thinclient_support_viewers.py` (the contract's test values, the signature recomputed, the call's
+  form, refusals, time-outs, the empty list, replays, an end by the list), `tests/test_thinclient_consent.py`.
+
+### Setup checklist
+
+1. The ERP's side (`support_viewers.may_view`) is on the site the thin clients use, and the thin clients' keys are kept
+   there (section 31).
+2. The owner puts the persons on "Who may view screens for support".
+3. Each of them joins the private network as themselves, without a tag, and connects as in the SOP.
+
+**Not shown yet, only on a real PC and the test site:** the question to the real ERP over the private network (the
+site's name resolving to its private address on the thin client), its TLS check, a real session key from a TPM proof
+or an approval, `tailscale whois` naming a tagged node and a person on a real control server, and a view ended by the
+list on a real viewer.
