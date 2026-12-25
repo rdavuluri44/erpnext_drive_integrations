@@ -168,7 +168,7 @@ def callback(code, state):
     if not enabled():
         from frappe.integrations.oauth2_logins import custom
         return custom(code, state)
-    if not frappe.request.path.endswith("/frappe.integrations.oauth2_logins.custom/authentik"):
+    if not is_callback(frappe.request.path):
         raise frappe.AuthenticationError("Only Authentik sign-in is permitted")
     redirect_to = consume_oauth_state(state)
     if redirect_to is None:
@@ -800,6 +800,26 @@ def active_browser_session():
             WHERE b.id=? AND b.revoked=0 AND r.sid IS NULL LIMIT 1""", (bid,)).fetchone() is not None
 
 
+# Frappe runs the FIRST part after /method/ and drops the rest (`handle_rpc_call`: "/api/method/a.b/anything" runs a.b);
+# /api/v2/method/x/y is y of the document type x, so only the short form names a method there.
+CALL = re.compile(r'/api/(?:v1/)?method/([A-Za-z0-9_.]+)(?:/.*)?|/api/v2/method/([A-Za-z0-9_.]+)/*', re.DOTALL)
+
+
+def method_of(path):
+    """The method this path runs, or None. Never decide by how a path ends."""
+    match = CALL.fullmatch(str(path or ''))
+    return (match.group(1) or match.group(2)) if match else None
+
+
+BACKCHANNEL = "erpnext_drive_integrations.portal.sso.backchannel"
+FINISH_CALL = "erpnext_drive_integrations.portal.sso.finish_logout"
+
+
+def is_callback(path):
+    """The sign-in service's way back: the method and its provider, nothing before, between or after."""
+    return method_of(path) == "frappe.integrations.oauth2_logins.custom" and path.endswith(".custom/authentik")
+
+
 def before_request():
     if not enabled():
         return
@@ -813,8 +833,9 @@ def before_request():
     # sign-in service and the other computer are not touched), and a page load goes to the sign-in page with the line;
     # a call is refused as for any ended session, and the Desk then leaves for /signed-out, which leads to the same.
     bid = browser_id()
-    if (bid and not path.endswith("/frappe.integrations.oauth2_logins.custom/authentik")
-            and not path.endswith("erpnext_drive_integrations.portal.sso.backchannel")
+    method = method_of(path)
+    callback_call = is_callback(path)
+    if (bid and not callback_call and method != BACKCHANNEL
             and ended_by_newer_signin(bid)):
         if frappe.session.user != "Guest":
             frappe.flags.cloud_local_clear = True
@@ -854,12 +875,12 @@ def before_request():
         redirect("/desk")
     # An old application cookie must not prevent a verified fresh OAuth login.
     # Clear it locally; the callback still requires a signed approved ID token.
-    if path == "/login" or path.endswith("/frappe.integrations.oauth2_logins.custom/authentik"):
+    if path == "/login" or callback_call:
         if frappe.session.user != "Guest" and revoked(current_record()):
             frappe.flags.cloud_local_clear = True
             frappe.local.login_manager.logout()
             frappe.db.commit()
-        if path.endswith("/frappe.integrations.oauth2_logins.custom/authentik"):
+        if callback_call:
             return
     if frappe.conf.get("cloud_dashboard_host") and path in ("/", "/suite", "/apps"):
         redirect("https://erp.example.com/desk")
@@ -895,10 +916,10 @@ def before_request():
             elif not target.startswith("/") or target.startswith("//"):
                 target = "/"
             redirect(get_oauth2_authorize_url("authentik", target))
-    if path.endswith("erpnext_drive_integrations.portal.sso.backchannel"):
+    if method == BACKCHANNEL:
         # Native IdP backchannel calls cannot carry a browser CSRF token.
         return
-    if path.endswith("erpnext_drive_integrations.portal.sso.finish_logout"):
+    if method == FINISH_CALL:
         return
     if frappe.request.cookies.get(PENDING_COOKIE) and frappe.request.method == "GET" and not path.startswith("/api/"):
         redirect(FINISH)
