@@ -18,12 +18,6 @@ from unittest import mock
 import test_phone_signup as base
 from test_phone_signup import INSTALL, NOW, OTHER_INSTALL, SERVICE, TABLES, code_of, fake, mobile_signup, rules, signup
 
-# What the sign-in module imports from Frappe; nothing of it is used here.
-oauth = types.ModuleType('frappe.utils.oauth')
-for _name in ('get_oauth2_authorize_url', 'get_oauth2_flow', 'get_oauth_keys', 'get_oauth2_providers', 'get_redirect_uri',
-              'login_oauth_user', 'consume_oauth_state', 'create_oauth_state'):
-    setattr(oauth, _name, None)
-sys.modules['frappe.utils.oauth'] = oauth
 sessions = types.ModuleType('frappe.sessions')
 sessions.clear_sessions = None
 sys.modules.setdefault('frappe.sessions', sessions)
@@ -62,7 +56,7 @@ class Site(unittest.TestCase):
         fake.local.site = 'site1'
         ownership.forget()
         fake.db.sql = lambda query, values=None, **_: [[TABLES['Owner Record']['owner']['sealed']]]
-        TABLES['Owner Record'] = {'owner': {'name': 'owner', 'sealed': ''}}
+        TABLES['Owner Record'] = {'owner': {'name': 'owner', 'sealed': ownership.seal(ownership.EMPTY)}}
         for patch in (
                 mock.patch.object(base.password, 'decrypt', create=True, side_effect=lambda text: text[len('locked:'):]),
                 mock.patch.object(owner_recovery, '_send', side_effect=lambda *m: self.mails.append(m) or True),

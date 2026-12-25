@@ -13,7 +13,7 @@ import unittest
 from unittest import mock
 
 from owner_site import (A, B, C, OWNER, PASSWORD, PERSON, Account, OwnerSite, Row, access, administrators, admin_tools,
-                        fake, gates, owner_hooks, owner_recovery, owner_rules, ownership, presence, signin_service)
+                        fake, gates, owner_hooks, owner_recovery, owner_rules, ownership, password, presence, signin_service)
 
 from erpnext_drive_integrations.portal import sso
 
@@ -118,9 +118,121 @@ class TheRecord(OwnerSite):
         self.act(OWNER)
         self.assertFalse(access.is_owner(OWNER))
         self.assertTrue(ownership.is_owner_account('Owner@X'))
-        self.assertEqual(self.code(administrators.add, PERSON), 'owner_only')
+        self.assertEqual(self.code(administrators.add, PERSON), 'owner_record_unreadable')
         self.act(A)
         self.assertEqual(self.code(ownership.name_owner, PERSON), 'owner_record_unreadable')
+
+    def damage(self):
+        """The row and the copy outside the database, both unreadable."""
+        self.world.rollback()
+        self.world.committed['Owner Record']['owner']['sealed'] = 'broken'
+        with sso.registry() as db:
+            db.execute("UPDATE owner_record SET sealed='broken'")
+
+    def no_record(self):
+        """A site before its first record: no row, no copy."""
+        self.world.rollback()
+        self.world.committed['Owner Record'].clear()
+        with sso.registry() as db:
+            db.execute('DELETE FROM owner_record')
+
+    def test_a_damaged_record_is_a_refusal_of_its_own_and_never_none(self):
+        self.make_owner()
+        self.done(A, administrators.pause, B, 'the phone was stolen')
+        self.damage()
+        self.assertIs(self.state(), ownership.UNREADABLE)
+        for ask in (ownership.current, ownership.owner, lambda: administrators.paused(B), lambda: administrators.paused(A),
+                    lambda: administrators.is_admin(A), lambda: administrators.is_admin(PERSON), administrators.people,
+                    lambda: administrators.add(PERSON), lambda: administrators.pause(C, 'a good reason'),
+                    lambda: ownership.is_owner_account(OWNER), lambda: owner_recovery.handles(OWNER)):
+            self.act(A)
+            self.assertEqual(self.code(ask), 'owner_record_unreadable')
+        for user in (A, B, C):   # who is paused is not known
+            self.act(user)
+            self.assertEqual(self.code(administrators.check_request), 'owner_record_unreadable', user)
+        self.act(PERSON)
+        administrators.check_request()   # everybody else works on
+        with self.on_server():
+            self.assertEqual(administrators.check(), ['unreadable'])
+
+    def test_a_damaged_copy_beside_a_good_row_and_a_damaged_copy_alone(self):
+        self.make_owner()
+        with sso.registry() as db:
+            db.execute("UPDATE owner_record SET sealed='broken'")
+        self.assertEqual(self.state()['owner']['user'], OWNER)
+        self.world.committed['Owner Record'].clear()
+        self.assertIs(self.state(), ownership.UNREADABLE, 'a missing row beside a broken copy is damage')
+        with self.on_server(), mock.patch.object(ownership, '_insert', side_effect=AssertionError('started again')):
+            ownership.setup()
+
+    def test_a_damaged_record_lets_the_built_in_account_make_no_first_administrator(self):
+        self.damage()
+        for user in (A, B, C):
+            self.world.committed['User'][user]['roles'] = []
+        self.act('Administrator')
+        doc = fake.get_doc('User', PERSON)
+        doc.append('roles', {'role': 'System Manager'})
+        self.assertIn(self.code(doc.save), ('owner_phone_only', 'owner_record_unreadable'))
+
+    def test_a_site_that_never_had_a_record_works_as_before(self):
+        self.no_record()
+        self.assertIsNone(self.state())
+        self.act(A)
+        administrators.check_request()
+        self.assertTrue(administrators.is_admin(A))
+        self.assertFalse(administrators.is_admin(PERSON))
+        self.assertFalse(administrators.paused(A))
+        self.assertFalse(ownership.is_owner_account(OWNER))
+        self.assertFalse(owner_recovery.handles(OWNER))
+
+    def test_the_way_back_from_a_damaged_record_is_the_server(self):
+        self.make_owner()
+        self.damage()
+        fake.conf.custom_hr_owners = [{'user': C, 'sub': 'sub-' + C}]
+        self.act(C)
+        self.assertFalse(access.is_owner(C), 'not before the server took it back')
+        self.world.rollback()
+        with self.on_server():
+            self.assertEqual(ownership.take_from_server(), [C])
+        self.act(C)
+        self.assertTrue(access.is_owner(C))
+        administrators.check_request()
+        self.assertEqual(self.state()['admins'], sorted([A, B, C]))
+        self.assertEqual(self.state()['private'], {})
+
+    def test_after_a_test_refresh_productions_record_counts_for_nothing(self):
+        """The restored row is sealed with production's key; the copy is the test site's own, from before."""
+        self.make_owner()
+        self.done(A, administrators.pause, B, 'the phone was stolen')
+        kept = dict(self.state(), v=900, admins=[PERSON])
+        with mock.patch.object(password, 'get_encryption_key', return_value='the key of another site'):
+            theirs = ownership.seal(kept)
+        self.world.rollback()
+        self.world.committed['Owner Record']['owner']['sealed'] = theirs
+        self.world.committed['User'][A]['roles'] = []   # production's people: B and C hold the role there
+        with self.on_server():
+            self.assertEqual(self.code(ownership.after_test_refresh), 'server_only', 'never on a site that is no test copy')
+            fake.conf.cloud_test_copy = True
+            self.addCleanup(lambda: fake.conf.pop('cloud_test_copy', None))
+            self.assertEqual(ownership.after_test_refresh(), [B, C])
+            self.world.commit()
+        state = self.state()
+        self.assertEqual((state['owner'], state['admins'], state['paused'], state['private']), (None, [B, C], {}, {}))
+        self.act(B)
+        administrators.check_request()
+        self.assertEqual(ownership.users(), [])
+        fake.conf.custom_hr_owners = [{'user': OWNER, 'sub': 'sub-' + OWNER}]   # the test site's own config
+        self.act(OWNER)
+        self.assertTrue(access.is_owner(OWNER))
+        self.act(B)
+        fake.conf.pop('cloud_test_copy')
+        self.assertEqual(self.code(ownership.after_test_refresh), 'server_only', 'and never by a request')
+
+    def test_the_refresh_runs_it_before_anything_starts(self):
+        from pathlib import Path
+        source = (Path(ownership.__file__).parents[1] / 'operations' / 'quarantine.py').read_text(encoding='utf-8')
+        self.assertLess(source.index("cloud_test_copy"), source.index('ownership.after_test_refresh()'))
+        self.assertLess(source.index('ownership.after_test_refresh()'), source.index('frappe.db.commit()'))
 
     def test_a_refused_step_writes_nothing(self):
         before = self.world.committed['Owner Record']['owner']['sealed']
@@ -627,6 +739,12 @@ class WaysRound(OwnerSite):
         for event, doc in (('validate', row(templates='locked:[2]')), ('validate', row(templates=None)), ('on_trash', row())):
             self.act(A)
             self.assertEqual(self.code(self.world.event, 'Field Face Enrolment', event, doc), 'face_owner_only')
+        for event, doc in (('validate', row(templates=None)), ('on_trash', row())):   # the owner themselves may
+            self.act(OWNER)
+            self.world.event('Field Face Enrolment', event, doc)
+        self.act(OWNER)
+        self.assertEqual(self.code(self.world.event, 'Field Face Enrolment', 'validate', row(templates='locked:[2]')),
+                         'face_owner_only', 'another face only by accepting it')
         # A new face waits; the owner accepts exactly that one; then the project manager's confirmation goes through.
         self.world.committed['Field Face Enrolment'][f'EMP-{OWNER}'].update(pending_templates='locked:[3]', pending_model_id='m')
         self.assertTrue(self.done(OWNER, owner_recovery.accept_face)['waiting'])

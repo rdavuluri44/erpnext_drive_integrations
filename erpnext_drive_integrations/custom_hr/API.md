@@ -3507,7 +3507,8 @@ Without one yet: `owner_only`, `not_allowed`, `phone_only`, `signature_needed`, 
 `already_admin`, `not_admin`, `last_admin`, `role_profile`, `already_paused`, `not_paused`, `admin_paused`,
 `password_needed`, `mail_invalid`, `mail_not_outside`, `mail_not_sent`, `code_wrong`, `code_expired`, `code_limit`,
 `way_not_available`, `request_running`, `request_too_old`, `already_voted`, `nothing_to_stop`, `face_needed`,
-`face_not_usable`, `face_owner_only` (a face registered over the owner's), `owner_record_unreadable`. With the text they
+`face_not_usable`, `face_owner_only` (a face registered over the owner's), `owner_record_unreadable` (the kept record is
+damaged: any call of an administrator, and every step about ownership, until the server repairs it). With the text they
 had: `reason_needed`, `key_suspended`, `signin_service_error`, `stale_decision`, `account_rule`, `rate_limited`,
 `not_available`, `install_id_invalid`, the approval's and the signature's. **Any call** may answer `admin_paused` (401: a
 paused person; the app signs out) or `admin_not_confirmed` (403: the role was given around the owner). Desk and API

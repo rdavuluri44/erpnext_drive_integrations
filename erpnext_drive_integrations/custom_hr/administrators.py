@@ -321,8 +321,12 @@ def check_request():
     user = frappe.session.user
     if user in (None, '', *BUILT_IN):
         return
-    state = ownership.current()
+    state = ownership.read()
     if state is None:
+        return
+    if state is ownership.UNREADABLE:   # who is paused is not known: nobody with the role goes on (the server repairs)
+        if ADMIN_ROLE in set(frappe.get_roles(user)):
+            refuse('owner_record_unreadable')
         return
     if user in state['paused']:
         refuse('admin_paused', frappe.AuthenticationError)
@@ -337,7 +341,11 @@ def refuse_login(login_manager):
     target, user = login_manager.user, frappe.session.user
     if target == 'Guest' or getattr(frappe.local, 'request', None) is None:
         return
-    if paused(target):
+    state = ownership.read()
+    if state is ownership.UNREADABLE:
+        if target not in BUILT_IN and ADMIN_ROLE in set(frappe.get_roles(target)):
+            refuse('owner_record_unreadable')
+    elif state and target in state['paused']:
         refuse('admin_paused', frappe.AuthenticationError)
     if user not in (None, '', 'Guest', target) and not frappe.flags.get('cloud_oidc_claims') and _protected(target):
         refuse('administrator_protected')
@@ -394,7 +402,7 @@ def _protected(user):
     """Nobody but the person themselves (or the owner, on the phone) changes this account."""
     if user in ('Administrator',) or ownership.is_owner_account(user):
         return True
-    state = ownership.current()
+    state = ownership.readable()
     return bool(state and (user in state['admins'] or user in state['paused'])) or user in holders()
 
 
@@ -437,7 +445,7 @@ def guard_user(doc, method=None, old=None, new=None, merge=False):
     has, had = _roles(doc.get('roles')), _roles(before.get('roles')) if before else set()
     changed = (has ^ had) & power_roles()
     if changed and not (before and _from_profiles(doc, before, changed)):
-        first = actor == 'Administrator' and not holders() and not ownership.users() and changed == has & power_roles()
+        first = actor == 'Administrator' and ownership.read() is not ownership.UNREADABLE and not holders() and not ownership.users() and changed == has & power_roles()
         if not first:   # a new site: the built-in account makes the very first administrator, once
             refuse('owner_phone_only' if doc.name != actor or changed & has else 'leave_on_phone_only')
     if not before or doc.name == actor or not _protected(doc.name):
@@ -468,7 +476,7 @@ def _names(doc, table, *fields):
 
 def after_user(doc, method=None):
     """User on_update: a change that was allowed is taken into the sealed record."""
-    state = ownership.current()
+    state = ownership.readable()
     if state is None or doc.name in BUILT_IN:
         return
     holds = method != 'after_delete' and ADMIN_ROLE in _roles(doc.get('roles'))
@@ -484,7 +492,7 @@ def after_user_deleted(doc, method=None):
 
 def after_rename(doc, method=None, old=None, new=None, merge=False):
     """A rename is allowed on the server only; the record follows it."""
-    state = ownership.current()
+    state = ownership.readable()
     if state is None or not old or not new:
         return
     with ownership.change() as state:

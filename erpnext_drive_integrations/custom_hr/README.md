@@ -1103,6 +1103,15 @@ Pure Python on `cryptography` (already a Frappe dependency); no Frappe imports. 
   letter, a number and a sign, not a common one (zxcvbn, which Frappe brings) and without the person's or company's
   name; 5 tries, then 1 hour; code 8 digits, 15 minutes, 5 tries, 5 a day; 24 hours; vote 3 of 4 rounded up; face check
   not older than 60 minutes; a naming ends after 7 days.
+- **A record that cannot be read** (damaged, or sealed with another key) is never "no record yet": every call of an
+  administrator and every step about ownership answers `owner_record_unreadable`, nobody is the owner, and only the
+  server repairs it: name the owner in the site config, then `take_from_server`. Everybody else works on. A damaged row
+  beside a good copy (or the other way round) goes on with the good one and raises an alert. A site that never had a
+  record works as before.
+- **After a refresh of the test site** the restored record is production's, sealed with production's key. The
+  refresh's quarantine step drops it (`after_test_refresh`): the owner is the one of the test site's own config, else
+  nobody until one is named; the administrators are the restored holders of the role; pauses, the master password and
+  the recovery email of production, and the test site's own from before, are gone.
 - **After a repair on the server** (a restored database, roles changed by SQL):
   `bench --site <site> execute erpnext_drive_integrations.custom_hr.ownership.accept_on_server` takes the administrators
   as they are.

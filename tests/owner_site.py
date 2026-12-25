@@ -95,7 +95,7 @@ class World:
     """The stored rows and the transactions."""
 
     def __init__(self):
-        self.committed = {'User': {}, 'Owner Record': {'owner': {'sealed': ''}}, 'Employee': {}, 'Field Face Enrolment': {},
+        self.committed = {'User': {}, 'Owner Record': {}, 'Employee': {}, 'Field Face Enrolment': {},
                           'Email Domain': {}, 'Email Account': {}}
         self.lock, self.local, self.guard = threading.Lock(), threading.local(), threading.RLock()
         self.profiles, self.notices, self.logs, self.alerts, self.mails = {}, [], [], [], []

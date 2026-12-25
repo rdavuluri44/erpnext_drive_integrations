@@ -303,6 +303,12 @@ for _module in ('frappe.core', 'frappe.core.doctype', 'frappe.core.doctype.acces
 _access_log = types.ModuleType('frappe.core.doctype.access_log.access_log')
 _access_log.make_access_log = lambda **kwargs: ACCESS.append(kwargs)
 sys.modules['frappe.core.doctype.access_log.access_log'] = _access_log
+# What portal/sso.py imports from Frappe (the owner record's copy lies in its registry, P398); nothing of it is used here.
+_oauth = types.ModuleType('frappe.utils.oauth')
+for _name in ('get_oauth2_authorize_url', 'get_oauth2_flow', 'get_oauth_keys', 'get_oauth2_providers', 'get_redirect_uri',
+              'login_oauth_user', 'consume_oauth_state', 'create_oauth_state'):
+    setattr(_oauth, _name, None)
+sys.modules.setdefault('frappe.utils.oauth', _oauth)
 
 
 def signup_setting(**values):

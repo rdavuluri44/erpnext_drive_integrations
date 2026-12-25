@@ -102,7 +102,7 @@ def accept_face():
 
 def owners_employee(employee):
     """Whether this is the owner's employee record (the pinned one, or any linked to the owner's account)."""
-    state = ownership.current()
+    state = ownership.readable()
     if state and state['owner'] and employee and state['owner']['employee'] == employee:
         return True
     user = employee and frappe.db.get_value('Employee', employee, 'user_id')
@@ -111,7 +111,7 @@ def owners_employee(employee):
 
 def must_wait(employee):
     """face_service.enrol: a face that would replace the owner's at once waits instead, so the owner can accept it."""
-    return owners_employee(employee) and bool(_face_mark(employee))
+    return bool(_face_mark(employee)) and owners_employee(employee)
 
 
 def guard_face(doc, method=None):
@@ -119,12 +119,12 @@ def guard_face(doc, method=None):
     one the owner accepted, and removed by nobody else. A first face is registered as everybody's; for getting
     ownership back it counts only once the owner accepted it."""
     from erpnext_drive_integrations.custom_hr import access
-    if ownership.console() or not owners_employee(doc.get('employee')):
+    if ownership.console():
         return
     saved = _face_mark(doc.get('employee'))
-    if not saved:
+    if not saved or not owners_employee(doc.get('employee')):
         return
-    if method == 'on_trash':
+    if method == 'on_trash' or not doc.get('templates'):
         if not access.is_owner():
             refuse('face_owner_only')
         return
@@ -141,7 +141,7 @@ def guard_face(doc, method=None):
 def guard_employee(doc, method=None):
     """Employee validate and on_trash (registered always): the owner's employee record keeps its account and its state
     (Left deletes the face), and no other record is linked to the owner's account, unless the owner does it."""
-    if ownership.console() or not ownership.users():
+    if ownership.console() or (not ownership.users() and ownership.read() is not ownership.UNREADABLE):
         return
     from erpnext_drive_integrations.custom_hr import access
     if method == 'on_trash':
@@ -162,7 +162,7 @@ def handles(account):
     """Whether a new phone for this account is this module's alone: the owner of the record."""
     state = ownership.read()
     if state is ownership.UNREADABLE:
-        return ownership.is_owner_account(account)   # fail closed: nobody confirms the owner's phone meanwhile
+        return ownership.is_owner_account(account)   # nobody confirms the owner's phone meanwhile; each step refuses
     return bool(state and state['owner'] and str(account or '').casefold() == state['owner']['user'].casefold())
 
 
@@ -172,7 +172,7 @@ def face_matched(doc):
     if not handles(doc.get('account') or doc.get('user')):
         return False
     state = ownership.current()
-    if state is None or doc.get('employee') != state['owner']['employee'] or not face_ready(state):
+    if doc.get('employee') != state['owner']['employee'] or not face_ready(state):
         refuse('face_not_usable', frappe.ValidationError)
     return True
 

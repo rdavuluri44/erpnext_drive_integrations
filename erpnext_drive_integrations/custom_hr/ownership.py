@@ -83,8 +83,9 @@ def seal(state):
 
 
 def unseal(text):
-    """The record of a sealed text; None for none; UNREADABLE for a text this server did not write."""
-    if not isinstance(text, str) or not text:
+    """The record of a sealed text; None for no row; UNREADABLE for a text this server did not write, also an empty
+    one: the row is never made without its text."""
+    if not isinstance(text, str):
         return None
     try:
         return dict(EMPTY, **json.loads(_box().decrypt(text.encode())))
@@ -104,17 +105,17 @@ def _registry():
 
 
 def _mirror():
-    """The copy in the sign-in registry, or None (none yet, or a site without the sign-in service)."""
+    """The copy in the sign-in registry; None when there is none (or no sign-in service); UNREADABLE when there is one
+    that cannot be read, so it is never taken for none."""
     from erpnext_drive_integrations.portal import sso
     if not sso.enabled():
         return None
     try:
         with _registry() as db:
             row = db.execute('SELECT sealed FROM owner_record WHERE site=?', (frappe.local.site,)).fetchone()
-    except Exception:  # noqa: BLE001 - the database's row then stands alone
-        return None
-    found = unseal(row['sealed']) if row else None
-    return None if found is UNREADABLE else found
+    except Exception:  # noqa: BLE001
+        return UNREADABLE
+    return unseal(row['sealed']) if row else None
 
 
 def _keep_mirror(state, sealed):
@@ -134,6 +135,8 @@ def _newer(stored, copy):
     """The one that counts, and whether the row was tampered with or put back older."""
     if copy is None:
         return stored, stored is UNREADABLE
+    if copy is UNREADABLE:   # a good row still counts; no row or a bad one is damage, never "no record yet"
+        return (stored, False) if isinstance(stored, dict) else (UNREADABLE, True)
     if stored in (None, UNREADABLE) or stored['v'] < copy['v']:
         return copy, True
     return stored, False
@@ -172,7 +175,17 @@ def read():
 
 
 def current():
-    """The record, or None when there is none or it cannot be read."""
+    """The record, or None on a site that never had one. One that cannot be read is a refusal of its own
+    (`owner_record_unreadable`), never an answer: nobody then is or becomes an administrator, or passes as not paused,
+    until the server repairs it (`take_from_server`, `accept_on_server`)."""
+    state = read()
+    if state is UNREADABLE:
+        refuse('owner_record_unreadable')
+    return state
+
+
+def readable():
+    """For the checks every save and every face passes: the record or None, without the refusal of `current`."""
     state = read()
     return state if isinstance(state, dict) else None
 
@@ -224,16 +237,20 @@ def setup():
     """At every install and migrate: the row, and with the first one the list of the administrators as they are."""
     if not frappe.db.exists('DocType', DOCTYPE):
         return
-    if not frappe.db.exists(DOCTYPE, ROW):
-        doc = frappe.get_doc({'doctype': DOCTYPE, '__newname': ROW, 'name': ROW, FIELD: ''})
-        doc.flags.field_service = True
-        doc.insert(ignore_permissions=True, set_name=ROW)
     from erpnext_drive_integrations.custom_hr import administrators
-    if unseal(frappe.db.get_value(DOCTYPE, ROW, FIELD)) is None and _mirror() is None:
-        with change() as state:
-            state['admins'] = administrators.holders()
-    else:
-        administrators.check()
+    if not frappe.db.exists(DOCTYPE, ROW) and _mirror() is not UNREADABLE:   # that is damage: repaired by a server step
+        # A copy of an earlier record wins over this first one (`_newer`), so a deleted row is no way to start again.
+        _insert(seal(dict(json.loads(json.dumps(EMPTY)), admins=administrators.holders())))
+        forget()
+        with contextlib.suppress(frappe.PermissionError), change() as state:
+            state['made'] = state.get('made') or now().isoformat()
+    administrators.check()
+
+
+def _insert(sealed):
+    doc = frappe.get_doc({'doctype': DOCTYPE, '__newname': ROW, 'name': ROW, FIELD: sealed})
+    doc.flags.field_service = True
+    doc.insert(ignore_permissions=True, set_name=ROW)
 
 
 def console():
@@ -265,6 +282,10 @@ def users():
 
 
 def is_owner_account(user):
+    """Refuses while the record cannot be read and the site config names nobody: who the owner is, is then not known,
+    which is not the same as "not the owner"."""
+    if read() is UNREADABLE and not _config():
+        refuse('owner_record_unreadable')
     return any(str(user or '').casefold() == str(each).casefold() for each in users())
 
 
@@ -317,6 +338,7 @@ def signed():
 def signed_owner():
     from erpnext_drive_integrations.custom_hr import access
     user = signed()
+    current()   # a record that cannot be read is its own refusal
     if not access.is_owner(user):
         refuse('owner_only')
     return user
@@ -522,6 +544,8 @@ def take_from_server():
     if not _config():
         raise RuntimeError('Name the owner in the site config first (custom_hr_owners).')
     from erpnext_drive_integrations.custom_hr import administrators
+    if read() is UNREADABLE:   # it starts afresh, with the administrators as they are
+        _afresh(administrators.holders())
     with change() as state:
         before = state['owner']
         state.update(owner=None, private={}, next=None, recovery=None)
@@ -539,19 +563,52 @@ def accept_on_server():
         refuse('server_only')
     from erpnext_drive_integrations.custom_hr import administrators
     found = administrators.holders()
-    try:
+    if read() is UNREADABLE:
+        _afresh(found)
+    else:
         with change() as state:
             state['admins'] = found
-    except Exception:  # noqa: BLE001
-        copy = {'v': 0}
-        with contextlib.suppress(Exception), _registry() as db:
-            row = db.execute('SELECT v FROM owner_record WHERE site=?', (frappe.local.site,)).fetchone()
-            copy = {'v': row['v'] if row else 0}
-        state = dict(json.loads(json.dumps(EMPTY)), v=copy['v'] + 1, admins=found)
-        sealed = seal(state)
-        frappe.db.set_value(DOCTYPE, ROW, FIELD, sealed)
-        _keep_mirror(state, sealed)
-        forget()
     record('administrators taken over as they are on the server')
     frappe.db.commit()
     return found
+
+
+def after_test_refresh():
+    """The refresh of the test site from production (operations/quarantine.py, bench only, a test copy only). The
+    restored row is production's: sealed with another site's key, and its people are not this site's sign-ins. It starts
+    afresh: no owner but the one of this site's own config, and the restored holders of the role as administrators;
+    pauses, a master password and a recovery email never come over from production."""
+    if not console() or frappe.conf.get('cloud_test_copy') is not True:
+        refuse('server_only')
+    from erpnext_drive_integrations.custom_hr import administrators
+    if not frappe.db.exists('DocType', DOCTYPE):   # a snapshot from before this update: its migrate makes the row
+        _drop_mirror()
+        return None
+    found = administrators.holders()
+    _afresh(found)
+    return found
+
+
+def _drop_mirror():
+    from erpnext_drive_integrations.portal import sso
+    if sso.enabled():
+        with _registry() as db:
+            db.execute('DELETE FROM owner_record WHERE site=?', (frappe.local.site,))
+
+
+def _afresh(admins):
+    """A new record with these administrators and no owner, newer than the copy; server steps only."""
+    from erpnext_drive_integrations.portal import sso
+    version = 0
+    if sso.enabled():
+        with _registry() as db:
+            row = db.execute('SELECT v FROM owner_record WHERE site=?', (frappe.local.site,)).fetchone()
+            version = row['v'] if row else 0
+    state = dict(json.loads(json.dumps(EMPTY)), v=version + 1, admins=list(admins))
+    sealed = seal(state)
+    if frappe.db.exists(DOCTYPE, ROW):
+        frappe.db.set_value(DOCTYPE, ROW, FIELD, sealed)
+    else:
+        _insert(sealed)
+    _keep_mirror(state, sealed)
+    forget()

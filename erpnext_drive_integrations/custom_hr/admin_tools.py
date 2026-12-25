@@ -252,7 +252,7 @@ def block_person(user, reason):
     reason = str(reason or '').strip()
     if rules.reason_problem(reason):
         presence.refuse(_('Give the reason in 5 to 1,000 characters.'), 'reason_needed', frappe.ValidationError)
-    if ownership.users() and administrators.is_admin(user):
+    if administrators.is_admin(user) and ownership.users():
         return administrators.pause(user, reason)
     if access.is_manager(user) and not _other_enrolled_admin(user):
         presence.refuse(_('This is the last admin with an enrolled phone key. Blocking them would lock everyone out.'),

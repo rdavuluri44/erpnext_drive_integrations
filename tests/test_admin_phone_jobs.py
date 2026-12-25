@@ -75,7 +75,7 @@ class Jobs(gates.Site):
         self.owner = False
         self.enrolled = {ADMIN, ADMIN2}
         self.disabled_roles = set()
-        self.sql, self.sealed, self.told = [], '', []
+        self.sql, self.sealed, self.told = [], None, []   # None: no record yet
         self.page = SettingsDoc({'lock_misses': 5, 'remind_hours': 2})
         patches = [
             mock.patch.object(fake, 'get_doc', side_effect=self.get_doc),
