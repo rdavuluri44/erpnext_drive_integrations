@@ -166,6 +166,8 @@ const inside=(app,path)=>{if(!app||typeof path!=='string'||!/^\/(?!\/)[^\s\\]*$/
 function linkRule(path){if(typeof path!=='string'||path.length>4000||!/^\/(desk\/|insights(?=[\/?#]|$))[^\s\\]*$/.test(path))return'';
  let u;try{u=new URL(path,'https://desk.invalid');}catch(_){return'';}
  return u.origin==='https://desk.invalid'&&/^\/(desk\/|insights(\/|$))/.test(u.pathname)?u.pathname+u.search+u.hash:'';}
+/* The Desk's own address ("/", "/place_holder", with or without a place in it): never loaded again, see openLink. */
+function deskOwn(d,origin){if(!d||d.site||typeof d.path!=='string'||d.path.length>4000||!/^\/(?!\/)[^\s\\]*$/.test(d.path))return false;try{const u=new URL(d.path,origin);return u.origin===origin&&(u.pathname==='/'||u.pathname==='/place_holder');}catch(_){return false;}}
 function deskLink(d,apps,origin){if(!d||typeof d.path!=='string'||d.path.length>4000||!/^\/(?!\/)[^\s\\]*$/.test(d.path))return null;
  const byId=id=>apps.find(a=>a.id===id);let site=typeof d.site==='string'?d.site:'',path=d.path,u;
  if(!site){try{u=new URL(path,origin);}catch(_){return null;}if(u.origin!==origin)return null;
@@ -213,20 +215,26 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape')closePops();});
 let asking=null,leaving=null;const finish=()=>{if(window.__cloudSigningOut)return;window.__cloudSigningOut=true;setTimeout(()=>{window.__cloudSigningOut=false;},20000);location.assign('/api/method/erpnext_drive_integrations.portal.sso.finish_logout');};const trusted=new Set(['https://erp.example.com','https://drive.example.com','https://mail.example.com','https://dms.example.com']);for(const a of apps)if(a.id==='chat'){try{trusted.add(new URL(a.url).origin);}catch(_){}}
 const idOf=w=>{for(const[id,f]of frames)if(f.contentWindow===w)return id;return'';};
 /* P369: the frames of Admin's tabs (our own pages), kept by the Admin block below. */
-const tabFrames=new Set();const nameOf=w=>manifest.get(idOf(w))?.name||idOf(w);
+const tabFrames=new Set();/* A page in a tab counts under its application's name: Admin's own pages, Drive's files. */
+const appOf=w=>idOf(w)||([...tabFrames].some(f=>f.contentWindow===w)?'admin':openFileFrames().some(f=>f.contentWindow===w)?'drive':''),nameOf=w=>manifest.get(appOf(w))?.name||appOf(w);
 const tell=(f,type,extra)=>{const o=originOf(f);if((!trusted.has(o)&&o!==location.origin)||!f.contentWindow)return false;try{f.contentWindow.postMessage(Object.assign({source:'cloud-desk',type},extra||{}),o);return true;}catch(_){return false;}};
 const answers={search:new Map(),notes:new Map()};let searchRound=0;
 const clean=items=>Array.isArray(items)?items.slice(0,10).filter(x=>x&&typeof x.title==='string').map(x=>({title:x.title.slice(0,200),detail:typeof x.detail==='string'?x.detail.slice(0,200):'',path:typeof x.path==='string'?x.path:''})):[];
 /* Mail's own sign-in request, checked here: only the sign-in service, Mail's client and Mail's return address. */
 function signInMail(asked){try{const u=new URL(asked),r=new URL(u.searchParams.get('redirect_uri'));if(u.origin==='https://sso.example.com'&&u.pathname==='/application/o/authorize/'&&u.searchParams.get('client_id')==='office-mail'&&r.origin==='https://mail.example.com'&&r.pathname.endsWith('/auth/callback'))location.assign(u.href);}catch(_){}}
-addEventListener('message',e=>{if((!trusted.has(e.origin)&&e.origin!==location.origin)||(![...frames.values()].some(f=>f.contentWindow===e.source)&&![...tabFrames].some(f=>f.contentWindow===e.source)))return;if(e.origin==='https://mail.example.com'&&e.data?.source==='cloud-auth'&&e.data.type==='authorize'){if([...frames.values()].find(f=>f.contentWindow===e.source)?.hidden){mailAsked=e.data.url;return;}signInMail(e.data.url);return;}if(e.data?.source==='cloud-session'&&e.data.type==='unsaved'){if(asking&&e.data.value===true)asking.add(e.source);return;}if(e.data?.source==='cloud-session'&&e.data.type==='ready')appReady(idOf(e.source),e.data.signedIn);if(e.data?.source==='cloud-session'&&e.data.type==='ready'){const id=idOf(e.source);if(id){sendLook(frames.get(id));if(e.data.signedIn!==false)uncover(id);}return;}if(e.data?.source==='cloud-session'&&e.data.type==='desk-tools'){const tid=idOf(e.source);if(tid){deskTools.set(tid,Array.isArray(e.data.tools)?e.data.tools:[]);renderTools();}return;}if(e.data?.source==='cloud-session'&&e.data.type==='notifications'){answers.notes.set(idOf(e.source),clean(e.data.items));appCount(idOf(e.source),e.data);return;}if((e.data?.source==='cloud-session'&&e.data.type==='logout')||(e.data?.source==='bulwark'&&e.data.type==='sso:logout')){if(leaving){leaving.delete(e.source);if(!leaving.size)finish();}else finish();}});
+addEventListener('message',e=>{if((!trusted.has(e.origin)&&e.origin!==location.origin)||(![...frames.values()].some(f=>f.contentWindow===e.source)&&![...tabFrames].some(f=>f.contentWindow===e.source)))return;if(e.origin==='https://mail.example.com'&&e.data?.source==='cloud-auth'&&e.data.type==='authorize'){if([...frames.values()].find(f=>f.contentWindow===e.source)?.hidden){mailAsked=e.data.url;return;}signInMail(e.data.url);return;}if(e.data?.source==='cloud-session'&&e.data.type==='unsaved'){heard(e);return;}if(e.data?.source==='cloud-session'&&e.data.type==='ready')appReady(idOf(e.source),e.data.signedIn);if(e.data?.source==='cloud-session'&&e.data.type==='ready'){const id=idOf(e.source);if(id){sendLook(frames.get(id));if(e.data.signedIn!==false)uncover(id);}return;}if(e.data?.source==='cloud-session'&&e.data.type==='desk-tools'){const tid=idOf(e.source);if(tid){deskTools.set(tid,Array.isArray(e.data.tools)?e.data.tools:[]);renderTools();}return;}if(e.data?.source==='cloud-session'&&e.data.type==='notifications'){answers.notes.set(idOf(e.source),clean(e.data.items));appCount(idOf(e.source),e.data);return;}if((e.data?.source==='cloud-session'&&e.data.type==='logout')||(e.data?.source==='bulwark'&&e.data.type==='sso:logout')){if(leaving){leaving.delete(e.source);if(!leaving.size)finish();}else finish();}});
 /* P53: the one sign-out for every application. The Desk first asks each open application whether it holds
    unsaved work, then tells each one to end its own session, and only then ends the single sign-on session.
    An application that does not answer (an older script, or its own sign-in page) is not waited for. */
 /* P219: checks that run before (signoutChecks: false keeps the person signed in) and as the sign-out goes ahead (signoutEnds). */
 const signoutChecks=[],signoutEnds=[];
 const talks=f=>{try{return f.contentWindow.location.origin!==location.origin||!!f.contentWindow.__cloudSessionGuard;}catch(_){return true;}};
-const askUnsaved=()=>new Promise(resolve=>{asking=new Set();let sent=0;for(const f of[...frames.values(),...openFileFrames()])if(talks(f)&&tell(f,'unsaved?'))sent++;setTimeout(()=>{const found=asking;asking=null;resolve([...new Set([...found].map(nameOf).filter(Boolean))]);},sent?450:0);});const leave=()=>{if(leaving)return;for(const h of signoutEnds)try{h();}catch(_){}leaving=new Set();for(const f of[...frames.values(),...openFileFrames()])if(talks(f)&&tell(f,'signout'))leaving.add(f.contentWindow);if(!leaving.size){finish();return;}setTimeout(finish,2500);};const leaveDialog=$('ph-leave');$('ph-signout').addEventListener('click',async()=>{closePops();if(leaving||asking)return;for(const check of signoutChecks)if(!(await check()))return;const dirty=await askUnsaved();if(!dirty.length){leave();return;}$('ph-leave-text').textContent='You have unsaved work in '+dirty.join(', ')+'. If you sign out now, it will be lost.';leaveDialog.returnValue='stay';leaveDialog.showModal();});leaveDialog.addEventListener('close',()=>{if(leaveDialog.returnValue==='leave')leave();});
+/* What holds unsaved work, by application: the pages' own answers, a file still saving, and an open file whose page does not
+   answer in 1.5 seconds (it cannot say that it is saved). */
+let answered=null;const heard=e=>{if(!asking)return;answered.add(e.source);if(e.data.value===true)asking.add(e.source);};
+const askUnsaved=()=>new Promise(resolve=>{asking=new Set();answered=new Set();let sent=0;for(const f of[...frames.values(),...openFileFrames()])if(talks(f)&&tell(f,'unsaved?'))sent++;
+ const silent=()=>(fileTabs?fileTabs.opened():[]).filter(w=>!answered.has(w)),end=()=>{const found=new Set([...asking].map(nameOf));if(fileTabs&&(silent().length||fileTabs.saving()))found.add(manifest.get('drive')?.name||'Drive');asking=null;resolve([...found].filter(Boolean));};
+ setTimeout(()=>{if(silent().length)setTimeout(end,1050);else end();},sent?450:0);});const leave=()=>{if(leaving)return;for(const h of signoutEnds)try{h();}catch(_){}leaving=new Set();for(const f of[...frames.values(),...openFileFrames()])if(talks(f)&&tell(f,'signout'))leaving.add(f.contentWindow);if(!leaving.size){finish();return;}setTimeout(finish,2500);};const leaveDialog=$('ph-leave');$('ph-signout').addEventListener('click',async()=>{closePops();if(leaving||asking)return;for(const check of signoutChecks)if(!(await check()))return;const dirty=await askUnsaved();if(!dirty.length){leave();return;}$('ph-leave-text').textContent='You have unsaved work in '+dirty.join(', ')+'. If you sign out now, it will be lost.';leaveDialog.returnValue='stay';leaveDialog.showModal();});leaveDialog.addEventListener('close',()=>{if(leaveDialog.returnValue==='leave')leave();});
 /* Font size and mode: kept in this browser, applied to the bar, and told to every application; each applies
    what it supports. */
 const look={font:1,theme:'auto'};try{const saved=JSON.parse(localStorage.getItem('cloud-desk-look')||'{}');if([0.9,1,1.15].includes(saved.font))look.font=saved.font;if(['light','dark','auto'].includes(saved.theme))look.theme=saved.theme;}catch(_){}
@@ -250,7 +258,7 @@ document.addEventListener('ph:open',e=>{const d=e.detail||{};if(typeof d.path!==
    counts, as with two clicks in one tab. A file for which there is no room (the tab row says so) waits the same. */
 const waiting=new Map(),turns=new Map();
 const holdsUnsaved=f=>new Promise(resolve=>{if(!talks(f)){resolve(false);return;}let timer=0;const o=originOf(f),end=v=>{clearTimeout(timer);removeEventListener('message',on);resolve(v);},on=e=>{if(e.source===f.contentWindow&&e.origin===o&&e.data?.source==='cloud-session'&&e.data.type==='unsaved')end(e.data.value===true);};
- addEventListener('message',on);if(!tell(f,'unsaved?')){end(false);return;}timer=setTimeout(()=>end(false),450);});
+ addEventListener('message',on);if(!tell(f,'unsaved?')){end(false);return;}timer=setTimeout(()=>end(false),1500);});
 /* A page of the business system inside one that is open: its own router goes there, as with the browser's Back, so other
    records it still holds stay; any other page is loaded. */
 function goIn(f,path,href){if(originOf(f)!==location.origin){if(!tell(f,'open',{path}))f.src=href;return;}
@@ -262,8 +270,9 @@ function openIn(id,path,push=true){const app=manifest.get(id);if(!app)return;con
  else if(href&&quietly.has(id)&&counted[id]==null&&!mailAsked){quietly.delete(id);waiting.delete(id);known.src=href;}
  else if(href)void goWhenSaved(id,path,href,known);show(id,push);}
 setInterval(()=>{for(const[id,w]of[...waiting]){if(w.tab){if(deskTabs&&deskTabs.room(id)){waiting.delete(id);deskTabs.openIn(id,w.path);}continue;}const known=frames.get(id);if(!known)waiting.delete(id);else void goWhenSaved(id,w.path,w.href,known);}},2000);
-/* A link to one of our own pages, handed over by the Windows client or the thin client: true when it is ours. */
-function openLink(d){const l=deskLink(d,apps,location.origin);if(!l||ownWindow)return false;if(l.path)openIn(l.id,l.path);else show(l.id);return true;}
+/* A link to one of our own pages, handed over by the Windows client or the thin client: true when it is ours. The Desk's
+   own address brings the Desk to the front as it is and opens the place it names, if that is one of ours. */
+function openLink(d){const l=deskLink(d,apps,location.origin);if(ownWindow)return false;if(!l){if(!deskOwn(d,location.origin))return false;show(fromHash().id,false);return true;}if(l.path)openIn(l.id,l.path);else show(l.id);return true;}
 const row=(title,detail,act)=>{const b=document.createElement('button');b.type='button';b.className='ph-row';b.textContent=title;if(detail){const s=document.createElement('small');s.textContent=detail;b.append(s);}b.addEventListener('click',act);return b;};
 /* Universal search: the business system is asked directly; every other application searches in its own page
    with the person's own session and sends back titles and paths. Applications not opened yet are loaded,
@@ -477,14 +486,14 @@ function run(effects){let again=false,focus=false;for(const x of effects||[]){
  else if(x.do==='browse'){const b=browser();if(b)tell(b,'open',{path:x.path});}
  else if(x.do==='show'){again=true;focus=focus||!!x.focus;}}
  if(again)deskTabs.paint(focus);}
-fileTabs={frames:()=>model.frames(),saving:()=>model.all().some(f=>f.saving)};deskTabs.add('drive',owner);
+fileTabs={frames:()=>model.frames(),saving:()=>model.all().some(f=>f.saving),opened:()=>model.all().filter(f=>f.opened&&f.ref&&f.ref.contentWindow).map(f=>f.ref.contentWindow)};deskTabs.add('drive',owner);
 /* Drive's pages: what each shows and its questions before opening a file. */
 addEventListener('message',e=>{if(e.origin!==DRIVE_AT||e.data?.source!=='cloud-session')return;const b=browser(),ref=[b,...model.frames()].find(f=>f&&f.contentWindow===e.source);if(!ref)return;const d=e.data,isBrowser=ref===b;
  if(d.type==='ready')tell(ref,'file-tabs');
  else if(d.type==='file')run(model.report(ref,isBrowser,!isBrowser&&!!b,{open:d.open===true,path:typeof d.path==='string'?d.path:'',at:typeof d.at==='string'&&inside(app,d.at)?d.at:'',saving:d.saving===true}));
  else if(d.type==='open-file'&&typeof d.path==='string')run(model.ask(ref,isBrowser,d.path,d.link===true));
  else if(!isBrowser&&d.type==='notifications'){answers.notes.set('drive',clean(d.items));appCount('drive',d);}
- else if(!isBrowser&&d.type==='unsaved'){if(asking&&d.value===true)asking.add(e.source);}
+ else if(!isBrowser&&d.type==='unsaved')heard(e);
  else if(!isBrowser&&d.type==='logout'){if(leaving){leaving.delete(e.source);if(!leaving.size)finish();}else finish();}});
 /* Closing the browser's tab or window while a file is saving: the browser's own "Leave site?" question (the agreed
    screens, table A; its text is the browser's). Not while the Desk signs out. */
@@ -662,7 +671,7 @@ async function lockNow(){closePops();if(hostBusy)return;hostBusy=true;let ok=fal
    always, without asking again; the PC powers off when nobody is signed in any more. */
 const offChecks=[];
 async function switchOff(){closePops();if(hostBusy||leaving||asking)return;hostBusy=true;try{
- const dirty=new Set(await askUnsaved());if(fileTabs&&fileTabs.saving())dirty.add(manifest.get('drive')?.name||'Drive');for(const check of offChecks)try{const n=await check();if(n)dirty.add(n);}catch(_){}
+ const dirty=new Set(await askUnsaved());for(const check of offChecks)try{const n=await check();if(n)dirty.add(n);}catch(_){}
  if(dirty.size){const box=$('ph-off');$('ph-off-text').textContent='You have unsaved work in '+[...dirty].join(', ')+'. If you switch off now, it will be lost.';box.returnValue='stay';box.showModal();await new Promise(r=>box.addEventListener('close',r,{once:true}));if(box.returnValue!=='leave')return;}
  const a=await askThinClient('switch-off');if(a.ok)leave();else sayIt({busy:'The thin client is installing something. Try again in a few minutes.','other-desk-signed-in':'Someone else is still signed in on this thin client. It was not switched off.'}[a.error]||'It did not work. The thin client is still on. Try again.');}finally{hostBusy=false;}}
 function paintHost(){$('ph-lock').hidden=!hostCan('lock');$('ph-switch-off').hidden=!hostCan('switch-off');}
@@ -702,7 +711,7 @@ wcCall('on','open-link',d=>{openLink(d);});
 if(thinClient&&!ownWindow){const hello=()=>window.postMessage({source:'desk',type:'hello',can:['open-link','blocked']},location.origin);
  addEventListener('message',e=>{const d=e.data;if(e.source!==window||e.origin!==location.origin||d?.source!=='thinclient')return;if(d.type==='hello')hello();else if(d.type==='blocked')sayIt('That page is not allowed on this thin client.');else if(d.type==='open-link'){
   /* answered at once, before anything is opened or waits: without an answer in 2 seconds the thin client loads the Desk again */
-  const ok=!!deskLink(d,apps,location.origin);window.postMessage({source:'desk',type:'open-link',ok},location.origin);if(ok)openLink(d);}});hello();}
+  const ok=!!deskLink(d,apps,location.origin)||deskOwn(d,location.origin);window.postMessage({source:'desk',type:'open-link',ok},location.origin);if(ok)openLink(d);}});hello();}
 /* P236 (owner, 13 December 2026): Work and Personal on a thin client, and the session log. The thin client's start
    screen offers Work (this Desk) and, where the admin allows it, Personal: a separate browser for the person's own use
    that reaches only the internet and is wiped afterwards. Either way the person signs in here first, only so the
@@ -1304,11 +1313,11 @@ void wcSession();setInterval(()=>void wcSession(),60000);
 wcCall('on','open',kind=>{const key={approval:'approvals',mail:'mail',chat:'chat',task:'tasks'}[kind];if(key)statusButton(key).click();});
 /* Unsaved work: the same question to the open pages as at sign-out, every 5 seconds (between pages, nothing goes to the
    server), and at once when the window is put away; told only when it changed. A file still saving counts too. */
-let dirty=new Set(),said=null,asked=0;
-const ofPage=w=>nameOf(w)||([...tabFrames].some(f=>f.contentWindow===w)?manifest.get('admin'):manifest.get('drive'))?.name||'';
-addEventListener('message',e=>{if(e.data?.source!=='cloud-session'||e.data.type!=='unsaved'||e.data.value!==true)return;const f=[...frames.values(),...openFileFrames()].find(x=>x.contentWindow===e.source);if(f&&e.origin===originOf(f))dirty.add(ofPage(e.source));});
-function tellUnsaved(){clearTimeout(asked);dirty=new Set();for(const f of[...frames.values(),...openFileFrames()])if(talks(f))tell(f,'unsaved?');
- asked=setTimeout(()=>{if(fileTabs&&fileTabs.saving())dirty.add(manifest.get('drive')?.name||'');const names=[...dirty].filter(Boolean).sort(),now=JSON.stringify(names);if(now!==said){said=now;wcCall('unsaved',names);}},450);}
+let dirty=new Set(),told=new Set(),said=null,asked=0;
+addEventListener('message',e=>{if(e.data?.source!=='cloud-session'||e.data.type!=='unsaved')return;const f=[...frames.values(),...openFileFrames()].find(x=>x.contentWindow===e.source);if(f&&e.origin===originOf(f)){told.add(e.source);if(e.data.value===true)dirty.add(nameOf(e.source));}});
+function tellUnsaved(){clearTimeout(asked);dirty=new Set();told=new Set();for(const f of[...frames.values(),...openFileFrames()])if(talks(f))tell(f,'unsaved?');
+ const silent=()=>!!fileTabs&&fileTabs.opened().some(w=>!told.has(w)),end=()=>{if(fileTabs&&(fileTabs.saving()||silent()))dirty.add(manifest.get('drive')?.name||'');const names=[...dirty].filter(Boolean).sort(),now=JSON.stringify(names);if(now!==said){said=now;wcCall('unsaved',names);}};
+ asked=setTimeout(()=>{if(silent())asked=setTimeout(end,1050);else end();},450);}
 tellUnsaved();setInterval(tellUnsaved,5000);wcCall('on','visible',v=>{if(v===false)tellUnsaved();});
 /* Every way out: the Desk's sign-out, one an application began, and a session that ended elsewhere, also by a sign-in on
    another computer (P172: session.js marks such a leave and tells the program itself too). A Desk opened for another

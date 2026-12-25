@@ -99,7 +99,7 @@ class TheFiles(unittest.TestCase):
 
     def test_a_browser_that_kept_the_first_files_reads_the_new_ones(self):
         self.assertIn('admin-computer.css?v=2', HTML)
-        self.assertIn('admin-computer.js?v=2', HTML)
+        self.assertIn('admin-computer.js?v=3', HTML)
 
     def test_nothing_comes_from_another_place(self):
         for text in (JS, CSS, HTML):
@@ -217,7 +217,7 @@ const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(setI
     seen.push({say: fixed['ac-say'].textContent, main: main.textContent, tabs: !fixed['ac-tabs'].hidden, focus: focused && focused.textContent,
       buttons: [...main.all()].filter((x) => ['button', 'a'].includes(x.tag)).map((x) => x.textContent),
       fields: [...main.all()].filter((x) => ['input', 'textarea'].includes(x.tag)).map((x) => x.value), address: location.now || null, look: root.attrs['data-look'] || '', back: !fixed['ac-console'].hidden,
-      qr: [...main.all()].filter((x) => x.tag === 'img').map((x) => x.src), calls: calls.length});
+      qr: [...main.all()].filter((x) => x.tag === 'img').map((x) => x.src), calls: calls.length, unsaved: context.window.cloudUnsaved()});
   }
   process.stdout.write(JSON.stringify({seen, calls}), () => process.exit(0));
 })().catch((e) => { process.stderr.write(String(e.stack)); process.exit(1); });
@@ -285,6 +285,12 @@ class TheScript(unittest.TestCase):
         self.assertEqual([seen[i]['say'] for i in (1, 3, 5)], ['This is the value now. Change it first.'] +
                          ['Write why, in at least 5 characters.'] * 2)
         self.assertEqual({c['method'] for c in self.calls}, {'list'}, 'nothing was started')
+
+    def test_what_is_typed_counts_as_unsaved_for_the_desk(self):
+        # P198: the Desk's question before signing out. A change whose code is shown is kept by the server, so it is not lost.
+        seen = self.run_page([('wait', 1)] + SHOWN + [('press', 'Cancel'), ('press', 'Back')])
+        self.assertEqual([s['unsaved'] for s in seen], [False, False, True, True, False, False, False])
+        self.assertEqual([s['unsaved'] for s in self.run_page(OPEN + [('type', 1, 'why'), ('press', 'Back')])], [False, True, False])
 
     def test_the_address_of_the_admin_console_only_fills_the_form_in(self):
         for hash, now, fields in (('exceptions/late_after/20', '15', ['20', '']), ('exceptions/late_after/', '15', ['', '']),

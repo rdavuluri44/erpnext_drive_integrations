@@ -363,6 +363,14 @@ programs: `integrations/desktop-client/CONTRACT.md`, sections 9 and 10.
   loading again. The thin client is answered at once, before unsaved work
   is asked about: without an answer in 2 seconds it loads the Desk again. After the thin client's message `blocked` (it closed a window
   whose page is not allowed) the Desk says "That page is not allowed on this thin client."
+- **A link to the Desk's own address** (`/`, `/place_holder`) never loads it again: the Desk comes to the front as it is and
+  opens the place the address names (`#open:`, `?open=`, `#drive:…`) if that is one of ours.
+- **What counts as unsaved** at Sign out, Switch off and for the Windows client's `unsaved(names)`, each under its
+  application's name: the open form of the business system; a mail being written; a chat draft; a Drive file, in a tab or not,
+  whose changes ONLYOFFICE has not saved yet, with a cell still being typed in, or with text not saved; a file that is open
+  but does not answer in 1.5 seconds; and, in Admin's tabs, something typed or chosen and not saved. A page of ours says the
+  last one with `window.cloudUnsaved()` (asked by `session.js`; an error counts as unsaved). A page with something to type
+  must have it; a test checks that.
 - **Nothing unsaved is replaced.** A file opens in a tab of its own. An application with one place is asked first; with
   unsaved work the link waits and opens once the work is saved (looked at every 2 seconds; the newest link counts). A
   file for which there is no room waits until one is closed.

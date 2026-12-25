@@ -189,6 +189,7 @@ div {
             innerAlert("App ready");
             cloudInstallViewFilterGuard();
             cloudFileTabKeys();
+            cloudCellTyping();
         };
 
         /* cloud-integrations (P198; owner, 25 December 2026): the Desk's keys work in every editor too: Ctrl + the key above
@@ -238,6 +239,28 @@ div {
                         swallow = '';
                     }
                 }, true);
+            }, 250);
+        };
+
+        /* A cell being typed in is no change yet for ONLYOFFICE (no onDocumentStateChange), so the start page tells Drive, for
+           the Desk's question about unsaved work at sign-out (P198): {type: 'typing', value}. Spreadsheets only. */
+        var cloudCellTyping = function () {
+            var tries = 0, timer = setInterval(function () {
+                var frame = document.querySelector('iframe[name="frameEditor"]'), asc = null;
+                try { asc = frame && frame.contentWindow && frame.contentWindow.Asc; } catch (e) {}
+                if (++tries > 240) clearInterval(timer);
+                var api = asc && asc.editor, states = asc && asc.c_oAscCellEditorState;
+                if (!api || !states || typeof api.asc_registerCallback !== 'function') return;
+                clearInterval(timer);
+                var last = false;
+                try {
+                    api.asc_registerCallback('asc_onEditCell', function (state) {
+                        var typing = state !== states.editEnd;
+                        if (typing === last) return;
+                        last = typing;
+                        try { window.parent.postMessage({ source: 'cloud-editor-ui', type: 'typing', value: typing }, '*'); } catch (e) {}
+                    });
+                } catch (e) {}
             }, 250);
         };
 
