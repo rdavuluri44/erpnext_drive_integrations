@@ -1085,7 +1085,8 @@ desparately, they just can restart pc". The guide is `docs/guides/thin-clients.m
   (verb `switch-off`): refused with `not-signed-in`, `busy` (an update or install is being written), `kept-on` (the
   build VM is offered or runs), and in a desk VM with the host's `other-desk-signed-in`, `busy`, `kept-on` or `failed`;
   otherwise ok, the Desk runs its own sign-out, and the PC powers off once nobody has been signed in for 8 seconds
-  (`tcpower.SwitchOff`). A desk asks its host over its own channel (`thinclient-desk`, socket
+  (`tcpower.SwitchOff`). An answer not ready within 15 s is `failed` and arms nothing (the Desk gives up at 20 s; a
+  yes that reaches the helper later is dropped again with `switch-off-cancel`). A desk asks its host over its own channel (`thinclient-desk`, socket
   `/run/thinclient/desk-power.sock`, root only; messages `signed_in`, `switch-off` `ask`/`go`); the host powers the PC
   off after that desk has stopped, only while no other desk has someone signed in. `tc-info` also gives
   `"can":["lock","switch-off","keys-1225"]`. The guide: "Lock and Switch off in the person's menu on the Desk".

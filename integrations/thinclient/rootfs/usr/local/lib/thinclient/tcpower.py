@@ -54,6 +54,10 @@ BUILDVM_UNIT = 'thinclient-buildvm.service'
 SWITCH_OFF_ERRORS = ('not-signed-in', 'other-desk-signed-in', 'busy', 'kept-on', 'failed')
 SWITCH_OFF_WAIT_SECONDS = 300      # after ok, the Desk's sign-out must go ahead within this; otherwise nothing happens
 SWITCH_OFF_SIGNOUT_SECONDS = 8     # nobody signed in this long (the Desk's own sign-out requests go first), then off
+# The Desk waits 20 s for the answer, then tells the person it did not work (its team, 25 December 2026). An answer that
+# could not be given within this is "failed" and nothing is armed, so a late yes never switches the PC off at the next
+# sign-out; the consent helper drops one that reaches it late all the same (verb "switch-off-cancel").
+SWITCH_OFF_ANSWER_SECONDS = 15
 # In a desk VM: thinclient-desk listens here (root only) and carries thinclient-profile-ctl's asks to the host.
 DESK_POWER_SOCK = os.environ.get('THINCLIENT_DESK_POWER_SOCK', '/run/thinclient/desk-power.sock')
 HOST_ANSWER_SECONDS = 5            # the host's answer to a desk's ask; none by then: "failed"

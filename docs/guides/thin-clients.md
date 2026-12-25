@@ -5021,6 +5021,12 @@ every text; the thin client shows none and only answers.
   yet since its start is "not known", and the answer is then `failed` (try again), never ok.
 - Any doubt keeps the PC on: no sign-out within 5 minutes after ok, someone else signing in after the sign-out, an
   update or install that begins meanwhile (it waits), a service or the host that does not answer.
+- No late yes (the Desk's team, 25 December 2026: the Desk waits 20 seconds for the answer, then tells the person it did
+  not work). An answer `thinclient-profile-ctl` could not give within 15 seconds (`SWITCH_OFF_ANSWER_SECONDS`), for
+  example while a desk waits for its host, is `failed` and arms nothing; a desk stops waiting for its host after 5
+  seconds, and a host's answer that comes later reaches nobody. A yes that still reaches the consent helper after 15
+  seconds is answered `failed` and dropped again (verb `switch-off-cancel`). So the PC never switches off at a sign-out
+  the person did not mean as Switch off.
 - An ask is refused while nobody is signed in on this thin client (`not-signed-in`): the menu only exists in a signed-in
   Desk, so such an ask did not come from one.
 

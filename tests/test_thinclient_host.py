@@ -1307,6 +1307,18 @@ class SwitchOffDesk(unittest.TestCase):
         asks.take(conn2, lambda msg: False)         # the channel is not open
         self.assertEqual(self.answer(ctl2), {'switch-off': 'failed'})
 
+    def test_a_late_answer_from_the_host_reaches_nobody(self):
+        now = [0.0]
+        asks = desk_cli.PowerAsks(clock=lambda: now[0])
+        ctl, conn = self.pair()
+        ctl.sendall(b'{"switch-off": "ask"}\n')
+        asks.take(conn, lambda msg: True)
+        now[0] += desk_cli.HOST_ANSWER_SECONDS
+        asks.expire()
+        self.assertEqual(self.answer(ctl), {'switch-off': 'failed'})
+        asks.from_host('ok')                         # the host's yes, too late: nobody waits for it
+        self.assertEqual(asks.waiting, [])
+
     def test_go_is_written_at_once_and_anything_else_refused(self):
         asks = desk_cli.PowerAsks()
         ctl, conn = self.pair()
