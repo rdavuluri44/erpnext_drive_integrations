@@ -7,7 +7,7 @@
   const $ = (id) => document.getElementById(id);
   const say = (text, bad) => { $('ws-status').textContent = text || ''; $('ws-status').classList.toggle('pn-bad', !!bad); };
   const NOT_SAVED = 'Not saved. Nothing was changed. Try again.';
-  let sites = [];
+  let sites = [], stored = '[]';
 
   async function call(method, body) {
     const csrf = (document.querySelector('meta[name="csrf-token"]') || {}).content || '';
@@ -80,21 +80,28 @@
     } catch (e) { say(NOT_SAVED, true); }
   }
 
+  const listed = () => sites.map((s) => ({id: s.id, name: s.name, address: s.address, media: !!s.media, addresses: s.addresses}));
+  // Asked by the Desk before signing out: is something here not saved yet? (session.js asks it)
+  window.cloudUnsaved = () => JSON.stringify(listed()) !== stored
+    || [...document.querySelectorAll('#ws-sites .ws-add input, #ws-new-name, #ws-new-address')].some((field) => field.value.trim() !== '');
+
   async function load() {
     try {
       const page = await call('get');
       sites = page.sites || [];
+      stored = JSON.stringify(listed());
       draw();
     } catch (e) { say(NOT_SAVED, true); }
   }
 
   async function save() {
     say('');
-    const list = sites.map((s) => ({id: s.id, name: s.name, address: s.address, media: !!s.media, addresses: s.addresses}));
+    const list = listed();
     try {
       const answer = await call('save', {sites: list});
       if (!answer.ok) { say(answer.message || NOT_SAVED, true); return; }
       sites = answer.sites || [];
+      stored = JSON.stringify(listed());
       draw();
       say(answer.message);
     } catch (e) { say(NOT_SAVED, true); }

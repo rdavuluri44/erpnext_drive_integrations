@@ -99,6 +99,18 @@ for(const [at,name,from] of [[0,'tab-next','app'],[5,'tab-next','page'],[35,'tab
         self.assertEqual(out[:len(yes)], [y[1] for y in yes])
         self.assertEqual([n for n, found in zip(no, out[len(yes):]) if found], [])
 
+    def test_every_page_of_admin_with_something_to_type_can_say_it(self):
+        # P198: a new page or field must not be forgotten by the Desk's question before signing out
+        public = ROOT / 'erpnext_drive_integrations/public'
+        for folder in ('admin_console', 'private_network', 'thin_client_sessions'):
+            for path in sorted((public / folder).glob('*.js')):
+                text = path.read_text(encoding='utf-8')
+                made = re.findall(r"createElement\('(?:input|textarea|select)'\)|el\((?:rows \? )?'(?:input|textarea|select)'(?:, \{type: 'search')?|addEventListener\('submit'", text)
+                if [m for m in made if 'search' not in m]:
+                    self.assertIn('window.cloudUnsaved = ', text, path.name)
+        self.assertIn('window.cloudUnsaved = ', (public / 'custom_hr/admin-computer.js').read_text(encoding='utf-8'))
+        self.assertIn('window.cloudUnsaved() !== false', wc.SESSION)
+
     def test_what_is_typed(self):
         names = ['ERP', 'Drive', 'Mail', 'Chat', 'Thin clients', 'Lock', 'Sign out', 'Switch off', 'Light mode', 'Dark mode', 'Café list']
         out = wc.node(part('COMMANDS') + 'const l=%s.map(name=>({name}));console.log(JSON.stringify(["","s","li","mode da","off","cafe","zz"]'
@@ -447,6 +459,146 @@ class InABrowser(unittest.TestCase):
         erp.evaluate('DIRTY=false')
         self.settle(page, 3000)
         self.assertEqual((erp.evaluate('location.pathname'), page.evaluate('MARK')), ('/desk/task/T-10', 1))
+
+    def test_a_link_to_the_desk_itself_never_loads_it_again(self):
+        page = self.thin()
+        page.evaluate("window.MARK=1;document.querySelector('[data-app-id=erpnext]').click()")
+        self.settle(page, 2000)
+        erp = self.frame(page, '/desk/setup/home')
+        page.evaluate("document.querySelector('[data-status=mail]').click()")
+        self.settle(page)
+        ok = lambda: [m['ok'] for m in page.evaluate('SENT') if m['type'] == 'open-link']
+
+        def link(path):
+            page.evaluate("p=>postMessage({source:'thinclient',type:'open-link',path:p},location.origin)", path)
+            page.wait_for_timeout(50)
+            self.assertTrue(ok()[-1], path)
+            self.settle(page)
+            return self.at(page), erp.evaluate('location.pathname')
+        # to the front as it is; a place it names that is not ours opens nothing
+        for path in ('/', '/place_holder', '/#open:/api/method/x', '/?open=/desk/../api/x', '/place_holder#nothing', '/#open:https://evil.example/'):
+            self.assertEqual(link(path), ('#mail', '/desk/setup/home'), path)
+        self.assertEqual(link('/?open=/desk/task/T-1'), ('#erpnext', '/desk/task/T-1'))
+        self.assertEqual(link('/place_holder#mail')[0], '#mail')
+        self.assertEqual(link('/place_holder#open:/desk/task/T-2'), ('#erpnext', '/desk/task/T-2'))
+        erp.evaluate('DIRTY=true')
+        self.assertEqual(link('/#open:/desk/task/T-3')[1], '/desk/task/T-2', 'waits for the unsaved work')
+        for path in ('/login', '/place_holder/x', '//evil.example/', '/\\\\evil.example', '/api/x'):
+            page.evaluate("p=>postMessage({source:'thinclient',type:'open-link',path:p},location.origin)", path)
+            page.wait_for_timeout(50)
+            self.assertFalse(ok()[-1], path)
+        self.assertEqual(page.evaluate('MARK'), 1)
+        # the Windows client's event goes the same way
+        page = self.desk()
+        page.evaluate("window.MARK=1;ON['open-link']({path:'/place_holder?open=/desk/task/T-5'})")
+        self.settle(page, 2000)
+        self.assertEqual((self.at(page), page.evaluate('MARK')), ('#erpnext', 1))
+
+    def question(self, page, off=False):
+        """The question's sentence at Sign out (or Switch off), answered with "stay"; '' when it is not asked."""
+        page.evaluate("id=>document.getElementById(id).click()", 'ph-switch-off' if off else 'ph-signout')
+        for _ in range(25):
+            page.clock.run_for(100)
+            page.wait_for_timeout(10)
+        box = '#ph-off' if off else '#ph-leave'
+        if not page.is_visible(box):
+            return ''
+        text = page.inner_text(box + '-text')
+        page.click(box + ' button[value=stay]')
+        return text
+
+    def test_unsaved_work_in_a_file_tab_and_in_an_admin_tab_is_named(self):
+        page = self.thin()
+        ask = 'You have unsaved work in %s. If you sign out now, it will be lost.'
+        off = 'You have unsaved work in %s. If you switch off now, it will be lost.'
+        link = lambda path: page.evaluate("p=>postMessage({source:'thinclient',type:'open-link',path:p},location.origin)", path)
+        link('/#drive:/external-onlyoffice/personal/a/x.xlsx?fileId=f1')
+        self.settle(page, 2000)
+        page.evaluate("document.querySelector('[data-app-id=admin]').click()")
+        self.settle(page, 2000)
+        page.get_by_role('tab', name='Devices').click()
+        self.settle(page, 2000)
+        file, devices = self.frame(page, 'x.xlsx'), self.frame(page, '/private-network')
+        says = "s=>tell({type:'file',open:true,path:'/external-onlyoffice/personal/a/x.xlsx?fileId=f1',at:'',saving:s})"
+        file.evaluate(says, False)
+        page.evaluate("document.querySelector('[data-status=mail]').click()")     # neither is in front
+        self.settle(page)
+        file.evaluate('DIRTY=true')
+        self.assertEqual((self.question(page), self.question(page, True)), (ask % 'Drive', off % 'Drive'))
+        devices.evaluate('cur_frm=null;cloudUnsaved=()=>true')
+        self.assertEqual(sorted(re.search('in (.*?)[.]', self.question(page))[1].split(', ')), ['Admin', 'Drive'])
+        file.evaluate('DIRTY=false')
+        self.assertEqual((self.question(page), self.question(page, True)), (ask % 'Admin', off % 'Admin'))
+        devices.evaluate("cloudUnsaved=()=>{throw new Error('x')};0")
+        self.assertEqual(self.question(page), ask % 'Admin', 'a page that cannot say counts as unsaved')
+        devices.evaluate('cloudUnsaved=()=>false')
+        file.evaluate(says, True)
+        self.assertEqual(self.question(page), ask % 'Drive', 'changes on their way to the server')
+        file.evaluate(says, False)
+        file.evaluate('SILENT=true')
+        self.assertEqual((self.question(page), self.question(page, True)), (ask % 'Drive', off % 'Drive'), 'an open file that does not answer')
+        self.assertFalse(any('finish_logout' in a[1] for a in self.asked))
+        file.evaluate('SILENT=false')
+        self.assertEqual(self.question(page), '')
+        self.settle(page, 3000)
+        self.assertTrue(any('finish_logout' in a[1] for a in self.asked), 'nothing unsaved: signed out without a question')
+
+    def test_the_windows_client_is_told_about_the_tabs_too(self):
+        page = self.desk()
+        page.evaluate("ON['open-link']({site:'drive',path:'/external-onlyoffice/personal/a/x.xlsx?fileId=f1'})")
+        self.settle(page, 2000)
+        file = self.frame(page, 'x.xlsx')
+        file.evaluate("tell({type:'file',open:true,path:'/external-onlyoffice/personal/a/x.xlsx?fileId=f1',at:'',saving:false});SILENT=true")
+        self.settle(page, 8000)
+        self.assertEqual(self.said(page, 'unsaved')[-1], [['Drive']])
+        file.evaluate('SILENT=false')
+        self.settle(page, 8000)
+        self.assertEqual(self.said(page, 'unsaved')[-1], [[]])
+
+    ADMIN_PAGES = {
+        'private_network/devices.js': ('<p id=pn-status></p><form id=pn-approve><input name=code><input name=confirm></form><form id=pn-key><select name=tag>'
+                                       '<option>a</select><input name=hours value=1><input name=confirm></form><p id=pn-key-out></p><table><tbody id=pn-devices></table><button id=pn-refresh>',
+                                       {'message': {'devices': []}}, ['#pn-approve [name=code]', '#pn-key [name=confirm]']),
+        'private_network/waiting.js': ('<p id=tw-status></p><table><tbody id=tw-rows></table><button id=tw-refresh>',
+                                       {'message': {'typed': 6, 'waiting': [{'id': 'e', 'name': 'n', 'code': 'c', 'asked': 1, 'minutes_left': 5}]}}, ['tbody input']),
+        'thin_client_sessions/web_sites.js': ('<p id=ws-status></p><table><tbody id=ws-sites></table><input id=ws-new-name><input id=ws-new-address><button id=ws-add-site></button><button id=ws-save></button>',
+                                              {'message': {'ok': True, 'sites': [{'id': 's', 'name': 'S', 'host': 'a.example', 'address': 'https://a.example', 'media': 0, 'addresses': ['b.example'], 'blocked': []}]}},
+                                              ['#ws-new-name', '.ws-add input'])}
+
+    def test_admins_pages_say_whether_something_is_not_saved(self):
+        context = self.browser.new_context()
+        self.addCleanup(context.close)
+        for name, (body, answer, fields) in self.ADMIN_PAGES.items():
+            page = context.new_page()
+            script = (ROOT / 'erpnext_drive_integrations/public' / name).read_text(encoding='utf-8')
+            html = '<!doctype html>' + body + '<script>' + script + '</script>'
+
+            def reply(route, html=html, answer=answer):
+                if '/api/' in route.request.url:
+                    route.fulfill(status=200, content_type='application/json', body=json.dumps(answer))
+                else:
+                    route.fulfill(status=200, content_type='text/html; charset=utf-8', body=html)
+            page.route('**/*', lambda route, _request, reply=reply: reply(route))
+            page.goto('https://erp.example.com/x')
+            page.wait_for_timeout(200)
+            unsaved = lambda: page.evaluate('cloudUnsaved()')
+            self.assertIs(unsaved(), False, name)
+            for field in fields:
+                page.fill(field, 'abc')
+                self.assertIs(unsaved(), True, (name, field))
+                page.fill(field, '')
+                self.assertIs(unsaved(), False, (name, field))
+            if 'web_sites' in name:
+                page.click('text=Camera and microphone')
+                self.assertIs(unsaved(), True, 'a tick')
+                page.click('text=Camera and microphone')
+                self.assertIs(unsaved(), False)
+                page.click('.ws-sub + td + td button')
+                self.assertIs(unsaved(), True, 'an address taken away')
+                page.click('#ws-save')
+                page.wait_for_timeout(100)
+                self.assertIs(unsaved(), False, 'saved')
+            page.close()
 
     BLOCKED = "postMessage({source:'thinclient',type:'blocked'},%s)"
 

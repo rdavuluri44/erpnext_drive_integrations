@@ -881,6 +881,8 @@ class AgeFromThePasskey(unittest.TestCase):
         self.assertEqual(mobile.method_path('/api/method/a.b'), 'a.b')
         self.assertEqual(mobile.method_path('/api/v1/method/a.b'), 'a.b')
         self.assertEqual(mobile.method_path('/api/v2/method/a.b/'), 'a.b')
+        self.assertEqual(mobile.method_path('/api/method/a.b/anything/c.d'), 'a.b', 'Frappe runs the first part')
+        self.assertIsNone(mobile.method_path('/api/v2/method/User/a.b'), 'a method of a document type')
         self.assertIsNone(mobile.method_path('/api/resource/User'))
         self.assertIsNone(mobile.method_path('/x/api/method/a.b'))
         self.setting(30)

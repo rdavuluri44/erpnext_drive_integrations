@@ -113,6 +113,8 @@
     busy = false;
   }
 
+  // Asked by the Desk before signing out: is a code typed here and not sent yet? (session.js asks it)
+  window.cloudUnsaved = () => [...rows.querySelectorAll('input')].some((field) => field.value.trim() !== '');
   document.getElementById('tw-refresh').addEventListener('click', load);
   load();
   setInterval(load, 15000);

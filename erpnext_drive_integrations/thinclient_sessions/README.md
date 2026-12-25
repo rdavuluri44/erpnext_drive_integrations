@@ -138,8 +138,9 @@ keeps each session under the name it was started with. Leave a listed old name u
 `off` by default, `watch`, `on`), in `ticket_proof.py`. When it is not off, the Desk asks `ticket_proof.challenge` for a random
 word (this sign-in, session, thin client and profile only; two minutes; once), the thin client's helper signs it
 (`POST /session/proof` `{challenge, session_id, device, profile}` answers `{key, signature}`), and `ticket` takes
-`challenge`, `key` and `signature` with it. Signed, Ed25519 in hex, lines joined by a newline: `tc-session-v1`, the site's
-address (`https://<host>`), the challenge, the session id, the device, the profile. The key must be in "Thin Client Key"
+`challenge`, `key` and `signature` with it. Signed, Ed25519 in hex, lines joined by a newline: `tc-session-v2`, the site's
+address (`https://<host>`), the challenge, the session id, the device, the profile,
+the helper's older name (`was`; an empty last line without one), so nobody gets another PC's rules by naming it. The key must be in "Thin Client Key"
 (`private_network/thinclient_keys.py`) for the same PC: put there by a start that proved an approved TPM (good for
 `thinclient_key_days`, 7; 1 to 30), or, without a TPM or when its
 proof failed, by the administrator's approval of the code after that (until that approval ends).

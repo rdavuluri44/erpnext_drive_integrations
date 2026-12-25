@@ -108,7 +108,7 @@ class TheFiles(unittest.TestCase):
         self.assertNotRegex(CSS, r'url\(|@import')
 
     def test_the_scripts_in_their_order_and_there(self):
-        names = re.findall(r'admin_console/(\w+)\.js\?v=1"', HTML)
+        names = re.findall(r'admin_console/(\w+)\.js\?v=\d+"', HTML)
         self.assertEqual(names, ['core', 'home', 'settings', 'people', 'history', 'support'])
         if not (OWN / 'support.js').exists():
             self.skipTest('the other views are built on their own branch')

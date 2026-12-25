@@ -165,7 +165,7 @@ def ticket(profile=None, session_id=None, device=None, tz=None, challenge=None, 
     except rules.Refused as exc:
         return _refuse(exc.code, exc.message, 400)
     from erpnext_drive_integrations.thinclient_sessions import ticket_proof
-    proof = ticket_proof.check(profile, session_id, device, challenge, key, signature)
+    proof = ticket_proof.check(profile, session_id, device, challenge, key, signature, was)
     if proof == ticket_proof.NONE and ticket_proof.mode() == 'on':
         return _refuse('tc_not_proven', 'tc_not_proven', 403)
     tz = rules.tz_name(tz)

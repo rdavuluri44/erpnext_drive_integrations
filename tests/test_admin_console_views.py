@@ -181,7 +181,7 @@ const settle = async () => { for (let i = 0; i < 10; i++) await new Promise(setI
     const all = [...box.all()];
     seen.push({text: box.textContent, buttons: all.filter((n) => n.tag === 'button').map((n) => n.textContent.split('|').pop()),
       links: all.filter((n) => n.tag === 'a').map((n) => n.href), inputs: all.filter((n) => ['input', 'textarea'].includes(n.tag)).map((n) => n.type || n.tag),
-      chosen: all.filter((n) => n.attrs['aria-current']).map((n) => n.href), focus: focused && focused.textContent, brought, went: location.href});
+      chosen: all.filter((n) => n.attrs['aria-current']).map((n) => n.href), focus: focused && focused.textContent, brought, went: location.href, unsaved: context.window.cloudUnsaved()});
   }
   process.stdout.write(JSON.stringify({seen, calls}));
 })().catch((e) => { process.stderr.write(String(e.stack)); process.exit(1); });
@@ -324,6 +324,12 @@ class TheViews(unittest.TestCase):
         self.assertNotIn(SAME, seen[2]['text'])
         self.assertEqual(seen[-1]['went'], '/admin-computer#exceptions/late/14')
         self.assertEqual([a['value'] for m, a in self.calls if m == IMPACT], ['15', '16', '15', '14'])
+
+    def test_a_new_value_counts_as_unsaved_for_the_desk(self):
+        # P198: the Desk's question before signing out; not a search, not the value that is there, not a setting that was left
+        seen = self.one('late', ('type', 'Search the settings', 'photo'), ('type', 'Search the settings', ''), ('press', 'More'), ('press', 'Less'),
+                        ('type', 'Late <b>after</b>', '9'), ('route', []))
+        self.assertEqual([s['unsaved'] for s in seen], [False, False, False, True, False, True, False])
 
     def test_a_value_the_server_refuses_goes_nowhere_and_says_why(self):
         seen = self.one('late', ('type', 'Late <b>after</b>', '99'), ('press', CHANGE),

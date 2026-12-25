@@ -9,7 +9,7 @@ async function logout(initiated){if(busy)return;busy=true;if(initiated)document.
 /* P53: sign-out lives on the Desk. Inside the Desk the row is hidden; opened on its own it becomes the way back. */
 const DESK='https://erp.example.com',FRAMED=window.self!==window.top,HOME='Back to home';if(FRAMED)document.documentElement.classList.add('uf-in-desk');
 document.addEventListener('click',e=>{if(e.target.closest('#oc-topbar-account-logout')){e.preventDefault();e.stopImmediatePropagation();if(FRAMED)void logout(true);else location.assign(DESK+'/');}},true);
-addEventListener('message',e=>{if(e.origin!==DESK||e.source!==window.parent||e.data?.source!=='cloud-desk')return;if(e.data.type==='unsaved?')window.parent.postMessage({source:'cloud-session',type:'unsaved',value:location.pathname.startsWith('/text-editor/')&&!!document.querySelector('#app-save-action:not([disabled]):not(.disabled)')},DESK);else if(e.data.type==='signout')void logout(true);});
+addEventListener('message',e=>{if(e.origin!==DESK||e.source!==window.parent||e.data?.source!=='cloud-desk')return;if(e.data.type==='unsaved?')window.parent.postMessage({source:'cloud-session',type:'unsaved',value:!!window.__ufUnsaved?.()},DESK);else if(e.data.type==='signout')void logout(true);});
 const check=()=>{if(epoch()!==initial)void logout(false);};setInterval(check,500);addEventListener('focus',check);addEventListener('pageshow',check);
 const css=document.createElement('style');css.id='cloud-drive-ui';css.textContent=`
 html.uf-in-desk #oc-topbar-account-logout,html.uf-in-desk li:has(>#oc-topbar-account-logout){display:none!important}
@@ -270,10 +270,12 @@ addEventListener('resize',fitDetails);
    the browser blocks it anyway does the file open in this page, as before P277. The keys are left alone. */
 (()=>{if(window.self===window.top||window.__ufFileTabs)return;window.__ufFileTabs=true;
 const DESK='https://erp.example.com',OFFICE='https://office.example.com',EDIT=/^\/(vault\/)?(external(-[a-z0-9-]+)?|text-editor)\/./;
-let on=false,newTabs=false,saving=false,savingAt='',asked='',allow='',last='',at='',router=null;
+let on=false,newTabs=false,saving=false,savingAt='',typingAt='',asked='',allow='',last='',at='',router=null;
 const say=(type,extra)=>{try{window.parent.postMessage(Object.assign({source:'cloud-session',type},extra||{}),DESK);}catch(_){}};
 const here=()=>location.pathname+location.search;
-const textUnsaved=()=>location.pathname.startsWith('/text-editor/')&&!!document.querySelector('#app-save-action:not([disabled]):not(.disabled)');
+const textUnsaved=()=>/^\/(vault\/)?text-editor\//.test(location.pathname)&&!!document.querySelector('#app-save-action:not([disabled]):not(.disabled)');
+/* The Desk's question before signing out: a change the editor has not saved yet, a cell still being typed in, or text not saved. */
+window.__ufUnsaved=()=>EDIT.test(location.pathname)&&((saving&&savingAt===location.pathname)||typingAt===location.pathname||textUnsaved());
 const report=force=>{const now=here(),open=EDIT.test(location.pathname);at=now;const busy=open&&((saving&&savingAt===location.pathname)||textUnsaved()),key=JSON.stringify([open,now,busy]);if(!force&&key===last)return;last=key;say('file',{open,path:open?now:'',at:now,saving:busy});};
 const fileId=p=>{try{return new URL(p,location.href).searchParams.get('fileId')||'';}catch(_){return'';}};
 const sameFile=to=>{if(!EDIT.test(location.pathname))return false;const a=fileId(to.fullPath),b=fileId(here());return a&&b?a===b:to.path===location.pathname;};
@@ -299,7 +301,9 @@ addEventListener('message',e=>{const d=e.data;
   else if(d.type==='save-now'&&textUnsaved())document.getElementById('app-save-action')?.click();
   return;}
  if(e.origin===OFFICE&&d?.source==='cloud-editor-ui'&&fromEditor(e.source)){
-  if(d.type==='saving'){saving=d.value===true;savingAt=location.pathname;report();}}});
+  if(d.type==='saving'){saving=d.value===true;savingAt=location.pathname;report();}
+  /* a cell being typed in: no change yet for the editor, but lost at a sign-out; the tab still closes as before */
+  else if(d.type==='typing')typingAt=d.value===true?location.pathname:'';}});
 /* DESK-KEYS-BEGIN */
 function deskKey(e){const c=e.ctrlKey,a=e.altKey,s=e.shiftKey,k=e.key||'',code=e.code||'',l=k.length===1&&k<'\u0080'?k.toLowerCase():code.replace(/^Key/,'').toLowerCase();if(e.metaKey)return'';
 if(k==='F5'||k==='BrowserRefresh')return a?'':'none';

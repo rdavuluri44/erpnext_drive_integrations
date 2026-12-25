@@ -124,6 +124,9 @@
     } catch (error) { out.hidden = true; say(error.message, true); }
   });
 
+  // Asked by the Desk before signing out: is something here not saved yet? (session.js asks it)
+  window.cloudUnsaved = () => [...document.querySelectorAll('#pn-approve input[name=code], #pn-approve input[name=confirm], #pn-key input[name=confirm]')]
+    .some((field) => field.value.trim() !== '');
   document.getElementById('pn-refresh').addEventListener('click', load);
   load();
 })();

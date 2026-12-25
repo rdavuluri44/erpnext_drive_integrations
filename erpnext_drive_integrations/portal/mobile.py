@@ -42,7 +42,6 @@ SIGN_IN_DAYS_DEFAULT,SIGN_IN_DAYS_MIN,SIGN_IN_DAYS_MAX=30,1,90
 DAY=24*60*60
 TOKEN_METHOD='frappe.integrations.oauth2.get_token'
 AUTHORIZE_METHOD='frappe.integrations.oauth2.authorize'
-METHOD_PATH=re.compile(r'/api/(?:v[12]/)?method/([A-Za-z0-9_.]+)')
 
 def _whole(value,low,high,what,unit):
     if isinstance(value,bool) or isinstance(value,float) and not value.is_integer():
@@ -131,9 +130,8 @@ def add_column(db,table,column):
 
 def method_path(path):
     """The method an /api/ path calls, for every form Frappe 16 accepts (`/api/method/x`, `/api/v1/method/x`,
-    `/api/v2/method/x`, a trailing slash), or None."""
-    match=METHOD_PATH.fullmatch(str(path or '').rstrip('/'))
-    return match.group(1) if match else None
+    `/api/v2/method/x`, a trailing slash, v1 with anything after it), or None."""
+    return sso.method_of(path)
 
 def active(binding):
     if not binding or binding['site']!=frappe.local.site or binding['client'] not in clients():return False
