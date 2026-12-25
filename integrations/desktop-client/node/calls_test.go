@@ -6,6 +6,7 @@ package main
 import (
 	"net"
 	"net/netip"
+	"os"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -237,6 +238,67 @@ func TestCallLimits(t *testing.T) {
 	if conn, err := net.Dial("tcp", x.at); err == nil {
 		conn.Close()
 		t.Error("the port still answers")
+	}
+}
+
+// From the security review of 25 December 2026: another Windows user on the PC, without the password, held every place for
+// a new connection, and no call came through.
+func TestHeldPlacesDoNotStopCalls(t *testing.T) {
+	x := startCalls(t, callDefaults)
+	running, _, err := callAs(t, x.at, callUser, testCallPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop := make(chan struct{})
+	defer close(stop)
+	hold := func(wait time.Duration) { // opens a connection, says nothing, and comes back as soon as it is closed
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			c, err := net.Dial("tcp", x.at)
+			if err != nil {
+				return
+			}
+			c.(*net.TCPConn).SetLinger(0)
+			c.SetReadDeadline(time.Now().Add(wait))
+			c.Read(make([]byte, 1))
+			c.Close()
+		}
+	}
+	refused := func() (n int) {
+		for range 6 {
+			pc, conn, err := callAs(t, x.at, callUser, testCallPassword)
+			if err != nil || !answers(pc, x.to) {
+				n++
+			}
+			conn.Close()
+			time.Sleep(200 * time.Millisecond)
+		}
+		return n
+	}
+	for range callWaiting + 40 {
+		go hold(15 * time.Second)
+	}
+	until(t, "all places held", func() bool { conns, _ := x.open(); return conns >= callWaiting })
+	if n := refused(); n != 0 {
+		t.Errorf("%d of 6 calls refused while every place is held", n)
+	}
+	if conns, _ := x.open(); conns > callWaiting+7 {
+		t.Error("more connections than places:", conns)
+	}
+	// The worst case, on GitHub only: more connections at once than Windows' queue holds. No promise, a number.
+	if os.Getenv("GITHUB_ACTIONS") != "" {
+		for range 1000 {
+			go hold(15 * time.Second)
+		}
+		time.Sleep(time.Second)
+		t.Log("calls refused while 1104 connections come back at once:", refused(), "of 6")
+	}
+	if !answers(running, x.to) {
+		t.Error("a call under way was closed")
 	}
 }
 

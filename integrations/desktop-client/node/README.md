@@ -246,7 +246,10 @@ The call relay (`calls.go`, `callDefaults`; the ranges are checked in the code, 
 | Time to give the password | 10 seconds | 2 to 30 |
 | Wrong passwords on one connection | 3 | 1 to 10 |
 
-At most 16 connections without the password wait at once (fixed).
+At most 64 connections without the password wait at once (fixed). One more takes the place of the oldest of them, once that has
+had half a second to give the password; never of one that has given it. So holding connections stops no call. What remains: any
+program on the PC, also another Windows user's, that keeps hundreds of connections coming can delay a **new** call, or keep
+it out while it goes on. A call under way is not closed by it.
 
 ## Licences
 

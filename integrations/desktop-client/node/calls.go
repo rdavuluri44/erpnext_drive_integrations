@@ -55,8 +55,11 @@ func (l callLimits) inRange() callLimits {
 	}
 }
 
-// callWaiting: connections at once that have not given the password yet.
-const callWaiting = 16
+// callWaiting: connections at once that have not given the password yet. One more takes the place of the oldest of them:
+// any program on the PC, also another Windows user's, can open connections here, and holding all the places must not keep
+// the person's own call out. But each one has callGrace first, in which the browser gives the password easily: else a program
+// that comes back at once would push it out. Meanwhile the next ones wait in Windows' own queue.
+const callWaiting, callGrace = 64, 500 * time.Millisecond
 
 // parseCallServer reads call_server: an address of the private network and a port.
 func parseCallServer(s string) (netip.AddrPort, error) {
@@ -151,22 +154,45 @@ func (r *callRelay) Accept() (net.Conn, error) {
 		if err != nil {
 			return nil, err
 		}
-		r.mu.Lock()
+		if mine := r.place(c); mine != nil {
+			return mine, nil
+		}
+		c.Close()
+	}
+}
+
+// place gives a new connection a place among those that wait, or nil.
+func (r *callRelay) place(c net.Conn) *callConn {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for {
 		waiting := 0
+		var oldest *callConn
 		for _, x := range r.conns {
 			if !x.signed {
 				waiting++
+				if oldest == nil || x.began.Before(oldest.began) {
+					oldest = x
+				}
 			}
 		}
-		if r.closed || waiting >= callWaiting || len(r.conns) >= callWaiting+r.set.Allocations {
-			r.mu.Unlock()
-			c.Close()
-			continue
+		// Those with the password are never closed for another's sake; only they can reach this limit.
+		if r.closed || len(r.conns)-waiting >= callWaiting+r.set.Allocations {
+			return nil
+		}
+		if waiting >= callWaiting {
+			if left := callGrace - time.Since(oldest.began); left > 0 {
+				r.mu.Unlock()
+				time.Sleep(left)
+				r.mu.Lock()
+				continue // it may have given the password, or be gone
+			}
+			delete(r.conns, oldest.RemoteAddr().String()) // now, so its place is free
+			oldest.Conn.Close()
 		}
 		mine := &callConn{Conn: c, r: r, began: time.Now()}
 		r.conns[c.RemoteAddr().String()] = mine
-		r.mu.Unlock()
-		return mine, nil
+		return mine
 	}
 }
 
