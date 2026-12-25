@@ -3,6 +3,7 @@
 #             [-Logo logo.svg] [-Icons folder with favicon-*.png] [-Node wc-node.exe] [-Key wc-update.pem]
 #             [-ExpiresDays 60] [-TooOldAfter 2027-01-31] [-Trial]
 #             with -Key also: -Last <the published updates.list>, or -First when there is none yet (a list in -Out is found)
+#             and -LastKey <the old public key> when -Last is signed with a key that the settings no longer name
 # -> <Out>\wc-1.2.3.zip, and with -Key also <Out>\updates.list and <Out>\setup-1.2.3.exe.
 # A browser engine older than chromium_min in app\cef.lock.json is refused. -Trial takes it, for our own test PCs only: the
 # files are then called wc-trial-, setup-trial- and updates-trial.list, and no PC with a release takes them.
@@ -10,7 +11,7 @@
 # (a build machine); sign later, on the operator's computer: "pack sign", see the README.
 param([Parameter(Mandatory)][string]$App, [Parameter(Mandatory)][string]$Config, [Parameter(Mandatory)][string]$Version,
   [Parameter(Mandatory)][string]$Out, [string]$Logo = '', [string]$Icons = '', [string]$Node = '', [string]$Key = '',
-  [int]$ExpiresDays = 60, [string]$TooOldAfter = '', [switch]$Trial, [string]$Last = '', [switch]$First)
+  [int]$ExpiresDays = 60, [string]$TooOldAfter = '', [switch]$Trial, [string]$Last = '', [switch]$First, [string]$LastKey = '')
 $ErrorActionPreference = 'Stop'
 $module = Split-Path $PSScriptRoot
 if (-not $Icons) { $Icons = "$module\..\..\branding\unformat" }
@@ -54,7 +55,7 @@ try {
   Need 'the package'
   if ($Key) {
     $more = @(); if ($TooOldAfter) { $more = '--too-old-after', $TooOldAfter }
-    if ($Last) { $more += '--last', $Last }; if ($First) { $more += '--first' }
+    if ($Last) { $more += '--last', $Last }; if ($First) { $more += '--first' }; if ($LastKey) { $more += '--last-key', $LastKey }
     & "$work\pack.exe" sign --package "$Out\wc-$kind$Version.zip" --key $Key --expires-days $ExpiresDays --out $Out @engine @more
     Need 'the signature'
   }

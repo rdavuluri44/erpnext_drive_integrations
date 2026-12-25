@@ -80,8 +80,15 @@ func pause(f *flag.FlagSet, args []string) error {
 }
 
 // lastList reads the list that is published now. What it says about a pause must live on in every later list, so "sign"
-// does not go on without it.
-func lastList(path, inOut string, first bool, c wcu.Config) (wcu.List, error) {
+// does not go on without it. After a change of keys its key is named by itself, for this list only: what the PCs take is
+// still decided by the settings.
+func lastList(path, inOut string, first bool, key string, c wcu.Config) (wcu.List, error) {
+	if key != "" {
+		if first {
+			return wcu.List{}, errors.New("--last-key belongs to --last, not to --first")
+		}
+		c.Key, c.SpareKey = key, ""
+	}
 	if path == "" {
 		if _, err := os.Stat(inOut); err == nil {
 			path = inOut
@@ -100,6 +107,9 @@ func lastList(path, inOut string, first bool, c wcu.Config) (wcu.List, error) {
 		return wcu.List{}, errors.New("--last: the list cannot be read")
 	}
 	l, err := wcu.ReadKept(data, c)
+	if err == wcu.Error("list_signature") {
+		return l, errors.New("--last: signed with another key. After a change of keys give --last-key with the old public key, from the settings before; do not use --first, it forgets a pause")
+	}
 	if err != nil {
 		return l, fmt.Errorf("--last: this is not a list of ours for this channel: %w", err)
 	}

@@ -62,6 +62,10 @@ try {
   if (-not $refused -or (Test-Path "$work\out\wc-1.0.1.zip")) { throw 'a sign_in_site outside hosts was taken' }
   $settings.sign_in_site = 'https://erp.example.com'
   $settings | ConvertTo-Json | Set-Content "$work\config.json"
+  $settings.update_key = (& "$work\pack.exe" keygen --out "$work\new") -replace '.*"([^"]+)"$', '$1'
+  $settings | ConvertTo-Json | Set-Content "$work\config.json"
+  & "$update\build.ps1" -App "$work\app" -Config "$work\config.json" -Version 1.0.2 -Out "$work\changed" -Node $node -Key "$work\new\wc-update.pem" -Last "$work\out\updates.list" -LastKey $public
+  if (-not (Test-Path "$work\changed\updates.list")) { throw 'no release after a change of keys' }
   Remove-Item "$work\app\licences\CEF-CREDITS.html"
   $refused = $false
   try { & "$update\build.ps1" -App "$work\app" -Config "$work\config.json" -Version 1.0.2 -Out "$work\out" -Node "$work\pack.exe" } catch { $refused = "$_" -match 'CEF-CREDITS' }
