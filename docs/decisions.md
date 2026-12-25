@@ -15909,3 +15909,18 @@ check themselves in keep their existing workflows.
 - **Where:** guide [thin clients](guides/thin-clients.md), section 23b; `integrations/headscale/policy.hujson`;
   `tcsettings.chromium_policy`; tests `tests/test_headscale_module.py`, `tests/test_thinclient_sound.py`. AI-assisted
   by Claude Code.
+
+### Thin clients: updates approved on an administrator's phone, the checker built and switched off (25 December 2026)
+
+- **Decided** (owner, 25 December 2026: "7= go, for TC too"): thin-client updates are approved on an administrator's
+  phone with the fingerprint, as the Windows client's are; no signing key of ours outside a phone. The thin client
+  reads the shared update list v2 (`integrations/desktop-client/CONTRACT.md` section 11) with product `thinclient`, its
+  own lists of phones and its package `latest.json`.
+- **Built:** the thin client's reader (`tcphoneupdate.py`) and a switch in `thinclient-stick update`, off unless the
+  image carries `/etc/thinclient/update-approval.json`; when on (`key-and-phone`) it is a second check after today's
+  gpgv, never instead of it. It reads all 78 of the contract's examples as the Windows client's Go reader does.
+- **Not decided:** turning it on, the move off today's key, the check at every start without the key, and the build
+  VM's images; the proposal and the attack by a taken-over ERP server are in the guide.
+- **Where:** guide `docs/guides/thin-clients.md`, section 30; code
+  `integrations/thinclient/rootfs/usr/local/lib/thinclient/tcphoneupdate.py`, `thinclient-stick` (`update`); tests
+  `tests/test_thinclient_phone_update.py`. AI-assisted by Claude Code.

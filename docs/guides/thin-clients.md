@@ -5414,3 +5414,122 @@ approved yet: the page shows).
 - **Code:** `thinclient-menu` (`installed_once`), `thinclient-stick` (`windows_found`, `menu`, `sd_conf`,
   `sealed_for_next`, `boot_sealed`), `tcseal.py` (`initrd_digest`); tests `tests/test_thinclient_menu.py`,
   `tests/test_thinclient_install.py`, `tests/test_thinclient_seal.py`.
+
+## 30. Updates approved on an administrator's phone (owner, 25 December 2026: "7= go, for TC too"; built, switched off)
+
+An administrator approves each thin-client update on their phone with the fingerprint, once for all PCs; any one
+administrator is enough, and no key of ours outside a phone signs updates any more. The thin client reads the same
+update list v2 as the Windows client (`integrations/desktop-client/CONTRACT.md` section 11, fixed on 25 December 2026).
+This build carries the checker, switched off. Turning it on, and dropping today's key, are separate steps for the owner
+(see "Moving over" below).
+
+### What the thin client trusts today (looked up on 25 December 2026, branch `tc/next-1224`)
+
+- **One update key of ours** (gpg), its public half and an offline spare (P222) built into every image as
+  `/etc/thinclient/update-keyring.gpg` (`customize.sh`, from the profile's `update_keyring_b64` and
+  `update_spare_keyring_b64`). It signs `latest.json`, which names the size and SHA-256 of every system file, the
+  install bundle, the boot files and the piece index of delta updates. Everything else follows from that one signature.
+- **Who trusts it:** `thinclient-stick update` (`verify_manifest`, gpgv over `latest.json.sig`); `thinclient-stick
+  good` (`backfill_list`: a slot without a list fetches the published one); `tc-verify-slot`, the check at every start
+  in the start-up image (`0031-thinclient-verify`; the initramfs hook copies gpgv and every `update-keyring*.gpg`);
+  `thinclient-buildvm fetch` (the build VM's `builder/latest.json`, the same key); `release_scan.py` (which keys an
+  image may carry); the test add-on (`test_addon.py`) adds a throw-away test key for test rounds only.
+- **The settings are signed with another key,** the company's settings key: the settings file, the enrolment bundle
+  (whose code is that key's fingerprint) and the LocalSend nudge. The settings carry the update address
+  (`update_url`) and its speed, never an update key. They stay as they are.
+- **The Windows installer** of the thin client checks its bundle against `SHA256SUMS` and, when given, that file's
+  published fingerprint; it checks no signature.
+- **A gap found on the way:** today's `latest.json` has no serial and no last day. A stick takes any list signed by
+  the key whose version is in neither slot, so whoever controls the update address can offer an older signed release
+  again. The phone's list closes this (a serial never below the highest taken, 60 days), once it is switched on.
+
+### The checker (built; off)
+
+- **`tcphoneupdate.py`** (`rootfs/usr/local/lib/thinclient/`), Python's standard library only (the image has no crypto
+  package; the ECDSA P-256 check is written out, for verifying only). The form is kept in one block at its top, so a
+  later change of the contract is made in one place.
+- **The thin client's list:** product always `thinclient`; channel `stable` (`trial` for test builds); the package is
+  `latest.json` itself (its size and SHA-256), so the stick's list of files, piece index and delta updates stay as
+  they are; the version is the short number without the v (`1.14` for v1.14), which must equal `latest.json`'s
+  `short`. A test build's "v1.N test" counts on the trial channel only.
+- **Its own phones:** the thin client has its own lists of phones and its own chain. The first list is built into the
+  image (the owner's phone counts from the start); a new administrator's phone counts after a phone that counts
+  approved a list with it. A phone approved for the Windows client does not count for the thin client.
+- **What the thin client cannot carry out is refused:** `paused`, `paused_below` and `too_old_after` (it has no pause
+  and no last day). A list with any of them is refused (`list_invalid`), because the administrator approved it.
+- **The switch:** `/etc/thinclient/update-approval.json` in the image, `{"mode", "channel", "trusted_phones"}`. Without
+  the file the mode is `off` and nothing is fetched. `key-and-phone`: after today's gpgv check held,
+  `thinclient-stick update` also fetches `<update_url>/latest.list` and needs a phone's approval of this very
+  `latest.json`; both must hold. A mode without the key is refused on purpose. A file that is there but damaged
+  refuses updates (`config_damaged`, `config_phones`): it comes from the build, never from the PC. No image carries
+  the file yet.
+- **What the PC keeps:** the links of the chain it took and the highest serial, in
+  `/run/thinclient-data/update-phones.json` (TC_DATA). They are checked again from the image's first list at every
+  read: whoever can write the stick can drop links (go back to older phones), never add one.
+- **Codes** (log only, never on a screen): `list_missing`, `list_too_large`, `list_damaged`, `list_invalid`,
+  `list_product`, `list_channel`, `list_serial`, `list_expired`, `list_not_yet`, `approval_unknown`,
+  `approval_other`, `approval_damaged`, `approval_clock`, `chain_broken`, `config_damaged`, `config_phones`,
+  `package_other` (the approval is for another `latest.json` or version).
+- **What the build hands the ERP's publishing side** (`desktop_updates`, getting a thin-client product): product
+  `thinclient`; package name exactly `latest.json` (the contract's pattern with the ending `.json`); package size at
+  most 65,536 bytes (a list is a few KB); its SHA-256; version = the short number without v. The published file lies
+  at `<update_url>/latest.list`, beside `latest.json` and `latest.json.sig`, where the stick already fetches.
+
+### Moving over from today's key (proposal, for the owner; nothing decided)
+
+1. **The bridge update,** signed with today's key: images in the field (v1.13, v1.14) check gpgv only, so the first
+   update that carries the phone check can reach them only with the key's signature. It carries the checker, the
+   thin client's first list of phones (the owner's phone) and the switch at `key-and-phone`.
+2. **Both, for a while:** every later update is signed with the key and approved on a phone. A PC still on an older
+   image takes it by the key alone, so no PC is stranded while some are behind. The support report shows which
+   version each PC runs.
+3. **Phone only,** once every PC reports the bridge or later: a later update (key and phone) changes the mode, after
+   the owner decides it and the start-up check is solved (point 4). PCs that missed every update until then need the
+   stick refreshed.
+4. **The check at every start** reads gpgv and the key in the start-up image, which has no Python. Phone only needs a
+   check there too (for example openssl, already in the image, with a small reader of the kept approval) or another
+   way; to be designed before step 3.
+5. **The old key afterwards:** the private halves (in use and spare) are destroyed, and an update removes
+   `update-keyring*.gpg` from the images and from `release_scan.py`'s expectations. Until then the key alone is not
+   enough in `key-and-phone`, but it still passes the start check of a slot written by hand. The build VM's
+   images (`builder/latest.json`, the same key today) need their own approval (another product) or stay on a key:
+   for the owner.
+
+### If the ERP server is taken over
+
+A change started on a computer reaches the phone through the server (P364), so a server that is taken over can put
+another text, or the text of another list, before the administrator. (How the phone app shows the text is not
+checked here: the app's side of P364 is not on this branch.) What still protects the thin clients:
+
+- The thin client takes an approval only of the text it makes itself from the list it fetched: product, version,
+  `Code` (80 bits of the SHA-256 of `latest.json`), channel, pause, and `List` (the full SHA-256 of the list). A text
+  that differs by one byte is refused. So the server cannot get an approval of one list and use it for another,
+  cannot change a list after the approval, cannot reuse a Windows client's approval, cannot replay an older list (the
+  serial), and cannot stretch an approval past 60 days.
+- It cannot add a phone without a phone that counts approving the new list of phones, whose text names every phone's
+  code.
+- **What it can do:** make an administrator approve the server's own list, by showing that list's text with a
+  comforting reason. The text then shows the server's `Code`, not the build's. **The one protection left is the
+  administrator comparing the `Code` on the phone with the code the build printed** (kept outside the ERP, in the
+  release record), and, for a new phone, its code with the code shown on that phone. The request's `reason` is
+  not checked by the thin client. In `key-and-phone` the key still stops such a list; in phone only, this
+  comparison is the whole defence. An SOP for it is needed before phone only.
+- It can also withhold updates or approvals: the PCs then stay on their version, and after 60 days without a new
+  approval they take nothing until one comes.
+
+### Code
+
+- `rootfs/usr/local/lib/thinclient/tcphoneupdate.py`: the reader (`read_list`, `check_tc_update`), the switch
+  (`approval_settings`, `stick_gate`), what the PC keeps (`kept`, `keep`).
+- `rootfs/usr/local/sbin/thinclient-stick`: `update` calls `stick_gate` after `verify_manifest`.
+- Tests: `tests/test_thinclient_phone_update.py`, with the contract's 78 examples (a copy of the Windows client's
+  `update/internal/wcu/testdata/list-v2.json` at commit 82adc9185, `tests/fixtures/tc_phone_update/list-v2.json`):
+  all 78 read as for the Go reader, same code and same phones kept. A new copy of that file replaces ours.
+
+### Setup checklist (when the owner turns it on)
+
+1. The owner's phone's public key (its SubjectPublicKeyInfo, base64) goes into the build profile as the thin client's
+   first list of phones; the build writes `/etc/thinclient/update-approval.json` (not built yet).
+2. The ERP's `desktop_updates` serves the `thinclient` product and publishes `latest.list` at the update address.
+3. Each release: the build prints the code of `latest.json`; the administrator compares it with the phone before
+   approving.
