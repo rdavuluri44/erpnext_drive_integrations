@@ -285,3 +285,55 @@ func TestALostPhoneOnAPC(t *testing.T) {
 		t.Error("the list of phones did not come back")
 	}
 }
+
+// Every phone that counted is lost: the ERP begins a new list with the owner's new phone. PCs do not take it by themselves;
+// a new setup file, started on the PC, brings it.
+func TestAVisitAfterAllPhonesWereLost(t *testing.T) {
+	w := installed(t)
+	lost, second, owner := w.phone, NewPhone(), NewPhone()
+	data, _ := json.Marshal(w.conf)
+	old, err := ParseConfig(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// This PC already knows a later list than its package had.
+	both := old.Phones.Next(day.Add(-5*time.Hour).Unix(), lost, second)
+	chain := []Link{NewLink(both, lost.ApprovePhones(both, day.Add(-5*time.Hour)))}
+	l := w.list("1.0.0", []byte("the version that runs"))
+	w.files["updates.list"] = Publish(l, second.Approve(l, l.Issued), chain)
+	w.must("check")
+	if got := w.store.phones(old); got.Sum() != both.Sum() {
+		t.Fatal("the later list was not kept")
+	}
+
+	fresh := TrustedPhones(old.Product, old.Channel, day.Add(-4*time.Hour).Unix(), owner)
+	w.conf["trusted_phones"] = fresh
+	w.phone = owner
+	setup := w.setupFile("1.1.0", "good")
+	w.publish("1.2.0", "good")
+	code(t, "the new list on a PC with the old phones", do(w.store, w.fetch, "check"), "approval_unknown")
+	l = w.list("1.2.0", w.files["wc-1.2.0.zip"])
+	w.files["updates.list"] = Publish(l, owner.Approve(l, l.Issued), []Link{NewLink(fresh, owner.ApprovePhones(fresh, day))})
+	code(t, "the new beginning as a link of the chain", do(w.store, w.fetch, "check"), "chain_broken")
+	w.must("launch")
+	if w.current().Current != "1.0.0" || w.store.phones(old).Sum() != both.Sum() {
+		t.Fatal("the PC took something by itself")
+	}
+
+	w.must("setup " + setup) // the visit: the new setup file over the old version
+	w.must("launch")
+	if w.current().Current != "1.1.0" {
+		t.Fatal("the setup file did not install over the old version:", w.current())
+	}
+	if c, err := w.store.config("1.1.0"); err != nil || w.store.phones(c).Sum() != fresh.Sum() {
+		t.Fatal("the new phones do not count after the visit:", err)
+	}
+	w.publish("1.2.0", "good")
+	w.must("check", "launch")
+	if w.current().Current != "1.2.0" {
+		t.Error("no update after the visit")
+	}
+	l = w.list("1.3.0", w.files["wc-1.2.0.zip"])
+	w.files["updates.list"] = Publish(l, second.Approve(l, l.Issued), chain)
+	code(t, "the lost phones after the visit", do(w.store, w.fetch, "check"), "approval_unknown")
+}

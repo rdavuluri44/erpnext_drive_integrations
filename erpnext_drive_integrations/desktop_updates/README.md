@@ -49,7 +49,27 @@ An approval counts for 60 days. Approve the same version again before; the code 
   themselves in. A new key phone of the same person is a new phone too.
 - **A lost phone** goes with `start_phones(remove=<its code>)`. The PCs read that with their next check. If the update that is out was
   approved on that phone, `overview` says `phone_removed`: approve it again on another.
-- The last phone cannot be removed. When every phone that counts is lost, each PC needs a new setup file.
+- The last phone cannot be removed.
+- **The person counts too, not only the phone.** Someone who is no longer an administrator, is disabled or is paused can neither start nor approve,
+  also while their phone is still in the list. `overview` says for each phone whose it is and whether that person can act now (`administrator`:
+  true, false, or null while the sign-in service does not answer). The daily job tells the administrators of each phone with false
+  (`update_phone_without_administrator`), so that somebody takes it off with `start_phones(remove=...)`.
+- An owner who is not an administrator approves no updates; they may make themselves one first.
+
+### When every phone that counts is lost
+
+1. The owner, an administrator too, has a new key phone, and calls `restart_phones` on their own computer. It is refused with `phones_exist` while one phone in
+   the list belongs to an administrator who can act: that one adds the owner's phone instead. A paused administrator cannot act; if the pause is
+   to end anyway, lift it first and spare the visits.
+2. The owner approves it on the new phone. The list begins again with that phone only; its serial is higher than any before. The old lists stay in the
+   records. From then on `published` and `overview` have no update that is out; the file on the update server stays as it is until the next approval.
+3. The new `trusted_phones` (the answer of step 1, later `config` of `overview`) goes into `config.json`. Build a **higher version** and approve it. A build
+   made for the old phones is refused (`release_phones`). A pause and the lowest good version live on.
+4. **The visit:** start the new setup file on each PC, as its own Windows user. It installs over the old version, and what the app has kept stays. From
+   then on that PC trusts the new list and gets its updates by itself again.
+
+**No PC takes the new list by itself**, and none can be made to: it refuses with `approval_unknown` or `chain_broken` and goes on with the version it has. It never
+stops because of that, except for a last day it had read already. If the new version does not come up on a PC, the old one comes back with the old phones: that PC needs another visit.
 
 ## Calls (`api.py`)
 
@@ -57,6 +77,7 @@ An approval counts for 60 days. Approve the same version again before; the code 
 |:--|:--|:--|
 | `overview(product)` | an administrator's computer | builds, what is out, the phones' codes, the PCs' last checks |
 | `first_phones(product, name)` | the owner's computer | the first list |
+| `restart_phones(product, reason)` | the owner's computer | a new beginning, only when no phone belongs to an administrator who can act |
 | `add_release(product, release)` | an administrator's computer | the text of a release file |
 | `start_release(product, version, reason, paused, false_alarm, too_old_after, paused_below)` | the same, whose phone counts | asks for an approval |
 | `start_phones(product, reason, add, remove)` | the same | asks for another list of phones |
@@ -68,7 +89,7 @@ Status and "Cancel" on the computer, the screen and "Not me" on the phone are P3
 **Refusal codes:** `release_invalid`, `release_trial`, `release_exists`, `release_unknown`, `release_older`, `release_phones` (the
 build trusts phones that are not known here), `pause_invalid`, `day_invalid`, `product_invalid`, `product_unknown`,
 `product_off`, `field_not_possible`, `phones_invalid`, `phones_exist`,
-`phones_missing`, `phone_not_trusted`, `person_invalid`, `approval_other`, `nothing_to_change`, `owner_only`, and those of P364.
+`phones_missing`, `phone_not_trusted`, `person_invalid`, `approval_other`, `nothing_to_change`, `owner_only`, `admin_paused`, and those of P364.
 
 ## From the ERP to the update server
 
@@ -119,7 +140,7 @@ what a foreign list calls itself. Only the **code** cannot lie, and only when it
 The Desk on a PC tells once an hour when its updater last looked (`Windows Client`, fields `update_...`). The daily job alerts the administrators
 of a PC in use without a good check for `windows_update_alert_days` (Phone App Settings, 7; 3 to 30; the administrators'). A day counts
 as "in use" when the Desk was open and there was no newer check, and there must be two, so a PC back from a holiday raises nothing.
-Not told: a PC that has never had a good check (`overview` shows it with an empty date), one whose Desk no longer opens, and one that lies.
+A PC that never had a good check counts from its approval (`never_checked`). Not told: a PC whose Desk no longer opens, and one that lies.
 
 ## Contents
 

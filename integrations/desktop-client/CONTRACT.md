@@ -305,6 +305,10 @@ link of the chain only the first counts, and its serial's limit: a list of phone
 | `approval_damaged`, `approval_clock` | base64, sizes, JSON, `signed_at`; `clock_offset_s` |
 | `list_not_yet`, `list_expired`, `list_serial` | the dates; a serial below the highest taken |
 
+**A new beginning.** When all phones are lost, the ERP makes a list without `prev`, with a higher serial (`desktop_updates.api.restart_phones`). It is never in `chain`, and a
+reader takes it from its own settings only. A reader compares the serial of the list in its settings with the one it has kept, and the higher one counts. So on a Windows
+PC the new setup file, started over the old version, is the visit; before it, the PC refuses every later update list (`approval_unknown`, `chain_broken`) and changes nothing.
+
 **The rest, for the Windows client**
 
 - There is no Ed25519 key and no `pack keygen`. The build prints the package's code; the person compares it with the phone.

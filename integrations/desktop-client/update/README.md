@@ -113,6 +113,9 @@ is in wrong hands, see [the ERP module](../../../erpnext_drive_integrations/desk
 A setup file has no approval in it: the person who starts it decides for that PC, and Windows shows it as any other
 program. Every later update of that PC needs the phone.
 
+**All phones lost:** the owner begins a new list in the ERP, and each PC needs the new setup file, started over the old version. The list in the new `config.json` has a
+higher serial than the one in `phones.json`, so it counts from then on. Steps: [the ERP module](../../../erpnext_drive_integrations/desktop_updates/README.md).
+
 ## Making a release
 
 1. Once: the owner makes the first list of phones in the ERP; it goes into the private `config.json` as `trusted_phones`.
