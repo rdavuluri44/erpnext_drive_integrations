@@ -219,7 +219,8 @@ Where it differs from the sections above, this part counts. The owner of a part 
 - The app opens no second window except the print view and Windows' own sign-in windows. A page's new window with an address of our own: the app sends
   the Desk the event `open-link` `{path}`; the Desk opens it in the right app and tab without a reload. Another website: the PC's own browser.
 - `path` is an address of the Desk's own origin without the origin, checked by the app **and** the Desk against the same rule as `#open:`. An address
-  of another of our own sites goes as `{site, path}`, `site` one of the Desk's own list of apps.
+  of another of our own sites goes as `{site, path}`, `site` the site's origin from the Windows app (`https://files.example.com`: it knows no app
+  names) or an app's id; the Desk takes only the origin or id of an app this person has.
 - Thin client: `{source:"thinclient", type:"open-link", path}` to the Desk's window, answer `{source:"desk", type:"open-link", ok}`. The Desk says
   `{source:"desk", type:"hello", can:["open-link"]}` at load and when it gets `{source:"thinclient", type:"hello"}`. Only messages whose `event.source` is the
   window itself and whose origin is the Desk's count.
