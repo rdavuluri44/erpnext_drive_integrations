@@ -207,9 +207,32 @@ addEventListener('popstate',()=>{const h=fromHash();if(!h.path||h.path==='/'){sh
 /* Popovers: search results, the person's menu, the test refresh panel. One at a time. */
 const pops=[['ph-user','ph-user-menu'],['ph-web','ph-web-menu'],['ph-refresh-toggle','ph-test-refresh'],['ph-vol','ph-vol-menu'],['ph-clock','ph-cal']].filter(p=>$(p[0])&&$(p[1]));
 function closePops(except){for(const[b,p]of pops)if(p!==except){$(p).hidden=true;$(b).setAttribute('aria-expanded','false');}}
-let poppedAt=0;for(const[b,p]of pops)$(b).addEventListener('click',()=>{const open=$(p).hidden;closePops();if(open){poppedAt=Date.now();$(p).hidden=false;$(b).setAttribute('aria-expanded','true');}});
+for(const[b,p]of pops)$(b).addEventListener('click',()=>{const open=$(p).hidden;closePops();if(open){$(p).hidden=false;$(b).setAttribute('aria-expanded','true');}});
 document.addEventListener('pointerdown',e=>{if(!e.target.closest('.ph-pop,.ph-test-refresh,#ph-top'))closePops();});
-addEventListener('blur',()=>{if(Date.now()-poppedAt>400&&document.activeElement&&document.activeElement.tagName==='IFRAME')closePops();});
+/* DESK-FOCUS-BEGIN */
+/* Only the person moves the keyboard (P198, 25 December 2026). Two rules, for every application's page:
+   1. A page gets the keyboard from the Desk (giveFocus) once it can hand the Desk's keys over: after its "ready", when it has
+      loaded (our own address), or 1.5 seconds after that (another address that says nothing). Until then the keyboard stays
+      here, so Alt+Space, Ctrl + the key above Tab and the others work while a page is still loading.
+   2. While a question, the command box, a menu or the applications' strip is open, a page that takes the keyboard (its own
+      focus() or autofocus as it finishes loading) loses it again at once: what is typed never lands in the page behind.
+      Under an open menu the pages take no mouse either: a click beside the menu closes it, and nothing else. */
+const canHear=new WeakSet();let focusDue=null,heldLast=null,heldWatch=0,stripOpen=()=>false;
+const inFrame=()=>document.activeElement?.tagName==='IFRAME',menuNow=()=>[...pops.map(p=>$(p[1])),$('ph-tab-menu')].find(p=>p&&!p.hidden);
+function heldBox(){return[...document.querySelectorAll('dialog[open]')].filter(d=>d.matches(':modal')).pop()||(stripOpen()?$('ph-switcher'):null)||menuNow()||null;}
+function giveFocus(f){focusDue=null;if(!f)return;if(canHear.has(f)){f.focus();return;}focusDue=f;if(inFrame())document.activeElement.blur();}
+function payFocus(){const f=focusDue;if(!f||!canHear.has(f)||heldBox())return;focusDue=null;if(f.isConnected&&!f.hidden&&(!document.activeElement||document.activeElement===body))f.focus();}
+function hears(f){if(!f||canHear.has(f))return;canHear.add(f);payFocus();}
+container.addEventListener('load',e=>{const f=e.target;if(f.tagName!=='IFRAME')return;if(originOf(f)===location.origin)hears(f);else setTimeout(()=>hears(f),1500);},true);
+addEventListener('message',e=>{if(e.data?.source==='cloud-session'&&e.data.type==='ready')hears([...container.querySelectorAll('iframe')].find(f=>f.contentWindow===e.source&&originOf(f)===e.origin));});
+function keepFocus(){const b=heldBox();if(!b||!inFrame())return;const to=heldLast&&heldLast.isConnected&&b.contains(heldLast)?heldLast:b.querySelector('[autofocus],input:not([hidden]),button:not([hidden])')||b;to.focus({preventScroll:true});}
+document.addEventListener('focusin',e=>{const b=heldBox();if(b&&b.contains(e.target))heldLast=e.target;});
+/* After the event, not in it: the browser finishes moving the keyboard after "blur", over a focus() called here. */
+addEventListener('blur',()=>setTimeout(keepFocus,0));
+/* The watch is for a page that takes the keyboard while the Desk's window is not in front: no event tells of that. */
+const heldChanged=()=>{container.inert=!!menuNow();const b=heldBox();if(b&&!heldWatch)heldWatch=setInterval(keepFocus,200);else if(!b&&heldWatch){clearInterval(heldWatch);heldWatch=0;}if(!b){heldLast=null;setTimeout(payFocus,0);}};
+new MutationObserver(heldChanged).observe(body,{subtree:true,attributes:true,attributeFilter:['open','hidden']});
+/* DESK-FOCUS-END */
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closePops();});
 /* Messages between the Desk and the applications it shows. Only the known addresses, and only our own frames. */
 let asking=null,leaving=null;const finish=()=>{if(window.__cloudSigningOut)return;window.__cloudSigningOut=true;setTimeout(()=>{window.__cloudSigningOut=false;},20000);location.assign('/api/method/erpnext_drive_integrations.portal.sso.finish_logout');};const trusted=new Set(['https://erp.example.com','https://drive.example.com','https://mail.example.com','https://dms.example.com']);for(const a of apps)if(a.id==='chat'){try{trusted.add(new URL(a.url).origin);}catch(_){}}
@@ -340,7 +363,7 @@ const ownIcon=()=>{const svg=document.createElementNS(NS,'svg');svg.setAttribute
 /* The right-click menu of a file's tab (PCs): one row, "Open in its own window". */
 let menu=null;const closeMenu=()=>{if(menu)menu.hidden=true;};
 function openMenu(t,x,y){if(!menu){menu=el('div','ph-pop');menu.id='ph-tab-menu';menu.setAttribute('role','menu');menu.hidden=true;document.body.append(menu);
-  document.addEventListener('pointerdown',e=>{if(menu&&!menu.hidden&&!menu.contains(e.target))closeMenu();},true);document.addEventListener('keydown',e=>{if(e.key==='Escape')closeMenu();});addEventListener('blur',closeMenu);}
+  document.addEventListener('pointerdown',e=>{if(menu&&!menu.hidden&&!menu.contains(e.target))closeMenu();},true);document.addEventListener('keydown',e=>{if(e.key==='Escape')closeMenu();});addEventListener('blur',()=>{if(!inFrame())closeMenu();});}
  const b=el('button','ph-row',OWN_LABEL);b.type='button';b.setAttribute('role','menuitem');if(t.saving){b.setAttribute('aria-disabled','true');b.title=OWN_WAIT;}else b.title=OWN;
  b.addEventListener('click',()=>{if(t.saving)return;closeMenu();t.own();});menu.replaceChildren(b);menu.hidden=false;
  menu.style.top=Math.max(4,Math.min(y,innerHeight-menu.offsetHeight-8))+'px';menu.style.left=Math.max(4,Math.min(x,innerWidth-menu.offsetWidth-8))+'px';b.focus();}
@@ -469,7 +492,7 @@ const owner={label:'Open files',holds:()=>model.holds(),frames:()=>model.frames(
   ...model.list().map(f=>({key:f.key,label:f.name,current:v===f.key,closable:true,closing:f.closing,saving:f.saving||f.closing,
    select:()=>{blocked=false;run(model.select(f.key));},close:()=>{blocked=false;run(model.close(f.key));},own:()=>own(f)}))];},
  note:()=>blocked?BLOCKED:model.full()?'Close a file first: up to '+model.max+' files can be open at once.':model.closing()?NOTE:'',
- present(focus){const v=model.view;let b=browser();if(v==='browser'&&!b)b=frameFor('drive');if(b)b.hidden=v!=='browser';for(const f of model.all())if(f.ref)f.ref.hidden=f.key!==v;if(focus)shownFrame()?.focus();},
+ present(focus){const v=model.view;let b=browser();if(v==='browser'&&!b)b=frameFor('drive');if(b)b.hidden=v!=='browser';for(const f of model.all())if(f.ref)f.ref.hidden=f.key!==v;if(focus)giveFocus(shownFrame());},
  away(){for(const f of model.all())if(f.ref)f.ref.hidden=true;},
  step(dir){if(!model.list().length)return false;blocked=false;run(model.step(dir));return true;},
  room:()=>model.room(),
@@ -528,7 +551,7 @@ function make(t){const frame=document.createElement('iframe');frame.className='p
 const choose=id=>{view=id;deskTabs.paint(true);};
 const owner={label:app.name,holds:()=>true,frames:()=>[...made.values()],note:()=>'',
  tabs:()=>list.map(t=>({key:t.id,label:t.name,current:t.id===view,closable:false,badge:t.id==='alerts'?badges.alerts:t.id==='thin-clients'?badges.waiting:null,select:()=>choose(t.id)})),
- present(focus){if(!made.has(view))make(tabOf(view));for(const[id,f]of made)f.hidden=id!==view||failed.has(id);panel.hidden=!failed.has(view);if(focus)(failed.has(view)?again:made.get(view))?.focus();},
+ present(focus){if(!made.has(view))make(tabOf(view));for(const[id,f]of made)f.hidden=id!==view||failed.has(id);panel.hidden=!failed.has(view);if(focus){if(failed.has(view))again.focus();else giveFocus(made.get(view));}},
  away(){for(const f of made.values())f.hidden=true;panel.hidden=true;},
  step(dir){if(list.length<2)return false;const i=Math.max(0,list.findIndex(t=>t.id===view));choose(list[(i+dir+list.length)%list.length].id);return true;},
  /* A link to one of these pages opens its tab. */
@@ -599,8 +622,8 @@ webForSwitch.shown=()=>switcher.used('web');calcForSwitch.shown=()=>switcher.use
    for an answer keeps the keys. "none": F5 and the other reload keys, Ctrl+N and Alt+F4 do nothing. */
 const gate=keyGate(()=>Date.now()),asks=()=>[...document.querySelectorAll('dialog[open]')].some(d=>d.id!=='ph-calc'&&d.id!=='ph-commands');
 let upAt=0;
-function focusFront(){if(!current)return;if(deskTabs&&deskTabs.holds(current))deskTabs.paint(true);else frames.get(current)?.focus();}
-deskKeys.focus=focusFront;
+function focusFront(){if(!current)return;if(deskTabs&&deskTabs.holds(current))deskTabs.paint(true);else giveFocus(frames.get(current));}
+deskKeys.focus=focusFront;stripOpen=()=>!!switcher.open;
 deskKeys.press=(name,from)=>{if(name==='none'||!gate(name,from)||asks())return;
  if(name==='app-next'||name==='app-previous'){if($('ph-commands').open)$('ph-commands').close();stepSwitch(name==='app-previous',from);return;}
  if(switcher.open){if(name==='tab-next'||name==='tab-previous')finishSwitch();else cancelSwitch();}
@@ -650,7 +673,7 @@ addEventListener('message',e=>{const d=e.data;if(d?.source!=='cloud-desk-keys')r
  if(!found)return;if(key==='ctrl-up')deskKeys.up();else deskKeys.press(key,'page');});}
 /* The person's menu with the keyboard: opened as a stop of the applications' rotation, arrows, Home and End move in it,
    Escape closes it and gives the keyboard back. */
-function openUserMenu(){closePops();poppedAt=Date.now();const m=$('ph-user-menu');m.hidden=false;$('ph-user').setAttribute('aria-expanded','true');m.querySelector('button:not([hidden])')?.focus();}
+function openUserMenu(){closePops();const m=$('ph-user-menu');m.hidden=false;$('ph-user').setAttribute('aria-expanded','true');m.querySelector('button:not([hidden])')?.focus();}
 $('ph-user-menu').addEventListener('keydown',e=>{const all=[...$('ph-user-menu').querySelectorAll('button')].filter(b=>!b.hidden),i=all.indexOf(document.activeElement);
  const to={ArrowDown:i+1,ArrowUp:i-1,Home:0,End:all.length-1}[e.key];if(e.ctrlKey||e.altKey||e.metaKey)return;if(e.key==='Escape'){$('ph-user').focus();return;}if(to===undefined)return;e.preventDefault();all[(to+all.length)%all.length].focus();});
 /* P198-HOST-BEGIN */

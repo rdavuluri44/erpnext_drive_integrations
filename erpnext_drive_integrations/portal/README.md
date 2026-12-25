@@ -365,6 +365,10 @@ programs: `integrations/desktop-client/CONTRACT.md`, sections 9 and 10.
   whose page is not allowed) the Desk says "That page is not allowed on this thin client."
 - **A link to the Desk's own address** (`/`, `/place_holder`) never loads it again: the Desk comes to the front as it is and
   opens the place the address names (`#open:`, `?open=`, `#drive:…`) if that is one of ours.
+- **Only the person moves the keyboard.** The Desk gives an application's page the keyboard once that page can hand the Desk's
+  keys over, so Alt+Space works while a page is still loading. While a question, the command box, a menu or the strip of
+  applications is open, a page that takes the keyboard (as it finishes loading, for example) loses it again at once: nothing
+  typed lands in the page behind. A click beside an open menu closes the menu and does nothing else.
 - **What counts as unsaved** at Sign out, Switch off and for the Windows client's `unsaved(names)`, each under its
   application's name: the open form of the business system; a mail being written; a chat draft; a Drive file, in a tab or not,
   whose changes ONLYOFFICE has not saved yet, with a cell still being typed in, or with text not saved; a file that is open

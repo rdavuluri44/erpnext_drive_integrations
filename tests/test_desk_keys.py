@@ -284,6 +284,109 @@ class InABrowser(unittest.TestCase):
         page.click('#ph-commands-open')
         self.assertTrue(page.locator('#ph-commands').is_visible())
 
+    # A page that takes the keyboard in every way a page can, as it finishes loading, and writes down each key it gets.
+    GRABS = ERP_PAGE + ('<input id="g" autofocus><script>window.GOT=[];addEventListener("keydown",e=>GOT.push(e.key));const g=document.getElementById("g"),'
+                        'take=()=>{window.focus();g.focus();};take();setTimeout(take,50);addEventListener("load",take);</script>')
+
+    def late(self, page, where='/admin-alerts'):
+        """The page at `where` is asked for and answered only when the returned function is called."""
+        held = []
+        page.route(lambda url: where in url, lambda route: held.append(route))
+
+        def answer():
+            for _ in range(100):
+                if held:
+                    break
+                page.wait_for_timeout(20)
+            for route in held:
+                route.fulfill(status=200, content_type='text/html; charset=utf-8', body=self.GRABS)
+            found = self.frame(page, where)
+            found.wait_for_function('window.GOT&&document.readyState==="complete"')
+            page.wait_for_timeout(200)       # its last focus() comes 50 ms after it loaded
+            self.settle(page, 300)
+            return found
+        return answer
+
+    def test_keys_work_while_a_page_is_still_loading(self):
+        for where, name in (('/admin-alerts', 'alerts'), ('drive.example.com', 'drive')):
+            page = self.desk()
+            answer = self.late(page, where)
+            page.keyboard.press('Alt+Space')
+            page.keyboard.type(name)
+            page.keyboard.press('Enter')
+            self.settle(page, 100)
+            page.keyboard.press('Alt+Space')              # the page behind is still empty: the key must reach the Desk
+            self.assertTrue(page.locator('#ph-commands').is_visible(), name)
+            page.keyboard.type('le')
+            behind = answer()
+            page.keyboard.type('ave')
+            self.assertEqual((page.input_value('#ph-cmd-find'), behind.evaluate('GOT')), ('leave', []), name)
+            page.keyboard.press('Escape')                 # closed: the keyboard goes to the page the person had opened
+            self.settle(page, 1600)
+            page.keyboard.type('x')
+            self.assertEqual(behind.evaluate('GOT'), ['x'], name)
+
+    def test_only_the_person_moves_the_keyboard_while_something_is_open(self):
+        def box(page):
+            page.keyboard.press('Alt+Space')
+
+        def menu(page):
+            page.keyboard.press('Control+Shift+Backquote')
+
+        def strip(page):
+            page.keyboard.down('Control')
+            page.keyboard.press('Backquote')
+            self.run_on(page, 300)
+
+        def question(page):
+            page.evaluate("document.getElementById('ph-signout').click()")
+            self.run_on(page, 1000)
+        for opened, what in ((box, '#ph-commands'), (menu, '#ph-user-menu'), (strip, '#ph-switcher'), (question, '#ph-leave')):
+            page = self.desk()
+            page.evaluate("document.querySelector('[data-app-id=erpnext]').click()")
+            self.settle(page, 1000)
+            self.frame(page, '/desk/setup/home').evaluate('DIRTY=true')
+            answer = self.late(page)
+            page.evaluate("document.querySelector('[data-app-id=admin]').click()")
+            page.get_by_role('tab', name='Alerts').click()
+            self.settle(page, 100)
+            opened(page)
+            self.assertTrue(page.locator(what).is_visible(), what)
+            focus = page.evaluate_handle('document.activeElement')
+            behind = answer()
+            page.keyboard.press('a')
+            behind.evaluate('take()')                     # and once more, long after it loaded
+            page.wait_for_timeout(100)
+            page.keyboard.press('b')
+            self.assertEqual(behind.evaluate('GOT'), [], what)
+            self.assertTrue(page.locator(what).is_visible(), what)
+            self.assertTrue(focus.evaluate('e=>e===document.activeElement'), what)
+            if opened is box:
+                self.assertEqual(page.input_value('#ph-cmd-find'), 'ab')
+            if opened is strip:
+                page.keyboard.up('Control')
+                self.settle(page)
+                self.assertEqual(self.at(page), '#erpnext', 'letting go of Ctrl reaches the strip')
+            if opened is question:
+                page.keyboard.press('Enter')
+                self.settle(page)
+                self.assertFalse(any('finish_logout' in a[1] for a in self.asked), 'Enter answers the question: stay')
+            if opened is menu:
+                page.keyboard.press('Escape')
+                self.assertFalse(page.locator(what).is_visible())
+
+    def test_a_click_beside_an_open_menu_closes_it_and_the_next_one_is_the_pages(self):
+        page = self.desk()
+        page.evaluate("document.querySelector('[data-app-id=erpnext]').click()")
+        self.settle(page, 1000)
+        erp = self.frame(page, '/desk/setup/home')
+        erp.evaluate("window.HITS=0;addEventListener('pointerdown',()=>HITS++)")
+        page.click('#ph-user')
+        page.mouse.click(600, 500)
+        self.assertEqual((page.locator('#ph-user-menu').is_visible(), erp.evaluate('HITS')), (False, 0))
+        page.mouse.click(600, 500)
+        self.assertEqual(erp.evaluate('HITS'), 1)
+
     def test_the_command_box_with_the_keyboard_alone(self):
         own = [{'name': 'Leave calendar', 'site': '', 'path': '/desk/leave'}, {'name': 'Elsewhere', 'site': '', 'path': '/api/method/x'}]
         page = self.desk(commands=own)
@@ -307,9 +410,14 @@ class InABrowser(unittest.TestCase):
         self.settle(page)
         self.assertEqual((self.at(page), page.locator('#ph-filetabs [aria-selected=true]').inner_text()), ('#admin', 'Alerts'))
         page.keyboard.press('Alt+Space')
+        self.assertTrue(page.locator('#ph-commands').is_visible())
         page.keyboard.type('leave cal')
+        self.assertEqual(find.input_value(), 'leave cal')
         page.keyboard.press('Enter')
-        self.settle(page)
+        for _ in range(10):      # a page that loads slowly is first asked for unsaved work
+            self.settle(page, 500)
+            if self.at(page) == '#erpnext':
+                break
         self.assertEqual(self.at(page), '#erpnext')
         self.assertTrue(self.frame(page, '/desk/leave'))
         page.keyboard.press('Alt+Space')
