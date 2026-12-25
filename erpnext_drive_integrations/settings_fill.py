@@ -20,7 +20,8 @@ that is neither:
 * Field Face Settings and Thin Client Profile Settings have their own step (`custom_hr.face_settings.materialise`,
   `thinclient_sessions.setup.store_defaults`);
 * Desk App Access, Commands and Mailbox Administration have no setting with a default;
-* Cockpit Settings has one, the tick box `use_own_cards`, whose default is off: empty is off already, and saves.
+* Cockpit Settings has one, the tick box `use_own_cards`, and Thin Client Web Sites one, `seeded`. Both are off by
+  default: empty is off already, and saves.
 
 Written with AI assistance (Claude Code).
 """

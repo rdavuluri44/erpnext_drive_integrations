@@ -133,18 +133,15 @@ tested.
   site: Frappe writes a settings page's defaults only while the page has no saved values at all, so a box added to a
   page later stays empty on every site that saved the page before. The form shows an empty number as 0 and sends 0,
   and the page's range check refuses 0; and a reader that reads the box directly takes empty as 0, not as the
-  default. So after every migrate, first of our after-migrate steps, `settings_defaults.fill` gives every number,
-  tick and choice box of every settings page (Single doctype) of this app that is stored empty its default. The
-  default is the doctype JSON's `default`, the one place it is kept; where a module also keeps a default table in
-  code, the two are checked equal by a test, so filling a box never changes what runs. A stored value is never
-  touched, 0 included. What is filled is logged on the page (its history, a Version row, and a note on its timeline)
-  and printed in the migrate output; a page that cannot be filled is named in the error log and does not stop the
-  migrate.
+  default. So after every install and migrate `settings_fill.fill`, the last step, writes into each box stored empty the
+  value that applies now, asked from the page's own reader, so nothing that runs changes; a stored value is never
+  touched, 0 included. A second step with the same purpose, `settings_defaults.fill`, ran first until 25 December 2026
+  and was taken out before any release (owner: "3 = go").
 - **A value the owner decides for the sites is set by a one-time release patch, never as a code default** (P371).
   The patch (`patches.txt`, `post_model_sync`) runs once per site in the update's migrate, on the test site first
   and then production, and before the after-migrate fill. It sets each value only while the page still holds what it
   held before the decision, so a value an admin set since is kept and reported; it writes directly (an owner-only
-  box refuses a page save made during a migrate) and logs as the fill does. A fresh site never runs it: its pages
+  box refuses a page save made during a migrate) and logs on the page (its history and timeline). A fresh site never runs it: its pages
   start with their defaults. The first one, `operations/patches/decided_settings_values.py`, sets the five values the
   owner decided on 23 December 2026 ("yes" to "take the five P371 settings as recommended in the table?", then
   "go"). Before P371 these boxes were empty or 0 on the sites, and ran as 0:
@@ -175,7 +172,7 @@ tested.
 | Logs | `tools/archive_container_logs.py` |
 | Mail route before a release | `tools/prepare_runtime.py` (`erp_mail_route_problems`; a ValueError starting "Refused: this production release would leave the ERP unable to send mail"); test `tests/test_rebuild_templates.py` |
 | Mail after a release | `tools/check_erp_mail.py --site SITE --suffix STACK` (exit 1: a role cannot reach the mail server or is missing), `erpnext_drive_integrations/operations/release_checks.py` (`outgoing_mail`); test `tests/test_check_erp_mail.py` |
-| Settings pages' defaults (P371) | `erpnext_drive_integrations/operations/settings_defaults.py` (`fill`, first in `after_migrate` in `hooks.py`; `set_decided`, `plan`, `log`); release patch `operations/patches/decided_settings_values.py` (`DECIDED`); test `tests/test_settings_defaults.py` (every settings page saves as the form sends it after the fill; page defaults equal the code's default tables; the patch then the fill on an old site) |
+| Settings pages' defaults (P371) | `erpnext_drive_integrations/operations/settings_defaults.py` (`set_decided`, `plan`, `log`), `erpnext_drive_integrations/settings_fill.py` (`fill`, last in `after_migrate`); release patch `operations/patches/decided_settings_values.py` (`DECIDED`); test `tests/test_settings_defaults.py` (every settings page saves as the form sends it; page defaults equal the code's default tables; the patch on an old site), `tests/test_settings_fill.py` |
 | Tests | `tests/test_promotion_plan.py`, `tests/test_drift_mounts.py`, `tests/test_foreign_commits.py`, `tests/test_settings_defaults.py` |
 
 **Settings:**

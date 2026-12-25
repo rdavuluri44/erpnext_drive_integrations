@@ -33,11 +33,12 @@
         "APP_REDIRECT": "${CI_CHAT_CONFIGURE_APP_REDIRECT:?Set CI_CHAT_CONFIGURE_APP_REDIRECT}",
         "CALLS": "${CI_CHAT_CONFIGURE_CALLS:?Set CI_CHAT_CONFIGURE_CALLS}",
         "CALL_URL": "${CI_CHAT_CONFIGURE_CALL_URL:?Set CI_CHAT_CONFIGURE_CALL_URL}",
-        "CALL_TURN_HOST": "${CI_CHAT_CONFIGURE_CALL_TURN_HOST:?Set CI_CHAT_CONFIGURE_CALL_TURN_HOST}",
         "CALL_KEY": "${CI_CHAT_CONFIGURE_CALL_KEY:?Set CI_CHAT_CONFIGURE_CALL_KEY}",
         "CALL_SECRET": "${CI_CHAT_CONFIGURE_CALL_SECRET:?Set CI_CHAT_CONFIGURE_CALL_SECRET}",
-        "CALL_INTERFACES": "${CI_CHAT_CONFIGURE_CALL_INTERFACES:?Set CI_CHAT_CONFIGURE_CALL_INTERFACES}",
         "CALL_SIGNAL_ADDRESS": "${CI_CHAT_CONFIGURE_CALL_SIGNAL_ADDRESS:?Set CI_CHAT_CONFIGURE_CALL_SIGNAL_ADDRESS}",
+        "CALL_AS_TOKEN": "${CI_CHAT_CONFIGURE_CALL_AS_TOKEN:?Set CI_CHAT_CONFIGURE_CALL_AS_TOKEN}",
+        "CALL_HS_TOKEN": "${CI_CHAT_CONFIGURE_CALL_HS_TOKEN:?Set CI_CHAT_CONFIGURE_CALL_HS_TOKEN}",
+        "CALL_PUBLIC_ADDRESS": "${CI_CHAT_CONFIGURE_CALL_PUBLIC_ADDRESS}",
         "VIRUS_SCAN": "${CI_CHAT_CONFIGURE_VIRUS_SCAN:?Set CI_CHAT_CONFIGURE_VIRUS_SCAN}"
       },
       "volumes": [
@@ -48,6 +49,7 @@
         "${RUNTIME_ROOT:?Set RUNTIME_ROOT}/mounts/chat_configure_1:/alerts-key:ro",
         "alerts-config:/alerts-config",
         "call-config:/call-config",
+        "call-auth-config:/call-auth-config",
         "links:/links"
       ],
       "mem_limit": "256m",
@@ -214,15 +216,15 @@
       }
     },
     "call": {
-      "image": "livekit/livekit-server@sha256:25cd902de7cacbd5f1f779f6a6ac1eae20ba8f56b0935934ce6b0ab80d1e3d20",
+      "image": "livekit/livekit-server@sha256:b0d5e14b41154c43a4b0128f58f82be2aa2ed1eaddbc4bb9aec2913b4fc23df2",
       "restart": "unless-stopped",
       "profiles": [
         "calls"
       ],
       "network_mode": "host",
-      "command": [
-        "--config",
-        "/config/livekit.yaml"
+      "entrypoint": [
+        "/bin/sh",
+        "/config/start.sh"
       ],
       "depends_on": {
         "configure": {
@@ -235,7 +237,7 @@
       "healthcheck": {
         "test": [
           "CMD-SHELL",
-          "wget -q -O /dev/null http://${CI_CHAT_CONFIGURE_CALL_SIGNAL_ADDRESS:?Set CI_CHAT_CONFIGURE_CALL_SIGNAL_ADDRESS}:7880/ || exit 1"
+          "wget -q -O /dev/null http://${CI_CHAT_CONFIGURE_CALL_SIGNAL_ADDRESS:?Set CI_CHAT_CONFIGURE_CALL_SIGNAL_ADDRESS}:7880/ && /bin/sh /config/check.sh || exit 1"
         ],
         "interval": "15s",
         "timeout": "5s",
@@ -246,7 +248,7 @@
       "stop_grace_period": "30s"
     },
     "call-auth": {
-      "image": "ghcr.io/element-hq/lk-jwt-service@sha256:b821befeb148929825f1a9059253d9faa0764991f45c07a91db5ad21a81c2dde",
+      "image": "ghcr.io/element-hq/lk-jwt-service@sha256:72fe4465669c0cd5ebd2ade5466f6d03737543b370fc9978c80088009765f037",
       "restart": "unless-stopped",
       "profiles": [
         "calls"
@@ -255,11 +257,20 @@
         "LIVEKIT_URL": "${CI_CHAT_CALL_AUTH_LIVEKIT_URL:?Set CI_CHAT_CALL_AUTH_LIVEKIT_URL}",
         "LIVEKIT_KEY": "${CI_CHAT_CONFIGURE_CALL_KEY:?Set CI_CHAT_CONFIGURE_CALL_KEY}",
         "LIVEKIT_SECRET": "${CI_CHAT_CONFIGURE_CALL_SECRET:?Set CI_CHAT_CONFIGURE_CALL_SECRET}",
-        "LIVEKIT_FULL_ACCESS_HOMESERVERS": "${CI_CHAT_CONFIGURE_CHAT_SERVER_NAME:?Set CI_CHAT_CONFIGURE_CHAT_SERVER_NAME}",
+        "LIVEKIT_HS_SERVER_NAME": "${CI_CHAT_CONFIGURE_CHAT_SERVER_NAME:?Set CI_CHAT_CONFIGURE_CHAT_SERVER_NAME}",
+        "LIVEKIT_AS_REGISTRATION_FILE": "/config/registration.yaml",
+        "LIVEKIT_CS_API_URL_OVERRIDES": "${CI_CHAT_CONFIGURE_CHAT_SERVER_NAME:?Set CI_CHAT_CONFIGURE_CHAT_SERVER_NAME}=http://chat-synapse:8008",
+        "LIVEKIT_REMOTE_CAN_PUBLISH_HOMESERVERS": "${CI_CHAT_CALL_AUTH_REMOTE_CAN_PUBLISH}",
         "LIVEKIT_JWT_BIND": ":8080",
         "LIVEKIT_SANITY_CHECK_INTERVAL_SECONDS": "30"
       },
+      "volumes": [
+        "call-auth-config:/config:ro"
+      ],
       "depends_on": {
+        "configure": {
+          "condition": "service_completed_successfully"
+        },
         "call": {
           "condition": "service_started"
         }
@@ -435,6 +446,7 @@
     "mas-db": {},
     "alerts-config": {},
     "call-config": {},
+    "call-auth-config": {},
     "links": {}
   }
 }

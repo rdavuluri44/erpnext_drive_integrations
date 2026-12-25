@@ -66,9 +66,9 @@ when nothing that runs changed: owner, 26 November 2026, P91); never on the oper
    (P261); a FAIL is a failed step (see "When it goes wrong").
    **Every ERP release, settings pages (P371):** keep the ERP migrate's output. Copy into the release record its
    lines `Decided settings (...)` (a value the owner decided for the sites, set once by a release patch: `set`,
-   `already`, `kept` because an admin set another value, or `failed`) and `P371: settings defaults filled: ...` (the
-   boxes stored empty that got their page default). A `failed` line, or an error log entry titled "...could not be
-   set" or "...could not be filled", is a failed step. Then open and save every settings page of ours once, as an
+   `already`, `kept` because an admin chose another value, or `failed`). A `failed` line, or an error log entry that a
+   decided value could not be stored, is a failed step. So is a new error log entry of `settings_fill`, which fills the
+   boxes stored empty. Then open and save every settings page of ours once, as an
    administrator: none may refuse. The same on the test site first.
 9. **Drift check.** Run `tools/drift_check.py` on production with its config. Every stack must be clean (exit 0).
    The release is not finished while it reports drift. It also compares the mounted runtime files (P99): a file
