@@ -176,7 +176,8 @@ enrolment bundle. Section 8 and the SOP "Enrolling a company's thin clients" hav
   administrator's device reaches its screen over VNC. ~~No VNC password; the tag is the only gate~~ (6 December 2026),
   replaced on 7 December 2026 (owner: "go for both"):
 - **A support session needs the person's consent** (owner, 7 December 2026). No VNC password: a connection starts only
-  after the person at the thin client accepts "Support wants to see your screen: Accept / Decline"; a banner with **End
+  after the person at the thin client allows it, "Support wants to see your screen: Allow / Decline" (the button said
+  "Accept" and the text "unless you accept" until the owner's words of 24 and 25 December 2026, P198); a banner with **End
   now** shows while it runs; declined or unanswered is refused; every request and answer is logged (who, device, when,
   the answer). ~~The tag (`tag:admin` only) and the private network stay the outer gates.~~ (replaced 21 December
   2026, below: the administrator's own sign-in and the private network are the outer gates). Why: the person is the
@@ -4178,7 +4179,7 @@ others have no number to set.
 
 ### 20.3 Support sessions are view-only
 
-- **Workflow:** unchanged for the person (Accept or Decline, the banner, End now). The administrator sees the screen
+- **Workflow:** unchanged for the person (Allow or Decline, the banner, End now). The administrator sees the screen
   and cannot type, click or paste into it, whatever viewer is used.
 - **Logic:** owner, 21 December 2026: "only the screen is shared. remote admin can't operate or execute any commands
   in the remote session. thats the baseline", then "yes. add this item to next build". Before, sway gave wayvnc

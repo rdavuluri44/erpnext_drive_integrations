@@ -743,8 +743,8 @@ runs anything on the thin client.
    in the viewer's menu; never untick it.
 4. The viewer asks whether to trust a server without a password (the thin client's gate has none; the person is the
    lock). Answer yes: the private network carries and encrypts the session.
-5. The person at the thin client sees "Support wants to see your screen: Accept / Decline" with the administrator's
-   computer and sign-in name. Nothing is shown unless they accept; no answer within
+5. The person at the thin client sees "Support wants to see your screen: Allow / Decline" with the administrator's
+   computer and sign-in name. Nothing is shown unless they allow it; no answer within
    `support.consent_timeout_seconds` (30) is a refusal.
 6. While it runs, a red banner shows with **End now**; the session also ends when the administrator disconnects or
    after `support.max_session_minutes` (60).

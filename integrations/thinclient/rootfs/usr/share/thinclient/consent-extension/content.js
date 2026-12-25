@@ -25,7 +25,7 @@
     const card = document.createElement('div'); card.className = 'card';
     const h = document.createElement('h2'); h.textContent = 'Support wants to see your screen';
     const p = document.createElement('p');
-    p.textContent = `${msg.who} asks to see this screen (${msg.device}). Nothing is shown unless you accept. You can end it at any time.`;
+    p.textContent = `${msg.who} asks to see this screen (${msg.device}). Nothing is shown unless you allow it. You can end it at any time.`;
     const answer = (a) => { chrome.runtime.sendMessage({type: 'answer', id: msg.id, answer: a}); clear(); };
     card.append(h, p, button('yes', 'Allow', () => answer('accept')), button('no', 'Decline', () => answer('decline')));
     box.append(card); root.append(box);

@@ -822,6 +822,15 @@
       "item": "P361",
       "checked": "release notes v1.3.2 (github.com/stalwartlabs/stalwart/releases/tag/v1.3.2); licence files: AGPL-3.0-only.txt identical to 1.3.1, LicenseRef-SEL.txt (the enterprise licence, not ours) changed; image provenance verified against ci.yml at tag v1.3.2",
       "reason": "the five advisories above; the same image variant (Debian 13 with curl)"
+    },
+    {
+      "finding": "release:tpm2-tss@4.1.7:4.2.3",
+      "decided": "2026-12-25",
+      "disposition": "wait",
+      "item": "P366",
+      "until": "2027-03-31",
+      "checked": "CHANGELOG.md at tags 4.1.7 and 4.2.3 (github.com/tpm2-software/tpm2-tss, read 25 December 2026): 4.1.7 lists the same security fixes as 4.2.3 (GHSA-8fwv-r544-cjrh, GHSA-89w7-5q38-fgm3, 4.1.5's nine and 4.1.4's ten), except GHSA-xqrv-v8rj-v8xw (CVE-2026-73990, medium, FAPI event log), which only 4.2.0's entry lists; its advisory says patched in 4.1.4 and 4.2.0, and its fix is in 4.1.7 (commit 7ecca2e8931e, 'FAPI: bound-check PCRIndex in firmware eventlog parser', the 4.1.x pick of 74f1e110635c)",
+      "reason": "owner, 25 December 2026: \"go for 4.2.3 unless you've a good reason not to\". The reason: 4.2.3 fixes no flaw that 4.1.7 does not, and 4.1.x keeps Debian 13's binary packages and sonames, so tpm2-tools 5.7-1 and systemd use our build as they are (register THINCLIENT-24); 4.2 would be a new ABI check for no security gain. Stay on 4.1.x; re-check at the next 4.1 or 4.2 release (a new finding) or by the date"
     }
   ]
 }
