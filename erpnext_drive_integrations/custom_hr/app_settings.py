@@ -295,6 +295,10 @@ SETTINGS = (
     Setting('thinclient_tpm_renew', 'yes', 'yes_no', 'Proven thin clients renew their private-network key at start',
             'so the person always meets the sign-in screen; no: the key runs out after its days and the admin '
             'approves again (or the TPM does, above)', owner_only=True, phone=False),
+    # P198 (owner, 25 December 2026): portal/browser_block.py; on only after our Windows client is in production.
+    Setting('browser_signin_block', 'no', 'yes_no', 'People on the list "PC Browser Block" sign in on a computer only in '
+            'ERP Desktop', 'phones and thin clients are not affected; no: everyone may use any browser',
+            owner_only=True, phone=False),
     # P302 (owner and MD, 19 December 2026, #225): a site's edge recorded by tapping its corners, with a typed distance
     # and direction for a corner nobody can reach (site_boundary_service `start` with `way=corners`).
     Setting('boundary_corner_points', 'yes', 'yes_no', 'Site edges may be recorded by tapping the corners',

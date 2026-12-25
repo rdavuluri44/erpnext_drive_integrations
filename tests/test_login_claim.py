@@ -187,6 +187,35 @@ class TheRule(Authentik):
         self.assertIn('"passkey" if (claims or {}).get(LOGIN_CLAIM) == "passkey" else None', code)
 
 
+class WhichSession(Authentik):
+    GATE, UUID = '10.0.1.250', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
+
+    def got(self, address, gates=('10.0.1.250',), uuid=UUID, **over):
+        found = event(**over)
+        found.client_ip = address
+        return self.claim(found, session=types.SimpleNamespace(uuid=uuid), text=lc.expression([FLOW], gates))
+
+    def test_the_session_and_the_gate(self):
+        name, passkey = {'unformat_session': self.UUID}, {'unformat_login': 'passkey'}
+        self.assertEqual(self.got(self.GATE), {**name, 'unformat_gate': True, **passkey})
+        self.assertEqual(self.got(self.GATE, auth_method='password'), {**name, 'unformat_gate': True}, 'each on its own')
+        for address, more in (('10.0.1.25', {}), ('203.0.113.7', {}), (None, {}), (self.GATE, {'gates': ()}), (self.GATE, {'user': 6}),
+                              (self.GATE, {'action': 'user_write'})):
+            self.assertNotIn('unformat_gate', self.got(address, **more), (address, more))
+            self.assertEqual(self.got(address, **more)['unformat_session'], self.UUID)
+
+    def test_the_erps_own_words(self):
+        for file, line in (('sso', 'SESSION_CLAIM = "unformat_session"'), ('browser_block', "GATE_CLAIM = 'unformat_gate'")):
+            self.assertIn(line, (ROOT / f'erpnext_drive_integrations/portal/{file}.py').read_text(encoding='utf-8'))
+
+    def test_no_other_mapping_and_no_network_as_a_gate(self):
+        for claim in lc.CLAIMS:
+            self.assertEqual(len(lc.conflicts([('other', f'return {{"{claim}": True}}')])), 1)
+        for bad in (['10.0.1.0/24'], ['gate'], 7, [None]):
+            with self.assertRaises(ValueError):
+                lc.checked(dict(PROFILE, gate_addresses=bad))
+
+
 class TheTool(Authentik):
     def test_there_and_back(self):
         before = copy.deepcopy([(p.name, [m.name for m in p.property_mappings]) for p in self.providers])

@@ -89,7 +89,7 @@ def init_state():
         # P172: the device the sign-in service says the session is on (`unformat_device`), and a second device's last
         # use and address (idle time, hard cap, the network rule).
         for column in ('sub TEXT', 'device TEXT', 'last_seen INTEGER', 'last_address TEXT', 'apple_group INTEGER',
-                       'auth_time INTEGER', 'amr TEXT', 'login TEXT', 'login_at INTEGER', 'idp TEXT'):
+                       'auth_time INTEGER', 'amr TEXT', 'login TEXT', 'login_at INTEGER', 'idp TEXT', 'way TEXT'):
             add_column(db, 'sessions', column)
         # P172 (one computer session per person): why a browser was ended (ENDED_BY_NEWER_SIGNIN), so the computer it
         # was on can say so on its sign-in page.
@@ -209,11 +209,22 @@ def callback(code, state):
             elif old and (old["revoked"] or old["user"] != email):
                 redirect(FINISH)
     ensure_app_user(email, info, claims)
+    # P198: a person who has our Windows client is let in on a computer only there, when that is switched on.
+    from . import browser_block
+    app = bool(native_app_authorize_target(redirect_to, native_client_id(), frappe.conf.get("host_name")))
+    way = browser_block.way(claims, app)
+    if way == browser_block.BROWSER and browser_block.blocked(email):
+        browser_block.hold(email, info, claims, redirect_to)   # the page that asks for the proof; nobody is signed in
+    complete_signin(email, info, claims, redirect_to, way, app)
+
+
+def complete_signin(email, info, claims, redirect_to, way, app=False):
+    """The session of a verified and approved sign-in: from `callback`, or once our Windows client has proven itself."""
     frappe.flags.cloud_oidc_claims = claims
+    frappe.flags.cloud_signin_way = way
     # P172: the phone app's own sign-in (it comes back to the business system's OAuth authorize for the app's client)
     # is never counted as a computer, whatever device claim it carries.
-    frappe.flags.cloud_app_signin = bool(native_app_authorize_target(redirect_to, native_client_id(),
-                                                                     frappe.conf.get("host_name")))
+    frappe.flags.cloud_app_signin = app
     login_oauth_user(info, provider="authentik", state=create_oauth_state(redirect_to))
     remember_signin_username(email, info)
 
@@ -364,9 +375,11 @@ def on_session_creation(login_manager):
         except sqlite3.OperationalError as error:
             if "no such column" not in str(error).lower():
                 raise
-        # P198: the sign-in service's own name of this session, so that exactly this one can be ended there.
+        # P198: the sign-in service's own name of this session, so that exactly this one can be ended there; and how the
+        # sign-in was made (browser_block.way).
         try:
-            db.execute("UPDATE sessions SET idp=? WHERE site=? AND hash=?", (claim_session(claims), *row[:2]))
+            db.execute("UPDATE sessions SET idp=?, way=? WHERE site=? AND hash=?",
+                       (claim_session(claims), frappe.flags.get("cloud_signin_way"), *row[:2]))
         except sqlite3.OperationalError as error:
             if "no such column" not in str(error).lower():
                 raise
@@ -421,6 +434,7 @@ COMPUTER_DEVICES = (None, "qr")
 NOT_COMPUTERS = ("phone", "tablet", "apple")
 ENDED_BY_NEWER_SIGNIN = "newer-sign-in"
 ENDED_BY_PHONE = "phone-sign-out"      # P198 (portal/phone_signout.py)
+ENDED_BY_BLOCK = "browser-block"        # P198 (portal/browser_block.py)
 # The computer that was signed out shows the agreed line on its sign-in page until the next sign-in there (screens
 # agreed by the owner, 24 December 2026). The mark is a cookie the page may read (no secret in it); the next sign-in
 # on that computer clears it. ELSEWHERE_MAX_AGE only bounds how long an unused mark is kept.
@@ -449,6 +463,15 @@ def end_older_computers(db, user, keep):
     return end_computers(db, user, keep, ENDED_BY_NEWER_SIGNIN)
 
 
+def app_browsers(db, user):
+    """The browsers of this person on this site that the phone app's sign-in came from: ending one ends the app's."""
+    out = set()
+    for row in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('mobile_codes','mobile_tokens')").fetchall():
+        out |= {found["browser"] for found in db.execute(
+            f"SELECT DISTINCT browser FROM {row['name']} WHERE site=? AND user=?", (frappe.local.site, user)).fetchall()}
+    return out
+
+
 def end_computers(db, user, keep, why):
     """This person's computer browsers on this site end (P172; P198: also at the phone's sign-out). Never ended: the
     browser signing in now (`keep`: another tab of the same browser, or signing in again on it), a browser that holds a
@@ -468,12 +491,7 @@ def end_computers(db, user, keep, why):
         if "no such column" not in str(error).lower():
             raise
         return []
-    tables = {row["name"] for row in db.execute(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('mobile_codes','mobile_tokens')").fetchall()}
-    for table in sorted(tables):
-        kept |= {row["browser"] for row in db.execute(
-            f"SELECT DISTINCT browser FROM {table} WHERE site=? AND user=?", (site, user)).fetchall()}
-    ended = sorted({row["browser"] for row in rows} - kept)
+    ended = sorted({row["browser"] for row in rows} - kept - app_browsers(db, user))
     for browser in ended:
         try:
             db.execute("UPDATE browsers SET revoked=1, ended=?, ended_at=? WHERE id=?",
@@ -500,8 +518,8 @@ def ended_by_newer_signin(bid):
 
 
 def ended_at(bid):
-    """When this browser was ended by a newer sign-in elsewhere (P172) or by the phone's sign-out (P198), in seconds,
-    or None."""
+    """When this browser was ended by a newer sign-in elsewhere (P172) or by the phone's sign-out or the browser block (P198),
+    in seconds, or None."""
     try:
         with registry() as db:
             row = db.execute("SELECT ended, ended_at FROM browsers WHERE id=?", (bid,)).fetchone()
@@ -509,7 +527,7 @@ def ended_at(bid):
         if "no such column" not in str(error).lower():
             raise
         return None
-    return int(row["ended_at"] or 0) if row and row["ended"] in (ENDED_BY_NEWER_SIGNIN, ENDED_BY_PHONE) else None
+    return int(row["ended_at"] or 0) if row and row["ended"] in (ENDED_BY_NEWER_SIGNIN, ENDED_BY_PHONE, ENDED_BY_BLOCK) else None
 
 
 REASK_KEY = "cloud:p172-reask:"
@@ -886,7 +904,15 @@ def before_request():
         redirect(FINISH)
     if frappe.session.user != "Guest":
         record = current_record()
-        if revoked(record):
+        from . import browser_block
+        stopped = not revoked(record) and browser_block.stops(record, path)
+        if stopped == browser_block.REFUSE:
+            browser_block.refuse_request(path)
+        if stopped:
+            with registry() as db:
+                db.execute("UPDATE browsers SET revoked=1, ended=?, ended_at=? WHERE id=?",
+                           (ENDED_BY_BLOCK, int(time.time()), record["browser"]))
+        if stopped or revoked(record):
             frappe.flags.cloud_local_clear = True
             frappe.flags.cloud_logout_cleanup = True
             frappe.local.login_manager.logout()

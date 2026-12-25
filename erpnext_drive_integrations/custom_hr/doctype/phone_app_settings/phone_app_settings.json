@@ -99,6 +99,7 @@
   "thinclient_waiting_minutes",
   "thinclient_tpm_self_approve",
   "thinclient_tpm_renew",
+  "browser_signin_block",
   "section_fence",
   "fence_times",
   "fence_shift_margin_minutes",
@@ -808,6 +809,15 @@
    "default": "yes",
    "permlevel": 1,
    "description": "Default yes; allowed yes or no. So the person always meets the sign-in screen; no: the key runs out after its days and the admin approves again, or the TPM does (P366). The owner."
+  },
+  {
+   "fieldname": "browser_signin_block",
+   "label": "People on the list \"PC Browser Block\" sign in on a computer only in ERP Desktop",
+   "fieldtype": "Select",
+   "options": "yes\nno",
+   "default": "no",
+   "permlevel": 1,
+   "description": "Default no; allowed yes or no. Phones and thin clients are not affected. Look at the report of who would be refused first. The owner."
   },
   {
    "fieldname": "section_fence",

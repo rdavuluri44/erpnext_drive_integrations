@@ -134,6 +134,11 @@ phone_app.test_reports.send_now
 phone_app.test_reports.speed_batches
 phone_app.vendor_check.start
 phone_app.vendor_check.status
+portal.browser_block.challenge
+portal.browser_block.no_client
+portal.browser_block.prove
+portal.browser_block.prove_session
+portal.browser_block.report
 portal.desk.about
 portal.desk.counts
 portal.desk.notifications

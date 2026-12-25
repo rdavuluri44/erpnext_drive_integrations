@@ -1,0 +1,55 @@
+{
+  "doctype": "DocType",
+  "name": "PC Browser Block",
+  "module": "Cloud Integrations",
+  "custom": 0,
+  "autoname": "field:user",
+  "in_create": 0,
+  "sort_field": "creation",
+  "sort_order": "DESC",
+  "title_field": "user",
+  "search_fields": "user",
+  "description": "A person who signs in on a computer only in ERP Desktop or on a thin client, while the setting for it is on. Phones are not affected. The person needs a computer with ERP Desktop first. Delete the row to let the person use any browser again.",
+  "field_order": [
+    "user",
+    "pass_until",
+    "pass_reason"
+  ],
+  "fields": [
+    {
+      "fieldname": "user",
+      "fieldtype": "Link",
+      "options": "User",
+      "label": "Person",
+      "reqd": 1,
+      "unique": 1,
+      "set_only_once": 1,
+      "in_list_view": 1,
+      "in_standard_filter": 1
+    },
+    {
+      "fieldname": "pass_until",
+      "fieldtype": "Datetime",
+      "label": "May use a browser until",
+      "in_list_view": 1,
+      "description": "Empty: no. At most 24 hours from now; then it ends by itself."
+    },
+    {
+      "fieldname": "pass_reason",
+      "fieldtype": "Small Text",
+      "label": "Why",
+      "description": "Needed with a time above."
+    }
+  ],
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1,
+      "write": 1,
+      "create": 1,
+      "delete": 1,
+      "report": 1
+    }
+  ],
+  "track_changes": 1
+}
