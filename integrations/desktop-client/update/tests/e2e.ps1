@@ -29,7 +29,7 @@ function Updater($version, $word) {   # the updater has no console window: its a
 
 Push-Location $update
 $env:CGO_ENABLED = '0'
-foreach ($n in 'testserver', 'pack') { go build -o "$work\$n.exe" "./cmd/$n"; if ($LASTEXITCODE) { throw $n } }
+foreach ($n in 'testserver', 'pack', 'testphone') { go build -o "$work\$n.exe" "./cmd/$n"; if ($LASTEXITCODE) { throw $n } }
 go build -trimpath -ldflags '-s -w -H=windowsgui' -o "$work\update.exe" ./cmd/update; if ($LASTEXITCODE) { throw 'update' }
 go build -tags standin -ldflags '-H=windowsgui' -o "$work\node.exe" ./cmd/standin; if ($LASTEXITCODE) { throw 'node' }
 $least = (Get-Content "$update\..\app\cef.lock.json" -Raw | ConvertFrom-Json).chromium_min
@@ -47,16 +47,18 @@ $pub = New-Item -ItemType Directory "$work\pub"
 $server = Start-Process "$work\testserver.exe" $pub, "$work\server.cer", 18443 -PassThru
 Await 'the server is there' { Test-Path "$work\server.cer" } | Out-Host
 Import-Certificate "$work\server.cer" -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
-$public = (& "$work\pack.exe" keygen --out "$work\keys") -replace '.*"([^"]+)"$', '$1'
-@{ product = $product; name = $name; publisher = $publisher; update_url = 'https://localhost:18443/updates.list'; update_key = $public
+foreach ($c in 'stable', 'trial') { & "$work\testphone.exe" new --out "$work\phone" --product $product --channel $c; if ($LASTEXITCODE) { throw 'testphone' } }
+@{ product = $product; name = $name; publisher = $publisher; update_url = 'https://localhost:18443/updates.list'; trusted_phones = (Get-Content "$work\phone\phones-stable.json" -Raw | ConvertFrom-Json)
   desk = 'https://erp.example.com/app'; sign_in_site = 'https://erp.example.com'; approval_url = 'https://erp.example.com/api/method/x.y'; hosts = @('erp.example.com:443=100.64.0.1:443') } |
-  ConvertTo-Json | Set-Content "$work\config.json"
+  ConvertTo-Json -Depth 9 | Set-Content "$work\config.json"
+function Approve($version, $more = @(), $kind = '') {
+  & "$work\testphone.exe" approve --key "$work\phone\phone.pem" --release "$pub\release-$kind$version.json" --out "$pub\updates$(if ($kind) { '-trial' }).list" @more
+  if ($LASTEXITCODE) { throw 'approve' }
+}
 function Release($version, $app = 'app', $more = @(), $kind = '', $trial = @()) {
   & "$work\pack.exe" build --app "$work\$app" --pages "$update\..\app\pages" --node "$work\node.exe" --node-tags standin --update "$work\update.exe" --config "$work\config.json" --version $version --icons "$update\..\..\..\branding\unformat" --out $pub --engine "$update\..\app\cef.lock.json" @trial
   if ($LASTEXITCODE) { throw 'build' }
-  if (-not (Test-Path "$pub\updates$(if ($kind) { '-trial' }).list")) { $more += '--first' }
-  & "$work\pack.exe" sign --package "$pub\wc-$kind$version.zip" --key "$work\keys\wc-update.pem" --out $pub --engine "$update\..\app\cef.lock.json" @trial @more
-  if ($LASTEXITCODE) { throw 'sign' }
+  Approve $version $more $kind
 }
 try {
   Release '1.0.0'
@@ -89,14 +91,14 @@ try {
   $status = Get-Content "$root\update-status.json" -Raw | ConvertFrom-Json
   Check "the status file ($($status | ConvertTo-Json -Compress))" ($status.version -eq '1.0.0' -and $status.channel -eq 'stable' -and $status.reason -eq 'ok' -and $status.last_good)
   Start-Sleep 2      # a serial counts in whole seconds
-  & "$work\pack.exe" pause --list "$pub\updates.list" --config "$work\config.json" --key "$work\keys\wc-update.pem" --out $pub; if ($LASTEXITCODE) { throw 'pause' }
+  Approve '1.0.0' @('--paused')
   Updater '1.0.0' 'check'
   Check 'paused, without a new version' ($answer.result -eq 'none' -and (Test-Path "$root\paused.json") -and (Get-Content "$root\update-status.json" -Raw | ConvertFrom-Json).paused)
-  Release '1.9.0' 'app' @() 'trial-' @('--trial')
+  Release '1.9.0' 'app' @() 'trial-' @('--trial', '--trial-phones', "$work\phone\phones-trial.json")
   Updater '1.0.0' 'check'; Check 'a trial beside the release is not offered' ($answer.result -eq 'none')
   $p = Start-Process "$pub\setup-trial-1.9.0.exe" '--quiet' -PassThru; $null = $p.Handle; $p.WaitForExit(60000) | Out-Null
   Check "a trial's setup file changes nothing here" ($p.ExitCode -eq 1 -and (Pointer).current -eq '1.0.0' -and @(Get-ChildItem "$root\versions").Count -eq 1)
-  Release '1.1.0'
+  Release '1.1.0' 'app' @('--paused-below', '1.1.0')
   Updater '1.0.0' 'check'; Check 'the update is ready' ($answer.result -eq 'ready' -and $answer.version -eq '1.1.0')
   Check 'the pause stays until it runs' (Test-Path "$root\paused.json")
   Check 'the app still runs' ((Apps).Count -eq 1)
@@ -106,7 +108,7 @@ try {
   Check 'and no longer paused' (-not (Test-Path "$root\paused.json"))
   Check 'the list of installed apps follows' ((Get-ItemProperty $entry).DisplayVersion -eq '1.1.0')
 
-  Release '1.2.0' 'bad'
+  Release '1.2.0' 'bad' @('--paused-below', '1.1.0')
   Updater '1.1.0' 'check'
   Updater '1.1.0' 'apply'
   Await 'after two starts that failed the previous version is back' { (Pointer).current -eq '1.1.0' -and @(Starts)[-1] -like '1.1.0*' -and (Apps).Count -eq 1 }
@@ -115,14 +117,17 @@ try {
 
   Start-Sleep 2      # the status file counts in whole seconds
   $list = [IO.File]::ReadAllBytes("$pub\updates.list")
-  Check 'the later list still names the lowest good version' ([Text.Encoding]::UTF8.GetString($list) -match '"paused_below": *"1.1.0"')
   Add-Content "$pub\updates.list" ' '
-  Updater '1.1.0' 'check'; Check 'a changed list is refused' ($answer.code -eq 'list_signature')
+  Updater '1.1.0' 'check'; Check 'a changed list is refused' ($answer.code -eq 'list_damaged')
   $status = Get-Content "$root\update-status.json" -Raw | ConvertFrom-Json
-  Check "the status file says so ($($status | ConvertTo-Json -Compress))" ($status.version -eq '1.1.0' -and $status.reason -eq 'list_signature' -and $status.last_good -lt $status.last_try)
+  Check "the status file says so ($($status | ConvertTo-Json -Compress))" ($status.version -eq '1.1.0' -and $status.reason -eq 'list_damaged' -and $status.last_good -lt $status.last_try)
+
+  & "$work\testphone.exe" new --out "$work\thief" --product $product --channel stable
+  & "$work\testphone.exe" approve --key "$work\thief\phone.pem" --release "$pub\release-1.2.0.json" --out "$pub\updates.list" | Out-Null
+  Updater '1.1.0' 'check'; Check 'an update approved on a phone that does not count is refused' ($answer.code -eq 'approval_unknown')
 
   $renamed = "$([Environment]::GetFolderPath('Programs'))\ERP Desktop 2.lnk"
-  $config = Get-Content "$work\config.json" -Raw | ConvertFrom-Json; $config.name = 'ERP Desktop 2'; $config | ConvertTo-Json | Set-Content "$work\config.json"
+  $config = Get-Content "$work\config.json" -Raw | ConvertFrom-Json; $config.name = 'ERP Desktop 2'; $config | ConvertTo-Json -Depth 9 | Set-Content "$work\config.json"
   [IO.File]::WriteAllBytes("$pub\updates.list", $list)
   Release '1.3.0' 'app' @('--too-old-after', '2020-01-31')
   Updater '1.1.0' 'check'

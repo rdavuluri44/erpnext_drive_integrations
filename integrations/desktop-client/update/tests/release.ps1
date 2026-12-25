@@ -1,4 +1,4 @@
-# build.ps1 with the real node, and stand-ins for the app: a release is put together, signed and read again. It installs
+# build.ps1 with the real node, and stand-ins for the app: a release is put together and read again. It installs
 # nothing and shows nothing. Written with AI assistance (Claude).
 $ErrorActionPreference = 'Stop'
 $update = Split-Path $PSScriptRoot
@@ -17,19 +17,20 @@ try {
   foreach ($f in 'LICENSE.txt', 'CEF-LICENSE.txt', 'CEF-CREDITS.html') { [IO.File]::WriteAllText("$work\app\licences\$f", 'a stand-in ' * 100) }
   Push-Location $update
   try {
-    go build -o "$work\pack.exe" ./cmd/pack; if ($LASTEXITCODE) { throw 'pack' }
+    foreach ($n in 'pack', 'testphone') { go build -o "$work\$n.exe" "./cmd/$n"; if ($LASTEXITCODE) { throw $n } }
     foreach ($f in 'wc.exe', 'wc.dll') { go build -ldflags '-H=windowsgui' -o "$work\app\$f" ./cmd/standin; if ($LASTEXITCODE) { throw 'standin' } }
   } finally { Pop-Location }
-  $public = (& "$work\pack.exe" keygen --out "$work\keys") -replace '.*"([^"]+)"$', '$1'
+  foreach ($c in 'stable', 'trial') { & "$work\testphone.exe" new --out "$work\phone" --product release-test --channel $c; if ($LASTEXITCODE) { throw 'testphone' } }
+  $trial = @{ Trial = $true; TrialPhones = "$work\phone\phones-trial.json" }
   $settings = @{ product = 'release-test'; name = 'ERP Desktop'; publisher = 'Example Publisher Ltd.'; update_url = 'https://updates.example.com/updates.list'
-    update_key = $public; desk = 'https://erp.example.com/app'; approval_url = 'https://erp.example.com/api/method/x.y'
+    trusted_phones = (Get-Content "$work\phone\phones-stable.json" -Raw | ConvertFrom-Json); desk = 'https://erp.example.com/app'; approval_url = 'https://erp.example.com/api/method/x.y'
     sign_in_site = 'https://erp.example.com'; control_url = 'https://net.example.com'; hosts = @('erp.example.com:443=100.64.0.1:443') }
-  $settings | ConvertTo-Json | Set-Content "$work\config.json"
-  & "$update\build.ps1" -App "$work\app" -Config "$work\config.json" -Version 1.0.0 -Out "$work\out" -Key "$work\keys\wc-update.pem" -First
+  $settings | ConvertTo-Json -Depth 9 | Set-Content "$work\config.json"
+  & "$update\build.ps1" -App "$work\app" -Config "$work\config.json" -Version 1.0.0 -Out "$work\out" | Tee-Object -Variable said
   & "$work\pack.exe" check --setup "$work\out\setup-1.0.0.exe"; if ($LASTEXITCODE) { throw 'the setup file' }
-  $refused = $false
-  try { & "$update\build.ps1" -App "$work\app" -Config "$work\config.json" -Version 1.0.1 -Out "$work\none" -Key "$work\keys\wc-update.pem" } catch { $refused = "$_" -match '-Last' }
-  if (-not $refused -or (Test-Path "$work\none")) { throw 'a release was made without the last list' }
+  $code = @($said | Select-String '^Code ([0-9A-HJKMNP-TV-Z]{4}(-[0-9A-HJKMNP-TV-Z]{4}){3})$').Matches.Groups[1].Value
+  $list = & "$work\testphone.exe" approve --key "$work\phone\phone.pem" --release "$work\out\release-1.0.0.json" --out "$work\out\updates.list"
+  if (-not $code -or $list -notcontains "Code $code" -or $list -notcontains 'release-test 1.0.0') { throw 'the phone does not show the code of the build' }
   Engine '156.0.8078.149'      # known critical flaw: no release, and a trial only when it is asked for
   $refused = $false
   try { & "$update\build.ps1" -App "$work\app" -Config "$work\config.json" -Version 1.0.1 -Out "$work\out" -Node "$work\pack.exe" } catch { $refused = $true }
@@ -42,30 +43,29 @@ try {
   }
   Copy-Item "$work\made\wc-node.exe" $node
   $refused = $false
-  try { & "$update\build.ps1" -App "$work\app" -Config "$work\config.json" -Version 1.0.1 -Out "$work\out" -Node $node -Key "$work\keys\wc-update.pem" } catch { $refused = $true }
+  try { & "$update\build.ps1" -App "$work\app" -Config "$work\config.json" -Version 1.0.1 -Out "$work\out" -Node $node } catch { $refused = $true }
   if (-not $refused -or (Test-Path "$work\out\*1.0.1*")) { throw 'a release with an old browser engine was made' }
-  & "$update\build.ps1" -App "$work\app" -Config "$work\config.json" -Version 1.0.1 -Out "$work\out" -Node $node -Key "$work\keys\wc-update.pem" -Trial -First
+  & "$update\build.ps1" -App "$work\app" -Config "$work\config.json" -Version 1.0.1 -Out "$work\out" -Node $node @trial
   & "$work\pack.exe" check --setup "$work\out\setup-trial-1.0.1.exe"; if ($LASTEXITCODE) { throw 'the trial setup file' }
-  if ((Get-Content "$work\out\updates.list" -Raw) -notmatch '"version": "1.0.0"' -or (Get-Content "$work\out\updates-trial.list" -Raw) -notmatch '"channel": "trial"') { throw 'the lists are mixed up' }
+  if ((Get-Content "$work\out\release-trial-1.0.1.json" -Raw | ConvertFrom-Json).channel -ne 'trial') { throw 'a trial build for the release channel' }
+  $refused = $false
+  try { & "$update\build.ps1" -App "$work\app" -Config "$work\config.json" -Version 1.0.2 -Out "$work\none" -Node $node -Trial } catch { $refused = $true }
+  if (-not $refused -or (Test-Path "$work\none\*")) { throw 'a trial build with the phones of a release was made' }
   Engine $least
   $settings.approval_url = 'https://erp.example.com'
-  $settings | ConvertTo-Json | Set-Content "$work\config.json"
+  $settings | ConvertTo-Json -Depth 9 | Set-Content "$work\config.json"
   $refused = $false
   try { & "$update\build.ps1" -App "$work\app" -Config "$work\config.json" -Version 1.0.1 -Out "$work\out" -Node "$work\pack.exe" } catch { $refused = $true }
   if (-not $refused -or (Test-Path "$work\out\wc-1.0.1.zip")) { throw 'a wrong approval_url was taken' }
   $settings.approval_url = 'https://erp.example.com/api/method/x.y'
-  $settings | ConvertTo-Json | Set-Content "$work\config.json"
+  $settings | ConvertTo-Json -Depth 9 | Set-Content "$work\config.json"
   $settings.sign_in_site = 'https://sso.example.com'
-  $settings | ConvertTo-Json | Set-Content "$work\config.json"
+  $settings | ConvertTo-Json -Depth 9 | Set-Content "$work\config.json"
   $refused = $false
   try { & "$update\build.ps1" -App "$work\app" -Config "$work\config.json" -Version 1.0.1 -Out "$work\out" -Node $node } catch { $refused = $true }
   if (-not $refused -or (Test-Path "$work\out\wc-1.0.1.zip")) { throw 'a sign_in_site outside hosts was taken' }
   $settings.sign_in_site = 'https://erp.example.com'
-  $settings | ConvertTo-Json | Set-Content "$work\config.json"
-  $settings.update_key = (& "$work\pack.exe" keygen --out "$work\new") -replace '.*"([^"]+)"$', '$1'
-  $settings | ConvertTo-Json | Set-Content "$work\config.json"
-  & "$update\build.ps1" -App "$work\app" -Config "$work\config.json" -Version 1.0.2 -Out "$work\changed" -Node $node -Key "$work\new\wc-update.pem" -Last "$work\out\updates.list" -LastKey $public
-  if (-not (Test-Path "$work\changed\updates.list")) { throw 'no release after a change of keys' }
+  $settings | ConvertTo-Json -Depth 9 | Set-Content "$work\config.json"
   Remove-Item "$work\app\licences\CEF-CREDITS.html"
   $refused = $false
   try { & "$update\build.ps1" -App "$work\app" -Config "$work\config.json" -Version 1.0.2 -Out "$work\out" -Node "$work\pack.exe" } catch { $refused = "$_" -match 'CEF-CREDITS' }

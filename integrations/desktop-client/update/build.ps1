@@ -1,26 +1,19 @@
 # Puts a release together: the app's package + the pages + wc-node.exe + the updater + a deployment's settings.
 #   build.ps1 -App <Work>\package -Config <private profile>\config.json -Version 1.2.3 -Out C:\an\empty\folder
-#             [-Logo logo.svg] [-Icons folder with favicon-*.png] [-Node wc-node.exe] [-Key wc-update.pem]
-#             [-ExpiresDays 60] [-TooOldAfter 2027-01-31] [-Trial]
-#             with -Key also: -Last <the published updates.list>, or -First when there is none yet (a list in -Out is found)
-#             and -LastKey <the old public key> when -Last is signed with a key that the settings no longer name
-#             (-LastDiffers: go on although a list of ours in -Out is another one)
-# -> <Out>\wc-1.2.3.zip, and with -Key also <Out>\updates.list and <Out>\setup-1.2.3.exe.
-# A browser engine older than chromium_min in app\cef.lock.json is refused. -Trial takes it, for our own test PCs only: the
-# files are then called wc-trial-, setup-trial- and updates-trial.list, and no PC with a release takes them.
-# The settings, a client's logo and icons, and the key come from outside this repository. Without -Key nothing is signed
-# (a build machine); sign later, on the operator's computer: "pack sign", see the README.
+#             [-Logo logo.svg] [-Icons folder with favicon-*.png] [-Node wc-node.exe] [-Trial -TrialPhones phones-trial.json]
+# -> <Out>\wc-1.2.3.zip, <Out>\setup-1.2.3.exe and <Out>\release-1.2.3.json, and the code that the phone shows too.
+# Nothing is signed here and no key is needed: the release file goes to the ERP, where an administrator approves the update on
+# the phone. A browser engine older than chromium_min in app\cef.lock.json is refused. -Trial takes it, for our own test PCs
+# only: the files are then called wc-trial-, setup-trial- and release-trial-, no PC with a release takes them, and the
+# throw-away phones of -TrialPhones approve them ("testphone", see the README).
+# The settings and a client's logo and icons come from outside this repository.
 param([Parameter(Mandatory)][string]$App, [Parameter(Mandatory)][string]$Config, [Parameter(Mandatory)][string]$Version,
-  [Parameter(Mandatory)][string]$Out, [string]$Logo = '', [string]$Icons = '', [string]$Node = '', [string]$Key = '',
-  [int]$ExpiresDays = 60, [string]$TooOldAfter = '', [switch]$Trial, [string]$Last = '', [switch]$First, [string]$LastKey = '', [switch]$LastDiffers)
+  [Parameter(Mandatory)][string]$Out, [string]$Logo = '', [string]$Icons = '', [string]$Node = '', [switch]$Trial, [string]$TrialPhones = '')
 $ErrorActionPreference = 'Stop'
 $module = Split-Path $PSScriptRoot
 if (-not $Icons) { $Icons = "$module\..\..\branding\unformat" }
 function Full($p) { if ($p) { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($p) } else { '' } }
-$App = Full $App; $Config = Full $Config; $Out = Full $Out; $Logo = Full $Logo; $Icons = Full $Icons; $Node = Full $Node; $Key = Full $Key; $Last = Full $Last
-if ($Key -and -not $Last -and -not $First -and -not (Test-Path "$Out\updates$(if ($Trial) { '-trial' }).list")) {
-  throw '-Last <the published list> is needed, so that a pause in it is not lost; -First when there is none yet'
-}
+$App = Full $App; $Config = Full $Config; $Out = Full $Out; $Logo = Full $Logo; $Icons = Full $Icons; $Node = Full $Node; $TrialPhones = Full $TrialPhones
 function Need($what) { if ($LASTEXITCODE) { throw "$what failed" } }
 # The app carries its name and version in itself (Task Manager, Windows' questions): both are given again when it is built.
 $says = (Get-Item "$App\wc.exe").VersionInfo; $name = (Get-Content $Config -Raw | ConvertFrom-Json).name
@@ -49,15 +42,9 @@ try {
     go build -mod=readonly -trimpath -o "$work\pack.exe" ./cmd/pack; Need 'pack'
   } finally { Pop-Location }
   & "$module\app\tools\notices.ps1" -App $App -Programs $Node, "$work\update.exe" -Sources "$module\node", $PSScriptRoot
-  $engine = @('--engine', "$module\app\cef.lock.json"); $kind = ''
-  if ($Trial) { $engine += '--trial'; $kind = 'trial-' }
+  $engine = @('--engine', "$module\app\cef.lock.json")
+  if ($Trial) { $engine += '--trial', '--trial-phones', $TrialPhones }
   $more = @(); if ($Logo) { $more = '--logo', $Logo }
   & "$work\pack.exe" build --app $App --pages "$module\app\pages" --node $Node --node-tags $tags --update "$work\update.exe" --config $Config --version $Version --icons $Icons --out $Out @engine @more
   Need 'the package'
-  if ($Key) {
-    $more = @(); if ($TooOldAfter) { $more = '--too-old-after', $TooOldAfter }
-    if ($Last) { $more += '--last', $Last }; if ($First) { $more += '--first' }; if ($LastKey) { $more += '--last-key', $LastKey }; if ($LastDiffers) { $more += '--last-differs' }
-    & "$work\pack.exe" sign --package "$Out\wc-$kind$Version.zip" --key $Key --expires-days $ExpiresDays --out $Out @engine @more
-    Need 'the signature'
-  }
 } finally { Remove-Item $work -Recurse -Force }

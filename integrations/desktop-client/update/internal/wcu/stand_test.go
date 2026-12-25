@@ -4,7 +4,6 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
@@ -81,8 +80,8 @@ func (h standin) Unregister(c Config, last bool) error {
 type world struct {
 	t      *testing.T
 	dir    string
-	signer ed25519.PrivateKey
-	conf   map[string]string
+	phone  *Phone
+	conf   map[string]any
 	server *httptest.Server
 	mu     sync.Mutex
 	files  map[string][]byte
@@ -94,8 +93,8 @@ type world struct {
 var day = time.Date(2027, 1, 10, 12, 0, 0, 0, time.UTC)
 
 func newWorld(t *testing.T) *world {
-	pub, signer, _ := ed25519.GenerateKey(nil)
-	w := &world{t: t, dir: t.TempDir(), signer: signer, files: map[string][]byte{}}
+	phone := NewPhone()
+	w := &world{t: t, dir: t.TempDir(), phone: phone, files: map[string][]byte{}}
 	w.server = httptest.NewUnstartedServer(http.HandlerFunc(func(r http.ResponseWriter, q *http.Request) {
 		w.mu.Lock()
 		data, ok := w.files[strings.TrimPrefix(q.URL.Path, "/wc/")]
@@ -109,8 +108,8 @@ func newWorld(t *testing.T) *world {
 	w.server.Config.ErrorLog = log.New(io.Discard, "", 0)
 	w.server.StartTLS()
 	t.Cleanup(w.server.Close)
-	w.conf = map[string]string{"product": "stand-in", "name": "Stand-in", "publisher": "Test", "server": "https://erp.example.com",
-		"update_url": w.server.URL + "/wc/updates.list", "update_key": base64.StdEncoding.EncodeToString(pub)}
+	w.conf = map[string]any{"product": "stand-in", "name": "Stand-in", "publisher": "Test", "server": "https://erp.example.com",
+		"update_url": w.server.URL + "/wc/updates.list", "trusted_phones": TrustedPhones("stand-in", "stable", 1, phone)}
 	pool := x509.NewCertPool()
 	pool.AddCert(w.server.Certificate())
 	w.fetch = Fetcher{TLS: &tls.Config{RootCAs: pool}, Stall: 5 * time.Second}
@@ -142,19 +141,18 @@ func (w *world) contentsOf(version, app string) map[string]string {
 func (w *world) list(version string, pack []byte) List {
 	w.serial++
 	sum := sha256.Sum256(pack)
-	return List{V: 1, Product: "stand-in", Channel: "stable", Serial: w.serial, Version: version, Issued: day.Add(-time.Hour),
+	return List{V: 2, Product: "stand-in", Channel: "stable", Serial: w.serial, Version: version, Issued: day.Add(-time.Hour),
 		Expires: day.AddDate(0, 0, 60), Package: Package{"wc-" + version + ".zip", int64(len(pack)), hex.EncodeToString(sum[:])}}
 }
 
 func (w *world) offer(l List, pack []byte) {
-	data, err := SignList(l, w.signer)
-	if err != nil {
-		w.t.Fatal(err)
-	}
+	data := w.approved(l)
 	w.mu.Lock()
 	w.files["updates.list"], w.files[l.Package.Name] = data, pack
 	w.mu.Unlock()
 }
+
+func (w *world) approved(l List) []byte { return Publish(l, w.phone.Approve(l, l.Issued), nil) }
 
 func (w *world) publish(version, app string) {
 	pack := zipOf(w.t, w.contentsOf(version, app))
@@ -176,7 +174,7 @@ func (w *world) say(version string, on bool, below ...string) List {
 // setupFile puts a setup file together and gives its path.
 func (w *world) setupFile(version, app string) string {
 	pack := zipOf(w.t, w.contentsOf(version, app))
-	list, _ := SignList(w.list(version, pack), w.signer)
+	list := w.list(version, pack).Written()
 	path := filepath.Join(w.dir, "setup-"+version)
 	data := bytes.Join([][]byte{[]byte("the program"), pack, list, Tail(len(pack), len(list))}, nil)
 	if err := os.WriteFile(path, data, 0o600); err != nil {

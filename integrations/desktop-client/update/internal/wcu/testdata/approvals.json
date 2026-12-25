@@ -1,0 +1,27 @@
+{
+ "config": {
+  "product": "stand-in",
+  "name": "Stand-in",
+  "publisher": "Example",
+  "update_url": "https://updates.example.com/updates.list",
+  "trusted_phones": {
+   "v": 1,
+   "product": "stand-in",
+   "channel": "stable",
+   "serial": 1799575200,
+   "phones": [
+    "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEuAdY9iCaFEJHYjORTsSarrez79WLNq/BA+MDQDbyRt5RhbGuvtAjML/TGfu9+XeqTFuic6Ht+W0HL85kUcAnNw=="
+   ]
+  }
+ },
+ "now": "2027-01-10T12:00:00Z",
+ "file": "wc-update-v2\n{\"chain\":[{\"list\":\"eyJ2IjoxLCJwcm9kdWN0Ijoic3RhbmQtaW4iLCJjaGFubmVsIjoic3RhYmxlIiwic2VyaWFsIjoxNzk5NTc4ODAwLCJwcmV2IjoiMjEwNDEzODE4MTg0ODMyYTg5MTcyZGJmMGMyNTdjMTZkYjk0Y2QyYjgwYTRkZTUyZWQzMzVlNTBlOGViNzEzYiIsInBob25lcyI6WyJNRmt3RXdZSEtvWkl6ajBDQVFZSUtvWkl6ajBEQVFjRFFnQUVHelg5TGtNTWE1TS90Y1FPc1JDQ04yM0RMYmswOWozVkNTVXFEaWtWZkRxczZURGkwditZUkp4Lzcya2g2UXRqSG1pM1p3S2hBMy9pL3phRDFJQVdZUT09IiwiTUZrd0V3WUhLb1pJemowQ0FRWUlLb1pJemowREFRY0RRZ0FFdUFkWTlpQ2FGRUpIWWpPUlRzU2FycmV6NzlXTE5xL0JBK01EUURieVJ0NVJoYkd1dnRBak1ML1RHZnU5K1hlcVRGdWljNkh0K1cwSEw4NWtVY0FuTnc9PSJdfQ==\",\"approval\":{\"body\":\"eyJiZWZvcmUiOiIiLCJjb21wdXRlcl9yZXF1ZXN0IjoiQUFBQUFBQUFBQUFBQUFBQUFBQUFBQSIsImtleSI6InBob25lcyIsInBhZ2UiOiJkZXNrdG9wX3VwZGF0ZXMiLCJyZWFzb24iOiJHcsO2w59lciwgYmV0dGVyIiwicmVxdWVzdF9pZCI6InItMSIsInZhbHVlIjoiUGhvbmVzIHRoYXQgYXBwcm92ZSB1cGRhdGVzIG9mIHN0YW5kLWluXG5DaGFubmVsIHN0YWJsZVxuUGhvbmUgUzk5Uy00MUgxLTJORDYtNjkyS1xuUGhvbmUgTjNGWS1HWkpTLVI3MzYtWjI5RFxuTGlzdCBiMDE2NTVjZjI3OWM1MmQ5YzZiY2I4NzM5MmM5MDRhYjYwZDFmNWIwODY5ZjI4YTI1ZmNiNDViOGUyNDhlNmZhIn0=\",\"signed\":\"eyJ1c2VyIjoiYWRtaW5AZXhhbXBsZS5jb20iLCJtZXRob2QiOiJlcnBuZXh0X2RyaXZlX2ludGVncmF0aW9ucy5jdXN0b21faHIuYXBpLmFkbWluX3NldHRpbmdfc2V0IiwicmVxdWVzdF9pZCI6InItMSIsImJvZHlfc2hhMjU2IjoiMmZiNzkxMmM0NjIzOGYxZDY5MWMxY2I1YWY0ODc5M2Y3YzdhMWQyNjE3ZTNmNzcxYWFhMDZlOTBkMWZjNWJlMiIsInNpZ25lZF9hdCI6IjIwMjctMDEtMTBUMTY6MzA6MDArMDU6MzAiLCJjbG9ja19vZmZzZXRfcyI6Mn0\",\"signature\":\"MEUCIE13dBIQvGtKrJYl6CDes__qxS31BTT49jXO_jVz71zdAiEA2JGiSinigQMw_zK4mfsIM9N0oeSuLjwQ0gfa8nTbnhA\"}}],\"approval\":{\"body\":\"eyJiZWZvcmUiOiIiLCJjb21wdXRlcl9yZXF1ZXN0IjoiQUFBQUFBQUFBQUFBQUFBQUFBQUFBQSIsImtleSI6InJlbGVhc2UiLCJwYWdlIjoiZGVza3RvcF91cGRhdGVzIiwicmVhc29uIjoiR3LDtsOfZXIsIGJldHRlciIsInJlcXVlc3RfaWQiOiJyLTEiLCJ2YWx1ZSI6InN0YW5kLWluIDEuMi4wXG5Db2RlIE5FTlQtUUFYQi1ORU5ULVFBWEJcbkNoYW5uZWwgc3RhYmxlXG5QYXVzZTogZXZlcnkgdmVyc2lvbiBvbGRlciB0aGFuIDEuMS4wXG5PbGRlciB2ZXJzaW9ucyBzdG9wIGFmdGVyIDIwMjctMDEtMzFcbkxpc3QgMDRiM2ViOGUzYTBlYWRlYzk5NGFlYmU1ZTcxMjJjMDljODUwYzM4ZmI1NzQyM2FhNDk3ODU5ZjI4ZWQ4MGJhMyJ9\",\"signed\":\"eyJ1c2VyIjoiYWRtaW5AZXhhbXBsZS5jb20iLCJtZXRob2QiOiJlcnBuZXh0X2RyaXZlX2ludGVncmF0aW9ucy5jdXN0b21faHIuYXBpLmFkbWluX3NldHRpbmdfc2V0IiwicmVxdWVzdF9pZCI6InItMSIsImJvZHlfc2hhMjU2IjoiNzJhY2NjNzM5ODkzYmQwOTA2OWE2MzgwYmYzYWNlZjU2MmMxZDA4Yzg0ZGUxYzA1N2Q1NzQ5OGE3YzE1MWI0ZCIsInNpZ25lZF9hdCI6IjIwMjctMDEtMTBUMTc6MzA6MDArMDU6MzAiLCJjbG9ja19vZmZzZXRfcyI6Mn0\",\"signature\":\"6wwKjOJXJVXleGYO34cXq9vZBvbt8zExwylVwXGmzIfniWymsHpI2QmBcsySuCCyrh261OcW7DhRoxnbWGhGsQ\"}}\n{\"v\":2,\"product\":\"stand-in\",\"channel\":\"stable\",\"serial\":1799582400,\"version\":\"1.2.0\",\"issued\":\"2027-01-10T12:00:00Z\",\"expires\":\"2027-03-11T12:00:00Z\",\"too_old_after\":\"2027-01-31\",\"paused_below\":\"1.1.0\",\"package\":{\"name\":\"wc-1.2.0.zip\",\"size\":1000,\"sha256\":\"abababababababababababababababababababababababababababababababab\"}}",
+ "release": "stand-in 1.2.0\nCode NENT-QAXB-NENT-QAXB\nChannel stable\nPause: every version older than 1.1.0\nOlder versions stop after 2027-01-31\nList 04b3eb8e3a0eadec994aebe5e7122c09c850c38fb57423aa497859f28ed80ba3",
+ "phones": "Phones that approve updates of stand-in\nChannel stable\nPhone S99S-41H1-2ND6-692K\nPhone N3FY-GZJS-R736-Z29D\nList b01655cf279c52d9c6bcb87392c904ab60d1f5b0869f28a25fcb45b8e248e6fa",
+ "codes": {
+  "0000000000000000000000000000000000000000000000000000000000000000": "0000-0000-0000-0000",
+  "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff": "ZZZZ-ZZZZ-ZZZZ-ZZZZ",
+  "7692c3ad3540bb803c020b3aee66cd8887123234ea0c6e7143c0add73ff431ed": "ET9C-7B9N-82XR-0F02",
+  "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef": "04HM-ASW9-NF6Y-Y093"
+ }
+}
