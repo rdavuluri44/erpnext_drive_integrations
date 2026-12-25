@@ -1,0 +1,11 @@
+name: Windows client, a release, tried once
+on:
+  push:
+    branches: ['p198/v3-update']
+    paths: ['.github/workflows/tmp-release-try.yml']
+permissions:
+  contents: read
+jobs:
+  release:
+    uses: ./.github/workflows/desktop-client-release.yml
+    with: {commit: 4d85e7c5d0d95bf30511eca7c3fdd5a9d4e5230b, version: 1.2.3, config: integrations/desktop-client/app/config.example.json, icons: branding/unformat}
