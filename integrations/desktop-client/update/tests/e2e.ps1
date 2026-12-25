@@ -97,11 +97,12 @@ try {
   Check "a trial's setup file changes nothing here" ($p.ExitCode -eq 1 -and (Pointer).current -eq '1.0.0' -and @(Get-ChildItem "$root\versions").Count -eq 1)
   Release '1.1.0'
   Updater '1.0.0' 'check'; Check 'the update is ready' ($answer.result -eq 'ready' -and $answer.version -eq '1.1.0')
-  Check 'its list ends the pause' (-not (Test-Path "$root\paused.json"))
+  Check 'the pause stays until it runs' (Test-Path "$root\paused.json")
   Check 'the app still runs' ((Apps).Count -eq 1)
   Updater '1.0.0' 'apply'
   Await 'the new version runs, the old one is kept' { $p = Pointer; $p.current -eq '1.1.0' -and $p.previous -eq '1.0.0' -and @(Starts)[-1] -like '1.1.0*' -and (Apps).Count -eq 1 }
   Await 'it came up: no longer on trial' { -not (Pointer).trial }
+  Check 'and no longer paused' (-not (Test-Path "$root\paused.json"))
   Check 'the list of installed apps follows' ((Get-ItemProperty $entry).DisplayVersion -eq '1.1.0')
 
   Release '1.2.0' 'bad'

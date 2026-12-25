@@ -76,7 +76,7 @@ func (s *Store) writeStatus(change func(*Status)) {
 	}
 	st := old
 	if p, ok := s.pointer(); ok {
-		st.Version, st.Paused = p.Current, s.state().Paused
+		st.Version, st.Paused = p.Current, s.exists(pausedIn)
 		if c, err := s.config(p.Current); err == nil {
 			st.Channel = c.Channel
 		}
@@ -186,16 +186,26 @@ func (s *Store) note(l List, now time.Time) (bool, error) {
 	}
 	defer free()
 	st := s.state()
-	if l.Serial < st.Serial || (l.Serial == st.PauseSerial && l.Paused != st.Paused) {
+	if l.Serial < st.Serial || (l.Serial == st.PauseSerial && l.Paused != (st.Paused && st.PausedUntil == "")) {
 		return false, Error("list_serial")
 	}
+	p, _ := s.pointer()
 	if l.Serial > st.Serial || l.Serial > st.PauseSerial {
-		st.Serial, st.PauseSerial, st.Paused = l.Serial, l.Serial, l.Paused
+		st.Serial, st.PauseSerial = l.Serial, l.Serial
+		// A list without the pause ends it at once when it offers nothing newer than what runs: then it was a false alarm.
+		// Otherwise it brings the fix, and what runs is still the version that we paused.
+		if fix := !l.Paused && st.Paused && Compare(l.Version, p.cameUp()) > 0; fix {
+			st.PausedUntil = l.Version
+		} else {
+			st.Paused, st.PausedUntil = l.Paused, ""
+		}
 		if err := s.writeJSON(stateIn, st); err != nil {
 			return false, err
 		}
 	}
-	p, _ := s.pointer()
+	if err := s.endPause(); err != nil {
+		return false, err
+	}
 	newer := Compare(l.Version, p.Current) > 0
 	if newer && l.TooOldAfter != "" {
 		if err := s.writeJSON(tooOldIn, tooOld{l.Version, l.TooOldAfter}); err != nil {
@@ -204,7 +214,6 @@ func (s *Store) note(l List, now time.Time) (bool, error) {
 	} else if _, err := os.Stat(s.path(tooOldIn)); err == nil {
 		s.removeFile(tooOldIn)
 	}
-	// After too-old.json: a release that ends a pause and stops the old versions leaves no moment without either.
 	if err := s.showPause(); err != nil {
 		return false, err
 	}
@@ -335,6 +344,7 @@ func (s *Store) launchOnce(args []string) (again bool, err error) {
 			return false, err
 		}
 	}
+	s.endPause() // the power went between the two writes below
 	s.showPause()
 	s.writeStatus(func(*Status) {})
 	s.step("start the app")
@@ -360,7 +370,10 @@ func (s *Store) launchOnce(args []string) (again bool, err error) {
 	}
 	if now, ok := s.pointer(); ok && now.Current == p.Current && now.Trial {
 		now.Trial, now.Starts = false, 0
-		return false, s.writeJSON(pointerIn, now)
+		if err := s.writeJSON(pointerIn, now); err != nil {
+			return false, err
+		}
+		return false, s.endPause()
 	}
 	return false, nil
 }

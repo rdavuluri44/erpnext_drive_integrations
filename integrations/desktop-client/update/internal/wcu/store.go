@@ -61,6 +61,8 @@ type state struct {
 	// may carry a list that is past its date.
 	Paused      bool  `json:"paused,omitempty"`
 	PauseSerial int64 `json:"pause_serial,omitempty"`
+	// The version with the fix, once a list has offered one: the pause ends when it, or a later one, has come up.
+	PausedUntil string `json:"paused_until,omitempty"`
 }
 
 type paused struct {
@@ -182,9 +184,35 @@ func (s *Store) state() state {
 	return st
 }
 
+// cameUp is the version that is known to work here: not one that is still on trial.
+func (p pointer) cameUp() string {
+	if p.Trial && p.Previous != "" {
+		return p.Previous
+	}
+	return p.Current
+}
+
+func (st state) fixedIn(v string) bool {
+	return st.PausedUntil != "" && Compare(v, st.PausedUntil) >= 0
+}
+
+// endPause ends the pause for good once the version with the fix has come up.
+func (s *Store) endPause() error {
+	st := s.state()
+	if p, ok := s.pointer(); !ok || !st.Paused || !st.fixedIn(p.cameUp()) {
+		return nil
+	}
+	st.Paused, st.PausedUntil = false, ""
+	return s.writeJSON(stateIn, st)
+}
+
 // showPause makes paused.json follow the state, which is written first: after a power cut the next start does the rest.
+// The version with the fix is started without the file, already on trial: the app reads it at its start. If that version
+// does not come up, the file is back before the old one starts.
 func (s *Store) showPause() error {
-	switch on := s.state().Paused; {
+	st := s.state()
+	p, _ := s.pointer()
+	switch on := st.Paused && !st.fixedIn(p.Current); {
 	case on && !s.exists(pausedIn):
 		return s.writeJSON(pausedIn, paused{true})
 	case !on && s.exists(pausedIn):

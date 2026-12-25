@@ -576,23 +576,130 @@ func TestAPause(t *testing.T) {
 	code(t, "the pause played again", do(w.store, w.fetch, "check"), "list_serial")
 	is("the pause played again", false)
 
-	// A pause on a PC that is behind, and a release that ends it but stops the old versions: never a moment without either.
-	w.say("1.3.0", true)
-	w.must("check")
-	l := w.say("1.3.1", false)
-	l.TooOldAfter = day.AddDate(0, 0, -1).Format(time.DateOnly)
-	w.offer(l, w.files[l.Package.Name])
-	w.store.Step = func(string) {
-		if !w.has(pausedIn) && !w.has(tooOldIn) {
-			t.Error("neither paused nor too old")
+}
+
+// A list that brings the fix does not end the pause: the version with the fix does, once it runs.
+func TestAPauseLastsUntilTheFixRuns(t *testing.T) {
+	pausedPC := func() *world {
+		w := installed(t)
+		w.say("1.0.0", true)
+		w.must("check")
+		w.starts()
+		return w
+	}
+	is := func(w *world, what string, on bool) {
+		t.Helper()
+		if w.has(pausedIn) != on || w.store.state().Paused != on {
+			t.Errorf("%s: paused.json %v, state %+v", what, w.has(pausedIn), w.store.state())
 		}
 	}
-	w.must("check")
-	w.store.Step = nil
-	is("the release that ends it", false)
-	if !w.has(tooOldIn) || !w.has(readyIn) {
-		t.Error("the old version may go on")
+	// guard: whatever starts on this PC, the version without the fix never starts without the pause, nor the fix with it.
+	guard := func(w *world, fix string) {
+		w.store.Step = func(what string) {
+			if what == "start the app" {
+				if v := w.current().Current; w.has(pausedIn) != (Compare(v, fix) < 0) {
+					t.Errorf("%s starts, and paused.json is there: %v", v, w.has(pausedIn))
+				}
+			}
+		}
 	}
+
+	w := pausedPC()
+	guard(w, "1.1.0")
+	w.say("1.1.0", false)
+	w.must("check")
+	is(w, "the fix is offered", true)
+	if st := w.status(); !st.Paused || !w.has(readyIn) || st.Reason != "ok" {
+		t.Errorf("%+v", st)
+	}
+	w.must("check") // the same list again
+	is(w, "the same list again", true)
+	w.appRuns()
+	os.Remove(w.store.path(pausedIn))
+	w.must("check")
+	is(w, "deleted by hand, then a check", true)
+	os.Remove(w.store.path(pausedIn))
+	w.must("launch")
+	is(w, "deleted by hand, then a start", true)
+	w.must("apply", "launch")
+	is(w, "the fix runs", false)
+	if w.current().Current != "1.1.0" || w.status().Paused {
+		t.Errorf("%+v %+v", w.current(), w.status())
+	}
+
+	// The fix does not come up: the old version is back, and paused. The next fix ends it.
+	w = pausedPC()
+	guard(w, "1.1.0")
+	w.publish("1.1.0", "bad")
+	w.must("check", "launch")
+	is(w, "the fix did not come up", true)
+	if w.current().Current != "1.0.0" || w.starts() != "1.1.0,1.1.0,1.0.0" || !w.status().Paused {
+		t.Errorf("%+v %+v", w.current(), w.status())
+	}
+	w.must("check")
+	is(w, "and is not offered again", true)
+	if st := w.status(); st.Reason != "version_failed" || !st.Paused {
+		t.Errorf("%+v", st)
+	}
+	w.publish("1.1.1", "good")
+	w.must("check", "launch")
+	is(w, "the second fix runs", false)
+
+	// The fix cannot be fetched.
+	w = pausedPC()
+	w.say("1.1.0", false)
+	delete(w.files, "wc-1.1.0.zip")
+	code(t, "no package", do(w.store, w.fetch, "check"), "package_missing")
+	is(w, "no package", true)
+
+	// A second fix comes before the first was installed.
+	w = pausedPC()
+	guard(w, "1.2.0")
+	w.say("1.1.0", false)
+	w.must("check")
+	w.say("1.2.0", false)
+	w.must("check")
+	is(w, "two fixes", true)
+	w.must("launch")
+	is(w, "the second one runs", false)
+	if w.current().Current != "1.2.0" {
+		t.Errorf("%+v", w.current())
+	}
+
+	// Paused again while the fix waits: the fix needs a fix.
+	w = pausedPC()
+	w.say("1.1.0", false)
+	w.must("check")
+	w.say("1.1.0", true)
+	w.must("check", "launch")
+	is(w, "paused again", true)
+	w.say("1.1.0", false)
+	w.must("check")
+	is(w, "a false alarm", false)
+
+	// The fix is taken back: what runs is good after all.
+	w = pausedPC()
+	w.say("1.1.0", false)
+	w.must("check")
+	w.say("1.0.0", false)
+	w.must("check")
+	is(w, "the fix is taken back", false)
+
+	// By hand: a version before the fix changes nothing; the fix ends the pause when its list was seen, or at the next check.
+	w = pausedPC()
+	w.say("1.2.0", false)
+	w.must("check", "setup "+w.setupFile("1.1.0", "good"))
+	os.Remove(w.store.path(readyIn))
+	w.must("launch")
+	is(w, "by hand, before the fix", true)
+	w.must("setup "+w.setupFile("1.2.0", "good"), "launch")
+	is(w, "the fix by hand, its list seen", false)
+	w = pausedPC()
+	w.must("setup "+w.setupFile("1.1.0", "good"), "launch")
+	is(w, "the fix by hand, no list seen", true)
+	w.say("1.1.0", false)
+	w.must("check")
+	is(w, "and its list", false)
 }
 
 func TestStatusForTheAdministrator(t *testing.T) {
@@ -789,6 +896,24 @@ func TestPowerCuts(t *testing.T) {
 			}
 			w.must(job)
 			if w.has(pausedIn) != on || w.store.state().Paused != on {
+				w.t.Errorf("step %d: paused is not %v", step, on)
+			}
+		})
+	}
+	for _, app := range []string{"good", "bad"} { // the fix comes up, or does not
+		each("a paused PC gets a "+app+" fix", func(w *world) string {
+			first(w)
+			w.say("1.0.0", true)
+			w.must("check")
+			w.publish("1.1.0", app)
+			w.must("check")
+			return "launch"
+		}, func(w *world, step int, job string) {
+			if w.current().Current == "1.0.0" && !w.has(pausedIn) && w.current().Starts == 0 && !contains(w.store.state().Failed, "1.1.0") {
+				w.t.Errorf("step %d: the old version is there without the pause", step)
+			}
+			good(w, step, map[string]string{"good": "1.1.0", "bad": "1.0.0"}[app])
+			if on := app == "bad"; w.has(pausedIn) != on || w.store.state().Paused != on {
 				w.t.Errorf("step %d: paused is not %v", step, on)
 			}
 		})

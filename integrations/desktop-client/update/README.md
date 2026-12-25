@@ -23,7 +23,10 @@ library used here is `golang.org/x/sys` (BSD-3-Clause), at the node's version.
   published, or when the running one is too old to go on.
 - **A pause** (`"paused": true` in the signed list) makes `paused.json`, and the app shows its page "paused" instead of the
   Desk. Only a newer good list ends it. A list that is unsigned, older, past its date or not reachable changes nothing,
-  neither way, so a pause does not end after 60 days either. Updates still install. A setup file never begins or ends one.
+  neither way, so a pause does not end after 60 days either. Updates still install.
+  A good list that offers a newer version does not end it: the PC stays paused until that version has come up here, also when
+  it cannot be fetched or the old version comes back. A good list that offers the running version ends it at once (a false
+  alarm). A setup file decides nothing; the version it installs ends the pause as soon as a good list agrees.
 - **A waiting update** is also finished when the program starts next time, for example after a restart of the PC.
 - **Removal** takes away the programs, the app's data in `data\`, the autostart and the entries. Files in the person's
   Downloads stay.
@@ -109,8 +112,10 @@ engine older than `chromium_min`. Use our own copy of the list: the tool prints 
 next check, within 4 hours. It counts for 60 days (`--expires-days`); a PC that has read it stays paused after that, but for PCs
 that come later it must be made again before. `--trial` with `updates-trial.list` pauses the trial builds.
 
-To end a pause, sign a release: `build.ps1 ... -TooOldAfter <yesterday>`. The day matters: without it a PC ends its pause as soon
-as it reads the list, while it still runs the old version. `pack sign --paused` publishes a version that stays paused.
+To end a pause, sign a release. A paused PC goes on once the new version runs. For a false alarm sign the version that is out:
+that ends it at the next check. Recommended with a fix: `build.ps1 ... -TooOldAfter <yesterday>`. A PC that was off or blocked
+during the pause never heard of it; without the day it runs the old version until the update installs, as with any update.
+`pack sign --paused` publishes a version that stays paused.
 
 **A trial build**, for our own test PCs only: `build.ps1 ... -Trial` (`pack build --trial`, `pack sign --trial`) takes any
 engine and says so loudly. Its channel is `trial`, whatever the settings say, and its files are `wc-trial-1.2.3.zip`,
