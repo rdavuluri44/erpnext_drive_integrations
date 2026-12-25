@@ -129,7 +129,7 @@ static void Held() {
   h.Start("app-next", 9100);
   CHECK(!h.Start("tab-next", 9110) && !h.Holds(9110));
   for (int code : {0x10, 0x11, 0x12, 0xA0, 0xA5, 0x14, 0x5B}) CHECK(H::Passes(code));
-  for (int code : {13, 9, 27, 0x20, 'A', 0x2E, 0x74, 0xE7}) CHECK(!H::Passes(code));
+  for (int code : {13, 9, 27, 0x20, 0x41, 0x2E, 0x74, 0xE7}) CHECK(!H::Passes(code));
   CHECK(ParseDeskCall("held", "[\"12\",\"box\"]").what == Call::kHeld && ParseDeskCall("held", "[\"12\",\"box\"]").id == "12");
   for (auto a : {"[12,\"box\"]", "[\"\",\"box\"]", "[\"1\",\"x\"]", "[\"1a\",\"box\"]", "[\"12345678901\",\"box\"]", "[\"1\"]"}) CHECK(ParseDeskCall("held", a).what == Call::kBad);
 }
