@@ -158,6 +158,7 @@ private_network.api.devices
 private_network.api.expire
 private_network.api.one_time_key
 private_network.api.remove
+private_network.support_viewers.may_view
 private_network.waiting.announce
 private_network.waiting.approve
 private_network.waiting.refuse

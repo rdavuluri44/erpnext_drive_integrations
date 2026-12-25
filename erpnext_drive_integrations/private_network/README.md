@@ -157,6 +157,14 @@ Site settings (`site_config.json`, written by the deployment profile), never in 
 | `thinclient_waiting_minutes` (Phone App Settings) | 30 | 5 to 120 | admin |
 | `thinclient_tpm_self_approve` (Phone App Settings) | yes | yes or no | owner |
 | `thinclient_tpm_renew` (Phone App Settings) | yes | yes or no | owner |
+| `support_viewers` (Phone App Settings) | empty: nobody | user accounts of administrators | owner |
+
+**Who may view a screen for support (P198, `support_viewers.py`).** A Windows client's own program asks
+`support_viewers.may_view` (POST: `machine_key`, `name`, `viewer`, `signature`) about one person, before it asks the
+person at the PC and every 20 seconds while a view runs; it never gets the list. The signature is the client's
+renewal key's, over `wc-support-v1`, this site's origin, `machine_key`, `name` and `viewer`, joined by line feeds. Answers:
+`{"ok": true, "allowed": true|false}` or `{"ok": false, "code": ...}` with `bad_request`, `not_known`, `bad_proof`,
+`too_many` (600 an hour from one PC) or `not_available`. Anything but `allowed: true` is a no.
 
 The API key: `headscale apikeys create --expiration 90d` on the control server, kept in the password manager and the
 deployment profile; rotate it before it expires (`docs/sop/private-network-devices.md`).

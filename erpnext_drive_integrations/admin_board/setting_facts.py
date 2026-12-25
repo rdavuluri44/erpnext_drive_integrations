@@ -66,7 +66,7 @@ _BY_TOPIC = {
                'crash': 'retention_days max_report_kb reports_per_person_hour rising_per_hour new_kind_alerts_per_hour',
                'notifications': '''day_start day_end notice_mail reminder_hours notice_mail_after_hours
         notice_mail_within_days keep_days'''},
-    'network': {'app': '''thinclient_waiting_minutes private_network
+    'network': {'app': '''thinclient_waiting_minutes support_viewers private_network
         private_network_roles private_network_key_minutes private_network_joins_per_day'''},
     'display': {'app': 'modules language date_format time_format photo_max_side_px'},
 }
@@ -78,7 +78,7 @@ _NOW = {
         check_in_grace_minutes presence_day_start_hour check_in_cue_seconds second_device_idle_minutes
         second_device_max_hours phone_request_keep_hours apple_pay_limit apple_signin_approvals decision_signature
         decision_signature_seconds pay_resend_after_rollback decision_web_view_unsigned send_key_idle_days
-        late_signature_kinds thinclient_waiting_minutes phone_admin_roles face_report_roles private_network_roles
+        late_signature_kinds thinclient_waiting_minutes support_viewers phone_admin_roles face_report_roles private_network_roles
         private_network_joins_per_day test_reports_per_hour test_reports_per_day test_reports_kept_per_phone
         test_report_store_mb phone_report_screens computer_change_keep_days hr_link_stamp_since''',
     'face': '''hand_mark_review_percent attestation_list_max_days identify_per_hour capture_per_hour enrol_per_hour

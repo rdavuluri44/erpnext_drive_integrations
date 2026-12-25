@@ -370,6 +370,11 @@ SETTINGS = (
             'phone has kept is deleted at its next start', owner_only=True),
     Setting('speed_record_people_off', [], 'users', 'People whose phones record no speed',
             'user accounts, one a line; empty: nobody is left out', owner_only=True, phone=False),
+    # P198 (owner, 25 December 2026): private_network/support_viewers.py. The owner's, because it opens other people's
+    # screens and administrators are equal: none of them may give it to themselves or to each other.
+    Setting('support_viewers', [], 'users', 'Who may view screens for support',
+            'administrators, one user account a line; empty: nobody; one who is switched off, left, is paused or is no '
+            'longer an administrator does not count', owner_only=True, phone=False),
     # P364 (the owner's agent, #225, 22 December 2026: "our rule that times are settings"): custom_hr/computer_changes.py.
     Setting('computer_change_minutes', 5, 'number', 'Minutes a change started on a computer waits for the key phone',
             'after it the code on the computer no longer works and the admin starts again', 2, 10, owner_only=True,
@@ -570,6 +575,14 @@ def trusted_users_problem(users, before, enabled, key='hr_link_trusted_users'):
     for user in users or ():
         if user not in (before or ()) and user not in enabled:
             raise SettingError(f'{label}: {user} is not an enabled user account.', 'user_unknown')
+
+
+def viewers_problem(users, before, administrators):
+    """P198: only an administrator is newly put on `support_viewers` ([administrators]: those of [users] that are); one
+    already on it may stay, so the owner can save the page, and does not count (`support_viewers.may_view_now`)."""
+    for user in users or ():
+        if user not in (before or ()) and user not in administrators:
+            raise SettingError(f'{BY_KEY["support_viewers"].label}: {user} is not an administrator.', 'not_an_administrator')
 
 
 def validate(stored, previous=None, owner=False, existing_roles=None, held=()):
