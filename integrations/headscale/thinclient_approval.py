@@ -11,8 +11,8 @@ The ERP must not hold one. This service holds it, on the control server's host, 
                   and 4 on from day 1"), a thin client the ERP found proven by its TPM gets its expiry moved on, so it
                   stays on the private network; only a node that is a thin client, has that machine key and name, and
                   has not run out yet
-  POST /approve-desktopclient   the same three fields, for a Windows client (P198); see below
-  POST /renew-desktopclient   {"node_id": "<digits>", "machine_key": "<32 hex>", "name": "<node name>"}: a Windows
+  POST /approve-desktopclient   the same three fields, for a Windows client (P198), and "renew_key" if it has one; see below
+  POST /renew-desktopclient   {"node_id": "<digits>", "machine_key": "<32 hex>", "name": "<node name>", "renew_key": "..."}: a Windows
                   client that is approved now gets one full period from now (P198); see below
   GET  /healthz
 
@@ -45,6 +45,12 @@ change). The new end is always HEADSCALE_DESKTOPCLIENT_EXPIRY_DAYS from now: nev
 one, and not twice within 20 hours (`renewed_recently`). It never registers or tags. Whether the request comes from that
 PC, and for which person, is the ERP's to decide (the PC proves itself to the ERP with its own key). It has a count of its
 own per UTC day under `RENEWALS_PER_DAY_MAX`.
+
+`renew_key` is the public half of that key: 64 hex digits (Ed25519, kept by Windows) or `p256:04` and 128 (in the PC's
+security chip). The service keeps its kind and SHA-256 with the approval (`desktopclient-keys.json` in the state folder) and
+refuses a renewal that names another key or none (`key_changed`): a new key needs an administrator's approval. A client approved
+before this was recorded gets its key recorded at its first renewal. A file that cannot be read stops the Windows clients'
+approvals and renewals (`keys_unreadable`) and nothing else.
 
 Who may call it: only the addresses in `APPROVAL_ALLOW_FROM` (the ERP's), with the ERP's token as a bearer token; the
 service keeps only the token's SHA-256. It counts its own approvals per UTC day and refuses past
@@ -289,8 +295,9 @@ class Counter:
         return count + 1
 
 
-def approve(config, client, counter, code, machine_key, name, now=None, kind=THIN_CLIENT):
-    """Register the waiting request, check the node, tag it as its kind. Returns the node's id and name."""
+def approve(config, client, counter, code, machine_key, name, now=None, kind=THIN_CLIENT, keep=None):
+    """Register the waiting request, check the node, tag it as its kind. Returns the node's id and name. keep(node id) is
+    called when the node passed the checks, before it gets its tag."""
     now = now or datetime.datetime.now(datetime.timezone.utc)
     if not kind.name_ok(name, config['prefix']):
         raise Refused(409, kind.refusal, f'the name is not a {kind.what}\'s')
@@ -324,6 +331,8 @@ def approve(config, client, counter, code, machine_key, name, now=None, kind=THI
             pass
         log(f'refused {problem.code}: node {node_id} ({got_name or "?"}) undone')
         raise problem
+    if keep:
+        keep(node_id)
     client.call('POST', f'node/{node_id}/tags', {'tags': [kind.tag]})
     until = now + datetime.timedelta(days=config[kind.expiry])
     client.call('POST', f'node/{node_id}/expire', query={'expiry': until.strftime('%Y-%m-%dT%H:%M:%SZ')})
@@ -371,7 +380,7 @@ def renew(config, client, counter, machine_key, name, now=None):
     return {'ok': True, 'node_id': node_id, 'name': name, 'until': until.strftime('%Y-%m-%d')}
 
 
-def renew_desktop_client(config, client, counter, node_id, machine_key, name, now=None):
+def renew_desktop_client(config, client, counter, node_id, machine_key, name, now=None, renew_key='', keys=None):
     """P198: one full period from now for a Windows client that is approved now. Returns its id, name and new end."""
     now = now or datetime.datetime.now(datetime.timezone.utc)
     kind = DESKTOP_CLIENT
@@ -393,9 +402,14 @@ def renew_desktop_client(config, client, counter, node_id, machine_key, name, no
         raise Refused(502, 'headscale_unreachable', 'Headscale sent an expiry that cannot be read')   # never guessed
     if ends is not None and ends <= now:
         raise Refused(409, 'node_expired', 'the node ran out or was ended: it is approved again, not renewed')
+    known = keys.same(node_id, renew_key) if keys else True
+    if known is False:
+        raise Refused(409, 'key_changed', 'it was approved with another signing key: it is approved again, not renewed')
     until = now + datetime.timedelta(days=config[kind.expiry])
     if ends is not None and ends > until - datetime.timedelta(hours=desktopclient_approval.RENEW_AGAIN_HOURS):
         raise Refused(409, 'renewed_recently', 'it has almost a full period, or more, already')
+    if known is None and renew_key:
+        keys.keep(node_id, renew_key, {str(_field(n, 'id') or '') for n in nodes if isinstance(n, dict)})
     client.call('POST', f'node/{node_id}/expire', query={'expiry': until.strftime('%Y-%m-%dT%H:%M:%SZ')})
     count = counter.add(now)
     log(f'renewed: node {node_id} ({name}) as {kind.tag} until {until:%Y-%m-%d}; {count} today')
@@ -431,7 +445,7 @@ def authorised(config, address, header):
     return None if hmac.compare_digest(given, config['token_sha256']) else 'unauthorised'
 
 
-def handler(config, client, counter, renewals=None, desktop_renewals=None):
+def handler(config, client, counter, renewals=None, desktop_renewals=None, keys=None):
     class Approval(BaseHTTPRequestHandler):
         timeout = 10
         server_version = 'thinclient-approval'
@@ -475,17 +489,26 @@ def handler(config, client, counter, renewals=None, desktop_renewals=None):
                 if self.path == '/renew':
                     key, name = renew_fields(body)
                     return self.answer(200, renew(config, client, renewals or counter, key, name))
+                if self.path.endswith('-desktopclient') and keys and not keys.readable():
+                    raise Refused(503, 'keys_unreadable', 'the file with the signing keys cannot be read')
                 if self.path == '/renew-desktopclient':
                     fields = desktopclient_approval.renew_fields(body)
                     if not fields:
-                        raise Refused(400, 'bad_request', 'exactly node_id, machine_key and name')
-                    return self.answer(200, renew_desktop_client(config, client, desktop_renewals or counter, *fields))
+                        raise Refused(400, 'bad_request', 'node_id, machine_key, name and renew_key')
+                    *node, renew_key = fields
+                    return self.answer(200, renew_desktop_client(config, client, desktop_renewals or counter, *node,
+                                                                 renew_key=renew_key, keys=keys))
+                if self.path == '/approve-desktopclient':
+                    fields, renew_key = desktopclient_approval.approve_fields(body) or (None, '')
+                    code, key, name = request_fields(json.dumps(fields).encode())
+                    keep = (lambda node_id: keys.keep(node_id, renew_key)) if keys else None
+                    return self.answer(200, approve(config, client, counter, code, key, name, kind=DESKTOP_CLIENT, keep=keep))
                 code, key, name = request_fields(body)
-                kind = DESKTOP_CLIENT if self.path == '/approve-desktopclient' else THIN_CLIENT
-                return self.answer(200, approve(config, client, counter, code, key, name, kind=kind))
+                return self.answer(200, approve(config, client, counter, code, key, name))
             except Refused as error:
                 if error.code in ('bad_request', 'daily_limit', 'unknown_code', 'headscale_unreachable',
-                                  'headscale_refused', 'unknown_node', 'node_expired', 'renewed_recently'):
+                                  'headscale_refused', 'unknown_node', 'node_expired', 'renewed_recently', 'key_changed',
+                                  'keys_unreadable'):
                     log(f'refused {error.code}')
                 return self.answer(error.status, {'ok': False, 'code': error.code})
 
@@ -507,8 +530,9 @@ def main():
     counter = Counter(os.path.join(state.split(':')[0], 'approvals-per-day.json'))
     renewals = Counter(os.path.join(state.split(':')[0], 'renewals-per-day.json'))
     desktop = Counter(os.path.join(state.split(':')[0], 'desktopclient-renewals-per-day.json'))
+    keys = desktopclient_approval.Keys(os.path.join(state.split(':')[0], 'desktopclient-keys.json'))
     server = HTTPServer((config['bind'], config['port']),
-                        handler(config, client, counter, renewals, desktop))   # one at a time
+                        handler(config, client, counter, renewals, desktop, keys))   # one at a time
     log(f'listening on {config["bind"]}:{config["port"]} for {len(config["allow"])} address(es); '
         f'at most {config["per_day"]} approvals a day')
     server.serve_forever()

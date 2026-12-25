@@ -30,7 +30,7 @@ def _now():
 
 
 def well_formed(key):
-    return isinstance(key, str) and bool(rules.RENEW_KEY.fullmatch(key))
+    return isinstance(key, str) and bool(rules.THIN_KEY.fullmatch(key))
 
 
 def remember(node_name, machine_key, key, proof, until, after_failure=0):

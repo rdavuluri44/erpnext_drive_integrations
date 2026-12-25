@@ -2,7 +2,8 @@
 // administrator uses a VNC viewer (UltraVNC) over the private network, as with the thin clients. Rules, the same as
 // the thin client's gate (integrations/thinclient, thinclient-vnc-gate) unless said otherwise:
 //
-//   - who asks is what the private network says, never what the viewer says; only an administrator is heard;
+//   - who asks is what the private network says, never what the viewer says; only a person on the ERP's list is heard, and
+//     one who is taken off it loses a running view within a minute;
 //   - the person is asked each time, and the viewer gets no byte before Allow;
 //   - no answer in time, a request while another is open, or no window: refused and closed;
 //   - view-only: keys, clicks and clipboard from the viewer are read and thrown away; there is no code to use them;
@@ -19,7 +20,6 @@ import (
 	"errors"
 	"net"
 	"net/netip"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -31,9 +31,6 @@ import (
 // Port is the thin client's support port, so administrators have one way of working.
 const Port = 5900
 
-// AdminTag marks an administrators' device on the private network.
-const AdminTag = "tag:admin"
-
 // The thin client's defaults and limits (support.consent_timeout_seconds, support.max_session_minutes).
 const (
 	DefaultConsent, MinConsent, MaxConsent = 30 * time.Second, 10 * time.Second, 120 * time.Second
@@ -42,8 +39,9 @@ const (
 
 const (
 	whoisWait  = 5 * time.Second
-	maxCallers = 8   // connections being looked at at the same moment; more are closed unheard
-	maxName    = 120 // characters of the asker's name on the person's screen
+	listWait   = 8 * time.Second // for one answer from the ERP
+	maxCallers = 8               // connections being looked at at the same moment; more are closed unheard
+	maxName    = 120             // characters of the asker's name on the person's screen
 )
 
 // How a request or a session ended, for Entry.Answer.
@@ -57,6 +55,8 @@ var (
 	errLimit     = errors.New("time limit")
 	errIdle      = errors.New("viewer idle")
 	errProtocol  = errors.New("protocol error")
+	errTakenOff  = errors.New("taken off the list")
+	errNoList    = errors.New("list not reached")
 )
 
 // Message is one line to the app (CONTRACT.md, section 1): support_ask, support_started or support_ended. Every
@@ -80,13 +80,14 @@ type Entry struct {
 
 // Options are set once, in New.
 type Options struct {
-	AppPID uint32   // the app's process, whose window may be shown (the node's parent)
-	Admins []string // administrators' sign-in names, exactly as the control server gives them; may be empty
-	Title  string   // the title in the viewer's window
+	AppPID uint32 // the app's process, whose window may be shown (the node's parent)
+	Title  string // the title in the viewer's window
 
-	WhoIs  func(ctx context.Context, remoteAddr string) (*apitype.WhoIsResponse, error) // tsnet's LocalClient.WhoIs
-	Send   func(Message)                                                                // to the app; called in order
-	Record func(Entry)                                                                  // may be nil
+	WhoIs func(ctx context.Context, remoteAddr string) (*apitype.WhoIsResponse, error) // tsnet's LocalClient.WhoIs
+	// MayView asks whether the person with this sign-in name, as the control server gives it, may view. An error: no answer.
+	MayView func(ctx context.Context, login string) (bool, error)
+	Send    func(Message) // to the app; called in order
+	Record  func(Entry)   // may be nil
 
 	ConsentTimeout time.Duration // 0: the default; out of range: the default, as on the thin client
 	SessionLimit   time.Duration // the same
@@ -133,8 +134,8 @@ func New(o Options) (*Support, error) {
 }
 
 func newSupport(o Options, open func() (source, error)) (*Support, error) {
-	if o.WhoIs == nil || o.Send == nil {
-		return nil, errors.New("support: WhoIs and Send are needed")
+	if o.WhoIs == nil || o.MayView == nil || o.Send == nil {
+		return nil, errors.New("support: WhoIs, MayView and Send are needed")
 	}
 	o.ConsentTimeout = within(o.ConsentTimeout, DefaultConsent, MinConsent, MaxConsent)
 	o.SessionLimit = within(o.SessionLimit, DefaultSession, MinSession, MaxSession)
@@ -237,13 +238,21 @@ func (s *Support) handle(c net.Conn) {
 	defer leave()
 	defer c.Close()
 
-	e, admin := s.identify(c.RemoteAddr().String())
+	e, login := s.identify(c.RemoteAddr().String())
 	record := func(answer string) {
 		e.Time, e.Answer = time.Now(), answer
 		s.o.Record(e)
 	}
-	if !admin {
-		record("refused: not an administrator")
+	may, err := false, error(nil)
+	if login != "" {
+		may, err = s.mayView(s.ctx, login)
+	}
+	if err != nil {
+		record("refused: list not reached")
+		return
+	}
+	if !may {
+		record("refused: not on the list")
 		return
 	}
 	select {
@@ -273,9 +282,46 @@ func (s *Support) handle(c net.Conn) {
 		record(err.Error())
 		return
 	}
+	asked := time.Now() // again, because the person may have taken their time
+	if may, err := s.mayView(ctx, login); err != nil {
+		record(errNoList.Error())
+		return
+	} else if !may {
+		record(errTakenOff.Error())
+		return
+	}
 	record("accept")
+	go s.keepAsking(ctx, login, asked, end)
 	s.o.Send(Message{T: "support_started", ID: r.id, Name: name})
 	record("session over (" + s.session(ctx, c).Error() + ")")
+}
+
+func (s *Support) mayView(ctx context.Context, login string) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, listWait)
+	defer cancel()
+	return s.o.MayView(ctx, login)
+}
+
+// keepAsking ends the view when its person is taken off the list, or when the last yes is too old: whoever could keep the
+// PC from the list must not gain by it. yes is when the last yes was asked for.
+func (s *Support) keepAsking(ctx context.Context, login string, yes time.Time, end context.CancelCauseFunc) {
+	late := time.AfterFunc(time.Until(yes.Add(s.time.listAge)), func() { end(errNoList) })
+	defer late.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(s.time.listEvery):
+		}
+		asked := time.Now()
+		switch may, err := s.mayView(ctx, login); {
+		case err == nil && !may:
+			end(errTakenOff)
+			return
+		case err == nil:
+			late.Reset(time.Until(asked.Add(s.time.listAge)))
+		}
+	}
 }
 
 func (s *Support) setCurrent(r *request) {
@@ -328,9 +374,9 @@ func (s *Support) ask(ctx context.Context, c net.Conn, r *request) error {
 	return nil
 }
 
-// identify asks the private network who is at addr. A device with a tag is what its tag says, whoever made it; a
-// device without one is its user's.
-func (s *Support) identify(addr string) (Entry, bool) {
+// identify asks the private network who is at addr, and gives the person's sign-in name. "" for a device that names nobody:
+// one the network does not know, or one with a tag, which is what its tag says, whoever made it.
+func (s *Support) identify(addr string) (Entry, string) {
 	e := Entry{Address: addr}
 	if ap, err := netip.ParseAddrPort(addr); err == nil {
 		e.Address = ap.Addr().String()
@@ -340,7 +386,7 @@ func (s *Support) identify(addr string) (Entry, bool) {
 	defer cancel()
 	w, err := s.o.WhoIs(ctx, addr)
 	if err != nil || w == nil || w.Node == nil {
-		return e, false
+		return e, ""
 	}
 	if n := w.Node.ComputedName; n != "" {
 		e.Node = clean(n)
@@ -348,13 +394,13 @@ func (s *Support) identify(addr string) (Entry, bool) {
 		e.Node = clean(n)
 	}
 	if len(w.Node.Tags) > 0 {
-		return e, slices.Contains(w.Node.Tags, AdminTag)
+		return e, ""
 	}
 	if w.UserProfile == nil || w.UserProfile.LoginName == "" {
-		return e, false
+		return e, ""
 	}
 	e.User = clean(w.UserProfile.LoginName)
-	return e, slices.Contains(s.o.Admins, w.UserProfile.LoginName)
+	return e, w.UserProfile.LoginName
 }
 
 // label is the name the person sees, in the thin client's form: the device, and its user when it has one.

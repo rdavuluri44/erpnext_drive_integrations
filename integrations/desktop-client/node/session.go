@@ -55,7 +55,7 @@ type outbox struct {
 	store  *sealed
 	device string
 	origin string // the Desk's address, https://name
-	post   func(url string, body []byte) (status int, answer []byte, err error)
+	post   poster
 	now    func() time.Time
 
 	mu       sync.Mutex
@@ -72,7 +72,7 @@ type outbox struct {
 
 const outboxKey, certKey, keyKey = "outbox", "certificate", "key"
 
-func openOutbox(store *sealed, device, origin string, post func(string, []byte) (int, []byte, error)) *outbox {
+func openOutbox(store *sealed, device, origin string, post poster) *outbox {
 	o := &outbox{store: store, device: device, origin: origin, post: post, now: time.Now, nextID: randomHex(16), soon: make(chan struct{}, 1)}
 	if raw, err := store.ReadState(outboxKey); err == nil {
 		json.Unmarshal(raw, o)
@@ -270,8 +270,11 @@ func (o *outbox) deliver(r report) outcome {
 	return later
 }
 
+// poster sends a call's fields as JSON.
+type poster func(url string, body []byte) (status int, answer []byte, err error)
+
 // erpPoster sends to the ERP over the private network only: a name goes to the address the app gave with it.
-func erpPoster(hosts map[string]string, dial dialFunc) func(string, []byte) (int, []byte, error) {
+func erpPoster(hosts map[string]string, dial dialFunc) poster {
 	client := &http.Client{Timeout: erpWait, CheckRedirect: noRedirect, Transport: &http.Transport{IdleConnTimeout: idleWait,
 		DialContext: func(ctx context.Context, _, address string) (net.Conn, error) {
 			to, ok := hosts[strings.ToLower(address)]

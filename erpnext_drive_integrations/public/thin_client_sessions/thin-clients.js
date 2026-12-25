@@ -95,7 +95,7 @@
     function line(entry) {
       const tr = document.createElement('tr');
       if (entry.desk) tr.className = 'tl-desk';
-      withKind(cell(tr, entry.name, 'pn-mono'), entry.kind);
+      withKind(withKind(cell(tr, entry.name, 'pn-mono'), entry.kind), entry.key);
       cell(tr, statusText(entry), entry.status === 'online' ? 'pn-on' : entry.status === 'offline' ? 'pn-off' : '');
       if (entry.status !== 'waiting') { for (let i = 0; i < 6; i++) cell(tr, ''); return tr; }
       withKind(cell(tr, entry.code, 'pn-mono'), entry.device);

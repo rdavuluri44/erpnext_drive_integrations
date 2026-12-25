@@ -3,7 +3,9 @@ path the ERP calls decides which, never what the device says of itself. The real
 (the thin clients' own tests, whose fakes are used here, stay as they are). Written with AI assistance (Claude)."""
 import datetime
 import json
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from tests import test_headscale_expiry as expiry
@@ -11,6 +13,7 @@ from tests import test_thinclient_approval as thin
 
 svc = thin.svc
 NAME = 'wc-0a1b2c3d'
+WINDOWS_KEY, CHIP_KEY = 'ab' * 32, 'p256:04' + 'cd' * 64
 NODE = {'id': '31', 'machineKey': thin.FULL_MKEY, 'name': NAME, 'givenName': NAME, 'tags': []}
 
 
@@ -20,9 +23,15 @@ class DesktopApproval(unittest.TestCase):
         mock.patch.object(svc, 'log').start()
         self.addCleanup(mock.patch.stopall)
 
-    def approve(self, hs, name=NAME, kind=None, counter=None):
+    def approve(self, hs, name=NAME, kind=None, counter=None, keep=None):
         return svc.approve(self.config, hs, counter or thin.Counter(), thin.CODE, thin.MKEY, name, thin.NOW,
-                           kind=kind or svc.DESKTOP_CLIENT)
+                           kind=kind or svc.DESKTOP_CLIENT, keep=keep)
+
+    def test_its_key_is_kept_before_it_gets_its_tag_and_never_for_a_refused_one(self):
+        hs, kept = thin.FakeHeadscale(node=NODE), []
+        self.approve(hs, keep=lambda node_id: kept.append((node_id, any(c[1].endswith('/tags') for c in hs.calls))))
+        self.assertEqual(kept, [('31', False)])
+        self.refused(thin.FakeHeadscale(node=dict(NODE, name='wc-ffffffff')), keep=lambda node_id: self.fail('kept'))
 
     def refused(self, *args, **kwargs):
         with self.assertRaises(svc.Refused) as refused:
@@ -81,13 +90,13 @@ class Renewal(unittest.TestCase):
         mock.patch.object(svc, 'log').start()
         self.addCleanup(mock.patch.stopall)
 
-    def renew(self, change=None, others=(), counter=None, node_id='31', key=thin.MKEY, name=NAME):
+    def renew(self, change=None, others=(), counter=None, node_id='31', key=thin.MKEY, name=NAME, **more):
         node = dict(NODE, tags=['tag:desktopclient'], expiry=at(days=3))
         node.update(change or {})
         self.hs = mock.Mock()
         self.hs.call.side_effect = lambda method, path, body=None, query=None: \
             {'nodes': [node, *others]} if (method, path) == ('GET', 'node') else {}
-        return svc.renew_desktop_client(self.config, self.hs, counter or thin.Counter(), node_id, key, name, thin.NOW)
+        return svc.renew_desktop_client(self.config, self.hs, counter or thin.Counter(), node_id, key, name, thin.NOW, **more)
 
     def changes(self):
         return [c for c in self.hs.call.call_args_list if c.args[0] != 'GET']
@@ -129,12 +138,57 @@ class Renewal(unittest.TestCase):
             self.assertEqual(self.refused({'expiry': ends}), (409, 'renewed_recently'))
         self.assertTrue(self.renew({'expiry': at(days=9, hours=3)})['ok'])
 
+    def test_a_key_is_never_swapped(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'keys.json'
+            keys = svc.desktopclient_approval.Keys(str(path))
+            for mine, others in ((WINDOWS_KEY, (CHIP_KEY, 'ac' * 32, '')), (CHIP_KEY, (WINDOWS_KEY, 'p256:04' + 'ce' * 64, '')),
+                                 ('', (WINDOWS_KEY, CHIP_KEY))):
+                keys.keep('31', mine)
+                self.assertTrue(self.renew(renew_key=mine, keys=keys)['ok'])
+                for other in others:
+                    self.assertEqual(self.refused(renew_key=other, keys=keys), (409, 'key_changed'), (mine, other))
+            # one approved before keys were recorded: its first renewal's key stays; nodes that are gone are forgotten
+            path.write_text(json.dumps({'99': {'kind': 'tpm', 'sha256': 'x'}}), encoding='utf-8')
+            self.assertTrue(self.renew(keys=keys)['ok'])                                  # an ERP that names none yet
+            self.assertTrue(self.renew(renew_key=WINDOWS_KEY, keys=keys)['ok'])
+            self.assertEqual(self.refused(renew_key=CHIP_KEY, keys=keys), (409, 'key_changed'))
+            text = path.read_text(encoding='utf-8')
+            self.assertEqual({k: v['kind'] for k, v in json.loads(text).items()}, {'31': 'windows'})
+            self.assertNotIn(WINDOWS_KEY, text)
+
     def test_its_own_daily_limit(self):
         self.assertEqual(self.refused(counter=thin.Counter(2)), (429, 'daily_limit'))
 
 
 class OverHttp(unittest.TestCase):
     """The path decides the kind."""
+
+    def test_the_key_goes_with_the_approval_and_a_damaged_file_stops_windows_clients_only(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'keys.json'
+            keys, made = svc.desktopclient_approval.Keys(str(path)), svc.handler
+            with mock.patch.object(svc, 'handler', lambda *args: made(*args, keys=keys)):
+                self.start('127.0.0.1')
+            self.hs.node = NODE
+            body = {'code': thin.CODE, 'machine_key': thin.MKEY, 'name': NAME}
+            to, again = '/approve-desktopclient', {'node_id': '31', 'machine_key': thin.MKEY, 'name': NAME}
+            for bad in ('', 'AB' * 32, 'ab' * 31, 'p256:' + 'cd' * 64, 'p256:03' + 'cd' * 64, CHIP_KEY + '\n', 7, None):
+                self.assertEqual(self.post(dict(body, renew_key=bad), path=to)[1]['code'], 'bad_request', bad)
+                self.assertEqual(self.post(dict(again, renew_key=bad), path='/renew-desktopclient')[1]['code'], 'bad_request', bad)
+            self.assertEqual((self.hs.calls, path.exists()), ([], False))
+            self.assertEqual(self.post(dict(body, renew_key=CHIP_KEY))[1]['code'], 'bad_request')      # a thin client has none
+            self.assertEqual(self.post(dict(body, renew_key=CHIP_KEY), path=to)[0], 200)
+            self.assertEqual((keys.same('31', CHIP_KEY), keys.same('31', WINDOWS_KEY), keys.same('32', CHIP_KEY)), (True, False, None))
+            self.assertEqual(self.post(body, path=to)[0], 200)
+            self.assertEqual(json.loads(path.read_text(encoding='utf-8'))['31']['kind'], 'none')
+            path.write_text('{"31": 1}', encoding='utf-8')
+            self.hs.calls.clear()
+            self.assertEqual(self.post(body, path=to), (503, {'ok': False, 'code': 'keys_unreadable'}))
+            self.assertEqual(self.post(again, path='/renew-desktopclient')[1]['code'], 'keys_unreadable')
+            self.assertEqual(self.hs.calls, [])
+            self.assertEqual(self.post({'machine_key': thin.MKEY, 'name': NAME}, path='/renew')[1]['code'], 'not_a_thin_client')
+
     start, post = thin.ServiceOverHttp.start, thin.ServiceOverHttp.post
 
     def test_the_path_decides(self):

@@ -2,13 +2,18 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"example.com/erp/wc-node/support"
 )
@@ -25,7 +30,7 @@ type supporter interface {
 // startSupport is the one place where support viewing plugs in. It listens on the private network only, and shows the
 // window of the process that started this one, the app. An error means no support viewing in this run, never a failed
 // start.
-func startSupport(n *node, in config, send func(message any)) (supporter, error) {
+func startSupport(n *node, in config, may func(context.Context, string) (bool, error), send func(message any)) (supporter, error) {
 	lc, err := n.srv.LocalClient()
 	if err != nil {
 		return nil, err
@@ -36,7 +41,7 @@ func startSupport(n *node, in config, send func(message any)) (supporter, error)
 	}
 	log := &supportRecord{path: filepath.Join(in.StateDir, supportRecordFile)}
 	s, err := support.New(support.Options{
-		AppPID: uint32(os.Getppid()), Admins: in.SupportAdmins, Title: title, WhoIs: lc.WhoIs,
+		AppPID: uint32(os.Getppid()), MayView: may, Title: title, WhoIs: lc.WhoIs,
 		Send:           func(m support.Message) { send(m) },
 		Record:         log.add,
 		ConsentTimeout: time.Duration(in.SupportConsentSeconds) * time.Second,
@@ -52,6 +57,64 @@ func startSupport(n *node, in config, send func(message any)) (supporter, error)
 	}
 	go s.Serve(ln)
 	return s, nil
+}
+
+// Who may view is the ERP's list of persons (CONTRACT.md, section 13), asked for one person at a time, over the private
+// network. The question is signed with the approval's key, so only an approved PC learns who is on the list.
+const mayViewMethod = "/api/method/erpnext_drive_integrations.private_network.support_viewers.may_view"
+
+const viewerMax = 140 // characters of a sign-in name
+
+var errNoList = errors.New("the list was not reached")
+
+// mayView asks the ERP. An error means that it gave no usable answer.
+func mayView(r *renewal, post poster) func(context.Context, string) (bool, error) {
+	return func(ctx context.Context, viewer string) (bool, error) {
+		if utf8.RuneCountInString(viewer) > viewerMax || !utf8.ValidString(viewer) || strings.ContainsFunc(viewer, unicode.IsControl) {
+			return false, nil // a line feed would make another text of the signed one
+		}
+		machine, name := r.node(), hostname()
+		signature, err := r.signed("wc-support-v1", r.origin, machine, name, viewer)
+		if machine == "" || err != nil {
+			return false, errNoList
+		}
+		body, err := json.Marshal(map[string]string{"machine_key": machine, "name": name, "viewer": viewer, "signature": signature})
+		if err != nil {
+			return false, errNoList
+		}
+		type reply struct {
+			status int
+			raw    []byte
+			err    error
+		}
+		c := make(chan reply, 1)
+		go func() {
+			status, raw, err := post(r.origin+mayViewMethod, body)
+			c <- reply{status, raw, err}
+		}()
+		select {
+		case <-ctx.Done():
+			return false, errNoList
+		case a := <-c:
+			var said struct {
+				Message struct {
+					OK      bool   `json:"ok"`
+					Allowed *bool  `json:"allowed"`
+					Code    string `json:"code"`
+				} `json:"message"`
+			}
+			if a.err != nil || a.status != 200 || json.Unmarshal(a.raw, &said) != nil {
+				return false, errNoList
+			}
+			if said.Message.OK && said.Message.Allowed != nil {
+				return *said.Message.Allowed, nil
+			}
+			if said.Message.Code == "not_known" { // this PC's approval was ended
+				return false, nil
+			}
+			return false, errNoList
+		}
+	}
 }
 
 // The support record: who asked, when, the answer. The one file that names a person in clear (../CONTRACT.md, section 6).

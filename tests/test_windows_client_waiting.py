@@ -59,6 +59,33 @@ class Rules(unittest.TestCase):
             rules.Service(CONFIG, opener).approve(thin.entry(name=name))
             self.assertEqual(asked, [(CONFIG['url'] + path, {'code': thin.CODE, 'machine_key': thin.MKEY, 'name': name})])
 
+    def test_a_thin_client_brings_an_ed25519_key_only(self):
+        chip = 'p256:04' + 'ab' * 64
+        self.assertEqual(rules.announced(thin.CODE, thin.MKEY, NAME, renew_key=chip)['renew_key'], chip)
+        for name in ('thinclient-a1b2c3', 'thinclient-a1b2c3-d2'):
+            self.assertEqual(rules.announced(thin.CODE, thin.MKEY, name, renew_key='ab' * 32)['renew_key'], 'ab' * 32)
+            with self.assertRaises(rules.RuleError):
+                rules.announced(thin.CODE, thin.MKEY, name, renew_key=chip)
+
+    def test_its_key_goes_to_the_service_and_only_its_kind_to_the_page(self):
+        service = thin.svc.desktopclient_approval
+        self.assertEqual(rules.RENEW_KEY.pattern, service.RENEW_KEY.pattern)
+        self.assertIn('key_changed', rules.SERVICE_REFUSALS)
+        for key, kind in (('ab' * 32, 'Key in Windows'), ('p256:04' + 'cd' * 64, 'Key in the security chip'), (None, '')):
+            asked, entry = [], dict(thin.entry(name=NAME), renew_key=key)
+            self.assertEqual(rules.announced(thin.CODE, thin.MKEY, NAME, renew_key=key).get('renew_key'), key)
+
+            def opener(request, timeout=None):
+                asked.append(json.loads(request.data).get('renew_key'))
+                return io.BytesIO(b'{"ok": true, "node_id": "23", "until": "2027-01-12"}')
+            rules.Service(CONFIG, opener).approve(entry)
+            self.assertEqual(asked, [key])
+            shown = rules.row(entry, entry['first_seen'], 10)
+            self.assertEqual(shown['key'], kind)
+            self.assertNotIn(key or thin.MKEY, json.dumps(shown))
+        rows = rules.thin_client_rows([], [{'id': i, 'name': i, 'tags': ['tag:desktopclient']} for i in ('31', '32')], {'31': 'k'})
+        self.assertEqual([r['key'] for r in rows], ['k', ''])
+
     def test_the_services_refusal_is_named(self):
         def opener(request, timeout=None):
             raise urllib.error.HTTPError(request.full_url, 409, 'x', {}, io.BytesIO(b'{"code": "not_a_desktop_client"}'))
@@ -233,7 +260,7 @@ class Screens(unittest.TestCase):
     def test_the_kind_beside_the_name_and_the_pcs_name_beside_the_code(self):
         for path in ('thin_client_sessions/thin-clients.js', 'private_network/waiting.js'):
             text = (ROOT / 'erpnext_drive_integrations/public' / path).read_text(encoding='utf-8')
-            self.assertIn("withKind(cell(tr, entry.name, 'pn-mono'), entry.kind);", text)
+            self.assertIn("withKind(withKind(cell(tr, entry.name, 'pn-mono'), entry.kind), entry.key);", text)
             self.assertIn("withKind(cell(tr, entry.code, 'pn-mono'), entry.device);", text)
             start = text.index('const withKind')
             code = text[start:text.index('\n  };\n', start) + 6]

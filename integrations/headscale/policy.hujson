@@ -79,7 +79,8 @@
     {"action": "accept", "src": ["tag:thinclient"], "proto": "tcp", "dst": ["tag:desktopclient:53317"]},
     // Support viewing (P198): only the administrators' devices reach a Windows client's viewing port (5900, as the thin
     // clients' tailnet.vnc_port), and the person allows it each time. They reach every node already (the first two
-    // rules); this line keeps the port theirs if those rules are ever narrowed.
+    // rules); this line keeps the port theirs if those rules are ever narrowed. The Windows client itself then hears only
+    // persons on the ERP's list, so a viewer signs in as a person (group:admins): a tagged device is refused there.
     {"action": "accept", "src": ["tag:admin"], "proto": "tcp", "dst": ["tag:desktopclient:5900"]}
   ]
 }

@@ -21,6 +21,7 @@
     "approved_on",
     "renewed_on",
     "asked_on",
+    "key_kind",
     "renew_key",
     "update_version",
     "update_checked_on",
@@ -106,13 +107,21 @@
       "hidden": 1
     },
     {
+      "fieldname": "key_kind",
+      "fieldtype": "Data",
+      "label": "Key",
+      "read_only": 1,
+      "in_list_view": 1,
+      "length": 40
+    },
+    {
       "fieldname": "renew_key",
       "fieldtype": "Data",
       "label": "Signing key",
       "read_only": 1,
       "reqd": 1,
       "hidden": 1,
-      "length": 64
+      "length": 140
     },
     {
       "fieldname": "update_version",
