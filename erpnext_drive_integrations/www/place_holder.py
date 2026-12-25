@@ -110,6 +110,13 @@ def get_context(context):
             frappe.log_error(title='The Desk could not tell whether this person has a mailbox')
             boxes = None
         context.portal_apps = no_mailbox.apply(context.portal_apps, boxes)
+    # P198, third build: the administrators' own commands for the command box (page "Commands"), only those of this
+    # person's roles and applications. Without them the Desk still opens (before migrate, or when they cannot be read).
+    from erpnext_drive_integrations.portal import commands as desk_commands
+    try:
+        context.desk_commands = desk_commands.for_desk(context.portal_apps)
+    except Exception:  # noqa: BLE001
+        context.desk_commands = []
     # P219: the Web app on thin clients. The page shows its button only in a browser the thin client marked; who may
     # use it is set in Desk App Access (application Web), and its settings come with it.
     from erpnext_drive_integrations.portal import web_app
