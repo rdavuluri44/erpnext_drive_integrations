@@ -39,7 +39,7 @@
     const h = Math.max(1, Math.ceil(row.getBoundingClientRect().height * (window.devicePixelRatio || 1)));
     const open = st.open && siteOf(st.open.site) ? `${st.open.site}:${st.open.seq}` : '-';
     const desk = st.desk && st.desk.path ? `${st.desk.seq}:${b64url(st.desk.path)}` : '-';
-    const sw = Number.isInteger(st.sw) && st.sw > 0 ? String(st.sw) : '-';   // Ctrl+Tab asked for the Desk (20 Dec 2026)
+    const sw = Number.isInteger(st.sw) && st.sw > 0 ? String(st.sw) : '-';   // Ctrl+` asked for the Desk (20 Dec 2026)
     const text = `tcweb-tabs ${st.active || '-'} ${h} ${open} ${desk} ${sw}`;
     if (document.title !== text) document.title = text;
   }

@@ -1,4 +1,4 @@
-# The session lock (owner, 21 December 2026): Win+L and the lock after lock.idle_minutes without input, unlocked only by
+# The session lock (owner, 21 December 2026): "Lock" in the menu and the lock after lock.idle_minutes without input, unlocked only by
 # the signed-in person's passkey; the session's end after web.idle_minutes without input. Listens on
 # /run/thinclient/lock.sock for the kiosk user and root only. If it ends while the screen is locked, it ends the session
 # when it starts again (never an unlock).

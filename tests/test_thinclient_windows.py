@@ -225,21 +225,24 @@ class Policy(unittest.TestCase):
         self.assertEqual(tcsettings.desk_host(none), '')
         self.assertNotIn('', tcsettings.web_policy(none)['URLBlocklist'])
 
-    def test_ctrl_page_up_and_down_are_the_web_browsers_tab_keys(self):
-        # owner, 20 December 2026: Ctrl+PageUp / Ctrl+PageDown (P276's Alt keys replaced), read by keys.js
+    def test_ctrl_tab_is_the_web_browsers_tab_key(self):
+        # owner, 20 December 2026: Ctrl+PageUp / Ctrl+PageDown (P276's Alt keys replaced), read by keys.js; replaced on
+        # 25 December 2026 (P198, the agreed list): Ctrl+Tab / Ctrl+Shift+Tab, PageUp / PageDown left to the pages
         ext = RFS / 'usr/share/thinclient/web-extension'
         manifest = json.loads((ext / 'manifest.json').read_text(encoding='utf-8'))
         self.assertNotIn('commands', manifest)
         keys = (ext / 'keys.js').read_text(encoding='utf-8')
-        self.assertIn("e.key !== 'PageUp' && e.key !== 'PageDown'", keys)
+        self.assertIn("e.key !== 'Tab'", keys)
         self.assertIn('!e.ctrlKey', keys)
+        self.assertNotIn("'PageUp'", keys)
 
     def test_sway_still_has_no_key_binding(self):
-        # Since the session lock (22 December 2026) Win+L is the one binding, and the lock's mode holds Win+L and the
-        # window-closing keys doing nothing (tests/test_thinclient_lock.py); the Web browser's tab keys are never sway's.
+        # Since 25 December 2026 (P198) the only bindings do nothing: Alt+F4 and Ctrl+N (Win+L's lock binding of
+        # 22 December 2026 is gone), and the lock's mode holds Win+L and the window-closing keys doing nothing
+        # (tests/test_thinclient_lock.py); the Web browser's tab keys are never sway's.
         config = (RFS / 'usr/share/thinclient/sway/config').read_text(encoding='utf-8')
         self.assertEqual(re.findall(r'(?m)^\s*bind(?:sym|code).*$', config),
-                         ['bindsym --to-code Mod4+l exec /usr/local/sbin/thinclient-lock now'] +
+                         ['bindsym --to-code Mod1+F4 nop', 'bindsym --to-code Ctrl+n nop'] +
                          ['  bindsym --to-code ' + key + ' nop' for key in
                           ('Mod4+l', 'Ctrl+w', 'Ctrl+Shift+w', 'Ctrl+F4', 'Ctrl+q', 'Ctrl+Shift+q', 'Mod1+F4')])
 

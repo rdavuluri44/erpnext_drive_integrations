@@ -89,7 +89,7 @@ if [ ! -s "$root/usr/share/thinclient/personal/blocklist/adult.txt" ]; then
 fi
 in_root systemctl enable thinclient-profile-ctl.service
 
-echo "== the session lock: Win+L, the lock after the idle time, unlocked by the person's passkey"
+echo "== the session lock: Lock in the menu, the lock after the idle time, unlocked by the person's passkey"
 chmod 755 "$root/usr/local/sbin/thinclient-lock"
 in_root systemctl enable thinclient-lock.service
 

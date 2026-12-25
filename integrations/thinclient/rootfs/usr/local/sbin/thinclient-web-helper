@@ -15,7 +15,7 @@ A request is answered only when all of these hold:
   own extension gives it to the Desk's page as window.thinclientWebToken).
 
     GET  /web/status                  {available, open, shown, sites: [{id, name, url, icon}], unsaved: [{id, name, size}],
-                                      ending, switched}; switched (20 December 2026): how many times Ctrl+Tab in the
+                                      ending, switched}; switched (20 December 2026): how many times Ctrl+` in the
                                       Web window sent the person to the Desk since the thin client started (it only
                                       goes up)
     POST /web/show                    {"site": id, "top": px}, both optional: start the Web window or show it under

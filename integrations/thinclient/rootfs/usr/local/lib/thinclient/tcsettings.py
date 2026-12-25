@@ -168,8 +168,9 @@ DEFAULTS = {
     },
     # The session lock (owner, 21 December 2026: "we didn't build a session lock. we need it and unlocking by the passkey
     # again"; "setup win+L for locking / also, make 15min as autolock interval / this is not changing our already setup
-    # screen off time and switch off timers"). Win+L locks at once; the screen locks by itself after idle_minutes without
-    # input while someone is signed in, and only that person's passkey unlocks it (thinclient-lock, tclock.py). Read by
+    # screen off time and switch off timers"). "Lock" in the person's menu locks at once (Win+L until 25 December 2026);
+    # the screen locks by itself after idle_minutes without input while someone is signed in, and only that person's
+    # passkey unlocks it (thinclient-lock, tclock.py). Read by
     # thinclient-lock at every round: nothing restarts. Left out of the signed file at its defaults, so images built
     # before it still take the file.
     'lock': {
