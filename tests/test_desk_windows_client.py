@@ -6,6 +6,9 @@ platforms"). The Desk knows it only by `window.desktopClient` (integrations/desk
 | Left out | calculator, clock, calendar, volume, the Web app, the "Thin client v1.N" line; no call to a thin client's helper |
 | LocalSend | the thin client's screens over `helper()`; received: "The file is in your downloads." |
 | Put away | the counts go on once a minute; `notify(kind, count)`, never a name or an amount; `open` shows the place |
+| Who sends or receives | the green tick and the full name only when the ERP says so for that address; else "unverified" |
+| An offer, or the end of the sign-in, while put away | `notify('file', n)`, `notify('signin', 1)` |
+| The approval | the helper signs the ERP's challenge; nothing shows |
 | Unsaved work, sign-out | `unsaved(names)` when it changes; `signedOut()` on every way out |
 | Without a connection | `keepOffline(inbox, tasks)`: the lines the server allows, without pay and amounts |
 | Update | "An update is ready. Restart to finish it.", "Restart now", "Later" |
@@ -185,9 +188,16 @@ console.log(JSON.stringify({said:SAID,gone:GONE,asked:ASKED.length,ended:!!windo
     def test_a_session_ended_elsewhere_is_told_also_while_put_away(self):
         for hidden in (False, True):
             out = self.session(hidden=hidden)
-            self.assertEqual(out['said'], [['signedOut']])
+            self.assertEqual(out['said'], [['signedOut']] + ([['notify', 'signin', 1]] if hidden else []))
             self.assertEqual(out['gone'], ['/signed-out'])
             self.assertTrue(out['ended'])
+
+    def test_the_end_is_said_once_and_only_for_an_end_from_elsewhere(self):
+        said = self.session(hidden=True, ticks=30)['said']
+        self.assertEqual(said, [['signedOut'], ['notify', 'signin', 1]])
+        self.assertEqual(self.session(hidden=True, cookie='cloud_logout_pending=1')['said'], [['signedOut']], 'their own sign-out')
+        self.assertEqual(self.session(hidden=True, client=False, ticks=3)['said'], [])
+        self.assertIn("if (kind === 'signin') check();", SESSION)
 
     def test_while_put_away_it_asks_once_a_minute(self):
         self.assertEqual(self.session(hidden=True, answers=(200,), ticks=13)['asked'], 2)
@@ -269,6 +279,7 @@ class InABrowser(unittest.TestCase):
         page = context.new_page()
         self.asked, self.out, self.errors = [], [], []
         self.status = {'available': True, 'signed_in': True, 'full_name': 'Asha Rao', 'incoming': [], 'received': []}
+        self.made, self.names, self.held, self.erp_down, self.peers = 0, {}, None, False, []
         page.expose_function('OUT', lambda: self.out.append(1))
         page.on('pageerror', lambda e: self.errors.append(str(e)))
         page.clock.install()
@@ -280,6 +291,23 @@ class InABrowser(unittest.TestCase):
                                               headers={'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*'})
             if url.endswith('/session/status'):
                 return send({'device': 'PC-12', 'next_id': 'a' * 32, 'current': None})
+            if '.peer_statement' in url:
+                self.made += 1
+                return send({'message': {'ok': True, 'statement': 'S%042d' % self.made, 'expires_in': 600}})
+            if '.check_statement' in url:
+                body = json.loads(route.request.post_data)
+                if self.held is not None:
+                    return self.held.append((route, send))
+                if self.erp_down:
+                    return route.abort()
+                name = self.names.get((body['statement'], body['address']))
+                return send({'message': {'ok': True, 'full_name': name} if name else {'ok': False}})
+            if 'client_renewal' in url:
+                return send({'message': {'ok': True, 'challenge': 'c' * 64} if url.endswith('.challenge') else {'ok': True}})
+            if url.endswith('/renewal/proof'):
+                return send({'name': 'wc-0a1b2c3d', 'machine_key': 'ab' * 16, 'signature': 'ef' * 64})
+            if url.endswith('/localsend/peers'):
+                return send({'peers': self.peers})
             if 'windows_ticket' in url:
                 return send({'message': {'ok': True, 'ticket': 'v1.x.y'}})
             if '//127.0.0.1' in url:
@@ -376,7 +404,7 @@ class InABrowser(unittest.TestCase):
         self.status['incoming'], self.status['received'] = [], [{'id': 'f1', 'name': 'plan.pdf'}]
         self.run_on(page, 5000)
         self.assertEqual(page.locator('#ph-saved').inner_text(), 'The file is in your downloads.')
-        self.assertTrue(all(re.match('http://127.0.0.1:5123/(localsend|session)/', a[1]) for a in self.local()))
+        self.assertTrue(all(re.match('http://127.0.0.1:5123/(localsend|session|renewal)/', a[1]) for a in self.local()))
         begun = [json.loads(a[3]) for a in self.local() if a[1].endswith('/session/begin') and a[0] == 'POST']
         self.assertEqual(begun, [{'session_id': 'a' * 32, 'ticket': 'v1.x.y', 'profile': 'work', 'user': 'asha@example.net'}])
         tickets = lambda: [json.loads(a[3]) for a in self.asked if 'windows_ticket' in a[1]]
@@ -396,6 +424,119 @@ class InABrowser(unittest.TestCase):
         self.asked.clear()
         self.run_on(page, 5000)
         self.assertEqual(self.local(), [])
+
+    HELPER = "HELPER={base:'http://127.0.0.1:5123',token:'tok'};ON.helper()"
+    THEIRS = 'T' * 43
+
+    def offer(self, **over):
+        return dict({'id': 'o1', 'from': {'alias': 'ravi', 'address': '100.64.0.9'}, 'verified': False, 'statement': self.THEIRS,
+                     'files': [{'name': 'plan.pdf', 'size': 2048}]}, **over)
+
+    def question(self, page):
+        return (' '.join(page.locator('#ph-ls-ask-text').inner_text().split()),
+                page.locator('#ph-ls-ask-text .ph-ls-mark').get_attribute('aria-label'))
+
+    def test_the_question_never_waits_for_the_erps_answer(self):
+        page = self.desk()
+        self.status['incoming'], self.held = [self.offer()], []
+        self.names[(self.THEIRS, '100.64.0.9')] = 'Ravi Kumar'
+        page.evaluate(self.HELPER)
+        self.run_on(page, 3000)
+        self.assertEqual(self.question(page), ('LS_ravi wants to send you plan.pdf (2 KB).', 'unverified'))
+        self.assertEqual(len(self.held), 1, 'asked once, not at every reading')
+        (route, send), self.held = self.held[0], None
+        self.assertEqual(json.loads(route.request.post_data), {'statement': self.THEIRS, 'address': '100.64.0.9'})
+        send({'message': {'ok': True, 'full_name': 'Ravi Kumar'}})
+        self.run_on(page, 1000)
+        self.assertEqual(self.question(page), ('Ravi Kumar wants to send you plan.pdf (2 KB).', 'verified'))
+        self.erp_down = True
+        self.run_on(page, 125000)
+        self.assertEqual(self.question(page)[1], 'unverified', 'asked again after 2 minutes; an error takes the tick back')
+        self.assertEqual(self.errors, [])
+
+    def test_no_tick_without_the_erps_yes(self):
+        page = self.desk()
+        page.evaluate(self.HELPER)
+        for over in ({}, {'statement': ''}, {'statement': None}, {'statement': 'x y' * 9}, {'full_name': 'Ravi Kumar'},
+                     {'from': {'alias': 'ravi'}}, {'from': {'alias': 'ravi', 'address': '100.64.0.10'}}):
+            self.names = {(self.THEIRS, '100.64.0.9'): 'Ravi Kumar'} if 'from' in over else {}
+            self.status['incoming'] = [self.offer(id='o%d' % len(json.dumps(over)), **over)]
+            self.run_on(page, 3000)
+            self.assertEqual(self.question(page), ('LS_ravi wants to send you plan.pdf (2 KB).', 'unverified'), over)
+
+    def test_the_send_list(self):
+        page = self.desk()
+        a, b, c = '100.64.0.9', '100.64.0.10', '100.64.0.11'
+        self.peers = [{'to': 'f1@' + a, 'alias': 'ravi', 'address': a, 'statement': 'A' * 43, 'verified': False},
+                      {'to': 'f2@' + b, 'alias': 'asha', 'address': b, 'statement': 'B' * 43, 'verified': False},
+                      {'to': 'f3@' + c, 'alias': 'liar', 'address': a, 'statement': 'A' * 43, 'verified': False},
+                      {'to': 'f4@100.64.0.12', 'alias': 'tc', 'address': '100.64.0.12', 'verified': True, 'full_name': 'Meena S'}]
+        self.names = {('A' * 43, a): 'Ravi Kumar'}
+        page.evaluate(self.HELPER)
+        self.run_on(page, 3000)
+        page.evaluate("ON.open('mail')")
+        drive = next(f for f in page.frames if 'drive.example' in f.url) if any('drive.example' in f.url for f in page.frames) else None
+        if drive is None:
+            page.evaluate("location.hash='#drive'")
+            page.locator('[data-app-id="drive"]').click()
+            self.run_on(page, 2000)
+            drive = next(f for f in page.frames if 'drive.example' in f.url)
+        drive.evaluate("parent.postMessage({source:'cloud-session',type:'ls-send',file:{id:'x',name:'plan.pdf',size:5}},'https://erp.example.com')")
+        self.run_on(page, 4000)
+        rows = [(r.inner_text().strip(), r.locator('.ph-ls-mark').get_attribute('aria-label'))
+                for r in page.locator('#ph-ls-list .ph-row').all()]
+        self.assertEqual(sorted(rows), [('LS_asha', 'unverified'), ('LS_liar', 'unverified'), ('Meena S', 'verified'),
+                                        ('Ravi Kumar', 'verified')])
+        self.assertEqual(sum('.check_statement' in x[1] for x in self.asked), 2, 'one question for each, not at every reading')
+
+    def test_our_statement_goes_to_the_helper_every_five_minutes(self):
+        page = self.desk()
+        self.status.update(address='', full_name='')
+        page.evaluate(self.HELPER)
+        self.run_on(page, 3000)
+        self.assertEqual(self.made, 0, 'no address yet')
+        self.status.update(address='100.64.0.7', full_name='Asha Rao')
+        self.run_on(page, 3000)
+        handed = lambda: [json.loads(x[3])['statement'] for x in self.local() if x[1].endswith('/localsend/statement') and x[0] == 'POST']
+        self.assertEqual(handed(), ['S%042d' % 1])
+        self.assertEqual([json.loads(x[3]) for x in self.asked if '.peer_statement' in x[1]], [{'address': '100.64.0.7'}])
+        page.evaluate('AWAY=true')
+        self.run_on(page, 290000)
+        self.assertEqual(len(handed()), 1)
+        self.run_on(page, 15000)
+        self.assertEqual(len(handed()), 2, 'also while put away')
+
+    def test_an_offer_while_put_away(self):
+        page = self.desk()
+        page.evaluate(self.HELPER)
+        self.run_on(page, 3000)
+        page.evaluate('AWAY=true;SAID.length=0')
+        files = lambda: [n for k, n in self.said(page, 'notify') if k == 'file']
+        self.status['incoming'] = [self.offer()]
+        self.run_on(page, 7000)
+        self.assertEqual(files(), [1], 'told once')
+        self.status['incoming'] = [self.offer(id='o2')]
+        self.run_on(page, 3000)
+        self.assertEqual(files(), [1, 0, 1], 'another one in its place is new')
+        page.evaluate("AWAY=false;ON.open('file')")
+        self.run_on(page, 1000)
+        self.assertTrue(page.locator('#ph-ls-accept').is_visible())
+        self.assertTrue(page.locator('#ph-ls-decline').is_visible())
+        self.status['incoming'] = []
+        self.run_on(page, 3000)
+        self.assertEqual(files(), [1, 0, 1, 0])
+        self.assertFalse(page.locator('#ph-ls-accept').is_visible())
+
+    def test_the_approval_is_renewed_quietly(self):
+        page = self.desk()
+        page.evaluate(self.HELPER)
+        self.run_on(page, 3000)
+        calls = [(x[1].rsplit('.', 1)[-1] if 'client_renewal' in x[1] else 'proof', json.loads(x[3])) for x in self.asked
+                 if x[0] == 'POST' and ('client_renewal' in x[1] or x[1].endswith('/renewal/proof'))]
+        self.assertEqual(calls, [('challenge', {}), ('proof', {'challenge': 'c' * 64}),
+                                 ('renew', {'challenge': 'c' * 64, 'machine_key': 'ab' * 16, 'name': 'wc-0a1b2c3d',
+                                            'signature': 'ef' * 64})])
+        self.assertFalse(page.locator('#ph-saved').is_visible() if page.locator('#ph-saved').count() else False)
 
     def test_the_update_notice(self):
         page = self.desk()
@@ -439,6 +580,38 @@ class InABrowser(unittest.TestCase):
         self.run_on(page, 121000)
         self.assertFalse([a for a in self.asked if 'desk.counts' in a[1]])
         self.assertEqual(self.errors, [])
+
+    def test_only_the_chat_gets_camera_microphone_and_screen(self):
+        """Element shows its call in a frame of its own inside the Desk's chat frame; the real rules of the browser, asked in
+        each frame. Element's call frame comes from the chat's own address (integrations/chat/element-config.json names no
+        other) or from another one, and passes the three on itself, as Element does."""
+        page = self.desk()
+        page.evaluate("ON.open('chat');ON.open('mail')")
+        self.run_on(page, 2000)
+        features = ['camera', 'microphone', 'display-capture']
+        may = lambda frame: [f for f in features if frame.evaluate('f=>document.featurePolicy.allowsFeature(f)', f)]
+
+        def frame(part):
+            for _ in range(100):
+                found = [f for f in page.frames if part in f.url]
+                if found:
+                    return found[0]
+                page.wait_for_timeout(50)
+            self.fail(part + ' did not load')
+        for host in ('chat.example.com', 'call.example.net'):
+            frame('chat.example.com/').evaluate("""u=>{const f=document.createElement('iframe');
+                f.allow='microphone; camera; display-capture;';f.src=u;document.body.append(f);}""", 'https://%s/call-widget' % host)
+            self.run_on(page, 1000)
+            self.assertEqual(may(frame(host + '/call-widget')), features, host)
+        self.assertEqual(may(frame('chat.example.com/')), features)
+        others = [f for f in page.frames if f is not page.main_frame and 'chat.example' not in f.url and 'call-widget' not in f.url]
+        self.assertTrue(others)
+        for other in others:
+            self.assertEqual(may(other), [], other.url)
+        mail = frame('mail.example')
+        mail.evaluate("f=document.createElement('iframe');f.allow='microphone; camera; display-capture';f.src='https://call.example.net/from-mail';document.body.append(f)")
+        self.run_on(page, 1000)
+        self.assertEqual(may(frame('from-mail')), [], 'an application without calls cannot pass them on')
 
 
 class Pinned(unittest.TestCase):

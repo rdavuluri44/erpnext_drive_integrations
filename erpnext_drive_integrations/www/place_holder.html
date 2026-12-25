@@ -831,7 +831,9 @@ function sender(o){const full=o&&o.verified===true?plain(o.full_name).slice(0,12
 /* Offers to this person: asked one at a time, oldest first; an offer the sender took back (or that ran out) goes. */
 function inbox(){const answered=new Set();let shown=null;return{
  update(list){const offers=(Array.isArray(list)?list:[]).filter(o=>o&&typeof o.id==='string'&&o.id&&!answered.has(o.id));
-  if(shown&&!offers.some(o=>o.id===shown.id))shown=null;
+  const same=shown&&offers.find(o=>o.id===shown.id);if(shown&&!same)shown=null;
+  /* P198: in the Windows client the ERP's answer about the sender comes after the question is shown. */
+  if(same&&same.vouched){const by=sender(same);shown=Object.assign({},shown,{name:by.name,verified:by.verified,text:by.name+shown.rest});}
   if(!shown&&offers.length){const o=offers[0],files=(Array.isArray(o.files)?o.files:[]).filter(f=>f&&plain(f.name)),total=Number(o.total)||files.reduce((n,f)=>n+(Number(f.size)||0),0);
    const by=sender(o),rest=T.wants(files.map(f=>plain(f.name)).join(', ')||'a file',total);
    shown={id:o.id,name:by.name,verified:by.verified,rest,text:by.name+rest};}
@@ -889,7 +891,7 @@ function mark(ok){const m=document.createElement('span'),label=ok?'verified':'un
 function paintSend(){const v=LS.sendView(step);find.hidden=!v.find;list.hidden=!v.find;note.textContent=v.text;cancelB.hidden=!v.cancel;retryB.hidden=!v.retry;
  if(v.find)list.replaceChildren(...(step.matches||[]).map(m=>{const b=document.createElement('button');b.type='button';b.className='ph-row';b.setAttribute('role','option');const t=document.createElement('span');t.textContent=m.name;b.append(mark(m.verified),t);b.addEventListener('click',()=>void go(m));return b;}));
  clearTimeout(endTimer);if(v.end&&box.open)endTimer=setTimeout(()=>{if(box.open&&LS.sendView(step).end)box.close();},5000);}
-const refilter=()=>{if(step.step!=='pick')return;step.matches=LS.filter(peers,find.value);paintSend();};
+const refilter=()=>{if(step.step!=='pick')return;step.matches=LS.filter(window.desktopClient?peers.map(p=>wcVouch(p,p&&p.address,refilter)):peers,find.value);paintSend();};
 async function loadPeers(){try{peers=await lsApi.peers();}catch(_){peers=[];}refilter();}
 function openSend(f,w){file=f;from=w;step={step:'pick',matches:[]};find.value='';peers=[];paintSend();if(!box.open)box.showModal();find.focus();void lsApi.refresh().catch(()=>{});void loadPeers();}
 find.addEventListener('input',refilter);
@@ -938,11 +940,12 @@ let timer=0;const tokenReady=()=>window.thinclientWebToken?Promise.resolve():new
    the service no longer has it (it restarted), at most once a minute. */
 const myName=LS.meName(($('ph-user')||{}).title||'');let toldName=0;
 const tellName=s=>{if(!myName||!s||s.signed_in===false||s.full_name===myName||Date.now()-toldName<60000)return;toldName=Date.now();void lsApi.me(myName).catch(()=>{});};
+let waitingOffers=[];const showOffers=()=>{offers.update(window.desktopClient?waitingOffers.map(o=>wcVouch(o,o&&((o.from&&o.from.address)||o.address),showOffers)):waitingOffers);paintAsk();};
 async function poll(){let s=null;try{s=await lsApi.status();}catch(_){}const was=JSON.stringify(conf);conf=LS.settings(s);if(JSON.stringify(conf)!==was)tellAll();if(conf.up)tellName(s);
- offers.update(conf.up&&Array.isArray(s.incoming)?s.incoming:[]);paintAsk();
+ waitingOffers=conf.up&&Array.isArray(s.incoming)?s.incoming:[];showOffers();if(window.desktopClient){wcFiles(waitingOffers);if(conf.up)void wcStatement(s);}
  if(conf.up&&Array.isArray(s.received))for(const f of s.received)if(f&&typeof f.id==='string'&&f.id)void keep(f);
  clearTimeout(timer);timer=setTimeout(()=>void poll(),conf.up?2000:30000);}
-if(window.desktopClient){void poll();wcCall('on','helper',()=>{void poll();void wcSession(true);});}else{void tokenReady().then(poll);addEventListener('thinclient-web-token',()=>void poll());}
+if(window.desktopClient){void poll();wcCall('on','helper',()=>{wcStatementNext=0;void poll();void wcSession(true);});wcCall('on','open',kind=>{if(kind==='file')void poll();});}else{void tokenReady().then(poll);addEventListener('thinclient-web-token',()=>void poll());}
 signoutEnds.push(()=>{try{void lsApi.end().catch(()=>{});}catch(_){}});}
 /* P190: downloads on a thin client. Its browser has no disk, so a download would only sit in memory. A small helper on
    the machine itself (127.0.0.1, answers only this page) lists the files the browser finished downloading; each one is
@@ -1104,14 +1107,40 @@ function wcHelper(){const h=wcCall('helper');return h&&typeof h.base==='string'&
    nothing else (thinclient_sessions.localsend_api.windows_ticket); it lasts an hour and is renewed every 30 minutes. A
    server or helper that does not answer is asked again a minute later; a refusal waits for the next renewal. */
 let wcNext=0,wcAsking=false;
+async function wcAsk(url,init){const r=await fetch(url,Object.assign({cache:'no-store'},init));let j={};try{j=(await r.json())||{};}catch(_){}if(!r.ok){const e=new Error('refused');e.status=r.status;throw e;}return j.message&&typeof j.message==='object'?j.message:j;}
+const wcJson={'Content-Type':'application/json',Accept:'application/json'},wcErp=(method,data)=>wcAsk('/api/method/erpnext_drive_integrations.'+method,{method:'POST',credentials:'same-origin',headers:Object.assign({'X-Frappe-CSRF-Token':String(JSON.parse($('ph-tc-data').textContent).csrf||'')},wcJson),body:JSON.stringify(data||{})});
+const wcHelp=(h,path,data)=>wcAsk(h.base+path,Object.assign({credentials:'omit',headers:Object.assign({'X-Thinclient-Web-Token':h.token},data?wcJson:{})},data?{method:'POST',body:JSON.stringify(data)}:{}));
 async function wcSession(now){const h=wcHelper();if(!h||wcAsking||(!now&&Date.now()<wcNext))return;wcAsking=true;
-try{const t=JSON.parse($('ph-tc-data').textContent),json={'Content-Type':'application/json',Accept:'application/json'};
-const ask=async(url,init)=>{const r=await fetch(url,Object.assign({cache:'no-store'},init));let j={};try{j=(await r.json())||{};}catch(_){}if(!r.ok){const e=new Error('refused');e.status=r.status;throw e;}return j.message&&typeof j.message==='object'?j.message:j;};
-const helper=(path,data)=>ask(h.base+path,Object.assign({credentials:'omit',headers:Object.assign({'X-Thinclient-Web-Token':h.token},data?json:{})},data?{method:'POST',body:JSON.stringify(data)}:{}));
-const st=await helper('/session/status');
-const k=await ask('/api/method/erpnext_drive_integrations.thinclient_sessions.localsend_api.windows_ticket',{method:'POST',credentials:'same-origin',headers:Object.assign({'X-Frappe-CSRF-Token':String(t.csrf||'')},json),body:JSON.stringify({device:st.device})});
-await helper('/session/begin',{session_id:st.next_id,ticket:k.ticket,profile:'work',user:t.user});wcNext=Date.now()+1800000;}
+try{const user=JSON.parse($('ph-tc-data').textContent).user,st=await wcHelp(h,'/session/status');
+const k=await wcErp('thinclient_sessions.localsend_api.windows_ticket',{device:st.device});
+await wcHelp(h,'/session/begin',{session_id:st.next_id,ticket:k.ticket,profile:'work',user});wcNext=Date.now()+1800000;void wcRenew(h);}
 catch(e){wcNext=e.status&&e.status<500&&e.status!==408&&e.status!==429?Date.now()+1800000:0;}wcAsking=false;}
+/* Who sits at a private-network address is said by the ERP, never by the other PC (CONTRACT.md, section 2). Ours: a
+   statement from the ERP for this PC's address, handed to the helper, new every 5 minutes (it lasts 10). It starts once the
+   helper has the person, the address and the network. */
+let wcStatementNext=0,wcStatementFor='',wcStating=false;
+async function wcStatement(s){const h=wcHelper(),address=s&&typeof s.address==='string'?s.address:'';if(!h||!address||!s.full_name||s.signed_in===false||wcStating||(address===wcStatementFor&&Date.now()<wcStatementNext))return;
+ wcStating=true;wcStatementFor=address;wcStatementNext=Date.now()+60000;
+ try{const k=await wcErp('thinclient_sessions.localsend_api.peer_statement',{address});if(k.ok===true&&typeof k.statement==='string'){await wcHelp(h,'/localsend/statement',{statement:k.statement});wcStatementNext=Date.now()+300000;}}catch(_){}wcStating=false;}
+/* Theirs: a peer or an offer with a statement is asked about for the address the private network reports; only a yes gives
+   it the full name and the tick, for 2 minutes, then it is asked again. Until then, on a no and on any error it stays as it
+   was ("unverified"); nothing waits for the answer: again() paints once it is there. */
+const wcNames=new Map();let wcChecks=0;
+function wcVouch(item,address,again){if(!item||item.verified===true)return item;const s=item.statement,out=Object.assign({},item,{vouched:true});
+ if(typeof s!=='string'||!/^[A-Za-z0-9_-]{16,128}$/.test(s)||typeof address!=='string'||!/^[0-9a-f.:]{7,45}$/.test(address)||(typeof item.to==='string'&&!item.to.endsWith('@'+address)))return out;
+ const key=s+'|'+address,now=Date.now();let k=wcNames.get(key);if(!k){if(wcNames.size>300)for(const[x,v]of wcNames)if(!v.busy&&now-v.at>600000)wcNames.delete(x);wcNames.set(key,k={name:'',at:0,next:0,busy:false});}
+ if(!k.busy&&now>=k.next&&wcChecks<4){k.busy=true;wcChecks++;void wcErp('thinclient_sessions.localsend_api.check_statement',{statement:s,address}).then(a=>{k.name=a.ok===true&&typeof a.full_name==='string'?a.full_name:'';k.next=Date.now()+120000;},()=>{k.name='';k.next=Date.now()+30000;}).then(()=>{k.at=Date.now();k.busy=false;wcChecks--;again();});}
+ return k.name&&now-k.at<150000?Object.assign(out,{verified:true,full_name:k.name}):out;}
+/* How many people wait with a file, told when it changes; another person's offer in the place of one gone counts as new. */
+let wcOffers=[];
+function wcFiles(list){const ids=list.map(o=>String((o&&o.id)||'')).filter(Boolean),fresh=ids.some(x=>!wcOffers.includes(x));if(!fresh&&ids.length===wcOffers.length)return;
+ if(fresh&&ids.length<=wcOffers.length)wcCall('notify','file',0);wcOffers=ids;wcCall('notify','file',ids.length);}
+/* This PC's approval on the private network goes on while its person signs in here with a passkey (section 8): the helper signs a
+   challenge of the ERP, and the ERP decides everything. Nothing is shown either way. */
+let wcRenewNext=0;
+async function wcRenew(h){if(Date.now()<wcRenewNext)return;wcRenewNext=Date.now()+3600000;const api='private_network.client_renewal.';
+ try{let a=await wcErp(api+'challenge');if(a.ok===true){const p=await wcHelp(h,'/renewal/proof',{challenge:a.challenge});a=await wcErp(api+'renew',{challenge:a.challenge,machine_key:p.machine_key,name:p.name,signature:p.signature});}
+  if(a.ok===true||['not_by_passkey','not_known','other_person'].includes(a.code))wcRenewNext=Date.now()+21600000;}catch(_){}}
 /* A number painted on the bar, told as it is read; for tasks only the overdue ones (quiet: none is overdue). */
 function wcCount(key,n,quiet){const kind={approvals:'approval',mail:'mail',chat:'chat',tasks:'task'}[key];if(kind&&Number.isInteger(n)&&n>=0)wcCall('notify',kind,key==='tasks'&&quiet?0:n);}
 if(window.desktopClient&&!ownWindow){

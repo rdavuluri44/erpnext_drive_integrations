@@ -145,13 +145,14 @@ def _logged(action, entry_id, fn):
 
 @_whitelist(allow_guest=True, methods=['POST'])
 @_limited
-def announce(code=None, machine_key=None, name=None, tpm=None, device=None):
+def announce(code=None, machine_key=None, name=None, tpm=None, device=None, renew_key=None):
     """A waiting thin client's message. Answers {"ok": true}; it never says whether an entry is new. tpm (P366): the
-    six characters a PC with a TPM 2.0 adds to its code; the admin then types those. device (P198): a Windows client's PC name, a hint for the list."""
+    six characters a PC with a TPM 2.0 adds to its code; the admin then types those. device (P198): a Windows client's PC name, a hint for the list;
+    renew_key (P198): the public half of its signing key, kept for its renewal once an admin approved it."""
     if not frappe.conf.get('cloud_thinclient_approval'):
         _refuse('Not available.', 'not_available')
     try:
-        fields = rules.announced(code, machine_key, name, tpm, device)
+        fields = rules.announced(code, machine_key, name, tpm, device, renew_key)
     except rules.RuleError as error:
         _refuse(str(error), error.code)
     now = time.time()
@@ -168,6 +169,8 @@ def announce(code=None, machine_key=None, name=None, tpm=None, device=None):
             _refuse('Too many thin clients are waiting. Ask the admin to use the typed-code command.',
                     'too_many_waiting')
         entry = dict(fields, id=key, first_seen=now, status='waiting')
+    elif rules.is_desktop(entry['name']):
+        rules.one_renew_key(entry, fields)
     entry.update(last_seen=now, address=str(getattr(frappe.local, 'request_ip', '') or '')[:45])
     if fields.get('tpm'):
         entry['tpm'] = fields['tpm']
@@ -269,6 +272,9 @@ def _approve(config, entry_id, last6):
                                                'node_id': result['node_id'], 'until': result['until'],
                                                'address': entry.get('address') or '',
                                                'waited_s': int(now - entry['first_seen'])})
+        if rules.is_desktop(entry['name']):   # P198: from now on its person can renew it (client_renewal)
+            from erpnext_drive_integrations.private_network import client_renewal
+            client_renewal.remember(entry, result)
     finally:
         frappe.db.sql('SELECT RELEASE_LOCK(%s)', (LOCK,))
     _record('approved', result['name'], rules.worded(

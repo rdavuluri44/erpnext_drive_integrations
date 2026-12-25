@@ -67,6 +67,13 @@ shell`: `plan`, `apply` with a receipt, `check`, `rollback`) sets them from a pr
 "Log in to continue to <app>." line with a marked style block (register AUTHENTIK-19). See
 [`signin-text/README.md`](signin-text/README.md).
 
+### The claim that a sign-in used a passkey (P198)
+
+authentik's `amr` says `mfa` for a passkey and for a code alike. `login-claim/login_claim.py` (run in `ak shell`: `plan`,
+`apply` with a receipt, `check`, `rollback`) gives the ERP's provider the claim `unformat_login`: `passkey`, from the session's
+own login event, and nothing when it is not certain (register AUTHENTIK-22). See
+[`login-claim/README.md`](login-claim/README.md).
+
 ### The "thin client only" group (P193)
 
 Members sign in only on our thin clients. `thinclient-only/thinclient_only_access.py` (run in `ak shell`: `plan`,

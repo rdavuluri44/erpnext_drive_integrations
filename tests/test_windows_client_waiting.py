@@ -115,6 +115,29 @@ class ErpCalls(unittest.TestCase):
         self.assertEqual(json.loads(row['content'])['device'], 'FRONT-DESK')
         self.assertEqual(self.listed(module), [])
 
+    def test_its_signing_key_is_kept_with_the_approval_only(self):
+        from erpnext_drive_integrations.private_network import thinclient_approval as fresh
+        self.assertTrue(fresh.is_desktop(NAME))
+        for keys, kept in ((('ab' * 32,) * 2, 'ab' * 32), ((None, 'ab' * 32), None), (('ab' * 32, 'cd' * 32), None)):
+            module = self.load()
+            from erpnext_drive_integrations.private_network import client_renewal
+            seen = []
+            mock.patch.object(client_renewal, 'remember', lambda entry, result: seen.append((entry, result))).start()
+            for key in keys:
+                self.announce(module, renew_key=key)
+            found = self.listed(module)[0]
+            self.assertNotIn('ab' * 32, json.dumps(found), 'not shown')
+            self.assertEqual(seen, [], 'nothing before the administrator')
+            self.service_answer = {'node_id': '31', 'name': NAME, 'until': '2027-01-12'}
+            self.assertTrue(module.approve(found['id'], thin.CODE[-6:])['ok'])
+            self.assertEqual((seen[0][0].get('renew_key'), seen[0][1]['node_id']), (kept, '31'))
+            mock.patch.stopall()
+        module = self.load()
+        from erpnext_drive_integrations.private_network import client_renewal
+        mock.patch.object(client_renewal, 'remember', lambda *_: self.fail('a thin client')).start()
+        self.announce(module, name='tc-a1b2c3')
+        self.assertTrue(module.approve(self.listed(module)[0]['id'], thin.CODE[-6:])['ok'])
+
     def refused_as(self, module, found, typed, code):
         with self.assertRaises(thin.Refused) as refused:
             module.approve(found['id'], typed)

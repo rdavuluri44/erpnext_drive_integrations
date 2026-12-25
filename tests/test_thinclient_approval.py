@@ -419,12 +419,14 @@ class ErpCalls(unittest.TestCase):
         for name in ('frappe', 'frappe.rate_limiter'):
             self.addCleanup(sys.modules.pop, name, None)
         for name in ('erpnext_drive_integrations.private_network.waiting',
+                     'erpnext_drive_integrations.private_network.client_renewal',
                      'erpnext_drive_integrations.custom_hr.request_log'):
             sys.modules.pop(name, None)
             self.addCleanup(sys.modules.pop, name, None)
         import erpnext_drive_integrations.custom_hr as custom_hr
         import erpnext_drive_integrations.private_network as package
         package.__dict__.pop('waiting', None)
+        package.__dict__.pop('client_renewal', None)
         custom_hr.__dict__.pop('request_log', None)
         module = importlib.import_module('erpnext_drive_integrations.private_network.waiting')
         from erpnext_drive_integrations.custom_hr import app_settings

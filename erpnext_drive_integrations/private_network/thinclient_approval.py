@@ -64,6 +64,7 @@ SERVICE_REFUSALS = {
     'daily_limit': 'The approval service has approved as many thin clients as it may today. Use the typed-code '
                    'command on the control server.',
     'unknown_node': 'The control server has no thin client with this machine key and name.',
+    'renewed_recently': 'This thin client was renewed a short time ago.',
     'node_expired': 'This thin client\'s time on the private network ran out: it is approved again, not renewed.',
 }
 
@@ -118,10 +119,13 @@ def service_config(raw):
     return {'url': f'{parts.scheme}://{parts.netloc}', 'token': token}
 
 
-def announced(code, machine_key, name, tpm=None, device=None):
+RENEW_KEY = re.compile(r'[0-9a-f]{64}')   # P198: the public half of a Windows client's own signing key (client_renewal)
+
+
+def announced(code, machine_key, name, tpm=None, device=None, renew_key=None):
     """The thin client's message, checked: {code, machine_key, name} and, from a PC with a TPM 2.0 (P366), tpm: the
-    six characters its screen adds to the code. A Windows client's (P198) may carry device, the PC's own name, and no
-    tpm. Refused `not_a_thin_client` otherwise."""
+    six characters its screen adds to the code. A Windows client's (P198) may carry device, the PC's own name,
+    and renew_key, and no tpm. Refused `not_a_thin_client` otherwise."""
     code = re.sub(r'\s+', '', code) if isinstance(code, str) else ''
     if code.startswith('hskey-authreq-'):
         code = code[len('hskey-authreq-'):]
@@ -132,13 +136,27 @@ def announced(code, machine_key, name, tpm=None, device=None):
         raise RuleError('This is not a thin client\'s message.', 'not_a_thin_client')
     if tpm not in (None, '') and not (isinstance(tpm, str) and TPM_CODE.fullmatch(tpm)):
         raise RuleError('This is not a thin client\'s message.', 'not_a_thin_client')
+    if is_desktop(name) and renew_key not in (None, '') and not (
+            isinstance(renew_key, str) and RENEW_KEY.fullmatch(renew_key)):
+        raise RuleError('This is not a thin client\'s message.', 'not_a_thin_client')
     out = {'code': code, 'machine_key': machine_key, 'name': name}
+    if is_desktop(name) and renew_key:
+        out['renew_key'] = renew_key
     if tpm:
         out['tpm'] = tpm
     device = CONTROL.sub('', device or '').strip() if is_desktop(name) else ''
     if device:
         out['device'] = device
     return out
+
+
+def one_renew_key(entry, fields):
+    """The signing key an entry keeps after one more message of the same request: only one that every message carried. Two
+    different ones, or one beside a message without any, and it keeps none for good (someone else may be posting)."""
+    if entry.get('renew_mixed') or fields['machine_key'] != entry['machine_key'] \
+            or (fields.get('renew_key') or '') != (entry.get('renew_key') or ''):
+        entry.pop('renew_key', None)
+        entry['renew_mixed'] = True
 
 
 def entry_id(fields):
@@ -286,6 +304,13 @@ class Service:
             raise RuleError('The approval service sent an answer that cannot be read.', 'approval_service_error')
         return {'node_id': str(data['node_id']), 'name': str(data.get('name') or name),
                 'until': str(data.get('until') or '')}
+
+    def renew_desktopclient(self, node_id, machine_key, name):
+        """P198: move an approved Windows client's expiry on (the service checks the node; `client_renewal` the person)."""
+        data = self._post('/renew-desktopclient', {'node_id': node_id, 'machine_key': machine_key, 'name': name})
+        if str(data.get('node_id') or '') != node_id or data.get('name') != name:
+            raise RuleError('The approval service sent an answer that cannot be read.', 'approval_service_error')
+        return str(data.get('until') or '')
 
     def reject(self, entry):
         """Tell the control server to turn the waiting request down; one it no longer has is fine."""

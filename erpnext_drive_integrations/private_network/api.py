@@ -9,7 +9,7 @@ import datetime
 
 import frappe
 
-from erpnext_drive_integrations.private_network import headscale, rules, thinclient_approval as waiting_rules
+from erpnext_drive_integrations.private_network import client_renewal, headscale, rules, thinclient_approval as waiting_rules
 
 SOURCE = 'private-network'
 
@@ -145,7 +145,8 @@ def remove(node_id, confirm):
             frappe.throw('Unknown device.')
         if not rules.confirmed(confirm, names[node_id]):
             frappe.throw('Type the device name to confirm.')
-        client.delete(node_id)
+        with client_renewal.ended(node_id, names[node_id]):   # P198: a Windows client's renewal ends first
+            client.delete(node_id)
     except headscale.HeadscaleError as error:
         _fail(error)
     from erpnext_drive_integrations.private_network import tpm
@@ -170,7 +171,8 @@ def expire(node_id, confirm):
             frappe.throw('Unknown device.')
         if not rules.confirmed(confirm, names[node_id]):
             frappe.throw('Type the device name to confirm.')
-        client.expire(node_id)
+        with client_renewal.ended(node_id, names[node_id]):   # P198: a Windows client's renewal ends first
+            client.expire(node_id)
     except headscale.HeadscaleError as error:
         _fail(error)
     from erpnext_drive_integrations.private_network import tpm

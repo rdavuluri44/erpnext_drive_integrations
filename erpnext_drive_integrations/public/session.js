@@ -178,6 +178,8 @@
       const body = await r.json();
       if (r.status === 401 || r.status === 403 || body.message?.authenticated === false) {
         busy = true; signedOut();
+        // P198: ended while the window is put away: the app says so (its own text), once, because this page leaves now.
+        if (document.visibilityState !== 'visible' && winDesk()) { try { window.desktopClient.notify('signin', 1); } catch (_) { /* an older one */ } }
         // P172: the Desk leaves because its session ended without its own sign-out; it ends the Web window and the
         // thin client's Work session as it goes (www/place_holder.html, pagehide). /signed-out leads to the website,
         // or, for a computer signed out by a newer sign-in elsewhere, to the sign-in page with the agreed line.
@@ -187,6 +189,8 @@
     } catch (_) { /* Never treat a failed check as authentication. */ }
     finally { checking = false; }
   };
+  // P198: that notification was clicked: a page whose sign-in has ended goes to the sign-in; the sign-in page stays.
+  if (winDesk()) { try { window.desktopClient.on('open', kind => { if (kind === 'signin') check(); }); } catch (_) { /* an older one */ } }
   setInterval(() => { if (pending() || changed()) check(); }, 500);
   setInterval(check, 5000);
   addEventListener('pageshow', check);

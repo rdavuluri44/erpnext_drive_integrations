@@ -13,6 +13,7 @@ Written with AI assistance (Claude).
 """
 import hashlib
 import hmac
+import ipaddress
 import json
 import re
 import unicodedata
@@ -218,6 +219,48 @@ def read_windows_ticket(key, ticket, now):
         raise Refused('tc_old_ticket', 'the ticket is too old; ask for a new one', 403)
     return {'s': hmac.new(key, data['k'].encode('ascii'), hashlib.sha256).hexdigest()[:32], 'u': data['u'], 'p': 'work',
             'd': data['d'], 'k': data['k']}
+
+
+# The ERP vouches for who sits at an address (integrations/desktop-client/CONTRACT.md, section 2): a random statement,
+# kept here only as its SHA-256 with the person, the computer sign-in and the address it was made for.
+STATEMENT = re.compile(r'^[A-Za-z0-9_-]{16,128}$')
+STATEMENT_SECONDS = 600          # good for this long, and only while that sign-in stands
+STATEMENT_KEPT_SECONDS = 7200    # kept this long, so a transfer's report that comes later can still be checked
+STATEMENT_CLOCK_SECONDS = 120    # a PC's clock may be this far off in a report's time
+PRIVATE_NETS = (ipaddress.ip_network('100.64.0.0/10'), ipaddress.ip_network('fd7a:115c:a1e0::/48'))
+
+
+def private_address(value):
+    """An address of the private network in its one written form, else None."""
+    try:
+        address = ipaddress.ip_address(value) if isinstance(value, str) and len(value) <= 45 else None
+    except ValueError:
+        return None
+    return str(address) if address and any(address in net for net in PRIVATE_NETS) else None
+
+
+def statement_key(statement):
+    """Where a statement is kept, or None for anything that is not one."""
+    if not isinstance(statement, str) or not STATEMENT.match(statement) or statement.endswith('\n'):
+        return None
+    return hashlib.sha256(b'localsend-statement-v1:' + statement.encode('ascii')).hexdigest()
+
+
+def statement_fits(kept, address, now, at=None):
+    """Whether a kept statement was made for exactly this address and is good now, or (at: a transfer's own time as its
+    report gives it) was good then."""
+    wanted = private_address(address)
+    if not isinstance(kept, dict) or not wanted or kept.get('address') != wanted:
+        return False
+    if at is None:
+        return 0 <= now - kept['made'] < STATEMENT_SECONDS
+    slack = STATEMENT_CLOCK_SECONDS
+    return at <= now + slack and kept['made'] - slack <= at <= kept['made'] + STATEMENT_SECONDS + slack
+
+
+def vouched(values, full_name):
+    """The report's values with the other person as the ERP itself knows them."""
+    return dict(values, peer_verified=True, peer_full_name=full_name)
 
 
 def from_windows(values, claim):

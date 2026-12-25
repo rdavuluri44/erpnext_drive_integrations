@@ -296,6 +296,7 @@ def fake_frappe(conf, roles, user='admin@example.com'):
         wanted = set(filters['subject'][1])
         return [dict(row) for row in frappe.activity if row['subject'] in wanted]
     frappe.get_all = get_all
+    frappe.db = types.SimpleNamespace(exists=lambda *_: False)   # P198: no Windows client on record
     return frappe
 
 
@@ -308,7 +309,7 @@ class Page(unittest.TestCase):
         self.addCleanup(sys.modules.pop, 'frappe', None)
         import importlib
         import erpnext_drive_integrations.private_network as package
-        for name in ('api', 'phone'):  # both read `frappe` when imported: fresh for this fake site
+        for name in ('api', 'phone', 'client_renewal'):  # all read `frappe` when imported: fresh for this fake site
             sys.modules.pop(f'erpnext_drive_integrations.private_network.{name}', None)
             package.__dict__.pop(name, None)
         api = importlib.import_module('erpnext_drive_integrations.private_network.api')

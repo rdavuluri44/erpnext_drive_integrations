@@ -164,6 +164,13 @@
       "not_covered": "The test site covers the tool and the manifest call; on production check the manifest call's list and one file's checksum right after the fetch."
     },
     {
+      "name": "Passkey sign-in claim for the ERP (operator tool, P198)",
+      "paths": ["integrations/authentik/login-claim/**"],
+      "stacks": [],
+      "live": ["run login-claim/login_claim.py in ak shell with the deployment's private profile (plan, apply with a receipt, check) on the sign-in service; then one passkey sign-in to the ERP and a look at `login` in its sign-in registry"],
+      "not_covered": "Not run on any authentik yet. Without it the ERP works as before and renews no Windows client's approval (not_by_passkey)."
+    },
+    {
       "name": "Sign-in text and the deployment's name (operator tool, P206)",
       "paths": [
         "integrations/authentik/signin-text/**"

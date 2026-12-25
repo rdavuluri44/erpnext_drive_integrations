@@ -203,12 +203,34 @@ ended and `tc_old_ticket` (403) after an hour: the helper keeps the report and s
 | report as another person, or choose the time | the person comes from the server's session at the ticket, the time is the server's own when the report arrives (a report sent late carries the later time) |
 | pass a PC off as a thin client | the device is recorded as `Windows client <name>`, which no thin client can be called; the name itself is only what the PC says |
 | use an old or copied ticket | an hour at most, and every report checks that the sign-in still stands: a sign-out, a newer computer sign-in (P172) and an end at the sign-in service stop it at once |
-| name a colleague as a verified other side, or put a link before an administrator | the PC is in the person's hands, so the other side is never marked ✓ and its full name is not kept (the LocalSend name and address are); a Drive path or link is dropped |
+| name a colleague as a verified other side by its own word, or put a link before an administrator | the PC is in the person's hands, so the other side is never marked ✓ and its full name is not kept (the LocalSend name and address are); a Drive path or link is dropped |
 | put a tick into a device's own LocalSend name | symbols and invisible characters are taken out of it here, in the Desk and in the helper |
 
 What is left: a signed-in person can write untrue reports about their own transfers, under their own name, also from a PC
 browser. The number of reports is not limited, as for a thin client. No setting: the hour and the 30 minutes are fixed in
 code. `tests/test_localsend_windows_client.py`.
+
+**The tick for Windows clients: the ERP vouches** (contract, section 2). A PC's own word about its person is never shown as
+proved. Its Desk asks for a statement, its helper sends that to the others, and their Desk asks the ERP about it.
+
+- `localsend_api.peer_statement` POST `address` (a private-network address: `100.64.0.0/10` or `fd7a:115c:a1e0::/48`, in its
+  one written form): `{ok, statement, expires_in: 600}`. Refusals: `ls_signed_out` (403: no live sign-in on a computer),
+  `ls_bad_request` (400), `ls_too_many` (429: more than 60 in an hour by one person).
+- `localsend_api.check_statement` POST `statement`, `address`: `{ok: true, full_name}` or, for every other case, the same
+  `{ok: false}`: unknown, 10 minutes old, another address, the sign-in ended, the account switched off, not signed in, or more
+  than 1200 questions in an hour by one person. The name is the ERP's own.
+- `report` takes `peer_statement` (optional). When it was made for exactly `peer_address`, and the transfer's `at` lies within
+  its 10 minutes (2 minutes either way for the PC's clock), the other side is recorded with ✓ and the ERP's name. Anything else
+  is recorded as before, never refused for it. `peer_verified` from a Windows client still counts for nothing.
+
+A statement is 256 random bits; the ERP keeps only its SHA-256 (the Redis cache) with the person, the sign-in, the address and
+the time, for 2 hours: 10 minutes for the check, the rest for reports that arrive late. Used from another device it fails on
+the address, which the receiver takes from the private network. When an address passes to another PC, a statement of the PC
+before is good there for what is left of its 10 minutes, and only if that sign-in still stands. What is left: whoever
+received someone's statement can, in their own report, name a transfer with that person that never happened, with its time in
+the statement's 10 minutes (2 more either way) and within 2 hours. It is recorded under the reporter's own name and device,
+with the other person marked ✓. The other person's own report of the same file (same SHA-256) is then missing: compare the two
+before relying on such a line. All fixed in code.
 
 ## The web sites list (P374)
 
