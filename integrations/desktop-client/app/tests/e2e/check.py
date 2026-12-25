@@ -301,7 +301,11 @@ def held_keys(wc):
         check(f"{name}: at an ordinary speed too", until(lambda: find() == "xy", 3) and heard()[:2] == ([], 0), (find(), heard()))
         win.press("alt+space")      # closes it
         win.press("z")
-        check(f"{name}: closed again, the page gets the next key at once", until(lambda: "z" in (heard()[0] if where[0] == 220 else heard()[2]), 1), heard())
+        # The engine gives the keyboard back to an app's frame a moment after the box closed: until then the Desk's page has it.
+        check(f"{name}: closed again, the next key is not held", until(lambda: "z" in heard()[0] + heard()[2], 1) and find() is False, heard())
+        time.sleep(0.5)
+        win.press("w")
+        check(f"{name}: and who had the keyboard has it again", until(lambda: "w" in heard()[0 if where[0] == 220 else 2], 1), heard())
     ready((220, top + 350))
     desk("wait = 60000; 0")
     win.press("alt+space")
