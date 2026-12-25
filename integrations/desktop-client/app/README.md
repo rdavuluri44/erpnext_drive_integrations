@@ -48,6 +48,8 @@ Missing or not valid: the page "not set up" and nothing else; the log says which
 | `control_url` | empty: no private network | the control server, `https` |
 | `approval_url` | none; needed with `control_url` | the full address of the ERP's call for a waiting PC, on the Desk's own origin |
 | `hosts` | none; needed with `control_url` | `name:port=100.x.y.z:port`, the Desk's name among them: these go through the node only, never directly |
+| `chat_site` | empty: no calls | the site of Chat, `https://name`, one of `sites`, not the Desk's own and not `sign_in_site`; only with `call_server` |
+| `call_server` | empty: no calls | `100.x.y.z:port`, the call server on the private network; only with `chat_site`, and with `control_url` |
 | `offline_hours` | 12 | 0 (off) to 12: how long the last copy may be shown without a connection |
 | `support_admins` | none: only devices tagged for administrators may view | sign-in names, exactly as the control server gives them |
 | `support_consent_seconds` | 30 | 10 to 120: how long the question waits for an answer |
@@ -91,12 +93,13 @@ password, a key, a person or a page's text.
 - **Bridge** (`src/bridge.cc`). `window.desktopClient` exists only in the top page of the Desk's own origin,
   `window.wcPage` only in our own pages. The page's process is not trusted: `src/client.cc` checks again which page speaks
   and `ParseDeskCall` / `ParsePageCall` check every value.
-- **Private network** (`src/win/node.cc`, `ProxyRule`). Both secrets are new at each start and go to the node on stdin. It
+- **Private network** (`src/win/node.cc`, `ProxyRule`). Its secrets are new at each start and go to the node on stdin. It
   inherits only its pipes and ends with the app. While it is absent its hosts fail; they never go another way. The
   password answers only the node's own question. It is started again after 1, 2, 5, 15, 30, then 60 seconds.
 - **Last copy** (`OfflineCopy`). In memory only; gone after `offline_hours` (sleep counts), at sign-out and at the end.
-- **Notifications.** Only while put away and only the four agreed texts. They come from the icon beside the clock, so
+- **Notifications.** Only while put away and only the six agreed texts. They come from the icon beside the clock, so
   Windows needs no package and no shortcut for them.
+  A click brings the window back and tells the Desk; when the window has left the Desk, it loads the Desk again.
 - **Scripts, pictures, fonts and connections from elsewhere are not blocked.** The engine could ask us about each one, but
   not about WebSockets, and it would cost every request a detour. It would also break pages that need them, among them
   remote pictures in mail and Drive's maps. What a page may fetch is for each site's own content security policy.
@@ -107,10 +110,22 @@ password, a key, a person or a page's text.
 - **Downloads** come only from `desk`, `sites` and `sign_in_site`, or from a page of theirs that made the file itself
   (`MayDownload`). They go to the Downloads folder under a cleaned name that never replaces a file, with Windows' mark for files
   from another computer; CEF does not set it, and Office's protected view depends on it. A strip at the bottom says so
-  for 20 seconds in front of the person. Its Open is only for the person's own click and only for a file with the mark, so
+  for 20 seconds in front of the person, also when a download was blocked for where it comes from. Its Open is only for the person's own click and only for a file with the mark, so
   Windows can still warn; without the mark it shows the folder instead.
 - **Sign-in failed** (`SignInFailed`): `sign_in_site` or the Desk's `/login` answers with 400 to 499, or sends the person back with `error=`.
-- **Refused without a question:** camera, microphone, location, notifications of pages, Keyboard Lock, client
+- **Calls** (`kCallScript` in `src/bridge.cc`, `App::GiveCalls`). In every frame whose real origin is `chat_site`, before any
+  script of the page, `RTCPeerConnection` (made new, and `setConfiguration`) gets the node's relay first; the page's own
+  servers stay. The browser process gives port and password only to a frame that shows `chat_site` at that moment, and
+  the page's process only to a page with that origin. After a restart of the node, new and open connections get its new way.
+  Element Call is a frame of Chat's own origin inside Element Web, so it is covered; workers have no `RTCPeerConnection`.
+- **Camera, microphone, screen** (`MayCapture`). Decided by the origin of the frame that asks, whatever page is around it:
+  `chat_site` gets camera and microphone without a question; for the screen Chrome's own picker comes each time. Every
+  other site, the Desk too, is refused. In the Desk, Chat's frame does not get the *names* of the devices: Chromium looks
+  that up under the page around a frame, and the Desk stays blocked there.
+- **Paused** (`paused.json` beside `versions`, written by the updater) and **too old**: our page instead of the Desk; the Desk
+  is emptied without asking it and the windows it opened are closed. Read at the start, every 15 minutes and after each
+  look for an update. Over, the Desk comes back by itself. Close on the page "paused" puts the window away.
+- **Refused without a question:** camera, microphone and screen outside Chat, location, notifications of pages, Keyboard Lock, client
   certificates, password boxes of sites, wrong certificates. Given: the clipboard, several downloads after one click,
   and the Desk's calls to the node's helper on this PC.
 - **Remote debugging cannot be switched on:** the engine reads no command line from outside.
@@ -136,8 +151,10 @@ password, a key, a person or a page's text.
 
 - **Unit tests** (`tests/unit`): every rule in `src/core`, and the file mark. `build.ps1` runs them.
 - **End to end** (`tests/e2e/check.py`): the real window, keys and mouse against TLS sites, a proxy and a stand-in node on
-  the same machine. For the build machine only: it trusts a test certificate and uses the mouse. It leaves pictures.
+  the same machine, in four parts that run side by side. For the build machine only: it trusts a test certificate and uses
+  the mouse. It leaves pictures. Its part `calls` runs a second build of our code, `wc-fake-media.dll`, with Chromium's made-up
+  camera and microphone; `build.ps1` and the checks refuse a `wc.dll` that has this switch.
 - **The full package** (`tests/e2e/package.ps1`), there too: the release with the real app and the real node, signed with a
   key made on the spot, installed as an ordinary user, started, updated and removed.
-- **By hand:** phone sign-in, a real printer, Windows' own keys, two monitors, how a notification looks,
+- **By hand:** a call with a real camera, a real call server and Element Call, phone sign-in, a real printer, Windows' own keys, two monitors, how a notification looks,
   the real node with a real control server.

@@ -45,7 +45,7 @@ async function call() {
   b.setConfiguration({iceTransportPolicy: 'relay', iceServers: theirs});      // later, as LiveKit does
   Object.assign(window, {a, b, stream});
   a.onicecandidate = (e) => b.addIceCandidate(e.candidate); b.onicecandidate = (e) => a.addIceCandidate(e.candidate);
-  b.ontrack = (e) => { if (e.track.kind !== 'video') return; const v = document.createElement('video'); v.muted = true; v.srcObject = e.streams[0]; document.body.append(v); v.play(); };
+  b.ontrack = (e) => { if (e.track.kind !== 'video') return; const v = document.createElement('video'); v.srcObject = e.streams[0]; v.style = 'position:fixed;top:60px;width:200px'; document.body.append(v); v.play().catch((x) => { window.silent = String(x) }); };
   for (const t of stream.getTracks()) a.addTrack(t, stream);
   await a.setLocalDescription(); await b.setRemoteDescription(a.localDescription);
   await b.setLocalDescription(); await a.setRemoteDescription(b.localDescription);
@@ -54,7 +54,7 @@ async function call() {
 }
 async function count() {
   const n = {};
-  (await a.getStats()).forEach((s) => { if (s.type === 'outbound-rtp' && s.kind === 'video') n.sent = s.framesSent; if (s.type === 'local-candidate') n.from = s.candidateType + '/' + s.relayProtocol; });
+  (await a.getStats()).forEach((s) => { if (s.type === 'outbound-rtp' && s.kind === 'video') n.sent = s.framesSent; if (s.type === 'media-source' && s.kind === 'audio') n.voice = s.totalAudioEnergy; if (s.type === 'local-candidate') n.from = s.candidateType + '/' + s.relayProtocol; });
   (await b.getStats()).forEach((s) => { if (s.type !== 'inbound-rtp') return; n[s.kind] = s.packetsReceived; if (s.kind === 'audio') n.sound = s.totalAudioEnergy; else n.seen = s.framesDecoded; });
   return n;
 }

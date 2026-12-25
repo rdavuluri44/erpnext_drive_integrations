@@ -390,6 +390,18 @@ def away_and_back(wc):
         picture(f"7-notification-{kind}")
         win.user32.PostMessageW(wc.window, TRAY, 0, BALLOON_CLICK)
         check(f"{kind}: a click brings the window and tells the Desk", until(lambda: not wc.away(), 5) and until(lambda: ["open", kind] in desk("got")), desk("got"))
+    for kind, count in (("signin", 5), ("mail", 9)):
+        win.user32.PostMessageW(wc.window, 0x10, 0, 0)
+        until(wc.away, 5)
+        at = len(log())
+        desk(f"desktopClient.notify('{kind}', {count}); setTimeout(() => {{ location.href = 'https://app.example.com/page' }}, 1000); 0")
+        check(f"{kind}: a notification, and then the window leaves the Desk", logged(f"notice: {kind}", at) and until(lambda: "page" in sites.jobs))
+        time.sleep(2)
+        for page in ("desk", "page"):
+            sites.jobs.pop(page, None)
+        win.user32.PostMessageW(wc.window, TRAY, 0, BALLOON_CLICK)
+        check(f"{kind}: a click brings the window and loads the Desk again", until(lambda: not wc.away() and "desk" in sites.jobs), log()[at:])
+        check(f"{kind}: without an error", "did not" not in log()[at:] and "refused" not in log()[at:] and until(lambda: win.text_of(wc.window) == "Desk", 5), log()[at:])
     win.click(700, top + 500)
     win.press("alt+f4")
     check("Alt+F4 puts it away", until(wc.away, 5))
@@ -607,6 +619,7 @@ def calls(wc):
     print("  devices as the call sees them:", sites.run("call", "navigator.mediaDevices.enumerateDevices().then((l) => l.map((d) => d.kind + ' ' + (d.label || '(no name)')))"),
           "permission:", sites.run("call", "navigator.permissions.query({name: 'camera'}).then((p) => p.state)"))
 
+    win.click(300, top + 40)       # a page may play sound once the person has clicked in it
     got = sites.run("call", "call()", 40)
     check("two ends connect through our relay", got == ["connected", "connected"], (got, node.relay.good, node.relay.wrong))
     check("the relay knew the password", node.relay.good > 0 and node.relay.wrong == 0, (node.relay.good, node.relay.wrong))
@@ -642,24 +655,26 @@ def flows(name, seconds):
     time.sleep(seconds)
     second, carried = sites.run("call", "count()"), node.relay.bytes - carried
     ok = isinstance(first, dict) and isinstance(second, dict) and second.get("from") == "relay/tcp" and carried > 10000 * seconds and \
-        all(second.get(k, 0) - first.get(k, 0) > least * seconds for k, least in (("sent", 5), ("seen", 5), ("video", 5), ("audio", 20), ("sound", 0)))
+        all(second.get(k, 0) - first.get(k, 0) > least * seconds for k, least in (("sent", 5), ("seen", 5), ("video", 5), ("audio", 20), ("voice", 0), ("sound", 0)))
     check(name, ok, (first, second, carried))
+    print("  the sound's player:", sites.run("call", "window.silent || 'plays'"))
     print(f"  in {seconds} s: {first} -> {second}, {carried} bytes through the relay")
 
 
 def screen(wc, top):
     ask = "document.getElementById('do').onclick = () => { window.shared = 'asked'; navigator.mediaDevices.getDisplayMedia({video: true}).then((s) => { window.shared = s.getVideoTracks()[0].getSettings().displaySurface; window.shown = s }, (e) => { window.shared = 'no: ' + e.name }) }; 0"
-    before = win.windows(wc.process.pid)
-    news = lambda: [h for h in win.windows(wc.process.pid) if h not in before]
+    def button(name):
+        found = [f for h in [wc.window, *[h for h in win.windows(wc.process.pid) if h != wc.window]] for f in win.named(h, name)]
+        return found and found[0][1:]
     desk(ask)
     win.click(300, top + 40)
     check("the Desk may not share the screen", until(lambda: desk("window.shared") == "no: NotAllowedError", 10), desk("window.shared"))
-    check("and gets no picker", not news())
+    check("and gets no picker", not button("Entire Screen"))
     sites.run("call", ask)
     for pick in (False, True):
         sites.run("call", "window.shared = ''")
         win.click(510, top + 230)
-        picker = until(news, 15)
+        picker = until(lambda: button("Entire Screen"), 15)
         time.sleep(2)
         picture(f"14-picker-{int(pick)}")
         if not check("Chat gets the engine's picker" + (", again the second time" if pick else ""), picker and sites.run("call", "window.shared") == "asked", (picker, sites.run("call", "window.shared"))):
@@ -668,9 +683,19 @@ def screen(wc, top):
             win.press("escape")
             got = until(lambda: (s := sites.run("call", "window.shared")) != "asked" and s, 10)
             check("without a pick nothing is shared", got == "no: NotAllowedError", got)
-            until(lambda: not news(), 5)
+            until(lambda: not button("Entire Screen"), 5)
             continue
-        print("  the picker has:", win.names(picker[0]))
+        win.click(*picker)
+        time.sleep(3)
+        picture("14-picker-screens")
+        win.click(picker[0] - 190, picker[1] + 120)      # the first screen, below the three tabs
+        time.sleep(1)
+        win.click(*button("Share"))
+        got = until(lambda: (s := sites.run("call", "window.shared")) != "asked" and s, 15)
+        check("what was picked is shared", got == "monitor", got)
+        time.sleep(2)
+        picture("14-shared")
+        sites.run("call", "window.shown.getTracks().forEach((t) => t.stop()); 0")
 
 
 # ---- paused ----
@@ -682,7 +707,7 @@ def pause(on):
 
 def paused():
     """The app looks at its start and after every look for an update: the first is two minutes after the start."""
-    text = "WC check is paused for a security update. Use the ERP in your browser for now."
+    text = "is paused for a security update. Use the ERP in your browser for now."      # a screen reader gets the name before it as a part of its own
     shutil.copy(r"C:\Windows\System32\hostname.exe", program / "update.exe")      # any program that ends at once
     pause(True)
     at, asked = len(log()), len(node.asked)
@@ -691,7 +716,7 @@ def paused():
     check("paused at the start: the page that says so", logged("page: paused", at), log()[at:])
     until(lambda: len(node.said("config")) > configs, 20)
     node.up()
-    check("with the agreed text", until(lambda: win.named(wc.window, text), 15))
+    check("with the agreed text", until(lambda: win.named(wc.window, text), 15) and win.named(wc.window, "WC check"), win.names(wc.window))
     picture("15-paused")
     time.sleep(5)
     check("and no site is asked for", len(node.asked) == asked, node.asked[asked:])

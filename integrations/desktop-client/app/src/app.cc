@@ -157,12 +157,16 @@ LRESULT App::OnMain(UINT m, WPARAM w, LPARAM l) {
         case NIN_BALLOONUSERCLICK: {
           auto kind = notice_kind_;
           Bring();
-          if (!kind.empty()) TellDesk("open", kind);
+          if (!kind.empty()) OpenNotice(kind);
           break;
         }
         case WM_CONTEXTMENU: TrayMenu(); break;
       }
       return 0;
+    // Alt by itself would open the window's menu, which nobody sees, and that takes the next click or key.
+    case WM_SYSCOMMAND:
+      if ((w & 0xFFF0) == SC_KEYMENU && !l) return 0;
+      break;
     case WM_QUERYENDSESSION: return TRUE;
     case WM_ENDSESSION:
       if (w) { Log("window: Windows ends the session"); End(); }
@@ -307,6 +311,19 @@ void App::Notice(const std::string& kind) {
   n.dwInfoFlags = NIIF_NONE | NIIF_RESPECT_QUIET_TIME;
   lstrcpynW(n.szInfo, text, ARRAYSIZE(n.szInfo));
   Log(Shell_NotifyIconW(NIM_MODIFY, &n) ? "notice: " + kind : "notice: Windows did not take it");
+}
+
+// The window may have left the Desk meanwhile, for the page after a sign-in that ended: nobody hears us there, so the Desk
+// is loaded again, which leads to the sign-in.
+void App::OpenNotice(const std::string& kind) {
+  if (Stopped() || !desk_ || !desk_->browser) return;
+  auto a = ParseAddress(desk_->browser->GetMainFrame()->GetURL().ToString());
+  if (a && a->Origin() == config_.DeskOrigin()) { TellDesk("open", kind); return; }
+  Log("notice: the window had left the Desk");
+  desk_loaded_ = desk_trying_ = false;
+  retry_at_ = 0;
+  Tick();      // loads it now, or as soon as there is a connection
+  Refresh();
 }
 
 // ---- views -----------------------------------------------------------------------------------------------------------

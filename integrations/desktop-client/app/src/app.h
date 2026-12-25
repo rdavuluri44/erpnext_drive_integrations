@@ -95,6 +95,7 @@ class App {
   void Tray(bool show);
   void TrayMenu();
   void Notice(const std::string& kind);
+  void OpenNotice(const std::string& kind);
 
   std::shared_ptr<View> MakeView(View::Role role, bool above = false);
   void Browse(View& view, const std::string& address);
