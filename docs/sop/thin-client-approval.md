@@ -75,7 +75,8 @@ The same page and the same steps as A, for our Windows app ([guide](../guides/de
   sits at the PC, and let them sign in right away. After 30 days without use, or after Expire, the PC shows a new code: approve
   it again, and remove the old device if it is still in the list.
 - A PC that asks for approval every month although it is used: it was approved without the program's signing key, or another
-  person signs in on that Windows account, or the sign-in service does not send its claim. An Activity Log row "Windows client
+  person signs in on that Windows account, or the sign-in service does not send its claim, or the person's last sign-in with the
+  passkey is more than 30 days old (they sign out and in again). An Activity Log row "Windows client
   renewal: ..." exists for each change.
 - **There is no typed-code fallback:** `approve-thinclient.sh` makes thin clients only and undoes a Windows client's code. When
   the page or the service is down, the Windows client waits; the person uses a thin client or, while that is allowed, a browser.

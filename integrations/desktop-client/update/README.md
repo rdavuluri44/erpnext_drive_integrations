@@ -84,7 +84,7 @@ collects these files can see that: it compares `version` and `list_issued` with 
 | `product` | none | 2 to 40 letters, digits, `.`, `_`, `-`; the folder, the registry entries and the Windows id. Never change it later |
 | `name` | none | up to 60 characters; the name in the Start menu and in the list of installed apps |
 | `publisher` | none | up to 60 characters |
-| `update_url` | none | the `https` address of `updates.list`; the package lies beside it |
+| `update_url` | none | the `https` address of `updates.list`; the package lies beside it. On the ordinary internet, at a name of its own: a name of `hosts` or a private network's address is refused, because the updater does not go through the node and a paused PC has lost the private way to the ERP |
 | `update_channel` | `stable` | small letters, digits, `-`, up to 20; `trial...` belongs to trial builds and is refused |
 | `update_key` | none | the public half of the signing key, base64 |
 | `update_key_spare` | none | a second one, whose private half is kept apart for the day the first is lost |

@@ -44,7 +44,8 @@ Operator, once per company:
 5. **The settings** (`config.json`, section 5) are written in the private deployment profile. In `hosts`, name every
    address of ours that must go through the private network, the sign-in service too, and name that service as
    `sign_in_site`: a release without it is refused. Name the administrators who may view in `support_admins`.
-   For calls in Chat name `chat_site` and `call_server`.
+   For calls in Chat name `chat_site` and `call_server`. **`update_url` gets a name of its own on the ordinary internet**, never
+   one of `hosts`: a paused PC has lost the private way to the ERP and must still get the fix. Packing refuses the wrong kind.
 6. **Build, sign, publish** a version ([SOP](../sop/windows-client-release.md), section B).
 
 For each PC:
@@ -63,8 +64,8 @@ belong to Windows.
    from then on, and opens the window.
 2. **Approval.** The first time, the window shows a code. An administrator approves it as a Windows client. The page goes
    on by itself. The approval is for this Windows user on this PC, for 30 days. **It renews by itself** while its person signs in
-   there with a passkey: the first person who does so after the approval. Not used for 30 days, or ended by an
-   administrator: the code comes again.
+   there with a passkey: the first person who does so after the approval. The sign-in must be at most 30 days old. Not used for 30
+   days, or ended by an administrator: the code comes again.
 3. **Sign-in** by phone only. No password and no passkey is kept on the PC. A newer sign-in on another computer ends
    this one, with the Desk's own message (P172).
 4. **Work.** The Desk full screen, with Close as the only window button. Files a page downloads go to the PC's Downloads.
@@ -132,10 +133,11 @@ unless a line says otherwise.
 | No release to staff before CEF has Chromium 156.0.8078.159 or later | It fixes a critical flaw (CVE-2026-155242). Enforced: `chromium_min` in `app/cef.lock.json`; a release with an older engine can be neither put together nor signed |
 | A trial build, for our own test PCs, may have an older engine. It has its own channel and file names, and never mixes with a release | Testing must go on while CEF is late, without a way for that build to reach staff |
 | Approval per Windows user, for 30 days | One person cannot use another's device; a forgotten device ends by itself |
-| It renews by itself while its person signs in there with a passkey (owner, 25 December 2026: "go = all others", to the recommendation). At most once in 24 hours, never past one full period, never after an administrator's Remove or Expire | A PC in daily use needs no monthly visit; an unused or removed one still ends |
+| It renews by itself while its person signs in there with a passkey (owner, 25 December 2026: "go = all others", to the recommendation). At most once in 24 hours, never past one full period, never after an administrator's Remove or Expire. The passkey sign-in is at most 30 days old, and never older than one period of the approval (security review, 25 December 2026) | A PC in daily use needs no monthly visit; an unused or removed one still ends. Without the age limit, one passkey sign-in long ago would renew for as long as the session lives |
 | Camera, microphone and screen sharing for Chat's site only (owner, 25 December 2026: "webcam /mic th user ever need in the app is for matrix calls") | Every other page has no need of them |
 | Calls go over the private network to our call server only | [Calls in chat](../sop/chat-calls.md); the relay in the program checks address and port of every packet |
-| A pause comes in the signed update list and lasts until the version with the fix runs | A PC must not go on with the old engine because the fix failed to install |
+| A pause comes in the signed update list and lasts until the version with the fix runs. After it, every list names the lowest good version (`paused_below`), so an older one stays paused for good | A PC must not go on with the old engine because the fix failed to install, or because it was off during the pause |
+| Updates come over the ordinary internet, never through the private network | The network's part of a pause closes the ERP; the fix must still arrive |
 | A tag of its own, `tag:desktopclient`, never the thin client's | "Thin client only" (P193) is enforced by the network, not by a check in a program people can change |
 | The private network's port on the PC asks a password made new at each start | Every program on the PC can try that port |
 | Support sees our window only, view only, after Allow each time, and nothing while the window is put away | The rest of a person's screen is theirs |
@@ -234,7 +236,7 @@ on this PC"; the log names the rule, never the value.
 | `product` | none, needed to install | 2 to 40 letters, digits, `.`, `_`, `-`; folder, registry and Windows id. **Never change it later** |
 | `name` | none, needed to install | up to 60 characters: Start menu, notifications, installed apps, icon beside the clock, file properties, the pause's text; a change reaches the Start menu with the next update |
 | `publisher` | none, needed to install | up to 60 characters: installed apps and file properties. The real one stands only in the private profile. Windows' warning on a downloaded setup file says "unknown publisher" until the file has a Windows signature |
-| `update_url` | none, needed to install | the `https` address of `updates.list`; the package lies beside it |
+| `update_url` | none, needed to install | the `https` address of `updates.list`; the package lies beside it. On the ordinary internet: a name that is in `hosts` (on any port), or an address of a private network, is refused when packing and when signing. What a name resolves to is not checked: try it from outside |
 | `update_channel` | `stable` | small letters, digits, `-`, up to 20; a name that begins with `trial` is refused (a trial build sets its own) |
 | `update_key` | none, needed to install | the public half of the signing key, base64 |
 | `update_key_spare` | none | the public half of the spare key |
@@ -247,7 +249,10 @@ one who has left: take that person's account and devices out of the private netw
 whoever is on the list.
 
 **Set when a list is signed** (operator): `--expires-days` 60 (1 to 365), `--too-old-after` none (a date),
-`--serial` the clock's seconds (never lower than the last one). `pack pause` signs the published version again as paused.
+`--serial` the clock's seconds (never lower than the last one). `--last` is the list that is out now, our own copy; without one, or
+`--first` for the very first release, nothing is signed. `--paused-below`, the lowest good version, is carried over from that list;
+a version or `none` changes it. `--false-alarm` ends the pause of the version that is out. `pack pause` signs the published
+version again as paused.
 
 **Set in the repository** (developer, by pull request): `chromium_min` in `app/cef.lock.json`, the oldest Chromium a release may
 have, now 156.0.8078.159. It is raised whenever Chrome fixes a critical flaw or one that is used in attacks
@@ -269,9 +274,10 @@ counted apart for Windows clients) are the thin clients' settings, shared
 | The node is started again if it ends | after 1, 2, 5, 15, 30, then every 60 seconds |
 | Waiting for approval: tells the ERP | every minute |
 | LocalSend | 10 MB, documents and images; 60 seconds to answer, 120 for the other device; 20 requests a minute; 3 going out at once; records wait up to 30 days; one record per offer that came to nothing, at most 40 of one address and 200 in all waiting |
-| Renewal | the Desk asks at the sign-in, then every 6 hours; a client is renewed at most once in 24 hours (the service: not within 20); a challenge is good for 2 minutes, once, 20 an hour |
+| Renewal | the Desk asks at the sign-in, then every 6 hours; a client is renewed at most once in 24 hours (the service: not within 20); a challenge is good for 2 minutes, once, 20 an hour. The passkey sign-in is at most 30 days old, or one period of the approval if that is shorter; after `sign_in_too_old` the Desk asks again after 6 hours or at the next sign-in |
 | The ERP's word for the tick | good for 10 minutes and while that sign-in stands; 60 an hour per person; 1200 checks an hour |
 | Calls | 16 relayed ports at once, 20 Mbit/s each way in all, 12 hours per connection; the other limits in the node's README |
+| Connections to the node that have not shown the password | 64 at the call relay, 64 at the helper, 1024 at the browser's port. One more takes the place of the oldest, once that has had half a second; never of one that has shown it |
 | Support viewing | TCP 5900 on the private network only; ends after 5 minutes with an idle viewer; the last 1000 lines are kept in `support-record.jsonl`, a refused device once a minute, refused ones dropped first |
 | Allow | after one second in front, checked by the page and by the program |
 | The support strip | a window of its own above every other window of ours, put back there five times a second; it goes and comes with our window |
@@ -296,7 +302,16 @@ Desk's calls to the node on this PC.
 - **The proof of a renewal shows the PC and the Windows user, not an unaltered program.**
 - **Someone who got the ERP's word can report a transfer that never happened** ([LocalSend](thin-client-localsend.md)): compare both
   sides' records before relying on one line.
-- **A PC that is off or cannot reach the updates hears of no pause.** `last_good` in its `update-status.json` is then old.
+- **A PC hears of a pause at its first check,** about 2 minutes after the program starts, and runs the old version until then; one
+  that cannot reach the updates hears of none (`last_good` in its `update-status.json` is then old). Whoever holds the update server
+  can hold a pause back, but cannot make one. The network's policy does not depend on either.
+- **A program on the same PC, also another Windows user's, that floods the node's ports with connections** can keep new ones out while
+  it lasts: new calls, LocalSend, and with more connections the ERP too. It gains no access and closes nothing that is open. Seen on
+  GitHub's machine with 1,104 connections that keep coming back: 6 of 6 new calls refused. Windows' own queue for the port is full
+  then, before the node sees anything.
+- **The tick can stay up to about 2.5 minutes** in a Desk that is already open after the other person signed out.
+- **An approval can outlive the last passkey sign-in by up to two periods,** 60 days with the usual 30: renewed for the last time on
+  the sign-in's 30th day. For a leaver or a lost PC, remove the device.
 - **No release to staff until CEF has Chromium 156.0.8078.159** (section 4).
 
 **Refusal and failure codes.** For logs and callers; a person sees only the texts of section 3.
@@ -318,7 +333,7 @@ Desk's calls to the node on this PC.
 | Update: switching | `nothing_ready`, `version_incomplete`, `version_damaged`, `version_unsigned`, `other_channel`, `older`, `still_running`, `start`, `register`, `busy`, `not_installed`, `windows_too_old`, `unexpected` |
 | Approval service `/approve-desktopclient` | `bad_request` (400), `unauthorised` (401), `not_allowed_from` (403), `unknown_code` (404), `key_mismatch`, `not_a_desktop_client` (409), `daily_limit` (429), `headscale_unreachable` (502), `headscale_refused` |
 | Approval service `/renew-desktopclient` | `bad_request` (400), `unauthorised` (401), `not_allowed_from` (403), `unknown_node` (404), `not_a_desktop_client`, `node_expired`, `renewed_recently` (409), `daily_limit` (429), `headscale_unreachable` (502), `headscale_refused` (Headscale's own status) |
-| ERP `client_renewal.challenge` and `renew`, in the answer; no screen shows them | `not_signed_in`, `not_by_passkey`, `not_available`, `too_many`, `bad_challenge`, `busy`, `not_known`, `bad_proof`, `other_person`, or the approval service's code. After `unknown_node`, `not_a_desktop_client` and `node_expired` only a new approval helps |
+| ERP `client_renewal.challenge` and `renew`, in the answer; no screen shows them | `not_signed_in`, `not_by_passkey`, `sign_in_too_old`, `not_available`, `too_many`, `bad_challenge`, `busy`, `not_known`, `bad_proof`, `other_person`, or the approval service's code. After `unknown_node`, `not_a_desktop_client` and `node_expired` only a new approval helps |
 | ERP `localsend_api.peer_statement` | `ls_signed_out` (403), `ls_bad_request` (400), `ls_too_many` (429); `check_statement` never says why |
 | ERP `localsend_api.windows_ticket` | `ls_signed_out` (403), `ls_bad_request` (400); in `report`: `tc_old_ticket` (403), `ls_signed_out` (403), `ls_id_taken` |
 
@@ -394,13 +409,17 @@ the node did not connect.
   tag reaches, and the pause's policy there and back;
 - the node's tests, among them a stand-in call through the running program over Tailscale's test network, and the ERP's and the
   updater's tests with stand-ins;
+- after the security review: with more connections than places, holding on and coming back at once (104 at the relay and the helper;
+  72 at the browser's port, its places set to 32), none of 6 new requests failed at any of the three; the updater's new pause,
+  with stand-ins;
 - before it, with throw-away code on one laptop: 720p video and sound through a relay in the node, about 4 Mbit/s, no loss.
 
 **Not tried yet** (P198, step 1's test on real PCs):
 - a real call between two PCs, in Chat, with our call server; sleep and a changed network during a call;
 - the real sign-in service: installing the claim and its way back, and what a real passkey, code or recovery sign-in gives. So no
   renewal has gone through from end to end;
-- the migrate and the new record on a real site;
+- the migrate and the new record on a real site; the approval's lock with two requests at once on a real MariaDB; a real token's
+  `auth_time`;
 - the tick with the real Desk, node and ERP together;
 - the pause, the new policy lines and `/renew-desktopclient` on our own server; `docker exec` and `docker kill` as the SOP has them;
 - the two new notifications as a person sees them, and the publisher as Windows shows it;

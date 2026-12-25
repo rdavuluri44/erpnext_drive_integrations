@@ -2436,12 +2436,13 @@ every authentik upgrade.**
   device as `{app, model_name, pk, name}` (`authentik_stages_authenticator_webauthn`, `webauthndevice`); `source`, `outpost`,
   `is_user_switch`; `http_request.path` with the flow's slug (`/api/v3/flows/executor/<slug>/`); a remembered second step
   (`last_auth_threshold`) being skipped before `auth_method` is written; scope mappings of one provider merged into one
-  answer; `WebAuthnDevice.user` and `.confirmed`.
+  answer; `WebAuthnDevice.user` and `.confirmed`. And on `auth_time` in the ID token being the time of the real sign-in: a silent
+  single sign-on must keep the old time, because a renewal needs a passkey sign-in at most 30 days old.
 - **Upgrade:** **re-check** on an authentik upgrade: read those places in the new source, then on the test site
   `check(profile)` is `[]`, a passkey sign-in to the ERP gives `login` = `passkey` in its sign-in registry, and a recovery
   sign-in and a code give none. A renamed field is **silent**: no claim, so no renewal, and approvals run out after their days;
   it never lets one through. **The one thing that would let a wrong one through** is a remembered step or a code recorded as a
-  passkey device: look at that first.
+  passkey device: look at that first. Look too that a silent single sign-on does not give a new `auth_time`.
 - **Workaround to retire** if authentik's `amr` names the second step itself.
 - **Files:** `integrations/authentik/login-claim/`, `erpnext_drive_integrations/portal/sso.py` (`claim_login`),
   `tests/test_login_claim.py`. The profile is in the private companion.

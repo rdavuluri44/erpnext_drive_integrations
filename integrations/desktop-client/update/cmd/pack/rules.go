@@ -69,6 +69,7 @@ func checkNetwork(settings []byte) error {
 		ChatSite    string   `json:"chat_site"`
 		CallServer  string   `json:"call_server"`
 		Hosts       []string `json:"hosts"`
+		UpdateURL   string   `json:"update_url"`
 	}
 	if json.Unmarshal(bytes.TrimPrefix(settings, []byte("\ufeff")), &c) != nil {
 		return errors.New("config.json: desk, approval_url, sign_in_site, sites, chat_site, call_server or hosts is not of the right kind")
@@ -102,7 +103,34 @@ func checkNetwork(settings []byte) error {
 	if !in(signIn) {
 		return errors.New("config.json: sign_in_site's name and port are missing from hosts")
 	}
+	if err := checkUpdates(c.UpdateURL, c.Hosts); err != nil {
+		return err
+	}
 	return checkCalls(c.Sites, c.ChatSite, c.CallServer)
+}
+
+// checkUpdates: the updater fetches over the ordinary network, never through the node, and a pause closes the private one.
+// So updates must not lie at a name of hosts, on any port, nor at an address of a private network: a fix could not arrive.
+// What a name resolves to cannot be seen here. wcu.ParseConfig has checked the rest of the address.
+func checkUpdates(address string, hosts []string) error {
+	u, err := url.Parse(address)
+	if err != nil {
+		return errors.New("config.json: update_url is not an https address")
+	}
+	name := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	if a, err := netip.ParseAddr(name); err == nil {
+		if a = a.Unmap(); privateNetwork.Contains(a) || !a.IsGlobalUnicast() || a.IsPrivate() {
+			return errors.New("config.json: update_url is an address of a private network; updates must be reachable without it")
+		}
+	}
+	if slices.ContainsFunc(hosts, func(h string) bool {
+		at, _, _ := strings.Cut(h, "=")
+		host, _, _ := strings.Cut(at, ":")
+		return name != "" && strings.ToLower(host) == name
+	}) {
+		return errors.New("config.json: update_url has a name of hosts; updates need a name of their own, outside the private network")
+	}
+	return nil
 }
 
 // privateNetwork is where the control server gives its addresses.

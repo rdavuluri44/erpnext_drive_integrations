@@ -34,6 +34,8 @@ the private network. The person sees the same questions in the same Desk. What d
   private network. The PC sends it along; the receiving Desk asks the ERP about it, together with the address the private network
   itself reports. Only the ERP's yes shows the tick and the full name, in the list, in the question and in the record; no
   answer means the question mark. An offer appears at once with the question mark and changes when the answer comes;
+- **after the sender signs out, the tick can stay up to about 2.5 minutes** in a Desk that is already open: it asks the ERP again after
+  2 minutes and drops an answer older than 2.5;
 - **a gap that stays:** whoever got such a statement can report a transfer with that person that never happened, within its 10
   minutes (2 more either way). It stands under the reporter's own name and PC. The other person's own line for the same file (same
   SHA-256) is then missing: **compare the two before relying on such a line.** And when an address passes to another PC, the old

@@ -38,10 +38,17 @@ it. The day CEF has a build with it, that build is reported as urgent, whatever 
 4. **The owner decides: go on, or pause.**
 5. **A pause:** tell people first: what to use meanwhile (their own browser with the phone sign-in, updated the same day; or
    a thin client), and that they need not do anything. Then follow "Pause" below.
-6. **When CEF has the fix:** make a release at once ([release](windows-client-release.md), section B), without a pause with
-   `-TooOldAfter` set to a near date, so nobody stays on the old one; after a pause as under "End the pause". The updates come over the ordinary internet, so a pause does not stop them,
-   provided the address of the updates is not one of `hosts`.
+6. **When CEF has the fix:** make a release at once ([release](windows-client-release.md), section B). After a pause: as under "End the
+   pause". Without one, so that nobody stays on the old version: once a test PC runs the fix, sign it with `pack sign ...
+   --paused-below <the fix's version>` and publish that `updates.list`. From its next check an older version shows the pause's page until the fix
+   runs there, so tell people first to save and to choose "Restart now".
 7. **End the pause:** when a test PC has the new version, follow "End the pause" below, and tell people.
+
+**Before the first release, and before any pause: can a paused PC still reach the updates?** `update_url` must be an address on the
+**ordinary internet, at a name of its own**: not the ERP's, not any other name in `hosts`, not a private address (`100.x.y.z`, `10.`, `192.168.`).
+The updater fetches directly, never through the private network, so the policy below does not touch it; an address that exists
+only on the private network would never deliver the fix. Packing and signing refuse a name of `hosts` and a private address.
+They cannot see what a name resolves to: open `update_url` from a computer that is **not** on the private network.
 
 ### Pause
 
@@ -56,6 +63,9 @@ Two things together, **in this order:**
 
 When the flaw is being used in attacks, do not wait for the PCs' checks between the two. **Before both:** tell people, and that
 **calls in Chat stop too**, running ones as well; ask them to save.
+
+The list alone is not enough either: an update server, or whoever stands in front of it, can hold a pause back (but cannot make
+one). The policy does not depend on it.
 
 **1. The pause list**
 
@@ -118,9 +128,11 @@ the Devices page ([devices](private-network-devices.md)).
 
 **With a fixed version:**
 
-1. Build and sign the version with the fix ([release](windows-client-release.md), B), with `-TooOldAfter <yesterday>`: a PC that was
-   off during the pause never heard of it, and would otherwise run the old version until the update is in.
-2. Publish the package first, `updates.list` last. No `--paused` this time.
+1. Build and sign the version with the fix ([release](windows-client-release.md), B), with `-Last <the paused updates.list>`. It must
+   print "PAUSED: every version older than <the fix>". The list then names the fix as the lowest good version (`paused_below`), and every
+   later list keeps it: a PC that was off during the pause, or is set up from an old file, is paused at its first check. No date is
+   needed for that.
+2. Publish the package first, `updates.list` last, and keep that list as our own copy.
 3. When a test PC runs the fixed version, put the policy back:
 
    ```
@@ -136,15 +148,15 @@ the Devices page ([devices](private-network-devices.md)).
 5. Tell people that they can go on, and that calls work again. Check, then delete `policy.hujson.pause` and
    `policy.hujson.before-pause`.
 
-**A false alarm, or the owner lets the present version go on:** sign it again with `pack sign --package <its package> ... --engine
-app\cef.lock.json`, publish `updates.list`, put the policy back. PCs on that version go on at their next check. It is refused when its
+**A false alarm, or the owner lets the present version go on:** `pack sign --package <the package that is out> --engine
+app\cef.lock.json --last <the paused updates.list> --false-alarm --key <key file> --out <folder>`, publish `updates.list`, put the policy back. PCs on that version go on at their next check. It is refused when its
 engine is older than `chromium_min`: then only a new version ends the pause.
 
 ## Checks
 
 - During a pause: a test Windows client shows the pause's page after its check (start it and wait 2 minutes), and its
   `update-status.json` says `"paused": true`. A phone and a thin client still open the ERP.
-- Afterwards: the policy equals the repository's again, and the old version stops on its date.
+- Afterwards: the policy equals the repository's again, and `pack sign` printed the lowest good version.
 
 ## Record
 
@@ -155,6 +167,8 @@ decision to go on with a known critical flaw is an exception and is recorded as 
 
 - **A PC stays paused after the fix is out:** its `update-status.json` says why. `version_failed`: the fix does not start on that PC;
   publish a newer one. An old `last_good`: it cannot reach the updates. `ok`: restart the program.
+- **A later release forgot the pause:** it was signed with a copy of the list from before it; the tool prints the version and date
+  of the list it was given. Sign again with `--paused-below <the fix's version>` and publish.
 - **A PC does not pause:** it cannot reach the updates, or our list is not good (`list_` code in `update.log`). The policy still
   keeps it from the ERP.
 - **CEF has no build after a week:** ask the owner again. Look whether another supported CEF branch has the fix.

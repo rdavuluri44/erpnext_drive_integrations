@@ -79,7 +79,8 @@ Desk and every application behind it (the business system, Drive, the DMS, mail,
    - the passkey sign-in is less than 10 minutes old.
    It also keeps, when the sign-in service says so, that this sign-in used a passkey (claim `unformat_login`, P198). Nothing is
    refused without it; only a Windows client's approval is then not renewed ([private network](private-network.md)). A sign-in from
-   before the claim was installed renews nothing: the person signs in once more.
+   before the claim was installed renews nothing: the person signs in once more. Beside it the business system keeps the time of the
+   passkey sign-in as the ID token gives it (`auth_time`, registry column `login_at`): a renewal needs one at most 30 days old.
 5. The browser is bound to that person: a browser that signed out, or belongs to someone else, must start a new
    single sign-on session.
 6. The Desk opens. Every application inside it uses the same sign-in session.

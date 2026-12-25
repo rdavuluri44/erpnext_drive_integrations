@@ -78,6 +78,24 @@ func TestSettingsForTheNode(t *testing.T) {
 	}
 }
 
+// A paused PC has lost the ERP, and must still get the fix.
+func TestUpdatesDoNotNeedThePrivateNetwork(t *testing.T) {
+	for address, ok := range map[string]bool{
+		"https://updates.example.com/wc/updates.list": true, "https://localhost:18443/updates.list": true, "https://8.8.8.8/updates.list": true,
+		"https://notfiles.example.com/updates.list": true,
+		"https://erp.example.com/updates.list":      false, "https://FILES.example.com:8443/updates.list": false, "https://files.example.com./updates.list": false,
+		"https://100.64.0.1/updates.list": false, "https://100.127.0.9:8443/updates.list": false, "https://10.0.0.1/updates.list": false,
+		"https://192.168.1.1/updates.list": false, "https://127.0.0.1/updates.list": false, "https://[fd7a::1]/updates.list": false,
+		"https://[::ffff:100.64.0.1]/updates.list": false,
+	} {
+		data, _ := json.Marshal(map[string]any{"desk": "https://erp.example.com/app", "approval_url": "https://erp.example.com/api/method/x.y",
+			"hosts": []string{"files.example.com:443=100.64.0.1:443", "ERP.example.com:443=100.64.0.1:443"}, "sign_in_site": "https://files.example.com", "update_url": address})
+		if err := checkNetwork(data); (err == nil) != ok {
+			t.Errorf("%s: %v", address, err)
+		}
+	}
+}
+
 func TestTheNodeIsBuiltAsItsReadmeSays(t *testing.T) {
 	for what, c := range map[string]struct {
 		tags, flags string

@@ -115,12 +115,15 @@ and the settings-signing key (it stays on the production host, root-only).
   a leaver or a lost PC here ([SOP](../sop/private-network-devices.md)): removing the program does not. See
   [The Windows client](desktop-client.md).
 - **That approval renews by itself while it is used** (owner, 25 December 2026; built, not released). The administrator approves
-  once. The first person who signs in on that PC with a passkey afterwards is its person; each such sign-in moves the end
-  to a full period from then, at most once a day. Not used for 30 days: approve again. **Remove** or **Expire** on the Devices page
+  once. The first person who signs in on that PC with a passkey afterwards is its person; while they are signed in there, the end
+  moves to a full period from then, at most once a day. **The passkey sign-in must be recent:** at most 30 days old, and never older
+  than one period of the approval (security review, 25 December 2026; fixed in the code). Older: nothing is renewed until they sign in
+  again. So an approval ends at the latest two periods after the last passkey sign-in. Not used for 30 days: approve again. **Remove** or **Expire** on the Devices page
   ends it for good. Two people on one Windows account: only its person renews it. Without the sign-in service's claim
   `unformat_login` ([sign-in](sign-in.md)) nothing is renewed.
 - **End a Windows client on the page, not on the control server.** Headscale revives an ended device when its end is moved on, so
-  a renewal at the same moment could undo an end made on the server itself (seen); a deleted device stays deleted.
+  a renewal at the same moment could undo an end made on the server itself (seen); a deleted device stays deleted. On the page,
+  approval, renewal, Remove and Expire wait for each other.
 - **The tag proves the PC, not the person or the program** (security review, 25 December 2026): any program of the same Windows
   user can use the Windows client's connection. So nothing a Windows client says of its person is shown as checked, in
   LocalSend or in its record; a thin client's word is.

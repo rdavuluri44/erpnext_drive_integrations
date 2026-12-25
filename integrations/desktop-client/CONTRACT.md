@@ -124,14 +124,16 @@ the app puts no mark in its User-Agent.
   version did not come up here), `not_checked`, or a code of `update/README.md`.
 - `chromium_min` in `app/cef.lock.json`: a release with an older engine is refused. A trial build (`-Trial`) has its own
   channel `trial` and file names, and never mixes with the release.
-- `paused` (`true`) in the signed update list: the updater writes `paused.json` (`{"paused":true}`, only its presence counts) at
-  the top. A newer good list without `paused` ends the pause at once when it offers nothing newer than the running version; when
-  it offers a newer version, the PC stays paused until that version has come up, also when it cannot be fetched or the previous
-  version comes back. Every start and every good check puts a missing `paused.json` back. The app reads it at start and after
-  every check, and shows `paused` instead of the Desk while it is there.
+- A pause comes from the signed update list: `paused` (`true`) pauses every version, `paused_below` (a version) every version older
+  than that one, and stays in every later list. While the running version is paused, the updater keeps `paused.json` at the top;
+  only its presence counts. It goes when a good version starts, and is back before an older one starts. Only a newer good list
+  changes a pause. The app reads the file at start and after every check, and shows `paused` instead of the Desk while it is there.
   - A good list is signed with our key, for this product and channel, in date and not older than one already seen. Any other
-    neither begins nor ends a pause; neither does a setup file. A pause outlasts its list's end date.
+    neither begins nor ends a pause; neither does a setup file. A pause outlasts its list's end date. `paused.json` also keeps
+    the list's serial, so an old list cannot end a pause when `state.json` is lost.
   - The version with the fix starts without `paused.json`, on trial. If it does not come up twice, the file is back first.
+- `update_url` is fetched by the updater over the ordinary network, never through the node, so that a paused PC still gets the fix
+  while the network's policy keeps it from the ERP. Its name is not in `hosts`, and it is no private address; packing refuses both.
 - `chat_site` (`https://name`, one of `sites`) and `call_server` (`100.x.y.z:port`) in `config.json`: both or neither (section 7).
 - `too_old_after` (a date) in the signed update list stops an old version: the app shows `too-old`.
 - Autostart: `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, `wc.exe --autostart`, which starts minimised.
@@ -176,4 +178,6 @@ to, never one an administrator removed or ended, never longer than one full peri
   against its own record and asks the approval service: `POST /renew-desktopclient` `{node_id, machine_key, name}`:
   `{ok, node_id, name, until}`.
 - "With a passkey" is the signed claim `unformat_login: "passkey"` of the sign-in service. Without it nothing is renewed.
+- The passkey sign-in itself, by the token's `auth_time`, is at most 30 days old and never older than one period of the approval;
+  otherwise `sign_in_too_old`. The person sees nothing; the next real sign-in renews.
 - The proof shows this PC and this Windows user, not that the program is unaltered.

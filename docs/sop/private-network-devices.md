@@ -113,7 +113,7 @@ There is no way to approve a Windows client with a command on the control server
 **End or remove a Windows client on this page, not on the control server.** The page also ends the ERP's record of it, so nothing can
 renew it. If the page is down and it must be done on the server, **delete** the device (`headscale nodes delete`), do not end it: a
 renewal at the same moment would bring an ended one back for a full period; a deleted one stays deleted (both seen, 25 December
-2026).
+2026). If it was ended there all the same, look at the list again a few minutes later, and delete it if it is back.
 
 ## A new device needs a one-time key
 

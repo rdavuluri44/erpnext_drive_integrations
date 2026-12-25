@@ -4,6 +4,29 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### The Windows client's second round: its security review (P198, 25 December 2026)
+
+A second review of our own code by agents (AI), of the parts built in the second round, not an outside audit. No high finding, two
+medium, four low. Nothing was released, so nobody was affected. The points are design, not the owner's words.
+
+| Found | Done |
+|:--|:--|
+| An approval went on renewing on one passkey sign-in, however long ago | that sign-in must be at most 30 days old, and never older than one period of the approval; its time is the sign-in service's own. New code `sign_in_too_old` |
+| A PC that was off during a pause never saw it, and ran the old version until it was updated | the signed list names the lowest good version (`paused_below`), and every later list keeps it. **Replaces** the advice of the same day to set a date (`-TooOldAfter`) |
+| Another Windows user on the PC could hold the call relay's waiting places; 6 of 6 calls were refused. The helper port had the same flaw | more places at all three ports, and a new connection takes the place of the oldest one that has not shown the password. One that has is never closed for this |
+| Approval, renewal and removal at the same moment could work with what they had read before their turn | they read again once they have the lock, and save before they give it back |
+| After the updater's state was lost, an old list could end a pause | the list's serial is kept in a second file too |
+| Ending a client on the control server itself, past the ERP, can be undone by a renewal at the same moment | accepted, as a sentence in the [SOP](sop/private-network-devices.md): remove it on the page; on the server delete it, or look again |
+
+- **Added with it:** packing refuses an address for updates that lies on the private network or has the name of one of our sites there. A
+  paused PC has lost the private way to the ERP and must still get the fix.
+- **What stays, and why:** a program on the same PC that floods the ports with connections can keep new ones out while it lasts
+  (1,104 that keep coming back: 6 of 6 new calls refused). Windows' own queue is full before our program sees them. It gains no access
+  and closes nothing that is open. And an update server can hold a pause back, so the network's policy goes with every pause.
+- **Not tried:** the lock with two requests at once on a real MariaDB; a real token's `auth_time`; a pause on a person's PC.
+- **Where:** [the guide](guides/desktop-client.md), sections 4 and 5; [the contract](../integrations/desktop-client/CONTRACT.md) sections 5 and
+  8; [the pause](sop/windows-client-late-browser-fix.md); [releases](sop/windows-client-release.md).
+
 ### The Windows client, second round: calls in Chat, a tick the ERP vouches for, approval that renews, a pause (owner, 25 December 2026, P198)
 
 - **Decided (owner):** to the list of open decisions with a recommendation for each: "go = all others / 6,7= need it now"; then

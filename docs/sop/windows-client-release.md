@@ -35,10 +35,16 @@ from `integrations/desktop-client/update/cmd/pack`.
    opened for a release (the owner's password manager or the offline copy). Delete both working folders. Never by mail or chat.
 3. Put the public halves in the deployment profile: the first as `update_key`, the second as `update_key_spare`. They are not
    secret.
-4. **Try the spare once a year:** sign a list with it into an empty folder, and do not publish it.
+4. **Try the spare once a year:** sign a list with it (`--last <the published updates.list>`) into an empty folder, and do not publish it.
 
 **The first key is lost.** Every PC also takes the spare's signature. Make a new spare (A1). Set `update_key` to the old spare's
 public half and `update_key_spare` to the new one's. Release a version with these settings, signed with the old spare (B).
+
+**In both cases (lost, or seen), before that release:** the tool takes the last list only when it is signed with a key the new settings name.
+So first sign the published version again with the key that stays (section C; during a pause `pack pause`, with the settings that are
+out), into an empty folder, and give **that** list as `-Last`. If section C refuses the published engine: release with `-First`, and if a
+version was paused, sign once more with `--paused-below <the lowest good version>` before publishing. (Read from the code; not
+tried yet.)
 
 **A key may have been seen by someone.**
 1. Tell the owner at once. Check who can write to the place where the updates are published, and lock it: the key alone is
@@ -66,9 +72,12 @@ public half and `update_key_spare` to the new one's. Release a version with thes
 4. **Build the app with this name and version,** on a Windows PC with Visual Studio's C++ tools, CMake, Ninja and Python:
    `app\tools\build.ps1 -Work <empty folder> -Version 1.2.3 -Name "<the name in config.json>" -Icons <files>`. The package of
    GitHub's run carries the name "WC" and version 0.1.0 and is refused for a release. Then put the release together:
-   `update\build.ps1 -App <empty folder>\package -Config <private profile>\config.json -Version 1.2.3 -Out <empty folder> -Key <key file>`.
+   `update\build.ps1 -App <empty folder>\package -Config <private profile>\config.json -Version 1.2.3 -Out <empty folder> -Key <key file>
+   -Last <our own copy of the published updates.list>`. **`-Last` must be the list that is really out:** it carries a pause and the lowest
+   good version on. The tool prints that list's version and date: compare. `-First` instead only for the very first release.
    Without `-Key` nothing is signed; sign later with `pack sign`. A key that does not fit the settings, and a missing licence
-   notice, are refused. So are settings without `sign_in_site`, or with one that is not in `hosts`.
+   notice, are refused. So are settings without `sign_in_site`, or with one that is not in `hosts`, and an `update_url` with a name of `hosts` or a private address: updates must arrive without the
+   private network ([why](windows-client-late-browser-fix.md)).
    Use `-TooOldAfter <date>` only when old versions must stop: people then cannot work until they update.
 5. `pack check --setup setup-1.2.3.exe`: reads the setup file as a PC would.
 6. **Test first:** publish to the test place, and update a test PC from the version staff have now. Sign in, print, download,
@@ -76,7 +85,8 @@ public half and `update_key_spare` to the new one's. Release a version with thes
 7. **Publish in this order:** `wc-1.2.3.zip` first; check from outside that it downloads and its size fits; **`updates.list`
    last.** The other way round, PCs are told of a package that is not there (`package_missing`).
 8. Put `setup-1.2.3.exe` and its SHA-256 where installers get them ([installing](windows-client-install.md)).
-9. Keep the last two packages in the published place and every package in the release archive.
+9. Keep the last two packages in the published place and every package in the release archive. **Keep the published `updates.list` as our
+   own copy**: the next signing needs it (`-Last`).
 
 **A trial build is not a release.** For our own test PCs, `update\build.ps1 ... -Trial` takes any engine and says so loudly. Its
 channel is `trial`, whatever the settings say, and its files have their own names (`wc-trial-1.2.3.zip`,
@@ -88,9 +98,9 @@ PCs look every 4 hours. The person is told and restarts when it suits them; othe
 ### C. Signing the list again
 
 `pack sign --package wc-<the published version>.zip --key <key file> --engine <checkout>\integrations\desktop-client\app\cef.lock.json
---out <folder>`, then publish `updates.list` only. It is refused when the published version's browser engine has become older
-than `chromium_min`: then make a new release (B). **During a pause** use `pack pause` instead ([late fix](windows-client-late-browser-fix.md)):
-a list signed the ordinary way ends the pause. If
+--last <our own copy of the published updates.list> --out <folder>`, then publish `updates.list` only and keep it as our copy. It is refused when the published version's browser engine has become older
+than `chromium_min`: then make a new release (B). **During a pause** use `pack pause` instead ([late fix](windows-client-late-browser-fix.md)).
+The lowest good version is carried on by itself. If
 the published list had a `--too-old-after` date, give it again: a new list without it lets old versions go on. Put the next
 date in the operator's calendar: 45 days from now.
 
