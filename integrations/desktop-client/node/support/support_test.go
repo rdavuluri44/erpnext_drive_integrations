@@ -8,8 +8,10 @@ import (
 	"io"
 	"math/rand/v2"
 	"net"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -81,17 +83,22 @@ type rig struct {
 }
 
 func admin() *apitype.WhoIsResponse {
-	return &apitype.WhoIsResponse{Node: &tailcfg.Node{Name: "desk-1.example.com.", ComputedName: "desk-1", Tags: []string{AdminTag}}}
+	return &apitype.WhoIsResponse{Node: &tailcfg.Node{Name: "desk-1.example.com.", ComputedName: "desk-1"}, UserProfile: &tailcfg.UserProfile{LoginName: "boss@example.com"}}
 }
 
 func person(login string) *apitype.WhoIsResponse {
 	return &apitype.WhoIsResponse{Node: &tailcfg.Node{ComputedName: "laptop"}, UserProfile: &tailcfg.UserProfile{LoginName: login}}
 }
 
+// list allows these persons, as the ERP does.
+func list(names ...string) func(context.Context, string) (bool, error) {
+	return func(_ context.Context, login string) (bool, error) { return slices.Contains(names, login), nil }
+}
+
 func newRig(t *testing.T, change func(*Options), more ...func(*Support)) *rig {
 	r := &rig{t: t, win: &fakeWindow{ok: true}, msgs: make(chan Message, 100), who: admin()}
 	r.win.size(300, 200)
-	o := Options{Admins: []string{"boss@example.com"}, Title: "Windows client",
+	o := Options{MayView: list("boss@example.com"), Title: "Windows client",
 		WhoIs: func(context.Context, string) (*apitype.WhoIsResponse, error) {
 			r.mu.Lock()
 			defer r.mu.Unlock()
@@ -260,15 +267,16 @@ func TestWhoMayAsk(t *testing.T) {
 		who  *apitype.WhoIsResponse
 		want string // the name asked with; "" for refused
 	}{
-		"admin device":       {admin(), "desk-1"},
-		"administrator":      {person("boss@example.com"), "laptop (boss@example.com)"},
-		"another person":     {person("clerk@example.com"), ""},
-		"nearly the name":    {person("Boss@example.com"), ""},
-		"no name":            {person(""), ""},
-		"thin client":        {tagged("tag:thinclient"), ""},
-		"builder's tag":      {tagged("tag:admin-builder"), ""},
-		"unknown to network": {nil, ""},
-		"no node":            {&apitype.WhoIsResponse{UserProfile: person("boss@example.com").UserProfile}, ""},
+		"admin device":        {admin(), "desk-1 (boss@example.com)"},
+		"administrator":       {person("boss@example.com"), "laptop (boss@example.com)"},
+		"another person":      {person("clerk@example.com"), ""},
+		"nearly the name":     {person("Boss@example.com"), ""},
+		"no name":             {person(""), ""},
+		"administrators' tag": {tagged("tag:admin"), ""},
+		"thin client":         {tagged("tag:thinclient"), ""},
+		"builder's tag":       {tagged("tag:admin-builder"), ""},
+		"unknown to network":  {nil, ""},
+		"no node":             {&apitype.WhoIsResponse{UserProfile: person("boss@example.com").UserProfile}, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newRig(t, nil)
@@ -279,7 +287,7 @@ func TestWhoMayAsk(t *testing.T) {
 			if c.want == "" {
 				v.closed(t)
 				r.quiet()
-				r.wantLog("refused: not an administrator")
+				r.wantLog("refused: not on the list")
 				return
 			}
 			if m := r.next("support_ask"); m.Name != c.want {
@@ -289,13 +297,59 @@ func TestWhoMayAsk(t *testing.T) {
 	}
 }
 
-func TestAnEmptyAdminListAllowsNobodyWithoutTheTag(t *testing.T) {
-	r := newRig(t, func(o *Options) { o.Admins = nil })
-	r.mu.Lock()
-	r.who = person("")
-	r.mu.Unlock()
+func TestWithoutAListNobodyViews(t *testing.T) {
+	r := newRig(t, func(o *Options) { o.MayView = list() })
 	r.dial().closed(t)
+	r.wantLog("refused: not on the list")
+	r = newRig(t, func(o *Options) {
+		o.MayView = func(context.Context, string) (bool, error) { return true, errors.New("no answer") }
+	})
+	r.dial().closed(t)
+	r.wantLog("refused: list not reached")
 	r.quiet()
+}
+
+// The list while the person decides, and while somebody looks.
+func TestTakenOffTheList(t *testing.T) {
+	const yes, no, silent = 1, 2, 3
+	start := func(t *testing.T) (*rig, *atomic.Int32, *viewer, string) {
+		var says atomic.Int32
+		says.Store(yes)
+		r := newRig(t, func(o *Options) {
+			o.MayView = func(context.Context, string) (bool, error) {
+				if says.Load() == silent {
+					return false, errors.New("no answer")
+				}
+				return says.Load() == yes, nil
+			}
+		}, faster(func(w *timing) { w.listEvery, w.listAge = 30*time.Millisecond, 300*time.Millisecond }))
+		v := r.dial()
+		return r, &says, v, r.next("support_ask").ID
+	}
+	for says, log := range map[int32]string{no: "taken off the list", silent: "list not reached"} {
+		t.Run("before Allow: "+log, func(t *testing.T) {
+			r, list, v, id := start(t)
+			list.Store(says)
+			r.Answer(id, true)
+			v.closed(t)
+			r.next("support_ended")
+			r.wantLog(log)
+		})
+		t.Run("in a view: "+log, func(t *testing.T) {
+			r, list, v, id := start(t)
+			r.Answer(id, true)
+			r.next("support_started")
+			if err := v.handshake(); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(600 * time.Millisecond) // twice the age of one yes: each new one counts
+			r.quiet()
+			list.Store(says)
+			v.ends(t)
+			r.next("support_ended")
+			r.wantLog("accept, session over (" + log + ")")
+		})
+	}
 }
 
 func TestNamesAreOneShortLine(t *testing.T) {
@@ -347,7 +401,7 @@ func TestNothingBeforeAllow(t *testing.T) {
 	}
 	v.c.SetReadDeadline(time.Time{})
 	r.Answer(id, true)
-	if m := r.next("support_started"); m.ID != id || m.Name != "desk-1" {
+	if m := r.next("support_started"); m.ID != id || m.Name != "desk-1 (boss@example.com)" {
 		t.Fatalf("%+v", m)
 	}
 	if err := v.handshake(); err != nil || v.title != "Windows client" {
@@ -697,7 +751,7 @@ func FuzzViewerMessages(f *testing.F) {
 	f.Add([]byte{6, 0, 0, 0, 0, 0, 0, 3, 'a', 'b', 'c', 4, 1, 0, 0, 0, 0, 0, 1})
 	win := &fakeWindow{ok: true}
 	win.size(130, 70)
-	s, _ := newSupport(Options{Send: func(Message) {}, WhoIs: func(context.Context, string) (*apitype.WhoIsResponse, error) { return nil, nil }},
+	s, _ := newSupport(Options{Send: func(Message) {}, MayView: list(), WhoIs: func(context.Context, string) (*apitype.WhoIsResponse, error) { return nil, nil }},
 		func() (source, error) { return win, nil })
 	s.time.fastest, s.time.slowest = time.Millisecond, time.Millisecond
 	s.Window(7, true)

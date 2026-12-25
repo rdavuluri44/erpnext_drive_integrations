@@ -38,6 +38,7 @@ PAUSE = ('"src": ["tag:desktopclient"], "proto": "tcp", "dst": ["tag:erp:443"]',
          '"src": ["tag:desktopclient"], "proto": "udp", "dst": ["tag:erp:7882"]')
 WC, OTHER, ERP = 'wc-0a1b2c3d', 'wc-1a2b3c4d', 'erp'
 DAYS = 30
+KEY = 'p256:04' + 'cd' * 64                 # a signing key's public half; the service only compares it
 TCP, UDP = 6, 17
 
 
@@ -168,7 +169,7 @@ class RealHeadscale(unittest.TestCase):
                 cls.ids[name] = str(node['id'])
                 cls.api('POST', f'node/{node["id"]}/tags', {'tags': ['tag:server', 'tag:erp']})
             else:
-                status, answer = cls.service('/approve-desktopclient', code=code, machine_key=cls.machine[name], name=name)
+                status, answer = cls.service('/approve-desktopclient', code=code, machine_key=cls.machine[name], name=name, renew_key=KEY)
                 if status != 200:
                     raise AssertionError((status, answer))
                 cls.ids[name] = answer['node_id']
@@ -253,7 +254,7 @@ class RealHeadscale(unittest.TestCase):
         self.assertEqual(status, 200)
 
     def renew(self, name, **change):
-        return self.service('/renew-desktopclient', **{'node_id': self.ids[name], 'machine_key': self.machine[name], 'name': name, **change})
+        return self.service('/renew-desktopclient', **{'node_id': self.ids[name], 'machine_key': self.machine[name], 'name': name, 'renew_key': KEY, **change})
 
     def refused(self, name, status, code, **change):
         before = self.kept(name)
@@ -286,6 +287,7 @@ class RealHeadscale(unittest.TestCase):
         self.refused(WC, 404, 'unknown_node', node_id=self.ids[OTHER])
         self.refused(WC, 404, 'unknown_node', machine_key='0' * 32)
         self.refused(ERP, 409, 'not_a_desktop_client')
+        self.refused(WC, 409, 'key_changed', renew_key='ab' * 32)
         for tags in (['tag:desktopclient', 'tag:thinclient'], ['tag:thinclient']):
             self.assertEqual(self.api('POST', f'node/{self.ids[WC]}/tags', {'tags': tags})[0], 200)
             self.refused(WC, 409, 'not_a_desktop_client')

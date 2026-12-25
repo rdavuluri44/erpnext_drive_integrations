@@ -52,7 +52,7 @@
 
   function line(entry, typed) {
     const tr = document.createElement('tr');
-    withKind(cell(tr, entry.name, 'pn-mono'), entry.kind);
+    withKind(withKind(cell(tr, entry.name, 'pn-mono'), entry.kind), entry.key);
     withKind(cell(tr, entry.code, 'pn-mono'), entry.device);
     cell(tr, new Date(entry.asked * 1000).toLocaleTimeString());
     cell(tr, entry.address || 'not known', 'pn-mono');

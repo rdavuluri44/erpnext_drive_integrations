@@ -1,0 +1,80 @@
+{
+  "doctype": "DocType",
+  "name": "Desktop Release",
+  "module": "Cloud Integrations",
+  "engine": "InnoDB",
+  "custom": 0,
+  "in_create": 1,
+  "sort_field": "creation",
+  "sort_order": "DESC",
+  "description": "P198: a finished build of the Windows client or the thin client, from its release file. It changes nothing on any computer: that needs the approval on an administrator's phone. Written by desktop_updates/service.py only.",
+  "autoname": "format:{product}-{version}",
+  "field_order": [
+    "product",
+    "version",
+    "code",
+    "engine",
+    "added_by",
+    "release_text"
+  ],
+  "fields": [
+    {
+      "fieldname": "product",
+      "label": "Product",
+      "fieldtype": "Select",
+      "read_only": 1,
+      "reqd": 1,
+      "options": "windows\nthinclient",
+      "in_list_view": 1,
+      "in_standard_filter": 1
+    },
+    {
+      "fieldname": "version",
+      "label": "Version",
+      "fieldtype": "Data",
+      "read_only": 1,
+      "reqd": 1,
+      "in_list_view": 1,
+      "length": 30
+    },
+    {
+      "fieldname": "code",
+      "label": "Code",
+      "fieldtype": "Data",
+      "read_only": 1,
+      "in_list_view": 1,
+      "length": 30,
+      "description": "The first 80 bits of the package's SHA-256, as the build on GitHub prints it and the phone shows it."
+    },
+    {
+      "fieldname": "engine",
+      "label": "Browser engine",
+      "fieldtype": "Data",
+      "read_only": 1,
+      "in_list_view": 1,
+      "length": 40
+    },
+    {
+      "fieldname": "added_by",
+      "label": "Added by",
+      "fieldtype": "Link",
+      "read_only": 1,
+      "options": "User"
+    },
+    {
+      "fieldname": "release_text",
+      "label": "Release file",
+      "fieldtype": "Long Text",
+      "read_only": 1,
+      "reqd": 1
+    }
+  ],
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1,
+      "report": 1,
+      "export": 1
+    }
+  ]
+}

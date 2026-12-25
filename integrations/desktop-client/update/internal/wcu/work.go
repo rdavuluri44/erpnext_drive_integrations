@@ -99,7 +99,10 @@ func (s *Store) check(ctx context.Context, f Fetcher, now time.Time, p pointer, 
 	if err != nil {
 		return "", err
 	}
-	l, err := ReadList(data, c, now)
+	l, phones, err := ReadList(data, c, s.phones(c), now)
+	if kept := s.keepPhones(c, phones); err == nil {
+		err = kept
+	}
 	if err != nil {
 		return "", err
 	}
@@ -114,7 +117,7 @@ func (s *Store) check(ctx context.Context, f Fetcher, now time.Time, p pointer, 
 	}
 	var r ready
 	if s.readJSON(readyIn, &r) && r.Version == l.Version && s.from(l.Version, l.Package.SHA256) {
-		if sum, err := s.offered(l.Version); err == nil && sum == l.Package.SHA256 {
+		if sum, err := s.offered(l.Version, r.Setup); err == nil && sum == l.Package.SHA256 {
 			return l.Version, nil
 		}
 	}
@@ -138,7 +141,7 @@ func (s *Store) check(ctx context.Context, f Fetcher, now time.Time, p pointer, 
 		return "", err
 	}
 	if p, ok := s.pointer(); ok && Compare(l.Version, p.Current) > 0 { // a setup may have been faster
-		err = s.offer(l.Version, data)
+		err = s.offer(ready{Version: l.Version}, data)
 	}
 	unlock()
 	if err != nil {
@@ -148,17 +151,39 @@ func (s *Store) check(ctx context.Context, f Fetcher, now time.Time, p pointer, 
 	return l.Version, nil
 }
 
-// offer says that a version waits, and keeps the signed list that named its package.
-func (s *Store) offer(v string, list []byte) error {
+// phones are those whose approval counts here: the newest list this PC has read, or the one its package came with.
+func (s *Store) phones(c Config) Phones {
+	var p Phones
+	if s.readJSON(phonesIn, &p) && p.valid(c) && p.Serial > c.Phones.Serial {
+		return p
+	}
+	return c.Phones
+}
+
+func (s *Store) keepPhones(c Config, p Phones) error {
+	free, err := s.lock(lockIn, 30*time.Second)
+	if err != nil {
+		return err
+	}
+	defer free()
+	if p.Serial <= s.phones(c).Serial {
+		return nil
+	}
+	return s.writeJSON(phonesIn, p)
+}
+
+// offer says that a version waits, and keeps the list that named its package.
+func (s *Store) offer(r ready, list []byte) error {
 	if err := s.write(s.path(offerIn), list); err != nil {
 		return err
 	}
-	return s.writeJSON(readyIn, ready{v})
+	return s.writeJSON(readyIn, r)
 }
 
-// offered reads the kept list again, signature and all, and gives the SHA-256 of the waiting version's package. The list
-// was in date when it was fetched; a PC that was off for a while still finishes its update.
-func (s *Store) offered(v string) (string, error) {
+// offered reads the kept list again, approval and all, and gives the SHA-256 of the waiting version's package. The list
+// was in date when it was fetched; a PC that was off for a while still finishes its update. One approved by a phone that
+// was removed since then does not count any more. setup: a person started the setup file while the program ran.
+func (s *Store) offered(v string, setup bool) (string, error) {
 	data, err := os.ReadFile(s.path(offerIn))
 	if err != nil {
 		return "", Error("version_unsigned")
@@ -168,7 +193,12 @@ func (s *Store) offered(v string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	l, err := ReadKept(data, c)
+	var l List
+	if setup {
+		l, err = PlainList(data, c)
+	} else {
+		l, err = ReadKept(data, c, s.phones(c))
+	}
 	if err != nil {
 		return "", err
 	}
@@ -271,7 +301,7 @@ func (s *Store) apply(grace time.Duration) error {
 	return nil
 }
 
-// waiting gives the version that waits, and the SHA-256 of its package from the signed list.
+// waiting gives the version that waits, and the SHA-256 of its package from its list.
 func (s *Store) waiting() (string, string, error) {
 	var r ready
 	if !s.readJSON(readyIn, &r) || !versionRE.MatchString(r.Version) {
@@ -281,7 +311,7 @@ func (s *Store) waiting() (string, string, error) {
 		s.removeFile(readyIn)
 		return "", "", Error("older")
 	}
-	sum, err := s.offered(r.Version)
+	sum, err := s.offered(r.Version, r.Setup)
 	if err == nil {
 		err = s.verify(r.Version, sum)
 	}
@@ -375,7 +405,8 @@ func (s *Store) registerAgain(v string) {
 	}
 }
 
-// Payload is what a setup file carries behind the program: the package and its signed list.
+// Payload is what a setup file carries behind the program: the package and its list, not approved: the person who starts
+// the file decides. What comes later over the network needs the approval.
 type Payload struct {
 	Zip  *io.SectionReader
 	List []byte
@@ -407,7 +438,7 @@ func Tail(zipSize, listSize int) []byte {
 	return append(binary.LittleEndian.AppendUint64(b, uint64(listSize)), setupID...)
 }
 
-// Open reads the package's settings and checks the package against its own signed list: a setup file that was damaged
+// Open reads the package's settings and checks the package against its own list: a setup file that was damaged
 // or put together wrongly installs nothing. (Whether the setup file is ours is decided by where it came from.)
 func (p Payload) Open() (Config, List, error) {
 	z, _, err := CheckZip(p.Zip, p.Zip.Size())
@@ -427,7 +458,7 @@ func (p Payload) Open() (Config, List, error) {
 	if err != nil {
 		return c, List{}, err
 	}
-	l, err := ReadKept(p.List, c) // a setup file may be older than its list allows; the first check goes on from there
+	l, err := PlainList(p.List, c) // a setup file may be older than its list allows; the first check goes on from there
 	if err != nil {
 		return c, l, err
 	}
@@ -483,17 +514,11 @@ func (s *Store) install(l List, list []byte, had bool) error {
 		return err
 	}
 	defer free()
-	if st := s.state(); l.Serial > st.Serial {
-		st.Serial = l.Serial
-		if err := s.writeJSON(stateIn, st); err != nil {
-			return err
-		}
-	}
 	if p, _ := s.pointer(); had && s.Host.Running(s.path("versions")) > 0 {
 		if Compare(l.Version, p.Current) == 0 {
 			return s.setStarter(p.Current, false)
 		}
-		return s.offer(l.Version, list) // the person is working: the app says that an update is ready
+		return s.offer(ready{Version: l.Version, Setup: true}, list) // the person is working: the app says that an update is ready
 	}
 	if err := s.switchTo(l.Version, l.Package.SHA256); err != nil {
 		return err

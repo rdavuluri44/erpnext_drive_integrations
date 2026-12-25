@@ -45,7 +45,7 @@ func TestMain(m *testing.M) {
 	envknob.Setenv("TS_DEBUG_ALWAYS_USE_DERP", "1") // no UDP socket
 	netns.SetEnabled(false)                         // loopback, as tailscale's own tests
 	if os.Getenv(childMark) != "" {
-		os.Exit(run(os.Stdin, os.Stdout, os.Stderr, checks{anyURL, anyURL})) // the test control server is http
+		os.Exit(run(os.Stdin, os.Stdout, os.Stderr, checks{anyURL, anyURL, noChip{}})) // the test control server is http
 	}
 	// The state folder must be inside the user's local app data. %TEMP% is, but may be written the short way (RUNNER~1).
 	if base, err := localAppData(); err == nil {
@@ -248,12 +248,36 @@ func TestEndToEnd(t *testing.T) {
 	}))
 	defer desk.Close()
 
+	// The ERP's list for support viewing, over the private network: it checks the question as the ERP does.
+	var mayView atomic.Bool
+	lists, err := server.Listen("tcp", ":8443")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go http.Serve(lists, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var q map[string]string
+		if r.URL.Path != mayViewMethod || json.NewDecoder(r.Body).Decode(&q) != nil {
+			w.WriteHeader(404)
+			return
+		}
+		saidMu.Lock()
+		known := slices.Collect(maps.Keys(renewKeys))
+		saidMu.Unlock()
+		text := strings.Join([]string{"wc-support-v1", desk.URL, q["machine_key"], q["name"], q["viewer"]}, "\n")
+		if len(q) != 4 || len(known) != 1 || !verified(known[0], text, q["signature"]) || !strings.Contains(q["viewer"], "@") {
+			io.WriteString(w, `{"message":{"ok":false,"code":"bad_proof"}}`)
+			return
+		}
+		io.WriteString(w, `{"message":{"ok":true,"allowed":`+strconv.FormatBool(mayView.Load())+`}}`)
+	}))
+
 	dir, downloads := filepath.Join(t.TempDir(), "node"), t.TempDir()
 	in := config{T: "config", V: 1, ProxyPassword: testPassword, HelperToken: testToken, ControlURL: control.HTTPTestServer.URL, StateDir: dir, DeviceName: "Front office",
 		CallServer: serverIP + ":7882", CallPassword: testCallPassword,
 		SupportAdmins: []string{"admin@example.test"}, SupportConsentSeconds: 20,
 		DownloadsDir: downloads, ApprovalURL: desk.URL + "/announce", Hosts: []string{
 			"erp.example.test:443=" + serverIP + ":443",
+			strings.TrimPrefix(desk.URL, "http://") + "=" + serverIP + ":8443",
 			"gone.example.test:443=100.127.255.250:443", // an address no peer has: never tried over the PC's own network
 		}}
 	good := proxyUser + ":" + testPassword
@@ -304,7 +328,7 @@ func TestEndToEnd(t *testing.T) {
 	loopbackOnly(t, uint32(c.cmd.Process.Pid), addr)
 
 	localSendOverTheNetwork(t, c, control, server, desk.URL, helperAddr, downloads)
-	supportOverTheNetwork(t, c, control, server, filepath.Join(dir, supportRecordFile))
+	supportOverTheNetwork(t, c, control, server, filepath.Join(dir, supportRecordFile), &mayView)
 	callsOverTheNetwork(t, c, server, serverIP)
 
 	// A second one on the same state folder.
@@ -566,9 +590,9 @@ func loopbackOnly(t *testing.T, pid uint32, addr string) {
 	}
 }
 
-// supportOverTheNetwork: the running program asks the person before a viewer gets a byte, and hears administrators only.
+// supportOverTheNetwork: the running program asks the person before a viewer gets a byte, and hears persons on the ERP's list only.
 // No real window: what a viewer sees is tested in support/.
-func supportOverTheNetwork(t *testing.T, c *child, control *testcontrol.Server, viewer *tsnet.Server, record string) {
+func supportOverTheNetwork(t *testing.T, c *child, control *testcontrol.Server, viewer *tsnet.Server, record string, mayView *atomic.Bool) {
 	me := ""
 	for _, n := range control.AllNodes() {
 		if n.Hostinfo.Hostname() == hostname() {
@@ -589,16 +613,21 @@ func supportOverTheNetwork(t *testing.T, c *child, control *testcontrol.Server, 
 	if b, _ := io.ReadAll(conn); len(b) != 0 {
 		t.Fatalf("a thin client got %q", b)
 	}
-	if b, _ := os.ReadFile(record); !strings.Contains(string(b), "not an administrator") {
-		t.Fatalf("the record: %q", b)
-	}
 	for _, n := range control.AllNodes() {
 		if n.Hostinfo.Hostname() != hostname() {
-			n.Tags = []string{"tag:admin"}
+			n.Tags = nil // a person's own device
 			control.UpdateNode(n)
 		}
 	}
 	time.Sleep(time.Second) // until the node has heard of it
+	conn = dial()
+	if b, _ := io.ReadAll(conn); len(b) != 0 {
+		t.Fatalf("a person who is not on the list got %q", b)
+	}
+	if b, _ := os.ReadFile(record); !strings.Contains(string(b), "refused: not on the list") {
+		t.Fatalf("the record: %q", b)
+	}
+	mayView.Store(true)
 	conn = dial()
 	id := c.next(t, "support_ask", "")["id"].(string)
 	c.say(`{"t":"support_answer","id":"` + id + `","allow":false}`)
@@ -655,7 +684,7 @@ func TestRefusedCallersDoNotFillTheSupportRecord(t *testing.T) {
 	now := time.Now()
 	r.add(support.Entry{Time: now, Address: "100.64.0.1", Answer: "accept"})
 	for i := range 50 {
-		r.add(support.Entry{Time: now.Add(time.Duration(i) * time.Second), Address: "100.64.0.9", Answer: "refused: not an administrator"})
+		r.add(support.Entry{Time: now.Add(time.Duration(i) * time.Second), Address: "100.64.0.9", Answer: "refused: not on the list"})
 	}
 	if b, _ := os.ReadFile(r.path); strings.Count(string(b), "refused") != 1 {
 		t.Fatal(strings.Count(string(b), "refused"), "lines")
@@ -731,11 +760,11 @@ func TestBadInput(t *testing.T) {
 	} {
 		var out, errOut bytes.Buffer
 		const failed = `{"t":"state","state":"failed","code":"bad_config"}` + "\n"
-		if code := run(strings.NewReader(line+"\n"), &out, &errOut, checks{checkControlURL, checkHTTPS}); code != 1 || out.String() != failed || errOut.String() != "wc-node: bad_config\n" {
+		if code := run(strings.NewReader(line+"\n"), &out, &errOut, checks{checkControlURL, checkHTTPS, noChip{}}); code != 1 || out.String() != failed || errOut.String() != "wc-node: bad_config\n" {
 			t.Errorf("%s: %d %q %q", what, code, out.String(), errOut.String())
 		}
 	}
-	if _, _, desk, err := readConfig([]byte(asLine(t, good)), checks{checkControlURL, checkHTTPS}); err != nil || desk != "https://erp.example.test" {
+	if _, _, desk, err := readConfig([]byte(asLine(t, good)), checks{checkControlURL, checkHTTPS, noChip{}}); err != nil || desk != "https://erp.example.test" {
 		t.Error("a good line:", desk, err)
 	}
 	if _, err := os.Stat(good.StateDir); err == nil {

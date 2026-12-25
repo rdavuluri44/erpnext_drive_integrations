@@ -20,8 +20,8 @@ node. Every message has `"t"`. Unknown message types are ignored; an unknown fie
 
 App to node:
 - `{"t":"config","v":1,"proxy_password","helper_token","control_url","state_dir","hosts":[...],"device_name","downloads_dir","approval_url","support_admins":[...],"support_consent_seconds","support_session_minutes","call_server","call_password"}`
-  first, once. Both secrets are new at each start, 32 characters or more. `support_admins` holds sign-in names exactly as
-  the control server gives them (empty: only devices tagged `tag:admin` may view); the two support limits are optional
+  first, once. Both secrets are new at each start, 32 characters or more. `support_admins` is accepted and not
+  used any more (section 13); the two support limits are optional
   (defaults 30 s and 60 min, ranges 10-120 s and 5-480 min). `call_server` (`100.x.y.z:port`, the call server's address on
   the private network, from 100.64.0.0/10) and `call_password` (new at each start, 32 characters or more) come together or not
   at all, else `bad_config`; without them the node opens no call relay (section 7). The app makes the password (64 hex digits)
@@ -113,8 +113,7 @@ puts the window away. `paused` comes before `too-old` when both hold. When eithe
 ## 5. App and updater
 
 - Settings: `config.json` beside the program, written when the package is built for a deployment: server address, own
-  sites, control server, product name, `publisher`, `update_url`, `update_key` (public half), optional `update_channel`
-  and `update_key_spare`. `sign_in_site` (`https://name`, one of `hosts`): only over it do the no-Bluetooth and
+  sites, control server, product name, `publisher`, `update_url`, `trusted_phones` (section 11), optional `update_channel`. `sign_in_site` (`https://name`, one of `hosts`): only over it do the no-Bluetooth and
   sign-in-failed pages appear. The repository holds only `config.example.json`.
 - The updater writes `update-ready.json` (`{"version"}`) when a checked update is ready; the app reads it at start and
   every 15 minutes. `update.exe apply` ends the app, switches and starts it again. `update.exe check` looks for one.
@@ -127,7 +126,7 @@ puts the window away. `paused` comes before `too-old` when both hold. When eithe
   version did not come up here), `not_checked`, or a code of `update/README.md`.
 - `chromium_min` in `app/cef.lock.json`: a release with an older engine is refused. A trial build (`-Trial`) has its own
   channel `trial` and file names, and never mixes with the release.
-- A pause comes from the signed update list: `paused` (`true`) pauses every version, `paused_below` (a version) every version older
+- A pause comes from the approved update list: `paused` (`true`) pauses every version, `paused_below` (a version) every version older
   than that one, and stays in every later list. While the running version is paused, the updater keeps `paused.json` at the top;
   only its presence counts. It goes when a good version starts, and is back before an older one starts. Only a newer good list
   changes a pause. The app reads the file at start, every 15 minutes and after every check, and shows `paused` instead of the Desk
@@ -164,7 +163,7 @@ file in the Windows user's own folder, `support-record.jsonl`, at most 1000 line
 - A call ends with the browser's connection, with the node, and at `signed_out`. Putting the window away ends nothing.
 - The app gives it to pages of `chat_site` only, in frames too, by putting `turn:127.0.0.1:<calls>?transport=tcp` first in the
   ICE servers of `RTCPeerConnection` (constructor and `setConfiguration`), before any page script. The page's own servers
-  stay, so the office network and the relay on 443 still work.
+  stay; ours offers none (section 13).
 - Camera, microphone and screen sharing are allowed for `chat_site` only, without a question of ours; for screen sharing the
   person picks what to share each time. Everything else stays refused. A call goes on while the window is put away; it ends with
   the pages `paused` and `too-old`.
@@ -184,16 +183,16 @@ to, never one an administrator removed or ended, never longer than one full peri
 - The administrator approves a device, not a person. The first person who signs in with a passkey on it afterwards and passes
   the proof is its person. Another person on the same Windows account gets `other_person` and changes nothing. Remove, Expire
   or a new approval clears it.
-- The node's waiting message carries `renew_key` every time: the public half of its Ed25519 signing key, 64 lower-case hex
-  digits. A message without it, or with a different one, once: that approval is never renewed.
+- The node's waiting message carries `renew_key` every time: the public half of its signing key, 64 lower-case hex
+  digits (Ed25519) or the TPM's form (section 12). A message without it, or with a different one, once: that approval is never renewed.
 - The Desk asks `private_network.client_renewal.challenge` (POST): `{ok, challenge}`, 64 hex digits, for this person's this
   sign-in, used once, good for 2 minutes.
 - The Desk hands it to the node: `POST /renewal/proof` `{challenge}`: `{machine_key, name, signature}`. Refusals: `bad-request`
-  400, `not-ready` 409, `too-many` 429.
+  400, `not-ready` 409, `new-key` 409, `no-key` 409 (section 12), `too-many` 429.
 - The signed text is five lines joined by a line feed, none at the end: `wc-renew-v1`, the Desk's origin (the node's own setting;
   the ERP's side takes the site's `host_name`), the challenge, the machine key, the name. The signature is 128 hex digits.
 - The Desk sends `private_network.client_renewal.renew` (POST `challenge`, `machine_key`, `name`, `signature`). The ERP checks it
-  against its own record and asks the approval service: `POST /renew-desktopclient` `{node_id, machine_key, name}`:
+  against its own record and asks the approval service: `POST /renew-desktopclient` `{node_id, machine_key, name, renew_key}`:
   `{ok, node_id, name, until}`.
 - "With a passkey" is the signed claim `unformat_login: "passkey"` of the sign-in service. Without it nothing is renewed.
 - The passkey sign-in itself, by the token's `auth_time`, is at most 30 days old and never older than one period of the approval;
@@ -227,30 +226,128 @@ Where it differs from the sections above, this part counts. The owner of a part 
 
 ## 11. An update is approved on a phone; no key of ours elsewhere
 
-- The update list's first line becomes `wc-update-v2`, then the approval (JSON on one line), then the list's exact bytes. The Ed25519 keys and
-  `pack keygen` go. The approval holds what the phone sent: the exact request body, the signed document and its signature.
-- What a phone signs today (`custom_hr.presence_rules`): ECDSA P-256 with SHA-256 over `unformat-decision-v1\n` and a JSON document with `user`,
-  `method`, `request_id`, `body_sha256`, `signed_at`, `clock_offset_s`. The updater checks the signature, that `method` is the approving call and
-  nothing else, that `body_sha256` is the body's, and that the body's value names this list's version **and** its SHA-256.
-- The phones that count are a list too (`trusted phones`: public key and key id, a serial). The first list is in `config.json` when the package is
-  made; every later one is approved by a phone that counts already, and travels with the update list as a chain the updater checks from the last it knows.
-- No list, an old serial, a broken chain or an unknown phone: nothing changes on the PC, with a code of `update/README.md`.
-- ERP: `desktop_updates` (new module): a list waits, an administrator starts the approval on the computer (P364's way) and confirms on their key phone; the
-  file is published only after it. A trial channel stays apart, with a throw-away key made in the test run.
+**Update list v2.** Two readers: the Windows client's updater (`update/internal/wcu`) and the thin client. Fixed on 25 December 2026; another form gets another
+first line. Examples, good and one or more for every refusal: `update/internal/wcu/testdata/list-v2.json` (made by `tests/desktop_update_vectors.py`).
+
+**The file:** at most 2,097,152 bytes, three parts joined by one LF each, nothing before, between or after them:
+
+1. `wc-update-v2`
+2. the envelope: `{"chain":[{"list":L,"approval":A},...],"approval":A}`, with `A` = `{"body":...,"signed":...,"signature":...}`. `chain` is `[]` when empty, at most 500 links
+3. the update list
+
+**One spelling.** The envelope, the update list and each list of phones are JSON without spaces, with the fields in the order shown here and no others. An
+optional field is there only when it says something (never `false`, `""` or `null`). A reader writes what it read again and refuses it when a byte differs; so
+names twice, other escapes and bytes behind the end are out. `L`, `body` and the phones' keys are base64 with `=`; `signed` and `signature` are base64url
+without `=`. No line breaks in them. Times are UTC in whole seconds, `2027-01-10T12:00:00Z`; days are `2027-01-31`.
+
+**The update list:** `{"v":2,"product","channel","serial","version","issued","expires","too_old_after"?,"paused"?,"paused_below"?,"package":{"name","size","sha256"}}`
+
+| Field | Rule |
+|:--|:--|
+| `product` | equal to the reader's own, letter for letter. **The thin client's is always `thinclient`**; a Windows client's comes from `config.json` and may not be that, in any spelling |
+| `channel` | equal to the reader's own: `stable`, or `trial` for trial builds |
+| `serial` | whole number above 0, the clock's seconds (Unix time). Never below the highest this reader has taken; the same one again is fine. At most 86,400 above the time of the approval |
+| `version`, `paused_below` | 2 to 4 numbers of up to 5 digits with dots, no zero in front (`1.2.3`); compared by number, missing ones are 0 |
+| `issued`, `expires` | `expires` after `issued` |
+| `too_old_after` | a day; after it versions older than `version` stop |
+| `paused` | `true`: every version is paused |
+| `package` | `name`: `[a-z0-9][a-z0-9._-]{0,80}` and the product's own ending (Windows: `.zip`); `size` above 0 and at most the product's own limit (Windows: 1 GiB); `sha256`: 64 small hex digits |
+
+A reader that cannot carry out `too_old_after`, `paused` or `paused_below` refuses a list that has it (`list_invalid`): the administrator approved it.
+
+**A list of phones:** `{"v":1,"product","channel","serial","prev"?,"phones":[...]}`. `phones`: 1 to 20 P-256 public keys (SubjectPublicKeyInfo, DER, uncompressed point), sorted by
+their base64 text as bytes, none twice. `prev`: the SHA-256 (hex) of the exact bytes of the list before it; only the first list has none, and that one is in the
+reader's own settings (`trusted_phones`), never in `chain`. **Each product and channel has its own lists of phones,** so a phone counts for the thin client only after an
+approval of its own.
+
+**The chain.** The reader starts from the newest list of phones it knows. For each link in order: `serial` not above the known one's: skip it. Otherwise `prev` must
+be the known list's SHA-256, product and channel the reader's own, and a phone of the known list must have approved it; then it is the known one. The
+reader keeps the newest for good, also when the update list after it is refused, and never goes back.
+
+**The approval.** What the phone app sends for a settings change (`custom_hr.presence_rules`):
+
+- `signature`: ECDSA P-256 with SHA-256 over the 21 bytes `unformat-decision-v1` + LF, then the decoded `signed`. DER, or r and s side by side in 64 bytes.
+  The key is one of the trusted phones'. Checked first; nothing else is read before it holds.
+- `signed`, at most 8,192 bytes decoded: a JSON object with `user` (not empty), `method` = `erpnext_drive_integrations.custom_hr.api.admin_setting_set`, `request_id`,
+  `body_sha256` (hex, of the decoded `body`), `signed_at` (ISO 8601 with a zone), and perhaps `clock_offset_s` (a number of seconds, at most 86,400 either way; missing or `null` is 0).
+  The time of the approval is `signed_at` + `clock_offset_s`.
+- `body`, at most 32,768 bytes decoded: a JSON object with `page` = `desktop_updates`, `key` = `release` for an update list or `phones` for a list of phones, `computer_request` (not
+  empty), `request_id` (not empty, the same as in `signed`) and `value`.
+- Both objects are written by the phone app, so spaces and the order are free; but valid UTF-8, no name twice, no object or array inside, nothing
+  behind the end. Unknown names are allowed.
+- **`value` is the text the phone showed, and equals the text the reader makes itself,** byte for byte, lines joined by LF:
+
+| `release` | `phones` |
+|:--|:--|
+| `<product> <version>` | `Phones that approve updates of <product>` |
+| `Code <code of package.sha256>` | `Channel <channel>` |
+| `Channel <channel>` | `Phone <code of the SHA-256 of the key's DER>`, one line for each, in the list's order |
+| `Pause: none`, or `every version`, or `every version older than <paused_below>`, or `every version, and later still every version older than <paused_below>` | `List <SHA-256 of the list's bytes, hex>` |
+| `Older versions stop after <too_old_after>`, only when there is one | |
+| `List <SHA-256 of the list's bytes, hex>` | |
+
+  A code is the first 80 bits of a SHA-256 in Crockford's base32 (`0123456789ABCDEFGHJKMNPQRSTVWXYZ`), four groups of four with `-`.
+  **One approval never covers both products:** the product is in the first line and in the hash of the last one.
+
+**Dates.** `now` is the reader's clock. Refused: an approval or `issued` more than 24 hours ahead; `now` after `expires`; `now` more than 60 days (5,184,000 seconds) after the approval. For a
+link of the chain only the first counts, and its serial's limit: a list of phones does not run out.
+
+**Refusals.** The reader changes nothing (but keeps the newer phones) and writes a code to its log:
+
+| Code | When |
+|:--|:--|
+| `list_too_large`, `list_damaged` | the size; the first line, the envelope's or the list's spelling, another `v` |
+| `chain_broken` | a list of phones: its spelling, `prev`, product, channel, keys, or over 500 links |
+| `list_product`, `list_channel`, `list_invalid` | for another product, another channel; any other rule of a field, a serial too far ahead of the approval |
+| `approval_unknown` | no trusted phone's signature |
+| `approval_other` | signed for something else: `method`, `user`, `body_sha256`, `page`, `key`, `computer_request`, `request_id`, `value` |
+| `approval_damaged`, `approval_clock` | base64, sizes, JSON, `signed_at`; `clock_offset_s` |
+| `list_not_yet`, `list_expired`, `list_serial` | the dates; a serial below the highest taken |
+
+**The rest, for the Windows client**
+
+- There is no Ed25519 key and no `pack keygen`. The build prints the package's code; the person compares it with the phone.
+- ERP: `desktop_updates`: a build's `release-<version>.json` is added, an administrator whose phone counts starts the approval on the computer (P364's way)
+  and confirms on their key phone; only then `desktop_updates.api.published` gives the file. Each product has its own builds, phones and list there (`desktop_updates/products.py`);
+  the thin client's package is `latest.json`, at most 65,536 bytes, its list `latest.list` beside it, never with
+  `too_old_after`, `paused` or `paused_below`; it is off until the owner decides that its image checks the approval. Trial builds have a
+  throw-away test phone (`update/cmd/testphone`).
+- The node's `GET /updates/status` answers `{"machine_key","version","last_good","reason"}`; the Desk gives it to `desktop_updates.api.pc_told` once an hour.
 
 ## 12. The approval's key in the TPM
 
 - The renewal key (section 8) is made in the PC's TPM through Windows' own key store (Platform Crypto Provider), for this Windows user, not
-  exportable: ECDSA P-256. `renew_key` then is `p256:` and the 65-byte uncompressed point in lower-case hex; the signature 64 bytes r||s, SHA-256 of the same
-  five lines. Without a usable TPM the Ed25519 key stays; the approval service and the ERP take both forms and record which.
+  exportable: ECDSA P-256. `renew_key` then is `p256:` and the 65-byte uncompressed point in lower-case hex (`p256:04` and 128 digits); the
+  signature 64 bytes r||s (128 digits), SHA-256 of the same five lines. Without a usable TPM an Ed25519 key kept by Windows (DPAPI) takes its
+  place, as in section 8. The approval service and the ERP take both forms and record which.
 - An approval with a TPM key renews at each proof and needs no code again. A failed or missing proof: the administrator's code.
+- **The key of an approval is never replaced under it.** The node chooses a key only while it waits for an administrator: its TPM key if that
+  still works, else a new one in the TPM, else Ed25519. All messages of one wait carry the same.
+  - The TPM was cleared, or its key is gone: `POST /renewal/proof` answers `no-key` (409). The approval runs to its end, then one code.
+  - A PC approved with an Ed25519 key that has a usable TPM: the node makes the new key at once and answers `new-key` (409) from then
+    on. The approval runs to its end (at most its period), then one code, and the TPM key counts.
+- `POST /approve-desktopclient` and `POST /renew-desktopclient` take an optional `renew_key`. The service keeps its kind and SHA-256 by node and
+  refuses a renewal with another key, or none: `key_changed` (409). The ERP then drops its record: the next approval is the administrator's.
+- **A TPM is the client's own word.** The form of a key does not prove a chip: an altered program could send a P-256 key it holds itself. The
+  administrator's page shows what the client said. The key proves that it is the same key as at the approval, no more.
 
 ## 13. Sign-out, browser block, support, calls
 
 - The end of the person's phone sign-in ends their thin client and Windows client sessions at once (ERP side; the app sees its usual ended session).
 - The browser block is a setting that is off, and a list of persons. The app proves itself at the sign-in the way the ERP part defines here; its User-Agent
   is no proof.
-- Who may ask to view a screen: the ERP's list, read by the node through the approval service; no list reached, nobody new.
+- **Who may ask to view a screen** is a person on the ERP's list. The node asks the ERP itself, over the private network, not the approval
+  service: that one holds the control server's key, hears the ERP only, and a Windows client has no way to it.
+  - `POST /api/method/erpnext_drive_integrations.private_network.support_viewers.may_view` `{machine_key, name, viewer, signature}`, without a
+    cookie. `viewer` is the sign-in name the control server gives for the viewer's device, unchanged. `signature` is the renewal key's (either
+    form) over five lines joined by a line feed, none at the end: `wc-support-v1`, the Desk's origin, `machine_key`, `name`, `viewer`. So only
+    an approved PC can ask, and only yes or no for one person. No time in the text: a repeated question gets today's answer.
+  - In `message`: `{ok: true, allowed: true|false}`, or `{ok: false, code}`: `bad_request`, `not_known`, `bad_proof`, `too_many`, `not_available`.
+  - Only `allowed: true` lets the question reach the person; anything else is refused and recorded, and the person sees nothing. A device
+    with any tag, `tag:admin` too, names no person and is refused.
+  - Asked again after Allow and every 20 seconds of a view. `allowed: false` or `not_known` ends it at once; without a usable answer it ends 50
+    seconds after the last yes was asked for.
+  - The list narrows, it does not open: the control server's policy lets only `group:admins` and `tag:admin` reach the viewing port.
 - Calls run over the private network only. The call server offers no public relay, so `chat_site` pages get only the node's relay as ICE server.
 - `paused` text and the question before it have the time and the app's name (`unsaved`: `until`, `items`).
 
@@ -280,7 +377,10 @@ helper `/session/begin` as today. (Both ERP calls: `erpnext_drive_integrations.t
     given before it: that does not count. One given after it stays when a later try of the same start fails again.
   - The administrator sees: the PC in the list of waiting ones (one that proves an approved TPM approves itself, unless that is switched off); in the Activity Log
     `Thin client TPM proof: <code>: <name>`, failed; in the session list "Proof of the thin client": `Approval`. The waiting list itself does not name the failure.
-- Removing or expiring the thin client on the Devices page deletes its key.
+- **Desks.** A desk `<PC's node name>-d<N>` (N 1 to 9) enrols by itself: its own code, line in the waiting list, approval, machine key and session key; no
+  `tpm` (refused `not_a_thin_client`, as is `tpm.challenge` for a desk). `device` must be the very node name the key was kept for: a PC's key never counts
+  for its desks, nor a desk's for its PC or another desk. Approving a PC approves no desk.
+- Removing or expiring the thin client on the Devices page deletes its key; a PC's also deletes the keys of its desks (each desk's own node stays until removed).
 
 *Step 2, each session.*
 - `ticket_proof.challenge` `{session_id, device, profile}` answers `{ok: true, challenge}`: 32 random bytes as 64 lower-case hex, good for 120 seconds and once (a
@@ -304,7 +404,7 @@ or wrong proof (unknown, used, old or foreign challenge; unknown, expired or rem
 - `off`: the Desk asks for no challenge and never calls `/session/proof`; `ticket` ignores a proof. An older image works exactly as today. Keys sent in
   step 1 are kept already, so a new image can go out first.
 - `watch`: asked, nobody refused; the session's row says `TPM`, `Approval` or `none` (an older image: `none`, after one 404 from its helper).
-- `on`: without a proof `tc_not_proven`; an older image gets no ticket. Sessions that have their ticket go on. Only when `watch` shows no `none`.
+- `on`: without a proof `tc_not_proven`; an older image gets no ticket. Sessions that have their ticket go on. When to turn it on: "From `watch` to `on`" below.
 
 **Test values.** Private key 32 bytes `07`; site `https://erp.example.com`; challenge 64 x `c`; session_id 32 x `a`; device `thinclient-a1b2c3`; profile `work`:
 - key `ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c`
@@ -316,3 +416,63 @@ or wrong proof (unknown, used, old or foreign challenge; unknown, expired or rem
 failed and no approval came since) **and nobody is signed in on that thin client**, it asks for a new code, once per start: a new
 join request, then the approval page with the code and the waiting messages with `renew_key`. While a person is signed in it waits
 until they are out, because the new join request cuts the private network.
+
+**When the ERP no longer has the key** (a row removed by hand, a PC removed with its desks): `api.ticket` answers `tc_not_proven` although the
+Desk sent a proof. The Desk then calls the helper once: `POST /session/proof-refused` `{session_id}`, with the origin and token checks of
+`/session/begin`; answer 200 `{ok: true}`, and nothing more is told. From then on this start's key does not count, as after a failed proof: the
+rule above applies, until a good proof or an approval. Without a proof sent, the Desk does not call it. An older image answers 404: ignored.
+
+**From `watch` to `on`.** A PC whose key does not count asks for no code during `watch`, so it stays `none`. Turn it on when every remaining
+`none` is a known PC, and an administrator is there to approve its code.
+
+## 15. Who may view a thin client's screen (P198)
+
+The owner's list "Who may view screens for support" (section 13) holds for thin clients too. The support gate (`thinclient-vnc-gate`) asks the ERP
+whether this person may view, signed with the key of section 14; there is no second key. The ERP's side is
+`private_network/support_viewers.py`. An older image does not ask, so nothing changes on it.
+
+**Who asks.** Only the gate (root), with the private half that section 14 keeps for root. The `/session/proof` helper still signs session proofs only;
+the browser and the page never reach this signature.
+
+**Before the consent prompt**, for each connection:
+1. `whois` of the caller. A node with any tag (`Node.Tags` not empty, `tag:admin` included) or without a `UserProfile.LoginName` is refused: it names no
+   person.
+2. A LoginName longer than 140 characters, or with a control or invisible formatting character, is refused.
+3. Ask the ERP, waiting at most 10 seconds. Only `{"ok":true,"allowed":true}` goes on to the consent prompt. Anything else closes the
+   connection, and the person sees nothing.
+
+**The call.** `POST https://<site>/api/method/erpnext_drive_integrations.private_network.support_viewers.may_view`, over the private network, with the
+normal TLS check, without a cookie, as JSON or form fields:
+- `machine_key`: 32 lower-case hex, the one the key was kept under;
+- `name`: the node name the key was kept under (a desk: its own name, `x-d<N>`);
+- `viewer`: LoginName, unchanged;
+- `signature`: 128 lower-case hex, Ed25519 over these UTF-8 bytes, five lines joined by `\n`, none at the end: `tc-support-v1`, the site (as in section
+  14), `machine_key`, `name`, `viewer`.
+
+A session's signature (`tc-session-v1`) is refused here, and this one is refused there.
+
+**The answer**, HTTP 200, in `message`: `{"ok":true,"allowed":true|false}` or `{"ok":false,"code"}`: `bad_request` (a field cannot be read), `not_known` (no key
+kept for this machine key and name, or it ran out), `bad_proof` (the signature is wrong), `too_many` (more than 600 questions in an hour from this
+machine), `not_available` (the ERP cannot tell now). Another HTTP status, a time-out or an unreadable text is no usable answer.
+
+**While the Allow prompt is open**, ask every 20 seconds too, by the same rules: an Allow given after a no, or when the last yes is
+50 seconds old, starts no view.
+
+**While a view runs**, ask every 20 seconds, beside the copying of the picture and never blocking it:
+- `allowed:false` or `not_known` ends the view at once;
+- after any other answer, or none, the view goes on, and ends when the last `allowed:true` is 50 seconds old (a monotonic clock, from when that question
+  was sent).
+
+Ending is as today: both sockets closed, wayvnc stopped, the banner gone. The person's prompt, the banner, "End now" and both time limits stay.
+
+**The record.** As now, one line for each request and answer in the journal and in `support-log.jsonl`, also for a refusal before the prompt and for an end by
+the list. New values of `answer`, log words that are on no screen: `refused: tagged device`, `refused: no person`, `refused: not on the list`,
+`refused: no answer from the ERP`, `session over (not on the list)`, `session over (no answer from the ERP)`.
+
+**Before such an image goes out.** The list is empty by default: with it, nobody views a thin client until the owner has put names on the list. A thin client
+without a kept key gets `not_known` and cannot be viewed until its next proof or approval gives it one (section 14). A desk of a multi-desk PC
+comes in through `announce` under its own name `x-d<N>`, and its key is kept under that name.
+
+**Test values.** Private key 32 bytes `07`; site `https://desk.example.com`; machine_key 32 x `b`; name `thinclient-a1b2c3`; viewer `boss@example.com`:
+- key `ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c`
+- signature `c2716a4eccd79d677773a5493e8a7165c06bc0baffbbaf2311eea9b4df6ed3b9c7870ce22023c6d95bf023127e79bb9ef79a540fd1bca012e01cfca3234abf04`

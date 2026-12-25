@@ -54,9 +54,18 @@ when it is back.
 
 An approval lasts 30 days and is renewed while the client is used (`../CONTRACT.md`, section 8). The ERP decides for whom;
 it must know that the request comes from this very PC. What a PC only says (its name, its machine key's digits, an address)
-is no proof, so the node has an **Ed25519 key** of its own, made at the first start and kept in `node.sealed`:
+is no proof, so the node has a **signing key** of its own:
 
-1. `renew_key`, the public half (64 hex digits), goes with every waiting message. The administrator approves that request by
+- **In the PC's security chip** (TPM 2.0; `tpm_windows.go`): ECDSA P-256, made through Windows' own key store for this Windows user,
+  never exportable, without a window or administrator rights. `node.sealed` keeps only its name and public half.
+- **Without a usable chip:** Ed25519, in `node.sealed`. A chip that needs more than 30 seconds counts as not usable.
+
+The key is chosen only while the node waits for an administrator, and never replaced under an approval. When the chip was
+cleared the proof is refused (`no-key`); when a PC approved with the older key has a usable chip, the new key is made at once
+and the proof is refused (`new-key`). Either way the approval runs to its end and one approval by code follows, with the
+new key. Uninstalling leaves the chip's key behind: it is useless without an approval.
+
+1. `renew_key`, the public half (64 hex digits, or `p256:04` and 128 for the chip's), goes with every waiting message. The administrator approves that request by
    its code; the ERP keeps the key with the node the approval made. Two different keys, or one message without: it keeps none.
 2. Later the Desk gets a one-time challenge from the ERP and asks `POST /renewal/proof` `{"challenge"}` (64 lower-case hex
    digits) here: `{"name", "machine_key", "signature"}`.
@@ -65,11 +74,17 @@ is no proof, so the node has an **Ed25519 key** of its own, made at the first st
    **its** record and its own configured address. The page cannot have any other text signed.
 4. The ERP asks the approval service (`POST /renew-desktopclient`, `integrations/headscale/README.md`).
 
-Refusals: `bad-request` (400), `not-ready` (409, no machine key yet), `too-many` (429, over 10 a minute). A client approved
+Refusals: `bad-request` (400), `not-ready` (409, no machine key yet), `new-key` and `no-key` (409, above), `too-many` (429, over 10 a minute). A client approved
 without a key works for its period and is then approved once more.
 
 **What this proves:** the request came through a program of this Windows user on this PC that can open `node.sealed` or
-holds the helper's token. It does not prove that the program is an unaltered WC.
+holds the helper's token. A key in the chip cannot be copied to another PC, but another program of the same user can have the
+chip sign. It does not prove that the program is an unaltered WC, nor to the ERP that the key is in a chip: that is the node's word.
+
+### Updates
+
+`GET /updates/status` tells the Desk what the updater wrote in `update-status.json`: `{"machine_key", "version", "last_good", "reason"}`. The Desk
+passes it to the ERP, which alerts the administrators of a PC that gets no updates (`desktop_updates/pcs.py`). It is only what the PC says of itself.
 
 ## LocalSend
 
@@ -139,9 +154,13 @@ the call server. TCP on 127.0.0.1, not UDP: the engine binds UDP to the PC's net
 ## Support viewing
 
 The package `support/` (its rules are at the top of `support.go`), plugged in at one place, `viewing.go`. It listens on
-TCP 5900 on the private network only, hears administrators only (devices tagged `tag:admin`, or the sign-in names in
-`support_admins`), asks the person each time, and shows only the app's own window, view-only. If it cannot start, the node
-runs without it.
+TCP 5900 on the private network only, hears only persons on the ERP's list, asks the person each time, and shows only the
+app's own window, view-only. If it cannot start, the node runs without it.
+
+The list is asked for one person at a time (`mayView` in `viewing.go`; `../CONTRACT.md`, section 13): before the person is asked,
+after Allow, and every 20 seconds of a view. Taken off the list: the view ends with the next answer. The ERP gives no answer: the
+view ends 50 seconds after the last yes. A device with a tag names no person and is refused, `tag:admin` too.
+In the record: `refused: not on the list`, `refused: list not reached`, `session over (taken off the list)`, `session over (list not reached)`.
 
 Each request, answer and end goes into `support-record.jsonl` in `state_dir`, the newest 1000 lines. A refused device is
 recorded once a minute, and refused ones are dropped before the others. It names the
@@ -189,9 +208,12 @@ GO-2026-7052); Go 1.27.5 fixes six flaws of 1.27.4 (checked on osv.dev, 24 Decem
 runs as a real child process against Tailscale's own test control server and relay, all on 127.0.0.1. Covered: the code, the
 message to the ERP, the approval; expiry and removal with a new approval; a lost control server; the proxy's refusals;
 listening on 127.0.0.1 only; the end when stdin closes; the next start with the kept state; no key, password, ticket or
-signed-in person readable in the folder; a file each way over the private network; support viewing heard from an administrator only, asked, declined, allowed; LocalSend's port closed while nobody is signed in; a
+signed-in person readable in the folder; a file each way over the private network; support viewing refused for a person who is not on the ERP's list, asked, declined, allowed; LocalSend's port closed while nobody is signed in; a
 stand-in call through the relay to a node there, not to its other ports nor to an address no device has, ended by the
 sign-out; the proof of a renewal, with the key told while waiting.
+
+`TestWindowsKeyStores` runs the real key store calls, on the chip where the machine has a usable one (else that half is skipped
+and says so) and on Windows' software store everywhere, and deletes its keys. The whole program is tested without a chip.
 
 `trialnode/` is not part of the program: test nodes for the check against the real Headscale
 (`integrations/headscale/trial/`), built and run on GitHub's runner only.
@@ -231,7 +253,8 @@ out of range counts as the default. Fixed in the code:
 | Records for the ERP: kept; tried again after | 30 days, 2000 records; 15 s to 5 minutes | `session.go` |
 | Telling the ERP that it waits | every minute | `approval.go` |
 | LocalSend: a statement is sent for | 10 minutes | `localsend.go` |
-| Renewal: proofs | 10 a minute | `renewal.go` |
+| Renewal: proofs; wait for the chip | 10 a minute; 30 s | `renewal.go` |
+| Support viewing: one answer of the list; asked again; a yes counts | 8 s; 20 s; 50 s | `support/` |
 | Proxy: opening a connection; a request's header; idle | 15 s; 10 s; 60 s | `proxy.go` |
 
 The call relay (`calls.go`, `callDefaults`; the ranges are checked in the code, a value outside is moved to the nearest):

@@ -30,7 +30,7 @@ def _now():
 
 
 def well_formed(key):
-    return isinstance(key, str) and bool(rules.RENEW_KEY.fullmatch(key))
+    return isinstance(key, str) and bool(rules.THIN_KEY.fullmatch(key))
 
 
 def remember(node_name, machine_key, key, proof, until, after_failure=0):
@@ -83,9 +83,12 @@ def after_failure(entry):
 
 
 def forget(node_name):
+    """Its keys go; with a PC's also its desks', which run on it. A desk's own removal touches neither PC nor other desks."""
+    desks = [] if rules.pc_of(node_name)[1] else [f'{node_name}-d{n}' for n in range(1, 10)]
     try:
-        for row in frappe.get_all(RECORD, filters={'node_name': node_name}, pluck='name'):
-            frappe.delete_doc(RECORD, row, ignore_permissions=True, force=True)
+        for name in (node_name, *desks):
+            for row in frappe.get_all(RECORD, filters={'node_name': name}, pluck='name'):
+                frappe.delete_doc(RECORD, row, ignore_permissions=True, force=True)
     except Exception:  # noqa: BLE001 - logged; the administrator can delete the row
         frappe.log_error(title='Thin client key: the key of a removed thin client was not deleted')
 
@@ -97,7 +100,6 @@ def signer(key, signature, text, device):
         return None
     doc = frappe.get_doc(RECORD, key)
     until = doc.valid_until if isinstance(doc.valid_until, datetime.datetime) else datetime.datetime.fromisoformat(str(doc.valid_until))
-    # a desk of a PC and the PC itself are one thin client ("office-7-d2")
-    if until <= _now() or rules.pc_of(doc.node_name)[0] != rules.pc_of(device)[0]:
+    if until <= _now() or doc.node_name != device:     # a PC and each of its desks have their own; none signs for another
         return None
     return doc.proof if client_renewal.signed(doc.public_key, signature, text) else None

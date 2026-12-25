@@ -1,4 +1,4 @@
-# The whole release, with the real app and the real node: built, signed with a key made here, installed as an ordinary
+# The whole release, with the real app and the real node: built, approved with a test phone made here, installed as an ordinary
 # user, started, updated and removed. GitHub's throw-away Windows only.   package.ps1 <work folder of build.ps1> <empty work folder>
 # Written with AI assistance (Claude).
 param([Parameter(Mandatory)][string]$Built, [Parameter(Mandatory)][string]$Work)
@@ -27,33 +27,39 @@ function Picture($file) {
 
 Push-Location "$module\update"
 $env:CGO_ENABLED = '0'
-foreach ($n in 'testserver', 'pack') { go build -o "$Work\$n.exe" "./cmd/$n"; if ($LASTEXITCODE) { throw $n } }
+foreach ($n in 'testserver', 'testphone') { go build -o "$Work\$n.exe" "./cmd/$n"; if ($LASTEXITCODE) { throw $n } }
 Pop-Location
 $server = Start-Process "$Work\testserver.exe" "$Work\pub", "$Work\server.cer", 18443 -PassThru
 try {
   Await 'the update server is there' { Test-Path "$Work\server.cer" }
   Import-Certificate "$Work\server.cer" -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
-  $public = (& "$Work\pack.exe" keygen --out "$Work\keys") -replace '.*"([^"]+)"$', '$1'
+  foreach ($c in 'stable', 'trial') { & "$Work\testphone.exe" new --out "$Work\phone" --product $product --channel $c; if ($LASTEXITCODE) { throw 'testphone' } }
   # The example settings, with what this machine can give: no control server is there, so the node cannot connect.
   $config = Get-Content "$module\app\config.example.json" -Raw | ConvertFrom-Json -AsHashtable
-  $config.product = $product; $config.name = $name; $config.update_key = $public
+  $config.product = $product; $config.name = $name; $config.trusted_phones = Get-Content "$Work\phone\phones-stable.json" -Raw | ConvertFrom-Json
   $config.update_url = 'https://localhost:18443/updates.list'; $config.control_url = 'https://localhost:9'
-  $config | ConvertTo-Json | Set-Content "$Work\config.json"
-  function Release($version, [switch]$First) {
+  $config | ConvertTo-Json -Depth 9 | Set-Content "$Work\config.json"
+  function Approve($version, $more = @()) {
+    & "$Work\testphone.exe" approve --key "$Work\phone\phone.pem" --release "$Work\pub\release-$kind$version.json" --out "$Work\pub\$list" @more
+    if ($LASTEXITCODE) { throw 'the approval' }
+  }
+  function Release($version) {
     # In a program of its own: build.ps1 takes in the compiler's settings.
     pwsh -NoProfile -File "$module\app\tools\build.ps1" -Work $Built -Version $version -Name $name | Out-Null; if ($LASTEXITCODE) { throw 'the app' }
-    & "$module\update\build.ps1" -App "$Built\package" -Config "$Work\config.json" -Version $version -Out "$Work\pub" -Key "$Work\keys\wc-update.pem" -First:$First @trial
+    & "$module\update\build.ps1" -App "$Built\package" -Config "$Work\config.json" -Version $version -Out "$Work\pub" @trial
+    Approve $version
   }
   # An engine older than chromium_min makes no release; a trial build has the same parts, but its own names and list.
   $lock = Get-Content "$module\app\cef.lock.json" -Raw | ConvertFrom-Json
   $old = [version]($lock.version -replace '.*chromium-') -lt [version]$lock.chromium_min
-  $trial = @{ Trial = $old }; $kind = if ($old) { 'trial-' } else { '' }
+  $trial = if ($old) { @{ Trial = $true; TrialPhones = "$Work\phone\phones-trial.json" } } else { @{} }
+  $kind = if ($old) { 'trial-' } else { '' }; $list = "updates$(if ($old) { '-trial' }).list"
   $wrong = $false
   try { & "$module\update\build.ps1" -App "$Built\package" -Config "$Work\config.json" -Version 1.0.0 -Out "$Work\none" } catch { $wrong = "$_" -match 'wc.exe says' }
   Check 'an app built under another name is refused' $wrong
-  Release '1.0.0' -First
+  Release '1.0.0'
   if ($old) {
-    $said = pwsh -NoProfile -File "$module\update\build.ps1" -App "$Built\package" -Config "$Work\config.json" -Version 1.0.0 -Out "$Work\refused" -Key "$Work\keys\wc-update.pem" -First 2>&1 | Out-String
+    $said = pwsh -NoProfile -File "$module\update\build.ps1" -App "$Built\package" -Config "$Work\config.json" -Version 1.0.0 -Out "$Work\refused" 2>&1 | Out-String
     $no = $LASTEXITCODE -ne 0 -and $said -match 'REFUSED: the browser engine is Chromium' -and -not (Test-Path "$Work\refused\*")
     if (-not $no) { $said | Write-Host }
     Check 'the same build without -Trial is refused for its engine, and leaves no file' $no
@@ -82,10 +88,7 @@ try {
 
   # A pause reaches the running program at its first look, 2 minutes after its start; the version with the fix then installs
   # by itself, at the app's next look at the files (every 15 minutes), and the window stays put away.
-  $list = "updates$(if ($old) { '-trial' }).list"; $more = @(if ($old) { '--trial' })
-  & "$Work\pack.exe" pause --list "$Work\pub\$list" --config "$Work\config.json" --key "$Work\keys\wc-update.pem" --out "$Work\paused" @more
-  if ($LASTEXITCODE) { throw 'the pause' }
-  Copy-Item "$Work\paused\$list" "$Work\pub\$list" -Force
+  Approve '1.1.0' @('--paused')
   Await 'the pause reaches the running program' { (Log) -match 'page: paused' } 240
   Start-Sleep 3; Picture 'package-3-paused'
   (Main '1.1.0')[0].CloseMainWindow() | Out-Null

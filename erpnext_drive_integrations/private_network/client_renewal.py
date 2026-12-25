@@ -2,7 +2,9 @@
 an approval lasts the approval service's days; while its person signs in there with a passkey, it is renewed without an
 administrator. The sign-in itself must be recent (`_recent`): by the token's own time, not by how long the ERP has been open.
 
-What proves the device: a signing key (Ed25519) the client's node made. Its public half comes with every waiting message
+What proves the device: a signing key the client's node made, in the PC's security chip (ECDSA P-256) or, on a PC without
+a usable one, kept by Windows for its user (Ed25519). Which one is recorded; that a key is in a chip is the client's own word.
+The key of an approval is never replaced: another one needs the administrator again. Its public half comes with every waiting message
 and is kept here only when an administrator approved that very request (`remember`). Each renewal signs a fresh random
 challenge, given to one person's one sign-in, used once, good for two minutes, together with this site's own address.
 The private address of a request proves nothing here: it depends on the proxies, and it can pass to another device.
@@ -43,7 +45,7 @@ AGAIN_HOURS = 24              # a client is renewed at most once in this time
 LOCK = 'p234-thinclient-approval'   # the approval's own lock (waiting.LOCK)
 LOCK_SECONDS = 30
 LOG_SUBJECT = 'Windows client renewal'
-GONE = ('unknown_node', 'not_a_desktop_client', 'node_expired')   # the service's answers after which only an admin helps
+GONE = ('unknown_node', 'not_a_desktop_client', 'node_expired', 'key_changed')   # the service's answers after which only an admin helps
 
 
 def _now():
@@ -81,20 +83,22 @@ def _locked(seconds=LOCK_SECONDS):
             frappe.db.sql('SELECT RELEASE_LOCK(%s)', (LOCK,))
 
 
-def _drop(filters, why):
-    for row in frappe.get_all(RECORD, filters=filters, fields=['name', 'node_name', 'node_id', 'person']):
+def _drop(filters, why, detail=None):
+    for row in frappe.get_all(RECORD, filters=filters, fields=['name', 'node_name', 'node_id', 'person', 'renew_key']):
         frappe.delete_doc(RECORD, row['name'], ignore_permissions=True, force=True)
-        _log(why, row['node_name'], True, {'node_id': row['node_id'], 'person': row['person'] or ''})
+        _log(why, row['node_name'], True, {'node_id': row['node_id'], 'person': row['person'] or '',
+                                           'key_before': rules.key_kind(row['renew_key']), **(detail or {})})
 
 
 def remember(entry, result):
     """An administrator just approved this waiting Windows client (under the lock): what its renewals need, for a person
     not yet known. A client without a signing key, or with two, is approved and never renewed."""
     try:
-        _drop({'machine_key': entry['machine_key']}, 'approved again')
+        kind = rules.key_kind(entry.get('renew_key'))
+        _drop({'machine_key': entry['machine_key']}, 'approved again', {'key': kind})
         if entry.get('renew_key'):
             frappe.get_doc({'doctype': RECORD, 'machine_key': entry['machine_key'], 'node_name': result['name'],
-                            'node_id': result['node_id'], 'renew_key': entry['renew_key'], 'until': result['until'] or None,
+                            'node_id': result['node_id'], 'renew_key': entry['renew_key'], 'key_kind': kind, 'until': result['until'] or None,
                             'period_days': _period(result['until']),
                             'approved_by': frappe.session.user, 'approved_on': _now()}).insert(ignore_permissions=True)
     except Exception:  # noqa: BLE001 - the approval is done and stands; without the record it is approved again later
@@ -116,6 +120,12 @@ def ended(node_id, name):
         yield
 
 
+def key_kinds():
+    """{device id: where its signing key is, as the client says} of the approved Windows clients, for the administrator's list."""
+    return {row['node_id']: rules.key_kind(row['renew_key'])
+            for row in frappe.get_all(RECORD, fields=['node_id', 'renew_key'], limit_page_length=0)}
+
+
 def site_origin():
     """This site's own address from its configuration, as the client's node signs it; never the request's."""
     parts = urlsplit(str(frappe.conf.get('host_name') or ''))
@@ -128,13 +138,25 @@ def message(origin, challenge, machine_key, name):
     return '\n'.join(('wc-renew-v1', origin, challenge, machine_key, name)).encode('utf-8')
 
 
-def signed(public_hex, signature, text):
+def signed(public, signature, text):
+    """Whether the key (a public half in one of the forms of `rules.RENEW_KEY`) signed text: 64 bytes as hex, for P-256 the
+    numbers r and s over the text's SHA-256."""
     from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ec
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-    if not isinstance(signature, str) or not SIGNATURE.fullmatch(signature):
+    from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
+    if not isinstance(signature, str) or not SIGNATURE.fullmatch(signature) \
+            or not isinstance(public, str) or not rules.RENEW_KEY.fullmatch(public):
         return False
+    raw = bytes.fromhex(signature)
     try:
-        Ed25519PublicKey.from_public_bytes(bytes.fromhex(public_hex)).verify(bytes.fromhex(signature), text)
+        if public.startswith('p256:'):
+            key = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), bytes.fromhex(public[len('p256:'):]))
+            key.verify(encode_dss_signature(int.from_bytes(raw[:32], 'big'), int.from_bytes(raw[32:], 'big')), text,
+                       ec.ECDSA(hashes.SHA256()))
+        else:
+            Ed25519PublicKey.from_public_bytes(bytes.fromhex(public)).verify(raw, text)
         return True
     except (InvalidSignature, ValueError):
         return False
@@ -253,7 +275,7 @@ def _renew(challenge_, machine_key, name, signature):
         return {'ok': True, 'code': 'renewed_recently'}
     until = None
     try:
-        until = service.renew_desktopclient(doc.node_id, doc.machine_key, doc.node_name)
+        until = service.renew_desktopclient(doc.node_id, doc.machine_key, doc.node_name, doc.renew_key)
     except rules.RuleError as error:
         if error.code in GONE:
             _drop({'name': doc.name}, error.code)

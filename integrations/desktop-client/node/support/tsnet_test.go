@@ -84,7 +84,7 @@ func TestOverThePrivateNetwork(t *testing.T) {
 
 	r := &rig{t: t, win: &fakeWindow{ok: true}, msgs: make(chan Message, 100)}
 	r.win.size(300, 200)
-	s, err := newSupport(Options{Admins: []string{"someone@example.com"}, WhoIs: lc.WhoIs,
+	s, err := newSupport(Options{MayView: list("someone@example.com"), WhoIs: lc.WhoIs,
 		Send:   func(m Message) { r.msgs <- m },
 		Record: func(e Entry) { r.mu.Lock(); r.log = append(r.log, e); r.mu.Unlock() }},
 		func() (source, error) { return r.win, nil })
@@ -97,9 +97,9 @@ func TestOverThePrivateNetwork(t *testing.T) {
 	go s.Serve(ln)
 
 	dial().closed(t) // on the network, but not an administrator
-	r.wantLog("refused: not an administrator")
+	r.wantLog("refused: not on the list")
 	r.quiet()
-	s.o.Admins = []string{user}
+	s.o.MayView = list(user)
 
 	v := dial()
 	m := r.next("support_ask")

@@ -35,6 +35,7 @@ CODE = re.compile(r'[A-Za-z0-9_-]{8,64}')
 MACHINE_KEY = re.compile(r'[0-9a-f]{32}')
 # A thin client's node name: its prefix, six hexadecimal digits, `-weak` on a weak PC (the service checks the prefix).
 NAME = re.compile(r'[a-z][a-z0-9-]{0,40}-[0-9a-f]{6}(-weak)?')
+DESK_NAME = re.compile(r'^(.+)-d([1-9])$')   # a desk of a multi-desk PC is named <PC's node name>-d<N> (P281)
 # P198: a Windows client waits in the same list. Its node name (integrations/headscale/desktopclient_approval.py) makes
 # the row's kind and chooses the service's call; the service then checks that name on the control server itself.
 DESKTOP_NAME = re.compile(r'wc-[0-9a-f]{8}')
@@ -65,6 +66,7 @@ SERVICE_REFUSALS = {
                    'command on the control server.',
     'unknown_node': 'The control server has no thin client with this machine key and name.',
     'renewed_recently': 'This thin client was renewed a short time ago.',
+    'key_changed': 'This thin client was approved with another signing key: it is approved again, not renewed.',
     'node_expired': 'This thin client\'s time on the private network ran out: it is approved again, not renewed.',
 }
 
@@ -119,7 +121,21 @@ def service_config(raw):
     return {'url': f'{parts.scheme}://{parts.netloc}', 'token': token}
 
 
-RENEW_KEY = re.compile(r'[0-9a-f]{64}')   # P198: the public half of a Windows client's own signing key (client_renewal)
+def thin_client(name):
+    """Whether this is a thin client's node name: a PC's, or a desk's of such a PC. A desk is a thin client of its own, with
+    its own machine key, code, approval and signing key (owner, 19 December 2026: one approval per desk)."""
+    return isinstance(name, str) and bool(NAME.fullmatch(pc_of(name)[0]))
+
+
+# P198: the public half of a Windows client's own signing key (client_renewal): Ed25519, or ECDSA P-256 in the PC's security chip.
+RENEW_KEY = re.compile(r'[0-9a-f]{64}|p256:04[0-9a-f]{128}')
+THIN_KEY = re.compile(r'[0-9a-f]{64}')       # a thin client's is Ed25519 only (P394)
+CHIP_KEY, WINDOWS_KEY = 'Key in the security chip', 'Key in Windows'
+
+
+def key_kind(renew_key):
+    """Where a Windows client keeps its signing key, as it says itself: a key's form does not prove a chip. '' without a key."""
+    return '' if not renew_key else CHIP_KEY if renew_key.startswith('p256:') else WINDOWS_KEY
 
 
 def announced(code, machine_key, name, tpm=None, device=None, renew_key=None):
@@ -130,14 +146,16 @@ def announced(code, machine_key, name, tpm=None, device=None, renew_key=None):
     if code.startswith('hskey-authreq-'):
         code = code[len('hskey-authreq-'):]
     if not (CODE.fullmatch(code) and isinstance(machine_key, str) and MACHINE_KEY.fullmatch(machine_key)
-            and isinstance(name, str) and (NAME.fullmatch(name) or is_desktop(name))):
+            and (thin_client(name) or is_desktop(name))):
         raise RuleError('This is not a thin client\'s message.', 'not_a_thin_client')
     if is_desktop(name) and (tpm or not (device is None or isinstance(device, str) and len(device) <= DEVICE_MAX)):
+        raise RuleError('This is not a thin client\'s message.', 'not_a_thin_client')
+    if tpm and pc_of(name)[1]:     # a desk is a virtual machine without a TPM; its PC's letters are not its own
         raise RuleError('This is not a thin client\'s message.', 'not_a_thin_client')
     if tpm not in (None, '') and not (isinstance(tpm, str) and TPM_CODE.fullmatch(tpm)):
         raise RuleError('This is not a thin client\'s message.', 'not_a_thin_client')
     if renew_key not in (None, '') and not (
-            isinstance(renew_key, str) and RENEW_KEY.fullmatch(renew_key)):
+            isinstance(renew_key, str) and (RENEW_KEY if is_desktop(name) else THIN_KEY).fullmatch(renew_key)):
         raise RuleError('This is not a thin client\'s message.', 'not_a_thin_client')
     out = {'code': code, 'machine_key': machine_key, 'name': name}
     if renew_key:
@@ -190,7 +208,6 @@ def pending(entries, now, minutes):
     return sorted(rows, key=lambda e: (e['first_seen'], e['name']))
 
 
-DESK_NAME = re.compile(r'^(.+)-d([1-9])$')   # a desk of a multi-desk PC is named <PC's node name>-d<N> (P281)
 THIN_CLIENT_TAG = 'tag:thinclient'          # an approved thin client's tag (private_network.rules.APPROVE_TAG)
 
 
@@ -200,12 +217,13 @@ def pc_of(name):
     return (found.group(1), int(found.group(2))) if found else (name or '', 0)
 
 
-def thin_client_rows(waiting_rows, devices):
+def thin_client_rows(waiting_rows, devices, keys=None):
     """P369 step 1 (the Admin tab "Thin clients", section Thin clients): every thin client and its desks, the waiting ones
     (rows of `row`) with status "waiting", the approved ones (the private network's devices with the thin-client tag)
     "online" or "offline" with when they were last seen. A Windows client (P198) is in the same list with `kind`: an
     approved one by its tag on the control server, a waiting one by the name it announced. A desk is told by its name: its PC's name and "-d<N>"; the page
-    shows it under its PC. No keys, no addresses of the approved ones."""
+    shows it under its PC. keys: {device id: key_kind} of the approved Windows clients. No keys themselves, no addresses of
+    the approved ones."""
     out = []
     for entry in waiting_rows or []:
         if isinstance(entry, dict) and entry.get('name'):
@@ -224,6 +242,7 @@ def thin_client_rows(waiting_rows, devices):
                     str(device.get('last_seen') or '')})
         if THIN_CLIENT_TAG not in tags:
             out[-1]['kind'] = DESKTOP_WORD
+            out[-1]['key'] = (keys or {}).get(str(device.get('id') or '')) or ''
     return out
 
 
@@ -232,7 +251,8 @@ def row(entry, now, minutes):
     left = int((entry['first_seen'] + minutes * 60 - now) // 60)
     out = {'id': entry['id'], 'name': entry['name'], 'code': grouped(shown(entry)),
            'asked': int(entry['first_seen']), 'address': entry.get('address') or '', 'minutes_left': max(0, left)}
-    return dict(out, kind=DESKTOP_WORD, device=entry.get('device') or '') if is_desktop(entry['name']) else out
+    return dict(out, kind=DESKTOP_WORD, device=entry.get('device') or '',
+                key=key_kind(entry.get('renew_key'))) if is_desktop(entry['name']) else out
 
 
 def matches(code, typed):
@@ -276,8 +296,10 @@ class Service:
     def approve(self, entry):
         # P198: a Windows client goes to its own path, so it gets its own tag; the service refuses the wrong kind.
         path = '/approve-desktopclient' if is_desktop(entry['name']) else '/approve'
-        data = self._post(path, {'code': entry['code'], 'machine_key': entry['machine_key'],
-                                 'name': entry['name']})
+        body = {'code': entry['code'], 'machine_key': entry['machine_key'], 'name': entry['name']}
+        if is_desktop(entry['name']) and entry.get('renew_key'):
+            body['renew_key'] = entry['renew_key']
+        data = self._post(path, body)
         if not re.fullmatch(r'[0-9]{1,12}', str(data.get('node_id') or '')):
             raise RuleError('The approval service sent an answer that cannot be read.', 'approval_service_error')
         return {'node_id': str(data['node_id']), 'name': str(data.get('name') or entry['name']),
@@ -305,9 +327,10 @@ class Service:
         return {'node_id': str(data['node_id']), 'name': str(data.get('name') or name),
                 'until': str(data.get('until') or '')}
 
-    def renew_desktopclient(self, node_id, machine_key, name):
+    def renew_desktopclient(self, node_id, machine_key, name, renew_key):
         """P198: move an approved Windows client's expiry on (the service checks the node; `client_renewal` the person)."""
-        data = self._post('/renew-desktopclient', {'node_id': node_id, 'machine_key': machine_key, 'name': name})
+        data = self._post('/renew-desktopclient', {'node_id': node_id, 'machine_key': machine_key, 'name': name,
+                                                   'renew_key': renew_key})
         if str(data.get('node_id') or '') != node_id or data.get('name') != name:
             raise RuleError('The approval service sent an answer that cannot be read.', 'approval_service_error')
         return str(data.get('until') or '')

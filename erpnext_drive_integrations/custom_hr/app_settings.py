@@ -396,6 +396,9 @@ SETTINGS = (
             phone=False),
     Setting('computer_change_keep_days', 30, 'number', 'Days a change from a computer that nobody confirmed is kept',
             'then deleted; saved ones and those stopped with "Not me" stay as the record', 7, 90, phone=False),
+    # P198 (owner, 24 December 2026: 7 days, the administrators' setting): desktop_updates/pcs.py.
+    Setting('windows_update_alert_days', 7, 'number', 'Days a Windows PC in use may go without an update check',
+            'after them the administrators get an alert', 3, 30, phone=False),
 )
 BY_KEY = {s.key: s for s in SETTINGS}
 DEFAULTS = {s.key: s.default for s in SETTINGS}
