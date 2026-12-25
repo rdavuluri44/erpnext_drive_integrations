@@ -700,7 +700,9 @@ wcCall('on','open-link',d=>{openLink(d);});
 /* The thin client closed a window whose page is not allowed (its message "blocked", without an address);
    the Desk says so (text agreed 25 December 2026). */
 if(thinClient&&!ownWindow){const hello=()=>window.postMessage({source:'desk',type:'hello',can:['open-link','blocked']},location.origin);
- addEventListener('message',e=>{const d=e.data;if(e.source!==window||e.origin!==location.origin||d?.source!=='thinclient')return;if(d.type==='hello')hello();else if(d.type==='blocked')sayIt('That page is not allowed on this thin client.');else if(d.type==='open-link')window.postMessage({source:'desk',type:'open-link',ok:openLink(d)},location.origin);});hello();}
+ addEventListener('message',e=>{const d=e.data;if(e.source!==window||e.origin!==location.origin||d?.source!=='thinclient')return;if(d.type==='hello')hello();else if(d.type==='blocked')sayIt('That page is not allowed on this thin client.');else if(d.type==='open-link'){
+  /* answered at once, before anything is opened or waits: without an answer in 2 seconds the thin client loads the Desk again */
+  const ok=!!deskLink(d,apps,location.origin);window.postMessage({source:'desk',type:'open-link',ok},location.origin);if(ok)openLink(d);}});hello();}
 /* P236 (owner, 13 December 2026): Work and Personal on a thin client, and the session log. The thin client's start
    screen offers Work (this Desk) and, where the admin allows it, Personal: a separate browser for the person's own use
    that reaches only the internet and is wiped afterwards. Either way the person signs in here first, only so the

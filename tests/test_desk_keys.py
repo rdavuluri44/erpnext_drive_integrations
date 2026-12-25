@@ -423,6 +423,31 @@ class InABrowser(unittest.TestCase):
         self.settle(page)
         self.assertEqual(len(sent('open-link')), 2)
 
+    def test_the_thin_client_is_answered_before_unsaved_work_is_asked_about(self):
+        # it loads the Desk again after 2 seconds without an answer, which would lose the work
+        page = self.thin()
+        page.evaluate("window.MARK=1;document.querySelector('[data-app-id=erpnext]').click()")
+        self.settle(page, 2000)
+        erp = self.frame(page, '/desk/setup/home')
+        erp.evaluate('DIRTY=true')
+        sent = lambda: [m['ok'] for m in page.evaluate('SENT') if m['type'] == 'open-link']
+        page.evaluate("postMessage({source:'thinclient',type:'open-link',path:'/desk/task/T-9'},location.origin)")
+        page.wait_for_timeout(50)     # the page's own clock stands still: the pages were not asked yet
+        self.assertEqual((sent(), erp.evaluate('location.pathname')), ([True], '/desk/setup/home'))
+        self.settle(page, 8000)
+        self.assertEqual((sent(), erp.evaluate('location.pathname')), ([True], '/desk/setup/home'))
+        # the same with the sign-out question open
+        page.evaluate("document.getElementById('ph-signout').click()")
+        self.settle(page, 2000)
+        self.assertTrue(page.is_visible('#ph-leave'))
+        page.evaluate("postMessage({source:'thinclient',type:'open-link',path:'/desk/task/T-10'},location.origin)")
+        page.wait_for_timeout(50)
+        self.assertEqual(sent(), [True, True])
+        page.click('#ph-leave button[value=stay]')
+        erp.evaluate('DIRTY=false')
+        self.settle(page, 3000)
+        self.assertEqual((erp.evaluate('location.pathname'), page.evaluate('MARK')), ('/desk/task/T-10', 1))
+
     BLOCKED = "postMessage({source:'thinclient',type:'blocked'},%s)"
 
     def test_a_page_that_is_not_allowed(self):

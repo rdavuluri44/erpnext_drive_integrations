@@ -360,7 +360,8 @@ programs: `integrations/desktop-client/CONTRACT.md`, sections 9 and 10.
 - **Links to our own pages** open in the running Desk: the Windows client's event `open-link`, the thin client's message
   `open-link`, a new address after the `#`. One rule for all of them (`deskLink`), also for `#open:`, `?open=` and the commands:
   `/desk/../api` and the like are refused. An open page of the business system goes there through its own router, without
-  loading again. After the thin client's message `blocked` (it closed a window
+  loading again. The thin client is answered at once, before unsaved work
+  is asked about: without an answer in 2 seconds it loads the Desk again. After the thin client's message `blocked` (it closed a window
   whose page is not allowed) the Desk says "That page is not allowed on this thin client."
 - **Nothing unsaved is replaced.** A file opens in a tab of its own. An application with one place is asked first; with
   unsaved work the link waits and opens once the work is saved (looked at every 2 seconds; the newest link counts). A
