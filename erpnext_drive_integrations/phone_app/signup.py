@@ -981,6 +981,12 @@ def check_enrolment(doc):
         # under).
         from erpnext_drive_integrations.custom_hr import send_token
         send_token.end(erp_user(doc), send_token.REKEYED)
+        # P198: the old phone's sign-in is over, so the computers it was used for are signed out.
+        try:
+            from erpnext_drive_integrations.portal import phone_signout
+            phone_signout.replaced(erp_user(doc))
+        except Exception:  # noqa: BLE001 - the new phone is enrolled whatever follows from it here
+            frappe.log_error(title='P198: the computers of a replaced phone')
     if failed:
         alert(doc.name + '-old-key', 'An old phone key could not be removed',
               f'Sign-up request {doc.name} enrolled a new phone, but {len(failed)} old key(s) of the app are still '

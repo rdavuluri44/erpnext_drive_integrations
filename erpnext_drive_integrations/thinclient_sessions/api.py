@@ -107,11 +107,11 @@ def _save(row):
     frappe.db.set_value(SESSION, row['session_id'], _fields(row), update_modified=False)
 
 
-def _create(session_id, user, profile, device, site, now, short=False):
+def _create(session_id, user, profile, device, site, now, short=False, proof=None):
     doc = frappe.get_doc({'doctype': SESSION, 'name': session_id, 'session_id': session_id, 'user': user,
                           'full_name': _full_name(user), 'profile': rules.PROFILE_NAMES[profile], 'device': device,
                           'site': site, 'started_at': _dt(now), 'last_seen': _dt(now), 'status': 'open',
-                          'duration_seconds': 0, 'short': 1 if short else 0})
+                          'duration_seconds': 0, 'short': 1 if short else 0, **({'proof': proof} if proof else {})})
     doc.insert(ignore_permissions=True)
     return _load(session_id)
 
@@ -147,8 +147,9 @@ def offer(device=None, tz=None):
 
 
 @frappe.whitelist(methods=['POST'])
-def ticket(profile=None, session_id=None, device=None, tz=None):
-    """The ticket for a session a signed-in person starts on a thin client; the row is written now."""
+def ticket(profile=None, session_id=None, device=None, tz=None, challenge=None, key=None, signature=None):
+    """The ticket for a session a signed-in person starts on a thin client; the row is written now. challenge, key and
+    signature (P394): the thin client's proof, asked for by the setting `thinclient_ticket_proof` (ticket_proof.py)."""
     user = frappe.session.user
     if not user or user == 'Guest':
         return _refuse('tc_not_signed_in', 'Sign in first.', 403)
@@ -156,6 +157,10 @@ def ticket(profile=None, session_id=None, device=None, tz=None):
         rules.check_request(profile, session_id, device)
     except rules.Refused as exc:
         return _refuse(exc.code, exc.message, 400)
+    from erpnext_drive_integrations.thinclient_sessions import ticket_proof
+    proof = ticket_proof.check(profile, session_id, device, challenge, key, signature)
+    if proof == ticket_proof.NONE and ticket_proof.mode() == 'on':
+        return _refuse('tc_not_proven', 'tc_not_proven', 403)
     tz = rules.tz_name(tz)
     s = settings()
     now = int(clock())
@@ -170,7 +175,7 @@ def ticket(profile=None, session_id=None, device=None, tz=None):
             return _refuse(exc.code, exc.message, 403)
     if row is None:
         site = (s['devices'].get(device) or {}).get('site', '')
-        row = _create(session_id, user, profile, device, site, now, short)
+        row = _create(session_id, user, profile, device, site, now, short, proof)
     _close_others(device, session_id, now)
     issued = row['started'] if row and row.get('started') else now
     answer = {'ok': True, 'ticket': rules.make_ticket(_key(), session_id, user, profile, device, tz, issued, short),

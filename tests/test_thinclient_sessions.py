@@ -15,6 +15,9 @@ import tempfile
 import types
 import unittest
 from pathlib import Path
+from unittest import mock
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -151,7 +154,8 @@ def make_frappe():
 
 FRAPPE = make_frappe()
 from erpnext_drive_integrations.thinclient_sessions import api, rules, setup  # noqa: E402
-from erpnext_drive_integrations.thinclient_sessions import desk, localsend, localsend_api  # noqa: E402
+from erpnext_drive_integrations.thinclient_sessions import desk, localsend, localsend_api, ticket_proof  # noqa: E402
+from erpnext_drive_integrations.private_network import client_renewal, once, thinclient_keys  # noqa: E402
 
 SID = 'a' * 32
 SID2 = 'b' * 32
@@ -289,7 +293,7 @@ class Settings(unittest.TestCase):
         # who, where, which profile and when; nothing about what was done
         self.assertEqual(names, {'session_id', 'user', 'full_name', 'profile', 'device', 'site', 'status',
                                  'started_at', 'last_seen', 'ended_at', 'duration_seconds', 'end_reason',
-                                 'closed_by_server', 'short', 'planned_end'})
+                                 'closed_by_server', 'short', 'planned_end', 'proof'})
         reasons = [f for f in session['fields'] if f['fieldname'] == 'end_reason'][0]['options'].split('\n')
         self.assertEqual(reasons, [''] + list(rules.END_REASONS))
         self.assertEqual(rules.END_REASONS, ('sign-out', 'idle', 'restart', 'short-session', 'restricted-hours',
@@ -871,6 +875,141 @@ class CallsMore(CallsBase):
         self.assertEqual(api.sessions(limit=1)['sessions'][0]['profile'], 'Work')
 
 
+class OnlyAThinClient(CallsBase):
+    """P394: the ticket goes to an approved thin client. These checks fail if an older image loses its sessions while the
+    setting is off or watched, or if, with it on, a browser gets a ticket with no proof, or with one of another session,
+    person, device, profile, site or key, one used before, or one of a key that ran out or was removed."""
+    KEY, OTHER = (Ed25519PrivateKey.from_private_bytes(bytes([n]) * 32) for n in (7, 8))
+
+    def setUp(self):
+        super().setUp()
+        self.mode, self.now_ = 'on', datetime.datetime(2026, 12, 14, 10, 0)
+        self.records, cache = {}, {}
+        self.enrol()
+
+        def put(key, value, nx=False, ex=None):
+            if key in cache:
+                return None
+            cache[key] = value
+            return True
+        db = types.SimpleNamespace(**{**vars(FRAPPE.db), 'exists': lambda doctype, name: name in self.records})
+        app = types.ModuleType('erpnext_drive_integrations.custom_hr.app_settings')
+        app.value = lambda key: {'thinclient_ticket_proof': self.mode}[key]
+        import erpnext_drive_integrations.custom_hr as custom_hr
+        for patch in (
+                mock.patch.object(FRAPPE, 'cache', types.SimpleNamespace(make_key=lambda k: k, get_value=cache.get, set=put, delete_value=lambda k: cache.pop(k, None),
+                                                                        set_value=lambda k, v, expires_in_sec=None: cache.__setitem__(k, v)), create=True),
+                mock.patch.object(FRAPPE, 'db', db), mock.patch.object(FRAPPE, 'conf', {'host_name': 'https://erp.example.com'}, create=True),
+                mock.patch.object(FRAPPE, 'log_error', lambda *a, **k: None, create=True),
+                mock.patch.object(FRAPPE, 'get_doc', lambda data, name=None, real=FRAPPE.get_doc: self.records[name] if name else real(data)),
+                mock.patch.object(FRAPPE.utils, 'now_datetime', lambda: self.now_, create=True),
+                mock.patch.dict(sys.modules, {app.__name__: app, 'frappe': FRAPPE, 'frappe.utils': FRAPPE.utils}),
+                mock.patch.object(custom_hr, 'app_settings', app, create=True),
+                mock.patch.object(ticket_proof, 'frappe', FRAPPE), mock.patch.object(once, 'frappe', FRAPPE),
+                mock.patch.object(client_renewal, 'frappe', FRAPPE), mock.patch.object(thinclient_keys, 'frappe', FRAPPE)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def enrol(self, key=KEY, name=DEVICE, proof='TPM', until=None):
+        public = key.public_key().public_bytes_raw().hex()
+        self.records[public] = types.SimpleNamespace(public_key=public, node_name=name, proof=proof, valid_until=until or self.now_ + datetime.timedelta(days=7))
+
+    def ask(self, user='ann@example.com', sid=SID, device=DEVICE, profile='work'):
+        FRAPPE.session.user = user
+        return ticket_proof.challenge(sid, device, profile)
+
+    def signed(self, word, key=KEY, sid=SID, device=DEVICE, profile='work', origin='https://erp.example.com'):
+        text = ticket_proof.message(origin, word, sid, device, profile)
+        return {'challenge': word, 'key': key.public_key().public_bytes_raw().hex(), 'signature': key.sign(text).hex()}
+
+    def get(self, proof, user='ann@example.com', sid=SID, device=DEVICE, profile='work'):
+        FRAPPE.session.user, FRAPPE.local.response = user, {}
+        return api.ticket(profile, sid, device, 'UTC', **proof)
+
+    def refused(self, *args, **kw):
+        got = self.get(*args, **kw)
+        self.assertEqual((got.get('error'), FRAPPE.local.response['http_status_code']), ('tc_not_proven', 403))
+        self.assertIsNone(self.row(kw.get('sid', SID)), 'no row either')
+
+    def test_the_contracts_test_values(self):
+        from erpnext_drive_integrations.private_network import tpm_proof
+        contract = (ROOT / 'integrations/desktop-client/CONTRACT.md').read_text(encoding='utf-8')
+        proof = self.signed('c' * 64)
+        quoted = tpm_proof.nonce(b's' * 32, 'LAzpnEyHxUd6DONgAbCdEfGh', 'ab' * 16, DEVICE, proof['key']).hex()
+        for value in (proof['key'], proof['signature'], quoted):
+            self.assertIn(f'`{value}`', contract)
+
+    def test_an_approved_one_gets_its_ticket(self):
+        got = self.get(self.signed(self.ask()['challenge']))
+        self.assertTrue(got['ok'])
+        self.assertEqual(FRAPPE.store.rows[SID]['proof'], 'TPM')
+        self.mode = 'on'
+        self.assertEqual(self.event(got['ticket'], 'start', self.T0), {'ok': True, 'policy': {}}, 'its events are never asked')
+
+    def test_an_older_image(self):
+        for mode, proof in (('off', None), ('watch', 'none')):
+            FRAPPE.store.rows.clear()
+            self.mode = mode
+            self.assertTrue(self.get({})['ok'], mode)
+            self.assertEqual(FRAPPE.store.rows[SID].get('proof'), proof)
+        FRAPPE.store.rows.clear()
+        self.mode = 'on'
+        self.refused({})
+
+    def test_a_session_begun_before_goes_on(self):
+        self.mode = 'off'
+        ticket = self.get({})['ticket']
+        self.mode = 'on'
+        for kind in ('start', 'beat'):
+            self.assertTrue(self.event(ticket, kind, self.T0)['ok'])
+
+    def test_a_setting_that_cannot_be_read_stops_nobody(self):
+        self.mode = None
+        with mock.patch.object(sys.modules['erpnext_drive_integrations.custom_hr.app_settings'], 'value', side_effect=OSError):
+            self.assertTrue(self.get({})['ok'])
+
+    def test_a_proof_for_something_else(self):
+        for wrong in ({'sid': SID2}, {'device': 'thinclient-ffffff'}, {'profile': 'personal'}, {'origin': 'https://test.example.com'}, {'key': self.OTHER}):
+            self.refused(self.signed(self.ask()['challenge'], **wrong))
+        self.refused(self.signed(self.ask(sid=SID2)['challenge']))
+        self.refused(self.signed(self.ask(user='boss@example.com')['challenge']))
+        self.refused(self.signed('0' * 64))
+        good = self.signed(self.ask()['challenge'])
+        for part, bad in (('signature', '00' * 64), ('signature', None), ('key', None), ('key', ['x']), ('challenge', None), ('challenge', 7)):
+            self.refused(dict(self.signed(self.ask()['challenge']), **{part: bad}))
+        self.assertTrue(self.get(good)['ok'])
+
+    def test_a_proof_counts_once(self):
+        proof = self.signed(self.ask()['challenge'])
+        self.assertTrue(self.get(proof)['ok'])
+        FRAPPE.store.rows.clear()
+        self.refused(proof)
+
+    def test_two_sessions_at_once(self):
+        one, two = self.ask(), self.ask(user='boss@example.com', sid=SID2)
+        self.refused(self.signed(one['challenge'], sid=SID2), user='boss@example.com', sid=SID2)
+        self.assertTrue(self.get(self.signed(two['challenge'], sid=SID2), user='boss@example.com', sid=SID2)['ok'])
+        self.assertEqual(self.get(self.signed(one['challenge'])).get('error'), 'tc_not_proven', 'used up by the wrong try')
+        self.assertTrue(self.get(self.signed(self.ask()['challenge']))['ok'])
+
+    def test_a_key_that_ran_out_was_removed_or_is_another_ones(self):
+        self.records.clear()
+        self.refused(self.signed(self.ask()['challenge']))
+        self.enrol(until=self.now_)
+        self.refused(self.signed(self.ask()['challenge']))
+        self.enrol(name='thinclient-ffffff')
+        self.refused(self.signed(self.ask()['challenge']))
+        self.enrol(name=DEVICE + '-d2', proof='Approval')      # a desk of the same PC
+        self.assertTrue(self.get(self.signed(self.ask()['challenge']))['ok'])
+        self.assertEqual(FRAPPE.store.rows[SID]['proof'], 'Approval')
+
+    def test_who_gets_a_challenge(self):
+        self.assertEqual(self.ask(user='Guest'), {'ok': False, 'code': 'not_needed'})
+        self.assertEqual(self.ask(device='Bad name')['code'], 'tc_bad_request')
+        self.mode = 'off'
+        self.assertEqual(self.ask(), {'ok': False, 'code': 'not_needed'})
+
+
 # ---------- the Desk page's half ----------
 
 PAGE = (ROOT / 'erpnext_drive_integrations/www/place_holder.html').read_text(encoding='utf-8')
@@ -911,6 +1050,11 @@ out.old=await run({available:false},{ok:true,ticket:'TK'});
 const w=await run(st,{ok:true,ticket:'TK'});signoutEnds[0]();await settle();out.signout=calls.slice(-1).map(c=>[c[0],c[1]]);
 delete window.thinclientWebToken;const late=run(st,{ok:true,ticket:'TK'});await settle();out.lateBefore=calls.length;
 window.thinclientWebToken='T1';listeners['thinclient-web-token']();const l=await late;out.late=l.calls.map(c=>c[0]);out.lateHeader=l.headers[0];
+// P394: with the setting on or watched, the helper signs the server's word for this session; an older helper cannot
+els['ph-tc-data'].textContent=JSON.stringify({user:'ann@example.com',csrf:'tok',proof:true});const plain=globalThis.fetch;let signs=true;
+globalThis.fetch=async(url,init)=>{if(url.includes('ticket_proof.challenge')){await plain(url,init);return{ok:true,status:200,json:async()=>({message:{ok:true,challenge:'W'}})};}
+ if(url.endsWith('/session/proof')){await plain(url,init);return signs?{ok:true,status:200,json:async()=>({key:'K',signature:'S'})}:{ok:false,status:404,json:async()=>({error:'not-found'})};}return plain(url,init);};
+out.proven=await run(st,{ok:true,ticket:'TK'});signs=false;out.cannot=await run(st,{ok:true,ticket:'TK'});
 console.log(JSON.stringify(out));})();
 """
 
@@ -1227,7 +1371,7 @@ class DeskPage(unittest.TestCase):
         self.assertEqual(re.findall(r"'http://[^']*'", BLOCK), ["'http://127.0.0.1:8768'"])
         self.assertIn('<script id="ph-tc-data" type="application/json">{{ (thinclient_sessions or {}) | tojson }}'
                       '</script>', PAGE)
-        self.assertIn("context.thinclient_sessions = {'user': frappe.session.user, 'csrf': get_csrf_token()}", CODE)
+        self.assertIn("context.thinclient_sessions = {'user': frappe.session.user, 'csrf': get_csrf_token(),", CODE)
         # P236 follow-up (owner, 15 December 2026): no "your time is recorded" notice; the record itself goes on
         self.assertNotIn('Your time here is recorded', BLOCK.split('*/', 1)[1])
         self.assertIn("'Personal is starting. Nothing is saved.'", BLOCK)
@@ -1265,6 +1409,13 @@ class DeskPage(unittest.TestCase):
         self.assertEqual(out['lateBefore'], 0)
         self.assertEqual(out['late'], ['/session/status', 'api.ticket', '/session/begin'])
         self.assertEqual(out['lateHeader'], {'X-Thinclient-Web-Token': 'T1'})
+        who = {'session_id': sid, 'device': 'thinclient-a1b2c3', 'profile': 'work'}
+        ask = {'profile': 'work', 'session_id': sid, 'device': 'thinclient-a1b2c3', 'tz': 'Asia/Kolkata'}
+        for name, proof in (('proven', {'challenge': 'W', 'key': 'K', 'signature': 'S'}), ('cannot', {})):
+            calls = out[name]['calls']
+            self.assertTrue(calls[1][0].endswith('thinclient_sessions.ticket_proof.challenge'))
+            self.assertEqual([c[1] for c in calls[1:4]], [who, dict(who, challenge='W'), dict(ask, **proof)], name)
+            self.assertEqual([calls[2][0], calls[4][0]], ['/session/proof', '/session/begin'])
 
 
 class Page(unittest.TestCase):

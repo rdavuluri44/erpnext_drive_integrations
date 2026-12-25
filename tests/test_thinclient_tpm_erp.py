@@ -66,7 +66,7 @@ def fake_frappe():
             if self.doctype == 'Activity Log':
                 frappe.logs.append(dict(vars(self)))
             else:
-                key = getattr(self, {'Thin Client TPM': 'ek_sha256'}.get(self.doctype, 'version'))
+                key = getattr(self, {'Thin Client TPM': 'ek_sha256', 'Thin Client Key': 'public_key'}.get(self.doctype, 'version'))
                 frappe.docs.setdefault(self.doctype, {})[key] = self
             return self
 
@@ -94,10 +94,10 @@ def fake_frappe():
                 continue
             rows = [r for r in rows if r.get(key) == want]
         if pluck:
-            return [r.get(pluck) if pluck != 'name' else (r.get('ek_sha256') or r.get('version')) for r in rows]
+            return [r.get(pluck) if pluck != 'name' else (r.get('ek_sha256') or r.get('public_key') or r.get('version')) for r in rows]
         return [{k: r.get(k) for k in fields} for r in rows] if fields else rows
     frappe.get_all = get_all
-    frappe.delete_doc = lambda doctype, name, ignore_permissions=False: frappe.docs[doctype].pop(name)
+    frappe.delete_doc = lambda doctype, name, **_: frappe.docs[doctype].pop(name)
     frappe.db = types.SimpleNamespace(exists=lambda doctype, name: name in frappe.docs.get(doctype, {}),
                                       commit=lambda: None, rollback=lambda: None,
                                       sql=lambda query, values=None: [[1]])
@@ -118,6 +118,7 @@ class Erp(unittest.TestCase):
         # these: dropping every module imported meanwhile would split cryptography's classes in two
         replaced = ('frappe', 'frappe.rate_limiter', 'frappe.utils', 'erpnext_drive_integrations.private_network.tpm',
                     'erpnext_drive_integrations.private_network.waiting',
+                    'erpnext_drive_integrations.private_network.thinclient_keys',
                     'erpnext_drive_integrations.custom_hr.request_log',
                     'erpnext_drive_integrations.custom_hr.presence')
         saved = {key: sys.modules.get(key) for key in replaced}
@@ -134,14 +135,14 @@ class Erp(unittest.TestCase):
             sys.modules.pop(name, None)
         import erpnext_drive_integrations.custom_hr as custom_hr
         import erpnext_drive_integrations.private_network as package
-        for module, name in ((package, 'tpm'), (package, 'waiting'), (custom_hr, 'request_log'), (custom_hr, 'presence')):
+        for module, name in ((package, 'tpm'), (package, 'waiting'), (package, 'thinclient_keys'), (custom_hr, 'request_log'), (custom_hr, 'presence')):
             if name in module.__dict__:
                 self.addCleanup(setattr, module, name, module.__dict__.pop(name))
         self.tpm = importlib.import_module('erpnext_drive_integrations.private_network.tpm')
         self.waiting = importlib.import_module('erpnext_drive_integrations.private_network.waiting')
         from erpnext_drive_integrations.custom_hr import app_settings
         self.settings = {'thinclient_waiting_minutes': 30, 'thinclient_tpm_self_approve': 'yes',
-                         'thinclient_tpm_renew': 'yes'}
+                         'thinclient_tpm_renew': 'yes', 'thinclient_key_days': 7}
         mock.patch.object(app_settings, 'value', lambda key: self.settings[key]).start()
         self.addCleanup(mock.patch.stopall)
         presence = types.ModuleType('erpnext_drive_integrations.custom_hr.presence')
@@ -175,17 +176,17 @@ class Erp(unittest.TestCase):
         self.fx = Fixture()
 
     # the thin client's two calls, with the fixture's software TPM
-    def proof(self, code=CODE, name=NAME, log=None, cmdline=CMDLINE, ek_cert=None):
+    def proof(self, code=CODE, name=NAME, log=None, cmdline=CMDLINE, ek_cert=None, key=None, quoted=None):
         f = self.fx
         self.frappe.session.user = 'Guest'
-        asked = self.tpm.challenge(name=name, machine_key=MKEY, code=code, ek_cert=ek_cert,
+        asked = self.tpm.challenge(name=name, machine_key=MKEY, code=code, ek_cert=ek_cert, session_key=key,
                                    ek=base64.b64encode(f.tpm.tpm2b(f.tpm.ek)).decode(),
                                    ak=base64.b64encode(f.tpm.tpm2b(f.tpm.ak)).decode(),
                                    facts=json.dumps({'manufacturer': 'INTC', 'kind': 'firmware'}))
         secret = f.tpm.activate(base64.b64decode(asked['credential']))
         log = log or f.log
         events = P.parse_log(log)
-        attest, signature = f.tpm.quote(P.nonce(secret, code, MKEY, name),
+        attest, signature = f.tpm.quote(P.nonce(secret, code, MKEY, name, key or '' if quoted is None else quoted),
                                         {p: P.replay(events, p) for p in P.QUOTED_PCRS})
         try:
             return self.tpm.prove(id=asked['id'], secret=base64.b64encode(secret).decode(),
@@ -263,6 +264,63 @@ class Erp(unittest.TestCase):
         record.state = 'Blocked'
         self.refused_proof('tpm_blocked')
         self.assertEqual(self.service_calls, [])
+
+    # P394: the key a proven thin client signs its sessions with
+    A, B = 'a1' * 32, 'b2' * 32
+
+    def keys(self):
+        return {k: (d.node_name, d.proof, str(d.valid_until)[:10]) for k, d in self.frappe.docs.get('Thin Client Key', {}).items()}
+
+    def test_a_proven_start_brings_its_session_key(self):
+        self.proof(key=self.A)
+        self.assertEqual(self.keys(), {}, 'a TPM nobody approved brings none')
+        self.admin_approves(P.tpm_code(self.fx.ek_area))
+        self.proof(key=self.A)
+        self.assertEqual(self.keys(), {self.A: (NAME, 'TPM', '2026-12-31')})
+        self.proof(code='', key=self.B)
+        self.assertEqual(self.keys(), {self.B: (NAME, 'TPM', '2026-12-31')}, 'the next start replaces it')
+        self.settings['thinclient_key_days'] = 1
+        self.proof(code='', key=self.B)
+        self.assertEqual(self.keys()[self.B][2], '2026-12-25')
+        self.tpm.forget(NAME)
+        self.assertEqual(self.keys(), {}, 'removed or expired by the administrator')
+
+    def test_an_older_image_proves_itself_as_before(self):
+        self.pinned()
+        self.assertEqual(self.proof()['result'], 'approved')
+        self.assertEqual(self.keys(), {})
+        self.proof(key='not a key', quoted='')
+        self.assertEqual(self.keys(), {}, 'and what is no key is none, not a failure')
+
+    def test_a_key_put_in_on_the_way_is_not_kept(self):
+        self.pinned()
+        self.refused_proof('quote_nonce', key=self.A, quoted=self.B)
+        self.refused_proof('quote_nonce', key=self.A, quoted='')
+        self.assertEqual(self.keys(), {})
+
+    def test_a_start_or_a_name_that_is_not_the_approved_one_brings_none(self):
+        self.pinned()
+        log = self.fx.log.replace(P.cmdline_digest(CMDLINE), P.cmdline_digest(CMDLINE + ' x'))
+        self.refused_proof('start_cmdline', log=log, cmdline=CMDLINE + ' x', key=self.A)
+        self.refused_proof('tpm_other_name', name='tc-ffffff', key=self.A)
+        self.assertEqual(self.keys(), {})
+
+    def test_without_a_tpm_the_key_of_the_approved_request(self):
+        def approve(*messages):
+            self.frappe.docs.pop('Thin Client Key', None)
+            self.frappe.cache.data.clear()
+            self.frappe.session.user = 'Guest'
+            for tpm, key in messages:
+                self.waiting.announce(CODE, MKEY, NAME, tpm, None, key)
+            self.frappe.session.user = 'admin@example.com'
+            entry = self.waiting.waiting_list()['waiting'][0]
+            self.waiting.approve(entry['id'], (messages[-1][0] or CODE)[-6:])
+            return self.keys()
+        self.assertEqual(approve((None, self.A), (None, self.A)), {self.A: (NAME, 'Approval', '2027-01-24')}, 'its last day too')
+        self.assertEqual(approve((None, self.A), (None, self.B)), {}, 'two different ones: none')
+        self.assertEqual(approve((None, None), (None, self.A)), {}, 'someone added one')
+        self.assertEqual(approve((None, None)), {}, 'an older image')
+        self.assertEqual(approve(('ABCDEF', self.A)), {}, 'a PC with a TPM brings it with the proof')
 
     def test_the_owners_switches(self):
         self.pinned()

@@ -203,7 +203,7 @@ class Question(Site):
 
     def test_what_cannot_be_read(self):
         for changed in ({'machine_key': None}, {'machine_key': 'A' * 32}, {'machine_key': ['a' * 32]}, {'machine_key': 'a' * 32 + '\n'},
-                        {'name': 'tc-a1b2c3'}, {'name': 5}, {'viewer': ''}, {'viewer': None}, {'viewer': {'like': '%'}},
+                        {'name': 5}, {'viewer': ''}, {'viewer': None}, {'viewer': {'like': '%'}},
                         {'viewer': 'x' * 141}, {'viewer': BOSS + '\n'}, {'viewer': 'a\u202eb'}, {'viewer': 'a\u2028b'}):
             self.assertEqual(self.ask(**changed), {'ok': False, 'code': 'bad_request'}, changed)
 
@@ -218,6 +218,75 @@ class Question(Site):
         self.assertEqual(len(self.errors), 1)
         self.frappe.conf['host_name'] = 'http://desk.example.com'
         self.assertEqual(self.ask()['code'], 'not_available')
+
+
+class AThinClient(Site):
+    TC, MACHINE = 'thinclient-a1b2c3', 'b' * 32
+    PRIVATE = Ed25519PrivateKey.from_private_bytes(b'\x07' * 32)
+
+    def setUp(self):
+        super().setUp()
+        self.row = dict(machine_key=self.MACHINE, node_name=self.TC, valid_until=datetime.datetime(2026, 12, 26),
+                        public_key=self.PRIVATE.public_key().public_bytes_raw().hex())
+        other = self.frappe.get_all
+
+        def get_all(doctype, filters=None, fields=None, pluck=None, **more):
+            if doctype != 'Thin Client Key':
+                return other(doctype, filters=filters, fields=fields, pluck=pluck, **more)
+            sign, now = filters['valid_until']
+            self.assertEqual(sign, '>')
+            return [self.row[pluck]] if self.row and self.row['valid_until'] > now and all(
+                self.row[k] == filters[k] for k in ('machine_key', 'node_name')) else []
+        self.frappe.get_all = get_all
+
+    def lines(self, first='tc-support-v1', name=TC, viewer=BOSS):
+        return '\n'.join((first, ORIGIN, self.MACHINE, name, viewer))
+
+    def gate(self, viewer=BOSS, name=TC, text=None, key=PRIVATE, machine=MACHINE):
+        self.frappe.local = types.SimpleNamespace(response={})
+        return self.module.may_view(machine, name, viewer, key.sign((text or self.lines(name=name, viewer=viewer)).encode()).hex())
+
+    def test_the_same_list(self):
+        self.assertEqual(self.gate(), {'ok': True, 'allowed': True})
+        self.assertEqual(self.gate(OTHER), {'ok': True, 'allowed': False})
+        self.version['support_viewers'] = []
+        self.assertEqual(self.gate(), {'ok': True, 'allowed': False})
+
+    def test_the_values_given_to_the_thin_client(self):
+        signature = self.PRIVATE.sign(self.lines().encode()).hex()
+        self.assertEqual((self.row['public_key'], signature), (
+            'ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c', 
+            'c2716a4eccd79d677773a5493e8a7165c06bc0baffbbaf2311eea9b4df6ed3b9'
+            'c7870ce22023c6d95bf023127e79bb9ef79a540fd1bca012e01cfca3234abf04'))
+
+    def test_no_other_signature_counts(self):
+        session = '\n'.join(('tc-session-v1', ORIGIN, 'c' * 64, 'a' * 32, self.TC, 'work'))
+        for text in (session, self.lines('tc-session-v1'), self.lines('wc-support-v1')):
+            self.assertEqual(self.gate(text=text)['code'], 'bad_proof')
+        self.assertEqual(self.gate(key=KEY)['code'], 'bad_proof')
+
+    def test_a_support_question_is_no_session_proof(self):
+        """Another first line and five lines instead of six: `ticket_proof.message` can never give this text."""
+        ticket = (ROOT / APP / 'thinclient_sessions/ticket_proof.py').read_text(encoding='utf-8')
+        self.assertIn("('tc-session-v1', origin, challenge, session_id, device, profile)", ticket)
+        self.assertEqual(self.module.message(ORIGIN, self.MACHINE, self.TC, BOSS).decode().split('\n')[0], 'tc-support-v1')
+
+    def test_only_with_a_kept_key_that_counts(self):
+        self.assertEqual(self.gate(machine='c' * 32)['code'], 'not_known')
+        self.assertEqual(self.gate(name='thinclient-a1b2c4')['code'], 'not_known')
+        self.assertEqual(self.gate(name=self.TC + '-d2')['code'], 'not_known', 'a desk has a key of its own')
+        self.row['valid_until'] = datetime.datetime(2026, 12, 25, 9, 0)
+        self.assertEqual(self.gate()['code'], 'not_known', 'ran out')
+        self.row = None
+        self.assertEqual(self.gate()['code'], 'not_known')
+
+    def test_a_desk_of_a_pc(self):
+        self.row['node_name'] = self.TC + '-d2'
+        self.assertTrue(self.gate(name=self.TC + '-d2')['allowed'])
+
+    def test_names_that_are_none(self):
+        for name in ('phone', 'tc-', self.TC + '-d0', self.TC + '\n', 'wc-A1B2C3D4'):
+            self.assertEqual(self.gate(name=name)['code'], 'bad_request', name)
 
 
 class TheSetting(Site):

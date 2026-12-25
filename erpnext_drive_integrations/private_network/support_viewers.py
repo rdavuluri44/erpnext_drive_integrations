@@ -1,4 +1,5 @@
-"""Who may view a screen for support (P198): the owner's list in the ERP, and the question a Windows client asks about it.
+"""Who may view a screen for support (P198): the owner's list in the ERP, and the question a Windows client or a thin client
+asks about it.
 
 The list is the setting `support_viewers` (Phone App Settings, "Who may view screens for support"): persons, nobody by
 default, changed by the owner only. Being on it is not enough: `may_view_now` reads the person anew at every question, so
@@ -6,12 +7,14 @@ one who is switched off, left, is no longer an administrator or is paused is off
 
 * `may_view` (guest, POST): a PC's own program asks whether one person of the private network may view its screen, before
   it asks the person sitting there and every 20 seconds while a view runs. It gets yes or no for the one name it sent,
-  never the list. The question is signed with the key the client got approved with (`Windows Client.renew_key`); the text
+  never the list. The question is signed with the key the client got approved with (`Windows Client.renew_key`); a thin client signs with the key it proved or was approved
+  with (`Thin Client Key`, P394; integrations/desktop-client/CONTRACT.md, section 14), under a first line of its own, so what
+  it signs for a session is never a question here, nor the other way round. The text
   holds no time, because it only reads, and because a PC with a wrong clock is one that needs support.
 * The PC asks the ERP and not the approval service: that one holds the control server's API key and answers the ERP only.
 
 **Answer codes** (`{"ok": false, "code": ...}`): `bad_request` (a field that cannot be read), `not_known` (no approved
-client of this key and name, or approved without a signing key), `bad_proof`, `too_many` (more than ASKS_PER_HOUR from
+client of this key and name, or no signing key kept for it, or a thin client's that ran out), `bad_proof`, `too_many` (more than ASKS_PER_HOUR from
 one PC), `not_available` (this site has no address of its own in its configuration, or the list cannot be read). Every
 answer but `allowed: true` is a no.
 
@@ -28,7 +31,7 @@ from erpnext_drive_integrations.private_network import client_renewal
 from erpnext_drive_integrations.private_network import thinclient_approval as rules
 
 SETTING = 'support_viewers'
-PURPOSE = 'wc-support-v1'
+PURPOSE, THIN_CLIENT = 'wc-support-v1', 'tc-support-v1'
 VIEWER_MAX = 140
 MACHINE_KEY = re.compile(r'[0-9a-f]{32}')
 COUNTS = 'p198:support-asks:'
@@ -57,7 +60,7 @@ def _no(code):
 
 
 def message(origin, machine_key, name, viewer):
-    return '\n'.join((PURPOSE, origin, machine_key, name, viewer)).encode('utf-8')
+    return '\n'.join((PURPOSE if rules.is_desktop(name) else THIN_CLIENT, origin, machine_key, name, viewer)).encode('utf-8')
 
 
 def _administrators():
@@ -110,9 +113,20 @@ def may_view_now(viewer):
 
 def _readable(machine_key, name, viewer):
     return (isinstance(machine_key, str) and MACHINE_KEY.fullmatch(machine_key)
-            and isinstance(name, str) and rules.DESKTOP_NAME.fullmatch(name)
+            and isinstance(name, str) and (rules.is_desktop(name) or rules.NAME.fullmatch(rules.pc_of(name)[0]))
             and isinstance(viewer, str) and 0 < len(viewer) <= VIEWER_MAX
             and not any(unicodedata.category(ch) in ('Cc', 'Cf', 'Cs', 'Zl', 'Zp') for ch in viewer))
+
+
+def _key(machine_key, name):
+    """The public half of this approved client's signing key, or None."""
+    if rules.is_desktop(name):
+        row = frappe.db.get_value(client_renewal.RECORD, machine_key, ['node_name', 'renew_key'], as_dict=True)
+        return row['renew_key'] if row and row['node_name'] == name else None
+    from erpnext_drive_integrations.private_network import thinclient_keys
+    rows = frappe.get_all(thinclient_keys.RECORD, filters={'machine_key': machine_key, 'node_name': name,
+                                                           'valid_until': ['>', client_renewal._now()]}, pluck='public_key')
+    return rows[0] if len(rows) == 1 else None
 
 
 def _within(machine_key):
@@ -126,16 +140,16 @@ def _within(machine_key):
 @frappe.whitelist(allow_guest=True, methods=['POST'])
 @_limited
 def may_view(machine_key=None, name=None, viewer=None, signature=None):
-    """{"ok": true, "allowed": true or false} for one person, asked by an approved Windows client."""
+    """{"ok": true, "allowed": true or false} for one person, asked by an approved Windows client or thin client."""
     if not _readable(machine_key, name, viewer):
         return _no('bad_request')
     origin = client_renewal.site_origin()
     if not origin:
         return _no('not_available')
-    row = frappe.db.get_value(client_renewal.RECORD, machine_key, ['node_name', 'renew_key'], as_dict=True)
-    if not row or row['node_name'] != name or not row['renew_key']:
+    key = _key(machine_key, name)
+    if not key:
         return _no('not_known')
-    if not client_renewal.signed(row['renew_key'], signature, message(origin, machine_key, name, viewer)):
+    if not client_renewal.signed(key, signature, message(origin, machine_key, name, viewer)):
         return _no('bad_proof')
     if not _within(machine_key):
         return _no('too_many')

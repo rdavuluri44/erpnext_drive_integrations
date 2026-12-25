@@ -1,0 +1,184 @@
+"""The phone's sign-out ends the person's computers at once (P198; owner, 25 December 2026).
+
+When the sign-in of the phone app ends, wanted or by the server, every computer the person is signed in on (a thin
+client, our Windows client, a PC browser) is signed out too: here on its next request, and at the sign-in service by a
+job queued at once, which ends Drive, mail and chat there as an ordinary sign-out does. The app needs no change: it
+already revokes its token when a person signs out.
+
+What counts as a sign-out (`ended`), and what does not:
+
+* the app revokes its token (`revoke_token`), a copied token was found (`refresh_reused`), the sign-in is older than its
+  maximum age, the browser sign-in it came from ended (sign-out there or at the sign-in service), the account is
+  disabled, an administrator revoked or deleted the token, a new phone took the old one's place (`replaced`);
+* not: a renewal, a renewal sent twice (its lost pair is revoked), an access token that ran out (the app renews it), no
+  network, an empty battery, an app client switched off in the configuration, the send-only token.
+
+One app sign-in is the pair the app got for its code and every pair renewed from it (`mobile_tokens.parent`). Its end is
+claimed once (`out_at`), so a token of an ended sign-in sent again ends nothing: the person may be signed in again by
+then. A sign-in of the app that a newer live one has replaced (the app installed again, a pair thrown away late) ends
+nothing either. A tablet's or a second device's app sign-in is not the phone. Only who holds the token, the person's own
+sign-out, the sign-in service (its signed logout token) or this server can cause an end; no call here names a person.
+
+Never ended here: a phone, a tablet, an Apple sign-in, and a browser an app sign-in came from. Written with AI assistance.
+"""
+import time
+
+import frappe
+
+from . import mobile, sso
+
+NOT_THE_PHONE = ('tablet', 'qr')
+JOB = 'erpnext_drive_integrations.portal.phone_signout.end_signin_sessions'
+WAITS = (0, 2, 8)          # seconds before each try at the sign-in service
+PHONE_SYSTEMS = ('android', 'ios', 'ipados')
+LINE = '''WITH RECURSIVE up(hash,parent) AS (
+    SELECT hash,parent FROM mobile_tokens WHERE hash=:hash
+    UNION SELECT t.hash,t.parent FROM mobile_tokens t JOIN up ON t.hash=up.parent),
+  line(hash) AS (
+    SELECT hash FROM up UNION SELECT t.hash FROM mobile_tokens t JOIN line ON t.parent=line.hash)
+'''
+
+
+def _active(row):
+    """The digests of this person's live tokens of this app client."""
+    return {mobile.digest(token) for token in frappe.get_all('OAuth Bearer Token', filters={
+        'client': row['client'], 'status': 'Active', 'user': row['user']}, pluck='name')}
+
+
+def claim(row):
+    """The digests of every pair of this app sign-in, marked as ended now; empty when it was ended before (one atomic
+    step: of two at once only one gets them)."""
+    with sso.registry() as db:
+        db.execute('BEGIN IMMEDIATE')
+        key = {'hash': row['hash'], 'now': int(time.time())}
+        if db.execute(LINE + 'SELECT 1 FROM mobile_tokens WHERE hash IN (SELECT hash FROM line) AND out_at IS NOT NULL',
+                      key).fetchone():
+            return set()
+        found = {r['hash'] for r in db.execute(LINE + 'SELECT hash FROM line', key)}
+        db.execute(LINE + 'UPDATE mobile_tokens SET out_at=:now WHERE hash IN (SELECT hash FROM line)', key)
+    return found
+
+
+def newer_phone_sign_in(row, line, live):
+    """Whether the person has a later app sign-in on a phone that still stands. A sign-in is as old as its first pair,
+    not as its last renewal."""
+    first = LINE + 'SELECT MIN(created) c, MIN(rowid) r FROM mobile_tokens WHERE hash IN (SELECT hash FROM line)'
+    with sso.registry() as db:
+        mine = tuple(db.execute(first, {'hash': row['hash']}).fetchone())
+        rows = [r for r in db.execute('SELECT * FROM mobile_tokens WHERE site=? AND user=? AND out_at IS NULL',
+                                      (row['site'], row['user'])).fetchall()
+                if r['hash'] in live - line and mobile.binding_device(r) not in NOT_THE_PHONE
+                and tuple(db.execute(first, {'hash': r['hash']}).fetchone()) > mine]
+    return any(mobile.active(r) for r in rows)
+
+
+def ended(row, was_live=False):
+    """This app sign-in has ended: revoke what is left of it and sign the person's computers out. `row` is one of its
+    pairs; `was_live`: that pair was live until just now. Answers whether computers were asked to end. The caller
+    commits."""
+    if row is None or row['client'] not in mobile.clients():
+        return False
+    live = _active(row) | ({row['hash']} if was_live else set())
+    line = claim(row)
+    if not line & live:         # ended before, or dead long ago: nothing ends now
+        return False
+    mobile._revoke(row['user'], row['client'], line)
+    if mobile.binding_device(row) in NOT_THE_PHONE or newer_phone_sign_in(row, line, live):
+        return False
+    end_computers(row['user'])
+    return True
+
+
+def safely(call, *args):
+    """A sign-out never fails because of what follows from it here; the minutely `mobile.cleanup` tries again."""
+    try:
+        return call(*args)
+    except Exception:  # noqa: BLE001
+        frappe.log_error(title='P198: the computers of a phone sign-out')
+        return False
+
+
+def end_computers(user):
+    """Sign out every computer of the person on this site: in the registry now, at the sign-in service by a job."""
+    with sso.registry() as db:
+        db.execute('BEGIN IMMEDIATE')
+        browsers = sso.end_computers(db, user, None, sso.ENDED_BY_PHONE)
+        marks = ','.join('?' * len(browsers))
+        rows = db.execute(f'SELECT DISTINCT idp FROM sessions WHERE site=? AND user=? AND browser IN ({marks})',
+                          (frappe.local.site, user, *browsers)).fetchall() if browsers else []
+    if browsers:
+        frappe.enqueue(JOB, queue='short', enqueue_after_commit=False, user=user,
+                       sessions=sorted({r['idp'] for r in rows if r['idp']}), unknown=any(not r['idp'] for r in rows))
+    return browsers
+
+
+def end_signin_sessions(user, sessions=(), unknown=False):
+    """Background job: end these sessions of the person at the sign-in service (it tells Drive, mail, chat and us).
+    `unknown`: one was made before the sign-in service named its session; then every session of the person that is not
+    on a phone or tablet system ends."""
+    from erpnext_drive_integrations.custom_hr import signin_service
+    for number, wait in enumerate(WAITS, 1):
+        if wait:
+            time.sleep(wait)
+        try:
+            return signin_service.end_sessions(user, None if unknown else set(sessions), PHONE_SYSTEMS)
+        except signin_service.Unavailable as error:
+            if number == len(WAITS):
+                frappe.log_error(title='P198: a phone sign-out did not reach the sign-in service', message=str(error))
+
+
+# ---------- where a sign-in of the app ends ----------
+
+def _row(token):
+    with sso.registry() as db:
+        return db.execute('SELECT * FROM mobile_tokens WHERE site=? AND (hash=? OR refresh_hash=?)',
+                          (frappe.local.site, mobile.digest(token), mobile.digest(token))).fetchone()
+
+
+@frappe.whitelist(allow_guest=True, methods=['POST'])
+def revoke_token(*args, **kwargs):
+    """Frappe's own token revocation, for every client as before; a token of the phone app is a sign-out."""
+    def signed_out():
+        token = frappe.form_dict.get('token')
+        if token and isinstance(token, str) and len(token) <= 4096 and mobile.clients():
+            mobile.init_state()
+            if ended(_row(token)):
+                frappe.db.commit()
+    safely(signed_out)
+    from frappe.integrations.oauth2 import revoke_token as native
+    return native(*args, **kwargs)
+
+
+def browser_over(browser=None, oidc_sid=None):
+    """A browser sign-in ended (signed out there, or at the sign-in service): the app sign-ins it carried end with it."""
+    if not mobile.clients():
+        return False
+    mobile.init_state()
+    with sso.registry() as db:
+        rows = db.execute('SELECT * FROM mobile_tokens WHERE site=? AND out_at IS NULL AND (browser=? OR oidc_sid=?)',
+                          (frappe.local.site, browser, oidc_sid)).fetchall()
+    return any([ended(row) for row in rows])
+
+
+def token_changed(doc, method=None):
+    """An administrator (or the person, on Frappe's page of allowed apps) revoked or deleted a token record."""
+    if doc.client not in mobile.clients():
+        return
+    before = doc if method == 'on_trash' else doc.get_doc_before_save()
+    if not before or before.status != 'Active' or (method != 'on_trash' and doc.status != 'Revoked'):
+        return
+
+    def signed_out():
+        mobile.init_state()
+        row = _row(doc.name)
+        if row is None or row['replaced']:      # renewed since: not the pair the phone uses
+            return
+        ended(row, was_live=True)
+    safely(signed_out)
+
+
+def replaced(user):
+    """A new phone was enrolled in the place of the old one."""
+    if user and mobile.clients():
+        mobile.init_state()
+        end_computers(user)
