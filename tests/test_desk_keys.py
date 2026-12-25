@@ -512,6 +512,21 @@ class InABrowser(unittest.TestCase):
                 page.keyboard.press('Escape')
                 self.assertFalse(page.locator(what).is_visible())
 
+    def test_a_page_that_has_the_keyboard_already_is_not_disturbed(self):
+        # seen on GitHub: taken away and given back once more, and a letter typed just then was lost
+        page = self.desk()
+        page.evaluate("document.querySelector('[data-app-id=erpnext]').click()")
+        self.settle(page, 2000)
+        front = self.frame(page, '/desk/setup/home')
+        front.click('#f')
+        page.keyboard.press('Alt+Space')
+        self.opens(page)
+        front.evaluate("()=>{window.LOST=0;document.getElementById('f').addEventListener('blur',()=>LOST++);"
+                       "top.document.getElementById('ph-commands').close();document.getElementById('f').focus();}")
+        self.settle(page, 500)
+        page.keyboard.type('ab')
+        self.assertEqual((front.input_value('#f'), front.evaluate('LOST')), ('ab', 0))
+
     def test_a_thin_client_without_volume_leaves_the_persons_menu_open(self):
         # it is asked at the start and given up after 5 seconds; that closed any menu that was open just then
         page = self.thin()

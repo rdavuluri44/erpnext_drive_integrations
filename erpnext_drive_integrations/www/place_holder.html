@@ -247,11 +247,12 @@ addEventListener('message',e=>{if(e.data?.source==='cloud-session'&&e.data.type=
 function keepFocus(){const b=heldBox();if(!b||!inFrame())return;const to=heldLast&&heldLast.isConnected&&b.contains(heldLast)?heldLast:b.querySelector('[autofocus],input:not([hidden]),button:not([hidden])')||b;to.focus({preventScroll:true});}
 document.addEventListener('focusin',e=>{const b=heldBox();if(b&&b.contains(e.target))heldLast=e.target;});
 let hadIt=null,wasHeld=false,wasCalc=false;const OPENERS=[...pops.map(p=>p[0]),'ph-calc-open'];
-addEventListener('blur',()=>{if(inFrame()&&!heldBox())hadIt=document.activeElement;});
+/* here: this page itself has the keyboard, not a page in it. */
+let here=document.hasFocus()&&!inFrame();addEventListener('focus',()=>{here=true;});addEventListener('blur',()=>{here=false;if(inFrame()&&!heldBox())hadIt=document.activeElement;});
 document.addEventListener('focusin',e=>{if(!heldBox()&&!e.target.closest('dialog')&&e.target.matches('input,textarea,select,[contenteditable]'))hadIt=null;});
 document.addEventListener('keydown',e=>{if(e.key==='Tab'&&!heldBox())hadIt=null;},true);
 function giveBack(){const f=hadIt,a=document.activeElement;if(!f||focusDue||heldBox()||!f.isConnected||f.hidden||!container.contains(f))return;
- if(a&&a!==body&&a!==f&&!OPENERS.includes(a.id)&&a.getClientRects().length)return;if(a===f)a.blur();f.focus();}
+ if(a&&a!==body&&a!==f&&!OPENERS.includes(a.id)&&a.getClientRects().length)return;if(a===f){if(!here)return;a.blur();}f.focus();}
 /* After the event, not in it: the browser finishes moving the keyboard after "blur", over a focus() called here. */
 addEventListener('blur',()=>setTimeout(keepFocus,0));
 /* The watch is for a page that takes the keyboard while the Desk's window is not in front: no event tells of that. */
