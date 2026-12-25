@@ -101,7 +101,9 @@ class Forward(gates.Site):
             self.assertNotEqual(location, 'https://sso.example.net/authorize?state=new', given)
 
     def test_a_person_signed_in_or_native_sign_in_off_is_not_forwarded(self):
-        with mock.patch.object(sso, 'revoked', return_value=False):  # a live sign-in: Frappe's authorize answers
+        live = {'user': 'pm@x', 'browser': 'b', 'revoked': 0, 'oidc_sid': 's'}
+        with mock.patch.object(sso, 'revoked', return_value=False), \
+                mock.patch.object(sso, 'current_record', return_value=live):  # a live sign-in: Frappe's authorize answers
             self.assertIsNone(self.login(HOST + AUTHORIZE, user='pm@x'))
         for conf in ({'cloud_native_mobile_enabled': False}, {'cloud_native_app': None},
                      {'cloud_native_app': {'client_id': 'BAD ID'}}):
@@ -184,7 +186,7 @@ class SigninUsername(unittest.TestCase):
 
     def test_the_callback_keeps_it_after_frappes_own_sign_in(self):
         body = (ROOT / 'erpnext_drive_integrations/portal/sso.py').read_text(encoding='utf-8')
-        callback = body.split('def callback(code, state):')[1].split('\ndef ')[0]
+        callback = body.split('def complete_signin(')[1].split('\ndef ')[0]   # what callback ends with (P198)
         self.assertLess(callback.index('login_oauth_user(info'), callback.index('remember_signin_username(email, info)'))
 
     def test_bootstrap_hands_it_to_the_app(self):
