@@ -59,6 +59,32 @@ func (n *node) devices(ctx context.Context) (map[string]string, []string, error)
 	return ours, online, nil
 }
 
+// isPeer: a device we may reach on the private network has the address now.
+func (n *node) isPeer(ctx context.Context, address netip.Addr) error {
+	lc, err := n.srv.LocalClient()
+	if err != nil {
+		return err
+	}
+	st, err := lc.Status(ctx)
+	if err != nil {
+		return err
+	}
+	for _, p := range st.Peer {
+		if slices.Contains(p.TailscaleIPs, address) {
+			return nil
+		}
+	}
+	return errors.New("no such peer")
+}
+
+// ownAddress: the node's address on the private network; "" until it has one.
+func (n *node) ownAddress() string {
+	if own, _ := n.srv.TailscaleIPs(); own.IsValid() {
+		return own.String()
+	}
+	return ""
+}
+
 // dial connects to an address of the private network, through the node only. tsnet sends an address that belongs to no
 // known peer out through the PC's ordinary network instead (tsnet.Server.start, UseNetstackForIP), so it is refused
 // here unless a peer has it, and once more if the connection did not come from the node's own address.
@@ -67,20 +93,8 @@ func (n *node) dial(ctx context.Context, address string) (net.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	lc, err := n.srv.LocalClient()
-	if err != nil {
+	if err := n.isPeer(ctx, to.Addr()); err != nil {
 		return nil, err
-	}
-	st, err := lc.Status(ctx)
-	if err != nil {
-		return nil, err
-	}
-	known := false
-	for _, p := range st.Peer {
-		known = known || slices.Contains(p.TailscaleIPs, to.Addr())
-	}
-	if !known {
-		return nil, errors.New("no such peer")
 	}
 	c, err := n.srv.Dial(ctx, "tcp", address)
 	if err != nil {

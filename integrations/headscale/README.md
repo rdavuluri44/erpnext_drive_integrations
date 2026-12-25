@@ -16,7 +16,7 @@ stands up the server, its policy and the approval service.
 - `config.yaml.template`: the server's settings; every `__NAME__` comes from the deployment profile. No secret.
 - `policy.hujson`: the access policy (deny by default; tags decide who reaches what). P374: `tag:server` reaches a
   thin client only on UDP 53317 (`"proto": "udp"`), for the signed nudge. The Windows clients
-  (`tag:desktopclient`, P198) reach the ERP on 443 and, with the thin clients, each other's LocalSend port (TCP 53317);
+  (`tag:desktopclient`, P198) reach the ERP on 443, the call server on the ERP's node on UDP 7882 (calls in Chat) and, with the thin clients, each other's LocalSend port (TCP 53317);
   only `tag:admin` reaches their viewing port (TCP 5900); they never reach the sign-in gate.
 - `systemd/thinclient-settings-publisher.service` (P374): the settings publisher (`integrations/thinclient/settings_publisher.py`)
   on the settings server: the ERP's web sites list is signed there with the settings key, which never leaves the host,
@@ -122,7 +122,7 @@ profile's names; the repository's `policy.hujson` names nobody, and lets `group:
 The admin approves a waiting thin client or Windows client on the ERP's page "Thin clients waiting", after the person at the PC reads
 the code out over the phone (guide `docs/guides/thin-clients.md`, section 4; SOP `docs/sop/thin-client-approval.md`).
 Headscale 0.29.8 has no scoped API keys: every key may do everything. So the ERP gets no key; this service on the
-Headscale host holds one and does four things (the third, `/renew`, since P366; the fourth, approving a Windows client,
+Headscale host holds one and does five things (the third, `/renew`, since P366; approving and renewing a Windows client
 since P198). Headscale 0.29.8 also cannot list waiting requests, so the list on the
 ERP's page comes from the thin clients themselves (each tells the ERP its code, name and machine key while it waits);
 this service only acts on a code the ERP sends.
@@ -156,6 +156,20 @@ this service only acts on a code the ERP sends.
   nothing. The ERP calls it only after the TPM proof passed (`private_network/tpm.py`). Refusals `unknown_node` (404),
   `not_a_thin_client` and `node_expired` (409, an expired node needs an approval), `daily_limit` (429, its own count
   under `RENEWALS_PER_DAY_MAX`).
+- `POST /renew-desktopclient` with exactly `{"node_id", "machine_key", "name"}` (P198; owner, 25 December 2026): the
+  **Windows client** the ERP was given at the approval gets its expiry set to now +
+  `HEADSCALE_DESKTOPCLIENT_EXPIRY_DAYS`, never more. `200 {"ok": true, "node_id", "name", "until"}`. It registers, tags
+  and deletes nothing. Refusals: `unknown_node` (404: no node has this id, machine key and name: removed, or approved
+  again); `not_a_desktop_client` (409: not exactly `tag:desktopclient`, or another kind of name); `node_expired` (409: it
+  ran out or an administrator ended it, and needs an approval); `renewed_recently` (409: its end is already later than one
+  period less 20 hours, so nothing is changed); `daily_limit` (429, its own count under `RENEWALS_PER_DAY_MAX`); and the
+  codes every call has.
+  - **What the service does not decide:** that the request comes from that very PC, and for which person. The ERP does: the
+    PC proves itself with a signing key whose public half the approval bound to the node
+    (`integrations/desktop-client/node/README.md`, "Renewal").
+  - Headscale 0.29.8 **revives** an expired node when its expiry is moved on, and has no "only if unchanged". The service
+    reads the node just before it writes. So that an administrator's removal in that moment is not undone, the ERP must
+    drop its own record of the client before it ends or removes the node, under the lock its renewals take.
 - `GET /healthz`: `{"ok": true}`. Nothing else is served.
 - It answers only addresses in `APPROVAL_ALLOW_FROM` (its own check) and systemd's IP firewall allows only what the
   drop-in `allow.conf` lists (the ERP's addresses, Headscale's address, and, with Docker's published port, the
@@ -172,7 +186,7 @@ this service only acts on a code the ERP sends.
 | `HEADSCALE_USER` | same | `thinclient-approvals` | a Headscale user name |
 | `THINCLIENT_NAME_PREFIX` | same | `thinclient` | lower-case letters, digits and `-` |
 | `APPROVALS_PER_DAY_MAX` | same | 100 | 1 to 100 (the ERP's own `thinclient_approvals_per_day` is usually lower) |
-| `RENEWALS_PER_DAY_MAX` | same | 500 | 1 to 2000 (P366: one renewal per thin client start) |
+| `RENEWALS_PER_DAY_MAX` | same | 500 | 1 to 2000 (P366: one renewal per thin client start); the Windows clients' renewals: the same limit, counted apart |
 | `HEADSCALE_THINCLIENT_EXPIRY_DAYS` | `/etc/headscale-thinclient.env` (shared with the expiry job) | 30 | 1 to 365 |
 | `HEADSCALE_DESKTOPCLIENT_EXPIRY_DAYS` | same (shared with the expiry job) | 30 | 1 to 365; the Windows clients' (P198) |
 | `headscale-api-key`, `erp-token-sha256` | root-only files in `/etc/headscale-thinclient-approval/`, passed with `LoadCredential=` | none | a Headscale API key; the SHA-256 (hex) of the ERP's token |
@@ -215,7 +229,7 @@ database in the restore drill; the server's health address is in the outside pro
 digest, that the one published port is bound to a required single address, that the template holds no secret, and that
 the policy denies by default and lets phones reach only the servers' web port, and that a build VM (`tag:buildvm`) is reached only by a developer PC (`tag:builddev`) on
 SSH, and reaches nothing itself (owner, 8 December 2026), and that the Windows client (`tag:desktopclient`, P198)
-reaches only the ERP on 443 and the LocalSend port of Windows clients and thin clients, never the sign-in gate. The behaviour of the running server
+reaches only the ERP on 443, the call server's UDP port 7882 there and the LocalSend port of Windows clients and thin clients, never the sign-in gate. The behaviour of the running server
 (health, a node joining, the policy applied) is tried on the test VM, not by this test.
 
 `python3 -m unittest tests.test_thinclient_approval` checks the approval service (only `tag:thinclient`, the

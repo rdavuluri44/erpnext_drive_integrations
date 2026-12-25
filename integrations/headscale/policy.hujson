@@ -63,6 +63,11 @@
     // rule to the sign-in gate, so "thin client only" stays (owner, 24 December 2026), nor to an admin device or
     // another server.
     {"action": "accept", "src": ["tag:desktopclient"], "dst": ["tag:erp:443"]},
+    // Calls in Chat on the Windows client (P140, P198; owner, 25 December 2026): sound and pictures to the call server's
+    // UDP port, which is on the ERP's node; the node on the PC sends to this one address and port only (call_server).
+    // One way, as every rule here: the server only answers. A pause of the Windows client takes this line out too, or
+    // the ERP's node stays among the devices it knows (docs/sop/windows-client-late-browser-fix.md).
+    {"action": "accept", "src": ["tag:desktopclient"], "proto": "udp", "dst": ["tag:erp:7882"]},
     // LocalSend between Windows clients and thin clients, both ways (P198; owner, 24 December 2026): the LocalSend port
     // (TCP 53317) and nothing else of either. Phones and servers have no rule for a Windows client.
     {"action": "accept", "src": ["tag:desktopclient"], "proto": "tcp", "dst": ["tag:desktopclient:53317", "tag:thinclient:53317"]},

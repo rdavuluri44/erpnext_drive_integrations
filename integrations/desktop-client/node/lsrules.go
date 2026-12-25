@@ -178,6 +178,7 @@ func fingerprintMatches(der []byte, want string) bool {
 // peerInfo is another device's description of itself, checked and cut to size.
 type peerInfo struct {
 	alias, fingerprint, deviceType, deviceModel, fullName string
+	statement                                             string // made by the ERP and only handed on; it proves nothing by itself (section 2)
 	port                                                  int
 }
 
@@ -192,6 +193,9 @@ func cleanInfo(raw json.RawMessage) (peerInfo, bool) {
 	alias, _ := m["alias"].(string)
 	p := peerInfo{alias: peerAlias(alias), fingerprint: text("fingerprint", 128), deviceType: text("deviceType", 16),
 		deviceModel: text("deviceModel", 64), fullName: cleanFullName(text("fullName", 80)), port: lsPort}
+	if s, _ := m["statement"].(string); statementForm.MatchString(s) {
+		p.statement = s
+	}
 	if p.alias == "" || p.fingerprint == "" {
 		return peerInfo{}, false
 	}
@@ -203,6 +207,9 @@ func cleanInfo(raw json.RawMessage) (peerInfo, bool) {
 	}
 	return p, true
 }
+
+// statementForm: how the ERP's statements look. Anything else is no statement.
+var statementForm = regexp.MustCompile(`^[A-Za-z0-9_-]{16,128}$`)
 
 // cleanFullName: a person's full name, never a mail address.
 func cleanFullName(s string) string {

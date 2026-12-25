@@ -226,6 +226,7 @@ type offerRow struct {
 func TestWithTheThinClientsCode(t *testing.T) {
 	l, recorded, downloads := startLocalSend(t)
 	p := startPython(t)
+	l.setStatement(testStatement)                        // the thin client passes over a field it does not know
 	them, err := l.ask(t.Context(), "127.0.0.1", p.port) // as the probe does
 	if err != nil || them.alias != "LS_ravi" || them.fingerprint != p.fp || them.deviceModel != "Thin client" {
 		t.Fatalf("register: %+v %v", them, err)
