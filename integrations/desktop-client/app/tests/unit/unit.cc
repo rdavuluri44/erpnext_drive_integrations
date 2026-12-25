@@ -100,6 +100,40 @@ static void Links() {
   CHECK(!IsFile("text/html", "") && !IsFile("Text/HTML; charset=utf-8", "inline; filename=x") && !IsFile("", "") && !IsFile("application/xhtml+xml", ""));
 }
 
+static void Held() {
+  using H = KeyHold;
+  H h;
+  CHECK(!h.Holds(5) && !h.Start("tab-next", 5) && !h.Start("home", 5) && !h.Holds(6));
+  auto n = std::to_string(h.Start("commands", 1000));
+  CHECK(n == "1" && h.box() && h.Holds(1000) && h.Holds(2499) && !h.Holds(2500));
+  for (wchar_t c : {L'a', L'\r', L'\t', L'\x1B', L'\b', L'\x03', L' ', L'\x7F', L'\u00E4', L'b'}) h.Type(c);
+  CHECK(h.Said("7", "box", true, 1100) == H::kDone && h.Holds(1100));      // an answer to another key
+  CHECK(h.Said(n, "page", false, 1100) == H::kAsk && h.Said(n, "desk", true, 1100) == H::kAsk);
+  CHECK(h.Said(n, "box", false, 1100) == H::kAsk);      // the engine does not know yet
+  CHECK(h.Said(n, "box", true, 1200) == H::kType && h.Take() == L"a \u00E4b" && h.Holds(1200));
+  h.Type(L'c');      // while those were on their way
+  CHECK(h.Said(n, "box", true, 1210) == H::kType && h.Take() == L"c");
+  CHECK(h.Said(n, "box", true, 1220) == H::kDone && !h.Holds(1220));
+  n = std::to_string(h.Start("commands", 5000));
+  h.Type(L'x');
+  CHECK(h.Said(n, "free", false, 5010) == H::kDone && !h.Holds(5010) && h.Take().empty());
+  h.Start("commands", 6000);
+  h.Type(L'x');
+  CHECK(h.Said("3", "box", true, 7500) == H::kDone);      // too late
+  n = std::to_string(h.Start("app-next", 8000));
+  h.Type(L'x');
+  CHECK(!h.box() && h.Holds(8000) && h.Take().empty());      // no box: letters go nowhere
+  CHECK(h.Said(n, "desk", false, 8010) == H::kAsk && h.Said(n, "desk", true, 8020) == H::kDone && !h.Holds(8020));
+  n = std::to_string(h.Start("app-previous", 9000));
+  CHECK(h.Said(n, "page", false, 9010) == H::kAsk && h.Said(n, "page", false, 9020) == H::kDone);
+  h.Start("app-next", 9100);
+  CHECK(!h.Start("tab-next", 9110) && !h.Holds(9110));
+  for (int code : {0x10, 0x11, 0x12, 0xA0, 0xA5, 0x14, 0x5B}) CHECK(H::Passes(code));
+  for (int code : {13, 9, 27, 0x20, 'A', 0x2E, 0x74, 0xE7}) CHECK(!H::Passes(code));
+  CHECK(ParseDeskCall("held", "[\"12\",\"box\"]").what == Call::kHeld && ParseDeskCall("held", "[\"12\",\"box\"]").id == "12");
+  for (auto a : {"[12,\"box\"]", "[\"\",\"box\"]", "[\"1\",\"x\"]", "[\"1a\",\"box\"]", "[\"12345678901\",\"box\"]", "[\"1\"]"}) CHECK(ParseDeskCall("held", a).what == Call::kBad);
+}
+
 static void NoHooks() {
   int files = 0;
   for (auto& f : std::filesystem::recursive_directory_iterator(std::string(WC_APP_FOLDER) + "/src")) {
@@ -502,7 +536,7 @@ static void JsonText() {
 
 int main() {
   setvbuf(stdout, nullptr, _IONBF, 0);
-  Keys(); Links(); NoHooks(); Addresses(); Settings(); CallSettings(); Sites(); Outside(); Kinds(); Question(); Proxy(); NodeLines(); Calls(); Offline(); Files(); Versions(); JsonText();
+  Keys(); Held(); Links(); NoHooks(); Addresses(); Settings(); CallSettings(); Sites(); Outside(); Kinds(); Question(); Proxy(); NodeLines(); Calls(); Offline(); Files(); Versions(); JsonText();
   printf("%d checks, %d wrong\n", g_done, g_wrong);
   return g_wrong != 0;
 }

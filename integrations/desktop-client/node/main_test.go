@@ -559,7 +559,7 @@ func localSendOverTheNetwork(t *testing.T, c *child, control *testcontrol.Server
 
 	c.say(`{"t":"something new"}`)
 	c.say(`not JSON`)
-	c.say(`{"t":"signed_out"}`)
+	c.say(`{"t":"signed_out","call_password":"` + testCallPassword + `"}`)
 	until(t, "forgotten", func() bool { _, st := call("GET", "/localsend/status", ""); return st["signed_in"] == false })
 	until(t, "closed again", func() bool { return !knock() })
 }
@@ -661,7 +661,7 @@ func supportOverTheNetwork(t *testing.T, c *child, control *testcontrol.Server, 
 	if _, err := io.ReadFull(conn, hello); err != nil || !strings.HasPrefix(string(hello), "RFB 003.") {
 		t.Fatalf("after Allow: %q %v", hello, err)
 	}
-	c.say(`{"t":"signed_out"}`)
+	c.say(`{"t":"signed_out","call_password":"` + testCallPassword + `"}`)
 	if m := c.next(t, "support_ended", ""); m["id"] != id {
 		t.Fatal(m)
 	}

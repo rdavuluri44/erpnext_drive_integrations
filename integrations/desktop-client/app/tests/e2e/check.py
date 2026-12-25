@@ -261,6 +261,74 @@ def keys(wc):
     time.sleep(0.5)
 
 
+def held_keys(wc):
+    """What is typed right after a key of the Desk's, before the Desk's own part has the keyboard, reaches no page."""
+    top = strip(wc)
+    desk("""document.body.insertAdjacentHTML('beforeend', '<dialog id=box><input id=find></dialog>'); window.wait = 0; window.busy = 0; window.inputs = 0;
+      document.getElementById('find').addEventListener('input', () => window.inputs++);
+      desktopClient.on('key', (k) => { if (k !== 'commands') return; const b = document.getElementById('box'); if (b.open) { b.close(); return; }
+        const open = () => { document.getElementById('find').value = ''; b.showModal(); document.getElementById('find').focus(); }; if (wait) setTimeout(open, wait); else open(); }); 0""")
+    sites.run("frame", "window.pressed = 0; document.querySelector('button').onclick = () => window.pressed++; 0")
+    find = lambda: desk("document.getElementById('box').open && document.getElementById('find').value")
+
+    def ready(where):
+        time.sleep(1.6)
+        desk("document.getElementById('box').close(); keys.length = 0; got.length = 0; 0")
+        win.click(*where)
+        sites.run("frame", "document.querySelector('button').focus(); keys.length = 0; pressed = 0; 0")
+        if where[0] == 220:
+            win.click(*where)
+            sites.run("frame", "document.querySelector('button').focus(); 0")
+        time.sleep(0.3)
+
+    def heard():
+        bare = lambda all_: [k for k in all_ if k.split("+")[-1].removeprefix("up ") not in ("control", "alt", "shift")]
+        return bare(sites.run("frame", "keys")), sites.run("frame", "pressed"), bare(desk("keys"))
+    for name, where in (("an app's frame", (220, top + 350)), ("the Desk's page", (700, top + 500))):
+        ready(where)
+        desk("wait = 900; 0")
+        for key in ("alt+space", "a", "enter", "b", "tab", "escape", "c"):
+            win.press(key)
+        check(f"{name}: the box waits, and no page hears a key", heard() == ([], 0, []) and find() is False, (heard(), find()))
+        check(f"{name}: the box gets the letters in order, nothing else", until(lambda: find() == "abc", 3), find())
+        win.press("d")
+        time.sleep(0.3)
+        check(f"{name}: then it has the keyboard itself", find() == "abcd" and heard()[:2] == ([], 0) and desk("inputs") > 1, (find(), heard()))
+        ready(where)
+        desk("wait = 0; 0")
+        for key in ("alt+space", "x", "y"):
+            win.press(key)
+        check(f"{name}: at an ordinary speed too", until(lambda: find() == "xy", 3) and heard()[:2] == ([], 0), (find(), heard()))
+        win.press("alt+space")      # closes it
+        win.press("z")
+        check(f"{name}: closed again, the page gets the next key at once", until(lambda: "z" in (heard()[0] if where[0] == 220 else heard()[2]), 1), heard())
+    ready((220, top + 350))
+    desk("wait = 60000; 0")
+    win.press("alt+space")
+    win.press("e")
+    win.press("enter")
+    check("a box that never comes: nothing meanwhile", heard() == ([], 0, []), heard())
+    time.sleep(1.6)
+    win.press("f")
+    time.sleep(0.3)
+    check("and after 1.5 seconds the page has its keys back, without the lost ones", heard()[0] == ["f", "up f"] and not heard()[1], heard())
+    # The switcher and its stop for the person's menu: the Desk is busy before it can take the keyboard.
+    ready((220, top + 350))
+    desk("setTimeout(() => { const end = Date.now() + 900; while (Date.now() < end); document.getElementById('ph-home').focus(); }, 150); 0")
+    time.sleep(0.2)
+    for key in ("ctrl+place", "enter", "g"):
+        win.press(key)
+    check("the switcher: no letter and no Enter in the page behind", heard()[:2] == ([], 0), heard())
+    check("and the Desk was told once", words() == ["app-next"], words())
+    ready((220, top + 350))
+    win.press("ctrl+place")
+    time.sleep(0.3)
+    win.press("h")
+    time.sleep(0.3)
+    check("where nothing switches, the page has its keys back at once", heard()[0] == ["h", "up h"], heard())
+    desk("document.getElementById('box').remove(); 0")
+
+
 def sites_rule(wc):
     # For 5 seconds after a click or a key the engine counts what a page's script does as the person's: this is without one.
     time.sleep(6)
@@ -1469,7 +1537,7 @@ def too_long():
     os._exit(2)
 
 
-PARTS = {"window": (bridge, keys, sites_rule, elsewhere, sign_in_failed, print_closes, printing, away_and_back, update_ready, outside_link, quit_it),
+PARTS = {"window": (bridge, keys, held_keys, sites_rule, elsewhere, sign_in_failed, print_closes, printing, away_and_back, update_ready, outside_link, quit_it),
          "links": (one_window, ends_in_print), "files": (files, node_ends, support, lock_windows), "calls": (calls, sign_outs, processes), "shares": (shares,), "paused": (), "fix": (), "wait": (), "node": ()}
 parts = sys.argv[4:] or list(PARTS)
 work.mkdir(parents=True, exist_ok=True)

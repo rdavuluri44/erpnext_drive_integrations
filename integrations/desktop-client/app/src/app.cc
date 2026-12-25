@@ -145,14 +145,16 @@ LRESULT CALLBACK App::OtherProc(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR, DW
 bool App::TookKey(HWND window, UINT m, WPARAM w, LPARAM l, bool ours) {
   if (m == WM_SYSCOMMAND) return (w & 0xFFF0) == SC_KEYMENU;      // the window's menu
   if (m == WM_SYSCHAR) return w == VK_SPACE;
-  if ((m == WM_KEYUP || m == WM_SYSKEYUP) && w == taken_) { taken_ = 0; return true; }
+  if ((m == WM_KEYUP || m == WM_SYSKEYUP) && taken_.erase(w)) return true;
+  bool holds = ours && hold_.Holds(GetTickCount64());
+  if (holds && m >= WM_CHAR && m <= WM_DEADCHAR) { if (m == WM_CHAR) hold_.Type(wchar_t(w)); return true; }
   if (m != WM_KEYDOWN && m != WM_SYSKEYDOWN) return false;
   Key key{int(w), GetKeyState(VK_CONTROL) < 0, GetKeyState(VK_MENU) < 0, GetKeyState(VK_SHIFT) < 0, int(l >> 16 & 0xFF)};
   auto action = Route(key);
-  if (action != KeyAction::kDesk && action != KeyAction::kNothing) return false;
-  taken_ = w;
-  MSG sign;      // Windows has already put the key's character in line
-  PeekMessageW(&sign, window, WM_CHAR, WM_DEADCHAR, PM_REMOVE);
+  if (action != KeyAction::kDesk && action != KeyAction::kNothing && (!holds || KeyHold::Passes(key.code))) { taken_.erase(w); return false; }
+  taken_.insert(w);
+  MSG sign;      // Windows has already put the key's character in line, or two for one key
+  while (PeekMessageW(&sign, window, WM_CHAR, WM_DEADCHAR, PM_REMOVE)) if (holds && sign.message == WM_CHAR) hold_.Type(wchar_t(sign.wParam));
   PeekMessageW(&sign, window, WM_SYSCHAR, WM_SYSDEADCHAR, PM_REMOVE);
   // Held down it goes on through the apps or tabs; the command box and Home come once.
   if (auto word = DeskWord(key); action == KeyAction::kDesk && ours && (!(l & (1 << 30)) || (word != "commands" && word != "home"))) DeskKey(key);
@@ -690,6 +692,13 @@ void App::Said(View& view, const std::string& name, const std::string& args) {
     case Call::kUnsaved: unsaved_ = call.names; if (asking_) Refresh(); break;
     case Call::kKeepOffline: offline_.Keep(std::move(call.inbox), std::move(call.tasks), GetTickCount64()); break;
     case Call::kSignedOut: SignedOut(); break;
+    case Call::kHeld: {
+      auto front = view.browser ? view.browser->GetFocusedFrame() : nullptr;
+      auto next = hold_.Said(call.id, call.text, front && front->IsMain(), GetTickCount64());
+      if (next == KeyHold::kType) AskHeld(Utf8(hold_.Take()));
+      if (next == KeyHold::kAsk) OnWindowThread([id = call.id] { if (g_app && !g_app->ending_ && std::to_string(g_app->hold_.number()) == id) g_app->AskHeld(""); }, 10);
+      break;
+    }
     case Call::kLock: {
       bool ok = LockWorkStation();
       Log(ok ? "lock: Windows locks" : "lock: Windows said no");
@@ -751,7 +760,14 @@ void App::DeskKey(const Key& key) {
   // The page about Bluetooth lies over the sign-in: Home goes back to the start of it.
   if (word == "home" && page_ && page_->page == "no-bluetooth") { LoadDesk(); return; }
   if (!DeskInFront()) return;
-  if (DeskRuns()) TellDesk("key", std::string(word)); else if (word == "home") LoadDesk();
+  if (!DeskRuns()) { if (word == "home") LoadDesk(); return; }
+  if (auto number = hold_.Start(word, GetTickCount64())) TellDesk("hold", Json::Object().Set("n", std::to_string(number)).Set("box", hold_.box()).Set("key", std::string(word)));
+  else TellDesk("key", std::string(word));
+}
+
+// Asks who has the keyboard now, and gives the box what was typed for it. Its answer says when that is in.
+void App::AskHeld(const std::string& text) {
+  TellDesk("hold", Json::Object().Set("n", std::to_string(hold_.number())).Set("box", hold_.box()).Set("text", text));
 }
 
 // ---- where the pages may go ------------------------------------------------------------------------------------------

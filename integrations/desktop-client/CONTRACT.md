@@ -220,6 +220,11 @@ Where it differs from the sections above, this part counts. The owner of a part 
   Ctrl+F5, Ctrl+Shift+R, Ctrl+N, in every frame. Ctrl+PageUp/PageDown and Alt+PageUp/PageDown go to the page untouched.
 - The app takes these keys before the engine and gives the Desk the event `key` with one of `app-next`, `app-previous`, `tab-next`, `tab-previous`,
   `commands`, `home`. The Desk handles the same keys itself where no app does, and never twice.
+- **Between the key and the box.** After `commands` no page of a frame, nor the Desk's own page, hears a key until the command box has the keyboard, 1.5 seconds at
+  most: the app keeps the letters and puts them into the box in order; Enter, Tab, Escape and all others do nothing. After `app-next` and
+  `app-previous` it is the same without a box: letters are dropped. The app sees the box by itself: an `<input>` with the focus in an open modal
+  `<dialog>` of the Desk's page. A box of another make would get no letters, and the page behind its keys back after 1.5 seconds. In a page of a frame that
+  sees Alt+Space itself (thin client, browser) the Desk's own rule `type:` does the same.
 - `desktopClient.can`: a frozen list, here `["lock","keys-1225"]`. `desktopClient.lock()` gives a promise `{ok}`; it locks Windows.
 - Thin client: `tc-info.can` `["lock","switch-off","keys-1225"]`, messages `lock` and `switch-off` with `{ok, error}`, `error` one of `busy`,
   `other-desk-signed-in`, `failed`. A menu entry or command is shown only when the host can do it.

@@ -344,6 +344,35 @@ KeyAction Route(const Key& k) {
   return KeyAction::kDefault;
 }
 
+uint32_t KeyHold::Start(std::string_view word, uint64_t now) {
+  text_.clear();
+  box_ = word == "commands";
+  asked_ = false;
+  if (!box_ && !word.starts_with("app-")) return number_ = 0;
+  at_ = now;
+  return number_ = ++last_;
+}
+
+bool KeyHold::Passes(int code) {
+  return (code >= 0x10 && code <= 0x12) || (code >= 0xA0 && code <= 0xA5) || code == 0x14 || code == 0x90 || code == 0x91 || code == 0x5B || code == 0x5C;
+}
+
+void KeyHold::Type(wchar_t c) {
+  if (box_ && c >= 0x20 && c != 0x7F && !(c >= 0x80 && c < 0xA0) && text_.size() < 200) text_ += c;
+}
+
+KeyHold::Next KeyHold::Said(std::string_view number, std::string_view state, bool desk_focused, uint64_t now) {
+  if (!Holds(now) || number != std::to_string(number_)) return kDone;      // an answer to a key before this one, or too late
+  bool there = box_ ? state == "box" && desk_focused : state == "desk" && desk_focused;
+  // The switcher was quick, or there is nothing to switch to: one more turn, so that the engine knows about the new frame.
+  if (!box_ && state == "page") there = std::exchange(asked_, true);
+  if (state != "free" && !there) return kAsk;
+  if (state != "free" && !text_.empty()) return kType;
+  number_ = 0;
+  text_.clear();
+  return kDone;
+}
+
 KeyNames NamesOf(const Key& k) {
   if (k.code >= 'A' && k.code <= 'Z') return {std::string(1, char(k.shift ? k.code : k.code + 32)), std::string("Key") + char(k.code)};
   if (k.code >= '0' && k.code <= '9') return {std::string(1, char(k.code)), std::string("Digit") + char(k.code)};
@@ -473,6 +502,14 @@ Call ParseDeskCall(std::string_view name, std::string_view args) {
   if (name == "hello" && a.empty()) { c.what = Call::kHello; return c; }
   if (name == "signedOut" && a.empty()) { c.what = Call::kSignedOut; return c; }
   if (name == "lock" && a.empty()) { c.what = Call::kLock; return c; }
+  if (name == "held" && a.size() == 2 && a[0].kind == Json::kString && a[1].kind == Json::kString && !a[0].string.empty() && a[0].string.size() <= 10 &&
+      std::all_of(a[0].string.begin(), a[0].string.end(), [](char d) { return d >= '0' && d <= '9'; }) &&
+      (a[1].string == "box" || a[1].string == "desk" || a[1].string == "page" || a[1].string == "free")) {
+    c.what = Call::kHeld;
+    c.id = a[0].string;
+    c.text = a[1].string;
+    return c;
+  }
   if (name == "restartForUpdate" && a.empty()) { c.what = Call::kRestart; return c; }
   if (name == "notify" && a.size() == 2 && a[0].kind == Json::kString && NoticeText(a[0].string)) {
     auto n = a[1].Whole(0, 1000000);

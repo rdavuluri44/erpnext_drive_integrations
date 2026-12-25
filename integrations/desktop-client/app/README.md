@@ -89,6 +89,11 @@ password, a key, a person or a page's text.
   window and its picker lie in the same window and tell us nothing of their keys. Alt+Space would press the button that has the focus there.
   A key of the Desk's reaches no page as a key, so the Desk never gets it twice. Held down, app and tab keys go on; `commands`
   and `home` come once. While one of our own pages or the print window is in front they do nothing.
+- **What is typed right after such a key** (`KeyHold`). The command box and the switcher's strip open a moment after the app took
+  the key. Until the Desk's own part has the keyboard, 1.5 seconds at most, no page hears a key: letters are kept and go to the box
+  in order, Enter, Tab, Escape and all others do nothing. After a key of the switcher letters do nothing either. The bridge
+  sees by itself who has the keyboard (a text field in an open modal box of the Desk's page), so the Desk needs nothing for it.
+  Ctrl, Alt and Shift pass. Not held: what an input method (Chinese, Japanese) composes.
 - **One window** (`App::NewWindow`, `App::LinkTaken`, `LinkOf`). No page gets a window, a small video window neither. Where a new
   window's address goes, and a link that a person clicks and that would take the Desk's place or lead an app's frame to another of our sites:
 

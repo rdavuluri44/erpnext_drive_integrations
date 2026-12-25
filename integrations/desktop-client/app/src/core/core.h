@@ -5,6 +5,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "core/json.h"
@@ -107,6 +108,32 @@ std::string_view DeskWord(const Key& key);
 struct KeyNames { std::string key, code; };
 KeyNames NamesOf(const Key& key);
 
+// After Alt+Space the Desk's box opens a moment later, and so does the strip of the app switcher: the app takes these keys,
+// so the page behind knows nothing and cannot hold back what is typed next. Until the Desk's own part has the keyboard, no key
+// reaches a page: letters are kept for the box, in order, and everything else does nothing, an Enter above all. The Desk's
+// side of it answers (Said); after 1.5 seconds without that the keys go their ordinary way and what was kept is dropped.
+class KeyHold {
+ public:
+  static constexpr uint64_t kLongest = 1500;      // milliseconds; the same as in the Desk's own pages
+  // A key of the Desk's: "commands" and the two of the switcher start it, any other ends it. The number for the Desk, 0: no hold.
+  uint32_t Start(std::string_view word, uint64_t now);
+  bool Holds(uint64_t now) const { return number_ && now - at_ < kLongest; }
+  static bool Passes(int code);      // Ctrl, Alt, Shift and the locks: whoever is waiting for one of them being let go hears it
+  void Type(wchar_t c);
+  // state: "box" (its text field has the keyboard), "desk" (another part of the Desk has it), "page" (a frame), "free"
+  // (nothing will open). desk_focused: the engine too sends the keys to the Desk's own page now.
+  enum Next { kDone, kAsk, kType };
+  Next Said(std::string_view number, std::string_view state, bool desk_focused, uint64_t now);
+  std::wstring Take() { return std::exchange(text_, {}); }
+  bool box() const { return box_; }
+  uint32_t number() const { return number_; }
+ private:
+  uint32_t number_ = 0, last_ = 0;
+  uint64_t at_ = 0;
+  bool box_ = false, asked_ = false;
+  std::wstring text_;
+};
+
 // ---- the proxy to the node -----------------------------------------------------------------------------------------
 
 // A listed host never goes any other way: without the node it is sent to a dead port and fails.
@@ -164,9 +191,9 @@ int RestartPause(int failures);
 
 struct Line { std::string title, detail; };
 struct Call {
-  enum What { kBad, kHello, kNotify, kUnsaved, kKeepOffline, kSignedOut, kRestart, kLock, kAct } what = kBad;
-  std::string text;                  // kNotify: the kind; kAct: the action
-  std::string id;                    // kAct on support's question: the question the page showed
+  enum What { kBad, kHello, kNotify, kUnsaved, kKeepOffline, kSignedOut, kRestart, kLock, kHeld, kAct } what = kBad;
+  std::string text;                  // kNotify: the kind; kAct: the action; kHeld: who has the keyboard
+  std::string id;                    // kAct on support's question: the question the page showed; kHeld: which key it was
   int count = 0;
   std::vector<std::string> names;
   std::vector<Line> inbox, tasks;
