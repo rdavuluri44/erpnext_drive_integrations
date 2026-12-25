@@ -259,10 +259,10 @@ class WindowsClient(one.Rule):
         from cryptography.hazmat.primitives.asymmetric import rsa
         key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 
-        def signed_in(amr, device=None):
+        def signed_in(login=None, device=None, **more):
             now = int(time.time())
             claims = {'iss': 'https://sso.example.com/', 'aud': 'erp', 'iat': now, 'exp': now + 60, 'sub': 's', 'sid': 'o'}
-            claims.update({} if amr is None else {'amr': amr})
+            claims.update(more, **({} if login is None else {'unformat_login': login}))
             claims.update({'unformat_device': device} if device else {})
             token = jwt.encode(claims, key, algorithm='RS256')
             client = types.SimpleNamespace(get_signing_key_from_jwt=lambda _: types.SimpleNamespace(key=key.public_key()))
@@ -275,15 +275,29 @@ class WindowsClient(one.Rule):
             fake.local.request = fake.request = types.SimpleNamespace(path='/x', method='GET', headers={}, cookies=one.Cookies())
             sso.on_session_creation(types.SimpleNamespace(user=PM))
             fake.flags.cloud_oidc_claims = None
-            self.assertEqual(sso.current_record()['amr'], json.dumps(amr) if isinstance(amr, list) and amr else None,
-                             'the token\'s own words, nothing when it has none')
             return sso.signed_in_by_passkey()
-        for amr in (['user'], ['user', 'mfa'], ['webauthn'], ['hybrid']):
-            self.assertTrue(signed_in(amr), amr)
-        for amr in (None, [], ['pwd'], ['otp'], ['mfa'], ['pwd', 'mfa'], ['user', 'pwd'], ['user', 'otp'], ['sc'], ['x'], 'user'):
-            self.assertFalse(signed_in(amr), amr)
+        self.assertTrue(signed_in('passkey'))
+        self.assertTrue(signed_in('passkey', amr=['mfa']))
+        self.assertEqual((sso.current_record()['login'], sso.current_record()['amr']), ('passkey', json.dumps(['mfa'])))
+        for login in (None, '', 'Passkey', 'passkey ', ['passkey'], {'passkey': 1}, 'code', True, 1):
+            self.assertFalse(signed_in(login), login)
+            self.assertIsNone(sso.current_record()['login'])
+        for amr in (['user'], ['hybrid'], ['webauthn'], ['mfa'], ['pwd']):
+            self.assertFalse(signed_in(amr=amr), 'amr alone says nothing here')
         self.assertFalse(signed_in(None, 'qr'))
-        self.assertFalse(signed_in(['user'], 'phone'), 'the phone app is no computer')
+        self.assertFalse(signed_in('passkey', 'phone'), 'the phone app is no computer')
+
+    def test_a_registry_from_before_the_migrate(self):
+        """The new column is missing: the sign-in, its device and P172's rule work as before; it renews nothing."""
+        with sso.registry() as db:
+            db.execute('ALTER TABLE sessions DROP COLUMN login')
+        a = self.on('', None, sid='a')
+        self.assertFalse(sso.signed_in_by_passkey())
+        self.on('', 'qr', sid='b')
+        self.assertEqual((sso.current_record()['device'], self.ended(a)), ('qr', True))
+        sso.init_state()
+        self.assertFalse(sso.signed_in_by_passkey(), 'a sign-in from before stays without it')
+        self.assertTrue(self.ticket()['ok'])
 
 
 if __name__ == '__main__':

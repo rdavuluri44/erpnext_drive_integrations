@@ -86,10 +86,11 @@ Development is assisted by AI agents (Claude Code).
     under the approval's lock.
   - An Activity Log row "Windows client renewal: ..." for each change: `its person`, `renewed`, `approved again`, `ended by
     the administrator`, the service's end codes, and `bad proof` (failed).
-  - "With a passkey" is what the verified ID token's `amr` says, kept at the sign-in (`portal.sso.signed_in_by_passkey`).
-    **Which passkeys count (phone keys only, or others too) is the sign-in service's rule, not this module's.** authentik
-    says `user` only when the passkey itself named the person. After a typed user name it says `mfa`, as for a code: that
-    renews nothing. Neither does a password, a code, a recovery sign-in or no `amr`.
+  - "With a passkey" is what the sign-in service says in the verified ID token: the claim `unformat_login`, `passkey`
+    (`integrations/authentik/login-claim/`), kept with the sign-in (`portal.sso.signed_in_by_passkey`). authentik's own `amr`
+    is not used: it says `mfa` for a passkey and for a code alike. **Which passkeys count (phone keys only, or others too)
+    is the sign-in service's rule, not this module's.** Where the claim is not installed, and for sign-ins made before it:
+    `not_by_passkey`; everything else works as before.
   - **Two people on one Windows account:** the second gets `other_person`; nothing is renewed and the first stays its person,
     also when the first has left. Remove, or a new approval, clears it.
   - `tests/test_windows_client_renewal.py`. No setting.

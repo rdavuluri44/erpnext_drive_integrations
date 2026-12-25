@@ -89,7 +89,7 @@ def init_state():
         # P172: the device the sign-in service says the session is on (`unformat_device`), and a second device's last
         # use and address (idle time, hard cap, the network rule).
         for column in ('sub TEXT', 'device TEXT', 'last_seen INTEGER', 'last_address TEXT', 'apple_group INTEGER',
-                       'auth_time INTEGER', 'amr TEXT'):
+                       'auth_time INTEGER', 'amr TEXT', 'login TEXT'):
             add_column(db, 'sessions', column)
         # P172 (one computer session per person): why a browser was ended (ENDED_BY_NEWER_SIGNIN), so the computer it
         # was on can say so on its sign-in page.
@@ -355,6 +355,12 @@ def on_session_creation(login_manager):
             if "no column named" not in str(error).lower():
                 raise
             db.execute("INSERT OR REPLACE INTO sessions(site,hash,browser,oidc_sid,user,created) VALUES(?,?,?,?,?,?)", row)
+        # P198: that this sign-in used a passkey (claim_login), on its own, so a registry before the migrate keeps the rest.
+        try:
+            db.execute("UPDATE sessions SET login=? WHERE site=? AND hash=?", (claim_login(claims), *row[:2]))
+        except sqlite3.OperationalError as error:
+            if "no such column" not in str(error).lower():
+                raise
         # P172: one second device at a time: a new laptop, desktop, thin client or tablet ends the person's older
         # second-device browsers here (the sign-in service ends its own); the phone's sign-in is never pushed out.
         if claim_device(claims) in SECOND_DEVICES:
@@ -634,21 +640,22 @@ def computer_session_live(key, user):
     return bool(record and "device" in record.keys() and record["device"] in COMPUTER_DEVICES and not revoked(record))
 
 
+LOGIN_CLAIM = "unformat_login"
+
+
+def claim_login(claims):
+    """P198: `passkey` when the verified ID token says that this sign-in used one (integrations/authentik/login-claim),
+    else None: no other word, form or claim counts, `amr` neither."""
+    return "passkey" if (claims or {}).get(LOGIN_CLAIM) == "passkey" else None
+
+
 def signed_in_by_passkey():
-    """P198: whether this request's live computer sign-in was made with a passkey, by the `amr` of its verified ID token
-    (kept at the sign-in). Which passkeys count is the sign-in service's rule, not checked here. A password, a code, a
-    recovery sign-in, `mfa` alone (which the service also says for a code) and no `amr` are no passkey."""
+    """P198: whether this request's live computer sign-in was made with a passkey, as the sign-in service said in the
+    verified ID token. False for a sign-in kept without it: made before the claim, or before the column."""
     if not computer_session():
         return False
     record = current_record()
-    from erpnext_drive_integrations.phone_app import signup_rules
-    try:
-        amr = json.loads(record["amr"] or "[]") if "amr" in record.keys() else []
-    except ValueError:
-        amr = []
-    # authentik's own word for a passkey sign-in is `user` (its AMR_WEBAUTHN, 2026.8.7); signin_way does not know it.
-    words = ["webauthn" if word == "user" else word for word in amr] if isinstance(amr, list) else []
-    return signup_rules.signin_way(words) != signup_rules.SIGNIN_UNKNOWN
+    return "login" in record.keys() and record["login"] == "passkey"
 
 
 TOUCH_EVERY = 60  # seconds: a session's last use is written at most once a minute

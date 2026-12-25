@@ -14,7 +14,7 @@ before, renews nothing (`other_person`) and changes nothing. A new approval star
 Never by itself: a client the administrator removed or ended (`ended`: its record goes first, under the approval's own
 lock, because the control server would bring an ended device back when its date is moved on), one that ran out, and one
 whose person's account is switched off. "With a passkey" is what the verified ID token says of the sign-in
-(`sso.signed_in_by_passkey`); which passkeys count is the sign-in service's rule. When it does not say, nothing is renewed.
+(its claim `unformat_login`, `sso.signed_in_by_passkey`); which passkeys count is the sign-in service's rule. When it does not say, nothing is renewed.
 
 Every change is an Activity Log row. Written with AI assistance (Claude).
 """
