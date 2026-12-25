@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"net/url"
 	"slices"
 	"strings"
@@ -64,10 +65,13 @@ func checkNetwork(settings []byte) error {
 		Desk        string   `json:"desk"`
 		ApprovalURL string   `json:"approval_url"`
 		SignInSite  string   `json:"sign_in_site"`
+		Sites       []string `json:"sites"`
+		ChatSite    string   `json:"chat_site"`
+		CallServer  string   `json:"call_server"`
 		Hosts       []string `json:"hosts"`
 	}
 	if json.Unmarshal(bytes.TrimPrefix(settings, []byte("\ufeff")), &c) != nil {
-		return errors.New("config.json: desk, approval_url, sign_in_site or hosts is not of the right kind")
+		return errors.New("config.json: desk, approval_url, sign_in_site, sites, chat_site, call_server or hosts is not of the right kind")
 	}
 	desk, _ := place(c.Desk)
 	if desk == "" {
@@ -97,6 +101,30 @@ func checkNetwork(settings []byte) error {
 	}
 	if !in(signIn) {
 		return errors.New("config.json: sign_in_site's name and port are missing from hosts")
+	}
+	return checkCalls(c.Sites, c.ChatSite, c.CallServer)
+}
+
+// privateNetwork is where the control server gives its addresses.
+var privateNetwork = netip.MustParsePrefix("100.64.0.0/10")
+
+// checkCalls: calls in Chat need both settings, and a deployment without calls has neither.
+func checkCalls(sites []string, chat, server string) error {
+	if chat == "" && server == "" {
+		return nil
+	}
+	if chat == "" || server == "" {
+		return errors.New("config.json: chat_site and call_server come together or not at all")
+	}
+	at, u := place(chat)
+	if at == "" || strings.Trim(u.Path, "/") != "" || strings.Contains(chat, "?") {
+		return errors.New("config.json: chat_site is not https://name")
+	}
+	if !slices.ContainsFunc(sites, func(s string) bool { other, _ := place(s); return other == at }) {
+		return errors.New("config.json: chat_site is not one of sites")
+	}
+	if a, err := netip.ParseAddrPort(server); err != nil || !privateNetwork.Contains(a.Addr()) || a.Port() == 0 {
+		return errors.New("config.json: call_server is not an address of the private network with its port")
 	}
 	return nil
 }

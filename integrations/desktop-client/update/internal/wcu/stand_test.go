@@ -161,6 +161,15 @@ func (w *world) publish(version, app string) {
 	w.offer(w.list(version, pack), pack)
 }
 
+// say publishes the version again, as "pack pause" and "pack sign" do: the same package, and a pause or none.
+func (w *world) say(version string, on bool) List {
+	pack := zipOf(w.t, w.contentsOf(version, "good"))
+	l := w.list(version, pack)
+	l.Paused = on
+	w.offer(l, pack)
+	return l
+}
+
 // setupFile puts a setup file together and gives its path.
 func (w *world) setupFile(version, app string) string {
 	pack := zipOf(w.t, w.contentsOf(version, app))
