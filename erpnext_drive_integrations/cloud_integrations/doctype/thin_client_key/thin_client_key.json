@@ -16,7 +16,8 @@
     "machine_key",
     "proof",
     "valid_until",
-    "kept_on"
+    "kept_on",
+    "after_failure"
   ],
   "fields": [
     {
@@ -68,6 +69,12 @@
       "fieldname": "kept_on",
       "fieldtype": "Datetime",
       "label": "Kept on",
+      "read_only": 1
+    },
+    {
+      "fieldname": "after_failure",
+      "fieldtype": "Check",
+      "label": "Approved after its TPM did not prove itself",
       "read_only": 1
     }
   ],

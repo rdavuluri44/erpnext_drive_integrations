@@ -174,6 +174,9 @@ class Erp(unittest.TestCase):
             self.frappe.docs.setdefault('Thin Client Released Start', {})[row['version']] = types.SimpleNamespace(
                 **row)
         self.fx = Fixture()
+        marks = {}
+        self.frappe.cache.set_value = lambda key, value, expires_in_sec=None: marks.__setitem__(key, value)
+        self.frappe.cache.get_value = marks.get
 
     # the thin client's two calls, with the fixture's software TPM
     def proof(self, code=CODE, name=NAME, log=None, cmdline=CMDLINE, ek_cert=None, key=None, quoted=None):
@@ -320,7 +323,42 @@ class Erp(unittest.TestCase):
         self.assertEqual(approve((None, self.A), (None, self.B)), {}, 'two different ones: none')
         self.assertEqual(approve((None, None), (None, self.A)), {}, 'someone added one')
         self.assertEqual(approve((None, None)), {}, 'an older image')
-        self.assertEqual(approve(('ABCDEF', self.A)), {}, 'a PC with a TPM brings it with the proof')
+        self.assertEqual(approve(('ABCDEF', None), ('ABCDEF', self.A)), {}, 'and with a TPM no less strictly')
+
+    def approved_with(self, key):
+        six = P.tpm_code(self.fx.ek_area)
+        self.frappe.session.user = 'Guest'
+        self.waiting.announce(CODE, MKEY, NAME, six, None, key)
+        self.frappe.session.user = 'admin@example.com'
+        self.waiting.approve(self.waiting.waiting_list()['waiting'][0]['id'], six)
+
+    def test_a_tpm_that_failed_works_by_the_administrators_code(self):
+        self.pinned()
+        self.proof(key=self.B)
+        bad = {'log': self.fx.log.replace(P.cmdline_digest(CMDLINE), P.cmdline_digest(CMDLINE + ' x')), 'cmdline': CMDLINE + ' x'}
+        self.refused_proof('start_cmdline', key=self.A, **bad)      # the next start is not one of ours
+        self.assertNotIn(self.A, self.keys(), 'the failure alone gives nothing')
+        self.assertIn('Thin client TPM proof: start_cmdline: tc-a1b2c3', self.subjects(), 'what the administrator can read')
+        self.approved_with(self.A)
+        self.assertEqual(self.keys(), {self.A: (NAME, 'Approval', '2027-01-24')}, 'Approval, never TPM')
+        self.refused_proof('start_cmdline', key=self.A, **bad)
+        self.assertIn(self.A, self.keys(), 'the same failure again, every few hours, is no news')
+        self.proof(code='', key=self.A)
+        self.assertEqual(self.keys(), {self.A: (NAME, 'TPM', '2026-12-31')}, 'a good proof replaces it')
+        self.refused_proof('start_cmdline', key=self.A, **bad)
+        self.assertEqual(self.keys()[self.A][1], 'TPM', 'what this start proved stays for its days')
+
+    def test_an_approval_from_before_the_failure_does_not_count(self):
+        self.pinned()
+        bad = {'log': self.fx.log.replace(P.cmdline_digest(CMDLINE), P.cmdline_digest(CMDLINE + ' x')), 'cmdline': CMDLINE + ' x'}
+        self.approved_with(self.A)
+        self.refused_proof('start_cmdline', key=self.B, **bad)
+        self.assertIn(self.A, self.keys(), 'another key\'s failure ends nothing')
+        self.refused_proof('start_cmdline', key=self.A, **bad)
+        self.assertEqual(self.keys(), {})
+        self.approved_with(self.A)
+        self.refused_proof('start_cmdline', key=self.A, **bad)
+        self.assertIn(self.A, self.keys(), 'approved after it')
 
     def test_the_owners_switches(self):
         self.pinned()

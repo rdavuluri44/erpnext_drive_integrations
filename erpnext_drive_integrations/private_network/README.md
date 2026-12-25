@@ -56,7 +56,7 @@ Development is assisted by AI agents (Claude Code).
   itself through the approval service, or renews its key (`Service.renew`). Off switches
   `thinclient_tpm_self_approve` and `thinclient_tpm_renew` (the owner). A failed proof refuses with a code and the PC
   shows today's approval page. Removing or expiring a thin client on this page drops its pin (`tpm.forget`) and its
-  signing keys (P394, `thinclient_keys.py`: `challenge` takes `session_key`, which the quote then covers; without a TPM the
+  signing keys (P394, `thinclient_keys.py`: `challenge` takes `session_key`, which the quote then covers; without a good proof the
   `renew_key` of the approved waiting request; see `thinclient_sessions/README.md`). `once.py` keeps the challenges. Every
   proof is an Activity Log row; a weekly line goes to the admins' alert inbox. `register_released_start` (the admin)
   takes a version's `starts.json` (`integrations/thinclient/release_starts.py`). `tpm_makers.py` checks the TPM's

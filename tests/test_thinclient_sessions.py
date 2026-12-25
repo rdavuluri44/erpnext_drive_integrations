@@ -875,6 +875,52 @@ class CallsMore(CallsBase):
         self.assertEqual(api.sessions(limit=1)['sessions'][0]['profile'], 'Work')
 
 
+class TwoNames(CallsBase):
+    """P394: the new image names a thin client after its node, the old one after its network card. These checks fail if a
+    site or hours set under the old name stop counting for the new one, or if a desk is not at its PC's site."""
+    NODE = 'thinclient-c0ffee'
+
+    def setUp(self):
+        super().setUp()
+        FRAPPE.single['sites'] = [{'site': 'Head office', 'personal': 0}]
+
+    def site(self, device, **more):
+        FRAPPE.store.rows.clear()
+        FRAPPE.session.user, FRAPPE.local.response = 'ann@example.com', {}
+        self.assertTrue(api.ticket('work', SID, device, 'UTC', **more)['ok'])
+        self.assertEqual(FRAPPE.store.rows[SID]['device'], device, 'the log keeps the name it was started with')
+        return FRAPPE.store.rows[SID]['site']
+
+    def test_what_was_set_under_the_old_name_counts_for_both(self):
+        self.assertEqual(self.site(DEVICE), 'Head office')
+        self.assertEqual(self.site(self.NODE, was=DEVICE), 'Head office')
+        for was in (None, 'thinclient-ffffff', 'No name', ['x'], 7):
+            self.assertEqual(self.site(self.NODE, was=was), '', was)
+        self.assertFalse(api.offer(DEVICE, 'UTC')['personal'])
+        self.assertFalse(api.offer(self.NODE, 'UTC', DEVICE)['personal'])
+        self.assertTrue(api.offer(self.NODE, 'UTC')['personal'])
+        FRAPPE.store.rows.clear()
+        FRAPPE.session.user = 'ann@example.com'
+        self.assertEqual(api.ticket('personal', SID, self.NODE, 'UTC', was=DEVICE)['error'], 'tc_personal_off')
+
+    def test_its_own_name_wins_and_a_desk_is_at_its_pcs_site(self):
+        FRAPPE.single['devices'] = [{'device': DEVICE, 'site': 'Head office'}, {'device': self.NODE, 'site': 'Branch'}]
+        self.assertEqual(self.site(self.NODE, was=DEVICE), 'Branch')
+        self.assertEqual(self.site(self.NODE + '-d2', was='thinclient-ffffff'), 'Branch')
+        self.assertEqual(self.site(self.NODE + '-d2', was=DEVICE), 'Head office')
+
+    def test_its_later_events_know_it_too(self):
+        FRAPPE.single['sites'] = []
+        FRAPPE.session.user = 'ann@example.com'
+        ticket = api.ticket('personal', SID, self.NODE, 'UTC', was=DEVICE)['ticket']
+        self.assertTrue(self.event(ticket, 'beat', self.T0)['policy']['allowed'])
+        FRAPPE.single['sites'] = [{'site': 'Head office', 'personal': 0}]
+        self.assertFalse(self.event(ticket, 'beat', self.T0)['policy']['allowed'], 'switched off while it runs')
+        FRAPPE.store.rows.clear()
+        self.event(ticket, 'beat', self.T0)
+        self.assertEqual(FRAPPE.store.rows[SID]['site'], 'Head office', 'a lost row is written again with its site')
+
+
 class OnlyAThinClient(CallsBase):
     """P394: the ticket goes to an approved thin client. These checks fail if an older image loses its sessions while the
     setting is off or watched, or if, with it on, a browser gets a ticket with no proof, or with one of another session,

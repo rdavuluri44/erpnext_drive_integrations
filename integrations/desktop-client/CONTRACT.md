@@ -267,13 +267,19 @@ helper `/session/begin` as today. (Both ERP calls: `erpnext_drive_integrations.t
   qualifying data (what the TPM's AK signs over, RSASSA with SHA-256, PCRs as today) becomes
   `SHA-256("thinclient-tpm-proof-v1" 00 secret 00 code 00 machine_key 00 name 00 session_key)`: today's bytes, then `00` and the 64 hex characters in ASCII.
   Without `"session_key": true` (an older ERP): today's bytes. `tpm.prove` is unchanged. The ERP keeps the key only when the TPM is Approved, the
-  start is a released one and the name is the TPM's: results `approved` and `renewed`, not a first `recorded`. So after an administrator's first
-  approval the thin client proves itself once more, with `code` empty. The key counts `thinclient_key_days` (7; 1 to 30): prove again (`code` empty, the
-  same or a new key) at least daily while running. A newer key replaces the older one of the same machine key.
-- **Without a TPM** (and on a desk `-d<N>`): no chip signs. `private_network.waiting.announce` gets `renew_key` = the public half, the same in **every** message
-  of that code; a message without it, or with another, and none is kept. No `tpm` field (with one, `renew_key` is ignored). The administrator's approval
-  keeps it until the approval's last day. The private half is kept beside the node's saved state, root only. One approved before this image has no
-  key and needs one new approval.
+  start is a released one and the name is the TPM's: results `approved` and `renewed`, not a first `recorded`. The key then counts
+  `thinclient_key_days` (7; 1 to 30) as `TPM`; a start that proved itself proves again (`code` empty, same key) at least daily while running. A newer key
+  replaces the older one of the same machine key.
+- **The administrator's code**, for a PC without a TPM, a desk `-d<N>`, a TPM not approved yet, or a proof that failed (also a start that is not a released one):
+  `private_network.waiting.announce` gets `renew_key` = the public half, the same in **every** message of that code, with or without `tpm`; a message without
+  it, or with another, and none is kept. It counts only from the administrator's approval of that waiting entry, as `Approval`, until that
+  approval's last day. One approved before this image has no key and needs one new approval.
+  - Without a TPM the private half is kept beside the node's saved state, root only, so the approval covers later starts.
+  - With a TPM it stays in memory: the next start has a new key and must prove itself or be approved anew. So a joined PC whose proof fails while the switch is on
+    must ask for a new code (once per start). A good proof replaces the key's record (`TPM`). The first failed `tpm.prove` with this `session_key` ends an approval
+    given before it: that does not count. One given after it stays when a later try of the same start fails again.
+  - The administrator sees: the PC in the list of waiting ones (one that proves an approved TPM approves itself, unless that is switched off); in the Activity Log
+    `Thin client TPM proof: <code>: <name>`, failed; in the session list "Proof of the thin client": `Approval`. The waiting list itself does not name the failure.
 - Removing or expiring the thin client on the Devices page deletes its key.
 
 *Step 2, each session.*
@@ -285,7 +291,8 @@ helper `/session/begin` as today. (Both ERP calls: `erpnext_drive_integrations.t
   `tc-session-v1`, the site, challenge, session_id, device, profile.
 - The site is `https://<host>` in lower case (with a port only if the address has one) from the image's own configuration, never from the page.
 - The helper signs only when `session_id` is its own `next_id`, `device` its own, `profile` `work` or `personal`, and `challenge` 64 hex. It signs nothing else.
-- `device` is the node's name or its PC's: a desk's node `x-d2` may say `x-d2` or `x`, not a name made from its own network card.
+- `device` is the node's name (a desk: `<PC's node name>-d<N>`), not a name made from a network card. When the old card-made name differs, `/session/status`
+  gives it as `was`; the Desk sends it with `ticket`, the thin client with `offer`, so a site or hours set under the old name still count. Not signed.
 - `api.ticket` `{profile, session_id, device, tz}` as today plus `challenge`, `key`, `signature`. The rest of its answer is unchanged.
 
 **Refusal codes.** Helper: `bad-request` 400, `not-this-session` 409, `no-key` 409 (the key is not made or not accepted yet), its usual origin and token
