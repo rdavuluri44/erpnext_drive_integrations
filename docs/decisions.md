@@ -81,7 +81,7 @@ A review of our own code by an AI agent, not an outside audit. Nothing was relea
 - **Letters typed right after Alt+Space** go to the command box, no other key does anything until it has the keyboard.
 - **Known limits, written down as such:** the approval on a phone protects against the download server and the network, not against a program of the same Windows user; a script hole in the business system's own pages
   reaches the Desk's powers; a file inside a zip is not looked at.
-- **To come:** at a sign-out running downloads stop and their strip goes. **With the owner:** the text for a refused type.
+- **At a sign-out** running downloads stop, their unfinished part is deleted and their strip goes. **With the owner:** the text for a refused type.
 - **Where:** [the Windows client](guides/desktop-client.md) sections 4 and 5; [viewing](sop/windows-client-support-viewing.md), [installing](sop/windows-client-install.md); register WINCLIENT-1, WINCLIENT-4.
 
 ### Before and during a pause, a PC that gets no updates, and who may view a screen (owner, 25 December 2026, P198)

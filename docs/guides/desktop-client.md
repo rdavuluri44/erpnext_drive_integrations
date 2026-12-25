@@ -350,7 +350,7 @@ Desk's calls to the node on this PC.
 - ~~Files, Mail and the editor in windows of their own close without a question.~~ There is one window now, and its unsaved work is asked about.
 - **A link that waits for unsaved work shows nothing** until it opens. A text for that is to be agreed.
 - **If a page's own script leaves the Desk after a click while work is unsaved,** the engine's own "Leave?" may still come first. The work stays either way.
-- **A download that runs at a sign-out goes on** and its strip shows afterwards, in the Downloads of the Windows user. **To come (P198), not built yet:** at a sign-out running downloads stop and their strip goes.
+- **At every sign-out running downloads stop:** the unfinished part is deleted and the strip goes. Finished files stay in the Downloads of the Windows user.
 - **A file inside a zip is not looked at,** also not one of a refused type.
 - **What the approval of an update on a phone protects against:** the download server and the network. **Not against a program that runs as the same Windows user:** ours is installed in that person's own folder, without
   administrator rights, so such a program can change its files and settings.
