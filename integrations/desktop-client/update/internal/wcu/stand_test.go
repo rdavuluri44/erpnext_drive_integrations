@@ -162,10 +162,13 @@ func (w *world) publish(version, app string) {
 }
 
 // say publishes the version again, as "pack pause" and "pack sign" do: the same package, and a pause or none.
-func (w *world) say(version string, on bool) List {
+func (w *world) say(version string, on bool, below ...string) List {
 	pack := zipOf(w.t, w.contentsOf(version, "good"))
 	l := w.list(version, pack)
 	l.Paused = on
+	for _, v := range below {
+		l.PausedBelow = v
+	}
 	w.offer(l, pack)
 	return l
 }

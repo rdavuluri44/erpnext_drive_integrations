@@ -21,9 +21,17 @@ library used here is `golang.org/x/sys` (BSD-3-Clause), at the node's version.
 - **A new version is on trial** until its window has shown and stayed for 5 seconds (90 seconds at most). After two starts
   without that, the previous version is back by itself. The failed one is offered again only when a newer one is
   published, or when the running one is too old to go on.
-- **A pause** (`"paused": true` in the signed list) makes `paused.json`, and the app shows its page "paused" instead of the
-  Desk. Only a newer good list ends it. A list that is unsigned, older, past its date or not reachable changes nothing,
-  neither way, so a pause does not end after 60 days either. Updates still install. A setup file never begins or ends one.
+- **A pause.** Two fields of the signed list make `paused.json`, and the app shows its page "paused" instead of the Desk:
+  `"paused": true` pauses every version, and `"paused_below": "1.2.3"` every version older than that one, the lowest good
+  version. The second stays in every later list, so a PC that was off during the pause, or was set up from an old file, is
+  paused by its first check. It goes by the version that runs: a PC goes on once a good version runs there, and is paused
+  again if the old one comes back. Updates still install.
+  Only a newer good list changes this. One that is unsigned, older, past its date or not reachable changes nothing, neither
+  way, so a pause does not end after 60 days either. A list that ends `paused` without `paused_below`, and offers a newer
+  version, counts as if it named that version. A setup file decides nothing. What the list said, and its serial, are kept in
+  both `state.json` and `paused.json`, so a PC that loses one of them stays paused and still refuses older lists.
+  Limits: a PC first has to read the list, about 2 minutes after its start. **An update server, or whoever stands in front of
+  it, can hold back a pause, but cannot make one.** The rule in the network is the control that does not depend on it.
 - **A waiting update** is also finished when the program starts next time, for example after a restart of the PC.
 - **Removal** takes away the programs, the app's data in `data\`, the autostart and the entries. Files in the person's
   Downloads stay.
@@ -39,7 +47,7 @@ library used here is `golang.org/x/sys` (BSD-3-Clause), at the node's version.
 | `data\` | **for the app and the node** (browser profile, node state). Anything put elsewhere is not removed |
 | `update-ready.json` | `{"version":"1.2.3"}`: a checked update waits for a restart |
 | `too-old.json` | `{"version":"1.2.3","after":"2027-01-31"}`: from the day after `after`, versions older than `version` stop |
-| `paused.json` | `{"paused":true}`: we have paused the program. Only that it is there counts; read it at the start and after each check |
+| `paused.json` | the version that runs is paused. Only that it is there counts, the rest is the updater's; read it at the start and after each check |
 | `update-status.json` | what runs and whether updates still arrive, see below; for the app and the Desk |
 | `current.json`, `state.json`, `waiting.list`, `update.log` | the updater's own; the log holds times, versions and codes only |
 
@@ -83,12 +91,15 @@ collects these files can see that: it compares `version` and `list_issued` with 
 
 When signing: `--expires-days` 60 (1 to 365), after which PCs refuse the list until it is signed again;
 `--too-old-after` none (a day); `--serial` the clock's seconds (never lower than the last).
+`--last` the list that is published now (without it, the one in `--out`), or `--first` when there is none yet: signing does not
+go on without one of them. `--paused-below` stays as in that list.
 
 ## Making a release
 
 1. Once: `pack keygen --out <folder outside every checkout>`. The private key stays with the operator, as the thin
    clients' signing key does; the line it prints goes into the settings. Make the spare one the same way, and keep it apart.
 2. `build.ps1 -App <the app's package> -Config <config.json> -Version 1.2.3 -Out <folder> -Key <key file>`
+   and `-Last <our own copy of the published updates.list>`, or `-First` for the very first release
    (`-Logo` and `-Icons` for a client's own). It refuses a key that does not fit the settings.
    It builds the node with the command in [the node's README](../node/README.md), and refuses a `wc-node.exe` with other
    build tags or with a console window. It also refuses an `approval_url` that is not a full `https` address (with its
@@ -100,7 +111,8 @@ When signing: `--expires-days` 60 (1 to 365), after which PCs refuse the list un
    the version inside `libcef.dll`. Raise `chromium_min` whenever Chrome fixes a critical or an exploited flaw.
 3. Publish `wc-1.2.3.zip` first and `updates.list` last. `setup-1.2.3.exe` is for new PCs.
 4. Before 60 days are over, sign again: `pack sign --package wc-1.2.3.zip --key <key file> --engine
-   ../app/cef.lock.json --out <folder>`. If the engine has become too old since, this is refused: make a new release.
+   ../app/cef.lock.json --last <the published updates.list> --out <folder>`. If the engine has become too old
+   since, this is refused: make a new release.
 
 **A pause**, for example when the browser engine that is out turns out to have a critical flaw:
 `pack pause --list <the published updates.list> --config <config.json> --key <key file> --out <folder>`, then publish only the
@@ -109,8 +121,19 @@ engine older than `chromium_min`. Use our own copy of the list: the tool prints 
 next check, within 4 hours. It counts for 60 days (`--expires-days`); a PC that has read it stays paused after that, but for PCs
 that come later it must be made again before. `--trial` with `updates-trial.list` pauses the trial builds.
 
-To end a pause, sign a release: `build.ps1 ... -TooOldAfter <yesterday>`. The day matters: without it a PC ends its pause as soon
-as it reads the list, while it still runs the old version. `pack sign --paused` publishes a version that stays paused.
+**To end a pause**, sign a newer version with the paused list as `--last`. The tool writes that version into `paused_below`, and
+carries it into every later list by itself; it prints it at each signing. Give it the list that is really out: with an older
+copy the tool cannot know of the pause. Only these change it:
+
+| Option of `pack sign` | What it does |
+|:--|:--|
+| `--false-alarm` | signs the paused version again as good. PCs with it go on at their next check |
+| `--paused` | a version that stays paused itself |
+| `--paused-below 1.2.3` | another lowest good version, for example when a flaw is found late. Never above the version that is signed |
+| `--paused-below none` | no lowest good version any more. Lowering is said loudly |
+
+`-TooOldAfter` is not needed for a pause. It is for versions that are not dangerous but must go by a certain day, for example
+before the server changes: the PC knows the day beforehand, and it also counts when the PC cannot reach the update server then.
 
 **A trial build**, for our own test PCs only: `build.ps1 ... -Trial` (`pack build --trial`, `pack sign --trial`) takes any
 engine and says so loudly. Its channel is `trial`, whatever the settings say, and its files are `wc-trial-1.2.3.zip`,

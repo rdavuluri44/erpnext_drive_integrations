@@ -4,6 +4,7 @@
 //	pack build  --app DIR --pages DIR --node FILE --node-tags TAGS --update FILE --config FILE --version 1.2.3 --out DIR
 //	            --engine app\cef.lock.json [--logo FILE] [--icons DIR]   -> DIR\wc-1.2.3.zip
 //	pack sign   --package ZIP --key FILE --out DIR --engine app\cef.lock.json [--expires-days 60]
+//	            --last updates.list | --first   [--paused-below 1.2.3] [--paused | --false-alarm]
 //	            [--too-old-after 2027-01-31] [--serial N]   -> DIR\updates.list and DIR\setup-1.2.3.exe
 //	pack pause  --list updates.list --config FILE --key FILE --out DIR [--expires-days 60]
 //	                                      -> DIR\updates.list: the same version, and the program is paused
@@ -345,6 +346,10 @@ func sign(f *flag.FlagSet, args []string) error {
 	engine := f.String("engine", "", "app/cef.lock.json: the lowest engine a release may have")
 	trial := f.Bool("trial", false, "sign a trial build")
 	paused := f.Bool("paused", false, "the program stays paused with this version too")
+	lastFile := f.String("last", "", "the list that is published now, best our own copy; without it the one in --out")
+	first := f.Bool("first", false, "there is no published list yet")
+	below := f.String("paused-below", "", "versions older than this one are paused; \"none\" for no such version. Without it the last list's stays")
+	falseAlarm := f.Bool("false-alarm", false, "end the pause of the version that is out: it was good after all")
 	if err := need(f, args, "package", "key", "out", "engine"); err != nil {
 		return err
 	}
@@ -385,11 +390,22 @@ func sign(f *flag.FlagSet, args []string) error {
 		return err
 	}
 	now := time.Now().UTC().Truncate(time.Second)
+	last, err := lastList(*lastFile, filepath.Join(*out, listName(*trial)), *first, c)
+	if err != nil {
+		return err
+	}
+	lowest, err := lowestGood(last, version, *below, *paused, *falseAlarm)
+	if err != nil {
+		return err
+	}
 	if *serial == 0 {
-		*serial = now.Unix()
+		*serial = max(now.Unix(), last.Serial+1)
+	}
+	if *serial <= last.Serial {
+		return errors.New("--serial: not higher than the last list's")
 	}
 	l := wcu.List{V: 1, Product: c.Product, Channel: c.Channel, Serial: *serial, Version: version, Issued: now,
-		Expires: now.AddDate(0, 0, *days), TooOldAfter: *tooOld, Paused: *paused, Package: p}
+		Expires: now.AddDate(0, 0, *days), TooOldAfter: *tooOld, Paused: *paused, PausedBelow: lowest, Package: p}
 	list, err := wcu.SignList(l, private)
 	if err != nil {
 		return err
@@ -428,6 +444,10 @@ func sign(f *flag.FlagSet, args []string) error {
 		return err
 	}
 	fmt.Printf("version %s, serial %d, counts until %s\n", version, l.Serial, l.Expires.Format(time.DateOnly))
+	if last.Version != "" {
+		fmt.Printf("the list before it, as given: version %s of %s; check that this is the one that is out\n", last.Version, last.Issued.Format(time.DateOnly))
+	}
+	fmt.Println(pauseText(l, last))
 	fmt.Printf("publish the package first, %s last, in the folder of update_url\n", name)
 	return nil
 }

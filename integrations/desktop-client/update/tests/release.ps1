@@ -25,8 +25,11 @@ try {
     update_key = $public; desk = 'https://erp.example.com/app'; approval_url = 'https://erp.example.com/api/method/x.y'
     sign_in_site = 'https://erp.example.com'; control_url = 'https://net.example.com'; hosts = @('erp.example.com:443=100.64.0.1:443') }
   $settings | ConvertTo-Json | Set-Content "$work\config.json"
-  & "$update\build.ps1" -App "$work\app" -Config "$work\config.json" -Version 1.0.0 -Out "$work\out" -Key "$work\keys\wc-update.pem"
+  & "$update\build.ps1" -App "$work\app" -Config "$work\config.json" -Version 1.0.0 -Out "$work\out" -Key "$work\keys\wc-update.pem" -First
   & "$work\pack.exe" check --setup "$work\out\setup-1.0.0.exe"; if ($LASTEXITCODE) { throw 'the setup file' }
+  $refused = $false
+  try { & "$update\build.ps1" -App "$work\app" -Config "$work\config.json" -Version 1.0.1 -Out "$work\none" -Key "$work\keys\wc-update.pem" } catch { $refused = "$_" -match '-Last' }
+  if (-not $refused -or (Test-Path "$work\none")) { throw 'a release was made without the last list' }
   Engine '156.0.8078.149'      # known critical flaw: no release, and a trial only when it is asked for
   $refused = $false
   try { & "$update\build.ps1" -App "$work\app" -Config "$work\config.json" -Version 1.0.1 -Out "$work\out" -Node "$work\pack.exe" } catch { $refused = $true }
@@ -41,7 +44,7 @@ try {
   $refused = $false
   try { & "$update\build.ps1" -App "$work\app" -Config "$work\config.json" -Version 1.0.1 -Out "$work\out" -Node $node -Key "$work\keys\wc-update.pem" } catch { $refused = $true }
   if (-not $refused -or (Test-Path "$work\out\*1.0.1*")) { throw 'a release with an old browser engine was made' }
-  & "$update\build.ps1" -App "$work\app" -Config "$work\config.json" -Version 1.0.1 -Out "$work\out" -Node $node -Key "$work\keys\wc-update.pem" -Trial
+  & "$update\build.ps1" -App "$work\app" -Config "$work\config.json" -Version 1.0.1 -Out "$work\out" -Node $node -Key "$work\keys\wc-update.pem" -Trial -First
   & "$work\pack.exe" check --setup "$work\out\setup-trial-1.0.1.exe"; if ($LASTEXITCODE) { throw 'the trial setup file' }
   if ((Get-Content "$work\out\updates.list" -Raw) -notmatch '"version": "1.0.0"' -or (Get-Content "$work\out\updates-trial.list" -Raw) -notmatch '"channel": "trial"') { throw 'the lists are mixed up' }
   Engine $least

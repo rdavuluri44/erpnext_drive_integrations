@@ -54,6 +54,7 @@ $public = (& "$work\pack.exe" keygen --out "$work\keys") -replace '.*"([^"]+)"$'
 function Release($version, $app = 'app', $more = @(), $kind = '', $trial = @()) {
   & "$work\pack.exe" build --app "$work\$app" --pages "$update\..\app\pages" --node "$work\node.exe" --node-tags standin --update "$work\update.exe" --config "$work\config.json" --version $version --icons "$update\..\..\..\branding\unformat" --out $pub --engine "$update\..\app\cef.lock.json" @trial
   if ($LASTEXITCODE) { throw 'build' }
+  if (-not (Test-Path "$pub\updates$(if ($kind) { '-trial' }).list")) { $more += '--first' }
   & "$work\pack.exe" sign --package "$pub\wc-$kind$version.zip" --key "$work\keys\wc-update.pem" --out $pub --engine "$update\..\app\cef.lock.json" @trial @more
   if ($LASTEXITCODE) { throw 'sign' }
 }
@@ -78,8 +79,7 @@ try {
   Check "the entry carries the app's Windows id" ($folder.ParseName((Split-Path $link -Leaf)).ExtendedProperty('System.AppUserModel.ID') -eq $product)
 
   # Windows takes the name above a notification, on a pinned icon and in its search from the app that has the process's id.
-  $app = (New-Object -ComObject Shell.Application).Namespace('shell:AppsFolder').Items() | Where-Object Path -eq $product
-  Check "the name Windows gives to that id, as on notifications ($($app.Name))" ($app.Name -eq $name)
+  Await 'the name Windows gives to that id, as on notifications' { @((New-Object -ComObject Shell.Application).Namespace('shell:AppsFolder').Items() | Where-Object Path -eq $product).Name -eq $name }
   foreach ($f in 'wc.exe', 'versions\1.0.0\wc.exe', 'versions\1.0.0\wc.dll', 'versions\1.0.0\wc-node.exe', 'versions\1.0.0\update.exe') {
     $i = (Get-Item "$root\$f").VersionInfo
     Check "the file properties of $f" ($i.FileDescription -eq $name -and $i.ProductName -eq $name -and $i.CompanyName -eq $publisher -and $i.FileVersion -eq '1.0.0')
@@ -98,11 +98,12 @@ try {
   Check "a trial's setup file changes nothing here" ($p.ExitCode -eq 1 -and (Pointer).current -eq '1.0.0' -and @(Get-ChildItem "$root\versions").Count -eq 1)
   Release '1.1.0'
   Updater '1.0.0' 'check'; Check 'the update is ready' ($answer.result -eq 'ready' -and $answer.version -eq '1.1.0')
-  Check 'its list ends the pause' (-not (Test-Path "$root\paused.json"))
+  Check 'the pause stays until it runs' (Test-Path "$root\paused.json")
   Check 'the app still runs' ((Apps).Count -eq 1)
   Updater '1.0.0' 'apply'
   Await 'the new version runs, the old one is kept' { $p = Pointer; $p.current -eq '1.1.0' -and $p.previous -eq '1.0.0' -and @(Starts)[-1] -like '1.1.0*' -and (Apps).Count -eq 1 }
   Await 'it came up: no longer on trial' { -not (Pointer).trial }
+  Check 'and no longer paused' (-not (Test-Path "$root\paused.json"))
   Check 'the list of installed apps follows' ((Get-ItemProperty $entry).DisplayVersion -eq '1.1.0')
 
   Release '1.2.0' 'bad'
@@ -113,6 +114,8 @@ try {
   Updater '1.1.0' 'check'; Check 'it is not offered again' ($answer.result -eq 'none')
 
   Start-Sleep 2      # the status file counts in whole seconds
+  $list = [IO.File]::ReadAllBytes("$pub\updates.list")
+  Check 'the later list still names the lowest good version' ([Text.Encoding]::UTF8.GetString($list) -match '"paused_below": *"1.1.0"')
   Add-Content "$pub\updates.list" ' '
   Updater '1.1.0' 'check'; Check 'a changed list is refused' ($answer.code -eq 'list_signature')
   $status = Get-Content "$root\update-status.json" -Raw | ConvertFrom-Json
@@ -120,6 +123,7 @@ try {
 
   $renamed = "$([Environment]::GetFolderPath('Programs'))\ERP Desktop 2.lnk"
   $config = Get-Content "$work\config.json" -Raw | ConvertFrom-Json; $config.name = 'ERP Desktop 2'; $config | ConvertTo-Json | Set-Content "$work\config.json"
+  [IO.File]::WriteAllBytes("$pub\updates.list", $list)
   Release '1.3.0' 'app' @('--too-old-after', '2020-01-31')
   Updater '1.1.0' 'check'
   Check 'too-old.json names the day' ((Get-Content "$root\too-old.json" -Raw | ConvertFrom-Json).after -eq '2020-01-31')

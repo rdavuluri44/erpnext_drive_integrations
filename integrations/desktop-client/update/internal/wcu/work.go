@@ -76,7 +76,7 @@ func (s *Store) writeStatus(change func(*Status)) {
 	}
 	st := old
 	if p, ok := s.pointer(); ok {
-		st.Version, st.Paused = p.Current, s.state().Paused
+		st.Version, st.Paused = p.Current, s.exists(pausedIn)
 		if c, err := s.config(p.Current); err == nil {
 			st.Channel = c.Channel
 		}
@@ -189,13 +189,18 @@ func (s *Store) note(l List, now time.Time) (bool, error) {
 	if l.Serial < st.Serial || (l.Serial == st.PauseSerial && l.Paused != st.Paused) {
 		return false, Error("list_serial")
 	}
+	p, _ := s.pointer()
 	if l.Serial > st.Serial || l.Serial > st.PauseSerial {
-		st.Serial, st.PauseSerial, st.Paused = l.Serial, l.Serial, l.Paused
+		was := st.pausedFor(p.cameUp())
+		st.Serial, st.PauseSerial, st.Paused, st.PausedBelow = l.Serial, l.Serial, l.Paused, l.PausedBelow
+		// A list that ends the pause without naming the lowest good version, and offers a newer one: that one is the fix.
+		if was && !l.Paused && l.PausedBelow == "" && Compare(l.Version, p.cameUp()) > 0 {
+			st.PausedBelow = l.Version
+		}
 		if err := s.writeJSON(stateIn, st); err != nil {
 			return false, err
 		}
 	}
-	p, _ := s.pointer()
 	newer := Compare(l.Version, p.Current) > 0
 	if newer && l.TooOldAfter != "" {
 		if err := s.writeJSON(tooOldIn, tooOld{l.Version, l.TooOldAfter}); err != nil {
@@ -204,7 +209,6 @@ func (s *Store) note(l List, now time.Time) (bool, error) {
 	} else if _, err := os.Stat(s.path(tooOldIn)); err == nil {
 		s.removeFile(tooOldIn)
 	}
-	// After too-old.json: a release that ends a pause and stops the old versions leaves no moment without either.
 	if err := s.showPause(); err != nil {
 		return false, err
 	}

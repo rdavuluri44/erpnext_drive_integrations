@@ -119,7 +119,27 @@ func resources(exe string, list []entry) error {
 	if ok, _, err := endUpdate.Call(h, 0); ok == 0 {
 		return err
 	}
-	return nil
+	return noSymbols(exe)
+}
+
+// noSymbols: Windows drops Go's empty symbol table when it writes the resources, but leaves its place in the header. The
+// program runs, but the tools that read which modules and which flaws are in it (go version, govulncheck) then fail.
+func noSymbols(path string) error {
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	at := make([]byte, 4)
+	if _, err := f.ReadAt(at, 0x3C); err != nil {
+		return err
+	}
+	header := int64(binary.LittleEndian.Uint32(at))
+	if _, err := f.ReadAt(at, header); err != nil || string(at) != "PE\x00\x00" {
+		return errors.New("not a Windows program")
+	}
+	_, err = f.WriteAt(make([]byte, 8), header+12) // where the table is, and how long
+	return err
 }
 
 // versionInfo is Windows' VS_VERSIONINFO: blocks of [length][value length][is text][name][value][blocks].

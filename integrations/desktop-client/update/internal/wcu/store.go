@@ -57,14 +57,16 @@ type pointer struct {
 type state struct {
 	Serial int64    `json:"serial"`
 	Failed []string `json:"failed,omitempty"`
-	// Whether we have paused the program, and the serial of the list that said so. Only a check decides this: a setup file
-	// may carry a list that is past its date.
-	Paused      bool  `json:"paused,omitempty"`
-	PauseSerial int64 `json:"pause_serial,omitempty"`
+	// What the newest list said about a pause, and that list's serial. Only a check decides this: a setup file may carry a
+	// list that is past its date.
+	Paused      bool   `json:"paused,omitempty"`       // every version
+	PausedBelow string `json:"paused_below,omitempty"` // every version older than this one
+	PauseSerial int64  `json:"pause_serial,omitempty"`
 }
 
-type paused struct {
-	Paused bool `json:"paused"`
+// pausedFor says whether this version may not go on. It depends on the version alone, so no way back to an old one escapes.
+func (st state) pausedFor(v string) bool {
+	return st.Paused || (st.PausedBelow != "" && Compare(v, st.PausedBelow) < 0)
 }
 
 type ready struct {
@@ -74,6 +76,14 @@ type ready struct {
 type tooOld struct {
 	Version string `json:"version"` // versions older than this one stop
 	After   string `json:"after"`   // after this day
+}
+
+// paused is paused.json. For the app only its being there counts; the rest is a second copy for the day state.json is lost.
+type paused struct {
+	Paused bool   `json:"paused"`
+	All    bool   `json:"all"`
+	Below  string `json:"below,omitempty"`
+	Serial int64  `json:"serial"`
 }
 
 const (
@@ -176,19 +186,47 @@ func (s *Store) exists(name string) bool { _, err := os.Stat(s.path(name)); retu
 
 func (s *Store) state() state {
 	var st state
-	if !s.readJSON(stateIn, &st) { // lost: a pause stands until a good list ends it
-		return state{Paused: s.exists(pausedIn)}
+	if !s.readJSON(stateIn, &st) {
+		st = state{}
+	}
+	if !s.exists(pausedIn) {
+		return st
+	}
+	// Lost, or put back from an old copy: the pause stands, and so does the serial, or an old list could end it.
+	var f paused
+	if !s.readJSON(pausedIn, &f) {
+		f = paused{All: true}
+	}
+	if f.Serial > st.Serial || st.Serial == 0 {
+		st.Serial, st.PauseSerial = f.Serial, 0
+		st.Paused, st.PausedBelow = f.All || f.Below == "", f.Below
 	}
 	return st
 }
 
+// cameUp is the version that is known to work here: not one that is still on trial.
+func (p pointer) cameUp() string {
+	if p.Trial && p.Previous != "" {
+		return p.Previous
+	}
+	return p.Current
+}
+
 // showPause makes paused.json follow the state, which is written first: after a power cut the next start does the rest.
+// A good version starts without the file, already on trial: the app reads it at its start. If that version does not come
+// up, the file is back before the old one starts.
 func (s *Store) showPause() error {
-	switch on := s.state().Paused; {
-	case on && !s.exists(pausedIn):
-		return s.writeJSON(pausedIn, paused{true})
-	case !on && s.exists(pausedIn):
-		s.removeFile(pausedIn)
+	st := s.state()
+	p, _ := s.pointer()
+	if !st.pausedFor(p.Current) {
+		if s.exists(pausedIn) {
+			s.removeFile(pausedIn)
+		}
+		return nil
+	}
+	var is paused
+	if want := (paused{true, st.Paused, st.PausedBelow, st.Serial}); !s.readJSON(pausedIn, &is) || is != want {
+		return s.writeJSON(pausedIn, want)
 	}
 	return nil
 }
