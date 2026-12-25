@@ -113,8 +113,7 @@ puts the window away. `paused` comes before `too-old` when both hold. When eithe
 ## 5. App and updater
 
 - Settings: `config.json` beside the program, written when the package is built for a deployment: server address, own
-  sites, control server, product name, `publisher`, `update_url`, `update_key` (public half), optional `update_channel`
-  and `update_key_spare`. `sign_in_site` (`https://name`, one of `hosts`): only over it do the no-Bluetooth and
+  sites, control server, product name, `publisher`, `update_url`, `trusted_phones` (section 11), optional `update_channel`. `sign_in_site` (`https://name`, one of `hosts`): only over it do the no-Bluetooth and
   sign-in-failed pages appear. The repository holds only `config.example.json`.
 - The updater writes `update-ready.json` (`{"version"}`) when a checked update is ready; the app reads it at start and
   every 15 minutes. `update.exe apply` ends the app, switches and starts it again. `update.exe check` looks for one.
@@ -127,7 +126,7 @@ puts the window away. `paused` comes before `too-old` when both hold. When eithe
   version did not come up here), `not_checked`, or a code of `update/README.md`.
 - `chromium_min` in `app/cef.lock.json`: a release with an older engine is refused. A trial build (`-Trial`) has its own
   channel `trial` and file names, and never mixes with the release.
-- A pause comes from the signed update list: `paused` (`true`) pauses every version, `paused_below` (a version) every version older
+- A pause comes from the approved update list: `paused` (`true`) pauses every version, `paused_below` (a version) every version older
   than that one, and stays in every later list. While the running version is paused, the updater keeps `paused.json` at the top;
   only its presence counts. It goes when a good version starts, and is back before an older one starts. Only a newer good list
   changes a pause. The app reads the file at start, every 15 minutes and after every check, and shows `paused` instead of the Desk
@@ -227,16 +226,93 @@ Where it differs from the sections above, this part counts. The owner of a part 
 
 ## 11. An update is approved on a phone; no key of ours elsewhere
 
-- The update list's first line becomes `wc-update-v2`, then the approval (JSON on one line), then the list's exact bytes. The Ed25519 keys and
-  `pack keygen` go. The approval holds what the phone sent: the exact request body, the signed document and its signature.
-- What a phone signs today (`custom_hr.presence_rules`): ECDSA P-256 with SHA-256 over `unformat-decision-v1\n` and a JSON document with `user`,
-  `method`, `request_id`, `body_sha256`, `signed_at`, `clock_offset_s`. The updater checks the signature, that `method` is the approving call and
-  nothing else, that `body_sha256` is the body's, and that the body's value names this list's version **and** its SHA-256.
-- The phones that count are a list too (`trusted phones`: public key and key id, a serial). The first list is in `config.json` when the package is
-  made; every later one is approved by a phone that counts already, and travels with the update list as a chain the updater checks from the last it knows.
-- No list, an old serial, a broken chain or an unknown phone: nothing changes on the PC, with a code of `update/README.md`.
-- ERP: `desktop_updates` (new module): a list waits, an administrator starts the approval on the computer (P364's way) and confirms on their key phone; the
-  file is published only after it. A trial channel stays apart, with a throw-away key made in the test run.
+**Update list v2.** Two readers: the Windows client's updater (`update/internal/wcu`) and the thin client. Fixed on 25 December 2026; another form gets another
+first line. Examples, good and one or more for every refusal: `update/internal/wcu/testdata/list-v2.json` (made by `tests/desktop_update_vectors.py`).
+
+**The file:** at most 2,097,152 bytes, three parts joined by one LF each, nothing before, between or after them:
+
+1. `wc-update-v2`
+2. the envelope: `{"chain":[{"list":L,"approval":A},...],"approval":A}`, with `A` = `{"body":...,"signed":...,"signature":...}`. `chain` is `[]` when empty, at most 500 links
+3. the update list
+
+**One spelling.** The envelope, the update list and each list of phones are JSON without spaces, with the fields in the order shown here and no others. An
+optional field is there only when it says something (never `false`, `""` or `null`). A reader writes what it read again and refuses it when a byte differs; so
+names twice, other escapes and bytes behind the end are out. `L`, `body` and the phones' keys are base64 with `=`; `signed` and `signature` are base64url
+without `=`. No line breaks in them. Times are UTC in whole seconds, `2027-01-10T12:00:00Z`; days are `2027-01-31`.
+
+**The update list:** `{"v":2,"product","channel","serial","version","issued","expires","too_old_after"?,"paused"?,"paused_below"?,"package":{"name","size","sha256"}}`
+
+| Field | Rule |
+|:--|:--|
+| `product` | equal to the reader's own, letter for letter. **The thin client's is always `thinclient`**; a Windows client's comes from `config.json` and may not be that, in any spelling |
+| `channel` | equal to the reader's own: `stable`, or `trial` for trial builds |
+| `serial` | whole number above 0, the clock's seconds (Unix time). Never below the highest this reader has taken; the same one again is fine. At most 86,400 above the time of the approval |
+| `version`, `paused_below` | 2 to 4 numbers of up to 5 digits with dots, no zero in front (`1.2.3`); compared by number, missing ones are 0 |
+| `issued`, `expires` | `expires` after `issued` |
+| `too_old_after` | a day; after it versions older than `version` stop |
+| `paused` | `true`: every version is paused |
+| `package` | `name`: `[a-z0-9][a-z0-9._-]{0,80}` and the product's own ending (Windows: `.zip`); `size` above 0 and at most the product's own limit (Windows: 1 GiB); `sha256`: 64 small hex digits |
+
+A reader that cannot carry out `too_old_after`, `paused` or `paused_below` refuses a list that has it (`list_invalid`): the administrator approved it.
+
+**A list of phones:** `{"v":1,"product","channel","serial","prev"?,"phones":[...]}`. `phones`: 1 to 20 P-256 public keys (SubjectPublicKeyInfo, DER, uncompressed point), sorted by
+their base64 text as bytes, none twice. `prev`: the SHA-256 (hex) of the exact bytes of the list before it; only the first list has none, and that one is in the
+reader's own settings (`trusted_phones`), never in `chain`. **Each product and channel has its own lists of phones,** so a phone counts for the thin client only after an
+approval of its own.
+
+**The chain.** The reader starts from the newest list of phones it knows. For each link in order: `serial` not above the known one's: skip it. Otherwise `prev` must
+be the known list's SHA-256, product and channel the reader's own, and a phone of the known list must have approved it; then it is the known one. The
+reader keeps the newest for good, also when the update list after it is refused, and never goes back.
+
+**The approval.** What the phone app sends for a settings change (`custom_hr.presence_rules`):
+
+- `signature`: ECDSA P-256 with SHA-256 over the 21 bytes `unformat-decision-v1` + LF, then the decoded `signed`. DER, or r and s side by side in 64 bytes.
+  The key is one of the trusted phones'. Checked first; nothing else is read before it holds.
+- `signed`, at most 8,192 bytes decoded: a JSON object with `user` (not empty), `method` = `erpnext_drive_integrations.custom_hr.api.admin_setting_set`, `request_id`,
+  `body_sha256` (hex, of the decoded `body`), `signed_at` (ISO 8601 with a zone), and perhaps `clock_offset_s` (a number of seconds, at most 86,400 either way; missing or `null` is 0).
+  The time of the approval is `signed_at` + `clock_offset_s`.
+- `body`, at most 32,768 bytes decoded: a JSON object with `page` = `desktop_updates`, `key` = `release` for an update list or `phones` for a list of phones, `computer_request` (not
+  empty), `request_id` (not empty, the same as in `signed`) and `value`.
+- Both objects are written by the phone app, so spaces and the order are free; but valid UTF-8, no name twice, no object or array inside, nothing
+  behind the end. Unknown names are allowed.
+- **`value` is the text the phone showed, and equals the text the reader makes itself,** byte for byte, lines joined by LF:
+
+| `release` | `phones` |
+|:--|:--|
+| `<product> <version>` | `Phones that approve updates of <product>` |
+| `Code <code of package.sha256>` | `Channel <channel>` |
+| `Channel <channel>` | `Phone <code of the SHA-256 of the key's DER>`, one line for each, in the list's order |
+| `Pause: none`, or `every version`, or `every version older than <paused_below>`, or `every version, and later still every version older than <paused_below>` | `List <SHA-256 of the list's bytes, hex>` |
+| `Older versions stop after <too_old_after>`, only when there is one | |
+| `List <SHA-256 of the list's bytes, hex>` | |
+
+  A code is the first 80 bits of a SHA-256 in Crockford's base32 (`0123456789ABCDEFGHJKMNPQRSTVWXYZ`), four groups of four with `-`.
+  **One approval never covers both products:** the product is in the first line and in the hash of the last one.
+
+**Dates.** `now` is the reader's clock. Refused: an approval or `issued` more than 24 hours ahead; `now` after `expires`; `now` more than 60 days (5,184,000 seconds) after the approval. For a
+link of the chain only the first counts, and its serial's limit: a list of phones does not run out.
+
+**Refusals.** The reader changes nothing (but keeps the newer phones) and writes a code to its log:
+
+| Code | When |
+|:--|:--|
+| `list_too_large`, `list_damaged` | the size; the first line, the envelope's or the list's spelling, another `v` |
+| `chain_broken` | a list of phones: its spelling, `prev`, product, channel, keys, or over 500 links |
+| `list_product`, `list_channel`, `list_invalid` | for another product, another channel; any other rule of a field, a serial too far ahead of the approval |
+| `approval_unknown` | no trusted phone's signature |
+| `approval_other` | signed for something else: `method`, `user`, `body_sha256`, `page`, `key`, `computer_request`, `request_id`, `value` |
+| `approval_damaged`, `approval_clock` | base64, sizes, JSON, `signed_at`; `clock_offset_s` |
+| `list_not_yet`, `list_expired`, `list_serial` | the dates; a serial below the highest taken |
+
+**The rest, for the Windows client**
+
+- There is no Ed25519 key and no `pack keygen`. The build prints the package's code; the person compares it with the phone.
+- ERP: `desktop_updates`: a build's `release-<version>.json` is added, an administrator whose phone counts starts the approval on the computer (P364's way)
+  and confirms on their key phone; only then `desktop_updates.api.published` gives the file. Each product has its own builds, phones and list there (`desktop_updates/products.py`);
+  the thin client's package is `latest.json`, at most 65,536 bytes, its list `latest.list` beside it, never with
+  `too_old_after`, `paused` or `paused_below`; it is off until the owner decides that its image checks the approval. Trial builds have a
+  throw-away test phone (`update/cmd/testphone`).
+- The node's `GET /updates/status` answers `{"machine_key","version","last_good","reason"}`; the Desk gives it to `desktop_updates.api.pc_told` once an hour.
 
 ## 12. The approval's key in the TPM
 

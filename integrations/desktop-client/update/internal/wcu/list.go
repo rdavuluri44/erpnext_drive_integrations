@@ -4,8 +4,6 @@ package wcu
 
 import (
 	"bytes"
-	"crypto/ed25519"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"net/url"
@@ -21,13 +19,13 @@ type Error string
 func (e Error) Error() string { return string(e) }
 
 const (
-	listHead    = "wc-update-v1 " // also the first bytes that are signed, so a signature made for anything else never fits
-	listMax     = 64 << 10
+	listHead    = "wc-update-v2"
+	listMax     = 2 << 20 // the chain of phones grows with every change of them, about 2 KB each
 	packageMax  = 1 << 30
 	clockLeeway = 24 * time.Hour
 )
 
-// List is the signed update list: the one version a channel offers now.
+// List is the update list: the one version a channel offers now. It counts only with a phone's approval (approval.go).
 type List struct {
 	V           int       `json:"v"`
 	Product     string    `json:"product"`
@@ -55,9 +53,11 @@ type Config struct {
 	Publisher string `json:"publisher"`
 	UpdateURL string `json:"update_url"`
 	Channel   string `json:"update_channel"`
-	Key       string `json:"update_key"`       // base64 of the 32-byte Ed25519 public key
-	SpareKey  string `json:"update_key_spare"` // optional; its private half is kept apart, for the day the first is lost
+	Phones    Phones `json:"trusted_phones"` // the phones whose approval counts, when this package was made
 }
+
+// ThinClient is the product of the thin client's lists, which have the same form; no Windows client may be called so.
+const ThinClient = "thinclient"
 
 // TrialChannel is the channel of trial builds and of nothing else: "pack" gives it, and refuses it for a release.
 const TrialChannel = "trial"
@@ -98,61 +98,20 @@ func ParseConfig(data []byte) (Config, error) {
 	}
 	u, err := url.Parse(c.UpdateURL)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" ||
-		!productRE.MatchString(c.Product) || reserved(c.Product) || !channelRE.MatchString(c.Channel) ||
+		!productRE.MatchString(c.Product) || reserved(c.Product) || strings.EqualFold(c.Product, ThinClient) || !channelRE.MatchString(c.Channel) ||
 		!labelRE.MatchString(c.Name) || strings.Trim(c.Name, " .") != c.Name || !labelRE.MatchString(c.Publisher) {
 		return c, Error("config_invalid")
 	}
-	if len(c.keys()) == 0 || (c.SpareKey != "" && len(c.keys()) != 2) {
-		return c, Error("config_key")
+	if !c.Phones.valid(c) {
+		return c, Error("config_phones")
 	}
 	return c, nil
 }
 
-func (c Config) keys() (out []ed25519.PublicKey) {
-	for _, k := range []string{c.Key, c.SpareKey} {
-		if raw, err := base64.StdEncoding.Strict().DecodeString(k); err == nil && len(raw) == ed25519.PublicKeySize {
-			out = append(out, raw)
-		}
-	}
-	return out
-}
-
-func signed(body []byte) []byte { return append([]byte(listHead), body...) }
-
-// SignList gives the file to publish: one line with the signature, then the list. One file, so a client never sees a
-// new list with an old signature.
-func SignList(l List, key ed25519.PrivateKey) ([]byte, error) {
-	body, err := json.MarshalIndent(l, "", "  ")
-	if err != nil {
-		return nil, err
-	}
-	sig := base64.StdEncoding.EncodeToString(ed25519.Sign(key, signed(body)))
-	return append([]byte(listHead+sig+"\n"), body...), nil
-}
-
-// ReadList checks the signature first, then everything in the list that does not depend on this PC's state.
-func ReadList(data []byte, c Config, now time.Time) (List, error) {
+// PlainList reads a list without an approval: the one inside a setup file, which a person starts by hand.
+func PlainList(body []byte, c Config) (List, error) {
 	var l List
-	if len(data) > listMax {
-		return l, Error("list_too_large")
-	}
-	line, body, found := bytes.Cut(data, []byte("\n"))
-	rest, head := bytes.CutPrefix(line, []byte(listHead))
-	if !found || !head {
-		return l, Error("list_damaged")
-	}
-	sig, err := base64.StdEncoding.Strict().DecodeString(string(rest))
-	if err != nil {
-		return l, Error("list_damaged")
-	}
-	good := false
-	for _, k := range c.keys() {
-		good = good || ed25519.Verify(k, signed(body), sig)
-	}
-	if !good {
-		return l, Error("list_signature")
-	}
-	if json.Unmarshal(body, &l) != nil || l.V != 1 {
+	if !readExact(body, &l) || l.V != 2 {
 		return l, Error("list_damaged")
 	}
 	sum, err := hex.DecodeString(l.Package.SHA256)
@@ -164,29 +123,72 @@ func ReadList(data []byte, c Config, now time.Time) (List, error) {
 		return l, Error("list_channel")
 	case !versionRE.MatchString(l.Version), l.Serial <= 0, err != nil, len(sum) != 32, l.Package.SHA256 != strings.ToLower(l.Package.SHA256),
 		!packageRE.MatchString(l.Package.Name), l.Package.Size <= 0, l.Package.Size > packageMax,
-		l.TooOldAfter != "" && date != nil, l.PausedBelow != "" && !versionRE.MatchString(l.PausedBelow), l.Issued.IsZero(), !l.Expires.After(l.Issued):
+		l.TooOldAfter != "" && date != nil, l.PausedBelow != "" && !versionRE.MatchString(l.PausedBelow), !plainTime(l.Issued), !plainTime(l.Expires), !l.Expires.After(l.Issued):
 		return l, Error("list_invalid")
-	case now.After(l.Expires):
-		return l, Error("list_expired")
-	case now.Add(clockLeeway).Before(l.Issued):
-		return l, Error("list_not_yet")
 	}
 	return l, nil
+}
+
+// plainTime: UTC and whole seconds, 2027-01-10T12:00:00Z.
+func plainTime(t time.Time) bool {
+	text, _ := t.MarshalText()
+	return string(text) == t.UTC().Format("2006-01-02T15:04:05Z") && t.Unix() > 0
+}
+
+// Written is the list as it is approved and published.
+func (l List) Written() []byte { return written(l) }
+
+// ReadList reads the published file. known: the phones whose approval counts on this PC now. The answer's phones are the
+// ones after the file's chain; they count also when the list itself does not, so that a removal arrives even then.
+func ReadList(data []byte, c Config, known Phones, now time.Time) (List, Phones, error) {
+	return readList(data, c, known, now, true)
+}
+
+// ReadKept reads a list that is kept, not fetched: everything counts but today's date.
+func ReadKept(data []byte, c Config, known Phones) (List, error) {
+	l, _, err := readList(data, c, known, time.Unix(1<<40, 0), false)
+	return l, err
+}
+
+func readList(data []byte, c Config, known Phones, now time.Time, dated bool) (List, Phones, error) {
+	var l List
+	if len(data) > listMax {
+		return l, known, Error("list_too_large")
+	}
+	head, rest, _ := bytes.Cut(data, []byte("\n"))
+	line, body, found := bytes.Cut(rest, []byte("\n"))
+	var e envelope
+	if string(head) != listHead || !found || !readExact(line, &e) || e.Chain == nil {
+		return l, known, Error("list_damaged")
+	}
+	phones, err := follow(known, e.Chain, c, now)
+	if err != nil {
+		return l, phones, err
+	}
+	if l, err = PlainList(body, c); err != nil {
+		return List{}, phones, err
+	}
+	at, err := e.Approval.check(phones, keyRelease, l.Shown())
+	if err == nil {
+		err = inTime(at, l.Serial, now)
+	}
+	switch {
+	case err != nil:
+	case !dated:
+	case now.After(l.Expires) || now.After(at.AddDate(0, 0, approvalDays)):
+		err = Error("list_expired")
+	case now.Add(clockLeeway).Before(l.Issued):
+		err = Error("list_not_yet")
+	}
+	if err != nil {
+		return List{}, phones, err
+	}
+	return l, phones, nil
 }
 
 // TooOld says whether the list stops this version today (the PC's own calendar; the named day still works).
 func (l List) TooOld(version string, now time.Time) bool {
 	return l.TooOldAfter != "" && Compare(version, l.Version) < 0 && now.Format(time.DateOnly) > l.TooOldAfter
-}
-
-// ReadKept reads a list that is kept, not fetched: everything counts but today's date.
-func ReadKept(data []byte, c Config) (List, error) {
-	var l List
-	_, body, _ := bytes.Cut(data, []byte("\n"))
-	if json.Unmarshal(body, &l) != nil {
-		return List{}, Error("list_damaged")
-	}
-	return ReadList(data, c, l.Issued)
 }
 
 // GoodVersion: two to four numbers with dots, like 1.2.3.

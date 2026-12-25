@@ -15,5 +15,5 @@
   "name": "Windows client",
   "publisher": "Example",
   "update_url": "https://updates.example.com/windows/updates.list",
-  "update_key": "RVhBTVBMRS1PTkxZLU1BS0UtWU9VUi1PV04tS0VZISE="
+  "trusted_phones": {"v": 1, "product": "WindowsClient", "channel": "stable", "serial": 1, "phones": ["MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEj0ekhydA8s78amjVGQ/iCxTTFN7eOrKFlInkQd3zv55+CE4l+u14yFCoYbaTyAFr73cOcTJziY08bepazym2/w=="]}
 }

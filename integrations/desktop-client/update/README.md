@@ -14,24 +14,24 @@ library used here is `golang.org/x/sys` (BSD-3-Clause), at the node's version.
 - **Setup file:** checks its package, unpacks it, adds autostart, the Start menu entry and the entry in Windows' list of
   installed apps, and starts the app. Run again, it repairs; a newer one updates, and while the app is open it only gets
   the update ready; an older one changes nothing.
-- **Update:** list, signature, date, product, channel, serial; then the package's size and SHA-256; then every name in the
+- **Update:** the phone's approval, date, product, channel, serial; then the package's size and SHA-256; then every name in the
   archive; then it is unpacked beside the running version, each file flushed to the disk. Before the
-  switch the signed list is read again, the version's folder must come from the package with the SHA-256 in it, and every
+  switch the approved list is read again, the version's folder must come from the package with the SHA-256 in it, and every
   file is read again; then one small file (`current.json`) is replaced in one step. So the power may go at any moment.
 - **A new version is on trial** until its window has shown and stayed for 5 seconds (90 seconds at most). After two starts
   without that, the previous version is back by itself. The failed one is offered again only when a newer one is
   published, or when the running one is too old to go on.
-- **A pause.** Two fields of the signed list make `paused.json`, and the app shows its page "paused" instead of the Desk:
+- **A pause.** Two fields of the approved list make `paused.json`, and the app shows its page "paused" instead of the Desk:
   `"paused": true` pauses every version, and `"paused_below": "1.2.3"` every version older than that one, the lowest good
   version. The second stays in every later list, so a PC that was off during the pause, or was set up from an old file, is
   paused by its first check. It goes by the version that runs: a PC goes on once a good version runs there, and is paused
   again if the old one comes back. Updates still install.
-  Only a newer good list changes this. One that is unsigned, older, past its date or not reachable changes nothing, neither
+  Only a newer good list changes this. One that nobody approved, one that is older, past its date or not reachable changes nothing, neither
   way, so a pause does not end after 60 days either. A list that ends `paused` without `paused_below`, and offers a newer
   version, counts as if it named that version. A setup file decides nothing. What the list said, and its serial, are kept in
   both `state.json` and `paused.json`, so a PC that loses one of them stays paused and still refuses older lists.
   Limits: a PC first has to read the list, about 2 minutes after its start. **An update server, or whoever stands in front of
-  it, can hold back a pause, but cannot make one** (unless it has the key, see "A change of keys"). The rule in the network is the control that does not depend on it.
+  it, can hold back a pause, but cannot make one.** The rule in the network is the control that does not depend on it.
 - **A waiting update** is also finished when the program starts next time, for example after a restart of the PC.
 - **Removal** takes away the programs, the app's data in `data\`, the autostart and the entries. Files in the person's
   Downloads stay.
@@ -49,7 +49,7 @@ library used here is `golang.org/x/sys` (BSD-3-Clause), at the node's version.
 | `too-old.json` | `{"version":"1.2.3","after":"2027-01-31"}`: from the day after `after`, versions older than `version` stop |
 | `paused.json` | the version that runs is paused. Only that it is there counts, the rest is the updater's; read it at the start and after each check |
 | `update-status.json` | what runs and whether updates still arrive, see below; for the app and the Desk |
-| `current.json`, `state.json`, `waiting.list`, `update.log` | the updater's own; the log holds times, versions and codes only |
+| `current.json`, `state.json`, `waiting.list`, `phones.json`, `update.log` | the updater's own; the log holds times, versions and codes only |
 
 From `versions\<version>\` the app finds the others at `..\..\`. The app:
 - calls its neighbour `update.exe check` now and then. It answers with one line, `{"result":"none"}`,
@@ -61,8 +61,9 @@ From `versions\<version>\` the app finds the others at `..\..\`. The app:
 
 ## A PC that gets no updates (`update-status.json`)
 
-Whoever controls the update server cannot give a PC anything that we did not sign, but can keep it on an old version. So
-every check, good or failed, and every start writes this file. No screen shows it; the app or the Desk passes it on:
+Whoever controls the update server cannot give a PC anything that no administrator approved on a phone, but can keep it on an old version. So
+every check, good or failed, and every start writes this file. No screen shows it. The Desk reads it
+through the node (`GET /updates/status`) and tells the ERP, which alerts the administrators (`desktop_updates/pcs.py`):
 
 `{"version":"1.2.3","channel":"stable","paused":false,"offered":"1.2.4","list_issued":"2027-01-10T11:00:00Z","last_good":"2027-01-10T12:00:00Z","last_try":"2027-01-10T16:00:00Z","reason":"network"}`
 
@@ -70,7 +71,7 @@ every check, good or failed, and every start writes this file. No screen shows i
 |:--|:--|
 | `version`, `channel` | what was started last; `trial` is a build that no ordinary PC should have |
 | `paused` | whether the PC knows of a pause |
-| `offered`, `list_issued` | the version in the last list that was good, and when that list was signed |
+| `offered`, `list_issued` | the version in the last list that was good, and when that list was made |
 | `last_good` | the last check in which everything went well, the download of a new version included; empty for never |
 | `last_try`, `reason` | the last check: `ok`, `version_failed` (the offered version did not come up here), `not_checked`, or a code below |
 
@@ -86,80 +87,64 @@ collects these files can see that: it compares `version` and `list_issued` with 
 | `publisher` | none | up to 60 characters |
 | `update_url` | none | the `https` address of `updates.list`; the package lies beside it. On the ordinary internet, at a name of its own: a name of `hosts` or a private network's address is refused, because the updater does not go through the node and a paused PC has lost the private way to the ERP |
 | `update_channel` | `stable` | small letters, digits, `-`, up to 20; `trial...` belongs to trial builds and is refused |
-| `update_key` | none | the public half of the signing key, base64 |
-| `update_key_spare` | none | a second one, whose private half is kept apart for the day the first is lost |
+| `trusted_phones` | none | the phones whose approval counts, as the ERP gives them (`first_phones`, later `config` of `overview`); 1 to 20 P-256 keys |
 
-When signing: `--expires-days` 60 (1 to 365), after which PCs refuse the list until it is signed again;
-`--too-old-after` none (a day); `--serial` the clock's seconds (never lower than the last).
-`--last` the list that is published now (without it, the one in `--out`), or `--first` when there is none yet: signing does not
-go on without one of them. `--paused-below` stays as in that list. `--last-key` (`build.ps1 -LastKey`) names the old public
-key when the package's settings no longer name the key that the last list is signed with. It counts for reading that list only.
+## Who approves an update: a phone, and no key of ours
+
+There is no signing key on a server, on GitHub or on a computer. The phone app signs every settings change with the key in
+the phone's secure chip, after the fingerprint. An update is approved in the same way, and the PC checks that signature by
+itself (`internal/wcu/approval.go`):
+
+1. The published file is `wc-update-v2`, then one line with the approval and the chain of phones, then the exact list.
+2. The phone signed a text. The PC makes the same text out of the list and compares: product, version, the package's short
+   code, the channel, any pause, any last day, and the SHA-256 of the whole list. So nothing in the list can differ from what
+   the phone was given to show. It also compares the call, the page, that it was started on a computer, and the request.
+3. The signature must come from a phone the PC trusts: those in `config.json`, or of a later list of phones. Each later list
+   is approved on a phone of the list before it and names that one; the PC goes along this chain, keeps the newest list
+   (`phones.json`) and never goes back. A removed phone counts no more, also for an update that waits already.
+4. An approval counts for 60 days. A date more than a day ahead, a clock difference above a day and a serial from the future
+   are refused. DER signatures and the 64-byte form are both read; a name twice, bytes behind the end or another spelling
+   of the list are refused.
+
+The **short code** (`7F3K-92QM-4T6P-XW2H`) is the first 80 bits of the package's SHA-256. The build prints it, the phone shows it:
+**the person compares the two, with the build's page opened on GitHub itself.** That comparison is what protects the PCs when the ERP
+is in wrong hands, see [the ERP module](../../../erpnext_drive_integrations/desktop_updates/README.md).
+
+A setup file has no approval in it: the person who starts it decides for that PC, and Windows shows it as any other
+program. Every later update of that PC needs the phone.
 
 ## Making a release
 
-1. Once: `pack keygen --out <folder outside every checkout>`. The private key stays with the operator, as the thin
-   clients' signing key does; the line it prints goes into the settings. Make the spare one the same way, and keep it apart.
-2. `build.ps1 -App <the app's package> -Config <config.json> -Version 1.2.3 -Out <folder> -Key <key file>`
-   and `-Last <our own copy of the published updates.list>`, or `-First` for the very first release
-   (`-Logo` and `-Icons` for a client's own). It refuses a key that does not fit the settings.
+1. Once: the owner makes the first list of phones in the ERP; it goes into the private `config.json` as `trusted_phones`.
+2. `build.ps1 -App <the app's package> -Config <config.json> -Version 1.2.3 -Out <folder>` (`-Logo` and `-Icons` for a
+   client's own), best on GitHub: `.github/workflows/desktop-client-release.yml`, called from the private repository.
    It builds the node with the command in [the node's README](../node/README.md), and refuses a `wc-node.exe` with other
    build tags or with a console window. It also refuses an `approval_url` that is not a full `https` address (with its
    path) on the Desk's own origin, and `hosts` without the Desk's name and port, and a
    `sign_in_site` that is missing, not `https://name`, or not in `hosts`. `chat_site` (one of `sites`) and `call_server`
    (`100.x.y.z:port`, from 100.64.0.0/10) come together, or not at all for a release without calls.
    It writes `name`, `publisher` and the version into the file properties of our own four programs, and reads them again.
-   **It refuses a browser engine older than `chromium_min` in `../app/cef.lock.json`**, and so does signing. What counts is
+   **It refuses a browser engine older than `chromium_min` in `../app/cef.lock.json`**. What counts is
    the version inside `libcef.dll`. Raise `chromium_min` whenever Chrome fixes a critical or an exploited flaw.
-3. Publish `wc-1.2.3.zip` first and `updates.list` last. `setup-1.2.3.exe` is for new PCs.
-4. Before 60 days are over, sign again: `pack sign --package wc-1.2.3.zip --key <key file> --engine
-   ../app/cef.lock.json --last <the published updates.list> --out <folder>`. If the engine has become too old
-   since, this is refused: make a new release.
+   It writes `wc-1.2.3.zip`, `setup-1.2.3.exe` (for new PCs) and `release-1.2.3.json`, and prints the code.
+3. Put the package beside `updates.list`, in the folder of `update_url`.
+4. Give `release-1.2.3.json` to the ERP and approve it on the phone. The ERP then offers the new `updates.list`
+   (`desktop_updates.api.published`); the update server copies it, after the package.
+5. Before 60 days are over, approve the same version again. The code stays the same.
 
-**A pause**, for example when the browser engine that is out turns out to have a critical flaw:
-`pack pause --list <the published updates.list> --config <config.json> --key <key file> --out <folder>`, then publish only the
-new `updates.list`. It is the same list, version and package, signed again as paused, so it needs no package and works with an
-engine older than `chromium_min`. Use our own copy of the list: the tool prints its version and date. PCs read it at their
-next check, within 4 hours. It counts for 60 days (`--expires-days`); a PC that has read it stays paused after that, but for PCs
-that come later it must be made again before. `--trial` with `updates-trial.list` pauses the trial builds.
+**A pause**, for example when the browser engine that is out turns out to have a critical flaw, is one more approval of the
+version that is out, with `paused`. It needs no package and no build. PCs read it at their next check, within 4 hours. A PC that
+has read it stays paused, also after 60 days; for PCs that come later it must be approved again before. A newer version ends it,
+and the ERP then carries that version in `paused_below` through every later list; `false_alarm` ends it for the same version.
 
-**To end a pause**, sign a newer version with the paused list as `--last`. The tool writes that version into `paused_below`, and
-carries it into every later list by itself; it prints it at each signing. Give it the list that is really out: with an older
-copy the tool cannot know of the pause. Only these change it:
-
-| Option of `pack sign` | What it does |
-|:--|:--|
-| `--false-alarm` | signs the paused version again as good. PCs with it go on at their next check |
-| `--paused` | a version that stays paused itself |
-| `--paused-below 1.2.3` | another lowest good version, for example when a flaw is found late. Never above the version that is signed |
-| `--paused-below none` | no lowest good version any more. Lowering is said loudly |
-
-`-TooOldAfter` is not needed for a pause. It is for versions that are not dangerous but must go by a certain day, for example
+`too_old_after` is not needed for a pause. It is for versions that are not dangerous but must go by a certain day, for example
 before the server changes: the PC knows the day beforehand, and it also counts when the PC cannot reach the update server then.
 
-**A change of keys**, planned or because one is lost: PCs take only the keys in the settings they have, so the release that
-brings the new settings is signed with a key that is in both, the old settings and the new ones. The tool cannot check this:
-it knows the new settings only. To replace both keys, make two releases. When the published list is signed with the key that
-goes, give that key's public half as `--last-key`. Never use `--first` for this: it forgets a pause and the lowest good version.
-
-With `--last-key` the tool prints the last list beside the new one: version, date, serial, `paused`, `paused_below`. When our own
-copy lies in `--out` and `--last` is not the same file, byte for byte, it says so and stops; `--last-differs` goes on: stop and ask before using it. Without
-a copy there it cannot compare, and says that.
-
-**When a key may be stolen**, `--last` is our own copy only, never a file from the server: the thief can sign a list without the
-pause or the lowest good version, and the tool would carry that on. Until a PC runs the version with the new settings, it
-takes everything the stolen key signs. Alone that reaches no PC. Together with the place of `update_url` (its server, or its name and
-certificate) the thief can:
-- install any program and run it with the rights of the person at the PC. Such a PC is not repaired by our next release;
-- end a pause, or make one;
-- sign so high a serial that the PC refuses all our later lists.
-
-So lock that place first. A new release helps only the PCs that get it before the thief's list. One that took a foreign list
-is treated as broken into: take it off the network and set Windows up again. Nothing collects this from the PCs, and on such a PC
-the version and the log may be false too.
-
-**A trial build**, for our own test PCs only: `build.ps1 ... -Trial` (`pack build --trial`, `pack sign --trial`) takes any
+**A trial build**, for our own test PCs only: `build.ps1 ... -Trial -TrialPhones <phones-trial.json>` takes any
 engine and says so loudly. Its channel is `trial`, whatever the settings say, and its files are `wc-trial-1.2.3.zip`,
-`setup-trial-1.2.3.exe` and `updates-trial.list`, which may lie beside the release's. A PC refuses the other channel's list,
+`setup-trial-1.2.3.exe`, `release-trial-1.2.3.json` and `updates-trial.list`, which may lie beside the release's. The ERP refuses it. It is
+approved with a throw-away key instead: `testphone new` makes one outside every checkout, `testphone approve` writes the list.
+That key counts for the trial channel only; delete it after the test. A PC refuses the other channel's list,
 a package of the other channel in its own list, and the other channel's setup file. To change a PC from one to the other,
 remove the program first. (This is not the trial of a new version above.)
 
@@ -182,15 +167,18 @@ downloaded setup file says "unknown publisher" whatever is set here: only a Wind
 
 ## Codes (log only, never on a screen)
 
-- **List:** `list_missing`, `list_too_large`, `list_damaged`, `list_signature`, `list_invalid`, `list_product`,
+- **List:** `list_missing`, `list_too_large`, `list_damaged`, `list_invalid`, `list_product`,
   `list_channel`, `list_serial` (older than one already seen), `list_expired`, `list_not_yet` (or the PC's clock is wrong)
+- **Approval:** `approval_unknown` (no phone that counts signed it), `approval_other` (signed for another list, call or
+  request), `approval_damaged`, `approval_clock` (the phone's clock is more than a day wrong), `chain_broken` (the lists of
+  phones do not follow from the one this PC knows)
 - **Download:** `not_https`, `redirect` (to another host), `network`, `package_missing`, `package_size`,
   `package_checksum`, `disk`, `disk_full`
 - **Package:** `package_damaged`, `package_unsafe`, `package_incomplete`, `package_product`,
   `package_channel`, `other_channel` (a trial's setup file over a release, or the reverse)
-- **Settings:** `config_missing`, `config_damaged`, `config_invalid`, `config_key`
+- **Settings:** `config_missing`, `config_damaged`, `config_invalid`, `config_phones`
 - **Switching:** `nothing_ready`, `version_incomplete`, `version_damaged`, `version_unsigned` (the folder is
-  not from the package in the signed list, or that list is gone), `older`, `still_running`, `start`, `register`,
+  not from the package in the approved list, or that list is gone), `older`, `still_running`, `start`, `register`,
   `busy`, `not_installed`, `windows_too_old` (Windows 11 23H2 is needed), `unexpected`
 
 ## Tests

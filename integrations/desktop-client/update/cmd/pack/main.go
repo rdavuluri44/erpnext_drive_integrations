@@ -1,30 +1,23 @@
-// Puts a release of the Windows client together (P198). Runs on Windows, on the operator's computer or on a build machine:
+// Puts a release of the Windows client together (P198). Runs on Windows, best on GitHub's build machine:
 //
-//	pack keygen --out DIR                 a new signing key, outside every repository; prints the public half
 //	pack build  --app DIR --pages DIR --node FILE --node-tags TAGS --update FILE --config FILE --version 1.2.3 --out DIR
-//	            --engine app\cef.lock.json [--logo FILE] [--icons DIR]   -> DIR\wc-1.2.3.zip
-//	pack sign   --package ZIP --key FILE --out DIR --engine app\cef.lock.json [--expires-days 60]
-//	            --last updates.list [--last-key OLD-PUBLIC-KEY [--last-differs]] | --first   [--paused-below 1.2.3] [--paused | --false-alarm]
-//	            [--too-old-after 2027-01-31] [--serial N]   -> DIR\updates.list and DIR\setup-1.2.3.exe
-//	pack pause  --list updates.list --config FILE --key FILE --out DIR [--expires-days 60]
-//	                                      -> DIR\updates.list: the same version, and the program is paused
+//	            --engine app\cef.lock.json [--logo FILE] [--icons DIR]
+//	            -> DIR\wc-1.2.3.zip, DIR\setup-1.2.3.exe and DIR\release-1.2.3.json
 //	pack check  --setup FILE              reads a finished setup file as a PC would, and installs nothing
 //
-// Both refuse a browser engine older than chromium_min in cef.lock.json. "--trial" on both makes a build for our own test
-// PCs instead, with any engine: its channel is "trial" and its files are wc-trial-..., setup-trial-... and updates-trial.list.
+// It has no key and signs nothing: the release file goes to the ERP, and an administrator approves the update there on the
+// phone. "build" prints the code that the phone shows too. A browser engine older than chromium_min in cef.lock.json is
+// refused. "--trial --trial-phones FILE" makes a build for our own test PCs instead, with any engine and phones of its own:
+// its channel is "trial" and its files are wc-trial-..., setup-trial-..., release-trial-... and updates-trial.list.
 //
-// Only "sign" needs the key, so a build machine never has it. Written with AI assistance (Claude).
+// Written with AI assistance (Claude).
 package main
 
 import (
 	"archive/zip"
-	"bytes"
-	"crypto/ed25519"
 	"crypto/sha256"
-	"crypto/x509"
-	"encoding/base64"
 	"encoding/hex"
-	"encoding/pem"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -34,26 +27,20 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
-	"strings"
 	"time"
 
 	"example.com/erp/wc-update/internal/wcu"
 )
 
-const (
-	expiresDays    = 60 // how long a list counts; a list must be signed again before it runs out
-	expiresDaysMax = 365
-)
-
 func main() {
 	if len(os.Args) < 2 {
-		fail(errors.New("keygen, build, sign or check"))
+		fail(errors.New("build or check"))
 	}
 	f := flag.NewFlagSet(os.Args[1], flag.ExitOnError)
-	jobs := map[string]func(*flag.FlagSet, []string) error{"keygen": keygen, "build": build, "sign": sign, "pause": pause, "check": check}
+	jobs := map[string]func(*flag.FlagSet, []string) error{"build": build, "check": check}
 	job, ok := jobs[os.Args[1]]
 	if !ok {
-		fail(errors.New("keygen, build, sign or check"))
+		fail(errors.New("build or check"))
 	}
 	if err := job(f, os.Args[2:]); err != nil {
 		fail(err)
@@ -75,80 +62,6 @@ func need(f *flag.FlagSet, args []string, names ...string) error {
 	return nil
 }
 
-// inRepository: a signing key never lies in a folder that Git looks at.
-func inRepository(path string) bool {
-	path, err := filepath.Abs(path)
-	if err != nil {
-		return true
-	}
-	for {
-		if _, err := os.Stat(filepath.Join(path, ".git")); err == nil {
-			return true
-		}
-		up := filepath.Dir(path)
-		if up == path {
-			return false
-		}
-		path = up
-	}
-}
-
-func keygen(f *flag.FlagSet, args []string) error {
-	out := f.String("out", "", "folder for the key")
-	if err := need(f, args, "out"); err != nil {
-		return err
-	}
-	if inRepository(*out) {
-		return errors.New("the key must not be made inside a Git checkout")
-	}
-	pub, private, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		return err
-	}
-	raw, err := x509.MarshalPKCS8PrivateKey(private)
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(*out, 0o700); err != nil {
-		return err
-	}
-	file, err := os.OpenFile(filepath.Join(*out, "wc-update.pem"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if err != nil {
-		return err
-	}
-	err = pem.Encode(file, &pem.Block{Type: "PRIVATE KEY", Bytes: raw})
-	if err := errors.Join(err, file.Close()); err != nil {
-		return err
-	}
-	fmt.Println(`"update_key":`, `"`+base64.StdEncoding.EncodeToString(pub)+`"`)
-	return nil
-}
-
-// readKey takes a file, or "-" for a password manager that writes the key to our input.
-func readKey(path string) (ed25519.PrivateKey, error) {
-	var data []byte
-	var err error
-	if path == "-" {
-		data, err = io.ReadAll(io.LimitReader(os.Stdin, 1<<16))
-	} else if inRepository(filepath.Dir(path)) {
-		return nil, errors.New("the key lies inside a Git checkout")
-	} else {
-		data, err = os.ReadFile(path)
-	}
-	if err != nil {
-		return nil, errors.New("the key cannot be read")
-	}
-	block, _ := pem.Decode(data)
-	if block == nil {
-		return nil, errors.New("no key in it")
-	}
-	any, err := x509.ParsePKCS8PrivateKey(block.Bytes)
-	if private, ok := any.(ed25519.PrivateKey); err == nil && ok {
-		return private, nil
-	}
-	return nil, errors.New("not an Ed25519 key")
-}
-
 var pageRE = regexp.MustCompile(`\.(html|css|js|svg)$`)
 
 func build(f *flag.FlagSet, args []string) error {
@@ -164,6 +77,7 @@ func build(f *flag.FlagSet, args []string) error {
 	icons := f.String("icons", "", "folder with favicon-16/32/48/192.png for the programs' icon")
 	engine := f.String("engine", "", "app/cef.lock.json: the lowest engine a release may have")
 	trial := f.Bool("trial", false, "for our own test PCs only: any engine, a channel of its own")
+	trialPhones := f.String("trial-phones", "", "with --trial: the phones that approve trial builds")
 	if err := need(f, args, "engine", "app", "pages", "node", "node-tags", "update", "config", "version", "out"); err != nil {
 		return err
 	}
@@ -178,7 +92,7 @@ func build(f *flag.FlagSet, args []string) error {
 	if err != nil {
 		return err // a code, never a value
 	}
-	if settings, err = forChannel(settings, c, *trial); err != nil {
+	if settings, err = forChannel(settings, c, *trial, *trialPhones); err != nil {
 		return err
 	}
 	if c, err = wcu.ParseConfig(settings); err != nil {
@@ -191,7 +105,7 @@ func build(f *flag.FlagSet, args []string) error {
 	if err != nil {
 		return errors.New("libcef.dll is missing")
 	}
-	err = checkEngine(lib, *engine, *trial)
+	chromium, err := checkEngine(lib, *engine, *trial)
 	lib.Close()
 	if err != nil {
 		return err
@@ -293,8 +207,43 @@ func build(f *flag.FlagSet, args []string) error {
 	if err != nil {
 		return err
 	}
+	if err := makeSetup(filepath.Join(*out, "setup-"+kind(*trial)+*version+".exe"), files["update.exe"], path, c, *version, p); err != nil {
+		return err
+	}
+	r := wcu.Release{V: 1, Product: c.Product, Channel: c.Channel, Version: *version, Engine: chromium, Phones: c.Phones.Sum(), Package: p}
+	data, _ := json.MarshalIndent(r, "", "  ")
+	if err := os.WriteFile(filepath.Join(*out, "release-"+kind(*trial)+*version+".json"), data, 0o600); err != nil {
+		return err
+	}
 	fmt.Printf("%s: %d files, %.1f MB, unpacked %.1f MB\n", p.Name, len(names), float64(p.Size)/1e6, float64(total)/1e6)
+	for _, code := range c.Phones.Codes() {
+		fmt.Println("a phone that counts at first:", code)
+	}
+	fmt.Println("Code", wcu.ShortCode(p.SHA256))
 	return nil
+}
+
+// makeSetup writes the one setup file: the program, the package and a list that nobody approved. Whoever starts the file
+// decides for that PC; every later update needs the phone.
+func makeSetup(path, program, pack string, c wcu.Config, version string, p wcu.Package) error {
+	now := time.Now().UTC().Truncate(time.Second)
+	list := wcu.List{V: 2, Product: c.Product, Channel: c.Channel, Serial: now.Unix(), Version: version, Issued: now,
+		Expires: now.AddDate(0, 0, 60), Package: p}.Written()
+	file, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	err = copyInto(file, program)
+	if err == nil {
+		err = copyInto(file, pack)
+	}
+	if err == nil {
+		_, err = file.Write(append(list, wcu.Tail(int(p.Size), len(list))...))
+	}
+	if err := errors.Join(err, file.Close()); err != nil {
+		return err
+	}
+	return checkSetup(path)
 }
 
 func copyInto(w io.Writer, path string) error {
@@ -320,143 +269,6 @@ func describe(path string) (wcu.Package, uint64, error) {
 	}
 	_, total, err := wcu.CheckZip(file, size)
 	return wcu.Package{Name: filepath.Base(path), Size: size, SHA256: hex.EncodeToString(h.Sum(nil))}, total, err
-}
-
-func fromZip(path, name string) ([]byte, error) {
-	z, err := zip.OpenReader(path)
-	if err != nil {
-		return nil, err
-	}
-	defer z.Close()
-	file, err := z.Open(name)
-	if err != nil {
-		return nil, err
-	}
-	defer file.Close()
-	return io.ReadAll(file)
-}
-
-func sign(f *flag.FlagSet, args []string) error {
-	pack := f.String("package", "", "the package made by build")
-	keyFile := f.String("key", "", "the signing key's file, or - to read it from the input")
-	out := f.String("out", "", "folder for the result")
-	days := f.Int("expires-days", expiresDays, "how long the list counts, 1 to 365")
-	tooOld := f.String("too-old-after", "", "after this day (like 2027-01-31) versions older than this one stop")
-	serial := f.Int64("serial", 0, "default: the seconds of the clock, so a later list always counts more")
-	engine := f.String("engine", "", "app/cef.lock.json: the lowest engine a release may have")
-	trial := f.Bool("trial", false, "sign a trial build")
-	paused := f.Bool("paused", false, "the program stays paused with this version too")
-	lastFile := f.String("last", "", "the list that is published now, best our own copy; without it the one in --out")
-	lastKey := f.String("last-key", "", "the public key that --last is signed with, when the package's settings no longer name it")
-	lastDiffers := f.Bool("last-differs", false, "with --last-key: go on although --last is not the list that lies in --out")
-	first := f.Bool("first", false, "there is no published list yet")
-	below := f.String("paused-below", "", "versions older than this one are paused; \"none\" for no such version. Without it the last list's stays")
-	falseAlarm := f.Bool("false-alarm", false, "end the pause of the version that is out: it was good after all")
-	if err := need(f, args, "package", "key", "out", "engine"); err != nil {
-		return err
-	}
-	if *days < 1 || *days > expiresDaysMax {
-		return errors.New("--expires-days: 1 to 365")
-	}
-	if _, err := time.Parse(time.DateOnly, *tooOld); *tooOld != "" && err != nil {
-		return errors.New("--too-old-after: a day like 2027-01-31")
-	}
-	version, ok := strings.CutPrefix(strings.TrimSuffix(filepath.Base(*pack), ".zip"), "wc-")
-	version, named := strings.CutPrefix(version, kind(true))
-	if !ok || !wcu.GoodVersion(version) {
-		return errors.New("not a package of build")
-	}
-	settings, err := fromZip(*pack, "config.json")
-	if err != nil {
-		return err
-	}
-	c, err := wcu.ParseConfig(settings)
-	if err != nil {
-		return err
-	}
-	if is := c.Channel == wcu.TrialChannel; is != *trial || is != named {
-		return errors.New("a trial build is signed with --trial, and only a trial build")
-	}
-	if err := checkNetwork(settings); err != nil {
-		return err
-	}
-	if err := engineInZip(*pack, *engine, *trial); err != nil {
-		return err
-	}
-	private, err := readKey(*keyFile)
-	if err != nil {
-		return err
-	}
-	p, _, err := describe(*pack)
-	if err != nil {
-		return err
-	}
-	now := time.Now().UTC().Truncate(time.Second)
-	last, err := lastList(*lastFile, filepath.Join(*out, listName(*trial)), *first, *lastKey, c)
-	if err != nil {
-		return err
-	}
-	lowest, err := lowestGood(last, version, *below, *paused, *falseAlarm)
-	if err != nil {
-		return err
-	}
-	if *serial == 0 {
-		*serial = max(now.Unix(), last.Serial+1)
-	}
-	if *serial <= last.Serial {
-		return errors.New("--serial: not higher than the last list's")
-	}
-	l := wcu.List{V: 1, Product: c.Product, Channel: c.Channel, Serial: *serial, Version: version, Issued: now,
-		Expires: now.AddDate(0, 0, *days), TooOldAfter: *tooOld, Paused: *paused, PausedBelow: lowest, Package: p}
-	if *lastKey != "" {
-		if err := compareLast(*lastFile, filepath.Join(*out, listName(*trial)), *lastKey, c, last, l, *lastDiffers); err != nil {
-			return err
-		}
-	}
-	list, err := wcu.SignList(l, private)
-	if err != nil {
-		return err
-	}
-	if _, err := wcu.ReadList(list, c, now); err != nil {
-		return fmt.Errorf("the PCs would refuse this list (is this the key in the package's settings?): %w", err)
-	}
-	if err := os.MkdirAll(*out, 0o700); err != nil {
-		return err
-	}
-	program, err := fromZip(*pack, "update.exe")
-	if err != nil {
-		return err
-	}
-	setup := filepath.Join(*out, "setup-"+kind(*trial)+version+".exe")
-	file, err := os.Create(setup)
-	if err != nil {
-		return err
-	}
-	_, err = file.Write(program)
-	if err == nil {
-		err = copyInto(file, *pack)
-	}
-	if err == nil {
-		_, err = file.Write(append(bytes.Clone(list), wcu.Tail(int(p.Size), len(list))...))
-	}
-	if err := errors.Join(err, file.Close()); err != nil {
-		return err
-	}
-	if err := checkSetup(setup); err != nil {
-		return err
-	}
-	// Last, and as one step: a published folder never holds a list whose package is not there yet.
-	name := listName(*trial)
-	if err := writeList(*out, name, list); err != nil {
-		return err
-	}
-	fmt.Printf("version %s, serial %d, counts until %s\n", version, l.Serial, l.Expires.Format(time.DateOnly))
-	if last.Version != "" {
-		fmt.Printf("the list before it, as given: version %s of %s; check that this is the one that is out\n", last.Version, last.Issued.Format(time.DateOnly))
-	}
-	fmt.Println(pauseText(l, last))
-	fmt.Printf("publish the package first, %s last, in the folder of update_url\n", name)
-	return nil
 }
 
 func check(f *flag.FlagSet, args []string) error {

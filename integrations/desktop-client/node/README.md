@@ -71,6 +71,11 @@ without a key works for its period and is then approved once more.
 **What this proves:** the request came through a program of this Windows user on this PC that can open `node.sealed` or
 holds the helper's token. It does not prove that the program is an unaltered WC.
 
+### Updates
+
+`GET /updates/status` tells the Desk what the updater wrote in `update-status.json`: `{"machine_key", "version", "last_good", "reason"}`. The Desk
+passes it to the ERP, which alerts the administrators of a PC that gets no updates (`desktop_updates/pcs.py`). It is only what the PC says of itself.
+
 ## LocalSend
 
 The thin client's rules and calls (`docs/guides/thin-client-localsend.md`), written again in Go. Different here:

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"archive/zip"
 	"bytes"
 	"encoding/json"
 	"errors"
@@ -61,16 +60,17 @@ func engineVersion(r io.Reader) (string, error) {
 	return oldest, nil
 }
 
-func checkEngine(lib io.Reader, lock string, trial bool) error {
+// checkEngine gives the engine's version, and refuses a release with one that is too old.
+func checkEngine(lib io.Reader, lock string, trial bool) (string, error) {
 	data, err := os.ReadFile(lock)
 	if err != nil {
-		return errors.New("--engine: app/cef.lock.json cannot be read")
+		return "", errors.New("--engine: app/cef.lock.json cannot be read")
 	}
 	var l struct {
 		Min string `json:"chromium_min"`
 	}
 	if json.Unmarshal(data, &l) != nil || !chromiumRE.MatchString(l.Min) {
-		return errors.New("--engine: no chromium_min in it")
+		return "", errors.New("--engine: no chromium_min in it")
 	}
 	have, err := engineVersion(lib)
 	if trial {
@@ -80,29 +80,15 @@ func checkEngine(lib io.Reader, lock string, trial bool) error {
 		fmt.Fprintf(os.Stderr, "\n"+strings.Repeat("*", 78)+"\n"+
 			"***  TRIAL BUILD, NOT A RELEASE. For our own test PCs only: give it to nobody else.\n"+
 			"***  Browser engine: Chromium %s. A release needs %s or newer.\n"+strings.Repeat("*", 78)+"\n\n", have, l.Min)
-		return nil
+		return have, nil
 	}
 	if err != nil {
-		return err
+		return "", err
 	}
 	if wcu.Compare(have, l.Min) < 0 {
-		return fmt.Errorf("REFUSED: the browser engine is Chromium %s, and a release needs %s or newer (chromium_min in cef.lock.json)", have, l.Min)
+		return "", fmt.Errorf("REFUSED: the browser engine is Chromium %s, and a release needs %s or newer (chromium_min in cef.lock.json)", have, l.Min)
 	}
-	return nil
-}
-
-func engineInZip(pack, lock string, trial bool) error {
-	z, err := zip.OpenReader(pack)
-	if err != nil {
-		return err
-	}
-	defer z.Close()
-	lib, err := z.Open("libcef.dll")
-	if err != nil {
-		return errors.New("libcef.dll is missing")
-	}
-	defer lib.Close()
-	return checkEngine(lib, lock, trial)
+	return have, nil
 }
 
 func kind(trial bool) string {
@@ -120,20 +106,28 @@ func listName(trial bool) string {
 }
 
 // forChannel keeps a release out of the trial channel, and gives a trial build that channel and a list of its own beside
-// the release's, so neither can be published over the other.
-func forChannel(settings []byte, c wcu.Config, trial bool) ([]byte, error) {
+// the release's, so neither can be published over the other. Its phones are its own too: a trial is approved with a
+// throw-away key, which must never count for a release.
+func forChannel(settings []byte, c wcu.Config, trial bool, phones string) ([]byte, error) {
 	if !trial {
+		if phones != "" {
+			return nil, errors.New("--trial-phones belongs to --trial")
+		}
 		if strings.HasPrefix(c.Channel, wcu.TrialChannel) {
 			return nil, errors.New(`config.json: the channel "trial" belongs to trial builds (--trial)`)
 		}
 		return settings, nil
+	}
+	own, err := os.ReadFile(phones)
+	if err != nil || !json.Valid(own) {
+		return nil, errors.New("--trial-phones: the phones that approve trial builds are needed (testphone new)")
 	}
 	all := map[string]json.RawMessage{}
 	if err := json.Unmarshal(bytes.TrimPrefix(settings, []byte("\ufeff")), &all); err != nil {
 		return nil, wcu.Error("config_damaged")
 	}
 	for name := range all { // the PC reads names without looking at capitals: no second one may stay
-		if strings.EqualFold(name, "update_channel") || strings.EqualFold(name, "update_url") {
+		if strings.EqualFold(name, "update_channel") || strings.EqualFold(name, "update_url") || strings.EqualFold(name, "trusted_phones") {
 			delete(all, name)
 		}
 	}
@@ -144,5 +138,6 @@ func forChannel(settings []byte, c wcu.Config, trial bool) ([]byte, error) {
 	u.Path, u.RawPath = path.Join(path.Dir("/"+strings.TrimPrefix(u.Path, "/")), listName(true)), ""
 	all["update_channel"], _ = json.Marshal(wcu.TrialChannel)
 	all["update_url"], _ = json.Marshal(u.String())
+	all["trusted_phones"] = own
 	return json.MarshalIndent(all, "", "  ")
 }

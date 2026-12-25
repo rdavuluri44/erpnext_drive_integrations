@@ -71,6 +71,7 @@ func (st state) pausedFor(v string) bool {
 
 type ready struct {
 	Version string `json:"version"`
+	Setup   bool   `json:"setup,omitempty"` // from a setup file, so its list has no approval
 }
 
 type tooOld struct {
@@ -95,6 +96,7 @@ const (
 	statusIn   = "update-status.json"
 	tooOldIn   = "too-old.json"
 	pausedIn   = "paused.json"
+	phonesIn   = "phones.json"
 	downloadIn = "download"
 	partMark   = ".part-"
 	trashMark  = ".old-"

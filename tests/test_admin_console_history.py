@@ -401,6 +401,7 @@ class Gaps(unittest.TestCase):
         'KYC Amendment Change', 'Response Request', 'Response Request Event', 'Response Request Key',
         'Vendor Onboarding Document', 'Vendor Onboarding Person', 'App Crash Report', 'Team Task', 'Team Task Scope Item',
         'Team Task Step',
+        'Desktop Release', 'Desktop Update List',  # P198: each approved list is itself the record
         'Thin Client Key',  # written by its proof or its approval
         'Thin Client Released Start'}  # the last: registered by the release itself
 

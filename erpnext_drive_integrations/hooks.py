@@ -65,6 +65,8 @@ scheduler_events.setdefault("daily", []).append("erpnext_drive_integrations.phon
 # P331: reports from phones are deleted after 14 days (and their screens while the owner has them off), even while the
 # phone_app feature is switched off. Uploads and reader calls do the same themselves.
 scheduler_events["daily"].append("erpnext_drive_integrations.phone_app.test_reports.clean_up")
+# P198: which Windows PCs get no updates, whatever features are switched off.
+scheduler_events["daily"].append("erpnext_drive_integrations.desktop_updates.pcs.daily")
 # P331: only an owner gives or takes the report reader role or changes its keys, whatever features are switched off.
 doc_events.setdefault("User", {}).setdefault("validate", []).append(
     "erpnext_drive_integrations.phone_app.test_reports.guard_reader_account")

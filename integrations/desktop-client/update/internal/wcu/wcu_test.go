@@ -4,10 +4,8 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"crypto/tls"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -50,7 +48,7 @@ func TestVersionsByNumber(t *testing.T) {
 }
 
 func (w *world) config(t *testing.T, more ...string) (Config, error) {
-	m := map[string]string{}
+	m := map[string]any{}
 	for k, v := range w.conf {
 		m[k] = v
 	}
@@ -71,34 +69,32 @@ func TestOnlyAGoodListIsRead(t *testing.T) {
 	sign := func(change func(*List)) []byte {
 		l := good
 		change(&l)
-		data, _ := SignList(l, w.signer)
-		return data
+		return w.approved(l)
 	}
+	read := func(data []byte) error { return third(ReadList(data, conf, conf.Phones, day)) }
 	plain := sign(func(*List) {})
-	code(t, "a good list", second(ReadList(plain, conf, day)), "ok")
-	otherPub, other, _ := ed25519.GenerateKey(nil)
-	foreign, _ := SignList(good, other)
-	code(t, "another signer", second(ReadList(foreign, conf, day)), "list_signature")
-	spare, _ := w.config(t, "update_key_spare", base64.StdEncoding.EncodeToString(otherPub))
-	code(t, "the spare one", second(ReadList(foreign, spare, day)), "ok")
-	line, body, _ := bytes.Cut(plain, []byte("\n"))
-	bare := base64.StdEncoding.EncodeToString(ed25519.Sign(w.signer, body)) // signed without our first words
-	code(t, "a signature for another purpose", second(ReadList([]byte(listHead+bare+"\n"+string(body)), conf, day)), "list_signature")
-	code(t, "one changed byte", second(ReadList(bytes.Replace(plain, []byte("1.2.0"), []byte("1.3.0"), 1), conf, day)), "list_signature")
-	code(t, "no signature", second(ReadList(body, conf, day)), "list_damaged")
-	code(t, "cut off", second(ReadList(plain[:len(plain)-4], conf, day)), "list_signature")
-	code(t, "only the first line", second(ReadList(line, conf, day)), "list_damaged")
-	code(t, "empty", second(ReadList(nil, conf, day)), "list_damaged")
-	code(t, "too large", second(ReadList(make([]byte, listMax+1), conf, day)), "list_too_large")
+	code(t, "a good list", read(plain), "ok")
+	code(t, "another phone", read(Publish(good, NewPhone().Approve(good, good.Issued), nil)), "approval_unknown")
+	code(t, "one changed byte", read(bytes.Replace(plain, []byte("1.2.0"), []byte("1.3.0"), 1)), "approval_other")
+	code(t, "no approval", read(good.Written()), "list_damaged")
+	code(t, "cut off", read(plain[:len(plain)-4]), "list_damaged")
+	code(t, "bytes behind the end", read(append(bytes.Clone(plain), '\n')), "list_damaged")
+	code(t, "the old form", read(append([]byte("wc-update-v1 AAAA\n"), good.Written()...)), "list_damaged")
+	code(t, "empty", read(nil), "list_damaged")
+	code(t, "too large", read(make([]byte, listMax+1)), "list_too_large")
 	for what, c := range map[string]struct {
 		change func(*List)
 		want   string
 	}{
-		"another product":      {func(l *List) { l.Product = "other" }, "list_product"},
-		"another channel":      {func(l *List) { l.Channel = "test" }, "list_channel"},
-		"past its date":        {func(l *List) { l.Expires = day.Add(-time.Second) }, "list_expired"},
-		"from the future":      {func(l *List) { l.Issued = day.AddDate(0, 0, 2) }, "list_not_yet"},
-		"another form":         {func(l *List) { l.V = 2 }, "list_damaged"},
+		"another product": {func(l *List) { l.Product = "other" }, "list_product"},
+		"another channel": {func(l *List) { l.Channel = "test" }, "list_channel"},
+		"past its date":   {func(l *List) { l.Expires = day.Add(-time.Second) }, "list_expired"},
+		"from the future": {func(l *List) { l.Issued = day.AddDate(0, 0, 2) }, "list_not_yet"},
+		"a longer time than an approval counts": {func(l *List) {
+			l.Issued, l.Expires = day.AddDate(0, 0, -61), day.AddDate(1, 0, 0)
+		}, "list_expired"},
+		"another form":         {func(l *List) { l.V = 1 }, "list_damaged"},
+		"a serial from far":    {func(l *List) { l.Serial = day.AddDate(0, 0, 3).Unix() }, "list_invalid"},
 		"no serial":            {func(l *List) { l.Serial = 0 }, "list_invalid"},
 		"no version":           {func(l *List) { l.Version = "../1.2" }, "list_invalid"},
 		"no checksum":          {func(l *List) { l.Package.SHA256 = "" }, "list_invalid"},
@@ -108,7 +104,7 @@ func TestOnlyAGoodListIsRead(t *testing.T) {
 		"an address as a name": {func(l *List) { l.Package.Name = "https://x/y.zip" }, "list_invalid"},
 		"no real date":         {func(l *List) { l.TooOldAfter = "soon" }, "list_invalid"},
 	} {
-		code(t, what, second(ReadList(sign(c.change), conf, day)), c.want)
+		code(t, what, read(sign(c.change)), c.want)
 	}
 }
 
@@ -122,9 +118,7 @@ func TestSettingsAreChecked(t *testing.T) {
 		"a device name":    {"product", "con", "config_invalid"},
 		"a path as a name": {"name", `a\b`, "config_invalid"},
 		"no name":          {"name", "", "config_invalid"},
-		"no key":           {"update_key", "", "config_key"},
-		"a short key":      {"update_key", "AAAA", "config_key"},
-		"a bad spare key":  {"update_key_spare", "AAAA", "config_key"},
+		"no phones":        {"trusted_phones", "", "config_damaged"},
 	} {
 		code(t, what, second(w.config(t, c[0], c[1])), c[2])
 	}
@@ -392,7 +386,7 @@ func TestDamageIsFound(t *testing.T) {
 	if do(w.store, w.fetch, "setup "+setup) == nil || w.current().Current != "1.1.0" {
 		t.Error("a damaged setup file installed something")
 	}
-	w.conf["product"] = "another"
+	w.conf["product"], w.conf["trusted_phones"] = "another", TrustedPhones("another", "stable", 1, w.phone)
 	w.publish("1.4.0", "good")
 	code(t, "another product inside", do(w.store, w.fetch, "check"), "package_product")
 }
@@ -416,7 +410,7 @@ func TestAFolderIsNotTrustedByItsOwnList(t *testing.T) {
 		planted(sum)
 		code(t, "a planted version", do(w.store, w.fetch, "apply"), "version_unsigned")
 		planted(sum)
-		w.store.writeJSON(readyIn, ready{"1.1.0"})
+		w.store.writeJSON(readyIn, ready{Version: "1.1.0"})
 		w.must("launch")
 		if w.current().Current != "1.0.0" || w.has(readyIn) {
 			t.Fatal("switched to a planted version")
@@ -431,8 +425,7 @@ func TestAFolderIsNotTrustedByItsOwnList(t *testing.T) {
 		"no list":        func() { os.Remove(w.store.path(offerIn)) },
 		"a changed list": func() { os.WriteFile(w.store.path(offerIn), []byte(w.text(offerIn)+" "), 0o600) },
 		"another version's list": func() {
-			other, _ := SignList(w.list("1.0.9", []byte("x")), w.signer)
-			os.WriteFile(w.store.path(offerIn), other, 0o600)
+			os.WriteFile(w.store.path(offerIn), w.approved(w.list("1.0.9", []byte("x"))), 0o600)
 		},
 	} {
 		w.must("check")
@@ -454,7 +447,9 @@ func TestAFolderIsNotTrustedByItsOwnList(t *testing.T) {
 }
 
 func TestATrialNeverMeetsARelease(t *testing.T) {
-	trial := func(w *world) { w.conf["update_channel"] = TrialChannel }
+	trial := func(w *world) {
+		w.conf["update_channel"], w.conf["trusted_phones"] = TrialChannel, TrustedPhones("stand-in", TrialChannel, 1, w.phone)
+	}
 	w := installed(t)
 	pack := func() []byte { return zipOf(t, w.contentsOf("1.1.0", "good")) }
 	trial(w)
@@ -467,10 +462,10 @@ func TestATrialNeverMeetsARelease(t *testing.T) {
 	setup := func(w *world, version string) string {
 		pack := zipOf(t, w.contentsOf(version, "good"))
 		l := w.list(version, pack)
-		if w.conf["update_channel"] != "" {
-			l.Channel = w.conf["update_channel"]
+		if c, ok := w.conf["update_channel"].(string); ok {
+			l.Channel = c
 		}
-		list, _ := SignList(l, w.signer)
+		list := l.Written()
 		path := filepath.Join(w.dir, "setup-"+version)
 		os.WriteFile(path, bytes.Join([][]byte{[]byte("the program"), pack, list, Tail(len(pack), len(list))}, nil), 0o600)
 		return "setup " + path
@@ -486,6 +481,7 @@ func TestATrialNeverMeetsARelease(t *testing.T) {
 	trial(w)
 	w.must(setup(w, "1.0.0"), "launch")
 	delete(w.conf, "update_channel")
+	w.conf["trusted_phones"] = TrustedPhones("stand-in", "stable", 1, w.phone)
 	code(t, "a release's setup file over a trial", do(w.store, w.fetch, setup(w, "1.2.0")), "other_channel")
 	w.must("remove", setup(w, "1.2.0"), "launch")
 	if st := w.status(); st.Version != "1.2.0" || st.Channel != "stable" {
@@ -508,9 +504,9 @@ func TestAPause(t *testing.T) {
 
 	old := w.say("1.0.0", true) // the version that is out: nothing new to install
 	old.Serial, old.Expires = 100, day.Add(-time.Second)
-	late, _ := SignList(old, w.signer)
-	_, other, _ := ed25519.GenerateKey(nil)
-	foreign, _ := SignList(w.say("1.0.0", true), other)
+	late := w.approved(old)
+	strange := func(l List) []byte { return Publish(l, NewPhone().Approve(l, l.Issued), nil) }
+	foreign := strange(w.say("1.0.0", true))
 	paused := w.files["updates.list"]
 	refused := func(on bool, lists map[string][]byte) { // none of these changes anything, in neither direction
 		t.Helper()
@@ -523,7 +519,7 @@ func TestAPause(t *testing.T) {
 		code(t, "blocked", do(w.store, w.fetch, "check"), "list_missing")
 		is("a blocked list", on)
 	}
-	refused(false, map[string][]byte{"list_expired": late, "list_signature": foreign, "list_damaged": []byte("{}")})
+	refused(false, map[string][]byte{"list_expired": late, "approval_unknown": foreign, "list_damaged": []byte("{}")})
 
 	w.files["updates.list"] = paused
 	w.must("check")
@@ -546,12 +542,12 @@ func TestAPause(t *testing.T) {
 	w.must("check")
 	end := w.list("1.0.0", []byte("x"))
 	end.Expires = day.Add(-time.Second)
-	late, _ = SignList(end, w.signer)
-	foreign, _ = SignList(w.list("1.0.0", []byte("x")), other)
+	late = w.approved(end)
+	foreign = strange(w.list("1.0.0", []byte("x")))
 	same := end
 	same.Serial, same.Expires = w.store.state().Serial, day.AddDate(0, 0, 60)
-	twice, _ := SignList(same, w.signer)
-	refused(true, map[string][]byte{"list_serial": free, "list_expired": late, "list_signature": foreign})
+	twice := w.approved(same)
+	refused(true, map[string][]byte{"list_serial": free, "list_expired": late, "approval_unknown": foreign})
 	refused(true, map[string][]byte{"list_serial": twice}) // the same serial cannot say both
 
 	// Past the 60 days the pause stands.
@@ -789,8 +785,7 @@ func TestPausedBelow(t *testing.T) {
 	// The list says it, whoever is newer: nobody is paused at or above it.
 	bad := w.list("1.2.0", []byte("x"))
 	bad.PausedBelow = "all"
-	data, _ := SignList(bad, w.signer)
-	w.files["updates.list"] = data
+	w.files["updates.list"] = w.approved(bad)
 	code(t, "no version", do(w.store, w.fetch, "check"), "list_invalid")
 }
 
@@ -824,7 +819,7 @@ func TestStatusForTheAdministrator(t *testing.T) {
 	}
 	kept("an expired list", at(70, "list_expired"))
 	w.files["updates.list"] = append(w.files["updates.list"], ' ')
-	kept("a changed list", at(2, "list_signature"))
+	kept("a changed list", at(2, "list_damaged"))
 	w.publish("1.1.0", "bad")
 	delete(w.files, "wc-1.1.0.zip")
 	st := at(2, "package_missing") // the list comes and its package never does
