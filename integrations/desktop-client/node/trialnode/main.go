@@ -13,12 +13,13 @@ import (
 	"net"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"time"
 
 	"tailscale.com/derp/derpserver"
 	"tailscale.com/envknob"
 	"tailscale.com/ipn"
-	"tailscale.com/ipn/store/mem"
+	"tailscale.com/ipn/store"
 	"tailscale.com/net/netns"
 	"tailscale.com/tsnet"
 	"tailscale.com/types/key"
@@ -28,7 +29,7 @@ func quiet(string, ...any) {}
 
 type trialNode struct {
 	srv   *tsnet.Server
-	store *mem.Store
+	store ipn.StateStore
 }
 
 type request struct {
@@ -55,9 +56,9 @@ func main() {
 		var r request
 		answer, err := map[string]any(nil), json.Unmarshal(lines.Bytes(), &r)
 		if err == nil && r.Do == "start" {
-			store := new(mem.Store)
 			dir, _ := os.MkdirTemp("", "trialnode")
-			n := &trialNode{store: store, srv: &tsnet.Server{Dir: dir, Store: store, Hostname: r.Name, ControlURL: control, UserLogf: quiet, Logf: quiet}}
+			kept, _ := store.NewFileStore(quiet, filepath.Join(dir, "state"))
+			n := &trialNode{store: kept, srv: &tsnet.Server{Dir: dir, Store: kept, Hostname: r.Name, ControlURL: control, UserLogf: quiet, Logf: quiet}}
 			nodes[r.Name] = n
 			err = n.srv.Start()
 		}
