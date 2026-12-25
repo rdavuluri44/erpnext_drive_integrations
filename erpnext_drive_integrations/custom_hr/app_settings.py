@@ -336,7 +336,7 @@ SETTINGS = (
     Setting('phone_admin_roles', ['Employee', 'Field Supervisor', 'Field Attendance Approver',
                                   'Field Attendance Verifier', 'HR User'], 'roles',
             'Roles the admin may give or take on the key phone', 'one per line; System Manager never: only the owner '
-            'gives it (P398); Administrator, Guest, All and Desk User never', owner_only=True, phone=False),
+            'gives it; Administrator, Guest, All and Desk User never', owner_only=True, phone=False),
     # P355 (owner, 21 December 2026, #225): who may open the face check report on the computer: the admin and the HR
     # Head, and the owner may narrow it to one of them; no other role can be named.
     Setting('face_report_roles', list(FACE_REPORT_ROLES), 'choices', 'Roles that may open the face check report',
