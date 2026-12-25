@@ -34,6 +34,8 @@ once for the camera and the microphone; allow both. To share a screen, use the s
 2. All three lines must say `ok`: `listeners` (the call server listens on the private network only), `node` (this server's
    node carries `tag:erp`, without which no client reaches a call) and `federation` (no other Matrix server is answered).
 3. A line with `WRONG` says what is open or missing. Stop the call server (`call`) until it is corrected, if something is open.
+4. The server's firewall lets UDP `7882` in from the private network's interface (`tailscale0`) only. `check_calls.py` does not see the
+   firewall.
 
 **Calls with people on other Matrix servers (admin, then operator).** The setting "Calls with people on other Matrix
 servers" is on the settings page of the business system. It is **No** by default, and No needs nothing. **Yes opens the

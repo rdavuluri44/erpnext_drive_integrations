@@ -29,8 +29,11 @@ discussion that led to a decision is not repeated here.
 - **Set aside:** the office network as a second way (it would be a second address that a router can change); a firewall rule alone (it
   is outside this repository and nothing would notice when it goes).
 - **Tried** on GitHub's runner with the pinned LiveKit 1.14.0, our configuration and Chrome: sound over UDP to the private address; from
-  another computer no connection to any call port; the relay, media over TCP and other interfaces, put back by hand, are
+  another computer no TCP connection to any call port (UDP was not tried from there); the relay, media over TCP and other interfaces, put back by hand, are
   noticed by both checks. **Not tried:** our own server, its firewall and tag, a real thin client, a second Matrix server.
+- **Limit:** a computer on the server's own office network that sends packets for the private address straight to the server may still
+  reach the media port, because Linux answers for all its addresses on every interface. From the internet that address cannot be
+  reached. The server's firewall closes it: UDP 7882 only from `tailscale0`.
 - **Where:** `integrations/chat/configure.py` (`call_server`, `call_start`, `call_check`, `public_address`), `integrations/chat/check_calls.py`,
   `integrations/chat/call-test/`, `tools/prepare_runtime.py`, `integrations/headscale/policy.hujson`, `custom_hr/app_settings.py`
   (`chat_calls_outside`), register CHAT-11, [the chat guide](guides/chat.md), [the SOP](sop/chat-calls.md).
