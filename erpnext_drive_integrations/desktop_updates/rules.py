@@ -1,4 +1,4 @@
-"""Updates of the Windows client, approved on an administrator's phone (P198): the lists, the text the phone shows, and
+"""Updates of the Windows client and the thin client (`products`), approved on an administrator's phone (P198): the lists, the text the phone shows, and
 the check of the phone's approval. No Frappe here.
 
 The PC trusts nothing the ERP says. It works out the same text from the list by itself, and takes the list only when a
@@ -24,7 +24,6 @@ PHONES_MAX = 20
 SERIAL_AHEAD_S = 86400
 VERSION = re.compile(r'(0|[1-9]\d{0,4})(\.(0|[1-9]\d{0,4})){1,3}', re.ASCII)
 PRODUCT = re.compile(r'[A-Za-z0-9](?:[A-Za-z0-9._-]{0,38}[A-Za-z0-9])')
-PACKAGE = re.compile(r'[a-z0-9][a-z0-9._-]{0,80}\.zip')
 SUM = re.compile(r'[0-9a-f]{64}')
 LETTERS = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
 
@@ -66,15 +65,15 @@ def numbers(version):
 
 # ---------- a build that is ready ----------
 
-def read_release(text):
-    """The release file of `pack build`, strictly read."""
+def read_release(text, product):
+    """The release file of a finished build of this product, strictly read."""
     try:
         data = json.loads(text, object_pairs_hook=_once)
         package = data['package']
         good = (data['v'] == 1 and set(data) == {'v', 'product', 'channel', 'version', 'engine', 'phones', 'package'}
                 and set(package) == {'name', 'size', 'sha256'} and PRODUCT.fullmatch(data['product'])
-                and VERSION.fullmatch(data['version']) and PACKAGE.fullmatch(package['name'])
-                and type(package['size']) is int and 0 < package['size'] <= 2 ** 31 and SUM.fullmatch(package['sha256'])
+                and VERSION.fullmatch(data['version']) and product.package.fullmatch(package['name'])
+                and type(package['size']) is int and 0 < package['size'] <= product.size_max and SUM.fullmatch(package['sha256'])
                 and SUM.fullmatch(data['phones']) and re.fullmatch(r'[0-9.]{1,40}', data['engine']))
     except (ValueError, KeyError, TypeError):
         good = False
@@ -82,6 +81,8 @@ def read_release(text):
         raise RuleError('This is not the release file of a finished build.', 'release_invalid')
     if data['channel'] != CHANNEL:
         raise RuleError('This is a trial build. It is not for the PCs in use.', 'release_trial')
+    if not product.takes_name(data['product']):
+        raise RuleError('This build is for another product.', 'product_invalid')
     return data
 
 

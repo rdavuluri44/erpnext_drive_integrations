@@ -7,9 +7,10 @@
   "in_create": 1,
   "sort_field": "creation",
   "sort_order": "DESC",
-  "description": "P198: a finished build of the Windows client, from its release file. It changes nothing on any PC: that needs the approval on an administrator's phone. Written by desktop_updates/service.py only.",
-  "autoname": "field:version",
+  "description": "P198: a finished build of the Windows client or the thin client, from its release file. It changes nothing on any computer: that needs the approval on an administrator's phone. Written by desktop_updates/service.py only.",
+  "autoname": "format:{product}-{version}",
   "field_order": [
+    "product",
     "version",
     "code",
     "engine",
@@ -18,12 +19,21 @@
   ],
   "fields": [
     {
+      "fieldname": "product",
+      "label": "Product",
+      "fieldtype": "Select",
+      "read_only": 1,
+      "reqd": 1,
+      "options": "windows\nthinclient",
+      "in_list_view": 1,
+      "in_standard_filter": 1
+    },
+    {
       "fieldname": "version",
       "label": "Version",
       "fieldtype": "Data",
       "read_only": 1,
       "reqd": 1,
-      "unique": 1,
       "in_list_view": 1,
       "length": 30
     },

@@ -4,8 +4,10 @@ P364, the real guard and signature check, on the fake site of `test_computer_cha
 These checks fail if a list comes out that no phone that counts approved; if the ERP publishes what the PCs would refuse;
 if a new phone lets itself in; if two approvals follow the same list; or if a pause is lost in the next version."""
 import base64
+import dataclasses
 import datetime
 import json
+import re
 import sys
 import types
 import unittest
@@ -17,7 +19,7 @@ import test_computer_changes as changes  # noqa: E402
 
 gates, fake, api, presence = changes.gates, changes.fake, changes.api, changes.presence
 from erpnext_drive_integrations.custom_hr import app_settings  # noqa: E402
-from erpnext_drive_integrations.desktop_updates import api as updates, pcs, rules, service  # noqa: E402
+from erpnext_drive_integrations.desktop_updates import api as updates, pcs, products, rules, service  # noqa: E402
 
 ADMIN, ADMIN2, PERSON = changes.ADMIN, changes.ADMIN2, changes.PERSON
 RID = 'p198-request-{:08d}'.format
@@ -53,7 +55,7 @@ class Site(changes.Computer):
         def insert(ignore_permissions=False):
             assert doc.flags.field_service is True
             self.number += 1
-            doc.name = values.get('version') or f'LIST-{self.number}'
+            doc.name = f"{values['product']}-{values['version']}" if 'version' in values else f'LIST-{self.number}'
             table[doc.name] = gates.Bag(dict.fromkeys(service.ROW), **{**values, 'name': doc.name, 'creation': gates.NOW[0]})
             return doc
         doc.insert = insert
@@ -96,7 +98,7 @@ class Site(changes.Computer):
     # ---------- the steps ----------
     def begin(self):
         self.owner = True
-        made = self.request(updates.first_phones, 'stand-in')
+        made = self.request(updates.first_phones, 'windows', 'stand-in')
         self.owner = False
         return made['trusted_phones']
 
@@ -115,13 +117,13 @@ class Site(changes.Computer):
             self.back_to(user)
 
     def release(self, version, phones, **more):
-        self.request(updates.add_release, build(version, phones))
+        self.request(updates.add_release, 'windows', build(version, phones))
         self.later(minutes=1)
-        return self.approve(self.request(updates.start_release, version, WHY, **more))
+        return self.approve(self.request(updates.start_release, 'windows', version, WHY, **more))
 
     def out(self):
         """What a PC reads: (list, the phones after the chain), each approval checked as the PC does."""
-        head, line, data = service.published().split(b'\n')
+        head, line, data = service.published('windows').split(b'\n')
         self.assertEqual(head.decode(), rules.HEAD)
         envelope, phones = json.loads(line), self.config['phones']
         for link in envelope['chain']:
@@ -146,7 +148,7 @@ class AnUpdate(Site):
         self.config = self.begin()
 
     def test_the_whole_way(self):
-        self.assertIsNone(service.published())
+        self.assertIsNone(service.published('windows'))
         shown, answer = self.release('1.0.0', self.config)
         code = rules.code(rules.digest(b'1.0.0'))
         self.assertEqual(shown['value'].split('\n')[:4], ['stand-in 1.0.0', f'Code {code}', 'Channel stable', 'Pause: none'])
@@ -161,13 +163,13 @@ class AnUpdate(Site):
         log = [r['subject'] for r in self.records if r['doctype'] == 'Activity Log']
         self.assertTrue(any('approved for the Windows client: stand-in 1.1.0' in line for line in log), log)
         self.assertEqual((self.values[changes.KEY], self.saves), ('3', 0), 'no setting is touched')
-        seen = self.request(updates.overview)
+        seen = self.request(updates.overview, 'windows')
         self.assertEqual((seen['out']['version'], seen['out']['phone_removed'], len(seen['releases'])), ('1.1.0', False, 2))
 
     def test_nothing_without_the_phone(self):
-        self.request(updates.add_release, build('1.0.0', self.config))
-        started = self.request(updates.start_release, '1.0.0', WHY)
-        self.assertIsNone(service.published())
+        self.request(updates.add_release, 'windows', build('1.0.0', self.config))
+        started = self.request(updates.start_release, 'windows', '1.0.0', WHY)
+        self.assertIsNone(service.published('windows'))
         body = dict(page=rules.PAGE, key=rules.RELEASE, value=started['value'], reason=WHY, before='',
                     computer_request=started['change'], request_id=RID(90))
         self.sign(body, RID(90), signer=changes.KEYS[ADMIN])
@@ -176,11 +178,11 @@ class AnUpdate(Site):
         body['request_id'] = RID(91)
         self.sign(body, RID(91), signer=changes.KEYS[ADMIN2])
         self.turned_away('signature_invalid', api.admin_setting_set, **body)
-        self.assertIsNone(service.published())
+        self.assertIsNone(service.published('windows'))
 
     def test_not_what_was_shown(self):
-        self.request(updates.add_release, build('1.0.0', self.config))
-        started = self.request(updates.start_release, '1.0.0', WHY)
+        self.request(updates.add_release, 'windows', build('1.0.0', self.config))
+        started = self.request(updates.start_release, 'windows', '1.0.0', WHY)
         with self.assertRaises(Exception):
             self.approve(started, value=started['value'].replace('1.0.0', '1.0.1'))
         self.assertEqual(fake.local.response.get('code'), 'change_mismatch')
@@ -190,12 +192,12 @@ class AnUpdate(Site):
         with self.assertRaises(Exception):
             self.approve(started)
         self.assertEqual(fake.local.response.get('code'), 'approval_other')
-        self.assertIsNone(service.published())
+        self.assertIsNone(service.published('windows'))
 
     def test_the_first_phones_made_again(self):
         self.later(minutes=1)
         again = self.begin()
-        self.turned_away('release_phones', updates.add_release, build('1.0.0', self.config))
+        self.turned_away('release_phones', updates.add_release, 'windows', build('1.0.0', self.config))
         self.config = again
         self.release('1.0.0', again)
         self.assertEqual(self.out()[0]['version'], '1.0.0')
@@ -204,33 +206,33 @@ class AnUpdate(Site):
         for text, code in (('x', 'release_invalid'), (build('1.0.0', self.config, channel='trial'), 'release_trial'),
                            (build('1.0.0', self.config, product='other'), 'product_invalid'),
                            (build('1.0.0', dict(self.config, serial=5)), 'release_phones')):
-            self.turned_away(code, updates.add_release, text)
-        self.turned_away('release_unknown', updates.start_release, '1.0.0', WHY)
+            self.turned_away(code, updates.add_release, 'windows', text)
+        self.turned_away('release_unknown', updates.start_release, 'windows', '1.0.0', WHY)
         self.release('1.1.0', self.config)
         other = json.loads(build('1.1.0', self.config))
         other['package']['sha256'] = '0' * 64
-        self.turned_away('release_exists', updates.add_release, json.dumps(other))
-        self.request(updates.add_release, build('1.0.0', self.config))
-        self.turned_away('release_older', updates.start_release, '1.0.0', WHY)
-        self.turned_away('day_invalid', updates.start_release, '1.1.0', WHY, too_old_after='soon')
-        self.turned_away('reason_needed', updates.start_release, '1.1.0', '')
+        self.turned_away('release_exists', updates.add_release, 'windows', json.dumps(other))
+        self.request(updates.add_release, 'windows', build('1.0.0', self.config))
+        self.turned_away('release_older', updates.start_release, 'windows', '1.0.0', WHY)
+        self.turned_away('day_invalid', updates.start_release, 'windows', '1.1.0', WHY, too_old_after='soon')
+        self.turned_away('reason_needed', updates.start_release, 'windows', '1.1.0', '')
         self.turned_away('phones_exist', self.begin)
         self.owner = False
-        self.turned_away('owner_only', updates.first_phones, 'stand-in')
+        self.turned_away('owner_only', updates.first_phones, 'windows', 'stand-in')
         self.computer(PERSON)
-        for call in (updates.overview, lambda: updates.add_release('x'), lambda: updates.start_release('1.1.0', WHY),
-                     lambda: updates.start_phones(WHY)):
+        for call in (lambda: updates.overview('windows'), lambda: updates.add_release('windows', 'x'), lambda: updates.start_release('windows', '1.1.0', WHY),
+                     lambda: updates.start_phones('windows', WHY)):
             self.turned_away('not_allowed', call)
         self.computer(ADMIN2)
-        self.turned_away('phone_not_trusted', updates.start_release, '1.1.0', WHY)
-        self.turned_away('phone_not_trusted', updates.start_phones, WHY, add=ADMIN2)   # nobody lets themselves in
+        self.turned_away('phone_not_trusted', updates.start_release, 'windows', '1.1.0', WHY)
+        self.turned_away('phone_not_trusted', updates.start_phones, 'windows', WHY, add=ADMIN2)   # nobody lets themselves in
 
     def test_a_pause_and_its_end(self):
         self.release('1.0.0', self.config)
         shown, _answer = self.release('1.0.0', self.config, paused=1)
         self.assertIn('Pause: every version', shown['value'].split('\n'))
         self.assertTrue(self.out()[0]['paused'])
-        self.turned_away('pause_invalid', updates.start_release, '1.0.0', WHY)
+        self.turned_away('pause_invalid', updates.start_release, 'windows', '1.0.0', WHY)
         shown, _answer = self.release('1.1.0', self.config)
         self.assertIn('Pause: every version older than 1.1.0', shown['value'].split('\n'))
         self.assertEqual((self.out()[0].get('paused'), self.out()[0]['paused_below']), (None, '1.1.0'))
@@ -242,13 +244,13 @@ class AnUpdate(Site):
         self.assertIn('Code ' + rules.code(rules.digest(b'1.2.0')), shown['value'])
 
     def test_two_at_the_same_moment(self):
-        self.request(updates.start_phones, WHY, add=ADMIN2)
-        started = self.request(updates.start_phones, WHY, add=ADMIN2)
+        self.request(updates.start_phones, 'windows', WHY, add=ADMIN2)
+        started = self.request(updates.start_phones, 'windows', WHY, add=ADMIN2)
         self.approve(started)
-        self.request(updates.add_release, build('1.0.0', self.config))
-        first = self.request(updates.start_release, '1.0.0', WHY)
+        self.request(updates.add_release, 'windows', build('1.0.0', self.config))
+        first = self.request(updates.start_release, 'windows', '1.0.0', WHY)
         self.computer(ADMIN2)
-        second = self.request(updates.start_release, '1.0.0', 'the same, by another')
+        second = self.request(updates.start_release, 'windows', '1.0.0', 'the same, by another')
         self.approve(second, ADMIN2)
         self.back_to(ADMIN)
         with self.assertRaises(Exception):
@@ -257,32 +259,112 @@ class AnUpdate(Site):
 
     def test_phones_come_and_go(self):
         self.release('1.0.0', self.config)
-        self.turned_away('person_invalid', updates.start_phones, WHY, add=PERSON)
-        self.turned_away('nothing_to_change', updates.start_phones, WHY, add=ADMIN)
+        self.turned_away('person_invalid', updates.start_phones, 'windows', WHY, add=PERSON)
+        self.turned_away('nothing_to_change', updates.start_phones, 'windows', WHY, add=ADMIN)
         own, theirs = (rules.phone_code(rules.plain_key(changes.KEYS[who][1])) for who in (ADMIN, ADMIN2))
-        self.turned_away('phones_invalid', updates.start_phones, WHY, remove=own)     # the last one stays
+        self.turned_away('phones_invalid', updates.start_phones, 'windows', WHY, remove=own)     # the last one stays
         self.later(minutes=1)
-        shown, _answer = self.approve(self.request(updates.start_phones, WHY, add=ADMIN2))
+        shown, _answer = self.approve(self.request(updates.start_phones, 'windows', WHY, add=ADMIN2))
         self.assertIn(f'Phone {theirs}', shown['value'].split('\n'))
         self.assertNotIn(f'Phone {theirs}', shown['before'])
         self.assertEqual(len(self.out()[1]), 2)
         self.later(minutes=1)
         self.computer(ADMIN2)
-        self.approve(self.request(updates.start_phones, WHY, remove=own), ADMIN2)
+        self.approve(self.request(updates.start_phones, 'windows', WHY, remove=own), ADMIN2)
         with self.assertRaises(rules.RuleError):     # 1.0.0 was approved on the phone that is gone
             self.out()
-        self.assertTrue(self.request(updates.overview)['out']['phone_removed'])
-        self.approve(self.request(updates.start_release, '1.0.0', WHY), ADMIN2)
+        self.assertTrue(self.request(updates.overview, 'windows')['out']['phone_removed'])
+        self.approve(self.request(updates.start_release, 'windows', '1.0.0', WHY), ADMIN2)
         self.assertEqual(len(self.out()[1]), 1)
         self.computer(ADMIN)
-        self.turned_away('phone_not_trusted', updates.start_release, '1.0.0', WHY)
+        self.turned_away('phone_not_trusted', updates.start_release, 'windows', '1.0.0', WHY)
 
     def test_what_nobody_approved_goes(self):
-        self.request(updates.add_release, build('1.0.0', self.config))
-        self.request(updates.start_release, '1.0.0', WHY)
+        self.request(updates.add_release, 'windows', build('1.0.0', self.config))
+        self.request(updates.start_release, 'windows', '1.0.0', WHY)
         self.later(hours=25)
         service.purge()
         self.assertEqual([r.state for r in self.tables[service.LISTS].values()], ['Approved'])
+
+
+class TwoProducts(Site):
+    """The thin client with stand-in facts: the real ones are still to come."""
+
+    def setUp(self):
+        super().setUp()
+        self.config = self.begin()
+        self.thin = dataclasses.replace(products.THIN_CLIENT, on=True, package=re.compile(r'tc-[0-9.]+\.delta'), size_max=500,
+                                        fields=frozenset(), place='a stand-in')
+
+    def switched_on(self):
+        patch = mock.patch.dict(products.ALL, thinclient=self.thin)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def thin_build(self, version, phones, **more):
+        return build(version, phones, **{'product': 'thinclient', 'package': {
+            'name': f'tc-{version}.delta', 'size': 400, 'sha256': rules.digest(b'thin' + version.encode())}, **more})
+
+    def test_off_until_its_facts_are_here(self):
+        for call in (lambda: updates.first_phones('thinclient'), lambda: updates.add_release('thinclient', 'x'),
+                     lambda: updates.start_release('thinclient', '1.0.0', WHY), lambda: updates.start_phones('thinclient', WHY),
+                     lambda: updates.overview('thinclient')):
+            self.turned_away('product_off', call)
+        for unknown in (None, 'Windows', 'stand-in', ['windows']):
+            self.turned_away('product_unknown', updates.overview, unknown)
+            self.assertIsNone(service.published(unknown))
+        self.assertIsNone(service.published('thinclient'))
+
+    def test_nothing_of_one_serves_the_other(self):
+        self.switched_on()
+        self.release('1.0.0', self.config)
+        windows = service.published('windows')
+        self.turned_away('phones_missing', updates.start_release, 'thinclient', '1.0.0', WHY)
+        self.owner = True
+        self.turned_away('product_invalid', updates.first_phones, 'thinclient', 'stand-in')
+        self.later(minutes=1)
+        phones = self.request(updates.first_phones, 'thinclient')['trusted_phones']
+        self.owner = False
+        self.assertEqual((phones['product'], phones['phones']), ('thinclient', self.config['phones']))
+        self.assertIsNone(service.published('thinclient'))
+        # each product's build under the other's name, and with the other's phones
+        self.turned_away('release_invalid', updates.add_release, 'thinclient', build('1.0.0', self.config))
+        self.turned_away('release_invalid', updates.add_release, 'windows', self.thin_build('1.0.0', phones))
+        self.turned_away('product_invalid', updates.add_release, 'thinclient', self.thin_build('1.0.0', phones, product='stand-in'))
+        self.turned_away('product_invalid', updates.add_release, 'windows', build('1.0.0', phones, product='ThinClient'))
+        self.turned_away('release_phones', updates.add_release, 'thinclient', self.thin_build('1.0.0', self.config))
+        self.turned_away('release_unknown', updates.start_release, 'thinclient', '1.0.0', WHY)
+        # the same version of both: two records, two codes, two approvals
+        self.request(updates.add_release, 'thinclient', self.thin_build('1.0.0', phones))
+        self.assertEqual(len(self.tables[service.RELEASES]), 2)
+        for more in (dict(paused=1), dict(paused_below='1.0.0'), dict(too_old_after='2027-01-31')):
+            self.turned_away('field_not_possible', updates.start_release, 'thinclient', '1.0.0', WHY, **more)
+        shown, _answer = self.approve(self.request(updates.start_release, 'thinclient', '1.0.0', WHY))
+        self.assertEqual((shown['label'], shown['value'].split('\n')[0]), ('Updates of the thin client', 'thinclient 1.0.0'))
+        self.assertEqual(shown['before'], '', 'the Windows client\'s list is not what holds now')
+        self.assertEqual(service.published('windows'), windows)
+        self.assertEqual(json.loads(service.published('thinclient').split(b'\n')[2])['product'], 'thinclient')
+        # a phone added to one does not count for the other
+        self.later(minutes=1)
+        self.approve(self.request(updates.start_phones, 'thinclient', WHY, add=ADMIN2))
+        self.assertEqual([len(self.request(updates.overview, key)['phones']) for key in products.ALL], [1, 2])
+        self.assertEqual(json.loads(service.published('windows').split(b'\n')[1])['chain'], [])
+        self.computer(ADMIN2)
+        self.turned_away('phone_not_trusted', updates.start_release, 'windows', '1.0.0', WHY)
+
+    def test_a_waiting_list_moved_to_the_other_product(self):
+        self.switched_on()
+        self.request(updates.add_release, 'windows', build('1.0.0', self.config))
+        started = self.request(updates.start_release, 'windows', '1.0.0', WHY)
+        self.owner = True
+        self.request(updates.first_phones, 'thinclient')
+        self.owner = False
+        row, = self.rows(service.LISTS, {'state': 'Waiting'})
+        self.tables[service.LISTS][row.name]['product'] = 'thinclient'
+        with self.assertRaises(Exception):
+            self.approve(started)
+        self.assertEqual(fake.local.response.get('code'), 'stale_decision')
+        self.assertIsNone(service.published('thinclient'))
 
 
 class ThePCs(Site):

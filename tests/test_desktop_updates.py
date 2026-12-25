@@ -13,7 +13,7 @@ from cryptography.hazmat.primitives.asymmetric import ec, utils
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from erpnext_drive_integrations.desktop_updates import rules  # noqa: E402
+from erpnext_drive_integrations.desktop_updates import products, rules  # noqa: E402
 
 VECTORS = ROOT / 'integrations/desktop-client/update/internal/wcu/testdata/approvals.json'
 NOW = datetime.datetime(2027, 1, 10, 12, 0, 0, tzinfo=datetime.timezone.utc)
@@ -92,15 +92,15 @@ class Lists(unittest.TestCase):
 
     def test_a_release_file(self):
         good = json.dumps(BUILD)
-        self.assertEqual(rules.read_release(good), BUILD)
+        self.assertEqual(rules.read_release(good, products.WINDOWS), BUILD)
         bad = 'release_invalid'
         for change, code in (({'channel': 'trial'}, 'release_trial'), ({'version': '1.2'}, None), ({'version': 'x'}, bad),
                              ({'v': 2}, bad), ({'more': 1}, bad), ({'phones': ''}, bad), ({'version': '1.\u0663'}, bad),
                              ({'package': []}, bad), ({'package': dict(BUILD['package'], size=True)}, bad),
                              ({'package': dict(BUILD['package'], name='../wc.zip')}, bad)):
-            self.assertEqual(refused(rules.read_release, json.dumps(dict(BUILD, **change))), code, change)
+            self.assertEqual(refused(rules.read_release, json.dumps(dict(BUILD, **change)), products.WINDOWS), code, change)
         for text in ('', '[]', 'null', good + 'x', '{"v":1,' + good[1:]):
-            self.assertEqual(refused(rules.read_release, text), bad, text[:9])
+            self.assertEqual(refused(rules.read_release, text, products.WINDOWS), bad, text[:9])
 
     def test_the_pause_lives_on(self):
         def last(version, below=None, paused=False):
@@ -138,6 +138,24 @@ class Lists(unittest.TestCase):
         self.assertEqual(refused(rules.phones_list, 'stand-in', 1, []), 'phones_invalid')
         self.assertEqual(refused(rules.phones_list, 'stand-in', 1, ['AAAA']), 'phones_invalid')
         self.assertEqual(refused(rules.phones_list, 'a b', 1, [one.spki]), 'product_invalid')
+
+
+class Products(unittest.TestCase):
+    def test_a_product_that_is_on_has_every_fact(self):
+        for key, product in products.ALL.items():
+            self.assertEqual(product.key, key)
+            if product.on:
+                self.assertNotIn(None, (product.package, product.size_max, product.fields, product.place), key)
+                self.assertLessEqual(product.fields, {'too_old_after', 'paused', 'paused_below'})
+        self.assertEqual((products.THIN_CLIENT.name, products.THIN_CLIENT.takes_name('thinclient')), ('thinclient', True))
+        for name in ('thinclient', 'ThinClient', None, 5):
+            self.assertFalse(products.WINDOWS.takes_name(name), name)
+
+    def test_the_records_know_the_products(self):
+        for name in ('desktop_release', 'desktop_update_list'):
+            data = json.loads((ROOT / f'erpnext_drive_integrations/cloud_integrations/doctype/{name}/{name}.json').read_text('utf-8'))
+            field, = [f for f in data['fields'] if f['fieldname'] == 'product']
+            self.assertEqual(field['options'].split('\n'), list(products.ALL))
 
 
 class Approvals(unittest.TestCase):

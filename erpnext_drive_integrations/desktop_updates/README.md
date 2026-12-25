@@ -1,9 +1,23 @@
-# Updates of the Windows client, approved on a phone (P198)
+# Updates of the Windows client and the thin client, approved on a phone (P198)
 
-An administrator approves each update of the Windows client on their phone, once for all PCs. No signing key of ours lies on a
+An administrator approves each update on their phone, once for all computers of that product. No signing key of ours lies on a
 server, on GitHub or on a computer. This module keeps the finished builds and the lists, asks for the approval in P364's way
 and offers the approved list to the PCs. The PCs check everything again by themselves
 ([`integrations/desktop-client/update`](../../integrations/desktop-client/update/README.md)). Written with AI assistance (Claude).
+
+## Two products, nothing shared
+
+`products.py` is the one table of what differs. Every call names its `product`: `windows` or `thinclient`. Each has its own builds, its own list of
+phones that count, its own chain and its own published list. The owner's phone is added to each separately, and an approval for one is never one
+for the other: the product's name is in the first line on the phone and in the signed hash.
+
+| | `windows` | `thinclient` |
+|:--|:--|:--|
+| Switched on | yes | **no**, until the facts below are here; every call answers `product_off` |
+| Name in the lists | the deployment's, from `config.json`; never `thinclient` | always `thinclient` |
+| Package | `*.zip`, at most 1 GiB | to come |
+| Last day, pause, lowest good version | all | to come; anything its readers cannot do is refused (`field_not_possible`) |
+| Published list | `published?product=windows`, copied to `update_url` | to come |
 
 ## The way of an update
 
@@ -38,18 +52,19 @@ An approval counts for 60 days. Approve the same version again before; the code 
 
 | Call | Who | What |
 |:--|:--|:--|
-| `overview` | an administrator's computer | builds, what is out, the phones' codes, the PCs' last checks |
-| `first_phones(product)` | the owner's computer | the first list |
-| `add_release(release)` | an administrator's computer | the text of a release file |
-| `start_release(version, reason, paused, false_alarm, too_old_after, paused_below)` | the same, whose phone counts | asks for an approval |
-| `start_phones(reason, add, remove)` | the same | asks for another list of phones |
-| `published` | everyone | the list, exactly as the PCs read it; 404 while there is none |
+| `overview(product)` | an administrator's computer | builds, what is out, the phones' codes, the PCs' last checks |
+| `first_phones(product, name)` | the owner's computer | the first list |
+| `add_release(product, release)` | an administrator's computer | the text of a release file |
+| `start_release(product, version, reason, paused, false_alarm, too_old_after, paused_below)` | the same, whose phone counts | asks for an approval |
+| `start_phones(product, reason, add, remove)` | the same | asks for another list of phones |
+| `published(product)` | everyone | the list, exactly as the PCs read it; 404 while there is none |
 | `pc_told(machine_key, version, last_good, reason)` | the Desk on a Windows PC | how its updater is doing |
 
 Status and "Cancel" on the computer, the screen and "Not me" on the phone are P364's own calls.
 
 **Refusal codes:** `release_invalid`, `release_trial`, `release_exists`, `release_unknown`, `release_older`, `release_phones` (the
-build trusts phones that are not known here), `pause_invalid`, `day_invalid`, `product_invalid`, `phones_invalid`, `phones_exist`,
+build trusts phones that are not known here), `pause_invalid`, `day_invalid`, `product_invalid`, `product_unknown`,
+`product_off`, `field_not_possible`, `phones_invalid`, `phones_exist`,
 `phones_missing`, `phone_not_trusted`, `person_invalid`, `approval_other`, `nothing_to_change`, `owner_only`, and those of P364.
 
 ## When the ERP is in wrong hands
@@ -82,6 +97,6 @@ Not told: a PC that has never had a good check (`overview` shows it with an empt
 
 ## Files
 
-`rules.py` (lists, texts, the check; no Frappe), `service.py` (builds, approvals), `pcs.py` (the PCs), `api.py`; the DocTypes `Desktop Release` and
+`products.py` (what differs between the two), `rules.py` (lists, texts, the check; no Frappe), `service.py` (builds, approvals), `pcs.py` (the PCs), `api.py`; the DocTypes `Desktop Release` and
 `Desktop Update List` lie in `cloud_integrations`. Tests: `tests/test_desktop_updates.py`, `tests/test_desktop_updates_service.py`, and Go's
 `approval_test.go`, which reads the same example file.
