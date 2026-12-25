@@ -92,6 +92,14 @@ func readExact(data []byte, v any) bool {
 	return json.Unmarshal(data, v) == nil && bytes.Equal(written(v), data)
 }
 
+// decode reads base64 in its one spelling; Go's own reader would skip line breaks.
+func decode(e *base64.Encoding, s string) ([]byte, error) {
+	if strings.ContainsAny(s, "\r\n") {
+		return nil, Error("list_damaged")
+	}
+	return e.Strict().DecodeString(s)
+}
+
 func hexSum(data []byte) string {
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
@@ -162,7 +170,7 @@ func (p Phones) valid(c Config) bool {
 }
 
 func phoneKey(text string) *ecdsa.PublicKey {
-	raw, err := base64.StdEncoding.Strict().DecodeString(text)
+	raw, err := decode(base64.StdEncoding, text)
 	if err != nil {
 		return nil
 	}
@@ -224,9 +232,9 @@ func text(m map[string]any, name string) string { s, _ := m[name].(string); retu
 // ERP does it. The signature comes first: nothing of the rest is read before it holds.
 func (a Approval) check(phones Phones, key, shown string) (time.Time, error) {
 	bad := Error("approval_damaged")
-	body, err1 := base64.StdEncoding.Strict().DecodeString(a.Body)
-	document, err2 := base64.RawURLEncoding.Strict().DecodeString(strings.TrimRight(a.Signed, "="))
-	sig, err3 := base64.RawURLEncoding.Strict().DecodeString(strings.TrimRight(a.Signature, "="))
+	body, err1 := decode(base64.StdEncoding, a.Body)
+	document, err2 := decode(base64.RawURLEncoding, a.Signed)
+	sig, err3 := decode(base64.RawURLEncoding, a.Signature)
 	if err1 != nil || err2 != nil || err3 != nil || len(body) == 0 || len(body) > bodyMax || len(document) > signedMax {
 		return time.Time{}, bad
 	}
@@ -278,7 +286,7 @@ func follow(known Phones, chain []Link, c Config, now time.Time) (Phones, error)
 		return known, Error("chain_broken")
 	}
 	for _, link := range chain {
-		data, err := base64.StdEncoding.Strict().DecodeString(link.List)
+		data, err := decode(base64.StdEncoding, link.List)
 		var next Phones
 		if err != nil || !readExact(data, &next) {
 			return known, Error("chain_broken")

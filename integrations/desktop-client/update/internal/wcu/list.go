@@ -56,6 +56,9 @@ type Config struct {
 	Phones    Phones `json:"trusted_phones"` // the phones whose approval counts, when this package was made
 }
 
+// ThinClient is the product of the thin client's lists, which have the same form; no Windows client may be called so.
+const ThinClient = "thinclient"
+
 // TrialChannel is the channel of trial builds and of nothing else: "pack" gives it, and refuses it for a release.
 const TrialChannel = "trial"
 
@@ -95,7 +98,7 @@ func ParseConfig(data []byte) (Config, error) {
 	}
 	u, err := url.Parse(c.UpdateURL)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" ||
-		!productRE.MatchString(c.Product) || reserved(c.Product) || !channelRE.MatchString(c.Channel) ||
+		!productRE.MatchString(c.Product) || reserved(c.Product) || strings.EqualFold(c.Product, ThinClient) || !channelRE.MatchString(c.Channel) ||
 		!labelRE.MatchString(c.Name) || strings.Trim(c.Name, " .") != c.Name || !labelRE.MatchString(c.Publisher) {
 		return c, Error("config_invalid")
 	}
@@ -120,10 +123,16 @@ func PlainList(body []byte, c Config) (List, error) {
 		return l, Error("list_channel")
 	case !versionRE.MatchString(l.Version), l.Serial <= 0, err != nil, len(sum) != 32, l.Package.SHA256 != strings.ToLower(l.Package.SHA256),
 		!packageRE.MatchString(l.Package.Name), l.Package.Size <= 0, l.Package.Size > packageMax,
-		l.TooOldAfter != "" && date != nil, l.PausedBelow != "" && !versionRE.MatchString(l.PausedBelow), l.Issued.IsZero(), !l.Expires.After(l.Issued):
+		l.TooOldAfter != "" && date != nil, l.PausedBelow != "" && !versionRE.MatchString(l.PausedBelow), !plainTime(l.Issued), !plainTime(l.Expires), !l.Expires.After(l.Issued):
 		return l, Error("list_invalid")
 	}
 	return l, nil
+}
+
+// plainTime: UTC and whole seconds, 2027-01-10T12:00:00Z.
+func plainTime(t time.Time) bool {
+	text, _ := t.MarshalText()
+	return string(text) == t.UTC().Format("2006-01-02T15:04:05Z") && t.Unix() > 0
 }
 
 // Written is the list as it is approved and published.
@@ -149,7 +158,7 @@ func readList(data []byte, c Config, known Phones, now time.Time, dated bool) (L
 	head, rest, _ := bytes.Cut(data, []byte("\n"))
 	line, body, found := bytes.Cut(rest, []byte("\n"))
 	var e envelope
-	if string(head) != listHead || !found || !readExact(line, &e) {
+	if string(head) != listHead || !found || !readExact(line, &e) || e.Chain == nil {
 		return l, known, Error("list_damaged")
 	}
 	phones, err := follow(known, e.Chain, c, now)
