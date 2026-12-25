@@ -86,9 +86,9 @@ discussion that led to a decision is not repeated here.
 ### A session only for a thin client that proves itself (owner, 25 December 2026, P394)
 
 - **Decided (owner):** the business system gives a thin-client session only to a thin client that proves itself; without a chip the approved private-network key counts.
-- **Replaces** giving one to whoever asked with a person's sign-in and a thin client's name.
+- **Why:** the thin client's own rules (its site, its hours, Work and Personal) then rest on the PC, not on a name.
 - **Settled while building (design):** the switch `thinclient_ticket_proof`, off, watch, on; **off by default**. On when every remaining `none` is a known PC and an administrator is there, not "when none is left",
-  because during watch such a PC never asks for a new code. Every desk has a key of its own.
+  because during watch such a PC never asks for a new code. Every desk has a key of its own. The PC's older name is signed too, and only the key's holder can end its approval by a failed proof (security review).
 - **Not tried** on a thin client; its part comes with the next image. The text for a refused person is to be agreed first.
 - **Where:** [thin clients](guides/thin-clients.md) section 30; [the TPM procedure](sop/thin-client-tpm.md), section E.
 
@@ -105,7 +105,7 @@ discussion that led to a decision is not repeated here.
 
 - **Decided (owner):** the block is built now and is off, "only after the WC is in production"; switched on for each person once their PC has the client. Phones and thin clients are not affected.
   Text: "Use ERP Desktop on this PC to sign in. Ask your administrator if you do not have it."
-- **Settled while building (design):** a list of people and one owner's switch above it; a report of what it would do before it is on; the list refuses somebody who would be locked out; a way back on the server.
+- **Settled while building (design):** a list of people and one owner's switch above it; a report of what it would do before it is on; each request is judged by the method it runs; the list refuses somebody who would be locked out; a way back on the server.
 - **Proposed, not agreed yet:** a pass of at most 24 hours with a reason.
 - **What it does not stop:** a browser that claims to be a phone; Drive, mail and chat at their own addresses.
 - **Where:** [sign-in](guides/sign-in.md). There is no manual step while it is off.
@@ -119,6 +119,7 @@ discussion that led to a decision is not repeated here.
 - **Replaces** the shared keys of 24 December 2026 (Ctrl+Tab for applications, Ctrl+PageUp / PageDown for tabs) and "pressing Alt+F4 also does the same".
 - **Why:** the same hands on both programs, the sheets' own keys back for the editor, and nothing that loses unsaved work by a slip.
 - **On record only:** Ctrl+Shift+Space as a quick jump from other programs.
+- **Known:** Sign out and Switch off name unsaved work in every application, but not an upload that still runs, a form of the business system behind another one, or a file in a browser window of its own.
 - **Settled while building (design):** a link waits while unsaved work is in its way; an address is checked by one rule in the program and in the Desk.
 - **Texts to be agreed:** what shows while a link waits; "Light mode" and "Dark mode" in the box; "That page is not allowed on this thin client."
 - **Where:** [the Desk](guides/desk-portal.md), [the Windows client](guides/desktop-client.md), [visible cells](guides/visible-cells.md). No manual step: nobody has to do anything by hand.

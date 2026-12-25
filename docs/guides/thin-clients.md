@@ -5220,19 +5220,22 @@ real TPM and not with a real control server.
 
 | Rule | Who decided, why |
 | --- | --- |
-| A session is given only to a thin client that proves itself | Owner, 25 December 2026. Before, whoever had the person's sign-in could ask for a session from any computer in the name of a thin client |
+| A session is given only to a thin client that proves itself | Owner, 25 December 2026 |
 | The security chip vouches for the PC's session key; without a chip the key taken over at the approval counts | Owner, 25 December 2026 |
 | After a failed proof an administrator's code is needed | Owner, 25 December 2026 |
 | `watch` first: nobody is refused | Design: older images and forgotten PCs show before anybody is locked out |
 | `on` when every remaining `none` is a known PC and an administrator is there | Design, 25 December 2026; replaces ~~"on when no session says none"~~: during `watch` such a PC never asks for a new code |
+| The PC's older name, whose settings still count for it, is part of what is signed | Design: a PC gets its own rules, not another's |
+| An approval ends after a failed proof only when the key's holder signed that proof | Design: the public half of a key is no secret |
 | Every desk has a key of its own; the approval of one never counts for another | Design: a desk's key taken from a PC opens nothing on the others |
 | Removing a PC, or its end, deletes its keys and its desks' keys | Design |
 | Who may view is the list "Who may view screens for support" | Owner, 25 December 2026; the owner's setting, administrators only (design) |
 
 ### Code
 
-- `thinclient_sessions/ticket_proof.py`, `private_network/thinclient_keys.py`, doctype **Thin Client Key**. The PC signs a challenge of the business system for this one session, good for two minutes and once;
+- `thinclient_sessions/ticket_proof.py`, `private_network/thinclient_keys.py`, doctype **Thin Client Key**. The PC signs (`tc-session-v2`, seven lines, the last its older name `was` or empty) a challenge of the business system for this one session, good for two minutes and once;
   the helper's calls are `POST /session/proof` (`bad-request` 400, `not-this-session` and `no-key` 409) and `/session/proof-refused`. Refusal of the business system: `tc_not_proven` (403; text to be agreed).
+- At a start with a session key the PC sends `key_signature` with `tpm.prove` (`tc-start-v1`). It is read only when the proof fails; without it an approval given before stays.
 - A desk is a name of its own, `<PC>-d<number>`, and sends its key itself.
 - `private_network/support_viewers.py`, `may_view`: `allowed`, or the codes `bad_request`, `not_known`, `bad_proof`, `too_many`, `not_available`. A device with a tag names no person and is refused.
 - Interface: `integrations/desktop-client/CONTRACT.md`, sections 14 and 15.
