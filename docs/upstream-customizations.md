@@ -1797,6 +1797,9 @@ clean upload 200, the EICAR test file 400).
     own when its network comes up late. So the container starts with our `start.sh`, not with LiveKit itself: it opens the relay
     only when every named address is on one of `CALL_INTERFACES`; otherwise it waits a minute, starts with the relay closed and
     logs "CALL RELAY CLOSED".
+  - **Limit: only the start is checked.** If a named address leaves the server while LiveKit runs and another computer gets it, the
+    relay still passes UDP 7882 to that computer until the next restart. So: **restart `call` after any change of the server's
+    addresses** ([SOP](sop/chat-calls.md)).
   - **IPv6:** a relayed call never uses it. LiveKit's relay listens on `0.0.0.0` (the default of `turn.bind_addresses`, which we leave),
     and without an IPv6 bind address it gives out IPv4 relays only (`StrictAddressFamily`, `pkg/service/turn.go`); an IPv6 address is
     answered 443 (seen). **Corrected 25 December 2026:** this entry had said, from our records, that such a call server offers only

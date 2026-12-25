@@ -57,6 +57,10 @@ public IPv4 address.
 3. Render and deploy the chat stack, then restart `call`. Its log must not say "CALL RELAY CLOSED".
 4. Make the second test call below.
 
+**Restart `call` after any change of the server's addresses**, also when one is only taken away. The addresses are checked when `call`
+starts, not while it runs: if a named address leaves the server and another computer gets it, the relay passes calls' UDP port 7882 to
+that computer until the restart.
+
 ## Checks
 
 - A test call of two people on the tailnet: the call shows each other's video within a few seconds, and the
