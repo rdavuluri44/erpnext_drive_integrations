@@ -78,8 +78,7 @@ try {
   Check "the entry carries the app's Windows id" ($folder.ParseName((Split-Path $link -Leaf)).ExtendedProperty('System.AppUserModel.ID') -eq $product)
 
   # Windows takes the name above a notification, on a pinned icon and in its search from the app that has the process's id.
-  $app = (New-Object -ComObject Shell.Application).Namespace('shell:AppsFolder').Items() | Where-Object Path -eq $product
-  Check "the name Windows gives to that id, as on notifications ($($app.Name))" ($app.Name -eq $name)
+  Await 'the name Windows gives to that id, as on notifications' { @((New-Object -ComObject Shell.Application).Namespace('shell:AppsFolder').Items() | Where-Object Path -eq $product).Name -eq $name }
   foreach ($f in 'wc.exe', 'versions\1.0.0\wc.exe', 'versions\1.0.0\wc.dll', 'versions\1.0.0\wc-node.exe', 'versions\1.0.0\update.exe') {
     $i = (Get-Item "$root\$f").VersionInfo
     Check "the file properties of $f" ($i.FileDescription -eq $name -and $i.ProductName -eq $name -and $i.CompanyName -eq $publisher -and $i.FileVersion -eq '1.0.0')
