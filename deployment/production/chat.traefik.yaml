@@ -3,7 +3,7 @@
 # fails when the two differ (owner, 8 December 2026: a rule built for test alone never reached production).
 # Rendered at deployment by replacing example.com with the production domain. The proxy reaches the stack on the
 # coolify network under the aliases chat-synapse, chat-mas and chat-web (the profile's extra_networks).
-# Calls (chat-call, chat-turn) are not routed yet: chat starts without calls on production.
+# Calls (chat-call) are not routed yet: chat starts without calls on production.
 http:
   routers:
     chat:

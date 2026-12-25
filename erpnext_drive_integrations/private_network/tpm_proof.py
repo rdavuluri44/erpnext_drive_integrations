@@ -242,10 +242,11 @@ def credential_file(id_object, encrypted_seed):
             + struct.pack('>H', len(encrypted_seed)) + encrypted_seed)
 
 
-def nonce(secret, code, machine_key, node_name):
-    """What the quote must be over (its qualifying data): the credential's secret and the PC's request."""
+def nonce(secret, code, machine_key, node_name, session_key=''):
+    """What the quote must be over (its qualifying data): the credential's secret and the PC's request; with a session key
+    (P394) that too, so nobody on the way can put another in its place."""
     return hashlib.sha256(NONCE_PREFIX + secret + b'\0' + code.encode() + b'\0' + machine_key.encode() + b'\0'
-                          + node_name.encode()).digest()
+                          + node_name.encode() + (b'\0' + session_key.encode() if session_key else b'')).digest()
 
 
 # ---------- the quote ----------
@@ -415,7 +416,8 @@ def verify(challenge, secret, quote, signature, log, cmdline, released, firmware
         rsa_key(ak_area, 'ak_malformed').verify(raw_signature, quote, padding.PKCS1v15(), hashes.SHA256())
     except InvalidSignature:
         raise Refused('quote_signature') from None
-    want = nonce(secret, challenge['code'], challenge['machine_key'], challenge['name'])
+    want = nonce(secret, challenge['code'], challenge['machine_key'], challenge['name'],
+                 challenge.get('session_key') or '')
     if not hmac.compare_digest(attest['extra'], want):
         raise Refused('quote_nonce')
     if attest['selection'] != [(TPM_ALG_SHA256, QUOTED_PCRS)]:

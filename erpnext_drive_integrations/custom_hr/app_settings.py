@@ -135,6 +135,10 @@ SETTINGS = (
     Setting('chat_keep_days', 7, 'number', 'Days of chat kept on the phone', '', 1, 30),
     Setting('chat_make_task', 'managers', 'choice', 'Who may make a task from a message', '',
             choices=('nobody', 'managers')),
+    # P140 (owner, 25 December 2026): the choice only. The ERP cannot change the chat server: the operator deploys it there
+    # (docs/sop/chat-calls.md), and `integrations/chat/check_calls.py` shows what the server really does.
+    Setting('chat_calls_outside', 'no', 'yes_no', 'Calls with people on other Matrix servers',
+            'Yes opens the call server to the internet.', phone=False),
     Setting('mail_save_attachments', 'no', 'yes_no', 'Attachments may be saved to the phone', APP_ONLY),
     Setting('mail_company_domains', [], 'domains', 'The company\'s mail domains', 'one per line; left out when empty, '
             'so the app uses its own default'),
@@ -295,6 +299,17 @@ SETTINGS = (
     Setting('thinclient_tpm_renew', 'yes', 'yes_no', 'Proven thin clients renew their private-network key at start',
             'so the person always meets the sign-in screen; no: the key runs out after its days and the admin '
             'approves again (or the TPM does, above)', owner_only=True, phone=False),
+    # P394: thinclient_sessions/ticket_proof.py; on only once every thin client runs an image that can prove itself.
+    Setting('thinclient_ticket_proof', 'off', 'choice', 'A thin client proves itself before a session starts on it',
+            'off: not asked; watch: the session list says which could not, nobody is refused; on: refused',
+            choices=('off', 'watch', 'on'), owner_only=True, phone=False),
+    Setting('thinclient_key_days', 7, 'number', 'Days a thin client\'s proof by its TPM lasts',
+            'each start of the thin client proves it anew; one that runs longer without a start must prove itself again',
+            1, 30, owner_only=True, phone=False),
+    # P198 (owner, 25 December 2026): portal/browser_block.py; on only after our Windows client is in production.
+    Setting('browser_signin_block', 'no', 'yes_no', 'People on the list "PC Browser Block" sign in on a computer only in '
+            'ERP Desktop', 'phones and thin clients are not affected; no: everyone may use any browser',
+            owner_only=True, phone=False),
     # P302 (owner and MD, 19 December 2026, #225): a site's edge recorded by tapping its corners, with a typed distance
     # and direction for a corner nobody can reach (site_boundary_service `start` with `way=corners`).
     Setting('boundary_corner_points', 'yes', 'yes_no', 'Site edges may be recorded by tapping the corners',
@@ -370,6 +385,11 @@ SETTINGS = (
             'phone has kept is deleted at its next start', owner_only=True),
     Setting('speed_record_people_off', [], 'users', 'People whose phones record no speed',
             'user accounts, one a line; empty: nobody is left out', owner_only=True, phone=False),
+    # P198 (owner, 25 December 2026): private_network/support_viewers.py. The owner's, because it opens other people's
+    # screens and administrators are equal: none of them may give it to themselves or to each other.
+    Setting('support_viewers', [], 'users', 'Who may view screens for support',
+            'administrators, one user account a line; empty: nobody; one who is switched off, left, is paused or is no '
+            'longer an administrator does not count', owner_only=True, phone=False),
     # P364 (the owner's agent, #225, 22 December 2026: "our rule that times are settings"): custom_hr/computer_changes.py.
     Setting('computer_change_minutes', 5, 'number', 'Minutes a change started on a computer waits for the key phone',
             'after it the code on the computer no longer works and the admin starts again', 2, 10, owner_only=True,
@@ -570,6 +590,14 @@ def trusted_users_problem(users, before, enabled, key='hr_link_trusted_users'):
     for user in users or ():
         if user not in (before or ()) and user not in enabled:
             raise SettingError(f'{label}: {user} is not an enabled user account.', 'user_unknown')
+
+
+def viewers_problem(users, before, administrators):
+    """P198: only an administrator is newly put on `support_viewers` ([administrators]: those of [users] that are); one
+    already on it may stay, so the owner can save the page, and does not count (`support_viewers.may_view_now`)."""
+    for user in users or ():
+        if user not in (before or ()) and user not in administrators:
+            raise SettingError(f'{BY_KEY["support_viewers"].label}: {user} is not an administrator.', 'not_an_administrator')
 
 
 def validate(stored, previous=None, owner=False, existing_roles=None, held=()):

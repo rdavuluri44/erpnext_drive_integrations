@@ -169,7 +169,7 @@ def announce(code=None, machine_key=None, name=None, tpm=None, device=None, rene
             _refuse('Too many thin clients are waiting. Ask the admin to use the typed-code command.',
                     'too_many_waiting')
         entry = dict(fields, id=key, first_seen=now, status='waiting')
-    elif rules.is_desktop(entry['name']):
+    else:
         rules.one_renew_key(entry, fields)
     entry.update(last_seen=now, address=str(getattr(frappe.local, 'request_ip', '') or '')[:45])
     if fields.get('tpm'):
@@ -278,6 +278,9 @@ def _approve(config, entry_id, last6):
             from erpnext_drive_integrations.private_network import client_renewal
             client_renewal.remember(entry, result)
             frappe.db.commit()
+        else:
+            from erpnext_drive_integrations.private_network import thinclient_keys
+            thinclient_keys.after_approval(entry, result)     # P394: its signing key counts by this approval
     finally:
         frappe.db.sql('SELECT RELEASE_LOCK(%s)', (LOCK,))
     _record('approved', result['name'], rules.worded(

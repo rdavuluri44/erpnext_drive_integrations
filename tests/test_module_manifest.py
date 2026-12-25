@@ -59,6 +59,8 @@ APP = 'erpnext_drive_integrations'
 PAGE = ['What it does for a person', 'Entry files', 'Server functions', 'Records', 'Kept on the phone', 'Roles',
         'Rules that must not be broken', 'What breaks if you change it']
 SHELL = 'the shell puts the modules together: it names their hooks and start functions'
+DECIDED = 'values the owner decided for the sites are set once, on the settings pages of these modules'
+THIN_PAGE = 'the page Thin clients is a tab of Admin and shows sections with the access rules of each'
 DESK_PAGE = 'the Desk page asks each application whether this person sees its entry'
 ALERT = "a problem is told to the admins in their alert inbox"
 FILL = "after an update the shell asks each module's own settings reader what applies now, and writes it into the empty boxes"
@@ -100,6 +102,7 @@ CROSSED = {
     ('file-links', 'onboarding'): ("a test copy mails a code with the sender of the onboarding forms", 'file_links/service.py'),
     ('mail', 'portal-sso'): (
         "the settings records of the Desk stand in the folder of the mail settings, their rules in the portal",
+        'cloud_integrations/doctype/pc_browser_block/pc_browser_block.py '
         'cloud_integrations/doctype/desk_file_tab_settings/desk_file_tab_settings.py '
         'cloud_integrations/doctype/desk_web_settings/desk_web_settings.py'),
     ('mail', 'thinclient-sessions'): (
@@ -117,25 +120,39 @@ CROSSED = {
     ('portal-sso', 'admin-board'): (DESK_PAGE, 'www/place_holder.py'),
     ('portal-sso', 'cameras'): (DESK_PAGE, 'www/place_holder.py'),
     ('portal-sso', 'custom-hr'): (
-        "the trace of a request names its ID, device and role; the Desk page asks whether the person has a mailbox",
-        'portal/trace.py www/place_holder.py'),
-    ('portal-sso', 'private-network-devices'): (DESK_PAGE, 'www/place_holder.py'),
+        "the trace of a request names its ID, device and role; the Desk page asks whether the person has a mailbox; a phone's "
+        "sign-out ends the person's computer sessions; the browser block is a phone app setting",
+        'portal/browser_block.py portal/phone_signout.py portal/trace.py www/place_holder.py'),
+    ('portal-sso', 'private-network-devices'): (
+        "the browser block lets in a computer that is approved for the private network", 'portal/browser_block.py'),
     ('portal-sso', 'team-tasks'): ("the numbers on the Desk's top bar are the Inbox's and the tasks'", 'portal/desk.py'),
     ('portal-sso', 'test-refresh'): ("the Desk page shows the refresh button of the test site", 'www/place_holder.py'),
     ('portal-sso', 'thinclient-sessions'): (DESK_PAGE, 'www/place_holder.py'),
-    ('private-network-devices', 'admin-alerts'): (ALERT, 'private_network/api.py private_network/waiting.py'),
+    ('private-network-devices', 'admin-alerts'): (ALERT, 'private_network/api.py private_network/tpm.py private_network/waiting.py'),
     ('private-network-devices', 'custom-hr'): (
         "a change needs the key phone and the day's check-in; its limits are phone app settings",
-        'private_network/api.py private_network/phone.py private_network/waiting.py www/thinclient_approvals.py'),
+        'private_network/api.py private_network/phone.py private_network/support_viewers.py '
+        'private_network/thinclient_keys.py private_network/tpm.py private_network/waiting.py www/thinclient_approvals.py'),
     ('team-tasks', 'notifications'): (
         "the notice of a cancelled day is known by its word and its record in the notices' rules: the worker may not open "
         "that record, so this one notice is kept for them",
-        'team_tasks/inbox.py'),
+        'team_tasks/inbox.py team_tasks/offline_copy.py'),
     ('team-tasks', 'phone-app-server'): ("the app's home counts the unread notices, so its kept answer is dropped", 'team_tasks/inbox.py'),
+    ('test-refresh', 'file-links'): (DECIDED, 'operations/patches/decided_settings_values.py'),
+    ('test-refresh', 'notifications'): (DECIDED, 'operations/patches/decided_settings_values.py'),
+    ('test-refresh', 'outside-chat'): (DECIDED, 'operations/patches/decided_settings_values.py'),
+    ('test-refresh', 'phone-app-server'): (DECIDED, 'operations/patches/decided_settings_values.py'),
     ('test-refresh', 'onboarding'): (
         "the check after a release asks the outgoing mail server through the onboarding monitor",
         'operations/release_checks.py'),
     ('test-refresh', 'portal-sso'): ("a refreshed test site gets the portal's sign-in and first page again", 'operations/bootstrap.py'),
+    ('thinclient-sessions', 'admin-alerts'): (ALERT, 'thinclient_sessions/web_sites_api.py'),
+    ('thinclient-sessions', 'admin-board'): (THIN_PAGE, 'www/thin_clients.py'),
+    ('thinclient-sessions', 'custom-hr'): (f'{THIN_PAGE}; the proof of a session is a phone app setting',
+                                           'thinclient_sessions/ticket_proof.py www/thin_clients.py'),
+    ('thinclient-sessions', 'private-network-devices'): (
+        "a thin client is a device of the private network: its page and its rows show what that module knows of it",
+        'thinclient_sessions/hooks.py thinclient_sessions/ticket_proof.py www/thin_clients.py'),
 }
 
 

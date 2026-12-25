@@ -55,7 +55,9 @@ Development is assisted by AI agents (Claude Code).
   Thin Client TPM, pinned by `waiting.approve` when the waiting entry carries the TPM's six characters) then approves
   itself through the approval service, or renews its key (`Service.renew`). Off switches
   `thinclient_tpm_self_approve` and `thinclient_tpm_renew` (the owner). A failed proof refuses with a code and the PC
-  shows today's approval page. Removing or expiring a thin client on this page drops its pin (`tpm.forget`). Every
+  shows today's approval page. Removing or expiring a thin client on this page drops its pin (`tpm.forget`) and its
+  signing keys (P394, `thinclient_keys.py`: `challenge` takes `session_key`, which the quote then covers; without a good proof the
+  `renew_key` of the approved waiting request; see `thinclient_sessions/README.md`). `once.py` keeps the challenges. Every
   proof is an Activity Log row; a weekly line goes to the admins' alert inbox. `register_released_start` (the admin)
   takes a version's `starts.json` (`integrations/thinclient/release_starts.py`). `tpm_makers.py` checks the TPM's
   endorsement-key certificate against the makers' roots in `tpm_roots/` (source and checksums in its `SOURCES.md`) at
@@ -157,6 +159,14 @@ Site settings (`site_config.json`, written by the deployment profile), never in 
 | `thinclient_waiting_minutes` (Phone App Settings) | 30 | 5 to 120 | admin |
 | `thinclient_tpm_self_approve` (Phone App Settings) | yes | yes or no | owner |
 | `thinclient_tpm_renew` (Phone App Settings) | yes | yes or no | owner |
+| `support_viewers` (Phone App Settings) | empty: nobody | user accounts of administrators | owner |
+
+**Who may view a screen for support (P198, `support_viewers.py`).** A Windows client's own program asks
+`support_viewers.may_view` (POST: `machine_key`, `name`, `viewer`, `signature`) about one person, before it asks the
+person at the PC and every 20 seconds while a view runs; it never gets the list. The signature is the client's
+renewal key's, over `wc-support-v1`, this site's origin, `machine_key`, `name` and `viewer`, joined by line feeds. Answers:
+`{"ok": true, "allowed": true|false}` or `{"ok": false, "code": ...}` with `bad_request`, `not_known`, `bad_proof`,
+`too_many` (600 an hour from one PC) or `not_available`. Anything but `allowed: true` is a no.
 
 The API key: `headscale apikeys create --expiration 90d` on the control server, kept in the password manager and the
 deployment profile; rotate it before it expires (`docs/sop/private-network-devices.md`).

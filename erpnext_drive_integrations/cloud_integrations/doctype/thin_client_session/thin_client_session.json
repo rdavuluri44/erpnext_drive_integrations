@@ -24,7 +24,8 @@
     "end_reason",
     "closed_by_server",
     "short",
-    "planned_end"
+    "planned_end",
+    "proof"
   ],
   "fields": [
     {
@@ -136,6 +137,15 @@
       "label": "Planned end (restricted hours began while it ran)",
       "read_only": 1,
       "hidden": 1
+    },
+    {
+      "fieldname": "proof",
+      "fieldtype": "Data",
+      "label": "Proof of the thin client",
+      "read_only": 1,
+      "in_standard_filter": 1,
+      "length": 20,
+      "description": "TPM or Approval; none: it could not prove itself; empty: it was not asked."
     }
   ],
   "permissions": [

@@ -152,14 +152,15 @@ def needs_you():
 # ---------- the map ----------
 
 def _pages():
-    """The pages of ours this person may open: those the Desk's menu offers them (each module's own check), the alert
-    inbox (its own check is `api.allowed`), and the admin's pages for a System Manager."""
-    from erpnext_drive_integrations.private_network import desk as network
-    from erpnext_drive_integrations.thinclient_sessions import desk as sessions
+    """The pages of ours this person may open: those behind the Admin tabs of the Desk (`desk.py`, P369; each module's own
+    check), the alert inbox (its own check is `api.allowed`), and the admin's pages for a System Manager."""
+    from erpnext_drive_integrations.admin_board import desk
+    behind = {'thin-clients': '/thinclient-approvals', 'sessions': '/thin-client-sessions'}
     found = {'/admin-alerts'}
-    for module in (network, sessions):
+    for pages in (lambda: {'/private-network'} if desk._devices() else set(),
+                  lambda: {behind[section] for section in desk.sections() if section in behind}):
         try:
-            found |= {entry['url'] for entry in module.entries()}
+            found |= pages()
         except Exception as error:  # noqa: BLE001 - its links are left out, the map stays
             _log('job map', error)
     if api.may_read_values():

@@ -532,6 +532,8 @@ object SignIn {
         "dae1d1feaab7",
         // 24 Dec 2026 (additive): 2e05b45a4edb, P24 (5d0e217dae26) merged with one fingerprint for a new zone and its approval (dae1d1feaab7); both sides kept.
         "2e05b45a4edb",
+        // 25 Dec 2026 (additive): 0bdd580b3682, an optional field sent only by the Desk in the Windows client (P198); no call of the app changed.
+        "0bdd580b3682",
     )
 
     private val encoder = Base64.getUrlEncoder().withoutPadding()

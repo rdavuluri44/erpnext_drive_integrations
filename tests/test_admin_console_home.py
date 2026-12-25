@@ -305,8 +305,8 @@ class Map(Site):
         self.assertEqual([found[k]['url'] for k in ('people', 'settings', 'setting_change', 'history')], [None] * 4)
 
     def test_a_menu_that_cannot_be_read_costs_only_its_links(self):
-        from erpnext_drive_integrations.private_network import desk
-        with mock.patch.object(desk, 'entries', side_effect=RuntimeError(SECRET)):
+        from erpnext_drive_integrations.admin_board import desk
+        with mock.patch.object(desk, 'sections', side_effect=RuntimeError(SECRET)):
             found = self.jobs()
         self.assertIsNone(found['sticks']['url'])
         self.assertEqual(found['admin_alerts']['url'], '/admin-alerts')
