@@ -49,6 +49,13 @@ custom_hr.presence.run_doc_method
 custom_hr.presence.savedocs
 custom_hr.site_map.site_map_file
 custom_hr.site_map.upload
+desktop_updates.api.add_release
+desktop_updates.api.first_phones
+desktop_updates.api.overview
+desktop_updates.api.pc_told
+desktop_updates.api.published
+desktop_updates.api.start_phones
+desktop_updates.api.start_release
 drive_store.api.file
 drive_store.api.photo
 drive_store.api.photos

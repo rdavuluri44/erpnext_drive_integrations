@@ -138,10 +138,10 @@ def phones_list(product, serial, keys, before=None):
 
 
 def plain_key(spki):
-    """A phone's public key in its one spelling, as the PCs want it."""
+    """A phone's public key in its one spelling, as the PCs want it; also from the sign-in service's form (a dict)."""
     from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
     try:
-        key = presence_rules._public_key({'spki': spki})
+        key = presence_rules._public_key(spki if isinstance(spki, dict) else {'spki': spki})
     except presence_rules.RuleError:
         raise RuleError('A phone key could not be read.', 'phones_invalid')
     return base64.b64encode(key.public_bytes(Encoding.DER, PublicFormat.SubjectPublicKeyInfo)).decode()

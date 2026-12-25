@@ -120,7 +120,8 @@
   "speed_record_people_off",
   "section_computer_changes",
   "computer_change_minutes",
-  "computer_change_keep_days"
+  "computer_change_keep_days",
+  "windows_update_alert_days"
  ],
  "fields": [
   {
@@ -964,6 +965,13 @@
    "fieldtype": "Int",
    "default": "30",
    "description": "Default 30; allowed 7 to 90. Then deleted; saved ones and those stopped with \"Not me\" stay as the record."
+  },
+  {
+   "fieldname": "windows_update_alert_days",
+   "label": "Days a Windows PC in use may go without an update check",
+   "fieldtype": "Int",
+   "default": "7",
+   "description": "Default 7; allowed 3 to 30. After them the administrators get an alert."
   }
  ],
  "permissions": [

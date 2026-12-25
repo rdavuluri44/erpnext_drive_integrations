@@ -310,6 +310,8 @@ class InABrowser(unittest.TestCase):
                 return send({'message': {'ok': True, 'full_name': name} if name else {'ok': False}})
             if 'client_renewal' in url:
                 return send({'message': {'ok': True, 'challenge': 'c' * 64} if url.endswith('.challenge') else {'ok': True}})
+            if url.endswith('/updates/status'):
+                return send({'machine_key': 'ab' * 16, 'version': '1.2.3', 'last_good': '2027-01-10T12:00:00Z', 'reason': 'ok'})
             if url.endswith('/renewal/proof'):
                 return send({'name': 'wc-0a1b2c3d', 'machine_key': 'ab' * 16, 'signature': 'ef' * 64})
             if url.endswith('/localsend/peers'):
@@ -549,6 +551,13 @@ class InABrowser(unittest.TestCase):
                                  ('renew', {'challenge': 'c' * 64, 'machine_key': 'ab' * 16, 'name': 'wc-0a1b2c3d',
                                             'signature': 'ef' * 64})])
         self.assertFalse(page.locator('#ph-saved').is_visible() if page.locator('#ph-saved').count() else False)
+
+    def test_the_erp_hears_how_the_updater_is_doing(self):
+        page = self.desk()
+        page.evaluate(self.HELPER)
+        self.run_on(page, 3000)
+        said = [json.loads(x[3]) for x in self.asked if x[1].endswith('.desktop_updates.api.pc_told')]
+        self.assertEqual(said, [{'machine_key': 'ab' * 16, 'version': '1.2.3', 'last_good': '2027-01-10T12:00:00Z', 'reason': 'ok'}])
 
     def test_the_update_notice(self):
         page = self.desk()

@@ -142,6 +142,8 @@ func (h *helper) answer(r *http.Request) (any, error) {
 			return nil, err
 		}
 		return h.renew.proof(text("challenge"))
+	case "GET /updates/status":
+		return updateStatus(updateStatusFile(), h.renew.node())
 	case "POST /localsend/end":
 		h.ls.end()
 		h.signed()

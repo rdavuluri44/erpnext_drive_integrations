@@ -54,6 +54,7 @@ FILLERS = '\u115f\u1160\u3164\uffa0\u2800'  # Hangul fillers, the empty Braille 
 # The lists the computer may read. The owner's answer to question 2 of the design changes this one line: `face_phones`
 # and `blocked_tablets` below are ready.
 LISTS_ALLOWED = ('settings', 'people')
+UPDATES = 'desktop_updates'   # P198: no settings page; an update of the Windows client, `desktop_updates.service`
 
 # The device marks (the sign-in service's `unformat_device`) that count as the admin's computer: only a computer signed
 # in by the key phone. FAIL CLOSED: which mark a browser sign-in with the passkey gets is not known yet (question 6). To
@@ -232,19 +233,35 @@ def _owner_only():
 
 
 def start(page, key, value, reason):
-    """Keep one waiting change of this person and answer its QR code. No setting is saved. An older waiting change of
-    the same person is cancelled (`replaced`)."""
-    from erpnext_drive_integrations.custom_hr import app_release
+    """Keep one waiting change of this person and answer its QR code (`keep`). No setting is saved."""
     user, record = require_admin_computer()
     _signatures_on()
-    reason = admin_phone._reason(reason)
-    _visible(reason)
+    reason = _visible_reason(reason)
     doctype, _label, default, _span, owner_only = admin_phone.known_setting(page, key)
     if owner_only:
         _owner_only()
     before, after = _stored(doctype, key), _checked(page, doctype, key, value)
     if _same(default, before, after):
         _refuse(_('This is the value now. Change it first.'), 'nothing_to_change')
+    return keep(user, record, page, key, before, after, reason)
+
+
+def _visible_reason(reason):
+    reason = admin_phone._reason(reason)
+    _visible(reason)
+    return reason
+
+
+def keep(user, record, page, key, before, after, reason, also=None):
+    """One waiting change of this person and its QR code; an older one that waits is cancelled (`replaced`). Called by
+    `start`, and by `desktop_updates.service` (P198), whose changes are no settings: `about` and `confirm` know its page.
+    `also` is told the new change's ID and writes what belongs to it in the same transaction."""
+    from erpnext_drive_integrations.custom_hr import app_release
+    _signatures_on()
+    reason = _visible_reason(reason)
+    _visible(after, value=True)
+    if len(after) > VALUE_MAX:
+        _refuse(_('This value is too long.'), 'setting_invalid')
     change = secrets.token_urlsafe(16)  # 128 random bits
     qr = app_release.qr_svg(CODE + change, title=_('Code for your key phone'))
     if not qr:
@@ -262,6 +279,8 @@ def start(page, key, value, reason):
             computer_signed_in_at=_site_time(_signed_in(record))))
         doc.flags.field_service = True
         doc.insert(ignore_permissions=True)
+        if also:
+            also(change)
     except (frappe.UniqueValidationError, *request_log._busy()):
         request_log.in_progress()  # two starts at the same moment: the other one stands
     # As stored, which is what the phone shows: Frappe cleans markup out of a text when it saves it.
@@ -304,9 +323,13 @@ def show(change):
     """What the phone shows before the fingerprint. Read with the phone's own sign-in; changes nothing."""
     user, _binding = _require_app()
     row = _open(_read({'public_id': str(change or '')}), user)
-    doctype, label, default, span, _owner_only = admin_phone.known_setting(row.setting_page, row.setting_key)
-    if _stored(doctype, row.setting_key) != (row.before_value or ''):
-        admin_phone.refuse_changed()
+    if row.setting_page == UPDATES:
+        from erpnext_drive_integrations.desktop_updates import service
+        label, default, span = service.about(row)
+    else:
+        doctype, label, default, span, _owner_only = admin_phone.known_setting(row.setting_page, row.setting_key)
+        if _stored(doctype, row.setting_key) != (row.before_value or ''):
+            admin_phone.refuse_changed()
     return {'change': change, 'page': row.setting_page, 'key': row.setting_key, 'label': label,
             'default': admin_phone._plain(default), 'range': span, 'before': row.before_value or '',
             'value': row.new_value or '', 'reason': row.reason, 'started_at': _text(row.creation),
@@ -326,17 +349,22 @@ def confirm(change, page, key, value, reason, before):
         _tried(row, 'change_mismatch')
         _refuse(_('What was sent is not the change you were shown. Nothing was changed. Scan the code again.'),
                 'change_mismatch')
-    doctype, _label, default, _span, owner_only = admin_phone.known_setting(page, key)
-    if owner_only:
-        _owner_only()
+    if page != UPDATES:
+        doctype, _label, default, _span, owner_only = admin_phone.known_setting(page, key)
+        if owner_only:
+            _owner_only()
     from erpnext_drive_integrations.portal import mobile
     phone, phone_at = binding['browser'][:12], _site_time(mobile.signed_in_at(binding))
     note = (f'Started on the computer signed in at {_text(row.computer_signed_in_at)} (sign-in {row.computer_mark}), '
             f'confirmed on the key phone signed in at {_text(phone_at)} (sign-in {phone}). ')
-    answer = admin_phone.change_setting(page, key, row.new_value or '', row.reason, row.before_value or '', note)
+    if page == UPDATES:
+        from erpnext_drive_integrations.desktop_updates import service
+        answer = service.approve(row, user, note)
+    else:
+        answer = admin_phone.change_setting(page, key, row.new_value or '', row.reason, row.before_value or '', note)
     # The last look, after the save and its Activity Log row: what is stored is what the phone showed. A page that
     # stored something else is undone, and nothing is called done that was undone before this line.
-    if not _same(default, _stored(doctype, key), row.new_value or ''):
+    if page != UPDATES and not _same(default, _stored(doctype, key), row.new_value or ''):
         _refuse(_('The setting was not saved the way you saw it, so nothing was changed. Scan the code again.'),
                 'not_saved')
     _close(row, DONE, SAVED, phone_mark=phone, phone_signed_in_at=phone_at, saved_request_id=request_log.given(
