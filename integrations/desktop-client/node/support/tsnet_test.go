@@ -108,6 +108,7 @@ func TestOverThePrivateNetwork(t *testing.T) {
 	}
 	s.Answer(m.ID, true)
 	r.next("support_started")
+	s.Bar(m.ID, true)
 	if err := v.handshake(); err != nil {
 		t.Fatal(err)
 	}

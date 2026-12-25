@@ -651,6 +651,12 @@ func supportOverTheNetwork(t *testing.T, c *child, control *testcontrol.Server, 
 	conn.SetDeadline(time.Now().Add(30 * time.Second))
 	c.say(`{"t":"support_answer","id":"` + id + `","allow":true}`)
 	c.next(t, "support_started", "")
+	conn.SetReadDeadline(time.Now().Add(time.Second))
+	if n, err := conn.Read(make([]byte, 1)); n != 0 || !errors.As(err, &late) || !late.Timeout() {
+		t.Fatal("something was sent before the bar was shown:", n, err)
+	}
+	conn.SetDeadline(time.Now().Add(30 * time.Second))
+	c.say(`{"t":"support_bar","id":"` + id + `","shown":true}`)
 	hello := make([]byte, 12)
 	if _, err := io.ReadFull(conn, hello); err != nil || !strings.HasPrefix(string(hello), "RFB 003.") {
 		t.Fatalf("after Allow: %q %v", hello, err)
@@ -782,6 +788,9 @@ func (f *fakeSupport) Window(h uintptr, visible bool) {
 func (f *fakeSupport) Answer(id string, allow bool) {
 	f.said = append(f.said, "answer "+id+" "+strconv.FormatBool(allow))
 }
+func (f *fakeSupport) Bar(id string, shown bool) {
+	f.said = append(f.said, "bar "+id+" "+strconv.FormatBool(shown))
+}
 func (f *fakeSupport) End(id string) { f.said = append(f.said, "end "+id) }
 func (f *fakeSupport) SignedOut()    { f.said = append(f.said, "signed out") }
 
@@ -789,10 +798,10 @@ func TestSupportGetsItsMessages(t *testing.T) {
 	f := &fakeSupport{}
 	a := &app{support: f}
 	for _, line := range []string{`{"t":"window","hwnd":"1234","visible":true}`, `{"t":"window","hwnd":"x","visible":true}`, `{"t":"support_answer","id":"a","allow":true}`,
-		`{"t":"support_answer","id":"b"}`, `{"t":"support_end","id":"a"}`, `{"t":"signed_out"}`, `{"t":"support_answer","id":5,"allow":true}`} {
+		`{"t":"support_answer","id":"b"}`, `{"t":"support_bar","id":"a","shown":true}`, `{"t":"support_bar","id":"a"}`, `{"t":"support_end","id":"a"}`, `{"t":"signed_out"}`, `{"t":"support_answer","id":5,"allow":true}`} {
 		a.line([]byte(line))
 	}
-	if got := strings.Join(f.said, ", "); got != "window 1234 true, window 0 false, answer a true, answer b false, end a, signed out" {
+	if got := strings.Join(f.said, ", "); got != "window 1234 true, window 0 false, answer a true, answer b false, bar a true, bar a false, end a, signed out" {
 		t.Error(got)
 	}
 }

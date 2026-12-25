@@ -63,9 +63,13 @@ def logged(text, since=0, seconds=20):
     return until(lambda: text in log()[since:], seconds)
 
 
+# What somebody left in the person's environment. The program must not take it: checked at the end.
+LEFT = {"SSLKEYLOGFILE": str(work / "keys.txt"), "CHROME_LOG_FILE": str(work / "engine-log.txt")}
+
+
 class Wc:
     def __init__(self, *args):
-        self.process = subprocess.Popen([program / "wc.exe", *args], env={**os.environ, "WC_CHECK_PORT": str(node.control.getsockname()[1])})
+        self.process = subprocess.Popen([program / "wc.exe", *args], env={**os.environ, **LEFT, "WC_CHECK_PORT": str(node.control.getsockname()[1])})
         started.append(self.process)
         self.window = until(lambda: next((h for h in win.windows(self.process.pid) if win.class_of(h) == "wc-window"), None), 40)
 
@@ -461,12 +465,32 @@ def files(wc):
     # A kind of file that only this check knows, with a program that notes what it was given.
     opened, note = work / "opened.txt", work / "note.py"
     note.write_text(f"import sys; open({str(opened)!r}, 'w').write(sys.argv[1])", "utf-8")
-    for key, value in ((".wctest", "wctest"), (r"wctest\shell\open\command", f'"{sys.executable}" "{note}" "%1"')):
+    for key, value in ((".wctest", "wctest"), (".md", "wctest"), (r"wctest\shell\open\command", f'"{sys.executable}" "{note}" "%1"')):
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER, rf"Software\Classes\{key}") as k:
             winreg.SetValueEx(k, "", 0, winreg.REG_SZ, value)
     desk(f"a.href = 'https://desk.example.com/{name}.wctest'; a.click(); 0")
     third = downloads / f"{name}.wctest"
     check("a second kind of file", until(third.exists) and logged("download: saved", at))
+    time.sleep(1.5)
+    explorer = lambda: [h for h in win.windows() if win.class_of(h) == "CabinetWClass"]
+    check("Open shows a file that may be a program in its folder", wc.press_button("Open") and until(explorer))
+    time.sleep(3)
+    check("and does not start it", not opened.exists())
+    for h in explorer():
+        win.user32.PostMessageW(h, 0x10, 0, 0)
+    time.sleep(1)
+    win.click(500, 10)
+    for kind in ("url", "library-ms", "theme"):
+        at = len(log())
+        desk(f"a.href = 'https://desk.example.com/{name}.{kind}'; a.click(); 0")
+        check(f"a .{kind}, for which Explorer may ask a server, is blocked", logged("download: blocked, a type that reaches out", at), log()[at:])
+        check("and the strip says that it was blocked", until(lambda: win.named(wc.window, "This file was blocked. It is not from one of our sites."), 10))
+        time.sleep(1)
+        check("no such file", not [p.name for p in downloads.iterdir() if p.name.startswith(name) and kind in p.name])
+    at = len(log())
+    desk(f"a.href = 'https://desk.example.com/{name}.md'; a.click(); 0")
+    third = downloads / f"{name}.md"
+    check("a document", until(third.exists) and logged("download: saved", at))
     time.sleep(1.5)
     check("Open opens it in the person's own program", wc.press_button("Open") and until(lambda: opened.exists() and opened.read_text() == str(third)),
           [(win.class_of(h), win.text_of(h)) for h in win.windows()])
@@ -635,7 +659,15 @@ def support(wc):
     check("the bar is there", logged("page: support-bar", at))
     time.sleep(1.5)
     picture("10-support-bar")
+    said = lambda: [(m["id"], m["shown"]) for m in node.said("support_bar")]
+    check("the node hears that the bar is there, once", said() == [("s1", True)], said())
     bar_above(wc)
+    check("and again after the window was put away", until(lambda: said() == [("s1", True)] * 2, 5), said())
+    bar = next(h for h in win.windows(wc.process.pid) if win.class_of(h) == "wc-view" and win.rect(h)[3] - win.rect(h)[1] < 100)
+    win.user32.ShowWindow(bar, 0)
+    check("a bar that goes is told at once", until(lambda: said()[-1] == ("s1", False), 3), said())
+    win.user32.ShowWindow(bar, 8)
+    check("and when it is back", until(lambda: said()[-1] == ("s1", True), 3), said())
     check("End now goes to the node", wc.press_button("End now") and until(lambda: node.said("support_end")))
     time.sleep(2)
     check("the bar goes, not the window", not wc.away() and not wc.named("End now"))
@@ -1455,6 +1487,7 @@ try:
         pause_wait()
     if "node" in parts:
         real_node()
+    check("no keys and no log for a variable that somebody left", not any(pathlib.Path(f).exists() for f in LEFT.values()))
     check("the log names no site and no path", not re.search(r"example|secret|[/\\]", log()), re.findall(r".*(?:example|secret|[/\\]).*", log())[:5])
 finally:
     picture("last")

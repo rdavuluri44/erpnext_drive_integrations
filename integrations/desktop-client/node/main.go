@@ -163,6 +163,7 @@ func (a *app) line(raw []byte) {
 		Visible bool   `json:"visible"`
 		ID      string `json:"id"`
 		Allow   bool   `json:"allow"`
+		Shown   bool   `json:"shown"`
 	}
 	if json.Unmarshal(raw, &m) != nil {
 		return
@@ -182,6 +183,10 @@ func (a *app) line(raw []byte) {
 	case "support_answer":
 		if a.support != nil {
 			a.support.Answer(m.ID, m.Allow)
+		}
+	case "support_bar":
+		if a.support != nil {
+			a.support.Bar(m.ID, m.Shown)
 		}
 	case "support_end":
 		if a.support != nil {

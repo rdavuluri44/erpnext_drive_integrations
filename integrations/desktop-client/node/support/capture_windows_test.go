@@ -2,6 +2,7 @@ package support
 
 import (
 	"context"
+	"encoding/binary"
 	"maps"
 	"net"
 	"net/http"
@@ -110,6 +111,31 @@ func unlocked(t *testing.T, is bool) {
 	real := locked
 	t.Cleanup(func() { locked = real })
 	locked = func() bool { return !is }
+}
+
+func TestLockedUnlessWindowsSaysOtherwise(t *testing.T) {
+	answer := func(flags uint32, n int) []byte {
+		b := make([]byte, 64)
+		binary.LittleEndian.PutUint32(b[flagsInSessionInfo:], flags)
+		return b[:n]
+	}
+	for name, c := range map[string]struct {
+		info []byte
+		want bool
+	}{
+		"unlocked": {answer(1, 64), true}, "locked": {answer(0, 64), false}, "not known": {answer(0xFFFFFFFF, 64), false},
+		"another value": {answer(2, 64), false}, "too short": {answer(1, 19), false}, "just long enough": {answer(1, 20), true}, "nothing": {nil, false},
+	} {
+		if got := unlockedIn(c.info); got != c.want {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+	real := currentSessionID
+	defer func() { currentSessionID = real }()
+	currentSessionID = 0x7FFFFFF0 // no such session: Windows gives no answer
+	if !locked() {
+		t.Error("no answer from Windows counted as unlocked")
+	}
 }
 
 // painted waits until Windows has the window's picture; before that it is black.
@@ -267,7 +293,10 @@ func TestSessionWithARealWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c.Close()
-	s.Answer((<-msgs).ID, true)
+	id := (<-msgs).ID
+	s.Answer(id, true)
+	<-msgs // support_started
+	s.Bar(id, true)
 	v := &viewer{c: c}
 	if err := v.handshake(); err != nil {
 		t.Fatal(err)

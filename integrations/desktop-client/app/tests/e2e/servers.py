@@ -111,7 +111,7 @@ class Sites:
                         self.give(204)
                 elif "oauth2_logins" in url.path:
                     self.give(403, b"refused")
-                elif url.path.endswith(".wctest"):
+                elif url.path.endswith((".wctest", ".md", ".url", ".library-ms", ".theme")):
                     self.give(200, b"text\r\n", "application/octet-stream", Content_Disposition=f'attachment; filename="{url.path[1:]}"')
                 elif url.path == "/api/method/pdf":
                     self.give(200, b"%PDF-1.4\n%%EOF\n", "application/pdf", Content_Disposition=f'inline; filename="{url.query}.pdf"')

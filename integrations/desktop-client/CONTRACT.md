@@ -28,6 +28,12 @@ App to node:
   and sends both only when `chat_site` is set too.
 - `{"t":"window","hwnd":"<decimal>","visible":true|false}` when the window is made, put away or shown.
 - `{"t":"support_answer","id","allow":true|false}`, `{"t":"support_end","id"}`
+- `{"t":"support_bar","id","shown":true|false}` says whether the person sees the bar with End now: after `support_started`,
+  once the bar's page has said hello and its window is on the screen, and at each change. The node sends the viewer no byte
+  before `true`. Without it within 5 seconds of `support_started`, or of a `window` with `visible` true, or with `false`
+  while the window is shown, the view ends. `window` with `visible` false makes the picture blank and takes `true` back: the
+  view goes on, and the app says it again once the window is there. Before `support_started` and while the window is put
+  away the message does nothing.
 - `{"t":"signed_out"}` ends support viewing, forgets the LocalSend person and their statement (section 2), and ends the calls. The
   call relay stays open for the next person. The app closes the chat page too, or it could call again by itself. The Desk's
   `POST /session/end` alone ends LocalSend only.

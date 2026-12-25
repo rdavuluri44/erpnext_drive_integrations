@@ -119,6 +119,7 @@ class App {
   bool DeskRuns() const;      // the person is signed in and at work in it
   bool InFront() const;
   void KeepBarAbove();
+  void SayBar();
   void QuestionShown();
   void Act(const std::string& action, const std::string& id);
   void SignedOut();
@@ -181,7 +182,7 @@ class App {
   std::vector<std::string> unsaved_;
   SupportQuestion question_;
   std::string on_id_, on_name_;
-  bool bar_kept_ = false;
+  bool bar_kept_ = false, bar_said_ = false;
 
   uint64_t files_at_ = 0, check_at_ = 0;
   OutsideRule outside_;

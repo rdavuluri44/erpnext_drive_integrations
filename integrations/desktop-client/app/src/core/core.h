@@ -234,6 +234,16 @@ class OfflineCopy {
 
 // A full path in the folder that is not taken yet. The name comes from the server, so it is not trusted.
 std::wstring DownloadTarget(const std::wstring& folder, std::wstring_view suggested, const std::function<bool(const std::wstring&)>& taken);
+// What Windows takes for the type of a file: the last extension in small letters, without the dots, spaces and ":" streams
+// that Windows itself drops from the end of a name.
+std::wstring FileType(std::wstring_view path);
+// Whether "Open" may start this file: a short list of documents and pictures, none that can hold macros or scripts.
+bool MayOpen(std::wstring_view path);
+// Whether Explorer may contact a server only because this file is in a folder on the screen, which gives that server the
+// person's Windows sign-in as a hash. Such a file is never saved.
+bool ReachesOut(std::wstring_view path);
+// Whether a variable of this name, left in the person's environment, would weaken the engine or the node.
+bool WeakensUs(std::wstring_view variable);
 // -1, 0 or 1; "v" in front does not count.
 int CompareVersions(std::string_view a, std::string_view b);
 // too-old.json: {"version", "after"}. True when this version is older and that day is over.

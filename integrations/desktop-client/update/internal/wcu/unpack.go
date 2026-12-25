@@ -143,7 +143,8 @@ func (s *Store) contents(version string) (c contents, ok bool) {
 }
 
 // verify reads every file of a version again and compares it with its manifest, and the manifest's package with the
-// one that the signed list names: a folder is not trusted because it agrees with itself.
+// one that the approved list names. That finds a damaged folder, and one from another package. It does not stop a program
+// that runs as the same Windows user: that one can write the files and the manifest alike, and this program too.
 func (s *Store) verify(version, sum string) error {
 	dir := s.version(version)
 	c, ok := s.contents(version)

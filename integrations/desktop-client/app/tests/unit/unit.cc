@@ -411,6 +411,28 @@ static void Files() {
   std::set<std::wstring> taken{L"C:\\d\\a.pdf", L"C:\\d\\a (1).pdf"};
   CHECK(DownloadTarget(L"C:\\d", L"a.pdf", [&](auto& p) { return taken.contains(p); }) == L"C:\\d\\a (2).pdf");
   CHECK(DownloadTarget(L"C:\\d", std::wstring(500, L'x') + L".pdf", none).size() < 140);
+  // A cut leaves no dot at the end: Windows would drop it, and the file would be of another type than its name says.
+  CHECK(DownloadTarget(L"C:\\d", std::wstring(115, L'x') + L".lnk." + std::wstring(40, L'y'), none) == L"C:\\d\\" + std::wstring(115, L'x') + L".lnk");
+
+  struct { const wchar_t *path, *type; } types[] = {
+      {L"C:\\d.x\\a", L""}, {L"C:\\d\\a.PDF", L"pdf"}, {L"a.pdf.js", L"js"}, {L"a.js. . ", L"js"}, {L"a.exe:b.pdf", L"exe"}, {L"a.pdf::$DATA", L"pdf"}, {L".lnk", L"lnk"},
+      {L"C:/d/a.tar.gz", L"gz"}, {L"a.pdf ", L"pdf"}, {L"", L""}};
+  for (auto& t : types) CHECK(FileType(t.path) == t.type);
+  for (auto t : {L"pdf", L"PDF", L"txt", L"csv", L"rtf", L"md", L"docx", L"xlsx", L"pptx", L"jpg", L"jpeg", L"png", L"gif", L"webp", L"heic", L"heif", L"bmp", L"tif", L"tiff"})
+    CHECK(MayOpen(std::wstring(L"C:\\d\\a.") + t) && !ReachesOut(std::wstring(L"C:\\d\\a.") + t));
+  for (auto t : {L"js", L"jse", L"vbs", L"wsf", L"hta", L"exe", L"com", L"scr", L"bat", L"cmd", L"ps1", L"msi", L"msix", L"appinstaller", L"py", L"pyw", L"pyz", L"jar", L"reg", L"chm", L"iso",
+                 L"vhdx", L"zip", L"rar", L"7z", L"html", L"htm", L"mht", L"xhtml", L"svg", L"xml", L"doc", L"docm", L"dotm", L"xls", L"xlsm", L"xlsb", L"xlam", L"xll", L"ppt", L"pptm", L"ppsx",
+                 L"odt", L"ods", L"odp", L"one", L"rdp", L"ics", L"eml", L"msg", L"lnk", L"url", L"pdf.exe", L"pdf.js.", L"exe ", L"pdfx", L""})
+    CHECK(!MayOpen(std::wstring(L"C:\\d\\a.") + t));
+  CHECK(!MayOpen(L"C:\\d.pdf\\a") && !MayOpen(L"pdf") && !MayOpen(L"C:\\d\\a.js:x.pdf"));
+  for (auto t : {L"a.lnk", L"a.LNK", L"a.url", L"a.scf", L"a.pif", L"a.website", L"a.library-ms", L"a.Library-MS", L"a.search-ms", L"a.searchConnector-ms", L"a.theme", L"a.themepack",
+                 L"a.deskthemepack", L"a.pdf.lnk", L"a.url. ", L"a.scf:x.pdf", L"desktop.ini", L"Desktop.INI", L"desktop.ini.", L"a.{645FF040-5081-101B-9F08-00AA002F954E}"})
+    CHECK(ReachesOut(std::wstring(L"C:\\d\\") + t));
+  for (auto t : {L"a.lnk.pdf", L"theme", L"a.ini", L"my desktop.ini", L"a.exe", L"a.zip", L"a", L"a {1}.pdf"}) CHECK(!ReachesOut(std::wstring(L"C:\\d\\") + t));
+
+  for (auto v : {L"SSLKEYLOGFILE", L"SslKeyLogFile", L"CHROME_LOG_FILE", L"CHROME_HEADLESS", L"GOOGLE_API_KEY", L"CEF_CRASH_REPORTER_SERVER_URL", L"VK_ADD_LAYER_PATH", L"VK_INSTANCE_LAYERS",
+                 L"ANGLE_DEFAULT_PLATFORM", L"GODEBUG"}) CHECK(WeakensUs(v));
+  for (auto v : {L"PATH", L"TEMP", L"LOCALAPPDATA", L"HTTPS_PROXY", L"CHROME_CRASHPAD_PIPE_NAME", L"MY_SSLKEYLOGFILE", L"VK", L""}) CHECK(!WeakensUs(v));
 
   auto file = std::filesystem::temp_directory_path() / "wc-unit-mark.txt";
   std::ofstream(file) << "a,b";

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cctype>
+#include <set>
 
 namespace wc {
 namespace {
@@ -623,10 +624,60 @@ std::wstring DownloadTarget(const std::wstring& folder, std::wstring_view sugges
   std::wstring stem = name, end;
   if (dot != name.npos && dot > 0 && name.size() - dot <= 20) { stem = name.substr(0, dot); end = name.substr(dot); }
   if (stem.size() > 120) stem.resize(120);
+  while (end.empty() && (stem.back() == L'.' || stem.back() == L' ')) stem.pop_back();     // the cut may have left one
   for (int i = 0;; i++) {
     auto path = folder + L"\\" + stem + (i ? L" (" + std::to_wstring(i) + L")" : L"") + end;
     if (!taken(path)) return path;
   }
+}
+
+static std::wstring Small(std::wstring_view s) {
+  std::wstring out(s);
+  for (auto& c : out) if (c >= L'A' && c <= L'Z') c += 32;
+  return out;
+}
+
+static std::wstring WindowsName(std::wstring_view path) {
+  auto name = path.substr(path.find_last_of(L"/\\") + 1);      // npos + 1 is 0
+  name = name.substr(0, name.find(L':'));
+  while (!name.empty() && (name.back() == L'.' || name.back() == L' ')) name.remove_suffix(1);
+  return Small(name);
+}
+
+std::wstring FileType(std::wstring_view path) {
+  auto name = WindowsName(path);
+  auto dot = name.rfind(L'.');
+  return dot == name.npos ? L"" : name.substr(dot + 1);
+}
+
+// The types LocalSend takes, without doc, xls, ppt, odt, ods and odp: those can hold macros.
+bool MayOpen(std::wstring_view path) {
+  static const std::set<std::wstring> types{L"pdf", L"txt", L"csv", L"rtf", L"md", L"docx", L"xlsx", L"pptx",
+                                            L"jpg", L"jpeg", L"png", L"gif", L"webp", L"heic", L"heif", L"bmp", L"tif", L"tiff"};
+  return types.contains(FileType(path));
+}
+
+// Shortcuts, libraries, saved searches, themes and a folder's own settings: each names an icon, a picture or a place, and
+// that may be on somebody's server. Microsoft has closed one after the other since 2024, and some fixes were passed again
+// (sources in the README), so no fix is relied on here.
+bool ReachesOut(std::wstring_view path) {
+  static const std::set<std::wstring> types{L"lnk", L"url", L"scf", L"pif", L"website", L"library-ms", L"search-ms", L"searchconnector-ms",
+                                            L"theme", L"themepack", L"deskthemepack"};
+  auto type = FileType(path);
+  return types.contains(type) || type.starts_with(L'{') || WindowsName(path) == L"desktop.ini";     // {...}: a place in Windows by its number
+}
+
+bool WeakensUs(std::wstring_view variable) {
+  auto name = Small(variable);
+  static const std::set<std::wstring> names{
+      L"sslkeylogfile",                                // the keys of every connection into a file; the node's library reads it too
+      L"chrome_log_file", L"chrome_headless",          // the engine's log elsewhere; its behaviour for automatic tests
+      L"google_api_key", L"google_default_client_id", L"google_default_client_secret",
+      L"breakpad_dump_location", L"icu_data", L"godebug"};
+  if (names.contains(name)) return true;
+  // Crash reports to an address; drivers, layers and dumps for the graphics libraries: "layers" are DLLs that they load.
+  for (auto start : {L"cef_crash_reporter_", L"vk_", L"angle_", L"dawn_"}) if (name.starts_with(start)) return true;
+  return false;
 }
 
 int CompareVersions(std::string_view a, std::string_view b) {

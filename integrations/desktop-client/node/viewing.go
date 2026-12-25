@@ -23,6 +23,7 @@ type supporter interface {
 	Window(hwnd uintptr, visible bool)
 	Answer(id string, allow bool)
 	End(id string)
+	Bar(id string, shown bool)
 	SignedOut()
 	Close()
 }

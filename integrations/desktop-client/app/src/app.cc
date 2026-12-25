@@ -256,6 +256,7 @@ void App::AwayChanged(bool away) {
   Log(away ? "window: put away" : "window: in front");
   TellDesk("visible", !away);
   if (node_) node_->Send(Json::Object().Set("t", "window").Set("hwnd", std::to_string(reinterpret_cast<uintptr_t>(window_))).Set("visible", !away));
+  bar_said_ = false;       // the node starts anew at each of these
   if (away) return;
   ForgetAway();
   QuestionShown();
@@ -273,9 +274,20 @@ bool App::InFront() const {
   return front && (front == window_ || (bar_ && front == bar_->host));
 }
 
+// The node sends no picture before it knows that the person sees the bar, and ends the view when the bar goes. While the
+// window is put away there is nothing to say: the node shows nothing then, and wants to hear it again afterwards.
+void App::SayBar() {
+  if (on_id_.empty() || away_ || !node_) return;
+  bool shown = bar_ && bar_->host && bar_->ready && bar_->page == "support-bar" && IsWindowVisible(bar_->host) && !IsIconic(window_);
+  if (shown == bar_said_) return;
+  bar_said_ = shown;
+  node_->Send(Json::Object().Set("t", "support_bar").Set("id", on_id_).Set("shown", shown));
+}
+
 // Again and again while support is viewing: any window of ours may come up over the bar (one a page opened, the engine's
 // own), and none may hide it. Windows of other programs stay where they are.
 void App::KeepBarAbove() {
+  if (!ending_) SayBar();
   if (ending_ || !bar_ || bar_->page.empty()) { bar_kept_ = false; return; }
   OnWindowThread([] { if (g_app) g_app->KeepBarAbove(); }, 200);
   if (away_ || !bar_->host) return;
@@ -654,6 +666,7 @@ void App::Said(View& view, const std::string& name, const std::string& args) {
     if (call.what == Call::kHello) {
       view.ready = true;
       if (view.page == "support-ask") QuestionShown(); else Tell(view, "state", view.state.empty() ? "{}" : view.state);
+      if (view.page == "support-bar") SayBar();
     }
     else if (call.what == Call::kAct) Act(call.text, call.id);
     else Log("bridge: a page's call was refused");
@@ -697,9 +710,10 @@ void App::SignedOut() {
 void App::Act(const std::string& action, const std::string& id) {
   if (action == "sign_in") { desk_loaded_ = false; LoadDesk(); Refresh(); }
   else if (action == "open_file" || action == "show_file") {
-    // The page only says which button: the file is the one we saved. Without Windows' mark it is shown, not opened.
+    // The page only says which button: the file is the one we saved. Another type than MayOpen's, or without Windows'
+    // mark: it is shown, not opened.
     if (note_file_.empty()) return;
-    if (action == "open_file" && note_marked_) OpenFile(note_file_); else ShowInFolder(note_file_);
+    if (action == "open_file" && note_marked_ && MayOpen(note_file_)) OpenFile(note_file_); else ShowInFolder(note_file_);
     note_left_ = 0;
     note_file_.clear();
     Refresh();
@@ -788,6 +802,7 @@ bool App::LinkTaken(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, co
 
 std::wstring App::DownloadPlace(const std::wstring& suggested) {
   auto path = DownloadTarget(DownloadsFolder(), suggested, [&](const std::wstring& p) { return given_.contains(p) || Exists(p); });
+  if (ReachesOut(path)) { Log("download: blocked, a type that reaches out"); DownloadBlocked(); return L""; }
   given_.insert(path);
   return path;
 }
@@ -803,7 +818,7 @@ void App::DownloadEnded(const std::wstring& file, bool complete) {
   Refresh();
 }
 
-// Refused for where it comes from. The log has said so, without the address.
+// Refused for where it comes from, or for its type. The log has said so, without the address.
 void App::DownloadBlocked() {
   if (ending_) return;
   note_code_ = "blocked";
@@ -920,6 +935,7 @@ void App::NodeSaid(const NodeSays& s) {
   } else if (s.what == NodeSays::kSupportStarted) {
     if (question_.id() == s.id) question_.Clear();
     on_id_ = s.id;
+    bar_said_ = false;
     on_name_ = s.name;
   } else if (s.what == NodeSays::kSupportEnded) {
     if (question_.id() == s.id) question_.Clear();

@@ -118,6 +118,9 @@ password, a key, a person or a page's text.
 - **Bridge** (`src/bridge.cc`). `window.desktopClient` exists only in the top page of the Desk's own origin,
   `window.wcPage` only in our own pages. The page's process is not trusted: `src/client.cc` checks again which page speaks
   and `ParseDeskCall` / `ParsePageCall` check every value.
+  **Every page of the ERP's own origin can reach the Desk's powers.** A frame there shares the Desk's origin, so its scripts can
+  use `top.desktopClient`: the helper's password (LocalSend among it), the lock, the last copy, sign-out. No check here can tell them apart, so a script
+  hole anywhere in the ERP gives all of these. They are no more than the list in `../CONTRACT.md`, section 3; pages of the other `sites` have none of it.
 - **Private network** (`src/win/node.cc`, `ProxyRule`). Its secrets are new at each start and go to the node on stdin. It
   inherits only its pipes and ends with the app. While it is absent its hosts fail; they never go another way. The
   password answers only the node's own question. It is started again after 1, 2, 5, 15, 30, then 60 seconds.
@@ -131,12 +134,28 @@ password, a key, a person or a page's text.
 - **Support's question** (`SupportQuestion`). Allow counts only after the question has been in front for a second, and only
   for the question that was shown; the page and the app each check it. Decline always counts.
 - **Support's bar** is a window of its own above every other window of ours, as long as the viewing runs
-  (`App::KeepBarAbove` looks five times a second). It goes and comes with our window.
+  (`App::KeepBarAbove` looks five times a second). It goes and comes with our window. `App::SayBar` tells the node (`support_bar`) when it is
+  on the screen: its page has spoken, its window shows and ours is not put away. Without that the node sends nothing.
 - **Downloads** come only from `desk`, `sites` and `sign_in_site`, or from a page of theirs that made the file itself
   (`MayDownload`). They go to the Downloads folder under a cleaned name that never replaces a file, with Windows' mark for files
   from another computer; CEF does not set it, and Office's protected view depends on it. A strip at the bottom says so
   for 20 seconds in front of the person, also when a download was blocked for where it comes from. Its Open is only for the person's own click and only for a file with the mark, so
   Windows can still warn; without the mark it shows the folder instead.
+- **Open starts documents and pictures only** (`MayOpen`): pdf, txt, csv, rtf, md, docx, xlsx, pptx, jpg, jpeg, png, gif, webp,
+  heic, heif, bmp, tif, tiff. These are the types LocalSend takes without doc, xls, ppt, odt, ods and odp, which can hold macros.
+  For every other type the same button shows the file in its folder. The type is what Windows takes for it (`FileType`): the last extension
+  of the final name, without dots, spaces and ":" streams at the end.
+- **Types that make Explorer ask a server are never saved** (`ReachesOut`): lnk, url, scf, pif, website, library-ms, search-ms,
+  searchconnector-ms, theme, themepack, deskthemepack, `{...}` and desktop.ini. The file names an icon, a picture or a place on
+  somebody's server; when its folder is only shown, Windows may sign in there and so give away a hash of the person's password.
+  Known on Windows 11 for [scf](https://0patch.com/blog/scf-file-ntlm-hash-disclosure), [url](https://0patch.com/blog/url-file-ntlm-hash-disclosure)
+  and [theme](https://0patch.com/blog/we-patched-cve-2024-38030-found-another), and used in attacks with [library-ms](https://research.checkpoint.com/2025/cve-2025-24054/)
+  and [lnk](https://www.helpnetsecurity.com/2026/04/29/windows-cve-2026-32202-exploited/). Microsoft fixed most of them, several only at the second try.
+  The others of the list are of the same kind; no public proof was found for them. The strip says "blocked", as for another site. A zip with such a file in it is not looked into.
+- **Variables left in the person's environment** (`WeakensUs`) are cleared first in every process, and the node inherits none of
+  them: `SSLKEYLOGFILE` (the engine, and the node's library, would write the keys of all connections into that file), `CHROME_LOG_FILE`,
+  `CHROME_HEADLESS`, `GOOGLE_API_KEY`, `GOOGLE_DEFAULT_CLIENT_*`, `CEF_CRASH_REPORTER_*`, `BREAKPAD_DUMP_LOCATION`, `VK_*`, `ANGLE_*`, `DAWN_*`, `ICU_DATA`,
+  `GODEBUG`. Chromium has none for extra switches, a proxy or root certificates on Windows. This stops a setting somebody left behind, not a program that runs as the same person.
 - **Sign-in failed** (`SignInFailed`): `sign_in_site` or the Desk's `/login` answers with 400 to 499, or sends the person back with `error=`.
 - **Calls** (`kCallScript` in `src/bridge.cc`, `App::GiveCalls`). In every frame whose real origin is `chat_site`, before any
   script of the page, `RTCPeerConnection` (made new, and `setConfiguration`) gets the node's relay and nothing else: calls go over the

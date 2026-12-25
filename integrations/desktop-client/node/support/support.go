@@ -5,6 +5,8 @@
 //   - who asks is what the private network says, never what the viewer says; only a person on the ERP's list is heard, and
 //     one who is taken off it loses a running view within a minute;
 //   - the person is asked each time, and the viewer gets no byte before Allow;
+//   - and no byte before the app says that the bar with End now is on the screen; when the bar goes while the window is
+//     shown, or is not back in time after the window is, the view ends;
 //   - no answer in time, a request while another is open, or no window: refused and closed;
 //   - view-only: keys, clicks and clipboard from the viewer are read and thrown away; there is no code to use them;
 //   - only the one window of our own app is read; while it is put away the picture is blank;
@@ -57,6 +59,7 @@ var (
 	errProtocol  = errors.New("protocol error")
 	errTakenOff  = errors.New("taken off the list")
 	errNoList    = errors.New("list not reached")
+	errNoBar     = errors.New("bar not shown")
 )
 
 // Message is one line to the app (CONTRACT.md, section 1): support_ask, support_started or support_ended. Every
@@ -114,7 +117,7 @@ type Support struct {
 	mu      sync.Mutex
 	hwnd    uintptr
 	visible bool
-	changed chan struct{} // closed and replaced when hwnd or visible changes
+	changed chan struct{} // closed and replaced when hwnd, visible or the bar changes
 	cur     *request
 }
 
@@ -122,6 +125,8 @@ type request struct {
 	id     string
 	answer chan bool
 	end    context.CancelCauseFunc
+
+	started, bar bool // under Support.mu: support_started was sent; the person sees the bar
 }
 
 // New checks the options and takes hold of the app's process. Nothing listens before Serve.
@@ -184,8 +189,69 @@ func (s *Support) Window(hwnd uintptr, visible bool) {
 	defer s.mu.Unlock()
 	if s.hwnd != hwnd || s.visible != visible {
 		s.hwnd, s.visible = hwnd, visible
-		close(s.changed)
-		s.changed = make(chan struct{})
+		if s.cur != nil {
+			s.cur.bar = false // the app says it again once the window is there
+		}
+		s.tell()
+		if s.cur != nil {
+			s.awaitBar(s.cur)
+		}
+	}
+}
+
+func (s *Support) tell() {
+	close(s.changed)
+	s.changed = make(chan struct{})
+}
+
+// Bar is the app's word that the bar with End now is on the person's screen, or no longer is.
+func (s *Support) Bar(id string, shown bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r := s.cur
+	if r == nil || r.id != id || !r.started || !s.visible || r.bar == shown {
+		return // while the window is put away nothing is shown, and Window starts it anew
+	}
+	if r.bar = shown; !shown {
+		r.end(errNoBar)
+	}
+	s.tell()
+}
+
+// awaitBar gives the app a moment to say that the bar is there, from when the window is. Called with s.mu held.
+func (s *Support) awaitBar(r *request) {
+	if !r.started || !s.visible {
+		return
+	}
+	changed := s.changed
+	time.AfterFunc(s.time.barWait, func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		// Put away and brought back meanwhile: that has a wait of its own.
+		if s.cur == r && s.visible && !r.bar && changed == s.changed {
+			r.end(errNoBar)
+		}
+	})
+}
+
+// firstBar waits for the bar of a view that starts. nil means that it is on the screen.
+func (s *Support) firstBar(ctx context.Context, r *request) error {
+	late := time.NewTimer(s.time.barWait)
+	defer late.Stop()
+	for {
+		s.mu.Lock()
+		bar, changed := r.bar, s.changed
+		s.mu.Unlock()
+		if bar && ctx.Err() == nil {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return context.Cause(ctx)
+		case <-late.C:
+			return errNoBar
+		case <-changed:
+		}
 	}
 }
 
@@ -219,11 +285,12 @@ func (s *Support) SignedOut() {
 	}
 }
 
-// view is the window as last told, and a channel that closes when that changes.
+// view is the window as last told, whether it may be shown now (it is on the screen, and so is the bar), and a channel that
+// closes when that changes.
 func (s *Support) view() (hwnd uintptr, visible bool, changed <-chan struct{}) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.hwnd, s.visible && s.hwnd != 0, s.changed
+	return s.hwnd, s.visible && s.hwnd != 0 && s.cur != nil && s.cur.bar, s.changed
 }
 
 // handle is one connection from its first moment to its end.
@@ -292,7 +359,14 @@ func (s *Support) handle(c net.Conn) {
 	}
 	record("accept")
 	go s.keepAsking(ctx, login, asked, end)
+	s.mu.Lock()
+	r.started = true
+	s.mu.Unlock()
 	s.o.Send(Message{T: "support_started", ID: r.id, Name: name})
+	if err := s.firstBar(ctx, r); err != nil {
+		record("session over (" + err.Error() + ")")
+		return
+	}
 	record("session over (" + s.session(ctx, c).Error() + ")")
 }
 
