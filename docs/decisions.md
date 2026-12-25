@@ -15924,3 +15924,25 @@ check themselves in keep their existing workflows.
 - **Where:** guide `docs/guides/thin-clients.md`, section 30; code
   `integrations/thinclient/rootfs/usr/local/lib/thinclient/tcphoneupdate.py`, `thinclient-stick` (`update`); tests
   `tests/test_thinclient_phone_update.py`. AI-assisted by Claude Code.
+
+### Thin clients prove themselves for a session's ticket (P394, 25 December 2026)
+
+- **Decided:** the owner, 25 December 2026: "the ERP gives a thin client session only to a TC that proves itself; with
+  a security chip (TPM) by the chip's proof, without a chip the approved private-network key counts"; then "build".
+  The exchange is the shared contract `integrations/desktop-client/CONTRACT.md` section 14, agreed with the ERP's
+  side; the thin client builds its part to it.
+- **What:** an Ed25519 session key per start, vouched for by the TPM's start proof (`session_key`) or by an
+  administrator's approval of the waiting entry that carried it (`renew_key`); each session's one-time challenge
+  signed by the thin client's helper; the session's device is the node's name (the old card-made name goes along as
+  `was`); a desk never joins under a name of its own; with the ERP's switch on, a key that does not count leads to a
+  new code once per start, only while nobody is signed in. Why: a signed-in person in an ordinary browser could get a
+  thin client's work ticket.
+- **Alternatives considered:** a TPM quote for every session (slower sign-in; replaced by a key the TPM vouches for
+  once per start); a direct call from the thin client to the ERP's private address (a new address and setting; not
+  needed); a Python Ed25519 library in the image (a new package; the image's openssl does it).
+- **Where:** guide `docs/guides/thin-clients.md`, section 31 (and section 26 item 6, replaced); code
+  `integrations/thinclient/rootfs/usr/local/lib/thinclient/tcproof.py`, `tctpm.py`, `tcwaiting.py`, `tcsession.py`,
+  `tcdesks.py`, `thinclient-tailnet`, `thinclient-profile-ctl`, `thinclient-web-helper`, units
+  `thinclient-tpm-reprove.timer`, `thinclient-tailnet-new-code.service`; tests
+  `tests/test_thinclient_session_proof.py`, `tests/test_thinclient_desk_screens.py`. No manual step for people; the
+  switch is the owner's. AI-assisted by Claude Code.

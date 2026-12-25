@@ -2405,8 +2405,10 @@ table ("agreed, go"); and "The PC joins too": the PC itself stays a thin client 
   5. Once approved, the desk keeps its node on its own disk: every later start reconnects with no code. A new code
      is needed only when its node expires or is deleted, or its disk is made anew.
   6. The desk's node is named after its PC: `<PC's node name>-d<N>`, for example `thinclient-71d070-d2` (owner,
-     19 December 2026, "go A"). The desk asks its PC for the PC's node name over its channel; with no answer within
-     30 seconds it takes a name of its own (`<prefix>-<six characters>`). No screen text.
+     19 December 2026, "go A"). The desk asks its PC for the PC's node name over its channel; ~~with no answer within
+     30 seconds it takes a name of its own (`<prefix>-<six characters>`)~~ (replaced 25 December 2026, P394, section
+     30: with no answer within 30 seconds it does not join yet and asks again 30 seconds later; the PC now knows its
+     name before it joins). No screen text.
   7. **The node of a desk that was removed** (fewer desks, the PC no longer a host, the PC retired) is not deleted by
      itself: the admin deletes it in the node list (SOP section C2).
 - **Host settings while the PC runs one desk (P295 fix, owner, 18 December 2026):** the PC keeps its host settings on
@@ -5533,3 +5535,89 @@ checked here: the app's side of P364 is not on this branch.) What still protects
 2. The ERP's `desktop_updates` serves the `thinclient` product and publishes `latest.list` at the update address.
 3. Each release: the build prints the code of `latest.json`; the administrator compares it with the phone before
    approving.
+
+## 31. The thin client proves itself for a session's ticket (P394; owner, 25 December 2026)
+
+The owner, 25 December 2026: "the ERP gives a thin client session only to a TC that proves itself; with a security chip
+(TPM) by the chip's proof, without a chip the approved private-network key counts". **The exchange itself is the
+shared contract, `integrations/desktop-client/CONTRACT.md` section 14** (written with the ERP's side; this section is a
+draft that follows it and describes the thin client's part; where they differ, section 14 counts).
+
+### Workflow
+
+- **At each start** the thin client has an Ed25519 session key (`thinclient-tailnet`, `session_key`). With a TPM it is
+  new at each start and stays in memory; the start's TPM proof (section 28) carries its public half (`session_key`),
+  and the quote covers it, so the ERP keeps it for this thin client. Without a TPM, and on a desk, it is kept beside the
+  node's saved state (root only) and counts once an administrator approves the waiting entry that carried it.
+- **Waiting for an administrator's code** (a new PC, no TPM, a desk, a TPM not approved yet, a proof that failed): every
+  waiting message carries the key (`renew_key`), with or without the TPM's six, under the name the thin client joins
+  with (a desk: `<PC's node name>-d<N>`, its own line, its own code and its own key, never a TPM's six: the PC's TPM
+  never speaks for a desk). After that approval a PC with a TPM proves
+  itself once more without a code, so the ERP keeps the key by the TPM too.
+- **While it runs** a PC with a TPM proves itself again every 12 hours (`thinclient-tpm-reprove.timer`,
+  `thinclient-tailnet prove`), as the ERP keeps a key for a limited number of days.
+- **Each session:** the Desk asks the ERP for a one-time challenge, hands it to the thin client's helper
+  (`POST /session/proof` on 127.0.0.1:8768, with the same checks as `/session/begin`), and sends the answer with its
+  ticket request. The helper passes it to `thinclient-profile-ctl` (root), which signs only for its own next session
+  id, its own device, Work or Personal. The person sees nothing.
+- **When the ERP asks every session for a proof** (its switch on: `offer` says `"ticket_proof": "on"`) and this start's
+  key does not count, the thin client asks for a new code: once per start, only while nobody is signed in on it (the
+  new join request cuts its private network), never on a PC that only hosts desks. It gives up its login and joins
+  again: today's approval page with a new code, the TPM's six where it has a TPM, and the waiting messages with the
+  key. No new text. While someone is signed in it waits until they are out.
+- **When the ERP refuses a proof that was sent** (for example the key's row is gone after the PC was removed), the Desk
+  tells the helper once (`POST /session/proof-refused` {session_id}, answered `{"ok": true}`); from then on this start's
+  key does not count, as after a failed proof, and the new code above follows.
+
+### Logic
+
+- **Why a person's own PC gets no ticket:** it can ask for a challenge (it is signed in), but it has no key the ERP
+  kept: the key never leaves the thin client (root only), and the ERP takes it only through this thin client's TPM
+  proof or an administrator's approval of this thin client's waiting entry. **Why a recorded answer does not work
+  again:** the challenge is used once (a wrong try uses it up too) and is bound to the signed-in person, the session
+  id, the device and the profile.
+- **The device of a session is the node's name** (replaces the name made from the first network card, 25 December
+  2026): on a PC the name `thinclient-tailnet` joins with; on a desk `<PC's node name>-d<N>`. On most PCs this is the
+  same text as before; it differs on a PC whose name came from its Wi-Fi card, a hardware ID or a random end, and on
+  every desk (before: the desk VM's own card). When the old name differs, `/session/status` gives it as `was`, and the
+  thin client sends it with `offer`, so a site or hours set under the old name still count (not signed).
+- **A desk never joins under a name of its own** (replaces "with no answer within 30 seconds it takes a name of its
+  own", section 26 item 6): the PC writes its node name before it joins (before: only after), and a desk that has no
+  answer from its PC does not join yet and asks again 30 seconds later. A desk that joined under a name of its own
+  before this update asks for `<PC's node name>-d<N>` at its next start with its saved node; whether the control server
+  then shows the new name in its node list is not checked yet on a real control server. The desk's screen shows
+  nothing new.
+- **When a key counts:** kept after a TPM proof, or taken by an administrator's approval. The first failed TPM proof of
+  a key ends an approval given before it; an approval given after it stays when a later try of the same start fails
+  again, so the 12-hourly try locks nobody out.
+- **Ed25519 by the image's openssl** (no new package; the image has no Python library for it).
+
+### Code
+
+- `rootfs/usr/local/lib/thinclient/tcproof.py`: the signed bytes (`session_text`: `tc-session-v1`, the site, the
+  challenge, the session id, the device, the profile, joined by line feeds), the site (`site`: `https://<host>` in
+  lower case from the image's own Desk address), the key (`ensure_key`, `public_key`, `sign`), when it counts
+  (`accept`, `note_failed`, `refused_by_erp`, `counted`), the helper's checks (`proof`; refusals `bad-request` 400, `not-this-session`
+  409, `no-key` 409), signing given bytes with this start's key for another contract section (`sign_with_session_key`,
+  root only), the device (`node_device`) and the new code (`needs_new_code`).
+- `tctpm.py`: `session_key` in `challenge`; the quote's bytes end with a zero byte and the key only when the ERP
+  answers `"session_key": true` (`nonce`); `kept` in `prove`'s answer.
+- `tcwaiting.py`: `renew_key` in every waiting message. `tcsession.py`: `was` and the switch (`proof_switch`, the one
+  place that reads it; "on" or "off", missing = off) in `offer`.
+- `thinclient-tailnet`: `session_key`, `approved_with_key`, `cmd_prove`, `cmd_new_code`; the PC's node name before the
+  join; a desk without its PC's name does not join. `thinclient-profile-ctl`: the `proof` and `proof-refused` requests, `device`, `was`,
+  `new_code`. `thinclient-web-helper`: `POST /session/proof`, `POST /session/proof-refused`, `was` in `/session/status`. `tcdesks.py`:
+  `kept_desk_name`; an answer without a name is asked again.
+- Units: `thinclient-tpm-reprove.timer` and `.service` (every 12 hours), `thinclient-tailnet-new-code.service`.
+- Tests: `tests/test_thinclient_session_proof.py` (with section 14's test values), `tests/test_thinclient_desk_screens.py`.
+
+### Setup checklist
+
+1. The update with P394 on the PCs; the ERP with section 14's side.
+2. The ERP's switch stays off until the new image runs everywhere; then on, once the session list shows no "none".
+3. A PC approved before this image without a TPM needs one new approval: once the switch is on, it asks for it itself,
+   at the sign-in page.
+
+**Not shown yet, only on a real PC:** the TPM proof with `session_key` and the 12-hourly try on a real TPM; the new join
+request after `tailscale logout` on the real control server (same node and name kept, today's page shown); a desk's
+new name at its next start.
