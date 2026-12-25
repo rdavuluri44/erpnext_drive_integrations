@@ -17,6 +17,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+import cryptography.exceptions  # noqa: E402,F401 - loaded before `sys.modules` is patched, so every test has the same class
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey  # noqa: E402
 
 APP = 'erpnext_drive_integrations'
