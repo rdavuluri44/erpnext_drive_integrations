@@ -584,7 +584,12 @@ const tcHeaders=extra=>{const t=window.thinclientWebToken;return Object.assign(t
 const tcCall=async(path,data)=>{const init=data===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)};
 const r=await fetch(HELP+path,Object.assign({cache:'no-store',credentials:'omit'},init,{headers:tcHeaders(init.headers)}));let j={};try{j=(await r.json())||{};}catch(_){}
 if(!r.ok){const e=new Error(String(j.message||'the thin client answered '+r.status).slice(0,160));e.code=String(j.error||'');e.status=r.status;throw e;}return j;};
-const tcTicket=async(profile,st)=>{const r=await fetch(TICKET,{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json',Accept:'application/json','X-Frappe-CSRF-Token':String(T.csrf||'')},body:JSON.stringify({profile,session_id:st.next_id,device:st.device,tz:st.tz||''})});
+/* P394: with the setting on (or watched) the server gives a word for this one session and the thin client's helper signs it;
+   an image that cannot sign yet sends none, and the server decides. */
+const tcPost=(url,data)=>fetch(url,{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json',Accept:'application/json','X-Frappe-CSRF-Token':String(T.csrf||'')},body:JSON.stringify(data)});
+const tcProof=async(profile,st)=>{if(T.proof!==true)return {};try{const who={session_id:st.next_id,device:st.device,profile},a=((await (await tcPost(TICKET.replace('api.ticket','ticket_proof.challenge'),who)).json())||{}).message||{};
+if(a.ok!==true)return {};const p=await tcCall('/session/proof',Object.assign({challenge:a.challenge},who));return {challenge:a.challenge,key:p.key,signature:p.signature};}catch(_){return {};}};
+const tcTicket=async(profile,st)=>{const r=await tcPost(TICKET,Object.assign({profile,session_id:st.next_id,device:st.device,tz:st.tz||''},typeof st.was==='string'&&st.was?{was:st.was}:{},await tcProof(profile,st)));
 let j={};try{j=(await r.json())||{};}catch(_){}const m=j.message&&typeof j.message==='object'?j.message:j;
 if(!r.ok||!m.ok){const e=new Error(String(m.message||'The server did not answer.').slice(0,200));e.code=String(m.error||'');e.status=r.status;throw e;}return m;};
 const tcNote=(text,action)=>{let box=$('ph-tc-note');if(!box){box=document.createElement('div');box.id='ph-tc-note';box.setAttribute('role','status');box.style.cssText='position:fixed;left:50%;top:72px;transform:translateX(-50%);z-index:2147483001;max-width:520px;padding:12px 16px;border-radius:8px;font:15px/1.4 system-ui,sans-serif;color:#fff;background:#1f3a5f;box-shadow:0 2px 10px rgba(0,0,0,.3);display:flex;gap:12px;align-items:center';document.body.append(box);}
@@ -1113,7 +1118,7 @@ const wcHelp=(h,path,data)=>wcAsk(h.base+path,Object.assign({credentials:'omit',
 async function wcSession(now){const h=wcHelper();if(!h||wcAsking||(!now&&Date.now()<wcNext))return;wcAsking=true;
 try{const user=JSON.parse($('ph-tc-data').textContent).user,st=await wcHelp(h,'/session/status');
 const k=await wcErp('thinclient_sessions.localsend_api.windows_ticket',{device:st.device});
-await wcHelp(h,'/session/begin',{session_id:st.next_id,ticket:k.ticket,profile:'work',user});wcNext=Date.now()+1800000;void wcRenew(h);}
+await wcHelp(h,'/session/begin',{session_id:st.next_id,ticket:k.ticket,profile:'work',user});wcNext=Date.now()+1800000;void wcRenew(h);void wcProve(h);}
 catch(e){wcNext=e.status&&e.status<500&&e.status!==408&&e.status!==429?Date.now()+1800000:0;}wcAsking=false;}
 /* Who sits at a private-network address is said by the ERP, never by the other PC (CONTRACT.md, section 2). Ours: a
    statement from the ERP for this PC's address, handed to the helper, new every 5 minutes (it lasts 10). It starts once the
@@ -1143,6 +1148,12 @@ async function wcUpdates(h){try{const s=await wcHelp(h,'/updates/status');await 
 async function wcRenew(h){if(Date.now()>=wcUpdatesNext){wcUpdatesNext=Date.now()+3600000;void wcUpdates(h);}if(Date.now()<wcRenewNext)return;wcRenewNext=Date.now()+3600000;const api='private_network.client_renewal.';
  try{let a=await wcErp(api+'challenge');if(a.ok===true){const p=await wcHelp(h,'/renewal/proof',{challenge:a.challenge});a=await wcErp(api+'renew',{challenge:a.challenge,machine_key:p.machine_key,name:p.name,signature:p.signature});}
   if(a.ok===true||['not_by_passkey','sign_in_too_old','not_known','other_person'].includes(a.code))wcRenewNext=Date.now()+21600000;}catch(_){}}
+/* Once per load: the ERP learns that this sign-in is on our Windows client (portal/browser_block.py), so that its report is
+   right before a browser is refused to anyone, and switching that on ends nothing here. Nothing is shown. */
+let wcProven=false;
+async function wcProve(h){if(wcProven)return;wcProven=true;const api='portal.browser_block.';
+ try{const a=await wcErp(api+'challenge');if(a.ok===true){const p=await wcHelp(h,'/renewal/proof',{challenge:a.challenge});
+  await wcErp(api+'prove_session',{challenge:a.challenge,machine_key:p.machine_key,name:p.name,signature:p.signature});}}catch(_){wcProven=false;}}
 /* A number painted on the bar, told as it is read; for tasks only the overdue ones (quiet: none is overdue). */
 function wcCount(key,n,quiet){const kind={approvals:'approval',mail:'mail',chat:'chat',tasks:'task'}[key];if(kind&&Number.isInteger(n)&&n>=0)wcCall('notify',kind,key==='tasks'&&quiet?0:n);}
 if(window.desktopClient&&!ownWindow){

@@ -115,6 +115,7 @@ saving: `tc_setting_out_of_range`, `tc_setting_not_a_number`, `tc_bad_time`, `tc
 |:--|:--|:--|
 | `offer` GET `device`, `tz` | anyone (the thin client, before sign-in) | `{personal, until}` and nothing else |
 | `ticket` POST `profile` (`work`, `personal`), `session_id` (32 hex), `device`, `tz` | the person signed in (the Desk page on a thin client) | `{ok, ticket, user, full_name, profile}`, and for Personal also `short` and `policy`; the session's row is written now; any other open session on that thin client is closed as `unknown` |
+| `ticket_proof.challenge` POST `session_id`, `device`, `profile` | the person signed in | P394: `{ok, challenge}`, or `not_needed` while the setting is off |
 | `event` POST `ticket`, `kind` (`start`, `beat`, `end`), `at` (unix seconds), `reason` (for `end`: `sign-out`, `idle`, `restart`, `short-session`, `restricted-hours`, `unknown`) | the thin client, with the ticket | `{ok, policy}`: `{}` for Work; for Personal `{allowed, idle_minutes, ends_at, end_reason, warn_seconds, extensions_allowed, extensions_blocked}` |
 | `live` GET | readers | open Personal sessions heard from in the last 15 minutes |
 | `totals` GET `period` (`day`, `week`) | readers | seconds per person, Work and Personal, today or this week (Monday first, the site's time zone) |
@@ -125,7 +126,26 @@ person's), `tc_personal_off`, `tc_personal_not_for_you`, `tc_personal_outside_ho
 `tc_short_gap` (403), `tc_bad_ticket` (403, not
 signed by this site, without a signed time, or not for this session), `tc_old_ticket` (403, its signed time is more
 than `ticket_max_hours` before the server's clock or more than 5 minutes after it), `tc_not_allowed` (the reads, for anyone but System Manager and the
-roles named).
+roles named), `tc_not_proven` (403, P394, below).
+
+**A thin client's two names (P394).** Until the image that proves itself, `device` came from the first network card; from
+then on it is the node's name, as the Devices page shows it (a desk: `<PC>-d<N>`). Such an image also sends the old name as
+`was` (`/session/status`, `offer`, `ticket`). The settings are looked up by the first of these that is listed: its own name, the
+old one, for a desk its PC's (`rules.known_as`); so a site or hours set under the old name stay in force. The session log
+keeps each session under the name it was started with. Leave a listed old name until that PC runs the new image.
+
+**Only an approved thin client gets a ticket (P394)**: the setting `thinclient_ticket_proof` (Phone App Settings; owner;
+`off` by default, `watch`, `on`), in `ticket_proof.py`. When it is not off, the Desk asks `ticket_proof.challenge` for a random
+word (this sign-in, session, thin client and profile only; two minutes; once), the thin client's helper signs it
+(`POST /session/proof` `{challenge, session_id, device, profile}` answers `{key, signature}`), and `ticket` takes
+`challenge`, `key` and `signature` with it. Signed, Ed25519 in hex, lines joined by a newline: `tc-session-v1`, the site's
+address (`https://<host>`), the challenge, the session id, the device, the profile. The key must be in "Thin Client Key"
+(`private_network/thinclient_keys.py`) for the same PC: put there by a start that proved an approved TPM (good for
+`thinclient_key_days`, 7; 1 to 30), or, without a TPM or when its
+proof failed, by the administrator's approval of the code after that (until that approval ends).
+`watch` refuses nobody and writes `TPM`, `Approval` or `none` in the session's `proof`; `on` refuses `tc_not_proven`.
+An image without the helper's call shows as `none`: switch on only when `watch` shows no `none`. Sessions that already
+have their ticket go on. A refused ticket leaves the person signed in to the Desk; it gives no session and no record.
 
 **The ticket** is `v1.<contents>.<signature>`: the session id, the person, the profile, the thin client, its time zone,
 when it was issued and whether it is a short session, signed (HMAC-SHA256) with a key derived from the site's own encryption key, used for nothing

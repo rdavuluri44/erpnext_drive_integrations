@@ -163,6 +163,14 @@ def end_all_signin_sessions(user):
     sign-in service's own sessions list (`core/authenticated_sessions/`, authentik's API): each listed session of this
     person is deleted, a row of anyone else is never touched. Unavailable when it cannot be read or a delete fails;
     the ERP token needs the sign-in service's permission to view and delete authenticated sessions."""
+    return end_sessions(user)
+
+
+def end_sessions(user, only=None, keep_systems=()):
+    """P198: the person's sessions at the sign-in service end: those named in `only` (their uuid), or every one whose
+    browser does not say it runs on one of `keep_systems`. A row of anyone else is never touched."""
+    if only is not None and not only:
+        return 0
     from erpnext_drive_integrations.phone_app import signup_authentik
     pk = person_pk(user)
     try:
@@ -173,7 +181,10 @@ def end_all_signin_sessions(user):
         for row in rows:
             owner = row.get('user')
             owner = owner.get('pk') if isinstance(owner, dict) else owner
-            if owner != pk or not row.get('uuid'):
+            if owner != pk or not row.get('uuid') or (only is not None and row['uuid'] not in only):
+                continue
+            system = ((row.get('user_agent') or {}).get('os') or {}).get('family')
+            if only is None and str(system or '').lower() in keep_systems:
                 continue
             service.call('DELETE', f'core/authenticated_sessions/{urllib.parse.quote(str(row["uuid"]), safe="")}/',
                          ok=(200, 204, 404))

@@ -74,6 +74,7 @@ LEVELS = ('Company', 'Site')
 DAYS = ('Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun')
 SESSION_ID = re.compile(r'^[0-9a-f]{32}$')
 DEVICE = re.compile(r'^[a-z][a-z0-9-]{0,62}$')
+DESK = re.compile(r'^(.+)-d[1-9][0-9]?$')       # desk N of a PC with several (thinclient_approval.DESK_NAME)
 EXTENSION_ID = re.compile(r'^[a-p]{32}$')
 TZ_NAME = re.compile(r'^[A-Za-z][A-Za-z0-9_+\-]{0,30}(/[A-Za-z0-9_+\-]{1,30}){0,2}$')
 TICKET_DOMAIN = b'thinclient-session-ticket-v1'
@@ -348,6 +349,16 @@ def _unix(moment):
     return int(moment.timestamp()) if moment is not None else None
 
 
+def known_as(s, device, was=None):
+    """The name under which the settings know this thin client (its site, company and hours): its own; else the one an
+    older image gave itself (`was`: from its first network card), so what was set for it stays; else, for a desk, its PC's."""
+    pc = DESK.match(device)
+    for name in (device, was, pc and pc.group(1)):
+        if isinstance(name, str) and name in s['devices']:
+            return name
+    return device
+
+
 def _place(s, device):
     return s['devices'].get(device) or {'site': '', 'company': ''}
 
@@ -513,11 +524,14 @@ def ticket_key(secret):
     return hmac.new(raw, TICKET_DOMAIN, hashlib.sha256).digest()
 
 
-def make_ticket(key, session_id, user, profile, device, tz, issued, short=False):
-    """The signed ticket; 'h': 1 marks a short session (so a row lost on the server is written again as one)."""
+def make_ticket(key, session_id, user, profile, device, tz, issued, short=False, was=None):
+    """The signed ticket; 'h': 1 marks a short session (so a row lost on the server is written again as one);
+    'w': the name an older image gave this thin client (`known_as`)."""
     claim = {'s': session_id, 'u': user, 'p': profile, 'd': device, 'z': tz, 't': int(issued)}
     if short:
         claim['h'] = 1
+    if was:
+        claim['w'] = was
     body = json.dumps(claim, separators=(',', ':'), sort_keys=True).encode('utf-8')
     mac = hmac.new(key, b'v1.' + body, hashlib.sha256).digest()
     return 'v1.' + _b64(body) + '.' + _b64(mac)

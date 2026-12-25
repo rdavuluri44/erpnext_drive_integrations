@@ -348,7 +348,8 @@ class TheKey(unittest.TestCase):
     def test_its_form_and_whose(self):
         said = lambda **over: rules.announced(**dict({'code': CODE, 'machine_key': MKEY, 'name': NAME, 'renew_key': PUBLIC}, **over))
         self.assertEqual(said()['renew_key'], PUBLIC)
-        self.assertNotIn('renew_key', said(name='tc-a1b2c3'), 'a Windows client\'s only')
+        self.assertEqual(said(name='tc-a1b2c3')['renew_key'], PUBLIC, 'a thin client without a TPM (P394)')
+        self.assertEqual(said(name='tc-a1b2c3', tpm='ABCDEF')['renew_key'], PUBLIC, 'one whose TPM did not prove itself')
         for none in (None, ''):
             self.assertNotIn('renew_key', said(renew_key=none))
         for bad in (PUBLIC.upper(), PUBLIC[:-1], PUBLIC + '\n', 7, [PUBLIC]):
