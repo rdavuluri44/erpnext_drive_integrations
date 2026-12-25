@@ -1,14 +1,12 @@
 /*
- * Visible cells: Alt with the sheet keys, the same on a PC and a thin client (P275, owner, 16 and 20 December 2026).
+ * Visible cells: Alt with the arrow keys, the same on a PC and a thin client (P275, owner, 16 and 20 December 2026;
+ * P198, 25 December 2026).
  *
- *   Alt+PageUp / Alt+PageDown
- *               ONLYOFFICE's own again: the previous / next sheet (owner, 20 December 2026, "all good. go with your
- *               recommend"); only the release of Alt that follows is kept from the editor (no key tips)
  *   Alt+Up / Alt+Down
  *               ONLYOFFICE's own, untouched (drop-down list, pick from list, a column's filter on its heading); only
  *               the release of Alt that follows is kept from the editor, so its key tips do not cover what opened
- *   Ctrl+PageUp / Ctrl+PageDown
- *               not touched here (the file tabs, P277, are given these keys outside this plugin)
+ *   Ctrl+PageUp / Ctrl+PageDown, Alt+PageUp / Alt+PageDown
+ *               no job from this add-on: the editor's own (P198, owner, 25 December 2026)
  *
  * Alt+Home / Alt+End (16 December 2026) are no longer ours: Chrome takes Alt+Home for its home page. Nothing is posted
  * to the page around the editor any more. While a cell is being typed in, or another window of the editor has the
@@ -29,9 +27,6 @@
     function keyOf(event) {
         var key = event.key;
         var code = event.keyCode;
-        if (key === 'PageUp' || code === 33 || key === 'PageDown' || code === 34) {
-            return 'PageUpDown';
-        }
         if (key === 'ArrowUp' || key === 'Up' || code === 38 || key === 'ArrowDown' || key === 'Down' || code === 40) {
             return 'UpDown';
         }
@@ -72,8 +67,7 @@
 
     /*
      * ONLYOFFICE shows its key tips (letters over the toolbar) when Alt is released with no other key seen in between.
-     * After Alt+; (swallowed before ONLYOFFICE sees it) and after Alt+Up / Alt+Down / Alt+PageUp / Alt+PageDown, which
-     * go on to ONLYOFFICE, the release of Alt is kept from it (found with real key presses, 16 December 2026: after
+     * After Alt+; (swallowed before ONLYOFFICE sees it) and after Alt+Up / Alt+Down, which go on to ONLYOFFICE, the release of Alt is kept from it (found with real key presses, 16 December 2026: after
      * Alt+; and over a filter window opened with Alt+Down, the key tips showed and the next letter typed went to them).
      */
     var ALT_HANDLED = '__visibleCellsAltHandled';

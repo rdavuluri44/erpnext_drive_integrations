@@ -58,9 +58,9 @@ ONLYOFFICE's filter keeps the two values apart.
   the plugin puts a colour filter on the editor's own selection layer, so the colour follows scrolling and zoom,
   and nothing is written into the cells, the file or its undo steps. (Not shown when the plugin is installed from
   the marketplace.) ~~A note "N visible rows selected" for about 3 seconds~~ (1.3.0, replaced in 1.4.0).
-- **Sheets:** Alt+PageUp / Alt+PageDown are ONLYOFFICE's own previous / next sheet; Alt+↑ / Alt+↓ stay ONLYOFFICE's
-  own (drop-down lists, pick from list, filter). After these keys, letting go of Alt does not show ONLYOFFICE's key
-  tips. Ctrl+PageUp / Ctrl+PageDown are not touched by the plugin.
+- **Lists and filters:** Alt+↑ / Alt+↓ stay ONLYOFFICE's own (drop-down lists, pick from list, filter); after them,
+  letting go of Alt does not show ONLYOFFICE's key tips. **Sheets:** Ctrl+PageUp / Ctrl+PageDown and Alt+PageUp /
+  Alt+PageDown are the editor's own; the plugin does nothing with them (1.6.0).
 
 ## What it needs
 
