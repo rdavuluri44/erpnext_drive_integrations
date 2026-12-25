@@ -143,6 +143,8 @@ def challenge(name=None, machine_key=None, code=None, ek=None, ak=None, ek_cert=
     code = re.sub(r'\s+', '', code or '')
     try:   # the name and machine key as in the waiting message; a code only when it asks to be approved
         rules.announced(code or 'renew-only', machine_key, name)
+        if rules.pc_of(name)[1]:   # a desk has no TPM of its own; its PC's proof is never the desk's
+            raise rules.RuleError('This is not a thin client\'s message.', 'not_a_thin_client')
     except rules.RuleError as error:
         _refuse(str(error), error.code)
     ek_raw, ak_raw = _b64(ek, 'ek_malformed', 1024), _b64(ak, 'ak_malformed', 1024)

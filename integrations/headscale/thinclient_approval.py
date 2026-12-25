@@ -57,7 +57,7 @@ Settings (environment, `/etc/headscale-thinclient-approval.env`; the unit `syste
   APPROVAL_ALLOW_FROM     required: the ERP's addresses, comma-separated
   HEADSCALE_URL           required: Headscale's own address, http on a private address or https
   HEADSCALE_USER          thinclient-approvals: the Headscale user the waiting node is registered under
-  THINCLIENT_NAME_PREFIX  thinclient: the thin clients' `hostname_prefix`; names are <prefix>[-<6 hex>][-weak]
+  THINCLIENT_NAME_PREFIX  thinclient: the thin clients' `hostname_prefix`; names are <prefix>[-<6 hex>][-weak][-d<N>]
   APPROVALS_PER_DAY_MAX   100 (1 to 100)
   RENEWALS_PER_DAY_MAX    500 (1 to 2000): P366, thin clients renew once per start; the Windows clients' renewals have
                           the same limit and their own count
@@ -181,7 +181,8 @@ def settings(env, credentials):
 
 
 def thin_client_name(name, prefix):
-    return bool(re.fullmatch(re.escape(prefix) + r'(-[0-9a-f]{6})?(-weak)?', name or ''))
+    """A PC's node name, or a desk's of a multi-desk PC (<PC's node name>-d<N>): each is approved with its own code."""
+    return bool(re.fullmatch(re.escape(prefix) + r'(-[0-9a-f]{6})?(-weak)?(-d[1-9])?', name or ''))
 
 
 # What /approve and /approve-desktopclient differ in: the tag given, the names taken, the refusal and the expiry.
@@ -345,7 +346,7 @@ def _expiry(value):
 def renew(config, client, counter, machine_key, name, now=None):
     """P366 step 4: move a proven thin client's expiry on. Returns its id and the new expiry."""
     now = now or datetime.datetime.now(datetime.timezone.utc)
-    if not thin_client_name(name, config['prefix']):
+    if not thin_client_name(name, config['prefix']) or re.search(r'-d[1-9]$', name):   # a desk has no TPM to renew by
         raise Refused(409, 'not_a_thin_client', 'the name is not a thin client\'s')
     if counter.today(now)[1] >= config['renew_per_day']:
         raise Refused(429, 'daily_limit', 'the service\'s own daily limit of renewals is reached')

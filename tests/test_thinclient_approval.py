@@ -164,6 +164,20 @@ class ServiceApproves(unittest.TestCase):
         self.assertEqual(refused.exception.code, 'key_mismatch')
         self.assertEqual([c[:2] for c in hs.calls], [('POST', 'auth/register'), ('DELETE', 'node/24')])
 
+    def test_a_desk_is_approved_by_its_own_code_only(self):
+        for real, asked, ok in (('tc-a1b2c3-d2', 'tc-a1b2c3-d2', True), ('tc-a1b2c3-weak-d1', 'tc-a1b2c3-weak-d1', True),
+                                ('tc-a1b2c3', 'tc-a1b2c3-d2', False), ('tc-a1b2c3-d2', 'tc-a1b2c3', False),
+                                ('tc-a1b2c3-d1', 'tc-a1b2c3-d2', False), ('tc-a1b2c3-d0', 'tc-a1b2c3-d0', False),
+                                ('laptop-d1', 'laptop-d1', False)):
+            hs = FakeHeadscale(node=dict(FakeHeadscale().node, name=real, tags=[]))
+            if ok:
+                self.assertEqual(svc.approve(self.config, hs, Counter(), CODE, MKEY, asked, NOW)['name'], real)
+                continue
+            with self.assertRaises(svc.Refused, msg=(real, asked)) as refused:
+                svc.approve(self.config, hs, Counter(), CODE, MKEY, asked, NOW)
+            self.assertEqual(refused.exception.code, 'not_a_thin_client')
+            self.assertFalse(any(c[1].endswith('/tags') for c in hs.calls), 'never tagged')
+
     def test_not_a_thin_client_is_refused_and_undone(self):
         for change in ({'name': 'laptop-7'}, {'name': 'tc-a1b2c4'}, {'tags': ['tag:admin']},
                        {'tags': ['tag:thinclient', 'tag:server']}):

@@ -566,9 +566,10 @@ class Renew(unittest.TestCase):
             with self.assertRaises(self.svc.Refused) as got:
                 self.renew(nodes)
             self.assertEqual(got.exception.code, code)
-        with self.assertRaises(self.svc.Refused) as got:
-            self.renew([self.node], name='laptop-1')
-        self.assertEqual(got.exception.code, 'not_a_thin_client')
+        for name in ('laptop-1', NAME + '-d1'):     # a desk has no TPM, so nothing renews it
+            with self.assertRaises(self.svc.Refused) as got:
+                self.renew([dict(self.node, name=name)], name=name)
+            self.assertEqual(got.exception.code, 'not_a_thin_client')
 
     def test_its_own_daily_limit(self):
         self.renew([self.node])

@@ -360,6 +360,37 @@ class Erp(unittest.TestCase):
         self.refused_proof('start_cmdline', key=self.A, **bad)
         self.assertIn(self.A, self.keys(), 'approved after it')
 
+    def test_a_desk_enrols_by_itself(self):
+        """These checks fail if a desk is not listed, if approving a PC approves a desk or the other way round, or if a
+        key outlives its removal or its PC's."""
+        desk, other = NAME + '-d1', NAME + '-d2'
+        self.frappe.session.user = 'Guest'
+        for n, (name, key) in enumerate(((NAME, self.A), (desk, self.B), (other, 'c3' * 32))):
+            self.waiting.announce(CODE[:-1] + 'xyz'[n], MKEY[:-1] + str(n), name, None, None, key)
+        for bad in (lambda: self.waiting.announce(CODE, MKEY, desk, 'ABCDEF'), lambda: self.proof(name=desk),
+                    lambda: self.waiting.announce(CODE, MKEY, 'office-d2')):
+            self.frappe.session.user = 'Guest'
+            with self.assertRaises(Refused):
+                bad()
+            self.assertEqual(self.frappe.local.response.get('code'), 'not_a_thin_client')
+        self.frappe.session.user = 'admin@example.com'
+
+        def approve(name):
+            entry = next(e for e in self.waiting.waiting_list()['waiting'] if e['name'] == name)
+            self.waiting.approve(entry['id'], entry['code'].replace(' ', '')[-6:])
+        self.assertEqual(sorted(e['name'] for e in self.waiting.waiting_list()['waiting']), [NAME, desk, other])
+        approve(NAME)
+        self.assertEqual([k[0] for k in self.keys().values()], [NAME], 'the PC alone')
+        self.assertEqual(len(self.waiting.waiting_list()['waiting']), 2, 'its desks still wait')
+        approve(desk)
+        approve(other)
+        self.assertEqual({k: v[:2] for k, v in self.keys().items()},
+                         {self.A: (NAME, 'Approval'), self.B: (desk, 'Approval'), 'c3' * 32: (other, 'Approval')})
+        self.tpm.forget(desk)
+        self.assertEqual(sorted(k[0] for k in self.keys().values()), [NAME, other], 'a desk goes alone')
+        self.tpm.forget(NAME)
+        self.assertEqual(self.keys(), {}, 'a PC takes its desks along')
+
     def test_the_owners_switches(self):
         self.pinned()
         self.settings['thinclient_tpm_self_approve'] = 'no'

@@ -35,6 +35,7 @@ CODE = re.compile(r'[A-Za-z0-9_-]{8,64}')
 MACHINE_KEY = re.compile(r'[0-9a-f]{32}')
 # A thin client's node name: its prefix, six hexadecimal digits, `-weak` on a weak PC (the service checks the prefix).
 NAME = re.compile(r'[a-z][a-z0-9-]{0,40}-[0-9a-f]{6}(-weak)?')
+DESK_NAME = re.compile(r'^(.+)-d([1-9])$')   # a desk of a multi-desk PC is named <PC's node name>-d<N> (P281)
 # P198: a Windows client waits in the same list. Its node name (integrations/headscale/desktopclient_approval.py) makes
 # the row's kind and chooses the service's call; the service then checks that name on the control server itself.
 DESKTOP_NAME = re.compile(r'wc-[0-9a-f]{8}')
@@ -119,6 +120,12 @@ def service_config(raw):
     return {'url': f'{parts.scheme}://{parts.netloc}', 'token': token}
 
 
+def thin_client(name):
+    """Whether this is a thin client's node name: a PC's, or a desk's of such a PC. A desk is a thin client of its own, with
+    its own machine key, code, approval and signing key (owner, 19 December 2026: one approval per desk)."""
+    return isinstance(name, str) and bool(NAME.fullmatch(pc_of(name)[0]))
+
+
 RENEW_KEY = re.compile(r'[0-9a-f]{64}')   # P198: the public half of a Windows client's own signing key (client_renewal)
 
 
@@ -130,9 +137,11 @@ def announced(code, machine_key, name, tpm=None, device=None, renew_key=None):
     if code.startswith('hskey-authreq-'):
         code = code[len('hskey-authreq-'):]
     if not (CODE.fullmatch(code) and isinstance(machine_key, str) and MACHINE_KEY.fullmatch(machine_key)
-            and isinstance(name, str) and (NAME.fullmatch(name) or is_desktop(name))):
+            and (thin_client(name) or is_desktop(name))):
         raise RuleError('This is not a thin client\'s message.', 'not_a_thin_client')
     if is_desktop(name) and (tpm or not (device is None or isinstance(device, str) and len(device) <= DEVICE_MAX)):
+        raise RuleError('This is not a thin client\'s message.', 'not_a_thin_client')
+    if tpm and pc_of(name)[1]:     # a desk is a virtual machine without a TPM; its PC's letters are not its own
         raise RuleError('This is not a thin client\'s message.', 'not_a_thin_client')
     if tpm not in (None, '') and not (isinstance(tpm, str) and TPM_CODE.fullmatch(tpm)):
         raise RuleError('This is not a thin client\'s message.', 'not_a_thin_client')
@@ -190,7 +199,6 @@ def pending(entries, now, minutes):
     return sorted(rows, key=lambda e: (e['first_seen'], e['name']))
 
 
-DESK_NAME = re.compile(r'^(.+)-d([1-9])$')   # a desk of a multi-desk PC is named <PC's node name>-d<N> (P281)
 THIN_CLIENT_TAG = 'tag:thinclient'          # an approved thin client's tag (private_network.rules.APPROVE_TAG)
 
 
