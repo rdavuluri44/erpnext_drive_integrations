@@ -15,10 +15,10 @@ class Product:
     label: str              # the phone's heading
     on: bool                # off: every call refuses it, and nothing is published
     name: str | None        # `product` in the lists; None: the deployment's own, from its config.json
-    package: re.Pattern | None      # the package's file name
-    size_max: int | None            # bytes
-    fields: frozenset | None        # the optional fields its readers can carry out
-    place: str | None               # where its readers find the approved list
+    package: re.Pattern     # the package's file name
+    size_max: int           # bytes
+    fields: frozenset       # the optional fields its readers can carry out
+    place: str              # where its readers find the approved list
 
     def takes_name(self, name):
         if self.name:
@@ -32,10 +32,11 @@ WINDOWS = Product(
     fields=frozenset({'too_old_after', 'paused', 'paused_below'}),
     place='update_url in config.json; the update server copies desktop_updates.api.published?product=windows')
 
-# TO COME from the thin client's builder: the four that are None. Off until they are here (`tests/test_desktop_updates.py`
-# refuses a product that is on with a fact missing).
+# The facts are those of the thin client's reader (25 December 2026). It refuses a list with a last day or a pause, so none is
+# made here. Off until the owner decides that the thin client's image checks the phone's approval.
 THIN_CLIENT = Product(
     key='thinclient', called='the thin client', label='Updates of the thin client', on=False, name=THIN_CLIENT_NAME,
-    package=None, size_max=None, fields=None, place=None)
+    package=re.compile(r'latest\.json'), size_max=65536, fields=frozenset(),
+    place='latest.list in the folder of its update_url, beside latest.json and latest.json.sig; from desktop_updates.api.published?product=thinclient')
 
 ALL = {product.key: product for product in (WINDOWS, THIN_CLIENT)}

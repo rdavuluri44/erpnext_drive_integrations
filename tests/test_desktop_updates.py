@@ -141,15 +141,24 @@ class Lists(unittest.TestCase):
 
 
 class Products(unittest.TestCase):
-    def test_a_product_that_is_on_has_every_fact(self):
+    def test_every_product_has_every_fact(self):
         for key, product in products.ALL.items():
             self.assertEqual(product.key, key)
-            if product.on:
-                self.assertNotIn(None, (product.package, product.size_max, product.fields, product.place), key)
-                self.assertLessEqual(product.fields, {'too_old_after', 'paused', 'paused_below'})
+            self.assertTrue(product.package and product.size_max and product.place, key)
+            self.assertLessEqual(product.fields, {'too_old_after', 'paused', 'paused_below'})
         self.assertEqual((products.THIN_CLIENT.name, products.THIN_CLIENT.takes_name('thinclient')), ('thinclient', True))
         for name in ('thinclient', 'ThinClient', None, 5):
             self.assertFalse(products.WINDOWS.takes_name(name), name)
+
+    def test_a_release_file_of_the_thin_client(self):
+        thin, package = products.THIN_CLIENT, {'name': 'latest.json', 'size': 65536, 'sha256': 'ab' * 32}
+        data = dict(BUILD, product='thinclient', version='1.15', package=package)
+        self.assertEqual(rules.read_release(json.dumps(data), thin), data)
+        for change in ({'size': 65537}, {'name': 'latest.json.sig'}, {'name': 'xlatest.json'}, {'name': 'wc-1.15.zip'}):
+            self.assertEqual(refused(rules.read_release, json.dumps(dict(data, package=dict(package, **change))), thin), 'release_invalid')
+        self.assertEqual(refused(rules.read_release, json.dumps(dict(data, version='v1.15')), thin), 'release_invalid')
+        self.assertEqual(refused(rules.read_release, json.dumps(dict(data, channel='trial')), thin), 'release_trial')
+        self.assertFalse(thin.on, 'the owner decides when')
 
     def test_the_records_know_the_products(self):
         for name in ('desktop_release', 'desktop_update_list'):

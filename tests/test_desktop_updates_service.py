@@ -7,7 +7,6 @@ import base64
 import dataclasses
 import datetime
 import json
-import re
 import sys
 import types
 import unittest
@@ -288,13 +287,12 @@ class AnUpdate(Site):
 
 
 class TwoProducts(Site):
-    """The thin client with stand-in facts: the real ones are still to come."""
+    """The thin client, switched on for the test only."""
 
     def setUp(self):
         super().setUp()
         self.config = self.begin()
-        self.thin = dataclasses.replace(products.THIN_CLIENT, on=True, package=re.compile(r'tc-[0-9.]+\.delta'), size_max=500,
-                                        fields=frozenset(), place='a stand-in')
+        self.thin = dataclasses.replace(products.THIN_CLIENT, on=True)
 
     def switched_on(self):
         patch = mock.patch.dict(products.ALL, thinclient=self.thin)
@@ -303,9 +301,9 @@ class TwoProducts(Site):
 
     def thin_build(self, version, phones, **more):
         return build(version, phones, **{'product': 'thinclient', 'package': {
-            'name': f'tc-{version}.delta', 'size': 400, 'sha256': rules.digest(b'thin' + version.encode())}, **more})
+            'name': 'latest.json', 'size': 400, 'sha256': rules.digest(b'thin' + version.encode())}, **more})
 
-    def test_off_until_its_facts_are_here(self):
+    def test_off_until_the_owner_decides(self):
         for call in (lambda: updates.first_phones('thinclient'), lambda: updates.add_release('thinclient', 'x'),
                      lambda: updates.start_release('thinclient', '1.0.0', WHY), lambda: updates.start_phones('thinclient', WHY),
                      lambda: updates.overview('thinclient')):

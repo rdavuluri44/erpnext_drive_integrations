@@ -1,5 +1,7 @@
 # Updates of the Windows client and the thin client, approved on a phone (P198)
 
+## Purpose
+
 An administrator approves each update on their phone, once for all computers of that product. No signing key of ours lies on a
 server, on GitHub or on a computer. This module keeps the finished builds and the lists, asks for the approval in P364's way
 and offers the approved list to the PCs. The PCs check everything again by themselves
@@ -13,11 +15,11 @@ for the other: the product's name is in the first line on the phone and in the s
 
 | | `windows` | `thinclient` |
 |:--|:--|:--|
-| Switched on | yes | **no**, until the facts below are here; every call answers `product_off` |
+| Switched on | yes | **no**, until the owner decides that its image checks the approval; every call answers `product_off` |
 | Name in the lists | the deployment's, from `config.json`; never `thinclient` | always `thinclient` |
-| Package | `*.zip`, at most 1 GiB | to come |
-| Last day, pause, lowest good version | all | to come; anything its readers cannot do is refused (`field_not_possible`) |
-| Published list | `published?product=windows`, copied to `update_url` | to come |
+| Package | `*.zip`, at most 1 GiB | exactly `latest.json`, at most 65,536 bytes; versions like `1.15` |
+| Last day, pause, lowest good version | all | none: its reader refuses such a list, so asking for one is refused here (`field_not_possible`) |
+| Published list | `published?product=windows`, copied to `update_url` | `published?product=thinclient`, copied to `latest.list` beside `latest.json` and `latest.json.sig` |
 
 ## The way of an update
 
@@ -95,8 +97,29 @@ of a PC in use without a good check for `windows_update_alert_days` (Phone App S
 as "in use" when the Desk was open and there was no newer check, and there must be two, so a PC back from a holiday raises nothing.
 Not told: a PC that has never had a good check (`overview` shows it with an empty date), one whose Desk no longer opens, and one that lies.
 
-## Files
+## Contents
 
-`products.py` (what differs between the two), `rules.py` (lists, texts, the check; no Frappe), `service.py` (builds, approvals), `pcs.py` (the PCs), `api.py`; the DocTypes `Desktop Release` and
-`Desktop Update List` lie in `cloud_integrations`. Tests: `tests/test_desktop_updates.py`, `tests/test_desktop_updates_service.py`, and Go's
-`approval_test.go`, which reads the same example file.
+`products.py` (what differs between the two), `rules.py` (lists, texts, the check; no Frappe), `service.py` (builds, approvals), `pcs.py` (the PCs), `api.py`;
+the DocTypes `Desktop Release` and `Desktop Update List` lie in `cloud_integrations`.
+
+## Requirements
+
+The ERP add-on with `custom_hr`: key phones, P364's changes started on a computer, the settings and the alerts. No other package.
+
+## Reuse
+
+For another product add one line to `products.py`, the same word to the `product` field of both DocTypes, and a reader that passes every case of
+`integrations/desktop-client/update/internal/wcu/testdata/list-v2.json`.
+
+## Configuration
+
+`windows_update_alert_days` (7; 3 to 30; the administrators'). `trusted_phones`, made by `first_phones`, goes into each product's own settings.
+
+## Tests
+
+`tests/test_desktop_updates.py`, `tests/test_desktop_updates_service.py`, and Go's `approval_test.go` and `vectors_test.go`, which read the same example files.
+`tests/desktop_update_vectors.py` writes the examples for every reader.
+
+## Licenses
+
+AGPL-3.0-or-later, as the repository. Nothing was copied from another project.
