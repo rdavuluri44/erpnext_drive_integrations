@@ -41,4 +41,8 @@ jobs:
         env:
           WC_TEST_SOURCES: ${{ github.workspace }}
           WC_SUPPORT_CHROMIUM: 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe'
+      # Where a flood of connections begins to keep new ones out, and its memory: numbers for the README, not a check
+      - run: go test -count=1 -v -tags "$TAGS" -run TestFloods .
+        env:
+          WC_FLOODS: '1'
       - run: go test -tags "$TAGS" -run xxx -fuzz FuzzViewerMessages -fuzztime 60s ./support/

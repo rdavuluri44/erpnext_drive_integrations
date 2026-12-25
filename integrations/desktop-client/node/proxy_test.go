@@ -28,7 +28,7 @@ type pretend struct {
 	door   *door
 }
 
-func newPretend(t *testing.T, dial dialFunc) *pretend { return newPretendWith(t, dial, proxyPlaces) }
+func newPretend(t *testing.T, dial dialFunc) *pretend { return newPretendWith(t, dial, doorPlaces) }
 
 func newPretendWith(t *testing.T, dial dialFunc, places int) *pretend {
 	t.Helper()
