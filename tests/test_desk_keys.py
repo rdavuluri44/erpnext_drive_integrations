@@ -364,7 +364,7 @@ class InABrowser(unittest.TestCase):
             self.settle(page, 2000)
             behind = self.frame(page, where)
             behind.wait_for_function("document.readyState==='complete'")
-            behind.evaluate("window.GOT=[];addEventListener('keydown',e=>e.key!=='Alt'&&GOT.push(e.key));document.getElementById('f').focus()")
+            behind.evaluate("window.GOT=[];addEventListener('keydown',e=>{if(e.key!=='Alt'&&!e.defaultPrevented)GOT.push(e.key);});document.getElementById('f').focus()")
             page.evaluate('HOLD=true')
             page.keyboard.press('Alt+Space')
             page.keyboard.type('le ')
