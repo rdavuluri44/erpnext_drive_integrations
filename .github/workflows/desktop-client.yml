@@ -87,17 +87,18 @@ jobs:
       - name: End-to-end check with the real window
         shell: pwsh
         run: python integrations/desktop-client/app/tests/e2e/check.py "$env:RUNNER_TEMP\wc\package" "$env:RUNNER_TEMP\wc\build" "$env:CHECKS" ${{ matrix.part }}
-      - name: Where it crashed (with the publisher's symbols)
+      - name: Where it crashed or hangs (with the publisher's symbols)
         if: failure()
         shell: pwsh
         run: |
-          if (-not (Test-Path "$env:CHECKS\crashed")) { "it did not"; exit }
+          $hung = @(Get-Item "$env:CHECKS\hung.dmp" -ErrorAction SilentlyContinue)
+          if (-not $hung -and -not (Test-Path "$env:CHECKS\crashed")) { "it did not"; exit }
           $s = "$env:RUNNER_TEMP\symbols"; New-Item -ItemType Directory $s | Out-Null
           $u = (Get-Content integrations/desktop-client/app/cef.lock.json | ConvertFrom-Json).url -replace '_minimal\.', '_release_symbols.'
           curl.exe -sfo "$s\s.tar.xz" $u; $want = (curl.exe -sf "$u.sha1").Trim()
           if ((Get-FileHash "$s\s.tar.xz" -Algorithm SHA1).Hash -ne $want) { throw 'checksum' }
           C:\Windows\System32\tar.exe -xf "$s\s.tar.xz" -C $s --strip-components 1; Remove-Item "$s\s.tar.xz"
-          python integrations/desktop-client/app/tests/e2e/crash.py "$env:RUNNER_TEMP\wc\package" "$env:RUNNER_TEMP\wc\build;$s"
+          python integrations/desktop-client/app/tests/e2e/crash.py "$env:RUNNER_TEMP\wc\package" "$env:RUNNER_TEMP\wc\build;$s" @hung
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

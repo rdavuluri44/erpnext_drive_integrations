@@ -1,5 +1,6 @@
 """The Windows calls the checks need, by ctypes: processes and what each may do, windows, keys."""
 import ctypes
+import msvcrt
 import ctypes.wintypes as w
 import subprocess
 from ctypes import byref, c_void_p, sizeof
@@ -196,6 +197,19 @@ def press(combo):
             extended = 1 if code in (0x21, 0x22, 0x24) else 0
             _send(Input(1, Either(key=Key(code, user32.MapVirtualKeyW(code, 0), flags | extended, 0, None))))
             kernel32.Sleep(40)
+
+
+def answers(window, seconds=5):
+    """Whether the window's thread still takes messages."""
+    result = ctypes.c_size_t()
+    return bool(user32.SendMessageTimeoutW(ctypes.c_void_p(window), 0, 0, 0, 2, seconds * 1000, ctypes.byref(result)))
+
+
+def dump(pid, path):
+    """The stacks of a process that hangs, for crash.py. It stays on the build machine."""
+    process = kernel32.OpenProcess(0x1F0FFF, False, pid)
+    with open(path, "wb") as f:
+        ctypes.WinDLL("dbghelp").MiniDumpWriteDump(ctypes.c_void_p(process), pid, ctypes.c_void_p(msvcrt.get_osfhandle(f.fileno())), 0x1000, None, None, None)
 
 
 def click(x, y):

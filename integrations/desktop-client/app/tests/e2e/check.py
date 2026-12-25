@@ -699,15 +699,24 @@ def sign_outs(wc):
 
 
 def flows(name, seconds):
-    """The picture that is sent, what arrives and what the relay carried all have to grow."""
+    """The picture that is sent, what arrives and what the relay carried all have to grow. Only a way through a relay has a relay
+    protocol (/tcp); with the real node the call server sees another address than the relay named, so it is called prflx."""
     first, carried = sites.run("call", "count()"), node.relay.bytes
     time.sleep(seconds)
     second, carried = sites.run("call", "count()"), node.relay.bytes - carried
-    ok = isinstance(first, dict) and isinstance(second, dict) and second.get("from") == "relay/tcp" and carried > 10000 * seconds and \
+    ok = isinstance(first, dict) and isinstance(second, dict) and second.get("from") in ("relay/tcp", "prflx/tcp") and carried > 10000 * seconds and \
         all(second.get(k, 0) - first.get(k, 0) > least * seconds for k, least in (("sent", 5), ("seen", 5), ("video", 5), ("audio", 20), ("voice", 0), ("sound", 0)))
     check(name, ok, (first, second, carried))
     print("  the sound's player:", sites.run("call", "window.silent || 'plays'"))
     print(f"  in {seconds} s: {first} -> {second}, {carried} bytes through the relay")
+
+
+def alive(wc, when):
+    """A window that hangs leaves its stacks for crash.py."""
+    if check(f"the window still answers {when}", win.answers(wc.window)):
+        return True
+    win.dump(wc.process.pid, work / "hung.dmp")
+    return False
 
 
 def screen(wc, top):
@@ -720,12 +729,13 @@ def screen(wc, top):
     check("the Desk may not share the screen", until(lambda: desk("window.shared") == "no: NotAllowedError", 10), desk("window.shared"))
     check("and gets no picker", not button("Entire Screen"))
     sites.run("call", ask)
-    for pick in (False, True):
+    for turn in range(4):
+        pick = turn > 0
         sites.run("call", "window.shared = ''")
         win.click(510, top + 230)
         picker = until(lambda: button("Entire Screen"), 15)
         time.sleep(2)
-        picture(f"14-picker-{int(pick)}")
+        picture(f"14-picker-{turn}")
         if not check("Chat gets the engine's picker" + (", again the second time" if pick else ""), picker and sites.run("call", "window.shared") == "asked", (picker, sites.run("call", "window.shared"))):
             return
         if not pick:
@@ -741,6 +751,8 @@ def screen(wc, top):
         time.sleep(1)
         win.click(*button("Share"))
         got = until(lambda: (s := sites.run("call", "window.shared")) != "asked" and s, 15)
+        if not alive(wc, "after a pick"):
+            raise SystemExit("it hangs")
         check("what was picked is shared", got == "monitor", got)
         time.sleep(2)
         picture("14-shared")
@@ -903,7 +915,7 @@ def paused_fix():
     wc = Wc()
     check("after the next good look it tries again, now in front", until(lambda: asked() == 2, 20) and not wc.away(), noted.read_text())
     check("the updater says no: the page stays, and nothing ends", logged("update: did not work", at) and not until(lambda: wc.process.poll() is not None, 5))
-    check("with no text but the agreed one", win.named(wc.window, "Use the ERP in your browser for now."), win.names(wc.window))
+    check("with no text but the agreed one", win.named(wc.window, " is paused for a security update. Use the ERP in your browser for now."), win.names(wc.window))
     end(wc)
     no.unlink()
     good(3)
@@ -935,7 +947,6 @@ def paused_fix():
     check("Close anyway: first the page, then the update", wc.press_button("Close anyway") and logged("page: paused", at, 10) and until(lambda: asked() == 1, 10) and wc.ended(20) == 0, log()[at:])
     pause(False)
     ready.unlink()
-    (program / "update.exe").unlink()
 
 
 # ---- 3: the next start ----
@@ -981,6 +992,10 @@ def too_old():
 def too_long():
     """A check that hangs says where, instead of holding the build machine."""
     faulthandler.dump_traceback()
+    for p in started:
+        for h in win.windows(p.pid) if p.poll() is None else []:
+            if win.class_of(h) == "wc-window" and not win.answers(h):
+                win.dump(p.pid, work / "hung.dmp")
     picture("hangs")
     print(log(), flush=True)
     os._exit(2)

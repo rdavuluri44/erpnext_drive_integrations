@@ -165,6 +165,6 @@ password, a key, a person or a page's text.
   Its part `node` uses the real `wc-node.exe` on Tailscale's test network, all on this computer (`tests/e2e/network`): the sites,
   a call through the node's relay to a stand-in call server, the sign-out and a node that ended.
 - **The full package** (`tests/e2e/package.ps1`), there too: the release with the real app and the real node, signed with a
-  key made on the spot, installed as an ordinary user, started, updated and removed.
+  key made on the spot, installed as an ordinary user, started, updated, paused while it runs, brought back by a fix that installs itself, and removed.
 - **By hand:** a call with a real camera, a real call server and Element Call, phone sign-in, a real printer, Windows' own keys, two monitors, how a notification looks,
   the real node with a real control server.
