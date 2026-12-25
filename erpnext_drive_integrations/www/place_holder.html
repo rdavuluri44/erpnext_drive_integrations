@@ -647,22 +647,24 @@ $('ph-user-menu').addEventListener('keydown',e=>{const all=[...$('ph-user-menu')
 /* P198-HOST-BEGIN */
 /* What the thin client or the Windows client can do for the Desk (CONTRACT.md, section 9): only what its list "can" names is
    offered. The Windows client: desktopClient.can and lock(). The thin client: thinclientInfo.can, and a message to this
-   window, {source:'desk', type:'lock'|'switch-off'}, answered {source:'thinclient', type, ok, error}; no answer in
-   20 seconds is a failure. */
+   window as for the volume, {type:'thinclient-lock-ask'|'thinclient-switch-off-ask', id}, answered
+   {type:'thinclient-lock'|'thinclient-switch-off', id, ok, error?}; no answer in 20 seconds is a failure. */
 const hostList=()=>{const c=window.desktopClient?window.desktopClient.can:thinClient&&window.thinclientInfo?window.thinclientInfo.can:null;return Array.isArray(c)?c:[];};
 const hostCan=what=>hostList().includes(what)&&(what!=='switch-off'||thinClient);
-const askThinClient=type=>new Promise(resolve=>{let timer=0;const end=a=>{clearTimeout(timer);removeEventListener('message',on);resolve(a);},on=e=>{const d=e.data;if(e.source===window&&e.origin===location.origin&&d?.source==='thinclient'&&d.type===type)end({ok:d.ok===true,error:String(d.error||'')});};
- addEventListener('message',on);timer=setTimeout(()=>end({ok:false,error:'failed'}),20000);window.postMessage({source:'desk',type},location.origin);});
+let hostAsk=0;
+const askThinClient=type=>new Promise(resolve=>{const id='h'+(++hostAsk);let timer=0;const end=a=>{clearTimeout(timer);removeEventListener('message',on);resolve(a);},on=e=>{const d=e.data;if(e.source===window&&e.origin===location.origin&&d?.type==='thinclient-'+type&&d.id===id)end({ok:d.ok===true,error:String(d.error||'')});};
+ addEventListener('message',on);timer=setTimeout(()=>end({ok:false,error:'failed'}),20000);window.postMessage({type:'thinclient-'+type+'-ask',id},location.origin);});
 const sayIt=text=>{$('ph-say-text').textContent=text;if(!$('ph-say').open)$('ph-say').showModal();};
 let hostBusy=false;
 async function lockNow(){closePops();if(hostBusy)return;hostBusy=true;let ok=false;try{const a=window.desktopClient?await wcCall('lock'):await askThinClient('lock');ok=!!a&&a.ok===true;}catch(_){}hostBusy=false;if(!ok)sayIt('It did not work. The screen is not locked. Try again.');}
 /* Switch off (the thin client only): unsaved work is asked about first, as at sign-out; downloads of the Web browser that
-   could not be saved (offChecks) and a file still saving count too. */
+   could not be saved (offChecks) and a file still saving count too. Once the thin client said yes, the Desk signs out as
+   always, without asking again; the PC powers off when nobody is signed in any more. */
 const offChecks=[];
 async function switchOff(){closePops();if(hostBusy||leaving||asking)return;hostBusy=true;try{
  const dirty=new Set(await askUnsaved());if(fileTabs&&fileTabs.saving())dirty.add(manifest.get('drive')?.name||'Drive');for(const check of offChecks)try{const n=await check();if(n)dirty.add(n);}catch(_){}
  if(dirty.size){const box=$('ph-off');$('ph-off-text').textContent='You have unsaved work in '+[...dirty].join(', ')+'. If you switch off now, it will be lost.';box.returnValue='stay';box.showModal();await new Promise(r=>box.addEventListener('close',r,{once:true}));if(box.returnValue!=='leave')return;}
- const a=await askThinClient('switch-off');if(!a.ok)sayIt({busy:'The thin client is installing something. Try again in a few minutes.','other-desk-signed-in':'Someone else is still signed in on this thin client. It was not switched off.'}[a.error]||'It did not work. The thin client is still on. Try again.');}finally{hostBusy=false;}}
+ const a=await askThinClient('switch-off');if(a.ok)leave();else sayIt({busy:'The thin client is installing something. Try again in a few minutes.','other-desk-signed-in':'Someone else is still signed in on this thin client. It was not switched off.'}[a.error]||'It did not work. The thin client is still on. Try again.');}finally{hostBusy=false;}}
 function paintHost(){$('ph-lock').hidden=!hostCan('lock');$('ph-switch-off').hidden=!hostCan('switch-off');}
 paintHost();addEventListener('thinclient-info',paintHost);$('ph-lock').addEventListener('click',()=>void lockNow());$('ph-switch-off').addEventListener('click',()=>void switchOff());
 /* P198-HOST-END */

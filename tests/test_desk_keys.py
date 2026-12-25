@@ -116,7 +116,7 @@ ERP_PAGE = ('<!doctype html><title>erp</title><input id="f"><script>window.LOADE
 ADMIN = {'id': 'admin', 'name': 'Admin', 'url': '/admin-board', 'logo': 'x', 'tabs': [
     {'id': 'admin', 'name': 'Admin', 'url': '/admin-board'}, {'id': 'alerts', 'name': 'Alerts', 'url': '/admin-alerts'},
     {'id': 'devices', 'name': 'Devices', 'url': '/private-network'}]}
-THIN = "if(window.top===window){window.SENT=[];addEventListener('message',e=>{if(e.source===window&&e.data&&e.data.source==='desk'){SENT.push(e.data);const a=(window.ANSWERS||{})[e.data.type];if(a)postMessage({source:'thinclient',type:e.data.type,...a},location.origin);}});}"
+THIN = "if(window.top===window){window.SENT=[];addEventListener('message',e=>{const d=e.data,k=/^thinclient-(lock|switch-off)-ask$/.exec(d&&d.type);if(e.source===window&&d&&(d.source==='desk'||k)){SENT.push(d);const a=k&&(window.ANSWERS||{})[k[1]];if(a)postMessage({type:'thinclient-'+k[1],id:d.id,...a},location.origin);}});}"
 CAN = "window.thinclientInfo={tc_desk:'',tc_version:'v1.20',can:['lock','switch-off','keys-1225']};dispatchEvent(new Event('thinclient-info'));"
 
 
@@ -324,7 +324,7 @@ class InABrowser(unittest.TestCase):
         page = self.thin()
         page.click('#ph-user')
         self.assertEqual(page.locator('#ph-user-menu .ph-row:visible').all_inner_texts(), ['About', 'Commands', 'Lock', 'Sign out', 'Switch off'])
-        asked = lambda: [m['type'] for m in page.evaluate('SENT') if m['type'] in ('lock', 'switch-off')]
+        asked = lambda: [m['type'] for m in page.evaluate('SENT') if m['type'].endswith('-ask')]
         self.frame(page, 'mail.example').evaluate("document.title='dirty'")
 
         def off(answer=''):
@@ -342,7 +342,7 @@ class InABrowser(unittest.TestCase):
         self.assertEqual(asked(), [])
         for code, text in (('busy', 'The thin client is installing something. Try again in a few minutes.'),
                            ('other-desk-signed-in', 'Someone else is still signed in on this thin client. It was not switched off.'),
-                           ('failed', 'It did not work. The thin client is still on. Try again.')):
+                           *((c, 'It did not work. The thin client is still on. Try again.') for c in ('failed', 'kept-on', 'not-signed-in'))):
             page.evaluate("c=>{ANSWERS={'switch-off':{ok:false,error:c}}}", code)
             off()
             page.click('#ph-off button[value=leave]')
@@ -350,13 +350,28 @@ class InABrowser(unittest.TestCase):
             self.assertEqual(page.locator('#ph-say-text').inner_text(), text)
             page.click('#ph-say button')
         page.evaluate("ANSWERS={'switch-off':{ok:true},lock:{ok:true}}")
+        page.evaluate("document.getElementById('ph-lock').click()")
+        page.wait_for_timeout(50)
+        self.assertEqual(asked()[-1:], ['thinclient-lock-ask'])
+        self.assertFalse(page.locator('#ph-say').is_visible())
+        # an answer to another question, or from an application's page, is not taken; still signed in
+        page.evaluate("ANSWERS={}")
         off()
         page.click('#ph-off button[value=leave]')
         page.wait_for_timeout(50)
-        page.evaluate("document.getElementById('ph-lock').click()")
+        ident = page.evaluate('SENT').pop()['id']
+        page.evaluate("postMessage({type:'thinclient-switch-off',id:'h0',ok:true},location.origin)")
+        self.frame(page, 'mail.example').evaluate("i=>top.postMessage({type:'thinclient-switch-off',id:i,ok:true},'*')", ident)
+        self.settle(page, 3000)
+        signed_out = lambda: any('finish_logout' in a[1] for a in self.asked)
+        self.assertFalse(signed_out())
+        # yes: the Desk signs out by itself, and does not ask about the unsaved work a second time
+        page.evaluate("i=>postMessage({type:'thinclient-switch-off',id:i,ok:true},location.origin)", ident)
         page.wait_for_timeout(50)
-        self.assertEqual(asked()[-2:], ['switch-off', 'lock'])
-        self.assertFalse(page.locator('#ph-say').is_visible())
+        self.assertFalse(page.locator('#ph-leave').is_visible())
+        self.run_on(page, 3000)
+        page.wait_for_timeout(200)
+        self.assertTrue(signed_out())
 
     def test_a_link_opens_in_the_running_desk_and_replaces_nothing_unsaved(self):
         page = self.desk()

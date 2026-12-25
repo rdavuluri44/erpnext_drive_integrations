@@ -344,10 +344,12 @@ programs: `integrations/desktop-client/CONTRACT.md`, sections 9 and 10.
   (`keyGate`). It may tell of a quick press after Ctrl was let go: the strip then switches at once; if the release is never
   seen, after 5 seconds.
 - **Menu:** Commands; Lock (`desktopClient.lock()`, on a thin client the message `lock`); Sign out; Switch off (thin client,
-  message `switch-off`). Lock and Switch off show only when the program's list `can` names them. A message is
-  `{source:'desk', type}` to the Desk's own window, answered `{source:'thinclient', type, ok, error}`; no answer in 20 seconds
-  is a failure. Switch off asks first when there is unsaved work, a file is saving, or a download of the Web browser could
-  not be saved.
+  message `switch-off`). Lock and Switch off show only when the program's list `can` names them. The
+  Desk posts `{type:'thinclient-lock-ask' | 'thinclient-switch-off-ask', id}` to its own window, as for the volume, and takes
+  `{type:'thinclient-lock' | 'thinclient-switch-off', id, ok, error?}` only from that window, its own origin and with that
+  `id`; no answer in 20 seconds is a failure. Switch off asks first when there is unsaved work, a file is saving, or a download of the Web browser could
+  not be saved; after the thin client's yes the Desk signs out as always, without a second question, and the PC powers off
+  once nobody is signed in.
 - **Command box:** every application and tab, the administrators' commands, Lock, Sign out, Switch off, light and dark
   mode. It finds commands, not content. Arrows, Enter, Escape; for a screen reader a combobox with its list.
 - **Administrators' page "Commands"** (doctype `Commands`, rows `Desk Command`; only System Manager reads and writes it;
