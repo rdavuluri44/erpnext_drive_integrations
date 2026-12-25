@@ -51,7 +51,8 @@ unlocking by the passkey again"; screens agreed 22 December 2026, Table 6).
     thinclient-lock call VERB [JSON]
 
 It listens on /run/thinclient/lock.sock for the kiosk user and root (peer credentials): "now" (lock), "name" (the
-consent helper hands over the full name the Desk shows for its user, for the lock's first name) and "status".
+consent helper hands over the full name the Desk shows for its user, for the lock's first name) and "status". P198
+(25 December 2026): Lock in the person's menu on the Desk is the same "now", asked by thinclient-consent-host.
 Written with AI assistance (Claude).
 """
 import json
@@ -232,8 +233,12 @@ class Locker:
     # ---------- requests ----------
 
     def now(self):
-        """Win+L: lock at once, if someone is signed in."""
-        return {'locked': self.lock_screen('win+l')}
+        """Win+L, and Lock in the person's menu on the Desk (P198, through thinclient-consent-host): lock at once, if
+        someone is signed in. {"locked": false, "known": false} when thinclient-profile-ctl did not say whether anyone
+        is (the Desk then shows that it did not work, not that nobody is signed in)."""
+        locked = self.lock_screen('win+l')
+        return {'locked': True} if locked else ({'locked': False} if locked is False else
+                                                 {'locked': False, 'known': False})
 
     def set_name(self, user, name):
         if not isinstance(user, str) or not tclock.EMAIL.match(user.strip()) or not isinstance(name, str):
@@ -257,7 +262,7 @@ class Locker:
             try:
                 cur = self.system.current()
             except CtlError:
-                cur = None                      # not known now: nobody to name or to unlock for; asked again next time
+                return None                     # not known now: nobody to name or to unlock for; asked again next time
             if not cur:
                 return False                    # nobody signed in: Win+L does nothing, nothing locks
             s = self.settings()

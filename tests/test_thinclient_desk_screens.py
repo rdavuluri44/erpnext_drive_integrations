@@ -529,22 +529,25 @@ class DeskLabel(unittest.TestCase):
         host = load('thinclient_consent_host_info', SBIN / 'thinclient-consent-host')
         with tempfile.TemporaryDirectory() as tmp:
             self.assertEqual(host.tc_info('boot=live tc_desk=2 tc_desks=2 tc_short=v1.13', tmp),
-                             {'type': 'tc-info', 'tc_desk': '2', 'tc_version': 'v1.13'})
+                             {'type': 'tc-info', 'tc_desk': '2', 'tc_version': 'v1.13',
+                              'can': ['lock', 'switch-off', 'keys-1225']})   # P198, 25 December 2026
             self.assertEqual(host.tc_info('boot=live tc_desk=1 tc_desks=1 tc_short=v1.14-test', tmp),
-                             {'type': 'tc-info', 'tc_desk': '', 'tc_version': 'v1.14 test'})
+                             {'type': 'tc-info', 'tc_desk': '', 'tc_version': 'v1.14 test',
+                              'can': ['lock', 'switch-off', 'keys-1225']})
             self.assertEqual(host.tc_info('boot=live tc_desk=3', tmp)['tc_desk'], '3', 'an older host: two or more')
             # a PC without desks: its own slot's number (the version file beside the signed list)
             Path(tmp, 'version').write_text('20261220-abcdef0\n', encoding='utf-8')
             Path(tmp, 'latest.json').write_text('{"version": "20261220-abcdef0", "short": "v1.13"}', encoding='utf-8')
             self.assertEqual(host.tc_info('boot=live tc_slot=A', tmp), {'type': 'tc-info', 'tc_desk': '',
-                                                                       'tc_version': 'v1.13'})
+                                                                       'tc_version': 'v1.13',
+                                                                       'can': ['lock', 'switch-off', 'keys-1225']})
             self.assertEqual(host.tc_info('boot=live tc_slot=A tc_short=bogus', tmp)['tc_version'], '')
         ext = RFS / 'usr/share/thinclient/consent-extension'
         background = (ext / 'background.js').read_text(encoding='utf-8')
         self.assertIn("if (origin !== deskOrigin) { reply(null); return; }\n      infoWaiters", background)
-        self.assertIn('window.thinclientInfo = Object.freeze({tc_desk: desk, tc_version: version});',
+        self.assertIn('window.thinclientInfo = Object.freeze({tc_desk: desk, tc_version: version, can: Object.freeze(can)});',
                       (ext / 'web-token.js').read_text(encoding='utf-8'))
-        self.assertIn("{type: 'thinclient-info', tc_desk: reply.tc_desk, tc_version: reply.tc_version}",
+        self.assertIn("{type: 'thinclient-info', tc_desk: reply.tc_desk, tc_version: reply.tc_version};",
                       (ext / 'content.js').read_text(encoding='utf-8'))
 
 

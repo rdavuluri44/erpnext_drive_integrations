@@ -624,6 +624,8 @@ class Host:
         self.pids = {}            # desk -> QEMU's process id as systemd last said
         self.hello = set()
         self.stopping = {}        # desk -> when it said it was shutting down by itself
+        self.signed_in = {}       # P198: desk -> whether someone is signed in there (what it last said since its start)
+        self.switching_off = None  # P198: {'desk', 'until', 'go'}: a desk's signed-in person chose Switch off
         self.laptop = any(o['internal'] for o in tchost.outputs())   # a built-in panel: its own keyboard is desk 1's
         # The PC's Bluetooth, lent to one desk at a time (tcbt.py): taken from the PC's own Bluetooth service the first
         # time a desk asks for it, then kept by the host until it stops.
@@ -667,6 +669,7 @@ class Host:
             + tchost.slice_properties(desk, mem), quiet=True)
         self.failed.discard(desk)
         self.ready.discard(desk)
+        self.signed_in.pop(desk, None)      # P198: not known again until the desk says
         self.started[desk] = time.monotonic()
         self.set_state(desk, 'starting')
         run(['systemctl', 'reset-failed', tchost.DESK_UNIT.format(desk)], quiet=True)
@@ -1141,6 +1144,10 @@ class Host:
             enrolment = tcdesks.host_enrolment()
             self.tell(desk, 'enrol', enrolment if enrolment else 'none')
             log(f"desk {desk}: asked for this PC's enrolment; " + ('passed' if enrolment else 'this PC has none'))
+        elif kind == 'signed_in':                   # P198
+            self.signed_in[desk] = value
+        elif kind == 'switch-off':                  # P198
+            self.switch_off(desk, value)
         elif kind == 'hello' and desk not in self.hello:
             self.hello.add(desk)
             log(f'desk {desk}: its channel is up (version {value or "?"})')
@@ -1217,7 +1224,50 @@ class Host:
                 break
 
     # -- the PC's power --
+    def switch_off(self, desk, value):
+        """P198: desk N's signed-in person chose Switch off ("ask"), or the desk has signed them out and shuts down
+        ("go"). Only desk N's own channel carries its messages, so no other desk and nothing on the network can ask
+        for it; "go" counts only from the desk whose "ask" was answered ok, within its time."""
+        now = time.monotonic()
+        if value == 'ask':
+            answer = tchost.switch_off_answer(desk, self.want, self.signed_in, tcpower.busy_reason(units_active))
+            if answer == 'ok':
+                self.switching_off = {'desk': desk, 'go': False,
+                                      'until': now + tcpower.SWITCH_OFF_WAIT_SECONDS + tchost.STOPPING_SECONDS}
+            log(f'desk {desk}: its signed-in person chose Switch off: {answer}')
+            self.tell(desk, 'switch-off', answer)
+            return
+        so = self.switching_off
+        if not so or so['desk'] != desk or now >= so['until']:
+            log(f'desk {desk}: said it switches off without a Switch off answered here: only the desk sleeps')
+            return
+        so['go'], so['until'] = True, now + tchost.STOPPING_SECONDS
+        log(f'desk {desk}: signed out for Switch off and shutting down; the PC follows when it has stopped')
+
+    def switch_off_round(self):
+        """P198: once the desk that asked has stopped (asleep), the PC powers off, if still no other desk has someone
+        signed in and nothing is being written. Returns True when it powers off."""
+        so = self.switching_off
+        if not so:
+            return False
+        if time.monotonic() >= so['until']:
+            self.switching_off = None
+            log(f"desk {so['desk']}: Switch off did not go ahead in time: the PC stays on")
+            return False
+        if not so['go'] or self.want.get(so['desk']) == 'run':
+            return False
+        self.switching_off = None
+        answer = tchost.switch_off_answer(so['desk'], self.want, self.signed_in, tcpower.busy_reason(units_active))
+        if answer != 'ok':
+            log(f"desk {so['desk']}: switched off; the PC stays on ({answer})")
+            return False
+        log(f"desk {so['desk']}: switched off by its signed-in person and no other desk is in use: the PC powers off")
+        run(['systemctl', 'poweroff'])
+        return True
+
     def power_round(self):
+        if self.switch_off_round():
+            return
         running = [d for d in range(1, self.desks + 1) if self.want.get(d) in ('run', 'paused')]
         if running or not any(self.want.get(d) == 'asleep' for d in range(1, self.desks + 1)):
             self.all_asleep_since = None

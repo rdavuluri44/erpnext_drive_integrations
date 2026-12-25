@@ -1026,6 +1026,16 @@ desparately, they just can restart pc". The guide is `docs/guides/thin-clients.m
 - **Desks:** each desk VM has its own kiosk, sway and `thinclient-lock`: each desk locks on its own.
 - **Phone-app unlock (Decision 2):** `lock.phone_unlock` (off). With it on, the lock page shows a pending line with two
   digits and nothing answers it yet; no server part exists.
+- **Lock and Switch off in the person's menu (P198, 25 December 2026):** the Desk's page asks through the consent
+  extension (the Desk's own origin only) and `thinclient-consent-host`. `{"type":"lock"}` is `thinclient-lock now`
+  (answer `ok`, or `error` `not-signed-in`, `failed`). `{"type":"switch-off"}` goes to `thinclient-profile-ctl`
+  (verb `switch-off`): refused with `not-signed-in`, `busy` (an update or install is being written), `kept-on` (the
+  build VM is offered or runs), and in a desk VM with the host's `other-desk-signed-in`, `busy`, `kept-on` or `failed`;
+  otherwise ok, the Desk runs its own sign-out, and the PC powers off once nobody has been signed in for 8 seconds
+  (`tcpower.SwitchOff`). A desk asks its host over its own channel (`thinclient-desk`, socket
+  `/run/thinclient/desk-power.sock`, root only; messages `signed_in`, `switch-off` `ask`/`go`); the host powers the PC
+  off after that desk has stopped, only while no other desk has someone signed in. `tc-info` also gives
+  `"can":["lock","switch-off","keys-1225"]`. The guide: "Lock and Switch off in the person's menu on the Desk".
 
 ## The restart notice after an update (P258, owner, 15 December 2026)
 

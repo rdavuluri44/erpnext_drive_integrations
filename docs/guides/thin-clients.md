@@ -4842,6 +4842,85 @@ Tests: `tests/test_thinclient_lock.py`; `tests/test_thinclient_sway.py` (the one
    try another person's passkey; cancel the passkey prompt; leave the lock for 2 minutes on the passkey page; wait 15
    minutes without input; on a PC with two desks, lock one desk and use the other.
 
+### Lock and Switch off in the person's menu on the Desk (P198; owner, 25 December 2026)
+
+The person's menu on the Desk gains **Lock** (just above Sign out) and, on a thin client only, **Switch off** (the
+agreed list of 25 December 2026, section 2; the names of the calls were agreed with the Desk's team). The Desk shows
+every text; the thin client shows none and only answers.
+
+**Workflow.**
+- **Lock:** the person picks Lock; the screen locks exactly as with Win+L (above). Nobody signed in: nothing locks.
+- **Switch off:** the Desk first asks the open apps about unsaved work (its own question). Then it asks the thin
+  client. When the thin client answers ok, the Desk runs its own sign-out, exactly as its Sign out item does (the Web
+  window saved and wiped, the session's end in the log, the sign-in service's session ended). Once nobody has been
+  signed in for 8 seconds and nothing is being written, the PC powers off cleanly (`systemctl poweroff`).
+- **On a PC with several desks:** the desk asks its host first. The host answers ok only while no other desk has
+  someone signed in. After the person's sign-out the desk tells the host and shuts itself down; once it has stopped,
+  the host checks again and powers the whole PC off. If someone signed in on another desk meanwhile, only the asking
+  desk sleeps (as when a desk powers itself off at its sign-in page) and the PC stays on for the other person.
+
+**Logic.**
+- Only the signed-in person's own Desk can ask: the consent extension passes `lock` and `switch-off` only for a page of
+  the Desk's own origin (the same check as the Web app's token); any other page gets no answer and the PC is not asked.
+  The helper reaches `thinclient-lock` and `thinclient-profile-ctl` over sockets only the kiosk user and root may open.
+  Nothing on the network can ask: there is no network port for either call.
+- On a PC with several desks, a desk reaches its host only over its own virtio-serial channel (the one it already uses
+  for its version, the shared Bluetooth and the enrolment). The host knows which desk sent each message, so one desk can
+  never ask for another, and a desk's `go` counts only after that same desk's `ask` was answered ok, within its time.
+  Inside the desk, only root may open the socket on which `thinclient-profile-ctl` hands the ask to `thinclient-desk`.
+- The host knows who is signed in on each desk because each desk tells it (`signed_in`, from
+  `thinclient-profile-ctl`'s `presence`), at once when it changes and again every 30 seconds. A desk that has not said
+  yet since its start is "not known", and the answer is then `failed` (try again), never ok.
+- Any doubt keeps the PC on: no sign-out within 5 minutes after ok, someone else signing in after the sign-out, an
+  update or install that begins meanwhile (it waits), a service or the host that does not answer.
+- An ask is refused while nobody is signed in on this thin client (`not-signed-in`): the menu only exists in a signed-in
+  Desk, so such an ask did not come from one.
+
+**The calls (thinclient-consent-host, native messaging):**
+
+| The Desk sends | The answer | When |
+|---|---|---|
+| `{"type":"lock"}` | `{"type":"lock","ok":true}` | the screen is locked (as Win+L) |
+| | `{"type":"lock","ok":false,"error":"not-signed-in"}` | nobody is signed in |
+| | `{"type":"lock","ok":false,"error":"failed"}` | not in the agreed list: the lock service did not answer, or could not tell whether anyone is signed in |
+| `{"type":"switch-off"}` | `{"type":"switch-off","ok":true}` | the Desk now runs its own sign-out; the PC powers off after it |
+| | `{"type":"switch-off","ok":false,"error":"other-desk-signed-in"}` | someone is signed in on another desk of the same PC |
+| | `{"type":"switch-off","ok":false,"error":"busy"}` | an update or an install is being written |
+| | `{"type":"switch-off","ok":false,"error":"not-signed-in"}` | not in the agreed list: nobody is signed in here |
+| | `{"type":"switch-off","ok":false,"error":"kept-on"}` | not in the agreed list: this PC offers the build VM (P279), which keeps it on for the admin, or the build VM runs |
+| | `{"type":"switch-off","ok":false,"error":"failed"}` | not in the agreed list: anything else (a service or the host did not answer, another desk's state not known yet) |
+| `{"type":"tc-info"}` | as before, plus `"can":["lock","switch-off","keys-1225"]` | what this image's PC side can do; an older image sends no `can` |
+
+The Desk's page reaches the extension with `window.postMessage({type: 'thinclient-lock-ask' | 'thinclient-switch-off-ask',
+id})` and gets `{type: 'thinclient-lock' | 'thinclient-switch-off', id, ok, error?}` back; `window.thinclientInfo.can`
+holds the list (empty from an older image). The Desk shows its agreed texts for each answer. The three answers not in
+the agreed list have no agreed text yet; until the owner agrees one, the Desk's "It did not work" text is the nearest.
+
+**Code.**
+
+| Where | What |
+|---|---|
+| `sbin/thinclient-consent-host` | `lock_answer`, `switch_off_answer`, `tc_info` (`CAN`) |
+| `consent-extension/background.js`, `content.js`, `web-token.js` | the Desk-origin check, the page's asks and answers, `can` |
+| `sbin/thinclient-lock` | `now` answers `{"locked": false, "known": false}` when it cannot tell |
+| `sbin/thinclient-profile-ctl` | the verb `switch-off`, `switch_off_tick` (every 5 seconds), `System.poweroff` |
+| `lib/thinclient/tcpower.py` | `SwitchOff`, `busy_reason`, `ask_host`, `desk_number`, `SWITCH_OFF_ERRORS`, the times |
+| `sbin/thinclient-desk` | `Presence` (`signed_in` to the host), `PowerAsks` (`/run/thinclient/desk-power.sock`, root only) |
+| `lib/thinclient/tchost.py`, `sbin/thinclient-host` | the messages `signed_in` and `switch-off` (`ask`, `go`), `switch_off_answer`, `Host.switch_off`, `Host.switch_off_round` |
+
+The times are fixed in code, not settings: 8 seconds after the sign-out (`SWITCH_OFF_SIGNOUT_SECONDS`), 5 minutes for
+the sign-out to go ahead (`SWITCH_OFF_WAIT_SECONDS`), 5 seconds for the host's answer (`HOST_ANSWER_SECONDS`).
+
+Tests: `tests/test_thinclient_power.py` (the state, the refusals, two desks through `thinclient-profile-ctl`, an update
+written meanwhile, the helper's answers, the extension's origin check in node), `tests/test_thinclient_host.py` (the
+channel, the host's answer for two desks, `go` only from the desk that asked, the desk's side),
+`tests/test_thinclient_lock.py` (Lock through the helper, "not known").
+
+**Setup checklist.** Nothing to set. After the update, on a real PC (cannot be tested without one): Lock from the menu;
+Switch off with nothing open, and with unsaved work; Switch off while an update is being written; on a PC with two
+desks, Switch off on desk 1 while desk 2 shows its sign-in page (the PC powers off), and while someone is signed in on
+desk 2 (refused); a page that is not the Desk cannot do either.
+
 ### Signed in on another computer: one computer session per person (P172; owner, 24 December 2026)
 
 The owner, 24 December 2026: "we dont want to keep people signedin in more than one sessions, not counting mobile
