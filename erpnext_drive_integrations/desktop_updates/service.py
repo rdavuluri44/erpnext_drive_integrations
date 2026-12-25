@@ -23,6 +23,8 @@ Written with AI assistance (Claude).
 """
 import datetime
 import json
+import os
+import tempfile
 
 import frappe
 from frappe import _
@@ -35,7 +37,11 @@ RELEASES = 'Desktop Release'
 LISTS = 'Desktop Update List'
 WAITING, APPROVED = 'Waiting', 'Approved'
 KINDS = {rules.RELEASE: 'Update', rules.PHONES: 'Phones'}
-ROW = ['name', 'product', 'kind', 'state', 'serial', 'based_on', 'list_text', 'approval', 'approved_key', 'approved_by', 'approved_on',
+# What the phone signs lies on a public server afterwards. So the signed request has this for its reason, always the same;
+# what the administrator typed stays in `Desktop Update List` and the Activity Log.
+REASON = 'Approval of updates'
+FOLDER = 'desktop_updates_folder'     # site config: where `write_published` puts the lists; not set: off
+ROW = ['name', 'product', 'kind', 'reason', 'state', 'serial', 'based_on', 'list_text', 'approval', 'approved_key', 'approved_by', 'approved_on',
        'change_id']
 
 
@@ -185,8 +191,10 @@ def start_release(product, version, reason, paused=0, false_alarm=0, too_old_aft
         _refuse(error)
     if ({'too_old_after', 'paused', 'paused_below'} & set(data)) - product.fields:
         _refuse(rules.RuleError('This product cannot do that. Its computers would refuse the list.', 'field_not_possible'))
+    reason = computer_changes.typed_reason(reason)
     return computer_changes.keep(user, record, rules.PAGE, rules.RELEASE, _short(rules.shown_release(last)) if last else '',
-                                 rules.shown_release(data), reason, lambda change: _wait(product, rules.RELEASE, data, before, change))
+                                 rules.shown_release(data), REASON,
+                                 lambda change: _wait(product, rules.RELEASE, data, before, reason, change))
 
 
 def start_phones(product, reason, add=None, remove=None):
@@ -210,8 +218,10 @@ def start_phones(product, reason, add=None, remove=None):
         data = rules.phones_list(phones['product'], _serial(before), keys, phones)
     except rules.RuleError as error:
         _refuse(error)
+    reason = computer_changes.typed_reason(reason)
     return computer_changes.keep(user, record, rules.PAGE, rules.PHONES, _short(rules.shown_phones(phones)),
-                                 rules.shown_phones(data), reason, lambda change: _wait(product, rules.PHONES, data, before, change))
+                                 rules.shown_phones(data), REASON,
+                                 lambda change: _wait(product, rules.PHONES, data, before, reason, change))
 
 
 def _short(shown):
@@ -225,8 +235,8 @@ def _require_trusted(user, phones):
                                 'phone_not_trusted'))
 
 
-def _wait(product, key, data, before, change):
-    _write(LISTS, product=product.key, kind=KINDS[key], state=WAITING, serial=data['serial'], based_on=before.name if before else None,
+def _wait(product, key, data, before, reason, change):
+    _write(LISTS, product=product.key, kind=KINDS[key], reason=reason, state=WAITING, serial=data['serial'], based_on=before.name if before else None,
            list_text=rules.written(data).decode(), change_id=change)
 
 
@@ -290,7 +300,7 @@ def approve(row, user, note):
     frappe.db.set_value(LISTS, waiting.name, dict(
         state=APPROVED, approval=json.dumps(rules.approval(signed, signature, body)), approved_key=by, approved_by=user,
         approved_on=frappe.utils.now_datetime(), change_id=None))
-    admin_phone.record(user, f'approved for {product.called}: ' + _short(shown).replace('\n', ', '), row.reason, note)
+    admin_phone.record(user, f'approved for {product.called}: ' + _short(shown).replace('\n', ', '), waiting.reason, note)
     return {'code': 'done', 'page': row.setting_page, 'key': row.setting_key, 'value': row.new_value}
 
 
@@ -312,6 +322,53 @@ def published(product):
         return None
     return rules.publish(row.list_text.encode(), json.loads(row.approval),
                          [(each.list_text.encode(), json.loads(each.approval)) for each in _chain(product)])
+
+
+def for_administrator(product):
+    """`published`, for an administrator's computer only: the file names the approver."""
+    _computer()
+    return published(product)
+
+
+def write_published():
+    """For the server itself, `bench --site <site> execute erpnext_drive_integrations.desktop_updates.service.write_published`, by
+    a timer: puts each product's approved list into `<desktop_updates_folder>/<product>/`, in one step, and only when it
+    changed. The folder is the update server's, or is copied there. Off while the site config does not name it. A list is
+    never taken away. Answers what was done, never what is in a list."""
+    folder = frappe.conf.get(FOLDER)
+    if not folder:
+        return {'state': 'off'}
+    if not os.path.isabs(folder):
+        raise ValueError(f'{FOLDER} in the site config needs a whole path')
+    if not os.path.isdir(folder):
+        raise FileNotFoundError(f'the folder of {FOLDER} in the site config is not there')
+    done = {'state': 'on'}
+    for product in products.ALL.values():
+        if product.on:
+            data = published(product.key)
+            done[product.key] = _put(os.path.join(folder, product.key), product.file, data) if data else 'nothing approved'
+    return done
+
+
+def _put(folder, name, data):
+    path = os.path.join(folder, name)
+    if os.path.exists(path):
+        with open(path, 'rb') as file:
+            if file.read() == data:
+                return 'the same'
+    os.makedirs(folder, mode=0o755, exist_ok=True)
+    handle, work = tempfile.mkstemp(prefix='.' + name, dir=folder)
+    try:
+        with os.fdopen(handle, 'wb') as file:
+            file.write(data)
+            file.flush()
+            os.fsync(file.fileno())
+        os.chmod(work, 0o644)       # the update server reads it as another user
+        os.replace(work, path)
+    except BaseException:
+        os.unlink(work)
+        raise
+    return 'written'
 
 
 def purge():

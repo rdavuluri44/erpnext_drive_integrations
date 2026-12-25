@@ -18,7 +18,8 @@ class Product:
     package: re.Pattern     # the package's file name
     size_max: int           # bytes
     fields: frozenset       # the optional fields its readers can carry out
-    place: str              # where its readers find the approved list
+    file: str               # the approved list's file name
+    place: str              # where its readers find it
 
     def takes_name(self, name):
         if self.name:
@@ -30,13 +31,13 @@ WINDOWS = Product(
     key='windows', called='the Windows client', label='Updates of the Windows client', on=True, name=None,
     package=re.compile(r'[a-z0-9][a-z0-9._-]{0,80}\.zip'), size_max=2 ** 30,     # as in Go: list.go
     fields=frozenset({'too_old_after', 'paused', 'paused_below'}),
-    place='update_url in config.json; the update server copies desktop_updates.api.published?product=windows')
+    file='updates.list', place='update_url in config.json')
 
 # The facts are those of the thin client's reader (25 December 2026). It refuses a list with a last day or a pause, so none is
 # made here. Off until the owner decides that the thin client's image checks the phone's approval.
 THIN_CLIENT = Product(
     key='thinclient', called='the thin client', label='Updates of the thin client', on=False, name=THIN_CLIENT_NAME,
     package=re.compile(r'latest\.json'), size_max=65536, fields=frozenset(),
-    place='latest.list in the folder of its update_url, beside latest.json and latest.json.sig; from desktop_updates.api.published?product=thinclient')
+    file='latest.list', place='in the folder of its update_url, beside latest.json and latest.json.sig')
 
 ALL = {product.key: product for product in (WINDOWS, THIN_CLIENT)}
