@@ -465,7 +465,10 @@ class Stack(unittest.TestCase):
         passed = STACK['services']['configure']['environment']
         self.assertEqual(set(passed), set(configure.REQUIRED) | set(configure.OPTIONAL))
         for name, value in passed.items():
-            declared = re.fullmatch(r'\$\{(CI_CHAT_CONFIGURE_[A-Z_]+):\?[^}]*\}', value)
+            pattern = r'\$\{(CI_CHAT_CONFIGURE_[A-Z_]+):\?[^}]*\}'
+            if name == 'CALL_RELAY_ADDRESSES':  # the one that is empty by default
+                pattern = r'\$\{(CI_CHAT_CONFIGURE_[A-Z_]+)\}'
+            declared = re.fullmatch(pattern, value)
             self.assertTrue(declared, name)
             self.assertEqual(declared.group(1), 'CI_CHAT_CONFIGURE_' + name)
             self.assertIn(declared.group(1), INPUTS)
@@ -966,6 +969,62 @@ class Calls(unittest.TestCase):
         self.assertEqual(server['turn']['udp_port'], 0, 'no new listener was made for this')
         self.assertNotIn('turn_servers', server['rtc'])
 
+    def test_the_relay_reaches_the_call_server_s_own_named_address_and_nothing_else(self):
+        """P140 (owner, 25 December 2026): LiveKit's relay refuses private addresses, so on a call server that has only such
+        ones a relayed call was silent."""
+        import ipaddress
+        without = configure.call_server(configure.settings(CALLS))
+        self.assertNotIn('allow_restricted_peer_cidrs', without['turn'], 'empty by default: nothing changes')
+        self.assertNotIn('deny_peer_cidrs', without['turn'])
+        self.assertEqual(INPUTS['CI_CHAT_CONFIGURE_CALL_RELAY_ADDRESSES'], {'kind': 'setting', 'default': ''})
+        values = configure.settings({**CALLS, 'CALL_RELAY_ADDRESSES': '100.64.0.7, 192.168.1.20,100.64.0.7'})
+        turn = configure.call_server(values)['turn']
+        self.assertEqual(turn['allow_restricted_peer_cidrs'], ['100.64.0.7/32', '192.168.1.20/32'])
+        denied = [ipaddress.ip_network(net) for net in turn['deny_peer_cidrs']]
+        def passes(address):
+            return not any(ipaddress.ip_address(address) in net for net in denied)
+        self.assertTrue(passes('100.64.0.7') and passes('192.168.1.20'))
+        for other in ('100.64.0.6', '100.64.0.8', '192.168.1.21', '8.8.8.8', '127.0.0.1', '172.17.0.1', '0.0.0.0',
+                      '255.255.255.255', '169.254.169.254', '2001:db8::1', '::1', 'fd7a:115c:a1e0::1'):
+            self.assertFalse(passes(other), other)
+        self.assertEqual(sum(net.num_addresses for net in denied if net.version == 4), 2 ** 32 - 2)
+        closed = configure.call_server(values, relay_open=False)['turn']
+        self.assertNotIn('allow_restricted_peer_cidrs', closed)
+        self.assertEqual(closed['deny_peer_cidrs'], ['0.0.0.0/0', '::/0'])
+
+    def test_the_relay_s_addresses_are_single_and_never_loopback_docker_or_public(self):
+        for bad in ('127.0.0.1', '172.17.0.1', '172.18.0.5', '172.30.250.3', '169.254.169.254', '0.0.0.0', '8.8.8.8',
+                    '100.128.0.1', '224.0.0.1', '255.255.255.255', '192.168.1.0/24', '192.168.1.20/32', '10.0.0.0/8',
+                    'fd7a:115c:a1e0::1', '2001:db8::1', '::1', 'call.example.net', '100.64.0.7;reboot', '100.64.0.7 192.168.1.2',
+                    '10.0.0.1,10.0.0.2,10.0.0.3,10.0.0.4,10.0.0.5'):
+            with self.assertRaises(ValueError) as refused:
+                configure.settings({**CALLS, 'CALL_RELAY_ADDRESSES': bad})
+            self.assertNotIn(bad, str(refused.exception).replace('10.0.0.0/8', ''), 'values are never printed')
+        for other in ({'CALL_SIGNAL_ADDRESS': '10.0.0.1', 'CALL_RELAY_ADDRESSES': '10.0.0.1'},
+                      {'NETWORK_SUBNET': '10.9.9.0/24', 'CALL_RELAY_ADDRESSES': '10.9.9.4'},
+                      {'CALL_INTERFACES': 'eth0,docker0', 'CALL_RELAY_ADDRESSES': '192.168.1.20'},
+                      {'CALL_INTERFACES': 'br-0a1b2c3d', 'CALL_RELAY_ADDRESSES': '192.168.1.20'}):
+            with self.assertRaises(ValueError):
+                configure.settings({**CALLS, **other})
+        source = (ROOT / 'tools/prepare_runtime.py').read_text(encoding='utf-8')
+        self.assertIn('check_call_relay(source,values)', source, 'refused when it is rendered, before a deployment')
+
+    def test_the_call_server_opens_the_relay_only_when_the_address_is_its_own(self):
+        """LiveKit keeps the relay to its media port only for addresses the host has when it starts (tried with the real
+        server: `integrations/chat/call-test/`)."""
+        plain = configure.call_start(configure.settings(CALLS))
+        self.assertEqual(plain.splitlines()[-1], 'exec /livekit-server --config /config/livekit.yaml')
+        self.assertNotIn('until', plain)
+        script = configure.call_start(configure.settings({**CALLS, 'CALL_RELAY_ADDRESSES': '100.64.0.7,192.168.1.20'}))
+        self.assertIn('until own 100.64.0.7 && own 192.168.1.20; do', script)
+        self.assertIn('for name in "eth0" "tailscale0"; do', script, 'only the interfaces of calls, never a Docker one')
+        self.assertIn('exec /livekit-server --config /config/livekit-relay-closed.yaml', script)
+        self.assertNotIn('\r', script)
+        self.assertEqual(STACK['services']['call']['entrypoint'], ['/bin/sh', '/config/start.sh'])
+        self.assertNotIn('command', STACK['services']['call'])
+        self.assertEqual(STACK['services']['configure']['environment']['CALL_RELAY_ADDRESSES'],
+                         '${CI_CHAT_CONFIGURE_CALL_RELAY_ADDRESSES}', 'may be empty')
+
     def test_the_call_server_s_signalling_listens_only_where_the_proxy_reaches_it(self):
         # P140, 2 December 2026: on the host's own network, LiveKit's default listens on every address, so its plain
         # signalling port 7880 was open on the office network and the tailnet, skipping the proxy and its TLS.
@@ -1002,13 +1061,19 @@ class Calls(unittest.TestCase):
                 registrations = (base / 's' / 'call-auth.yaml', base / 'call-auth' / 'registration.yaml')
                 self.assertEqual(configure.main(CALLS, **kwargs), 0)
                 self.assertEqual(json.loads(target.read_text())['turn']['domain'], 'chat-turn.example.net')
+                start, closed = base / 'call' / 'start.sh', base / 'call' / 'livekit-relay-closed.yaml'
+                self.assertTrue(start.exists())
+                self.assertFalse(closed.exists(), 'no address named: no second file')
+                self.assertEqual(configure.main({**CALLS, 'CALL_RELAY_ADDRESSES': '100.64.0.7'}, **kwargs), 0)
+                self.assertTrue(closed.exists())
                 self.assertEqual(json.loads(registrations[0].read_text()), json.loads(registrations[1].read_text()),
                                  'Synapse and the token service hold the same registration')
                 for path in (target,) + registrations:
                     if hasattr(path.stat(), 'st_mode') and sys.platform != 'win32':
                         self.assertEqual(path.stat().st_mode & 0o777, 0o600)
                 self.assertEqual(configure.main(ENV, **kwargs), 0)
-                self.assertFalse(target.exists(), 'calls off: nothing left for the call server to start with')
+                self.assertFalse(target.exists() or start.exists() or closed.exists(),
+                                 'calls off: nothing left for the call server to start with')
                 for path in registrations:
                     self.assertFalse(path.exists(), 'calls off: Synapse knows no token service')
 

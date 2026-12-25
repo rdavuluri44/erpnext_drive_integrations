@@ -40,6 +40,7 @@
         "CALL_SIGNAL_ADDRESS": "${CI_CHAT_CONFIGURE_CALL_SIGNAL_ADDRESS:?Set CI_CHAT_CONFIGURE_CALL_SIGNAL_ADDRESS}",
         "CALL_AS_TOKEN": "${CI_CHAT_CONFIGURE_CALL_AS_TOKEN:?Set CI_CHAT_CONFIGURE_CALL_AS_TOKEN}",
         "CALL_HS_TOKEN": "${CI_CHAT_CONFIGURE_CALL_HS_TOKEN:?Set CI_CHAT_CONFIGURE_CALL_HS_TOKEN}",
+        "CALL_RELAY_ADDRESSES": "${CI_CHAT_CONFIGURE_CALL_RELAY_ADDRESSES}",
         "VIRUS_SCAN": "${CI_CHAT_CONFIGURE_VIRUS_SCAN:?Set CI_CHAT_CONFIGURE_VIRUS_SCAN}"
       },
       "volumes": [
@@ -223,9 +224,9 @@
         "calls"
       ],
       "network_mode": "host",
-      "command": [
-        "--config",
-        "/config/livekit.yaml"
+      "entrypoint": [
+        "/bin/sh",
+        "/config/start.sh"
       ],
       "depends_on": {
         "configure": {

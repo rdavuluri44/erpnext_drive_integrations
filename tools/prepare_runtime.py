@@ -7,6 +7,7 @@ artifacts and persistent data must be outside Git. Existing data is never reset.
 import argparse
 import ipaddress
 import html
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -167,6 +168,16 @@ def check_scanner_settings(values):
         raise ValueError('CI_CHAT_CONFIGURE_VIRUS_SCAN must be on or off')
 
 
+def check_call_relay(source,values):
+    """P140: the call relay's addresses are refused here with the chat stack's own check, before anything is deployed."""
+    spec=importlib.util.spec_from_file_location('chat_configure',source/'integrations/chat/configure.py')
+    chat=importlib.util.module_from_spec(spec); spec.loader.exec_module(chat)
+    chat.relay_addresses(values.get('CI_CHAT_CONFIGURE_CALL_RELAY_ADDRESSES'),
+                         str(values.get('CI_CHAT_CONFIGURE_CALL_SIGNAL_ADDRESS') or ''),
+                         str(values.get('CI_CHAT_CONFIGURE_NETWORK_SUBNET') or ''),
+                         [name.strip() for name in str(values.get('CI_CHAT_CONFIGURE_CALL_INTERFACES') or '').split(',')])
+
+
 def isolation_problems(compose,project):
     """P164: services that join the documents network without belonging there, or an isolated service on more.
     P273: the same for the scanner network, and the scanner on any network but its own two."""
@@ -325,6 +336,7 @@ def prepare(source, output, profile):
         if spec['kind']=='setting' and name not in profile.get('settings',{}) and isinstance(values[name],str):
             values[name]=public(values[name])
     check_scanner_settings(values)
+    check_call_relay(source,values)
 
     def substitute(value):
         if isinstance(value, dict):
