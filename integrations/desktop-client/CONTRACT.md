@@ -199,3 +199,57 @@ to, never one an administrator removed or ended, never longer than one full peri
 - The passkey sign-in itself, by the token's `auth_time`, is at most 30 days old and never older than one period of the approval;
   otherwise `sign_in_too_old`. The person sees nothing; the next real sign-in renews.
 - The proof shows this PC and this Windows user, not that the program is unaltered.
+
+# Third build (P198, P394, P398)
+
+Where it differs from the sections above, this part counts. The owner of a part may refine its details here, in its own section.
+
+## 9. Keys, menu and command box
+
+- Keys, the same on the thin client and here: Ctrl + the key above Tab (by its place, not its letter) next app, with Shift the one before; Ctrl+Tab next
+  tab of the app in front, with Shift the one before; Alt+Space the command box; Alt+Home the Desk's Home. Nothing at all: Alt+F4, F5, Ctrl+R,
+  Ctrl+F5, Ctrl+Shift+R, Ctrl+N, in every frame. Ctrl+PageUp/PageDown and Alt+PageUp/PageDown go to the page untouched.
+- The app takes these keys before the engine and gives the Desk the event `key` with one of `app-next`, `app-previous`, `tab-next`, `tab-previous`,
+  `commands`, `home`. The Desk handles the same keys itself where no app does, and never twice.
+- `desktopClient.can`: a frozen list, here `["lock","keys-1225"]`. `desktopClient.lock()` gives a promise `{ok}`; it locks Windows.
+- Thin client: `tc-info.can` `["lock","switch-off","keys-1225"]`, messages `lock` and `switch-off` with `{ok, error}`, `error` one of `busy`,
+  `other-desk-signed-in`, `failed`. A menu entry or command is shown only when the host can do it.
+
+## 10. One window, links in the running Desk
+
+- The app opens no second window except the print view and Windows' own sign-in windows. A page's new window with an address of our own: the app sends
+  the Desk the event `open-link` `{path}`; the Desk opens it in the right app and tab without a reload. Another website: the PC's own browser.
+- `path` is an address of the Desk's own origin without the origin, checked by the app **and** the Desk against the same rule as `#open:`. An address
+  of another of our own sites goes as `{site, path}`, `site` one of the Desk's own list of apps.
+- Thin client: `{source:"thinclient", type:"open-link", path}` to the Desk's window, answer `{source:"desk", type:"open-link", ok}`. The Desk says
+  `{source:"desk", type:"hello", can:["open-link"]}` at load and when it gets `{source:"thinclient", type:"hello"}`. Only messages whose `event.source` is the
+  window itself and whose origin is the Desk's count.
+
+## 11. An update is approved on a phone; no key of ours elsewhere
+
+- The update list's first line becomes `wc-update-v2`, then the approval (JSON on one line), then the list's exact bytes. The Ed25519 keys and
+  `pack keygen` go. The approval holds what the phone sent: the exact request body, the signed document and its signature.
+- What a phone signs today (`custom_hr.presence_rules`): ECDSA P-256 with SHA-256 over `unformat-decision-v1\n` and a JSON document with `user`,
+  `method`, `request_id`, `body_sha256`, `signed_at`, `clock_offset_s`. The updater checks the signature, that `method` is the approving call and
+  nothing else, that `body_sha256` is the body's, and that the body's value names this list's version **and** its SHA-256.
+- The phones that count are a list too (`trusted phones`: public key and key id, a serial). The first list is in `config.json` when the package is
+  made; every later one is approved by a phone that counts already, and travels with the update list as a chain the updater checks from the last it knows.
+- No list, an old serial, a broken chain or an unknown phone: nothing changes on the PC, with a code of `update/README.md`.
+- ERP: `desktop_updates` (new module): a list waits, an administrator starts the approval on the computer (P364's way) and confirms on their key phone; the
+  file is published only after it. A trial channel stays apart, with a throw-away key made in the test run.
+
+## 12. The approval's key in the TPM
+
+- The renewal key (section 8) is made in the PC's TPM through Windows' own key store (Platform Crypto Provider), for this Windows user, not
+  exportable: ECDSA P-256. `renew_key` then is `p256:` and the 65-byte uncompressed point in lower-case hex; the signature 64 bytes r||s, SHA-256 of the same
+  five lines. Without a usable TPM the Ed25519 key stays; the approval service and the ERP take both forms and record which.
+- An approval with a TPM key renews at each proof and needs no code again. A failed or missing proof: the administrator's code.
+
+## 13. Sign-out, browser block, support, calls
+
+- The end of the person's phone sign-in ends their thin client and Windows client sessions at once (ERP side; the app sees its usual ended session).
+- The browser block is a setting that is off, and a list of persons. The app proves itself at the sign-in the way the ERP part defines here; its User-Agent
+  is no proof.
+- Who may ask to view a screen: the ERP's list, read by the node through the approval service; no list reached, nobody new.
+- Calls run over the private network only. The call server offers no public relay, so `chat_site` pages get only the node's relay as ICE server.
+- `paused` text and the question before it have the time and the app's name (`unsaved`: `until`, `items`).
