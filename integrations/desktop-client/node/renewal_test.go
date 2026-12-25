@@ -196,6 +196,9 @@ func TestFromTheOldKeyToTheChip(t *testing.T) {
 func TestAChipThatTakesTooLongOrAStoreThatFails(t *testing.T) {
 	c := &fakeChip{slow: 600 * time.Millisecond}
 	r := newRenewal(t, t.TempDir(), c)
+	r.keys.Lock() // as while a key is made
+	r.waits()     // the code on the screen does not wait for it
+	r.keys.Unlock()
 	if key := r.forApproval(); len(key) != 64 || r.proves(t, key) != "" {
 		t.Fatal(key)
 	}

@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -62,7 +63,8 @@ type renewal struct {
 	asked []time.Time
 	keys  sync.Mutex // never held together with mu
 	keptKeys
-	settled bool // the key of this wait is chosen: every message of one request carries the same
+	settled bool        // the key of this wait is chosen: every message of one request carries the same
+	anew    atomic.Bool // another wait began
 }
 
 // openRenewal reads the kept keys. None is made before the node waits for an approval, except the chip's key for a PC that
@@ -162,17 +164,17 @@ func (r *renewal) prepare() {
 	}
 }
 
-// waits: the node begins to wait for an administrator.
-func (r *renewal) waits() {
-	r.keys.Lock()
-	r.settled = false
-	r.keys.Unlock()
-}
+// waits: the node begins to wait for an administrator. It never waits itself, also while the chip makes a key: the code goes
+// to the screen next.
+func (r *renewal) waits() { r.anew.Store(true) }
 
 // forApproval is the public half for a waiting message, "" when no key can be kept. The first message of a wait chooses.
 func (r *renewal) forApproval() string {
 	r.keys.Lock()
 	defer r.keys.Unlock()
+	if r.anew.Swap(false) {
+		r.settled = false
+	}
 	if r.settled {
 		return r.Now.public()
 	}
