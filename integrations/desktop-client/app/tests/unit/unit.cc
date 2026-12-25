@@ -134,6 +134,21 @@ static void Held() {
   for (auto a : {"[12,\"box\"]", "[\"\",\"box\"]", "[\"1\",\"x\"]", "[\"1a\",\"box\"]", "[\"12345678901\",\"box\"]", "[\"1\"]"}) CHECK(ParseDeskCall("held", a).what == Call::kBad);
 }
 
+static void Requests() {
+  FileRequests f;
+  std::string a = "https://desk.example.com/a.csv", b = "https://desk.example.com/b.csv", c = "https://desk.example.com/c.csv";
+  CHECK(f.Asked(a) && f.Came(a, a) && f.Asked(a) && f.Asked(b) && f.Asked(c));
+  f.Failed(c, c);
+  f.SignedOut(false);
+  CHECK(!f.closed() && !f.Came(a, b) && f.Came(a, a) && f.Came(b, b) && f.Came(c, c));      // sent on from one to the other: one download
+  CHECK(f.Asked(a));
+  f.SignedOut(true);
+  f.SignedOut(true);      // it may be said twice
+  CHECK(f.closed() && !f.Asked(b) && !f.Came(c, c));      // the old page is still there
+  f.NewPage();
+  CHECK(!f.Came(a, a) && f.Asked(a) && f.Came(a, a) && f.Asked("data:text/csv,x") && f.Came("data:text/csv,x", "data:text/csv,x"));
+}
+
 static void NoHooks() {
   int files = 0;
   for (auto& f : std::filesystem::recursive_directory_iterator(std::string(WC_APP_FOLDER) + "/src")) {
@@ -536,7 +551,7 @@ static void JsonText() {
 
 int main() {
   setvbuf(stdout, nullptr, _IONBF, 0);
-  Keys(); Held(); Links(); NoHooks(); Addresses(); Settings(); CallSettings(); Sites(); Outside(); Kinds(); Question(); Proxy(); NodeLines(); Calls(); Offline(); Files(); Versions(); JsonText();
+  Keys(); Held(); Requests(); Links(); NoHooks(); Addresses(); Settings(); CallSettings(); Sites(); Outside(); Kinds(); Question(); Proxy(); NodeLines(); Calls(); Offline(); Files(); Versions(); JsonText();
   printf("%d checks, %d wrong\n", g_done, g_wrong);
   return g_wrong != 0;
 }

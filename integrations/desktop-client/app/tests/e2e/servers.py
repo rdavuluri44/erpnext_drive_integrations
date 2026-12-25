@@ -120,6 +120,17 @@ class Sites:
                     self.give(200, b"slow", "text/plain")
                 elif url.path == "/away":
                     self.give(302, Location="https://other.example.com/")
+                elif url.path.endswith("-slow.csv"):      # 16 seconds long
+                    self.send_response(200)
+                    for line in (("Content-Length", str(64 * 65536)), ("Content-Type", "text/csv"), ("Content-Disposition", f'attachment; filename="{url.path[1:]}"')):
+                        self.send_header(*line)
+                    self.end_headers()
+                    for _ in range(64):
+                        self.wfile.write(b"a,b\r\n---" * 8192)
+                        time.sleep(0.25)
+                elif url.path.endswith("-late.csv"):      # nothing at all for 8 seconds
+                    time.sleep(8)
+                    self.give(200, b"a,b\r\n", "text/csv", Content_Disposition=f'attachment; filename="{url.path[1:]}"')
                 elif url.path.endswith(".csv"):
                     self.give(200, b"a,b\r\n", "text/csv", Content_Disposition=f'attachment; filename="{url.path[1:]}"')
                 else:

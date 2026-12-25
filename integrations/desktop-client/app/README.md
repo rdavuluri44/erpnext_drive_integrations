@@ -170,8 +170,11 @@ password, a key, a person or a page's text.
   itself) or makes a new one. Element Call is a frame of Chat's own origin inside Element Web, so it is covered; workers have no `RTCPeerConnection`.
 - **A sign-out ends the calls for good** (`Node::SignedOut`): the node cuts them and takes a new password from then on. Only a page of
   Chat made after the old one is gone gets it (`chats_go_`), so an old page cannot call again however slow it or the PC is.
-- **What outlives a sign-out:** a download that runs goes on, lands in the Downloads folder of the Windows user, and its strip shows then.
-  The counts of the notifications start anew; a notification that Windows shows already stays until Windows takes it away.
+- **A sign-out ends the downloads** (`App::ForgetDownloads`, `FileRequests`): what runs is stopped and its unfinished file deleted by the engine, the strip
+  goes, and a file that was asked for before but answered only after does not come. Finished files stay in the Windows user's Downloads folder.
+- **Notifications at a sign-out:** the counts start anew. At the Desk's own sign-out ours is taken back the way Windows documents for the icon beside the
+  clock; coming to the front takes the icon away as well. That it also leaves the notification centre is not documented and not tested. A session that ends by
+  itself leaves it: a click on it leads to the sign-in. The texts name nobody.
 - **A sign-out ends Chat** (`App::EndChats`): whether the Desk says so or the window leaves the Desk (session over, sign-in
   elsewhere, the sign-in service). Chat's frame in the Desk is emptied; if it is still there after 2 seconds, the Desk loads again.
   For 5 seconds, longer while the app still waits for Chat to go, no link opens and no page may ask to stay.

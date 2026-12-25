@@ -3,6 +3,7 @@
 #include <windows.h>
 
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -12,6 +13,7 @@
 
 #include "core/core.h"
 #include "include/cef_browser.h"
+#include "include/cef_download_handler.h"
 #include "win/node.h"
 #include "win/win.h"
 
@@ -69,8 +71,10 @@ class App {
   // A download that NewWindow began, by its address; asked once.
   bool WasNewWindow(const std::string& address) { return new_windows_.erase(address) > 0; }
   bool MayTakeKeyboard(View& view, bool by_itself);
-  std::wstring DownloadPlace(const std::wstring& suggested);
-  void DownloadEnded(const std::wstring& file, bool complete);
+  FileRequests& files() { return files_; }
+  std::wstring DownloadPlace(uint32_t id, const std::wstring& suggested);
+  void DownloadRuns(uint32_t id, CefRefPtr<CefDownloadItemCallback> stop);
+  void DownloadEnded(uint32_t id, const std::wstring& file, bool complete);
   void DownloadBlocked();
   // On CEF's network thread too.
   std::optional<std::string> ProxyAnswer(bool is_proxy, const std::string& host, int port, const std::string& realm, const std::string& scheme);
@@ -104,6 +108,7 @@ class App {
   void Tray(bool show);
   void TrayMenu();
   void Notice(const std::string& kind);
+  void TakeNotice();
   void OpenNotice(const std::string& kind);
 
   std::shared_ptr<View> MakeView(View::Role role, bool above = false);
@@ -123,7 +128,8 @@ class App {
   void SayBar();
   void QuestionShown();
   void Act(const std::string& action, const std::string& id);
-  void SignedOut();
+  void SignedOut(bool page_stays);
+  void ForgetDownloads(bool page_stays);
   void EndChats();
   void EmptyChats();
   std::vector<CefRefPtr<CefFrame>> ChatFrames();
@@ -199,6 +205,9 @@ class App {
   std::set<WPARAM> taken_;      // the keys that are down and that no page heard of
   KeyHold hold_;
   std::set<std::wstring> given_;
+  struct Running { std::wstring path; CefRefPtr<CefDownloadItemCallback> stop; bool dropped = false; };
+  std::map<uint32_t, Running> running_;      // by the engine's number; dropped: the person it was for signed out
+  FileRequests files_;
   // The strip about the last download: how long it still stays, what became of it, and the file while it can be opened.
   int note_left_ = 0;
   std::string note_code_;
