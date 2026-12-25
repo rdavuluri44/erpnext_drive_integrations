@@ -75,6 +75,12 @@ class Site(unittest.TestCase):
         self.addCleanup(patch.stop)
         for name in ('private_network.support_viewers', 'private_network.client_renewal', 'custom_hr.access',
                      'custom_hr.app_settings', 'custom_hr.face_settings'):
+            # Fresh on this fake site, and the package as it was afterwards: other tests in this process have their own.
+            package, _, last = f'{APP}.{name}'.rpartition('.')
+            kept = mock.patch.dict(vars(importlib.import_module(package)))
+            kept.start()
+            self.addCleanup(kept.stop)
+            vars(sys.modules[package]).pop(last, None)
             sys.modules.pop(f'{APP}.{name}', None)
         self.module = importlib.import_module(f'{APP}.private_network.support_viewers')
         self.settings = importlib.import_module(f'{APP}.custom_hr.app_settings')
@@ -104,6 +110,13 @@ class Who(Site):
         self.assertFalse(self.allowed('boss@example.co'))
         self.version['support_viewers'] = []
         self.assertFalse(self.allowed(), 'taken off: the very next question is a no')
+
+    def test_only_the_listed_address_itself_names_a_person(self):
+        """No other field of an account an administrator can write (a username, a full name) stands in for it."""
+        source = (ROOT / APP / 'private_network/support_viewers.py').read_text(encoding='utf-8')
+        self.assertNotIn('Social Login', source)
+        self.assertNotIn('signin_name', source)
+        self.assertFalse(self.allowed('boss'))
 
     def test_nobody_by_default(self):
         for version in (None, {}, {'support_viewers': []}, {'support_viewers': None}):

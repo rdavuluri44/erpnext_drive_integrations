@@ -81,7 +81,11 @@ def administrator_now(user):
 
 
 def may_view_now(viewer):
-    """Whether this sign-in name of the private network is a person who may view a screen at this moment."""
+    """Whether this sign-in name of the private network is a person who may view a screen at this moment. The control
+    server names a person by their mail address when the sign-in service confirms it, else by their sign-in username, which
+    is the same address (P82, `signup.username`). Someone whose username is another word cannot view. The username the ERP
+    keeps (P284) is not used on purpose: an administrator can write it, and so could put their own name on a listed
+    person's account."""
     from erpnext_drive_integrations.custom_hr import app_settings
     # The newest settings version, which only the owner's own save makes: a value written around the page counts for nobody.
     listed = app_settings.version_values('app').get(SETTING) or []
