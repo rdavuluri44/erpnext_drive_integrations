@@ -61,6 +61,9 @@ type config struct {
 	SupportAdmins         []string `json:"support_admins"`          // sign-in names, as the control server gives them
 	SupportConsentSeconds int      `json:"support_consent_seconds"` // missing or out of range: the default (support/)
 	SupportSessionMinutes int      `json:"support_session_minutes"`
+
+	CallServer   string `json:"call_server"` // 100.x.y.z:port; with call_password, or neither: then there is no call relay
+	CallPassword string `json:"call_password"`
 }
 
 // checks are replaced only by the tests, whose servers have no certificate.
@@ -203,6 +206,11 @@ func readConfig(line []byte, ok checks) (config, map[string]string, string, erro
 	if err != nil {
 		return in, nil, "", errConfig
 	}
+	if in.CallServer != "" || in.CallPassword != "" {
+		if _, err := parseCallServer(in.CallServer); err != nil || len(in.CallPassword) < minSecret {
+			return in, nil, "", errConfig
+		}
+	}
 	u, err := url.Parse(in.ApprovalURL)
 	if err != nil {
 		return in, nil, "", errConfig
@@ -247,6 +255,10 @@ func (a *app) serve(stdin io.Reader, ok checks) error {
 	}
 	defer n.close()
 
+	renew, err := openRenewal(n.store, desk)
+	if err != nil {
+		return err
+	}
 	store := openLocalSendStore(in.StateDir)
 	cert, err := ownCertificate(store)
 	if err != nil {
@@ -255,6 +267,7 @@ func (a *app) serve(stdin io.Reader, ok checks) error {
 	out := openOutbox(store, hostname(), desk, erpPoster(hosts, n.dial))
 	defer out.save()
 	ls := newLocalSend(cert, n.dial, func(name string, data []byte) (string, error) { return saveDownload(in.DownloadsDir, name, data) }, out.add)
+	ls.own = n.ownAddress
 
 	proxyLn, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -267,12 +280,34 @@ func (a *app) serve(stdin io.Reader, ok checks) error {
 	}
 	defer helperLn.Close()
 	changed := make(chan struct{}, 1)
-	h := &helper{host: helperLn.Addr().String(), origin: desk, token: in.HelperToken, ls: ls, out: out, signed: func() { poke(changed) }}
+	h := &helper{host: helperLn.Addr().String(), origin: desk, token: in.HelperToken, ls: ls, out: out, renew: renew, signed: func() { poke(changed) }}
 	go newProxy(in.ProxyPassword, hosts, n.dial).Serve(proxyLn)
 	go quietServer(h).Serve(capped(helperLn, helperConnections))
 
+	var calls *callRelay
+	callsAt := 0
+	if in.CallServer != "" {
+		to, _ := parseCallServer(in.CallServer) // checked in readConfig
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			return errListen
+		}
+		calls, err = newCallRelay(ln, in.CallPassword, to, callDefaults, func() (net.PacketConn, error) { return n.openPort(to.Addr()) })
+		if err != nil {
+			ln.Close()
+			return errListen
+		}
+		defer calls.close()
+		callsAt = ln.Addr().(*net.TCPAddr).Port
+	}
+
 	a.mu.Lock()
-	a.signOut = func() { h.signOut("sign-out") }
+	a.signOut = func() {
+		h.signOut("sign-out")
+		if calls != nil {
+			calls.end() // the call was the person's who left: nobody after them may hear it, or be heard in it
+		}
+	}
 	if s, err := startSupport(n, in, a.send); err == nil {
 		defer s.Close()
 		a.support = s
@@ -283,13 +318,14 @@ func (a *app) serve(stdin io.Reader, ok checks) error {
 		T      string `json:"t"`
 		Proxy  int    `json:"proxy"`
 		Helper int    `json:"helper"`
-	}{"ports", proxyLn.Addr().(*net.TCPAddr).Port, helperLn.Addr().(*net.TCPAddr).Port})
+		Calls  int    `json:"calls,omitempty"`
+	}{"ports", proxyLn.Addr().(*net.TCPAddr).Port, helperLn.Addr().(*net.TCPAddr).Port, callsAt})
 
 	codes := make(chan string, 1)
 	internet := &http.Client{Timeout: erpWait, CheckRedirect: noRedirect}
 	go announcer(ctx, codes, func(code string) {
 		if k := machineKey(n.store); k != "" {
-			announce(internet, in.ApprovalURL, code, k, hostname(), in.DeviceName)
+			announce(internet, in.ApprovalURL, code, k, hostname(), in.DeviceName, renew.public())
 		}
 	})
 	go func() {

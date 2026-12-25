@@ -43,12 +43,33 @@ an administrator, who approves it as a **Windows client** (`tag:desktopclient`):
 /approve-desktopclient`. There is no time limit on the wait and no join key. Once a minute, and at once for a new code,
 the node also tells the ERP (`approval_url`, over the ordinary internet): `code`, `machine_key` (32 hex digits of the
 public machine key), `name` (`wc-` and eight hex digits, naming neither the PC nor the person) and `device` (the PC's
-name, so an administrator can tell two waiting PCs apart). That message is not trusted: what a device becomes is decided
+name, so an administrator can tell two waiting PCs apart) and `renew_key` (below), the same in every message. That message is not trusted: what a device becomes is decided
 by what the administrator approves.
 
 When an administrator removes the device, or its time runs out (30 days by default), the node goes back to
 `needs_approval` with a new code by itself. When the control server cannot be reached it says `lost`, and `connected`
 when it is back.
+
+### Renewal
+
+An approval lasts 30 days and is renewed while the client is used (`../CONTRACT.md`, section 8). The ERP decides for whom;
+it must know that the request comes from this very PC. What a PC only says (its name, its machine key's digits, an address)
+is no proof, so the node has an **Ed25519 key** of its own, made at the first start and kept in `node.sealed`:
+
+1. `renew_key`, the public half (64 hex digits), goes with every waiting message. The administrator approves that request by
+   its code; the ERP keeps the key with the node the approval made. Two different keys, or one message without: it keeps none.
+2. Later the Desk gets a one-time challenge from the ERP and asks `POST /renewal/proof` `{"challenge"}` (64 lower-case hex
+   digits) here: `{"name", "machine_key", "signature"}`.
+3. `signature` (128 hex digits) is over five lines joined by a line feed, none at the end: `wc-renew-v1`, the Desk's origin
+   from the node's own `config`, the challenge, `machine_key`, `name`. The ERP checks it with the key, machine key and name on
+   **its** record and its own configured address. The page cannot have any other text signed.
+4. The ERP asks the approval service (`POST /renew-desktopclient`, `integrations/headscale/README.md`).
+
+Refusals: `bad-request` (400), `not-ready` (409, no machine key yet), `too-many` (429, over 10 a minute). A client approved
+without a key works for its period and is then approved once more.
+
+**What this proves:** the request came through a program of this Windows user on this PC that can open `node.sealed` or
+holds the helper's token. It does not prove that the program is an unaltered WC.
 
 ## LocalSend
 
@@ -83,6 +104,38 @@ the ERP a record of each transfer, and nothing about sessions. A record the ERP 
 new: `old-session` (409, the session id is not the one just given out) and, to another device, 500 when the file could
 not be saved.
 
+### The tick for a Windows client's person
+
+The ERP vouches, never the other PC (`../CONTRACT.md`, section 2). The node only carries the ERP's statement:
+
+- `status` has `address`, this node's address on the private network (empty until connected). `POST /localsend/statement`
+  `{"statement"}` answers `{"stored": true}`; refusals `bad-request` (400: not 16 to 128 of `A-Z a-z 0-9 _ -`) and
+  `not-signed-in` (409).
+- It goes as the field `statement` in the device information and in offers, to our own devices only, for at most 10 minutes
+  after it was handed over. The first one is told to the others at once. The thin client's present code passes over it.
+- Another device's statement is listed as `statement` beside `address` in peers and offers (one of another form counts as
+  none); `verified` stays `false` for a Windows client. It goes into the transfer record as `peer_statement`.
+- Our own is only in memory and forgotten at the sign-out. Another's is on the disk only inside a record that still waits
+  (sealed), and goes with it.
+
+## Calls in Chat
+
+A browser sends a call's sound and pictures itself, over UDP, and knows nothing of the private network. With `call_server`
+and `call_password` the node opens a TURN server on `127.0.0.1` (`calls.go`; Pion's library) and carries the packets to
+the call server. TCP on 127.0.0.1, not UDP: the engine binds UDP to the PC's network cards, and from there 127.0.0.1 cannot be reached
+(tried 25 December 2026). What it lets through:
+
+- **One address and one port.** TURN itself permits an address with all its ports, so every packet is checked again, both
+  ways; any other is dropped. Only UDP; no port of the browser's choice; no TCP relaying.
+- **Never the PC's own network:** the relayed port is the node's own on the private network and is opened only while a
+  device there has the call server's address, as for the proxy.
+- **The password first:** a connection without it is closed after 10 seconds, or after 3 wrong tries. Wrong tries on one
+  connection do not stop others, or any program on the PC could stop the person's calls.
+- **It ends** with the browser's connection, with the node, and at `signed_out`: the call belongs to the person who left, and
+  nobody after them may hear it or be heard in it. Putting the window away ends nothing. The page of the chat must close
+  too, or it calls again by itself. The Desk's `/session/end` alone ends LocalSend only.
+- Nothing is logged.
+
 ## Support viewing
 
 The package `support/` (its rules are at the top of `support.go`), plugged in at one place, `viewing.go`. It listens on
@@ -107,7 +160,7 @@ the ERP that still wait, with their tickets. Accepted files are in memory until 
   disk is not encrypted. The proxy's password is in the memory of the shell and of `wc-node`, which the same programs can read.
 - If a PC is lost, an administrator removes its node on the control server; the file is then worthless.
 
-The proxy listens on 127.0.0.1, which every user of the same PC can reach; the password keeps them out. The node also opens
+The proxy and the call relay listen on 127.0.0.1, which every user of the same PC can reach; their passwords keep them out. The node also opens
 one UDP port on the PC's network, as every WireGuard program does, to talk to the server directly. Windows' firewall
 was set to ask about new programs, but no question was seen in the trial below, and the node connected through a relay. The relays are Tailscale's public ones, as for the phones (`integrations/headscale/config.yaml.template`); they
 carry only encrypted traffic.
@@ -136,7 +189,9 @@ GO-2026-7052); Go 1.27.5 fixes six flaws of 1.27.4 (checked on osv.dev, 24 Decem
 runs as a real child process against Tailscale's own test control server and relay, all on 127.0.0.1. Covered: the code, the
 message to the ERP, the approval; expiry and removal with a new approval; a lost control server; the proxy's refusals;
 listening on 127.0.0.1 only; the end when stdin closes; the next start with the kept state; no key, password, ticket or
-signed-in person readable in the folder; a file each way over the private network; support viewing heard from an administrator only, asked, declined, allowed; LocalSend's port closed while nobody is signed in.
+signed-in person readable in the folder; a file each way over the private network; support viewing heard from an administrator only, asked, declined, allowed; LocalSend's port closed while nobody is signed in; a
+stand-in call through the relay to a node there, not to its other ports nor to an address no device has, ended by the
+sign-out; the proof of a renewal, with the key told while waiting.
 
 Two tests use this repository's real Python code (they need Python): `TestWithTheThinClientsCode` sends both ways against
 the thin client's `tclocalsend.py`; `TestTheERPTakesTheRecords` lets the ERP's own rules sign the ticket and check the
@@ -151,7 +206,11 @@ seconds with its certificate valid; no or a wrong password 407; the sign-in gate
 the control server does not even tell the node that they exist. The connection stayed on a relay for the minute it was
 watched, never direct.
 
-**Not covered:** approval by our real control server and approval service, LocalSend between two real PCs, the app, a direct connection, another PC or network, sleep and network changes, large downloads,
+**Tried with a trial of the call relay, 25 December 2026** (Edge without a window, a real call server and Tailscale's test
+control server, all on one PC): sound and pictures both ways through the relay. That was the trial's code; `calls.go` was
+written from it and is tested with a TURN client, not yet with a browser.
+
+**Not covered:** a real call in the app with this code; renewal by a real control server; approval by our real control server and approval service, LocalSend between two real PCs, the app, a direct connection, another PC or network, sleep and network changes, large downloads,
 many users at once.
 
 ## Settings
@@ -167,10 +226,29 @@ out of range counts as the default. Fixed in the code:
 | LocalSend: requests from one device; transfers going out | 20 a minute; 3 at once | the same |
 | Records for the ERP: kept; tried again after | 30 days, 2000 records; 15 s to 5 minutes | `session.go` |
 | Telling the ERP that it waits | every minute | `approval.go` |
+| LocalSend: a statement is sent for | 10 minutes | `localsend.go` |
+| Renewal: proofs | 10 a minute | `renewal.go` |
 | Proxy: opening a connection; a request's header; idle | 15 s; 10 s; 60 s | `proxy.go` |
+
+The call relay (`calls.go`, `callDefaults`; the ranges are checked in the code, a value outside is moved to the nearest):
+
+| What | Default | Range |
+|:--|:--|:--|
+| Relayed ports at once | 16 | 2 to 64 |
+| Addresses named on one connection | 8 | 1 to 32 |
+| Bandwidth, each way, all calls together | 20 Mbit/s | 2 to 100 |
+| Longest connection | 12 hours | 1 to 24 |
+| Without a word from the browser | 10 minutes | 1 to 60 |
+| Time to give the password | 10 seconds | 2 to 30 |
+| Wrong passwords on one connection | 3 | 1 to 10 |
+
+At most 16 connections without the password wait at once (fixed).
 
 ## Licences
 
 Tailscale (`tailscale.com` v1.106.4): BSD-3-Clause, https://github.com/tailscale/tailscale. Its own libraries are listed
-in `go.mod`; their notices must ship with the first release. The proxy follows the phone's node (`mobile-native/pn`).
+in `go.mod`; their notices must ship with the first release. The call relay is
+Pion's: `github.com/pion/turn/v5` v5.1.5 with `stun/v4`, `dtls/v3`, `transport/v5`, `logging` and `randutil`, all MIT, and through
+them `github.com/wlynxg/anet` v0.0.5, BSD-3-Clause.
+The proxy follows the phone's node (`mobile-native/pn`).
 This module is under the repository's licence (AGPL-3.0-or-later).

@@ -125,8 +125,9 @@ func machineKey(store ipn.StateStore) string {
 
 // announce tells the ERP, over the ordinary internet, that this PC waits with code. A failure changes nothing: the code
 // on the screen works without it.
-func announce(client *http.Client, address, code, machine, name, device string) {
-	form := url.Values{"code": {code}, "machine_key": {machine}, "name": {name}}
+func announce(client *http.Client, address, code, machine, name, device, renewKey string) {
+	// The key goes with every message: the ERP keeps none when two messages of one request differ (renewal.go).
+	form := url.Values{"code": {code}, "machine_key": {machine}, "name": {name}, "renew_key": {renewKey}}
 	if device != "" {
 		form.Set("device", device) // the PC's name, so the administrator can tell two waiting PCs apart
 	}

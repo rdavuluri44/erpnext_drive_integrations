@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -105,6 +106,7 @@ type child struct {
 	stdin  io.WriteCloser
 	lines  chan map[string]any // the messages on stdout; closed at its end
 	stderr bytes.Buffer
+	calls  string // the call relay's address, after ports; "" without one
 }
 
 func startChild(t *testing.T, line string) *child {
@@ -163,6 +165,9 @@ func (c *child) ports(t *testing.T) (proxy, helper string) {
 	t.Helper()
 	m := c.next(t, "ports", "")
 	at := func(name string) string { return net.JoinHostPort("127.0.0.1", strconv.Itoa(int(m[name].(float64)))) }
+	if m["calls"] != nil {
+		c.calls = at("calls")
+	}
 	return at("proxy"), at("helper")
 }
 
@@ -233,16 +238,19 @@ func TestEndToEnd(t *testing.T) {
 	// Where a waiting client says so, over the ordinary internet.
 	var saidMu sync.Mutex
 	var said []string
+	renewKeys := map[string]bool{}
 	desk := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.ParseForm()
 		saidMu.Lock()
 		defer saidMu.Unlock()
+		renewKeys[r.PostForm.Get("renew_key")] = true
 		said = append(said, strings.Join([]string{r.Method, r.URL.Path, r.PostForm.Get("code"), r.PostForm.Get("name"), r.PostForm.Get("device"), strconv.Itoa(len(r.PostForm.Get("machine_key")))}, " "))
 	}))
 	defer desk.Close()
 
 	dir, downloads := filepath.Join(t.TempDir(), "node"), t.TempDir()
 	in := config{T: "config", V: 1, ProxyPassword: testPassword, HelperToken: testToken, ControlURL: control.HTTPTestServer.URL, StateDir: dir, DeviceName: "Front office",
+		CallServer: serverIP + ":7882", CallPassword: testCallPassword,
 		SupportAdmins: []string{"admin@example.test"}, SupportConsentSeconds: 20,
 		DownloadsDir: downloads, ApprovalURL: desk.URL + "/announce", Hosts: []string{
 			"erp.example.test:443=" + serverIP + ":443",
@@ -297,6 +305,7 @@ func TestEndToEnd(t *testing.T) {
 
 	localSendOverTheNetwork(t, c, control, server, desk.URL, helperAddr, downloads)
 	supportOverTheNetwork(t, c, control, server, filepath.Join(dir, supportRecordFile))
+	callsOverTheNetwork(t, c, server, serverIP)
 
 	// A second one on the same state folder.
 	twin := startChild(t, asLine(t, in))
@@ -315,12 +324,21 @@ func TestEndToEnd(t *testing.T) {
 	}
 
 	// The next start: the kept state, no approval.
+	in.CallServer = "100.127.255.250:7882" // an address no peer has
 	c = startChild(t, asLine(t, in))
-	addr, _ = c.ports(t)
+	addr, helperAddr = c.ports(t)
 	if m := c.next(t, "state", ""); m["state"] != "connected" {
 		t.Fatal("asked again:", m)
 	}
 	through(addr)
+	if _, _, err := callAs(t, c.calls, callUser, testCallPassword); err == nil {
+		t.Error("a relay to an address that no device has")
+	}
+	renewalOverTheHelper(t, desk.URL, helperAddr, func() []string {
+		saidMu.Lock()
+		defer saidMu.Unlock()
+		return slices.Collect(maps.Keys(renewKeys))
+	})
 
 	// The control server is gone for a moment.
 	down.Store(true)
@@ -356,6 +374,11 @@ func TestEndToEnd(t *testing.T) {
 		c.next(t, "state", "connected")
 		t.Log(what, "and approved again")
 	}
+	saidMu.Lock()
+	if len(renewKeys) != 1 {
+		t.Error("not one renewal key in all waiting messages:", len(renewKeys))
+	}
+	saidMu.Unlock()
 	c.stdin.Close()
 	if code, _ := c.ended(t, 10*time.Second); code != 0 {
 		t.Fatal("after stdin closed:", code)
@@ -368,13 +391,33 @@ func TestEndToEnd(t *testing.T) {
 		}
 		b, _ := os.ReadFile(path)
 		t.Logf("left: %s, %d bytes", info.Name(), len(b))
-		for _, s := range []string{testPassword, testToken, testTicket, "asha", "privkey:", "PrivateNodeKey"} {
+		for _, s := range []string{testPassword, testToken, testCallPassword, testStatement, testTicket, "asha", "privkey:", "PrivateNodeKey"} {
 			if bytes.Contains(b, []byte(s)) {
 				t.Errorf("%s holds %q in clear", info.Name(), s)
 			}
 		}
 		return nil
 	})
+}
+
+// renewalOverTheHelper: the program signs the ERP's challenge with the key it sent while it waited.
+func renewalOverTheHelper(t *testing.T, desk, helperAddr string, keys func() []string) {
+	t.Helper()
+	challenge := strings.Repeat("5e", 32)
+	r, _ := http.NewRequest("POST", "http://"+helperAddr+"/renewal/proof", strings.NewReader(`{"challenge":"`+challenge+`"}`))
+	r.Header.Set("Origin", desk)
+	r.Header.Set(helperToken, testToken)
+	resp, err := http.DefaultClient.Do(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var proof map[string]any
+	json.NewDecoder(resp.Body).Decode(&proof)
+	machine, _ := proof["machine_key"].(string)
+	if known := keys(); resp.StatusCode != 200 || len(known) != 1 || len(machine) != 32 || !signedBy(known[0], desk, challenge, machine, hostname(), proof) {
+		t.Fatal("the proof:", resp.StatusCode, len(known), proof)
+	}
 }
 
 // localSendOverTheNetwork: the running program and a "thin client" on the private network send each other a file, as
@@ -449,6 +492,12 @@ func localSendOverTheNetwork(t *testing.T, c *child, control *testcontrol.Server
 		return to != ""
 	})
 
+	if _, m := call("GET", "/localsend/status", ""); m["address"] != me {
+		t.Error("our own address:", m["address"], "not", me)
+	}
+	if status, m := call("POST", "/localsend/statement", `{"statement":"`+testStatement+`"}`); status != 200 || m["stored"] != true {
+		t.Fatal(status, m)
+	}
 	status, m := call("POST", "/localsend/send?to="+to+"&name=out.txt", "from the WC")
 	if status != 200 {
 		t.Fatal(status, m)
@@ -456,7 +505,7 @@ func localSendOverTheNetwork(t *testing.T, c *child, control *testcontrol.Server
 	until(t, "their prompt", func() bool {
 		in := peer.status()["incoming"].([]map[string]any)
 		if len(in) == 1 {
-			if in[0]["full_name"] != "" || in[0]["verified"] != false { // a Windows client's word is not checked
+			if in[0]["full_name"] != "" || in[0]["verified"] != false || in[0]["statement"] != testStatement || in[0]["from"].(map[string]any)["address"] != me { // a Windows client's word is not checked
 				t.Error("their prompt:", in[0])
 			}
 			peer.answer(in[0]["id"].(string), true)
@@ -675,6 +724,10 @@ func TestBadInput(t *testing.T) {
 		"folder climbing out":   change(func(i *config) { i.StateDir = base + `\..\x` }),
 		"local app data itself": change(func(i *config) { i.StateDir = base }),
 		"too long":              strings.Repeat("x", maxInput+1),
+		"calls, no password":    change(func(i *config) { i.CallServer = "100.64.0.5:7882" }),
+		"calls, no server":      change(func(i *config) { i.CallPassword = testCallPassword }),
+		"calls, short password": change(func(i *config) { i.CallServer, i.CallPassword = "100.64.0.5:7882", "short" }),
+		"calls to the internet": change(func(i *config) { i.CallServer, i.CallPassword = "8.8.8.8:7882", testCallPassword }),
 	} {
 		var out, errOut bytes.Buffer
 		const failed = `{"t":"state","state":"failed","code":"bad_config"}` + "\n"

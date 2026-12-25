@@ -27,6 +27,7 @@ type helper struct {
 	token  string
 	ls     *localSend
 	out    *outbox
+	renew  *renewal
 	signed func() // the person or the session changed
 }
 
@@ -128,6 +129,16 @@ func (h *helper) answer(r *http.Request) (any, error) {
 			return nil, err
 		}
 		return h.ls.setFullName(text("full_name"))
+	case "POST /localsend/statement":
+		if err := object(); err != nil {
+			return nil, err
+		}
+		return h.ls.setStatement(text("statement"))
+	case "POST /renewal/proof":
+		if err := object(); err != nil {
+			return nil, err
+		}
+		return h.renew.proof(text("challenge"))
 	case "POST /localsend/end":
 		h.ls.end()
 		h.signed()

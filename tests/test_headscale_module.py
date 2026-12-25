@@ -122,6 +122,7 @@ class RenderTest(unittest.TestCase):
         mine = [r for r in policy["acls"] if any("desktopclient" in s or s == "*" for s in r["src"])]
         self.assertEqual(mine, [
             {"action": "accept", "src": ["tag:desktopclient"], "dst": ["tag:erp:443"]},
+            {"action": "accept", "src": ["tag:desktopclient"], "proto": "udp", "dst": ["tag:erp:7882"]},
             {"action": "accept", "src": ["tag:desktopclient"], "proto": "tcp",
              "dst": ["tag:desktopclient:53317", "tag:thinclient:53317"]}])
         # The gate: thin clients only, besides the administrators' rule for every node.
@@ -129,6 +130,25 @@ class RenderTest(unittest.TestCase):
         self.assertEqual([r for r in policy["acls"] if any(d.startswith("tag:signin-gate") for d in r["dst"])],
                          [{"action": "accept", "src": ["tag:thinclient"], "dst": ["tag:signin-gate:443"]}])
         self.assertEqual([r["src"] for r in policy["acls"] if any(d.startswith("*") for d in r["dst"])], list(everything))
+
+    def test_calls_from_windows_clients_only_and_one_way(self):
+        # P140, P198 (owner, 25 December 2026): the call server's UDP port, on the ERP's node; nobody else's rule names it.
+        text = (MODULE / "policy.hujson").read_text(encoding="utf-8")
+        policy = _policy(text)
+        self.assertEqual([(r["src"], r["proto"], r["dst"]) for r in policy["acls"] if any(":7882" in d for d in r["dst"])],
+                         [(["tag:desktopclient"], "udp", ["tag:erp:7882"])])
+        self.assertEqual([r for r in policy["acls"] if "tag:erp" in r["src"]], [])
+        # A pause takes out exactly these two lines (docs/sop/windows-client-late-browser-fix.md): then no rule joins a
+        # Windows client and the ERP, and the rest is as before.
+        pause = ('"src": ["tag:desktopclient"], "dst": ["tag:erp:443"]',
+                 '"src": ["tag:desktopclient"], "proto": "udp", "dst": ["tag:erp:7882"]')
+        lines = text.splitlines(keepends=True)
+        kept = [line for line in lines if not any(p in line for p in pause)]
+        self.assertEqual(len(lines) - len(kept), 2)
+        paused = _policy("".join(kept))["acls"]
+        self.assertEqual([r for r in paused if r["src"] == ["tag:desktopclient"] and any("erp" in d for d in r["dst"])], [])
+        self.assertEqual([r for r in policy["acls"] if r not in paused],
+                         [r for r in policy["acls"] if r["src"] == ["tag:desktopclient"] and r["dst"][0].startswith("tag:erp:")])
 
     def test_who_reaches_a_windows_client(self):
         # LocalSend from Windows clients and thin clients; support viewing from the administrators' devices only.

@@ -47,6 +47,7 @@ const (
 	peerConnections = 24
 	peerRequests    = 16
 	connectionIdle  = 30 * time.Second
+	statementFor    = 10 * time.Minute // the ERP takes none older; the Desk hands over a new one every 5
 )
 
 // The tags an administrator's approval gives (integrations/headscale); a device cannot give itself one. A Windows client
@@ -62,8 +63,8 @@ type lsPeer struct {
 
 // partner is the other device as the record shows it.
 type partner struct {
-	alias, address, fingerprint, fullName string
-	verified                              bool
+	alias, address, fingerprint, fullName, statement string
+	verified                                         bool
 }
 
 // report is one finished send or receive, in the ERP's fields (thinclient_sessions.localsend_api.report).
@@ -81,6 +82,7 @@ type report struct {
 	PeerPrint   string `json:"peer_fingerprint"`
 	PeerOurs    bool   `json:"peer_verified"`
 	PeerName    string `json:"peer_full_name"`
+	PeerStated  string `json:"peer_statement"` // the ERP checks it itself, against the time of the transfer
 	DrivePath   string `json:"drive_path"`
 	DriveLink   string `json:"drive_link"`
 	// Attempt: another device's offer that came to nothing. For the outbox only, never sent: these never push out the rest.
@@ -141,6 +143,9 @@ type localSend struct {
 	user     string // the signed-in person's sign-in name; never sent to another device
 	alias    string // LS_ and its first part; "" for nobody: everything is refused
 	fullName string
+	stated   string            // the ERP's statement for the person here; in memory only
+	statedAt time.Time         // when the Desk handed it over
+	own      func() string     // our address on the private network, "" until connected
 	ours     map[string]string // the addresses of our own devices on the private network, and each one's tag
 	peers    map[string]*lsPeer
 	offer    *lsOffer
@@ -156,13 +161,13 @@ type localSend struct {
 
 func newLocalSend(cert tls.Certificate, dial dialFunc, save func(string, []byte) (string, error), record func(report)) *localSend {
 	l := &localSend{set: lsDefaults, cert: cert, port: lsPort, print: sha256Hex(cert.Certificate[0]), dial: dial, save: save, record: record, now: time.Now,
-		ours: map[string]string{}, rate: map[string][]time.Time{}, refused: map[string][]time.Time{}, skipped: map[string]int{}, refresh: make(chan struct{}, 1)}
+		own: func() string { return "" }, ours: map[string]string{}, rate: map[string][]time.Time{}, refused: map[string][]time.Time{}, skipped: map[string]int{}, refresh: make(chan struct{}, 1)}
 	l.forget()
 	return l
 }
 
 func (l *localSend) forget() {
-	l.user, l.alias, l.fullName = "", "", ""
+	l.user, l.alias, l.fullName, l.stated = "", "", "", ""
 	l.peers, l.received, l.sends = map[string]*lsPeer{}, map[string]*lsReceived{}, map[string]*lsSend{}
 }
 
@@ -256,9 +261,9 @@ func (l *localSend) active() bool { l.mu.Lock(); defer l.mu.Unlock(); return l.a
 
 // ---------- the record ----------
 
-func (l *localSend) partner(address, print, alias string) partner {
-	p := partner{alias: cleanText(alias, 80), address: address, fingerprint: print, verified: l.vouched(address)}
-	if row := l.peers[print+"@"+address]; row != nil && p.verified {
+func (l *localSend) partner(info peerInfo, address string) partner {
+	p := partner{alias: cleanText(info.alias, 80), address: address, fingerprint: info.fingerprint, statement: info.statement, verified: l.vouched(address)}
+	if row := l.peers[info.fingerprint+"@"+address]; row != nil && p.verified {
 		p.fullName = row.fullName
 	}
 	return p
@@ -269,19 +274,19 @@ func (l *localSend) attempt(o *lsOffer, result, detail string) {
 	if n := len(o.files); n > 1 {
 		detail += fmt.Sprintf("; %d files offered, the first is named", n)
 	}
-	from := l.partner(o.address, o.info.fingerprint, o.info.alias)
+	from := l.partner(o.info, o.address)
 	l.record(report{ID: randomHex(16), At: l.now().Unix(), Direction: "received", Result: result, FileName: o.files[0].name, FileSize: o.total,
 		Detail: cleanText(detail, 200), PeerAlias: from.alias, PeerAddress: from.address, PeerPrint: from.fingerprint, PeerOurs: from.verified,
-		PeerName: from.fullName, Attempt: true})
+		PeerName: from.fullName, PeerStated: from.statement, Attempt: true})
 }
 
 func (l *localSend) report(direction, result, name string, size int64, sum string, p partner, detail string) {
 	l.record(report{ID: randomHex(16), At: l.now().Unix(), Direction: direction, Result: result, FileName: name, FileSize: size, SHA256: sum,
-		Detail: cleanText(detail, 200), PeerAlias: p.alias, PeerAddress: p.address, PeerPrint: p.fingerprint, PeerOurs: p.verified, PeerName: p.fullName})
+		Detail: cleanText(detail, 200), PeerAlias: p.alias, PeerAddress: p.address, PeerPrint: p.fingerprint, PeerOurs: p.verified, PeerName: p.fullName, PeerStated: p.statement})
 }
 
 func (l *localSend) reportOffer(o *lsOffer, result, detail string) {
-	from := l.partner(o.address, o.info.fingerprint, o.info.alias)
+	from := l.partner(o.info, o.address)
 	for _, f := range o.files {
 		l.report("received", result, f.name, f.size, f.sha256, from, detail)
 	}
@@ -390,9 +395,19 @@ func (l *localSend) info() map[string]any {
 		"fingerprint": l.print, "port": l.port, "protocol": "https", "download": false}
 }
 
+// stating is info with the ERP's statement, which only our own devices get. It holds for our address alone, so a device
+// that hands it on gains nothing.
+func (l *localSend) stating(address string) map[string]any {
+	info := l.info()
+	if l.stated != "" && l.ours[address] != "" && l.now().Sub(l.statedAt) < statementFor {
+		info["statement"] = l.stated
+	}
+	return info
+}
+
 // infoFor: a thin client also gets the signed-in person's full name. A Windows client does not: it would not show it.
 func (l *localSend) infoFor(address string) map[string]any {
-	info := l.info()
+	info := l.stating(address)
 	if l.fullName != "" && l.vouched(address) {
 		info["fullName"] = l.fullName
 	}
@@ -467,7 +482,7 @@ func (l *localSend) prepareUpload(ctx context.Context, raw []byte, address strin
 		return nil, refuse(403, "declined", "the person did not accept")
 	}
 	l.notePeer(o.info, address)
-	s := &lsSession{id: randomHex(12), address: address, from: l.partner(address, o.info.fingerprint, o.info.alias), files: map[string]lsFile{},
+	s := &lsSession{id: randomHex(12), address: address, from: l.partner(o.info, address), files: map[string]lsFile{},
 		tokens: map[string]string{}, done: map[string]bool{}, busy: map[string]bool{}, last: l.now()}
 	for _, f := range o.files {
 		s.files[f.id], s.tokens[f.id] = f, randomHex(16)
@@ -740,15 +755,16 @@ func (l *localSend) status() map[string]any {
 		full := ""
 		if l.vouched(o.address) {
 			if full = o.info.fullName; full == "" {
-				full = l.partner(o.address, o.info.fingerprint, "").fullName
+				full = l.partner(o.info, o.address).fullName
 			}
 		}
 		incoming = append(incoming, map[string]any{"id": o.id, "files": files, "total": o.total,
 			"from":       map[string]any{"alias": o.info.alias, "fingerprint": o.info.fingerprint, "address": o.address, "device_type": o.info.deviceType},
-			"expires_in": max(0, int(o.created.Add(offerWait).Sub(l.now()).Seconds())), "verified": l.vouched(o.address), "full_name": full})
+			"expires_in": max(0, int(o.created.Add(offerWait).Sub(l.now()).Seconds())), "verified": l.vouched(o.address), "full_name": full,
+			"statement": o.info.statement})
 	}
 	return map[string]any{"available": true, "signed_in": l.alias != "", "alias": l.alias, "fingerprint": l.print, "receive": l.set.Receive,
-		"send": l.set.Send, "max_mb": l.set.MaxMB, "allowed_types": l.set.Types, "peers": "organization", "full_name": l.fullName, "incoming": incoming,
+		"send": l.set.Send, "max_mb": l.set.MaxMB, "allowed_types": l.set.Types, "peers": "organization", "address": l.own(), "full_name": l.fullName, "incoming": incoming,
 		// Already in Downloads, or failed: the Desk tells the person once and answers saved or failed.
 		"received": rowsOf(l.received, func(a, b *lsReceived) int { return a.at.Compare(b.at) }, func(r *lsReceived) map[string]any {
 			return map[string]any{"id": r.id, "name": r.name, "size": r.size, "type": r.mime, "from_alias": r.from, "time": r.at.Unix(), "failed": r.failed}
@@ -764,7 +780,7 @@ func (l *localSend) peerList() []map[string]any {
 		shown := l.known(p.peerInfo, p.address) // by its tag now
 		return map[string]any{"to": p.fingerprint + "@" + p.address, "alias": shown.alias, "fingerprint": p.fingerprint, "address": p.address, "port": p.port,
 			"protocol": "https", "device_type": shown.deviceType, "device_model": shown.deviceModel, "source": "private-network", "verified": l.vouched(p.address),
-			"full_name": shown.fullName, "seen": int(l.now().Sub(p.seen).Seconds())}
+			"full_name": shown.fullName, "statement": shown.statement, "seen": int(l.now().Sub(p.seen).Seconds())}
 	})
 }
 
@@ -803,6 +819,24 @@ func (l *localSend) setFullName(name string) (map[string]any, error) {
 	}
 	l.fullName = name
 	return map[string]any{"full_name": name}, nil
+}
+
+// setStatement takes the ERP's statement for the person here (CONTRACT.md, section 2): never written to a disk, forgotten
+// at the sign-out. The first one goes to the other devices at once, the next ones with the regular round.
+func (l *localSend) setStatement(s string) (map[string]any, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.alias == "" {
+		return nil, refuse(409, "not-signed-in", "nobody is signed in")
+	}
+	if !statementForm.MatchString(s) {
+		return nil, refuse(400, "bad-request", "not a statement")
+	}
+	if l.stated == "" {
+		poke(l.refresh)
+	}
+	l.stated, l.statedAt = s, l.now()
+	return map[string]any{"stored": true}, nil
 }
 
 // ---------- sending ----------
@@ -915,7 +949,7 @@ func (l *localSend) finish(t *lsSend, state, message string) {
 	if state == "done" {
 		result, t.sent = "sent", t.size
 	}
-	l.report("sent", result, t.name, t.size, t.sha256, l.partner(t.to.address, t.to.fingerprint, t.to.alias), message)
+	l.report("sent", result, t.name, t.size, t.sha256, l.partner(t.to.peerInfo, t.to.address), message)
 }
 
 func (l *localSend) send(ctx context.Context, t *lsSend, data []byte) {
@@ -993,7 +1027,7 @@ func (l *localSend) sendNow(ctx context.Context, t *lsSend, data []byte) (state,
 // ask registers with one of our devices: it learns us, we learn its name and its certificate's fingerprint.
 func (l *localSend) ask(ctx context.Context, address string, port int) (lsPeer, error) {
 	l.mu.Lock()
-	body, _ := json.Marshal(l.info()) // not the full name: before this answer the other side is only an address
+	body, _ := json.Marshal(l.stating(address)) // not the full name: before this answer the other side is only an address
 	l.mu.Unlock()
 	status, raw, print, err := l.call(ctx, lsPeer{peerInfo: peerInfo{port: port}, address: address}, "register", nil, body, "application/json", 5*time.Second)
 	if err != nil {

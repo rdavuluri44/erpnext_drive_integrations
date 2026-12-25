@@ -1,6 +1,7 @@
 """P198 (owner, 24 December 2026): the approval service gives a Windows client its own tag, never the thin client's; the
 path the ERP calls decides which, never what the device says of itself. The real service module, Headscale faked
 (the thin clients' own tests, whose fakes are used here, stay as they are). Written with AI assistance (Claude)."""
+import datetime
 import json
 import unittest
 from unittest import mock
@@ -68,6 +69,70 @@ class DesktopApproval(unittest.TestCase):
             thin.service_config(HEADSCALE_DESKTOPCLIENT_EXPIRY_DAYS='366')
 
 
+def at(**delta):
+    return (thin.NOW + datetime.timedelta(**delta)).strftime('%Y-%m-%dT%H:%M:%S.123456789Z')
+
+
+class Renewal(unittest.TestCase):
+    """P198 (owner, 25 December 2026): one full period more for a Windows client that is approved now, nothing else."""
+
+    def setUp(self):
+        self.config, _ = thin.service_config(HEADSCALE_DESKTOPCLIENT_EXPIRY_DAYS='10', RENEWALS_PER_DAY_MAX='2')
+        mock.patch.object(svc, 'log').start()
+        self.addCleanup(mock.patch.stopall)
+
+    def renew(self, change=None, others=(), counter=None, node_id='31', key=thin.MKEY, name=NAME):
+        node = dict(NODE, tags=['tag:desktopclient'], expiry=at(days=3))
+        node.update(change or {})
+        self.hs = mock.Mock()
+        self.hs.call.side_effect = lambda method, path, body=None, query=None: \
+            {'nodes': [node, *others]} if (method, path) == ('GET', 'node') else {}
+        return svc.renew_desktop_client(self.config, self.hs, counter or thin.Counter(), node_id, key, name, thin.NOW)
+
+    def changes(self):
+        return [c for c in self.hs.call.call_args_list if c.args[0] != 'GET']
+
+    def refused(self, *args, **kwargs):
+        with self.assertRaises(svc.Refused) as refused:
+            self.renew(*args, **kwargs)
+        self.assertEqual(self.changes(), [])
+        return refused.exception.status, refused.exception.code
+
+    def test_one_period_from_now_and_nothing_else(self):
+        counter = thin.Counter()
+        other = dict(NODE, id='32', name='wc-ffffffff', tags=['tag:desktopclient'])
+        self.assertEqual(self.renew(others=[other], counter=counter),
+                         {'ok': True, 'node_id': '31', 'name': NAME, 'until': '2026-12-23'})
+        self.assertEqual(self.changes(), [mock.call('POST', 'node/31/expire', query={'expiry': '2026-12-23T06:00:00Z'})])
+        self.assertEqual(counter.count, 1)
+        for none in (None, '', '0001-01-01T00:00:00Z'):       # no end at all: it gets one
+            self.assertEqual(self.renew({'expiry': none})['until'], '2026-12-23')
+
+    def test_only_the_very_node_that_was_approved(self):
+        for kwargs in ({'node_id': '32'}, {'node_id': '3'}, {'key': 'f' * 32}, {'name': 'wc-ffffffff'},
+                       {'change': {'machineKey': 'mkey:' + 'f' * 64}}, {'change': {'id': '33'}}):
+            self.assertEqual(self.refused(**kwargs), (404, 'unknown_node'), kwargs)
+
+    def test_only_a_windows_client(self):
+        for tags in ([], ['tag:thinclient'], ['tag:desktopclient', 'tag:admin'], ['tag:desktopclient', 'tag:thinclient'], None):
+            self.assertEqual(self.refused({'tags': tags}), (409, 'not_a_desktop_client'), tags)
+        self.assertEqual(self.refused({'name': 'tc-a1b2c3'}, name='tc-a1b2c3'), (409, 'not_a_desktop_client'))
+
+    def test_a_node_that_ran_out_or_was_ended_stays_out(self):
+        # Headscale would bring it back: a later expiry revives an expired node.
+        for ends in (at(seconds=0), at(seconds=-1), at(days=-40)):
+            self.assertEqual(self.refused({'expiry': ends}), (409, 'node_expired'))
+        self.assertEqual(self.refused({'expiry': 'tomorrow'}), (502, 'headscale_unreachable'))
+
+    def test_never_longer_never_shorter_and_not_twice(self):
+        for ends in (at(days=10), at(days=9, hours=5), at(days=300)):
+            self.assertEqual(self.refused({'expiry': ends}), (409, 'renewed_recently'))
+        self.assertTrue(self.renew({'expiry': at(days=9, hours=3)})['ok'])
+
+    def test_its_own_daily_limit(self):
+        self.assertEqual(self.refused(counter=thin.Counter(2)), (429, 'daily_limit'))
+
+
 class OverHttp(unittest.TestCase):
     """The path decides the kind."""
     start, post = thin.ServiceOverHttp.start, thin.ServiceOverHttp.post
@@ -84,6 +149,17 @@ class OverHttp(unittest.TestCase):
         status, answer = self.post(body, path=path)
         self.assertEqual((status, answer['name']), (200, NAME))
         self.assertEqual([c[2]['tags'] for c in self.hs.calls if c[1].endswith('/tags')], [['tag:desktopclient']])
+
+    def test_a_renewal_takes_its_three_fields_from_the_erp_only(self):
+        self.start('127.0.0.1')
+        path, body = '/renew-desktopclient', {'node_id': '31', 'machine_key': thin.MKEY, 'name': NAME}
+        self.assertEqual(self.post(body, path=path, secret='wrong-' + 'x' * 30)[0], 401)
+        for bad in ({k: v for k, v in body.items() if k != 'node_id'}, dict(body, days=365), dict(body, node_id=31),
+                    dict(body, node_id='31/expire'), dict(body, machine_key='AB' * 16), dict(body, name='WC')):
+            self.assertEqual(self.post(bad, path=path), (400, {'ok': False, 'code': 'bad_request'}), bad)
+        self.assertEqual(self.hs.calls, [])
+        self.assertEqual(self.post(body, path=path)[1]['code'], 'unknown_node')   # the fake lists no node
+        self.assertEqual(self.post({'machine_key': thin.MKEY, 'name': NAME}, path='/renew')[1]['code'], 'not_a_thin_client')
 
 
 class Expiry(unittest.TestCase):
