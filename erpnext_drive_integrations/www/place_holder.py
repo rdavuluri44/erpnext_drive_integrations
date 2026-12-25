@@ -124,7 +124,9 @@ def get_context(context):
     # P236: on a thin client the page asks for a session ticket (Work or Personal) for the person signed in; the call
     # changes something, so it carries this session's CSRF token.
     from frappe.sessions import get_csrf_token
-    context.thinclient_sessions = {'user': frappe.session.user, 'csrf': get_csrf_token()}
+    from erpnext_drive_integrations.thinclient_sessions import ticket_proof
+    context.thinclient_sessions = {'user': frappe.session.user, 'csrf': get_csrf_token(),
+                                   'proof': ticket_proof.mode() != 'off'}   # P394
     # P369 step 1: "Open in its own window" (PCs) opens this page again with ?own_window=1 and the file after the #: the
     # Desk then shows only Drive's page for that file, without the Desk bar, the tab row or the Inbox.
     context.own_window = frappe.form_dict.get('own_window') == '1'

@@ -209,6 +209,8 @@
       "summary": "Portal home, authentik SSO sign-in and global logout, shared-browser logout guard, idle proxy-session recovery (P01), native mobile login binding, web push, module header and placeholder/signed-out pages.",
       "readme": "erpnext_drive_integrations/portal/README.md",
       "paths": [
+        "tests/test_phone_signout.py",
+        "tests/test_browser_block.py",
         "tests/test_app_menu_link.py",
         "tests/test_logout_and_signin.py",
         "tests/test_desk_signout.py",

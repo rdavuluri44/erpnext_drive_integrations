@@ -101,6 +101,9 @@
   "thinclient_tpm_self_approve",
   "thinclient_tpm_renew",
   "support_viewers",
+  "thinclient_ticket_proof",
+  "thinclient_key_days",
+  "browser_signin_block",
   "section_fence",
   "fence_times",
   "fence_shift_margin_minutes",
@@ -825,6 +828,32 @@
    "fieldtype": "Small Text",
    "description": "Default empty; allowed user accounts of administrators, one a line. Empty: nobody. One who is switched off, left, is paused or is no longer an administrator does not count. Security setting (owner only).",
    "permlevel": 1
+  },
+  {
+   "fieldname": "thinclient_ticket_proof",
+   "label": "A thin client proves itself before a session starts on it",
+   "fieldtype": "Select",
+   "options": "off\nwatch\non",
+   "default": "off",
+   "permlevel": 1,
+   "description": "Default off; allowed off, watch, on. Off: not asked. Watch: the list of sessions says which thin clients could not, and nobody is refused. On: refused. On only when watch shows none that could not. The owner."
+  },
+  {
+   "fieldname": "thinclient_key_days",
+   "label": "Days a thin client's proof by its TPM lasts",
+   "fieldtype": "Int",
+   "default": "7",
+   "permlevel": 1,
+   "description": "Default 7; allowed 1 to 30. Each start of the thin client proves it anew. The owner."
+  },
+  {
+   "fieldname": "browser_signin_block",
+   "label": "People on the list \"PC Browser Block\" sign in on a computer only in ERP Desktop",
+   "fieldtype": "Select",
+   "options": "yes\nno",
+   "default": "no",
+   "permlevel": 1,
+   "description": "Default no; allowed yes or no. Phones and thin clients are not affected. Look at the report of who would be refused first. The owner."
   },
   {
    "fieldname": "section_fence",
