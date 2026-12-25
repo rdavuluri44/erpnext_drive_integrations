@@ -88,7 +88,7 @@ Nothing reminds anybody before the 60 days are over; the calendar does.
 
 - A test PC's `update.log` shows no `list_` or `approval_` code; its installed version is the new one; `update-status.json` in the program's folder says `"reason": "ok"`
   and the right `channel`.
-- `overview`: the version that is out, the phones, the PCs' last checks. PCs with an **empty** date never had a good check and raise no alert: look at them.
+- `overview`: the version that is out, the phones, the PCs' last checks. A PC with an **empty** date never had a good check; it raises an alert after 7 days from its approval.
 - From outside, `updates.list` and the package answer with `https` and without a redirect to another host.
 - Who can read the published list there: it holds the approving person's sign-in name.
 

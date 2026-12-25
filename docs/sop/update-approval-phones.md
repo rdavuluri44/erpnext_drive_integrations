@@ -18,13 +18,13 @@ count already. The person of the new phone only sits beside them.
 ## When
 
 A: once per product. B: a new administrator or a new phone of an old one. C: a phone is lost, or an administrator is removed, leaves or is paused.
-**The system does not do C by itself.**
+**The system does not do C by itself;** it tells the administrators every day until it is done. D: every phone on the list is lost.
 
 ## Steps
 
 ### A. The first phone
 
-The owner, signed in on their own computer, makes the first list (`first_phones`). Today they must be an administrator too. The operator puts the answer,
+The owner, signed in on their own computer, makes the first list (`first_phones`). They must be an administrator too. The operator puts the answer,
 `trusted_phones`, into the private `config.json`. It can be made again until the first update is approved; after that, only B and C.
 
 ### B. Adding a phone
@@ -39,10 +39,20 @@ The owner, signed in on their own computer, makes the first list (`first_phones`
 1. Another administrator, or the owner, starts it (`start_phones`, `remove`) and approves on a phone that counts. For a lost phone: at once.
 2. **Look at `phone_removed` in the overview.** If it is true, the update that is out was approved on that phone: approve the same version again on
    another ([release](windows-client-release.md), C), or the PCs get no update from it any more.
-3. The operator copies the new list to the update server. Until a PC has read it, the old phone still counts there.
+3. The new list goes to the update server by itself. Until a PC has read it, the old phone still counts there.
 
-**Always keep two people's phones on the list.** The last one cannot be removed. When all are lost, every PC needs a new setup file by hand, **and the server
-has no way yet to begin a new list** (below).
+**Always keep two people's phones on the list.** The last one cannot be removed. When all are lost, every PC needs a visit (D).
+
+### D. Every phone on the list is lost
+
+1. **Is one administrator of the list only paused?** A pause counts as "cannot act". If it is to end anyway, the owner lifts it first; that administrator then adds the owner's new phone (B), and no PC is visited.
+2. The owner is an administrator (or adds themselves) and has set up a new key phone.
+3. On their own computer the owner starts `restart_phones` with a reason, and approves on the new phone.
+4. The operator puts the new `trusted_phones` into the private `config.json`, builds a **higher version** ([release](windows-client-release.md), A); it is approved on the new phone. A build made for the old
+   phones is refused (`release_phones`).
+5. Add a second person's phone now (B), before the visits.
+6. **Visit every PC:** start the new setup file there, as the person's own Windows user. It installs over the old version; what the program keeps stays. Tick off a list of all PCs. A PC not visited goes on working but
+   gets no update, also no urgent one.
 
 ## Checks
 
@@ -50,15 +60,15 @@ The overview shows exactly the phones of the owner and of today's administrators
 
 ## Record
 
-Date, whose phone, added or removed, who approved. In the reason write nothing private: the published list carries it.
+Date, whose phone, added or removed, who approved. The reason stays in the business system.
 
 ## When it goes wrong
 
 - **A phone is on the list that nobody knows:** treat the business system as broken into. Remove it from a phone you trust, publish the list, tell the owner,
   and look at which versions were approved since.
 - **`phone_not_trusted`:** your own phone does not count (yet). A new phone of yours is a new phone here too.
-- **All phones on the list are lost:** every PC needs a new setup file with a new first list. Once an update was approved, `first_phones` answers `phones_exist` and no
-  call or command starts over: this is a gap to be closed (P198). Until then the developer must help on the server.
+- **`phones_exist` at D:** a phone of the list belongs to an administrator who can act. Ask that person to add yours (B).
+- **After a visit the old version is back:** the new one did not start there, and with the old one the old phones came back. That PC needs another visit.
 
 ## Private companion
 

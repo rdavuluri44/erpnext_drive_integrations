@@ -28,8 +28,8 @@ discussion that led to a decision is not repeated here.
     saved face keep their name; names count in any letters; the setup wizard runs on a new site only.
   - Before an owner is confirmed everything works as before, with one warning a day.
 - **Not closable:** whoever has the server can do everything; whoever administers the sign-in service can become anybody.
-- **Differs from what was agreed, still to be settled:** a removed administrator's phone still counts for updates until somebody takes it off; an owner who is not an administrator cannot
-  start or approve an update. Section 6 of the guide.
+- **Differs from what was agreed, still to be settled:** an owner who is not an administrator cannot start or approve an update. Section 6 of the guide.
+- **Known:** a database backup an administrator downloads still holds sessions and tokens in the clear.
 - **Not tried** on a real site, with real phones, or with the real sign-in service.
 - **Where:** [the owner and the administrators](guides/owner-and-administrators.md); [set-up and passing on](sop/owner-setup-and-passing-on.md), [the pause](sop/administrator-emergency-pause.md);
   register FRAPPE-43.
@@ -42,9 +42,10 @@ discussion that led to a decision is not repeated here.
 - **The master password** belongs to becoming the owner: at least 16 characters with capital and small letters, a number and a sign; no name, no common password; five wrong tries lock it
   for an hour; kept only as a slow hash, never asked at another time.
 - **Why:** a lost phone must not lose the company its owner, and no single step may be enough for a thief.
-- **Settled while building (design):** the reason for a new phone goes to the owner's old phone and recovery email only, not to the administrators.
+- **Settled while building (design):** the reason for a new phone goes to the owner's old phone and recovery email only, not to the administrators. A re-key waits at least 48 hours, whatever the setting, or the ways with 24 hours could not be
+  finished. The last ten stops are shown with who made them. Five wrong passwords have a notice of their own.
 - **Known, accepted for now:** the face check compares with the saved face of the attendance; it was not made against a person who tries to fool it. **Revisit before it is relied on in daily work.**
-- **Differs, still to be settled:** a paused administrator cannot stop a request, and five wrong master passwords send the administrators the text for a running request though none runs.
+- **Differs, still to be settled:** a paused administrator cannot stop a request; what the old phone or the master password accepted at once, only the owner stops.
 - **Where:** [the guide](guides/owner-and-administrators.md); [getting ownership back](sop/ownership-recovery.md), [the last resort](sop/ownership-last-resort-on-the-server.md).
 
 ### Updates of the Windows client are approved on an administrator's phone; there is no signing key (owner, 25 December 2026, P198)
@@ -61,7 +62,9 @@ discussion that led to a decision is not repeated here.
   - The approved list goes to the update server by the server's own timer, no call gives it to a guest, and the reason in it is always the same words; what was typed stays inside.
 - **Open, to be decided before the first real approval (P198):** the approving person's sign-in name is in the public list, because the phone signs it.
 - **Known:** whoever holds two lost phones of the list has PCs to visit.
-- **Differs, still to be settled:** when all phones on the list are lost, the server cannot begin a new list.
+  When all are lost, the owner begins a new list on a new phone (`restart_phones`), and every PC needs a visit with a new setup file. It is refused while an administrator who can act has a phone on the
+  list; a paused one cannot act (design).
+- **The person counts too, not only the phone (design):** somebody who is no administrator any more, or is paused, starts and approves nothing; the administrators are told daily until the phone is off the list.
 - **Tried** with made-up keys by the server's and the PCs' tests from the same example files. **Not tried** with a real phone or a real PC.
 - **Where:** [the guide](guides/updates-approved-on-a-phone.md); [releases](sop/windows-client-release.md), [the phones that approve](sop/update-approval-phones.md).
 
@@ -73,7 +76,8 @@ discussion that led to a decision is not repeated here.
 - **Why:** a browser may be blocked later, so the phone is the way that stays; an update that never comes was seen by nobody; taking somebody off the support list needed a new release.
 - **Settled while building (design):** the list is the owner's setting and takes administrators only; the PC asks before the question, after Allow and every 20 seconds, and no answer is a no; a computer with a tag
   names no person and is refused. An alert needs two days in use without a check, so a PC back from a holiday raises none.
-- **Not covered:** a PC that never had a good check raises no alert.
+  A PC that never had a good check counts from its approval.
+- **Not covered:** a PC whose Desk no longer opens.
 - **Where:** [the Windows client](guides/desktop-client.md); [viewing](sop/windows-client-support-viewing.md), [a late browser fix](sop/windows-client-late-browser-fix.md).
 
 ### The Windows client's approval is tied to the PC's security chip (owner, 25 December 2026, P198)

@@ -101,13 +101,17 @@ larger number of administrators, of the start and of now, so removing people doe
 
 **After the security review of 25 December 2026** (design):
 - Nobody else refuses or undoes the owner's new phone, no administrator, project manager or HR, and nobody uses up the owner's tries of the day: the daily numbers per person do not hold for it; those per phone and
-  network address do. Such a request waits at least 48 hours.
+  network address do. Every re-key waits at least 48 hours, whatever `request_expiry_hours` says.
 - Who stopped a request is always shown, so nobody stops the owner unseen.
 - The server itself means a command on the server. A request or a background job never counts as that.
 - Frappe's setup wizard runs on a new site only.
-- The owner's employee record and saved face are not renamed, merged or given to another record, also not by the owner (`server_only`).
-- An OAuth client that asks nobody, and any change to one, is made on the server only. Nobody sees another person's token, and no console query or report reads those tables.
+- The owner's employee record and saved face are not renamed, merged or given to another record, also not by the owner (`server_only`). After a rename on the server the owner accepts their face again
+  (`owner_face_accept`).
+- An OAuth client that asks nobody, and any change to one, is made on the server only. Every person, an administrator too, sees only their own tokens, and no console query or report reads those tables.
 - Account names count the same in capital and small letters, as in the database.
+
+**Known:** a database backup an administrator downloads still holds sessions and tokens in the clear. Whoever has such a file can use them while they are valid: treat it like a key, and end
+the sessions when one is lost.
 
 **What cannot be closed:** full access to the server. Whoever has it can name another owner. Keep that access with as few people as possible.
 
@@ -157,10 +161,10 @@ A refresh of the test site drops production's record by itself (`after_test_refr
 
 These wait for the owner's decision (P398):
 
-- **Five wrong tries of the master password** tell the administrators with the text "Someone asks to become the owner again. If this is not right, stop it
-  now.". No request runs at that moment, so stopping answers `nothing_to_stop`. A text of its own is to be agreed.
+- ~~Five wrong tries of the master password send "Someone asks to become the owner again ..."~~ *Closed 25 December 2026:* they send a notice of their own (`notice_owner_tries`; text to be agreed).
 - **A paused administrator cannot stop a request.** Agreed was "any administrator can stop it".
-- **An administrator who is removed, leaves or is paused keeps a phone that counts for updates.** Nothing takes it off that list; a person must
+- **What the old phone or the master password accepted, only the owner stops.** The agreement speaks of stopping within the 24 hours; these two ways have none.
+- ~~A removed, leaving or paused administrator's phone goes on counting for updates.~~ *Closed 25 December 2026:* on the server such a person approves nothing, and a daily alert asks for the phone to be taken off the list
   ([SOP](../sop/update-approval-phones.md)).
 - **"Make one for me"** (a password of 20 characters) is not in the server; it belongs to the app's screen.
 

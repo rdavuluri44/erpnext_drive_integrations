@@ -55,9 +55,17 @@ Check at the end: `overview` shows two phones and the version that is out; a tes
 **Pausing** goes the same way: the approval says that every version stops ([late browser fix](../sop/windows-client-late-browser-fix.md)). It ends with the approval
 of a newer version, or of the same one as a false alarm. After a pause every later list names the lowest good version by itself.
 
+**All phones on the list are lost.** The owner, who must be an administrator too, sets up a new key phone, starts a new beginning on their own computer (`restart_phones`) and approves it on that
+phone ([SOP](../sop/update-approval-phones.md), D). It is refused with `phones_exist` while one phone of the list belongs to an administrator who can act: that one adds the owner's phone, and no PC is
+visited. A paused administrator does not count as one who can act, so lift the pause first, if it is to end anyway. **After a new beginning every PC needs a visit** with a new setup file;
+until then it goes on with the version it has, and no update reaches it.
+
 **Which PCs get no updates.** The Desk on a PC tells once an hour when its updater last looked. For a PC in use without a good look for 7 days the
 administrators get "A Windows PC gets no updates." and "PC-12, used by Ravi, last checked for updates on 18 December. Check that ERP Desktop is
-running and connected on it." (agreed; the names are examples).
+running and connected on it." (agreed; the names are examples). A PC that never had a good check counts from its approval; its sentence is **to be agreed** (today the code `never_checked`).
+
+**Whose phone is it?** `overview` shows for each phone the person, and whether they can act as an administrator now. The administrators get an alert each day while a phone on the list belongs to nobody
+who can (removed, switched off, paused, or changed to a new phone). Its sentence is **to be agreed** too (`update_phone_without_administrator`).
 
 ## 4. The rules (logic)
 
@@ -107,7 +115,7 @@ system. Also there: times, a one-time ID, the phones' public keys, and **the app
 
 **Refusal codes, server:** `release_invalid`, `release_trial`, `release_exists`, `release_unknown`, `release_older`, `release_phones` (the build trusts phones that are not
 known here), `pause_invalid`, `day_invalid`, `product_invalid`, `product_unknown`, `product_off`, `field_not_possible`, `phones_invalid`, `phones_exist`,
-`phones_missing`, `phone_not_trusted`, `person_invalid`, `approval_other`, `nothing_to_change`, `owner_only`, and those of a change started on a computer
+`phones_missing`, `phone_not_trusted`, `person_invalid`, `approval_other`, `nothing_to_change`, `owner_only`, `admin_paused`, and those of a change started on a computer
 (`not_allowed`, `computer_only`, `sign_in_again` among them).
 
 **On the PC** (`update.log`): `list_missing`, `list_too_large`, `list_damaged`, `list_invalid`, `list_product`, `list_channel`, `list_serial`, `list_expired`, `list_not_yet`,
@@ -117,16 +125,14 @@ known here), `pause_invalid`, `day_invalid`, `product_invalid`, `product_unknown
 
 These wait for the owner's decision (P198):
 
-- **An owner who is not an administrator can neither start nor be added.** "The owner's phone counts from the start" was agreed, and an owner need not be an administrator
-  ([owner and administrators](owner-and-administrators.md)). But every call asks for the administrator role first, `first_phones` too, and answers
-  `not_allowed`; and only an administrator's phone can be added later (`person_invalid`), so the owner's new phone could not come back on the list. Until that is settled the owner adds themselves as an administrator.
-- **An administrator who leaves, is removed or is paused keeps a phone that counts.** Take it off the list by hand
-  ([SOP](../sop/update-approval-phones.md)).
-- **When every phone is lost, the server cannot begin a new list.** `first_phones` answers `phones_exist` once an update was approved, and there is no command for
-  it. Agreed was that the PCs then need a visit; that visit needs a new first list.
+- **An owner who is not an administrator approves no updates.** "The owner's phone counts from the start" was agreed, and an owner need not be an administrator
+  ([owner and administrators](owner-and-administrators.md)). Every call asks for an administrator who can act (`not_allowed`, `person_invalid`). The owner may add themselves first.
+- ~~A removed or paused administrator's phone goes on counting.~~ *Closed 25 December 2026:* the person is checked too. Their phone starts and approves nothing on the server, and the daily alert asks for it to
+  be taken off. **A PC looks at phones only,** so take it off all the same.
+- ~~When every phone is lost, the server cannot begin a new list.~~ *Closed 25 December 2026:* `restart_phones`.
 - **The approving person's sign-in name is in the public list.** Today's phone app signs it. A small change in the app and the server can put a mark of the phone's key there instead. Lists approved before
   keep the name, so it is to be decided before the first real approval.
-- **A PC that never had a good check raises no alert.** `overview` shows it with an empty date.
+- ~~A PC that never had a good check raises no alert.~~ *Closed 25 December 2026.* Still not told: a PC whose Desk no longer opens.
 - **Not agreed yet:** a reminder before the 60 days end, and a notice to the owner when a phone is added. Neither exists.
 
 ## 7. Not tried yet
