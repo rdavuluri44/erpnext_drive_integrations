@@ -2,7 +2,7 @@
 
 **Status:** draft, applies when built (P140; on the test site first). The staff part of "Get on the tailnet" also
 waits for staff devices on the tailnet (P29, or a Tailscale plan with more seats). · **Owner of this SOP:** admin ·
-**Last reviewed:** 22 December 2026
+**Last reviewed:** 25 December 2026
 
 ## Purpose
 
@@ -48,11 +48,20 @@ use the screen button in the call; the browser asks which screen or window.
    admin page that the device shows as connected and carries the calls tag.
 3. Remove the device from the tailnet when the employee leaves or the device is replaced.
 
+**Let the relay reach the call server (operator, once per server, and when its address changes).** Only for a server without a
+public IPv4 address.
+1. Read the server's own address on the private network, on the server: `ip -4 addr show dev tailscale0`. Take that one, not the
+   office or home network's: a router can give the server another address by itself.
+2. Put it into the private profile as `CI_CHAT_CONFIGURE_CALL_RELAY_ADDRESSES`. The interface must be named in
+   `CI_CHAT_CONFIGURE_CALL_INTERFACES`.
+3. Render and deploy the chat stack, then restart `call`. Its log must not say "CALL RELAY CLOSED".
+4. Make the second test call below.
+
 ## Checks
 
 - A test call of two people on the tailnet: the call shows each other's video within a few seconds, and the
   sound is clear for a minute.
-- The same call with the tailnet off: it still connects, through the relay.
+- The same call with the tailnet off, from outside the office: it still connects, through the relay, **and both hear each other**.
 - The employee's device reaches nothing but the call server on the tailnet.
 
 ## Record
@@ -68,6 +77,9 @@ use the screen button in the call; the browser asks which screen or window.
   (P140, 22 December 2026). Ask someone in the room, or the admin, to add you to the room, then join again.
 - **The browser never asked for the camera or microphone, or refused:** allow them for the chat page in the
   browser's site settings, then leave and join the call again.
+- **The call opens, but from outside nobody hears or sees anything, or it never connects:** tell the admin. The operator looks in the
+  call server's log for "CALL RELAY CLOSED": the address in `CI_CHAT_CONFIGURE_CALL_RELAY_ADDRESSES` is not on the server, or came up too
+  late. Correct it (above), or restart `call`. Until then: switch on the tailnet.
 - **Choppy or frozen picture:** switch on the tailnet (above) and join again. If it stays bad on the tailnet,
   tell the admin with the time of the call.
 - **Cannot connect at all, with or without the tailnet:** tell the admin; the call server or its relay may be

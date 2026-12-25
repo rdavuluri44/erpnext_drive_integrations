@@ -4,6 +4,33 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### Calls: the relay may reach the call server's own address, and nothing else (owner, 25 December 2026, P140)
+
+- **Decided (owner):** "build the ... call relay setting", to the proposal of the same day. A call server without a public IPv4 address
+  names its own address in a setting. Empty by default, so nothing changes elsewhere.
+- **Why:** LiveKit's relay refuses private addresses. On such a server a call through the relay had no sound and no picture, and the
+  relay is the way in for everyone who is not on the office network or the tailnet.
+- **Settled while building (design, not the owner's words):**
+  - **Single addresses, never a range,** and everything else is denied in the same file: LiveKit's own list guards private addresses
+    only, and its relay passes a caller's packets to any public address.
+  - **The private network's address, not the office or home network's:** a router can change the second by itself, and it did on the
+    test server.
+  - **The server looks when it starts whether the address is its own.** LiveKit keeps the relay to its media port only for addresses
+    the host has at that moment; for any other every UDP port is open (seen). If it is not there within a minute, the relay stays
+    closed and direct calls go on: a silent relay is better than an open one, and calls need not stop.
+  - **`172.16.0.0/12` is refused,** because Docker's networks are there.
+- **Set aside:** allowing the whole private range (other computers would be reachable through the relay); finding the address by itself
+  (which of several is the right one is the administrator's choice, and a wrong guess opens something); a public address or IPv6 for
+  relayed calls (LiveKit's relay speaks IPv4 only here).
+- **Corrected:** the register had said, from our records, that such a server has only private addresses. The test server also has a
+  public IPv6 address. It serves direct calls at most, never the relay.
+- **Tried** on GitHub's runner with the pinned LiveKit 1.14.0, our configuration and Chrome: without the setting no sound, with it
+  sound through the relay; another computer, the server's other addresses, Docker's network, loopback, public addresses and the
+  server's other ports refused. **Not tried:** our own server, the proxy's encrypted way to the relay, a phone, two real networks.
+- **Where:** `integrations/chat/configure.py` (`relay_addresses`, `call_server`, `call_start`), `tools/prepare_runtime.py` (`check_call_relay`),
+  `integrations/chat/call-test/`, register CHAT-11, `integrations/chat/README.md`, [the chat guide](guides/chat.md),
+  [the SOP](sop/chat-calls.md).
+
 ### Calls: no outside STUN server (P140, 25 December 2026)
 
 - **What:** the call server names our own relay name as the only STUN server (`stun_servers: <chat-turn host>:5349`), where
@@ -20,7 +47,7 @@ discussion that led to a decision is not repeated here.
   way from outside that happened to work through the public servers is gone; such a call takes the relay.
 - **Tried** (LiveKit 1.14.0, Windows release checked against its checksum, loopback only): the join answer names the three public
   servers before and only our own name after; the server's own list likewise; a call with sound connects directly, and through
-  the relay when the relay may reach the address (register CHAT-11, "Known limit"). **Not tried:** a real host, a browser, a phone.
+  the relay when the relay may reach the address (entry above). **Not tried:** a real host, a browser, a phone.
 - **Where:** `integrations/chat/configure.py` (`call_server`), `tests/test_chat_stack.py`, register CHAT-11,
   `integrations/chat/README.md`, [the chat guide](guides/chat.md).
 

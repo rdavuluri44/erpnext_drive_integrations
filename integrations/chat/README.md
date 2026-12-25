@@ -117,6 +117,8 @@ the administrator turns it on:
    reached from the office network or the tailnet without the proxy. The call server's key and secret, and the
    token service's two application-service tokens (`CI_CHAT_CONFIGURE_CALL_AS_TOKEN`, `..._CALL_HS_TOKEN`), are made
    by the renderer.
+   **Has the server a public IPv4 address on one of those interfaces?** Then leave `CI_CHAT_CONFIGURE_CALL_RELAY_ADDRESSES` empty
+   (the default). If not, name the server's own address there, or calls through the relay have no sound (below).
 3. Render, deploy and start the stack with the `calls` profile (`COMPOSE_PROFILES=calls`, with `alerts` where
    alerts are on), then restart `synapse` so it reads its file.
 
@@ -133,6 +135,22 @@ would see the address of everyone who joins a call. `configure` names the relay'
 `<chat-turn host>:5349`), where nothing answers over UDP. That is on purpose: do not "repair" it with a listener or a public
 port, and do not empty it, because an empty list brings the public servers back. Nothing here needs STUN: it only tells a device
 its public address. At its start the call server asks nobody outside (`use_external_ip` is off).
+
+**The relay on a server without a public IPv4 address** (owner, 25 December 2026). LiveKit's relay passes nothing to private
+addresses. `CI_CHAT_CONFIGURE_CALL_RELAY_ADDRESSES` names the call server's own, comma-separated, at most 4:
+
+- **Use the private network's address** (`100.x.y.z`, of `tailscale0`). It stays the same; an office or home network can give the
+  server another one any day. One address is enough: the relay runs on the server itself.
+- Allowed: single IPv4 addresses in `100.64.0.0/10`, `10.0.0.0/8` or `192.168.0.0/16`. Refused when rendering and by `configure`: ranges,
+  IPv6, public and loopback addresses, `172.16.0.0/12` and the stack's own networks (Docker's), and Docker's interfaces in
+  `CALL_INTERFACES`. A server whose own network is in `172.16.0.0/12` uses its private network's address.
+- With it, the relay reaches those addresses and nothing else, there only the media port UDP `7882`. Without it, LiveKit's relay
+  also passes a caller's packets to any public address.
+- **The address must be the server's own.** A setting cannot tell, so the container looks when it starts (`start.sh`). If the
+  address is not on one of `CALL_INTERFACES` within a minute, calls start with the relay closed and the log says "CALL RELAY CLOSED".
+  Direct calls go on. After changing the address, or once it is there, restart `call`.
+
+`call-test/` tries all this with the pinned LiveKit image and a real browser, on GitHub's runner only (workflow "Call server").
 
 What changes with calls on: Synapse names the call server to apps, keeps a "has left" message waiting for an
 app that vanishes, serves its OpenID check and `/.well-known/matrix/server` (the token service finds it there;

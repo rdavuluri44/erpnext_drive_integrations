@@ -46,7 +46,7 @@ async function heard() {
       if (s.type === 'inbound-rtp' && s.kind === 'audio') { found.energy += s.totalAudioEnergy || 0; found.packets += s.packetsReceived }
       if (s.type === 'transport' && s.selectedCandidatePairId) {
         const p = by[s.selectedCandidatePairId], l = by[p.localCandidateId], r = by[p.remoteCandidateId]
-        found.ways.push([l.candidateType, l.relayProtocol, r.address + ':' + r.port].join(' '))
+        found.ways.push([l.candidateType, l.relayProtocol || 'direct', r.address + ':' + r.port].join(' '))
       }
     })
   }

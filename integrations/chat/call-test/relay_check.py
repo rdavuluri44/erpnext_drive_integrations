@@ -219,7 +219,7 @@ def main(library):
         out = call(library)
         check('a relayed call has sound', out['sound'])
         check('through the relay, to the media port', bool(out.get('ways')) and all(
-            way.startswith('relay ') and way.endswith('%s:7882' % OWN) for way in out['ways']))
+            way.endswith(' tcp %s:7882' % OWN) for way in out['ways']), 'the second word is how the relay was reached; a direct way has none')
         relay = Turn(out['user'], out['pass'])
         check('the relay takes the address', relay.may(OWN) == 0)
         check('another port of the call server does not answer', not relay.answers(OWN, FREE))

@@ -141,6 +141,10 @@ module). The ERP's bot `@erp` keeps the spaces and rooms in step with the sites 
   (SOP [calls in chat](../sop/chat-calls.md)).
 - **A call contacts no outside server** (P140, 25 December 2026; register CHAT-11). The call server names only our own relay
   name to apps, never the public STUN servers it would use by default, and does not ask those itself.
+- **The call relay reaches the call server's own named address and nothing else** (owner, 25 December 2026, P140: "build the ... call
+  relay setting"; register CHAT-11). Needed where the call server has no public IPv4 address: LiveKit refuses private ones, and calls
+  through the relay were silent. Empty by default. Use the private network's address, because an office network's can change by
+  itself. If the address is not the server's own when it starts, the relay stays closed and direct calls go on.
 - **A call only for the room's members** (owner's "go", 22 December 2026, P140; register CHAT-11; decision "Calls
   only for the room's members"). The token service gives a person a ticket into a call only when they are joined to
   the call's room, on every way it is asked; otherwise it answers 403 `M_FORBIDDEN`, without saying whether the room
@@ -171,6 +175,7 @@ module). The ERP's bot `@erp` keeps the spaces and rooms in step with the sites 
 | `cloud_native_app.fingerprints` (ERP site config) | none: `assetlinks.json` answers 404 and the link opens in a browser | deployment, private ([native-app-link.md](../sop/native-app-link.md)) |
 | `CI_CHAT_CONFIGURE_NETWORK_SUBNET` | `172.30.250.0/24` | deployment, where that range is taken |
 | `CI_CHAT_CONFIGURE_CALLS` | `off` (`on` or `off`) | admin (deployment setting) |
+| `CI_CHAT_CONFIGURE_CALL_RELAY_ADDRESSES` | empty: for a call server with a public IPv4 address. Otherwise its own address, up to 4 single ones in `100.64.0.0/10`, `10.0.0.0/8` or `192.168.0.0/16` | admin (deployment setting, private profile) |
 | `CI_CHAT_CONFIGURE_CALL_AS_TOKEN`, `CI_CHAT_CONFIGURE_CALL_HS_TOKEN` | made by the renderer (at least 32 characters, different from each other and from the bot's); only used with calls on | deployment secret, never typed |
 | `chat_rooms` (`url`, `server_name`, `token`) | none: the module does nothing without them | admin, site config |
 | `chat_spaces` | none | admin, site config (private list) |

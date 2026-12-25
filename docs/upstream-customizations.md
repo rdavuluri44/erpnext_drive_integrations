@@ -1708,7 +1708,7 @@ clean upload 200, the EICAR test file 400).
     service's application-service registration (`call-auth.yaml` for Synapse, the same file as
     `/call-auth-config/registration.yaml` for the token service; below).
   - `deployment/stacks/chat.compose.json`: `call` (LiveKit, **host network**, so it offers the addresses of the
-    interfaces in `CI_CHAT_CONFIGURE_CALL_INTERFACES`) and `call-auth` (lk-jwt-service, only our server's people
+    interfaces in `CI_CHAT_CONFIGURE_CALL_INTERFACES`; started by our `start.sh`, below) and `call-auth` (lk-jwt-service, only our server's people
     may start a call), compose profile `calls`. Its plain signalling port (7880) listens only on the host's address on
     Docker's default bridge (`bind_addresses`, `CI_CHAT_CONFIGURE_CALL_SIGNAL_ADDRESS`), where the proxy reaches it,
     not on the office network or the tailnet (2 December 2026).
@@ -1782,13 +1782,30 @@ clean upload 200, the EICAR test file 400).
   ask for a ticket to a call that already exists (it checks their own server's OpenID answer); only our people can
   start one.~~ Found on the test site, 1 December 2026: any person of our server who knew a room's ID could get a
   ticket into a call in a room they were not in.
-- **Known limit (open, found 25 December 2026):** LiveKit's relay refuses to pass anything to private addresses and to
-  `100.64.0.0/10` (`isRestrictedPeerIP`, `pkg/service/turnrelay.go`, the same in 1.13.11 and 1.14.0) unless
-  `turn.allow_restricted_peer_cidrs` names them. A call server whose interfaces have only such addresses (the office network,
-  the tailnet) offers nothing else, so by the source **a call through the relay cannot carry sound or picture there**; with a
-  public address on one of `CALL_INTERFACES` it can. Seen on loopback, which is refused by the same rule: no connection
-  without the setting, a working relay call with it. No relay call on a real host is on record. Allowing the host's own
-  addresses, and only those, would be the narrow way; it is not decided and not built.
+- **The relay and private addresses** (P140; owner, 25 December 2026: "build the ... call relay setting"). LiveKit's relay passes
+  nothing to private addresses and `100.64.0.0/10` (`isRestrictedPeerIP`, `pkg/service/turnrelay.go`). On a call server that has only
+  such addresses a relayed call therefore had **no sound and no picture**. ~~Known limit, not decided and not built~~ (the same
+  day).
+  - **What we set:** `CI_CHAT_CONFIGURE_CALL_RELAY_ADDRESSES`, empty by default: then nothing changes, which is right for a call
+    server with a public IPv4 address on one of `CALL_INTERFACES`. Otherwise `configure` writes `turn.allow_restricted_peer_cidrs` with
+    those addresses (`/32` each: LiveKit takes any range, `net.ParseCIDR`) **and** `turn.deny_peer_cidrs` with everything else. The
+    second is needed for "nothing else": LiveKit's own list guards only private addresses, and the relay passes a caller's packets to
+    any public address on any UDP port.
+  - **The media port only:** LiveKit's embedded relay reaches its own host on the media ports alone (`turnRelayPolicy`, here UDP 7882);
+    no TCP relaying. **But "its own host" is the list of addresses the host has when LiveKit starts** (`getTURNLocalIPs`). For an
+    allowed address that is not on the host then, **every UDP port is open** (seen): another computer that got the address, or our
+    own when its network comes up late. So the container starts with our `start.sh`, not with LiveKit itself: it opens the relay
+    only when every named address is on one of `CALL_INTERFACES`; otherwise it waits a minute, starts with the relay closed and
+    logs "CALL RELAY CLOSED".
+  - **IPv6:** a relayed call never uses it. LiveKit's relay listens on `0.0.0.0` (the default of `turn.bind_addresses`, which we leave),
+    and without an IPv6 bind address it gives out IPv4 relays only (`StrictAddressFamily`, `pkg/service/turn.go`); an IPv6 address is
+    answered 443 (seen). **Corrected 25 December 2026:** this entry had said, from our records, that such a call server offers only
+    private addresses. A host may also have a public IPv6 address, and LiveKit then listens for media on it and offers it to apps
+    (`NetworkTypeUDP6`). That helps only a **direct** call from a network with IPv6, if the host's firewall lets UDP 7882 or TCP 7881 in.
+    It does not make a relayed call work.
+  - **Upgrade: re-check** with the workflow "Call server" (`integrations/chat/call-test/`), which runs the pinned image with our
+    configuration and a real browser. **Silent** if one of the two keys is renamed: relayed calls lose their sound, or the relay
+    passes packets to public addresses again. The image must keep `/bin/sh`, `ip` and `/livekit-server`.
 - **Upgrade (token service):** **re-check** at every lk-jwt-service or Synapse upgrade, on the test chat, that a
   person not in a room gets 403 and a member gets a ticket, on `/sfu/get` and through Synapse
   (`p140m.py check` in the private test round); **loud** if Synapse renames the MSC4502/MSC4512 switches or the
