@@ -12,10 +12,12 @@ import subprocess
 import tempfile
 import threading
 import time
+import sys
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'integrations/thinclient/rootfs/usr/local/lib/thinclient'))   # the gate's tcsupport
 GATE = ROOT / 'integrations/thinclient/rootfs/usr/local/sbin/thinclient-vnc-gate'
 EXTENSION = ROOT / 'integrations/thinclient/rootfs/usr/share/thinclient/consent-extension'
 
@@ -92,9 +94,10 @@ class Consent(unittest.TestCase):
             return proc
         return gate_module.Gate(
             self.screen, {'consent_timeout_seconds': timeout, 'max_session_minutes': 5}, 'thinclient-a1b2c3',
-            whois_fn=lambda ip: {'node': 'admin-laptop', 'user': 'admin@example.com', 'address': ip},
+            whois_fn=lambda ip: {'node': 'admin-laptop', 'user': 'admin@example.com', 'address': ip, 'tags': []},
             share_fn=share, record_fn=lambda e: gate_module.record(e, self.log),
-            connect_fn=lambda _path: wayvnc_side, desk_fn=lambda: self.desks.append('desk'))
+            connect_fn=lambda _path: wayvnc_side, desk_fn=lambda: self.desks.append('desk'),
+            ask_fn=lambda _viewer: 'allowed')   # P198: on the owner's list (tests/test_thinclient_support_viewers.py)
 
     def entries(self):
         with open(self.log, encoding='utf-8') as handle:

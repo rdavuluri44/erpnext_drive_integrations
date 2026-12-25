@@ -4,6 +4,31 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### Who may view a thin client's screen: the owner's list in the ERP, asked by the thin client; a tag no longer counts (P198, owner, 25 December 2026)
+
+- **Decided (owner, 25 December 2026, the agreed list of the Windows client and the thin client, section 6: the
+  setting "Who may view screens for support"; the shared contract `integrations/desktop-client/CONTRACT.md` section
+  15):** the owner's list holds for thin clients too. Before the person at the thin client is asked, the support gate
+  refuses a caller whose node has any tag (`tag:admin` included) or no sign-in name, and asks the ERP
+  (`support_viewers.may_view`), signed with this start's session key (P394) under the first line `tc-support-v1`;
+  only a yes lets the person be asked. While the prompt is open and the view runs it asks every 20 seconds; a no or
+  `not_known` ends the view at once, a last yes 50 seconds old ends it too. The person still allows or declines.
+- **Replaces** for thin clients with this update: "a signed-in administrator looks" (P348, 21 December 2026, the entry
+  "the support screen is viewed with UltraVNC's viewer"): a person on the owner's list looks, and a computer joined
+  with a tag can no longer view by its tag alone. The private network's rules still decide who reaches the port.
+- **Why:** one list, kept by the owner, decides who may see a person's screen, on the Windows client and the thin
+  client alike; a tag names a computer, not a person.
+- **Before such an image goes out:** the list is empty by default, so nobody can view a thin client until the owner
+  fills it; a thin client whose key the ERP did not keep cannot be viewed until its next proof or approval.
+- **Our reading, beside the contract:** the gate also asks while the prompt is open (the contract says while the view
+  runs), so a slow "Allow" does not start a view whose last yes is already 50 seconds old.
+- **Not checked:** a real thin client asking the real ERP over the private network (only unit tests with the contract's
+  test values).
+- **Where:** guide `docs/guides/thin-clients.md` (section 32, and the support bullets at the top), SOP
+  `docs/sop/thin-client-image.md` ("Support with the person's consent"), `integrations/thinclient/README.md`
+  ("Who may view: the owner's list in the ERP"), `rootfs/usr/local/lib/thinclient/tcsupport.py`,
+  `rootfs/usr/local/sbin/thinclient-vnc-gate`. AI-assisted by Claude Code.
+
 ### The thin client's keys of 25 December 2026: Ctrl+\` between the apps, Ctrl+Tab between the tabs (P198, owner, 25 December 2026)
 
 - **Decided (owner, 25 December 2026, the agreed list of the Windows client and the thin client, section 1; "4= go"):**

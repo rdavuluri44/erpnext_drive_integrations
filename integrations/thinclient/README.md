@@ -650,7 +650,8 @@ switch** (owner: "i decided against switchable"). They are off until the profile
   pointer or clipboard, so the viewer's keys, clicks and pasted text never reach the thin client, whatever viewer is
   used; the option is in wayvnc 0.9.1, Debian 13's), the connection is joined to it, and a red banner with **End now** shows until the person ends it,
   the administrator disconnects or `support.max_session_minutes` pass. **No VNC password:** the person is the lock;
-  the tag and the private network stay the outer gates. Every request and answer is logged (who, device, time,
+  ~~the tag and the private network stay the outer gates~~ (replaced by the owner's list below, P198, 25 December
+  2026). Every request and answer is logged (who, device, time,
   answer): the journal and `support-log.jsonl` on the stick's or desktop's `TC_DATA` partition (in memory on a
   network-booted PC). The prompt is our own browser extension (`/usr/share/thinclient/consent-extension`, a fixed
   identity, loaded from the image; `BlockExternalExtensions` refuses extensions placed by other programs); it reaches the gate only through Chromium's native messaging
@@ -658,6 +659,22 @@ switch** (owner: "i decided against switchable"). They are off until the profile
   buttons count only for a real click (`isTrusted`), so a web page can neither see nor press them. The same extension
   closes a second ordinary window opened from the keyboard (Ctrl+N: a "normal" window no page opened; P194,
   11 December 2026); the Desk's own pop-up windows and links stay. It needs no further permission.
+- **Who may view: the owner's list in the ERP** (P198, owner, 25 December 2026; `integrations/desktop-client/CONTRACT.md`
+  section 15; `rootfs/usr/local/lib/thinclient/tcsupport.py`). Before the person is asked, the gate refuses a caller
+  whose node has any tag (`tag:admin` included: a tag names no person) or no sign-in name, or a name over 140 characters
+  or with a control or invisible formatting character, and asks the ERP
+  (`erpnext_drive_integrations.private_network.support_viewers.may_view`, POST, JSON, no cookie, the normal TLS check,
+  at most 10 seconds) with `machine_key`, `name`, `viewer` and `signature`: this start's session key
+  (`tcproof.sign_with_session_key`, called by the gate itself as root) over `tc-support-v1`, the site, the machine key
+  (from tailscaled's state, as `waiting.announce` sends it), the node name and the viewer, joined by line feeds. Only
+  `{"ok":true,"allowed":true}` lets the person be asked ("Allow / Decline" as before); anything else closes the
+  connection and the person sees nothing. While the prompt is open and the view runs it asks every 20 seconds on its
+  own thread: a no or `not_known` ends the view at once, and so does a last yes 50 seconds old (from when its question
+  was sent). The list is empty until the owner fills it, so nobody views a thin client with this update before that;
+  a thin client whose key the ERP did not keep cannot be viewed until its next proof or approval. Log words (no
+  screen): `refused: tagged device`, `refused: no person`, `refused: not on the list`, `refused: no answer from the
+  ERP`, `session over (not on the list)`, `session over (no answer from the ERP)`, with the ERP's answer in `erp`. No
+  new text on any screen. See the guide, section 32.
 - **The signed settings file** (owner, 7 December 2026): the image holds only `settings.url` and the key that signs
   it. `thinclient-settings once` (before the kiosk and the private network) applies the last good copy and fetches;
   `thinclient-settings-watch` fetches again every `settings_interval_minutes` (5), and at once when the server's
