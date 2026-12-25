@@ -183,7 +183,7 @@ DEFAULTS = {
     # The clock: how long each start waits for the internet time before it asks our server (5 to 600 s). Defaults in
     # tcsettings.
     'clock': copy.deepcopy(tcsettings.DEFAULTS['clock']),
-    # The session lock: Win+L, the lock after lock.idle_minutes without input (1 to 120, default 15), the time an
+    # The session lock: Lock in the menu, the lock after lock.idle_minutes without input (1 to 120, default 15), the time an
     # unlock may take, and the phone-app unlock switch (off). Defaults and ranges in tcsettings.
     'lock': copy.deepcopy(tcsettings.DEFAULTS['lock']),
     # The camera and the microphone without a question: the Desk's host and these hosts (each exactly, each one of

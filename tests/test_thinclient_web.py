@@ -567,9 +567,9 @@ class RootService(CtlCase):
         with self.assertRaises(tcweb.CtlError):
             self.kiosk('download', {'id': 'h1'})
 
-    def test_ctrl_tab_in_the_web_window_goes_to_the_desk(self):
-        # 20 December 2026: tcwindow hands on Ctrl+Tab (Alt+Tab until 24 December 2026) from a Web window; the Web
-        # window is hidden, "switched" goes up
+    def test_ctrl_backquote_in_the_web_window_goes_to_the_desk(self):
+        # 20 December 2026: tcwindow hands on Ctrl+` (from 25 December 2026; Ctrl+Tab from 24, Alt+Tab from 20 December
+        # 2026) from a Web window; the Web window is hidden, "switched" goes up
         self.assertEqual(self.ctl.status()['switched'], 0)
         self.assertFalse(self.window.on_switch())           # no Web browser: nothing to leave
         self.kiosk('show')
@@ -1183,11 +1183,11 @@ const summary = (st) => ({tabs: st.tabs.map((t) => [t.site, t.win]), active: st.
     const w = world({st}, [STRIPTAB, {id: 2, windowId: 2, url: 'https://www.tax.example.org/x'},
                            {id: 3, windowId: 3, url: 'https://sales.example.net/'}], {1: 'app', 2: 'app', 3: 'app'});
     await settle();
-    // Ctrl+PageDown / Ctrl+PageUp (keys.js asks for "step"; 20 December 2026)
+    // Ctrl+Tab / Ctrl+Shift+Tab (keys.js asks for "step"; 25 December 2026, Ctrl+PageDown / Ctrl+PageUp before)
     const key = async (by) => { w.chrome.runtime.onMessage.fire({cmd: 'step', by}, {id: 'x'}, () => {}); await settle();
                                 return w.store.st.active; };
     out.keys = [await key(1), await key(1), await key(1), await key(-1), await key(-1)];
-    w.chrome.runtime.onMessage.fire({cmd: 'to-desk'}, {id: 'x'}, () => {});   // Ctrl+Tab (Alt+Tab until 24 December 2026)
+    w.chrome.runtime.onMessage.fire({cmd: 'to-desk'}, {id: 'x'}, () => {});   // Ctrl+` (Ctrl+Tab before)
     w.chrome.runtime.onMessage.fire({cmd: 'to-desk'}, {id: 'x'}, () => {});
     await settle();
     out.sw = w.store.st.sw;
@@ -1368,12 +1368,27 @@ vm.runInNewContext(fs.readFileSync(process.argv[2], 'utf8'), {window, chrome});
 const press = (o) => { const e = Object.assign({isTrusted: true, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false,
   stopped: 0, preventDefault() { this.stopped++; }, stopImmediatePropagation() { this.stopped++; }}, o);
   listeners.forEach((f) => f(e)); return e.stopped; };
-const out = {stopped: [press({ctrlKey: true, key: 'PageDown'}), press({ctrlKey: true, key: 'PageUp'}),
-                       press({altKey: true, key: 'PageDown'}), press({ctrlKey: true, shiftKey: true, key: 'PageDown'}),
-                       press({isTrusted: false, ctrlKey: true, key: 'PageDown'}), press({key: 'PageDown'}),
-                       press({ctrlKey: true, key: 'Tab'}), press({ctrlKey: true, shiftKey: true, key: 'Tab'}),
-                       press({ctrlKey: true, key: 'Tab', repeat: true}), press({key: 'Tab'}),
-                       press({isTrusted: false, ctrlKey: true, key: 'Tab'}), press({altKey: true, key: 'Tab'})]};
+const out = {stopped: [
+  // tab keys (P198, 25 December 2026): Ctrl+Tab next, Ctrl+Shift+Tab previous, held keys step on
+  press({ctrlKey: true, key: 'Tab', code: 'Tab'}), press({ctrlKey: true, shiftKey: true, key: 'Tab', code: 'Tab'}),
+  press({ctrlKey: true, key: 'Tab', code: 'Tab', repeat: true}), press({key: 'Tab', code: 'Tab'}),
+  press({shiftKey: true, key: 'Tab', code: 'Tab'}), press({isTrusted: false, ctrlKey: true, key: 'Tab', code: 'Tab'}),
+  press({altKey: true, key: 'Tab', code: 'Tab'}), press({ctrlKey: true, altKey: true, key: 'Tab', code: 'Tab'}),
+  // left to the pages: Ctrl+PageUp / Ctrl+PageDown (the editor's sheets), Alt+PageUp / Alt+PageDown
+  press({ctrlKey: true, key: 'PageDown', code: 'PageDown'}), press({ctrlKey: true, key: 'PageUp', code: 'PageUp'}),
+  press({altKey: true, key: 'PageDown', code: 'PageDown'}), press({altKey: true, key: 'PageUp', code: 'PageUp'}),
+  // Ctrl+` by the key's place: any layout's character there; not Shift, not another key typing a backquote
+  press({ctrlKey: true, key: '`', code: 'Backquote'}),
+  press({ctrlKey: true, key: '`', code: 'Backquote', repeat: true}),
+  press({ctrlKey: true, key: '^', code: 'Backquote'}),
+  press({ctrlKey: true, shiftKey: true, key: '~', code: 'Backquote'}),
+  press({ctrlKey: true, key: '`', code: 'Equal'}),
+  press({isTrusted: false, ctrlKey: true, key: '`', code: 'Backquote'}),
+  press({key: '`', code: 'Backquote'}),
+  // never taken: reload (other sites), Alt+F4, Ctrl+N
+  press({key: 'F5', code: 'F5'}), press({ctrlKey: true, key: 'r', code: 'KeyR'}),
+  press({ctrlKey: true, shiftKey: true, key: 'R', code: 'KeyR'}), press({ctrlKey: true, key: 'F5', code: 'F5'}),
+  press({altKey: true, key: 'F4', code: 'F4'}), press({ctrlKey: true, key: 'n', code: 'KeyN'})]};
 out.sent = sent;
 console.log(JSON.stringify(out));
 """
@@ -1381,11 +1396,13 @@ console.log(JSON.stringify(out));
 
 @unittest.skipUnless(shutil.which('node'), 'needs node')
 class WebKeys(unittest.TestCase):
-    """Owner, 20 December 2026: "keep Ctrl+Pg.up/down on image to change between tabs of one app" (replaces P276's
-    Alt+PageUp / Alt+PageDown)."""
+    """The keys of 25 December 2026 (P198, the agreed list, section 1): Ctrl+Tab / Ctrl+Shift+Tab step the strip,
+    Ctrl+` (by its place) asks for the Desk. Replaces the owner's Ctrl+PageUp / Ctrl+PageDown of 20 December 2026 ("keep
+    Ctrl+Pg.up/down on image to change between tabs of one app"; P276's Alt+PageUp / Alt+PageDown before) and Ctrl+Tab
+    to the Desk of 24 December 2026."""
     EXT = RFS / 'usr/share/thinclient/web-extension'
 
-    def test_ctrl_page_up_and_down_step_the_strip(self):
+    def test_ctrl_tab_steps_the_strip_and_ctrl_backquote_asks_for_the_desk(self):
         with tempfile.TemporaryDirectory() as d:
             harness = Path(d) / 'keys.js'
             harness.write_text(KEYS_HARNESS)
@@ -1393,10 +1410,13 @@ class WebKeys(unittest.TestCase):
                                   timeout=60)
         self.assertEqual(done.returncode, 0, done.stderr)
         out = json.loads(done.stdout)
-        # Ctrl+Tab goes to the Desk; Ctrl+Shift+Tab and Alt+Tab are not taken (P198, 24 December 2026)
-        self.assertEqual(out['stopped'], [2, 2, 0, 0, 0, 0, 2, 0, 2, 0, 0, 0])
-        self.assertEqual(out['sent'], [{'cmd': 'step', 'by': 1}, {'cmd': 'step', 'by': -1},
-                                       {'cmd': 'to-desk'}])   # a held Ctrl+Tab (repeat) asks once
+        self.assertEqual(out['stopped'], [2, 2, 2, 0, 0, 0, 0, 0,
+                                          0, 0, 0, 0,
+                                          2, 2, 2, 0, 0, 0, 0,
+                                          0, 0, 0, 0, 0, 0])
+        self.assertEqual(out['sent'], [{'cmd': 'step', 'by': 1}, {'cmd': 'step', 'by': -1}, {'cmd': 'step', 'by': 1},
+                                       {'cmd': 'to-desk'},     # a held Ctrl+` (repeat) asks once
+                                       {'cmd': 'to-desk'}])    # the key above Tab on another layout
 
     def test_every_web_window_has_the_keys(self):
         manifest = json.loads((self.EXT / 'manifest.json').read_text())

@@ -1,8 +1,9 @@
 """The session lock (owner, 21 December 2026: "we didn't build a session lock. we need it and unlocking by the passkey
 again"; screens agreed 22 December 2026, Table 6; Decision 2: the phone-app unlock built switched off).
 
-Win+L and the idle lock only while someone is signed in; the agreed texts; only the signed-in person's passkey unlocks
-(the sign-in service's own answer, asked by the service, never the page); never an unlock by a failure (the lock window
+"now" (Lock in the menu; Win+L until 25 December 2026) and the idle lock only while someone is signed in; the agreed
+texts; only the signed-in person's passkey unlocks (the sign-in service's own answer, asked by the service, never the
+page); never an unlock by a failure (the lock window
 ending, missing, or the service starting under a lock all end the session); the session's end after web.idle_minutes;
 other services' sway commands kept from the lock; the settings with their defaults and ranges; the sway binding. The
 service and its library are imported for real from the image's files; sway, Chromium and the sign-in service are
@@ -721,14 +722,18 @@ class SettingsTest(unittest.TestCase):
 
 
 class SwayConfigTest(unittest.TestCase):
-    def test_win_l_is_the_only_binding_and_the_lock_mode_has_none_that_acts(self):
+    def test_no_binding_acts_and_the_lock_mode_is_kept(self):
+        # P198, 25 December 2026 (the agreed list): Win+L does nothing ("not set by us"; its binding of 22 December
+        # 2026 is gone, the lock is reached from the person's menu and by the idle lock); Alt+F4 and Ctrl+N do nothing.
         lines = [raw.strip() for raw in CONFIG.read_text(encoding='utf-8').splitlines()
                  if raw.strip() and not raw.strip().startswith('#')]
         binds = [line for line in lines if line.startswith(('bindsym', 'bindcode', 'bindswitch', 'bindgesture'))]
         # review, 22 December 2026: in the lock's mode the keys that close or quit Chromium do nothing either
         closing = ['bindsym --to-code ' + key + ' nop' for key in
                    ('Mod4+l', 'Ctrl+w', 'Ctrl+Shift+w', 'Ctrl+F4', 'Ctrl+q', 'Ctrl+Shift+q', 'Mod1+F4')]
-        self.assertEqual(binds, ['bindsym --to-code Mod4+l exec /usr/local/sbin/thinclient-lock now'] + closing)
+        self.assertEqual(binds, ['bindsym --to-code Mod1+F4 nop', 'bindsym --to-code Ctrl+n nop'] + closing)
+        self.assertNotIn('thinclient-lock now', '\n'.join(lines))
+        self.assertTrue(all(line.endswith(' nop') for line in binds), 'no key binding acts')
         start = lines.index('mode "thinclient-lock" {')
         self.assertEqual(lines[start + 1:start + 2 + len(closing)], closing + ['}'])
         self.assertTrue(all(line.endswith(' nop') for line in lines[start + 1:start + 1 + len(closing)]))

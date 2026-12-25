@@ -41,7 +41,8 @@ systemd -> thinclient-kiosk.service: user "kiosk" -> sway -> Chromium --kiosk on
   live-boot is part of Debian, maintained with it and covered by the same snapshot.
 - **Kiosk:** `sway` (a Wayland compositor; since P219, 11 December 2026, in place of `cage`) runs Chromium full-screen
   for the unprivileged user `kiosk` (no password, no shell), with our configuration only
-  (`/usr/share/thinclient/sway/config`): no key bindings at all, Ctrl+Alt+F1 to F12 are plain keys (`srvrkeys:none`,
+  (`/usr/share/thinclient/sway/config`): no key binding that does something (Alt+F4 and Ctrl+N are bound to `nop`
+  since the keys of 25 December 2026, P198; see "Keys" below), Ctrl+Alt+F1 to F12 are plain keys (`srvrkeys:none`,
   no switching to a text console), no Xwayland (the build stops if the package is there), no sway messages. logind has
   no consoles (`NAutoVTs=0`), every getty, the debug shell and Ctrl+Alt+Del are masked, root is locked, magic SysRq is
   off. When the browser is closed, sway ends and systemd starts both again. Without Web sites the screen is exactly as
@@ -189,7 +190,7 @@ thin client next to Windows or Linux). The boot state that follows keeps each sl
 | `rootfs/usr/local/sbin/thinclient-make-stick` | "Make a new stick" (P226): from a stick or an office desktop, a fresh stick of the running good version onto a second, removable disk, laid out as `build_stick.sh` makes one, with the slot's signed list and nothing of the thin client's identity; shows only the agreed texts (P264, below) and only the sticks it can write; never the stick the PC started from (known again by its serial if re-plugged), the PC's own disks or the floppy; YES typed; read back; any failure ends on "Failed"; each run noted in `make-stick.log` on TC_DATA (sent by the support report). |
 | `blocklist.py`, `blocklist-lock.json` | P236: the personal profile's block list (adult, gambling, malware) from one pinned release of StevenBlack/hosts, only its sources whose licence allows commercial use; each file checked against its SHA-256 at the build (`build`); `pin --tag` moves the lock to a newer release in a pull request. |
 | `rootfs/usr/local/sbin/thinclient-clock`, `rootfs/usr/local/lib/thinclient/tcclock.py`, `thinclient-clock-rtc.service`, `thinclient-clock-net.service` | The hardware clock read as local time where Windows is present (never written), UTC on a PC with the thin client only; then the internet time, else our server's HTTPS Date (see "Network and time"). |
-| `rootfs/usr/local/sbin/thinclient-lock`, `rootfs/usr/local/lib/thinclient/tclock.py`, `rootfs/usr/share/thinclient/pages/lock.html`, `thinclient-lock.service` | The session lock: Win+L and the lock after `lock.idle_minutes` without input, unlocked only by the signed-in person's passkey; the session's end after `web.idle_minutes` (see "The session lock"). |
+| `rootfs/usr/local/sbin/thinclient-lock`, `rootfs/usr/local/lib/thinclient/tclock.py`, `rootfs/usr/share/thinclient/pages/lock.html`, `thinclient-lock.service` | The session lock: Lock in the person's menu (Win+L until 25 December 2026) and the lock after `lock.idle_minutes` without input, unlocked only by the signed-in person's passkey; the session's end after `web.idle_minutes` (see "The session lock"). |
 | `windows/boot-guard.ps1` | Windows' task `ThinClientBootOrder` (P305): puts the thin client's entry first again when Windows changed the start order. Its Windows jobs (owner, 21 December 2026; `thinclient-winjob`, its timer, `tcwinjob.py`) were removed from the image on 23 December 2026 (owner: a thin client alone or a Windows client; guide, sections 26 and 27; the code is at the tag `archive/tc-next-to-windows-20261223`). |
 | `rootfs/usr/local/sbin/thinclient-power`, `rootfs/usr/local/lib/thinclient/tcpower.py`, `tcpower-bar` | P251: the monitor off after `power.screen_off_minutes` without input, and the PC off after `power.poweroff_minutes` at the sign-in page only, with a notice in the last minute (see "The monitor and the power-off when idle"). |
 | `rootfs/usr/local/sbin/thinclient-buildvm`, `rootfs/usr/local/lib/thinclient/tcbuildvm.py`, `thinclient-buildvm{-check.service,-proxy.socket,-proxy@.service,.service,-idle.timer}` | P279: the build VM, on demand and for the admin only: the check at start, the build port on the private-network interface only, one proxy per connection (source logged), QEMU with the capped share at the lowest priority, the idle stop (see "The build VM"). |
@@ -296,7 +297,7 @@ default (in `thinclient.py`, `DEFAULTS`) and a range checked before anything is 
 | `touchpad.scroll` | `natural` | `natural`: two fingers move the page the way they move, as on Windows; `traditional`: the other way (libinput's own default, which felt reversed on a laptop). Touchpads only. In the signed file, applied at once like `touchpad.tap`. |
 | `power.screen_off_minutes` | `10` | 0 to 120; 0 = never (P251, in the signed file): minutes with no key, mouse or touchpad input before the monitor goes off (DPMS), on the sign-in page and in a session alike. Any input brings it back at once and the session carries on. Applied within seconds of a new signed file, without restarting the kiosk. |
 | `power.poweroff_minutes` | `60` | 0 to 1440; 0 = never (P251, in the signed file): minutes with no input before the PC powers off (`systemctl poweroff`), **only at the sign-in page** with nobody signed in and no update or install being written; in the last minute the monitor comes on with "This PC turns off in 60 s — move the mouse to keep it on". Applied without restarting the kiosk. Both power settings stay out of the signed file at their defaults, so images built before P251 (and before P222) still take the file. |
-| `lock.idle_minutes` | `15` | 1 to 120 (the session lock, in the signed file): minutes with no key, mouse or touchpad input before the screen locks, while someone is signed in. Win+L locks at once. Read every round: nothing restarts. |
+| `lock.idle_minutes` | `15` | 1 to 120 (the session lock, in the signed file): minutes with no key, mouse or touchpad input before the screen locks, while someone is signed in. Lock in the person's menu locks at once (Win+L until 25 December 2026). Read every round: nothing restarts. |
 | `lock.unlock_seconds` | `120` | 30 to 600: an unlock (the sign-in service's passkey page in the lock window) not finished within this goes back to the lock screen with "Unlock did not work. The screen is still locked." |
 | `lock.phone_unlock` | `false` | Decision 2 (owner, 22 December 2026: "build but dont apply until mobile app is ready"): unlock from the company phone app. Keep it off: the phone app and its server part do not exist yet, and its texts are not agreed (`tclock.TEXT_PENDING_OWNER`). |
 | `update.remind_hours` | `4` | 1 to 24 (P258, in the signed file): after **Later** on the notice "An update is ready. Restart to finish it.", the hours before it shows again. Read at every "Later": nothing restarts. Left out of the signed file at its default, so images built before P258 (and before P222) still take the file. |
@@ -792,8 +793,9 @@ SMB share or the office network.
     extension loads it in the Desk;
   - a site's second window that Chromium opened as an ordinary window (tabs, address bar) is moved into a window
     without them;
-  - Alt+PageUp / Alt+PageDown are the Web extension's `commands`: the previous / next tab of the strip (the tiles, then
-    the open sites, round); sway keeps no binding;
+  - Ctrl+Tab / Ctrl+Shift+Tab (since 25 December 2026, P198; Ctrl+PageDown / Ctrl+PageUp from 20 December 2026,
+    Alt+PageDown / Alt+PageUp, the extension's `commands`, before) are read by the Web extension's `keys.js`: the next /
+    previous tab of the strip (the tiles, then the open sites, round); sway keeps no binding for them;
   - `thinclient-web-ctl` logs every new and closed window (`window: new desk browser window`, `window: new web app
     window of site tax (www.tax.example.org)`, ...), every window placed again and every address handed to the Desk
     (`link: ...`); the consent host logs the kiosk extension's moves as `thinclient-links`. Only who opened a window
@@ -810,6 +812,23 @@ SMB share or the office network.
 - **The hidden Desk keeps its speed:** with sites, the kiosk browser runs with
   `--disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling`,
   so the Desk saves the Web app's downloads within seconds while the Web window is in front.
+
+## Keys (P198, the keys of 25 December 2026)
+
+The same keys as the Windows client; the guide is `docs/guides/thin-clients.md`, section 18.12.6.
+
+| Keys | On the thin client | Where |
+|:--|:--|:--|
+| Ctrl+\` (the key above Tab, by its place: `KeyboardEvent.code` "Backquote") | Switches the apps in rotation; in the Web window it hands over to the Desk (`to-desk`) | the Desk page; the Web extension's `keys.js` |
+| Ctrl+Tab / Ctrl+Shift+Tab | The next / previous tab of the app in front; in the Web window, its tab strip (`step`) | the Desk page; `keys.js` |
+| Ctrl+PageUp / Ctrl+PageDown, Alt+PageUp / Alt+PageDown | Not taken by us: left to the pages (the editor's sheets) | — |
+| Alt+F4, Ctrl+N | Nothing | `sway/config`: `bindsym --to-code Mod1+F4 nop`, `bindsym --to-code Ctrl+n nop` |
+| Alt+Tab, Win+L | Nothing: not set by us (no binding). The lock: Lock in the person's menu and the idle lock | — |
+| F5, Ctrl+R | Reload the page in the Web window; nothing in the Desk window | the consent extension (Desk window) |
+
+**Replaces** Ctrl+Tab between the apps (24 December 2026), Ctrl+PageUp / Ctrl+PageDown between the Web window's tabs
+(20 December 2026), Win+L's lock binding (21 December 2026) and "Alt+F4 closes a blocked page's window" (P194,
+11 December 2026): a blocked window now closes by itself.
 
 ## The Universal Client (P235, owner, 13 December 2026)
 
@@ -993,9 +1012,10 @@ also, make 15min as autolock interval / this is not changing our already setup s
 "15min is too short. when we're planning a locked session, make it something bigger, say 1hr? if someone want it
 desparately, they just can restart pc". The guide is `docs/guides/thin-clients.md` ("The session lock").
 
-- **When:** Win+L (sway's only key binding, `thinclient-lock now`), or `lock.idle_minutes` (15) without input, only
-  while a Work or Personal session with a known user is open (`thinclient-profile-ctl status`). Nobody signed in: Win+L
-  does nothing, nothing locks. `web.idle_minutes` (60) without input, plus `web.save_seconds`, ends the session (log
+- **When:** Lock in the person's menu (`now`; Win+L, sway's binding to `thinclient-lock now`, from 21 to 25 December
+  2026: since the keys of 25 December 2026, P198, Win+L does nothing), or `lock.idle_minutes` (15) without input, only
+  while a Work or Personal session with a known user is open (`thinclient-profile-ctl status`). Nobody signed in:
+  nothing locks. `web.idle_minutes` (60) without input, plus `web.save_seconds`, ends the session (log
   reason `idle`) and the kiosk starts again on the sign-in page. Screen off and power off are unchanged.
 - **What it shows:** sway switches at once to the empty workspace `thinclient-lock` and the binding mode
   `thinclient-lock` (no binding acts), then `thinclient-lock` (root) starts the lock window: Chromium as the kiosk user

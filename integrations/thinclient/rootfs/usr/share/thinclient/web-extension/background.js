@@ -10,9 +10,10 @@
 // P276 (owner, 16 December 2026): the second window is never an ordinary browser window with tabs and an address bar
 // of Chromium's own: a page's link to a new window from an app window opens one, and its tab is moved into a window
 // of its own without tabs. An address of the Desk (our own ERP) never opens here (the policy refuses its host): the
-// strip's title asks thinclient-web-ctl to open it in the Desk. Ctrl+PageUp / Ctrl+PageDown move to the previous / next
-// tab of the strip (the tiles first, then the sites in their order, round; owner, 20 December 2026, replacing P276's
-// Alt+PageUp / Alt+PageDown). keys.js and the strip's page read the keys and ask for "step".
+// strip's title asks thinclient-web-ctl to open it in the Desk. Ctrl+Tab / Ctrl+Shift+Tab move to the next / previous
+// tab of the strip (the tiles first, then the sites in their order, round; 25 December 2026, P198, replacing the
+// owner's Ctrl+PageUp / Ctrl+PageDown of 20 December 2026 and P276's Alt+PageUp / Alt+PageDown before them). keys.js
+// (in the sites' pages and the strip's page) reads the keys and asks for "step".
 //
 // The state (which window is which site, the site in front, the last request to open a site) is kept in session
 // storage, in memory: the strip draws itself from it, and the worker may be stopped and started again at any time.
@@ -316,8 +317,8 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     if (msg.cmd === 'activate' && (msg.site === '' || st.tabs.some((t) => t.site === msg.site))) activate(msg.site);
     else if (msg.cmd === 'open' && typeof msg.site === 'string') requestOpen(msg.site);
     else if (msg.cmd === 'close' && typeof msg.site === 'string') closeSite(msg.site);
-    else if (msg.cmd === 'step' && (msg.by === 1 || msg.by === -1)) step(msg.by);   // Ctrl+PageUp / Ctrl+PageDown
-    else if (msg.cmd === 'to-desk') { st.sw = (st.sw || 0) + 1; save(); }   // Ctrl+Tab: to the Desk (thinclient-web-ctl)
+    else if (msg.cmd === 'step' && (msg.by === 1 || msg.by === -1)) step(msg.by);   // Ctrl+Shift+Tab / Ctrl+Tab
+    else if (msg.cmd === 'to-desk') { st.sw = (st.sw || 0) + 1; save(); }   // Ctrl+`: to the Desk (thinclient-web-ctl)
     reply({ok: true});
   });
   return true;

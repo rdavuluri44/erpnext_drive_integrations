@@ -2,10 +2,11 @@
 """The session lock, the root service (owner, 21 December 2026: "we didn't build a session lock. we need it and
 unlocking by the passkey again"; screens agreed 22 December 2026, Table 6).
 
-- Win+L locks at once (sway's only key binding runs "thinclient-lock now" as the kiosk user); the screen locks by itself
-  after lock.idle_minutes (15) without key, mouse or touchpad input. Only while someone is signed in whose session the
-  thin client knows (thinclient-profile-ctl's open Work or Personal session, with its user): with nobody signed in
-  Win+L does nothing and nothing locks.
+- "now" locks at once (the person's menu, "Lock"; sway's Win+L binding ran it as the kiosk user from 21 to
+  25 December 2026: since the keys of 25 December 2026, P198, Win+L does nothing); the screen locks by itself after
+  lock.idle_minutes (15) without key, mouse or touchpad input. Only while someone is signed in whose session the thin
+  client knows (thinclient-profile-ctl's open Work or Personal session, with its user): with nobody signed in "now"
+  does nothing and nothing locks.
 - The session ends after web.idle_minutes (60) without input, plus the Web app's save time: the session's end goes to
   the log as "idle" and the kiosk starts again on the sign-in page (the Web window was saved and wiped by
   thinclient-web-ctl before, as today). Screen off (power.screen_off_minutes) and power off stay as they are.
@@ -47,7 +48,7 @@ unlocking by the passkey again"; screens agreed 22 December 2026, Table 6).
   switched off by lock.phone_unlock; its texts are pending (tclock.TEXT_PENDING_OWNER).
 
     thinclient-lock serve        the service (root)
-    thinclient-lock now          Win+L (the kiosk user)
+    thinclient-lock now          lock at once (the kiosk user)
     thinclient-lock call VERB [JSON]
 
 It listens on /run/thinclient/lock.sock for the kiosk user and root (peer credentials): "now" (lock), "name" (the
@@ -232,7 +233,7 @@ class Locker:
     # ---------- requests ----------
 
     def now(self):
-        """Win+L: lock at once, if someone is signed in."""
+        """Lock at once, if someone is signed in."""
         return {'locked': self.lock_screen('win+l')}
 
     def set_name(self, user, name):
@@ -259,7 +260,7 @@ class Locker:
             except CtlError:
                 cur = None                      # not known now: nobody to name or to unlock for; asked again next time
             if not cur:
-                return False                    # nobody signed in: Win+L does nothing, nothing locks
+                return False                    # nobody signed in: nothing locks
             s = self.settings()
             self.locked, self.ending = True, None
             self.user, self.profile = cur['user'].strip(), cur.get('profile') or 'work'
@@ -302,7 +303,7 @@ class Locker:
 
     def _over(self):
         """After the session's end, once the kiosk has started again: the lock is let go. sway back to its default
-        mode (a new sway is in it already; the old one, if the kiosk did not start again, gets Win+L back); the
+        mode (a new sway is in it already; the old one, if the kiosk did not start again, gets its keys back); the
         workspace is left as it is, so the ended session's Desk is never brought back."""
         tclock.clear_state(self.state)
         self.reset()
