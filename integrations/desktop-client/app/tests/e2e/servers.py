@@ -12,6 +12,7 @@ import ssl
 import struct
 import subprocess
 import threading
+import time
 import urllib.parse
 
 # Runs in every test page: takes a line of script, gives back what it comes to. Notes every key.
@@ -111,6 +112,9 @@ class Sites:
                     self.give(403, b"refused")
                 elif url.path.endswith(".wctest"):
                     self.give(200, b"text\r\n", "application/octet-stream", Content_Disposition=f'attachment; filename="{url.path[1:]}"')
+                elif url.path == "/slow":
+                    time.sleep(15)
+                    self.give(200, b"slow", "text/plain")
                 elif url.path == "/away":
                     self.give(302, Location="https://other.example.com/")
                 elif url.path.endswith(".csv"):
