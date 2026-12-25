@@ -107,11 +107,11 @@ def _save(row):
     frappe.db.set_value(SESSION, row['session_id'], _fields(row), update_modified=False)
 
 
-def _create(session_id, user, profile, device, site, now, short=False):
+def _create(session_id, user, profile, device, site, now, short=False, proof=None):
     doc = frappe.get_doc({'doctype': SESSION, 'name': session_id, 'session_id': session_id, 'user': user,
                           'full_name': _full_name(user), 'profile': rules.PROFILE_NAMES[profile], 'device': device,
                           'site': site, 'started_at': _dt(now), 'last_seen': _dt(now), 'status': 'open',
-                          'duration_seconds': 0, 'short': 1 if short else 0})
+                          'duration_seconds': 0, 'short': 1 if short else 0, **({'proof': proof} if proof else {})})
     doc.insert(ignore_permissions=True)
     return _load(session_id)
 
@@ -139,16 +139,24 @@ def _refuse(code, message, status):
 # ---------- the calls ----------
 
 @frappe.whitelist(allow_guest=True, methods=['GET'])
-def offer(device=None, tz=None):
-    """Whether this thin client shows Personal now: {personal, until}. Nothing else is said."""
+def offer(device=None, tz=None, was=None):
+    """Whether this thin client shows Personal now: {personal, until}, and whether a session needs the thin client's proof:
+    ticket_proof 'on' or 'off' (P394; 'watch' is 'off' here: nobody is refused, so the thin client does nothing else).
+    Nothing else is said. was: `rules.known_as`."""
     if not isinstance(device, str) or not rules.DEVICE.match(device):
         return {'personal': False, 'until': None}
-    return rules.offer(settings(), device, _now_in(tz))
+    from erpnext_drive_integrations.thinclient_sessions import ticket_proof
+    s = settings()
+    return {**rules.offer(s, rules.known_as(s, device, was), _now_in(tz)),
+            'ticket_proof': 'on' if ticket_proof.mode() == 'on' else 'off'}
 
 
 @frappe.whitelist(methods=['POST'])
-def ticket(profile=None, session_id=None, device=None, tz=None):
-    """The ticket for a session a signed-in person starts on a thin client; the row is written now."""
+def ticket(profile=None, session_id=None, device=None, tz=None, challenge=None, key=None, signature=None,
+           was=None):
+    """The ticket for a session a signed-in person starts on a thin client; the row is written now. challenge, key and
+    signature (P394): the thin client's proof, asked for by the setting `thinclient_ticket_proof` (ticket_proof.py).
+    was: the name an older image gave this thin client; the settings made for it still count (`rules.known_as`)."""
     user = frappe.session.user
     if not user or user == 'Guest':
         return _refuse('tc_not_signed_in', 'Sign in first.', 403)
@@ -156,8 +164,14 @@ def ticket(profile=None, session_id=None, device=None, tz=None):
         rules.check_request(profile, session_id, device)
     except rules.Refused as exc:
         return _refuse(exc.code, exc.message, 400)
+    from erpnext_drive_integrations.thinclient_sessions import ticket_proof
+    proof = ticket_proof.check(profile, session_id, device, challenge, key, signature)
+    if proof == ticket_proof.NONE and ticket_proof.mode() == 'on':
+        return _refuse('tc_not_proven', 'tc_not_proven', 403)
     tz = rules.tz_name(tz)
     s = settings()
+    was = was if isinstance(was, str) and rules.DEVICE.match(was) and was != device else None
+    known = rules.known_as(s, device, was)
     now = int(clock())
     row = _load(session_id)
     if row and row['user'] != user:
@@ -165,19 +179,19 @@ def ticket(profile=None, session_id=None, device=None, tz=None):
     short = bool(row and row.get('short'))
     if profile == 'personal' and row is None:
         try:
-            short = rules.decide(s, device, user, frappe.get_roles(user), _now_in(tz), _shorts(user, now))['short']
+            short = rules.decide(s, known, user, frappe.get_roles(user), _now_in(tz), _shorts(user, now))['short']
         except rules.Refused as exc:
             return _refuse(exc.code, exc.message, 403)
     if row is None:
-        site = (s['devices'].get(device) or {}).get('site', '')
-        row = _create(session_id, user, profile, device, site, now, short)
+        site = (s['devices'].get(known) or {}).get('site', '')
+        row = _create(session_id, user, profile, device, site, now, short, proof)
     _close_others(device, session_id, now)
     issued = row['started'] if row and row.get('started') else now
-    answer = {'ok': True, 'ticket': rules.make_ticket(_key(), session_id, user, profile, device, tz, issued, short),
+    answer = {'ok': True, 'ticket': rules.make_ticket(_key(), session_id, user, profile, device, tz, issued, short, was),
               'user': user, 'full_name': _full_name(user), 'profile': profile}
     if profile == 'personal':
         answer['short'] = short
-        answer['policy'] = rules.policy(s, device, user, frappe.get_roles(user), _now_in(tz), row)
+        answer['policy'] = rules.policy(s, known, user, frappe.get_roles(user), _now_in(tz), row)
     return answer
 
 
@@ -213,12 +227,13 @@ def event(ticket=None, kind=None, at=None, reason=None):
         now = int(clock())
         s = settings()
         claim = rules.read_ticket(_key(), ticket, now, s['ticket_max_hours'])
+        known = rules.known_as(s, claim['d'], claim.get('w'))
     except rules.Refused as exc:
         return _refuse(exc.code, exc.message, 403)
     try:
         row = _load(claim['s'])
         if row is None:          # the row was lost (or deleted by the retention job): written again from the ticket
-            site = (s['devices'].get(claim['d']) or {}).get('site', '')
+            site = (s['devices'].get(known) or {}).get('site', '')
             row = _create(claim['s'], claim['u'], claim['p'], claim['d'], site, rules.clamp_at(at, None, now),
                           bool(claim.get('h')))
         elif row['user'] != claim['u']:
@@ -232,12 +247,12 @@ def event(ticket=None, kind=None, at=None, reason=None):
         return {'ok': True, 'policy': {}}
     moment = _now_in(claim.get('z'))
     if new.get('status') == 'open':
-        planned = rules.planned_end(s, claim['d'], moment, new)
+        planned = rules.planned_end(s, known, moment, new)
         if planned:
             new = dict(new, planned_end=planned)
     if new != row:
         _save(new)
-    return {'ok': True, 'policy': rules.policy(s, claim['d'], claim['u'], frappe.get_roles(claim['u']), moment,
+    return {'ok': True, 'policy': rules.policy(s, known, claim['u'], frappe.get_roles(claim['u']), moment,
                                                 new)}
 
 

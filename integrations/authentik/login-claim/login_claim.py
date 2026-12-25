@@ -3,6 +3,10 @@
 Why: authentik 2026.8.7 puts `mfa` into `amr` for a passkey given after a user name, the same word as for a code, so the
 ERP cannot tell them apart. A Windows client's approval is renewed only after a passkey sign-in, so it needs to know.
 
+Two more claims of the same session, each on its own (P198, the phone's sign-out and the browser block):
+`"unformat_session": "<uuid>"`: the name under which this sign-in service lists the session (not its key), so the ERP can
+end exactly this one; `"unformat_gate": true`: the login came through the thin clients' gate node (`gate_addresses`).
+
 Run inside `ak shell` on an existing authentik. Load this file, then call one of:
 
     plan(profile)                  # what would change; changes nothing
@@ -15,18 +19,21 @@ The profile (private: it holds the deployment's names; no secrets):
     {"expect_base_url": "<this sign-in service's own address>",
      "providers": ["<the ERP's OAuth2 provider>"],
      "login_flows": ["<slug of the ordinary passkey sign-in flow>"],
+     "gate_addresses": ["10.0.1.250"],   # optional: the gate node's fixed address, as thinclient-only/ has it
      "reviewed_mappings": {}}      # optional, see conflicts()
 
 It adds one scope mapping, for the scope `openid`, to the named providers and touches nothing else: no flow, policy, key
 or person. Which passkeys may sign in stays the sign-in flow's own rule. Written with AI assistance (Claude).
 """
 import hashlib
+import ipaddress
 import json
 import os
 import re
 from pathlib import Path
 
 CLAIM = 'unformat_login'
+CLAIMS = (CLAIM, 'unformat_session', 'unformat_gate')
 MAPPING = 'unformat-login-claim'
 SCOPE = 'openid'      # every OpenID sign-in asks for it
 SLUG = re.compile(r'[a-z0-9][a-z0-9_-]{0,99}')
@@ -86,12 +93,30 @@ def login_claim(token, flows):
     except Exception:
         pass
     return {}
+
+
+def session_claims(token, gates):
+    """Which session this is, and whether its login (this person's, by the server's own event) came from a gate address."""
+    out = {}
+    try:
+        from authentik.events.signals import get_login_event
+        session, user = getattr(token, "session", None), getattr(token, "user", None)
+        if session and user:
+            out["unformat_session"] = str(session.uuid)
+            event = get_login_event(session) if gates else None
+            person = getattr(event, "user", None)
+            if getattr(event, "action", None) == "login" and isinstance(person, dict) and str(person.get("pk")) == str(user.pk) \
+                    and str(getattr(event, "client_ip", None)) in gates:
+                out["unformat_gate"] = True
+    except Exception:
+        pass
+    return out
 '''
 
 
-def expression(flows):
+def expression(flows, gates=()):
     return (f'# Made by integrations/authentik/login-claim/login_claim.py; do not edit here.{RULE}\n\n'
-            f'return login_claim(token, {tuple(sorted(flows))!r})\n')
+            f'return {{**session_claims(token, {tuple(sorted(gates))!r}), **login_claim(token, {tuple(sorted(flows))!r})}}\n')
 
 
 def checked(profile):
@@ -105,6 +130,11 @@ def checked(profile):
         if not isinstance(value, list) or not value or not all(
                 isinstance(v, str) and v and (form is None or form.fullmatch(v)) for v in value):
             problems.append(f'{key}: at least one name')
+    p.setdefault('gate_addresses', [])
+    try:
+        p['gate_addresses'] = [str(ipaddress.ip_address(a)) for a in p['gate_addresses']]
+    except (TypeError, ValueError):
+        problems.append('gate_addresses: single addresses, no networks')
     p.setdefault('reviewed_mappings', {})
     if not isinstance(p['reviewed_mappings'], dict):
         problems.append('reviewed_mappings: mapping name to the SHA-256 of its expression')
@@ -127,8 +157,9 @@ def conflicts(mappings, reviewed=()):
         text = text or ''
         code = re.sub(r'(?m)^\s*#.*$', '', text)
         harmless = dict(reviewed).get(name) == hashlib.sha256(text.encode('utf-8')).hexdigest()
-        if name != MAPPING and (CLAIM in text or (SPREADS.search(code) and not harmless)):
-            out.append(f'{name} (names it)' if CLAIM in text else
+        named = any(claim in text for claim in CLAIMS)
+        if name != MAPPING and (named or (SPREADS.search(code) and not harmless)):
+            out.append(f'{name} (names it)' if named else
                        f"{name} (passes on attributes or runs code; read it; harmless: reviewed_mappings "
                        f"{hashlib.sha256(text.encode('utf-8')).hexdigest()})")
     return sorted(out)
@@ -172,7 +203,7 @@ def plan(profile):
     out = []
     if mapping is None:
         out.append(f'make the scope mapping {MAPPING}')
-    elif (mapping.expression, mapping.scope_name, mapping.description) != (expression(p['login_flows']), SCOPE, ''):
+    elif (mapping.expression, mapping.scope_name, mapping.description) != (expression(p['login_flows'], p['gate_addresses']), SCOPE, ''):
         out.append(f'renew the scope mapping {MAPPING}')
     with_it = set() if mapping is None else {
         x.pk for x in OAuth2Provider.objects.filter(property_mappings__name=MAPPING)}
@@ -217,7 +248,7 @@ def apply(profile, receipt_path):
         raise RuntimeError('the receipt was written for another sign-in service')
     with transaction.atomic():
         mapping, _ = ScopeMapping.objects.update_or_create(name=MAPPING, defaults={
-            'scope_name': SCOPE, 'description': '', 'expression': expression(p['login_flows'])})
+            'scope_name': SCOPE, 'description': '', 'expression': expression(p['login_flows'], p['gate_addresses'])})
         _give(mapping, p['providers'])
     return todo
 

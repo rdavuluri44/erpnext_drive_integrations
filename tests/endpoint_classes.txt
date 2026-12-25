@@ -135,12 +135,18 @@ phone_app.test_reports.send_now
 phone_app.test_reports.speed_batches
 phone_app.vendor_check.start
 phone_app.vendor_check.status
+portal.browser_block.challenge
+portal.browser_block.no_client
+portal.browser_block.prove
+portal.browser_block.prove_session
+portal.browser_block.report
 portal.desk.about
 portal.desk.counts
 portal.desk.notifications
 portal.hub.context
 portal.mobile.check_access
 portal.native_app.assetlinks
+portal.phone_signout.revoke_token
 portal.push.configuration
 portal.push.status
 portal.push.subscribe
@@ -161,6 +167,7 @@ private_network.api.one_time_key
 private_network.api.remove
 private_network.client_renewal.challenge
 private_network.client_renewal.renew
+private_network.support_viewers.may_view
 private_network.tpm.challenge
 private_network.tpm.prove
 private_network.tpm.register_released_start
@@ -181,6 +188,7 @@ thinclient_sessions.localsend_api.peer_statement
 thinclient_sessions.localsend_api.report
 thinclient_sessions.localsend_api.transfers
 thinclient_sessions.localsend_api.windows_ticket
+thinclient_sessions.ticket_proof.challenge
 thinclient_sessions.web_sites_api.blocked
 thinclient_sessions.web_sites_api.get
 thinclient_sessions.web_sites_api.ignore

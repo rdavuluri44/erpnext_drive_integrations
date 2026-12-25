@@ -15,6 +15,8 @@ on_session_creation = "erpnext_drive_integrations.portal.sso.on_session_creation
 on_logout = ["erpnext_drive_integrations.portal.push.on_logout", "erpnext_drive_integrations.portal.sso.on_logout"]
 override_whitelisted_methods = {
     "frappe.integrations.oauth2_logins.custom": "erpnext_drive_integrations.portal.sso.callback",
+    # P198: the phone app revokes its token at sign-out; the person's computers are signed out with it.
+    "frappe.integrations.oauth2.revoke_token": "erpnext_drive_integrations.portal.phone_signout.revoke_token",
 }
 app_include_js = ['/assets/erpnext_drive_integrations/push-client.js?v=20261106-push2', '/assets/erpnext_drive_integrations/session.js?v=20261225-p198keys']
 web_include_js = ['/assets/erpnext_drive_integrations/push-client.js?v=20261106-push2', '/assets/erpnext_drive_integrations/session.js?v=20261225-p198keys']
@@ -34,7 +36,7 @@ fixtures = [{"dt": "Role", "filters": [["name", "=", "Mailbox Administrator"]]}]
 
 # Native phone-app OAuth session binding
 auth_hooks = ["erpnext_drive_integrations.portal.mobile.validate"]
-doc_events.update({"OAuth Authorization Code": {"after_insert": "erpnext_drive_integrations.portal.mobile.code_created"}, "OAuth Bearer Token": {"after_insert": "erpnext_drive_integrations.portal.mobile.token_created"}})
+doc_events.update({"OAuth Authorization Code": {"after_insert": "erpnext_drive_integrations.portal.mobile.code_created"}, "OAuth Bearer Token": {"after_insert": "erpnext_drive_integrations.portal.mobile.token_created", "on_update": "erpnext_drive_integrations.portal.phone_signout.token_changed", "on_trash": "erpnext_drive_integrations.portal.phone_signout.token_changed"}})
 scheduler_events = {"cron": {"* * * * *": ["erpnext_drive_integrations.portal.mobile.cleanup", "erpnext_drive_integrations.portal.push.cleanup"]},
                     "daily": ["erpnext_drive_integrations.portal.trace.sweep"]}  # TR-1: the trace's keep time
 
