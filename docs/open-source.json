@@ -2023,6 +2023,54 @@
       "status": "evaluating",
       "not_watched": "Debian 13 packages from the thin-client image's pinned snapshot, not an image or a lock entry: their Debian security tracker and OSV entries are read whenever the snapshot moves (thin-client image SOP)",
       "note": "thin clients (P327): the PKCS#11 module the kiosk's Chromium loads from its NSS database, so a token's certificates serve a site's client-certificate sign-in and signing. Only the module, not the OpenSC tools. Tokens OpenSC has no driver for (vendor middleware only) are not covered. Owner, 20 December 2026: \"let digital signature keys (usb) work\", then \"all go\" for the smart-card software. Advisories at opensc 0.26.1-2 (Debian 13), read 20 December 2026 from OSV (https://osv.dev/vulnerability/DEBIAN-<CVE>) and the Debian tracker (https://security-tracker.debian.org/tracker/<CVE>): 7 open in trixie, each Debian urgency \"not yet assigned\", no trixie fix: CVE-2025-13763 (uninitialized variables, crafted card or USB device; CVSS 3.1 AV:P/AC:H/PR:N/UI:N/C:H/I:N/A:H, medium; sid fixed 0.27.0~rc1-1), CVE-2025-49010 (stack overflow in GET RESPONSE, crafted card; AV:P/AC:H/UI:R/C:L/I:L/A:L, low; sid 0.27.0~rc1-1), CVE-2025-66037 (out-of-bounds read in SPKI handling, crafted card; AV:P/AC:H/C:L/I:L/A:L, low; sid 0.27.1-1), CVE-2025-66038 (compact-TLV out-of-bounds, crafted card; AV:P/AC:H/C:L/I:L/A:L, low; sid 0.27.0~rc1-1), CVE-2025-66215 (stack overflow in card-oberthur, crafted card; AV:P/AC:H/UI:R/C:L/I:L/A:L, low; sid 0.27.0~rc1-1), CVE-2026-10275 (pkcs11-tool key generation, CVSS 4.0 AV:N/AC:H/UI:P low; in pkcs11-tool, which the image does not ship: not present; sid 0.27.1-2), CVE-2026-103531 (stack overflow in card-setcos, CVSS 4.0 AV:N/AC:L/PR:L/UI:P/VC:L/VI:L/VA:L, low; sid 0.27.1-3). None high or critical. Disposition: accepted for this build as low to medium: all but one need a crafted card or USB device plugged into the PC (someone at the PC, where a USB stick is blocked anyway), and the tool one is not shipped; move to the fixed version when trixie gets it, and recheck at every snapshot move. Alternative on record: p11-kit-proxy as the NSS module (more parts, same OpenSC behind it)."
+    },
+    {
+      "name": "PipeWire",
+      "repo": "https://gitlab.freedesktop.org/pipewire/pipewire",
+      "licence": "MIT (Expat), parts LGPL-2.1-or-later, LGPL-2.0-or-later and GPL-2 (Debian copyright file of pipewire 1.4.2-1, read 25 December 2026)",
+      "used_in": [
+        "thinclient",
+        "P140"
+      ],
+      "status": "evaluating",
+      "not_watched": "Debian 13 packages from the thin-client image's pinned snapshot, not an image or a lock entry: their Debian security tracker and OSV entries are read whenever the snapshot moves (thin-client image SOP)",
+      "note": "thin clients (P140): would carry the shared screen's picture from xdg-desktop-portal-wlr to Chromium (pipewire 1.4.2-1, Debian 13; with libpipewire-0.3-modules and pipewire-bin), sound left to ALSA (no pipewire-pulse, no pipewire-alsa). Open in trixie: CVE-2026-5674 (CVSS 3.1 8.8 high; sandbox escape through the PulseAudio layer, which would not be installed; fixed in 1.6.6-1), CVE-2026-14324 (6.5, RAOP module), CVE-2026-14330 (5.5, PulseAudio protocol server), CVE-2026-133004 (no score yet). Owner, 25 December 2026: calls only over the private network, with screen sharing in the Desk window. Already covered? No: Chromium on Wayland shares the screen or a window only through PipeWire and the desktop portal, none of which is in the image. Not added: open advisories rated high or critical by CVSS at Debian 13's versions, no fixed trixie build (Debian tracker https://security-tracker.debian.org/tracker/ and OSV https://osv.dev, read 25 December 2026); held for the owner's decision (guide thin-clients, section 23b)."
+    },
+    {
+      "name": "WirePlumber",
+      "repo": "https://gitlab.freedesktop.org/pipewire/wireplumber",
+      "licence": "MIT (Debian copyright file of wireplumber 0.5.8-2, read 25 December 2026)",
+      "used_in": [
+        "thinclient",
+        "P140"
+      ],
+      "status": "evaluating",
+      "not_watched": "Debian 13 packages from the thin-client image's pinned snapshot, not an image or a lock entry: their Debian security tracker and OSV entries are read whenever the snapshot moves (thin-client image SOP)",
+      "note": "thin clients (P140): PipeWire's session manager, which links the portal's screen stream to Chromium (wireplumber 0.5.8-2, Debian 13), to run with its ALSA, Bluetooth, V4L2 and libcamera parts off. Open in trixie: none (Debian tracker, 25 December 2026). Owner, 25 December 2026: calls only over the private network, with screen sharing in the Desk window. Already covered? No: Chromium on Wayland shares the screen or a window only through PipeWire and the desktop portal, none of which is in the image. Not added: open advisories rated high or critical by CVSS at Debian 13's versions, no fixed trixie build (Debian tracker https://security-tracker.debian.org/tracker/ and OSV https://osv.dev, read 25 December 2026); held for the owner's decision (guide thin-clients, section 23b)."
+    },
+    {
+      "name": "XDG Desktop Portal",
+      "repo": "https://github.com/flatpak/xdg-desktop-portal",
+      "licence": "LGPL-2.1-or-later, parts LGPL-2.0-or-later, GPL-2.0-or-later and CC0-1.0 (Debian copyright file of xdg-desktop-portal 1.20.3+ds-1, read 25 December 2026)",
+      "used_in": [
+        "thinclient",
+        "P140"
+      ],
+      "status": "evaluating",
+      "not_watched": "Debian 13 packages from the thin-client image's pinned snapshot, not an image or a lock entry: their Debian security tracker and OSV entries are read whenever the snapshot moves (thin-client image SOP)",
+      "note": "thin clients (P140): the portal Chromium asks for a screen to share (xdg-desktop-portal 1.20.3+ds-1, Debian 13). Its Debian package pulls in GStreamer (base and good plugins), libsoup 3, glib-networking and 40 more packages. Open in trixie: CVE-2026-55888 (CVSS 4.0 network, VI:H; fixed in 1.22.1), CVE-2026-55889 (fixed in 1.22.1), CVE-2026-40354 (fixed in 1.20.4); in what it pulls in, among others gst-plugins-good CVE-2026-127014 (8.8), libsoup CVE-2026-102560 (9.8), gst-plugins-base CVE-2026-86476 (8.4). Owner, 25 December 2026: calls only over the private network, with screen sharing in the Desk window. Already covered? No: Chromium on Wayland shares the screen or a window only through PipeWire and the desktop portal, none of which is in the image. Not added: open advisories rated high or critical by CVSS at Debian 13's versions, no fixed trixie build (Debian tracker https://security-tracker.debian.org/tracker/ and OSV https://osv.dev, read 25 December 2026); held for the owner's decision (guide thin-clients, section 23b)."
+    },
+    {
+      "name": "xdg-desktop-portal-wlr",
+      "repo": "https://github.com/emersion/xdg-desktop-portal-wlr",
+      "licence": "MIT (Expat) (Debian copyright file of xdg-desktop-portal-wlr 0.7.1-2, read 25 December 2026)",
+      "used_in": [
+        "thinclient",
+        "P140"
+      ],
+      "status": "evaluating",
+      "not_watched": "Debian 13 packages from the thin-client image's pinned snapshot, not an image or a lock entry: their Debian security tracker and OSV entries are read whenever the snapshot moves (thin-client image SOP)",
+      "note": "thin clients (P140): the portal's screen-sharing part for sway (wlroots' screencopy), xdg-desktop-portal-wlr 0.7.1-2, Debian 13; would run with chooser_type none (the one screen, no chooser program). Open in trixie: none (Debian tracker, 25 December 2026). Owner, 25 December 2026: calls only over the private network, with screen sharing in the Desk window. Already covered? No: Chromium on Wayland shares the screen or a window only through PipeWire and the desktop portal, none of which is in the image. Not added: open advisories rated high or critical by CVSS at Debian 13's versions, no fixed trixie build (Debian tracker https://security-tracker.debian.org/tracker/ and OSV https://osv.dev, read 25 December 2026); held for the owner's decision (guide thin-clients, section 23b)."
     }
   ]
 }

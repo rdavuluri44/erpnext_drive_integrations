@@ -301,7 +301,7 @@ default (in `thinclient.py`, `DEFAULTS`) and a range checked before anything is 
 | `lock.phone_unlock` | `false` | Decision 2 (owner, 22 December 2026: "build but dont apply until mobile app is ready"): unlock from the company phone app. Keep it off: the phone app and its server part do not exist yet, and its texts are not agreed (`tclock.TEXT_PENDING_OWNER`). |
 | `update.remind_hours` | `4` | 1 to 24 (P258, in the signed file): after **Later** on the notice "An update is ready. Restart to finish it.", the hours before it shows again. Read at every "Later": nothing restarts. Left out of the signed file at its default, so images built before P258 (and before P222) still take the file. |
 | `update.windows_job_idle_minutes` | `0` | 0 to 240. **Not read since 23 December 2026** (Windows jobs removed, guide, section 27); still accepted so signed settings that name it are not refused. |
-| `media.hosts` | `[]` | 0 to 10 host names, each exactly (no `*.`), each one of ours (the Desk's host or under `allowed_hosts`), in the signed file: besides the Desk's own host, the hosts whose pages use the camera and the microphone without Chromium's question (for example the chat's, for calls in the Desk). `[]`: the Desk's host only. A change rewrites the kiosk's policy (the kiosk starts again). Left out of the signed file while empty. See the guide, section 23. |
+| `media.hosts` | `[]` | 0 to 10 host names, each exactly (no `*.`), each one of ours (the Desk's host or under `allowed_hosts`), in the signed file: besides the Desk's own host, the hosts whose pages use the camera and the microphone without Chromium's question (for example the chat's, for calls in the Desk), and the only pages that may share the screen (P140: `ScreenCaptureAllowedByOrigins`; every other page is refused). `[]`: the Desk's host only. A change rewrites the kiosk's policy (the kiosk starts again). Left out of the signed file while empty. See the guide, section 23. |
 | `clock.server_wait_seconds` | `30` | 5 to 600 (in the signed file): at every start, how long the thin client waits for the usual internet time before it takes the time from our own server's HTTPS answer (the settings file's, the Desk's or the updates' address; the certificate is checked as for any request). Read once per start: nothing restarts. Left out of the signed file at its default, so older images still take the file. See "Network and time". |
 | `admin.ssh_keys` | `[]` | 0 to 10 lines (P287, in the signed file): the admins' SSH public keys (type, key, optional comment; no options, never a private key, each once). With at least one, the thin client runs SSH on its private-network address only, root by key only (see "The admins' SSH and tc-diag"); empty: nothing listens. A change restarts `thinclient-ssh` at once. Left out of the signed file while empty, so images built before P287 still take the file. |
 | `host.enabled` | `true` | P281 (in the signed file): on a PC installed on its own disk with virtualization, at least `host.min_memory_gb` (desk 2 from `host.second_desk_memory_gb`) and graphics that drive two or more monitors, each desk is its own thin client in a VM (see "Several desks on one PC"). `false`: one desk directly on the PC, as before P281. The PC is a thin client of its own on a host too (its own enrolment, approval and settings): the value comes from its own settings and applies at the next start. |
@@ -1178,6 +1178,18 @@ journal and the support report.
   client counts only the connections through its port 2222. An admin who wants an idle session to hold the VM connects
   through port 2222.
 
+## Calls in Chat over the private network only (P140, owner, 25 December 2026)
+
+- **The private network:** thin clients reach the call server's UDP port 7882 on the ERP's node, by UDP and that port
+  only (`integrations/headscale/policy.hujson`, the same line as the Windows client's); the internet relay is off.
+- **Screen sharing in the Desk window only, from our own sites only:** `ScreenCaptureAllowed` false and
+  `ScreenCaptureAllowedByOrigins` = the Desk's host and `media.hosts` (`tcsettings.chromium_policy`); the Web window
+  keeps `ScreenCaptureAllowed` false.
+- **Not in the image yet:** sharing the screen or a window on sway needs PipeWire, WirePlumber, `xdg-desktop-portal` and
+  `xdg-desktop-portal-wlr`. Their Debian 13 packages have open advisories rated high or critical (checked 25 December
+  2026), so they wait for the owner's decision; about 11 MB compressed when added (measured from Debian's packages).
+  Details, and how sound is kept on ALSA when they come: [the guide](../../docs/guides/thin-clients.md), section 23b.
+
 ## LocalSend (P308, owner, 20 December 2026)
 
 Files to and from ordinary [LocalSend](https://github.com/localsend/localsend) apps (Windows, macOS, Linux, Android,
@@ -1346,6 +1358,8 @@ Later builds record theirs in the release record.
 - Bluetooth phone sign-in on real hardware and real adapters; the two real printers (driverless printing is
   expected to work but not checked against these models).
 - Our own copy of the Debian snapshot (rule "Our own copy of every upstream").
+- Screen and window sharing in calls (P140): PipeWire and the desktop portal wait for the owner's decision on their
+  open advisories (section "Calls in Chat over the private network only"); a real call without the internet relay.
 
 ## Licenses
 
