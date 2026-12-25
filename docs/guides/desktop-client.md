@@ -93,8 +93,8 @@ belong to Windows.
     decision) shows its own page instead of the Desk until the version with the fix runs
     ([SOP](../sop/windows-client-late-browser-fix.md)). With unsaved work the question about it comes first, with the time of the pause, and the pause waits
     for it, 30 minutes at most. **The fix then installs itself**, without a question, and the window comes back as it was.
-11. **Quit, sign-out or restart.** The last copy of the Inbox and tasks is gone. With unsaved work, Quit asks first. **A sign-out
-    closes the windows for Files, Mail and the editor without asking:** save there first.
+11. **Quit, sign-out or restart.** The last copy of the Inbox and tasks is gone. With unsaved work, Quit and the Desk's sign-out ask first. **A sign-out from
+    the phone or the server does not ask.** ~~A sign-out closes the windows for Files, Mail and the editor without asking~~ (one window since 25 December 2026).
 12. **The phone's sign-out signs this PC out too,** at once ([sign-in](sign-in.md)).
 13. **One window.** A link to one of our own pages opens in the running Desk, without a reload and without a question. Only the print view, and Windows' own
     phone sign-in, are windows of their own. Other websites open in the PC's own browser.
@@ -155,7 +155,7 @@ unless a line says otherwise.
 | A pause comes in the signed update list and lasts until the version with the fix runs. After it, every list names the lowest good version (`paused_below`), so an older one stays paused for good | A PC must not go on with the old engine because the fix failed to install, or because it was off during the pause |
 | A pause waits for unsaved work, 30 minutes at most (owner, 25 December 2026: "build the 30 minutes"). Then it comes and what is not saved is lost | People can finish a sentence, but nobody goes on for days in an engine with a known flaw |
 | While paused, a ready fix installs by itself, without a question (design) | The Desk is closed anyway; nobody has to know that a restart is needed |
-| At a sign-out every window a page opened closes, and Chat ends (security review, 25 December 2026) | Otherwise a chat window could go on, or call, for the person who left |
+| At a sign-out every window a page opened closes (since 25 December 2026 only a print view can be open), and Chat ends (security review, 25 December 2026) | Otherwise a chat window could go on, or call, for the person who left |
 | The Desk and Chat each have page processes of their own (security review, 25 December 2026) | Chromium would put all sites under one domain together; what takes over one page would then be in the others too |
 | Updates come over the ordinary internet, never through the private network | The network's part of a pause closes the ERP; the fix must still arrive |
 | A tag of its own, `tag:desktopclient`, never the thin client's | "Thin client only" (P193) is enforced by the network, not by a check in a program people can change |
