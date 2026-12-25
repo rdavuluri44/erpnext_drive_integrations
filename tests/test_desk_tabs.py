@@ -43,6 +43,7 @@ BLOCKED = ('The window did not open: the browser blocked it. The file stays here
 FAIL = 'This page did not open. Nothing was changed.'
 
 STAND_IN = r"""
+function giveFocus(f){f?.focus();}   // when a page is given the keyboard: tests/test_desk_keys.py, in a browser
 class El{constructor(tag){this.tagName=String(tag).toUpperCase();this.children=[];this.attrs={};this.dataset={};this.ls={};this.hidden=false;this.style={};this._t='';this.className='';this.parent=null;this.title='';this.type='';
   if(this.tagName==='IFRAME'){const self=this;this.contentWindow={performance:{getEntriesByType:()=>[{responseStatus:STATUS[self.src]||200}]},addEventListener:(t,f)=>{(self.inner[t]=self.inner[t]||[]).push(f);}};this.inner={};}}
  get contentDocument(){return STATUS[this.src]==='offline'?null:{URL:'https://erp.example.com'+this.src};}
