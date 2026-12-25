@@ -19,17 +19,19 @@ UTF-8, one object a line, at most 64 KiB. Secrets only here, never on a command 
 node. Every message has `"t"`. Unknown message types are ignored; an unknown field in `config` is refused.
 
 App to node:
-- `{"t":"config","v":1,"proxy_password","helper_token","control_url","state_dir","hosts":[...],"device_name","downloads_dir","approval_url","support_admins":[...],"support_consent_seconds","support_session_minutes"}`
+- `{"t":"config","v":1,"proxy_password","helper_token","control_url","state_dir","hosts":[...],"device_name","downloads_dir","approval_url","support_admins":[...],"support_consent_seconds","support_session_minutes","call_server","call_password"}`
   first, once. Both secrets are new at each start, 32 characters or more. `support_admins` holds sign-in names exactly as
   the control server gives them (empty: only devices tagged `tag:admin` may view); the two support limits are optional
-  (defaults 30 s and 60 min, ranges 10-120 s and 5-480 min).
+  (defaults 30 s and 60 min, ranges 10-120 s and 5-480 min). `call_server` (`100.x.y.z:port`, the call server's address on
+  the private network) and `call_password` (new at each start, 32 characters or more) come together or not at all; without
+  them the node opens no call relay (section 7).
 - `{"t":"window","hwnd":"<decimal>","visible":true|false}` when the window is made, put away or shown.
 - `{"t":"support_answer","id","allow":true|false}`, `{"t":"support_end","id"}`
 - `{"t":"signed_out"}` ends support viewing and forgets the LocalSend person.
 
 Node to app:
 - `{"t":"state","state":"starting"|"needs_approval"|"connected"|"lost"|"failed","code":"<approval code or error code>"}`
-- `{"t":"ports","proxy":N,"helper":N}` once both listen (127.0.0.1 only). When the node ends, the app stops using both.
+- `{"t":"ports","proxy":N,"helper":N,"calls":N}` (`calls` only with a `call_server`) once all listen (127.0.0.1 only). When the node ends, the app stops using both.
 - `{"t":"support_ask","id","name"}`, `{"t":"support_started","id","name"}`, `{"t":"support_ended","id"}`. Every ask gets
   exactly one `support_ended`, also after Decline or no answer; the app then closes the question or the bar. An ask while
   the window is put away brings the window to the front first, as on the thin client.
@@ -45,8 +47,23 @@ LocalSend is on only between `/session/begin` and the sign-out, as on the thin c
 gets a ticket for transfer reports only (`localsend_api.windows_ticket`, one hour, renewed every 30 minutes) and hands it
 over with `/session/begin`. A report refused with `tc_old_ticket` or `ls_signed_out` is kept and sent with the same
 person's next ticket, never another person's. The node sends no Work session events with this ticket.
-`verified` and `full_name` are only ever set for thin clients; a Windows client's peer is listed without them, because any
-program of that PC's user can claim a name. The person's own full name is sent to thin clients only.
+The node sets `verified` and `full_name` only for thin clients; what a Windows client says of itself is never believed,
+because any program of that PC's user can claim a name. The person's own full name is sent to thin clients only.
+
+**The tick for Windows clients: the ERP vouches, never the other PC.**
+- The sender's Desk asks `localsend_api.peer_statement` (POST `address`: this node's private address, from
+  `/localsend/status`, field `address`): `{ok, statement, expires_in}`. `statement` is random and says nothing by itself; the
+  ERP keeps who asked, from which computer sign-in, for which address. Good for 10 minutes and only while that sign-in stands.
+- The Desk hands it to its node: `POST /localsend/statement` `{statement}`, every 5 minutes and at each sign-in; the node
+  forgets it at the sign-out. The node sends it as the extra field `statement` in its device information and offers, to
+  devices of the private network only.
+- The receiving node lists it as `statement` beside `address` (the address the private network itself reports, never one the
+  other side wrote) in peers and offers, and still says `verified: false`.
+- The receiving Desk asks `localsend_api.check_statement` (POST `statement`, `address`): `{ok, full_name}` only for a live
+  statement made for exactly that address; every other case is one and the same answer without a reason. Only then the
+  Desk shows the tick and the name. No answer, or an error: the question mark.
+- The node's transfer report carries `peer_statement`; the ERP checks it itself against the time of the transfer. A
+  `peer_verified` from a Windows client counts for nothing, as before.
 
 ## 3. App and Desk: `window.desktopClient`
 
@@ -54,7 +71,8 @@ Set by the app before any page script, in the top frame of the Desk's own origin
 
 - `version`: like `"v0.1"`
 - `helper()`: `{base:"http://127.0.0.1:N", token}` or `null` while the node is not connected
-- `notify(kind, count)`: `kind` is `approval`, `mail`, `chat` or `task`. The app owns the texts and shows one only while
+- `notify(kind, count)`: `kind` is `approval`, `mail`, `chat`, `task`, `file` (someone wants to send a file) or `signin`
+  (the sign-in ended while the window was put away). The app owns the texts and shows one only while
   the window is put away; it shows nothing for a `count` that did not grow
 - `unsaved(names)`: the apps with unsaved work (`[]` when none), for the question on Quit
 - `keepOffline(inbox, tasks)`: the last-read lists, already without pay and amounts, kept in the app's memory only; each
@@ -74,9 +92,9 @@ the app puts no mark in its User-Agent.
 `wcPage.state()` gives `{page, code, app, items, ...}`; `wcPage.on("state", fn)`; `wcPage.act(name)` with `name` one of
 `sign_in`, `bluetooth_settings`, `update_now`, `retry`, `close`, `allow`, `decline`, `end_support`, `keep_working`,
 `close_anyway`. Pages: `start`, `approval`, `signin-failed`, `no-bluetooth`, `offline`, `too-old`, `not-set-up`,
-`support-ask`, `support-bar`, `unsaved`. `support-ask` and
+`support-ask`, `support-bar`, `unsaved`, `paused`. `support-ask` and
 `support-bar` read `name` (the question also has an `id`, which the bridge adds to the answer by itself); `no-bluetooth` reads the codes `off` and `none`; `too-old` reads `working` and `failed`. The page
-`download` (the strip at the bottom) reads `saved` and `failed` and has the actions `open_file` and `show_file`. If the engine itself cannot start, the app shows Windows' own message box.
+`download` (the strip at the bottom) reads `saved`, `failed` and `blocked` and has the actions `open_file` and `show_file`. If the engine itself cannot start, the app shows Windows' own message box.
 
 ## 5. App and updater
 
@@ -93,6 +111,9 @@ the app puts no mark in its User-Agent.
 - `update-status.json` at the top: the running version, the last good check and the reason of the last failure.
 - `chromium_min` in `app/cef.lock.json`: a release with an older engine is refused. A trial build (`-Trial`) has its own
   channel `trial` and file names, and never mixes with the release.
+- `paused` (`true`) in the signed update list: the updater writes `paused.json` at the top and removes it when a newer list no
+  longer says so; the app reads it at start and at every check, and shows `paused` instead of the Desk while it is there.
+- `chat_site` (one of `sites`) and `call_server` in `config.json`: both or neither (section 7).
 - `too_old_after` (a date) in the signed update list stops an old version: the app shows `too-old`.
 - Autostart: `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, `wc.exe --autostart`, which starts minimised.
 
@@ -101,3 +122,19 @@ the app puts no mark in its User-Agent.
 No administrator rights. No key hook and no Keyboard Lock. No remote debugging in a release build. No secret, host name
 or person in a log. One exception, as on the thin client: the support record (who asked, when, the answer) is a separate
 file in the Windows user's own folder, `support-record.jsonl`, at most 1000 lines, written by the node. No text on a screen that is not in the agreed table.
+
+## 7. Calls in Chat (P140)
+
+- The node opens a call relay (TURN) on 127.0.0.1, TCP, user `wc`, password `call_password`. It relays UDP over the private
+  network to `call_server` only: address **and** port are checked, everything else is refused.
+- The app gives it to pages of `chat_site` only, in frames too, by putting `turn:127.0.0.1:<calls>?transport=tcp` first in the
+  ICE servers of `RTCPeerConnection` (constructor and `setConfiguration`), before any page script. The page's own servers
+  stay, so the office network and the relay on 443 still work.
+- Camera, microphone and screen sharing are allowed for `chat_site` only, without a question of ours; for screen sharing the
+  person picks what to share each time. Everything else stays refused. A call goes on while the window is put away.
+
+## 8. Approval that renews by itself
+
+An approval lasts 30 days (a setting of the approval service). While the person signed in by phone within that time, the ERP
+renews it: only for a Windows client that is approved now, only for the person that client belongs to, never one an
+administrator removed, never longer than one full period. Unused for 30 days: approve again.
