@@ -733,7 +733,9 @@ class Ctl:
     # ---------- P198: Switch off ----------
 
     def switch_off(self):
-        """The Desk's Switch off. Raises CtlError with one of tcpower.SWITCH_OFF_ERRORS (409)."""
+        """The Desk's Switch off. Raises CtlError with one of tcpower.SWITCH_OFF_ERRORS (409). An answer not ready within
+        tcpower.SWITCH_OFF_ANSWER_SECONDS (the host was slow) is "failed" and arms nothing: the Desk has given up by then."""
+        started = self.clock()
         with self.lock:
             signed_in = self.presence()['signed_in']
             sid = self.log_.current()[0]
@@ -749,6 +751,9 @@ class Ctl:
                 log(f'Switch off: the host answered {code}')
                 raise CtlError(code, 'the PC stays on now', 409)
         with self.lock:
+            if self.clock() - started >= tcpower.SWITCH_OFF_ANSWER_SECONDS:
+                log('Switch off: no answer in time (the host was slow); nothing armed, the PC stays on')
+                raise CtlError('failed', 'no answer in time', 409)
             answer = self.switch.ask(sid)
         log('Switch off asked for on the Desk: the PC powers off after the sign-out')
         return answer
@@ -837,6 +842,13 @@ class Ctl:
             return self.update_restart(args.get('signout'))
         if verb == 'switch-off':            # P198: the person's menu on the Desk (through the consent helper)
             return self.switch_off()
+        if verb == 'switch-off-cancel':     # P198: the consent helper got the yes too late for the Desk
+            with self.lock:
+                was = self.switch.pending()
+                self.switch.drop()
+            if was:
+                log('Switch off: the yes reached the Desk too late; dropped, the PC stays on')
+            return {'dropped': was}
         if verb == 'seat':
             return self.seat(args.get('idle'), args.get('seconds', 0))
         if verb == 'kiosk-start':

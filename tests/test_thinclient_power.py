@@ -489,6 +489,7 @@ class SwitchOffSystem:
     def __init__(self):
         self.personal, self.kiosk = User(1201), User(1000)
         self.calls, self.reason, self.desk_no, self.host = [], None, 0, 'ok'
+        self.host_delay, self.clock = 0, None
 
     def __getattr__(self, name):        # the personal session's actions are not used here
         return lambda *a, **k: self.calls.append((name,) + a) or True
@@ -504,6 +505,8 @@ class SwitchOffSystem:
 
     def ask_host(self, ask):
         self.calls.append(('host', ask))
+        if ask == 'ask' and self.host_delay:
+            self.clock.now += self.host_delay      # the host took this long to answer
         return self.host if ask == 'ask' else 'sent'
 
     def poweroff(self):
@@ -523,6 +526,7 @@ class SwitchOffProfileCtl(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         t = Path(self.tmp.name)
         self.clock, self.system = Clock(), SwitchOffSystem()
+        self.system.clock = self.clock
         notice = tcupdate.Notice(self.clock, str(t / 'update-ready.json'), str(t / 'update-notice.json'),
                                  test_seconds='')
         self.ctl = ctl_mod.Ctl(self.system, Window(), tcsession.Log(str(t / 'sessions'), self.clock), clock=self.clock,
@@ -586,6 +590,32 @@ class SwitchOffProfileCtl(unittest.TestCase):
         self.assertTrue(self.ctl.switch_off_tick())
         calls = [c for c in self.system.calls if c[0] in ('host', 'poweroff')]
         self.assertEqual(calls[-2:], [('host', 'go'), ('poweroff',)], 'the host is told before the desk shuts down')
+
+    def test_a_slow_host_is_no_yes_and_arms_nothing(self):
+        # The Desk's team, 25 December 2026: the Desk gives up at 20 s; a later yes must never switch the PC off at the
+        # person's next sign-out.
+        self.system.desk_no = 1
+        self.ctl.status(desk=True)
+        self.system.host_delay = tcpower.SWITCH_OFF_ANSWER_SECONDS
+        self.refused('failed')
+        self.call('end', {'reason': 'sign-out'})
+        self.clock.now += tcpower.SWITCH_OFF_SIGNOUT_SECONDS
+        self.ctl.switch_off_tick()
+        self.assertEqual(self.poweroffs(), 0)
+        self.assertNotIn(('host', 'go'), self.system.calls)
+        self.ctl.status(desk=True)
+        self.system.host_delay = tcpower.SWITCH_OFF_ANSWER_SECONDS - 1
+        self.assertEqual(self.call('switch-off'), {'switch_off': 'after-sign-out'}, 'in time: yes')
+
+    def test_switch_off_cancel_drops_an_armed_request(self):
+        self.ctl.status(desk=True)
+        self.call('switch-off')
+        self.assertEqual(self.call('switch-off-cancel'), {'dropped': True})
+        self.call('end', {'reason': 'sign-out'})
+        self.clock.now += tcpower.SWITCH_OFF_SIGNOUT_SECONDS
+        self.ctl.switch_off_tick()
+        self.assertEqual(self.poweroffs(), 0)
+        self.assertEqual(self.call('switch-off-cancel'), {'dropped': False})
 
     def test_a_local_update_refuses_before_the_host_is_asked(self):
         self.system.desk_no = 1
@@ -654,6 +684,31 @@ class SwitchOffConsentHost(unittest.TestCase):
         asked = []
         consent_mod.switch_off_answer(lambda verb, args: asked.append((verb, args)) or {})
         self.assertEqual(asked, [('switch-off', {})], 'nothing from the page is passed on')
+
+    def test_a_yes_that_comes_too_late_is_failed_and_dropped_again(self):
+        now = [0.0]
+        asked = []
+
+        def slow(verb, args):
+            asked.append(verb)
+            if verb == 'switch-off':
+                now[0] += consent_mod.SWITCH_OFF_ANSWER_SECONDS
+                return {'ok': True, 'switch_off': 'after-sign-out'}
+            return {'ok': True, 'dropped': True}
+        self.assertEqual(consent_mod.switch_off_answer(slow, clock=lambda: now[0]),
+                         {'type': 'switch-off', 'ok': False, 'error': 'failed'})
+        self.assertEqual(asked, ['switch-off', 'switch-off-cancel'])
+        asked.clear()
+
+        def quick(verb, args):
+            asked.append(verb)
+            now[0] += consent_mod.SWITCH_OFF_ANSWER_SECONDS - 1
+            return {'ok': True, 'switch_off': 'after-sign-out'}
+        self.assertEqual(consent_mod.switch_off_answer(quick, clock=lambda: now[0]), {'type': 'switch-off', 'ok': True})
+        self.assertEqual(asked, ['switch-off'])
+        self.assertEqual(consent_mod.SWITCH_OFF_ANSWER_SECONDS, tcpower.SWITCH_OFF_ANSWER_SECONDS)
+        self.assertLess(tcpower.HOST_ANSWER_SECONDS + 3, tcpower.SWITCH_OFF_ANSWER_SECONDS,
+                        "a desk's wait for its host ends before the limit")
 
     def test_tc_info_says_what_this_image_can_do(self):
         with tempfile.TemporaryDirectory() as tmp:

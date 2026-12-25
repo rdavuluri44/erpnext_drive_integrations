@@ -39,7 +39,8 @@ page only (its origin, as for the token); a page of any other origin never reach
   someone signed in). Refused with {"ok": false, "error": "other-desk-signed-in"}, "busy" (an update or an install is
   being written), and three the agreed list did not name: "not-signed-in" (nobody is signed in here), "kept-on" (this
   PC offers the build VM, which keeps it on for the admin) and "failed" (anything else: a service or the host did not
-  answer, another desk's state is not known yet).
+  answer, another desk's state is not known yet, or no answer within 15 s: the Desk gives up at 20 s, so a later yes
+  arms nothing).
 - "tc-info" also gives "can": ["lock", "switch-off", "keys-1225"], what this image's PC side can do (keys-1225: the
   new keys of 25 December 2026 are in this image). An older image sends no "can".
 The texts are the Desk's; the PC shows none."""
@@ -78,6 +79,7 @@ LOCK_SOCK = os.environ.get('THINCLIENT_LOCK_SOCK', '/run/thinclient/lock.sock') 
 UPDATE_VERBS = {'update-status': 'update', 'update-later': 'update-later', 'update-restart': 'update-restart'}
 CAN = ('lock', 'switch-off', 'keys-1225')     # P198: what this image's PC side can do, for the Desk's menu
 SWITCH_OFF_ERRORS = ('not-signed-in', 'other-desk-signed-in', 'busy', 'kept-on', 'failed')   # = tcpower's
+SWITCH_OFF_ANSWER_SECONDS = 15    # = tcpower's: a later yes is no yes (the Desk gives up at 20 s)
 
 
 def update_answer(msg, call=None):
@@ -195,9 +197,12 @@ def lock_answer(call=None):
     return {'type': 'lock', 'ok': False, 'error': 'not-signed-in'}
 
 
-def switch_off_answer(call=None):
-    """P198: Switch off in the person's menu, asked of thinclient-profile-ctl."""
+def switch_off_answer(call=None, clock=time.monotonic):
+    """P198: Switch off in the person's menu, asked of thinclient-profile-ctl. A yes that took SWITCH_OFF_ANSWER_SECONDS
+    or longer is dropped there again ("switch-off-cancel") and answered "failed": the Desk stops waiting at 20 s and
+    tells the person it did not work, so the PC must not switch off at their next sign-out."""
     call = call or (lambda verb, args: tcweb.Client(PROFILE_SOCK).call(verb, args)[0])
+    started = clock()
     try:
         answer = call('switch-off', {})
     except tcweb.CtlError as exc:
@@ -205,6 +210,12 @@ def switch_off_answer(call=None):
     except (OSError, ValueError):
         answer = None
     if not isinstance(answer, dict) or answer.get('switch_off') != 'after-sign-out':
+        return {'type': 'switch-off', 'ok': False, 'error': 'failed'}
+    if clock() - started >= SWITCH_OFF_ANSWER_SECONDS:
+        try:
+            call('switch-off-cancel', {})
+        except (tcweb.CtlError, OSError, ValueError):
+            pass        # nothing more to do here: profile-ctl's own limit and its 5-minute lapse remain
         return {'type': 'switch-off', 'ok': False, 'error': 'failed'}
     return {'type': 'switch-off', 'ok': True}
 
