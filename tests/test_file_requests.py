@@ -121,6 +121,8 @@ def setUpModule():
     threading.Thread(target=scanner.serve_forever, daemon=True).start()
     site = tempfile.mkdtemp(prefix='p397-')
     mock.patch.object(fake, 'get_site_path', lambda *parts: os.path.join(site, *parts)).start()
+    mock.patch.object(fake.db, 'get_singles_dict', lambda doctype, cast=False: {
+        k: str(v) for k, v in base.TABLES.get(doctype, {}).get(doctype, {}).items() if v is not None}).start()
     mock.patch.object(incoming, 'SCANNER_HOST', '127.0.0.1').start()
     mock.patch.object(incoming, 'SCANNER_PORT', scanner.server_address[1]).start()
 
@@ -541,6 +543,15 @@ class Arrives(Case):
         know()
         base.TABLES[rules.SETTINGS_DOCTYPE][rules.SETTINGS_DOCTYPE]['file_request_auto_per_day'] = 0
         self.assertEqual(arrive()[0]['reason'], 'automatic_off')
+
+    def test_a_site_that_had_the_page_before_the_update_starts_with_the_default(self):
+        stored = base.TABLES[rules.SETTINGS_DOCTYPE][rules.SETTINGS_DOCTYPE]
+        stored.pop('file_request_auto_per_day', None)
+        # What Frappe reads there: 0.
+        with mock.patch.object(fake.db, 'get_single_value', lambda doctype, key: stored.get(key, 0)):
+            self.assertEqual(service.settings()['file_request_auto_per_day'], 3)
+            stored['file_request_auto_per_day'] = 0
+            self.assertEqual(service.settings()['file_request_auto_per_day'], 0)
 
     def test_two_machines_do_not_go_on_answering_each_other(self):
         know()

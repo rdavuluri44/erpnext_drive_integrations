@@ -115,7 +115,7 @@ SETTINGS = (
     #   file_request_max_mb above the scanner's own limit (CI_SCANNER_CLAMAV_MAX_SCAN_MB) means files that cannot be
     #   scanned, so they are not kept: raise that one first.
     {'key': 'file_request_auto_per_day', 'label': 'Automatic file requests to one sender in a day (0 = only by click)',
-     'default': 3, 'low': 0, 'high': 20},
+     'default': 3, 'low': 0, 'high': 20, 'empty_is_default': True},
     {'key': 'file_request_max_mb', 'label': 'Largest file a sender may upload, in MB', 'default': 100, 'low': 1,
      'high': 500},
     {'key': 'file_request_days', 'label': 'Days a file request stays open', 'default': 7, 'low': 1, 'high': 30},
