@@ -142,16 +142,20 @@ def plain():
     wc.session_ends()
     check("and it ends in order", wc.ended() == 0 and "window: ends" in log()[at:] and "took too long" not in log()[at:], log()[at:])
     archive = program / "resources" / "app.asar"
-    data = bytearray(archive.read_bytes())
-    data[-20] ^= 1
-    archive.write_bytes(data)
-    bad = subprocess.Popen([program / "wc.exe"])
-    started.append(bad)
-    at = len(log())
-    time.sleep(8)
-    check("a changed archive does not run", "start:" not in log()[at:], (bad.poll(), log()[at:]))
-    if bad.poll() is None:
-        bad.kill()
+    whole = archive.read_bytes()
+    # The engine checks each file as it reads it: the program's first one, and one that it reads later.
+    for name, where in (("its first file", whole.index(b"// The Windows client: wc.exe [--autostart]")), ("its last file", len(whole) - 20)):
+        data = bytearray(whole)
+        data[where] ^= 1
+        archive.write_bytes(data)
+        at = len(log())
+        bad = subprocess.Popen([program / "wc.exe"])
+        started.append(bad)
+        ended = until(lambda: bad.poll() is not None, 15)
+        check(f"a changed archive, {name}: the program ends, and nothing is shown", ended and bad.poll() != 0 and "page:" not in log()[at:], (bad.poll(), log()[at:]))
+        check(f"a changed archive, {name}: nothing of a changed file runs", name != "its first file" or "start:" not in log()[at:], log()[at:])
+        if not ended:
+            bad.kill()
     shutil.rmtree(program)
     shutil.copytree(checks, program)
     shutil.copy(build / "node-standin.exe", program / "wc-node.exe")
