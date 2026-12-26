@@ -38,7 +38,7 @@ The person asks for help. A helper never asks a person to press Allow without ha
 ## Checks
 
 - **HR, when somebody joins, moves or leaves:** the staff record names who they report to. It decides who gets their requests.
-- **Admin, every three months:** look through the Help Request records for views nobody can explain, and many by one helper.
+- **Admin, every three months:** look through the Help Attempt records (one line for each time somebody helped) for views nobody can explain, and many by one helper.
 
 ## Record
 

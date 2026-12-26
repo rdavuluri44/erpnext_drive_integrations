@@ -484,6 +484,18 @@ func TestConsent(t *testing.T) {
 			r.erp.set(func(s *State) { s.SecretSHA256 = hashOf("x") })
 			r.Answer(viewID, true)
 		}, "refused: the question was over", "not_allowed", ""},
+		"another helper, seen while asking": {func(r *rig) { r.erp.set(func(s *State) { s.Helper = "Ravi" }) }, "not_allowed", "not_allowed", ""},
+		"another secret, seen while asking": {func(r *rig) { r.erp.set(func(s *State) { s.SecretSHA256 = hashOf("x") }) }, "not_allowed", "not_allowed", ""},
+		"another attempt, and the person declines the old one": {func(r *rig) {
+			r.erp.set(func(s *State) { s.SecretSHA256 = hashOf("x") })
+			r.Answer(viewID, false)
+		}, "declined", "declined", ""},
+		"no hash ends nothing": {func(r *rig) {
+			r.erp.set(func(s *State) { s.SecretSHA256 = "" })
+			time.Sleep(150 * time.Millisecond)
+			r.quiet()
+			r.End(viewID)
+		}, "ended_person", "ended_person", "ended:ended_person"},
 		"the ERP says no to Allow": {func(r *rig) {
 			r.erp.mu.Lock()
 			r.erp.refuse = true
@@ -548,6 +560,8 @@ func TestTheERPDuringAView(t *testing.T) {
 		"no right any more":   {func(e *fakeERP) { e.s = State{State: "ended", Reason: "not_allowed"} }, "not_allowed"},
 		"silent":              {func(e *fakeERP) { e.silent = true }, "lost"},
 		"time limit":          {func(e *fakeERP) { e.s = State{State: "ended", Reason: "time_limit"} }, "time_limit"},
+		"another helper":      {func(e *fakeERP) { e.s.Helper = "Ravi" }, "not_allowed"},
+		"another secret":      {func(e *fakeERP) { e.s.SecretSHA256 = hashOf("x") }, "not_allowed"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newRig(t, quick)
@@ -563,6 +577,18 @@ func TestTheERPDuringAView(t *testing.T) {
 			}
 		})
 	}
+	t.Run("no hash ends nothing", func(t *testing.T) {
+		r := newRig(t, quick)
+		r.open(16)
+		r.erp.set(func(s *State) { s.SecretSHA256 = "" })
+		time.Sleep(600 * time.Millisecond)
+		r.quiet()
+	})
+	t.Run("sixty minutes at most, whatever the ERP says", func(t *testing.T) {
+		if maxSession != time.Hour {
+			t.Fatal(maxSession)
+		}
+	})
 	t.Run("our own clock ends it too", func(t *testing.T) {
 		r := newRig(t, faster(func(w *timing) { w.askEvery = time.Hour }))
 		r.erp.grants = 1
@@ -1074,6 +1100,31 @@ func TestLimits(t *testing.T) {
 			t.Fatal("the sign of life is one tile, not", v.rects)
 		}
 	})
+}
+
+func TestThePageGoesAway(t *testing.T) {
+	r := newRig(t)
+	v, _ := r.open(16)
+	if _, _, c, _ := r.view(); c.all {
+		t.Fatal("covered before")
+	}
+	r.erp.mu.Lock() // the ERP is slow: the view is not cleared away yet
+	r.PageGone()
+	_, _, c, _ := r.view()
+	r.Cover(r.seq+1, false, nil) // a late word of the page that left
+	_, _, after, _ := r.view()
+	r.erp.mu.Unlock()
+	if !c.all || !after.all {
+		t.Fatal("not covered at once")
+	}
+	v.ends(t)
+	if m := r.next("support_ended"); m.Reason != "lost" {
+		t.Fatalf("%+v", m)
+	}
+	r.quiet()
+	if got := r.erp.said(); got != "allow, ended:lost" {
+		t.Fatal(got)
+	}
 }
 
 func TestSignOutAndQuitEndAView(t *testing.T) {

@@ -121,8 +121,11 @@ type helper struct {
 	b []byte
 }
 
-func (r *rig) dial(p, origin string) (*helper, int) {
+func (r *rig) dial(p, origin string, more ...string) (*helper, int) {
 	h := http.Header{}
+	for i := 0; i < len(more); i += 2 {
+		h.Set(more[i], more[i+1])
+	}
 	if origin != "" {
 		h.Set("Origin", origin)
 	}
@@ -295,13 +298,44 @@ func TestTheTicket(t *testing.T) {
 		}
 	})
 	t.Run("too many wait", func(t *testing.T) {
+		r := newRig(t, 2, nil)
+		want := func(from string, want int) {
+			t.Helper()
+			if _, code := r.dial(path+testView, r.site.URL, "X-Forwarded-For", from); code != want {
+				t.Fatal(from, code)
+			}
+		}
+		for i := range 4 { // eight places, two for one address
+			from := fmt.Sprintf("192.0.2.%d", i)
+			want(from, 101)
+			want("192.0.2.9, "+from, 101) // what a caller writes there itself is not the proxy's word
+			if i == 0 {
+				want(from, 503)
+			}
+		}
+		want("192.0.2.200", 503)
+	})
+	t.Run("a place is given back", func(t *testing.T) {
+		r := newRig(t, 1, func(w *timing) { w.ticket = 50 * time.Millisecond })
+		for range 5 {
+			if _, code := r.dial(path+testView, r.site.URL); code != 101 {
+				t.Fatal(code)
+			}
+			time.Sleep(200 * time.Millisecond)
+		}
+		r.l.mu.Lock()
+		defer r.l.mu.Unlock()
+		if len(r.l.from) != 0 {
+			t.Fatal(r.l.from)
+		}
+	})
+	t.Run("the ERP is not reachable", func(t *testing.T) {
 		r := newRig(t, 1, nil)
-		for range 4 {
-			r.dial(path+testView, r.site.URL)
-		}
-		if _, code := r.dial(path+testView, r.site.URL); code != 503 {
-			t.Fatal(code)
-		}
+		r.silent = true
+		r.comes(ticketLine).want(`{"ended":"lost"}`)
+		r = newRig(t, 1, nil)
+		r.pass = map[string]any{"ok": false, "code": "not_available"}
+		r.comes(ticketLine).want(`{"ended":"lost"}`)
 	})
 	t.Run("too many views", func(t *testing.T) {
 		r := newRig(t, 1, nil)

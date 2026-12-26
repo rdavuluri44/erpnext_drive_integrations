@@ -44,11 +44,11 @@ def ask(kind=None):
     if not user or not session:
         return _no('not_signed_in')
     frappe.db.get_value('User', user, 'name', for_update=True)       # one ask of a person at a time
-    for row in requests.rows({'person': user, 'state': ['in', [*requests.OPEN]]}):
-        if requests.locked(row['name'])['state'] in requests.OPEN:
+    for name in requests.current({'person': user, 'state': ['in', [*requests.OPEN]]}):
+        if requests.locked(name)['state'] in requests.OPEN:
             return _no('already')
     hour = requests.now() - requests.datetime.timedelta(hours=1)
-    if len(requests.rows({'person': user, 'asked_at': ['>', hour]})) >= ASKS_PER_HOUR:
+    if len(requests.current({'person': user, 'asked_at': ['>', hour]})) >= ASKS_PER_HOUR:
         return _no('too_many')
     record = sso.current_record()
     device = devices.of(session, user, record['way'] if 'way' in record.keys() else None)
@@ -144,8 +144,9 @@ def list():  # noqa: A001 - the contract's name
 @frappe.whitelist(methods=['POST'])
 def take(id=None):  # noqa: A002
     """The first helper gets it. The same helper may ask again after no answer or a lost connection; the person is asked anew."""
-    user = _user()
-    row = requests.locked(id) if user else None
+    from erpnext_drive_integrations.portal import sso
+    user, session = _user(), sso.computer_session()
+    row = requests.locked(id) if user and session else None      # without a session that can end, no view could end with it
     if not row or not people.may_help(user, row['person'], row['kind']):
         return _no('not_allowed')
     own, state = _is(row, 'helper', user), row['state']
@@ -153,11 +154,11 @@ def take(id=None):  # noqa: A002
         return _no('taken_by_other')
     again = own and (state == requests.TAKEN and row['reason'] == 'no_answer' or (
         state == requests.ENDED and row['reason'] == 'lost' and not requests.older(row['ended_at'], minutes=requests.AGAIN_MINUTES)
-        and not requests.rows({'person': row['person'], 'state': ['in', [*requests.OPEN]]}, limit=1)
+        and not requests.current({'person': row['person'], 'state': ['in', [*requests.OPEN]]})
         and _still_there(row)))
     if state != requests.WAITING and not again:
         return _no('not_allowed')
-    requests.take(row, user)
+    requests.take(row, user, session)
     return {'ok': True}
 
 
@@ -173,7 +174,7 @@ def drop(id=None):  # noqa: A002
     if not row:
         return _no('not_allowed')
     if row['state'] == requests.TAKEN:
-        requests.write(row, requests.back())
+        requests.write(row, requests.back('ended_helper'))
     elif row['state'] == requests.ALLOWED:
         requests.write(row, requests.ended('ended_helper'))
     return {'ok': True}

@@ -199,6 +199,16 @@ def proven(challenge, machine_key, name, signature):
     return doc.node_name
 
 
+def _remember(session, machine_key):
+    """P347: which of our Windows clients this session is on, for a request for help. Without it nobody can be helped there; the
+    sign-in itself goes on."""
+    try:
+        from erpnext_drive_integrations.support_help import devices
+        devices.keep(session, machine_key)
+    except Exception:  # noqa: BLE001
+        frappe.log_error(title='Help: the Windows client of a sign-in was not kept')
+
+
 def hold(email, info, claims, redirect_to):
     """The sign-in waits, without a session, for the proof that this is our Windows client: the page asks its node, and a
     browser without one gets the agreed text. A phone's browser has no node to ask: refused at once."""
@@ -248,6 +258,7 @@ def prove(challenge=None, machine_key=None, name=None, signature=None, **_):
     frappe.flags.cloud_reset_local_browser = kept['reset']
     sso.ensure_app_user(kept['email'], kept['info'], kept['claims'])    # again: switched off meanwhile, or not kept by the GET
     sso.complete_signin(kept['email'], kept['info'], kept['claims'], kept['redirect_to'], WINDOWS)
+    _remember(sso.digest(frappe.session.sid), machine_key)
 
 
 @frappe.whitelist(allow_guest=True, methods=['POST'])
@@ -281,6 +292,7 @@ def prove_session(challenge=None, machine_key=None, name=None, signature=None):
         return {'ok': False, 'code': 'wc_not_proven'}
     with sso.registry() as db:
         db.execute('UPDATE sessions SET way=? WHERE site=? AND hash=?', (WINDOWS, frappe.local.site, session))
+    _remember(session, machine_key)
     return {'ok': True}
 
 

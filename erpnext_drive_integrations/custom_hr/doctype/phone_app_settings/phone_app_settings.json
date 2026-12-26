@@ -834,7 +834,7 @@
    "fieldtype": "Int",
    "default": "60",
    "permlevel": 1,
-   "description": "Default 60; allowed 5 to 480. Then the view ends and the person may ask again. The owner."
+   "description": "Default 60; allowed 5 to 60. Then the view ends and the person may ask again. The owner."
   },
   {
    "fieldname": "support_help_answer_seconds",

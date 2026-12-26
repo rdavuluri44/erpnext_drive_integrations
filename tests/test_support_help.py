@@ -3,12 +3,14 @@
 The real `support_help`, `client_renewal`, `once` and `app_settings` on a fake site: its tables are in memory, and the question
 of which rows two people see is asked to a real SQL database (SQLite). Written with AI assistance (Claude).
 """
+import copy
 import datetime
 import hashlib
 import importlib
 import re
 import sqlite3
 import sys
+import threading
 import types
 import unittest
 from pathlib import Path
@@ -52,7 +54,7 @@ class Site(unittest.TestCase):
     def setUp(self):
         self.at = datetime.datetime(2026, 12, 26, 9, 0)
         self.clock = 1_800_000_000.0
-        self.cache, self.errors, self.live, self.administrators, self.paused = {}, [], {(SESSION, ASKER)}, {ADMIN, ADMIN2}, set()
+        self.cache, self.errors, self.live, self.administrators, self.paused = {}, [], {(self.session(user), user) for user in (ASKER, LEAD, HEAD, ADMIN, ADMIN2)}, {ADMIN, ADMIN2}, set()
         self.settings, self.header = {}, RELAY_KEY
         self.way = 'windows-client'
         self.db = {
@@ -75,7 +77,7 @@ class Site(unittest.TestCase):
         f.get_roles = lambda user: [row['role'] for row in self.db.get('Has Role', ()) if row['parent'] == user]
         f.get_all = self.get_all
         f.get_doc = self.get_doc
-        f.db = types.SimpleNamespace(get_value=self.get_value, set_value=self.set_value, commit=lambda: None, rollback=lambda: None,
+        f.db = types.SimpleNamespace(get_value=self.get_value, get_values=self.get_values, set_value=self.set_value, commit=lambda: None, rollback=lambda: None,
                                      exists=lambda doctype, filters: False)
         f.cache = types.SimpleNamespace(
             make_key=lambda key: key, set_value=lambda key, value, expires_in_sec=None: self.cache.__setitem__(key, value),
@@ -105,7 +107,7 @@ class Site(unittest.TestCase):
         presence = types.ModuleType('presence')
         presence.INCIDENT = 'Presence Incident'
         sso = types.ModuleType('sso')
-        sso.computer_session = lambda: SESSION
+        sso.computer_session = lambda: self.session(f.session.user) if (self.session(f.session.user), f.session.user) in self.live else None
         sso.current_record = lambda: {'way': self.way}
         sso.computer_session_live = lambda session, user: (session, user) in self.live
         for package, name, fake in (('custom_hr', 'presence', presence), ('portal', 'sso', sso)):
@@ -120,7 +122,15 @@ class Site(unittest.TestCase):
             clock.start()
             self.addCleanup(clock.stop)
 
+    @staticmethod
+    def session(user):
+        return SESSION if user == ASKER else 'session-' + user
+
     # ---- the fake site ----
+    def get_values(self, doctype, filters, field, for_update=False, pluck=False):
+        self.assertTrue(for_update and pluck)
+        return [row[field] for row in self.db.get(doctype, ()) if matches(row, filters)]
+
     def get_all(self, doctype, filters=None, fields=None, pluck=None, order_by=None, limit=None, limit_page_length=None, **_):
         rows = [Row(row) for row in self.db.get(doctype, ()) if matches(row, filters)]
         if order_by:
@@ -163,6 +173,10 @@ class Site(unittest.TestCase):
 
     def row(self, id_):
         return next(row for row in self.db['Help Request'] if row['name'] == id_)
+
+    def lines(self, id_):
+        return [(row['helper'], row.get('reason'), bool(row.get('allowed_at')), row.get('ended_at')) for row in self.db['Help Attempt']
+                if row['request'] == id_]
 
     def sign(self, what, *rest, name=WC, key=KEY, site=SITE):
         kind = 'wc' if name.startswith('wc-') else 'tc'
@@ -270,6 +284,113 @@ class Requests(Site):
             body = (ROOT / APP / 'support_help/api.py').read_text(encoding='utf-8').partition(f'def {name}(')[2].partition('\n@')[0]
             self.assertTrue('locked(' in body or '_own(' in body, name)
 
+    def at_once(self, calls):
+        """The calls in threads of their own, as MariaDB runs them: an ordinary read sees the tables as they were when the call
+        began, a locking one waits for the other call's row and sees it as it is. All have begun before the first goes on."""
+        begun, local, lock, out = threading.Barrier(len(calls)), threading.local(), threading.Lock(), []
+        value, rows, values = self.get_value, self.get_all, self.get_values
+
+        def locking():
+            if not getattr(local, 'holds', False):
+                lock.acquire()
+                local.holds = True
+
+        def snapshot(read, doctype, *args, **more):
+            if doctype != 'Help Request':
+                return read(doctype, *args, **more)
+            kept = copy.copy(self)
+            kept.db = local.db
+            return read.__func__(kept, doctype, *args, **more)
+
+        def get_value(*args, for_update=False, **more):
+            if for_update:
+                locking()
+                return value(*args, **more)
+            return snapshot(value, *args, **more)
+
+        def get_values(*args, **more):
+            locking()
+            return values(*args, **more)
+
+        def run(user, call, args):
+            local.user, local.db = user, copy.deepcopy(self.db)
+            begun.wait(5)
+            try:
+                out.append(call(*args))
+            finally:
+                if getattr(local, 'holds', False):
+                    lock.release()
+        session = type('Session', (), {'user': property(lambda _: local.user)})()
+        with mock.patch.object(self.frappe, 'session', session), mock.patch.object(self.frappe, 'get_all', lambda *a, **k: snapshot(rows, *a, **k)), \
+                mock.patch.multiple(self.frappe.db, get_value=get_value, get_values=get_values):
+            threads = [threading.Thread(target=run, args=each) for each in calls]
+            [each.start() for each in threads]
+            [each.join(10) for each in threads]
+        self.assertEqual(len(out), len(calls))
+        return sorted(answer.get('code', 'ok') for answer in out)
+
+    def test_two_takes_at_once_make_one_helper(self):
+        for _ in range(20):
+            self.db.pop('Help Request', None), self.db.pop('Help Attempt', None)
+            id_ = self.ask()
+            self.assertEqual(self.at_once([(LEAD, self.api.take, (id_,)), (HEAD, self.api.take, (id_,))]), ['ok', 'taken_by_other'])
+            self.assertEqual((len(self.db['Help Attempt']), self.db['Help Attempt'][0]['helper']), (1, self.row(id_)['helper']))
+            self.later(hours=2)
+
+    def test_two_asks_at_once_make_one_request(self):
+        for _ in range(20):
+            self.db.pop('Help Request', None)
+            self.assertEqual(self.at_once([(ASKER, self.api.ask, ('work',)), (ASKER, self.api.ask, ('computer',))]), ['already', 'ok'])
+            self.assertEqual(len(self.db['Help Request']), 1)
+
+    def test_every_attempt_keeps_its_line(self):
+        id_ = self.allowed()
+        start = self.at
+        for _ in range(40):
+            self.later(seconds=60)
+            self.view(id_)
+        seen = self.at
+        self.later(minutes=5)
+        self.assertEqual(self.as_(LEAD, self.api.take, id_), {'ok': True}, 'asked again after it was lost')
+        lost = seen + datetime.timedelta(seconds=75)
+        self.assertEqual(self.lines(id_), [(LEAD, 'lost', True, lost), (LEAD, None, False, None)])
+        self.assertEqual(self.db['Help Attempt'][0]['allowed_at'], start, 'a view of 40 minutes stays in the record')
+        self.as_(LEAD, self.api.drop, id_)
+        self.as_(HEAD, self.api.take, id_)
+        self.answer(id_, 'no_answer')
+        over = self.at
+        self.later(minutes=1)
+        self.as_(HEAD, self.api.take, id_)
+        self.answer(id_, 'decline')
+        self.assertEqual(self.lines(id_), [(LEAD, 'lost', True, lost), (LEAD, 'ended_helper', False, over), (HEAD, 'no_answer', False, over),
+                                           (HEAD, 'declined', False, self.at)])
+        self.assertEqual(len({row['name'] for row in self.db['Help Attempt']}), 4)
+
+    def test_a_question_nobody_saw_through_has_its_time(self):
+        id_ = self.ask()
+        self.as_(LEAD, self.api.take, id_)
+        at = self.at
+        self.later(minutes=30)
+        self.requests.sweep()
+        self.assertEqual(self.lines(id_), [(LEAD, 'no_answer', False, at + datetime.timedelta(seconds=90))])
+        self.assertEqual(self.row(id_)['state'], 'waiting')
+
+    def test_the_view_ends_with_the_helpers_sign_in(self):
+        id_ = self.allowed()
+        self.live.discard((self.session(LEAD), LEAD))
+        self.assertFalse(self.view(id_)['allowed'])
+        self.assertEqual((self.row(id_)['reason'], self.lines(id_)[0][1]), ('not_allowed', 'not_allowed'))
+        id_ = self.ask()
+        self.assertEqual(self.as_(LEAD, self.api.take, id_)['code'], 'not_allowed', 'no sign-in on a computer')
+        self.as_(HEAD, self.api.take, id_)
+        self.live.discard((self.session(HEAD), HEAD))
+        self.requests.sweep()
+        self.assertEqual(self.row(id_)['state'], 'waiting')
+
+    def test_sixty_minutes_at_most(self):
+        setting = self.app_settings.BY_KEY['support_help_minutes']
+        self.assertEqual((setting.low, setting.default, setting.high), (5, 60, 60))
+
     def test_only_who_may_help_takes(self):
         id_ = self.ask()
         for user in (ASKER, ADMIN, 'Guest', 'nobody@example.com'):
@@ -335,12 +456,14 @@ class Requests(Site):
         self.paused.clear()
         self.later(minutes=1)
         id_ = self.allowed()
-        self.live.clear()
+        self.live.discard((SESSION, ASKER))
         self.assertFalse(self.relay_api.still(id_, 1)['allowed'])
         self.assertEqual(self.row(id_)['reason'], 'signed_out')
 
     def test_the_sweep_writes_and_the_purge_deletes_only_old_ones(self):
         id_ = self.ask()
+        self.as_(LEAD, self.api.take, id_)
+        self.as_(LEAD, self.api.drop, id_)
         self.later(hours=13)
         self.requests.sweep()
         self.assertEqual(self.row(id_)['reason'], 'no_answer')
@@ -351,7 +474,7 @@ class Requests(Site):
         self.assertEqual(gone, [])
         self.later(days=100)
         self.requests.purge()
-        self.assertEqual((gone, self.frappe.local.flags.support_help_purge), ([(id_, True)], False))
+        self.assertEqual((gone, self.frappe.local.flags.support_help_purge), ([(f'{id_}-1', True), (id_, True)], False))
 
     def test_a_long_wait_is_said_and_may_go_on(self):
         id_ = self.ask()
@@ -507,7 +630,8 @@ class Pages(Site):
         for name, module, more in (
                 ('Item', 'Stock', {}), ('Task', 'Projects', {}), ('Salary Slip', 'Payroll', {'fields': [Row(fieldname='employee')]}),
                 ('Employee', 'HR', {}), ('Item Price List', 'Stock', {}), ('Stock Settings', 'Stock', {'issingle': 1}),
-                ('Communication', 'Core', {}), ('Lead', 'CRM', {'default_view': 'Kanban'}),
+                ('Communication', 'Core', {}), ('Bank Line', 'Accounts', {'istable': 1, 'fields': [Row(fieldname='number', mask=1, permlevel=0)]}),
+                ('Bank Letter', 'Accounts', {'fields': [Row(fieldname='lines', fieldtype='Table', options='Bank Line')]}), ('Lead', 'CRM', {'default_view': 'Kanban'}),
                 ('Bank Account', 'Accounts', {'fields': [Row(fieldname='number', mask=1, permlevel=0)]})):
             self.meta[name] = types.SimpleNamespace(**dict(dict(
                 name=name, module=module, istable=0, is_virtual=0, issingle=0, default_view=None, fields=[], levels={}), **more))
@@ -515,13 +639,14 @@ class Pages(Site):
             meta.has_field = lambda field, meta=meta: any(each['fieldname'] == field for each in meta.fields)
             meta.get_permlevel_access = lambda kind, user=None, meta=meta: meta.levels.get((kind, user), [0] if kind == 'read' else [])
         self.db.update({
-            'DocType': [Row(name=name, istable=0) for name in self.meta], 'DocType Layout': [],
+            'DocType': [Row(name=name, istable=self.meta[name].istable) for name in self.meta], 'DocType Layout': [],
             'Module Def': [Row(name=name) for name in ('Stock', 'HR', 'Projects', 'Payroll', 'Core')],
             'Workspace': [Row(name='Stock', title='Stock', public=1, module='Stock'),
                           Row(name='Selling', title='Selling', public=1, module='Selling', number_cards=[1]),
                           Row(name=f'Mine-{ASKER}', title='Mine', public=0, for_user=ASKER, module='Stock')],
-            'Report': [Row(name='Stock Balance', ref_doctype='Item', module='Stock', disabled=0, report_type='Script Report'),
-                       Row(name='Salary Register', ref_doctype='Salary Slip', module='Payroll', disabled=0, report_type='Script Report'),
+            'Report': [Row(name='Stock Ledger', ref_doctype='Item', module='Stock', disabled=0, report_type='Script Report'),
+                       Row(name='Stock Balance', ref_doctype='Item', module='Stock', disabled=0, report_type='Query Report'),
+                       Row(name='Salary Register', ref_doctype='Salary Slip', module='Payroll', disabled=0, report_type='Query Report'),
                        Row(name='My Balance', ref_doctype='Item', module='Stock', disabled=0, report_type='Custom Report',
                            reference_report='Stock Balance')],
             'Item': [Row(name='I-1'), Row(name='A/B')], 'Task': [Row(name='T-1', owner=LEAD)], 'Employee': self.db['Employee'],
@@ -566,8 +691,8 @@ class Pages(Site):
 
     def test_plain_pages_of_the_helper(self):
         for route in ('/desk/item', '/desk/item/view/list', '/desk/item/I-1', '/desk/item/A/B', '/desk/item/A%2FB', '/desk/stock/item',
-                      '/desk/stock/item/I-1', '/desk/item/new-item-abc', '/desk/stock-settings', '/desk/stock', '/desk/item?status=x',
-                      '/desk/query-report/Stock Balance', '/desk/query-report/Stock%20Balance', '/desk/stock/query-report/My%20Balance'):
+                      '/desk/stock/item/I-1', '/desk/stock-settings', '/desk/stock', '/desk/item?status=x',
+                      '/desk/query-report/Stock Balance', '/desk/query-report/Stock%20Balance', '/desk/stock/query-report/Stock%20Balance'):
             self.assertTrue(self.shows(route), route)
         self.assertEqual(self.errors, [])
 
@@ -600,9 +725,10 @@ class Pages(Site):
         for route in ('/desk/item', '/desk/item/A/B', '/desk/query-report/Stock Balance', '/desk/item/new-item-abc'):
             self.assertFalse(self.shows(route), route)
 
-    def test_a_new_record_needs_the_right_to_make_one(self):
-        self.rights.discard((LEAD, 'Item', 'create'))
-        self.assertFalse(self.shows('/desk/item/new-item-abc'))
+    def test_a_record_not_saved_yet_is_covered(self):
+        """Duplicate and "Create" open the same address already filled, from a record the helper may not be able to open."""
+        for route in ('/desk/item/new-item-abc', '/desk/item/new', '/desk/item/new-item-1', '/desk/stock/item/new-item-abc'):
+            self.assertFalse(self.shows(route), route)
 
     def test_pay(self):
         for route in ('/desk/salary-slip', '/desk/salary-slip/Sal Slip/1', '/desk/query-report/Salary Register', '/desk/payroll/salary-slip/Sal%20Slip/1',
@@ -640,11 +766,14 @@ class Pages(Site):
         self.where = {}
         self.db['Has Role'].append(Row(name='r', parent='Stock Balance', parenttype='Report', role='Stock Manager'))
         self.assertFalse(self.shows('/desk/query-report/Stock Balance'))
-        self.assertFalse(self.shows('/desk/query-report/My Balance'), 'the report behind it counts too')
         self.db['Has Role'].append(Row(name='l', parent=LEAD, parenttype='User', role='Stock Manager'))
-        self.assertTrue(self.shows('/desk/query-report/My Balance'))
-        self.db['Report'][0]['disabled'] = 1
-        self.assertFalse(self.shows('/desk/query-report/My Balance'))
+        self.assertTrue(self.shows('/desk/query-report/Stock Balance'))
+        self.db['Report'][1]['disabled'] = 1
+        self.assertFalse(self.shows('/desk/query-report/Stock Balance'))
+
+    def test_reports_that_may_choose_their_rows_by_who_asks_are_covered(self):
+        for name in ('Stock Ledger', 'My Balance'):
+            self.assertFalse(self.shows('/desk/query-report/' + name), name)
 
     def test_fields_of_a_higher_level_and_masks(self):
         self.meta['Item'].levels = {('read', ASKER): [0, 1], ('read', LEAD): [0]}
@@ -653,6 +782,9 @@ class Pages(Site):
         self.assertTrue(self.shows('/desk/bank-account'))
         self.meta['Bank Account'].levels = {('mask', ASKER): [0]}
         self.assertFalse(self.shows('/desk/bank-account'), 'shown in full to the person, masked for the helper')
+        self.assertTrue(self.shows('/desk/bank-letter'))
+        self.meta['Bank Letter'].levels = {('mask', ASKER): [0]}
+        self.assertFalse(self.shows('/desk/bank-letter'), 'a masked field in its table')
 
     def test_two_readings_of_one_address(self):
         self.db['DocType'].append(Row(name='item', istable=0))

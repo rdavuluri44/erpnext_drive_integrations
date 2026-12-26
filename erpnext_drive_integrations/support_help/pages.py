@@ -3,16 +3,16 @@ only if they could open that page with their own sign-in; not sure = covered" (o
 
 Shown are, by the helper's own rights in Frappe:
 * a record: they may read that very record (roles, user permissions, shares and the app's own hooks, as Frappe decides);
-* a new record not saved yet: they may make one of its kind;
 * a list, report view or tree: every row the person's own rights show is one the helper's rights show too, whatever the filter
   (`_rows`): two people may open the same list and see different rows;
-* a report: they may run it, their rights leave no row of its record type out, and they have no user permissions of their own
-  (a report's code need not apply them);
+* a report that is one fixed query: they may run it, their rights leave no row of its record type out, and they have no user
+  permissions of their own (a query does not apply them);
 * a workspace that holds links only: a number or a chart on it is counted with the person's rights.
 For all of them the helper reads every permission level the person reads, no field is masked for them alone, and records of pay
 need the right to all pay. A manager therefore sees a payslip only when it is their own.
 
-Everything else is covered: mail, chat, Drive, the web windows, the editor, custom pages (they show what the person may see, and
+Everything else is covered: a record not saved yet (Duplicate and "Create" open it already filled from another record), reports made
+by a script and custom reports (they may choose their rows by who asks), mail, chat, Drive, the web windows, the editor, custom pages (they show what the person may see, and
 no rule tells what that is), prints, dashboards, calendars, kanban boards, and every address that is not written exactly as the
 Desk writes it. The parts of an address are read as Frappe's own router reads them (`frappe/public/js/frappe/router.js`, v16):
 where two readings are possible, both must be allowed. Written with AI assistance (Claude).
@@ -31,7 +31,6 @@ PRIVATE = frozenset({
     'File Link', 'Help Request', 'Note', 'Notification Log', 'OAuth Authorization Code', 'OAuth Bearer Token', 'OAuth Client',
     'Prepared Report', 'Social Login Key', 'Token Cache', 'ToDo', 'User Social Login', 'Version', 'View Log'})
 HASH = re.compile(r'[\w.-]{0,140}')
-NEW = re.compile(r'new(-.+)?')
 
 
 def slug(name):
@@ -93,12 +92,14 @@ def _shell(part):
 # ---------- one person's rights ----------
 
 def _levels(meta, helper, person):
-    """The helper reads every permission level the person reads, and no field is hidden behind a mask for the helper alone."""
+    """The helper reads every permission level the person reads, and no field, those of its tables included, is hidden
+    behind a mask for the helper alone. A table's levels are its record's."""
     def of(kind, user):
         return set(meta.get_permlevel_access(kind, user=user))
     if not of('read', person) <= of('read', helper):
         return False
-    masked = {int(field.get('permlevel') or 0) for field in meta.fields if field.get('mask')}
+    tables = [frappe.get_meta(field.get('options')) for field in meta.fields if field.get('fieldtype') in ('Table', 'Table MultiSelect')]
+    masked = {int(field.get('permlevel') or 0) for each in (meta, *tables) for field in each.fields if field.get('mask')}
     return not (masked and (of('mask', person) & masked) - of('mask', helper))
 
 
@@ -131,10 +132,7 @@ def _record(doctype, name, helper, person):
     if meta.issingle:
         return name == doctype and not _pay(meta.module, doctype) and bool(frappe.has_permission(doctype, 'read', user=helper))
     found = frappe.db.get_value(doctype, name, 'name')
-    if found is None:       # not saved yet: what is typed there is the person's, on a form the helper could open empty
-        return bool(NEW.fullmatch(name)) and _type(doctype, helper, person) is not None \
-            and bool(frappe.has_permission(doctype, 'create', user=helper))
-    if str(found) != name:  # the database finds a name in any case; only the very name is this record
+    if found is None or str(found) != name:  # not saved yet: it may be filled from a record the helper cannot open. And the database finds a name in any case; only the very name is this record
         return False
     if not frappe.has_permission(doctype, 'read', doc=name, user=helper):
         return False
@@ -181,26 +179,15 @@ def _list(doctype, rest, helper, person):
 
 def _report(name, helper, person):
     from erpnext_drive_integrations.custom_hr import pay_privacy
-    names = [name]
-    row = frappe.db.get_value('Report', name, ['name', 'ref_doctype', 'module', 'disabled', 'report_type', 'reference_report'], as_dict=True)
-    if row and row['report_type'] == 'Custom Report':
-        names.append(row['reference_report'])
-        base = frappe.db.get_value('Report', row['reference_report'], ['name', 'ref_doctype', 'module', 'disabled', 'report_type'],
-                                   as_dict=True)
-        if row['name'] != name or not base or base['report_type'] == 'Custom Report':
-            return False
-        if row['disabled']:
-            return False
-        name, row = row['reference_report'], base
-    if not row or row['name'] != name or row['disabled'] or not row['ref_doctype']:
+    row = frappe.db.get_value('Report', name, ['name', 'ref_doctype', 'module', 'disabled', 'report_type'], as_dict=True)
+    # A script chooses its rows as it likes, by who asks too (`frappe.session.user`), and a custom report stands on another one.
+    if not row or row['name'] != name or row['disabled'] or not row['ref_doctype'] or row['report_type'] != 'Query Report':
         return False
-    roles = set(frappe.get_roles(helper))
-    for each in names:
-        allowed = frappe.get_all('Has Role', filters={'parent': each, 'parenttype': 'Report'}, pluck='role')
-        for custom in frappe.get_all('Custom Role', filters={'report': each}, pluck='name'):
-            allowed = frappe.get_all('Has Role', filters={'parent': custom, 'parenttype': 'Custom Role'}, pluck='role') or allowed
-        if allowed and not roles & set(allowed):
-            return False
+    allowed = frappe.get_all('Has Role', filters={'parent': name, 'parenttype': 'Report'}, pluck='role')
+    for custom in frappe.get_all('Custom Role', filters={'report': name}, pluck='name'):
+        allowed = frappe.get_all('Has Role', filters={'parent': custom, 'parenttype': 'Custom Role'}, pluck='role') or allowed
+    if allowed and not set(frappe.get_roles(helper)) & set(allowed):
+        return False
     doctype = row['ref_doctype']
     if _pay(row['module'], doctype) and not pay_privacy.sees_all(helper):
         return False

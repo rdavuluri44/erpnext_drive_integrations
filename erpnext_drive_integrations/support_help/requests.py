@@ -7,6 +7,7 @@ written by the next call that may write, at the latest by the job every 5 minute
 
 The one-time secret for the relay is made when a helper takes the request; the row keeps its SHA-256 only, for the device. The
 secret itself waits in the cache and leaves it once (`relay_api.redeem`). No picture, page or route is ever kept.
+The request's row says how it is now; every time somebody took it has a line of its own, `Help Attempt`, that nothing overwrites.
 Written with AI assistance (Claude).
 """
 import datetime
@@ -17,13 +18,13 @@ import frappe
 
 from erpnext_drive_integrations.support_help import people
 
-DOCTYPE = 'Help Request'
+DOCTYPE, ATTEMPT = 'Help Request', 'Help Attempt'
 WAITING, TAKEN, ALLOWED, ENDED = 'waiting', 'taken', 'allowed', 'ended'
 OPEN = (WAITING, TAKEN, ALLOWED)
 REASONS = ('cancelled', 'declined', 'no_answer', 'ended_person', 'ended_helper', 'lost', 'time_limit', 'not_allowed', 'cover_failed',
            'signed_out')
-FIELDS = ['name', 'kind', 'person', 'state', 'reason', 'helper', 'device', 'machine_key', 'session', 'asked_at', 'waiting_since',
-          'taken_at', 'attempt', 'allowed_at', 'until', 'ended_at', 'device_seen', 'secret_sha256', 'redeemed']
+FIELDS = ['name', 'kind', 'person', 'state', 'reason', 'helper', 'helper_session', 'device', 'machine_key', 'session', 'asked_at',
+          'waiting_since', 'taken_at', 'attempt', 'allowed_at', 'until', 'ended_at', 'device_seen', 'secret_sha256', 'redeemed']
 SECRETS = 'support-help:secret:'
 SECRET_SECONDS = 900          # longer than any question may stay open
 SILENT_SECONDS = 75           # a device in a view asks every 20 seconds and gives up by itself after 50
@@ -51,12 +52,18 @@ def older(value, **span):
     return at is None or now() - at > datetime.timedelta(**span)
 
 
-def ended(reason):
-    return {'state': ENDED, 'reason': reason, 'ended_at': now(), 'secret_sha256': None}
+def ended(reason, at=None):
+    return {'state': ENDED, 'reason': reason, 'ended_at': at or now(), 'secret_sha256': None}
 
 
-def back():
-    return {'state': WAITING, 'reason': None, 'helper': None, 'secret_sha256': None, 'waiting_since': now()}
+def back(why, at=None):
+    """To the others again. why, at: for the line of the attempt that is over."""
+    return {'state': WAITING, 'reason': None, 'helper': None, 'helper_session': None, 'secret_sha256': None, 'waiting_since': now(),
+            'why': why, 'at': at or now()}
+
+
+def _plus(value, **span):
+    return _time(value) + datetime.timedelta(**span)
 
 
 def _changes(row):
@@ -68,18 +75,22 @@ def _changes(row):
         return ended('signed_out')
     if row['state'] == WAITING:
         return ended('no_answer') if older(row['waiting_since'], hours=WAIT_HOURS) else {}
-    helps = people.may_help(row['helper'], row['person'], row['kind'])
+    helps = people.may_help(row['helper'], row['person'], row['kind']) and sso.computer_session_live(row['helper_session'], row['helper'])
     if row['state'] == TAKEN:
-        if not helps or older(row['taken_at'], minutes=AGAIN_MINUTES):
-            return back()
-        if row['reason'] != 'no_answer' and older(row['taken_at'], seconds=setting('support_help_answer_seconds') + GRACE_SECONDS):
-            return {'reason': 'no_answer', 'secret_sha256': None}
+        if not helps:
+            return back('not_allowed')
+        wait = setting('support_help_answer_seconds') + GRACE_SECONDS
+        if older(row['taken_at'], minutes=AGAIN_MINUTES):
+            return back('no_answer', _plus(row['taken_at'], seconds=wait))
+        if row['reason'] != 'no_answer' and older(row['taken_at'], seconds=wait):
+            return {'reason': 'no_answer', 'secret_sha256': None, 'at': _plus(row['taken_at'], seconds=wait)}
         return {}
     if not helps:
         return ended('not_allowed')
     if _time(row['until']) is None or now() >= _time(row['until']):
-        return ended('time_limit')
-    return ended('lost') if older(row['device_seen'], seconds=SILENT_SECONDS) else {}
+        return ended('time_limit', _time(row['until']))
+    # The device ends the view by itself before this moment, whenever somebody looks here.
+    return ended('lost', _plus(row['device_seen'] or row['allowed_at'], seconds=SILENT_SECONDS)) if older(row['device_seen'], seconds=SILENT_SECONDS) else {}
 
 
 def now_of(row):
@@ -87,7 +98,22 @@ def now_of(row):
     return dict(row, **_changes(row)) if row else None
 
 
+def _line(row, values, why, at):
+    """The attempt's own line (Help Attempt): when the person allowed it, when it was over and why. What it says once stays."""
+    name = f"{row['name']}-{int(row['attempt'] or 0)}"
+    over = values.get('state') in (WAITING, ENDED) or values.get('reason') == 'no_answer'
+    if not row['attempt'] or not (over or values.get('state') == ALLOWED):
+        return
+    line = frappe.db.get_value(ATTEMPT, name, ['allowed_at', 'ended_at'], as_dict=True, for_update=True)
+    if not line or line['ended_at']:
+        return
+    frappe.db.set_value(ATTEMPT, name, {'ended_at': at or values.get('ended_at') or now(), 'reason': why or values.get('reason')} if over
+                        else {'allowed_at': values['allowed_at']}, update_modified=False)
+
+
 def write(row, values):
+    values = dict(values)
+    _line(row, values, values.pop('why', None), values.pop('at', None))
     frappe.db.set_value(DOCTYPE, row['name'], values, update_modified=False)
     if values.get('state') in (WAITING, ENDED):
         frappe.cache.delete_value(SECRETS + row['name'])
@@ -114,6 +140,12 @@ def rows(filters, order_by='asked_at desc', limit=0):
     return [dict(row) for row in frappe.get_all(DOCTYPE, filters=filters, fields=FIELDS, order_by=order_by, limit_page_length=limit)]
 
 
+def current(filters):
+    """The names of the requests as they are now, locked: an ordinary read shows the database as it was when this call first
+    read anything, so what another call wrote a moment ago would be missing."""
+    return frappe.db.get_values(DOCTYPE, filters, 'name', for_update=True, pluck=True)
+
+
 def create(kind, person, session, device):
     name = secrets.token_hex(16)
     at = now()
@@ -123,12 +155,16 @@ def create(kind, person, session, device):
     return name
 
 
-def take(row, helper):
-    """Taken by this helper, or asked once more by the same one: a new secret, and the person is asked anew."""
+def take(row, helper, session):
+    """Taken by this helper, or asked once more by the same one: a new secret, and the person is asked anew. session: the
+    helper's sign-in; with it ends the view."""
     secret = secrets.token_hex(32)
-    write(row, {'state': TAKEN, 'reason': None, 'helper': helper, 'taken_at': now(), 'attempt': int(row['attempt'] or 0) + 1,
+    at, attempt = now(), int(row['attempt'] or 0) + 1
+    write(row, {'state': TAKEN, 'reason': None, 'helper': helper, 'helper_session': session, 'taken_at': at, 'attempt': attempt,
                 'allowed_at': None, 'until': None, 'ended_at': None, 'device_seen': None, 'redeemed': 0,
                 'secret_sha256': hashlib.sha256(secret.encode('ascii')).hexdigest()})
+    frappe.get_doc({'doctype': ATTEMPT, 'name': f"{row['name']}-{attempt}", 'request': row['name'], 'attempt': attempt, 'person': row['person'],
+                    'helper': helper, 'taken_at': at}).insert(ignore_permissions=True)
     frappe.cache.set_value(SECRETS + row['name'], secret, expires_in_sec=SECRET_SECONDS)
 
 
@@ -171,6 +207,8 @@ def purge():
     frappe.local.flags.support_help_purge = True      # the doctype's guard lets only these deletes through
     try:
         for name in frappe.get_all(DOCTYPE, filters={'asked_at': ['<', before], 'state': ENDED}, pluck='name'):
+            for line in frappe.get_all(ATTEMPT, filters={'request': name}, pluck='name'):
+                frappe.delete_doc(ATTEMPT, line, ignore_permissions=True, force=True)
             frappe.delete_doc(DOCTYPE, name, ignore_permissions=True, force=True)
     finally:
         frappe.local.flags.support_help_purge = False

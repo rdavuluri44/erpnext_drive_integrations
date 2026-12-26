@@ -173,7 +173,7 @@ A helper sees the app's own window inside their Desk (`../CONTRACT.md`, section 
 The word on what is grey goes to the relay as a server's clipboard text, `support-covered-v1 all|part|none`, before the picture it is about.
 
 `support_ended` has the id and one `reason` of the contract. The ERP is told too, unless it knew before. The view ends with `lost` when the bar is not
-there within 5 seconds or goes, when the relay leaves, when the page closes (`support_close`), or 50 seconds after the ERP's last yes (it is asked
+there within 5 seconds or goes, when the relay leaves, when the page closes (`support_close`: all is covered at once), when the ERP names another helper or another secret (an empty one says nothing), or 50 seconds after the ERP's last yes (it is asked
 every 20); with `cover_failed` when a cover does not hold within 2 seconds.
 
 Each request, answer and end goes into `support-record.jsonl` in `state_dir`, the newest 1000 lines, with the helper's name in clear, on purpose
@@ -255,7 +255,7 @@ many users at once.
 ## Settings
 
 The time for the person's answer and the length of a view come from the ERP (Phone App Settings, owner only: `support_help_answer_seconds`, 30, 10 to
-120; `support_help_minutes`, 60, 5 to 480); the node holds to the same limits. Fixed in the code:
+120; `support_help_minutes`, 60, 5 to 60); the node holds to the same limits. Fixed in the code:
 
 | What | Value | Where |
 |:--|:--|:--|

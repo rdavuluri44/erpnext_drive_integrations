@@ -17,6 +17,7 @@
   "state",
   "reason",
   "helper",
+  "helper_session",
   "device",
   "machine_key",
   "session",
@@ -79,6 +80,13 @@
    "options": "User",
    "in_list_view": 1,
    "search_index": 1
+  },
+  {
+   "fieldname": "helper_session",
+   "fieldtype": "Data",
+   "label": "Helper's session",
+   "read_only": 1,
+   "hidden": 1
   },
   {
    "fieldname": "device",
@@ -171,6 +179,12 @@
    "role": "System Manager",
    "read": 1,
    "report": 1
+  }
+ ],
+ "links": [
+  {
+   "link_doctype": "Help Attempt",
+   "link_fieldname": "request"
   }
  ]
 }

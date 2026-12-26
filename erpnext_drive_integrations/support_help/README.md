@@ -17,7 +17,8 @@ guide [help inside the Desk](../../docs/guides/support-help.md); the interface b
 - `api.py`: the Desk's calls, of the person and of the helper.
 - `device_api.py`: the device's two signed questions, `view` and `answer`.
 - `relay_api.py`: the relay's two questions, `redeem` and `still`, with the relay's own key.
-- `doctype/help_request/`: who asked, who helped, the answers, start, end and reason. No picture and no page name.
+- `doctype/help_request/`: who asked, and how the request is now. `doctype/help_attempt/`: one line for each time somebody took it: who,
+  taken, allowed, over and why; never overwritten. No picture and no page name in either.
 - `hooks.py`: the job every five minutes and the daily clean-up. Feature switch `support_help` in `cloud_features`, on by default.
 - `../public/support_help/`: the helper's viewer in the browser: noVNC's core and our wrapper `viewer.js`.
 
@@ -35,7 +36,7 @@ guide [help inside the Desk](../../docs/guides/support-help.md); the interface b
 
 | Setting | Default | Range | Who |
 |---|---|---|---|
-| `support_help_minutes` (Phone App Settings) | 60 | 5 to 480 | owner |
+| `support_help_minutes` (Phone App Settings) | 60 | 5 to 60 | owner |
 | `support_help_answer_seconds` (Phone App Settings) | 30 | 10 to 120 | owner |
 | `support_help_wait_minutes` (Phone App Settings) | 10 | 1 to 60 | owner |
 | `support_help_keep_days` (Phone App Settings) | 365 | 30 to 3650 | owner |

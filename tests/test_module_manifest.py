@@ -131,6 +131,9 @@ CROSSED = {
     ('onboarding', 'custom-hr'): ("an approval needs the key phone and the day's check-in", 'onboarding/amendment.py onboarding/vendor.py'),
     ('onboarding', 'phone-app-server'): ("a vendor's number is checked there", 'onboarding/mobile_check.py'),
     ('onboarding', 'portal-sso'): ("dates in the form the site's locale says", 'onboarding/respond.py'),
+    ('portal-sso', 'support-help'): (
+        'P347: a Windows client that proved itself at the sign-in is remembered for a request for help; a failure stops nothing.',
+        'portal/browser_block.py'),
     ('portal-sso', 'admin-board'): (DESK_PAGE, 'www/place_holder.py'),
     ('portal-sso', 'cameras'): (DESK_PAGE, 'www/place_holder.py'),
     ('portal-sso', 'custom-hr'): (

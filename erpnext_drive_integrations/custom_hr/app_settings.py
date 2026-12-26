@@ -391,7 +391,7 @@ SETTINGS = (
     # P198, P347 (owner, 26 December 2026): support_help/. The owner's: they say how long somebody may look at another
     # person's screen. Who may look is no setting (support_help/people.py).
     Setting('support_help_minutes', 60, 'number', 'Minutes a helper may see a screen',
-            'then the view ends and the person may ask again', 5, 480, owner_only=True, phone=False),
+            'then the view ends and the person may ask again', 5, 60, owner_only=True, phone=False),
     Setting('support_help_answer_seconds', 30, 'number', 'Seconds a person has to allow or decline a view',
             'no answer: nothing is shown', 10, 120, owner_only=True, phone=False),
     Setting('support_help_wait_minutes', 10, 'number', 'Minutes before a person hears that nobody answered their request for help',

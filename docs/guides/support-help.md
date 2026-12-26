@@ -34,17 +34,22 @@ Modules: `support-help` ([README](../../erpnext_drive_integrations/support_help/
 | Only the page is covered; top bar and menus stay, but tab names and messages that name a covered page are covered too. Where a box is not certain, the whole picture | owner, 26 December 2026 | |
 | View only: no key, click or clipboard. The relay and the device each drop them | owner, 21 December 2026 | the baseline of support viewing |
 | The person allows each time, for one helper | owner, 20 December 2026 | the person is the lock |
-| At most 60 minutes; 30 seconds to answer; 10 minutes to the reminder | owner, 26 December 2026 | settings |
+| At most 60 minutes (the setting goes no higher, nor do the relay and the Windows client); 30 seconds to answer; 10 minutes to the reminder | owner, 26 December 2026 | settings |
 
 Decided while building, with the reason:
 
 - **The walk up ends at a loop, at somebody who left and at a switched-off account.** Somebody without an account is passed over. A wrong line then asks fewer people, never more.
 - **Lists are compared by rows.** Two people may open the same list and see different rows. The list is shown only when the helper's rights
-  cover every row the person's rights cover. A report is covered when the helper has user permissions, because a report's code need not apply them.
+  cover every row the person's rights cover. A report is shown only when it is one fixed query and the helper has no user permissions; script and
+  custom reports may choose their rows by who asks and are covered.
+- **A record not saved yet is covered.** Duplicate and "Create" open it already filled from another record.
 - **Custom pages, prints, dashboards, calendars and boards are covered**: no rule tells what they show.
 - **An address that is not written as the Desk writes it is covered.** Where it can be read in two ways, both must be allowed.
 - **The device asks the business system itself**, signed with the key it was approved with. A page only names the request. So a page that
   was taken over cannot start a view, and the question's name cannot be made up.
+- **The view ends with either sign-in**, the person's or the helper's.
+- **The helper's Desk gets the picture over the private network only.** The proxy refuses every other address. ERP Desktop comes that way; a thin client
+  only once its settings send the Desk's name over the private network ([relay](../../integrations/support-relay/README.md), "Requirements").
 - **A view starts covered.** A picture leaves only after the first message about boxes, and the boxes are painted into the raw picture before
   it is packed. When a change is not confirmed within 2 seconds, the view ends.
 - **Only the relay reaches the viewing port** (`tag:support-relay`, TCP 5900). Administrators' devices no longer do.
@@ -82,7 +87,7 @@ Decided while building, with the reason:
 
 | Setting | Default | Range | Who |
 |:--|:--|:--|:--|
-| `support_help_minutes` (Phone App Settings) | 60 | 5 to 480 minutes | owner |
+| `support_help_minutes` (Phone App Settings) | 60 | 5 to 60 minutes | owner |
 | `support_help_answer_seconds` (Phone App Settings) | 30 | 10 to 120 seconds | owner |
 | `support_help_wait_minutes` (Phone App Settings) | 10 | 1 to 60 minutes | owner |
 | `support_help_keep_days` (Phone App Settings) | 365 | 30 to 3650 days | owner |
@@ -102,7 +107,8 @@ seconds and once; device and relay ask every 20 seconds and stop 50 seconds afte
 | The relay's calls | `not_allowed`, `not_available` |
 | Why a request ended | `cancelled`, `declined`, `no_answer`, `ended_person`, `ended_helper`, `lost`, `time_limit`, `not_allowed`, `cover_failed`, `signed_out` |
 
-**Record.** The record Help Request: who asked, who took it, the answer, start, end, reason. No picture and no page name, not
+**Record.** Help Request: who asked, and how the request is now. Help Attempt: one line for each time somebody took it, with the helper, when it was taken,
+allowed and over, and why; a line is never overwritten, also when the same helper asks again. No picture and no page name, not
 in the logs either. The device keeps its own lines.
 
 ## 4. Setup checklist
@@ -110,6 +116,7 @@ in the logs either. The device keeps its own lines.
 1. The staff records name who each person reports to. Where it is empty, the administrators get the request.
 2. The policy with `tag:support-relay` is on the control server ([private network](private-network.md)).
 3. The business system is released with its migrate. The four settings show their defaults.
+   A Windows client is known to a sign-in from the proof it gives there or at the Desk's next start.
 4. The relay runs, is healthy, and its key is in the site configuration too ([its README](../../integrations/support-relay/README.md), "Setting it up").
 5. For thin clients `thinclient_ticket_proof` is `watch` or `on`, and they start an image that can be viewed this way. An older image cannot be viewed at all.
 6. The Windows client is the version with this part.
@@ -118,4 +125,4 @@ in the logs either. The device keeps its own lines.
 ## 5. Not tried
 
 The whole road with a real person and a real helper; Frappe's own permission code on a real site; two database sessions taking a request at
-the same moment; the relay on a real control server; many views at once; two monitors.
+the same moment (shown with threads and a stand-in for the database's locks); the relay on a real control server; many views at once; two monitors.

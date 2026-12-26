@@ -33,7 +33,7 @@ var usual = timing{
 	ping:    20 * time.Second, // is the helper's page still there
 	every:   20 * time.Second, // the ERP is asked again
 	yes:     50 * time.Second, // and a yes counts this long
-	last:    8 * time.Hour,    // no view is longer, whatever the ERP says
+	last:    time.Hour,        // no view is longer, whatever the ERP says
 	settle:  4 * time.Second,  // the device left: it may be telling the ERP why
 }
 
@@ -65,13 +65,48 @@ type relay struct {
 	time timing
 
 	waiting, views chan struct{} // places: connections without a good ticket yet, and views
+	mu             sync.Mutex
+	from           map[string]int // how many of the waiting ones one address has
 	live           sync.WaitGroup
 	ctx            context.Context // ends with the program
 }
 
 func newRelay(ctx context.Context, site, key string, views int, dial func(context.Context, string, string) (net.Conn, error), log func(entry)) *relay {
-	return &relay{site: site, key: key, dial: dial, log: log, time: usual, ctx: ctx, waiting: make(chan struct{}, 4*views), views: make(chan struct{}, views),
+	return &relay{site: site, key: key, dial: dial, log: log, time: usual, ctx: ctx, from: map[string]int{}, waiting: make(chan struct{}, 4*views), views: make(chan struct{}, views),
 		http: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+}
+
+// address is where a request comes from as the proxy saw it: the last one of X-Forwarded-For, which the proxy writes itself.
+func address(r *http.Request) string {
+	if all := r.Header.Values("X-Forwarded-For"); len(all) > 0 {
+		last := strings.Split(all[len(all)-1], ",")
+		return strings.TrimSpace(last[len(last)-1])
+	}
+	host, _, _ := net.SplitHostPort(r.RemoteAddr)
+	return host
+}
+
+// wait takes a waiting place, or gives nil: all are taken, or this address has a quarter of them already.
+func (l *relay) wait(from string) func() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.from[from] >= cap(l.waiting)/4 {
+		return nil
+	}
+	select {
+	case l.waiting <- struct{}{}:
+	default:
+		return nil
+	}
+	l.from[from]++
+	return sync.OnceFunc(func() {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		if l.from[from]--; l.from[from] == 0 {
+			delete(l.from, from)
+		}
+		<-l.waiting
+	})
 }
 
 func (l *relay) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -84,13 +119,11 @@ func (l *relay) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "", http.StatusForbidden)
 		return
 	}
-	select {
-	case l.waiting <- struct{}{}:
-	default:
+	free := l.wait(address(r))
+	if free == nil {
 		http.Error(w, "", http.StatusServiceUnavailable)
 		return
 	}
-	free := sync.OnceFunc(func() { <-l.waiting })
 	defer free()
 	l.live.Add(1)
 	defer l.live.Done()
@@ -140,13 +173,18 @@ func (l *relay) view(c *websocket.Conn, id string, free func()) {
 	asked := time.Now()
 	var pass struct {
 		OK      bool        `json:"ok"`
+		Code    string      `json:"code"`
 		Device  string      `json:"device"`
 		Tag     string      `json:"tag"`
 		Secret  string      `json:"secret"`
 		Seconds int         `json:"seconds"`
 		Attempt json.Number `json:"attempt"`
 	}
-	if err := l.erp("redeem", map[string]any{"ticket": first.Ticket, "view": id}, &pass); err != nil || !pass.OK || pass.Seconds <= 0 ||
+	if err := l.erp("redeem", map[string]any{"ticket": first.Ticket, "view": id}, &pass); err != nil || pass.Code == "not_available" {
+		l.over(c, "lost") // no answer of the ERP is no word about anybody's rights
+		return
+	}
+	if !pass.OK || pass.Seconds <= 0 ||
 		!deviceForm.MatchString(pass.Device) || !tags[pass.Tag] || !wordForm.MatchString(pass.Secret) {
 		l.over(c, "not_allowed")
 		return

@@ -41,7 +41,7 @@ clipboards are read and dropped. Every other message, a rectangle outside the pi
 view (`lost`).
 
 **When it ends.** The ERP is asked every 20 seconds; its no ends the view at once with its reason, no usable answer ends it 50
-seconds after the last yes. The time limit is the ERP's. When the device leaves, the relay waits up to 4 seconds for the
+seconds after the last yes. The time limit is the ERP's. The ERP not reachable is `lost` from the start. When the device leaves, the relay waits up to 4 seconds for the
 reason the device gives the ERP. The Desk closing the connection is `ended_helper`, a connection that breaks is `lost`.
 
 **What it keeps.** No picture. One line of log for each view: time, id, seconds, reason. No name and no ticket.
@@ -50,7 +50,14 @@ reason the device gives the ERP. The Desk closing the connection is `ended_helpe
 
 - The private network's control server with the tag `tag:support-relay` in its policy (`integrations/headscale/policy.hujson`).
 - The business system with `support_help`, and its site configuration `cloud_support_relay` with a `key` of 32 characters or more.
-- A proxy that ends TLS and passes WebSocket.
+- A proxy that ends TLS, passes WebSocket, sees the caller's own address and writes `X-Forwarded-For` itself.
+- **Helpers on the private network.** The proxy's route takes private-network addresses only. A helper elsewhere can take a request but gets
+  no picture (`lost`). Who comes through:
+  - **ERP Desktop:** when the Desk's name is in its `hosts`, as it has to be: the connection leaves the PC's node and arrives from its address.
+  - **A thin client: not with today's settings.** It reaches the Desk over the ordinary internet; only the names in `tailnet.signin_hosts` go
+    over the private network, to the sign-in gate. With the Desk's name added there, it arrives from the gate's internal address
+    (`GATE_ADDRESS`), which must then be named in this route. All of the thin clients' Desk traffic then takes that way. Not tried.
+  - An ordinary browser: only on a device of the private network that reaches the Desk's name there.
 
 ## Reuse
 
@@ -71,7 +78,8 @@ From the environment. Changed by whoever runs the server, with a restart.
 | `STATE_DIR` | `/state` | the node's identity |
 
 Fixed in the code (`relay.go`, `usual`): 15 seconds to reach the device, 20 for the protocol's beginning, 30 for a helper who
-does not take what is sent, 8 hours for any view. The proxy's route lets one address try 20 times a minute.
+does not take what is sent, 60 minutes for any view, and one address may hold a quarter of the waiting places. The proxy's route lets one
+address try 20 times a minute.
 
 **Setting it up**
 
@@ -82,8 +90,13 @@ does not take what is sent, 8 hours for any view. The proxy's route lets one add
    site configuration, never through a chat or a mail.
 3. The policy with `tag:support-relay` is on the control server. Make a single-use key with exactly this tag, write it into
    `authkey`, start the stack.
-4. The container is healthy once it has joined with its own tag. Empty `authkey`. Install the proxy's route.
-5. Check: the address `/support-relay/` with 32 zeros answers 403 in a browser, not the Desk's own page; then a real view with a
+4. The container is healthy once it has joined with its own tag. Empty `authkey`. Install the proxy's route
+   (`deployment/config/proxy/cloud-support-relay.yaml`) with the private network's address range (`prefix_v4` of the Headscale profile) in place of the
+   placeholder; a relay or router that forwards public visitors must not lie inside it. On the test site: `"support_relay": true` in the profile, which
+   uses `admin_networks`; `{"gates": ["<address>"]}` instead of `true` names a gate.
+5. Check: the address `/support-relay/` with 32 zeros answers 403 from the relay in a browser on the private network, not the Desk's own page, and
+   403 from the proxy (nothing in the relay's log) from the ordinary internet. If it is refused on the private network too, the proxy sees another
+   address than the device's own (translated on the way): put that right, do not widen the list. Then a real view with a
    colleague ([SOP](../../docs/sop/windows-client-support-viewing.md)).
 
 The state holds the node's private key: keep it in the server's encrypted backup, or make a new join key after a loss. A new

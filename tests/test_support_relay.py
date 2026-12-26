@@ -1,8 +1,10 @@
 """The support relay's image, compose file and route (P198, P347). The program's own tests are in Go beside it."""
 import ast
+import ipaddress
 import json
 import pathlib
 import re
+import sys
 import unittest
 
 import yaml
@@ -49,8 +51,38 @@ class Relay(unittest.TestCase):
         self.assertTrue(path.search('/support-relay/' + 'a' * 32))
         for other in ('/support-relay/', '/support-relay/' + 'a' * 33, '/x/support-relay/' + 'a' * 32, '/healthz', '/support-relay/' + 'A' * 32):
             self.assertFalse(path.search(other), other)
-        self.assertEqual(http['routers']['cloud-support-relay']['middlewares'], ['cloud-support-relay-rate'])
+        self.assertEqual(http['routers']['cloud-support-relay']['middlewares'], ['cloud-support-relay-private', 'cloud-support-relay-rate'])
+        self.assertEqual(http['middlewares']['cloud-support-relay-private'], {'ipAllowList': {'sourceRange': ['192.0.2.10/32']}},
+                         'refuses everyone until the private network\'s range is put in')
         self.assertIn('rateLimit', http['middlewares']['cloud-support-relay-rate'])
+
+    def test_the_test_sites_route_takes_private_addresses_only(self):
+        sys.path.insert(0, str(ROOT / 'tools'))
+        from prepare_ingress import prepare
+        profile = {'hosts': {name: f'{name}.example.net' for name in ('erp', 'sso', 'drive', 'office', 'mail', 'dms', 'respond')}, 'ingress_prefix': 'x'}
+        self.assertNotIn('x-cloud-support-relay', prepare(ROOT, profile)['http']['routers'])
+        http = prepare(ROOT, dict(profile, support_relay=True, relay_target='100.64.0.20', proxy_protocol_trusted_ips=['100.64.0.20']))['http']
+        router = http['routers']['x-cloud-support-relay']
+        self.assertIn('Host(`erp.example.net`)', router['rule'])
+        self.assertEqual(router['middlewares'][:2], ['x-cloud-support-relay-private', 'x-cloud-support-relay-rate'])
+        self.assertIn(router['service'], http['services'])
+        self.assertGreater(router['priority'], http['routers']['x-erp']['priority'])
+        ranges = [ipaddress.ip_network(each) for each in http['middlewares']['x-cloud-support-relay-private']['ipAllowList']['sourceRange']]
+
+        def passes(address):
+            return any(ipaddress.ip_address(address) in each for each in ranges)
+        # ERP Desktop reaches the Desk's name over the private network, from its node's own address (`hosts`).
+        config = (ROOT / 'integrations/headscale/render.py').read_text(encoding='utf-8')
+        nodes = ipaddress.ip_network(re.search(r"'prefix_v4', '([\d./]+)'", config)[1])
+        self.assertTrue(passes(nodes[5]) and passes(nodes[-2]))
+        for outside in ('203.0.113.7', '192.168.1.20', '172.18.0.1', '100.64.0.20'):
+            self.assertFalse(passes(outside), outside)
+        # A thin client comes from the gate's address when its settings send the Desk's name there, and only if the profile names the gate.
+        http = prepare(ROOT, dict(profile, support_relay={'gates': ['172.18.0.1']}))['http']
+        self.assertEqual(http['middlewares']['x-cloud-support-relay-private']['ipAllowList']['sourceRange'][-1], '172.18.0.1/32')
+        self.assertNotIn('172.18.0.1/32', http['middlewares']['x-private-admin']['ipAllowList']['sourceRange'])
+        with self.assertRaises(ValueError):
+            prepare(ROOT, dict(profile, support_relay={'gates': ['0.0.0.0/0']}))
 
     def test_one_name_for_the_call_the_key_and_the_tag(self):
         go = ''.join((RELAY / name).read_text(encoding='utf-8') for name in ('relay.go', 'main.go'))

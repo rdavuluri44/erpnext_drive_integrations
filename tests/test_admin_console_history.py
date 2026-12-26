@@ -405,7 +405,7 @@ class Gaps(unittest.TestCase):
         'Desktop Release', 'Desktop Update List',  # P198: each approved list is itself the record
         'Archived File', 'Archive Request',  # P397: written by the archive only
         'Owner Record',  # P398: one sealed text; every change of it is a line in the Activity Log
-        'Help Request',  # P347: who asked, who took it and how it ended are the record itself
+        'Help Request', 'Help Attempt',  # P347: who asked, who took it and how it ended are the record itself
         'Thin Client Key',  # written by its proof or its approval
         'Thin Client Released Start'}  # the last: registered by the release itself
 

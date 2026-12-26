@@ -23,6 +23,13 @@ import (
 // The test windows lie far off the screen, never take the focus and have no taskbar button: nobody sees them.
 const offScreen = -30000
 
+// onGitHubOnly: no test opens a window on somebody's own computer, not even one nobody sees.
+func onGitHubOnly(t *testing.T) {
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		t.Skip("windows are opened on GitHub's runner only")
+	}
+}
+
 var (
 	kernel32  = windows.NewLazySystemDLL("kernel32.dll")
 	tModule   = kernel32.NewProc("GetModuleHandleW")
@@ -192,6 +199,7 @@ func at(f frame, x, y int) uint32 {
 }
 
 func TestCaptureShowsOnlyTheWindow(t *testing.T) {
+	onGitHubOnly(t)
 	unlocked(t, true)
 	hwnd, child := newWindow(t, "wc-test-own", offScreen, offScreen, 600, 400, 0x1144AA, 0x22CC44)
 	cover, _ := newWindow(t, "wc-test-cover", offScreen, offScreen, 600, 400, 0xFF0000, 0xFF0000) // on top of it, all of it
@@ -242,6 +250,7 @@ func TestCaptureShowsOnlyTheWindow(t *testing.T) {
 }
 
 func TestCaptureRefusesAnotherProcess(t *testing.T) {
+	onGitHubOnly(t)
 	hwnd, _ := newWindow(t, "wc-test-other", offScreen, offScreen, 200, 100, 0x1144AA, 0x22CC44)
 	other := exec.Command(os.Args[0], "-test.run=^TestWaitForStdin$")
 	other.Env = append(other.Environ(), "WC_SUPPORT_CHILD=1")
@@ -273,6 +282,7 @@ func TestWaitForStdin(t *testing.T) {
 
 // The whole way: a real window, New, and our own viewer.
 func TestSessionWithARealWindow(t *testing.T) {
+	onGitHubOnly(t)
 	unlocked(t, true)
 	hwnd, _ := newWindow(t, "wc-test-session", offScreen, offScreen, 600, 400, 0x1144AA, 0x22CC44)
 	msgs := make(chan Message, 10)

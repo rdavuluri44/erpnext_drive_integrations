@@ -47,7 +47,7 @@ const (
 
 const (
 	defaultConsent, minConsent, maxConsent = 30 * time.Second, 10 * time.Second, 120 * time.Second
-	maxSession                             = 480 * time.Minute
+	maxSession                             = 60 * time.Minute
 
 	whoisWait  = 5 * time.Second
 	askWait    = 10 * time.Second // for one answer from the ERP
@@ -297,7 +297,16 @@ func (s *Support) Answer(id string, allow bool) {
 func (s *Support) End(id string) { s.over(id, errPerson) }
 
 // PageGone: the Desk's page closed the view, or left. Nobody says any more what must be covered.
-func (s *Support) PageGone() { s.over("", errLost) }
+// So everything is covered before the view ends.
+func (s *Support) PageGone() {
+	s.mu.Lock()
+	if s.cur != nil {
+		s.cur.cover.all = true
+		s.tell()
+	}
+	s.mu.Unlock()
+	s.over("", errLost)
+}
 
 // SignedOut ends an open question or view.
 func (s *Support) SignedOut() { s.over("", errSignedOut) }
@@ -431,7 +440,7 @@ func (s *Support) run(r *request, first State, name string, record func(string))
 		record("no answer from the ERP")
 		return errLost
 	}
-	open := now.Allowed && now.State == "taken"
+	open := now.Allowed && now.State == "taken" && same(first, now) // another attempt is not told about this one's end
 	if answered != nil {
 		word := answered.Error()
 		record(word)
@@ -446,7 +455,7 @@ func (s *Support) run(r *request, first State, name string, record func(string))
 		return answered
 	}
 	// Allowed was the helper of the question, not one who took it over meanwhile.
-	if !open || now.SecretSHA256 != first.SecretSHA256 || now.Helper != first.Helper {
+	if !open {
 		record("refused: the question was over")
 		return reasonOf(now.Reason)
 	}
@@ -463,7 +472,7 @@ func (s *Support) run(r *request, first State, name string, record func(string))
 	r.started = true
 	s.awaitBar(r)
 	s.mu.Unlock()
-	go s.keepAsking(r, asked)
+	go s.keepAsking(r, first, asked)
 	s.o.Send(Message{T: "support_started", ID: r.id, Name: name})
 	why := s.show(r)
 	record("session over (" + why.Error() + ")")
@@ -512,7 +521,7 @@ func (s *Support) consent(r *request, first State) error {
 			busy = true
 			go func() {
 				now, err := s.ask(r.ctx, r.id)
-				if err == nil && (!now.Allowed || now.SecretSHA256 != first.SecretSHA256) {
+				if err == nil && (!now.Allowed || !same(first, now)) {
 					gone <- reasonOf(now.Reason)
 					return
 				}
@@ -538,9 +547,9 @@ func (s *Support) show(r *request) error {
 	return s.session(r.ctx, c)
 }
 
-// keepAsking ends the view when the ERP says no, at the time limit, or when the last yes is too old: whoever could keep the PC
+// keepAsking ends the view when the ERP says no or names another helper or attempt, at the time limit, or when the last yes is too old: whoever could keep the PC
 // from the ERP must not gain by it. yes is when the last yes was asked for.
-func (s *Support) keepAsking(r *request, yes time.Time) {
+func (s *Support) keepAsking(r *request, first State, yes time.Time) {
 	late := time.AfterFunc(time.Until(yes.Add(s.time.yesAge)), func() { r.end(errLost) })
 	defer late.Stop()
 	limit := time.AfterFunc(maxSession, func() { r.end(errLimit) })
@@ -558,6 +567,10 @@ func (s *Support) keepAsking(r *request, yes time.Time) {
 		}
 		if !now.Allowed || now.State != "allowed" {
 			r.end(reasonOf(now.Reason))
+			return
+		}
+		if !same(first, now) {
+			r.end(errNotAllowed)
 			return
 		}
 		late.Reset(time.Until(asked.Add(s.time.yesAge)))
@@ -599,6 +612,12 @@ func (s *Support) answer(id, challenge, word string) (bool, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), askWait)
 	defer cancel()
 	return s.o.ERP.Answer(ctx, id, challenge, word)
+}
+
+// same: still the helper and the attempt of `first`. The ERP makes a new secret for each attempt and none in between; no hash
+// says nothing.
+func same(first, now State) bool {
+	return now.Helper == first.Helper && (now.SecretSHA256 == "" || now.SecretSHA256 == first.SecretSHA256)
 }
 
 func reasonOf(word string) error {
