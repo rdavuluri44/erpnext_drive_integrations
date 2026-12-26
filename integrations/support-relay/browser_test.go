@@ -59,7 +59,13 @@ func TestInABrowser(t *testing.T) {
 	page.Start()
 	defer page.Close()
 
-	cmd := exec.Command(chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--user-data-dir="+t.TempDir(), page.URL)
+	// Not t.TempDir(): Chrome's own children may still write for a moment after it was ended, and that is no fault of the relay.
+	profile, err := os.MkdirTemp("", "relay-chrome-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(profile)
+	cmd := exec.Command(chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--user-data-dir="+profile, page.URL)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
