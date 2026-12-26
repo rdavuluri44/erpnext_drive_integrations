@@ -1616,8 +1616,7 @@
       "readme": "integrations/support-relay/README.md",
       "paths": [
         "integrations/support-relay/**",
-        "tests/test_support_relay.py",
-        ".github/workflows/support-relay.yml"
+        "tests/test_support_relay.py"
       ],
       "depends_on": [
         "headscale"

@@ -718,6 +718,9 @@ the thin clients use (the Desk, hosts, printers, control server, consent rules, 
 
 ### Support with the person's consent (P194)
 
+**Replaced** (owner, 26 December 2026) by [help inside the Desk](windows-client-support-viewing.md): no viewer program, and administrators' devices no longer
+reach the viewing port once the new network policy is loaded. The steps below apply until then.
+
 Who may look (P348; owner, 21 December 2026): a **signed-in administrator**, on whatever computer they use. What they
 reach comes from their own sign-in (`group:admins` in the private network's rules), not from the computer; the
 computer is not tagged `tag:admin`. Administrators view for now; a support role with a narrower privilege comes
