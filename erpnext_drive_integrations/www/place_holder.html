@@ -817,7 +817,7 @@ box.addEventListener('pointerdown',e=>{if(e.target===box){const r=box.getBoundin
 wcCall('on','open-link',d=>{if(!openLink(d))sayIt(NO_APP);});
 /* The thin client closed a window whose page is not allowed (its message "blocked", without an address);
    the Desk says so (text agreed 25 December 2026). */
-if(thinClient&&!ownWindow){const hello=()=>window.postMessage({source:'desk',type:'hello',can:['open-link','blocked']},location.origin);
+if(thinClient&&!ownWindow){const hello=()=>window.postMessage({source:'desk',type:'hello',can:['open-link','blocked','upload-off','download-off','uploaded']},location.origin);
  addEventListener('message',e=>{const d=e.data;if(e.source!==window||e.origin!==location.origin||d?.source!=='thinclient')return;if(d.type==='hello')hello();else if(['blocked','upload-off','download-off','download','uploaded'].includes(d.type)){if(webForSwitch.event)webForSwitch.event(d);else if(d.type==='blocked')sayIt('That page is not allowed on this thin client.');}else if(d.type==='open-link'){
   /* answered at once, before anything is opened or waits: without an answer in 2 seconds the thin client loads the Desk again */
   const ok=!!deskLink(d,apps,location.origin)||deskOwn(d,location.origin);window.postMessage({source:'desk',type:'open-link',ok},location.origin);if(ok)openLink(d);else sayIt(NO_APP);}});hello();}
@@ -1057,7 +1057,9 @@ addEventListener('pagehide',()=>{if(window.__cloudSigningOut||window.__cloudSess
 /* What the outside window tells the Desk, the same on both (CONTRACT.md, section 16; texts agreed 26 December 2026). A link to a
    listed site opens in Web; what comes from the Web window itself never opens it again. For any other site the Desk asks the ERP:
    the person may ask for it with a reason, or reads that it is not allowed. An older thin client says no address with
-   "blocked": then nobody can ask, and the text of 25 December 2026 stays. */
+   "blocked": then nobody can ask, and the site is only not allowed. A newer one also tells of pages refused without a click
+   (going back, a site's second window): the same host keeps one message in the fixed place, and the box with the question
+   opens by itself only once in ten minutes for it. */
 const OFF_UP='You cannot upload files to this site. Ask your administrator if your work needs it.',OFF_DOWN='You cannot download files from this site. Ask your administrator if your work needs it.',NOT_SENT='Could not send. Nothing was sent.';
 let webSites=[],webSitesNext=0,webSitesBusy=null;
 const webErp=(name,data)=>deskErp('thinclient_sessions.web_sites_api.'+name,data);
@@ -1072,14 +1074,17 @@ function wcKeep(name,blob){if(!(blob instanceof Blob))return;const f={id:crypto.
 /* A file from a site is kept only when the ERP's list, read again when in doubt, lets this site hand files out. */
 async function fromSite(d){const may=()=>webSites.some(s=>s.id===d.site&&s.download===true);if(!may())await loadSites(true);if(!may()){sayIt(OFF_DOWN);return;}void record(d.site,'down',d.name,d.blob.size,d.blob);wcKeep(d.name,d.blob);}
 /* One question at a time; the host a site's page asked for is shown nowhere before the person asks. */
-const askBox=$('ph-web-ask'),askWhy=$('ph-web-ask-why'),askGo=$('ph-web-ask-go');let askHost='',askLast=0;
-function askAnswer(a,host){const st=a&&a.ok===true?a.state:a&&a.error;if(st==='sent'||st==='waiting')sayIt('Sent to your administrator.');else if(st==='allowed')void openHost(host);else if(st==='never'||st==='not_address')sayIt('This site is not allowed.');else if(st!=='no_reason')sayIt(NOT_SENT);return st;}
+const askBox=$('ph-web-ask'),askWhy=$('ph-web-ask-why'),askGo=$('ph-web-ask-go');let askHost='',askLast=0;const askedOnce=new Map();
+const siteNote=(host,text,actions)=>notices.put({key:'blocked:'+host,text,stay:'seen',actions:actions||[{label:'OK',run(){}}]}),notAllowed=host=>siteNote(host,'This site is not allowed.');
+function askAnswer(a,host){const st=a&&a.ok===true?a.state:a&&a.error;if(st==='sent'||st==='waiting')siteNote(host,'Sent to your administrator.');else if(st==='allowed'){notices.drop('blocked:'+host);void openHost(host);}else if(st==='never'||st==='not_address')notAllowed(host);else if(st!=='no_reason')siteNote(host,NOT_SENT);return st;}
+function askBoxFor(host){askHost=host;askedOnce.set(host,Date.now());notices.drop('blocked:'+host);askWhy.value='';askGo.disabled=true;askBox.returnValue='';askBox.showModal();askWhy.focus();}
 async function askSite(host){if(askHost||askBox.open||Date.now()-askLast<1500)return;askHost=host;
 /* Without a reason first: a site that is never allowed, asked for already or allowed by now needs no question. */
-const st=askAnswer(await webErp('ask',{host,reason:''}),host);if(st!=='no_reason'){askHost='';askLast=Date.now();return;}askWhy.value='';askGo.disabled=true;askBox.returnValue='';askBox.showModal();askWhy.focus();}
+const st=askAnswer(await webErp('ask',{host,reason:''}),host);if(st!=='no_reason'){askHost='';askLast=Date.now();return;}
+if(Date.now()-(askedOnce.get(host)||-1e9)<600000){askHost='';askLast=Date.now();siteNote(host,$('ph-web-ask-text').textContent,[{label:'Cancel',run(){}},{label:'Ask',main:true,run:()=>{if(!askHost&&!askBox.open)askBoxFor(host);}}]);return;}askBoxFor(host);}
 askWhy.addEventListener('input',()=>{askGo.disabled=!askWhy.value.trim();});$('ph-web-ask-cancel').addEventListener('click',()=>askBox.close(''));
 askBox.addEventListener('cancel',()=>{askBox.returnValue='';});
-askBox.addEventListener('close',async()=>{const host=askHost,reason=askWhy.value.trim().slice(0,300);askLast=Date.now();if(askBox.returnValue!=='ask'||!reason||!host){askHost='';return;}const st=askAnswer(await webErp('ask',{host,reason}),host);if(st==='no_reason')sayIt(NOT_SENT);askHost='';askLast=Date.now();});
+askBox.addEventListener('close',async()=>{const host=askHost,reason=askWhy.value.trim().slice(0,300);askLast=Date.now();if(askBox.returnValue!=='ask'||!reason||!host){askHost='';return;}const st=askAnswer(await webErp('ask',{host,reason}),host);if(st==='no_reason')siteNote(host,NOT_SENT);askHost='';askLast=Date.now();});
 const openedHosts=new Map();/* a site that is refused again right after it was opened is not opened over and over */
 async function openHost(host){await loadSites(true);const id=webSiteOf(host,webSites),again=Date.now()-(openedHosts.get(host)||0)<60000;openedHosts.set(host,Date.now());if(id&&!again)void openWeb(id);else say(notOpen({}),true);}
 /* The administrator's answers, in the fixed place until seen; the ERP is told once they are. */
@@ -1089,9 +1094,10 @@ if(x.state==='approved')notices.put({key,stay:'seen',gone,text:'You can open '+h
 else if(x.state==='refused')notices.put({key,stay:'seen',gone,text:'Your request for '+host+' was refused. Reason: '+String(x.reason||'').slice(0,300),actions:[{label:'OK',run(){}}]});}}
 const askedSeen=new Set();
 function webEvent(d){if(!d||typeof d!=='object')return;
-if(d.type==='blocked'){const host=webHost(d.host),id=current?'':webSiteOf(host,webSites);if(id)void openWeb(id);else if(host)void askSite(host);else if(!wc)sayIt('That page is not allowed on this thin client.');}
+if(d.type==='blocked'){const host=webHost(d.host),id=current?'':webSiteOf(host,webSites);if(id)void openWeb(id);else if(host)void askSite(host);else notAllowed('');}
 else if(d.type==='upload-off')sayIt(OFF_UP);else if(d.type==='download-off')sayIt(OFF_DOWN);
 else if(d.type==='tabs'&&wc){wcOpen=Array.isArray(d.tabs)&&d.tabs.length>0;if(!wcOpen){wcShown=false;openedAt=0;}void tick(true);}
+/* it only went into the page's file box: on record, and never told as received by the site */
 else if(d.type==='uploaded')void record(d.site,'up',d.name,d.size);
 else if(d.type==='download'){if(!wc)void record(d.site,'down',d.name,d.size);else if(d.blob instanceof Blob)void fromSite(d);}}
 webForSwitch.event=webEvent;webForSwitch.waiting=()=>wcFilesKept.size>0;

@@ -664,8 +664,9 @@ image says `support`, and in the Windows client when its `can` has `support`. No
 place keeps "You are seeing <name>'s window…", and a click on it in the list goes back.
 
 **Outside websites.** A link to a listed site opens in Web. For another site the Desk asks "This site is not on our list. Why do you
-need it?", or says "This site is not allowed." The answer comes in the fixed place. On a thin client whose image does not name the
-address, the earlier text stays: "That page is not allowed on this thin client."
+need it?", or says "This site is not allowed." The answer comes in the fixed place. An older thin client does not name
+the address: then the Desk only says "This site is not allowed." The same site never fills the place: its message is replaced, and the
+question opens by itself once in ten minutes, after that it waits in the fixed place with "Ask" (a page may be refused without a click).
 
 **Files.** A download of our own applications, a file from a website and a file received with LocalSend go into the person's Drive, folder
 Downloads, on both clients: "Saved to Drive → Downloads: <file>". A file already in Drive is not saved twice. (Replaced on 26 December
@@ -688,6 +689,7 @@ Downloads, on both clients: "Saved to Drive → Downloads: <file>". A file alrea
 | The relay's address must be this site's own, `/support-relay/<id>` | an answer from elsewhere opens nothing |
 | A file from a website is kept only when the ERP's list, read again when in doubt, lets that site hand files out | the tick may have been taken away meanwhile |
 | A site is opened by its message or link at most once a minute after a refusal | no going round in circles |
+| An upload is written down as put into the page's file box, without a fingerprint, and never told as received | the Desk cannot know what the site did with it |
 | At sign-out, files not yet in Drive are asked about first, also in the Windows client | nothing is lost unseen |
 
 ### Code

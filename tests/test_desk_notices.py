@@ -236,17 +236,33 @@ accept:[...document.querySelectorAll('#ph-notice-acts button')].every(b=>{const 
         page.keyboard.type('For the tender')
         page.click('#ph-web-ask-go')
         self.run_on(page, 1000)
-        self.assertEqual(page.inner_text('#ph-say-text'), 'Sent to your administrator.')
+        self.assertEqual((self.notice(page), self.buttons(page)), ('Sent to your administrator.', ['OK']))
         self.assertEqual(self.called('ask')[-1], {'host': 'tender.example.org', 'reason': 'For the tender'})
-        page.click('#ph-say button')
+        self.press(page, 'OK')
         self.run_on(page, 3000)
-        self.outside(page, {'type': 'blocked', 'host': 'tender.example.org'})
+        for _ in range(3):              # going back in the site: refused again without a click
+            self.outside(page, {'type': 'blocked', 'host': 'tender.example.org'})
+            self.run_on(page, 3000)
+        self.assertFalse(box.is_visible(), 'the box does not open again and again')
+        self.assertEqual((self.notice(page), self.buttons(page)), ('This site is not on our list. Why do you need it?', ['Cancel', 'Ask']))
+        self.assertFalse(page.locator('#ph-notice-more').is_visible(), 'one message for one site')
+        self.press(page, 'Ask')
+        self.assertTrue(box.is_visible())
         page.click('#ph-web-ask-cancel')
         self.run_on(page, 3000)
-        self.assertEqual(len(self.called('ask')), 3, 'cancelled: nothing sent')
+        self.assertEqual([b for b in self.called('ask') if b['reason']], [{'host': 'tender.example.org', 'reason': 'For the tender'}], 'cancelled: nothing sent')
         self.outside(page, {'type': 'blocked', 'host': 'mail.example.org'})
         self.assertFalse(box.is_visible())
-        self.assertEqual(page.inner_text('#ph-say-text'), 'This site is not allowed.')
+        self.assertEqual(self.notice(page), 'This site is not allowed.')
+
+    def test_a_blocked_page_without_an_address(self):
+        self.answers('web_sites_api.ask', {'ok': False, 'error': 'no_reason'})
+        page = self.client()
+        for _ in range(3):
+            self.outside(page, {'type': 'blocked'})
+        self.assertEqual(self.notice(page), 'This site is not allowed.')
+        self.assertFalse(page.locator('#ph-notice-more').is_visible())
+        self.assertEqual(self.called('ask'), [])
 
     def test_a_listed_site_opens_and_a_refused_one_never_goes_round_in_circles(self):
         self.answers('web_sites_api.sites', {'sites': [SITE]})
@@ -269,6 +285,7 @@ accept:[...document.querySelectorAll('#ph-notice-acts button')].every(b=>{const 
         page.click('#ph-say button')
         self.outside(page, {'type': 'uploaded', 'site': 'tax', 'name': 'a.pdf', 'size': 7})
         self.assertEqual(self.called('record')[-1], {'site': 'tax', 'direction': 'up', 'name': 'a.pdf', 'size': 7})
+        self.assertEqual(self.notice(page), '', 'nobody is told that the site received it')
         page.evaluate("OUTSIDE({type:'download',site:'tax',name:'Plan.pdf',blob:new Blob(['1234'])})")
         self.run_on(page, 3000)
         self.assertEqual(self.notice(page), 'Saved to Drive → Downloads: Plan.pdf')
@@ -573,6 +590,16 @@ if(ANSWERS&&d.type==='cover')postMessage({source:'thinclient',type:'cover-ok',se
 
     READY = {'ok': True, 'url': 'wss://erp.example.com/support-relay/HR-7', 'ticket': 't1'}
 
+    def picture(self, page):
+        """The view is allowed: until the stand-in for the picture is there (it loads in real time)."""
+        self.row(state='allowed')
+        for _ in range(40):
+            self.run_on(page, 500)
+            if page.evaluate("typeof PICTURE!=='undefined'"):
+                return
+            page.wait_for_timeout(50)
+        self.fail('no picture')
+
     def test_a_helper_looks(self):
         page = self.helper()
         self.assertEqual((self.notice(page), self.buttons(page)), ('Priya is seeking help with their work.', ['Help']))
@@ -580,8 +607,7 @@ if(ANSWERS&&d.type==='cover')postMessage({source:'thinclient',type:'cover-ok',se
         self.run_on(page, 1000)
         self.assertEqual((self.notice(page), self.buttons(page)), ('Waiting for Priya to allow it.', ['Cancel']))
         self.assertEqual(self.called('viewer'), [], 'no ticket before the person allowed it')
-        self.row(state='allowed')
-        self.run_on(page, 5000)
+        self.picture(page)
         self.assertEqual((self.called('take'), len(self.called('viewer'))), ([{'id': 'HR-7'}], 1))
         self.assertTrue(page.locator('#ph-help-view').is_visible())
         self.assertEqual(page.inner_text('#ph-help-who'), "You are seeing Priya's window. You can only look, not click or type.")
@@ -628,8 +654,7 @@ if(ANSWERS&&d.type==='cover')postMessage({source:'thinclient',type:'cover-ok',se
     def test_lost_and_asked_again(self):
         page = self.helper()
         self.press(page, 'Help')
-        self.row(state='allowed')
-        self.run_on(page, 3000)
+        self.picture(page)
         page.evaluate("PICTURE.onEnded('lost')")
         self.assertEqual((self.notice(page), self.buttons(page)), ('The connection was lost.', ['Ask again', 'Close']))
         late = [{'ok': False, 'code': 'not_allowed'}, {'ok': True}]
