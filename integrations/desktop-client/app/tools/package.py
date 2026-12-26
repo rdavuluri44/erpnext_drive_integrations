@@ -197,7 +197,7 @@ def main():
     changes |= {(ICON, n, 1033): d for n, d in pictures}
     changes[GROUP, 1, 1033] = group
     changes[VERSION, 1, 1033] = version_block(a.name, a.version)
-    changes["INTEGRITY", "ELECTRONASAR", 1033] = json.dumps([{"file": "resources\\app.asar", "alg": "sha256", "value": checksum}]).encode()
+    changes["INTEGRITY", "ELECTRONASAR", 1033] = json.dumps([{"file": "resources\\app.asar", "alg": "SHA256", "value": checksum}]).encode()
     r.write(exe, changes)
     if r.read(exe, (ICON, GROUP, VERSION, "INTEGRITY")) != {k: v for k, v in changes.items() if v is not None}:
         sys.exit("wc.exe does not hold what was written")

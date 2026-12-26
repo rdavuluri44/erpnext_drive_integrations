@@ -67,7 +67,7 @@ class App {
     });
     w.on('minimize', () => this.awayChanged(true));
     w.on('restore', () => { this.fit(); this.awayChanged(false); });
-    w.on('show', () => { if (!w.isMinimized()) this.awayChanged(false); });
+    w.on('show', () => { if (!w.isMinimized() && !this.firstAt) this.awayChanged(false); });
     w.on('focus', () => { this.focus(); this.questionShown(); });
     w.on('blur', () => this.question.hidden());
     w.on('resize', () => this.layout());
@@ -80,7 +80,14 @@ class App {
     this.listen();
     this.showPage('strip', 'strip', {});
     this.refresh();
-    if (this.away) { w.minimize(); w.blur(); this.awayChanged(true); } else { w.show(); this.fit(); w.focus(); }
+    // Put away from the start: minimised out of sight and without taking the keyboard. A window that was never shown would take it.
+    if (this.away) {
+      this.firstAt = at;
+      w.setBounds({ ...at, y: Math.max(...screen.getAllDisplays().map(d => d.bounds.y + d.bounds.height)) + 100 });
+      w.showInactive();
+      w.minimize();
+      this.awayChanged(true);
+    } else { w.show(); this.fit(); w.focus(); }
     if (!this.configured) { this.timer = setInterval(() => this.tick(), 1000); return; }
     if (this.config.hasNode) this.startNode();
     this.timer = setInterval(() => this.tick(), 1000);
@@ -90,7 +97,8 @@ class App {
   fit() {
     const w = this.window;
     if (this.state.ending || w.isMinimized() || !w.isVisible()) return;
-    const at = screen.getDisplayMatching(w.getBounds()).bounds, now = w.getBounds();
+    const at = this.firstAt || screen.getDisplayMatching(w.getBounds()).bounds, now = w.getBounds();
+    this.firstAt = null;
     if (w.isFullScreen() && (now.width !== at.width || now.height !== at.height || now.x !== at.x || now.y !== at.y)) w.setFullScreen(false);
     if (!w.isFullScreen()) { w.setBounds(at); w.setFullScreen(true); }
     this.layout();
@@ -586,7 +594,7 @@ class App {
         wc.files.turn = s.turn;
         return true;
       },
-      file: f => { if (wc.files.turn === s.turn) this.file(f); else this.log('download: stopped at the sign-out'); },
+      file: f => { if (this.twice('answer', f.address)) return; if (wc.files.turn === s.turn) this.file(f); else this.log('download: stopped at the sign-out'); },
       failed: () => this.fileFailed(),
       // Without it files come by the longer way (lateFile). Only for a moment: a page's own crash ends it too.
       lost: () => { if (this.state.ending) return; this.log('download: files cannot be watched'); setTimeout(() => { if (!wc.isDestroyed()) wc.files.start().catch(() => {}); }, 1000); },
@@ -711,9 +719,7 @@ class App {
     const { config, state: s } = this, turn = s.turn, address = chain[chain.length - 1];
     if (!chain.every(x => core.mayDownload(config, x))) return this.fileBlocked();
     if (this.requests.closed) return this.log('download: not begun, its person signed out');
-    // Alt and a click comes twice.
-    if (this.late && this.late.address === address && up() - this.late.at < 1000) return;
-    this.late = { address, at: up() };
+    if (this.twice('late', address)) return;
     let f = null;
     if (address.startsWith('data:')) try { f = { bytes: Buffer.from(await (await fetch(address)).arrayBuffer()), address, headers: {} }; } catch { /* below */ }
     else f = await again(this.session, address, wc).catch(() => null);
@@ -722,6 +728,13 @@ class App {
     if (!core.mayDownload(config, f.address)) return this.fileBlocked();
     if (window && !address.startsWith('blob:') && !isFileAnswer(f.headers) && !/^(?!text\/html|application\/xhtml)./i.test(f.headers['content-type'] || '')) return this.log('window: a page the Desk has no place for');
     this.file({ name: name ? core.fileName(name) : core.nameFrom(f.headers['content-disposition'], address), bytes: f.bytes, address: f.address.startsWith('blob:') ? core.originOf(f.address) + '/' : f.address });
+  }
+  // Alt and a click makes the engine ask twice, for a download and for a page. Two answers alone are two files: a page may ask for both.
+  twice(way, address) {
+    const before = this.asked;
+    if (before && before.address === address && up() - before.at < 1000 && (way === 'late' || before.way === 'late')) return true;
+    this.asked = { way, address, at: up() };
+    return false;
   }
   file({ name, bytes, address }) {
     if (this.state.ending) return;
