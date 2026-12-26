@@ -230,7 +230,8 @@ class Who(Site):
 class Requests(Site):
     def test_the_whole_way(self):
         id_ = self.ask()
-        self.assertEqual(self.as_(ASKER, self.api.mine)['request']['state'], 'waiting')
+        mine = self.as_(ASKER, self.api.mine)['request']
+        self.assertEqual((mine['state'], mine['asked_at'], mine['remind_minutes'], mine['attempt']), ('waiting', int(self.clock), 10, 0))
         self.assertEqual([(each['id'], each['name'], each['state']) for each in self.as_(HEAD, self.api.list)['requests']],
                          [(id_, 'Asker', 'waiting')])
         self.assertEqual(self.as_(ADMIN, self.api.list)['requests'], [], 'work goes to the line, not to administrators')
@@ -238,7 +239,7 @@ class Requests(Site):
         self.assertEqual(self.as_(HEAD, self.api.list)['requests'][0]['state'], 'taken_by_other')
         seen = self.view(id_)
         self.assertEqual((seen['allowed'], seen['state'], seen['helper'], seen['kind'], seen['until']), (True, 'taken', 'Lead', 'work', 0))
-        self.assertEqual(self.ticket(id_)['code'], 'not_allowed', 'no ticket before Allow')
+        self.assertEqual(self.ticket(id_)['code'], 'waiting', 'no ticket before Allow')
         self.assertEqual(self.answer(id_, challenge=seen['challenge']), {'ok': True})
         ticket = self.ticket(id_)
         self.assertEqual(ticket['url'], f'wss://desk.example.com/support-relay/{id_}')
@@ -284,6 +285,7 @@ class Requests(Site):
         self.assertEqual(self.answer(id_, 'no_answer', old['challenge']), {'ok': True})
         own = self.as_(LEAD, self.api.list)['requests'][0]
         self.assertEqual((own['mine'], own['state'], own['reason']), (True, 'taken', 'no_answer'))
+        self.assertEqual(self.ticket(id_)['code'], 'no_answer')
         self.assertFalse(self.view(id_)['allowed'])
         self.assertEqual(self.answer(id_)['code'], 'not_known', 'a late Allow opens nothing')
         self.assertEqual(self.as_(LEAD, self.api.take, id_), {'ok': True})
@@ -305,6 +307,7 @@ class Requests(Site):
         self.as_(LEAD, self.api.take, id_)
         self.answer(id_, 'decline')
         self.assertEqual((self.row(id_)['state'], self.row(id_)['reason']), ('ended', 'declined'))
+        self.assertEqual(self.ticket(id_)['code'], 'declined')
         self.assertEqual(self.as_(LEAD, self.api.take, id_)['code'], 'not_allowed')
 
     def test_time_limit_lost_and_take_again(self):
@@ -317,7 +320,7 @@ class Requests(Site):
         self.assertFalse(self.view(id_)['allowed'])
         self.assertEqual(self.as_(HEAD, self.api.take, id_)['code'], 'not_allowed')
         self.assertEqual(self.as_(LEAD, self.api.take, id_), {'ok': True}, 'the same helper asks again')
-        self.assertEqual(self.ticket(id_)['code'], 'not_allowed', 'the person is asked anew')
+        self.assertEqual(self.ticket(id_)['code'], 'waiting', 'the person is asked anew')
         self.assertEqual(self.answer(id_), {'ok': True})
         for _ in range(60):
             self.later(seconds=61)

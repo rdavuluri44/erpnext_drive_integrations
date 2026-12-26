@@ -7,19 +7,20 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"example.com/erp/wc-node/support"
 )
 
-// supporter is support viewing: an administrator looks at the client's window. The package support/ is it.
+// supporter is support viewing: a helper looks at the client's window from the Desk. The package support/ is it.
 type supporter interface {
+	Open(id string)
+	Cover(seq int64, all bool, boxes [][4]int)
+	PageGone()
 	Window(hwnd uintptr, visible bool)
 	Answer(id string, allow bool)
 	End(id string)
@@ -31,7 +32,7 @@ type supporter interface {
 // startSupport is the one place where support viewing plugs in. It listens on the private network only, and shows the
 // window of the process that started this one, the app. An error means no support viewing in this run, never a failed
 // start.
-func startSupport(n *node, in config, may func(context.Context, string) (bool, error), send func(message any)) (supporter, error) {
+func startSupport(n *node, in config, erp support.ERP, send func(message any)) (supporter, error) {
 	lc, err := n.srv.LocalClient()
 	if err != nil {
 		return nil, err
@@ -42,11 +43,9 @@ func startSupport(n *node, in config, may func(context.Context, string) (bool, e
 	}
 	log := &supportRecord{path: filepath.Join(in.StateDir, supportRecordFile)}
 	s, err := support.New(support.Options{
-		AppPID: uint32(os.Getppid()), MayView: may, Title: title, WhoIs: lc.WhoIs,
-		Send:           func(m support.Message) { send(m) },
-		Record:         log.add,
-		ConsentTimeout: time.Duration(in.SupportConsentSeconds) * time.Second,
-		SessionLimit:   time.Duration(in.SupportSessionMinutes) * time.Minute,
+		AppPID: uint32(os.Getppid()), ERP: erp, Title: title, WhoIs: lc.WhoIs,
+		Send:   func(m support.Message) { send(m) },
+		Record: log.add,
 	})
 	if err != nil {
 		return nil, err
@@ -60,62 +59,105 @@ func startSupport(n *node, in config, may func(context.Context, string) (bool, e
 	return s, nil
 }
 
-// Who may view is the ERP's list of persons (CONTRACT.md, section 13), asked for one person at a time, over the private
-// network. The question is signed with the approval's key, so only an approved PC learns who is on the list.
-const mayViewMethod = "/api/method/erpnext_drive_integrations.private_network.support_viewers.may_view"
+// The ERP's word on a view (CONTRACT.md, section 17), over the private network. Each call is signed with the approval's key.
+const viewMethod, answerMethod = "/api/method/erpnext_drive_integrations.support_help.device_api.view",
+	"/api/method/erpnext_drive_integrations.support_help.device_api.answer"
 
-const viewerMax = 140 // characters of a sign-in name
+var errNoAnswer = errors.New("the ERP gave no usable answer")
 
-var errNoList = errors.New("the list was not reached")
+var viewForm = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
-// mayView asks the ERP. An error means that it gave no usable answer.
-func mayView(r *renewal, post poster) func(context.Context, string) (bool, error) {
-	return func(ctx context.Context, viewer string) (bool, error) {
-		if utf8.RuneCountInString(viewer) > viewerMax || !utf8.ValidString(viewer) || strings.ContainsFunc(viewer, unicode.IsControl) {
-			return false, nil // a line feed would make another text of the signed one
-		}
-		machine, name := r.node(), hostname()
-		signature, err := r.signed("wc-support-v1", r.origin, machine, name, viewer)
-		if machine == "" || err != nil {
-			return false, errNoList
-		}
-		body, err := json.Marshal(map[string]string{"machine_key": machine, "name": name, "viewer": viewer, "signature": signature})
-		if err != nil {
-			return false, errNoList
-		}
-		type reply struct {
-			status int
-			raw    []byte
-			err    error
-		}
-		c := make(chan reply, 1)
-		go func() {
-			status, raw, err := post(r.origin+mayViewMethod, body)
-			c <- reply{status, raw, err}
-		}()
-		select {
-		case <-ctx.Done():
-			return false, errNoList
-		case a := <-c:
-			var said struct {
-				Message struct {
-					OK      bool   `json:"ok"`
-					Allowed *bool  `json:"allowed"`
-					Code    string `json:"code"`
-				} `json:"message"`
-			}
-			if a.err != nil || a.status != 200 || json.Unmarshal(a.raw, &said) != nil {
-				return false, errNoList
-			}
-			if said.Message.OK && said.Message.Allowed != nil {
-				return *said.Message.Allowed, nil
-			}
-			if said.Message.Code == "not_known" { // this PC's approval was ended
-				return false, nil
-			}
-			return false, errNoList
-		}
+type viewCalls struct {
+	r    *renewal
+	post poster
+}
+
+// call posts body with our key's name, the device and the signature over the lines, and reads the message.
+func (v viewCalls) call(ctx context.Context, method string, body map[string]string, word string, more ...string) (raw json.RawMessage, err error) {
+	machine, name := v.r.node(), hostname()
+	if machine == "" {
+		return nil, errNoAnswer
 	}
+	signature, err := v.r.signed(append([]string{word, v.r.origin, machine, name}, more...)...)
+	if err != nil {
+		return nil, errNoAnswer
+	}
+	body["machine_key"], body["name"], body["signature"] = machine, name, signature
+	sent, err := json.Marshal(body)
+	if err != nil {
+		return nil, errNoAnswer
+	}
+	c := make(chan json.RawMessage, 1)
+	go func() {
+		var said struct {
+			Message json.RawMessage `json:"message"`
+		}
+		status, raw, err := v.post(v.r.origin+method, sent)
+		if err != nil || status != 200 || json.Unmarshal(raw, &said) != nil {
+			said.Message = nil
+		}
+		c <- said.Message
+	}()
+	select {
+	case <-ctx.Done():
+		return nil, errNoAnswer
+	case raw := <-c:
+		if raw == nil {
+			return nil, errNoAnswer
+		}
+		return raw, nil
+	}
+}
+
+func (v viewCalls) View(ctx context.Context, view string) (support.State, error) {
+	var no support.State
+	if !viewForm.MatchString(view) {
+		return no, errNoAnswer
+	}
+	raw, err := v.call(ctx, viewMethod, map[string]string{"view": view}, "wc-support-view-v1", view)
+	if err != nil {
+		return no, err
+	}
+	var m struct {
+		OK            bool   `json:"ok"`
+		Code          string `json:"code"`
+		Allowed       *bool  `json:"allowed"`
+		State         string `json:"state"`
+		Helper        string `json:"helper"`
+		SecretSHA256  string `json:"secret_sha256"`
+		Challenge     string `json:"challenge"`
+		Reason        string `json:"reason"`
+		Seconds       int    `json:"seconds"`
+		AnswerSeconds int    `json:"answer_seconds"`
+	}
+	if json.Unmarshal(raw, &m) != nil {
+		return no, errNoAnswer
+	}
+	if !m.OK && m.Code == "not_known" { // this PC's approval was ended
+		return support.State{Reason: "not_allowed"}, nil
+	}
+	if !m.OK || m.Allowed == nil {
+		return no, errNoAnswer
+	}
+	return support.State{Allowed: *m.Allowed, State: m.State, Helper: m.Helper, SecretSHA256: m.SecretSHA256, Challenge: m.Challenge, Reason: m.Reason,
+		Seconds: m.Seconds, AnswerSeconds: m.AnswerSeconds}, nil
+}
+
+func (v viewCalls) Answer(ctx context.Context, view, challenge, answer string) (bool, error) {
+	if !viewForm.MatchString(view) || !challengeForm.MatchString(challenge) {
+		return false, errNoAnswer // a line feed would make another text of the signed one
+	}
+	raw, err := v.call(ctx, answerMethod, map[string]string{"view": view, "challenge": challenge, "answer": answer}, "wc-support-answer-v1", view, challenge, answer)
+	if err != nil {
+		return false, err
+	}
+	var m struct {
+		OK bool `json:"ok"`
+	}
+	if json.Unmarshal(raw, &m) != nil {
+		return false, errNoAnswer
+	}
+	return m.OK, nil
 }
 
 // The support record: who asked, when, the answer. The one file that names a person in clear (../CONTRACT.md, section 6).

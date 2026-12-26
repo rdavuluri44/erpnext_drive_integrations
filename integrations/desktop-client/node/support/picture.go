@@ -32,24 +32,51 @@ func (a rect) meets(b rect) bool {
 	return max(a.x0, b.x0) < min(a.x1, b.x1) && max(a.y0, b.y0) < min(a.y1, b.y1)
 }
 
-// frame is one picture: 4 bytes a pixel (blue, green, red, unused), rows from the top without gaps. pix nil is blank.
+// frame is one picture: 4 bytes a pixel (blue, green, red, unused), rows from the top without gaps. pix nil is all grey.
 type frame struct {
-	w, h int
-	pix  []byte
+	w, h    int
+	pix     []byte
+	covered string // all, part or none
 }
 
-var black [maxSide * 4]byte
+// greyPixel is the one colour of everything covered.
+const greyPixel = 0x9A9A9A
 
-// row is n pixels from x in row y, black where the picture has none.
+var greyRow = func() (row [maxSide * 4]byte) {
+	for i := 0; i < len(row); i += 4 {
+		binary.LittleEndian.PutUint32(row[i:], greyPixel)
+	}
+	return
+}()
+
+func grey(w, h int) frame { return frame{w: w, h: h, covered: "all"} }
+
+// withBoxes is the picture with the boxes in flat grey, painted into its own pixels.
+func withBoxes(f frame, boxes []rect) frame {
+	f.covered = "none"
+	for _, b := range boxes {
+		b = rect{max(0, b.x0), max(0, b.y0), min(f.w, b.x1), min(f.h, b.y1)}
+		if b.empty() {
+			continue
+		}
+		f.covered = "part"
+		for y := b.y0; y < b.y1; y++ {
+			copy(f.pix[(y*f.w+b.x0)*4:(y*f.w+b.x1)*4], greyRow[:])
+		}
+	}
+	return f
+}
+
+// row is n pixels from x in row y, grey where the picture has none.
 func (f frame) row(x, y, n int) []byte {
 	if f.pix == nil || y >= f.h || x >= f.w {
-		return black[:n*4]
+		return greyRow[:n*4]
 	}
 	i := (y*f.w + x) * 4
 	if x+n <= f.w {
 		return f.pix[i : i+n*4]
 	}
-	out := make([]byte, n*4)
+	out := bytes.Clone(greyRow[:n*4])
 	copy(out, f.pix[i:i+(f.w-x)*4])
 	return out
 }

@@ -1,6 +1,6 @@
 package main
 
-// LocalSend: the rules, the Downloads folder, the helper's calls, the ERP's messages, and both directions against the
+// LocalSend: the rules, the helper's calls, the ERP's messages, and both directions against the
 // thin client's real Python code. Everything on 127.0.0.1.
 
 import (
@@ -67,8 +67,8 @@ func (r *reports) wants(t *testing.T, want ...string) {
 	r.mu.Unlock()
 }
 
-// startLocalSend: a node's LocalSend for asha on a loopback port, saving into its own folder.
-func startLocalSend(t *testing.T) (*localSend, *reports, string) {
+// startLocalSend: a node's LocalSend for asha on a loopback port.
+func startLocalSend(t *testing.T) (*localSend, *reports) {
 	t.Helper()
 	store, err := openSealed(t.TempDir(), localSendFile)
 	if err != nil {
@@ -81,8 +81,8 @@ func startLocalSend(t *testing.T) (*localSend, *reports, string) {
 	if again, err := ownCertificate(store); err != nil || sha256Hex(again.Certificate[0]) != sha256Hex(cert.Certificate[0]) {
 		t.Fatal("another certificate at the next start", err)
 	}
-	dir, recorded := t.TempDir(), &reports{}
-	l := newLocalSend(cert, dialLoopback, func(name string, data []byte) (string, error) { return saveDownload(dir, name, data) }, recorded.add)
+	recorded := &reports{}
+	l := newLocalSend(cert, dialLoopback, recorded.add)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -95,7 +95,7 @@ func startLocalSend(t *testing.T) (*localSend, *reports, string) {
 	if _, err := l.setFullName("Asha K"); err != nil {
 		t.Fatal(err)
 	}
-	return l, recorded, dir
+	return l, recorded
 }
 
 // until asks again and again until f says yes.
@@ -224,7 +224,7 @@ type offerRow struct {
 }
 
 func TestWithTheThinClientsCode(t *testing.T) {
-	l, recorded, downloads := startLocalSend(t)
+	l, recorded := startLocalSend(t)
 	p := startPython(t)
 	l.setStatement(testStatement)                        // the thin client passes over a field it does not know
 	them, err := l.ask(t.Context(), "127.0.0.1", p.port) // as the probe does
@@ -329,57 +329,85 @@ func TestWithTheThinClientsCode(t *testing.T) {
 		until(t, "an offer here", func() bool { in = l.status()["incoming"].([]map[string]any); return len(in) == 1 })
 		return in[0]
 	}
-	for i, want := range []string{"report.pdf", "report (1).pdf"} {
-		id := from("report.pdf", fmt.Sprintf("data %d", i))
+	held := func(n int) []map[string]any {
+		t.Helper()
+		rows := l.status()["received"].([]map[string]any)
+		if len(rows) != n {
+			t.Fatal(rows)
+		}
+		return rows
+	}
+	take := func(name, data string) string {
+		t.Helper()
+		id := from(name, data)
 		in := prompt()
 		if in["verified"] != true || in["full_name"] != "Ravi Kumar" {
 			t.Fatal("our prompt:", in)
-		}
-		if files, _ := os.ReadDir(downloads); len(files) != i {
-			t.Fatal("something was written before Accept")
 		}
 		if _, err := l.answer(in["id"].(string), true); err != nil {
 			t.Fatal(err)
 		}
 		until(t, "received", func() bool { return theirState(id) == "done" })
-		b, err := os.ReadFile(filepath.Join(downloads, want))
-		if err != nil || string(b) != fmt.Sprintf("data %d", i) {
-			t.Fatalf("%s: %q %v", want, b, err)
+		rows := held(1)
+		got := rows[0]["id"].(string)
+		if b, err := l.file(got); err != nil || string(b) != data || rows[0]["name"] != name || rows[0]["size"] != len(data) {
+			t.Fatalf("%q %v %v", b, err, rows)
 		}
-		if m, err := os.ReadFile(filepath.Join(downloads, want) + ":Zone.Identifier"); err != nil || !strings.Contains(string(m), "ZoneId=3") {
-			t.Fatalf("no mark: %q %v", m, err)
-		}
+		return got
 	}
-	rows := l.status()["received"].([]map[string]any)
-	if len(rows) != 2 || rows[0]["failed"] != false {
+	// The Desk stores it: only then it is on record, with where it is.
+	got = take("report.pdf", "data")
+	recorded.wants(t)
+	if _, err := l.saved(got, "accepted", "/From LocalSend/report.pdf", "http://elsewhere.example.test"); err != nil {
+		t.Fatal(err)
+	}
+	recorded.mu.Lock()
+	if r := recorded.list[0]; r.DrivePath != "/From LocalSend/report.pdf" || r.DriveLink != "" || r.PeerName == "" || r.SHA256 != sha256Hex([]byte("data")) {
+		t.Errorf("%+v", r)
+	}
+	recorded.mu.Unlock()
+	recorded.wants(t, "received accepted report.pdf")
+	held(0)
+	if _, err := l.file(got); err == nil {
+		t.Fatal("still here after it was saved")
+	}
+	if _, err := l.saved(got, "", "", ""); err == nil {
+		t.Fatal("saved twice")
+	}
+	l.saved(take("bad.pdf", "x"), "virus", "", "")
+	recorded.wants(t, "received virus bad.pdf")
+	got = take("lost.pdf", "x")
+	if _, err := l.failed(got, "Drive is full"); err != nil {
+		t.Fatal(err)
+	}
+	held(0)
+	if rows := l.status()["save_failed"].([]map[string]any); len(rows) != 1 || rows[0]["name"] != "lost.pdf" || rows[0]["reason"] != "Drive is full" {
 		t.Fatal(rows)
 	}
-	for _, r := range rows {
-		if _, err := l.told(r["id"].(string), "saved"); err != nil {
-			t.Fatal(err)
-		}
+	recorded.wants(t, "received failed lost.pdf")
+	// Nobody takes it: it is forgotten in time, and what is held counts against the memory.
+	take("old.pdf", "12345")
+	l.mu.Lock()
+	if n := l.inMemory(); n != 5 {
+		t.Error("held bytes not counted:", n)
 	}
-	if len(l.status()["received"].([]map[string]any)) != 0 {
-		t.Fatal("still listed after the Desk was told")
+	real := l.now
+	l.now = func() time.Time { return real().Add(keptFor + time.Second) }
+	l.mu.Unlock()
+	l.tick()
+	l.mu.Lock()
+	l.now = real
+	l.mu.Unlock()
+	held(0)
+	if rows := l.status()["save_failed"].([]map[string]any); len(rows) != 0 {
+		t.Fatal(rows)
 	}
-	recorded.wants(t, "received accepted report.pdf", "received accepted report (1).pdf")
+	recorded.wants(t, "received failed old.pdf")
 
 	id = from("no.txt", "x")
 	l.answer(prompt()["id"].(string), false)
 	until(t, "declined", func() bool { return theirState(id) == "declined" })
 	recorded.wants(t, "received declined no.txt")
-
-	// The folder is gone: the sender is told, and so is the person.
-	keep := l.save
-	l.save = func(string, []byte) (string, error) { return "", errors.New("disk full") }
-	id = from("lost.txt", "x")
-	l.answer(prompt()["id"].(string), true)
-	until(t, "failed", func() bool { return theirState(id) == "failed" })
-	if rows := l.status()["received"].([]map[string]any); len(rows) != 1 || rows[0]["failed"] != true {
-		t.Fatal(rows)
-	}
-	l.save = keep
-	recorded.wants(t, "received failed lost.txt")
 
 	// What the thin client's own sending would never offer, refused before the person is asked.
 	offer := func(name string, size int64, sum string) string {
@@ -427,24 +455,24 @@ func TestWithTheThinClientsCode(t *testing.T) {
 			t.Errorf("%s %q: %d, want %d", x.path, x.body, status, x.want)
 		}
 	}
-	if b, _ := os.ReadFile(filepath.Join(downloads, "up.pdf")); string(b) != "abc" {
+	if b, _ := l.file(held(1)[0]["id"].(string)); string(b) != "abc" {
 		t.Errorf("up.pdf: %q", b)
 	}
-	recorded.wants(t, "received accepted up.pdf")
 
 	// Signed out while an offer waits: it goes, with the person's record; then nobody is heard.
 	id = from("late.txt", "x")
 	prompt()
 	l.end()
 	until(t, "gone", func() bool { return theirState(id) == "declined" })
-	recorded.wants(t, "received cancelled late.txt")
+	recorded.wants(t, "received cancelled late.txt", "received failed up.pdf")
+	held(0) // what was not saved in Drive yet goes with the person
 	if status, _ := raw("register", `{"alias":"x","fingerprint":"y"}`); status != 403 {
 		t.Error("answered with nobody signed in:", status)
 	}
 }
 
 func TestOnlyOurOwnDevices(t *testing.T) {
-	l, recorded, _ := startLocalSend(t)
+	l, recorded := startLocalSend(t)
 	l.setOurs(map[string]string{"100.100.0.9": tagWindows})
 	me := []byte(`{"alias":"LS_x","fingerprint":"f"}`)
 	offer := []byte(`{"info":{"alias":"LS_x","fingerprint":"f"},"files":{"a":{"id":"a","fileName":"a.pdf","size":1}}}`)
@@ -482,16 +510,11 @@ func TestOnlyOurOwnDevices(t *testing.T) {
 func TestNamesAndTypes(t *testing.T) {
 	for in, want := range map[string]string{
 		"report.pdf": "report.pdf", `C:\Users\x\report.pdf`: "report.pdf", "../../a.pdf": "a.pdf", "..": "file", "": "file", ".hidden.pdf": "hidden.pdf",
-		"a.pdf:evil.txt": "a.pdf_evil.txt", "CON": "_CON", "con.txt": "_con.txt", "com1.pdf": "_com1.pdf", "com¹.txt": "_com¹.txt", "console.txt": "console.txt",
-		"a.txt. . ": "a.txt", "x\u202efdp.txt": "xfdp.txt", "q?<>|*.txt": "q_____.txt", "a\x00b\n.txt": "ab.txt",
-		strings.Repeat("ä", 300) + ".pdf": strings.Repeat("ä", 127) + "",
+		"a\x00b\n.txt": "ab.txt",
 	} {
-		if got := downloadName(in); got != want {
+		if got := safeFileName(in); got != want {
 			t.Errorf("%q: %q, want %q", in, got, want)
 		}
-	}
-	if got := downloadName(strings.Repeat("x", 240) + ".pdf"); len(got) != 180 || !strings.HasSuffix(got, ".pdf") {
-		t.Error(got)
 	}
 	both := []string{"documents", "images"}
 	for name, want := range map[string]bool{"a.pdf": true, "a.PDF": true, "a.jpg": true, "a.exe": false, "a.svg": false, "a": false, ".pdf": false, "a.pdf.exe": false, "a.zip": false} {
@@ -506,9 +529,6 @@ func TestNamesAndTypes(t *testing.T) {
 		if got := aliasFor(user); got != want {
 			t.Errorf("%q: %q", user, got)
 		}
-	}
-	if _, err := saveDownload(filepath.Join(t.TempDir(), "gone"), "a.pdf", []byte("x")); err == nil {
-		t.Error("saved into a folder that is not there")
 	}
 }
 
@@ -527,7 +547,7 @@ func TestTheERPTakesTheRecords(t *testing.T) {
 		}
 		return strings.TrimSpace(string(b))
 	}
-	l, _, _ := startLocalSend(t)
+	l, _ := startLocalSend(t)
 	store, _ := openSealed(t.TempDir(), localSendFile)
 	var posted []string
 	device := hostname()
@@ -608,7 +628,7 @@ func (e *fakeERP) post(url string, body []byte) (int, []byte, error) {
 var testTicket = "v1.abcd." + strings.Repeat("s", 43)
 
 func TestHelper(t *testing.T) {
-	l, _, _ := startLocalSend(t)
+	l, _ := startLocalSend(t)
 	l.end()
 	dir := t.TempDir()
 	store, _ := openSealed(dir, localSendFile)
@@ -657,6 +677,8 @@ func TestHelper(t *testing.T) {
 	want(204, "")(call("OPTIONS", "/localsend/status", "", func(r *http.Request) { r.Header.Del(helperToken) }))
 	want(404, "unknown")(call("GET", "/web/status", ""))
 	want(404, "unknown")(call("GET", "/localsend/received/abc", ""))
+	want(404, "unknown")(call("POST", "/localsend/received/abc/saved", ""))
+	want(400, "bad-request")(call("POST", "/localsend/received/abc/failed", "[]"))
 
 	// Nobody signed in.
 	want(409, "not-signed-in")(call("POST", "/localsend/send?to=127.0.0.1&name=a.pdf", "x"))
@@ -730,7 +752,7 @@ func ticketNo(n int) string { return fmt.Sprintf("v1.t%d.%s", n, strings.Repeat(
 
 // A renewal every 30 minutes brings a new id and a new ticket: an offer that waits, a transfer, the list and the name stay.
 func TestRenewalInterruptsNothing(t *testing.T) {
-	l, _, dir := startLocalSend(t)
+	l, _ := startLocalSend(t)
 	l.end()
 	store, _ := openSealed(t.TempDir(), localSendFile)
 	erp := &fakeERP{status: 200}
@@ -750,7 +772,7 @@ func TestRenewalInterruptsNothing(t *testing.T) {
 	begin(1, "asha@example.test")
 	l.setFullName("Asha K")
 
-	other, _, otherDir := startLocalSend(t)
+	other, _ := startLocalSend(t)
 	if _, err := l.ask(t.Context(), "127.0.0.1", other.port); err != nil {
 		t.Fatal(err)
 	}
@@ -782,11 +804,16 @@ func TestRenewalInterruptsNothing(t *testing.T) {
 		b, _ := other.transfer(in1)
 		return a["state"] == "done" && b["state"] == "done"
 	})
-	for _, path := range []string{filepath.Join(dir, "in.txt"), filepath.Join(otherDir, "out.txt")} {
-		if b, _ := os.ReadFile(path); string(b) != "abc" {
-			t.Fatalf("%s: %q", path, b)
+	for _, to := range []*localSend{l, other} {
+		rows := to.status()["received"].([]map[string]any)
+		if len(rows) != 1 {
+			t.Fatal(rows)
+		}
+		if b, _ := to.file(rows[0]["id"].(string)); string(b) != "abc" {
+			t.Fatalf("%q", b)
 		}
 	}
+	l.saved(l.status()["received"].([]map[string]any)[0]["id"].(string), "", "", "")
 	until(t, "both records", func() bool { out.mu.Lock(); defer out.mu.Unlock(); return len(out.Reports) == 2 })
 	out.tick()
 	if got := erp.said(); strings.Count(got, ticketNo(2)) != 2 || strings.Contains(got, ticketNo(1)) {
@@ -875,7 +902,7 @@ func TestAWindowsClientsWordIsNeverShownAsChecked(t *testing.T) {
 		address, alias, name, model string
 		verified                    bool
 	}{{windows, "LS_md", "", "Windows client", false}, {thin, "LS_md", "Managing Director", "Thin client ✓", true}} {
-		l, recorded, _ := startLocalSend(t)
+		l, recorded := startLocalSend(t)
 		l.setOurs(map[string]string{windows: tagWindows, thin: tagThin})
 		mine, err := l.register(fmt.Appendf(nil, info, "g"), x.address)
 		if err != nil {
@@ -931,7 +958,7 @@ func TestAWindowsClientsWordIsNeverShownAsChecked(t *testing.T) {
 // what really happened.
 func TestFailedOffersPushOutNothing(t *testing.T) {
 	const from = "100.100.0.9"
-	l, _, _ := startLocalSend(t)
+	l, _ := startLocalSend(t)
 	l.setOurs(map[string]string{from: tagWindows})
 	store, _ := openSealed(t.TempDir(), localSendFile)
 	erp := &fakeERP{status: 500}

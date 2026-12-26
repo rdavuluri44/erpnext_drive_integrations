@@ -2,7 +2,8 @@
 integrations/desktop-client/CONTRACT.md, section 17, and docs/guides/support-help.md).
 
 All need the signed-in session of the Desk. A refusal is `{"ok": false, "code": ...}`: `bad_request`, `not_signed_in`, `already`,
-`device_unknown`, `nobody`, `too_many`, `not_allowed`, `taken_by_other`, `not_available` (the relay is not set up here).
+`device_unknown`, `nobody`, `too_many`, `not_allowed`, `taken_by_other`, `not_available` (the relay is not set up here); `viewer` also `waiting` and the reasons
+of a request that is over.
 The texts a person sees are the Desk's. Written with AI assistance (Claude).
 """
 import hashlib
@@ -100,7 +101,7 @@ def end(id=None):  # noqa: A002
 @frappe.whitelist(methods=['GET'])
 def mine():
     """The person's request, also for a while after its end. `attempt` rises each time a helper asks the person: the Desk hands
-    the id to the device once for each. `remind`: nobody answered for `support_help_wait_minutes`."""
+    the id to the device once for each. `remind`: nobody answered for `support_help_wait_minutes`. `asked_at`: seconds since 1970."""
     user = _user()
     row = next(iter(requests.rows({'person': user}, limit=1)), None) if user else None
     row = requests.now_of(row)
@@ -108,9 +109,10 @@ def mine():
         return {'request': None}
     return {'request': {
         'id': row['name'], 'kind': row['kind'], 'state': row['state'], 'helper': people.full_name(row['helper']),
-        'asked_at': str(row['asked_at']), 'reason': row['reason'] or '', 'attempt': int(row['attempt'] or 0),
+        'asked_at': int(time.time() - (requests.now() - row['asked_at']).total_seconds()), 'reason': row['reason'] or '', 'attempt': int(row['attempt'] or 0),
         'remind': row['state'] == requests.WAITING and requests.older(row['waiting_since'],
-                                                                      minutes=requests.setting('support_help_wait_minutes'))}}
+                                                                      minutes=requests.setting('support_help_wait_minutes')),
+        'remind_minutes': requests.setting('support_help_wait_minutes')}}
 
 
 @frappe.whitelist(methods=['GET'])
@@ -183,11 +185,18 @@ def ticket_key(ticket):
 
 @frappe.whitelist(methods=['POST'])
 def viewer(id=None):  # noqa: A002
-    """After Allow: the relay's address on this site and a ticket, good once and for 30 seconds."""
+    """After Allow: the relay's address on this site and a ticket, good once and for 30 seconds. Before that `waiting`; when the
+    question or the view is over, its reason as the code."""
     from erpnext_drive_integrations.private_network import client_renewal
     from erpnext_drive_integrations.support_help import relay_api
     row, user = _own(id, 'helper')
-    if not row or row['state'] != requests.ALLOWED or row['redeemed']:
+    if not row:
+        return _no('not_allowed')
+    if row['state'] == requests.TAKEN:
+        return _no(row['reason'] or 'waiting')
+    if row['state'] == requests.ENDED:
+        return _no(row['reason'] or 'not_allowed')
+    if row['redeemed']:
         return _no('not_allowed')
     origin = client_renewal.site_origin()
     if not origin or not relay_api.key():

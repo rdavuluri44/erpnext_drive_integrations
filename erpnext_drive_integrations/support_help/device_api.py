@@ -83,7 +83,8 @@ def _mine(row, machine_key, name):
 @limited
 def view(machine_key=None, name=None, view=None, signature=None):
     """Whether this request may be shown now. `allowed` is true while the question to the person is open (`taken`) and while
-    the view runs (`allowed`). `until` is in seconds since 1970, 0 before Allow; `answer_seconds` is the time for the question."""
+    the view runs (`allowed`). `until` is in seconds since 1970, 0 before Allow; `seconds` is the time left, for a
+    device whose clock is wrong; `answer_seconds` the time for the question; `reason` why it is over."""
     refused = _checked('view', machine_key, name, view, signature)
     if refused:
         return refused
@@ -99,6 +100,7 @@ def view(machine_key=None, name=None, view=None, signature=None):
         return {'ok': True, 'allowed': allowed, 'state': state, 'helper': people.full_name(row['helper']), 'kind': row['kind'],
                 'until': int(time.time()) + requests.seconds_left(row) if state == requests.ALLOWED else 0,
                 'secret_sha256': (row['secret_sha256'] or '') if allowed else '',
+                'seconds': requests.seconds_left(row), 'reason': row['reason'] or '',
                 'answer_seconds': requests.setting('support_help_answer_seconds'),
                 'challenge': once.keep(CHALLENGES, {'view': view, 'machine_key': machine_key, 'name': name,
                                                     'attempt': int(row['attempt'] or 0), 'at': time.time()})}

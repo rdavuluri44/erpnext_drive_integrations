@@ -10,6 +10,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -69,6 +70,15 @@ func (h *helper) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, why.status, map[string]string{"error": why.code, "message": why.message})
 		return
 	}
+	if file, ok := answer.([]byte); ok { // a received file: never a type a browser would show
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Disposition", "attachment")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Length", strconv.Itoa(len(file)))
+		w.Write(file)
+		return
+	}
 	writeJSON(w, 200, answer)
 }
 
@@ -100,6 +110,9 @@ func (h *helper) answer(r *http.Request) (any, error) {
 	case "POST /session/begin":
 		if err := object(); err != nil {
 			return nil, err
+		}
+		if !h.ls.isFor(text("user")) {
+			h.ls.end() // while its last records are still the person's before
 		}
 		answer, err := h.out.begin(text("session_id"), text("ticket"), text("profile"), text("user"))
 		if err == nil {
@@ -155,14 +168,25 @@ func (h *helper) answer(r *http.Request) (any, error) {
 	if len(p) == 3 && r.Method == "GET" && p[1] == "send" {
 		return h.ls.transfer(p[2])
 	}
+	if len(p) == 3 && r.Method == "GET" && p[1] == "received" {
+		return h.ls.file(p[2])
+	}
 	if len(p) != 4 || r.Method != "POST" {
-		return nil, unknown // also GET /localsend/received/<id>: the file is in Downloads, the page gets no bytes
+		return nil, unknown
 	}
 	switch p[1] + "/" + p[3] {
 	case "incoming/accept", "incoming/decline":
 		return h.ls.answer(p[2], p[3] == "accept")
-	case "received/saved", "received/failed":
-		return h.ls.told(p[2], p[3])
+	case "received/saved":
+		if err := object(); err != nil {
+			return nil, err
+		}
+		return h.ls.saved(p[2], text("result"), text("drive_path"), text("drive_link"))
+	case "received/failed":
+		if err := object(); err != nil {
+			return nil, err
+		}
+		return h.ls.failed(p[2], text("reason"))
 	case "send/cancel":
 		return h.ls.cancelSend(p[2])
 	}
