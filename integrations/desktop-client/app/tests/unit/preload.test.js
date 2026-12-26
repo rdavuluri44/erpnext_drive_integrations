@@ -12,6 +12,7 @@ function desk(turn = 0, kept = new Map()) {
   class Look { observe() {} unobserve() {} }
   const page = { Blob, performance, setTimeout, URL, atob, console, process: { argv: ['--wc=' + btoa(JSON.stringify({ desk: 'https://erp.example.com', chat: '', version: '1.2.3' }))], isMainFrame: true },
     HTMLVideoElement: class {}, Document: class {}, RTCPeerConnection: RTC, ResizeObserver: Look, addEventListener: (name, fn) => { if (name === 'pagehide') left.push(fn); }, setInterval() {}, origin: 'https://erp.example.com',
+    navigator: { credentials: { get: async o => o, create: async o => o } },
     document: { hasFocus: () => true, getElementById: () => null, querySelector: () => null }, open() {} };
   page.sessionStorage = { getItem: k => (kept.has(k) ? kept.get(k) : null), setItem: (k, v) => { kept.set(k, String(v)); }, clear: () => kept.clear() };
   page.window = page.self = page.top = page;
@@ -21,7 +22,7 @@ function desk(turn = 0, kept = new Map()) {
   };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../src/preload-desk.js'), 'utf8'), page);
   const settle = () => new Promise(done => setTimeout(done, 20));
-  return { api: page.desktopClient, sent, tell: (name, value, bytes) => heard.wc(null, name, JSON.stringify(value), bytes), settle, leave: () => left.forEach(f => f()) };
+  return { page, api: page.desktopClient, sent, tell: (name, value, bytes) => heard.wc(null, name, JSON.stringify(value), bytes), settle, leave: () => left.forEach(f => f()) };
 }
 const plain = x => JSON.parse(JSON.stringify(x));
 
@@ -51,6 +52,17 @@ test('what a page keeps for this window ends with the sign-in it was made in', (
   d.leave();
   desk(4, kept);
   assert.equal(kept.get('who'), undefined, 'after a sign-out');
+});
+
+test('the app knows while Windows asks for a passkey', async () => {
+  const d = desk(), said = () => d.sent.filter(x => x[0] === 'wc-passkey').map(x => x[1]);
+  await d.page.navigator.credentials.get({ password: true });
+  await d.page.navigator.credentials.get({ publicKey: {}, mediation: 'conditional' });
+  assert.deepEqual(said(), []);
+  const open = d.page.navigator.credentials.get({ publicKey: {} });
+  assert.deepEqual(said(), [true]);
+  await open;
+  assert.deepEqual(said(), [true, false]);
 });
 
 test('a link that comes before the page listens: the last one, once', async () => {

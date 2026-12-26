@@ -198,6 +198,19 @@ return (port, password) => {
 };
 };
 
+// While Windows asks for a passkey the app must not load the sign-in page again.
+put((says) => {
+  const all = navigator.credentials;
+  if (!all) return;
+  for (const name of ['get', 'create']) {
+    const was = all[name].bind(all);
+    all[name] = (o) => {
+      if (!o || !o.publicKey || o.mediation === 'conditional') return was(o);
+      says(true);
+      return was(o).finally(() => says(false));
+    };
+  }
+}, (open) => ipcRenderer.send('wc-passkey', open));
 // What pages keep for this window alone ends with the sign-in it was made in: a page that starts after a sign-out finds nothing of before.
 try {
   const turn = String(ipcRenderer.sendSync('wc-turn')), before = sessionStorage.getItem('wc-turn');

@@ -47,6 +47,11 @@ class App {
     this.deskTop = 0;
     this.watch = new core.DeskWatch();
     this.opened = this.allowed = this.tooLate = '';      // the view that the Desk opened as a helper; the question that got a yes and has no view yet; one whose page left in between
+    this.who = '';      // the user that the ERP named when the Desk was there last
+    this.wiping = null;
+    this.incomplete = false;      // the last wipe did not finish: its mark stays
+    this.touched = false;      // somebody has clicked or typed in this page
+    this.passkeys = 0;      // questions for a passkey that are open
     this.due = null;      // after a sign-out, until what the person left is wiped: {told: a page said so, since: when the Desk was left}
     this.navAt = 0;
     this.cookieAt = new Map();
@@ -254,6 +259,7 @@ class App {
     for (const f of ['preload-common.js', 'preload-desk.js']) s.registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, f) });
     await this.useProxy(null);
     await this.nameUs();
+    this.who = await this.person();
     s.cookies.on('changed', (e, cookie, cause, removed) => { const key = core.cookieKey(cookie); if (removed) this.cookieAt.delete(key); else this.cookieAt.set(key, up()); });
     // However it goes, by a sign-out or by a site that clears its things, it comes back. Our own setting of it is an "overwrite".
     s.cookies.on('changed', (e, cookie, cause, removed) => { if (removed && cookie.name === core.CLIENT_COOKIE && cause !== 'overwrite') this.nameUs(); });
@@ -292,7 +298,7 @@ class App {
 
     this.outside = new Outside({
       config, log: t => this.log(t), layout: () => { this.layout(); this.webPage(); }, tell: (event, bytes) => this.tellDesk('web', event, bytes), removeView: v => this.removeView(v),
-      onKey: (wc, e, input) => this.onKey(wc, e, input, 'web'), emptyDrop: () => this.emptyDrop(), filter: this.checks.filter, fit: () => { this.fit(); this.layout(); },
+      onKey: (wc, e, input) => this.onKey(wc, e, input, 'web'), window: () => this.window, emptyDrop: () => this.emptyDrop(), filter: this.checks.filter, fit: () => { this.fit(); this.layout(); },
     }, { never: path.join(__dirname, 'web_never.json'), dropFolder: this.drop });
     await this.outside.start();
   }
@@ -347,6 +353,7 @@ class App {
       const f = deskFrame(e);
       e.returnValue = !!f && typeof to === 'string' && this.deskRuns() && (!!whole || (!!f.parent && !f.parent.parent)) && core.takenLink(this.config, to, whole ? null : f.url);
     });
+    ipcMain.on('wc-passkey', (e, open) => { if (lives(this.desk) && e.sender === this.desk.webContents) this.passkeys = Math.max(0, this.passkeys + (open ? 1 : -1)); });
     ipcMain.on('wc-turn', e => { e.returnValue = this.state.turn; });
     ipcMain.on('wc-calls', e => { const f = deskFrame(e); if (f && f.origin === this.config.chat_site) { this.chats.add(f); this.giveCalls(f); } });
     ipcMain.on('wc-file', (e, name, bytes) => {
@@ -463,9 +470,10 @@ class App {
     this.opened = this.allowed = '';
   }
   watchDesk() {
-    if (!this.state.on || !lives(this.desk)) return;
-    const wc = this.desk.webContents, view = this.state.on.id, what = this.watch.tick(up());
-    if (what === 'ask') wc.executeJavaScript('0').then(() => { if (this.state.on && this.state.on.id === view) { this.watch.answered(); this.coverAgain(); } }, () => {});
+    const id = () => (this.state.on ? this.state.on.id : this.opened);
+    if (!id() || !lives(this.desk)) return;
+    const wc = this.desk.webContents, view = id(), what = this.watch.tick(up());
+    if (what === 'ask') wc.executeJavaScript('0').then(() => { if (id() === view) { this.watch.answered(); this.coverAgain(); } }, () => {});
     if (what === 'gone') this.pageGone(); else this.coverAgain();
   }
 
@@ -498,7 +506,7 @@ class App {
     if (!this.due) {
       if (!this.holds) return;
       this.due = { told: false, since: null };
-      win.markOut(this.data);
+      if (!win.markOut(this.data)) this.log('sign-out: its mark could not be written');
     }
     if (told) this.due.told = true;
     if (!core.isDeskPage(this.config, this.desk.webContents.getURL())) this.due.since ??= this.navAt;
@@ -507,31 +515,46 @@ class App {
     clearTimeout(this.settling);
     if (this.due && this.due.since !== null) this.settling = setTimeout(() => this.wipe(), SETTLED);
   }
-  // Somebody is in the Desk. When no page said that the last one signed out, it is the same person, whose sign-in was renewed on the way.
-  arrived() {
-    if (this.due && this.due.told) return;
+  async person() { const [c] = await this.session.cookies.get({ url: this.config.deskOrigin, name: 'user_id' }).catch(() => []); return c && c.value !== 'Guest' ? c.value : ''; }
+  // Somebody is in the Desk. When no page said that the last one signed out, and the ERP names the same user, only a sign-in was renewed. Anybody
+  // else gets the Desk again, after the wipe.
+  async arrived() {
+    const before = this.wiping, who = await this.person(), wiping = before || this.wiping;
+    if (this.state.ending) return;
+    if (!this.due && !wiping && this.holds && this.who && who && who !== this.who) { win.markOut(this.data); this.due = { told: true, since: this.navAt }; this.loadDesk(); return; }      // by redirects alone
+    const due = this.due;
+    if (wiping) { await wiping; if (!this.state.ending) this.loadDesk(); return; }
+    if (due && due.told) return;
+    if (due && !core.samePerson(this.who, who)) { due.told = true; this.loadDesk(); return; }
+    this.who = who;
     this.due = null;
     clearTimeout(this.settling);
     this.holds = true;
-    win.markIn(this.data);
+    if (!this.incomplete) win.markIn(this.data);
     // What the version on CEF kept, its sign-in too. Only now: until this one works, that one is the way back.
     if (!this.oldGone) fs.rm(path.join(this.data, 'profile'), { recursive: true, force: true, maxRetries: 3 }, e => { if (e) this.log(`files: the old profile stays, ${e.code}`); });
     this.oldGone = true;
   }
-  async wipe() {
+  wipe() { return this.wiping ??= this.wipeNow().finally(() => { this.wiping = null; }); }
+  async wipeNow() {
     const due = this.due, s = this.session;
-    this.due = null;
     clearTimeout(this.settling);
     if (!due) return;
     this.holds = false;
+    this.who = '';
     const since = due.since === null ? up() : due.since, at = lives(this.desk) ? this.desk.webContents.getURL() : '';
-    const all = (await s.cookies.get({}).catch(() => [])).map(c => ({ ...c, at: this.cookieAt.get(core.cookieKey(c)) || 0 })), go = core.cookiesToGo(all, since);
+    const kept = async () => core.cookiesToGo((await s.cookies.get({})).map(c => ({ ...c, at: this.cookieAt.get(core.cookieKey(c)) || 0 })), since);
+    const go = await kept().catch(() => []);
     for (const c of go) await s.cookies.remove(`https://${c.domain.replace(/^\./, '')}${c.path}`, c.name).catch(() => {});
     const done = await Promise.allSettled([s.clearStorageData({ storages: ['filesystem', 'indexdb', 'localstorage', 'shadercache', 'websql', 'serviceworkers', 'cachestorage'] }), s.clearCache(), s.clearCodeCaches({}), s.clearHostResolverCache(), s.cookies.flushStore()]);
     if (lives(this.desk)) this.desk.webContents.navigationHistory.clear();
-    this.log('sign-out: what our sites kept is wiped' + (done.some(d => d.status !== 'fulfilled') ? ', not all of it' : ''));
-    // The sign-in page in front had begun with a cookie of before: it begins again.
-    if (!this.state.ending && at && core.atSignIn(this.config, at) && go.some(c => core.reaches(c, at))) this.loadDesk();
+    const left = await kept().catch(() => [1]);
+    this.incomplete = !!left.length || done.some(d => d.status !== 'fulfilled');
+    this.due = null;
+    this.log('sign-out: what our sites kept is wiped' + (this.incomplete ? ', not all of it' : ''));
+    // The sign-in page in front had begun with a cookie of before: it begins again, but never under somebody's hands.
+    const here = lives(this.desk) ? this.desk.webContents.getURL() : '';
+    if (!this.state.ending && !this.touched && !this.passkeys && at && here === at && core.atSignIn(this.config, at) && go.some(c => core.reaches(c, at))) this.loadDesk();
   }
 
   async lock() {
@@ -700,7 +723,8 @@ class App {
     wc.on('did-start-navigation', d => { if (d.isMainFrame && !d.isSameDocument) { this.navAt = up(); clearTimeout(this.settling); this.watch.goes(); this.coverAgain(); } });
     const stays = () => { this.watch.stays(); this.coverAgain(); };
     wc.on('did-stop-loading', () => { this.settle(); if (!wc.isLoadingMainFrame()) stays(); });
-    wc.on('did-navigate', (e, address, status) => { this.pageGone(); this.watch.stays(); s.deskReady = false; this.started(); this.moved(address); this.status = status; });
+    wc.on('input-event', (e, input) => { if (/^(?:rawKeyDown|keyDown|mouseDown|touchStart|pointerDown)$/.test(input.type)) this.touched = true; });
+    wc.on('did-navigate', (e, address, status) => { this.touched = false; this.passkeys = 0; this.pageGone(); this.watch.stays(); s.deskReady = false; this.started(); this.moved(address); this.status = status; });
     wc.on('did-frame-navigate', (e, address, code, text, main, process, frame) => {
       const f = !main && address === 'about:blank' && this.emptying.size ? webFrameMain.fromId(process, frame) : null;
       if (f) this.emptying.delete(f.frameTreeNodeId);
@@ -711,7 +735,7 @@ class App {
     wc.on('page-title-updated', (e, title) => this.window.setTitle(title));
     wc.on('will-prevent-unload', e => { if (this.leaving || this.askLeave()) e.preventDefault(); });
     wc.on('render-process-gone', () => { this.pageGone(); this.log('page: its process ended by itself'); this.loadFailed(0, ''); });
-    wc.on('unresponsive', () => { this.pageGone(); this.log('page: slow to answer'); });
+    wc.on('unresponsive', () => { this.watch.slow(); this.coverAgain(); this.log('page: slow to answer'); });
     wc.on('context-menu', (e, p) => this.menu(wc, p));
     wc.on('zoom-changed', (e, way) => this.zoom(wc, way === 'in' ? 1 : -1));
     wc.on('found-in-page', (e, r) => { if (s.finding && s.finding.wc === wc) this.showPage('find', 'find', { code: r.matches ? `${r.activeMatchOrdinal}/${r.matches}` : '0/0' }); });

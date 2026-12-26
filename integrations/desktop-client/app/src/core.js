@@ -573,6 +573,8 @@ const KEPT_COOKIES = [CLIENT_COOKIE, 'cloud_logout_epoch', 'cloud_signed_out_els
 const cookiesToGo = (cookies, since) => cookies.filter(c => !KEPT_COOKIES.includes(c.name) && !(c.at >= since));
 const cookieKey = c => `${c.name}\n${c.domain}\n${c.path}`;
 const reaches = (cookie, address) => { const a = parseAddress(address), d = String(cookie.domain).replace(/^\./, ''); return !!a && (a.host === d || a.host.endsWith('.' + d)); };
+// Whether the one who comes back to the Desk is the one who left it: only when the ERP names the same user both times.
+const samePerson = (before, now) => !!before && before !== 'Guest' && before === now;
 // Whether a page is the Desk with a person in it, and not a step of a sign-in or a sign-out.
 function isDeskPage(config, address) {
   const a = parseAddress(address);
@@ -595,12 +597,13 @@ class DeskWatch {
     if (now - this.#asked >= DeskWatch.SLOW) this.covered = true;
     return now - this.#asked >= DeskWatch.GONE ? 'gone' : '';
   }
+  slow() { this.covered = true; }      // the engine says so; the end is decided by tick
   answered() { this.#asked = null; if (!this.gone && !this.#going) this.covered = false; }
 }
 
 // The Desk's boxes, moved down to where its page stands. `down` need not be whole (125 and 150 %): up and down to whole pixels, never smaller.
 const moveBoxes = (boxes, down) => boxes.map(([x, y, w, h]) => { const top = Math.floor(y + down); return [x, top, w, Math.ceil(y + down + h) - top]; });
 
-module.exports = { fromOf, KEPT_COOKIES, cookiesToGo, cookieKey, reaches, isDeskPage, moveBoxes, DeskWatch, CLIENT_COOKIE, clientCookie, PAGES, parseAddress, isAppAddress, ipv4, isPrivateNetwork, isHostName, isLoopback, parseConfig, decide, isOurs, originOf, kindOf, mayDownload, linkOf, leavesDesk, takenLink, atSignIn, signInFailed,
+module.exports = { samePerson, fromOf, KEPT_COOKIES, cookiesToGo, cookieKey, reaches, isDeskPage, moveBoxes, DeskWatch, CLIENT_COOKIE, clientCookie, PAGES, parseAddress, isAppAddress, ipv4, isPrivateNetwork, isHostName, isLoopback, parseConfig, decide, isOurs, originOf, kindOf, mayDownload, linkOf, leavesDesk, takenLink, atSignIn, signInFailed,
   keyOf, deskWord, route, KeyHold, FileRequests, ProxyRule, resolverRules, isChat, mayCapture, nodeHello, parseNodeLine, restartPause, noticeText, parseDeskCall, isCount, CALL_MOST, coverOf, isPage, parsePageCall,
   pageFileType, SupportQuestion, Notices, OfflineCopy, fileName, fileType, reachesOut, nameFrom, weakensUs, badArguments, compareVersions, isTooOld, readyVersion, lastGood, PauseWait, pauseTry, STARTS_AWAY_SECONDS };

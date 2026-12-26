@@ -124,8 +124,11 @@ const reach = (address, port) => new Promise(done => {
   for (const bad of ['error', 'timeout']) s.once(bad, () => { s.destroy(); done(null); });
 });
 
-// What the engine must be told about a page of an outside site: everything a page may do, except downloads.
-const SANDBOX = 'sandbox allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-pointer-lock allow-orientation-lock allow-presentation ' +
+// What the engine must be told about a page of an outside site: everything a page may do, except downloads (without their tick) and
+// "allow-modals". Without that word the engine itself prints nothing, by whatever way a page asks: Windows' print dialog could make a file. Its own
+// alert and confirm go with it; src/preload-web.js puts ours in their place. The word "allow-popups-to-escape-sandbox" is missing on purpose: a new
+// window has the same limits from its first moment, before any page of its own.
+const SANDBOX = 'sandbox allow-scripts allow-same-origin allow-forms allow-popups allow-pointer-lock allow-orientation-lock allow-presentation ' +
   'allow-top-navigation-by-user-activation allow-storage-access-by-user-activation';
 const headerOf = (headers, name) => { const k = Object.keys(headers || {}).find(x => x.toLowerCase() === name); return k ? String([].concat(headers[k])[0] || '') : ''; };
 const SHOWN = /^(?:text\/(?:html|plain|css|javascript|xml)|application\/(?:xhtml\+xml|xml|json|javascript|pdf)|image\/|audio\/|video\/)/i;
@@ -150,14 +153,18 @@ function carried(uploadData) {
   return blob ? 'blob' : '';
 }
 
-// In every frame of an outside website, before anything can use it, also in an empty one that a page has just made (a preload script comes too late
-// there): nothing is printed, because Windows' print dialog could make a file, and no picture leaves the window.
+// In every frame of an outside website, before anything can use it: no picture leaves the window.
 const LOCKS = `(() => {
-  const { apply, defineProperty } = Reflect, command = Document.prototype.execCommand;
-  defineProperty(window, 'print', { value: () => {}, writable: false, configurable: false });
-  defineProperty(Document.prototype, 'execCommand', { value: function execCommand(name, ...more) { name = String(name); return name.toLowerCase() === 'print' ? false : apply(command, this, [name, ...more]); }, writable: false, configurable: false });
   delete HTMLVideoElement.prototype.requestPictureInPicture;
-  defineProperty(Document.prototype, 'pictureInPictureEnabled', { value: false, enumerable: true });
+  Object.defineProperty(Document.prototype, 'pictureInPictureEnabled', { value: false, enumerable: true });
 })()`;
 
-module.exports = { LOCKS, LIMITS, readNever, readSites, Sites, isInside, Filter, SANDBOX, headerOf, isFileAnswer, carried, under };
+// How often in a row a site may stop the window with a question of its own: three, then none for 10 seconds.
+class Questions {
+  static MOST = 3; static CALM = 10000;
+  #number = 0; #last = -Infinity;
+  may(now) { if (now - this.#last > Questions.CALM) this.#number = 0; return this.#number < Questions.MOST; }
+  over(now) { this.#number++; this.#last = now; }
+}
+
+module.exports = { Questions, LOCKS, LIMITS, readNever, readSites, Sites, isInside, Filter, SANDBOX, headerOf, isFileAnswer, carried, under };

@@ -2,11 +2,11 @@
 // own in memory, wiped at the sign-out; its only way out is the filter (web.js). It tells the Desk what happened and decides no text.
 'use strict';
 const path = require('node:path');
-const { WebContentsView, session, ipcMain } = require('electron');
+const { WebContentsView, dialog, session, ipcMain } = require('electron');
 const { fileName, originOf, parseAddress } = require('./core.js');
-const { Sites, Filter, readNever, isFileAnswer, carried, LOCKS, SANDBOX } = require('./web.js');
+const { Sites, Filter, readNever, isFileAnswer, carried, Questions, LOCKS, SANDBOX } = require('./web.js');
 const { Files, again } = require('./files.js');
-const { readWhole } = require('./win.js');
+const { readWhole, up } = require('./win.js');
 
 const HAND_MOST = 60000;      // milliseconds a page has to take a file
 const GIVEN_FOR = 10 * 60000;      // milliseconds a file picked from Drive waits for the website's question, and the other way round
@@ -15,6 +15,7 @@ const GIVEN_FOR = 10 * 60000;      // milliseconds a file picked from Drive wait
 class Outside {
   #tabs = []; #active = ''; #given = null; #wants = null; #file = Promise.resolve();
   shown = false;
+  #questions = new Questions(); #talk = null;
   constructor(app, { never, dropFolder }) {
     this.app = app;
     this.dropFolder = dropFolder;
@@ -35,22 +36,28 @@ class Outside {
       if (/^(?:devtools|data|blob|about|chrome-extension):/i.test(d.url)) return answer({});
       const page = d.resourceType === 'mainFrame' || d.resourceType === 'subFrame';
       if (!this.sites.of(d.url.replace(/^ws/i, 'http'))) { if (page) this.#blocked(d.url, d.resourceType === 'mainFrame'); return answer({ cancel: true }); }
-      if (!d.uploadData) return answer({});
+      // A page waits until the questions for files in its window are watched.
+      const go = () => { const armed = page && d.webContents && d.webContents.ready; if (armed) armed.then(() => answer({})); else answer({}); };
+      if (!d.uploadData) return go();
       const from = this.#siteOfFrame(d);
-      if (from && from.upload) return answer({});
+      if (from && from.upload) return go();
       const what = carried(d.uploadData);
-      if (!what) return answer({});
+      if (!what) return go();
       if (what === 'file') this.#uploadOff(from); else this.app.log('web: bytes of a page were not sent');
       answer({ cancel: true });
     });
+    // A site's own worker could answer in the server's place, and then nothing below is said to the engine.
+    s.webRequest.onBeforeSendHeaders((d, answer) => answer({ cancel: Object.keys(d.requestHeaders).some(k => k.toLowerCase() === 'service-worker') }));
     // Without the tick a file is stopped before the engine takes it for a download, and the page has every right but that one.
     s.webRequest.onHeadersReceived((d, answer) => {
       if (d.resourceType !== 'mainFrame' && d.resourceType !== 'subFrame') return answer({});
       const site = this.sites.of(d.url), headers = { ...d.responseHeaders };
-      if (site && site.download) return answer({});
-      if (isFileAnswer(headers, true) && d.statusCode < 300) { this.#downloadOff(site); return answer({ statusLine: 'HTTP/1.1 204 No Content', responseHeaders: {} }); }
+      // A window that a page opened has that page's limits; the engine would refuse it a page that wants no opener.
+      if (d.resourceType === 'mainFrame' && d.webContents && d.webContents.opened) for (const k of Object.keys(headers)) if (/^cross-origin-opener-policy/i.test(k)) delete headers[k];
+      const may = site && site.download;
+      if (!may && isFileAnswer(headers, true) && d.statusCode < 300) { this.#downloadOff(site); return answer({ statusLine: 'HTTP/1.1 204 No Content', responseHeaders: {} }); }
       const name = Object.keys(headers).find(k => k.toLowerCase() === 'content-security-policy') || 'Content-Security-Policy';
-      headers[name] = [...[].concat(headers[name] || []), SANDBOX];
+      headers[name] = [...[].concat(headers[name] || []), may ? SANDBOX + ' allow-downloads' : SANDBOX];
       answer({ responseHeaders: headers });
     });
     const may = (permission, address, media) => {
@@ -71,7 +78,20 @@ class Outside {
       if (!/^blob:/i.test(address) && !this.sites.of(address)) return this.#downloadOff(site);
       again(s, address, wc).then(f => { if (f && this.#has(wc)) this.#took(site, name, f.bytes); }, () => {});
     });
+    ipcMain.on('wc-dialog', (e, kind, text) => { this.#ask(e.sender, kind === 'confirm', String(text)).then(yes => { try { e.returnValue = yes; } catch { /* the page has gone */ } }); });
     ipcMain.on('wc-upload-stopped', e => { if (e.senderFrame && this.#has(e.sender)) this.#uploadOff(this.sites.of(e.senderFrame.url)); });
+  }
+
+  // alert and confirm of the page in front, as the engine shows them: its text, OK, Cancel.
+  async #ask(wc, confirm, text) {
+    const front = this.front;
+    if (this.#talk || !front || front.webContents !== wc || !this.#questions.may(up())) return false;
+    const talk = this.#talk = new AbortController(), gone = () => talk.abort();
+    wc.once('destroyed', gone);
+    try {
+      const r = await dialog.showMessageBox(this.app.window(), { type: 'none', title: (parseAddress(wc.getURL()) || { host: '' }).host, message: text.slice(0, 2000), buttons: confirm ? ['OK', 'Cancel'] : ['OK'], defaultId: 0, cancelId: confirm ? 1 : 0, noLink: true, signal: talk.signal });
+      return r.response === 0 && !talk.signal.aborted;
+    } catch { return false; } finally { this.#talk = null; this.#questions.over(up()); if (!wc.isDestroyed()) wc.off('destroyed', gone); }
   }
 
   #has(wc) { return this.#tabs.some(t => t.views.some(v => v.webContents === wc)); }
@@ -127,6 +147,7 @@ class Outside {
       webSecurity: true, focusOnNavigation: false, plugins: false, safeDialogs: true, disableBlinkFeatures: 'FileSystemAccess,FileSystemAccessLocal,DocumentPictureInPictureAPI' } });
     tab.views.push(view);
     const wc = view.webContents;
+    wc.opened = !!given;
     wc.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
     wc.files = new Files(wc, {
       pdf: true,
@@ -156,7 +177,7 @@ class Outside {
     wc.on('content-bounds-updated', e => e.preventDefault());
     return view;
   }
-  #ready(wc, blank) { return wc.files.start(blank).catch(() => { this.app.log('web: a page was closed, its file questions could not be watched'); if (!wc.isDestroyed()) wc.close(); }); }
+  #ready(wc, blank) { return wc.ready = wc.files.start(blank).catch(() => { this.app.log('web: a page was closed, its file questions could not be watched'); if (!wc.isDestroyed()) wc.close(); }); }
 
   #choose(wc, fill) {
     const tab = this.#tabOf(wc), site = tab && (this.sites.of(wc.getURL()) || this.sites.get(tab.site));

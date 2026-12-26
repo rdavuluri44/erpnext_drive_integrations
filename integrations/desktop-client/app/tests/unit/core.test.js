@@ -378,6 +378,11 @@ test('after a sign-out: whose cookies go', () => {
   not(c.reaches({ domain: 'mail.example.com' }, 'https://sso.example.com/x') || c.reaches({ domain: 'xample.com' }, 'https://sso.example.com/') || c.reaches({ domain: '.o.example.com' }, 'https://sso.example.com/'));
 });
 
+test('the same person comes back only when the ERP names the same user twice', () => {
+  yes(c.samePerson('one', 'one'));
+  for (const [a, b] of [['one', 'two'], ['', ''], ['', 'one'], ['one', ''], ['Guest', 'Guest']]) not(c.samePerson(a, b), a + b);
+});
+
 test('which page is the Desk with somebody in it', () => {
   const config = read({});
   for (const x of ['/app', '/', '/desk/x']) yes(c.isDeskPage(config, 'https://erp.example.com' + x), x);
@@ -408,6 +413,11 @@ test("the Desk's page during a view: covered while it may leave, closed when it 
   w.answered();
   same(now(), [true, true]);
   w.begins();
+  // The engine calls it slow: covered, and no end.
+  w.slow();
+  same(now(), [true, false]);
+  w.answered();
+  not(w.covered);
   // A page that does not answer.
   same(w.tick(0), 'ask');
   same(w.tick(1000), '');

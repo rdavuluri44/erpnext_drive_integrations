@@ -83,13 +83,14 @@ test('the filter: password, listed hosts, port 443, no address inside', async ()
   far.close();
 });
 
-test('an outside page cannot print', () => {
-  const vm = require('node:vm'), called = [], page = vm.createContext({ called });
-  vm.runInContext("var window = globalThis, print = () => called.push('print'); class Document { execCommand(...a) { called.push(a.join()); return true; } } class HTMLVideoElement { requestPictureInPicture() {} }", page);
-  vm.runInContext('globalThis.Document = Document; globalThis.HTMLVideoElement = HTMLVideoElement', page);
-  vm.runInContext(w.LOCKS, page);
-  vm.runInContext("print = null; let n = 0; const d = new Document(); print(); d.execCommand('print'); d.execCommand({ toString: () => (n++ ? 'print' : 'PRINT') }); d.execCommand({ toString: () => (n++ > 1 ? 'print' : 'copy') }); d.execCommand('bold', false, 'x')", page);
-  assert.deepEqual(called, ['copy', 'bold,false,x']);
+test('the engine prints nothing for an outside page, nor for a window it opens', () => {
+  assert.ok(!/allow-modals|allow-popups-to-escape-sandbox/.test(w.SANDBOX) && w.SANDBOX.split(' ').includes('allow-popups'));
+});
+
+test('a site may stop the window three times in a row', () => {
+  const q = new w.Questions();
+  for (let i = 0; i < 3; i++) { assert.ok(q.may(i * 1000)); q.over(i * 1000); }
+  assert.ok(!q.may(3000) && !q.may(12000) && q.may(12001));
 });
 
 test('files in answers and in requests', () => {

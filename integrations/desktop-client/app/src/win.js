@@ -67,7 +67,10 @@ const today = () => { const d = new Date(), two = n => String(n).padStart(2, '0'
 // The mark "nobody's data is wanted here": made at a sign-out, gone once somebody is in the Desk again. A start that finds it deletes what the engine
 // kept for our sites, before the engine opens it: also what a sign-out had no time for. Returns whether something of a person may still be there.
 const markOf = data => path.join(data, 'signed-out');
-const markOut = data => { try { fs.writeFileSync(markOf(data), ''); } catch { /* the wipe itself goes on */ } };
+const markOut = data => {
+  // On the disk before anything goes on: the PC may be switched off right after.
+  try { const f = fs.openSync(markOf(data), 'w'); try { fs.writeSync(f, '1'); fs.fsyncSync(f); } finally { fs.closeSync(f); } return true; } catch { return false; }
+};
 const markIn = data => { try { fs.rmSync(markOf(data), { force: true }); } catch { /* then the next start begins with a sign-in */ } };
 function clearLeft(data, log = () => {}) {
   const kept = path.join(data, 'browser', 'Partitions', 'desk'), remove = d => { try { fs.rmSync(d, { recursive: true, force: true, maxRetries: 3 }); } catch (e) { log(`files: something of the last person stays, ${e.code}`); } };
