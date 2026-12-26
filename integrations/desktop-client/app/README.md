@@ -41,7 +41,7 @@ Missing or not valid: the page "not set up" and nothing else; the log says which
 | `sign_in_site` | empty: the page "no Bluetooth" never comes; the build of a release needs it | the site where people sign in with their phone, `https://name`; its name and port must be in `hosts`; it may load without being in `sites` |
 | `control_url` | empty: no private network | the control server, `https` |
 | `approval_url` | none; needed with `control_url` | the full address of the ERP's call for a waiting PC, on the Desk's own origin |
-| `hosts` | none; needed with `control_url` | `name:port=100.x.y.z:port`, the Desk's name among them: these go through the node only, never directly |
+| `hosts` | none; needed with `control_url` | `name:port=100.x.y.z:port`, the Desk's name among them: these go through the node only, never directly. The sign-in host points to the Windows clients' own sign-in gate, not to the ERP's node: `<sign-in host>:443=<desktop gate's private address>:443` (`integrations/authentik/browser-block/README.md`) |
 | `chat_site` | empty: no calls | the site of Chat, `https://name`, one of `sites`, not the Desk's own and not `sign_in_site`; only with `call_server` |
 | `call_server` | empty: no calls | `100.x.y.z:port`, the call server on the private network; only with `chat_site`, and with `control_url` |
 | `offline_hours` | 12 | 0 (off) to 12: how long the last copy may be shown without a connection |
@@ -58,7 +58,7 @@ an address) it ends at once with 4 and a line in the log. Other exit codes: 0 en
 copy runs; 3 the engine did not start (a message box says so).
 
 Its files are in `data\` of the product's folder (`%LOCALAPPDATA%\wc\data` when it was not installed): the engine's
-`profile`, `node`, `drop` (always emptied, see Files), and `app.log` (1 MB, the one before is kept). The log never holds an address, not
+`browser`, `node`, `drop` (always emptied, see Files), and `app.log` (1 MB, the one before is kept). The log never holds an address, not
 even a site's name (only "desk", "own site 2", "outside"), a password, a key, a person or a page's text.
 
 ## The sources
@@ -140,6 +140,8 @@ even a site's name (only "desk", "own site 2", "outside"), a password, a key, a 
 - **Refused without a question:** camera, microphone and screen outside Chat, location, notifications of pages, client certificates, password boxes of sites, wrong certificates.
 - **Variables left in the person's environment** (`weakensUs`, `SSLKEYLOGFILE` among them) are cleared first, and the node inherits none of them. This stops a setting somebody left behind, not a
   program that runs as the same person.
+
+- **The first start after CEF** begins with an empty `data\browser`, so people sign in once more. CEF's `data\profile` is deleted when the Desk has loaded once: until then the version before is the way back.
 
 ### Lessons worth keeping
 

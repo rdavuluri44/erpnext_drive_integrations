@@ -5,7 +5,7 @@
   const wc = window.wcPage, strip = document.getElementById('tabs'), home = document.getElementById('home'), grid = document.querySelector('.grid');
   if (!wc) return;
   const make = (kind, name, text) => { const e = document.createElement(kind); e.className = name; if (text !== undefined) e.textContent = text; return e; };
-  const letter = (site) => (site.name || '?').trim().charAt(0).toUpperCase();
+  const letter = (site, name) => { const e = make('span', name, (site.name || '?').trim().charAt(0).toUpperCase()); e.setAttribute('aria-hidden', 'true'); return e; };
   function show(state) {
     const { tabs = [], sites = [], active = '' } = state || {};
     strip.replaceChildren(...tabs.map((t) => {
@@ -19,7 +19,7 @@
       x.type = 'button';
       x.title = 'Close ' + t.name;
       x.setAttribute('aria-label', x.title);
-      b.append(make('span', 'icon', letter(t)), make('span', 'name', t.name), x);
+      b.append(letter(t, 'icon'), make('span', 'name', t.name), x);
       return b;
     }));
     home.setAttribute('aria-selected', String(!active));
@@ -27,7 +27,7 @@
       const b = make('button', 'tile');
       b.type = 'button';
       b.dataset.open = s.id;
-      b.append(make('span', 'big', letter(s)), make('span', 'tname', s.name));
+      b.append(letter(s, 'big'), make('span', 'tname', s.name));
       return b;
     }));
   }

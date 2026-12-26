@@ -9,7 +9,7 @@ we run, so a deleted, archived, taken-down or relicensed upstream cannot stop a 
 - the release files the ERP build downloads (frappe-bench from PyPI, Node.js, Yarn), checked against the
   publisher's checksums;
 - the face models (deployment/face-models.json), every file checked against its pinned sha256;
-- the Windows client's browser engine (integrations/desktop-client/app/cef.lock.json), checked the same way (P198).
+- the Windows client's browser engine (integrations/desktop-client/app/electron.lock.json), checked the same way (P198).
 
 Everything lands in a content-addressed store (`blobs/sha256/<hex>`, every byte checked against its digest) with
 `catalog.json` saying what each copy is, its licence at that version and when it was first copied. Copies are
@@ -337,13 +337,13 @@ def plan(source):
                         'key': 'face-models-' + repository.rsplit('/', 1)[-1], 'version': commit[:12],
                         'origin': repository, 'files': files, 'name': name})
     out += build_file_sources(source)
-    lock = Path(source) / 'integrations/desktop-client/app/cef.lock.json'
-    if lock.is_file():  # P198: the CEF package the Windows client is built with; its publisher keeps it, GitHub does not
-        cef = json.loads(lock.read_text(encoding='utf-8'))
-        out.append({'id': 'files:cef@' + cef['sha256'][:12], 'kind': 'models', 'key': 'cef', 'version': cef['version'],
-                    'origin': 'https://cef-builds.spotifycdn.com', 'name': 'Chromium Embedded Framework',
-                    'files': [{'name': cef['folder'] + '.tar.xz', 'url': cef['url'], 'sha256': cef['sha256'],
-                               'licence': 'BSD-3-Clause (CEF; Chromium inside it under its own notices)'}]})
+    lock = Path(source) / 'integrations/desktop-client/app/electron.lock.json'
+    if lock.is_file():  # P198: the Electron package the Windows client is built with
+        electron = json.loads(lock.read_text(encoding='utf-8'))
+        out.append({'id': 'files:electron@' + electron['sha256'][:12], 'kind': 'models', 'key': 'electron', 'version': electron['version'],
+                    'origin': 'https://github.com/electron/electron', 'name': 'Electron',
+                    'files': [{'name': electron['url'].rsplit('/', 1)[-1], 'url': electron['url'], 'sha256': electron['sha256'],
+                               'licence': 'MIT (Electron; Chromium inside it under its own notices)'}]})
     return out
 
 

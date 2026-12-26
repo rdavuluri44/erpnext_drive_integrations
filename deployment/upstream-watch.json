@@ -47,20 +47,6 @@
       "exposure": "public",
       "workaround": "docs/upstream-customizations.md WEBMAIL-1 to -3 (integrations/mail/overlay/: sign-in, session guard, Drive attachments; tools/refresh_webmail_overlay_base.py)"
     },
-    "cef": {
-      "name": "CEF (the Windows client's browser)",
-      "github": "chromiumembedded/cef",
-      "builds": {
-        "list": "https://cef-builds.spotifycdn.com/index.json",
-        "platform": "windows64",
-        "lock": "integrations/desktop-client/app/cef.lock.json"
-      },
-      "chromium_minimum": {
-        "version": "156.0.8078.159",
-        "why": "it fixes CVE-2026-155242 (critical); the Windows client goes to no staff before CEF has it (docs/sop/windows-client-release.md, B1)"
-      },
-      "exposure": "public"
-    },
     "coolify": {
       "name": "Coolify",
       "host": true,
@@ -83,6 +69,26 @@
       "host": true,
       "endoflife": "docker-engine",
       "exposure": "internal"
+    },
+    "electron": {
+      "name": "Electron (the Windows client's browser)",
+      "github": "electron/electron",
+      "osv": {
+        "ecosystem": "npm",
+        "name": "electron"
+      },
+      "endoflife": "electron",
+      "builds": {
+        "list": "https://releases.electronjs.org/releases.json",
+        "page": "https://releases.electronjs.org/",
+        "platform": "win32-x64",
+        "lock": "integrations/desktop-client/app/electron.lock.json"
+      },
+      "chromium_minimum": {
+        "version": "156.0.8078.159",
+        "why": "it fixes CVE-2026-155242 (critical); the Windows client goes to no staff with an older one (docs/sop/windows-client-release.md, B1)"
+      },
+      "exposure": "public"
     },
     "erpnext": {
       "exposure": "public"

@@ -126,17 +126,21 @@ def plain():
     shutil.copytree(package, program)
     shutil.copy(build / "node-standin.exe", program / "wc-node.exe")
     (program / "config.json").write_text(json.dumps(CONFIG), "utf-8")
+    old = root / "data" / "profile" / "Default"      # what the version on CEF kept
+    old.mkdir(parents=True)
+    (old / "Cookies").write_text("old")
     at, configs = len(log()), len(node.said("config"))
     wc = Wc(plain=True)
     check("the package as it is: it starts", logged("page: start", at) and wc.window, log()[at:])
     until(lambda: len(node.said("config")) > configs, 20)
     node.up()
     check("and the Desk comes", until(lambda: "desk" in sites.jobs, 40) and desk("typeof desktopClient") == "object", log()[at:])
+    check("what the version on CEF kept is gone once the Desk is there", until(lambda: not old.parent.exists(), 10))
     pages = [win.rights(p) for p in win.tree(wc.process.pid) if win.kind(p) == "renderer"]
     check("every page process is sandboxed", pages and all(r and r["integrity"] == "0x0" and r["restricting"] for r in pages), pages)
     picture("0-plain")
     wc.session_ends()
-    check("and it ends in order", wc.ended() == 0 and log().rstrip().endswith("end"), log()[at:])
+    check("and it ends in order", wc.ended() == 0 and "window: ends" in log()[at:] and "took too long" not in log()[at:], log()[at:])
     archive = program / "resources" / "app.asar"
     data = bytearray(archive.read_bytes())
     data[-20] ^= 1
@@ -258,7 +262,7 @@ def keys(wc):
         for combo, word in DESK_KEYS.items():
             got = typed(combo)
             check(f"{where}: {combo} is {word}, once, and no page gets the key", got == ([word], [], []), got)
-        menu = [h for h in win.windows() if win.class_of(h) == "#32768"]
+        menu = [h for h in win.windows() if win.class_of(h) == "#32768"] + [h for h in win.windows(wc.process.pid) if h != wc.window]
         check(f"{where}: Alt+Space opens no menu of the window", not menu)
         got = typed("ctrl+tab+tab")
         check(f"{where}: held down it goes on", got[0] == ["tab-next", "tab-next"], got)
@@ -280,7 +284,7 @@ def keys(wc):
     check("nothing of the browser opened", len(win.windows(wc.process.pid)) == 1, [win.class_of(h) for h in win.windows(wc.process.pid)])
     win.click(700, top + 500, 8)
     time.sleep(1)
-    menu = lambda: [h for h in win.windows() if win.class_of(h) == "#32768"]
+    menu = lambda: [h for h in win.windows(wc.process.pid) if h != wc.window]      # the engine draws it itself
     check("the right mouse button on nothing opens no menu", not menu())
     desk("document.body.insertAdjacentHTML('beforeend', '<input id=box value=text style=\"position:fixed;left:600px;top:20px;width:200px;height:40px\">'); 0")
     win.click(700, top + 40, 8)
@@ -429,8 +433,13 @@ def one_window(wc):
             picture("4-question")
             win.press("enter")
             time.sleep(1.5)
-            got = [g[1] for g in desk("got") if g[0] == "open-link"]
-            check("a script that leaves the Desk after a click: the work stays, whatever is answered", got == [page] and safe(), got)
+            opened = lambda: [g[1] for g in desk("got") if g[0] == "open-link"]
+            check("a script that leaves the Desk after a click: the question comes, and its first answer keeps the work", opened() == [] and safe(), opened())
+            win.click(*places[who])
+            time.sleep(1.5)
+            win.press("tab")
+            win.press("enter")
+            check("the other answer opens the page in the running Desk, and the work stays too", until(lambda: opened() == [page], 5) and safe(), opened())
         got = link(who, "https://desk.example.com/app?x=1", "_top")
         check(f"{who}: a link to the Desk itself does nothing", got == [] and safe(), (got, before, loads()))
         at = len(log())
@@ -947,7 +956,8 @@ def outside(wc):
         clear()
         click(js)
         check(f"downloads off, {name}: refused, and the Desk is told", until(lambda: events("download-off"), 5) and not events("download") and bank_js("1") == 1, events())
-    windows = lambda: [h for h in win.windows() if win.class_of(h) == "#32770"]
+    others = [h for h in win.windows() if win.class_of(h) == "#32770"]
+    windows = lambda: [h for h in win.windows() if win.class_of(h) == "#32770" and h not in others]
     clear()
     win.click(260, tab + 100)
     check("uploads off: no window to choose a file, and the Desk is told", until(lambda: events("upload-off") == [{"type": "upload-off", "site": "bank"}], 5) and not windows(), (events(), windows()))
@@ -1033,7 +1043,7 @@ def outside(wc):
     desk("desktopClient.web.open('bank'); 0")
     until(lambda: "bank" in sites.jobs)
     check("and wipes what they kept", bank_js("[document.cookie, localStorage.who === undefined]") == ["", True], bank_js("[document.cookie, localStorage.who]"))
-    profile = root / "data" / "profile"
+    profile = root / "data" / "browser"
     check("no trace of a site on the disk", not any(b"bank.example" in p.read_bytes() for p in profile.rglob("*") if p.is_file() and readable(p)), [str(p) for p in profile.rglob("*") if p.is_file() and readable(p) and b"bank.example" in p.read_bytes()])
 
 

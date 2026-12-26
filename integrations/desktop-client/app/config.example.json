@@ -4,7 +4,7 @@
   "sign_in_site": "https://sso.example.com",
   "control_url": "https://net.example.com",
   "approval_url": "https://erp.example.com/api/method/erpnext_drive_integrations.private_network.waiting.announce",
-  "hosts": ["erp.example.com:443=100.64.0.1:443", "sso.example.com:443=100.64.0.1:443", "files.example.com:443=100.64.0.1:443"],
+  "hosts": ["erp.example.com:443=100.64.0.1:443", "sso.example.com:443=100.64.0.2:443", "files.example.com:443=100.64.0.1:443"],
   "chat_site": "https://chat.example.com",
   "call_server": "100.64.0.1:3478",
   "support_admins": ["support@example.com"],

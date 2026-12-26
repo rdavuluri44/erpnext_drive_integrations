@@ -272,7 +272,7 @@ def named(window, name):
     out = _powershell(f"""
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 $root = [Windows.Automation.AutomationElement]::FromHandle([IntPtr]{window})
-$is = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, '{name}')
+$is = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, '{name.replace(chr(39), chr(39) * 2)}')
 foreach ($e in $root.FindAll([Windows.Automation.TreeScope]::Descendants, $is)) {{
   $r = $e.Current.BoundingRectangle
   if (-not $r.IsEmpty) {{ "$($e.Current.ControlType.ProgrammaticName) $([int]($r.X + $r.Width / 2)) $([int]($r.Y + $r.Height / 2))" }} }}""")

@@ -4,7 +4,7 @@
 Reads the pinned inventory from a checkout of this repository (the locks, every image digest in the
 stack files, build lock and Dockerfiles, and deployment/upstream-watch.json) plus the versions of host
 components from a private profile. Asks public sources only: GitHub (releases, tags, repository
-advisories, licence), OSV.dev, NVD, endoflife.date, CEF's own build list, Debian's madison (for a Debian package we replaced with our own
+advisories, licence), OSV.dev, NVD, endoflife.date, Electron's own release list, Debian's madison (for a Debian package we replaced with our own
 build) and the CISA list of actively exploited flaws.
 Writes into the given output folder only: a baseline on the first run, a daily digest when something
 is new, a weekly roll-up, state.json and status.json. It never upgrades, commits, pushes or sends
@@ -238,11 +238,11 @@ def inventory(source, profile):
             if models.get('watch'):  # Hugging Face sources have no feed the watch reads (watch: null)
                 add(models['watch'], github=repo(models['repository']), commit=models['commit'])
 
-    # The Windows client's browser engine (P198): CEF has no GitHub releases, its publisher keeps a list of builds.
+    # The Windows client's browser engine (P198): Electron's own list says which Chromium is in each release.
     for key, spec in sorted(sources.items()):
         if spec.get('builds'):
-            pin = re.fullmatch(r'([\d.]+)\+g[0-9a-f]+\+chromium-([\d.]+)', read(spec['builds']['lock'])['version'])
-            add(key, version=pin[1], chromium=pin[2], used_in=[spec['builds']['lock']])
+            pin = read(spec['builds']['lock'])
+            add(key, version=pin['version'], chromium=pin['chromium'], used_in=[spec['builds']['lock']])
 
     # Build-only tools pinned with hashes in a pip requirements file (P135: the MiniFASNet LiteRT build).
     for key, spec in sorted(sources.items()):
@@ -384,11 +384,11 @@ def check(watch, c, today, kev, licences, licence_due, policy=None):
                             reason='a new major line is its own planned upgrade, with related P items', url=top[2]))
 
     def builds():
-        """CEF's build list (P198): newer stable builds of the branch we pin, with the Chromium in each; a newer
+        """Electron's release list (P198): newer stable builds of the branch we pin, with the Chromium in each; a newer
         branch; and the lowest Chromium that may go to people (`chromium_minimum`), for as long as our pin is below it."""
-        page = 'https://cef-builds.spotifycdn.com/index.html'
-        rows = {(vkey(r['cef_version']), r['cef_version'].split('+')[0], r['chromium_version'])
-                for r in fetch(c['builds']['list'])[c['builds']['platform']]['versions'] if r['channel'] == 'stable'}
+        page = c['builds']['page']
+        rows = {(vkey(r['version']), r['version'], r['chrome']) for r in fetch(c['builds']['list'])
+                if re.fullmatch(r'[\d.]+', r['version']) and c['builds']['platform'] in r['files']}
         branch = [r for r in rows if r[0][0] == ours[0]]
         if not any(r[0] == ours for r in branch):
             watch.errors.append(c['name'] + ' (build list): our build ' + version + ' is not listed')
@@ -402,7 +402,7 @@ def check(watch, c, today, kev, licences, licence_due, policy=None):
             finding('release', top[1], title='newer build of our branch: %s with Chromium %s (ours %s)' % (
                 top[1], top[2], c['chromium']), severity='critical' if fixes else 'high', urgent=fixes,
                 recommendation='upgrade now', url=page,
-                reason='CEF has the fix we wait for: ' + least['why'] if fixes else
+                reason='Electron has the fix we wait for: ' + least['why'] if fixes else
                 "Chromium's updates within a branch carry its security fixes; read the Chrome release notes")
         later = [r for r in rows if r[0][0] > ours[0]]
         if later:
@@ -414,7 +414,7 @@ def check(watch, c, today, kev, licences, licence_due, policy=None):
             item = finding('minimum', least['version'], title='Chromium %s is below %s: no release to people' % (
                 c['chromium'], least['version']), severity='critical', affected=True, fixed='Chromium ' + least['version'],
                 recommendation='upgrade now', reason=least['why'], url=page)
-            item['notes'].append('CEF has it: ' + min(ready)[1] if ready else 'CEF has no build of our branch with it yet')
+            item['notes'].append('Electron has it: ' + min(ready)[1] if ready else 'Electron has no build of our branch with it yet')
 
     def endoflife():
         cycles = fetch(EOL + c['endoflife'] + '.json')

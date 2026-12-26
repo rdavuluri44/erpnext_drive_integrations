@@ -2111,13 +2111,24 @@
         "P198",
         "desktop-client"
       ],
+      "status": "retired",
+      "note": "the Windows client's browser engine up to its third build (P198), used directly from C++; replaced by Electron in the fourth build, December 2026. Nothing with it was released"
+    },
+    {
+      "name": "Electron",
+      "repo": "https://github.com/electron/electron",
+      "licence": "MIT (LICENSE of the 45.8.2 package, read 26 December 2026; Chromium and Node.js inside it have their own notices)",
+      "used_in": [
+        "P198",
+        "desktop-client"
+      ],
       "status": "adopted",
       "also": [
-        "https://cef-builds.spotifycdn.com/index.html"
+        "https://releases.electronjs.org/"
       ],
-      "note": "the Windows client's browser engine (P198), used directly from C++ with Chromium's sandbox on: extended stable 156.0.35, Chromium 156.0.8078.149. Not released: Chrome's 156.0.8078.159 fixes CVE-2026-155242 (critical), and no release goes to staff before CEF has it. One main maintainer, accepted by the owner (24 December 2026). Advisories of its own: two medium, January 2024. Our package carries its LICENSE.txt and Chromium's credits. Alternatives: plain Chromium; WebView2 set aside (closed source)",
+      "note": "the Windows client's window and browser engine (P198), with Chromium's sandbox on for every page: 45.8.2 with Chromium 156.0.8078.159, pinned with its checksum in integrations/desktop-client/app/electron.lock.json. Advisories read on 26 December 2026: none for this version. Our package carries its LICENSE and Chromium's credits. Alternatives: CEF (used before), WebView2 set aside (closed source)",
       "watch": [
-        "cef"
+        "electron"
       ]
     },
     {

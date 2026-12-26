@@ -16,7 +16,8 @@ class Files {
     this.#ask = ask;
     this.wc = wc;
     this.#d.on('message', (e, method, p, session) => { this.#heard(method, p, session || undefined).catch(() => {}); });
-    this.#d.on('detach', () => { if (!this.#gone && !wc.isDestroyed()) ask.lost(); });
+    // A page that closes ends it too: only one that is still there afterwards goes on without it.
+    this.#d.on('detach', () => setImmediate(() => { if (!this.#gone && !wc.isDestroyed()) ask.lost(); }));
     wc.once('destroyed', () => { this.#gone = true; });
   }
   // blank: a new area without a page answers no question before it has one. Not for a page that another one opened: it has its own.
@@ -55,7 +56,9 @@ class Files {
     if (!ok || !isFileAnswer(headers)) { await this.#send('Fetch.continueRequest', { requestId: p.requestId }, session); return; }
     let bytes = null;
     const may = this.#ask.may(address);
-    try { if (may) bytes = await this.#read(p.requestId, session); } finally { await this.#send('Fetch.failRequest', { requestId: p.requestId, errorReason: 'Aborted' }, session).catch(() => {}); }
+    try { if (may) bytes = await this.#read(p.requestId, session);
+      // One that broke off ends like a whole one; its length says so.
+      if (bytes && headers['content-length'] && !headers['content-encoding'] && bytes.length < Number(headers['content-length'])) bytes = null; } finally { await this.#send('Fetch.failRequest', { requestId: p.requestId, errorReason: 'Aborted' }, session).catch(() => {}); }
     if (!may) return;
     if (bytes) this.#ask.file({ name: nameFrom(headers['content-disposition'], address), bytes, address }); else this.#ask.failed();
   }

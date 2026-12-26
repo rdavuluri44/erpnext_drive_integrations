@@ -82,6 +82,9 @@ class Outside {
   #downloadOff(site) { this.app.log('web: a download was refused'); this.app.tell({ type: 'download-off', site: site ? site.id : '' }); }
   #took(site, name, bytes) { this.app.log('web: a file for the Desk'); this.app.tell({ type: 'download', site: site.id, name: fileName(name) }, bytes); }
 
+  // A link that names its target a file: without the tick the page has lost the right to save it, and says nothing.
+  fileLink(frame) { const site = this.sites.of(frame.url); if (!site || !site.download) this.#downloadOff(site); }
+
   // A file a page made itself (preload-common.js).
   pageFile(wc, frame, name, bytes) {
     const site = this.sites.of(frame.url) || this.sites.of(originOf(frame.origin));
@@ -106,7 +109,8 @@ class Outside {
       const tab = { site: id, views: [] };
       this.#tabs.push(tab);
       const view = this.#view(tab);
-      this.#ready(view.webContents, true).then(() => { if (!view.webContents.isDestroyed()) view.webContents.loadURL(site.url).catch(() => {}); });
+      const wc = view.webContents;
+      this.#ready(wc, true).then(() => { if (!wc.isDestroyed()) wc.loadURL(site.url).catch(() => {}); });
     }
     this.activate(id);
     return true;
@@ -138,6 +142,8 @@ class Outside {
     wc.on('before-input-event', (e, input) => this.app.onKey(wc, e, input));
     wc.on('render-process-gone', () => { this.app.log('web: a page ended by itself'); this.#drop(view); });
     wc.on('destroyed', () => this.#forget(view));
+    wc.on('enter-html-full-screen', () => this.app.full(view));
+    wc.on('leave-html-full-screen', () => this.app.full(null));
     wc.on('page-title-updated', () => this.#changed());
     wc.on('content-bounds-updated', e => e.preventDefault());
     return view;
@@ -181,7 +187,7 @@ class Outside {
     const tab = this.#tabs.find(t => t.site === id);
     if (tab) { if (tab.views.length > 1 && this.sites.get(id)) this.#drop(tab.views[tab.views.length - 1]); else for (const v of [...tab.views]) this.#drop(v); }
   }
-  #drop(view) { this.#forget(view); if (!view.webContents.isDestroyed()) { view.webContents.files.end(); view.webContents.close({ waitForBeforeUnload: false }); } }
+  #drop(view) { const wc = view.webContents; this.#forget(view); if (wc && !wc.isDestroyed()) { wc.files.end(); wc.close({ waitForBeforeUnload: false }); } }
   #forget(view) {
     const at = this.#tabs.findIndex(t => t.views.includes(view));
     if (at < 0) return;

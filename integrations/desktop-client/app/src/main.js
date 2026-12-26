@@ -23,8 +23,8 @@ const log = new win.Log(data);
 const text = win.readWhole(path.join(folder, 'config.json'), 1 << 20), read = text === null ? { problem: 'missing' } : core.parseConfig(text), config = read.config || null;
 
 function engine() {
-  app.setPath('userData', path.join(data, 'profile'));
-  app.setPath('sessionData', path.join(data, 'profile'));
+  app.setPath('userData', path.join(data, 'browser'));      // not data\profile: that was CEF's
+  app.setPath('sessionData', path.join(data, 'browser'));
   if (config && config.product) app.setAppUserModelId(config.product);
   app.setName((config && config.name) || 'wc');
   app.enableSandbox();

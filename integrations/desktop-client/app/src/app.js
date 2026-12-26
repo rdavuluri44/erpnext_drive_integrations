@@ -14,6 +14,7 @@ const win = require('./win.js');
 
 const STRIP = 22, BAR = 44, FIND = 340, NOTE_SECONDS = 20, MINUTE = 60000, CLICK = 5000;
 const { up } = win;
+const lives = view => !!view && !!view.webContents && !view.webContents.isDestroyed();      // a closed view has none
 
 class App {
   // start: {config or null, root, version, folder (the program's), pages (their folder), away, checks (the build machine's own)}
@@ -61,6 +62,7 @@ class App {
       const again = up() - this.altSpace < 700;
       this.altSpace = up();
       const f = this.front, web = !!this.outside && !!f && this.outside.has(f.webContents);
+      this.taken.add('Space');      // its keyUp still comes, and no page hears it
       if (!again && f) this.deskKey('commands', web ? 'web' : f === this.desk ? 'desk' : 'page');
     });
     w.on('minimize', () => this.awayChanged(true));
@@ -70,7 +72,7 @@ class App {
     w.on('blur', () => this.question.hidden());
     w.on('resize', () => this.layout());
     w.on('query-session-end', () => { if (this.session) this.session.cookies.flushStore().catch(() => {}); });
-    w.on('session-end', () => { this.log('window: Windows ends the session'); this.end(); });
+    w.on('session-end', () => { this.log('window: Windows ends the session'); this.end(true); });
     screen.on('display-metrics-changed', () => this.fit());
     screen.on('display-removed', () => this.fit());
     this.awayNow = null;
@@ -78,7 +80,7 @@ class App {
     this.listen();
     this.showPage('strip', 'strip', {});
     this.refresh();
-    if (this.away) { w.minimize(); this.awayChanged(true); } else { w.show(); this.fit(); w.focus(); }
+    if (this.away) { w.minimize(); w.blur(); this.awayChanged(true); } else { w.show(); this.fit(); w.focus(); }
     if (!this.configured) { this.timer = setInterval(() => this.tick(), 1000); return; }
     if (this.config.hasNode) this.startNode();
     this.timer = setInterval(() => this.tick(), 1000);
@@ -100,19 +102,19 @@ class App {
     if (!w || w.isDestroyed() || w.isMinimized()) return;
     const [width, height] = w.getContentSize(), slots = this.slots, on = n => slots[n] && slots[n].page;
     if (height <= 0) return;
-    const put = (view, x, y, a, b) => { if (view && !view.webContents.isDestroyed()) view.setBounds({ x, y, width: Math.max(0, a), height: Math.max(0, b) }); };
-    let top = STRIP, bottom = height;
+    const put = (view, x, y, a, b) => { if (lives(view)) view.setBounds({ x, y, width: Math.max(0, a), height: Math.max(0, b) }); };
+    const whole = this.full && !on('page') ? this.full : null;      // a video or a picture a page shows full screen: support's strip stays
+    let top = whole ? 0 : STRIP, bottom = height;
     put(slots.strip && slots.strip.view, 0, 0, width, STRIP);
     if (on('support')) { put(slots.support.view, 0, top, width, BAR); top += BAR; }
     if (on('note')) { bottom -= BAR; put(slots.note.view, 0, bottom, width, BAR); }
-    const whole = this.full && !on('page') ? this.full : null;      // a video or a picture a page shows full screen: support's strip stays
-    put(this.desk, 0, whole === this.desk ? (on('support') ? top : 0) : top, width, whole === this.desk ? height : bottom - top);
-    this.deskTop = whole === this.desk && !on('support') ? 0 : top;
+    put(this.desk, 0, top, width, (whole ? height : bottom) - top);
+    this.deskTop = top;
     put(slots.page && slots.page.view, 0, top, width, bottom - top);
     const out = this.outside, front = out && this.deskInFront() ? out.front : null, shown = !!out && out.shown && this.deskInFront(), from = top + this.state.bar;
     put(slots.web && slots.web.view, 0, from, width, front ? BAR : bottom - from);
     if (slots.web) slots.web.view.setVisible(shown);
-    if (out) for (const v of out.views) { v.setVisible(v === front); if (v === front) { if (whole === v) put(v, 0, on('support') ? top : 0, width, height); else put(v, 0, from + BAR, width, bottom - from - BAR); } }
+    if (out) for (const v of out.views) { v.setVisible(v === front); if (v === front) { if (whole === v) put(v, 0, top, width, height - top); else put(v, 0, from + BAR, width, bottom - from - BAR); } }
     if (slots.find) put(slots.find.view, width - FIND - 20, (front ? from + BAR : top) + 4, FIND, BAR);
     this.stack(front, whole);
     this.coverAgain();
@@ -133,7 +135,7 @@ class App {
     if (s.page && s.page.page) return s.page.view;
     return (this.outside && this.deskInFront() && this.outside.shown && (this.outside.front || (s.web && s.web.view))) || this.desk;
   }
-  focus() { const v = this.front; if (v && !v.webContents.isDestroyed() && this.window.isFocused()) v.webContents.focus(); }
+  focus() { const v = this.front; if (lives(v) && this.window.isFocused()) v.webContents.focus(); }
   putAway() { if (!this.state.ending) this.window.minimize(); }
   bring() {
     if (this.state.ending) return;
@@ -270,7 +272,7 @@ class App {
 
     this.outside = new Outside({
       config, log: t => this.log(t), layout: () => { this.layout(); this.webPage(); }, tell: (event, bytes) => this.tellDesk('web', event, bytes), removeView: v => this.removeView(v),
-      onKey: (wc, e, input) => this.onKey(wc, e, input, 'web'), pickScreen: answer => this.pickScreen(answer), emptyDrop: () => this.emptyDrop(), filter: this.checks.filter,
+      onKey: (wc, e, input) => this.onKey(wc, e, input, 'web'), pickScreen: answer => this.pickScreen(answer), emptyDrop: () => this.emptyDrop(), filter: this.checks.filter, full: v => { this.full = v; if (!v) this.fit(); this.layout(); },
     }, { never: path.join(__dirname, 'web_never.json'), dropFolder: this.drop });
     await this.outside.start();
   }
@@ -328,6 +330,8 @@ class App {
       if (this.requests.closed) return this.log('download: not begun, its person signed out');
       if (bytes) this.file({ name: core.fileName(name), bytes: Buffer.from(bytes), address: f.origin + '/' }); else this.fileFailed();
     });
+    ipcMain.on('wc-file-link', e => { if (this.outside && e.senderFrame && this.outside.has(e.sender)) this.outside.fileLink(e.senderFrame); });
+    ipcMain.on('wc-click', e => { if (deskFrame(e)) this.clicked(e.sender); });
     ipcMain.on('wc-key', (e, input) => { if (input && typeof input === 'object') this.engineKey(e.sender, e.senderFrame, core.keyOf(input)); });
     app.on('login', (e, wc, details, info, answer) => { e.preventDefault(); const a = this.passwordFor(info, wc); if (a) answer(a.user, a.password); else answer(); });
     // No way round a wrong certificate, and no certificate of the PC goes to a site.
@@ -336,8 +340,8 @@ class App {
     powerMonitor.on('lock-screen', () => { if (this.locks) this.locks(true); });
   }
 
-  tellPage(slot) { if (slot.ready && !slot.view.webContents.isDestroyed()) slot.view.webContents.send('wc', 'state', slot.state); }
-  onDesk() { const wc = this.desk && !this.desk.webContents.isDestroyed() && this.desk.webContents; return !!wc && core.originOf(wc.getURL()) === this.config.deskOrigin; }
+  tellPage(slot) { if (slot.ready && lives(slot.view)) slot.view.webContents.send('wc', 'state', slot.state); }
+  onDesk() { const wc = lives(this.desk) && this.desk.webContents; return !!wc && core.originOf(wc.getURL()) === this.config.deskOrigin; }
   tellDesk(name, value, bytes) { if (this.state.deskReady && this.onDesk()) this.desk.webContents.mainFrame.send('wc', name, JSON.stringify(value === undefined ? null : value), bytes); }
 
   pageSaid(slot, name, args) {
@@ -522,7 +526,7 @@ class App {
     slot.page = slot.state = '';      // the last copy does not stay in a page nobody sees
     slot.ready = false;
     slot.view.setVisible(false);
-    if (!slot.view.webContents.isDestroyed()) slot.view.webContents.loadURL('about:blank').catch(() => {});
+    if (lives(slot.view)) slot.view.webContents.loadURL('about:blank').catch(() => {});
     this.layout();
     this.focus();
   }
@@ -585,10 +589,9 @@ class App {
       file: f => { if (wc.files.turn === s.turn) this.file(f); else this.log('download: stopped at the sign-out'); },
       failed: () => this.fileFailed(),
       // Without it files come by the longer way (lateFile). Only for a moment: a page's own crash ends it too.
-      lost: () => { this.log('download: files cannot be watched'); setTimeout(() => { if (!wc.isDestroyed()) wc.files.start().catch(() => {}); }, 1000); },
+      lost: () => { if (this.state.ending) return; this.log('download: files cannot be watched'); setTimeout(() => { if (!wc.isDestroyed()) wc.files.start().catch(() => {}); }, 1000); },
     });
-    wc.on('input-event', (e, input) => { if (['mouseDown', 'rawKeyDown', 'keyDown', 'pointerDown', 'touchStart', 'gestureTap'].includes(input.type)) this.clicked(wc); });
-    wc.on('before-input-event', (e, input) => { if (input.type === 'keyDown') this.clicked(wc); this.onKey(wc, e, input, 'desk'); });
+    wc.on('before-input-event', (e, input) => this.onKey(wc, e, input, 'desk'));
     wc.on('will-frame-navigate', e => this.goes(wc, e, false));
     wc.on('will-redirect', e => this.goes(wc, e, true));
     wc.setWindowOpenHandler(d => { const click = this.takeClick(wc), from = wc.focusedFrame; setImmediate(() => this.newWindow(wc, from, d.url, click)); return { action: 'deny' }; });
@@ -633,6 +636,8 @@ class App {
     // The way in to the server is down: as good as no connection.
     if ([407, 502, 503, 504].includes(status)) return this.loadFailed(-status, '');
     if (!(status >= 100)) return;
+    // What the version on CEF kept, its sign-in too. Only now: until this one works, that one is the way back.
+    if (!s.deskEver) fs.rm(path.join(this.root, 'data', 'profile'), { recursive: true, force: true, maxRetries: 3 }, e => { if (e) this.log(`files: the old profile stays, ${e.code}`); });
     Object.assign(s, { deskTrying: false, deskLoaded: true, deskEver: true, deskFailed: false, retries: 0 });
     this.proxy.accepted();
     s.signInFailed = core.signInFailed(this.config, address, status);
@@ -706,6 +711,9 @@ class App {
     const { config, state: s } = this, turn = s.turn, address = chain[chain.length - 1];
     if (!chain.every(x => core.mayDownload(config, x))) return this.fileBlocked();
     if (this.requests.closed) return this.log('download: not begun, its person signed out');
+    // Alt and a click comes twice.
+    if (this.late && this.late.address === address && up() - this.late.at < 1000) return;
+    this.late = { address, at: up() };
     let f = null;
     if (address.startsWith('data:')) try { f = { bytes: Buffer.from(await (await fetch(address)).arrayBuffer()), address, headers: {} }; } catch { /* below */ }
     else f = await again(this.session, address, wc).catch(() => null);
@@ -806,7 +814,7 @@ class App {
     frame.send('wc-calls', calls.port, calls.password);
   }
   chatFrames() {
-    if (!this.desk || this.desk.webContents.isDestroyed()) return [];
+    if (!lives(this.desk)) return [];
     return this.desk.webContents.mainFrame.framesInSubtree.filter(f => f.parent && (this.chats.has(f) || core.isChat(this.config, f.url) || f.origin === this.config.chat_site));
   }
   // After every kind of sign-out nothing of Chat lives on: it would call again by itself, or use the camera, in the time of the next
@@ -1004,7 +1012,7 @@ class App {
     this.cancelPick();
     this.closeFind();
     if (this.outside) this.outside.wipe();
-    if (this.desk && !this.desk.webContents.isDestroyed()) this.desk.webContents.loadURL('about:blank').catch(() => {});
+    if (lives(this.desk)) this.desk.webContents.loadURL('about:blank').catch(() => {});
   }
 
   // Gets the update if need be, then lets the updater switch: it waits for this program to end and starts the new one.
@@ -1027,7 +1035,8 @@ class App {
     if (update) this.update(true); else this.end();
   }
 
-  async end() {
+  // now: Windows does not wait for what comes later.
+  async end(now) {
     const s = this.state;
     if (s.ending) return;
     s.ending = true;
@@ -1037,6 +1046,7 @@ class App {
     this.offline.clear();
     this.trayShown(false);
     this.window.hide();
+    if (now) this.emptyDrop();
     try { if (this.session) this.session.flushStorageData(); await Promise.allSettled([this.session && this.session.cookies.flushStore(), this.node && this.node.stop()]); } catch { /* it ends all the same */ }
     if (this.outside) this.outside.filter.stop();
     this.emptyDrop();
