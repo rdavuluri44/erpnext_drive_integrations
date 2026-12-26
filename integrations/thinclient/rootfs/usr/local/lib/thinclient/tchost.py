@@ -818,7 +818,7 @@ def qemu_command(desk, *, mem_mb, cpus, slot_device, kernel, initrd, line, disk,
     own keyboard (builtin_touchpads, touchpad_desk)."""
     display = f"gtk,gl={'on' if gl else 'off'},full-screen=on,show-menubar=off,window-close=off,show-cursor=off"
     cmd = [qemu, '-name', f'desk-{desk},process=thinclient-desk-{desk}', '-machine', 'q35,accel=kvm', '-cpu', 'host',
-           '-global', 'kvm-apic.vapic=false',   # no VAPIC option ROM (PP23's correction; APIC virtualisation does it)
+           '-global', 'kvm-apic.vapic=false',   # no VAPIC option ROM (P281; APIC virtualisation does it)
            '-smp', str(cpus), '-m', f'{mem_mb}M', '-nodefaults', '-no-user-config',
            '-uuid', ids['uuid'],
            '-smbios', f"type=1,manufacturer=Unformat,product=Thin client desk {desk},serial={ids['system_serial']}",

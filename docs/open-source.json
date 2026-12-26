@@ -2288,6 +2288,18 @@
       "status": "evaluating",
       "not_watched": "Debian 13 packages from the thin-client image's pinned snapshot, not an image or a lock entry: their Debian security tracker and OSV entries are read whenever the snapshot moves (thin-client image SOP)",
       "note": "thin clients (P140): the portal's screen-sharing part for sway (wlroots' screencopy), xdg-desktop-portal-wlr 0.7.1-2, Debian 13; would run with chooser_type none (the one screen, no chooser program). Open in trixie: none (Debian tracker, 25 December 2026). Owner, 25 December 2026: calls only over the private network, with screen sharing in the Desk window. Already covered? No: Chromium on Wayland shares the screen or a window only through PipeWire and the desktop portal, none of which is in the image. Not added: open advisories rated high or critical by CVSS at Debian 13's versions, no fixed trixie build (Debian tracker https://security-tracker.debian.org/tracker/ and OSV https://osv.dev, read 25 December 2026); held for the owner's decision (guide thin-clients, section 23b)."
+    },
+    {
+      "name": "Public Suffix List",
+      "repo": "https://github.com/publicsuffix/list",
+      "licence": "MPL-2.0",
+      "used_in": [
+        "thinclient-sessions",
+        "P374"
+      ],
+      "status": "borrowed",
+      "note": "the names below which anybody can have a name (co.in, github.io), both sections; a website on our list may not be one of them. An unchanged copy with its licence notice: erpnext_drive_integrations/thinclient_sessions/public_suffix_list.txt, version 2026-12-23_14-22-00_UTC, commit fb7b2f6c14cfb03225337305b59adbc9a0fadc1e, SHA-256 1e517643606d13f3eff2f0b10e76e2617a257784f0737cd1e75e11134b6b52c7, fetched 26 December 2026 from https://publicsuffix.org/list/public_suffix_list.dat; read from the copy, never from the network",
+      "not_watched": "a list of names without releases that changes almost daily; an older copy misses only new suffixes. Renewed by hand, docs/guides/thin-client-web.md, section 6"
     }
   ]
 }

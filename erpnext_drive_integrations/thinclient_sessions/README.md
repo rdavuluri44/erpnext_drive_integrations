@@ -20,7 +20,7 @@ ended. **Never** the sites visited, page titles or anything typed (owner, 13 Dec
   (`offer`, `decide`, `policy`), the ticket, and the session log's arithmetic (events, stale sessions, totals,
   retention). No Frappe; unit-tested.
 - `api.py`: the calls (below) and the two jobs.
-- `desk.py`: the Desk menu entry "Web sites on thin clients" (P374). ~~"Thin client sessions", only for the log's
+- `desk.py`: the Desk menu entry "Websites" (P374). ~~"Thin client sessions", only for the log's
   readers; P329: "LocalSend transfers" (`/app/localsend-transfer`), only for System Manager.~~ Since P369 step 1 both
   are sections of Admin's tab "Thin clients" (`/thin-clients`, `admin_board/desk.py`), each with the same rule;
   `localsend_api.transfers` (GET, System Manager, newest first, at most 200) fills the LocalSend section.
@@ -257,21 +257,25 @@ before relying on such a line. All fixed in code.
 
 ## The web sites list (P374)
 
-The page **Web sites on thin clients** (`/thin-client-web-sites`, System Manager; on the Desk's menu) keeps the thin
+Since 26 December 2026 this is one list for the thin client and the Windows client: requests, the three questions, the ticks "Upload files" and
+"Download files", the never list (`web_never.json`), the log, all settings and codes are in the guide
+[The Web app](../../docs/guides/thin-client-web.md), section 6.
+
+The page **Websites** (`/thin-client-web-sites`, System Manager; on the Desk's menu) keeps the thin
 clients' Web window sites: each site (name, address), its other addresses (indented beneath it), the "Camera and
 microphone" tick, and the addresses a listed site's own page asked for and the thin client refused ("blocked", with
 Add and Ignore). Guide: [Thin clients](../../docs/guides/thin-clients.md), section 23a.
 
 | Setting | Default | Range | Who |
 |:--|:--|:--|:--|
-| sites | none (read once from the settings in force) | 0 to 20; a name of up to 40 letters, digits, spaces and `.,()&/-`; a plain `https://` address with a host name | System Manager, on the page |
-| addresses per site | the site's own host | 1 to 20 host names (with their subdomains), at most 100 together; no IP addresses, no private names | same |
+| sites | none (read once from the settings in force) | 0 to 20 (100 with `all_thin_clients_new`); a name of up to 40 letters, digits, spaces and `.,()&/-`; a plain `https://` address with a host name | System Manager, on the page |
+| addresses per site | the site's own host | 1 to 20 host names (with their subdomains), at most 100 together (400 with `all_thin_clients_new`); no IP addresses, no private names | same |
 | Camera and microphone | off | per site | same |
 | blocked addresses kept | | 50 per site (more are not recorded); 200 in one report from a thin client | fixed in code |
 | site config `cloud_thinclient_settings_publisher` | not set: Save answers "Not saved" | `url` `http://` to a private address or `https://`, no path; `token` 32 to 200 of `A-Za-z0-9._~-` | the deployment profile |
 
-**Calls** (`thinclient_sessions.web_sites_api`): `get` (GET), `save` (POST `{sites: [{id, name, address, media,
-addresses}]}`; answers `{ok, message, sites}` or `{ok: false, error, message}`: `not_address` for an address that is not one,
+**Calls** (`thinclient_sessions.web_sites_api`): `get` (GET), `save` (POST `{version, sites: [{id, name, address, media,
+upload, download, addresses}]}`; answers `{ok, message, sites}` or `{ok: false, error, message}`: `not_address` for an address that is not one,
 `not_saved` for anything else, a limit included, and when the publisher did not take it), `ignore` (POST `{site, host}`), and the thin client's `blocked` (guest, POST `{ticket, items: [{site,
 host, count, last}]}`, at most 600 calls a minute per address, refused (`ws_unavailable`, 503) on a Frappe without its rate limiter; answers `{ok, new}`; `tc_bad_ticket`, `tc_old_ticket` and
 `ws_not_work`, all 403). The texts are the agreed ones: "Saved. Thin clients use it within a minute.", "Not saved.

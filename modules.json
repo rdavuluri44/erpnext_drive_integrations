@@ -1012,7 +1012,8 @@
         "erpnext_drive_integrations/public/thin_client_sessions/**",
         "tests/test_thinclient_sessions.py",
         "tests/test_localsend_windows_client.py",
-        "tests/test_thinclient_web_sites.py"
+        "tests/test_thinclient_web_sites.py",
+        "tests/test_web_sites_requests.py"
       ],
       "depends_on": [
         "erp-addon-shell",
@@ -1021,7 +1022,8 @@
       "tests": [
         "tests/test_thinclient_sessions.py",
         "tests/test_localsend_windows_client.py",
-        "tests/test_thinclient_web_sites.py"
+        "tests/test_thinclient_web_sites.py",
+        "tests/test_web_sites_requests.py"
       ],
       "upstream": []
     },
@@ -1223,6 +1225,7 @@
         "tests/test_decisions_documented.py",
         ".client-identity-fingerprints",
         "tests/test_check_imports.py",
+        "tests/test_check_private_items.py",
         "tools/run_unit_tests.py",
         "tools/README.md",
         "tests/test_brand_assets.py",

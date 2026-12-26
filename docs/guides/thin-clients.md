@@ -2634,7 +2634,7 @@ table ("agreed, go"); and "The PC joins too": the PC itself stays a thin client 
   of the PC per desk (`host.localsend_port` + desk − 1) is forwarded to that desk's LocalSend port, and the PC announces
   the desk on the office network and opens that port to it only while someone is signed in on the desk (the
   [LocalSend guide](thin-client-localsend.md), "Desks").
-- **Only what the desks use** (owner, 18 December 2026, the correction of exception PP23): a desk's QEMU has only the
+- **Only what the desks use** (owner, 18 December 2026, the correction of an accepted exception): a desk's QEMU has only the
   devices named in `tchost.qemu_command` (`-nodefaults`: no 9p file sharing, SD card, smart card or QXL; no guest
   agent; VAPIC off), and the image carries none of QEMU's optional parts that no desk or build VM loads (the other
   audio outputs such as PipeWire, USB redirection, the smart-card reader, the other screens, the bridge helper;
@@ -4679,11 +4679,14 @@ will be shown beneath the main site with an indent"; "if the site is blocked on 
 captured and shown on admin panel so admin can add it"), then "go", and "can you start building tc?". Screens agreed
 24 December 2026. Written with AI assistance (Claude).
 
+**Changed 26 December 2026:** one list for the thin client and the Windows client, with requests, three questions, file ticks per site and a never list:
+[The Web app](thin-client-web.md), section 6. What follows is how the list reaches a thin client.
+
 ### Workflow
 
 | Who | Does |
 |:--|:--|
-| Admin (System Manager) | opens **Web sites on thin clients** on the Desk's menu (`/thin-client-web-sites`): adds a site (name, address), removes one, ticks **Camera and microphone**, adds the other addresses a site needs (**Add an address it needs**, shown indented beneath it, each with **Remove**), and presses **Save** |
+| Admin (System Manager) | opens **Websites** (until 26 December 2026 "Web sites on thin clients") on the Desk's menu (`/thin-client-web-sites`): adds a site (name, address), removes one, ticks **Camera and microphone**, adds the other addresses a site needs (**Add an address it needs**, shown indented beneath it, each with **Remove**), and presses **Save** |
 | The ERP | checks the list (the same limits as the thin client), keeps it, and sends it to the settings publisher; answers "Saved. Thin clients use it within a minute." or, when the publisher did not take it, "Not saved. Nothing was changed. Try again." (nothing is kept then). An address that is not one: "This is not a web address: {text}." |
 | Settings publisher (on the settings server, next to the signing key) | merges the list into the profile's settings, checks it as the thin client will, signs it with `sign_settings.py` (the key never leaves that host), publishes it with a new serial, then sends every online thin client a signed nudge |
 | Thin client | on the nudge fetches the settings at once (as at start, and every `settings_interval_minutes`, 5; once nudges arrive, every `settings_safety_minutes`, 60, as a safety net), checks the signature as always, and applies it |
