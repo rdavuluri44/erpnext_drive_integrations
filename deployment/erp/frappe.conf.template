@@ -127,7 +127,9 @@ server {
 	# P148, P147: the phone app's mail and chat sign-in return pages. Their address can carry a sign-in code when it
 	# opens in a browser; the code is useless without the app's PKCE secret, and it is still not written to this access
 	# log. The same proxying as @webserver, here so the log setting applies (nginx logs where it ends).
-	location ~ ^/(mail|chat)-signed-in$ {
+	# P397: the page and the call that open a file somebody sent us carry the link's id: whoever has it can open the file
+	# after signing in, so it is not written here either.
+	location ~ ^/((mail|chat)-signed-in|received-file|api/method/erpnext_drive_integrations\.file_links\.file_requests\.received)$ {
 		access_log off;
 		proxy_http_version 1.1;
 		proxy_set_header X-Forwarded-For $remote_addr;

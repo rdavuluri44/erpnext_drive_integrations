@@ -1124,12 +1124,25 @@ parent.postMessage({source:'cloud-session',type:'ready'},'*');</script>""")
         """Its extension hands over only the Desk's own addresses, so the file's page goes there (session.js) and the Desk opens what the address names."""
         page = self.thin(['support'])
         page.evaluate("window.OKS=[];addEventListener('message',e=>{if(e.data&&e.data.source==='desk'&&e.data.type==='open-link')OKS.push(e.data.ok);})")
-        page.evaluate("path=>postMessage({source:'thinclient',type:'open-link',path},location.origin)", '/?open=' + quote(self.FILE, safe=''))
+        page.evaluate("path=>postMessage({source:'thinclient',type:'open-link',path},location.origin)", '/#open:' + self.FILE)
         self.assertTrue(self.file_shown(page))
         self.assertEqual(page.evaluate('OKS'), [True])
         page.close()
         page = self.thin(['support'], query='?thinclient=1&open=' + quote(self.FILE, safe=''))   # the Desk was loaded anew for it
         self.assertTrue(self.file_shown(page))
+
+    def test_every_receiver_takes_both_ids_of_a_file_and_no_log_holds_them(self):
+        """file_links.kept_files makes two ids: the link's own and a person's own (the archive's Open)."""
+        app = wc.ROOT / 'erpnext_drive_integrations'
+        made = (app / 'file_links/kept_files.py').read_text(encoding='utf-8')
+        self.assertIn(r"LINK, PERSONAL = r'[A-Za-z0-9_-]{43}', r'([A-Za-z0-9-]{4,70})_([0-9a-f]{64})'", made, 'another form: check the receivers below')
+        for path in (app / 'www/place_holder.html', app / 'public/session.js', app / 'file_archive/kinds/links.py',
+                     wc.ROOT / 'integrations/desktop-client/app/src/core.js'):
+            self.assertIn('[A-Za-z0-9_-]{20,140}', path.read_text(encoding='utf-8'), f'{path.name}: 43, and 69 to 135 characters')
+        nginx = (wc.ROOT / 'deployment/erp/frappe.conf.template').read_text(encoding='utf-8')
+        block = nginx[nginx.index('location ~ ^/((mail|chat)-signed-in|received-file|'):]
+        self.assertIn('access_log off;', block[:block.index('}')])
+        self.assertIn(r'file_links\.file_requests\.received)$', block[:block.index('{')])
 
     def test_the_file_page_on_its_own_goes_to_the_desk_only_on_a_thin_client(self):
         js = (wc.ROOT / 'erpnext_drive_integrations/public/session.js').read_text(encoding='utf-8')
@@ -1137,7 +1150,7 @@ parent.postMessage({source:'cloud-session',type:'ready'},'*');</script>""")
 const window={location,matchMedia:()=>({matches:false})};window.self=window;window.top=framed?{}:window;const document={cookie:thin?'a=1; cloud_thinclient=1':'a=1'};
 try{new Function('window','location','document','localStorage','matchMedia','history',CODE)(window,location,document,{getItem:()=>null},window.matchMedia,{});}catch(_){}return went;};
 const at='https://erp.example.com/received-file?id='+'a'.repeat(43);console.log(JSON.stringify([run(at,true),run(at,false),run(at,true,true),run('https://erp.example.com/received-file?id=x',true),run('https://files.example.com/received-file?id='+'a'.repeat(43),true)]));""".replace('CODE', json.dumps(js)))
-        self.assertEqual(out[0], ['/?open=' + quote(self.FILE, safe='')])
+        self.assertEqual(out[0], ['/#open:' + self.FILE], 'after a #, so no server log holds the id')
         self.assertEqual(out[1:], [[], [], [], []])
 
     def test_a_download_told_by_the_thin_client_is_recorded_once(self):

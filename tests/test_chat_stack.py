@@ -204,7 +204,7 @@ class Configuration(unittest.TestCase):
         hooks = (ROOT / 'erpnext_drive_integrations/portal/hooks.py').read_text()
         self.assertIn("{'from_route':'/chat-signed-in','to_route':'chat_signed_in'}", hooks)
         nginx = (ROOT / 'deployment/erp/frappe.conf.template').read_text()
-        block = nginx[nginx.index('location ~ ^/(mail|chat)-signed-in$ {'):]
+        block = nginx[nginx.index('location ~ ^/((mail|chat)-signed-in|received-file|'):]   # exact names: the regular expression ends in $
         self.assertIn('access_log off;', block[:block.index('}')])
 
     def test_both_sides_share_one_value_and_name_each_other(self):
