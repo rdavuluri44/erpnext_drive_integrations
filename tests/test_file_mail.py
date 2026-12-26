@@ -91,12 +91,15 @@ class FileMail(unittest.TestCase):
         self.apply()
         text = self.script(retention.FILE_MAIL_SCRIPT)["contents"]
         key = (self.dir / "slip.key").read_text().strip()
-        self.assertIn(f'if envelope :is "to" "{MAILBOX}" {{ reject ', text)
+        self.assertIn(f'if envelope :matches "to" ["{MAILBOX}", "file-requests+*@example.com"] {{ reject ', text)
+        self.assertIn(f'redirect :copy :notify "NEVER" "{MAILBOX}"', text, 'a full mailbox must not write to the sender')
+        self.assertIn('"redirect-dsn"', text)
+        self.assertNotIn("references", text, "a later mail of the thread is no answer to our request")
         listed = json.loads('[' + text.split('body :content "text" :contains [')[1].split(']')[0] + ']')
         self.assertEqual(listed, sorted({"drive.google.com", "we.tl", *json.loads(file_mail.SHARED.read_text(encoding='utf-8'))["hosts"]}))
         self.assertIn('"<file-request."', text)
         self.assertNotIn("mail.example", text)
-        self.assertLess(text.index("authenticated_as"), text.index("redirect"), "a mail of ours is never copied")
+        self.assertLess(text.index("authenticated_as"), text.index("redirect :copy"), "a mail of ours is never copied")
         self.assertEqual(text.count(MAILBOX), 3)
         self.assertEqual(text.count(key), len(file_mail.SLIP_PARTS) + 1)
         for word in ("fileinto", "discard", "addheader", "deleteheader"):
@@ -117,7 +120,11 @@ class FileMail(unittest.TestCase):
         granted = set(row["permissions"]["enabledPermissions"])
         self.assertFalse({n for n in granted if n.startswith(("sys", "imap", "pop3", "sieve")) or "Submission" in n})
         self.assertNotIn("emailSend", granted)
-        self.assertEqual(json.loads((self.dir / "mailbox.json").read_text())["login"], MAILBOX)
+        written = json.loads((self.dir / "mailbox.json").read_text())
+        self.assertEqual((written["login"], written["tier"]), (MAILBOX, "test"), "the ERP refuses the other site's")
+        self.assertEqual(row["quotas"], {"maxDiskQuota": file_mail.MAILBOX_BYTES})
+        row.pop("quotas")
+        self.assertIn("the mailbox has no size limit (run apply)", file_mail.check(self.profile, self.server, self.hosts))
         if os.name == "posix":
             for name in ("mailbox.json", "slip.key"):
                 self.assertEqual((self.dir / name).stat().st_mode & 0o777, 0o600)

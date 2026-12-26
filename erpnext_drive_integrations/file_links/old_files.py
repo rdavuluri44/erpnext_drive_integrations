@@ -65,9 +65,12 @@ def put_back(item, source, sha256, size):
         with open(os.open(half, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_BINARY', 0), 0o600), 'wb') as out:
             for block in source:
                 out.write(block)
+            out.flush()
+            os.fsync(out.fileno())
         if incoming.fingerprint(half) != (sha256, int(size)):
             raise _changed(item)
         os.replace(half, path)
+        kept_files.sync_folder(path)
     finally:
         kept_files.remove(half)
     doc.in_archive = 0

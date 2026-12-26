@@ -20,6 +20,7 @@ import json
 import re
 from collections import Counter, namedtuple
 from email import message_from_bytes
+from email.errors import MessageError
 from email.header import decode_header, make_header
 from email.utils import getaddresses
 from html.parser import HTMLParser
@@ -38,6 +39,8 @@ KINDS = ('Mail noticed', 'Not asked', 'Request sent', 'Link opened', 'Code sent'
 PART_BYTES = 4 * 1024 * 1024    # an upload comes in parts: Frappe takes at most 25 MB in one request
 RESEND_SECONDS = 60             # opening the page again within a minute sends no second code
 ASKS_PER_PERSON_DAY = 50        # each click is a mail to somebody outside
+ANSWER_FILES_MAX = 10           # files taken from one answer to our request
+NOTICED_DAYS = 30               # a mail nobody was asked for is forgotten after so long
 RECIPIENTS_MAX = 200
 KEEP_DAYS = 2557                # seven years, the mail archive's own keeping time (integrations/mail/retention.py)
 UPLOAD_MINUTES = 120            # a right code opens the upload for so long
@@ -60,8 +63,9 @@ REFUSALS = {
     'wrong_part': 'the part does not follow what has arrived',
     'file_too_large': 'above the size limit',
     'file_incomplete': 'less or more arrived than the page says it sent',
+    'too_many_files': 'an answer brought more files than are taken from one mail',
     'refused_kind': 'a program, or a file that can carry one unseen',
-    'locked_archive': 'an archive that cannot be looked into',
+    'locked_archive': 'an archive that cannot be looked into, or that the virus scanner would not read whole',
     'infected': 'the scanner found a virus',
     'not_company': 'the account is not one of a colleague',
     'file_not_found': 'no kept file has this link',
@@ -262,10 +266,15 @@ def _address(value):
         return None
 
 
+# What a sender can write into a mail so that Python gives up on it: a charset that is none (`undefined`, `idna`, one
+# with a NUL), broken encoded words.
+_UNREADABLE = (LookupError, ValueError, MessageError)
+
+
 def _header(message, name):
     try:
         return str(make_header(decode_header(str(message.get(name) or '')))).replace('\r', ' ').replace('\n', ' ').strip()
-    except (LookupError, ValueError, UnicodeError):
+    except _UNREADABLE:
         return ''
 
 
@@ -278,19 +287,21 @@ def _text(part):
     raw = part.get_payload(decode=True) or b''
     try:
         return raw.decode(part.get_content_charset() or 'utf-8', 'replace')
-    except LookupError:
+    except _UNREADABLE:
         return raw.decode('utf-8', 'replace')
 
 
 Attached = namedtuple('Attached', 'name content')
-Mail = namedtuple('Mail', 'id sender subject references to cc links new_links automatic attached')
+Mail = namedtuple('Mail', 'id sender subject references answers to cc links new_links automatic attached')
 _NOT_FILES = ('application/pkcs7-signature', 'application/x-pkcs7-signature', 'application/pgp-signature',
               'application/ms-tnef', 'text/calendar')
 
 
 def read_mail(raw, hosts):
     """What counts of an arrived mail. `sender` is None unless it names exactly one address; `links` are its links to
-    file-sharing services, `new_links` those of them in its new text; `attached` are its attached files (not pictures in the text, not signatures)."""
+    file-sharing services, `new_links` those of them in its new text; `attached` are its attached files (not pictures in
+    the text, not signatures); `answers` is the mail it answers, `references` the whole thread. Raises for a mail no
+    program can take apart (parts in parts a thousand deep)."""
     message = message_from_bytes(raw)
     senders = _addresses(message, 'From')
     links, new, old, attached = [], [], set(), []
@@ -298,7 +309,7 @@ def read_mail(raw, hosts):
     for part in message.walk():
         if part.is_multipart():
             continue
-        name = part.get_filename()
+        name = _file_name(part)
         if part.get_content_disposition() == 'attachment' or (name and part.get_content_maintype() != 'text'
                                                               and part.get_content_disposition() != 'inline'):
             if part.get_content_type() not in _NOT_FILES and not part.get('Content-ID'):
@@ -313,13 +324,21 @@ def read_mail(raw, hosts):
     return Mail(mail_id(message.get('Message-ID')), senders[0] if len(message.get_all('From') or ()) == 1
                 and len(senders) == 1 else None, _header(message, 'Subject')[:300],
                 (mail_ids(message.get('References')) + mail_ids(message.get('In-Reply-To')))[-40:],
+                mail_ids(message.get('In-Reply-To'))[:5],
                 _addresses(message, 'To'), _addresses(message, 'Cc'), links, new, is_automatic(message, senders), attached)
+
+
+def _file_name(part):
+    try:
+        return part.get_filename()
+    except _UNREADABLE:
+        return 'file'
 
 
 def _decoded(name):
     try:
         return str(make_header(decode_header(str(name or ''))))
-    except (LookupError, ValueError, UnicodeError):
+    except _UNREADABLE:
         return str(name or '')
 
 

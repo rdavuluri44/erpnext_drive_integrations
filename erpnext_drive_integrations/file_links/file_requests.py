@@ -8,7 +8,9 @@ in `kept_files.py`, the mails in `request_mail.py`.
    into a ticket, `part` takes the pieces, `finish` checks the file.
 3. **The file** is kept only when it is clean (`_take`), and each of our recipients of the first mail is told in a mail
    of their own. While the scanner cannot be asked, the file waits and is scanned later; nobody can open it.
-4. Every step writes one row of the trail (File Request Event), which nothing changes. All is kept as long as mail.
+   A mail that answers our request with the file does the same; no other mail of the thread is looked into for files.
+4. Every step writes one row of the trail (File Request Event), which nothing changes. All is kept as long as mail, but
+   a mail nobody was asked for only for `asks.NOTICED_DAYS`.
 
 The sender's steps answer `{ok: false, code}` instead of an error, so the row and the count of wrong codes stay.
 Switch: `cloud_features.file_requests`, off unless true.
@@ -27,7 +29,7 @@ from erpnext_drive_integrations.phone_app import crash, signup
 
 DOCTYPE = asks.DOCTYPE
 MB = 1024 * 1024
-STATE_FIELDS = ['name', 'state', 'checked', 'reason', 'noticed_at']
+STATE_FIELDS = ['name', 'state', 'checked', 'reason', 'noticed_at', 'recipients']
 
 
 def feature_on():
@@ -44,6 +46,16 @@ def _lock(name):
 
 def _ends(doc):
     return get_datetime(doc.expires_at) if doc.expires_at else None
+
+
+def _problem(doc, now):
+    """Why this request takes nothing now. A file that is here and not looked at yet counts as its file."""
+    return 'link_used' if doc.waiting_name else asks.refusal(doc.state, _ends(doc), now)
+
+
+def _max_mb():
+    """The largest file: the setting, and never more than the scanner reads."""
+    return min(service.settings()['file_request_max_mb'], incoming.SCANNER_MAX_MB)
 
 
 def _words(value):
@@ -96,29 +108,32 @@ def import_written(path):
     return done
 
 
-def arrived(mail, slips):
-    """One arrived mail with the server's slips about it (several when it came in several deliveries). Answers whether
-    it is dealt with; False keeps it for the next minute (the scanner could not be asked)."""
+def arrived(mail, slips, age=timedelta(0)):
+    """One mail that arrived `age` ago, with the server's slips about it (several when it came in several deliveries).
+    Answers whether it is dealt with; False keeps it for the next minute (the scanner could not be asked)."""
     domains = our_domains()
     people = list(dict.fromkeys(a for slip in slips for a in slip.to if asks.domain(a) in domains))
     if not people or any(slip.user for slip in slips):
         return True
     is_checked = all(asks.checked(slip, mail.sender) for slip in slips)
-    answer = _answered(mail)
-    if answer and is_checked and mail.attached and not _attached(answer, mail):
-        return False
+    if is_checked and mail.attached and not mail.automatic:
+        answer = _answered(mail, now_datetime() - age)
+        if answer and not _attached(answer, mail):
+            return False
     if mail.links:
         _noticed(mail, people, is_checked, any(asks.spam(slip) for slip in slips), domains)
     return True
 
 
-def _answered(mail):
-    """The request this mail answers, when its own sender answers it."""
-    for ident in mail.references:
+def _answered(mail, at):
+    """The waiting request this very mail answers, when its own sender answers it in time. `In-Reply-To` only: every
+    later mail of the thread names our request too, and may be for one person alone."""
+    for ident in mail.answers:
         if ident.startswith(asks.REPLY_MARK):
-            name = frappe.db.get_value(DOCTYPE, {'reply_id': ident, 'sender': mail.sender}, 'name')
-            if name:
-                return name
+            row = frappe.db.get_value(DOCTYPE, {'reply_id': ident, 'sender': mail.sender},
+                                      ['name', 'state', 'expires_at'], as_dict=True)
+            if row and not asks.refusal(row.get('state'), get_datetime(row.get('expires_at')), at):
+                return row.get('name')
     return None
 
 
@@ -187,22 +202,29 @@ def _colleague():
     return user
 
 
-def _of_mail(message_id, link=None):
-    """The noticed mail with this Message-ID. Only somebody who has the mail knows it; nothing about the sender or the
-    other recipients is ever answered. Several senders with one Message-ID: a checked one first, then the oldest."""
+def _received_it(user, recipients):
+    """Whether this person got the mail. Who reads a shared address or a group only the mail server knows; there the
+    Message-ID, which only the mail itself shows, is the proof."""
+    own = {str(user).lower(), str(frappe.db.get_value('User', user, 'email') or user).lower()}
+    people = _words(recipients)
+    return bool(own & set(people)) or any(not frappe.db.exists('User', {'email': person}) for person in people)
+
+
+def _of_mail(user, message_id, link=None):
+    """The noticed mail with this Message-ID, for somebody who got it; nothing about the sender or the other recipients
+    is ever answered. Several senders with one Message-ID: a checked one first, then the oldest."""
     if link and not asks.file_host(link, asks.file_hosts()):
         return None         # another link in the same mail
     ident = asks.mail_id(message_id)
     rows = ident and frappe.get_all(DOCTYPE, filters={'mail_key': _digest('mail', ident)}, fields=STATE_FIELDS)
-    rows = [row for row in rows or [] if row['reason'] not in asks.NEVER_ASKED]
+    rows = [row for row in rows or [] if row['reason'] not in asks.NEVER_ASKED and _received_it(user, row['recipients'])]
     return min(rows, key=lambda r: (not int(r['checked'] or 0), get_datetime(r['noticed_at']), r['name']), default=None)
 
 
 @frappe.whitelist(methods=['GET', 'POST'])
 def state(message_id=None):
     """`{state}`: `not_a_file_link`, `not_asked`, `asked`, `received`, `ended` (the sender did not upload in time)."""
-    _colleague()
-    row = _of_mail(message_id)
+    row = _of_mail(_colleague(), message_id)
     if not row:
         return {'state': 'not_a_file_link'}
     return {'state': {asks.NOTICED: 'not_asked', asks.ASKED: 'asked', asks.RECEIVED: 'received'}.get(row['state'],
@@ -215,7 +237,7 @@ def ask(message_id=None, confirmed=None, link=None):
     then call again with `confirmed`), `not_a_file_link`. `link`: the clicked one, so an ordinary link in the same
     mail is told apart; only its form is looked at, it is neither opened nor kept. One request for each mail, whoever clicks."""
     user = _colleague()
-    row = _of_mail(message_id, link)
+    row = _of_mail(user, message_id, link)
     if not row:
         return {'state': 'not_a_file_link'}
     doc = _lock(row['name'])
@@ -282,7 +304,7 @@ def open_link(token=None):
     if no:
         return no
     doc, now, values = _lock(name), now_datetime(), service.settings()
-    problem = asks.refusal(doc.state, _ends(doc), now)
+    problem = _problem(doc, now)
     kept_files.event(name, 'Link opened', problem or 'ok')
     if problem:
         return _over(doc, problem)
@@ -291,16 +313,22 @@ def open_link(token=None):
         return {'ok': True}
     if not signup.count('file-request-code', name, service.HOUR, values['codes_per_link_hour']):
         return {'ok': True} if good else _no('rate_limited')
+    # The code is written before it is mailed: sending commits, which frees the lock, and from then on a second call, a
+    # locked or an ended request must find the truth. After it nothing is written over what others did meanwhile.
     value, minutes = rules.new_code(secrets.randbelow(1000000)), values['code_minutes']
+    ours = _digest('code', name, value)
+    doc.code_digest, doc.code_sent_at, doc.code_expires_at = ours, now, now + timedelta(minutes=minutes)
+    kept_files.write(doc)
     try:
         request_mail.code(doc, value, minutes)
     except Exception:  # noqa: BLE001 - whatever the mail server said, no code is out
         frappe.log_error(title='File requests: the one-time code could not be mailed')
+        doc = _lock(name)
+        if doc.code_digest == ours:
+            doc.code_digest = doc.code_sent_at = doc.code_expires_at = None
+            kept_files.write(doc)
         kept_files.event(name, 'Refused', 'mail_failed')
         return _no('mail_failed')
-    doc.code_digest, doc.code_sent_at = _digest('code', name, value), now
-    doc.code_expires_at = now + timedelta(minutes=minutes)
-    kept_files.write(doc)
     kept_files.event(name, 'Code sent')
     return {'ok': True}
 
@@ -312,7 +340,7 @@ def confirm(token=None, code=None):
     if no:
         return no
     doc, now = _lock(name), now_datetime()
-    problem = asks.refusal(doc.state, _ends(doc), now)
+    problem = _problem(doc, now)
     if problem:
         return _over(doc, problem)
     typed = rules.read_code(code)
@@ -333,7 +361,7 @@ def confirm(token=None, code=None):
     kept_files.remove(kept_files.place(name, '.part'))
     kept_files.event(name, 'Code right')
     return {'ok': True, 'ticket': ticket, 'person': _name_of(doc.named),
-            'max_mb': service.settings()['file_request_max_mb'], 'part_bytes': asks.PART_BYTES}
+            'max_mb': _max_mb(), 'part_bytes': asks.PART_BYTES}
 
 
 def _wrong_code(doc):
@@ -365,8 +393,8 @@ def _uploading(token, ticket):
     if not name:
         return None, _no('link_not_found')
     doc = _lock(name)
-    if doc.state != asks.ASKED:
-        return None, _over(doc, asks.refusal(doc.state, None, None))
+    if doc.waiting_name or doc.state != asks.ASKED:
+        return None, _over(doc, 'link_used' if doc.waiting_name else asks.refusal(doc.state, None, None))
     if not ticket or not doc.ticket_digest or not rules.same(_digest('ticket', name, ticket), doc.ticket_digest) \
             or now_datetime() > get_datetime(doc.ticket_expires_at):
         return None, _no('ticket_ended')
@@ -386,7 +414,7 @@ def part(token=None, ticket=None, offset=None, content=b''):
     doc, no = _uploading(token, ticket)
     if no:
         return no
-    limit = service.settings()['file_request_max_mb'] * MB
+    limit = _max_mb() * MB
     # Enough for a few new starts of the largest file, not for filling the network for an hour.
     if not signup.count('file-request-part', doc.name, service.HOUR, 5 * (limit // asks.PART_BYTES + 1)):
         return _no('rate_limited')
@@ -405,7 +433,8 @@ def part(token=None, ticket=None, offset=None, content=b''):
 
 
 def finish(token=None, ticket=None, name=None, size=None):
-    """Everything is sent: check the file. `{ok: true}` when it is taken (or waits for the scanner), or why not; a
+    """Everything is sent: first the trail says so, with the file's name and SHA-256, whatever becomes of it; then the
+    file is checked. `{ok: true}` when it is taken (or waits for the scanner), or why not; a
     refused file is gone, and the sender may choose another while the ticket lasts. A virus is not named to the sender:
     the answer is that of a kind we do not take."""
     doc, no = _uploading(token, ticket)
@@ -415,33 +444,31 @@ def finish(token=None, ticket=None, name=None, size=None):
     have = os.path.getsize(path) if os.path.exists(path) else 0
     if not have or asks.number(size) != have:
         return _no('file_incomplete', have=have)
-    clean = incoming.clean_name(name)
-    problem = _take(doc, path, clean, 'Uploaded')
-    if problem == incoming.NOT_SCANNED:
-        os.replace(path, kept_files.place(doc.name, '.wait'))
-        doc.waiting_name, doc.waiting_since = clean, now_datetime()
-        problem = None
-    if problem:
-        return _no('refused_kind')
-    _close(doc, asks.RECEIVED)
-    return {'ok': True}
+    clean, (sha256, size) = incoming.clean_name(name), incoming.fingerprint(path)
+    kept_files.sync_file(path)
+    os.replace(path, kept_files.place(doc.name, '.wait'))
+    doc.waiting_name, doc.waiting_since = clean, now_datetime()
+    kept_files.write(doc)
+    kept_files.event(doc.name, 'Uploaded', clean, sha256=sha256, size=size)
+    frappe.db.commit()
+    problem = _look_at_waiting(doc.name)
+    return _no('refused_kind') if problem and problem != incoming.NOT_SCANNED else {'ok': True}
 
 
 # ---------- the file is here ----------
 
-def _take(doc, path, name, how):
-    """Check one file and keep it when it is clean; tell our recipients of a kept file, and once of a virus. Answers
-    the problem or None. The file at `path` is gone afterwards, unless the scanner could not be asked."""
+def _checked(path, name):
     try:
-        found = incoming.check(path, name)
+        return incoming.check(path, name)
     except OSError:
         frappe.log_error(title='File requests: a file could not be read')
-        return incoming.NOT_SCANNED
-    if found.problem == incoming.NOT_SCANNED:
-        return found.problem
-    kept_files.event(doc.name, how, name, sha256=found.sha256, size=found.size)
+        return incoming.Checked(incoming.NOT_SCANNED, '', None, 0)
+
+
+def _take(doc, path, name, found, how):
+    """Keep a file that was checked (`found`) and is clean; tell our recipients of a kept file, and once of a virus.
+    The file at `path` stays; the caller removes it."""
     if found.problem:
-        kept_files.remove(path)
         virus = found.problem == incoming.INFECTED
         kept_files.event(doc.name, 'Virus' if virus else 'Refused', f'{found.problem}: {found.detail}',
                          sha256=found.sha256, size=found.size)
@@ -449,11 +476,10 @@ def _take(doc, path, name, how):
             doc.virus_told = 1
             kept_files.write(doc)
             _tell(doc, asks.virus_text(name))
-        return found.problem
+        return
     file = kept_files.keep(doc.name, path, name, found, how)
     if file:
         _tell(doc, asks.ready_text(name, kept_files.address(file)))
-    return None
 
 
 def _tell(doc, text):
@@ -461,48 +487,83 @@ def _tell(doc, text):
 
 
 def _attached(name, mail):
-    """The sender answered our request with the file itself. Answers whether every attached file is dealt with."""
-    doc, waits, kept = _lock(name), False, False
-    if doc.state not in (asks.ASKED, asks.RECEIVED):
+    """The sender answered our request with the file itself. Answers whether that is dealt with: when the scanner
+    could not be asked about one of the files, nothing of this mail counts yet."""
+    doc, limit, files = _lock(name), _max_mb() * MB, []
+    if doc.waiting_name or doc.state != asks.ASKED:
         return True
-    limit = service.settings()['file_request_max_mb'] * MB
-    for number, attached in enumerate(mail.attached):
-        content = asks.content_of(attached)
-        if not content or len(content) > limit:
-            continue
-        path = kept_files.place(doc.name, f'.mail{number}', make=True)
-        _written(path, content)
-        problem = _take(doc, path, incoming.clean_name(attached.name), 'Attached to an answer')
-        kept_files.remove(path)
-        waits = waits or problem == incoming.NOT_SCANNED
-        kept = kept or not problem
-    if kept and doc.state == asks.ASKED:
-        _close(doc, asks.RECEIVED)
-    return not waits
+    try:
+        for number, attached in enumerate(mail.attached[:asks.ANSWER_FILES_MAX]):
+            content = asks.content_of(attached)
+            if not content:
+                continue
+            clean = incoming.clean_name(attached.name)
+            if len(content) > limit:
+                files.append((None, clean, incoming.Checked('file_too_large', '', None, len(content))))
+                continue
+            path = kept_files.place(doc.name, f'.mail{number}', make=True)
+            files.append((path, clean, None))
+            _written(path, content)
+            files[-1] = (path, clean, _checked(path, clean))
+            if files[-1][2].problem == incoming.NOT_SCANNED:
+                return False
+        for path, clean, found in files:
+            kept_files.event(doc.name, 'Attached to an answer', clean, sha256=found.sha256, size=found.size)
+            _take(doc, path, clean, found, 'Attached to an answer')
+        if len(mail.attached) > asks.ANSWER_FILES_MAX:
+            kept_files.event(doc.name, 'Refused', 'too_many_files')
+        if any(not found.problem for _, _, found in files):
+            _close(doc, asks.RECEIVED)
+        return True
+    finally:
+        for path, _, _ in files:
+            if path:
+                kept_files.remove(path)
 
 
 # ---------- the jobs ----------
 
+def _look_at_waiting(name):
+    """Check the uploaded file of a request, by the upload itself or by the job. Answers why it was not taken
+    (`not_scanned`: it waits on), or None. The file goes only when what became of it is saved."""
+    doc = _lock(name)
+    if not doc.waiting_name:        # the job was faster than the upload
+        return None if doc.state == asks.RECEIVED else 'refused_kind'
+    path = kept_files.place(name, '.wait')
+    found = _checked(path, doc.waiting_name) if os.path.exists(path) else incoming.Checked('gone', '', None, 0)
+    problem = found.problem
+    if problem == incoming.NOT_SCANNED and now_datetime() - get_datetime(doc.waiting_since) < intake.RETRY_FOR:
+        if doc.state == asks.ASKED:
+            _close(doc, asks.RECEIVED)
+        frappe.db.commit()
+        return problem
+    if problem in (incoming.NOT_SCANNED, 'gone'):
+        kept_files.event(name, 'Refused', problem)
+        frappe.log_error(title='File requests: an uploaded file could not be scanned for a day; it is gone')
+    else:
+        _take(doc, path, doc.waiting_name, found, 'Uploaded')
+    doc.waiting_name = doc.waiting_since = None
+    if not problem and doc.state == asks.ASKED:
+        _close(doc, asks.RECEIVED)
+    else:
+        kept_files.write(doc)
+    kept_files.remove_later(path)
+    frappe.db.commit()
+    return problem
+
+
 def scan_waiting():
-    """Every minute: files that came while the scanner could not be asked. After a day without an answer the file goes
-    and the administrators' error log says so."""
+    """Every minute: files that came while the scanner could not be asked, or whose check was cut off. One that fails
+    stays for the next minute and stops no other. After a day without an answer of the scanner the file goes and the
+    administrators' error log says so."""
     if not feature_on():
         return
     for name in frappe.get_all(DOCTYPE, filters={'waiting_name': ['is', 'set']}, pluck='name'):
-        doc = _lock(name)
-        if not doc.waiting_name:
-            continue
-        path = kept_files.place(name, '.wait')
-        problem = _take(doc, path, doc.waiting_name, 'Uploaded') if os.path.exists(path) else 'gone'
-        if problem == incoming.NOT_SCANNED and now_datetime() - get_datetime(doc.waiting_since) < intake.RETRY_FOR:
-            continue
-        if problem in (incoming.NOT_SCANNED, 'gone'):
-            kept_files.remove(path)
-            kept_files.event(name, 'Refused', problem)
-            frappe.log_error(title='File requests: an uploaded file could not be scanned for a day; it is gone')
-        doc.waiting_name = doc.waiting_since = None
-        kept_files.write(doc)
-        frappe.db.commit()
+        try:
+            _look_at_waiting(name)
+        except Exception as error:  # noqa: BLE001
+            frappe.db.rollback()
+            intake.log('File requests: an uploaded file could not be kept yet', error)
 
 
 def every_minute():
@@ -518,7 +579,7 @@ def sweep():
     for name in frappe.get_all(DOCTYPE, filters={'state': asks.ASKED, 'expires_at': ['<', now]}, pluck='name'):
         doc = _lock(name)
         uploading = doc.ticket_expires_at and get_datetime(doc.ticket_expires_at) >= now
-        if doc.state == asks.ASKED and not uploading:
+        if doc.state == asks.ASKED and not uploading and not doc.waiting_name:
             _close(doc, asks.ENDED)
             kept_files.event(name, 'Ended')
     kept_files.forget_old(intake.keep_days(), now)

@@ -6,15 +6,22 @@ slip about it into one mailbox (`integrations/mail/file_mail.py`), and this job 
 * A copy is believed only together with a slip that speaks of the same sender and Message-ID. A copy whose slip does
   not come within `SLIP_WAIT` is dropped: it did not pass the mail server's script.
 * Only the mail text we were sent is read here. No link in it is ever opened.
+* While the switch is off the mailbox is emptied unread: the mail server's script goes on until it is rolled back.
+* **A copy of the site never reads the other's mailbox:** the credential file says for which one it was made (`tier`,
+  from the mail set-up's profile), and a test copy takes only `test`, production only `production`.
+* A mailbox that could not be emptied for `ALERT_AFTER` raises an alert in the admin inbox, which ends by itself.
 
 Private site config `cloud_file_requests` (never in this repository; docs/guides/file-requests.md):
-`jmap_url` (the mail server as the ERP reaches it), `mailbox_file` (JSON `login`, `secret` of the mailbox, readable by
+`jmap_url` (the mail server as the ERP reaches it), `mailbox_file` (JSON `login`, `secret`, `tier` of the mailbox, readable by
 the Frappe user only), `slip_key_file` (the secret the script writes into its slips), `keep_days` (the mail archive's
 keeping time, default 2557, at least 365). The first three are written by the mail set-up.
 """
 import base64
 import gzip
 import json
+import os
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
@@ -29,6 +36,7 @@ ROUNDS = 10                         # at most this many batches a minute
 MAIL_BYTES = 100 * 1024 * 1024
 SLIP_WAIT = timedelta(minutes=15)   # a copy without its slip, or a slip without its copy
 RETRY_FOR = timedelta(days=1)       # a file the scanner could not be asked about is tried again so long
+ALERT_AFTER = 30 * 60
 LOCK = 'file_requests_intake'
 
 
@@ -50,6 +58,12 @@ def slip_key():
     return _read(config()['slip_key_file'])
 
 
+def tier():
+    """Which site this is. A copy of production's data carries the marker of a test copy in its own site config."""
+    copy = frappe.conf.get('cloud_test_copy') or os.environ.get('CLOUD_DEPLOYMENT_TIER') == 'test'
+    return 'test' if copy else 'production'
+
+
 class Mailbox:
     """The mailbox over JMAP with its own app password. Every address is on `jmap_url`, whatever the server's session
     names (it names the public address)."""
@@ -57,6 +71,8 @@ class Mailbox:
     def __init__(self):
         self.base = config()['jmap_url'].rstrip('/')
         login = json.loads(_read(config()['mailbox_file']))
+        if login.get('tier') != tier():
+            raise ValueError('this mailbox belongs to another site')
         self.auth = 'Basic ' + base64.b64encode(f"{login['login']}:{login['secret']}".encode()).decode()
         session = json.loads(self._open('/jmap/session'))
         self.account = session['primaryAccounts'][MAIL]
@@ -103,20 +119,68 @@ class Mailbox:
 def poll():
     """Every minute. One run at a time; a mail that fails is left for the next run and logged, the others go on."""
     from erpnext_drive_integrations.file_links import file_requests
-    if not file_requests.feature_on() or not config().get('jmap_url'):
+    if not config().get('jmap_url'):
         return
     from frappe.utils.synchronization import filelock
     try:
         with filelock(LOCK, timeout=1):
-            _empty(Mailbox(), slip_key())
+            box = Mailbox()
+            if file_requests.feature_on():
+                _empty(box, slip_key())
+            else:
+                _discard(box)
     except Exception as error:  # noqa: BLE001 - the next minute tries again; no address or secret in the log
-        if type(error).__name__ != 'LockTimeoutError':
-            _tell(error)
+        if type(error).__name__ == 'LockTimeoutError':
+            return
+        frappe.db.rollback()
+        log('File requests: the mailbox could not be emptied', error)
+        _alert(False)
+    else:
+        _alert(True)
 
 
-def _tell(error):
-    if frappe.cache.set(frappe.cache.make_key('file-requests-intake-logged'), 1, ex=3600, nx=True):
-        frappe.log_error(title='File requests: the mailbox could not be emptied', message=type(error).__name__)
+def log(title, error):
+    """At most one entry an hour of each kind."""
+    if frappe.cache.set(frappe.cache.make_key('file-requests-logged:' + title), 1, ex=3600, nx=True):
+        frappe.log_error(title=title, message=type(error).__name__)
+
+
+def _alert(good):
+    """The admin inbox hears once of a mailbox that is not emptied, and once that it is again."""
+    since, told, now = 'file-requests-failing-since', 'file-requests-alert', int(time.time())
+    if good:
+        frappe.cache.delete_value(since)
+        if not frappe.cache.get_value(told):
+            return
+    else:
+        first = frappe.cache.get_value(since)
+        if not first:
+            frappe.cache.set_value(since, now)
+        if not first or now - int(first) < ALERT_AFTER or frappe.cache.get_value(told):
+            return
+    try:
+        from erpnext_drive_integrations.admin_alerts import api as alerts
+        if alerts.enabled():
+            alerts.upsert('file_links', alerts.validate({
+                'key': 'file-requests-mailbox', 'severity': 'warning', 'state': 'resolved' if good else 'open',
+                'title': 'File requests: the mailbox could not be emptied', 'detail': 'docs/guides/file-requests.md'}))
+            frappe.db.commit()
+        if good:
+            frappe.cache.delete_value(told)
+        else:
+            frappe.cache.set_value(told, 1)
+    except Exception as error:  # noqa: BLE001 - the error log has the reason already
+        frappe.db.rollback()
+        log('File requests: the alert could not be written', error)
+
+
+def _discard(box):
+    """Switched off: what the mail server's script still copies goes away unread."""
+    for _ in range(ROUNDS):
+        rows = box.oldest()
+        box.destroy([row['id'] for row in rows])
+        if len(rows) < BATCH:
+            return
 
 
 def _empty(box, key):
@@ -149,12 +213,24 @@ def _batch(box, rows, key):
         if int(row.get('size') or 0) > MAIL_BYTES:
             done.append(row['id'])
             continue
-        raw = box.raw(row)
-        slip = asks.read_slip(raw, key)
+        try:
+            raw = box.raw(row)
+        except (urllib.error.HTTPError, ValueError) as error:       # this one mail; a server that is away stops the run
+            if _age(row) > RETRY_FOR:
+                _drop(row, done, error)
+            else:
+                stay += 1
+            continue
+        try:
+            slip = asks.read_slip(raw, key)
+            mail = None if slip else asks.read_mail(raw, hosts)
+        except Exception as error:  # noqa: BLE001 - the same bytes fail the same way every time
+            _drop(row, done, error)
+            continue
         if slip:
             slips.setdefault((slip.sender, slip.id), []).append((slip, row))
         else:
-            copies.append((asks.read_mail(raw, hosts), row))
+            copies.append((mail, row))
     used = set()
     for mail, row in copies:
         found = slips.get((mail.sender, mail.id), []) if mail.sender and mail.id else []
@@ -166,14 +242,16 @@ def _batch(box, rows, key):
             continue
         used.add((mail.sender, mail.id))
         try:
-            finished = file_requests.arrived(mail, [slip for slip, _ in found])
+            finished, problem = file_requests.arrived(mail, [slip for slip, _ in found], _age(row)), None
             frappe.db.commit()
         except Exception as error:  # noqa: BLE001 - one bad mail must not stop the queue
             frappe.db.rollback()
-            _tell(error)
-            finished = False
-        if finished or _age(row) > RETRY_FOR:
+            log('File requests: a mail could not be handled yet', error)
+            finished, problem = False, error
+        if finished:
             done.append(row['id'])
+        elif _age(row) > RETRY_FOR:
+            _drop(row, done, problem)
         else:
             used.discard((mail.sender, mail.id))
             stay += 1
@@ -188,6 +266,13 @@ def _batch(box, rows, key):
     frappe.db.commit()
     box.destroy(done)
     return stay
+
+
+def _drop(row, done, error):
+    """A mail nobody can handle goes, and each one is in the error log. It was delivered and is in the archive."""
+    frappe.log_error(title='File requests: a mail could not be read or handled; it is dropped',
+                     message=type(error).__name__ if error else 'not scanned')
+    done.append(row['id'])
 
 
 def _waits(copies, pair):

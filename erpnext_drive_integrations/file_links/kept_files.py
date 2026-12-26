@@ -12,6 +12,7 @@
 import os
 import re
 import secrets
+import shutil
 from datetime import timedelta
 
 import frappe
@@ -39,6 +40,26 @@ def remove(path):
         pass
 
 
+def sync_file(path):
+    with open(path, 'r+b') as stream:
+        os.fsync(stream.fileno())
+
+
+def sync_folder(path):
+    """A new name is on the disk only when its folder is. Windows, where only tests run, cannot do this."""
+    if os.name == 'posix':
+        folder = os.open(os.path.dirname(path), os.O_RDONLY)
+        try:
+            os.fsync(folder)
+        finally:
+            os.close(folder)
+
+
+def remove_later(path):
+    """The only copy of a file goes when what replaces it is saved for good."""
+    frappe.db.after_commit.add(lambda: remove(path))
+
+
 def write(doc):
     doc.flags.file_requests_service = True
     if doc.get('name'):
@@ -58,17 +79,28 @@ def event(request, kind, outcome='ok', by=None, **more):
 
 
 def keep(request, path, name, found, source):
-    """Keep a clean file (`found` is what `incoming.check` answered): moves it to its place and answers its record, or
-    None when this request has the same file already."""
+    """Keep a clean file (`found` is what `incoming.check` answered): puts it in its place as well and answers its record,
+    or None when this request has the same file already. The caller removes `path`, and only after the commit when it
+    is the only copy; a rollback takes the new one away again."""
     if found.problem:
         raise ValueError('only a clean file is kept')
     if frappe.db.exists(asks.KEPT, {'request': request, 'sha256': found.sha256}):
-        remove(path)
         return None
     doc = write(frappe.get_doc({
         'doctype': asks.KEPT, 'request': request, 'link_id': secrets.token_urlsafe(32), 'file_name': name,
         'size': found.size, 'sha256': found.sha256, 'received_at': now_datetime(), 'source': source, 'in_archive': 0}))
-    os.replace(path, place(doc.name, '.file', make=True))
+    target = place(doc.name, '.file', make=True)
+    frappe.db.after_rollback.add(lambda: remove(target))
+    sync_file(path)
+    try:
+        os.link(path, target)
+    except OSError:         # a file system without links
+        with open(path, 'rb') as source, open(os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL
+                                                      | getattr(os, 'O_BINARY', 0), 0o600), 'wb') as out:
+            shutil.copyfileobj(source, out)
+            out.flush()
+            os.fsync(out.fileno())
+    sync_folder(target)
     event(request, 'Kept', name, sha256=found.sha256, size=found.size)
     return doc
 
@@ -139,22 +171,28 @@ def _delete(doctype, name):
 
 def forget_old(days, now=None):
     """Files past the keeping time go with their record; a request goes with its trail once it is as old and has no
-    file left. Answers (files, requests)."""
-    oldest, files, requests = (now or now_datetime()) - timedelta(days=days), 0, 0
+    file left. A mail nobody was asked for goes after `NOTICED_DAYS`. Answers (files, requests)."""
+    now = now or now_datetime()
+    oldest, files, requests = now - timedelta(days=days), 0, 0
     for name in frappe.get_all(asks.KEPT, filters={'received_at': ['<', oldest]}, pluck='name'):
         _forget_copies(name)
         _delete(asks.KEPT, name)
-        remove(path(name))
+        for ending in ('.file', '.back'):
+            remove_later(place(name, ending))
         files += 1
-    for name in frappe.get_all(asks.DOCTYPE, filters={'noticed_at': ['<', oldest]}, pluck='name'):
+    old = frappe.get_all(asks.DOCTYPE, filters={'noticed_at': ['<', oldest]}, pluck='name')
+    old += frappe.get_all(asks.DOCTYPE, filters={
+        'state': asks.NOTICED, 'noticed_at': ['<', now - timedelta(days=asks.NOTICED_DAYS)]}, pluck='name')
+    for name in dict.fromkeys(old):
         if frappe.db.exists(asks.KEPT, {'request': name}):
             continue
         for row in frappe.get_all(asks.EVENT, filters={'request': name}, pluck='name'):
             _delete(asks.EVENT, row)
         _delete(asks.DOCTYPE, name)
         for ending in ('.part', '.wait'):
-            remove(place(name, ending))
+            remove_later(place(name, ending))
         requests += 1
     for name in frappe.get_all(asks.WRITTEN, filters={'last_at': ['<', oldest]}, pluck='name'):
         _delete(asks.WRITTEN, name)
+    frappe.db.commit()      # the files go now
     return files, requests

@@ -140,6 +140,8 @@ def check_scanner_settings(values):
         return int(value)
     limit=whole('CI_SCANNER_CLAMAV_MAX_SCAN_MB',1,1000)
     whole('CI_SCANNER_CLAMAV_UPDATE_CHECKS',1,50)
+    if values.get('CI_SCANNER_CLAMAV_ALERT_OVER_LIMIT') not in ('yes','no'):
+        raise ValueError('CI_SCANNER_CLAMAV_ALERT_OVER_LIMIT must be yes or no')
     if values.get('CI_SCANNER_CLAMAV_MAIL_WHEN_DOWN') not in ('tempfail','accept'):
         raise ValueError('CI_SCANNER_CLAMAV_MAIL_WHEN_DOWN must be tempfail or accept')
     try:

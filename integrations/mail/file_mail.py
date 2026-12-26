@@ -10,9 +10,10 @@ tool adds a second script that the first one includes at its end:
   sender and all recipients, the DMARC and DKIM results, the spam decision). A secret known only to this script and the
   ERP proves that the server wrote it. Nothing in the mail itself is believed about any of this;
 - for a mail one of us sends, only a slip goes there, so the ERP learns who has been written to;
-- a message somebody addresses to that mailbox is refused.
+- a message somebody addresses to that mailbox, or to a sub-address of it (`name+anything`), is refused.
 
 The archive's copy is taken first, so this script cannot cost the archive a mail. No message is changed or delayed.
+The copies ask for no delivery report, so a full mailbox (`MAILBOX_BYTES`) never writes to an outside sender.
 
 Run on the mail host with the private profile of `retention.py` plus::
 
@@ -23,7 +24,7 @@ Run on the mail host with the private profile of `retention.py` plus::
 
 Subcommands: ``apply`` (also after the list of hosts changed), ``status``, ``rollback`` (the scripts stop; the mailbox
 stays) and ``history`` (once: the pairs "one of us, who they wrote to" from the archive, for the ERP). ``apply`` and
-``rollback`` restart the mail server. The ERP's side: docs/guides/file-requests.md.
+``rollback`` restart the mail server. The ERP's switch does not stop the scripts, only ``rollback`` does. The ERP's side: docs/guides/file-requests.md.
 """
 import argparse
 import ipaddress
@@ -50,6 +51,7 @@ SLIP_PARTS = (("user", "${env.authenticated_as}"), ("dmarc", "${env.dmarc.result
 PERMISSIONS = dict.fromkeys(("authenticate", "emailReceive", "jmapEmailGet", "jmapEmailQuery", "jmapEmailDestroy",
                              "jmapMailboxGet", "jmapBlobGet"), True)
 SIGN_IN = {name: True for name in PERMISSIONS if name != "emailReceive"}
+MAILBOX_BYTES = 2 * 1024 ** 3   # the ERP empties it every minute; full, the mail server holds the copies back and tries again
 KEY = re.compile(r"[A-Za-z0-9_-]{43}")
 
 
@@ -67,15 +69,16 @@ def file_hosts(path=HOSTS):
 def script(mailbox, key, hosts):
     slip = "".join(f"{name} {key}\n{value}\n" for name, value in SLIP_PARTS) + f"end {key}"
     listed = ", ".join(f'"{host}"' for host in hosts)
+    local, _, domain = mailbox.partition("@")
     uri = f"mailto:{mailbox}?subject={SLIP_SUBJECT.replace(' ', '%20')}"
-    return f'''require ["body", "copy", "enotify", "envelope", "reject", "variables"];
-if envelope :is "to" "{mailbox}" {{ reject "This address takes no mail."; stop; }}
+    return f'''require ["body", "copy", "enotify", "envelope", "redirect-dsn", "reject", "variables"];
+if envelope :matches "to" ["{mailbox}", "{local}+*@{domain}"] {{ reject "This address takes no mail."; stop; }}
 set "slip" "";
 if not string :is "${{env.authenticated_as}}" "" {{
   set "slip" "1";
 }} elsif anyof (body :content "text" :contains [{listed}],
-                header :contains ["in-reply-to", "references"] "<{REPLY_MARK}") {{
-  redirect :copy "{mailbox}";
+                header :contains "in-reply-to" "<{REPLY_MARK}") {{
+  redirect :copy :notify "NEVER" "{mailbox}";
   set "slip" "1";
 }}
 if string :is "${{slip}}" "1" {{ notify :message "{slip}" "{uri}"; }}
@@ -125,7 +128,7 @@ def mailbox_account(client, address, domain_id):
     """The mailbox: it takes copies, and its one app password reads and empties it. No role, no sending."""
     value = {"@type": "User", "name": address.split("@", 1)[0], "domainId": domain_id,
              "description": "Mails with file links for the ERP (P397): read and emptied by the ERP only",
-             "roles": retention.ARCHIVE_ROLES,
+             "roles": retention.ARCHIVE_ROLES, "quotas": {"maxDiskQuota": MAILBOX_BYTES},
              "permissions": {"@type": "Replace", "enabledPermissions": PERMISSIONS, "disabledPermissions": {}}}
     rows = [row for row in retention.accounts(client) if row.get("emailAddress") == address]
     if not rows:
@@ -137,11 +140,13 @@ def mailbox_account(client, address, domain_id):
     return row["id"]
 
 
-def credential(client, account_id, ours):
-    """The ERP's app password: only this mailbox, only from the ERP's addresses. Kept while it still works."""
+def credential(client, account_id, ours, tier):
+    """The ERP's app password: only this mailbox, only from the ERP's addresses. Kept while it still works. The file says
+    for which site it is (`tier`); the ERP refuses the file of the other one (`intake.Mailbox`)."""
     path = Path(ours["credential_file"])
     state = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-    if state.get("login") == ours["mailbox"] and state.get("account_id") == account_id:
+    if state.get("login") == ours["mailbox"] and state.get("account_id") == account_id \
+            and state.get("tier") == tier:
         # From the mail host itself the password may be refused because of `allowedIps`; then the server's own list says
         # whether it is still there.
         there = client.call("x:AppPassword/get", {"accountId": account_id}).get("list", [])
@@ -156,6 +161,7 @@ def credential(client, account_id, ours):
         "allowedIps": {str(ipaddress.ip_network(n, strict=False)): True for n in ours["reader_networks"]},
     }}})["created"]["reader"]
     write_private(path, json.dumps({"login": ours["mailbox"], "secret": made["secret"], "account_id": account_id,
+                                    "tier": tier,
                                     "credential_id": made["id"]}) + "\n")
     return True
 
@@ -191,7 +197,7 @@ def apply(profile, hosts_file=HOSTS, restart_server=True):
     if name not in domains:
         raise ValueError("The mailbox's domain is not served by this mail server")
     account_id = mailbox_account(client, ours["mailbox"], domains[name])
-    credential(client, account_id, ours)
+    credential(client, account_id, ours, profile["tier"])
     # The included script first: the journal never points at one that is not there (it would skip it).
     changed = put_script(client, SCRIPT, script(ours["mailbox"], slip_key(ours["slip_key_file"]), hosts))
     changed = put_script(client, retention.SCRIPT,
@@ -220,6 +226,8 @@ def check(profile, client=None, hosts_file=HOSTS):
     rows = [row for row in retention.accounts(client) if row.get("emailAddress") == ours["mailbox"]]
     if len(rows) != 1 or (rows[0].get("permissions") or {}).get("enabledPermissions") != PERMISSIONS:
         problems.append("the mailbox is missing or may do more than it should")
+    elif (rows[0].get("quotas") or {}).get("maxDiskQuota") != MAILBOX_BYTES:
+        problems.append("the mailbox has no size limit (run apply)")
     if not Path(ours["credential_file"]).exists():
         problems.append("the mailbox's credential file is missing")
     return problems

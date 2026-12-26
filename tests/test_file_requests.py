@@ -87,6 +87,33 @@ class QueueBuilder:
         self.set_thread_headers(mail)
         mail.validate_reply_to()
         MAILS.append(dict(self.values, now=send_now, reply_to=mail.reply_to, headers=mail.headers))
+        row = QueueRow(MAILS[-1])
+        if send_now:
+            row.send()
+        return row
+
+
+class QueueRow:
+    """A row of Frappe's Email Queue: a failed or held one stays `Not Sent`, and Frappe's own job sends it later."""
+    works = 'yes'       # 'no': the mail server refuses; 'held': the queue is suspended
+
+    def __init__(self, mail):
+        self.mail, self.name = mail, f"queue-{len(base.TABLES.setdefault('Email Queue', {})) + 1}"
+        base.TABLES['Email Queue'][self.name] = {'name': self.name, 'status': 'Not Sent', 'to': mail['recipients']}
+
+    def send(self):
+        self.mail['now'] = True
+        if QueueRow.works == 'held':
+            return
+        fake.db.commit()        # `claim` commits, so every lock is free from here on
+        if QueueRow.works != 'yes':
+            raise OSError('refused')
+        QueueRow.meanwhile()
+        base.TABLES['Email Queue'][self.name]['status'] = 'Sent'
+
+    @staticmethod
+    def meanwhile():
+        pass
 
 
 queue = types.ModuleType('frappe.email.doctype.email_queue.email_queue')
@@ -131,6 +158,7 @@ def tearDownModule():
     base.Doc.save, base.Doc.insert, base.Doc.delete = _save, _insert, base._doc_delete
     del base._doc_delete
     mock.patch.stopall()
+    fake.cache.__dict__.pop('set', None)
     scanner.shutdown()
     scanner.server_close()
     shutil.rmtree(site, ignore_errors=True)
@@ -144,6 +172,7 @@ def user(name, kind='System User', enabled=1, **more):
 def setup(feature=True):
     base.reset()
     MAILS.clear()
+    QueueRow.works = 'yes'
     scanner.silent = False
     shutil.rmtree(os.path.join(site, 'private'), ignore_errors=True)
     fake.conf['cloud_features'] = {'file_links': True, 'file_requests': feature}
@@ -156,6 +185,7 @@ def setup(feature=True):
         user(name)
     user(CUSTOMER, 'Website User')
     base.as_user(OURS[0])
+    fake.cache.set = lambda key, value, ex=None, nx=False: True
     hosts = mock.patch.object(asks, 'file_hosts', lambda path=None: frozenset({'we.tl', 'drive.google.com'}))
     hosts.start()
     return hosts
@@ -231,6 +261,35 @@ def upload(secret, content=b'%PDF-1.7 plan', name='Plan.pdf'):
 
 def kinds(request=None):
     return [e['kind'] for e in base.TABLES[asks.EVENT].values() if request in (None, e['request'])]
+
+
+def transactions(case):
+    """Give the small Frappe real transactions: a rollback puts the records back to the last commit."""
+    names = (*TYPES, 'Email Queue')
+    kept = [None]
+
+    def copy():
+        kept[0] = {n: {k: dict(r) for k, r in base.TABLES.get(n, {}).items()} for n in names}
+
+    def commit():
+        copy()
+        fake.db.after_rollback.calls.clear()
+        fake.db.after_commit.run()
+
+    def rollback(save_point=None):
+        base.TABLES.update({n: {k: dict(r) for k, r in rows.items()} for n, rows in kept[0].items()})
+        fake.db.after_commit.calls.clear()
+        fake.db.after_rollback.run()
+    copy()
+    for name, value in (('commit', commit), ('rollback', rollback)):
+        patch = mock.patch.object(fake.db, name, value)
+        patch.start()
+        case.addCleanup(patch.stop)
+
+
+def stored():
+    folder = os.path.join(site, 'private', 'file_requests')
+    return sorted(os.listdir(folder)) if os.path.isdir(folder) else []
 
 
 class Case(unittest.TestCase):
@@ -466,6 +525,97 @@ class Files(unittest.TestCase):
             self.assertEqual(self.check(b'x').problem, 'not_scanned')
         self.assertEqual(incoming.read_answer(b'INSTREAM size limit exceeded. ERROR\0')[0], 'not_scanned')
 
+    # The older Office files: a container of sectors with a directory of named streams.
+
+    @staticmethod
+    def office(*names, stream=None):
+        """A small OLE file: header, one table sector, the directory, then `stream` (its name is the first one)."""
+        import struct
+        size = 512
+        data = (stream or b'').ljust(max(4096, -(-len(stream or b'') // size) * size), b'\0')
+        sectors = len(data) // size
+        folders = -(-(len(names) + 1) // 4)
+        table = [0xFFFFFFFD] + [n + 2 if n + 1 < folders else 0xFFFFFFFE for n in range(folders)]
+        table += [len(table) + n + 1 if n + 1 < sectors else 0xFFFFFFFE for n in range(sectors)]
+        header = bytes.fromhex('d0cf11e0a1b11ae1') + bytes(16) + struct.pack('<HHHHH', 0x3E, 3, 0xFFFE, 9, 6) + bytes(6)
+        header += struct.pack('<IIIIIIIII', 0, 1, 1, 0, 4096, 0xFFFFFFFE, 0, 0xFFFFFFFE, 0) + struct.pack('<I', 0)
+        header += b'\xff' * (512 - len(header))
+
+        def entry(name, kind, start, length):
+            coded = (name + '\0').encode('utf-16-le')
+            return (coded.ljust(64, b'\0') + struct.pack('<HBB', len(coded), kind, 1) + b'\xff' * 12 + bytes(36)
+                    + struct.pack('<IQ', start, length))
+        folder = entry('Root Entry', 5, 0xFFFFFFFE, 0) + b''.join(
+            entry(name, 2 if not at else 1, 1 + folders if not at else 0, len(data) if not at else 0)
+            for at, name in enumerate(names))
+        return header + struct.pack('<128I', *(table + [0xFFFFFFFF] * (128 - len(table)))) \
+            + folder.ljust(folders * 512, b'\0') + data
+
+    def test_an_older_office_file_with_macros(self):
+        import struct
+        for names in (('WordDocument', 'Macros'), ('Workbook', '_VBA_PROJECT_CUR'), ('WordDocument', 'vba'),
+                      ('WordDocument', 'x', 'y', 'z', 'q', '_VBA_PROJECT')):
+            self.assertEqual(self.check(self.office(*names), 'a.doc').problem, 'refused_kind', names)
+        for names in (('WordDocument', 'ObjectPool'), ('Workbook', 'Macros of mine')):
+            self.assertIsNone(self.check(self.office(*names), 'a.doc').problem, names)
+        macro = struct.pack('<HHIHHIIII', 0x1F, 0x3FF, 20, 2, 0x400, 12, 7, 1, 2)
+        plain = struct.pack('<HHIHHIIII', 0x1F, 0x3FF, 20, 2, 0x400, 12, 0, 0, 2)
+        for at in (0, 500, 3000):        # 500: across two sectors
+            deck = lambda record: self.office('PowerPoint Document', stream=b'x' * at + record)  # noqa: E731
+            self.assertEqual(self.check(deck(macro), 'a.ppt').problem, 'refused_kind', at)
+            self.assertIsNone(self.check(deck(plain), 'a.ppt').problem, at)
+        sheet = lambda kind: struct.pack('<HHIBB', 0x809, 6, 0, 0, 0) + struct.pack('<HHIBB', 0x85, 6, 0, 0, kind)  # noqa: E731
+        self.assertEqual(self.check(self.office('Workbook', stream=sheet(1)), 'a.xls').problem, 'refused_kind', 'an old macro sheet')
+        self.assertIsNone(self.check(self.office('Workbook', stream=sheet(0)), 'a.xls').problem)
+        self.assertEqual(self.check(self.office('EncryptedPackage'), 'a.xlsx').problem, 'locked_archive')
+        self.assertEqual(self.check(self.office('WordDocument')[:700], 'a.doc').problem, 'locked_archive', 'damaged')
+        self.assertEqual(self.check(self.zipped('a.doc', content=self.office('WordDocument', 'Macros')), 'a.zip').problem,
+                         'refused_kind', 'inside a zip')
+
+    def test_more_kinds_that_run_or_fetch_something(self):
+        for end in 'rdp iqy slk mdb accdb appinstaller diagcab pyc xht svgz sct'.split():
+            self.assertEqual(self.check(b'x', 'a.' + end).problem, 'refused_kind', end)
+
+    def test_what_the_scanner_would_skip_is_refused(self):
+        with mock.patch.multiple(incoming, ENTRY_MAX=1000, UNPACKED_MAX=2500):
+            self.assertIsNone(self.check(self.deflated(a=b'x' * 1000, b=b'x' * 1000), 'a.zip').problem)
+            for files in ({'a': b'x' * 1001}, {n: b'x' * 900 for n in 'abc'}):
+                self.assertEqual(self.check(self.deflated(**files), 'a.zip').problem, 'locked_archive', len(files))
+            # A zip that says less than it holds.
+            for wrong in (999, 0):
+                lying = self.deflated(a=b'x' * 5000).replace((5000).to_bytes(4, 'little'), wrong.to_bytes(4, 'little'))
+                self.assertEqual(self.check(lying, 'a.zip').problem, 'locked_archive', wrong)
+            # One office file in a zip counts with what it holds itself.
+            inner = self.deflated(a=b'x' * 900, b=b'x' * 900, c=b'x' * 900)
+            self.assertEqual(self.check(self.deflated(**{'a.docx': inner}), 'a.zip').problem, 'locked_archive')
+
+    @staticmethod
+    def deflated(**files):
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as archive:
+            for name, content in files.items():
+                archive.writestr(name, content)
+        return out.getvalue()
+
+    def test_a_program_under_another_name_in_a_zip(self):
+        self.assertEqual(self.check(self.zipped('a.pdf', content=b'MZ\x90'), 'a.zip').problem, 'refused_kind')
+
+    def test_the_scanner_s_word_that_a_file_is_over_its_limits_is_no_virus(self):
+        said = incoming.read_answer(b'stream: Heuristics.Limits.Exceeded.MaxFileSize FOUND\0')
+        self.assertEqual(said[0], 'locked_archive')
+
+    def test_a_zip_of_very_many_names_is_refused_before_its_list_is_read(self):
+        four = self.zipped(*'abcd')
+        with mock.patch.object(incoming, 'ZIP_NAMES_MAX', 3), \
+                mock.patch.object(zipfile, 'ZipFile', side_effect=AssertionError('the list was read')):
+            self.assertEqual(self.check(four, 'a.zip')[:2], ('locked_archive', 'too many files'))
+        # Python does not believe the count, so a count that says less must not help.
+        few = self.zipped(*(str(n) for n in range(200)))
+        few = few.replace((200).to_bytes(2, 'little') * 2, (1).to_bytes(2, 'little') * 2)
+        with mock.patch.multiple(incoming, ZIP_NAMES_MAX=100, ZIP_LIST_MAX=4000), \
+                mock.patch.object(zipfile, 'ZipFile', side_effect=AssertionError('the list was read')):
+            self.assertEqual(self.check(few, 'a.zip').problem, 'locked_archive')
+
 
 # ---------- a mail arrives ----------
 
@@ -633,7 +783,19 @@ class Person(Case):
                 with self.assertRaises(Exception):
                     call('first@supplier.example')
         base.TABLES['Employee']['E1'] = {'name': 'E1', 'user_id': CUSTOMER, 'status': 'Active'}
+        base.TABLES['User'][CUSTOMER]['email'] = OURS[0]
         self.assertEqual(file_requests.state('first@supplier.example'), {'state': 'not_asked'}, 'an employee without the desk')
+
+    def test_only_somebody_who_got_the_mail_may_ask(self):
+        arrive(people=OURS[:1])
+        user('other@example.com')
+        base.as_user('other@example.com')
+        self.assertEqual(file_requests.state('first@supplier.example'), {'state': 'not_a_file_link'})
+        self.assertEqual(file_requests.ask('first@supplier.example', confirmed=1), {'state': 'not_a_file_link'})
+        self.assertEqual(MAILS, [])
+        # Who reads a shared address is known to the mail server only; there the mail itself is the proof.
+        arrive(people=('office@example.com',), ident='shared@x.example', text='https://we.tl/shared')
+        self.assertEqual(file_requests.ask('shared@x.example', confirmed=1), {'state': 'asked'})
 
     def test_a_person_s_clicks_have_a_limit(self):
         with mock.patch.object(asks, 'ASKS_PER_PERSON_DAY', 1):
@@ -785,6 +947,82 @@ class Sender(Case):
         self.assertEqual(os.listdir(os.path.join(site, 'private', 'file_requests')), [])
         self.assertTrue(any('could not be scanned' in str(entry) for entry in base.LOGGED))
 
+    def test_a_code_that_could_not_be_mailed_now_is_never_mailed_later(self):
+        for works in ('no', 'held'):
+            QueueRow.works = works
+            self.assertEqual(request_public.open_link(self.secret)['code'], 'mail_failed', works)
+            row = [r for r in base.TABLES['Email Queue'].values() if r['to'] == [SENDER]][-1]
+            self.assertEqual(row['status'], 'Error', works)
+            self.assertFalse(base.TABLES[asks.DOCTYPE][self.row['name']]['code_digest'])
+        QueueRow.works = 'yes'
+        self.assertEqual(upload(self.secret), {'ok': True})
+
+    def test_a_request_that_ends_while_the_code_is_mailed_stays_ended(self):
+        def meanwhile():
+            base.TABLES[asks.DOCTYPE][self.row['name']].update(state='Locked', code_digest=None)
+        with mock.patch.object(QueueRow, 'meanwhile', staticmethod(meanwhile)):
+            request_public.open_link(self.secret)
+        row = base.TABLES[asks.DOCTYPE][self.row['name']]
+        self.assertEqual((row['state'], row['code_digest']), ('Locked', None))
+
+    def test_the_trail_has_the_upload_before_the_scan(self):
+        import hashlib
+        scanner.silent = True
+        fake.local.request = types.SimpleNamespace()
+        self.addCleanup(lambda: setattr(fake.local, 'request', None))
+        with mock.patch.object(service, '_visitor', lambda: ('203.0.113.9', 'A browser')):
+            self.assertEqual(upload(self.secret), {'ok': True})
+        found = [e for e in base.TABLES[asks.EVENT].values() if e['kind'] == 'Uploaded']
+        self.assertEqual([(e['outcome'], e['sha256'], e['size'], e['address'], e['user_agent']) for e in found],
+                         [('Plan.pdf', hashlib.sha256(b'%PDF-1.7 plan').hexdigest(), 13, '203.0.113.9', 'A browser')])
+        scanner.silent = False
+        file_requests.scan_waiting()
+        self.assertEqual(kinds().count('Uploaded'), 1)
+        self.assertEqual(kinds()[-2:], ['Kept', 'Told'])
+
+    def test_the_trail_has_the_upload_of_a_refused_file_and_of_a_program_that_stops_in_the_scan(self):
+        transactions(self)
+        upload(self.secret, b'MZ program')
+        self.assertEqual(kinds()[-2:], ['Uploaded', 'Refused'])
+        base.NOW[0] += timedelta(minutes=2)
+        with mock.patch.object(incoming, 'check', side_effect=MemoryError), self.assertRaises(MemoryError):
+            upload(self.secret)
+        fake.db.rollback()
+        self.assertEqual(kinds()[-1], 'Uploaded')
+        file_requests.scan_waiting()
+        self.assertEqual(len(base.TABLES[asks.KEPT]), 1, 'the file was not lost')
+        self.assertEqual(base.TABLES[asks.DOCTYPE][self.row['name']]['state'], 'Received')
+
+    def test_a_failed_notice_does_not_lose_the_file(self):
+        scanner.silent = True
+        upload(self.secret)
+        know(outside='two@supplier.example')
+        arrive(people=OURS[:1], sender='two@supplier.example', ident='2@x.example', text='https://we.tl/2')
+        base.as_user('Guest')
+        upload(token(), b'%PDF second', 'Second.pdf')
+        scanner.silent = False
+        transactions(self)
+        real = request_mail.tell
+
+        def tell(doc, text):
+            if doc.name == self.row['name']:
+                raise RuntimeError('the mail could not be queued')
+            return real(doc, text)
+        with mock.patch.object(request_mail, 'tell', tell):
+            file_requests.scan_waiting()
+        self.assertEqual([k['file_name'] for k in base.TABLES[asks.KEPT].values()], ['Second.pdf'], 'one bad file stops no other')
+        self.assertEqual(len(stored()), 2, 'the first still waits; its copy under the lost record is gone')
+        file_requests.scan_waiting()
+        self.assertEqual(len(base.TABLES[asks.KEPT]), 2)
+        self.assertEqual([n.rpartition('.')[2] for n in stored()], ['file', 'file'])
+        for row in base.TABLES[asks.KEPT].values():
+            kept_files.open_file(row['link_id'], OURS[0])[1].close()
+
+    def test_the_page_never_takes_more_than_the_scanner_reads(self):
+        base.TABLES[rules.SETTINGS_DOCTYPE][rules.SETTINGS_DOCTYPE]['file_request_max_mb'] = 500
+        request_public.open_link(self.secret)
+        self.assertEqual(request_public.confirm(self.secret, the_code())['max_mb'], 100)
+
     def test_a_test_copy_mails_a_code_only_to_its_short_list(self):
         fake.conf['cloud_test_copy'] = 1
         self.addCleanup(fake.conf.pop, 'cloud_test_copy', None)
@@ -814,6 +1052,41 @@ class Answered(Case):
         self.assertEqual(base.TABLES[asks.DOCTYPE][self.row['name']]['state'], 'Received')
         self.answer([('Plan.pdf', b'%PDF')])
         self.assertEqual(len(MAILS), 4, 'the same file again tells nobody')
+
+    def test_a_later_mail_in_the_thread_is_nobody_else_s_business(self):
+        arrive(people=OURS[:1], ident='private@x.example', text='Only for you.', files=[('Salary.pdf', b'%PDF')],
+               References=f'<first@supplier.example> <{self.ours}>', In_Reply_To='<colleague@example.com>')
+        self.assertEqual((base.TABLES[asks.KEPT], len(MAILS)), ({}, 1))
+
+    def test_only_while_the_request_waits(self):
+        self.assertTrue(self.answer([('Plan.pdf', b'%PDF')]))
+        self.answer([('Other.pdf', b'%PDF other')])
+        self.assertEqual(len(base.TABLES[asks.KEPT]), 1, 'it has been answered')
+
+    def test_not_after_its_time(self):
+        base.NOW[0] += timedelta(days=8)
+        self.assertTrue(self.answer([('Plan.pdf', b'%PDF')]))
+        self.assertEqual(base.TABLES[asks.KEPT], {})
+
+    def test_not_a_machine_s_answer_and_not_very_many_files(self):
+        self.answer([('Plan.pdf', b'%PDF')], Auto_Submitted='auto-replied')
+        self.assertEqual(base.TABLES[asks.KEPT], {})
+        self.answer([(f'{n}.pdf', b'%%PDF %d' % n) for n in range(12)])
+        self.assertEqual(len(base.TABLES[asks.KEPT]), 10)
+        self.assertIn('too_many_files', [e['outcome'] for e in base.TABLES[asks.EVENT].values()])
+
+    def test_a_scanner_that_goes_away_between_two_files_loses_none(self):
+        real, calls = incoming.scan, []
+
+        def scan(path, *more, **values):
+            calls.append(path)
+            return (incoming.NOT_SCANNED, 'away') if len(calls) == 2 else real(path, *more, **values)
+        files = [('a.pdf', b'%PDF a'), ('b.pdf', b'%PDF b')]
+        with mock.patch.object(incoming, 'scan', scan):
+            self.assertFalse(self.answer(files))
+            self.assertTrue(self.answer(files))
+        self.assertEqual(sorted(k['file_name'] for k in base.TABLES[asks.KEPT].values()), ['a.pdf', 'b.pdf'])
+        self.assertEqual(kinds().count('Attached to an answer'), 2)
 
     def test_only_the_asked_sender_with_a_checked_address(self):
         self.answer([('Plan.pdf', b'%PDF')], slip={'dmarc': 'fail'})
@@ -882,6 +1155,40 @@ class Kept(Case):
         self.assertEqual([base.TABLES[t] for t in TYPES], [{}, {}, {}, {}])
         self.assertEqual(os.listdir(os.path.join(site, 'private', 'file_requests')), [])
 
+    def test_a_left_over_of_the_archive_s_way_back_goes_too(self):
+        Path(kept_files.place(self.row['name'], '.back')).write_bytes(b'half')
+        base.NOW[0] += timedelta(days=2558)
+        file_requests.sweep()
+        self.assertEqual(stored(), [])
+
+    def test_the_bytes_are_on_the_disk_before_the_record_says_so(self):
+        done = []
+        real, replace, link = os.fsync, os.replace, os.link
+        content = Path(kept_files.path(self.row['name'])).read_bytes()
+        old_files.leave_entry(self.row['name'], self.row['sha256'], self.row['size'])
+        with mock.patch.object(os, 'fsync', lambda fd: (done.append('sync'), real(fd))[1]), \
+                mock.patch.object(os, 'replace', lambda a, b: (done.append('name'), replace(a, b))[1]), \
+                mock.patch.object(os, 'link', lambda a, b: (done.append('name'), link(a, b))[1]), \
+                mock.patch.object(kept_files, 'sync_folder', lambda path: done.append('folder')):
+            old_files.put_back(self.row['name'], iter([content]), self.row['sha256'], self.row['size'])
+            self.assertEqual(done, ['sync', 'name', 'folder'])
+            done.clear()
+            know(outside='two@supplier.example')
+            arrive(sender='two@supplier.example', ident='2@x.example', text='https://we.tl/2')
+            upload(token(), b'%PDF two')
+            self.assertEqual(done[-3:], ['sync', 'name', 'folder'])
+
+    def test_mails_nobody_was_asked_for_are_kept_for_days_only(self):
+        noticed, _ = arrive(sender=STRANGER, ident='n@x.example', text='https://we.tl/n')
+        base.NOW[0] += timedelta(days=29)
+        file_requests.sweep()
+        self.assertIn(noticed['name'], base.TABLES[asks.DOCTYPE])
+        base.NOW[0] += timedelta(days=2)
+        file_requests.sweep()
+        self.assertNotIn(noticed['name'], base.TABLES[asks.DOCTYPE])
+        self.assertEqual(kinds(noticed['name']), [])
+        self.assertEqual(len(base.TABLES[asks.DOCTYPE]), 1, 'the answered request stays as long as mail')
+
     def test_a_shorter_keeping_time_than_a_year_is_not_taken(self):
         for value, days in ((None, 2557), (10, 2557), ('x', 2557), (365, 365), ('4000', 4000)):
             with mock.patch.dict(fake.conf, {'cloud_file_requests': {'keep_days': value}}):
@@ -945,6 +1252,8 @@ class MailServer(http.server.ThreadingHTTPServer):
                 return self.answer({'primaryAccounts': {intake.MAIL: 'acc'}, 'downloadUrl':
                                     'https://mail.public.example/jmap/download/{accountId}/{blobId}/{name}?accept={type}'})
             blob = re.fullmatch(r'/jmap/download/acc/b(\d+)/mail\.eml\?accept=message%2Frfc822', self.path)[1]
+            if int(blob) in getattr(self.server, 'broken', ()):
+                return self.send_error(500)
             return self.answer(self.server.mails[int(blob)][0])
 
         def do_POST(self):
@@ -974,7 +1283,8 @@ class Mailbox(Case):
         self.addCleanup(self.server.shutdown)
         folder = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, folder, True)
-        Path(folder, 'login').write_text(json.dumps({'login': 'intake@example.com', 'secret': 'not-a-real-one'}))
+        self.login = {'login': 'intake@example.com', 'secret': 'not-a-real-one', 'tier': 'production'}
+        Path(folder, 'login').write_text(json.dumps(self.login))
         Path(folder, 'key').write_text(KEY + '\n')
         fake.conf['cloud_file_requests'] = {'jmap_url': f'http://127.0.0.1:{self.server.server_address[1]}',
                                             'mailbox_file': os.path.join(folder, 'login'),
@@ -986,8 +1296,6 @@ class Mailbox(Case):
         patch = mock.patch.dict(sys.modules, {'frappe.utils.synchronization': lock})
         patch.start()
         self.addCleanup(patch.stop)
-        fake.cache.set = lambda key, value, ex=None, nx=False: True
-        self.addCleanup(lambda: fake.cache.__dict__.pop('set', None))
 
     def put(self, raw, age=0):
         self.number += 1
@@ -1044,15 +1352,88 @@ class Mailbox(Case):
         self.put(raw_slip())
         real = file_requests.arrived
 
-        def arrived(mail, slips):
+        def arrived(mail, slips, age):
             if mail.id.startswith('bad'):
                 raise RuntimeError('broken')
-            return real(mail, slips)
+            return real(mail, slips, age)
         with mock.patch.object(file_requests, 'arrived', arrived):
             intake.poll()
         self.assertEqual((len(self.server.mails), len(MAILS)), (2, 1), 'the bad one is tried again')
         intake.poll()
         self.assertEqual((self.server.mails, len(MAILS)), ({}, 2))
+
+    def test_mails_nobody_can_read_do_not_stop_the_others(self):
+        know()
+        plain = b'From: %s\r\nTo: ravi@example.com\r\nMessage-ID: <%d@odd.example>\r\n%s\r\n\r\nHere: https://we.tl/%d\r\n'
+        odd = [b'Content-Type: text/plain; charset=undefined', b'Content-Type: text/plain; charset=idna',
+               b'Content-Type: text/plain; charset="a\x00b"', b'Subject: =?undefined?B?eA==?=', b'Subject: =?utf-8?B?x?=',
+               b"Content-Type: text/plain; name*=idna''%FF%FF.x", b'Content-Type: multipart/mixed; boundary="\x00"']
+        for number, line in enumerate(odd):
+            self.put(plain % (SENDER.encode(), number, line, number))
+        parts = b''.join(b'Content-Type: multipart/mixed; boundary=b%d\r\n\r\n--b%d\r\n' % (n, n) for n in range(1200))
+        self.put(b'From: x@y.example\r\nMessage-ID: <deep@y.example>\r\n' + parts + b'\r\nx')
+        self.put(raw_mail())
+        self.put(raw_slip())
+        intake.poll()
+        self.assertEqual([m['recipients'] for m in MAILS], [[SENDER]], 'the good mail was handled')
+        left = [raw for raw, _ in self.server.mails.values()]
+        self.assertFalse(any(b'deep@' in raw for raw in left), 'the same bytes fail every time: it goes at once')
+        self.assertTrue(any('could not be read or handled' in str(entry) for entry in base.LOGGED))
+
+    def test_a_mail_the_server_does_not_hand_over_is_dropped_after_a_day(self):
+        know()
+        self.put(raw_mail(ident='gone@x.example'))
+        self.put(raw_mail())
+        self.put(raw_slip())
+        self.server.broken = {1}
+        intake.poll()
+        self.assertEqual((list(self.server.mails), len(MAILS)), ([1], 1))
+        self.server.mails[1] = (self.server.mails[1][0], '2020-01-01T00:00:00Z')
+        base.LOGGED.clear()
+        intake.poll()
+        self.assertEqual((self.server.mails, len(base.LOGGED)), ({}, 1))
+
+    def test_with_the_switch_off_the_mailbox_is_emptied_unread(self):
+        fake.conf['cloud_features']['file_requests'] = False
+        for n in range(5):
+            self.put(raw_mail(ident=f'{n}@x.example'))
+        with mock.patch.object(intake, 'BATCH', 2), mock.patch.object(intake.Mailbox, 'raw', side_effect=AssertionError):
+            intake.poll()
+        self.assertEqual((self.server.mails, MAILS, base.TABLES[asks.DOCTYPE]), ({}, [], {}))
+
+    def test_a_test_copy_never_touches_production_s_mailbox_nor_the_other_way_round(self):
+        for copy, tier, works in ((True, 'production', False), (True, None, False), (False, 'test', False),
+                                  (False, None, False), (True, 'test', True), (False, 'production', True)):
+            self.login['tier'] = tier
+            Path(fake.conf['cloud_file_requests']['mailbox_file']).write_text(json.dumps(self.login))
+            fake.conf['cloud_test_copy'] = copy
+            for switch in (True, False):
+                fake.conf['cloud_features']['file_requests'] = switch
+                self.server.auth.clear()
+                self.put(raw_slip(sender=OURS[0], to=(SENDER,), user=OURS[0]))
+                intake.poll()
+                self.assertEqual((bool(self.server.auth), bool(self.server.mails)), (works, not works), (copy, tier, switch))
+                self.server.mails.clear()
+
+    def test_a_mailbox_that_is_not_emptied_raises_an_alert_and_ends_it(self):
+        told = []
+        api = types.ModuleType('erpnext_drive_integrations.admin_alerts.api')
+        api.enabled = lambda: True
+        api.validate = lambda body: body
+        api.upsert = lambda source, alert: told.append((source, alert['key'], alert['state']))
+        good = fake.conf['cloud_file_requests']['jmap_url']
+        now = [1000]
+        with mock.patch.dict(sys.modules, {api.__name__: api}), mock.patch.object(intake.time, 'time', lambda: now[0]):
+            fake.conf['cloud_file_requests']['jmap_url'] = 'http://127.0.0.1:1'
+            intake.poll()
+            self.assertEqual(told, [], 'one failure is nothing')
+            now[0] += 1801
+            intake.poll()
+            intake.poll()
+            fake.conf['cloud_file_requests']['jmap_url'] = good
+            intake.poll()
+            intake.poll()
+        self.assertEqual(told, [('file_links', 'file-requests-mailbox', 'open'), ('file_links', 'file-requests-mailbox', 'resolved')])
 
     def test_a_long_queue(self):
         with mock.patch.object(intake, 'BATCH', 3):

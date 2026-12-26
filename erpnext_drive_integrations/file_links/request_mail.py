@@ -6,7 +6,8 @@ a virus" to each of our recipients. The texts are the owner's (`request_rules.py
 * Every mail says that a machine sent it (`Auto-Submitted`): another automatic system does not answer it, and the mail
   server's script does not take it for a mail one of us wrote (so asking a stranger never makes them "known").
 * The mails are queued in the same transaction as the record, so both exist or neither. The code's mail is sent at
-  once: the sender waits for it on the page.
+  once: the sender waits for it on the page. One that cannot go now never goes: Frappe's queue would send it when the
+  code is long over.
 """
 import frappe
 
@@ -42,7 +43,23 @@ def send(doc, to, text, kind, message_id=None, reply_to=None, now=False):
                       message_id=message_id, reply_to=reply_to, add_unsubscribe_link=0, reference_doctype=asks.DOCTYPE,
                       reference_name=doc.name, redact_message_after_send=now)
     mail.thread = thread_of(doc)
-    mail.process(send_now=now)
+    row = mail.process()
+    if now:
+        _send_now(row)
+
+
+def _send_now(row):
+    """Sends a queued mail at once, or raises and takes it out of the queue. Frappe commits on the way."""
+    sent = False
+    try:
+        row.send()
+        sent = frappe.db.get_value('Email Queue', row.name, 'status') == 'Sent'     # a held queue says nothing
+    finally:
+        if not sent:
+            frappe.db.set_value('Email Queue', row.name, {'status': 'Error', 'message': ''})
+            frappe.db.commit()
+    if not sent:
+        raise frappe.ValidationError('The mail queue is held.')
 
 
 def ask(doc, name, reply_to, address, ends):

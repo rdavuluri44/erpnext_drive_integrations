@@ -3494,7 +3494,8 @@ Made against: commit `c843a4a` (1.22.1, re-applied 2 December 2026, P163), `inte
   ERP must learn of the mail and of what the server itself found out about it.
   `integrations/mail/file_mail.py` adds the system Sieve script `p397-file-mail`; the journal of MAIL-7 includes it as
   its last line (`include :global :optional`). It makes a `redirect :copy` to one mailbox and a slip with `notify`
-  (mailto).
+  (mailto). The redirect asks for no delivery report (`redirect-dsn`, `:notify "NEVER"`; `notify` never does), because the
+  report would go to the outside sender; the mailbox has the quota `maxDiskQuota`, and a delivery above it is tried again.
 - **Relies on:** the DATA stage setting `env.authenticated_as`, `env.dmarc.result`, `env.dkim.domains`,
   `env.spam.is_spam` and the whole envelope (`${envelope.to}` with every recipient) for the script; redirected and
   notified mails not passing the DATA stage again; `notify` sending nothing for a mail marked `Auto-Submitted` (the
@@ -3796,7 +3797,9 @@ Made against: 3.4.2.
   (100:101) with a read-only root: it writes `clamd.conf`, `freshclam.conf` and `clamav-milter.conf` to `/tmp` from the
   stack's settings and starts freshclam, clamd and clamav-milter like that script does (first download without
   `NotifyClamd`). Choices: `ConcurrentDatabaseReload no`, `TestDatabases no` (memory), `OnInfected Reject`,
-  `OnFail Defer` (or `Accept`), `StreamMaxLength`/`MaxFileSize` from `CI_SCANNER_CLAMAV_MAX_SCAN_MB`. **Re-check** at
+  `OnFail Defer` (or `Accept`), `StreamMaxLength`/`MaxFileSize` from `CI_SCANNER_CLAMAV_MAX_SCAN_MB`, `MaxScanSize` four
+  times that, `AlertExceedsMax` from `CI_SCANNER_CLAMAV_ALERT_OVER_LIMIT`, `TemporaryDirectory` on the volume (P397).
+  `file_links/incoming.py` counts on these limits and on the name `Heuristics.Limits.Exceeded`. **Re-check** at
   every upgrade: the image's init script, option names, and that `tini`, `nc`, user 100:101 and the clamav binaries
   are where the script expects them (loud: the container does not start).
 - **TIKA-1** Apache Tika 3.2.3: plain image. **None.**

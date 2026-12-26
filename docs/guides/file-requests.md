@@ -19,8 +19,9 @@ asked by mail to upload the file on our own page; the file is checked for viruse
 Nothing here has been run on a server yet: do it on the test site first.
 
 1. **Before you start:** mail retention is in place (`integrations/mail/retention.py status` lists no problem), the
-   virus scanner runs (the ERP's workers reach it at `clamav:3310`; other place: `CLOUD_SCANNER_HOST` and
-   `CLOUD_SCANNER_PORT` in the ERP's environment), and `company_mail_domains` in File Link Settings lists all our mail
+   virus scanner runs and the ERP's web and worker containers reach it at `clamav:3310` (other place:
+   `CLOUD_SCANNER_HOST` and `CLOUD_SCANNER_PORT` in the ERP's environment; **the ERP stack does not join the scanner
+   network yet, and until it does no file can be taken**), and `company_mail_domains` in File Link Settings lists all our mail
    domains. **With an empty `company_mail_domains` nobody is noticed as ours and nothing happens.**
 2. **On the mail host**, add this to the private profile of `retention.py`:
 
@@ -43,7 +44,10 @@ Nothing here has been run on a server yet: do it on the test site first.
 
    `apply` makes the mailbox (no sign-in for people, no sending), its one app password (this mailbox only, from
    `reader_networks` only), the slip secret, a system Sieve script `p397-file-mail`, and one line in the archive's
-   script that includes it. It **restarts the mail server** when a script changed. Mail retention stays as it is.
+   script that includes it. It **restarts the mail server** when a script changed. Mail retention stays as it is. The
+   mailbox holds at most 2 GB; full, the mail server holds further copies back, and no outside sender is told.
+   **One mailbox for each site:** the profile's `tier` goes into the credential file, and the ERP refuses the file of
+   the other site. A test copy of the ERP therefore never reads or empties production's mailbox.
 3. **History, once,** so that people we already write to count as known:
 
    ```sh
@@ -67,12 +71,16 @@ Nothing here has been run on a server yet: do it on the test site first.
    `keep_days` must be the `retention_days` of the mail archive, so a file goes when its mail goes.
 5. **Proxy:** the routers `cloud-native-file-request-*` in `deployment/config/proxy/cloud-native-clients.yaml` let the
    page and its four calls through without a sign-in, and nothing else.
-6. **Backup:** the files lie in the site's private files, folder `file-requests`; the site's backup must include them.
+6. **Backup:** the files lie in the site's private folder `private/file_requests` (not in `private/files`); the
+   site's backup must include that folder.
 7. **Check at the end:** the list under "Not tested yet", one by one.
 
 **After a list of file-sharing hosts changed** (`erpnext_drive_integrations/thinclient_sessions/web_never.json`,
-groups `transfer` and `storage`, or `erpnext_drive_integrations/file_links/link_hosts.json`): run `file_mail.py apply` again. **Going back:** `file_mail.py rollback` (the archive's
-script runs alone again) and `cloud_features.file_requests` off. Files and records stay.
+groups `transfer` and `storage`, or `erpnext_drive_integrations/file_links/link_hosts.json`): run `file_mail.py apply` again.
+
+**Switching off:** `cloud_features.file_requests` off **and** `file_mail.py rollback` on the mail host (the archive's
+script runs alone again). The switch alone does not stop the copies: until the rollback the ERP empties the mailbox
+unread every minute. Leave `cloud_file_requests` in the site config until the rollback is done. Files and records stay.
 
 ## 3. The workflow
 
@@ -85,13 +93,17 @@ script runs alone again) and `cloud_features.file_requests` off. Files and recor
    day the address stops working. Other recipients of their mail get nothing.
 4. **The page.** Opening the address mails a six-digit code to the sender's address. The right code opens the upload
    for two hours. The file comes in pieces of 4 MB, so a bad connection costs one piece.
-5. **The check.** Name, kind and content are checked and the virus scanner reads the file. If the scanner does not answer,
+5. **The check.** The trail first notes the upload: name, SHA-256, size, network address and browser, whatever becomes of
+   the file. Then name, kind and content are checked and the virus scanner reads it. If the scanner does not answer,
    the file waits, nobody can open it, and it is scanned again every minute for a day.
 6. **All of our recipients of the first mail are told**, each in a mail of their own in the same thread: "The file you
    were sent is ready" with an address, or that it had a virus and was not kept.
 7. **Opening it.** Any signed-in colleague with the address may download the file. Each opening is recorded.
-8. **Answering our mail with the file attached** works too: the file goes through the same checks.
-9. **The end.** File and records go when they are as old as the mail archive keeps mail. Before that, old files may
+8. **Answering our mail with the file attached** works too: at most ten files of that mail go through the same checks,
+   and all recipients of the first mail are told. Only the answer to our very request counts, from its sender, while
+   the request waits; files in any other mail of the thread are left alone.
+9. **The end.** File and records go when they are as old as the mail archive keeps mail. The record of a mail nobody was
+   asked for goes after 30 days; its link then opens as any outside link does. Before that, old files may
    move to the archive on the storage server; the page then offers **Ask for it**.
 
 ## 4. The rules
@@ -112,7 +124,10 @@ Decided by the owner on 26 December 2026 unless noted.
 | The sender gets no receipt by mail; the page says that the file was sent | owner |
 | A virus is not named to the sender; the page says "We do not accept this kind of file." (builder) | our mail tells our people; a stranger learns nothing about the scanner |
 | Nothing is put into Drive; the mail carries an address, never the file | a person decides where a file belongs |
-| Programs, scripts, office files with macros, disk images and archives that cannot be looked into are refused | they carry what a scanner cannot see |
+| Programs, scripts, office files with macros (the older .doc, .xls and .ppt too), disk images and archives that cannot be looked into are refused | they carry what a scanner cannot see |
+| So is a zip or office file that unpacks to more than the scanner reads: one file above 100 MB, or more than 300 MB, 5,000 files or three levels together (builder) | the scanner says "OK" for what it skipped |
+| Only somebody who got the mail may ask, or see its state. For a mail to a shared address or a group, whose readers the ERP does not know, the mail's own Message-ID is the proof (builder) | nobody else has a say in it |
+| A code that cannot be mailed at once is never mailed later (builder) | it would be over when it comes |
 
 **Why this way of noticing a mail** (builder, technical). The mail server is Stalwart 1.3.2. Only at the SMTP DATA stage
 does it know, together, the signed-in account, all recipients of the envelope (blind copies too), the DMARC and DKIM
@@ -172,7 +187,7 @@ link opens as any outside link does. The sites a computer may open are the busin
 | Setting | Default | Range | Who may change it |
 |:--|:--|:--|:--|
 | `file_request_auto_per_day` (File Link Settings): automatic requests to one sender in a day; 0 = only by click | 3 | 0 to 20 | admin |
-| `file_request_max_mb`: the largest file | 100 | 1 to 500 | admin; never above the scanner's own limit (`CI_SCANNER_CLAMAV_MAX_SCAN_MB`), else larger files cannot be scanned and are not kept |
+| `file_request_max_mb`: the largest file | 100 | 1 to 500 | admin; above the scanner's own limit it has no effect: 100, or `CLOUD_SCANNER_MAX_MB` in the ERP's environment, which must equal `CI_SCANNER_CLAMAV_MAX_SCAN_MB` |
 | `file_request_days`: how long the address works | 7 | 1 to 30 | admin |
 | `code_minutes`, `code_tries`, `codes_per_link_hour`, `looks_per_*_hour`, `downloads_per_*_hour` | as for file links | [files and links](files-and-links.md) | as there |
 | `cloud_features.file_requests` (site config) | off | on, off | admin, on the server |
@@ -180,7 +195,8 @@ link opens as any outside link does. The sites a computer may open are the busin
 | `keep_days` in `cloud_file_requests` | 2557 (seven years) | from 365; a smaller number counts as 2557 | admin, on the server; equal to the mail archive's |
 
 Fixed in the code: the upload may take 120 minutes after the code; one person asks at most 50 senders a day; no second
-code within 60 seconds; a copy waits 15 minutes for its slip.
+code within 60 seconds; a copy waits 15 minutes for its slip; ten files from one answer; a mail nobody was asked for is
+forgotten after 30 days; the mailbox holds 2 GB; an alert after 30 minutes without emptying it.
 
 ### Refusal codes
 
@@ -199,9 +215,10 @@ code within 60 seconds; a copy waits 15 minutes for its slip.
 | `ticket_ended` | the upload was not opened with a code, or took too long |
 | `wrong_part` | the piece does not follow what has arrived |
 | `file_too_large` | above the size limit |
+| `too_many_files` | an answer brought more than ten files; the others are not taken (in the trail) |
 | `file_incomplete` | less or more arrived than the page says it sent |
 | `refused_kind` | a program, or a file that can carry one unseen; also the answer for a virus |
-| `locked_archive` | an archive that cannot be looked into (in the trail; the sender gets `refused_kind`) |
+| `locked_archive` | an archive that cannot be looked into, or that the scanner would not read whole (in the trail; the sender gets `refused_kind`) |
 | `infected` | the scanner found a virus (in the trail; the sender gets `refused_kind`) |
 | `not_company` | the account is not one of a colleague |
 | `file_not_found` | no kept file has this address |
@@ -235,7 +252,12 @@ code within 60 seconds; a copy waits 15 minutes for its slip.
 - A very large mail text (text size times number of listed hosts above 192 MB) is not searched by the mail server.
 - An address that ended is not renewed for the same mail; the page asks the sender to write to the person.
 - When all our recipients were blind copies, the first of them is named to the sender.
-- A file that could not be scanned for a day is dropped; only the error log says so.
+- A file that could not be scanned for a day is dropped; only the error log and the trail say so.
+- A mail no program can take apart (thousands of parts in parts) is dropped from the ERP's mailbox with a line in the
+  error log. It was delivered as always and is in the archive.
+- What a file other than a zip or office file unpacks to (a PDF) is not measured; the scanner's setting
+  `CI_SCANNER_CLAMAV_ALERT_OVER_LIMIT` decides ([virus scanning](virus-scanning.md)). An attachment inside a mail file
+  (.msg, .eml) is looked at by the scanner only.
 - Anyone who has both the address in our mail and the sender's mailbox can upload. That is the sender.
 - In the webmail outside the Desk, in the phone app and in other mail programs nothing is shown yet.
 
@@ -245,6 +267,10 @@ Unit tests use stand-ins for Frappe, the mail server and the scanner. To try on 
 
 - the Sieve script on the pinned Stalwart: a mail from outside, one with a blind copy, one with a forged address, one
   marked as spam, one we send; each has its archive copy and its slip;
+- the mailbox full: the mail server holds the copies back and the sender hears nothing;
+- a file of exactly 100 MB, and a zip that unpacks to 299 MB, through the real scanner within 45 seconds;
+- an older .doc, .xls and .ppt with and without macros, made by Office itself (the tests build small ones; the reader was
+  tried on real OLE files, not on real Office files);
 - the app password: it reads and empties this mailbox and can do nothing else;
 - a known and an unknown sender, the page on a real phone, a file above 25 MB, the scanner's test file, the scanner stopped;
 - the request mail and the "ready" mail stand in the same thread, in the webmail and at the sender's side;
