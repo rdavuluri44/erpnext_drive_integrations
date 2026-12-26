@@ -85,6 +85,7 @@ private companion.
 | B23 | Installing the Windows client on a PC, without administrator rights; repairing and removing it (P198) | person at the PC, admin | a person gets it; a new PC | draft, applies when built | [installing the Windows client](windows-client-install.md) | yes |
 | B24 | Viewing a person's Windows client window with the UltraVNC viewer: the owner's list says who may, the person allows each time (P198) | admin; the person allows | a person asks for help | draft, applies when built | [viewing a Windows client](windows-client-support-viewing.md) | yes |
 | B25 | Approving a website: read the address and the reason, look at the site, answer the three questions, set the ticks, approve or refuse; read what others approved against a guideline; go through the list (P374, P397) | admin | each request, every three months | designed | [website approval](website-approval.md) | no |
+| B26 | The browser block: listing a person, a pass, taking a person off (P198) | admin; owner is told | a person has ERP Desktop; no PC for a day; no longer listed | draft, applies when released | [browser block and pass](browser-block-and-pass.md) | yes |
 | B22 | Admin work on a computer: starting a settings change there, confirming it on the key phone, what the owner does after a "Not me", reading the device mark once on the test site (P364) | admin, owner | a change at a desk; an alert | draft, applies when built | [admin on a computer](admin-on-a-computer.md) | no |
 | B23 | The private network's devices: approving a stick that waits, taking a lost or retired device off, a one-time key for a new one, build machines, the page's API key (P196, P279) | admin | a stick waits for approval; a device lost, retired or new; the API key expires | built, trial | [the private network's devices](private-network-devices.md) | yes |
 
@@ -220,7 +221,7 @@ private companion.
 | # | Procedure | Who | When | Status | SOP | Private |
 |---|---|---|---|---|---|---|
 | L1 | Sending a full copy by email with a legal reason (P17) | sender, admin | legal need | partly (server rule and record built, not yet on test; no screens yet; the reasons wait for the lawyer) | [legal copy](legal-copy-by-email.md) | yes |
-| L4 | Sending a file by link on our own page; a link sent to the wrong person; a recipient who cannot open it (P182; owner, 4 Dec) | sender, admin, owner | every file sent; on a wrong send or a complaint | partly (server built, not yet on test; no screens yet) | [file links](file-links.md) | yes |
+| L4 | Sending a file by link on our own page; a link sent to the wrong person; a recipient who cannot open it (P182; owner, 4 Dec); a link to a file-sharing service sent to us (P397) | sender, admin, owner | every file sent; on a wrong send or a complaint | partly (server built, not yet on test; no screens yet) | [file links](file-links.md) | yes |
 | L5 | ERP attachments in Drive and links in ERP mail: switching on, listing record types, a file that does not open (P17, P20; owner, 4 Dec) | admin | at switch-on; a new record type; a reported file or mail | partly (server built, not yet on test) | [ERP attachments and mail links](erp-attachments-and-mail-links.md) | yes |
 
 ### M. Office phone system (P167)

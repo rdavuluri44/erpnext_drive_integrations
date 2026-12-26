@@ -57,6 +57,7 @@ a page there and a guide disagree, the guide holds.
 | [Visible cells (Alt+;)](visible-cells.md) | Selecting, pasting and filling only the visible rows of a filtered spreadsheet |
 | [Documents](documents-dms.md) | The document system and the document worker |
 | [Mail](mail.md) | The mail server, webmail and mail from the business system |
+| [File requests](file-requests.md) | A file link in mail: the sender is asked to upload the file to us instead (P397) |
 | [Chat](chat.md) | Chat, its rooms and its alerts |
 | [Outside communication](outside-communication.md) | The Telegram bot for outsiders (P178: first part built, not deployed) |
 | [Team tasks and the Inbox](team-tasks-and-inbox.md) | Tasks, their levels, and the Inbox |

@@ -78,6 +78,11 @@ def settings():
     if frappe.db.exists('DocType', rules.SETTINGS_DOCTYPE):
         for spec in rules.SETTINGS + rules.TEXT_SETTINGS:
             values[spec['key']] = frappe.db.get_single_value(rules.SETTINGS_DOCTYPE, spec['key'])
+            # Frappe reads a box that was never filled (a setting that came with an update) as 0. Where 0 is a choice
+            # of the admin's, only a stored 0 is that choice; else the update would switch the thing off unseen.
+            if spec.get('empty_is_default') and not values[spec['key']]:
+                stored = (frappe.db.get_singles_dict(rules.SETTINGS_DOCTYPE, cast=False) or {}).get(spec['key'])
+                values[spec['key']] = None if stored in (None, '') else values[spec['key']]
     return rules.settings_from(values)
 
 

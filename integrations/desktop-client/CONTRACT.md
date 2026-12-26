@@ -550,6 +550,7 @@ never a path. The Desk decides by `ask` whether the person may ask or reads "Thi
 
 **Files of the Desk's own apps in the Windows client.** A download from Mail, Drive, the editor or the ERP, and a file received by LocalSend, goes into the person's
 Drive, Personal, Downloads, as on the thin client; the bytes stay in memory, never in the PC's Downloads folder. A file already in Drive is not saved a second time.
+The app gives the Desk the event `download`: `{name, blob, from}` for a finished download, `{name, blocked: true}` for a kind of file that is not allowed.
 
 **File links in mail.** A link to a host under `transfer` or `storage` is not opened. On the click: a sender we have written to before gets the request at once,
 for any other the person confirms. The request carries our own upload link; the upload needs a code sent to the sender's address, and is scanned. Then a mail
@@ -665,7 +666,7 @@ ERP module `file_archive/`: one engine, one adapter for each kind (`links`, `mai
   and compared by SHA-256 and size, and only then the adapter removes the original and leaves the entry. Any failure leaves the original and raises one alert.
 - **Ask:** `archive.ask(kind, id)`: `{ok, state}`: `asked`, `coming`, `here`. Brought back at the next quiet time (`archive_quiet_from`, `archive_quiet_to`: 22:00 to 06:00), always within 24 hours, checked by SHA-256, and here
   for `archive_back_days` (30; 1 to 365). `archive.state(kind, ids)` for the note beside a file. Who may ask: who may open the file.
-- **Told:** `archive.news()` gives the fixed place what this person has not read yet (`arrived`, `late`, `failed`), `archive.seen(id)` ends one. `archive.entries(start)` is the administrators' list. The calls are `file_archive.api.*`.
+- **Told:** `archive.news()` gives the fixed place what this person has not read yet (`arrived`, `late`, `failed`; `open` is the path on our own host where the file opens, or empty), `archive.seen(id)` ends one. `archive.entries(start)` is the administrators' list. The calls are `file_archive.api.*`.
 - **Trials, 26 December 2026:** `mail` and `drive` found no safe way, so both stay off and cannot be switched on. A stored mail can only be replaced by another one, which breaks its signatures; on oCIS 9.0.0-rc.3 a file whose
   bytes are away answers an error to opening, links, old versions and the download of its folder.
 - **End:** when the kind's own rule deletes the file, both copies go too.

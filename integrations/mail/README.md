@@ -46,6 +46,14 @@ scanner's mail filter; an infected message is refused, and while the scanner is 
 `virus_scan`: `host`, `port`, `when_down` `tempfail` or `accept`, or `enabled` false). Guide
 [Virus scanning](../../docs/guides/virus-scanning.md); register MAIL-9.
 
+## Mails with file links for the ERP (P397)
+
+`integrations/mail/file_mail.py` adds a second system Sieve script, included at the end of the retention journal. A mail
+from outside with a link to a file-sharing service is copied to one mailbox that only the ERP reads, with a slip saying
+what the server itself found out about it. `apply` and `rollback` restart the mail server. Mail retention must be in place
+first. The webmail's part is `overlay/components/cloud-file-request.tsx`. Set-up and rules:
+[file requests](../../docs/guides/file-requests.md).
+
 ## Mail retention (P69)
 
 Company mail is kept and users cannot delete it for good. This uses Stalwart Community only; the

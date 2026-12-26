@@ -49,6 +49,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from stalwart_bootstrap import Client, NativeError  # noqa: E402
 
 SCRIPT = "p69-retention-journal"
+FILE_MAIL_SCRIPT = "p397-file-mail"  # file_mail.py; runs after the archive has its copy
 DELETION_PERMISSIONS = ("imapDelete", "imapExpunge", "jmapEmailDestroy", "jmapMailboxDestroy", "pop3Dele")
 UNRESTRICTED_DATA_STAGE = {"else": "false", "match": {}}
 JOURNAL_DATA_STAGE = {"else": f"'{SCRIPT}'", "match": {}}
@@ -67,9 +68,18 @@ SHARING = MAIL + ("urn:ietf:params:jmap:principals",)
 PAGE = 100
 
 
-def journal_script(address):
+def journal_script(address, file_mail=False):
+    """`file_mail`: with the second script of `file_mail.py` (P397) after it."""
+    if file_mail:
+        return ('require ["envelope", "copy", "include"];\n'
+                f'if not envelope :is "to" "{address}" {{ redirect :copy "{address}"; }}\n'
+                f'include :global :optional "{FILE_MAIL_SCRIPT}";\n')
     return ('require ["envelope", "copy"];\n'
             f'if not envelope :is "to" "{address}" {{ redirect :copy "{address}"; }}\n')
+
+
+def is_journal(contents, address):
+    return contents.strip() in {journal_script(address, both).strip() for both in (False, True)}
 
 
 def check_profile(profile):
@@ -173,7 +183,7 @@ def apply(profile, receipt_path, restart_server=True):
         raise ValueError("Expected exactly one log tracer")
     contents = journal_script(address)
     scripts = [row for row in client.call("x:SieveSystemScript/get", {})["list"] if row["name"] == SCRIPT]
-    if scripts and (len(scripts) != 1 or scripts[0]["contents"].strip() != contents.strip()):
+    if scripts and (len(scripts) != 1 or not is_journal(scripts[0]["contents"], address)):
         raise ValueError("An existing journal script differs")
     archive = archive_account(client, address)
     if profile.get("reader_account"):
@@ -281,7 +291,7 @@ def check(profile, client=None):
     scripts = [row for row in client.call("x:SieveSystemScript/get", {})["list"] if row["name"] == SCRIPT]
     # Stalwart stores the script without its trailing newline.
     if (len(scripts) != 1 or not scripts[0]["isActive"]
-            or scripts[0]["contents"].strip() != journal_script(address).strip()):
+            or not is_journal(scripts[0]["contents"], address)):
         problems.append("the journal script is missing, inactive or different")
     archive = archive_account(client, address)
     if archive is None:

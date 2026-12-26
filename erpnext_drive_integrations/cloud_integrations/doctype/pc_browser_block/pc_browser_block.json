@@ -9,11 +9,12 @@
   "sort_order": "DESC",
   "title_field": "user",
   "search_fields": "user",
-  "description": "A person who signs in on a computer only in ERP Desktop or on a thin client, while the setting for it is on. Phones are not affected. The person needs a computer with ERP Desktop first. Delete the row to let the person use any browser again.",
+  "description": "A person who signs in only in ERP Desktop, on a thin client or with our phone app, while the setting for it is on. The person needs a computer with ERP Desktop first. Delete the row to let the person use any browser again; write why first.",
   "field_order": [
     "user",
     "pass_until",
-    "pass_reason"
+    "pass_reason",
+    "off_reason"
   ],
   "fields": [
     {
@@ -38,7 +39,13 @@
       "fieldname": "pass_reason",
       "fieldtype": "Small Text",
       "label": "Why",
-      "description": "Needed with a time above."
+      "description": "Needed with a time above. The owner is told."
+    },
+    {
+      "fieldname": "off_reason",
+      "fieldtype": "Small Text",
+      "label": "Why off the list",
+      "description": "Needed before this row is deleted. The owner is told."
     }
   ],
   "permissions": [

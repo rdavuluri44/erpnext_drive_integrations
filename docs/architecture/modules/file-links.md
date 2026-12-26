@@ -1,6 +1,6 @@
 # Links instead of copies (`file-links`)
 
-Guide: [files and links](../../guides/files-and-links.md). SOPs: [file links](../../sop/file-links.md),
+Guides: [files and links](../../guides/files-and-links.md), [file requests](../../guides/file-requests.md) (P397). SOPs: [file links](../../sop/file-links.md),
 [attachments and mail links](../../sop/erp-attachments-and-mail-links.md),
 [a legal copy by mail](../../sop/legal-copy-by-email.md).
 
@@ -43,7 +43,7 @@ may read the record.
 
 ## Tests
 
-`tests/test_file_links.py`, `tests/test_chat_files.py`, `tests/test_mail_erp_links.py`.
+`tests/test_file_links.py`, `tests/test_chat_files.py`, `tests/test_mail_erp_links.py`, `tests/test_file_requests.py`.
 
 ## What breaks if you change it
 

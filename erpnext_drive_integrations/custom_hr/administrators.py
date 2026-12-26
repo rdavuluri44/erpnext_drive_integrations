@@ -156,7 +156,7 @@ def add(user):
         others = active(state, but=actor)
     ownership.record(f'{person} made an administrator')
     ownership.tell([person], 'notice_you_are_admin')
-    ownership.tell([u for u in others if u != person], 'notice_admin_added')
+    ownership.tell([u for u in others if u != person], 'notice_admin_added', name=ownership.full_name(person))
     return {'code': 'done', 'user': person}
 
 
@@ -171,7 +171,7 @@ def remove(user):
         state['admins'] = [u for u in state['admins'] if u != person]
         others = active(state, but=actor)
     ownership.record(f'{person} is no longer an administrator' + (', the owner is now' if handed else ''))
-    ownership.tell([person, *others], 'notice_admin_removed')
+    ownership.tell([person, *others], 'notice_admin_removed', name=ownership.full_name(person))
     if handed:
         ownership.tell([actor], 'owner_is_admin')
     return {'code': 'done', 'user': person, 'owner_is_administrator': handed}
@@ -191,7 +191,8 @@ def leave():
         others = active(state)
         owners = [state['owner']['user']] if state['owner'] else ownership.users()
     ownership.record(f'{user} stepped down as an administrator' + (', the owner is now' if handed else ''))
-    ownership.tell([u for u in [*others, *owners] if not rules.one_account(u, user) and not (handed and u in owners)], 'notice_admin_left')
+    ownership.tell([u for u in [*others, *owners] if not rules.one_account(u, user) and not (handed and u in owners)],
+                   'notice_admin_removed', name=ownership.full_name(user))
     if handed:
         ownership.tell(owners, 'owner_is_admin')
     return {'code': 'done', 'owner_is_administrator': handed}
@@ -243,7 +244,7 @@ def pause(user, reason):
         if rules.among(person, state['paused']):
             refuse('already_paused', frappe.ValidationError)
         state['paused'][person] = {'by': actor, 'at': ownership.now().isoformat(), 'reason': reason}
-    told = ownership.tell(ownership.users(), 'notice_admin_paused')
+    told = ownership.tell(ownership.users(), 'notice_admin_paused', name=ownership.full_name(person), by=ownership.full_name(actor))
     steps = {'face_phones': admin_tools._step(lambda: admin_tools._revoke_phones(person, reason)),
              'phone_key': admin_tools._step(lambda: admin_tools._suspend_key(person, reason)),
              'sessions': admin_tools._step(lambda: admin_tools._end_sessions(person, reason)),
@@ -284,7 +285,8 @@ def lift(user):
             presence.refuse(f'The sign-in service could not be used: {error}', 'signin_service_error',
                             frappe.ValidationError)
     ownership.record(f'the pause of {person} was lifted')
-    ownership.tell([u for u in (person, by) if not rules.one_account(u, actor)], 'notice_admin_lifted')
+    ownership.tell([u for u in (person, by) if not rules.one_account(u, actor)], 'notice_admin_lifted',
+                   name=ownership.full_name(person))
     return {'code': 'done', 'user': person}
 
 

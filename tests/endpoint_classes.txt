@@ -102,9 +102,16 @@ file_links.erp_files.attachments
 file_links.erp_files.read
 file_links.erp_files.upload_file
 file_links.erp_mail.make
+file_links.file_requests.ask
+file_links.file_requests.received
+file_links.file_requests.state
 file_links.public.download
 file_links.public.look
 file_links.public.send_code
+file_links.request_public.confirm
+file_links.request_public.finish
+file_links.request_public.open_link
+file_links.request_public.part
 notifications.entry_points.asset_transfer
 notifications.entry_points.bank_bulk_entry_and_reconcile
 notifications.entry_points.bank_bulk_internal_transfer
