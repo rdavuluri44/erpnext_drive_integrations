@@ -5439,13 +5439,14 @@ approved yet: the page shows).
   `sealed_for_next`, `boot_sealed`), `tcseal.py` (`initrd_digest`); tests `tests/test_thinclient_menu.py`,
   `tests/test_thinclient_install.py`, `tests/test_thinclient_seal.py`.
 
-## 30. Updates approved on an administrator's phone (owner, 25 December 2026: "7= go, for TC too"; built, switched off)
+## 30. Updates approved on an administrator's phone (owner, 25 December 2026: "7= go, for TC too"; built, switched off; switched on through the signed settings, one way)
 
 An administrator approves each thin-client update on their phone with the fingerprint, once for all PCs; any one
 administrator is enough, and no key of ours outside a phone signs updates any more. The thin client reads the same
 update list v2 as the Windows client (`integrations/desktop-client/CONTRACT.md` section 11, fixed on 25 December 2026).
-This build carries the checker, switched off. Turning it on, and dropping today's key, are separate steps for the owner
-(see "Moving over" below).
+This build carries the checker, switched off. It is switched on through the signed settings, one way (owner,
+25 December 2026, option B; see "The switch" below); dropping today's key is a separate step for the owner (see
+"Moving over" below).
 
 ### What the thin client trusts today (looked up on 25 December 2026, branch `tc/next-1224`)
 
@@ -5481,12 +5482,36 @@ This build carries the checker, switched off. Turning it on, and dropping today'
   approved a list with it. A phone approved for the Windows client does not count for the thin client.
 - **What the thin client cannot carry out is refused:** `paused`, `paused_below` and `too_old_after` (it has no pause
   and no last day). A list with any of them is refused (`list_invalid`), because the administrator approved it.
-- **The switch:** `/etc/thinclient/update-approval.json` in the image, `{"mode", "channel", "trusted_phones"}`. Without
-  the file the mode is `off` and nothing is fetched. `key-and-phone`: after today's gpgv check held,
-  `thinclient-stick update` also fetches `<update_url>/latest.list` and needs a phone's approval of this very
-  `latest.json`; both must hold. A mode without the key is refused on purpose. A file that is there but damaged
-  refuses updates (`config_damaged`, `config_phones`): it comes from the build, never from the PC. No image carries
-  the file yet.
+- **The switch:** off unless one of two files is there, both `{"mode", "channel", "trusted_phones"}`. Without either
+  the mode is `off` and nothing is fetched. `key-and-phone`: after today's gpgv check held, `thinclient-stick update`
+  also fetches `<update_url>/latest.list` and needs a phone's approval of this very `latest.json`; both must hold. A
+  mode without the key is refused on purpose. A file that is there but damaged refuses updates (`config_damaged`,
+  `config_phones`).
+  - `/etc/thinclient/update-approval.json` in the image. When an image carries it, it wins and the settings' key is
+    left out (journal line). No image carries it.
+  - **From the signed settings, one way** (owner, 25 December 2026, option B). The image comes with the switch off.
+    After the ERP release the administrator puts the thin client's first list of phones and the switch into the
+    company's settings profile, and signs the settings as usual:
+    `"update": {"phone_approval": {"mode": "key-and-phone", "trusted_phones": <list>}}`, where `<list>` is the
+    `trusted_phones` the ERP's `desktop_updates` first list of phones answers for product `thinclient`, exactly as it
+    gives it (`v` 1, `product` `thinclient`, `channel` `stable` or `trial`, `serial`, 1 to 20 `phones`; no `prev`).
+    `{"mode": "off"}` and leaving the key out are off. Any other value refuses the whole settings file, as other bad
+    settings do (`tcsettings.phone_approval_errors`). While off the key is left out of the signed file, so older
+    images still take it.
+  - The first applied settings file that switches it on writes `update-approval.json` on TC_DATA
+    (`/run/thinclient-data/update-approval.json`, beside the kept links; also at the start from the last good copy),
+    so it holds after a restart. **From then on it is one way:** a settings file that leaves the key out, switches it
+    off or carries another first list changes nothing; that key is left out with one journal line ("update.phone_approval
+    left out of settings serial N: phone approval of updates is on for good on this PC ...") and the rest of the file is
+    applied. Later lists of phones come only through the phone-approved chain (CONTRACT.md section 11).
+  - **Why one way:** the settings are signed with the company's settings key, not the update key. Without the latch,
+    whoever held that key could switch the phone check off again, or put their own phone in as the first list.
+  - **What it does not cover:** whoever can write TC_DATA can delete the kept switch (as they can drop kept links); the
+    next settings file that carries the key switches it on again. A damaged kept switch refuses updates
+    (`config_damaged`) until settings that switch it on write it again. A PC without TC_DATA keeps the switch in memory
+    only, as its settings. The contract's "new beginning" (all phones lost: a first list with a higher serial) cannot
+    reach a thin client through its settings once it is on: that PC needs its kept switch removed or a fresh stick.
+    How to handle it is for the owner.
 - **What the PC keeps:** the links of the chain it took and the highest serial, in
   `/run/thinclient-data/update-phones.json` (TC_DATA). They are checked again from the image's first list at every
   read: whoever can write the stick can drop links (go back to older phones), never add one.
@@ -5502,8 +5527,10 @@ This build carries the checker, switched off. Turning it on, and dropping today'
 ### Moving over from today's key (proposal, for the owner; nothing decided)
 
 1. **The bridge update,** signed with today's key: images in the field (v1.13, v1.14) check gpgv only, so the first
-   update that carries the phone check can reach them only with the key's signature. It carries the checker, the
-   thin client's first list of phones (the owner's phone) and the switch at `key-and-phone`.
+   update that carries the phone check can reach them only with the key's signature. It carries the checker, switched
+   off. After the ERP release the thin client's first list of phones (the owner's phone) and the switch at
+   `key-and-phone` come in the signed settings, one way (owner, 25 December 2026, option B; see "The switch"). Before,
+   this step had the bridge image carry the list and the switch.
 2. **Both, for a while:** every later update is signed with the key and approved on a phone. A PC still on an older
    image takes it by the key alone, so no PC is stranded while some are behind. The support report shows which
    version each PC runs.
@@ -5544,18 +5571,30 @@ checked here: the app's side of P364 is not on this branch.) What still protects
 ### Code
 
 - `rootfs/usr/local/lib/thinclient/tcphoneupdate.py`: the reader (`read_list`, `check_tc_update`), the switch
-  (`approval_settings`, `stick_gate`), what the PC keeps (`kept`, `keep`).
+  (`approval_settings`: the image's file, else the kept one; `stick_gate`), the settings' value (`settings_switch`) and
+  the one-way switch on TC_DATA (`settings_latch`, `APPROVAL_LATCH`), what the PC keeps (`kept`, `keep`).
+- `rootfs/usr/local/lib/thinclient/tcsettings.py`: `DEFAULTS['update']['phone_approval']` (`None`, off),
+  `LIMITS['update.phone_approval.phones']` (1 to 20), `phone_approval_errors`; left out of `update-notice.json`.
+- `rootfs/usr/local/sbin/thinclient-settings`: `phone_approval`, after every applied file and at the start from the
+  last good copy; its journal line once, not at every round.
 - `rootfs/usr/local/sbin/thinclient-stick`: `update` calls `stick_gate` after `verify_manifest`.
-- Tests: `tests/test_thinclient_phone_update.py`, with the contract's 78 examples (a copy of the Windows client's
+- Tests: `tests/test_thinclient_phone_update.py` (also the settings' switch: off by default, on, after a restart, a
+  switch-off and another first list left out, bad values refused, the image's file wins, a damaged kept switch), with
+  the contract's 78 examples (a copy of the Windows client's
   `update/internal/wcu/testdata/list-v2.json` at commit 82adc9185, `tests/fixtures/tc_phone_update/list-v2.json`):
   all 78 read as for the Go reader, same code and same phones kept. A new copy of that file replaces ours.
 
 ### Setup checklist (when the owner turns it on)
 
-1. The owner's phone's public key (its SubjectPublicKeyInfo, base64) goes into the build profile as the thin client's
-   first list of phones; the build writes `/etc/thinclient/update-approval.json` (not built yet).
-2. The ERP's `desktop_updates` serves the `thinclient` product and publishes `latest.list` at the update address.
-3. Each release: the build prints the code of `latest.json`; the administrator compares it with the phone before
+1. The ERP's `desktop_updates` serves the `thinclient` product and publishes `latest.list` at the update address.
+2. The owner makes the thin client's first list of phones on the ERP (`desktop_updates` first list of phones, product
+   `thinclient`, on their own signed-in computer) and compares the phone's code it answers with the code on their
+   phone.
+3. The answer's `trusted_phones` goes, unchanged, into the company's settings profile as
+   `"update": {"phone_approval": {"mode": "key-and-phone", "trusted_phones": ...}}`; the settings are signed and
+   published as usual. **This cannot be undone through the settings:** check the list first. Each thin client's journal
+   then says "phone approval of updates switched on for good".
+4. Each release: the build prints the code of `latest.json`; the administrator compares it with the phone before
    approving.
 
 ## 31. The thin client proves itself for a session's ticket (P394; owner, 25 December 2026)

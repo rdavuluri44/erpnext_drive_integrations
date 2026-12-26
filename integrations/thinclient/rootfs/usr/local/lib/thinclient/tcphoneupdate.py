@@ -22,9 +22,18 @@ The published file (LIST_FILE, beside latest.json at the update address): "wc-up
 latest.json itself (PACKAGE_NAME, its size and SHA-256) and its version is latest.json's short number (v1.N without
 the v), so the stick keeps its list of files, its piece index and its delta updates as they are.
 
-The check is behind a switch (APPROVAL_CONF: mode "off" unless the image carries the file) and is never the only one:
-in mode "key-and-phone" it runs after today's gpgv check, and both must hold. A mode without the key is refused here
-on purpose, until the owner decides the move (docs/guides/thin-clients.md, section 30).
+The check is behind a switch and is never the only one: in mode "key-and-phone" it runs after today's gpgv check, and
+both must hold. A mode without the key is refused here on purpose, until the owner decides the move
+(docs/guides/thin-clients.md, section 30). The switch is off unless one of two files is there:
+
+  - APPROVAL_CONF, in the image (a build may carry it; none does). When it is there it wins.
+  - APPROVAL_LATCH, on the PC's TC_DATA partition (owner's choice B, 25 December 2026): the image comes with the
+    switch off; after the ERP release the first list of phones and the switch come in the signed settings
+    (update.phone_approval, settings_switch). The first settings that validly switch it on write this file
+    (settings_latch), and from then on it is one way: settings that leave the key out, switch it off or carry another
+    first list change nothing (a journal line says so). Later lists of phones come only through the phone-signed
+    chain. Whoever can write TC_DATA can delete the file (as they can drop kept links), never add a phone to it
+    without the settings key.
 
 Standard library only (the image has python3, no crypto package): ECDSA P-256 verification is written out below, for
 verifying only (public keys, nothing secret). Written with AI assistance (Claude).
@@ -85,10 +94,19 @@ PACKAGE_MAX = 65536                      # latest.json is a few KB
 LIST_FILE = 'latest.list'                # published beside latest.json, at the settings' update_url
 SHORT = re.compile(r'^v(\d+\.\d+)( test)?$')   # latest.json's "short" (tcshort.py): v1.N, or v1.N test
 
-# The switch. Off unless the image carries this file; a build turns it on, nothing on the PC does.
+# The switch. Off unless the image carries APPROVAL_CONF, or the signed settings switched it on once (APPROVAL_LATCH,
+# on TC_DATA beside the kept links, so it survives a restart). Same form in both: {"mode", "channel", "trusted_phones"}.
 APPROVAL_CONF = os.environ.get('THINCLIENT_UPDATE_APPROVAL', '/etc/thinclient/update-approval.json')
+APPROVAL_LATCH = os.environ.get('THINCLIENT_UPDATE_APPROVAL_LATCH', os.path.join(
+    os.environ.get('THINCLIENT_DATA', '/run/thinclient-data'), 'update-approval.json'))
 PHONES_KEPT = os.environ.get('THINCLIENT_UPDATE_PHONES_KEPT', '/run/thinclient-data/update-phones.json')
 MODES = ('off', 'key-and-phone')         # a mode without the key waits for the owner
+# update.phone_approval in the signed settings: {"mode": "off"}, or {"mode": "key-and-phone", "trusted_phones": <the
+# ERP's desktop_updates.service.first_phones(product)["trusted_phones"], exactly>}. That list has these fields and no
+# others (a first list has no prev), and a channel of the contract's.
+SETTINGS_FIELDS = ('mode', 'trusted_phones')
+FIRST_FIELDS = ('v', 'product', 'channel', 'serial', 'phones')
+CHANNELS = ('stable', 'trial')
 
 CODES = (
     'list_missing', 'list_too_large', 'list_damaged', 'list_invalid', 'list_product', 'list_channel', 'list_serial',
@@ -634,11 +652,19 @@ def check_tc_update(data, manifest, known, now, last_serial=0, rules=None):
 
 
 # ---- The switch and what the PC keeps ---------------------------------------------------------------------------------
-def approval_settings(path=None):
-    """The image's switch: {'mode': 'off'} when the file is not there. A file that is there must be whole: mode, channel
-    and the thin client's first list of phones. Refused: config_damaged, config_phones."""
+def approval_settings(path=None, latch_path=None):
+    """The switch: the image's file when it is there, else the one the signed settings left on TC_DATA; {'mode': 'off'}
+    when neither is there. A file that is there must be whole: mode, channel and the thin client's first list of phones.
+    Refused: config_damaged, config_phones."""
+    image = path or APPROVAL_CONF
+    if os.path.lexists(image):
+        return _switch_file(image)
+    return _switch_file(latch_path or APPROVAL_LATCH)
+
+
+def _switch_file(path):
     try:
-        with open(path or APPROVAL_CONF, 'rb') as handle:
+        with open(path, 'rb') as handle:
             raw = handle.read(1 << 16)
     except FileNotFoundError:
         return {'mode': 'off'}
@@ -657,6 +683,86 @@ def approval_settings(path=None):
         raise Refused('config_damaged')
     rules = tc_rules(channel)
     return {'mode': conf['mode'], 'rules': rules, 'phones': first_phones(conf.get('trusted_phones'), rules)}
+
+
+def settings_switch(value):
+    """update.phone_approval of the signed settings, checked (tcsettings.check calls it, so a bad value refuses the
+    whole file): (mode, the first list of phones or None). None (the key left out) and {"mode": "off"} are off.
+    Refused: config_damaged (the object, its mode, a list with "off"), config_phones (the list)."""
+    if value is None:
+        return 'off', None
+    if not isinstance(value, dict) or set(value) - set(SETTINGS_FIELDS) or value.get('mode') not in MODES:
+        raise Refused('config_damaged')
+    if value['mode'] == 'off':
+        if 'trusted_phones' in value:
+            raise Refused('config_damaged')   # one meaning only: "off" carries no list
+        return 'off', None
+    raw = value.get('trusted_phones')
+    if not isinstance(raw, dict) or set(raw) != set(FIRST_FIELDS) or raw.get('channel') not in CHANNELS:
+        raise Refused('config_phones')
+    return 'key-and-phone', first_phones(raw, tc_rules(raw['channel']))
+
+
+def _latch_text(phones, serial):
+    return json.dumps({'mode': 'key-and-phone', 'channel': phones['channel'],
+                       'trusted_phones': json.loads(written(phones, 'phones').decode('utf-8')),
+                       'settings_serial': serial}, indent=2, sort_keys=True) + '\n'
+
+
+def _write_latch(path, text):
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path + '.new', 'w', encoding='utf-8') as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(path + '.new', path)
+        return True
+    except OSError:
+        return False
+
+
+def settings_latch(value, serial=0, latch_path=None, conf_path=None):
+    """thinclient-settings' call with update.phone_approval of settings that passed every check (serial: theirs).
+    One way: the first value that switches it on is kept on TC_DATA (APPROVAL_LATCH) and is never switched off or
+    replaced by later settings. Returns (what, the journal's line or ''), what being one of:
+      off      nothing on, nothing asked
+      image    the image carries its own switch, which wins; the settings' key is left out
+      on       switched on now (or again, over a damaged kept file)
+      same     on already, with this very list
+      kept     on already; the settings leave the key out, switch it off or carry another first list: left out
+      damaged  the kept file is damaged and the settings do not switch it on: updates wait (config_damaged)
+      failed   the file could not be written: updates go on as before (the key alone)"""
+    path = latch_path or APPROVAL_LATCH
+    if os.path.lexists(conf_path or APPROVAL_CONF):
+        return 'image', ('' if value is None else
+                         'update.phone_approval left out: this image carries its own switch for phone approval')
+    try:
+        mode, phones = settings_switch(value)
+        why = ('they leave it out' if value is None else 'they switch it off' if mode == 'off' else
+               'they carry another first list of phones')
+    except Refused as exc:   # tcsettings.check refuses such a file before it gets here; never switches anything
+        mode, phones, why = 'off', None, f'their value is refused ({exc.code})'
+    try:
+        kept_conf = _switch_file(path)
+    except Refused:
+        kept_conf = None
+    if kept_conf is not None and kept_conf['mode'] == 'key-and-phone':
+        if mode == 'key-and-phone' and written(phones, 'phones') == written(kept_conf['phones'], 'phones'):
+            return 'same', ''
+        return 'kept', (f'update.phone_approval left out of settings serial {serial}: phone approval of updates is on '
+                        f'for good on this PC ({why}); later phones come only through the phone-approved chain')
+    if mode != 'key-and-phone':
+        if kept_conf is None:
+            return 'damaged', ('phone approval of updates: the kept switch is damaged; updates wait until settings '
+                               'switch it on again (config_damaged)')
+        return 'off', ''
+    if not _write_latch(path, _latch_text(phones, serial)):
+        return 'failed', ('phone approval of updates: could not keep the switch from settings serial '
+                          f'{serial}; updates go on with the key alone')
+    again = ' again, over a damaged kept switch' if kept_conf is None else ''
+    return 'on', (f'phone approval of updates switched on for good{again} by settings serial {serial} (first list of '
+                  f'phones serial {phones["serial"]}, {len(phones["phones"])} phone(s), channel {phones["channel"]})')
 
 
 def kept(first, rules, path=None):
@@ -688,11 +794,11 @@ def keep(chain, serial, path=None):
         return False
 
 
-def stick_gate(base, manifest, fetch_bytes, now=None, conf_path=None, kept_path=None):
+def stick_gate(base, manifest, fetch_bytes, now=None, conf_path=None, kept_path=None, latch_path=None):
     """thinclient-stick's call, after today's gpgv check held: None when the update may go on (the switch is off, or the
     phone's approval holds), else the code it was refused with. fetch_bytes(url) gives a file's bytes."""
     try:
-        conf = approval_settings(conf_path)
+        conf = approval_settings(conf_path, latch_path)
     except Refused as exc:
         return exc.code
     if conf['mode'] == 'off':

@@ -23,6 +23,8 @@ import subprocess
 import tempfile
 from urllib.parse import urlsplit
 
+import tcphoneupdate   # update.phone_approval is checked by its reader (same folder, in the image and the build)
+
 # What each locale sets (owner, 22 December 2026, default india). A short list on purpose: each one is checked here.
 #   india: the browsers in English (India), en-IN (Chromium shows its own screens in British English, en-GB), and the
 #          time zone Asia/Kolkata;
@@ -193,6 +195,13 @@ DEFAULTS = {
         # archive/tc-next-to-windows-20261223). Still accepted, within its old range, so signed settings that name it
         # are not refused; nothing reads it.
         'windows_job_idle_minutes': 0,
+        # Updates approved on an administrator's phone (owner's choice B, 25 December 2026; guide, section 30). The
+        # image comes with them off; after the ERP release the first list of phones and the switch come here:
+        # {"mode": "key-and-phone", "trusted_phones": <the ERP's desktop_updates first_phones("thinclient")
+        # ["trusted_phones"], exactly>}, or {"mode": "off"}. None (left out) = off, as before. One way: the first file
+        # that switches it on is kept on TC_DATA (tcphoneupdate.settings_latch); later files cannot switch it off or
+        # replace that list. Not written into update-notice.json (files).
+        'phone_approval': None,
     },
     # The PC's clock (owner, 21 December 2026: "detect and correct time to local in next update"; approach agreed
     # 22 December 2026): at every start the usual internet time is waited for this long; when it has not arrived, the
@@ -348,6 +357,7 @@ LIMITS = {
     'personal.extension_sources': (0, 10), 'personal.offer_wait_seconds': (0, 60),
     'power.screen_off_minutes': (0, 120), 'power.poweroff_minutes': (0, 1440),
     'update.remind_hours': (1, 24), 'update.windows_job_idle_minutes': (0, 240),
+    'update.phone_approval.phones': (1, 20),   # tcphoneupdate.PHONES_MAX: the first list of phones
     'clock.server_wait_seconds': (5, 600),
     'media.hosts': (0, 10),
     'lock.idle_minutes': (1, 120), 'lock.unlock_seconds': (30, 600),
@@ -676,6 +686,7 @@ def check(raw, ignored=None):
         _int(errors, 'power.' + key, s['power'][key])
     _int(errors, 'update.remind_hours', s['update']['remind_hours'])     # P258
     _int(errors, 'update.windows_job_idle_minutes', s['update']['windows_job_idle_minutes'])     # Windows jobs
+    errors.extend(phone_approval_errors(s['update']['phone_approval']))     # phone-approved updates (choice B)
     _int(errors, 'clock.server_wait_seconds', s['clock']['server_wait_seconds'])     # the clock
     _int(errors, 'lock.idle_minutes', s['lock']['idle_minutes'])     # the session lock
     _int(errors, 'lock.unlock_seconds', s['lock']['unlock_seconds'])
@@ -697,6 +708,24 @@ def check(raw, ignored=None):
     s['web']['sites'] = [dict(site, hosts=[h.lower() for h in site.get('hosts') or [urlsplit(site['url']).hostname]],
                               icon=site.get('icon', '')) for site in s['web']['sites']]
     return s
+
+
+def phone_approval_errors(value):
+    """update.phone_approval: off (None or {"mode": "off"}) or on with the thin client's first list of phones, its
+    shape and keys checked by the reader itself (tcphoneupdate.settings_switch)."""
+    phones = value.get('trusted_phones') if isinstance(value, dict) else None
+    if isinstance(phones, dict) and isinstance(phones.get('phones'), list):
+        low, high = LIMITS['update.phone_approval.phones']
+        if not low <= len(phones['phones']) <= high:
+            return [f'update.phone_approval.trusted_phones.phones: {low} to {high} phones']
+    try:
+        tcphoneupdate.settings_switch(value)
+    except tcphoneupdate.Refused as exc:
+        if exc.code == 'config_phones':
+            return ['update.phone_approval.trusted_phones: the thin client\'s first list of phones, exactly as the ERP '
+                    'gives it (product thinclient, channel stable or trial, no prev, 1 to 20 phone keys)']
+        return ['update.phone_approval: {"mode": "off"}, or {"mode": "key-and-phone", "trusted_phones": {...}}']
+    return []
 
 
 def our_domains(s):
@@ -1377,7 +1406,9 @@ def files(s, build=None):
         # P251: the monitor's and the PC's idle times. thinclient-power reads the file at every round: nothing restarts.
         POWER_FILE.lstrip('/'): (json.dumps(s['power'], indent=2) + '\n', 'power'),
         # P258: the update notice's reminder. thinclient-profile-ctl reads it at every "Later": nothing restarts.
-        UPDATE_NOTICE_FILE.lstrip('/'): (json.dumps(s['update'], indent=2) + '\n', 'update'),
+        # Without phone_approval, which is no notice setting (thinclient-settings keeps it on TC_DATA, one way).
+        UPDATE_NOTICE_FILE.lstrip('/'): (json.dumps({k: v for k, v in s['update'].items() if k != 'phone_approval'},
+                                                    indent=2) + '\n', 'update'),
         # The clock: thinclient-clock net reads it once per start: nothing restarts.
         CLOCK_FILE.lstrip('/'): (json.dumps(s['clock'], indent=2) + '\n', 'clock'),
         # The session lock: thinclient-lock reads it at every round (nothing restarts). The session's end after
