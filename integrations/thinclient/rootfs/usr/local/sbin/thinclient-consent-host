@@ -41,7 +41,7 @@ page only (its origin, as for the token); a page of any other origin never reach
   PC offers the build VM, which keeps it on for the admin) and "failed" (anything else: a service or the host did not
   answer, another desk's state is not known yet, or no answer within 15 s: the Desk gives up at 20 s, so a later yes
   arms nothing).
-- "tc-info" also gives "can": ["lock", "switch-off", "keys-1225"], what this image's PC side can do (keys-1225: the
+- "tc-info" also gives "can": ["lock", "switch-off", "keys-1225", "support"], what this image's PC side can do (keys-1225: the
   new keys of 25 December 2026 are in this image). An older image sends no "can".
 The texts are the Desk's; the PC shows none.
 
@@ -97,7 +97,9 @@ SUPPORT_FROM_DESK = ('support-open', 'cover', 'support-close')
 VIEW = __import__('re').compile(r'^[A-Za-z0-9][A-Za-z0-9_.:-]{0,139}\Z')
 MAX_BOXES = 32
 MAX_COORD = 100000
-CAN = ('lock', 'switch-off', 'keys-1225')     # P198: what this image's PC side can do, for the Desk's menu
+# P198: what this image's PC side can do, for the Desk's menu; "support" (Get help, CONTRACT section 17, 26 December
+# 2026): this image carries the question, the strip and the road to the gate, so the Desk shows "Get help"
+CAN = ('lock', 'switch-off', 'keys-1225', 'support')
 SWITCH_OFF_ERRORS = ('not-signed-in', 'other-desk-signed-in', 'busy', 'kept-on', 'failed')   # = tcpower's
 SWITCH_OFF_ANSWER_SECONDS = 15    # = tcpower's: a later yes is no yes (the Desk gives up at 20 s)
 

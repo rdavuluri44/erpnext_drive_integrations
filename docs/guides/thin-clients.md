@@ -5746,6 +5746,8 @@ section covers the thin client's own browser extension (the consent extension) a
 
 ### Workflow
 
+- **The Desk's page** shows "Get help" only on an image whose `tc-info` lists `support` in `can` (agreed for section 17,
+  26 December 2026); an older image sends no `support`, and the Desk then offers nothing.
 - **The Desk's page** (the person's Desk, once a helper has taken the request) posts `support-open` with the request's id,
   and while the view runs `cover` messages with what the picture must hide, then `support-close`. It never draws the
   question or the strip.
@@ -5798,7 +5800,8 @@ section covers the thin client's own browser extension (the consent extension) a
 - `.../consent-extension/background.js`: `SCREEN` (`request`, `withdrawn`, `active`, `strip`, `ended`: to every page),
   `DESK_ONLY` (`cover-ok`, `support-state`, `support-ended`: `toDeskPage`), `SUPPORT_FROM_DESK` with `supportShape` (the
   Desk's address and frame 0 only), and `answer` / `end` rebuilt with their own fields.
-- `integrations/thinclient/rootfs/usr/local/sbin/thinclient-consent-host`: `support_shape` and `gate_line` (what goes to
+- `integrations/thinclient/rootfs/usr/local/sbin/thinclient-consent-host`: `CAN` has `support` (in `tc-info`'s `can`);
+  `support_shape` and `gate_line` (what goes to
   `/run/thinclient/consent.sock`); the gate's lines come back unchanged and the extension decides which page gets them.
 - **The messages on `consent.sock`**: to the gate `answer {id, answer: accept|decline}`, `end`, `support-open {view}`,
   `cover {seq, all, boxes}`, `support-close`; from the gate `request {id, who, device, timeout}` (`who` is the ERP's

@@ -467,6 +467,10 @@ class NativeHelper(unittest.TestCase):
                          {'type': 'answer', 'id': 'r1', 'answer': 'accept'})
         self.assertEqual(self.line({'type': 'end', 'x': 1}), {'type': 'end'})
 
+    def test_tc_info_announces_support(self):
+        # the Desk shows "Get help" only on an image that lists "support" (CONTRACT section 17, 26 December 2026)
+        self.assertIn('support', self.host.CAN)
+
     def test_the_main_loop_uses_it(self):
         source = (RFS / 'usr/local/sbin/thinclient-consent-host').read_text(encoding='utf-8')
         self.assertIn('line = gate_line(msg)', source)
