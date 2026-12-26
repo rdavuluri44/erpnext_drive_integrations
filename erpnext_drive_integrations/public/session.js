@@ -24,7 +24,7 @@
   // a way back. The thin client hands the Desk's own address to the running Desk, which shows the page in its place.
   if (location.hostname === 'erp.example.com' && window.self === window.top && location.pathname === '/received-file'
       && /^\?id=[A-Za-z0-9_-]{20,140}$/.test(location.search) && document.cookie.split(';').some(v => v.trim() === 'cloud_thinclient=1')) {
-    location.replace('/?' + new URLSearchParams({ open: location.pathname + location.search })); return;
+    location.replace('/#open:' + location.pathname + location.search); return;   // after a #: the id reaches no server log
   }
   const finish = 'https://erp.example.com/api/method/erpnext_drive_integrations.portal.sso.finish_logout';
   const portal = () => {

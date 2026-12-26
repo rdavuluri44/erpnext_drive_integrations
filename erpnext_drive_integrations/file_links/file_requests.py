@@ -258,6 +258,7 @@ def received(id=None):
     Refusals: not_available, not_signed_in, not_company, file_not_found, in_archive, file_changed."""
     if not feature_on():
         crash.refuse(asks.REFUSALS['not_available'], 'not_available', frappe.PermissionError)
+    frappe.form_dict.pop('id', None)    # Frappe writes a failed call's values into its log
     row, found = kept_files.open_file(id, crash.require_user())
     if not row:
         crash.refuse(asks.REFUSALS[found], found,
@@ -477,9 +478,9 @@ def _take(doc, path, name, found, how):
             kept_files.write(doc)
             _tell(doc, asks.virus_text(name))
         return
-    file = kept_files.keep(doc.name, path, name, found, how)
-    if file:
-        _tell(doc, asks.ready_text(name, kept_files.address(file)))
+    link = kept_files.keep(doc.name, path, name, found, how)
+    if link:
+        _tell(doc, asks.ready_text(name, kept_files.address(link)))
 
 
 def _tell(doc, text):

@@ -268,6 +268,9 @@ class Files:
     def may_open(self, item, user):
         return item in self.rows and user not in self.refuse
 
+    def link_for(self, item, user):
+        return ''
+
 
 def content(seed, size):
     return hashlib.sha256(str(seed).encode()).digest() * (size // 32 + 1)
@@ -1109,8 +1112,9 @@ class Calls(Case):
                 call()
 
     def test_where_a_file_is_opened(self):
-        link = 'Ab-_' * 10 + 'xyz'
-        frappe.db.table('Kept Mail File')['f1'] = {'name': 'f1', 'link_id': link}
+        link = 'f1_' + 'ab01' * 16
+        asked = []
+        self.files.link_for = lambda item, user: asked.append((item, user)) or link
         self.assertEqual(api.state('links', ['f1'])['files']['f1']['open'], '')         # not while it is away
         self.bring(), service.work()
         self.assertEqual([n['open'] for n in api.news()['news']], ['/received-file?id=' + link])
@@ -1118,7 +1122,8 @@ class Calls(Case):
         for bad in ('https://evil.example.com/x', '//evil.example.com', '/\\evil.example.com', 'x', '/a b', '/a\n', '/\u00e9', None, 7):
             with mock.patch.object(links.Links, 'open_path', lambda self, item, bad=bad: bad):
                 self.assertEqual(api.news()['news'][0]['open'], '', repr(bad))
-        frappe.db.table('Kept Mail File')['f1']['link_id'] = 'a"><script>' + link
+        self.assertEqual(set(asked), {('f1', frappe.session.user)}, 'an address of this person only')
+        link = 'a"><script>' + link
         self.assertEqual(api.news()['news'][0]['open'], '')
 
     def test_refusals(self):

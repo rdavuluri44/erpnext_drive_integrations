@@ -11,9 +11,9 @@ import frappe
 from erpnext_drive_integrations.file_archive.kinds import Gone
 
 MODULE = 'erpnext_drive_integrations.file_links.old_files'
-NEEDED = ('old_files', 'look', 'open_file', 'leave_entry', 'put_back', 'may_open')
+NEEDED = ('old_files', 'look', 'open_file', 'leave_entry', 'put_back', 'may_open', 'link_for')
 PIECE = 1024 * 1024
-RECORD, PAGE = 'Kept Mail File', '/received-file?id='      # `file_links`: the record and the page that opens it
+PAGE = '/received-file?id='      # `file_links`: the page that opens such a file
 
 
 class Links:
@@ -33,7 +33,7 @@ class Links:
             return False
 
     def old_files(self, before, after, count):
-        """The file of a request may be opened by everybody who signs in (owner, 26 December 2026): not private."""
+        """Any colleague with its link may open the file of a request (owner, 26 December 2026): its name is not private."""
         return [{'id': row['id'], 'name': row['name'], 'made_at': row['made_at'], 'size': int(row['size']),
                  'person': '', 'private': False} for row in self._files().old_files(before, after, count)]
 
@@ -64,5 +64,6 @@ class Links:
         return found['name'] if found else ''
 
     def open_path(self, item):
-        link = frappe.db.get_value(RECORD, item, 'link_id')
+        """An address that works for the signed-in person only: what is in the mail is not kept anywhere."""
+        link = self._files().link_for(item, frappe.session.user)
         return PAGE + link if isinstance(link, str) and re.fullmatch(r'[A-Za-z0-9_-]{20,140}', link) else ''

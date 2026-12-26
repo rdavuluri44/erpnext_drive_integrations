@@ -100,13 +100,15 @@ unread every minute. Leave `cloud_file_requests` in the site config until the ro
    the file waits, nobody can open it, and it is scanned again every minute for a day.
 6. **All of our recipients of the first mail are told**, each in a mail of their own in the same thread: "The file you
    were sent is ready" with an address, or that it had a virus and was not kept.
-7. **Opening it.** Any signed-in colleague with the address may download the file. Each opening is recorded.
+7. **Opening it.** Any signed-in colleague with the address may download the file. Each opening is recorded. The address
+   is in the mail only; administrators see the names of the files in the records and open none with them.
 8. **Answering our mail with the file attached** works too: at most ten files of that mail go through the same checks,
    and all recipients of the first mail are told. Only the answer to our very request counts, from its sender, while
    the request waits; files in any other mail of the thread are left alone.
 9. **The end.** File and records go when they are as old as the mail archive keeps mail. The record of a mail nobody was
    asked for goes after 30 days; its link then opens as any outside link does. Before that, old files may
-   move to the archive on the storage server; the page then offers **Ask for it**.
+   move to the archive on the storage server; the page then offers **Ask for it**. The archive answers only a person who
+   has come with the address before, and gives them an address of their own that opens the file for nobody else.
 
 ## 4. The rules
 
@@ -150,6 +152,24 @@ server's script writes from its own variables, with a secret that only the scrip
 `Authentication-Results` line somebody adds to a mail is not read. A mail to the mailbox's own address is refused, and a
 copy without a slip is dropped.
 
+**Where the address of a kept file can be read** (builder, technical). The record keeps the SHA-256 of its id
+(`link_digest`), no more. The codes, tickets and upload links of a request are kept as hashes with the site's key; the
+other hidden fields hold hashes or mail ids, which open nothing. The address itself stands in:
+
+| Where | Who can read it | How long |
+|:--|:--|:--|
+| the "ready" mail in our recipients' mailboxes, and wherever they forward it | they; opening still needs a colleague's sign-in | as long as they keep it |
+| the mail archive | who may read the archive ([mail archive](../sop/mail-archive-access.md)) | as long as mail |
+| Frappe's **Email Queue**, while the mail waits to be sent | System Managers | normally minutes. A mail that could not be sent at all keeps its text, because it is the only copy of the address, until Frappe clears the list (30 days by default) |
+| the mail account's "sent" folder, if the ERP's outgoing account is set to file its mails there | who reads that mailbox | leave **Append Emails to Sent Folder** off |
+| an ERP Communication, only if a recipient's own mailbox is set up as an incoming Email Account of the ERP | System Managers and who may read it | do not set one up so |
+| the access logs of the ERP's web server and the proxy, where they log whole addresses | who runs the servers or reads the logs in the monitoring | as long as logs |
+| the Error Log, if signing in itself fails with a server error on the way to the file | System Managers | 30 days by default |
+| database backups made before the update that brought `link_digest` | who can restore backups | as long as backups |
+
+It is not in the trail, in notices, in the archive's records or in versions of a record. An administrator who does open a
+file with an address found so leaves a row "Opened" with their name. Who runs the server itself can read the files.
+
 ## 5. In the code
 
 | Part | Where |
@@ -158,7 +178,7 @@ copy without a slip is dropped.
 | Steps, jobs, the calls for the webmail | `file_requests.py` |
 | Reading the mailbox | `intake.py` |
 | File checks and the scanner | `incoming.py` |
-| Kept files, openings, deleting | `kept_files.py`; for the archive: `old_files.py` |
+| Kept files, openings, deleting | `kept_files.py`; for the archive: `old_files.py`; rows from before `link_digest`: `patches/link_digests.py` |
 | Mails | `request_mail.py` |
 | Calls without a sign-in | `request_public.py`: `open_link`, `confirm`, `part`, `finish` |
 | Pages | `www/file_request.html`, `www/received_file.html` |
