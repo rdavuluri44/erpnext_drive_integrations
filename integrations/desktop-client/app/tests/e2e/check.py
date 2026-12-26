@@ -708,6 +708,17 @@ def leaves_nothing(wc):
     comes_back("desktopClient.signedOut(); location.href = '/login'")
     check("after one that did, the mark goes", main.run("it.holds && !it.due") is True and not mark.exists() and desk(has)[0] == "", (mark.exists(), desk(has)))
 
+    # A pause comes while the last person's things are being wiped.
+    main.run("(() => { const was = it.session.clearStorageData.bind(it.session); it.session.clearStorageData = (o) => new Promise((d) => setTimeout(d, 4000)).then(() => was(o)) })()")
+    desk("desktopClient.signedOut(); 0")
+    load = sites.loads.get("desk")
+    main.run("(() => { it.loadDesk(); setTimeout(() => { it.state.paused = true; it.stop(); it.refresh() }, 1000) })()")
+    time.sleep(9)
+    check("the Desk does not load under the page that says paused", sites.loads.get("desk") == load and main.run("it.desk.webContents.getURL()") == "about:blank" and main.run("it.wiping") is None, main.run("it.desk.webContents.getURL()"))
+    main.run("(() => { delete it.session.clearStorageData; it.state.paused = false; it.state.retryAt = 0; it.refresh() })()")
+    check("it comes back after the pause", until(lambda: sites.loads.get("desk") != load, 40) and until(lambda: main.run("it.holds && !it.due") is True, 10), log()[-300:])
+    time.sleep(3)
+
     # The sign-in page had begun with a cookie of before: it begins again, unless somebody is at it.
     for touch in (True, False):
         main.run("it.session.cookies.set({url: 'https://sso.example.com/', name: 'old', value: '1', expirationDate: Date.now() / 1000 + 9999})")
@@ -761,6 +772,24 @@ def leaves_nothing(wc):
     check("it ends in order", again.ended() == 0)
     shut.clear()
     check("nor when every file can be read", not on_disk(mine) and not on_disk(text.upper()) and not shut, (on_disk(mine), on_disk(text.upper()), shut))
+
+    # After a restart, straight to the Desk: the ERP's sign-in is the one of before, or somebody else's.
+    for user, what in (("three", ""), ("three", mine), ("four", "")):
+        for seen in (sites.jobs, node.heard):
+            seen.clear()
+        sites.user = user
+        once = Wc()
+        until(lambda: node.said("config"), 30)
+        node.up()
+        until(lambda: "desk" in sites.jobs, 40)
+        time.sleep(6)
+        until(lambda: main.run("it.holds && !it.due && !it.wiping") is True, 20)
+        got = desk(has)
+        check(f"a start straight into the Desk of {user}: " + ("what this person kept is there" if what else "nothing of anybody else"), got[0] == what, got)
+        desk(keep)
+        time.sleep(1)
+        once.session_ends()
+        once.ended()
 
 
 def support_leaves(wc):
@@ -1340,6 +1369,70 @@ def outside(wc):
         if check("a site's own question comes", until(windows, 5)):
             win.press(key)
         check(f"and hears {want}", until(lambda: bank_js("window.sure", 3) is want, 5), bank_js("window.sure", 3))
+
+    def asks(show, name):
+        """The site asks. show: whether a box comes; it is closed again. The site hears no either way."""
+        bank_js("setTimeout(() => { window.sure = 'open'; window.sure = confirm('Really?') }, 100); 0")
+        came = until(windows, 4)
+        titles = [win.text_of(h) for h in windows()]
+        for h in windows():
+            win.user32.PostMessageW(h, 0x10, 0, 0)
+        heard = until(lambda: bank_js("window.sure", 3) is False, 5)
+        check(name, bool(came) is show and heard and titles == ["bank.example.com"] * len(titles), (titles, bank_js("window.sure", 3)))
+        until(lambda: not windows(), 5)
+
+    page_click = lambda: (win.click(700, tab + 300), time.sleep(0.5))
+    page_click()
+    for n in range(3):
+        asks(True, f"question {n + 1} of the site comes, with its host as the title")
+    asks(False, "a fourth does not")
+    time.sleep(11)
+    asks(False, "nor one after a while")
+    page_click()
+    asks(True, "but one after the person has clicked in the page")
+    page_click()
+    win.user32.PostMessageW(wc.window, 0x10, 0, 0)
+    until(wc.away, 5)
+    asks(False, "none while the window is put away")
+    back()
+    desk("desktopClient.web.hide(); 0")
+    asks(False, "none while the Desk is in front of it")
+    desk("desktopClient.web.show(); 0")
+    time.sleep(1)
+    page_click()
+    bank_js("setTimeout(() => { window.sure = 'open'; window.sure = confirm('Really?') }, 100); 0")
+    until(windows, 5)
+    node.say(t="support_ask", id="w1", name="Support person")
+    check("a question of ours takes the site's away", until(lambda: not windows(), 5) and until(lambda: bank_js("window.sure", 3) is False, 5), bank_js("window.sure", 3))
+    for h in windows():
+        win.user32.PostMessageW(h, 0x10, 0, 0)
+    asks(False, "none while a question of ours is open")
+    node.say(t="support_ended", id="w1", reason="cancelled")
+    until(lambda: not win.named(wc.window, "Decline"), 10)
+    time.sleep(1)
+    page_click()
+    click("window.other = window.open('about:blank', 'b'); window.other.document.write('<title>Sign-in</title><scr' + 'ipt>setTimeout(() => alert(`Your sign-in has ended`), 300)</scr' + 'ipt>'); window.other.document.close()")
+    time.sleep(2)
+    titles = [win.text_of(h) for h in windows()]
+    check("a box of an empty window never has another title than the host", titles in ([], ["bank.example.com"]), titles)
+    for h in windows():
+        win.user32.PostMessageW(h, 0x10, 0, 0)
+    bank_js("window.other.close(); 0")
+    until(lambda: main.run("it.outside.views.length") == 1, 5)
+    page_click()
+    bank_js("""setTimeout(() => { location.href = URL.createObjectURL(new Blob(["<title>Sign-in</title><script>setTimeout(() => alert('Your sign-in has ended'), 500)</scr" + "ipt>"], {type: 'text/html'})) }, 100); 0""")
+    until(windows, 8)
+    titles = [win.text_of(h) for h in windows()]
+    check("a page that the site made itself: the box still has the host as its title", titles == ["bank.example.com"], (titles, main.run("it.outside.front.webContents.getURL().split(':')[0]")))
+    for h in windows():
+        win.user32.PostMessageW(h, 0x10, 0, 0)
+    until(lambda: not windows(), 5)
+    main.run("it.outside.close('bank')")
+    sites.jobs.pop("bank", None)
+    until(lambda: main.run("it.outside.views.length") == 0, 5)
+    desk("desktopClient.web.open('bank'); 0")
+    until(lambda: "bank" in sites.jobs, 20)
+    clear()
 
     sites.jobs.pop("page", None)
     desk("desktopClient.web.open('post'); 0")
