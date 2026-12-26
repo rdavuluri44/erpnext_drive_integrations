@@ -62,17 +62,22 @@ def judge(skips,allowed,ci):
 def main():
     allowed=allowed_skips(ALLOWED.read_text(encoding='utf-8'))
     files=sorted((root/'tests').rglob('test_*.py'))
-    skips=[]
+    skips,failed=[],[]
     with tempfile.TemporaryDirectory() as tmp:
         for number,p in enumerate(files):
             # Loaded as a module, not run as a script: a script stops at its unittest.main(), so tests written below it never ran.
             note=pathlib.Path(tmp)/str(number)
             env=dict(os.environ,PYTHONPATH=os.pathsep.join([str(p.parent),str(root),os.environ.get('PYTHONPATH','')]),UNIT_TEST_SKIPS=str(note))
             result=subprocess.run([sys.executable,__file__,'--one',p.stem],cwd=root,env=env)
-            if result.returncode:raise SystemExit(result.returncode)
+            if result.returncode:  # the later files still run, so one run names every file that fails
+                failed.append(p.relative_to(root).as_posix())
+                continue
             skips+=json.loads(note.read_text(encoding='utf-8'))
-    print(f'{len(files)} isolated test suites passed; no live database used')
-    raise SystemExit(judge(skips,allowed,bool(os.environ.get('CI'))))
+    if failed:
+        print(f'FAILED: {len(failed)} of {len(files)} isolated test suites:')
+        for name in failed:print(f'  {name}')
+    else:print(f'{len(files)} isolated test suites passed; no live database used')
+    raise SystemExit(judge(skips,allowed,bool(os.environ.get('CI'))) or (1 if failed else 0))
 
 
 if __name__=='__main__':

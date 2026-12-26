@@ -621,6 +621,17 @@ count as `all`. The box is flat grey; its text is drawn by the helper's Desk, no
 with `{type: "state", state, helper}` and `{type: "ended", reason}`. App and node carry the same as `support_open`, `support_cover`, `support_cover_ok`, `support_close`, `support_ended`; `support_ask`,
 `support_answer`, `support_bar` stay, with the ERP's helper name.
 
+**Exact forms.**
+- A view's id is 32 lower-case hex; a challenge and the one-time secret are 64 lower-case hex. `secret_sha256` is over the secret's text as the relay sends it, not over the bytes it stands for.
+- `until` is in seconds since 1970, 0 before the Allow; `seconds` is the time left, for a device whose clock is wrong; the device ends at the earlier of `seconds` and its own 60 minutes.
+- Both sides speak RFB 3.8, security type None. Pictures: Raw on the thin client; Raw or ZRLE on the Windows client, whose node paints the boxes before it packs. The relay passes both.
+- **What is covered** goes from the device to the relay in the protocol's `ServerCutText`: exactly `support-covered-v1 all`, `support-covered-v1 part` or `support-covered-v1 none`, before the first picture it is about.
+  The relay takes it out, tells the helper's Desk `{"covered": ...}`, and passes no `ServerCutText` on, whatever it says.
+- **Asked again.** After `no_answer` the helper may ask again: the same id with a new secret and a new challenge. So a device takes `support-open` for an id it has had before, and asks the person anew.
+- **Who reports an end.** The ERP takes `ended:` with any reason of this section; the first one it has stands. The thin client's gate reports the ends it decides itself: `ended_person` (End now), `time_limit`, `lost`; nothing after
+  the ERP's no. For `support-close` the Desk tells the ERP and the gate answers `support-ended {reason: "ended_person"}`; the Windows client's node asks `view` first and reports `lost` when the ERP has no reason yet. A broken connection is noticed by the relay too, which tells the ERP.
+- Another helper's name in the middle of a view ends it (`not_allowed`).
+
 **Who sees "Get help".** Only where the device can be viewed: a thin client whose `tc-info` lists `support` in `can`, or a Windows client whose `desktopClient.can` has it. An older image and a plain browser do not
 show it. Taking a request and seeing the picture needs neither: every helper's Desk has that.
 
