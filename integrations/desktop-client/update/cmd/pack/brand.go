@@ -14,15 +14,9 @@ import (
 	"unicode/utf16"
 	"unsafe"
 
+	"example.com/erp/wc-update/internal/pe"
 	"example.com/erp/wc-update/internal/wcu"
 	"golang.org/x/sys/windows"
-)
-
-var (
-	kernel32       = windows.NewLazySystemDLL("kernel32.dll")
-	beginUpdate    = kernel32.NewProc("BeginUpdateResourceW")
-	updateResource = kernel32.NewProc("UpdateResourceW")
-	endUpdate      = kernel32.NewProc("EndUpdateResourceW")
 )
 
 // The manifest says that no administrator is needed and that the program knows Windows 11: without it Windows may
@@ -38,15 +32,10 @@ const manifest = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <longPathAware xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">true</longPathAware>
 </windowsSettings></application></assembly>`
 
-type entry struct {
-	kind, id uintptr
-	data     []byte
-}
-
 // property writes the deployment's name and publisher and the version into a program or library, where Windows reads them
 // (file properties, Task Manager, its own questions), and reads them again as Windows does.
 func property(path string, c wcu.Config, version string) error {
-	if err := resources(path, []entry{{16, 1, versionInfo(c, version)}}); err != nil {
+	if err := pe.Write(path, []pe.Entry{{Kind: 16, ID: 1, Data: versionInfo(c, version)}}); err != nil {
 		return err
 	}
 	return checkProperty(path, c, version)
@@ -77,7 +66,7 @@ func brand(exe string, c wcu.Config, version, icons string) error {
 	if xml.Unmarshal([]byte(manifest), new(struct{})) != nil {
 		return errors.New("manifest")
 	}
-	list := []entry{{24, 1, []byte(manifest)}, {16, 1, versionInfo(c, version)}}
+	list := []pe.Entry{{Kind: 24, ID: 1, Data: []byte(manifest)}, {Kind: 16, ID: 1, Data: versionInfo(c, version)}}
 	if icons != "" {
 		dir := binary.LittleEndian.AppendUint16([]byte{0, 0, 1, 0}, 4)
 		for i, size := range []int{16, 32, 48, 192} {
@@ -91,55 +80,14 @@ func brand(exe string, c wcu.Config, version, icons string) error {
 			dir = append(dir, byte(size), byte(size), 0, 0, 1, 0, 32, 0)
 			dir = binary.LittleEndian.AppendUint32(dir, uint32(len(data)))
 			dir = binary.LittleEndian.AppendUint16(dir, uint16(i+1))
-			list = append(list, entry{3, uintptr(i + 1), data})
+			list = append(list, pe.Entry{Kind: 3, ID: uintptr(i + 1), Data: data})
 		}
-		list = append(list, entry{14, 1, dir})
+		list = append(list, pe.Entry{Kind: 14, ID: 1, Data: dir})
 	}
-	if err := resources(exe, list); err != nil {
+	if err := pe.Write(exe, list); err != nil {
 		return err
 	}
 	return checkProperty(exe, c, version)
-}
-
-func resources(exe string, list []entry) error {
-	name, err := windows.UTF16PtrFromString(exe)
-	if err != nil {
-		return err
-	}
-	h, _, err := beginUpdate.Call(uintptr(unsafe.Pointer(name)), 0)
-	if h == 0 {
-		return err
-	}
-	for _, e := range list {
-		if ok, _, err := updateResource.Call(h, e.kind, e.id, 1033, uintptr(unsafe.Pointer(&e.data[0])), uintptr(len(e.data))); ok == 0 {
-			endUpdate.Call(h, 1)
-			return err
-		}
-	}
-	if ok, _, err := endUpdate.Call(h, 0); ok == 0 {
-		return err
-	}
-	return noSymbols(exe)
-}
-
-// noSymbols: Windows drops Go's empty symbol table when it writes the resources, but leaves its place in the header. The
-// program runs, but the tools that read which modules and which flaws are in it (go version, govulncheck) then fail.
-func noSymbols(path string) error {
-	f, err := os.OpenFile(path, os.O_RDWR, 0)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	at := make([]byte, 4)
-	if _, err := f.ReadAt(at, 0x3C); err != nil {
-		return err
-	}
-	header := int64(binary.LittleEndian.Uint32(at))
-	if _, err := f.ReadAt(at, header); err != nil || string(at) != "PE\x00\x00" {
-		return errors.New("not a Windows program")
-	}
-	_, err = f.WriteAt(make([]byte, 8), header+12) // where the table is, and how long
-	return err
 }
 
 // versionInfo is Windows' VS_VERSIONINFO: blocks of [length][value length][is text][name][value][blocks].

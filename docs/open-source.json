@@ -1420,11 +1420,7 @@
         "P194"
       ],
       "status": "retired",
-      "also": [
-        "https://uvnc.com"
-      ],
-      "not_watched": "installed by hand on a signed-in administrator's Windows computer, not in an image, a lock or a server; no GitHub releases to watch (builds are published on the official site). Its release page, SHA-256 and signature are checked at every install and update, and its advisories at the quarterly recovery check (SOP thin-client-image.md, \"Support with the person's consent\")",
-      "note": "Retired 26 December 2026 (owner: a helper sees the screen inside the Desk; administrators' devices no longer reach the viewing port). thin clients (P348, owner 21 December 2026: \"ok, go\"): the viewer an administrator uses to see a thin client's screen in a support session the person accepted (P194), view-only (/viewonly), with the \"None\" security type the gate uses. 1.8.3.2 x64 installer, \"UltraVNC Viewer Only\"; SHA-256 ae1bb545c59e082620997d98589e3aef871e71494cb100144c95608c8323b4f7 as on the official 1.8.3.2 page, Authenticode signature valid (21 December 2026). Advisories: none open at 1.8.3.2 for the viewer (NVD, OSV, GitHub; CVE-2026-128321 fixed in 1.8.3.0). Alternative on record: TigerVNC viewer. Decision log, 21 December 2026"
+      "note": "thin clients (P348, P194): the viewer an administrator used to see a thin client's screen, view only (1.8.3.2, from 21 December 2026); retired on 26 December 2026, replaced by \"Get help\" through our relay (CONTRACT section 17, P198, P347)"
     },
     {
       "name": "TigerVNC viewer",
@@ -2326,6 +2322,18 @@
         "golang"
       ],
       "note": "builds our own programs: the Windows client's setup, updater and node, and the support relay; 1.27.5 everywhere, checked against the publisher's SHA-256 or pinned by the image's digest. Its standard library is inside each program: a security release of Go means new builds"
+    },
+    {
+      "name": "Public Suffix List",
+      "repo": "https://github.com/publicsuffix/list",
+      "licence": "MPL-2.0",
+      "used_in": [
+        "thinclient-sessions",
+        "P374"
+      ],
+      "status": "borrowed",
+      "note": "the names below which anybody can have a name (co.in, github.io), both sections; a website on our list may not be one of them. An unchanged copy with its licence notice: erpnext_drive_integrations/thinclient_sessions/public_suffix_list.txt, version 2026-12-23_14-22-00_UTC, commit fb7b2f6c14cfb03225337305b59adbc9a0fadc1e, SHA-256 1e517643606d13f3eff2f0b10e76e2617a257784f0737cd1e75e11134b6b52c7, fetched 26 December 2026 from https://publicsuffix.org/list/public_suffix_list.dat; read from the copy, never from the network",
+      "not_watched": "a list of names without releases that changes almost daily; an older copy misses only new suffixes. Renewed by hand, docs/guides/thin-client-web.md, section 6"
     }
   ]
 }

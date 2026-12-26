@@ -23,7 +23,11 @@ stands up the server, its policy and the approval service.
 - `systemd/thinclient-settings-publisher.service` (P374): the settings publisher (`integrations/thinclient/settings_publisher.py`)
   on the settings server: the ERP's web sites list is signed there with the settings key, which never leaves the host,
   then the thin clients are nudged. Its own user, the ERP token's SHA-256 as a systemd credential, private network
-  only. Install: SOP "Thin client images and sticks", "The web sites list from the ERP".
+  only. Install: SOP "Thin client images and sticks", "The web sites list from the ERP". It takes the "Upload files" and
+  "Download files" ticks (`upload_sites`, `download_sites`; a list left out stays left out, `[]` stays `[]`) and the
+  thin client's own limits (100 sites, 400 hosts); bodies up to 512 KB. **Install it before the ERP release with the
+  ticks**: an older publisher refuses the ERP's new body, and every save on the Websites page says "Not saved"
+  (guide "Thin clients", section 23c).
 - `expire_thinclients.py` and `systemd/headscale-thinclient-expiry.*`: an hourly job that gives every `tag:thinclient`
   node without an expiry one of now + `HEADSCALE_THINCLIENT_EXPIRY_DAYS` (Headscale gives a node joined with a key
   none). Install: copy the script to `/opt/headscale/`, the two units to `/etc/systemd/system/`, then

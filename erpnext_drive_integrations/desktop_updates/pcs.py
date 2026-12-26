@@ -1,4 +1,4 @@
-"""Which Windows PCs still get updates (P198). The Desk in the Windows client hands over what the PC's updater wrote down
+"""Which Windows PCs still get updates (P198), and the daily alerts about updates. The Desk in the Windows client hands over what the PC's updater wrote down
 (`update-status.json`, through the node), and a daily job tells the administrators of a PC that is in use and has had no
 good check for `windows_update_alert_days` (7; 3 to 30).
 
@@ -19,8 +19,16 @@ KEY = 'windows-client-no-updates-'
 PHONE_KEY = 'update-phone-'
 TITLE = 'A Windows PC gets no updates.'
 DETAIL = ('{pc}, used by {person}, last checked for updates on {day}. Check that ERP Desktop is running and connected on it.')
-NEVER = '{pc}: never_checked'     # a code: the owner has not agreed a sentence for it yet
-PHONE_TITLE = 'update_phone_without_administrator'      # the same
+APPROVAL_KEY = 'update-approval-'
+CALLS_KEY = 'chat-calls-outside'
+CALLS_TOLD = 'desktop_updates_calls_told'       # Frappe's defaults: the choice the administrators were last told of
+# The agreed sentences (owner, 26 December 2026). Where a name is in one, the alert's title is the product's agreed heading, so a
+# long name never loses an alert.
+NEVER = '{pc} has never looked for updates.'
+AGAIN = 'Approve version {version} again before {day}. After that, PCs stop getting updates.'
+LEFT = "{person}'s phone still approves updates, but {person} is no longer an administrator. Take the phone off the list."
+CALLS = 'Calls with people on other Matrix servers was changed. It takes effect after the server has been updated.'
+NO_SENTENCE = '{person}: phone_{why}'       # codes: no sentence is agreed for a paused person, a new phone or an unknown one
 MACHINE_KEY = re.compile(r'[0-9a-f]{32}')
 REASON = re.compile(r'[a-z0-9_]{1,60}')
 DAYS_IN_USE = 2     # at least so many days with the Desk open and no newer check
@@ -29,12 +37,21 @@ MONTHS = ('January February March April May June July August September October N
 
 def _site_time(text):
     """A time of the PC ("2027-01-10T12:00:00Z") in the site's own time, or None. Never later than now."""
+    moment = _local(text)
+    return moment and min(moment, frappe.utils.now_datetime().replace(microsecond=0))
+
+
+def _local(text):
     from erpnext_drive_integrations.custom_hr import late_save
     try:
         moment = datetime.datetime.strptime(str(text), '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=datetime.timezone.utc)
     except ValueError:
         return None
-    return min(late_save.parse(moment, late_save._zone()), frappe.utils.now_datetime().replace(microsecond=0))
+    return late_save.parse(moment, late_save._zone())
+
+
+def _day(moment):
+    return f'{moment.day} {MONTHS[moment.month - 1]}'
 
 
 def told(machine_key=None, version=None, last_good=None, reason=None):
@@ -67,6 +84,8 @@ def daily():
     from erpnext_drive_integrations.desktop_updates import service
     service.purge()
     phones_daily()
+    approvals_daily()
+    calls_changed()
     limit = frappe.utils.now_datetime() - datetime.timedelta(days=int(presence.setting('windows_update_alert_days')))
     late = {}
     for row in frappe.get_all(CLIENT, filters={'person': ['is', 'set'], 'update_days': ['>=', DAYS_IN_USE]},
@@ -77,7 +96,7 @@ def daily():
             continue
         late[KEY + row['name']] = NEVER.format(pc=row['node_name']) if not row['update_checked_on'] else DETAIL.format(
             pc=row['node_name'], person=frappe.db.get_value('User', row['person'], 'full_name') or row['person'],
-            day=f'{day.day} {MONTHS[day.month - 1]}')
+            day=_day(day))
     _tell(KEY, TITLE, late)
 
 
@@ -95,9 +114,38 @@ def _tell(start, title, late):
 def phones_daily():
     """A phone that counts for updates and belongs to no administrator who can act (gone, disabled, paused, or a new phone):
     the administrators are told, so that somebody takes it off. Nothing when the sign-in service does not answer."""
-    from erpnext_drive_integrations.desktop_updates import service
+    from erpnext_drive_integrations.custom_hr import ownership
+    from erpnext_drive_integrations.desktop_updates import products, service
     try:
         left = service.phones_without_administrator()
     except frappe.ValidationError:
         return
-    _tell(PHONE_KEY, PHONE_TITLE, {f'{PHONE_KEY}{product}-{code.lower()}': f'{product} {code}' for product, code in left})
+    for product in products.ALL.values():
+        late = {}
+        for _product, code, user, why in (each for each in left if each[0] == product.key):
+            person = ownership.full_name(user) if user else code
+            late[f'{PHONE_KEY}{product.key}-{code.lower()}'] = LEFT.format(person=person) if why == 'left' else NO_SENTENCE.format(
+                person=person, why=why)
+        _tell(f'{PHONE_KEY}{product.key}-', product.label, late)
+
+
+def approvals_daily():
+    """The reminder of the page, for those who do not open it (owner, 26 December 2026). It stays after the last day too, until
+    somebody approves."""
+    from erpnext_drive_integrations.desktop_updates import products, service
+    ending = service.approvals_ending()
+    for product in products.ALL.values():
+        _tell(APPROVAL_KEY + product.key, product.label, {
+            APPROVAL_KEY + each.key: AGAIN.format(version=version, day=_day(_local(expires)))
+            for each, version, expires in ending if each is product})
+
+
+def calls_changed():
+    """The administrators are told once for each change of `chat_calls_outside`: the ERP only records that choice, a person has to
+    update the server. May be called at any time, also by the setting's own page; without that it is noticed within a day."""
+    from erpnext_drive_integrations.custom_hr import app_settings, presence
+    now = str(presence.setting('chat_calls_outside'))
+    if now == (frappe.db.get_default(CALLS_TOLD) or app_settings.BY_KEY['chat_calls_outside'].default):
+        return
+    app_settings.alert(CALLS_KEY, CALLS, '')
+    frappe.db.set_default(CALLS_TOLD, now)

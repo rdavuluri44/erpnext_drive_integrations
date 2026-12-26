@@ -4,6 +4,36 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### Get help on the thin client: only our relay connects, for a view the ERP allowed, and grey boxes are painted in (P198, P347, owner, 26 December 2026)
+
+- **Decided (owner, 26 December 2026; the shared contract `integrations/desktop-client/CONTRACT.md` section 17):** a
+  helper sees the person's screen inside their own Desk, through our relay. The thin client's support gate believes no
+  page: on `support-open {view}` it asks the ERP's `support_help.device_api.view` (signed with this start's session
+  key, `tc-support-view-v1`), asks the person with the ERP's helper name, and sends `answer` (`tc-support-answer-v1`,
+  the ERP's one-time challenge). Only after the ERP took `allow` does it accept a connection on port 5900, only from a
+  node tagged `tag:support-relay`, with the first line `support-v1 <view> <secret>` whose SHA-256 matches the ERP's
+  `secret_sha256` (constant time, once). The picture goes through an RFB proxy: input and clipboard dropped, Raw only,
+  the Desk's boxes painted grey; a view starts covered and another window, the lock or a put-away Desk covers all.
+  `view` every 20 seconds, the 50-second rule, 60 minutes at most. The port is fixed at 5900 (`tailnet.vnc_port` is
+  accepted, not used).
+- **Replaces** the entry below (the owner's list, `may_view`, 25 December 2026) and, for thin clients, direct viewers
+  such as UltraVNC on an administrator's computer (21 December 2026).
+- **Why:** the helper works in the Desk they already use; the ERP decides who may help from the reporting line; a page
+  the helper could not open is never shown.
+- **Exact forms, settled in the contract the same day:** a view's id is 32 lower-case hex, a challenge and the secret
+  64; `secret_sha256` is over the secret's text as sent; `until` is seconds since 1970 and `seconds` the time left (the
+  view ends at the earlier of `seconds` and 60 minutes); what is covered goes to the relay as an RFB `ServerCutText`
+  `support-covered-v1 all|part|none` before the first picture it is about; after `no_answer` the same id may be asked
+  again; another helper mid-view ends it (`not_allowed`); `support-close` is reported to the ERP by the Desk, not the
+  gate; RFB 3.8 on both sides.
+- **Our reading, beside the contract:** `SetPixelFormat` passes only before the first picture is asked for; each picture
+  update keeps the boxes it started with until the next notice, so the relay's notice never understates what is shown.
+- **Not checked:** a real thin client with the real ERP, relay and viewer (only unit tests with fake RFB streams).
+- **Where:** guide `docs/guides/thin-clients.md` (section 34; section 32 marked replaced), SOP
+  `docs/sop/thin-client-image.md` ("Support with the person's consent: Get help"), `integrations/thinclient/README.md`,
+  `rootfs/usr/local/sbin/thinclient-vnc-gate`, `rootfs/usr/local/lib/thinclient/tcsupport.py`, `tcrfb.py`,
+  `tccover.py`. AI-assisted by Claude Code.
+
 ### The administrators' page for the Windows client's updates; how many phones approve (owner, 26 December 2026, P198)
 
 - **Decided (owner):** the page is built, with the table of texts in the guide. A test site's list of phones holds only the owner's; production has two, and either one approves alone, not both
@@ -450,6 +480,7 @@ affected. The points are design, not the owner's words.
 
 ### Who may view a thin client's screen: the owner's list in the ERP, asked by the thin client; a tag no longer counts (P198, owner, 25 December 2026)
 
+- **Replaced on 26 December 2026** by "Get help" (the entry above).
 - **Decided (owner, 25 December 2026, the agreed list of the Windows client and the thin client, section 6: the
   setting "Who may view screens for support"; the shared contract `integrations/desktop-client/CONTRACT.md` section
   15):** the owner's list holds for thin clients too. Before the person at the thin client is asked, the support gate
@@ -620,6 +651,38 @@ affected. The points are design, not the owner's words.
 - **Where:** guide `docs/guides/desk-portal.md` ("Ctrl+Tab between the Desk's applications"; "The Desk bar's clock,
   volume and calculator"), `docs/guides/thin-clients.md` (18.12.6), `docs/guides/office-editor.md`; no manual step:
   the keys and the pages do it by themselves. AI-assisted by Claude Code.
+
+### Thin clients: uploads and downloads per site, never-allowed hosts, longer lists (P374, P219, 26 December 2026)
+
+- **Decided:** the owner, 26 December 2026 (CONTRACT section 16, "Outside websites and files"): files of ours never land
+  on the PC and an outside website gets one only where an administrator allowed it; "Upload files" and "Download files"
+  ticks per site, off for a new site; the sites already listed keep both on when the ticks are introduced; a
+  never-allowed list (private mail, file sharing, storage, social media) that wins over every listed site; 100 sites
+  and 400 hosts. The texts the person sees were agreed the same day and are drawn by the Desk.
+- **Now:** the thin client's signed settings carry `web.upload_sites` and `web.download_sites` (ids of `web.sites`). An
+  absent key keeps both on for every listed site (a file from an ERP that does not know them); a present list, `[]`
+  included, allows only its sites. In the Web window the extension's `files.js` stops the file chooser, dropped and
+  pasted files and Ctrl+S where the site may not; the background cancels downloads before they get their name; the
+  policy refuses the File System Access pickers and the async clipboard per site, and every download while no site may
+  download (with `thinclient-web-ctl` deleting what lands anyway); printing stays off everywhere. The Desk is told
+  `blocked` (host only), `upload-off`, `download-off` and `uploaded` (name and size) on the existing blocked-message
+  path, in the consent mark's fragment; a Desk that announces only `open-link` and `blocked` (today's) gets `blocked`
+  only in the case it got before (a site's tab that closed), the other refused pages only when its `can` has
+  `upload-off` (the coordinator, 26 December 2026: what staff see does not change before the ERP release). The image
+  carries `web_never.json` from the ERP's module; a missing or empty list stops the build, except a test build with
+  `TC_WEB_NEVER_ALLOW_EMPTY=1`, which warns loudly and writes `web_never_empty` into its build info (the coordinator,
+  26 December 2026: no image goes out without the list; replaces the warning-only build of the same day). Limits: 100 sites, 400 hosts, 100 ids per list; the settings file up to
+  2 MB (256 KB before).
+- **Why this way:** keys of the group, not of each site, so an older image ignores them (P222) instead of refusing the
+  file; Chromium has no per-site form of the file dialog or of downloads, so the extension decides by the window's
+  site and the policy covers what it can per URL; the ERP keeps the former limits until every thin client has this
+  image, because an older image refuses a whole file on a value out of its range.
+- **Replaced:** every listed site could upload and download (P219's `AllowFileSelectionDialogs` and
+  `DownloadRestrictions` 1 for all); 20 sites and 100 hosts; a 256 KB settings file.
+- **Where:** guide `docs/guides/thin-clients.md` (section 23c); no manual step beyond the ticks on the ERP page (section
+  23a). Code `tcsettings.py`, `thinclient-settings`, `thinclient-enrol`, `thinclient-web-ctl`, the Web extension
+  (`files.js`, `background.js`, `manifest.json`), the consent extension (`background.js`, `desk-link.js`),
+  `thinclient.py`, `build_in_container.sh`. AI-assisted by Claude Code.
 
 ### Thin clients: the web sites list in the admin panel, signed within seconds, sent at once (P374, 24 December 2026)
 
@@ -14430,7 +14493,7 @@ check themselves in keep their existing workflows.
 - **Limits on record:** the office desktop option runs one desk; no touchpads or touch screens in desks; the host does
   not dim an idle desk's monitor; sound only with sound drivers in the image; the P258 restart notice is not shown in
   desks; no vTPM (a desk's vault is bound to its IDs, as on a PC without a TPM).
-- **Update, 18 December 2026** (owner, the correction agreed with exception PP23 for QEMU's open issues: "switch off
+- **Update, 18 December 2026** (owner, the correction agreed with the accepted exception for QEMU's open issues: "switch off
   the QEMU parts the desks don't use"): `-global kvm-apic.vapic=false` on every desk; QEMU's optional modules no desk or
   build VM loads are taken out of the image (PipeWire, PulseAudio, JACK, SDL, OSS and D-Bus audio; USB redirection;
   the smart-card reader; SDL, curses, D-Bus and EGL-headless screens; braille; s390x; UEFI variables; the setuid bridge
@@ -17512,6 +17575,24 @@ check themselves in keep their existing workflows.
 - **Where:** guide `docs/guides/thin-clients.md`, section 30; code
   `integrations/thinclient/rootfs/usr/local/lib/thinclient/tcphoneupdate.py`, `thinclient-stick` (`update`); tests
   `tests/test_thinclient_phone_update.py`. AI-assisted by Claude Code.
+
+### Thin clients: phone approval of updates is switched on through the signed settings, one way (25 December 2026)
+
+- **Decided** (owner, 25 December 2026, option B of two): the image comes with phone-approved updates switched off.
+  After the ERP release the thin client's first list of phones and the switch come in the signed settings
+  (`update.phone_approval`), not built into an image. Once switched on it stays on: no later settings file can switch
+  it off or replace the first list; later lists of phones come only through the phone-approved chain (CONTRACT.md
+  section 11). This replaces the guide's earlier step 1 (the bridge image carrying the first list and the switch).
+- **Why one way:** the settings are signed with another key (the company's settings key) than the update key. Without
+  the latch, whoever held that key, or a taken-over publishing side, could switch the phone check off again or put
+  their own phone in as the first list, and the phone check would protect nothing.
+- **What it does not cover:** someone who can write the stick's or desktop's TC_DATA can delete the kept switch (as
+  they can drop kept links); the next settings file that carries the key then switches it on again. A "new beginning"
+  of the contract (all phones lost, a first list with a higher serial) cannot reach a thin client through its settings
+  once it is on: such a PC needs its TC_DATA's switch removed by hand or a fresh stick. Not decided yet.
+- **Where:** guide `docs/guides/thin-clients.md`, section 30; `tcphoneupdate.py` (`settings_switch`, `settings_latch`,
+  `approval_settings`), `tcsettings.py` (`DEFAULTS['update']['phone_approval']`, `phone_approval_errors`),
+  `thinclient-settings` (`phone_approval`); tests `tests/test_thinclient_phone_update.py`. AI-assisted by Claude Code.
 
 ### Thin clients prove themselves for a session's ticket (P394, 25 December 2026)
 

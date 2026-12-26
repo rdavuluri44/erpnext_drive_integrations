@@ -50,6 +50,17 @@ if [ -n "$logo" ]; then
   logo_mount=(-v "$logo_src:$logo_dst:ro")
 fi
 
+# P374: the never-allowed hosts the ERP writes (outside this module, so mounted on their own). A missing or empty file
+# stops the build (thinclient.py render), unless TC_WEB_NEVER_ALLOW_EMPTY=1 for a test build, passed on here.
+never_src=$(readlink -f "$here/../../erpnext_drive_integrations/thinclient_sessions/web_never.json" 2>/dev/null || true)
+never_mount=()
+if [ -n "$never_src" ] && [ -f "$never_src" ]; then
+  never_mount=(-v "$never_src:/p/web_never.json:ro" -e TC_WEB_NEVER=/p/web_never.json)
+elif [ "${TC_WEB_NEVER_ALLOW_EMPTY:-}" != 1 ]; then
+  die "web_never.json was not found: the image needs the never-allowed hosts (a test build only: TC_WEB_NEVER_ALLOW_EMPTY=1)"
+fi
+[ "${TC_WEB_NEVER_ALLOW_EMPTY:-}" != 1 ] || never_mount+=(-e TC_WEB_NEVER_ALLOW_EMPTY=1)
+
 cache_mount=() cache_args=()
 if [ -n "$cache" ]; then
   mkdir -p "$cache" && chmod 700 "$cache" && cache=$(readlink -f "$cache")
@@ -62,5 +73,6 @@ tools=$(tc_tools_image builder "$IMAGE" "$snapshot" $TOOLS)
 
 docker run --rm --privileged --network host \
   -e SOURCE_DATE_EPOCH="$epoch" -e TC_TOOLS_MIRROR="$snapshot" -e TC_BUILDER_IMAGE="$IMAGE tools: $TOOLS" \
-  -v "$here:/module:ro" -v "$profile:/p/profile.json:ro" "${logo_mount[@]}" -v "$out:/out" "${cache_mount[@]}" \
+  -v "$here:/module:ro" -v "$profile:/p/profile.json:ro" "${logo_mount[@]}" "${never_mount[@]}" -v "$out:/out" \
+  "${cache_mount[@]}" \
   "$tools" /module/build.sh --profile /p/profile.json --out /out --version "$version" "${cache_args[@]}"
