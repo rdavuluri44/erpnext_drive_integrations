@@ -512,8 +512,8 @@ comes in through `announce` under its own name `x-d<N>`, and its key is kept und
 The same rules on the thin client and the Windows client (owner, 26 December 2026). Files of ours never land on the PC, and an outside website gets
 one only where an administrator allowed it.
 
-**The list.** A site is `{id, name, url, hosts, media, upload, download}`; `upload` and `download` are off for a new site. When the ticks are
-introduced, the sites already listed get both on. In the thin client's signed settings: `web.upload_sites` and `web.download_sites`, lists of site ids like
+**The list.** A site is `{id, name, url, hosts, media, upload, download}`; `upload` and `download` are off for a new site. What the sites
+already listed get when the ticks are introduced is not decided yet. In the thin client's signed settings: `web.upload_sites` and `web.download_sites`, lists of site ids like
 `web.media_sites`; absent means off; an older image ignores them and keeps its former behaviour. Limits: 100 sites, 400 hosts, 100 ids per list, 20
 hosts per site. Until every thin client runs an image with these limits the ERP keeps the former ones (20 sites, 100 hosts): site setting, default former.
 
@@ -546,5 +546,6 @@ never a path. The Desk decides by `ask` whether the person may ask or reads "Thi
 Drive, Personal, Downloads, as on the thin client; the bytes stay in memory, never in the PC's Downloads folder. A file already in Drive is not saved a second time.
 
 **File links in mail.** A link to a host under `transfer` or `storage` is not opened. On the click: a sender we have written to before gets the request at once,
-for any other the person confirms. The request carries our own upload link; the upload needs a code sent to the sender's address, is scanned, lands in the person's Drive,
-Personal, Downloads, and the trail (mail id, request, upload, scan result, SHA-256, times) is kept.
+for any other the person confirms. The request carries our own upload link; the upload needs a code sent to the sender's address, and is scanned. Then a mail
+arrives for the person in the same thread, and they download the file themselves: nothing is saved into Drive by itself, and the sender gets no
+receipt (owner, 26 December 2026). The trail (mail id, request, upload, scan result, SHA-256, times) is kept.
