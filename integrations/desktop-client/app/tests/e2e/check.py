@@ -130,10 +130,16 @@ def plain():
     old.mkdir(parents=True)
     (old / "Cookies").write_text("old")
     at, configs = len(log()), len(node.said("config"))
+    sites.signs_in = True
     wc = Wc(plain=True)
     check("the package as it is: it starts", logged("page: start", at) and wc.window, log()[at:])
     until(lambda: len(node.said("config")) > configs, 20)
     node.up()
+    check("the sign-in comes first", until(lambda: "login" in sites.jobs, 40), log()[at:])
+    time.sleep(5)
+    check("what the version on CEF kept is still there: the way back", (old / "Cookies").exists())
+    sites.signs_in = False
+    sites.run("login", "setTimeout(() => { location.href = 'https://desk.example.com/app' }, 100); 0")
     check("and the Desk comes", until(lambda: "desk" in sites.jobs, 40) and desk("typeof desktopClient") == "object", log()[at:])
     check("what the version on CEF kept is gone once the Desk is there", until(lambda: not old.parent.exists(), 10))
     pages = [win.rights(p) for p in win.tree(wc.process.pid) if win.kind(p) == "renderer"]
@@ -637,6 +643,59 @@ def files_and_sign_out(wc):
         check(f"{way}: their own files come", until(lambda: came(name + "-new")), (came(), log()[at:]))
 
 
+def leaves_nothing(wc):
+    """The next person at this PC finds nothing of the one before: not on the disk, not in the pages."""
+    text, mine = secrets.token_hex(8), secrets.token_hex(8)
+    profile = root / "data" / "browser"
+    on_disk = lambda what: [str(p.relative_to(profile)) for p in profile.rglob("*") if p.is_file() and any(w in p.read_bytes() for w in (what.encode(), what.encode("utf-16-le")))]
+    desk("{const f = document.createElement('iframe'); f.src = '/opened?%s'; document.body.append(f)} 0" % text)
+    check("an attachment is opened", desk(f"fetch('/opened?{text}').then((r) => r.text()).then((t) => t.slice(0, 7))") == "INSIDE-")
+    time.sleep(3)
+    check("no copy of it on the disk", not on_disk("INSIDE-" + text.upper()), on_disk("INSIDE-" + text.upper()))
+    keep = """(async () => { localStorage.who = '%s'; sessionStorage.who = '%s'; document.cookie = 'who=%s; path=/; max-age=9999'; document.cookie = 'cloud_logout_epoch=abc; path=/; max-age=9999';
+      await new Promise((d) => { const o = indexedDB.open('who'); o.onupgradeneeded = () => o.result.createObjectStore('x').put('%s', 1); o.onsuccess = () => { o.result.close(); d() } });
+      await (await caches.open('who')).put('/who', new Response('%s')); return 1 })()""" % ((mine,) * 5)
+    has = """(async () => [localStorage.who || '', sessionStorage.who || '', document.cookie.split('; ').filter((c) => !/^(cloud_logout_epoch|fresh)=/.test(c)).join(), (await indexedDB.databases()).length, (await caches.keys()).length])()"""
+    check("a page of ours keeps things", desk(keep) == 1 and desk(has)[:2] == [mine, mine], desk(has))
+    sites.run("frame", "localStorage.who = '%s'; document.cookie = 'who=%s; path=/; max-age=9999'; 0" % (mine, mine))
+    desk("setTimeout(() => location.reload(), 100); 0")
+    load = sites.loads.get("desk")
+    until(lambda: sites.loads.get("desk") != load)
+    time.sleep(4)
+    check("they stay while the person works, also when the Desk loads again", desk(has)[:2] == [mine, mine] and main.run("it.holds && !it.due") is True, desk(has))
+    sites.jobs.pop("login", None)
+    desk("desktopClient.signedOut(); 0")
+    time.sleep(1.5)
+    check("the sign-out still has what it needs", desk(has)[0] == mine, desk(has))
+    desk("setTimeout(() => { location.href = '/login' }, 100); 0")
+    until(lambda: "login" in sites.jobs)
+    sites.run("login", "document.cookie = 'fresh=1; path=/; max-age=9999'; 0")
+    check("then it is wiped", logged("sign-out: what our sites kept is wiped") and "not all of it" not in log()[-300:] and until(lambda: main.run("!it.due && !it.holds") is True, 5), log()[-400:])
+    time.sleep(1)
+    got = sites.run("login", has)
+    check("nothing is left in the pages", got == ["", "", "", 0, 0], got)
+    names = main.run("it.session.cookies.get({}).then((l) => l.map((c) => c.name).sort())")
+    check("what the new sign-in has set stays, and the marks that hold nobody's data", names == ["cloud_logout_epoch", "fresh", "unformat_client"], names)
+    frame = main.run("it.session.cookies.get({url: 'https://app.example.com/'}).then((l) => l.length)")
+    check("an app's too", frame == 0, frame)
+    check("nothing of the attachment on the disk", not on_disk("INSIDE-" + text.upper()), on_disk("INSIDE-" + text.upper()))
+    print("  in the engine's own records until the next start:", on_disk(mine))
+    wc.session_ends()
+    wc.ended()
+    for seen in (sites.jobs, node.heard):
+        seen.clear()
+    sites.signs_in = True
+    again = Wc()
+    until(lambda: node.said("config"), 30)
+    node.up()
+    check("the next start begins with the sign-in", until(lambda: "login" in sites.jobs, 40), log()[-400:])
+    time.sleep(4)
+    check("and nothing of the last person is on the disk", not on_disk(mine) and not on_disk(text.upper()), (on_disk(mine), on_disk(text.upper())))
+    sites.signs_in = False
+    again.session_ends()
+    check("it ends in order", again.ended() == 0)
+
+
 def print_closes(wc):
     """Windows' print window: it opens from the Desk and from an app's frame, Esc closes it, and the Desk is then as it was."""
     top, before = strip(wc), loads()
@@ -834,6 +893,12 @@ def support(wc):
     check("also when it says it again", last()["all"] is True, last())
     desk("desktopClient.web.hide(); 0")
     check("gone again: as the Desk said last", until(lambda: last()["all"] is False and last()["boxes"] == [], 5), last())
+    win.click(700, strip(wc) + 500)
+    win.press("ctrl+f")
+    check("the find bar is over the Desk: covered", until(lambda: last()["all"] is True, 5), last())
+    time.sleep(1)
+    win.press("escape")
+    check("the find bar is gone: as the Desk said last", until(lambda: last()["all"] is False, 5), last())
     win.user32.PostMessageW(wc.window, 0x10, 0, 0)
     until(wc.away, 5)
     back()
@@ -925,6 +990,10 @@ def outside(wc):
     check("the Desk's Sites: our own page with the tiles", logged("page: web") and until(lambda: win.named(wc.window, "Example Bank"), 15), log()[-300:])
     picture("18-sites")
     answer = lambda js: desk(f"desktopClient.web.{js}")
+    tile = [f for f in win.named(wc.window, "Example Bank") if f[0] == "Button"]
+    if check("the site has a tile", tile, win.names(wc.window)):
+        win.click(*tile[-1][1:])
+        check("a click on it opens the site, with the keyboard in it", until(lambda: main.run("!!it.outside.front && it.outside.front.webContents.isFocused()") is True, 15), main.run("it.outside.state"))
     check("a site that is not on the list: the Desk hears no", [answer("open('nobody')"), answer("open('../x')")] == [{"ok": False, "code": "not_listed"}] * 2, answer("open('nobody')"))
     check("a listed site: the Desk hears yes", answer("open('bank')") == {"ok": True})
     if not check("a listed site opens", until(lambda: "bank" in sites.jobs, 30), log()[-600:]):
@@ -958,6 +1027,21 @@ def outside(wc):
     click("location.href = 'https://never.example.com/x'")
     check("nor one that is never allowed, though it is listed", events("blocked")[:1] == [{"type": "blocked", "host": "never.example.com"}], events())
 
+    clear()
+    bank_js("const f = document.createElement('iframe'); f.src = 'https://other.example.com/x'; document.body.append(f); 0")
+    check("a frame of a host that is not listed: refused without a word", logged("web: a frame was refused") and not time.sleep(1) and not events(), events())
+
+    give({**bank, "media": True}, more, bad)
+    at = len(log())
+    click("window.screen_ = 'asked'; navigator.mediaDevices.getDisplayMedia({video: true}).then(() => { window.screen_ = 'given' }, (e) => { window.screen_ = 'no: ' + e.name })")
+    check("a site that may have the camera asks for the screen: no, and nothing to pick", str(until(lambda: (g := bank_js("window.screen_")) != "asked" and g, 10)).startswith("no: ") and main.run("!!it.state.picking") is False, bank_js("window.screen_"))
+    old_way = "navigator.mediaDevices.getUserMedia({video: {mandatory: {chromeMediaSource: 'desktop', chromeMediaSourceId: 'screen:0:0'}}}).then(() => 'given', (e) => 'no: ' + e.name)"
+    got = bank_js(old_way)
+    check("nor the old way", str(got).startswith("no: "), got)
+    got = desk(old_way)
+    check("nor the Desk's own pages that way", str(got).startswith("no: "), got)
+    give(bank, more, bad)
+
     link = "const a = document.createElement('a'); a.href = %s; %s document.body.append(a); a.click()"
     ways = {"a file link": link % ("'/x.csv'", ""), "a link that names its file": link % ("'/page'", "a.download = 'x.html';"), "a file the page makes": link % ("URL.createObjectURL(new Blob(['abc']))", "a.download = 'made.txt';"),
             "the answer to a form": "const f = document.createElement('form'); f.method = 'post'; f.action = '/make'; document.body.append(f); f.submit()"}
@@ -965,11 +1049,27 @@ def outside(wc):
         clear()
         click(js)
         check(f"downloads off, {name}: refused, and the Desk is told", until(lambda: events("download-off"), 5) and not events("download") and bank_js("1") == 1, events())
+    clear()
+    click("location.href = '/api/method/pdf?paper'")
+    check("downloads off, a PDF: refused like every file, and the page stays", until(lambda: events("download-off"), 5) and bank_js("1") == 1, events())
     others = [h for h in win.windows() if win.class_of(h) == "#32770"]
     windows = lambda: [h for h in win.windows() if win.class_of(h) == "#32770" and h not in others]
     clear()
     win.click(260, tab + 100)
     check("uploads off: no window to choose a file, and the Desk is told", until(lambda: events("upload-off") == [{"type": "upload-off", "site": "bank"}], 5) and not windows(), (events(), windows()))
+    clear()
+    number = len(sites.posted)
+    form = "const f = document.createElement('form'); f.method = 'post'; f.enctype = 'multipart/form-data'; f.innerHTML = '<input name=who value=me><input type=file name=paper>'; document.body.append(f); "
+    bank_js(form + "f.action = '/form'; f.submit(); 0")
+    check("a form whose file field is empty goes through", until(lambda: len(sites.posted) == number + 1, 5) and b'filename=""' in sites.posted[-1] and not events("upload-off"), (sites.posted[number:], events()))
+    got = bank_js("(async () => { " + form + "return (await fetch('/form', {method: 'post', body: new FormData(f)})).status })()")
+    check("also when a script sends it", got == 200 and len(sites.posted) == number + 2 and not events("upload-off"), (got, events()))
+    bank_js("navigator.sendBeacon('/seen', new Blob(['statistics'], {type: 'text/plain'})); 0")
+    got = bank_js("fetch('/seen', {method: 'post', body: new Blob(['statistics'])}).then(() => 'sent', () => 'no')")
+    time.sleep(1)
+    check("a page's own bytes, as statistics send them: refused, and nobody is told", got == "no" and len(sites.posted) == number + 2 and not events("upload-off"), (got, sites.posted[number:], events()))
+    got = bank_js("(async () => { const d = new FormData(); d.append('paper', new File(['abc'], 'a.txt')); return fetch('/form', {method: 'post', body: d}).then(() => 'sent', () => 'no') })()")
+    check("a file with a name: refused, and the Desk is told", got == "no" and until(lambda: events("upload-off"), 5) and len(sites.posted) == number + 2, (got, events()))
     clear()
     bank_js("document.body.insertAdjacentHTML('beforeend', '<textarea id=t style=\"position:fixed;left:200px;top:140px;width:200px;height:40px\"></textarea>'); window.pasted = 'nothing'; addEventListener('paste', (e) => { window.pasted = e.clipboardData.files.length }); 0")
     (work / "secret-file.txt").write_text("of this PC")
@@ -984,6 +1084,16 @@ def outside(wc):
         check(f"{combo}: no window of Windows'", not windows() and len(win.windows(wc.process.pid)) == 1, [win.text_of(h) for h in windows()])
     bank_js("print(); 0")
     check("nor by the page's own print", not windows())
+    ways = {"execCommand": "document.execCommand('print')", "execCommand, another spelling": "document.execCommand({toString: () => 'PRINT'})",
+            "a new frame's print": "{const f = document.createElement('iframe'); document.body.append(f); f.contentWindow.print()}",
+            "a new frame's execCommand": "{const f = document.createElement('iframe'); document.body.append(f); f.contentDocument.execCommand('print')}",
+            "a print of the page through a new frame": "{const f = document.createElement('iframe'); document.body.append(f); f.contentWindow.Document.prototype.execCommand.call(document, 'print')}"}
+    for name, js in ways.items():
+        bank_js(js + "; 0", 5)
+        time.sleep(1.5)
+        if not check(f"nor by {name}", not windows(), [(win.class_of(h), win.text_of(h)) for h in windows()]):
+            win.press("escape")
+            time.sleep(1)
 
     give({**bank, "download": True, "upload": True}, more, bad)
     bank_js("setTimeout(() => location.reload(), 100); 0")
@@ -995,6 +1105,10 @@ def outside(wc):
         click(js)
         got = until(lambda: events("download"), 8)
         check(f"downloads on, {name}: the Desk gets it", got and got[0]["name"] == file and got[0]["site"] == "bank" and got[0]["size"] > 0, (got, events(), log()[-300:]))
+    clear()
+    click("location.href = '/api/method/pdf?paper'")
+    got = until(lambda: events("download"), 8)
+    check("downloads on, a PDF: the Desk gets it", got and got[0]["name"].endswith(".pdf") and bank_js("1") == 1, (got, events()))
     clear()
     win.click(260, tab + 100)
     check("uploads on: no window comes, and nothing the Desk does not know", logged("web: a page asks for a file") and not windows() and not events(), events())
@@ -1027,6 +1141,7 @@ def outside(wc):
     win.click(700, tab + 300)
     win.press("alt+space")
     check("and so does the command box's", until(lambda: "commands" in words(), 5), words())
+    time.sleep(1.7)      # until then letters wait for the command box
     clear()
     check("one that is never allowed: the Desk hears no", answer("open('never')") == {"ok": False, "code": "never_allowed"})
     check("a site that is never allowed does not open, though it is listed", len(events("tabs")) == 0 and "web: that site is never allowed" in log(), events())
@@ -1307,7 +1422,12 @@ def sign_outs(wc):
             sites.jobs[who] = servers.queue.Queue()
         check(f"{name}: no page of Chat is left", all("no answer" in str(sites.run(who, "1", 3)) for who in ("chat", "call")), log()[at:])
         check(f"{name}: the node is told, with a new password for calls", node.said("signed_out") and node.call_password != given and all(len(m["call_password"]) == 64 for m in node.said("signed_out")))
-        here = "desk" if "desktopClient.signedOut(); 0" == leave else re.search(r"/(login|page|signin)'", leave)[1]
+        if leave == "desktopClient.signedOut(); 0":      # the Desk leaves by itself then
+            sites.jobs.pop("login", None)
+            desk("setTimeout(() => { location.href = '/login' }, 100); 0")
+            check(f"{name}: what our sites kept is wiped", logged("sign-out: what our sites kept is wiped", at), log()[at:])
+            until(lambda: "login" in sites.jobs)
+        here = "login" if "desktopClient.signedOut(); 0" == leave else re.search(r"/(login|page|signin)'", leave)[1]
 
 
 def processes(wc):
@@ -1317,7 +1437,10 @@ def processes(wc):
             sites.jobs.pop(who, None)
         load = sites.loads.get("desk")
         sites.run(here, "setTimeout(() => { location.href = 'https://desk.example.com/app' }, 100); 0")
-        if check(f"{part.__name__}: the Desk is there", until(lambda: sites.loads.get("desk") != load)) and open_chat():
+        there = until(lambda: sites.loads.get("desk") != load)
+        until(lambda: main.run("!it.due && it.state.deskReady && it.holds") is True, 20)      # after a sign-out it comes twice: what the last person left goes first
+        time.sleep(1)
+        if check(f"{part.__name__}: the Desk is there", there) and open_chat():
             time.sleep(1)
             part(wc)
 
@@ -1703,7 +1826,7 @@ def too_long():
 
 
 PARTS = {"window": (bridge, keys, held_keys, find_and_zoom, sites_rule, elsewhere, sign_in_failed, print_closes, printing, away_and_back, update_ready, outside_link, quit_it),
-         "links": (one_window, ends_in_print), "files": (files, pdf, files_and_sign_out, node_ends, support, lock_windows), "web": (outside,), "calls": (calls, sign_outs, processes), "paused": (), "fix": (), "wait": (), "node": ()}
+         "links": (one_window, ends_in_print), "files": (files, pdf, files_and_sign_out, node_ends, support, lock_windows, leaves_nothing), "web": (outside,), "calls": (calls, sign_outs, processes), "paused": (), "fix": (), "wait": (), "node": ()}
 parts = sys.argv[5:] or list(PARTS)
 work.mkdir(parents=True, exist_ok=True)
 watch = threading.Timer(1500 * len(parts) if len(parts) < 3 else 2400, too_long)

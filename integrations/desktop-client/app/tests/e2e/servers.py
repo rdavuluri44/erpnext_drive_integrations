@@ -89,6 +89,7 @@ class Sites:
         self.cookies = {}      # host -> every Cookie header it got
         self.jobs, self.loads, self.answers, self.number, self.status = {}, {}, {}, itertools.count(1), 200
         self.posted = []
+        self.signs_in = False      # the Desk's address leads to the sign-in
         sites = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -116,6 +117,10 @@ class Sites:
                         self.give(200, json.dumps(sites.jobs[who].get(timeout=15)).encode(), "application/json")
                     except queue.Empty:
                         self.give(204)
+                elif url.path == "/app" and sites.signs_in:
+                    self.give(302, Location="/login")
+                elif url.path == "/opened":      # an attachment that a page shows; the engine may keep it for a year
+                    self.give(200, b"INSIDE-" + url.query.upper().encode() + b" of the file\r\n" * 4000, "text/plain", Cache_Control="max-age=31536000", ETag='"1"')
                 elif "oauth2_logins" in url.path:
                     self.give(403, b"refused")
                 elif url.path.endswith((".wctest", ".md", ".url", ".lnk", ".library-ms", ".theme")):
