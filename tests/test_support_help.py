@@ -256,7 +256,8 @@ class Requests(Site):
         self.assertEqual(self.ticket(id_)['code'], 'waiting', 'no ticket before Allow')
         self.assertEqual(self.answer(id_, challenge=seen['challenge']), {'ok': True})
         ticket = self.ticket(id_)
-        self.assertEqual(ticket['url'], f'wss://desk.example.com/support-relay/{id_}')
+        self.assertTrue(ticket['url'].startswith(f'wss://desk.example.com/support-relay/{id_}/1-'))
+        self.assertNotIn(ticket['ticket'], ticket['url'])
         got = self.relay_api.redeem(ticket['ticket'], id_)
         self.assertEqual((got['device'], got['tag'], got['seconds']), (WC, 'tag:desktopclient', 3600))
         self.assertEqual(hashlib.sha256(got['secret'].encode()).hexdigest(), seen['secret_sha256'])
@@ -598,6 +599,25 @@ class Relay(Site):
         self.assertTrue(self.relay_api.redeem(one, id_)['ok'])
         self.assertEqual(self.relay_api.redeem(two, id_)['code'], 'not_allowed', 'the secret leaves once')
         self.assertEqual(self.ticket(id_)['code'], 'not_allowed')
+
+    def test_the_relays_address(self):
+        """The same value stands in integrations/support-relay/relay_test.go."""
+        conf = self.frappe.conf['cloud_support_relay']
+        conf['key'] = 'relay-key-0123456789abcdef-0123456789'
+        end = ('/support-relay/cccccccccccccccccccccccccccccccc/1-' + hashlib.sha256(b'1' * 64).hexdigest()
+               + '-c6e5025fddc46e8c15ae96156801d25312be03d8b33c6ff31321cf6f32cb31ce')
+        self.assertEqual(self.relay_api.address(SITE, 'c' * 32, 1, '1' * 64), 'wss' + SITE[5:] + end)
+        for host in ('', None):
+            conf['host'] = host
+            self.assertEqual(self.relay_api.address(SITE, 'c' * 32, 1, '1' * 64), 'wss' + SITE[5:] + end)
+        conf['host'] = 'help.example.com'
+        self.assertEqual(self.relay_api.address(SITE, 'c' * 32, 1, '1' * 64), 'wss://help.example.com' + end)
+        id_ = self.allowed()
+        self.assertTrue(self.ticket(id_)['url'].startswith('wss://help.example.com/support-relay/' + id_))
+        for bad in ('https://help.example.com', 'help.example.com/x', 'help.example.com:444', 'Help.example.com', '192.0.2.1', 'help',
+                    'a@b.example.com', 7):
+            conf['host'] = bad
+            self.assertEqual(self.ticket(id_)['code'], 'not_available', bad)
 
     def test_the_relays_own_key(self):
         id_ = self.allowed()

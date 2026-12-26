@@ -41,6 +41,7 @@ guide [help inside the Desk](../../docs/guides/support-help.md); the interface b
 | `support_help_wait_minutes` (Phone App Settings) | 10 | 1 to 60 | owner |
 | `support_help_keep_days` (Phone App Settings) | 365 | 30 to 3650 | owner |
 | `cloud_support_relay` (site configuration) `{"key": ...}` | none: no view | 32 characters or more, a secret | operator |
+| the same, `"host"`: the relay's own name | empty: the Desk's name | a host name, nothing around it; anything else: `not_available` | operator |
 
 Codes: `bad_request`, `not_signed_in`, `already`, `device_unknown`, `nobody`, `too_many`, `not_allowed`, `taken_by_other`,
 `not_available` (the Desk's calls); `bad_request`, `not_known`, `bad_proof`, `too_many`, `not_available` (the device's);

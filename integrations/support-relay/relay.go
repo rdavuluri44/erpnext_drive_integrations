@@ -4,6 +4,9 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -42,7 +45,7 @@ var reasons = map[string]bool{"cancelled": true, "declined": true, "no_answer": 
 	"time_limit": true, "not_allowed": true, "cover_failed": true, "signed_out": true}
 
 var (
-	viewForm   = regexp.MustCompile(`^[0-9a-f]{32}$`)
+	passForm   = regexp.MustCompile(`^(([0-9a-f]{32})/([0-9]{1,9})-([0-9a-f]{64}))-([0-9a-f]{64})$`)
 	wordForm   = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	deviceForm = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 	tags       = map[string]bool{"tag:thinclient": true, "tag:desktopclient": true}
@@ -57,7 +60,7 @@ type entry struct {
 }
 
 type relay struct {
-	site string // https://<host> of the Desk: the only page that may connect, and where the ERP answers
+	site string // https://<host> of the Desk: the only page that may connect, whatever name leads here, and where the ERP answers
 	key  string
 	http *http.Client
 	dial func(ctx context.Context, device, tag string) (net.Conn, error)
@@ -66,31 +69,58 @@ type relay struct {
 
 	waiting, views chan struct{} // places: connections without a good ticket yet, and views
 	mu             sync.Mutex
-	from           map[string]int // how many of the waiting ones one address has
+	from           map[string]int       // how many of the waiting ones one attempt of a view has
+	used           map[string]time.Time // the tickets shown, as their hashes
 	live           sync.WaitGroup
 	ctx            context.Context // ends with the program
 }
 
 func newRelay(ctx context.Context, site, key string, views int, dial func(context.Context, string, string) (net.Conn, error), log func(entry)) *relay {
-	return &relay{site: site, key: key, dial: dial, log: log, time: usual, ctx: ctx, from: map[string]int{}, waiting: make(chan struct{}, 4*views), views: make(chan struct{}, views),
+	return &relay{site: site, key: key, dial: dial, log: log, time: usual, ctx: ctx, from: map[string]int{}, used: map[string]time.Time{}, waiting: make(chan struct{}, 4*views), views: make(chan struct{}, views),
 		http: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }
 
-// address is where a request comes from as the proxy saw it: the last one of X-Forwarded-For, which the proxy writes itself.
-func address(r *http.Request) string {
-	if all := r.Header.Values("X-Forwarded-For"); len(all) > 0 {
-		last := strings.Split(all[len(all)-1], ",")
-		return strings.TrimSpace(last[len(last)-1])
+// perAttempt: how many connections of one attempt of a view may wait. The Desk opens one; another for a page loaded anew.
+const perAttempt = 2
+
+// passed reads the address the ERP made (relay_api.address): view, attempt and the ticket's hash, signed with our key. A caller
+// without one gets no place, so nobody can fill the places for the others. It is not counted by network address: all thin
+// clients come from one, the gate's.
+func (l *relay) passed(of string) (view, attempt, hash string, ok bool) {
+	m := passForm.FindStringSubmatch(of)
+	if m == nil {
+		return
 	}
-	host, _, _ := net.SplitHostPort(r.RemoteAddr)
-	return host
+	mac := hmac.New(sha256.New, []byte(l.key))
+	io.WriteString(mac, "support-relay-v1 "+m[1])
+	return m[2], m[2] + "/" + m[3], m[4], hmac.Equal([]byte(hex.EncodeToString(mac.Sum(nil))), []byte(m[5]))
 }
 
-// wait takes a waiting place, or gives nil: all are taken, or this address has a quarter of them already.
+// first: the ticket the address was made for, and not shown before. No other question reaches the ERP.
+func (l *relay) first(ticket, hash string) bool {
+	sum := sha256.Sum256([]byte(ticket))
+	if !hmac.Equal([]byte(hex.EncodeToString(sum[:])), []byte(hash)) {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for old, at := range l.used {
+		if time.Since(at) > time.Hour { // the ERP takes none that is older than 30 seconds
+			delete(l.used, old)
+		}
+	}
+	if _, again := l.used[hash]; again {
+		return false
+	}
+	l.used[hash] = time.Now()
+	return true
+}
+
+// wait takes a waiting place, or gives nil: all are taken, or this attempt has its share.
 func (l *relay) wait(from string) func() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.from[from] >= cap(l.waiting)/4 {
+	if l.from[from] >= perAttempt {
 		return nil
 	}
 	select {
@@ -110,16 +140,16 @@ func (l *relay) wait(from string) func() {
 }
 
 func (l *relay) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	view := strings.TrimPrefix(r.URL.Path, path)
+	view, attempt, hash, signed := l.passed(strings.TrimPrefix(r.URL.Path, path))
 	switch {
-	case !strings.HasPrefix(r.URL.Path, path) || !viewForm.MatchString(view) || r.URL.RawQuery != "":
+	case !strings.HasPrefix(r.URL.Path, path) || view == "" || r.URL.RawQuery != "":
 		http.Error(w, "", http.StatusNotFound)
 		return
-	case len(r.Header.Values("Origin")) != 1 || r.Header.Get("Origin") != l.site:
+	case len(r.Header.Values("Origin")) != 1 || r.Header.Get("Origin") != l.site, !signed:
 		http.Error(w, "", http.StatusForbidden)
 		return
 	}
-	free := l.wait(address(r))
+	free := l.wait(attempt)
 	if free == nil {
 		http.Error(w, "", http.StatusServiceUnavailable)
 		return
@@ -134,7 +164,7 @@ func (l *relay) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	defer c.CloseNow()
 	c.SetReadLimit(64 << 10) // one message of the helper's; a clipboard of theirs comes in pieces or not at all
-	l.view(c, view, free)
+	l.view(c, view, hash, free)
 }
 
 // say is a word to the helper's Desk. Nothing on the connection hangs on the view's own context: the library closes the
@@ -152,14 +182,14 @@ func (l *relay) over(c *websocket.Conn, reason string) {
 }
 
 // view is one connection from its ticket to its end. free gives back its waiting place.
-func (l *relay) view(c *websocket.Conn, id string, free func()) {
+func (l *relay) view(c *websocket.Conn, id, hash string, free func()) {
 	ctx, cancel := context.WithTimeout(l.ctx, l.time.ticket)
 	kind, raw, err := c.Read(ctx)
 	cancel()
 	var first struct {
 		Ticket string `json:"ticket"`
 	}
-	if err != nil || kind != websocket.MessageText || json.Unmarshal(raw, &first) != nil || !wordForm.MatchString(first.Ticket) {
+	if err != nil || kind != websocket.MessageText || json.Unmarshal(raw, &first) != nil || !wordForm.MatchString(first.Ticket) || !l.first(first.Ticket, hash) {
 		l.over(c, "not_allowed")
 		return
 	}

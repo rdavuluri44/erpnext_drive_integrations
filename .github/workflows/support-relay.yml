@@ -5,7 +5,7 @@ on:
   workflow_dispatch:      # by hand, when the path filters below skip a commit
   push:
     branches: ['p198/**', main]
-    paths: &paths ['integrations/support-relay/**', 'erpnext_drive_integrations/public/support_help/**', '.github/workflows/support-relay.yml']
+    paths: &paths ['integrations/support-relay/**', 'erpnext_drive_integrations/public/support_help/**', 'integrations/headscale/signin-gate*', '.github/workflows/support-relay.yml']
   pull_request:
     paths: *paths
 permissions:
@@ -44,3 +44,8 @@ jobs:
           grep 'must be https' out.txt
           if docker run --rm support-relay:check healthcheck; then echo 'healthy with nothing running'; exit 1; fi
           docker image inspect -f '{{.Size}} bytes' support-relay:check
+      - name: The gate's settings, read by the nginx it runs
+        run: |
+          image="$(grep -o 'nginx@sha256:[0-9a-f]*' ../headscale/signin-gate.compose.yml)"
+          docker run --rm --read-only --tmpfs /var/run --tmpfs /var/cache/nginx --tmpfs /tmp \
+            -v "$PWD/../headscale/signin-gate-nginx.conf:/etc/nginx/nginx.conf:ro" "$image" nginx -t
