@@ -632,6 +632,94 @@ client's side is built and was tried with a stand-in Desk; the thin client's sid
 2. The Windows client's version with these keys, and the thin client's next image. An older one keeps its own keys and shows no Lock or Switch off.
 3. The administrator fills the page "Commands", if any are wanted.
 
+## Messages, help, outside websites and the archive in the Desk (P198, P347, P374, P397; owner, 26 December 2026)
+
+One page serves three places: the thin client, the Windows client and a plain browser. Each part below shows only where the
+client says it can do it. The interfaces are sections 16, 17, 18 and 20 of `integrations/desktop-client/CONTRACT.md`.
+
+### Workflow
+
+**The fixed place for messages.** Beside the four waiting icons in the top bar. The newest message shows with its buttons, "+1" says
+how many more there are, a click opens the list. Nobody can switch it off. Where the bar has no room (a narrow window, a phone)
+the message gets a second line of the bar and the applications start below it. It replaces the messages at the bottom right.
+
+| Message | How long it stays |
+|---|---|
+| A request for help, a file somebody offers with LocalSend | until answered, cancelled or ended |
+| A website approved or refused; a file not saved; a file back from the archive | until opened in the list, answered or closed (×) |
+| A file saved | 6 seconds |
+
+**Help, for the person.** "Get help" is first in the person's menu. It shows only where the screen can be viewed: on a thin client whose
+image says `support`, and in the Windows client when its `can` has `support`. Not in a plain browser, not with an older image.
+1. The person chooses "Help with my work" or "Problem with the computer".
+2. The fixed place says "You asked for help. Waiting for someone to answer." with "Cancel request", and after the time set in the ERP
+   "Nobody has answered yet." with "Keep waiting".
+3. The question Allow / Decline and the strip while somebody looks are drawn by the thin client or the Windows client, never by the
+   Desk's page. The page never says that somebody sees the screen.
+4. At the end: "The help has ended. Your screen is no longer shown." or "The connection was lost. Your screen is no longer shown." Only
+   when the screen was really shown; after a decline nothing is said.
+
+**Help, for the helper.** In every Desk, a plain browser too: "<name> is seeking help with their work." with "Help"; then "Waiting for
+<name> to allow it."; then the picture inside the Desk, view only, with "End". Another application may be opened meanwhile: the fixed
+place keeps "You are seeing <name>'s window…", and a click on it in the list goes back.
+
+**Outside websites.** A link to a listed site opens in Web. For another site the Desk asks "This site is not on our list. Why do you
+need it?", or says "This site is not allowed." The answer comes in the fixed place. On a thin client whose image does not name the
+address, the earlier text stays: "That page is not allowed on this thin client."
+
+**Files.** A download of our own applications, a file from a website and a file received with LocalSend go into the person's Drive, folder
+Downloads, on both clients: "Saved to Drive → Downloads: <file>". A file already in Drive is not saved twice. (Replaced on 26 December
+2026: on the Windows client a received file went to the PC's own Downloads folder.)
+
+**The archive.** In "Add a file from Drive" a file in the archive says "In the archive" with "Ask for it", then "Coming from the archive".
+
+**Links.** "This link opens when your work in Mail is saved." and "You do not have the app for this link. Nothing was opened."
+
+### Logic
+
+| Rule | Why |
+|---|---|
+| A view starts covered. Before anything new is painted the client covers the whole picture and says ok; then the ERP is asked `may_show`; only then the page is uncovered | the helper sees only what they could open themselves; not sure is covered |
+| No ok in 2 seconds: the view ends and the page is painted | the person's work never waits for a view |
+| Always covered without asking: Home, Mail, Chat, Drive, the editor, the Web window, a page still loading, another site's page, the page with somebody else's screen | none of them is a page of the business system the helper could open |
+| Also covered: the tab row, the fixed place unless it holds only the help's own messages, and every menu or box that could name something | names of files and people |
+| More than 32 boxes: everything stays covered | the contract's limit |
+| After a reload a running view is ended | the new page did not cover it from its start |
+| The relay's address must be this site's own, `/support-relay/<id>` | an answer from elsewhere opens nothing |
+| A file from a website is kept only when the ERP's list, read again when in doubt, lets that site hand files out | the tick may have been taken away meanwhile |
+| A site is opened by its message or link at most once a minute after a refusal | no going round in circles |
+| At sign-out, files not yet in Drive are asked about first, also in the Windows client | nothing is lost unseen |
+
+### Code
+
+`erpnext_drive_integrations/www/place_holder.html`: `P198-NOTICES` (`notices.put`, `notices.drop`), `P374-MODEL` and the block P219 (websites
+and downloads), `P198-ARCHIVE`, `P347-MODEL` (boxes, the covering, texts) and the block P347 (both sides of the help). The helper's
+picture is `public/support_help/viewer.js`, loaded only when a view opens.
+
+Calls to the ERP: `support_help.api` (`ask`, `cancel`, `keep_waiting`, `mine`, `end`, `list`, `take`, `drop`, `viewer`, `may_show`),
+`thinclient_sessions.web_sites_api` (`sites`, `ask`, `answers`, `seen`, `record`), `file_archive.archive` (`state`, `ask`, `messages`, `seen`).
+
+| Refusal | What the person reads |
+|---|---|
+| `device_unknown` | "This PC could not be confirmed. …" or "This thin client could not be confirmed. …" |
+| `tc_not_proven` (sign-in on a thin client) | "This thin client could not be confirmed. …" with "Try again" |
+| `already` | nothing: the open request shows |
+| `nobody`, `too_many`, `not_signed_in`, `bad_request`, no answer | "Could not send. Nothing was sent." |
+| `taken_by_other` | "Someone else is already helping <name>." |
+| `not_allowed` for a helper | "The help has ended." |
+| `never`, `not_address` (a website) | "This site is not allowed." |
+
+The Desk has no setting of its own here. How long until "Nobody has answered yet.", how long a view lasts and how many requests are
+allowed are the ERP's settings (`support_help/README.md`); the websites and their ticks are on the administrators' page.
+
+### Setup checklist
+
+1. The ERP with `support_help`, the websites' page and the support relay; then this page.
+2. A thin client image or Windows client that says `support` and `web`. An older one keeps working without the new parts.
+3. Try it: ask for help on one computer and answer on another; open Mail while the helper looks: the helper sees grey.
+4. Tests: `python -m unittest tests.test_desk_notices tests.test_desk_windows_client tests.test_desk_keys` (the browser tests need
+   Playwright and Chrome, headless).
+
 ## The person's menu on a thin client: desk and version (P277; owner, 20 December 2026)
 
 | Situation | What shows (one line at the top of the person's menu) |
