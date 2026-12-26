@@ -539,6 +539,18 @@
       ]
     },
     {
+      "id": "file-archive",
+      "title": "Archive for old files",
+      "summary": "Files older than three years move to slow storage and leave their entry (P397): sealed copies in two places, read back and compared before the original goes; a person asks for a file and has it within 24 hours. Every kind of file is off by default; mail and Drive have no adapter, with the trials that show why.",
+      "readme": "erpnext_drive_integrations/file_archive/README.md",
+      "paths": ["erpnext_drive_integrations/file_archive/**", "integrations/file-archive/**", "tests/test_file_archive.py"],
+      "depends_on": ["erp-addon-shell", "admin-alerts", "file-links"],
+      "tests": ["tests/test_file_archive.py"],
+      "upstream": [
+        {"name": "Frappe Framework", "license": "MIT", "url": "https://github.com/frappe/frappe"}
+      ]
+    },
+    {
       "id": "file-links",
       "title": "Our own link page",
       "summary": "Links to files in Drive that end, allow a number of downloads, may ask for a one-time code, keep an unchangeable download record and prove what was sent (P182); and the two functions that resolve and stream a Drive file for the business system (P181). A file sent in chat is kept once, in Drive, with a link only the people in the room open; a project's Drive space in the phone app (P73, P74). A file goes out by mail as a link, a document mailed from the ERP carries links, and files attached to listed ERP record types live in Drive with a pointer on the record (P17, P20). Off unless switched on.",
@@ -546,7 +558,11 @@
       "paths": [
         "erpnext_drive_integrations/file_links/**",
         "erpnext_drive_integrations/www/file_link.*",
+        "erpnext_drive_integrations/www/file_request.*",
+        "erpnext_drive_integrations/www/received_file.*",
         "tests/test_file_links.py",
+        "tests/test_file_requests.py",
+        "tests/test_file_request_page.py",
         "tests/test_chat_files.py",
         "tests/test_mail_erp_links.py"
       ],
@@ -560,6 +576,8 @@
       ],
       "tests": [
         "tests/test_file_links.py",
+        "tests/test_file_requests.py",
+        "tests/test_file_request_page.py",
         "tests/test_chat_files.py",
         "tests/test_mail_erp_links.py"
       ],
@@ -736,6 +754,8 @@
         "tools/refresh_webmail_overlay_base.py",
         "tests/test_webmail_overlay_base.py",
         "tests/test_mail_retention.py",
+        "tests/test_file_mail.py",
+        "tests/test_webmail_file_request.py",
         "tests/test_mail_clients_only.py",
         "tests/test_webmail_signin_after_signout.py",
         "tests/test_mail_waits_for_signin.py",
@@ -756,6 +776,8 @@
         "tests/test_rebuild_templates.py",
         "tests/test_webmail_overlay_base.py",
         "tests/test_mail_retention.py",
+        "tests/test_file_mail.py",
+        "tests/test_webmail_file_request.py",
         "tests/test_mail_clients_only.py",
         "tests/test_webmail_signin_after_signout.py",
         "tests/test_mail_waits_for_signin.py",
@@ -1125,6 +1147,7 @@
         "tools/sync_passkey_providers.py",
         "tests/test_authentik_card_corners.py",
         "tests/test_login_claim.py",
+        "tests/test_browser_block_signin.py",
         "tests/test_signin_settings.py",
         "tests/test_archive_reader_signin.py",
         "tests/test_signin_text.py"
@@ -1138,6 +1161,7 @@
         "tests/test_invitation_page.py",
         "tests/test_restore_identity.py",
         "integrations/authentik/invite-recovery/test_native.py",
+        "tests/test_browser_block_signin.py",
         "tests/test_authentik_card_corners.py",
         "tests/test_login_claim.py",
         "tests/test_signin_settings.py",

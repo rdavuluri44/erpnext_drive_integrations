@@ -767,6 +767,10 @@
     "kind": "setting",
     "default": "100"
   },
+  "CI_SCANNER_CLAMAV_ALERT_OVER_LIMIT": {
+    "kind": "setting",
+    "default": "no"
+  },
   "CI_SCANNER_CLAMAV_UPDATE_CHECKS": {
     "kind": "setting",
     "default": "12"

@@ -14,10 +14,12 @@
       "stores/auth-store.ts": "8774cdc964f93ee75613f50b870f0ae1465790b6cfa84ec100963f489956b032"
     },
     "added": [
-      "components/cloud-mail-policy.tsx",
+      "components/cloud-file-request.tsx",
+   "components/cloud-mail-policy.tsx",
       "components/cloud-session-guard.tsx",
       "components/cloud-test-marker.tsx",
       "components/email/owncloud-attach-button.tsx",
+      "lib/cloud-file-request.ts",
       "lib/cloud-session.ts"
     ]
   }

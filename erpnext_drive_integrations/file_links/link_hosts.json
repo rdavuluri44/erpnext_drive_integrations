@@ -1,0 +1,17 @@
+{
+  "_comment": "Services a company may also use for its own work, so they are not in web_never.json: only their SHARE LINKS count as file links (P397). An entry covers the host and everything below it; a link counts when its path begins with one of the forms (regular expressions, upper and lower case alike). After a change: file_mail.py apply. Checked on 26 December 2026 against the makers' pages, except sharefile.com (from experience).",
+  "version": 1,
+  "hosts": {
+    "sharepoint.com": ["/:[a-z]:/", "/personal/[^/]+/", "/(.+/)?_layouts/15/(guestaccess|onedrive|download|doc)\\.aspx$"],
+    "sharepoint.us": ["/:[a-z]:/", "/personal/[^/]+/", "/(.+/)?_layouts/15/(guestaccess|onedrive|download|doc)\\.aspx$"],
+    "sharepoint.cn": ["/:[a-z]:/", "/personal/[^/]+/", "/(.+/)?_layouts/15/(guestaccess|onedrive|download|doc)\\.aspx$"],
+    "workdrive.zohoexternal.com": ["/(external|folder|file)/."],
+    "workdrive.zohoexternal.in": ["/(external|folder|file)/."],
+    "workdrive.zohoexternal.eu": ["/(external|folder|file)/."],
+    "workdrive.zoho.com": ["/(folder|file)/."],
+    "workdrive.zoho.in": ["/(folder|file)/."],
+    "workdrive.zoho.eu": ["/(folder|file)/."],
+    "egnyte.com": ["/(dl|fl|h-s)/."],
+    "sharefile.com": ["/d-.", "/share/view/.", "/public/share/."]
+  }
+}

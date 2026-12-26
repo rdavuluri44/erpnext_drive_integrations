@@ -24,7 +24,7 @@ custom_hr.face_phone = face_phone
 from erpnext_drive_integrations.custom_hr import (access, admin_tools, administrators, app_settings, owner_hooks,  # noqa: E402
                                                        owner_recovery, owner_rules, ownership, presence, send_token,
                                                        signin_service)
-from erpnext_drive_integrations.portal import mobile  # noqa: E402
+from erpnext_drive_integrations.portal import mobile, phone_signout  # noqa: E402
 
 fake, Bag = gates.fake, gates.Bag
 password = types.ModuleType('frappe.utils.password')
@@ -277,6 +277,7 @@ class OwnerSite(gates.Site):
                 mock.patch.object(mobile, 'token_binding_now', side_effect=lambda: getattr(fake.local, 'app', None)),
                 mock.patch.object(signin_service, 'phone_public_key', side_effect=self.key),
                 mock.patch.object(signin_service, 'end_other_sessions', side_effect=lambda u, r: self.calls.append(('end_other', u))),
+                mock.patch.object(phone_signout, 'end_everything', return_value=True),
                 mock.patch.object(admin_tools, '_send_token_left', return_value=False),
                 mock.patch.object(owner_rules, 'is_common', side_effect=lambda text, names=(): 'password' in text.lower()),
                 mock.patch.object(owner_rules, 'SCRYPT', {'n': 2 ** 4, 'r': 8, 'p': 1}),

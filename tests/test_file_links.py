@@ -928,7 +928,8 @@ class Wiring(unittest.TestCase):
     def test_only_the_page_and_its_three_calls_pass_the_sign_in_gateway(self):
         import yaml
         http = yaml.safe_load((ROOT / 'deployment/config/proxy/cloud-native-clients.yaml').read_text())['http']
-        mine = {n: r for n, r in http['routers'].items() if 'file-link' in n or 'file_link' in r['rule']}
+        mine = {n: r for n, r in http['routers'].items() if 'file-link' in n or
+                ('file_link' in r['rule'] and 'file-request' not in n)}   # those: tests/test_file_requests.py
         call = '/api/method/erpnext_drive_integrations.file_links.public.'
         expect = {'cloud-native-file-link-page': (rules.PAGE_PATH, 'GET'),
                   'cloud-native-file-link-look': (call + 'look', 'POST'),

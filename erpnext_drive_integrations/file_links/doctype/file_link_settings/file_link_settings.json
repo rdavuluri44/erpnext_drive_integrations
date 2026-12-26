@@ -4,7 +4,7 @@
  "module": "File Links",
  "engine": "InnoDB",
  "creation": "2026-12-05 20:00:00.000000",
- "modified": "2026-12-13 12:00:00.000000",
+ "modified": "2026-12-26 12:00:00.000000",
  "modified_by": "Administrator",
  "owner": "Administrator",
  "issingle": 1,
@@ -12,7 +12,7 @@
  "sort_field": "modified",
  "sort_order": "DESC",
  "states": [],
- "description": "The settings of our own link page (P182): how long a link lasts, how many downloads it allows, the one-time code, the rate limits, the largest file, who may make links, which files are sensitive and the notice on the page. Admin only; limits checked on save; the one-time code's minutes and tries are changed only by the owner; every change is kept in the versions (who, what, when). Also the limits of files for signed-in people (P181): files opened through the business system in an hour, files sent into chat in a day, the largest upload into chat and the file endings chat does not take; and the largest file, the part size and the parts an hour when the phone app fetches a large file in parts. Also the settings of files in mail and on ERP records (P17, P20): the limits of one mail, the largest attached file, the record types kept in Drive, our own mail domains and the legal reasons for a full copy.",
+ "description": "The settings of our own link page (P182): how long a link lasts, how many downloads it allows, the one-time code, the rate limits, the largest file, who may make links, which files are sensitive and the notice on the page. Admin only; limits checked on save; the one-time code's minutes and tries are changed only by the owner; every change is kept in the versions (who, what, when). Also the limits of files for signed-in people (P181): files opened through the business system in an hour, files sent into chat in a day, the largest upload into chat and the file endings chat does not take; and the largest file, the part size and the parts an hour when the phone app fetches a large file in parts. Also the settings of files in mail and on ERP records (P17, P20): the limits of one mail, the largest attached file, the record types kept in Drive, our own mail domains and the legal reasons for a full copy. Also the file requests to senders (P397): how many go out by themselves, the largest upload and how long a request stays open.",
  "permissions": [
   {
    "role": "System Manager",
@@ -57,7 +57,11 @@
   "erp_record_types",
   "company_mail_domains",
   "legal_reasons",
-  "erp_space_id"
+  "erp_space_id",
+  "file_requests_section",
+  "file_request_auto_per_day",
+  "file_request_max_mb",
+  "file_request_days"
  ],
  "fields": [
   {
@@ -328,6 +332,35 @@
    "hidden": 1,
    "read_only": 1,
    "no_copy": 1
+  },
+  {
+   "fieldname": "file_requests_section",
+   "fieldtype": "Section Break",
+   "label": "File requests to senders"
+  },
+  {
+   "fieldname": "file_request_auto_per_day",
+   "fieldtype": "Int",
+   "label": "Automatic file requests to one sender in a day (0 = only by click)",
+   "default": "3",
+   "reqd": 1,
+   "description": "0 to 20; default 3."
+  },
+  {
+   "fieldname": "file_request_max_mb",
+   "fieldtype": "Int",
+   "label": "Largest file a sender may upload, in MB",
+   "default": "100",
+   "reqd": 1,
+   "description": "1 to 500; default 100. Not above the virus scanner's own limit."
+  },
+  {
+   "fieldname": "file_request_days",
+   "fieldtype": "Int",
+   "label": "Days a file request stays open",
+   "default": "7",
+   "reqd": 1,
+   "description": "1 to 30; default 7."
   }
  ]
 }

@@ -1638,6 +1638,8 @@ clean upload 200, the EICAR test file 400).
   one upstream OAuth2 provider; people cannot change name or mail address or deactivate their account. One passkey
   sign-in for everything (P73).
 - **How:** `integrations/chat/configure.py` (`homeserver`, `mas`), `deployment/stacks/chat.compose.json`.
+- **Since P198:** `on_backchannel_logout: logout_all`: a logout message signed by the sign-in service ends the browser's sign-in and the tokens
+  given through it. Read in MAS 1.31.1's source (`upstream_oauth2/backchannel_logout.rs`): `sub` alone means every sign-in of the person.
 - **Upgrade:** **re-check:** **loud** if a key is renamed (the service refuses to start); **silent** if a new
   sign-in or registration path is added upstream with a default of "on". Read both release notes for new
   account, registration and login options.
@@ -2594,6 +2596,25 @@ every authentik upgrade.**
 - **Workaround to retire** if authentik's `amr` names the second step itself.
 - **Files:** `integrations/authentik/login-claim/`, `erpnext_drive_integrations/portal/sso.py` (`claim_login`),
   `tests/test_login_claim.py`. The profile is in the private companion.
+- **Since 26 December 2026** also `unformat_desktop_gate`: the sign-in came from the Windows clients' own gate (`desktop_gate_addresses`).
+
+### AUTHENTIK-23 A listed person signs in only with our clients (P198)
+
+- **What and why:** `integrations/authentik/browser-block/browser_block_signin.py` refuses a person the ERP has marked
+  (`attributes.unformat_browser_block`) unless the request comes from one of the two gates, the login used the phone app's own key, or a pass
+  runs. Objects made live by the tool, with a receipt and a rollback: a deny stage and its policy right before every login stage; a policy on
+  every authorization flow; the application `browser-block-commands`, whose policy carries out the ERP's `block`, `unblock` and `end` (the phone's sign-out and "end all sessions", for anybody; called through
+  `check_access`, so the ERP's token needs no right to write people). Nobody is marked unless the ERP's switch is on.
+- **Relies on (2026.8.7):** a flow's own policies being evaluated before the plan cache; `negate` and `failure_result` of a binding; the deny
+  stage's text from the plan's `deny_message`; `ReevaluateMarker`; `ak_client_ip`; the session's login event with `client_ip` and
+  `auth_method_args.unformat_device` (P173); `create_logout_token`, `IDToken()._resolve_sub` and a stored token's `_id_token` with `claims`;
+  that authentik's own logout message goes only to applications whose access token still lives (`providers/oauth2/signals.py`), which is why chat is
+  told from the policy; `check_access` answering an account that is no administrator `passing` and no message; that a refresh token outlives its session
+  (`RefreshToken.session`, set to null); `AuthenticatedSession.uuid` and its `session.session_key`; the cache keeping a value for a day; the models of sessions and of access, refresh and device tokens.
+- **Upgrade:** **re-check**: `test_native.py` in `ak shell` on the test site, `check(profile)` is `[]`, then lines 2 to 5 of the list in the tool's README.
+- **Workaround to retire:** none.
+- **Files:** `integrations/authentik/browser-block/`, `erpnext_drive_integrations/portal/browser_block.py` (`sync`, `compare`),
+  `tests/test_browser_block_signin.py`. The profile is in the private companion.
 
 ## ownCloud oCIS and ownCloud Web (Drive)
 
@@ -3488,6 +3509,26 @@ site (P292, 17 December 2026); moved to 1.3.2 and re-checked on the test site (P
 
 Made against: commit `c843a4a` (1.22.1, re-applied 2 December 2026, P163), `integrations/mail/upstream.json`.
 
+### MAIL-10 Mails with file links copied to the ERP's mailbox (P397; made against Stalwart 1.3.2, from its source)
+
+- **What and why:** a mail from outside with a link to a file-sharing service leads to a request to its sender. The
+  ERP must learn of the mail and of what the server itself found out about it.
+  `integrations/mail/file_mail.py` adds the system Sieve script `p397-file-mail`; the journal of MAIL-7 includes it as
+  its last line (`include :global :optional`). It makes a `redirect :copy` to one mailbox and a slip with `notify`
+  (mailto). The redirect asks for no delivery report (`redirect-dsn`, `:notify "NEVER"`; `notify` never does), because the
+  report would go to the outside sender; the mailbox has the quota `maxDiskQuota`, and a delivery above it is tried again.
+- **Relies on:** the DATA stage setting `env.authenticated_as`, `env.dmarc.result`, `env.dkim.domains`,
+  `env.spam.is_spam` and the whole envelope (`${envelope.to}` with every recipient) for the script; redirected and
+  notified mails not passing the DATA stage again; `notify` sending nothing for a mail marked `Auto-Submitted` (the
+  copy is then dropped by the ERP); `body :content "text" :contains` with a list of hosts; the permission names of
+  the mailbox and `allowedIps` of its app password; the JMAP session, `Email/query`, `Email/get`, blob download and
+  `Email/set` destroy.
+- **Upgrade:** **re-check** on the test site with `file_mail.py status` and one mail each: known sender, blind copy,
+  forged address, spam, a mail we send. **Silent**: a renamed variable is empty, and an empty result counts as "not
+  checked", so senders are then asked by click only.
+- **Not proved yet:** nothing of this has run on a server (26 December 2026).
+- **Tests:** `tests/test_file_mail.py`, `tests/test_file_requests.py` (fake server).
+
 ### MAIL-8 Webhook to the ERP for mail alerts, and the ERP's account-listing login (P149; made against Stalwart 1.1.1)
 
 - **What:** `alerts_setup` in `integrations/mail/stalwart_bootstrap.py`, when the profile has `alerts`:
@@ -3650,6 +3691,19 @@ Made against: commit `c843a4a` (1.22.1, re-applied 2 December 2026, P163), `inte
   alone can allow it).
 - **Tests:** `tests/test_mail_retention.py`.
 
+### WEBMAIL-5 Beside a mail with a file link: whether its sender was asked (P397; made against 1.22.1)
+
+- **What and why:** `overlay/components/cloud-file-request.tsx` shows the agreed line beside such a mail, and a click on
+  the link asks instead of opening it.
+- **How:** `source-patches.json` puts the component after the phishing banner in `components/email/email-viewer.tsx` and
+  `components/email/thread-conversation-view.tsx` (two exact replacements each, else the build fails: **loud**). The
+  click uses upstream's own plugin hook `uiHooks.onBeforeExternalLink`; answering `false` keeps the link closed.
+- **Relies on:** `emailId` and `href` in that hook's context, and `messageId` on the mail.
+- **Upgrade:** **re-apply** when the build stops; **re-check** the hook: with a changed context the link opens as any
+  other (**silent**).
+- **Retire when:** never by itself; it is our own workflow.
+- **Tests:** `tests/test_webmail_file_request.py`; the TypeScript was checked against the pinned source.
+
 ## Paperless-ngx (documents)
 
 Made against: 3.4.2.
@@ -3764,7 +3818,9 @@ Made against: 3.4.2.
   (100:101) with a read-only root: it writes `clamd.conf`, `freshclam.conf` and `clamav-milter.conf` to `/tmp` from the
   stack's settings and starts freshclam, clamd and clamav-milter like that script does (first download without
   `NotifyClamd`). Choices: `ConcurrentDatabaseReload no`, `TestDatabases no` (memory), `OnInfected Reject`,
-  `OnFail Defer` (or `Accept`), `StreamMaxLength`/`MaxFileSize` from `CI_SCANNER_CLAMAV_MAX_SCAN_MB`. **Re-check** at
+  `OnFail Defer` (or `Accept`), `StreamMaxLength`/`MaxFileSize` from `CI_SCANNER_CLAMAV_MAX_SCAN_MB`, `MaxScanSize` four
+  times that, `AlertExceedsMax` from `CI_SCANNER_CLAMAV_ALERT_OVER_LIMIT`, `TemporaryDirectory` on the volume (P397).
+  `file_links/incoming.py` counts on these limits and on the name `Heuristics.Limits.Exceeded`. **Re-check** at
   every upgrade: the image's init script, option names, and that `tini`, `nc`, user 100:101 and the clamav binaries
   are where the script expects them (loud: the container does not start).
 - **TIKA-1** Apache Tika 3.2.3: plain image. **None.**

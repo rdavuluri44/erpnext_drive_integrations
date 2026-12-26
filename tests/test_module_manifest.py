@@ -97,6 +97,7 @@ CROSSED = {
         'custom_hr/api.py custom_hr/app_settings.py custom_hr/send_token.py'),
     ('erp-addon-shell', 'custom-hr'): (f'{SHELL}; {FILL}', 'bootstrap.py hooks.py settings_fill.py'),
     ('erp-addon-shell', 'desktop-updates'): (SHELL, 'hooks.py'),
+    ('erp-addon-shell', 'file-archive'): (FILL, 'settings_fill.py'),
     ('erp-addon-shell', 'file-links'): (FILL, 'settings_fill.py'),
     ('erp-addon-shell', 'notifications'): (FILL, 'settings_fill.py'),
     ('erp-addon-shell', 'onboarding'): (f'{SHELL}; {FILL}', 'bootstrap.py settings_fill.py'),
@@ -104,7 +105,12 @@ CROSSED = {
     ('erp-addon-shell', 'phone-app-server'): (f'{SHELL}; {FILL}', 'hooks.py settings_fill.py'),
     ('erp-addon-shell', 'portal-sso'): (f'{SHELL}; {FILL}', 'hooks.py settings_fill.py'),
     ('erp-addon-shell', 'thinclient-sessions'): (FILL, 'settings_fill.py'),
-    ('file-links', 'onboarding'): ("a test copy mails a code with the sender of the onboarding forms", 'file_links/service.py'),
+    ('file-links', 'onboarding'): ("a test copy mails a code with the sender of the onboarding forms",
+                                   'file_links/service.py file_links/request_mail.py'),
+    ('file-links', 'file-archive'): (
+        "a file that is deleted by its own rule is forgotten by the archive too, and the archive's word for a changed file is used; "
+        "the archive builds on file-links, so declaring it here would make a circle",
+        'file_links/kept_files.py file_links/old_files.py'),
     ('mail', 'portal-sso'): (
         "the settings records of the Desk stand in the folder of the mail settings, their rules in the portal",
         'cloud_integrations/doctype/pc_browser_block/pc_browser_block.py '

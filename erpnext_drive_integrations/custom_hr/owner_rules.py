@@ -1,7 +1,7 @@
 """The owner and the administrators (P398): the rules that need no database, and every text a person sees.
 
-`TEXTS` holds the texts the owner agreed, word for word. A situation without an agreed text is in `NO_TEXT_YET`: the
-person gets its code only, never a sentence nobody agreed. Give it its text there once one is agreed.
+`TEXTS` holds the texts the owner agreed, word for word. A new situation needs an agreed text first; `NO_TEXT_YET`
+(the codes shown without one) is empty and stays so.
 """
 import hashlib
 import hmac
@@ -29,24 +29,64 @@ TEXTS = {
     'owner_is_admin': 'You are now the administrator, because the last one left.',
     'owner_phone_needed': "The owner's phone is not set up yet. Set it up first, then you can leave.",
 }
-# Codes shown without a sentence until the owner agrees one.
-NO_TEXT_YET = (
-    # refusals
-    'owner_only', 'owner_phone_only', 'leave_on_phone_only', 'owner_exists', 'no_owner', 'owner_named_already',
-    'not_named', 'several_owners', 'owner_record_unreadable', 'server_only', 'administrator_protected', 'admin_paused',
-    'admin_not_confirmed', 'already_admin', 'not_admin', 'already_paused', 'not_paused', 'own_request', 'not_allowed',
-    'not_found', 'person_inactive', 'role_profile', 'password_needed', 'mail_invalid', 'mail_not_outside',
-    'mail_not_sent', 'code_wrong', 'code_expired', 'code_limit', 'face_needed', 'face_not_usable', 'face_owner_only',
-    'way_not_available', 'request_too_old', 'request_running', 'nothing_to_stop', 'already_voted', 'last_admin',
-    'phone_not_confirmed', 'signature_needed', 'phone_only',
-    # notices
-    'notice_owner_named', 'notice_owner_changed', 'notice_owner_was', 'notice_admin_paused', 'notice_admin_lifted',
-    'notice_admin_added', 'notice_admin_removed', 'notice_admin_left', 'notice_you_are_admin', 'notice_new_phone_reason',
-    'notice_tampering', 'notice_owner_tries', 'mail_code',
-)
+# The refusals agreed on 26 December 2026: one sentence for each group of codes. Every one ends with NOTHING; the code
+# itself stays in the answer and the log.
+NOTHING = ' Nothing was changed.'
+REFUSALS = {
+    ('owner_only', 'face_owner_only', 'not_allowed'): 'Only the owner can do this.',
+    ('owner_phone_only', 'leave_on_phone_only', 'phone_only'): 'Do this in the phone app, with your fingerprint.',
+    ('phone_not_confirmed', 'signature_needed'): 'Your phone is not set up for this yet.',
+    ('administrator_protected',): 'Only the owner can change an administrator.',
+    ('admin_paused',): 'This administrator is paused. Only the owner can lift it.',
+    ('admin_not_confirmed',): 'The owner has not confirmed this administrator.',
+    ('already_admin', 'not_admin', 'already_paused', 'not_paused', 'owner_exists'): 'This is already done.',
+    ('own_request',): 'Choose another person.',
+    ('not_found', 'person_inactive'): 'This person was not found or cannot sign in.',
+    ('role_profile',): "This person's roles come from a role profile. Change the profile first.",
+    ('last_admin',): 'This is the last administrator who can sign in.',
+    ('no_owner', 'not_named'): 'There is no owner yet.',
+    ('owner_named_already',): 'An owner has already been named.',
+    ('several_owners', 'owner_record_unreadable', 'server_only'): 'This needs the person who runs the server.',
+    ('mail_invalid', 'mail_not_outside'): 'Use a mail address outside this company.',
+    ('mail_not_sent',): 'The code could not be sent. Try again.',
+    ('code_wrong', 'code_expired'): 'This code is wrong or too old. Ask for a new one.',
+    ('code_limit',): 'Too many codes today. Try again tomorrow.',
+    ('face_needed',): 'Do the face check first.',
+    ('face_not_usable',): 'Your face check cannot be used here. Try another way.',
+    ('way_not_available',): 'This way is not set up. Try another way.',
+    ('request_running',): 'A request is already running.',
+    ('request_too_old',): 'This request is too old. Start again.',
+    ('nothing_to_stop',): 'There is nothing to stop.',
+    ('already_voted',): 'You have already answered.',
+}
+TEXTS.update({code: sentence + NOTHING for codes, sentence in REFUSALS.items() for code in codes})
+TEXTS['password_needed'] = TEXTS['make_password']
+# The messages agreed on 26 December 2026.
+TEXTS.update({
+    'notice_owner_named': 'You were named as the owner. Confirm it on your phone.',
+    'notice_owner_named_others': 'An owner has already been named.',
+    'notice_owner_changed': '{name} is now the owner.',
+    'notice_owner_was': 'You are no longer the owner.',
+    'notice_admin_added': '{name} is now an administrator.',
+    'notice_admin_removed': '{name} is no longer an administrator.',
+    'notice_admin_paused': '{name} was paused by {by}.',
+    'notice_admin_lifted': '{name} is active again.',
+    'notice_you_are_admin': 'You are now an administrator.',
+    'notice_owner_tries': 'Someone tried five times to become the owner again and failed. Call the owner.',
+    'notice_tampering': 'Someone tried to change the owner or an administrator outside the allowed way.',
+    # Only to the owner's old phone and recovery email: administrators never learn that a master password exists.
+    'notice_new_phone_reason': 'Your master password was used to ask for a new phone. If this was not you, stop it now.',
+    'mail_code': 'Your code is {code}. It works for 15 minutes. Give it to nobody.',
+    'mail_code_subject': 'It works for 15 minutes. Give it to nobody.',   # the code never stands in a subject line
+    # The list of people without a normal browser (portal/browser_block.py): the owner is told.
+    'notice_browser_pass': '{by} gave {name} a pass for normal browsers until {until}. Reason: {reason}.',
+    'notice_browser_off_list': '{by} took {name} off the list. {name} can use any browser now. Reason: {reason}.',
+})
+# Codes shown without a sentence. Empty since 26 December 2026, and tests/test_owner_and_administrators.py keeps it so.
+NO_TEXT_YET = ()
 
 
-def text(code, **values):
+def text(code, /, **values):
     """The agreed text of a code, or the code itself while no text is agreed."""
     found = TEXTS.get(code)
     if found is None:

@@ -228,6 +228,54 @@ http:
       middlewares:
       - cloud-native-clean-headers
       tls: {}
+    # P397: where a sender uploads a file to us instead of behind an outside link, without a sign-in. The page is
+    # static (the secret is in the fragment); its four calls are POST, these exact paths, and check the secret, a
+    # one-time code and a ticket themselves (file_links/request_public.py). A piece of a file is at most 4 MB.
+    cloud-native-file-request-page:
+      rule: Host(`erp.example.com`) && Path(`/file-request`) && Method(`GET`)
+      entryPoints:
+      - https
+      priority: 335
+      service: public-erp@file
+      middlewares:
+      - cloud-native-clean-headers
+      tls: {}
+    cloud-native-file-request-open:
+      rule: Host(`erp.example.com`) && Path(`/api/method/erpnext_drive_integrations.file_links.request_public.open_link`) && Method(`POST`)
+      entryPoints:
+      - https
+      priority: 335
+      service: public-erp@file
+      middlewares:
+      - cloud-native-clean-headers
+      tls: {}
+    cloud-native-file-request-confirm:
+      rule: Host(`erp.example.com`) && Path(`/api/method/erpnext_drive_integrations.file_links.request_public.confirm`) && Method(`POST`)
+      entryPoints:
+      - https
+      priority: 335
+      service: public-erp@file
+      middlewares:
+      - cloud-native-clean-headers
+      tls: {}
+    cloud-native-file-request-part:
+      rule: Host(`erp.example.com`) && Path(`/api/method/erpnext_drive_integrations.file_links.request_public.part`) && Method(`POST`)
+      entryPoints:
+      - https
+      priority: 335
+      service: public-erp@file
+      middlewares:
+      - cloud-native-clean-headers
+      tls: {}
+    cloud-native-file-request-finish:
+      rule: Host(`erp.example.com`) && Path(`/api/method/erpnext_drive_integrations.file_links.request_public.finish`) && Method(`POST`)
+      entryPoints:
+      - https
+      priority: 335
+      service: public-erp@file
+      middlewares:
+      - cloud-native-clean-headers
+      tls: {}
     cloud-native-telegram-webhook:
       rule: Host(`erp.example.com`) && Path(`/api/method/erpnext_drive_integrations.outside_chat.api.telegram`)
         && Method(`POST`)

@@ -68,6 +68,11 @@ class Configuration(unittest.TestCase):
         self.assertEqual(len(chat), 1)
         self.assertIn('chat_name', chat[0]['expression'])
 
+    def test_the_sign_in_services_logout_ends_the_browser_and_the_chat_screens_tokens(self):
+        # P198: MAS 1.31.1 does nothing by default; `logout_all` would also end a phone signed in by a device code, which is off.
+        self.assertEqual(self.mas['upstream_oauth2']['providers'][0]['on_backchannel_logout'], 'logout_all')
+        self.assertIs(self.mas['oauth']['device_code_grant_enabled'], False)
+
     def test_people_cannot_change_what_the_sign_in_service_says(self):
         account = self.mas['account']
         for name in ('email_change_allowed', 'displayname_change_allowed', 'password_registration_enabled',

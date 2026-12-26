@@ -24,7 +24,8 @@ to this one scanner; one set of signatures is kept fresh and watched for all of 
 ## Requirements
 
 Docker with Compose; outbound HTTPS from the `updates` network to ClamAV's signature mirror
-(`database.clamav.net`); about 1.5 GB of memory and 1 GB of disk for the signatures.
+(`database.clamav.net`); about 1.5 GB of memory, 1 GB of disk for the signatures, and four times the largest file to scan
+free on the same volume (checked at start).
 
 ## Reuse
 
@@ -33,7 +34,8 @@ mail server's milter at the scanner's fixed address, port 7357.
 
 ## Configuration
 
-`CI_SCANNER_CLAMAV_MAX_SCAN_MB` (100, 1 to 1000), `CI_SCANNER_CLAMAV_UPDATE_CHECKS` (12, 1 to 50),
+`CI_SCANNER_CLAMAV_MAX_SCAN_MB` (100, 1 to 1000), `CI_SCANNER_CLAMAV_ALERT_OVER_LIMIT` (`no` or `yes`),
+`CI_SCANNER_CLAMAV_UPDATE_CHECKS` (12, 1 to 50),
 `CI_SCANNER_CLAMAV_MAIL_WHEN_DOWN` (`tempfail` or `accept`), `CI_SCANNER_CLAMAV_SUBNET` (`172.30.252.0/24`) and
 `CI_SCANNER_CLAMAV_ADDRESS` (`172.30.252.10`); checked by `tools/prepare_runtime.py` and again by `start.sh`.
 

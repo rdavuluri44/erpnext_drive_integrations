@@ -1,9 +1,9 @@
 """The phone app's calls about the owner and the administrators (P398). New calls: an app that does not know them works
 as before. Part of the contract fingerprint (contract.py); described in API.md, "The owner and the administrators".
 
-Every answer has `code`; a refusal has `code` and the agreed text, or the code alone where the owner has agreed no text
-yet (`owner_rules.NO_TEXT_YET`). The five `owner_recover_*` calls are open to a phone without a key: POST only, rate
-limited, let past the sign-in gateway by their exact paths, and answered `not_found` for anybody but the owner.
+Every answer has `code`; a refusal has `code` and, beside it, the agreed text (`owner_rules.TEXTS`). The five
+`owner_recover_*` calls are open to a phone without a key: POST only, rate limited, let past the sign-in gateway by
+their exact paths, and answered `not_found` for anybody but the owner.
 """
 import frappe
 
@@ -171,6 +171,8 @@ def owner_recover_state(signup_id=None, install_id=None):
     return owner_recovery.state_of(signup_id, install_id)
 
 
+# Since 26 December 2026 the right password starts the 24 hours, as the code and the vote do, and the call may answer
+# request_running and request_too_old too. (A comment: the call keeps its shape, and the apps the contract they know.)
 @frappe.whitelist(allow_guest=True, methods=['POST'])
 def owner_recover_password(signup_id=None, install_id=None, master_password=None):
     """Refusals: those of `owner_recover_state`, password_wrong, password_locked, face_needed."""

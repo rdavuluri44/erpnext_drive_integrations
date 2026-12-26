@@ -89,7 +89,7 @@ def init_state():
         # P172: the device the sign-in service says the session is on (`unformat_device`), and a second device's last
         # use and address (idle time, hard cap, the network rule).
         for column in ('sub TEXT', 'device TEXT', 'last_seen INTEGER', 'last_address TEXT', 'apple_group INTEGER',
-                       'auth_time INTEGER', 'amr TEXT', 'login TEXT', 'login_at INTEGER', 'idp TEXT', 'way TEXT'):
+                       'auth_time INTEGER', 'amr TEXT', 'login TEXT', 'login_at INTEGER', 'idp TEXT', 'way TEXT', 'gate INTEGER'):
             add_column(db, 'sessions', column)
         # P172 (one computer session per person): why a browser was ended (ENDED_BY_NEWER_SIGNIN), so the computer it
         # was on can say so on its sign-in page.
@@ -213,7 +213,7 @@ def callback(code, state):
     from . import browser_block
     app = bool(native_app_authorize_target(redirect_to, native_client_id(), frappe.conf.get("host_name")))
     way = browser_block.way(claims, app)
-    if way == browser_block.BROWSER and browser_block.blocked(email):
+    if browser_block.refuses(way, email):
         browser_block.hold(email, info, claims, redirect_to)   # the page that asks for the proof; nobody is signed in
     complete_signin(email, info, claims, redirect_to, way, app)
 
@@ -380,6 +380,8 @@ def on_session_creation(login_manager):
         try:
             db.execute("UPDATE sessions SET idp=?, way=? WHERE site=? AND hash=?",
                        (claim_session(claims), frappe.flags.get("cloud_signin_way"), *row[:2]))
+            if claims.get("unformat_desktop_gate") is True:   # browser_block.DESKTOP_GATE_CLAIM
+                db.execute("UPDATE sessions SET gate=1 WHERE site=? AND hash=?", row[:2])
         except sqlite3.OperationalError as error:
             if "no such column" not in str(error).lower():
                 raise
@@ -559,6 +561,17 @@ def require_signin_after_end(bid, claims, redirect_to):
     query.pop("max_age", None)
     query["prompt"] = "login"
     redirect(urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), parts.fragment)))
+
+
+def documents_follow(bid):
+    """P198: the documents (DMS) keep a session of their own that ends when this cookie changes. A computer that was ended from
+    elsewhere gets a new value on the page it lands on, always the same one, so two open tabs do not chase each other. Not
+    earlier: the Desk must first leave in its own way (session.js)."""
+    with registry() as db:
+        row = db.execute("SELECT revoked FROM browsers WHERE id=?", (bid,)).fetchone()
+    value = digest("signed-out:" + bid)[:32]
+    if row and row["revoked"] and frappe.request.cookies.get("cloud_logout_epoch", "") != value:
+        cookie("cloud_logout_epoch", value, httponly=False, max_age=604800)
 
 
 def signed_out_elsewhere():
@@ -835,6 +848,8 @@ def before_request():
     bid = browser_id()
     method = method_of(path)
     callback_call = is_callback(path)
+    if bid and path in ("/login", "/signed-out") and frappe.request.method == "GET" and not frappe.request.cookies.get(PENDING_COOKIE):
+        documents_follow(bid)
     if (bid and not callback_call and method != BACKCHANNEL
             and ended_by_newer_signin(bid)):
         if frappe.session.user != "Guest":
@@ -1029,6 +1044,12 @@ def session_status():
 def after_request(response, request):
     for name, value, httponly, max_age in frappe.flags.get("cloud_cookies") or []:
         response.set_cookie(name, value, domain=None if host_only_cookie() else "example.com", secure=True, httponly=httponly, samesite="Lax", max_age=max_age)
+    if enabled() and request.path in ("/login", "/place_holder"):
+        from . import browser_block
+        try:
+            browser_block.mark_client(response, request)
+        except Exception:  # noqa: BLE001 - it only chooses a text
+            pass
     if frappe.flags.get("cloud_logout_cleanup"):
         response.headers["Clear-Site-Data"] = '"cache", "storage"'
     if enabled() and response.content_type and "text/html" in response.content_type and not response.direct_passthrough:

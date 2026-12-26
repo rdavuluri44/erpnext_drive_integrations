@@ -5,7 +5,8 @@ These checks fail if a sign-out of the phone app (its own, or one the server mad
 client or a PC browser signed in; if a renewal, a lost renewal, a token that ran out or a client switched off ends one; if
 a token of an ended sign-in, sent again, ends a computer the person signed in on since; if two ends at once count twice; if
 a renewal under way outlives the sign-out; if a tablet, another phone, another person or another site is touched; or if the
-sign-in service is told to end a session that is not the computer's. Written with AI assistance (Claude).
+sign-in service is told to end a session that is not the computer's, leaves what a computer opened in Drive, mail or chat, or
+is not asked again after a failure. Written with AI assistance (Claude).
 """
 import sys
 import threading
@@ -14,6 +15,7 @@ import types
 import unittest
 from pathlib import Path
 from unittest import mock
+from urllib.parse import parse_qs
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_presence_gates as gates  # noqa: E402
@@ -332,7 +334,7 @@ class TheServerEndsIt(Case):
 
     def test_the_hooks_name_what_is_here(self):
         text = (gates.ROOT / 'erpnext_drive_integrations/portal/hooks.py').read_text(encoding='utf-8')
-        for name in ('revoke_token', 'token_changed'):
+        for name in ('revoke_token', 'token_changed', 'retry'):
             self.assertIn(f'erpnext_drive_integrations.portal.phone_signout.{name}"', text)
             self.assertTrue(callable(getattr(phone_signout, name)))
         signup = (gates.ROOT / 'erpnext_drive_integrations/phone_app/signup.py').read_text(encoding='utf-8')
@@ -340,61 +342,159 @@ class TheServerEndsIt(Case):
 
 
 class AtTheSignInService(Case):
-    def rows(self):
+    """`asked`: what the sign-in service's own part was asked (browser-block, which ends tokens and chat); `gone`: the sessions
+    ended through authentik's plain call. `answers`: True, False, or the HTTP status of a failure (None: not reached)."""
+    def setUp(self):
+        super().setUp()
+        self.asked, self.gone, self.answers, self.logged = [], [], [], []
         row = lambda c, system, user=5: {'uuid': UUIDS[c], 'user': user, 'user_agent': {'os': {'family': system}}}
-        return [row('a', 'Windows'), row('b', 'Linux'), row('c', 'Android'), row('d', 'Windows', 6), row('e', 'iOS'),
-                {'uuid': UUIDS['f'], 'user': 5}]
-
-    def run_job(self, answers=None):
-        gone, answers = [], list(answers or [])
-
-        def call(method, path, **_):
-            gone.append(path)
-
-        def pages(path):
-            if answers and answers.pop(0):
-                raise signin_service.Unavailable('down')
-            return self.rows()
+        self.rows = [row('a', 'Windows'), row('b', 'Linux'), row('c', 'Android'), row('d', 'Windows', 6), row('e', 'iOS'),
+                     {'uuid': UUIDS['f'], 'user': 5}]
         module = types.ModuleType('erpnext_drive_integrations.phone_app.signup_authentik')
         module.SigninServiceError = type('SigninServiceError', (Exception,), {})
         import erpnext_drive_integrations.phone_app as package
-        method, kwargs = self.jobs[0]
+
+        def call(method, path, data=None, ok=()):
+            if method == 'DELETE':
+                self.gone.append(next(c for c in UUIDS if UUIDS[c] in path))
+                return None
+            answer = self.answers.pop(0) if self.answers else True
+            if not isinstance(answer, bool):
+                error = module.SigninServiceError('down')
+                error.status = answer
+                raise error
+            query = {k: v[0] for k, v in parse_qs(path.partition('?')[2]).items()}
+            self.assertEqual((query['person'], query['action']), ('5', 'end'))
+            self.asked.append(query['sessions'])
+            return {'passing': answer}
+        for patch in (mock.patch.dict(sys.modules, {module.__name__: module}), mock.patch.object(package, 'signup_authentik', module, create=True),
+                      mock.patch.object(signin_service, 'person_pk', return_value=5), mock.patch.object(phone_signout.time, 'sleep'),
+                      mock.patch.object(fake, 'log_error', side_effect=lambda title=None, message=None: self.logged.append(title), create=True),
+                      mock.patch.object(signin_service, 'client', return_value=types.SimpleNamespace(call=call, pages=lambda path: self.rows))):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def sign_out(self, *answers, uuid=UUIDS['a']):
+        """A computer (or two), the phone signs out, and the job runs."""
+        self.answers = list(answers)
+        self.computer('pc', uuid=uuid)
+        self.phone('t1')
+        self.revoke('t1')
+        (method, kwargs), = self.jobs
         self.assertEqual(method, phone_signout.JOB)
         self.assertEqual((kwargs.pop('queue'), kwargs.pop('enqueue_after_commit')), ('short', False))
-        with mock.patch.dict(sys.modules, {module.__name__: module}), mock.patch.object(package, 'signup_authentik', module, create=True), \
-                mock.patch.object(signin_service, 'person_pk', return_value=5), mock.patch.object(phone_signout.time, 'sleep') as slept, \
-                mock.patch.object(signin_service, 'client', return_value=types.SimpleNamespace(call=call, pages=pages)):
-            phone_signout.end_signin_sessions(**kwargs)
-        return [c for c in UUIDS if any(UUIDS[c] in path for path in gone)], slept.call_count
+        return phone_signout.end_signin_sessions(**kwargs)
 
-    def test_exactly_the_computers_session_ends(self):
-        self.computer('pc', uuid=UUIDS['a'])
-        self.phone('t1')
-        self.revoke('t1')
-        self.assertEqual(self.run_job(), (['a'], 0))
+    def left(self, later=None):
+        """The ends that wait; with `later`, `retry` runs that many seconds after them first."""
+        if later is not None:
+            now = time.time()
+            with mock.patch.object(phone_signout.time, 'time', return_value=now + later):
+                phone_signout.retry()
+        phone_signout._ends()
+        return [row['sessions'] for row in phone_signout._ends('SELECT * FROM signin_ends')]
+
+    def test_exactly_the_computers_session_ends_with_what_it_opened(self):
+        self.computer('tablet', device='tablet', uuid=UUIDS['c'])
+        self.computer('other', user='hr@x', uuid=UUIDS['d'])
+        self.sign_out()
+        self.assertEqual((self.asked, self.gone, self.left()), ([UUIDS['a']], [], []))
 
     def test_without_its_name_every_one_but_the_phones_ends(self):
-        self.computer('pc')
-        self.phone('t1')
-        self.revoke('t1')
-        self.assertEqual(self.run_job()[0], ['a', 'b', 'f'])
+        self.sign_out(uuid=None)
+        self.assertEqual((self.asked, self.left()), ([','.join(UUIDS[c] for c in 'abf')], []))
 
     def test_someone_elses_session_never_ends(self):
-        self.computer('pc', uuid=UUIDS['d'])
-        self.phone('t1')
-        self.revoke('t1')
-        self.assertEqual(self.run_job()[0], [])
+        self.sign_out(False, False, False, uuid=UUIDS['d'])
+        self.assertEqual(self.gone, [])
 
-    def test_a_service_that_is_down_is_asked_again(self):
+    def test_a_chat_that_does_not_answer_is_asked_again_until_it_does(self):
+        self.sign_out(False, False, False)
+        self.assertEqual((len(self.asked), self.left()), (3, [UUIDS['a']]))
+        self.assertEqual(self.left(later=10), [UUIDS['a']])
+        self.assertEqual(len(self.asked), 3, 'the job may still be at it')
+        self.answers = [False]
+        self.assertEqual(self.left(later=60), [UUIDS['a']])
+        self.assertEqual(self.left(later=120), [])
+        self.assertEqual(self.asked, [UUIDS['a']] * 5)
+
+    def test_a_service_that_is_down_is_asked_again_and_keeps_its_sessions_until_then(self):
+        self.sign_out(None, 502)
+        self.assertEqual((self.asked, self.gone, self.left()), ([UUIDS['a']], [], []), 'a session ended plainly would leave its tokens')
+
+    def test_at_the_last_try_of_the_job_at_least_the_sessions_end(self):
+        self.sign_out(None, None, None)
+        self.assertEqual((self.gone, self.left(), len(self.logged)), (['a'], [UUIDS['a']], 1))
+        self.assertEqual(self.left(later=60), [])
+
+    def test_a_job_that_was_lost_is_made_up_for(self):
         self.computer('pc', uuid=UUIDS['a'])
         self.phone('t1')
-        self.revoke('t1')
-        self.assertEqual(self.run_job([1, 1]), (['a'], 2))
+        with mock.patch.object(fake, 'enqueue', side_effect=OSError('queue')):
+            self.assertEqual(self.revoke('t1'), 'done')
+        self.assertEqual((self.left(later=60), self.asked), ([], [UUIDS['a']]))
+
+    def test_a_sign_in_service_without_our_part(self):
+        self.sign_out(404)
+        self.assertEqual((self.gone, self.left()), (['a'], []))
+        self.assertEqual(self.logged, ['P198: the browser block at the sign-in service'], 'and it is said')
+
+    def test_trying_ends_after_a_day_and_is_said(self):
+        self.sign_out(False, False, False)
+        self.answers = [False] * 9
+        for later in (3700, 3800, 7000):
+            self.left(later=later)
+        self.assertEqual(len(self.asked), 4, 'after an hour: once an hour')
+        self.assertEqual((self.left(later=86500), self.logged[-1]), ([], 'P198: a sign-out was not finished'))
+
+    def test_one_that_never_succeeds_does_not_hold_up_the_others(self):
+        for n in range(5):
+            phone_signout._remember(f'p{n}@x', UUIDS['a'])
+        self.answers = [None] * 3
+        self.assertEqual(len(self.left(later=60)), 5)
+        self.assertEqual(len(self.left(later=61)), 3, 'the two it had not come to')
 
     def test_no_computer_no_job(self):
         self.phone('t1')
         self.revoke('t1')
-        self.assertEqual(self.jobs, [])
+        self.assertEqual((self.jobs, self.left()), ([], []))
+
+    def test_many_sessions_go_in_parts(self):
+        phone_signout.end_there('pm@x', ','.join([UUIDS['a']] * 120), 1)
+        self.assertEqual([len(part.split(',')) for part in self.asked], [50, 50, 20])
+
+    def test_everything_ends_for_end_all_sessions(self):
+        self.assertTrue(phone_signout.end_everything('pm@x'))
+        self.assertEqual((self.asked, self.gone, self.left()), (['all'], [], []))
+
+    def test_everything_that_is_not_done_goes_on_and_ends_no_later_sign_in_plainly(self):
+        self.answers = [False]
+        self.assertFalse(phone_signout.end_everything('pm@x'))
+        self.assertEqual((sorted(self.gone), self.left()), (['a', 'b', 'c', 'e', 'f'], ['all']))
+        self.gone.clear()
+        self.answers = [False]
+        self.assertEqual((self.left(later=60), self.gone), (['all'], []))
+        self.assertEqual((self.left(later=120), self.gone), ([], []))
+        self.answers = [None]
+        self.assertFalse(phone_signout.end_everything('pm@x'), 'not reached')
+
+    def test_the_documents_follow_once_the_computer_shows_its_way_out(self):
+        pc = self.computer('pc', uuid=UUIDS['a'])
+        sso.cookie.reset_mock()
+        fake.request = fake.local.request = types.SimpleNamespace(cookies={'cloud_logout_epoch': 'before'})
+        sso.documents_follow(pc)
+        sso.cookie.assert_not_called()                          # still signed in
+        self.phone('t1')
+        self.revoke('t1')
+        sso.cookie.reset_mock()
+        fake.request = fake.local.request = types.SimpleNamespace(cookies={'cloud_logout_epoch': 'before'})
+        sso.documents_follow(pc)
+        name, value = sso.cookie.call_args.args
+        self.assertEqual((name, len(value)), ('cloud_logout_epoch', 32))
+        sso.cookie.reset_mock()
+        fake.request.cookies['cloud_logout_epoch'] = value
+        sso.documents_follow(pc)
+        sso.cookie.assert_not_called()                          # once: a second tab is not sent round
 
     def test_only_a_uuid_is_a_name(self):
         self.assertEqual(sso.claim_session({'unformat_session': UUIDS['a']}), UUIDS['a'])
