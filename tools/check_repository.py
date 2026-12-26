@@ -28,8 +28,34 @@ def check(root, deny=()):
         except (SyntaxError,ValueError) as exc:errors.append(f'{p.relative_to(root)}: {exc}')
     errors+=check_imports(root,sorted(sources))
     errors+=check_native_pn(root)
+    errors+=check_private_items(root)
     if errors:raise ValueError('\n'.join(errors))
     return count
+
+
+# Private work items stay private ---------------------------------------------------------------------------------------
+# The work list of the private repository has its own numbers: two capital P and digits. None may stand in a public file.
+# The phone app labels the rows of its own tables PP + 1 to 6; only those, and only in its folder, are not ours.
+# A number written with a hyphen is not refused: ERPNext names its Production Plans that way.
+PRIVATE_ITEM=re.compile(r'(?<![A-Za-z0-9])PP[0-9]+(?![A-Za-z0-9])')
+PHONE_APP,PHONE_LABEL='mobile-native',re.compile('PP[1-6]')
+
+
+def check_private_items(root):
+    """Every text file and every file name, whatever its extension. Says where, never which number."""
+    root=pathlib.Path(root);errors=[]
+    def found(text,phone):
+        return any(not (phone and PHONE_LABEL.fullmatch(m.group())) for m in PRIVATE_ITEM.finditer(text))
+    for p in sorted(root.rglob('*')):
+        rel=p.relative_to(root)
+        if any(x in rel.parts for x in SKIP) or not p.is_file():continue
+        phone=rel.parts[0]==PHONE_APP
+        if found(rel.as_posix(),phone):errors.append(f'{rel.parent.as_posix()}: a file name holds a private work item number')
+        data=p.read_bytes()
+        if b'PP' not in data or b'\0' in data:continue  # nothing to find, or a binary file
+        for number,line in enumerate(data.decode('utf-8','replace').splitlines(),1):
+            if found(line,phone):errors.append(f'{rel.as_posix()}:{number}: private work item number')
+    return errors
 
 
 # b98: the native app's node library (mobile-native/pn) is built in only after Gradle checked it --------------------------

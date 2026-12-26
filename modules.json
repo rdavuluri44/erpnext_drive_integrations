@@ -1223,6 +1223,7 @@
         "tests/test_decisions_documented.py",
         ".client-identity-fingerprints",
         "tests/test_check_imports.py",
+        "tests/test_check_private_items.py",
         "tools/run_unit_tests.py",
         "tools/README.md",
         "tests/test_brand_assets.py",

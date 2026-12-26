@@ -2634,7 +2634,7 @@ table ("agreed, go"); and "The PC joins too": the PC itself stays a thin client 
   of the PC per desk (`host.localsend_port` + desk − 1) is forwarded to that desk's LocalSend port, and the PC announces
   the desk on the office network and opens that port to it only while someone is signed in on the desk (the
   [LocalSend guide](thin-client-localsend.md), "Desks").
-- **Only what the desks use** (owner, 18 December 2026, the correction of exception PP23): a desk's QEMU has only the
+- **Only what the desks use** (owner, 18 December 2026, the correction of an accepted exception): a desk's QEMU has only the
   devices named in `tchost.qemu_command` (`-nodefaults`: no 9p file sharing, SD card, smart card or QXL; no guest
   agent; VAPIC off), and the image carries none of QEMU's optional parts that no desk or build VM loads (the other
   audio outputs such as PipeWire, USB redirection, the smart-card reader, the other screens, the bridge helper;
