@@ -710,7 +710,7 @@ def leaves_nothing(wc):
         desk("desktopClient.signedOut(); setTimeout(() => { location.href = 'https://sso.example.com/signin' }, 100); 0")
         until(lambda: "signin" in sites.jobs)
         if touch:
-            win.click(700, strip(wc) + 400)
+            main.run("it.desk.webContents.sendInputEvent({type: 'mouseDown', x: 700, y: 400, button: 'left', clickCount: 1})")      # Windows is locked by now: no real mouse
         logged("sign-out: what our sites kept is wiped", at)
         time.sleep(3)
         check("the sign-in page stays when somebody has clicked in it" if touch else "and begins again when nobody has", (sites.loads.get("desk") == load) is touch)

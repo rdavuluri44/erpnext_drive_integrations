@@ -71,12 +71,12 @@ class Outside {
     s.setPermissionCheckHandler((wc, permission, origin, d) => may(permission, (d && d.requestingUrl) || origin || '', d && d.mediaType ? [d.mediaType] : []));
     s.setDisplayMediaRequestHandler((q, answer) => { this.app.log('web: the screen was refused'); answer(null); });
     s.on('will-download', (e, item, wc) => {
-      const address = item.getURL(), name = item.getFilename(), site = wc ? this.sites.of(wc.getURL()) : null;
+      const address = item.getURL(), name = item.getFilename(), tab = wc && this.#tabOf(wc), site = tab ? this.sites.of(wc.getURL()) || this.sites.of(address) : null;      // a new window that is a file has no page yet
       e.preventDefault();
       this.app.emptyDrop();
       if (!site || !site.download) return this.#downloadOff(site);
       if (!/^blob:/i.test(address) && !this.sites.of(address)) return this.#downloadOff(site);
-      again(s, address, wc).then(f => { if (f && this.#has(wc)) this.#took(site, name, f.bytes); }, () => {});
+      again(s, address, wc).then(f => { if (f && this.#tabs.includes(tab)) this.#took(site, name, f.bytes); }, () => {});
     });
     ipcMain.on('wc-dialog', (e, kind, text) => { this.#ask(e.sender, kind === 'confirm', String(text)).then(yes => { try { e.returnValue = yes; } catch { /* the page has gone */ } }); });
     ipcMain.on('wc-upload-stopped', e => { if (e.senderFrame && this.#has(e.sender)) this.#uploadOff(this.sites.of(e.senderFrame.url)); });
