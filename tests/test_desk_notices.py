@@ -648,13 +648,13 @@ accept:[...document.querySelectorAll('#ph-notice-acts button')].every(b=>{const 
         page = self.person(own=ERP)
         self.erp_shown(page)
         cdp = page.context.new_cdp_session(page)
+        page.evaluate('COVERS.length=0')   # before: the page may cover itself at once, and says it only once
         cdp.send('Emulation.setPageScaleFactor', {'pageScaleFactor': 2})
         for _ in range(50):
             if page.evaluate('visualViewport.scale') == 2:
                 break
             page.wait_for_timeout(50)
         self.assertEqual(page.evaluate('visualViewport.scale'), 2)
-        page.evaluate('COVERS.length=0')
         page.evaluate("visualViewport.dispatchEvent(new Event('resize'))")
         self.assertIs(self.covers(page), True)
         cdp.send('Emulation.setPageScaleFactor', {'pageScaleFactor': 1})
