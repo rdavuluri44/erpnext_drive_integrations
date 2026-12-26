@@ -24,7 +24,7 @@ personal storage and social media by itself. Whether a site is really for our wo
 ## Steps
 
 1. Open **Websites**. Read who asks, for which address and why. If the reason does not say what the work is, ask the person first.
-2. Read the address letter by letter. One that starts with `xn--` stands for letters that can look like ours: refuse it unless you know the site.
+2. Read the address letter by letter. Approve the exact site (`shop.example.com`), not a host where anybody can have a site beneath it (`amazonaws.com`); the page refuses the known ones (`co.in`, `github.io`). One that starts with `xn--` stands for letters that can look like ours: refuse it unless you know the site.
 3. Open the site on your own computer, **not** from a link in a mail. Is it the organisation it says it is?
 4. Answer the three questions from what you see:
    - **Is it for our work?** Yes only when a task of ours needs it.

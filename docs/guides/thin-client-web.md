@@ -220,6 +220,9 @@ thin clients").
 | Private mail, file transfer, personal storage and social media can never be approved, also below a listed site. | Owner, 26 December 2026. |
 | The upload tick counts as "files can be sent out", whatever was answered, and a later upload tick is judged again with the answers given before. | Design: else a site is approved without the tick and gets it afterwards without a question. |
 | A site whose own address is changed is a new site. | Design: same reason. |
+| Two sites cannot have the same address, and a site that was removed keeps its answers: added again, the stricter of the old and the new answers count. The log keeps them for `log_days`. | Design: else a second or a new entry with other answers gets the upload tick. |
+| A public suffix (`co.in`, `gov.in`, `github.io`) is refused as a site and beneath one. One listed from before stays, and the administrators are told every day until it is removed. | Design: below it anybody can have a website, and all of them would open. |
+| A list in force that breaks a rule here is not taken over, not in part either: nothing is stored or sent and the page refuses to save. | Design: else one bad entry would empty the list on every thin client. |
 | A list saved from an older page is refused. | Design: it would silently undo a decision made since. |
 | An administrator may decide their own request; the log says so. | Owner, 26 December 2026 (a site may have one administrator). |
 | What a person only tried to open is not kept; a request, a decision and a file are. | P236 (13 December 2026): never the sites visited. |
@@ -241,6 +244,16 @@ thin clients").
   sites are served from there). An administrator judges these with the three questions.
 - **A site that is listed already and comes on the never list later** stays on the page and is left out of everything the clients get. Remove it there.
 
+### The public suffixes
+
+`erpnext_drive_integrations/thinclient_sessions/public_suffix_list.txt` is an unchanged copy of the [Public Suffix List](https://publicsuffix.org/)
+(MPL-2.0; version, commit and checksum in `docs/open-source.json`). It is read from the copy, never from the network, and a copy with another
+checksum is refused. The host of a wildcard rule (`kawasaki.jp`) counts as a suffix too.
+
+**To renew it** (twice a year, or when a suffix is missed): fetch `https://publicsuffix.org/list/public_suffix_list.dat` in place of the file, put its
+version and SHA-256 into `web_sites.py` (`SUFFIX_SHA256`) and `docs/open-source.json`, run `python tools/open_source.py render` and
+`tests/test_web_sites_requests.py`.
+
 ### Code
 
 `thinclient_sessions/web_sites.py` (the rules), `web_sites_api.py` (the calls), `www/thin-client-web-sites.html` with
@@ -254,30 +267,32 @@ settings of the list. The step `thinclient_sessions/patches/web_ticks.py` gives 
 | `asks_per_day` | 20 | 1 to 200 | requests for a site, per person in 24 hours |
 | `log_days` | 365 | 30 to 3650 | the log and decided requests are deleted after this |
 
-Fixed in code: 20 addresses per site; a reason of 1 to 300 characters.
+Fixed in code: 20 addresses per site; a reason of 1 to 300 characters; 600 files recorded per person and hour (`RECORDS_PER_HOUR`; more are answered with status 429).
 
 | Code | When |
 |:--|:--|
-| `not_address` | not a public host name (an IP address in any form, a port, a user name, letters outside a to z; punycode is taken) |
+| `not_address` | not a public host name (an IP address in any form, a port, a user name, letters outside a to z; punycode is taken), or a public suffix |
 | `never` | the address, or one beneath the site, is on the never list |
 | `no_reason` | no reason, or a longer one than 300 characters |
 | `too_many` | more requests than `asks_per_day` |
 | `needs_answers` | the three questions are not answered |
 | `needs_why` | it breaks a guideline (`broken`: `not_work`, `personal_send_out`) and no reason is written |
 | `changed` | the list was saved from an older page |
-| `not_saved` | a limit, a name that is not allowed, our own address, or the settings publisher did not take the list; nothing is kept |
-| `not_found`, `decided`, `bad_request` | no such request; decided already; a value that makes no sense |
+| `not_saved` | a limit, a name that is not allowed, our own address, the same address twice, the list in force is not known, or the settings publisher did not take the list; nothing is kept. When the publisher gave no clear answer it may have taken the list: the hourly job then sends the stored one again |
+| `not_found`, `decided`, `bad_request` | no such request, or no such site (`record`); decided already; a value that makes no sense |
 | `not_allowed` | a file against the site's tick (it is written into the log all the same) |
+| `list_in_force_refused` (alert inbox) | the first reading of the publisher's list found an entry our rules refuse; the line says which. Put it right in the settings profile or at the publisher; the next opening of the page reads it again |
+| `public_suffix` (alert inbox) | a public suffix listed from before; remove it, and add the exact sites instead |
 | `web_list_only_on_its_page`, `web_setting_out_of_range`, `web_list_too_long` | a save of the record type itself |
 
-What the log's lines say (`action`): `asked`, `approved`, `refused`, `seen`, `site_added`, `site_changed`, `site_removed`, `address_added`,
+What the log's lines say (`action`): `asked`, `approved`, `refused`, `seen`, `site_added`, `site_changed`, `site_removed`, `answers` (what was answered for a removed site: the words that were yes), `address_added`,
 `address_removed`, `ignored`, `media_on`, `media_off`, `upload_on`, `upload_off`, `download_on`, `download_off`, `against_guideline`, `up`,
 `down`, `up_not_allowed`, `down_not_allowed`.
 
 **Order of an update:** the settings publisher first, then the ERP. An older publisher refuses the two new lists, and the page then answers "Not
 saved"; the list is never sent without them. An hourly job sends the list again until the publisher has it.
 
-**What this does not stop:** an address added beneath a site is checked against the never list and logged, but asks no questions; the ERP writes down
+**What this does not stop:** a big host with many people's sites beneath it that is no public suffix itself (`amazonaws.com`); another address of the same organisation (`www.` or a second domain) is a new site with new answers; an address added beneath a site is checked against the never list and logged, but asks no questions; the ERP writes down
 the files a client reports, and cannot see one a client does not report; a person who can run code on the server can change everything.
 
 ### Setup checklist

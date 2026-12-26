@@ -34,11 +34,12 @@ def check(root, deny=()):
 
 
 # Private work items stay private ---------------------------------------------------------------------------------------
-# The work list of the private repository has its own numbers: two capital P and digits. None may stand in a public file.
+# The work list of the private repository has its own numbers: two P and digits, also in small letters, with a space or a
+# hash sign between. None may stand in a public file.
 # The phone app labels the rows of its own tables PP + 1 to 6; only those, and only in its folder, are not ours.
 # A number written with a hyphen is not refused: ERPNext names its Production Plans that way.
-PRIVATE_ITEM=re.compile(r'(?<![A-Za-z0-9])PP[0-9]+(?![A-Za-z0-9])')
-PHONE_APP,PHONE_LABEL='mobile-native',re.compile('PP[1-6]')
+PRIVATE_ITEM=re.compile(r'(?<![A-Za-z0-9])PP[ #]*[0-9]+(?![A-Za-z0-9])',re.I)
+PHONE_APP,PHONE_LABEL='mobile-native',re.compile('PP[1-6]',re.I)
 
 
 def check_private_items(root):
@@ -52,7 +53,7 @@ def check_private_items(root):
         phone=rel.parts[0]==PHONE_APP
         if found(rel.as_posix(),phone):errors.append(f'{rel.parent.as_posix()}: a file name holds a private work item number')
         data=p.read_bytes()
-        if b'PP' not in data or b'\0' in data:continue  # nothing to find, or a binary file
+        if b'pp' not in data.lower() or b'\0' in data:continue  # nothing to find, or a binary file
         for number,line in enumerate(data.decode('utf-8','replace').splitlines(),1):
             if found(line,phone):errors.append(f'{rel.as_posix()}:{number}: private work item number')
     return errors

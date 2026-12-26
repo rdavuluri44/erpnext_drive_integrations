@@ -24,7 +24,8 @@ class PrivateItems(unittest.TestCase):
     def test_a_number_is_refused_wherever_it_stands(self):
         for name in ('a.md', 'docs/b.py', 'sbin/no-extension', 'c.service'):
             self.assertEqual(self.found({name: f'one\nas {ITEM}23 says\n'}), [f'{name}:2: private work item number'])
-        for text in (f'({ITEM}7)', f"{ITEM}123's", f'x_{ITEM}4_y', f'{ITEM}9.'):
+        for text in (f'({ITEM}7)', f"{ITEM}123's", f'x_{ITEM}4_y', f'{ITEM}9.', f'{ITEM} 23', f'{ITEM}#23', f'{ITEM} #23',
+                     ITEM.lower() + '23', ITEM.title() + ' 7'):
             self.assertEqual(len(self.found({'a.txt': text})), 1, text)
         self.assertEqual(len(self.found({f'docs/{ITEM}8 notes.md': 'nothing'})), 1, 'a file name')
 
@@ -32,11 +33,11 @@ class PrivateItems(unittest.TestCase):
         self.assertNotIn('23', ' '.join(self.found({'a.md': f'{ITEM}23'})))
 
     def test_what_is_no_private_number(self):
-        self.assertEqual(self.found({'a.md': f'P23 {ITEM} {ITEM}-1 A{ITEM}23 {ITEM}23x ' + ITEM.lower() + '3',
+        self.assertEqual(self.found({'a.md': f'P23 {ITEM} {ITEM}-1 A{ITEM}23 {ITEM}23x a{ITEM.lower()}3 {ITEM}. 23',
                                      'b.bin': b'\0' + f' {ITEM}23 '.encode()}), [])
 
     def test_the_phone_apps_own_labels(self):
-        self.assertEqual(self.found({'mobile-native/a.kt': f'// {ITEM}1, {ITEM}6'}), [])
+        self.assertEqual(self.found({'mobile-native/a.kt': f'// {ITEM}1, {ITEM}6 fun {ITEM.lower()}2_x'}), [])
         self.assertEqual(len(self.found({'mobile-native/a.kt': f'// {ITEM}23'})), 1, 'another number is refused there too')
         self.assertEqual(len(self.found({'docs/a.md': f'{ITEM}1'})), 1, 'a label of the phone app elsewhere')
 

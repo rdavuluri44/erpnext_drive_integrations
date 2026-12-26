@@ -23,6 +23,7 @@ import hashlib
 import ipaddress
 import json
 import re
+import unicodedata
 import urllib.parse
 from pathlib import Path
 
@@ -44,6 +45,11 @@ ALERT_SOURCE = 'thinclient-web'
 PAGE = '/thin-client-web-sites'
 GROUPS = ('mail', 'transfer', 'storage', 'social')
 NEVER_FILE = Path(__file__).with_name('web_never.json')
+# The Public Suffix List (publicsuffix.org, MPL-2.0), both its sections, unchanged; docs/guides/thin-client-web.md says
+# how to renew it. Version 2026-12-23_14-22-00_UTC.
+SUFFIX_FILE = Path(__file__).with_name('public_suffix_list.txt')
+SUFFIX_SHA256 = '1e517643606d13f3eff2f0b10e76e2617a257784f0737cd1e75e11134b6b52c7'
+TURNS = set('\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069')   # change the direction of a text
 GUIDELINES = ('not_work', 'personal_send_out')
 ANSWERS = ('work', 'personal', 'send_out')
 TICKS = ('media', 'upload', 'download')
@@ -100,7 +106,7 @@ def settings(values):
 
 def host_ok(host):
     """A public host name: lower case, with a domain, no address in any form, no private name."""
-    if not isinstance(host, str) or not HOST.match(host):
+    if not isinstance(host, str) or not HOST.fullmatch(host):
         return False
     labels = host.split('.')
     # A last part that is a number makes the whole an address for a browser (10.1, 0x7f.1, 1.2.3.4).
@@ -164,6 +170,29 @@ def never(host):
     return any(_under(host, entry) for hosts in never_list().values() for entry in hosts)
 
 
+# ---------- the public suffixes ----------
+
+@functools.lru_cache(maxsize=1)
+def suffix_rules():
+    """The rules of the pinned Public Suffix List, in the form of a host name (punycode). ValueError when the file is not
+    the pinned one: a list that cannot be trusted must stop us, not let everything through."""
+    data = SUFFIX_FILE.read_bytes().replace(b'\r\n', b'\n')
+    if hashlib.sha256(data).hexdigest() != SUFFIX_SHA256:
+        raise ValueError('public_suffix_list.txt is not the pinned version')
+    rules = (line.split()[0] for line in data.decode().splitlines() if line.strip() and not line.startswith('//'))
+    return frozenset('.'.join(p if p.isascii() else 'xn--' + p.encode('punycode').decode() for p in rule.split('.'))
+                     for rule in rules)
+
+
+def public_suffix(host):
+    """Anybody can have a name below this host (co.in, github.io): listed, it would open all of them. Also the host of a
+    rule like `*.kawasaki.jp`, below which every name is such a suffix."""
+    rules = suffix_rules()
+    if '!' + host in rules:
+        return False
+    return host in rules or '*.' + host in rules or '*.' + host.partition('.')[2] in rules
+
+
 def parse_host(text):
     """An address beneath a site: a host name (a typed https:// address gives its host)."""
     return parse_address(text)[1]
@@ -185,22 +214,24 @@ def _under(host, domain):
     return host == domain or host.endswith('.' + domain)
 
 
-def clean(sites, most=FORMER_LIMITS, had=(), own=''):
+def clean(sites, most=FORMER_LIMITS, had=(), own='', had_own=()):
     """The page's list, checked: [{id (optional for a new site), name, address, media, upload, download, addresses:
     [host]}] -> rows as they are stored ({id, name, url, host, media, upload, download, addresses}). Invalid otherwise.
     had: addresses listed before; one of them that came on the never list later does not stop a save (`listing` leaves it
-    out everywhere). own: this site's own host name, never an outside website."""
+    out everywhere), nor does a public suffix (it stays, and the administrators are told). own: this site's own host name,
+    never an outside website. had_own: the sites' own addresses before; two sites with the same one are refused, unless
+    they stood there already: the second would have other answers and ticks."""
     if not isinstance(sites, list) or len(sites) > most[0]:
         raise Invalid('not_saved')
     # An id that is given stays with its site, whatever stands above it in the list.
     given = [s.get('id') for s in sites if isinstance(s, dict) and isinstance(s.get('id'), str)
-             and SITE_ID.match(s['id'])]
-    rows, taken, total = [], set(), 0
+             and SITE_ID.fullmatch(s['id'])]
+    rows, taken, total, own_hosts = [], set(), 0, []
     for site in sites:
         if not isinstance(site, dict):
             raise Invalid('not_saved')
         name = (site.get('name') or '').strip() if isinstance(site.get('name'), str) else ''
-        if not SITE_NAME.match(name):
+        if not SITE_NAME.fullmatch(name):
             raise Invalid('not_saved')
         url, host = parse_address(site.get('address'))
         sid = site.get('id') if site.get('id') in given else ''
@@ -208,16 +239,23 @@ def clean(sites, most=FORMER_LIMITS, had=(), own=''):
             sid = make_id(name, host, taken | set(given))
         taken.add(sid)
         hosts = [host]
+        own_hosts.append(host)
+        if own_hosts.count(host) > max(1, list(had_own).count(host)):
+            raise Invalid('not_saved')
         extras = site.get('addresses') or []
         if not isinstance(extras, list) or len(extras) > HOSTS_PER_SITE_MAX * 2:
             raise Invalid('not_saved')
         for text in extras:
             extra = parse_host(text)
+            if never(extra) and extra not in had:      # also one the site covers: it would not open
+                raise Invalid('never', extra)
             if not any(_under(extra, h) for h in hosts):
                 hosts.append(extra)
         for h in hosts:
             if never(h) and h not in had:
                 raise Invalid('never', h)
+            if public_suffix(h) and h not in had:
+                raise Invalid('not_address', h)
             if own and (_under(h, own) or _under(own, h)):
                 raise Invalid('not_saved')
         if len(hosts) > HOSTS_PER_SITE_MAX:
@@ -278,8 +316,11 @@ def answers(given):
 
 
 def reason(text):
-    """A written reason, 1 to REASON_MAX characters, else ''."""
-    text = ' '.join(text.split()) if isinstance(text, str) else ''
+    """A written reason, 1 to REASON_MAX characters, else ''. Without control characters and the ones that turn the
+    direction of a text: another person reads it, and it must read as it was written."""
+    text = ''.join(c for c in text if c.isspace() or not (c in TURNS or unicodedata.category(c) in ('Cc', 'Cs'))) \
+        if isinstance(text, str) else ''
+    text = ' '.join(text.split())
     return text if len(text) <= REASON_MAX else ''
 
 
@@ -289,12 +330,20 @@ def broken(given, upload):
     return out + (['personal_send_out'] if given['personal'] and (given['send_out'] or upload) else [])
 
 
-def review(rows, old, given):
+def stricter(one, other):
+    """Two answers to the same three questions, made one: whatever speaks against the site counts."""
+    return {'work': one['work'] and other['work'], 'personal': one['personal'] or other['personal'],
+            'send_out': one['send_out'] or other['send_out']}
+
+
+def review(rows, old, given, earlier=()):
     """Nothing gets on the list without the questions. rows: the new list (`clean`), old: the stored one, given: for each
     row what the page sent ({work, personal, send_out, why}). A new site, one whose own address became another, and one
-    that gets the upload tick are judged; Asks when an answer or a written reason is missing. Puts `answers`, `broken`
+    that gets the upload tick are judged; Asks when an answer or a written reason is missing. earlier: [(host, answers)]
+    of sites removed before: taking a site off and adding it again does not make its answers milder. Puts `answers`, `broken`
     and `why` into the rows; returns the rows approved against a guideline just now."""
     before = {r['id']: r for r in old}
+    earlier = [*earlier, *((r['host'], r['answers']) for r in old if r.get('answers'))]
     against = []
     for index, (row, said) in enumerate(zip(rows, given)):
         was = before.get(row['id'])
@@ -304,9 +353,13 @@ def review(rows, old, given):
         if was and (was['upload'] or not row['upload']):
             continue
         # An answer given before stands: it cannot be answered another way to get the tick.
-        row['answers'] = row['answers'] or answers(said)
         if row['answers'] is None:
-            raise Asks('needs_answers', index)
+            row['answers'] = answers(said)
+            if row['answers'] is None:
+                raise Asks('needs_answers', index)
+            for host, kept in earlier:
+                if host == row['host']:
+                    row['answers'] = stricter(row['answers'], kept)
         codes = broken(row['answers'], row['upload'])
         if set(codes) - set(row['broken']):
             why = reason(said.get('why'))
@@ -321,10 +374,14 @@ def review(rows, old, given):
 def changes(old, new):
     """[(action, site id, host, detail)]: what a save changed, for the log."""
     before, after, out = {r['id']: r for r in old}, {r['id']: r for r in new}, []
+
+    def gone(r):       # with the answers given for it: `review` reads them when the address comes back
+        return [('site_removed', r['id'], r['host'], r['name'])] + (
+            [('answers', r['id'], r['host'], ' '.join(k for k in ANSWERS if r['answers'][k]))] if r.get('answers') else [])
     for sid, r in after.items():
         was = before.get(sid)
         if was and was['host'] != r['host']:
-            out.append(('site_removed', sid, was['host'], was['name']))
+            out += gone(was)
             was = None
         if not was:
             out.append(('site_added', sid, r['host'], r['name']))
@@ -334,16 +391,24 @@ def changes(old, new):
         out += [(f'{t}_{"on" if r[t] else "off"}', sid, r['host'], '') for t in TICKS if was[t] != r[t]]
         out += [('address_added', sid, h, '') for h in r['addresses'] if h not in was['addresses']]
         out += [('address_removed', sid, h, '') for h in was['addresses'] if h not in r['addresses']]
-    return out + [('site_removed', sid, r['host'], r['name']) for sid, r in before.items() if sid not in after]
+    return out + [line for sid, r in before.items() if sid not in after for line in gone(r)]
+
+
+def said(detail):
+    """The answers in the log's line `answers`."""
+    return {k: k in (detail or '').split() for k in ANSWERS}
 
 
 def from_signed(got):
     """The publisher's list in force (GET /sites) as rows: the first host is the site's own. As on a thin client, a list
-    from before the ticks (no `upload_sites` or `download_sites` in it) means that every site has them."""
+    from before the ticks (no `upload_sites` or `download_sites` in it) means that every site has them. Invalid when one
+    site cannot be taken as it is: none may drop out of the list unseen."""
     rows, got = [], got or {}
-    for site in got.get('sites') or []:
+    if not isinstance(got.get('sites'), list):
+        raise Invalid('not_saved')
+    for site in got['sites']:
         if not isinstance(site, dict) or not isinstance(site.get('hosts'), list) or not site['hosts']:
-            continue
+            raise Invalid('not_saved')
         try:
             own = parse_host(site.get('url'))
         except Invalid:
@@ -353,7 +418,8 @@ def from_signed(got):
                      **{t: f'{t}_sites' not in got or site.get('id') in (got[f'{t}_sites'] or [])
                         for t in ('upload', 'download')},
                      'addresses': [h for h in site['hosts'] if h != own]})
-    return clean(rows, NEW_LIMITS, had={h for r in rows for h in [*r['addresses'], *_host(r['address'])]})
+    own = [h for r in rows for h in _host(r['address'])]
+    return clean(rows, NEW_LIMITS, had={*own, *(h for r in rows for h in r['addresses'])}, had_own=own)
 
 
 def _host(address):
@@ -388,7 +454,8 @@ def merge_blocked(blocked, items, rows, now):
         if not isinstance(item, dict):
             continue
         sid, host, count = item.get('site'), item.get('host'), item.get('count')
-        if sid not in ids or not host_ok(host) or never(host) or covered(host, rows, sid):
+        if sid not in ids or not host_ok(host) or never(host) or public_suffix(host) \
+                or covered(host, rows, sid):
             continue
         if isinstance(count, bool) or not isinstance(count, int) or count < 1:
             continue
@@ -410,6 +477,12 @@ def alert(site_name, host):
     key = 'web-blocked:' + hashlib.sha256(f'{site_name}\n{host}'.encode()).hexdigest()[:24]
     return {'key': key, 'severity': 'info', 'state': 'open', 'title': TEXT_ALERT.format(site=site_name, host=host)[:140],
             'detail': '', 'host': '', 'link': PAGE}
+
+
+def code_alert(code, subject='', detail='', state='open'):
+    """The alert inbox's line for something no agreed text says yet: its code, and what it is about."""
+    return {'key': 'web-code:' + hashlib.sha256(f'{code}\n{subject}'.encode()).hexdigest()[:24], 'severity': 'warning',
+            'state': state, 'title': f'{TEXT_TITLE}: {code} {subject}'.strip()[:140], 'detail': detail, 'host': '', 'link': PAGE}
 
 
 def request_alert(person, host, why, state='open'):

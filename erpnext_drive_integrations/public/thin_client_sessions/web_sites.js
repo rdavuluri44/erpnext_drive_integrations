@@ -89,11 +89,16 @@
 
   // ---------- what people asked for ----------
 
+  // A card stays as it is while its request waits, so half-filled answers outlive a decision on another one.
+  const cards = new Map();
+
   function drawRequests(list) {
     const card = $('ws-requests');
     if (!card) return;
-    card.replaceChildren(); card.hidden = !list.length;
+    card.hidden = !list.length;
+    for (const id of [...cards.keys()]) if (!list.some((r) => r.id === id)) cards.delete(id);
     for (const r of list) {
+      if (cards.has(r.id)) continue;
       const box = make('div', '', 'ws-request'), it = {name: r.host.slice(0, 40)};
       const name = document.createElement('input'); name.maxLength = 40; name.value = it.name;
       const label = make('label', 'Name '); label.append(name);
@@ -108,8 +113,9 @@
         if (why !== null) await decide({id: r.id, approve: false, why});
       }));
       box.append(make('p', r.person + ' asks for ' + r.host + '. Reason: ' + r.reason), ...questions(it), tickRow, form, buttons);
-      card.append(box);
+      cards.set(r.id, box);
     }
+    card.replaceChildren(...list.map((r) => cards.get(r.id)));
   }
 
   async function loadRequests() { drawRequests((await call('requests')).requests || []); }

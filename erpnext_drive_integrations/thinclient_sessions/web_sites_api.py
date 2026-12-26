@@ -41,8 +41,10 @@ REQUEST = 'Thin Client Web Request'
 LOG = 'Thin Client Web Log'
 ADMIN_ROLE = 'System Manager'
 TIMEOUT = 30
+READ_MAX = 512 * 1024            # the publisher's answer: as much as it takes itself (settings_publisher.BODY_MAX)
 DAY = 86400
 SHA256 = re.compile(r'[0-9a-f]{64}')
+RECORDS_PER_HOUR = 600           # files per person: far above any day's work, a floor against filling the log
 BLOCKED_CALLS_PER_MINUTE = 600   # per address: a few hundred thin clients behind one office address, each once a minute
 
 
@@ -60,6 +62,19 @@ def _limited(fn):
             return {'ok': False, 'error': 'ws_unavailable', 'message': 'not available'}
         return refused
     return rate_limit(limit=BLOCKED_CALLS_PER_MINUTE, seconds=60, methods=['POST'], ip_based=True, user_based=False)(fn)
+
+
+def _per_person(limit):
+    """Frappe's rate limit per person and hour, as on the computer's changes (custom_hr/computer_changes.py)."""
+    import functools
+
+    def decorate(fn):
+        @functools.wraps(fn)
+        def wrapper(*args, **kwargs):
+            from frappe.rate_limiter import rate_limit
+            return rate_limit(limit=limit, seconds=3600, methods=['POST'], ip_based=False, user_based=True)(fn)(*args, **kwargs)
+        return wrapper
+    return decorate
 
 
 def may_manage(user=None):
@@ -92,7 +107,7 @@ def _call(method, path, body=None, opener=None):
         'Authorization': 'Bearer ' + config['token'], 'Content-Type': 'application/json', 'Accept': 'application/json'})
     try:
         with (opener or urllib.request.urlopen)(request, timeout=TIMEOUT) as answer:
-            return answer.status, json.loads(answer.read(256 * 1024).decode() or '{}')
+            return answer.status, json.loads(answer.read(READ_MAX).decode() or '{}')
     except urllib.error.HTTPError as exc:
         try:
             return exc.code, json.loads(exc.read(65536).decode() or '{}')
@@ -103,23 +118,24 @@ def _call(method, path, body=None, opener=None):
 
 
 def _publish(rows):
-    """The list to the settings publisher; True when it took it. A publisher from before the two file ticks refuses it,
+    """The list to the settings publisher; True when it took it, False when it refused it, None when that is not known (no
+    answer, or an error on its side: it may have signed the list all the same). A publisher from before the two file ticks refuses it,
     and it is never sent without them: a thin client would then let every site upload and download."""
     body = web_sites.signed(rows)
     status, answer = _call('POST', '/publish', body)
     if status == 200 and answer.get('ok'):
         frappe.db.set_single_value(DOCTYPE, 'published', web_sites.digest(body), update_modified=False)
         return True
-    return False
+    return False if 400 <= status < 500 else None
 
 
 def publish_if_behind():
     """Hourly: the thin clients get the list as it stands here when the publisher does not have it yet: after the update
-    that brought the ticks, and after the publisher's own update."""
+    that brought the ticks, after the publisher's own update, and after a save whose end is not known."""
     if not _config():
         return
     doc, sites_, _blocked = _load()
-    if _seeded(doc) and doc.get('published') != web_sites.digest(web_sites.signed(sites_)):
+    if (_seeded(doc) or sites_) and doc.get('published') != web_sites.digest(web_sites.signed(sites_)):
         _publish(sites_)
 
 
@@ -158,7 +174,6 @@ def _store(doc, rows, blocked_):
         if any(r['id'] == sid for r in rows) and not web_sites.covered(host, rows, sid):
             doc.append('addresses', {'site_id': sid, 'host': host, 'state': b['state'], 'times': b['times'],
                                      'last_seen': sessions._dt(b['last_seen'])})
-    doc.ticks = 'set'
     _write(doc)
 
 
@@ -176,7 +191,8 @@ def _seeded(doc):
 
 def _load():
     """(document, sites, blocked), for an administrator's call or a job: the list in force is read once from the
-    publisher when nothing is stored yet, and kept at once (a GET would drop it)."""
+    publisher when nothing is stored yet, and kept at once (a GET would drop it). A list in force that our rules refuse is
+    not taken over, not in part either: nothing is stored or sent, and the administrators are told."""
     doc = frappe.get_single(DOCTYPE)
     rows, blocked_ = _rows(doc)
     if not _seeded(doc) and not rows:
@@ -184,10 +200,15 @@ def _load():
         if status == 200 and answer.get('ok'):
             try:
                 rows = web_sites.from_signed(answer)
-            except web_sites.Invalid:
-                rows = []
-            doc.seeded = '1'
+            except web_sites.Invalid as exc:
+                frappe.log_error(f'the list in force is not taken over: {exc.code} {exc.text}', 'Websites')
+                _try_alert(web_sites.code_alert('list_in_force_refused', detail=f'{exc.code} {exc.text}'.strip()))
+                frappe.db.commit()
+                return doc, [], blocked_
+            doc.seeded, doc.ticks = '1', 'set'        # from_signed has read the ticks: the patch has nothing to do
             _store(doc, rows, blocked_)
+            _try_alert(web_sites.code_alert('list_in_force_refused', state='resolved'))
+            _tell_suffixes(rows)
             frappe.db.commit()
             doc = frappe.get_single(DOCTYPE)
             rows, blocked_ = _rows(doc)
@@ -228,6 +249,19 @@ def _try_alert(line):
         frappe.log_error('the alert inbox did not take a line', 'Websites')
 
 
+def _suffixes(rows):
+    return {h: r['name'] for r in rows for h in [r['host'], *r['addresses']] if web_sites.public_suffix(h)}
+
+
+def _tell_suffixes(rows, old=()):
+    """A public suffix listed from before stays, so that nobody's work stops; the administrators are told, until it is gone."""
+    now = _suffixes(rows)
+    for host, name in now.items():
+        _try_alert(web_sites.code_alert('public_suffix', host, name))
+    for host in _suffixes(old).keys() - now.keys():
+        _try_alert(web_sites.code_alert('public_suffix', host, state='resolved'))
+
+
 def _alerts_on():
     return (frappe.conf.get('cloud_features') or {}).get('admin_alerts', True) is not False
 
@@ -241,10 +275,16 @@ def _own_host():
 def _change(doc, old, blocked_, new, given):
     """The one way the list changes: checked, judged by the guidelines, stored, logged, told to the other administrators
     and published. (rows, None), or (None, the refusal) with nothing changed."""
+    not_saved = {'ok': False, 'error': 'not_saved', 'message': web_sites.TEXT_NOT_SAVED}
+    if not _seeded(doc) and not old:       # the list in force is not known here: a save would wipe it
+        return None, not_saved
     try:
         rows = web_sites.clean(new, web_sites.limits(doc.get('all_thin_clients_new')),
-                               had={h for r in old for h in [r['host'], *r['addresses']]}, own=_own_host())
-        against = web_sites.review(rows, old, given)
+                               had={h for r in old for h in [r['host'], *r['addresses']]}, own=_own_host(),
+                               had_own=[r['host'] for r in old])
+        earlier = frappe.get_all(LOG, filters={'action': 'answers', 'host': ['in', [r['host'] for r in rows]]},
+                                 fields=['host', 'detail'], limit=0) if rows else []
+        against = web_sites.review(rows, old, given, [(e['host'], web_sites.said(e['detail'])) for e in earlier])
     except web_sites.Invalid as exc:
         return None, {'ok': False, 'error': exc.code, 'message': str(exc)}
     except web_sites.Asks as exc:
@@ -259,10 +299,15 @@ def _change(doc, old, blocked_, new, given):
         if _alerts_on():          # an inbox that is on and fails stops the approval: the others must see it
             _alert(web_sites.guideline_alert(row, sessions._full_name(frappe.session.user), now), read=True)
     _answer_listed(rows)
-    if not _publish(rows):
+    _tell_suffixes(rows, old)
+    taken = _publish(rows)
+    if not taken:
         frappe.db.rollback()           # nothing stored: the clients keep what they have
         frappe.log_error('the settings publisher did not take the list', 'Websites not saved')
-        return None, {'ok': False, 'error': 'not_saved', 'message': web_sites.TEXT_NOT_SAVED}
+        if taken is None:              # it may have taken it: the hourly job sends the stored list again
+            frappe.db.set_single_value(DOCTYPE, 'published', '', update_modified=False)
+            frappe.db.commit()
+        return None, not_saved
     return rows, None
 
 
@@ -391,6 +436,8 @@ def ask(host=None, reason=None):
     doc = frappe.get_single(DOCTYPE)
     if web_sites.allowed(host, _rows(doc)[0]):
         return {'ok': True, 'state': 'allowed'}
+    if web_sites.public_suffix(host):
+        return {'ok': False, 'error': 'not_address'}
     if frappe.db.exists(REQUEST, {'user': user, 'host': host, 'state': 'Waiting'}):
         return {'ok': True, 'state': 'waiting'}
     why = web_sites.reason(reason)
@@ -431,9 +478,10 @@ def seen(id=None):
 
 
 @frappe.whitelist(methods=['POST'])
+@_per_person(RECORDS_PER_HOUR)
 def record(site=None, direction=None, name=None, size=None, sha256=None):
     """A file that went up to a site or came down from it. One against the tick is written down too, and answered
-    `not_allowed`."""
+    `not_allowed`; for a site that does not exist nothing is written (`not_found`)."""
     _person()
     tick = {'up': 'upload', 'down': 'download'}.get(direction) if isinstance(direction, str) else None
     try:
@@ -445,15 +493,19 @@ def record(site=None, direction=None, name=None, size=None, sha256=None):
     if not tick or not name or not 0 <= size < 2 ** 53 or (sha256 and not SHA256.fullmatch(sha256)):
         return {'ok': False, 'error': 'bad_request'}
     found = next((s for s in web_sites.listing(_rows(frappe.get_single(DOCTYPE))[0]) if s['id'] == site), None)
-    fine = bool(found and found[tick])
-    _log(direction if fine else f'{direction}_not_allowed', found['hosts'][0] if found else '',
-         found['id'] if found else str(site or '')[:32], file_name=name, size=str(size), sha256=sha256)
+    if not found:
+        return {'ok': False, 'error': 'not_found'}
+    fine = found[tick]
+    _log(direction if fine else f'{direction}_not_allowed', found['hosts'][0], found['id'], file_name=name, size=str(size),
+         sha256=sha256)
     return {'ok': True} if fine else {'ok': False, 'error': 'not_allowed'}
 
 
 def purge():
-    """Daily: log lines, and decided requests, older than `log_days`."""
-    days = web_sites.settings(frappe.get_single(DOCTYPE))['log_days']
+    """Daily: log lines, and decided requests, older than `log_days`; and a public suffix still listed is told again."""
+    doc = frappe.get_single(DOCTYPE)
+    _tell_suffixes(_rows(doc)[0])
+    days = web_sites.settings(doc)['log_days']
     before = sessions._dt(sessions.clock() - days * DAY)
     frappe.db.delete(LOG, {'at': ['<', before]})
     frappe.db.delete(REQUEST, {'state': ['in', ['Approved', 'Refused']], 'decided_at': ['<', before]})

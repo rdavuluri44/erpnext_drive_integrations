@@ -153,7 +153,6 @@ class Publisher(unittest.TestCase):
 
     def listing(self, **change):
         signed = web_sites.signed(web_sites.clean([site(media=True, addresses=['zoom.com'], sid='zoom')]))
-        signed = {k: signed[k] for k in ('sites', 'media_sites')}
         signed.update(change)
         return signed
 

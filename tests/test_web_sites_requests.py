@@ -63,7 +63,7 @@ class NeverList(unittest.TestCase):
                 for found in re.findall(r'"(?:hosts|url)"\s*:\s*(\[[^\]]*\]|"[^"]*")', text):
                     named |= {h.lower() for h in re.findall(r'(?:[a-z0-9-]+\.)+[a-z]{2,}', found, re.I)}
         self.assertGreater(len(named), 3)
-        self.assertEqual({h for h in named if W.host_ok(h) and W.never(h)}, set())
+        self.assertEqual({h for h in named if W.host_ok(h) and (W.never(h) or W.public_suffix(h))}, set())
 
     def test_a_list_that_is_not_in_its_form_stops_us(self):
         good = {'version': 1, 'hosts': {g: ['a.example'] for g in W.GROUPS}}
@@ -102,7 +102,77 @@ class NeverList(unittest.TestCase):
         self.assertNotIn('dropbox', json.dumps(W.signed(rows)))
 
 
+    def test_a_line_end_is_no_part_of_a_host(self):
+        for host in ('gmail.com\n', 'tax.example\n'):
+            self.assertFalse(W.host_ok(host))
+        self.assertEqual(W.merge_blocked({}, [{'site': 'tax', 'host': 'cdn.example\n', 'count': 1}], W.clean([site(id='tax')]), 1), [])
+        self.assertEqual(W.clean([site(id='tax\n')])[0]['id'], 'tax')
+
+    def test_a_never_address_beneath_its_listed_parent_is_refused_and_not_dropped(self):
+        with self.assertRaises(W.Invalid) as got:
+            W.clean([site('Search', 'google.com', addresses=['drive.google.com'])])
+        self.assertEqual((got.exception.code, got.exception.text), ('never', 'drive.google.com'))
+        self.assertEqual(W.clean([site('Search', 'google.com', addresses=['www.google.com'])])[0]['addresses'], [])
+
+
+class PublicSuffixes(unittest.TestCase):
+    def test_both_sections_wildcards_exceptions_and_letters(self):
+        for host in ('co.in', 'gov.in', 'nic.in', 'co.uk', 'github.io', 'pages.dev', 'web.app', 'azurewebsites.net',
+                     's3.amazonaws.com', 'cloudfront.net', 'kawasaki.jp', 'any.kawasaki.jp', 'any.ck',
+                     'xn--55qx5d.cn'):
+            self.assertTrue(W.public_suffix(host), host)
+        for host in ('tax.example', 'incometax.gov.in', 'example.co.in', 'example.github.io', 'google.com', 'zoom.us',
+                     'city.kawasaki.jp', 'www.ck', 'a.b.kawasaki.jp', 'x.any.ck'):
+            self.assertFalse(W.public_suffix(host), host)
+
+    def test_the_pinned_file(self):
+        text = W.SUFFIX_FILE.read_text(encoding='utf-8')
+        self.assertIn('https://mozilla.org/MPL/2.0/', text)
+        self.assertIn('===BEGIN ICANN DOMAINS===', text)
+        self.assertIn('===BEGIN PRIVATE DOMAINS===', text)
+        version = re.search(r'^// VERSION: (\S+)$', text, re.M).group(1)
+        [listed] = [p for p in json.loads((ROOT / 'docs/open-source.json').read_text(encoding='utf-8'))['projects']
+                    if p['name'] == 'Public Suffix List']
+        self.assertTrue(listed['licence'].startswith('MPL-2.0'))
+        self.assertIn(version, listed['note'])
+        self.assertIn(W.SUFFIX_SHA256, listed['note'])
+        self.assertIn(version, (ROOT / APP / 'thinclient_sessions/web_sites.py').read_text(encoding='utf-8'))
+
+    def test_another_file_stops_us(self):
+        self.addCleanup(W.suffix_rules.cache_clear)
+        W.suffix_rules.cache_clear()
+        with mock.patch.object(W, 'SUFFIX_SHA256', '0' * 64), self.assertRaises(ValueError):
+            W.public_suffix('co.in')
+
+    def test_refused_as_a_site_and_beneath_one_but_one_in_force_stays(self):
+        for bad in (site('All', 'co.in'), site('All', 'https://GitHub.io./'), site(addresses=['co.uk'])):
+            with self.assertRaises(W.Invalid) as got:
+                W.clean([bad])
+            self.assertEqual(got.exception.code, 'not_address')
+        rows = W.from_signed({'sites': [{'id': 'all', 'name': 'All', 'url': 'https://co.in/', 'hosts': ['co.in', 'github.io']}]})
+        self.assertEqual(W.listing(rows)[0]['hosts'], ['co.in', 'github.io'])
+
+
 class Signed(unittest.TestCase):
+    def test_a_list_in_force_is_taken_whole_or_not_at_all(self):
+        good = {'id': 'a', 'name': 'A', 'url': 'https://a.example/', 'hosts': ['a.example']}
+        for bad in ({**good, 'id': 'b', 'url': 'https://b.example:8443/'}, {**good, 'id': 'b', 'url': 'https://b.example/{x'},
+                    {**good, 'hosts': []}, 'b'):
+            with self.assertRaises(W.Invalid, msg=bad):
+                W.from_signed({'sites': [good, bad]})
+        with self.assertRaises(W.Invalid):
+            W.from_signed({'ok': True})
+        self.assertEqual(W.from_signed({'sites': []}), [])
+        self.assertEqual(len(W.from_signed({'sites': [good, {**good, 'id': 'b'}]})), 2, 'the same address twice, from before')
+
+    def test_the_same_own_address_twice_is_refused(self):
+        twice = [site(id='tax'), site('Other', 'https://tax.example/login', id='other')]
+        with self.assertRaises(W.Invalid):
+            W.clean(twice)
+        self.assertEqual(len(W.clean(twice, had_own=['tax.example'] * 2)), 2, 'from before')
+        with self.assertRaises(W.Invalid):
+            W.clean([*twice, site('Third', id='third')], had_own=['tax.example'] * 2)
+
     def test_the_two_file_lists_are_always_sent_also_empty(self):
         """A thin client reads a missing list as "every site has it": so none may ever be missing."""
         for sites in ([], [site()], [site(upload=True)], [site(download=True)]):
@@ -149,6 +219,12 @@ class Guidelines(unittest.TestCase):
                          [True] * 4 + [False] * 4 + [None] * 5)
         self.assertIsNone(W.answers({'work': 1, 'personal': 0}))
 
+    def test_a_reason_reads_as_it_was_written(self):
+        self.assertEqual(W.reason('For\x00 the\u202e order\u2066\x1b[1m\n now\u200f'), 'For the order[1m now')
+        self.assertEqual(W.reason('\u202e\u200e\x07 '), '')
+        for text in ('\u0915\u094d\u200d\u0937', '\u0d28\u0d4d\u200c'):      # joiners that Indian scripts need
+            self.assertEqual(W.reason(text), text)
+
     def test_settings(self):
         self.assertEqual(W.settings({}), {'asks_per_day': 20, 'log_days': 365})
         self.assertEqual(W.settings({'asks_per_day': '5', 'log_days': 29}), {'asks_per_day': 5, 'log_days': 365})
@@ -158,6 +234,14 @@ class Guidelines(unittest.TestCase):
 
 class Denied(Exception):
     pass
+
+
+class TooMany(Exception):
+    pass
+
+
+def CLOCK():
+    return FAKE.now
 
 
 class Row(dict):
@@ -215,6 +299,7 @@ class Fake:
         self.tables = {REQUEST: {}, LOG: {}}
         self.single = {'doctype': SITES, 'name': SITES, 'seeded': 1, 'ticks': 'set', 'sites': [], 'addresses': []}
         self.user, self.conf, self.errors, self.alerts, self.seen = 'admin@example.com', {}, [], {}, []
+        self.calls, self.now = {}, 1_798_300_000.0
         self.committed = self.state()
         self.publisher, self.sent, self.alerts_fail = (200, {'ok': True}), [], False
         self.listed = (200, {'ok': True, 'sites': [], 'media_sites': []})
@@ -290,12 +375,25 @@ def make_frappe():
     utils.get_system_timezone = lambda: 'UTC'
     frappe.utils = utils
     limiter = types.ModuleType('frappe.rate_limiter')
-    limiter.rate_limit = lambda **kw: (lambda fn: fn)
+
+    def rate_limit(limit, seconds, methods=None, ip_based=True, user_based=False):
+        def decorate(fn):
+            def wrapper(*args, **kwargs):
+                key = (fn.__name__, FAKE.user if user_based else '', int(CLOCK() // seconds))
+                FAKE.calls[key] = FAKE.calls.get(key, 0) + 1
+                if FAKE.calls[key] > limit:
+                    raise TooMany()
+                return fn(*args, **kwargs)
+            return wrapper
+        return decorate
+    limiter.rate_limit = rate_limit
     alerts = types.ModuleType(f'{APP}.admin_alerts.api')
 
     def upsert(source, line):
         if FAKE.alerts_fail:
             raise RuntimeError('no inbox')
+        if line['state'] == 'resolved' and line['key'] not in FAKE.alerts:
+            return {'ok': True, 'name': None}
         FAKE.alerts[line['key']] = line
         return {'ok': True, 'name': line['key']}
     alerts.upsert, alerts.mark_seen = upsert, lambda names, user: FAKE.seen.append((names, user))
@@ -452,12 +550,117 @@ class Page(Site):
             self.assertEqual(len(FAKE.sent), 1, 'never sent again without the two lists')
             self.assertEqual((FAKE.single['sites'], self.actions(), len(self.api.requests()['requests'])), ([], ['asked'], 1))
 
+    def test_a_save_whose_end_is_not_known_is_put_right_by_the_hourly_job(self):
+        self.add()
+        kept, FAKE.committed = FAKE.sent[-1], FAKE.state()
+        for answer, again in (((400, {}), 0), ((0, {}), 1), ((502, {}), 1), ((200, {}), 1)):
+            FAKE.publisher = answer
+            self.assertEqual(self.save(self.listed()['tax'], site('Shop', 'shop.example', **YES))['error'], 'not_saved')
+            FAKE.rollback()                       # what the request has not committed is gone
+            self.assertEqual(list(self.listed()), ['tax'])
+            FAKE.publisher, FAKE.sent = (200, {'ok': True}), []
+            self.api.publish_if_behind()
+            self.assertEqual(FAKE.sent, [kept] * again, answer)
+            FAKE.committed = FAKE.state()
+
+    def in_force(self, *sites):
+        FAKE.single.update(seeded='0', ticks='')
+        FAKE.committed = FAKE.state()
+        FAKE.listed = (200, {'ok': True, 'media_sites': [], 'sites': [
+            {'id': f's{n}', 'name': f'S{n}', 'url': url, 'hosts': [url.split('/')[2].split(':')[0]]} for n, url in enumerate(sites)]})
+
+    def test_a_list_in_force_that_is_refused_is_never_replaced(self):
+        for bad in ('https://b.example:8443/', 'https://b.example/{x'):
+            self.in_force('https://a.example/', bad)
+            before = FAKE.single
+            self.assertEqual(self.api.get()['sites'], [])
+            self.api.publish_if_behind()
+            self.assertEqual(self.save(site(**YES))['error'], 'not_saved')
+            self.assertEqual((FAKE.single, FAKE.sent), (before, []))
+            [line] = FAKE.committed[2].values()
+            self.assertEqual((line['state'], line['title']), ('open', 'Websites: list_in_force_refused'))
+            self.assertIn('b.example', line['detail'])
+        self.in_force('https://a.example/')
+        self.assertEqual(len(self.api.get()['sites']), 1)
+        self.assertEqual([a['state'] for a in FAKE.alerts.values()], ['resolved'])
+
+    def test_a_list_in_force_that_cannot_be_read_now_is_not_wiped(self):
+        self.in_force('https://a.example/')
+        FAKE.listed = (0, {})
+        self.assertEqual(self.save(site(**YES))['error'], 'not_saved')
+        rid = self.request()
+        self.assertEqual(self.api.decide(rid, True, **YES)['error'], 'not_saved')
+        self.assertEqual((FAKE.single['sites'], FAKE.sent), ([], []))
+
+    def test_a_public_suffix(self):
+        got = self.save(site('All', 'co.in', **YES))
+        self.assertEqual((got['error'], got['message']), ('not_address', 'This is not a web address: co.in.'))
+        self.assertEqual(self.ask('gov.in'), {'ok': False, 'error': 'not_address'})
+        rid = self.request()
+        FAKE.tables[REQUEST][rid]['host'] = 'github.io'         # asked before this rule
+        self.assertEqual(self.api.decide(rid, True, **YES)['error'], 'not_address')
+        self.assertEqual(FAKE.sent, [])
+
+    def test_a_public_suffix_in_force_stays_and_the_administrators_are_told(self):
+        self.in_force('https://co.in/')
+        page = self.api.get()
+        self.assertEqual(self.api.sites()['sites'][0]['hosts'], ['co.in'])
+        [line] = FAKE.alerts.values()
+        self.assertEqual((line['state'], line['title'], line['detail']), ('open', 'Websites: public_suffix co.in', 'S0'))
+        FAKE.alerts.clear()
+        self.api.purge()
+        self.assertEqual(len(FAKE.alerts), 1, 'told again while it stands there')
+        self.assertTrue(self.save(*page['sites'])['ok'])
+        self.assertTrue(self.save()['ok'])
+        self.assertEqual([a['state'] for a in FAKE.alerts.values()], ['resolved'])
+
+    def test_removing_a_site_and_adding_it_again_keeps_the_answers(self):
+        self.add(personal=True)
+        self.assertEqual(self.save(self.listed()['tax'], site('Second', upload=True, **YES))['error'], 'not_saved')
+        again = site('Again', upload=True, **YES)
+        got = self.save(again)                                  # another id in one save
+        self.assertEqual((got['error'], got['broken']), ('needs_why', ['personal_send_out']))
+        self.assertTrue(self.save()['ok'])
+        self.assertEqual(self.save(site('Again', upload=True))['error'], 'needs_answers')
+        got = self.save(again)                                  # and after it was gone
+        self.assertEqual((got['error'], got['broken']), ('needs_why', ['personal_send_out']))
+        rid = self.request(host='tax.example')
+        self.assertEqual(self.api.decide(rid, True, upload=True, **YES)['error'], 'needs_why')
+        self.assertTrue(self.save({**again, 'why': 'Tender'})['ok'])
+        self.assertEqual(FAKE.single['sites'][0]['personal'], 1)
+
+    def test_a_report_before_the_step_for_the_ticks_does_not_use_it_up(self):
+        FAKE.single.update(ticks='', sites=[{'site_id': 'old', 'site_name': 'Old', 'url': 'https://old.example/'}])
+        with mock.patch.object(self.api, '_body', lambda: {'ticket': 't', 'items': [{'site': 'old', 'host': 'cdn.example', 'count': 1}]}), \
+                mock.patch.object(self.api.rules, 'read_ticket', lambda *a: {'p': 'work'}), \
+                mock.patch.object(self.api.sessions, '_key', lambda: 'k'), \
+                mock.patch.object(self.api.sessions, 'settings', lambda: {'ticket_max_hours': 1}):
+            self.assertEqual(self.api.blocked(), {'ok': True, 'new': 1})
+        self.assertEqual(FAKE.single['ticks'], '')
+        self.in_force('https://a.example/')
+        FAKE.single['sites'] = []
+        self.api.get()
+        self.assertEqual(FAKE.single['ticks'], 'set')
+
+    def test_the_largest_list_can_be_read_back(self):
+        """GET /sites is cut at READ_MAX, and a cut answer is none at all."""
+        host = lambda n: f'{n:04d}' + '.'.join(['h' * 59, 'h' * 63, 'h' * 63, 'h' * 61])
+        sites = [site(chr(0x20000 + n) * 40, f'https://{host(n * 4)}/' + 'p' * 200, id='i' * 29 + f'{n:03d}', media=True, upload=True,
+                      download=True, addresses=[host(n * 4 + k) for k in (1, 2, 3)]) for n in range(W.NEW_LIMITS[0])]
+        with mock.patch.object(W, 'parse_address', lambda text: (text, text.removeprefix('https://').split('/')[0])):
+            rows = W.clean(sites, W.NEW_LIMITS)                 # longer than what may be typed (300), so nothing is larger
+        body = W.signed(rows)
+        self.assertEqual((sum(len(s['hosts']) for s in body['sites']), {len(h) for s in body['sites'] for h in s['hosts']}),
+                         (W.NEW_LIMITS[1], {253}))
+        self.assertLessEqual(len(json.dumps({'ok': True, **body}).encode()), self.api.READ_MAX)
+        self.assertGreater(len(json.dumps({'ok': True, **body}).encode()), 200 * 1024, 'the largest one')
+
     def test_the_log_says_what_changed(self):
         self.add(download=True)
         self.save({**self.listed()['tax'], 'name': 'Taxes', 'media': True, 'download': False, 'addresses': ['cdn.example']})
         self.save()
         self.assertEqual(self.actions(), ['site_added', 'download_on', 'site_changed', 'media_on', 'download_off', 'address_added',
-                                          'site_removed'])
+                                          'site_removed', 'answers'])
         self.assertEqual({r['user'] for r in FAKE.tables[LOG].values()}, {'admin@example.com'})
 
     def test_the_list_in_force_is_read_once_and_kept(self):
@@ -577,14 +780,25 @@ class People(Site):
         sha = 'a' * 64
         self.assertEqual(self.api.record('tax', 'down', 'C:\\x\\Plan.pdf', '12', sha), {'ok': True})
         self.assertEqual(self.api.record('tax', 'up', 'Plan.pdf', 12), {'ok': False, 'error': 'not_allowed'})
-        self.assertEqual(self.api.record('gone', 'down', 'Plan.pdf', 12), {'ok': False, 'error': 'not_allowed'})
+        self.assertEqual(self.api.record('gone', 'down', 'Plan.pdf', 12), {'ok': False, 'error': 'not_found'})
         for bad in (('tax', 'side', 'a', 1), ('tax', 'down', '', 1), ('tax', 'down', 'a', -1), ('tax', 'down', 'a', 'x'),
                     ('tax', 'down', 'a', 1, 'zz'), ('tax', ['up'], 'a', 1)):
             self.assertEqual(self.api.record(*bad), {'ok': False, 'error': 'bad_request'}, bad)
         lines = [r for r in FAKE.tables[LOG].values() if r.get('file_name')]
         self.assertEqual([(r['action'], r['file_name'], r['size'], r['sha256']) for r in lines],
-                         [('down', 'Plan.pdf', '12', sha), ('up_not_allowed', 'Plan.pdf', '12', ''),
-                          ('down_not_allowed', 'Plan.pdf', '12', '')])
+                         [('down', 'Plan.pdf', '12', sha), ('up_not_allowed', 'Plan.pdf', '12', '')],
+                         'nothing for a site that does not exist')
+
+    def test_record_has_a_limit_for_each_person(self):
+        self.add(download=True)
+        with mock.patch.object(self.api, 'RECORDS_PER_HOUR', 600):
+            for _ in range(600):
+                self.api.record('gone', 'down', 'a', 1)
+            with self.assertRaises(TooMany):
+                self.api.record('tax', 'down', 'a', 1)
+            self.assertEqual(self.as_user('ravi@example.com', self.api.record, 'tax', 'down', 'a', 1), {'ok': True})
+            FAKE.now += 3600
+            self.assertEqual(self.api.record('tax', 'down', 'a', 1), {'ok': True})
 
     def test_the_log_is_kept_for_its_days(self):
         rid = self.request()
@@ -668,9 +882,9 @@ class OtherWays(Site):
 
 class OneStep(unittest.TestCase):
     def test_sites_listed_before_keep_both_and_it_runs_once(self):
-        rows, single = {'a': {}, 'b': {}}, {'seeded': 1}
+        rows, single = {'a': {}, 'b': {}, 'new': {'answered': 1}}, {'seeded': 1}
         frappe = types.ModuleType('frappe')
-        frappe.get_all = lambda doctype, filters, pluck: list(rows)
+        frappe.get_all = lambda doctype, filters, pluck: [n for n, r in rows.items() if r.get('answered', 0) == filters['answered']]
         frappe.db = types.SimpleNamespace(get_single_value=lambda d, f: single.get(f),
                                           set_value=lambda d, name, values, **k: rows[name].update(values),
                                           set_single_value=lambda d, f, v: single.update({f: v}))
@@ -679,7 +893,8 @@ class OneStep(unittest.TestCase):
             sys.modules.pop(name, None)
             step = importlib.import_module(name)
             step.execute()
-            self.assertEqual(rows, {'a': {'upload': 1, 'download': 1}, 'b': {'upload': 1, 'download': 1}})
+            self.assertEqual(rows, {'a': {'upload': 1, 'download': 1}, 'b': {'upload': 1, 'download': 1},
+                                    'new': {'answered': 1}}, 'one approved since keeps its own ticks')
             rows['a']['upload'] = 0
             step.execute()
             self.assertEqual(rows['a']['upload'], 0, 'a tick taken away stays away')
@@ -784,6 +999,28 @@ class InABrowser(unittest.TestCase):
         self.assertEqual(self.sent[1], ('decide', {'id': 'r1', 'approve': True, 'name': 'shop.example', 'work': True,
                                                    'personal': True, 'send_out': False, 'upload': True, 'why': 'Tender'}))
         self.assertFalse(card.is_visible())
+
+    def test_a_half_filled_card_outlives_a_decision_on_another_one(self):
+        two = {'requests': [*self.ASKED['requests'], {'id': 'r2', 'host': 'bank.example', 'person': 'Ann', 'reason': 'Pay', 'asked': 2}]}
+        page = self.page({'get': [self.LIST], 'requests': [two, {'requests': [two['requests'][1]]}], 'decide': [{'ok': True}]})
+        first, second = (page.locator('.ws-request').nth(n) for n in (0, 1))
+        second.locator('.ws-ask').nth(1).locator('text=Yes').click()
+        second.locator('text=Download files').click()
+        second.locator('.pn-form input').fill('Our bank')
+        first.locator('button:has-text("Refuse")').click()
+        page.fill('#ws-say textarea', 'No')
+        page.click('#ws-say button:has-text("Refuse")')
+        page.wait_for_timeout(200)
+        [card] = page.locator('.ws-request').all()
+        self.assertIn('bank.example', card.inner_text())
+        self.assertEqual(card.locator('.pn-form input').input_value(), 'Our bank')
+        self.assertEqual(card.locator('input:checked').count(), 2)
+        for row in (0, 2):
+            card.locator('.ws-ask').nth(row).locator('text=No').click()
+        card.locator('text=Approve').click()
+        page.wait_for_timeout(200)
+        self.assertEqual(self.sent[-1], ('decide', {'id': 'r2', 'approve': True, 'name': 'Our bank', 'work': False, 'personal': True,
+                                                    'send_out': False, 'download': True}))
 
     def test_refuse_and_never(self):
         page = self.page({'get': [self.LIST], 'requests': [self.ASKED],
