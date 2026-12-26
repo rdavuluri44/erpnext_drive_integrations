@@ -948,7 +948,9 @@ def builtin_logo(profile, profile_path):
 # P374 (owner, 26 December 2026; CONTRACT section 16): the never-allowed hosts, which the ERP writes and the image
 # carries (tcsettings.WEB_NEVER_FILE). TC_WEB_NEVER names another copy (build_in_container.sh mounts it, as the module
 # alone is mounted there).
-WEB_NEVER_SOURCE = HERE.parents[1] / 'erpnext_drive_integrations' / 'thinclient_sessions' / 'web_never.json'
+# In the build container the module sits alone at /module, so there is no repository above it: no default there.
+WEB_NEVER_SOURCE = (HERE.parents[1] / 'erpnext_drive_integrations' / 'thinclient_sessions' / 'web_never.json'
+                    if len(HERE.parents) > 1 else Path('/nonexistent/web_never.json'))
 
 
 # The coordinator, 26 December 2026: no image goes out without the list. A missing file, or one whose four lists are all
