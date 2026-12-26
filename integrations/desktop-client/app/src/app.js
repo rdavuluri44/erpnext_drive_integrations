@@ -40,6 +40,8 @@ class App {
       unsaved: [], filesAt: 0, checkAt: 0, helper: null, calls: { port: 0, password: '' }, chatsEnd: 0, chatsGo: false, noteLeft: 0, note: '', on: null, barSaid: false, noticeKind: '', ending: false, picking: null, finding: null, bar: BAR, turn: 0 };
     this.chats = new Set();
     this.altF4 = this.altSpace = -Infinity;
+    this.covers = { seq: 0, desk: null, place: '', waiting: new Map() };
+    this.deskTop = 0;
   }
   log(text) { this.logger.write(text); }
 
@@ -113,6 +115,7 @@ class App {
     if (out) for (const v of out.views) { v.setVisible(v === front); if (v === front) { if (whole === v) put(v, 0, on('support') ? top : 0, width, height); else put(v, 0, from + BAR, width, bottom - from - BAR); } }
     if (slots.find) put(slots.find.view, width - FIND - 20, (front ? from + BAR : top) + 4, FIND, BAR);
     this.stack(front, whole);
+    this.coverAgain();
   }
 
   // Lowest first. Support's strip and Close are above everything a page can draw.
@@ -383,14 +386,29 @@ class App {
     }
   }
 
-  // The Desk knows its own page only: its boxes are moved to where that page stands in our window. The strip says when it is covered.
+  // The Desk knows its own page only: its boxes are moved to where that page stands in our window, and what lies over it (a page of
+  // ours, an outside website, a page over the whole screen) is covered here, whatever the Desk says. The numbers to the node are our own.
   cover(c) {
-    const s = this.state, scale = screen.getDisplayMatching(this.window.getBounds()).scaleFactor, down = Math.round((this.deskTop || 0) * scale);
-    if (!this.node || !s.on) { this.tellDesk('cover', { seq: c.seq, ok: false }); return; }
-    const [width, height] = this.window.getContentSize();
-    const hidden = c.all || c.boxes.some(b => b[2] * b[3] > width * height * scale * scale / 4);
+    if (!this.node || !this.state.on) { this.tellDesk('cover', { seq: c.seq, ok: false }); return; }
+    this.covers.desk = c;
+    this.sendCover(c.seq);
+  }
+  sendCover(seq) {
+    const s = this.state, k = this.covers, scale = screen.getDisplayMatching(this.window.getBounds()).scaleFactor, down = Math.round(this.deskTop * scale), all = !k.desk || k.desk.all || this.overDesk();
+    const boxes = all ? [] : k.desk.boxes.map(([x, y, w, h]) => [x, y + down, w, h]), [width, height] = this.window.getContentSize();
+    const hidden = all || boxes.some(b => b[2] * b[3] > width * height * scale * scale / 4);
+    if (seq !== undefined) k.waiting.set(k.seq + 1, seq);
+    this.node.send({ t: 'support_cover', seq: ++k.seq, all, boxes });
     if (hidden !== s.on.covered) { s.on.covered = hidden; this.refresh(); }
-    this.node.send({ t: 'support_cover', seq: c.seq, all: c.all, boxes: c.boxes.map(([x, y, w, h]) => [x, y + down, w, h]) });
+  }
+  overDesk() { return !this.deskInFront() || this.outside.shown || !!this.full; }
+  // The Desk moved or something came over it: everything is covered until the Desk has said anew where its boxes are.
+  coverAgain() {
+    const k = this.covers, now = this.deskTop + ' ' + this.overDesk();
+    if (!this.state.on || !this.node || k.place === now) return;
+    if (k.place.split(' ')[0] !== String(this.deskTop)) k.desk = null;
+    k.place = now;
+    this.sendCover();
   }
 
   signedOut(pageStays) {
@@ -547,7 +565,7 @@ class App {
     const fresh = !this.desk;
     if (fresh) this.makeDesk();
     const wc = this.desk.webContents, go = () => { if (!wc.isDestroyed()) wc.loadURL(this.config.desk).catch(() => {}); };
-    if (fresh) wc.files.start().catch(() => this.log('download: files cannot be watched')).then(go); else go();
+    if (fresh) wc.files.start(true).catch(() => this.log('download: files cannot be watched')).then(go); else go();
     this.layout();
   }
 
@@ -878,6 +896,7 @@ class App {
     } else if (line.t === 'support_started') {
       if (this.question.id === line.id) this.question.clear();
       s.on = { id: line.id, name: line.name, covered: true };      // a view starts covered
+      this.covers = { seq: 0, desk: null, place: `${this.deskTop} ${this.overDesk()}`, waiting: new Map() };
       s.barSaid = false;
       this.tellDesk('support', { type: 'state', state: 'allowed', helper: line.name });
     } else if (line.t === 'support_ended') {
@@ -885,7 +904,12 @@ class App {
       if (this.question.id === line.id) this.question.clear();
       if (s.on && s.on.id === line.id) s.on = null;
       if (ours || (!this.question.open && !s.on)) this.tellDesk('support', { type: 'ended', reason: line.reason });
-    } else if (line.t === 'support_cover_ok') { this.tellDesk('cover', { seq: line.seq, ok: true }); return; }
+    } else if (line.t === 'support_cover_ok') {
+      const seq = this.covers.waiting.get(line.seq);
+      this.covers.waiting.delete(line.seq);
+      if (seq !== undefined) this.tellDesk('cover', { seq, ok: true });
+      return;
+    }
     this.refresh();
     this.sayBar();
   }

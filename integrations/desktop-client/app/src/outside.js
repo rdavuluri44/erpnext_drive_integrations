@@ -106,7 +106,7 @@ class Outside {
       const tab = { site: id, views: [] };
       this.#tabs.push(tab);
       const view = this.#view(tab);
-      this.#ready(view.webContents).then(() => { if (!view.webContents.isDestroyed()) view.webContents.loadURL(site.url).catch(() => {}); });
+      this.#ready(view.webContents, true).then(() => { if (!view.webContents.isDestroyed()) view.webContents.loadURL(site.url).catch(() => {}); });
     }
     this.activate(id);
     return true;
@@ -142,7 +142,7 @@ class Outside {
     wc.on('content-bounds-updated', e => e.preventDefault());
     return view;
   }
-  #ready(wc) { return wc.files.start().catch(() => { this.app.log('web: a page was closed, its file questions could not be watched'); if (!wc.isDestroyed()) wc.close(); }); }
+  #ready(wc, blank) { return wc.files.start(blank).catch(() => { this.app.log('web: a page was closed, its file questions could not be watched'); if (!wc.isDestroyed()) wc.close(); }); }
 
   #choose(wc, fill) {
     const tab = this.#tabOf(wc), site = tab && (this.sites.of(wc.getURL()) || this.sites.get(tab.site));

@@ -19,7 +19,9 @@ class Files {
     this.#d.on('detach', () => { if (!this.#gone && !wc.isDestroyed()) ask.lost(); });
     wc.once('destroyed', () => { this.#gone = true; });
   }
-  async start() {
+  // blank: a new area without a page answers no question before it has one. Not for a page that another one opened: it has its own.
+  async start(blank) {
+    if (blank) await this.wc.loadURL('about:blank');
     if (this.wc.isDestroyed()) return;
     if (!this.#d.isAttached()) this.#d.attach('1.3');
     await this.#arm(undefined);
