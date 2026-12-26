@@ -16,6 +16,7 @@
   that was cut off: the bytes are there already, and are the source.
 * `may_open(id, user)`: whether this person may open the file; only they may ask for it.
 * `name(id)`: the file's name, for the person's own message.
+* `open_path(id)`: where a person opens the file, a path on our own host such as `/received-file?id=...`, or ''.
 
 A kind's own rule that deletes a file calls `service.forget(kind, id)` in the same transaction.
 """

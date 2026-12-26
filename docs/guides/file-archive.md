@@ -107,10 +107,13 @@ read in its source (7.2.0), not tried.
 | Call | Answer |
 |:--|:--|
 | `ask(kind, id)` | `{ok, state}`: `asked`, `coming` (somebody asked already), `here` |
-| `state(kind, ids)` | `{ok, files: {id: {state, until}}}`: `here`, `archived`, `coming`; at most 100 files; files the person may not open are left out |
-| `news()` | what the fixed place tells this person: `[{id, event, kind, file, name, until}]`; `event`: `arrived`, `late`, `failed` |
+| `state(kind, ids)` | `{ok, files: {id: {state, until, open}}}`: `here`, `archived`, `coming`; at most 100 files; files the person may not open are left out |
+| `news()` | what the fixed place tells this person: `[{id, event, kind, file, name, until, open}]`; `event`: `arrived`, `late`, `failed` |
 | `seen(id)` | the person has read it |
 | `entries(start)` | administrators: 50 at a time; for a private file no name, only the person and the date |
+
+`open` is the path on our own host where this person opens the file (a file that came in through a file request:
+`/received-file?id=…`), or empty when it is not here or its kind has none.
 
 **Refusals:** `not_available` (this kind has no archive), `not_found` (no such file, or not theirs to open: one answer for
 both), `too_many`, `not_allowed`.

@@ -6,6 +6,7 @@ that is not there and one they may not open get the same answer. Refusals: `{ok:
 Written with AI assistance (Claude Code).
 """
 import json
+import re
 
 import frappe
 from frappe.utils import add_days, get_datetime, now_datetime
@@ -34,6 +35,13 @@ def _state(entry, waiting, adapter, item):
     if entry and entry['state'] in rules.HELD and not _here(adapter, item):
         return ('coming' if waiting else 'archived'), None
     return 'here', entry['here_until'] if entry and entry['state'] == rules.HERE else None
+
+
+def _open(adapter, item):
+    """Where the person opens the file: a path on our own host, or ''. Never an address of another host, whatever a kind
+    answers."""
+    path = adapter.open_path(item)
+    return path if isinstance(path, str) and re.fullmatch(r'/(?![/\\])[!-\[\]-~]*', path) else ''
 
 
 def _waiting(entry):
@@ -73,7 +81,7 @@ def ask(kind=None, id=None):
 
 @frappe.whitelist(methods=['GET', 'POST'])
 def state(kind=None, ids=None):
-    """`{ok, files: {id: {state, until}}}` for the note beside each file; a file this person may not open is left out."""
+    """`{ok, files: {id: {state, until, open}}}` for the note beside each file; a file this person may not open is left out."""
     user = _person()
     if isinstance(ids, str):
         try:
@@ -90,14 +98,15 @@ def state(kind=None, ids=None):
         if adapter.may_open(item, user):
             entry = ledger.find(kind, item, ['name', 'state', 'here_until'])
             found, until = _state(entry, _waiting(entry), adapter, item)
-            files[item] = {'state': found, 'until': str(until) if until else None}
+            files[item] = {'state': found, 'until': str(until) if until else None,
+                           'open': _open(adapter, item) if found == 'here' else ''}
     return {'ok': True, 'files': files}
 
 
 @frappe.whitelist(methods=['GET'])
 def news():
-    """What the Desk's fixed place tells this person, until `seen`: `{ok, news: [{id, event, kind, file, name, until}]}`.
-    `event`: `arrived` (with the last day it can be opened), `late`, `failed`."""
+    """What the Desk's fixed place tells this person, until `seen`: `{ok, news: [{id, event, kind, file, name, until,
+    open}]}`. `event`: `arrived` (with the last day it can be opened, and the path that opens it), `late`, `failed`."""
     user, now, out = _person(), now_datetime(), []
     adapters = kinds.adapters()
     for row in frappe.get_all(rules.REQUEST, filters={'person': user, 'told': 0, 'state': ['in', (rules.OPEN, rules.SERVED,
@@ -114,7 +123,8 @@ def news():
             continue
         out.append({'id': row['name'], 'kind': entry['kind'], 'file': entry['item'], 'name': adapter.name(entry['item']),
                     'event': {rules.OPEN: 'late', rules.SERVED: 'arrived', rules.FAILED: 'failed'}[row['state']],
-                    'until': str(row['here_until']) if row['state'] == rules.SERVED else None})
+                    'until': str(row['here_until']) if row['state'] == rules.SERVED else None,
+                    'open': _open(adapter, entry['item']) if row['state'] == rules.SERVED else ''})
     return {'ok': True, 'news': out}
 
 

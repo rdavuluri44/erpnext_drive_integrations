@@ -844,7 +844,8 @@ class Back(Case):
         self.assertEqual((self.entry('f1').state, len(self.copies('a'))), (rules.HERE, 3))
 
     def test_two_people_ask_and_both_are_told(self):
-        self.assertEqual(api.state('links', '["f1"]'), {'ok': True, 'files': {'f1': {'state': 'archived', 'until': None}}})
+        self.assertEqual(api.state('links', '["f1"]'),
+                         {'ok': True, 'files': {'f1': {'state': 'archived', 'until': None, 'open': ''}}})
         self.assertEqual(self.bring(), {'ok': True, 'state': 'asked'})
         self.assertEqual(self.bring(user='priya@example.com'), {'ok': True, 'state': 'coming'})
         self.assertEqual(self.bring(), {'ok': True, 'state': 'coming'})
@@ -859,7 +860,7 @@ class Back(Case):
             self.assertEqual((message['event'], message['name'], message['until']), ('arrived', 'Plan.pdf', until))
             self.assertEqual(api.seen(message['id']), {'ok': True})
             self.assertEqual(api.news()['news'], [])
-        self.assertEqual(api.state('links', ['f1'])['files']['f1'], {'state': 'here', 'until': until})
+        self.assertEqual(api.state('links', ['f1'])['files']['f1'], {'state': 'here', 'until': until, 'open': ''})
         self.assertEqual(api.ask('links', 'f1')['state'], 'here')
 
     def test_after_its_days_it_goes_back_without_being_sent_again(self):
@@ -1064,6 +1065,19 @@ class Calls(Case):
                      api.entries):
             with self.assertRaises(frappe.PermissionError):
                 call()
+
+    def test_where_a_file_is_opened(self):
+        link = 'Ab-_' * 10 + 'xyz'
+        frappe.db.table('Kept Mail File')['f1'] = {'name': 'f1', 'link_id': link}
+        self.assertEqual(api.state('links', ['f1'])['files']['f1']['open'], '')         # not while it is away
+        self.bring(), service.work()
+        self.assertEqual([n['open'] for n in api.news()['news']], ['/received-file?id=' + link])
+        self.assertEqual(api.state('links', ['f1'])['files']['f1']['open'], '/received-file?id=' + link)
+        for bad in ('https://evil.example.com/x', '//evil.example.com', '/\\evil.example.com', 'x', '/a b', '/a\n', '/\u00e9', None, 7):
+            with mock.patch.object(links.Links, 'open_path', lambda self, item, bad=bad: bad):
+                self.assertEqual(api.news()['news'][0]['open'], '', repr(bad))
+        frappe.db.table('Kept Mail File')['f1']['link_id'] = 'a"><script>' + link
+        self.assertEqual(api.news()['news'][0]['open'], '')
 
     def test_refusals(self):
         for kind in ('mail', 'drive', 'other', None, ['links']):

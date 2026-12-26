@@ -4,12 +4,16 @@ The files belong to `file_links/`; this only asks its module `file_links/old_fil
 `NEEDED`. Until that module is there, the kind cannot be switched on.
 """
 import importlib
+import re
+
+import frappe
 
 from erpnext_drive_integrations.file_archive.kinds import Gone
 
 MODULE = 'erpnext_drive_integrations.file_links.old_files'
 NEEDED = ('old_files', 'look', 'open_file', 'leave_entry', 'put_back', 'may_open')
 PIECE = 1024 * 1024
+RECORD, PAGE = 'Kept Mail File', '/received-file?id='      # `file_links`: the record and the page that opens it
 
 
 class Links:
@@ -58,3 +62,7 @@ class Links:
     def name(self, item):
         found = self._files().look(item)
         return found['name'] if found else ''
+
+    def open_path(self, item):
+        link = frappe.db.get_value(RECORD, item, 'link_id')
+        return PAGE + link if isinstance(link, str) and re.fullmatch(r'[A-Za-z0-9_-]{20,140}', link) else ''
