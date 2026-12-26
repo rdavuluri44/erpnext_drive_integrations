@@ -4845,7 +4845,7 @@ them (the thin client only tells the Desk what happened). Written with AI assist
 | Admin (System Manager) | on the ERP page **Web sites on thin clients**, ticks **Upload files** and **Download files** per site, beside **Camera and microphone**; the ERP writes `web_never.json` (the hosts no site may have) |
 | The ERP and the settings publisher | put the ticks into the signed settings as `web.upload_sites` and `web.download_sites` (ids of `web.sites`). The ERP always sends both lists, also empty; the publisher signs a list it is sent as sent (`[]` stays `[]`) and leaves out a list it is not sent (an ERP from before the ticks), also when the company's profile has one: never `[]` in its place |
 | Thin client (`thinclient-settings`) | writes them into the Web browser's policy, the Web extension's `sites.json` and `thinclient-web-ctl`'s `web.json`, as for the other Web settings |
-| The person, on a site that may | uploads (file chooser, drop, paste) and downloads as before; the Desk hears of each upload (`uploaded`: the site, the file's name and size) |
+| The person, on a site that may | uploads (file chooser, drop, paste) and downloads as before; the Desk hears of each upload (`uploaded`: the site, the file's name and size) and of each finished download (`download`: the same; the Desk records it) |
 | The person, on a site that may not | the file chooser does not open, a dropped or pasted file does nothing, a download is cancelled, Ctrl+S does nothing; the Desk shows the agreed text ("You cannot upload files to this site. Ask your administrator if your work needs it." or "You cannot download files from this site. Ask your administrator if your work needs it.") |
 | The person, on a page that is not allowed | the page is refused as before (closed, or back); the Desk hears `blocked` with the host only (today's Desk only for a site's tab that closed, as before; see "Messages to the Desk") and decides, with the ERP's `ask`, whether the person may ask for it ("This site is not on our list. Why do you need it?") or reads "This site is not allowed." |
 
@@ -4884,7 +4884,8 @@ on, with `TC_WEB_NEVER_ALLOW_EMPTY=1`: it prints a loud warning ("TEST BUILD ...
 **Messages to the Desk** (the existing blocked-message path, section 10 of the contract): the Web extension hands the
 consent mark `/.thinclient/blocked` over as before, now with one message in its fragment (never sent to the Desk's
 server): `type=blocked&host=...`, `type=upload-off&site=...`, `type=download-off&site=...`,
-`type=uploaded&site=...&name=...&size=...`. The consent extension checks it and posts `{source: "thinclient", type, ...}`
+`type=uploaded&site=...&name=...&size=...`, `type=download&site=...&name=...&size=...` (a download a site may make, once
+it has finished: the file's name only, never a path; none for a refused or unfinished one). The consent extension checks it and posts `{source: "thinclient", type, ...}`
 to the Desk's page, each type only when the Desk announced it in its `hello` (`can`); the plain mark stays the
 `blocked` of before. One message per 1.2 s, the same one again within 10 s once.
 
@@ -4951,7 +4952,7 @@ retargeted); the download check and the policy do not depend on it.
 
 **Setup checklist:** (1) an image with this on every thin client before the ERP raises its limits; (2) `web_never.json`
 in the repository at the build, with at least one host (else the build stops); (3) the ticks on the ERP page; (4) on one thin client: a site with
-both ticks (an upload and a download as before, `uploaded` reaches the Desk), a site with both off (chooser, drop, paste,
+both ticks (an upload and a download as before, `uploaded` and `download` reach the Desk), a site with both off (chooser, drop, paste,
 download, Ctrl+S refused, the Desk shows its texts), an unlisted link (`blocked` with its host), a never-allowed host
 under a listed domain (refused).
 
@@ -6041,11 +6042,13 @@ extension's (its own section), the ERP's `support_help/`, the relay and the Desk
 2. **The person's Desk** hands the view's id to the gate: `support-open {view}` on the consent channel.
 3. **The gate** asks the ERP itself, `view`. Only `allowed: true` with a helper name goes on; anything else ends here
    (`support-ended`), and the person sees nothing.
-4. **The consent extension** asks the person with the ERP's helper name (`request`); 30 seconds by default; only a real
-   click counts.
+4. **The consent extension** asks the person with the ERP's helper name (`request`) for the ERP's `answer_seconds` (its
+   setting `support_help_answer_seconds`) when it is given and within 10 to 120, otherwise for
+   `support.consent_timeout_seconds` (30 by default); only a real click counts.
 5. **The gate** sends the ERP `answer`: `allow`, `decline` or `no_answer`. Only after the ERP took `allow` does it accept
    the relay's connection. A relay that dials once the person's Allow is on its way to the ERP is held, at most 10
-   seconds, and judged when the ERP's reply is in.
+   seconds, and judged when the ERP's reply is in. Once the ERP took the Allow the gate asks `view` again at once, so
+   the Desk hears `support-state allowed` and uncovers without waiting for the next 20-second question.
 6. **The relay** dials port 5900 on the thin client's private-network address and writes `support-v1 <view> <secret>`;
    the gate checks the relay's tag and the secret, starts wayvnc (view only) and passes the picture through its proxy,
    with the grey boxes painted in.
@@ -6077,6 +6080,13 @@ extension's (its own section), the ERP's `support_help/`, the relay and the Desk
   name, so while the question is open and when the Allow is sent the gate compares both the ERP's helper name and its
   `secret_sha256` with those the person was asked about. A difference ends the view (`not_allowed`, logged as
   `refused: another helper`) and no Allow is sent for it.
+- **The Desk hears the Allow at once** (review finding, 27 December 2026): `support-state` comes only from a `view`
+  answer, and the next question was up to 20 seconds away, so the helper saw grey that long. The gate now asks `view`
+  right after the ERP took the Allow. Every end reaches the Desk as `support-ended` with its reason, also one before
+  the first `allowed` state, and one the gate did not foresee (then `lost`).
+- **One time for the question** (review finding, 27 December 2026): the ERP's `view` answer carries `answer_seconds`
+  (the owner's setting `support_help_answer_seconds`, 30, 10 to 120). The gate uses it when it is a number within its
+  own limits, 10 to 120; otherwise `support.consent_timeout_seconds`.
 - **Any doubt about the Desk's page means grey** (review finding, 27 December 2026): when a consent connection drops
   (the browser, the extension or its helper went away) the gate covers everything at once; a new `cover` with a higher
   `seq` from a Desk that is there again shows it again. On `support-close` the gate covers everything at once, before

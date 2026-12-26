@@ -132,12 +132,12 @@ def _message(status, body):
 
 def empty_view(result):
     return {'result': result, 'state': '', 'helper': '', 'kind': '', 'until': None, 'seconds': None,
-            'secret_sha256': '', 'challenge': ''}
+            'answer_seconds': None, 'secret_sha256': '', 'challenge': ''}
 
 
 def read_view(status, body):
     """The answer of `view`: {'result': 'allowed' | 'refused' | one of CODES | 'none', 'state', 'helper', 'kind',
-    'until', 'seconds', 'secret_sha256', 'challenge'}. A field that cannot be read is empty ('' or None); the gate
+    'until', 'seconds', 'answer_seconds', 'secret_sha256', 'challenge'}. A field that cannot be read is empty ('' or None); the gate
     decides what it needs (a helper name before the prompt, a challenge before an answer, the secret's hash before the relay)."""
     message = _message(status, body)
     if message is None:
@@ -157,7 +157,8 @@ def read_view(status, body):
     out['challenge'] = challenge if isinstance(challenge, str) and CHALLENGE.fullmatch(challenge) else ''
     # `until`: seconds since 1970, 0 before the Allow; `seconds`: the time left, for a device whose clock is wrong
     # (section 17, "Exact forms"). Only `seconds` is used: counted on the monotonic clock from when its question was sent.
-    for key in ('until', 'seconds'):
+    # `answer_seconds`: the ERP's time for the question (its setting support_help_answer_seconds); the gate checks its range.
+    for key in ('until', 'seconds', 'answer_seconds'):
         value = message.get(key)
         out[key] = value if isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 0 else None
     return out

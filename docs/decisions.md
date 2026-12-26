@@ -33,7 +33,9 @@ discussion that led to a decision is not repeated here.
   document or the tab closes), and the gate covers everything at once on `support-close` and whenever a consent
   connection drops; a relay that dials while the ERP's reply to the Allow is on its way is held up to 10 seconds
   instead of refused (its secret is good only once); and the helper is compared by name and by `secret_sha256`, because
-  two people can share a name.
+  two people can share a name. The gate asks `view` again right after the ERP took the Allow, so the Desk hears
+  `allowed` at once; every end reaches the Desk as `support-ended`; the question waits for the ERP's `answer_seconds`
+  when it is within 10 to 120, with `support.consent_timeout_seconds` as the fallback.
 - **Not checked:** a real thin client with the real ERP, relay and viewer (only unit tests with fake RFB streams).
 - **Where:** guide `docs/guides/thin-clients.md` (section 34; section 32 marked replaced), SOP
   `docs/sop/thin-client-image.md` ("Support with the person's consent: Get help"), `integrations/thinclient/README.md`,
@@ -671,7 +673,7 @@ affected. The points are design, not the owner's words.
   pasted files and Ctrl+S where the site may not; the background cancels downloads before they get their name; the
   policy refuses the File System Access pickers and the async clipboard per site, and every download while no site may
   download (with `thinclient-web-ctl` deleting what lands anyway); printing stays off everywhere. The Desk is told
-  `blocked` (host only), `upload-off`, `download-off` and `uploaded` (name and size) on the existing blocked-message
+  `blocked` (host only), `upload-off`, `download-off`, `uploaded` and `download` (a finished download; name and size) on the existing blocked-message
   path, in the consent mark's fragment; a Desk that announces only `open-link` and `blocked` (today's) gets `blocked`
   only in the case it got before (a site's tab that closed), the other refused pages only when its `can` has
   `upload-off` (the coordinator, 26 December 2026: what staff see does not change before the ERP release). The image
