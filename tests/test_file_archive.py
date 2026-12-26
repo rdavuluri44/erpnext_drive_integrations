@@ -762,6 +762,48 @@ class Back(Case):
         self.bring(), service.work()
         self.assertEqual(self.files.bytes['f1'], b'new words')
 
+    def test_a_file_that_disappeared_here_is_not_given_up_while_a_store_gives_no_answer(self):
+        real = stores.FolderStore.get
+
+        def down(store, name):
+            if name == stores.MARK:     # the store is there, and every copy ends in a server error
+                return real(store, name)
+            raise stores.StoreError('s3: InternalError')
+
+        def one_down(store, name):
+            return down(store, name) if store.path == self.path('b') else real(store, name)
+        for case, code in (('down', 'store_missing'), ('key', 'key_missing'), ('one wrong, one down', 'store_missing'),
+                           ('both wrong', 'original_missing')):
+            with self.subTest(case):
+                self.setUp()
+                self.bring(), service.work()
+                for note in api.news()['news']:
+                    api.seen(note['id'])
+                frappe.db.commit()
+                del self.files.bytes['f1']
+                good = {s: self.copies(s)[0].read_bytes() for s in 'ab'}
+                if case != 'down' and case != 'key':
+                    self.damage('a')
+                if case == 'both wrong':
+                    self.damage('b')
+                self.bring()
+                keys = frappe.conf['file_archive']['keys']
+                if case == 'key':
+                    frappe.conf['file_archive']['keys'] = [base64.b64encode(b'n' * 32).decode()]
+                with mock.patch.object(stores.FolderStore, 'get', {'down': down, 'one wrong, one down': one_down}.get(case, real)):
+                    self.assertEqual([c for _, c in service.work().undelivered], [code])
+                events = [note['event'] for note in api.news()['news']]
+                if case == 'both wrong':        # both answered, and neither copy is right: told at once
+                    self.assertEqual(events, ['failed'])
+                    continue
+                self.assertEqual(events, [])
+                # Tried again by itself, without a second ask.
+                frappe.conf['file_archive']['keys'] = keys
+                self.copies('a')[0].write_bytes(good['a'])
+                NOW[0] += timedelta(hours=1, minutes=1)
+                self.assertEqual(service.work().returned, 1)
+                self.assertEqual(self.files.bytes['f1'], self.TEXT)
+
     def test_a_file_that_disappeared_here_can_be_asked_for_again(self):
         self.bring(), service.work()
         self.assertEqual(api.ask('links', 'f1')['state'], 'here')
@@ -1373,12 +1415,15 @@ class Bucket(http.server.BaseHTTPRequestHandler):
         if self.command == 'PUT':
             self.things[path] = body
         elif self.command == 'DELETE':
+            if self.refuse_delete:
+                return self.error(*self.refuse_delete)
             self.things.pop(path, None)
             return self.answer(204)
         elif path not in self.things:
             return self.error(404, 'NoSuchKey')
         return self.answer(200, self.things[path] if self.command == 'GET' else b'')
 
+    refuse_delete = None
     do_GET = do_PUT = do_DELETE = handle_one
 
 
@@ -1393,6 +1438,17 @@ class S3(Case):
         self.conf = {'type': 's3', 'url': f'http://127.0.0.1:{self.server.server_port}', 'bucket': 'archive',
                      'access_key': 'access', 'secret_key': 'secret', 'prefix': 'erp/files'}
         frappe.conf['file_archive']['stores'][1] = self.conf
+
+    def test_a_copy_the_bucket_no_longer_has_counts_as_deleted(self):
+        self.files.add('f1', content(1, 2500))
+        self.start(), service.work()
+        service.forget('links', 'f1')
+        frappe.db.commit()
+        for refusal, deleted in (((404, 'NoSuchBucket'), 0), ((404, ''), 0), ((500, 'InternalError'), 0), ((404, 'NoSuchKey'), 1)):
+            with self.subTest(refusal), mock.patch.object(Bucket, 'refuse_delete', refusal):
+                self.assertEqual(service.work().deleted, deleted)
+            NOW[0] += timedelta(hours=1, minutes=1)
+        self.assertEqual((self.entry('f1').state, ALERTS), (rules.DELETED, {}))
 
     def test_a_file_goes_and_comes_back_through_the_bucket(self):
         self.files.add('f1', content(1, 2500))

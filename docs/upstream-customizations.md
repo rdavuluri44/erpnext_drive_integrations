@@ -4781,14 +4781,14 @@ read from the trial server that day).
 - **Not tried on a PC yet** (24 December 2026: unit tests only). Upstream issue: none.
 - **Workaround to retire:** no.
 
-### HEADSCALE-4 The approval's key of a Windows client, and who asks to view, rest on what Headscale says of a device (P198)
+### HEADSCALE-4 The approval's key of a Windows client, and the relay that asks to view, rest on what Headscale says of a device (P198)
 
 - **What and why:** the approval service keeps the kind and SHA-256 of each Windows client's key beside Headscale's own record of the device (`desktopclient-keys.json`), and refuses another key (`key_changed`).
-  For support viewing the client asks its own node who the caller is (`WhoIs`): the sign-in name and the tags come from Headscale.
-- **Relies on:** the device's id staying the same for as long as it is registered; the sign-in name in `WhoIs` equal to the business system's account; a tagged device naming no person.
-- **Upgrade:** **re-check** at every Headscale or Tailscale upgrade on the test network: one renewal; one viewing by a listed administrator; one refused from a tagged device. A changed form of
-  the name is **loud:** nobody may view.
-- **Tests:** `tests/test_thinclient_approval.py`, `tests/test_support_viewers.py`, the node's own, with stand-ins. **The real name was not looked at yet.**
+  For support viewing the client asks its own node who the caller is (`WhoIs`): it must be the support relay's node, by its one tag `tag:support-relay`. The relay finds the device by the control server's name for it and checks its tag the same way.
+- **Relies on:** the device's id staying the same for as long as it is registered; `WhoIs` and the list of peers giving a device's tags as the policy's owner set them, and its full name beginning with the name it was approved under.
+- **Upgrade:** **re-check** at every Headscale or Tailscale upgrade on the test network: one renewal; one view through the relay; one connection to TCP 5900 from another tag, refused. A changed form of
+  the name or the tags is **loud:** nobody can view.
+- **Tests:** `tests/test_thinclient_approval.py`, `integrations/support-relay/relay_test.go`, the node's own, with stand-ins. **Not tried with a real control server yet.**
 
 ### THINCLIENT-24 Our own build of tpm2-tss 4.1.7 replaces Debian 13's 4.1.3-1.2 in the image
 

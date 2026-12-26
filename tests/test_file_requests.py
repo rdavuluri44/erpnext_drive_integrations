@@ -1205,7 +1205,7 @@ class Kept(Case):
             old_files.leave_entry(name, '0' * 64, size)
         old_files.leave_entry(name, sha, size)
         old_files.leave_entry(name, sha, size)
-        self.assertEqual(old_files.look(name), {'here': False, 'name': 'Plan.pdf'})
+        self.assertEqual(old_files.look(name), {'here': False, 'name': 'Plan.pdf', 'sha256': old_files._row(name).sha256})
         self.assertEqual(kept_files.open_file(self.link, OURS[0]), (None, 'in_archive'))
         self.assertEqual(old_files.old_files(later, '', 50), [])
         with self.assertRaises(Exception):

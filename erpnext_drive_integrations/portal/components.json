@@ -134,6 +134,10 @@
       "name": "ClamAV",
       "version": "1.5.5",
       "repository": "https://github.com/Cisco-Talos/clamav"
+    },
+    {
+      "name": "Go",
+      "version": "1.27.5"
     }
   ]
 }

@@ -1,0 +1,6 @@
+*
+!go.mod
+!go.sum
+!tags.txt
+!*.go
+*_test.go

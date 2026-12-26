@@ -47,7 +47,8 @@ more: their bytes are not here, and only their copies are left. Do this before a
 3. Run it again with `--kwargs "{'adopt': True}"`. Each copy that is a file whose record is here, by SHA-256, gets its entry
    back; the file is "In the archive" and can be asked for.
 4. `left` counts the rest. Their records are not in this database (they came after that day). Keep them; look for their records
-   in the newer backup, and give the list to the owner. Nothing removes them by itself.
+   in the newer backup, and give the list to the owner. Nothing removes them by itself: copies
+   without any record stay until somebody removes them by hand, and so outlive the keeping time.
 5. Ask for one of the adopted files and open it. If the files themselves were put back too, there is nothing to adopt: the archive
    notices by itself that they are here.
 

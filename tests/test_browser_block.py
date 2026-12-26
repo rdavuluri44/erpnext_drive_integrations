@@ -33,6 +33,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey 
 
 from erpnext_drive_integrations.portal import browser_block as block, mobile, phone_signout, sso  # noqa: E402
 from erpnext_drive_integrations.private_network import client_renewal, once  # noqa: E402
+from erpnext_drive_integrations.support_help import devices  # noqa: E402
 from erpnext_drive_integrations.custom_hr import owner_rules, ownership, signin_service  # noqa: E402
 
 ROW = 'erpnext_drive_integrations.cloud_integrations.doctype.pc_browser_block.pc_browser_block'
@@ -246,6 +247,18 @@ class AtTheSignIn(Case):
         self.assertEqual(fake.session.user, 'pm@x')
         self.assertEqual(self.jobs, [])
 
+    def test_the_proven_client_is_kept_for_a_request_for_help(self):
+        kept = []
+        with mock.patch.object(devices, 'keep', side_effect=lambda *what: kept.append(what)):
+            with self.assertRaises(Page):
+                self.prove(**self.proof(self.held(), name='wc-ffffffff'))
+            self.assertEqual(kept, [])
+            self.prove(**self.proof(self.held()))
+            self.assertEqual(kept, [(sso.computer_session(), MKEY)])
+        self.assertIsNotNone(kept[0][0])
+        with mock.patch.object(devices, 'keep', side_effect=OSError):
+            self.assertEqual(self.prove(**self.proof(self.held())), 'windows-client', 'the sign-in goes on')
+
     def test_a_wrong_proof_signs_nobody_in(self):
         other = Ed25519PrivateKey.from_private_bytes(b'\x08' * 32)
         cases = [dict(key=other), dict(origin='https://test.example.com'), dict(mkey='cd' * 16), dict(name='wc-ffffffff')]
@@ -336,7 +349,9 @@ class SessionsFromBefore(Case):
         fields = self.proof(got['challenge'])
         self.assertEqual(block.prove_session(**dict(fields, signature='00' * 64)), {'ok': False, 'code': 'wc_not_proven'})
         self.assertEqual(block.prove_session(**fields), {'ok': False, 'code': 'bad_challenge'}, 'used up by the try')
-        self.assertEqual(block.prove_session(**self.proof(block.challenge()['challenge'])), {'ok': True})
+        with mock.patch.object(devices, 'keep') as keep:
+            self.assertEqual(block.prove_session(**self.proof(block.challenge()['challenge'])), {'ok': True})
+        keep.assert_called_once_with(sso.computer_session(), MKEY)
         self.assertEqual(block.challenge(), {'ok': False, 'code': 'not_needed'})
         self.on = 'yes'
         self.open()

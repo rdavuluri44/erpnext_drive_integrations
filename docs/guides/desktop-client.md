@@ -6,7 +6,7 @@ has not run yet (section 7). **Its second round** (calls in Chat, the tick betwe
 itself, two more notifications, the pause) is built and joined, and passes the same checks.
 
 **Its third round** (agreed by the owner on 25 December 2026) is described here as it will be: new keys, one window, Lock, updates approved on a
-phone, the approval's key in the security chip, the owner's list for support viewing. The server's, the Desk's, the node's, the updater's
+phone, the approval's key in the security chip, the owner's list for support viewing (replaced 26 December 2026: [help inside the Desk](support-help.md)). The server's, the Desk's, the node's, the updater's
 and the window's own (keys, one window, Lock, the pause's new texts) are built and joined; what is said of the window was seen on GitHub's Windows with a stand-in Desk. The administrators' page for updates is `/admin-updates` (26 December 2026; not tried on a site). Links in mail (P397) are not built. Development of this part is assisted by AI agents (see the repository README).
 
 ## 1. What it is for, and who uses it
@@ -18,10 +18,10 @@ between colleagues. When it works, they use it for our apps instead of a browser
 | Role | Does |
 |:--|:--|
 | User | installs it without administrator rights, signs in with the phone, works |
-| Administrator | approves each Windows user, removes devices, and can view the window when the person allows it |
+| Administrator | approves each Windows user, removes devices, and can see the window when the person asks for help and allows it |
 | Operator | builds and publishes versions |
 | Administrator whose phone counts | approves each update on the phone, once for all PCs |
-| Owner | decides each step, every screen text, who may view screens for support, and what happens when a browser fix is late |
+| Owner | decides each step, every screen text, and what happens when a browser fix is late |
 
 The module is `desktop-client`. macOS and Linux may follow as other builds of it.
 
@@ -48,7 +48,7 @@ Operator, once per company:
    signing key and its spare~~ (replaced 25 December 2026).
 5. **The settings** (`config.json`, section 5) are written in the private deployment profile. In `hosts`, name every
    address of ours that must go through the private network, the sign-in service too, and name that service as
-   `sign_in_site`: a release without it is refused. ~~`support_admins`~~ is gone: the owner names who may view in the business system (section 5).
+   `sign_in_site`: a release without it is refused. ~~`support_admins`~~ is gone: who may help is worked out ([help inside the Desk](support-help.md)).
    For calls in Chat name `chat_site` and `call_server`. **`update_url` gets a name of its own on the ordinary internet**, never
    one of `hosts`: a paused PC has lost the private way to the ERP and must still get the fix. Packing refuses the wrong kind.
 6. **Build, approve, publish** a version ([SOP](../sop/windows-client-release.md), section A).
@@ -229,7 +229,7 @@ only, so Ctrl+S saves in the Desk and Ctrl+W closes nothing. Copy, paste, print,
 | Private network, LocalSend, support viewing, the call relay (`calls.go`), the renewal's proof (`renewal.go`): `wc-node.exe` (Go) | [`node/`](../../integrations/desktop-client/node/README.md) |
 | Setup, updates, removal (Go) | [`update/`](../../integrations/desktop-client/update/README.md) |
 | Updates: builds, approvals, the PCs' last checks | [`desktop_updates/`](../../erpnext_drive_integrations/desktop_updates/README.md) |
-| Who may view a screen | `erpnext_drive_integrations/private_network/support_viewers.py`; the node asks it |
+| Help: who may see the window | [help inside the Desk](support-help.md); the node asks the business system |
 | The approval's key in the chip | `node/`, through Windows' own key store; `private_network/client_renewal.py`; `desktopclient-keys.json` beside the approval service |
 | The browser block, and the gate ERP Desktop signs in through | `erpnext_drive_integrations/portal/browser_block.py`; `integrations/authentik/browser-block/`; `integrations/headscale/signin-gate-desktop.compose.yml` |
 | The Desk's part: notifications, unsaved work, last copy, update notice, LocalSend | `erpnext_drive_integrations/www/place_holder.html` (`P198-WC`), `public/session.js`; it knows the WC only by `window.desktopClient` |
@@ -278,7 +278,7 @@ on this PC"; the log names the rule, never the value.
 | `call_server` | empty: no calls | `100.x.y.z:port`, the call server's address on the private network; the port must be the one the policy names (7882) |
 | `offline_hours` | 12 | 0 (off) to 12 |
 | `support_consent_seconds` | 30 | 10 to 120 |
-| `support_session_minutes` | 60 | 5 to 480 |
+| `support_session_minutes` | 60 | 5 to 60 |
 | `product` | none, needed to install | 2 to 40 letters, digits, `.`, `_`, `-`; folder, registry and Windows id. **Never change it later** |
 | `name` | none, needed to install | up to 60 characters: Start menu, notifications, installed apps, icon beside the clock, file properties, the pause's text; a change reaches the Start menu with the next update |
 | `publisher` | none, needed to install | up to 60 characters: installed apps and file properties. The real one stands only in the private profile. Windows' warning on a downloaded setup file says "unknown publisher" until the file has a Windows signature |
@@ -290,14 +290,14 @@ on this PC"; the log names the rule, never the value.
 
 | Setting | Default | Allowed | Who |
 |:--|:--|:--|:--|
-| `support_viewers`, "Who may view screens for support" | empty: nobody | accounts of administrators; anybody else is refused (`not_an_administrator`, `user_unknown`) | owner |
+| `support_help_...`: help inside the Desk | | [its guide](support-help.md) | owner |
 | `windows_update_alert_days` | 7 | 3 to 30 | administrators |
 | `update_approval_remind_days` | 15 | 7 to 30 | administrators |
 | `windows_client_name`, the shown name on `/admin-updates` | ERP Desktop | up to 60 characters; the same as `name` below | administrators |
 | `browser_signin_block` | no | yes or no; switched on only after the Windows client is in production | owner |
 
-**Two locks for support viewing.** The list says who may ask. The network's policy lets only `group:admins` and `tag:admin` devices reach the viewing port, and a device
-with any tag names no person and is refused by the program. So a person on the list must also be in that group and have joined as themselves.
+**Support viewing** is help inside the Desk since 26 December 2026 ([guide](support-help.md)): no list of viewers, no viewer program, and only the relay (`tag:support-relay`) reaches the viewing port. ~~The owner's list,
+the group of administrators and their own viewer, 25 December 2026.~~
 
 **Set when a list is approved** (administrator, on the phone): the version, a pause (`paused`), the lowest good version (`paused_below`, carried on by itself), a last day for old
 versions (`too_old_after`), the end of a false alarm. It counts for 60 days. ~~`pack sign`, `pack pause` and their options~~ are gone with the signing key.
@@ -322,7 +322,7 @@ counted apart for Windows clients) are the thin clients' settings, shared
 | Keys held after Alt+Space or a switch of applications | 1.5 seconds at most |
 | After a sign-out | no page may open a window for 5 seconds, longer while Chat is not gone yet; a chat still in the Desk after 2 seconds: the Desk loads again (up to 10 seconds later while the Desk is leaving for the server's sign-out) |
 | A new version is accepted | when its window stayed 5 seconds, within 90; after two failed starts the previous version is back |
-| Support viewing: the owner's list is asked | before the question, after Allow and every 20 seconds; a no ends the view at once, no usable answer 50 seconds after the last yes |
+| Support viewing: the business system is asked | before the question and every 20 seconds; a no ends the view at once, no usable answer 50 seconds after the last yes |
 | The Desk tells when the updater last looked | once an hour |
 | "No connection" appears | after 5 seconds without the private network, once the Desk has been open |
 | The Desk is tried again | after 2, 5, 15, then every 30 seconds |
@@ -333,7 +333,7 @@ counted apart for Windows clients) are the thin clients' settings, shared
 | The ERP's word for the tick | good for 10 minutes and while that sign-in stands; 60 an hour per person; 1200 checks an hour |
 | Calls | 16 relayed ports at once, 20 Mbit/s each way in all, 12 hours per connection; the other limits in the node's README |
 | Connections to the node that have not shown the password | 1024 each at the call relay, the helper and the browser's port. One more takes the place of the oldest, once that has had half a second; never of one that has shown it |
-| Support viewing | TCP 5900 on the private network only; ends after 5 minutes with an idle viewer; the last 1000 lines are kept in `support-record.jsonl`, a refused device once a minute, refused ones dropped first |
+| Support viewing | TCP 5900 on the private network only, from the relay only, one view at a time; starts covered; a change of what is covered is confirmed within 2 seconds or the view ends; the last 1000 lines are kept in `support-record.jsonl` |
 | Allow | after one second in front, checked by the page and by the program |
 | The support strip | a window of its own above every other window of ours, put back there five times a second; it goes and comes with our window |
 | A version is switched to | only if its folder came from the package the signed list names; the list's signature and every file are read again just before |
@@ -417,9 +417,9 @@ Desk's calls to the node on this PC.
 | Node, `/renewal/proof` | `bad-request` (400), `not-ready`, `no-key` (the chip was cleared), `new-key` (another key waits for its approval) (409), `too-many` (429) |
 | Node, `/localsend/statement` | `bad-request` (400), `not-signed-in` (409) |
 | LocalSend helper | the thin client's codes ([guide](thin-client-localsend.md)); new: `old-session` (409), and 500 to the sender when the file could not be saved |
-| Support record | refused before asking: `not an administrator` (also: not on the owner's list, or no answer from the business system), `busy`, `nobody` (no window); the answer: accepted, declined, timeout, closed; the end: ended, signed out, quit, time limit, `viewer idle`, `bar not shown`, protocol error |
+| Support record | the reasons of [help inside the Desk](support-help.md), section 3 |
 | Update: the list and its approval | `list_missing`, `list_too_large`, `list_damaged`, `list_invalid`, `list_product`, `list_channel`, `list_serial`, `list_expired`, `list_not_yet`, `chain_broken`, `approval_unknown`, `approval_other`, `approval_damaged`, `approval_clock` |
-| ERP `support_viewers.may_view` | `bad_request`, `not_known`, `bad_proof`, `too_many`, `not_available`; else `allowed` true or false |
+| ERP, help | [help inside the Desk](support-help.md), section 3 |
 | ERP, the browser block | [sign-in](sign-in.md) |
 | Update: the download | `not_https`, `redirect`, `network`, `package_missing`, `package_size`, `package_checksum`, `disk`, `disk_full` |
 | Update: the package | `package_damaged`, `package_unsafe`, `package_incomplete`, `package_product`, `package_channel` |
@@ -543,7 +543,7 @@ the node did not connect.
 - Windows' own keys (Alt+Tab, the Win key, Ctrl+Alt+Del, Win+L), and the keys in a real document in the office editor;
 - notifications as a person sees them;
 - a second PC and a clean PC;
-- LocalSend between two real PCs, and the UltraVNC viewer;
+- LocalSend between two real PCs, and a helper's view through the relay;
 - a large download through the private network, and many people at once.
 
 ## 8. SOPs and related guides

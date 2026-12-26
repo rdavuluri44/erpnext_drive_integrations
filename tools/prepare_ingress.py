@@ -345,6 +345,19 @@ def prepare(source, profile):
         if profile.get('relay_target'):value['middlewares']+=['alt-svc-clear']
         routers[key]=value
     middlewares.update(report.get('middlewares',{}))
+    # P347: the support relay, where the profile says it runs here (`support_relay`: true): production's route, private
+    # networks only. `{"gates": [...]}` also names the internal address of a gate only private-network nodes reach (GATE_ADDRESS
+    # of signin-gate.compose.yml), for thin clients whose way to the Desk leads through it.
+    if profile.get('support_relay'):
+        relay=replace(yaml.safe_load((source/'deployment/config/proxy/cloud-support-relay.yaml').read_text())['http'])
+        relay['middlewares']['cloud-support-relay-private']={'ipAllowList':{'sourceRange':admin_networks+[
+            str(ipaddress.IPv4Address(gate))+'/32' for gate in
+            (profile['support_relay'].get('gates',[]) if isinstance(profile['support_relay'],dict) else [])]}}
+        for key,value in relay['routers'].items():
+            value.update({'priority':50000+value['priority'],'tls':{'certResolver':profile.get('cert_resolver','letsencrypt')}})
+            if profile.get('relay_target'):value['middlewares']+=['alt-svc-clear']
+            routers[key]=value
+        services.update(relay['services']);middlewares.update(relay['middlewares'])
     # P148 (register AUTHENTIK-15): the test sign-in service gets the production rule for its mail client, on the same
     # proxy as its own route file. The refusal is an allow-list of nobody.
     middlewares['signin-refused']={'ipAllowList':{'sourceRange':['127.0.0.1/32']}}
