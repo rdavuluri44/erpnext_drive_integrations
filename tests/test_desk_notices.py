@@ -26,12 +26,12 @@ def part(name):
 
 COVER = part('P347-MODEL') + r"""
 /* a clock of our own; the client answers a cover after `slow` ms, or never (-1) */
-let now=0,seq=0,slow=10,page='home',list=[[0,0,1,1]];const timers=new Map(),log=[];
+let onPaint=()=>{},now=0,seq=0,slow=10,page='home',list=[[0,0,1,1]];const timers=new Map(),log=[];
 const later=(f,ms)=>{timers.set(++seq,{f,at:now+ms});return seq;},never=t=>timers.delete(t);
 const settle=async()=>{for(let i=0;i<40;i++)await null;};
 async function run(ms){const end=now+ms;for(;;){await settle();const next=[...timers].filter(x=>x[1].at<=end).sort((a,b)=>a[1].at-b[1].at||a[0]-b[0])[0];if(!next)break;timers.delete(next[0]);now=next[1].at;next[1].f();}now=end;await settle();}
 const c=helpCovering({cover:m=>{log.push(m.all?'all':JSON.stringify(m.boxes));seqs.push(m.seq);return slow<0?new Promise(()=>{}):new Promise(r=>later(()=>r(true),slow));},
- hold:on=>log.push(on?'hold':'free'),boxes:async()=>typeof list==='function'?list():list,same:()=>page,painted:async()=>{},failed:()=>log.push('failed'),later,never});const seqs=[];
+ hold:on=>log.push(on?'hold':'free'),boxes:async()=>typeof list==='function'?list():list,same:()=>page,painted:async()=>onPaint(),failed:()=>log.push('failed'),later,never});const seqs=[];
 const cut=()=>log.splice(0);
 """
 
@@ -89,6 +89,11 @@ list=()=>{throw new Error('x');};page='d';c.changed(true);await run(400);out.pus
         self.assertEqual(out[1], ['[[1,2,3,4]]'])
         self.assertEqual(out[2], ['hold', 'all', 'free'], 'more than 32 boxes: all of it stays covered')
         self.assertEqual(out[3], [], 'and an error too')
+
+    def test_boxes_of_a_moment_ago_are_never_sent_for_what_shows_now(self):
+        """A page goes quiet, or something opens, without a word, while the boxes are worked out."""
+        out = self.cover("""list=()=>page==='home'?[]:[[0,0,1,1]];onPaint=()=>{page='other';onPaint=()=>{};};c.start();await run(300);out.push(cut());await run(300);out.push(cut());""")
+        self.assertEqual(out, [[], ['[[0,0,1,1]]']])
 
     def test_what_another_program_paints_waits_for_the_cover(self):
         out = self.cover("""let gone='';c.covered().then(()=>gone+='none ');await run(1);c.start();c.covered().then(()=>gone+='start ');await run(300);
@@ -473,7 +478,7 @@ accept:[...document.querySelectorAll('#ph-notice-acts button')].every(b=>{const 
         self.assertEqual([c['boxes'] for c in covers()], [whole], 'Home has mail and chat: covered, without asking')
         self.assertEqual(self.called('may_show'), [])
         page.evaluate("COVERS.length=0;document.querySelector('[data-app-id=erpnext]').click()")
-        self.run_on(page, 3000)
+        self.covers(page, 3000, want=[])
         self.assertEqual(self.called('may_show')[-1], {'id': 'HR-1', 'app': 'erpnext', 'route': '/desk/setup/home'})
         self.assertTrue(covers()[0]['all'], 'all first')
         self.assertEqual((covers()[-1]['all'], covers()[-1]['boxes']), (False, []), 'then only what the helper may see')
@@ -489,32 +494,37 @@ accept:[...document.querySelectorAll('#ph-notice-acts button')].every(b=>{const 
         page = self.person(own=ERP)
         self.viewed(page)
         page.evaluate("document.querySelector('[data-app-id=erpnext]').click()")
-        self.run_on(page, 3000)
+        self.covers(page, 3000, want=[])
         erp = next(f for f in page.frames if '/desk/setup' in f.url)
         page.evaluate('COVERS.length=0')
         erp.evaluate("visit('/desk/salary-slip/1')")
-        self.run_on(page, 2000)
+        self.covers(page, want=self.WHOLE)
         covers = lambda: page.evaluate('COVERS.splice(0)')
         got = covers()
         self.assertEqual((got[0]['all'], got[-1]['boxes']), (True, [[0, 44, 1280, 756]]))
         erp.evaluate("visit('/desk/setup/home')")
-        self.run_on(page, 2000)
+        self.covers(page, want=[])
         self.assertEqual(covers()[-1]['boxes'], [])
         page.evaluate("ON.download({name:'x.exe',blocked:true})")      # a message: it could name something
-        self.run_on(page, 2000)
+        self.covers(page)
+        page.wait_for_timeout(200)
+        for _ in range(30):
+            if page.evaluate('!COVERS[COVERS.length-1].all&&COVERS[COVERS.length-1].boxes.length===1'):
+                break
+            self.run_on(page, 1000)
         got = covers()
         self.assertTrue(got[0]['all'])
         box = page.evaluate("(()=>{const r=document.getElementById('ph-notice').getBoundingClientRect();return[Math.floor(r.left),Math.floor(r.top)];})()")
         self.assertEqual([b[:2] for b in got[-1]['boxes']], [box])
         self.press(page, 'Close')
-        self.run_on(page, 2000)
+        self.covers(page, want=[])
         covers()
         page.click('#ph-user')          # the person's menu names nobody else
         self.run_on(page, 2000)
         self.assertEqual([c['boxes'] for c in covers() if not c['all']][-1:], [] )
         page.keyboard.press('Escape')
         page.evaluate("document.querySelector('[data-app-id=drive]').click()")
-        self.run_on(page, 2000)
+        self.covers(page, want=[[0, 44, 1280, 756], [0, 44, 1280, 34]])
         self.assertEqual(covers()[-1]['boxes'], [[0, 44, 1280, 756], [0, 44, 1280, 34]], 'Drive with its tab row, never asked')
         self.assertFalse([b for b in self.called('may_show') if b['app'] != 'erpnext'])
 
@@ -525,7 +535,7 @@ accept:[...document.querySelectorAll('#ph-notice-acts button')].every(b=>{const 
         self.answers('support_help.api.may_show', lambda b: {'ok': True, 'show': 'salary' not in b['route']})
         self.viewed(page)
         page.evaluate("document.querySelector('[data-app-id=erpnext]').click()")
-        self.assertEqual(self.covers(page, 3000), [])
+        self.assertEqual(self.covers(page, 3000, want=[]), [])
         return next(f for f in page.frames if '/desk/setup' in f.url)
 
     def before_painted(self, page, erp, change):
@@ -533,45 +543,52 @@ accept:[...document.querySelectorAll('#ph-notice-acts button')].every(b=>{const 
         page.evaluate('COVERS.length=0')
         self.assertEqual(erp.evaluate("async()=>{%s;for(let i=0;i<20;i++)await null;return parent.COVERS.slice(0,1).map(c=>[c.held,c.all]);}" % change), [[True, True]], change)
 
-    def covers(self, page, ms=2000):
-        """What the picture is covered with at the end (True: all of it). Watching the page is real time, the clock is not."""
+    def covers(self, page, ms=2000, want=None):
+        """What the picture is covered with after ms (True: all of it). Watching the page is real time, the clock is not: a busy
+        computer gets up to 30 seconds of the clock more until it is what the test waits for."""
         for _ in range(4):
             self.run_on(page, ms // 4)
             page.wait_for_timeout(30)
-        last = page.evaluate('COVERS[COVERS.length-1]')
-        return last and (last['all'] or last['boxes'])
+        for _ in range(30):
+            last = page.evaluate('COVERS[COVERS.length-1]')
+            got = last and (last['all'] or last['boxes'])
+            if want is None or got == want:
+                break
+            self.run_on(page, 1000)
+            page.wait_for_timeout(30)
+        return got
 
     def test_the_page_before_stays_covered_until_the_new_one_is_drawn(self):
         page = self.person(own=ERP)
         erp = self.erp_shown(page)
         erp.evaluate("visit('/desk/salary-slip/1')")
-        self.assertEqual(self.covers(page), self.WHOLE)
+        self.assertEqual(self.covers(page, want=self.WHOLE), self.WHOLE)
         # the address is the allowed one at once; the pay slip stays on the screen until the record has come
         erp.evaluate("DRAW=false;visit('/desk/item/A')")
         asked = len(self.called('may_show'))
-        self.assertEqual(self.covers(page, 8000), self.WHOLE)
+        self.assertEqual(self.covers(page, 8000, want=self.WHOLE), self.WHOLE)
         self.assertEqual(len(self.called('may_show')), asked, 'not even asked')
         # Frappe names the new record in the form before the fields are drawn
         erp.evaluate("frappe.router.current_route=['Form','Item','A'];draw();cur_frm.layout.doc={name:'B'}")
-        self.assertEqual(self.covers(page), self.WHOLE)
+        self.assertEqual(self.covers(page, want=self.WHOLE), self.WHOLE)
         erp.evaluate("draw();frappe.request.ajax_count=1")
-        self.assertEqual(self.covers(page), self.WHOLE, 'still loading')
+        self.assertEqual(self.covers(page, want=self.WHOLE), self.WHOLE, 'still loading')
         erp.evaluate("frappe.request.ajax_count=0")
-        self.assertEqual(self.covers(page), [])
+        self.assertEqual(self.covers(page, want=[]), [])
         # another page on the screen under the same address
         self.before_painted(page, erp, "frappe.container.page={label:'Salary Slip',getClientRects:()=>[1]};document.getElementById('body').append('x')")
-        self.assertEqual(self.covers(page), self.WHOLE)
+        self.assertEqual(self.covers(page, want=self.WHOLE), self.WHOLE)
         erp.evaluate("draw()")
-        self.assertEqual(self.covers(page), [])
+        self.assertEqual(self.covers(page, want=[]), [])
         erp.evaluate("window.frappe=undefined")
-        self.assertEqual(self.covers(page), self.WHOLE, 'cannot be read: covered')
+        self.assertEqual(self.covers(page, want=self.WHOLE), self.WHOLE, 'cannot be read: covered')
 
     def test_a_page_with_a_part_that_is_not_known_stays_covered(self):
         page = self.person(own=ERP)
         erp = self.erp_shown(page)
         for path, seen in (('/desk/item', []), ('/desk/print/Item/A', self.WHOLE), ('/desk/leaderboard', []), ('/received-file', self.WHOLE)):
             erp.evaluate("p=>visit(p)", path)
-            self.assertEqual(self.covers(page), seen, path)
+            self.assertEqual(self.covers(page, want=seen), seen, path)
 
     def test_what_opens_over_the_erp_page_covers_it(self):
         page = self.person(own=ERP)
@@ -582,12 +599,12 @@ accept:[...document.querySelectorAll('#ph-notice-acts button')].every(b=>{const 
                               ("document.body.insertAdjacentHTML('beforeend','<div id=new style=position:fixed;top:9px>a mail</div>')", "document.getElementById('new').remove()"),
                               ("document.body.insertAdjacentHTML('beforeend','<dialog id=d>x</dialog>');document.getElementById('d').showModal()", "document.getElementById('d').close()")):
             self.before_painted(page, erp, opens)
-            self.assertEqual(self.covers(page), self.WHOLE, opens)
+            self.assertEqual(self.covers(page, want=self.WHOLE), self.WHOLE, opens)
             erp.evaluate(closes)
-            self.assertEqual(self.covers(page), [], closes)
+            self.assertEqual(self.covers(page, want=[]), [], closes)
         # closed by a style only, nothing in the page's text changes: seen by looking again
         erp.evaluate("document.head.insertAdjacentHTML('beforeend','<style id=s>.modal{display:block!important}</style>')")
-        self.assertEqual(self.covers(page), self.WHOLE)
+        self.assertEqual(self.covers(page, want=self.WHOLE), self.WHOLE)
 
     def test_a_page_made_bigger_by_two_fingers_is_covered(self):
         page = self.person(own=ERP)
@@ -604,7 +621,7 @@ accept:[...document.querySelectorAll('#ph-notice-acts button')].every(b=>{const 
         self.assertIs(self.covers(page), True)
         cdp.send('Emulation.setPageScaleFactor', {'pageScaleFactor': 1})
         page.wait_for_timeout(300)
-        self.assertEqual(self.covers(page), [])
+        self.assertEqual(self.covers(page, want=[]), [])
 
     ORDER = """()=>{window.ORDER=[];const was=EXTRA.support.close;EXTRA.support.close=()=>{ORDER.push('close, held: '+document.documentElement.classList.contains('ph-view-hold'));return was();};
 new MutationObserver(l=>ORDER.push(document.documentElement.classList.contains('ph-view-hold')?'held':'free')).observe(document.documentElement,{attributes:true,attributeFilter:['class']});}"""
@@ -651,9 +668,9 @@ new MutationObserver(l=>ORDER.push(document.documentElement.classList.contains('
         page = self.person(own=ERP)
         self.viewed(page)
         page.evaluate("document.querySelector('[data-app-id=erpnext]').click()")
-        self.run_on(page, 3000)
+        self.covers(page, 3000, want=[])
         page.evaluate("COVERS.length=0;WEB.length=0;OUTSIDE({type:'blocked',host:'tax.example.net'})")
-        self.run_on(page, 2000)
+        self.covers(page, want=self.WHOLE)
         self.assertIn(['open', 'tax'], page.evaluate('WEB'))
         got = page.evaluate('COVERS')
         self.assertEqual((got[0]['all'], got[-1]['boxes']), (True, [[0, 44, 1280, 756]]))

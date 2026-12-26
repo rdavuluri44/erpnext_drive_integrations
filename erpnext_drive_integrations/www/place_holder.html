@@ -1364,8 +1364,9 @@ function helpCovering(io){const WAIT=2000,QUIET=250,MOST=32;let v=null;
  const release=w=>{for(const f of w.waiting.splice(0))f();};
  async function send(w,m){const seq=++w.seq;let t;const ok=await Promise.race([Promise.resolve().then(()=>io.cover(Object.assign({seq,all:false,boxes:[]},m))).catch(()=>false),new Promise(r=>{t=io.later(()=>r(false),WAIT);})]);io.never(t);if(v!==w)return false;/* closed first (io.failed), painted after */if(ok!==true){io.failed();if(v===w)stop();return false;}return true;}
  function plan(w){io.never(w.timer);w.timer=io.later(()=>void uncover(w),QUIET);}
- async function uncover(w){const at=w.change;if(v!==w||!w.covered)return;w.next=io.same();let boxes=null;try{boxes=await io.boxes();}catch(_){}if(v!==w||w.change!==at)return;await io.painted();if(v!==w||w.change!==at||!Array.isArray(boxes)||boxes.length>MOST)return;
-  w.covered=false;w.same=io.same();await send(w,{boxes});}
+ async function uncover(w){const at=w.change;if(v!==w||!w.covered)return;const seen=w.next=io.same();let boxes=null;try{boxes=await io.boxes();}catch(_){}if(v!==w||w.change!==at)return;await io.painted();if(v!==w||w.change!==at)return;
+  /* something else shows by now, without a word: these boxes are not for it */if(io.same()!==seen){w.next=null;w.change++;plan(w);return;}if(!Array.isArray(boxes)||boxes.length>MOST)return;
+  w.covered=false;w.same=seen;await send(w,{boxes});}
  /* sure: whatever shows, cover first (a scroll, a new size, a page that leaves). */
  async function changed(sure){const w=v;if(!w)return;if(!w.covered&&!w.covering&&!sure&&io.same()===w.same)return;if(w.covered&&!sure&&w.next!==null&&io.same()===w.next)return;w.next=null;w.change++;if(w.covered){plan(w);return;}if(w.covering)return;w.covering=true;io.hold(true);
   if(!(await send(w,{all:true})))return;w.covering=false;w.covered=true;io.hold(false);release(w);plan(w);}
