@@ -146,13 +146,15 @@ class TheMark(unittest.TestCase):
         self.assertIn("get_oauth2_authorize_url('authentik', back)", CODE)
 
     def test_nothing_calls_the_helper_without_the_mark(self):
-        self.assertIn('if(thinClient&&button&&menu&&Number.isInteger(W.downloads_check_seconds)){', BLOCK)
+        self.assertIn('webGiven=Number.isInteger(W.downloads_check_seconds)', BLOCK)
+        self.assertIn('if(wc||(thinClient&&button&&menu&&webGiven)){', BLOCK)
+        self.assertIn('if(wc)return wcHost(path,init);', BLOCK)     # the Windows client: never the thin client's address
         # P236's block (Work and Personal, the session log) calls the same helper, also only with the mark.
         self.assertEqual(SCRIPT.count("'http://127.0.0.1:8768'"), 2)
         p236 = SCRIPT[SCRIPT.index('/* P236 (owner, 13 December 2026)'):SCRIPT.index('/* P219 (owner, 10 December 2026)')]
         self.assertLess(p236.index('if(thinClient){'), p236.index("HELP='http://127.0.0.1:8768'"))
         self.assertEqual(re.findall(r"'http://[^']*'", BLOCK), ["'http://127.0.0.1:8768'"])
-        self.assertLess(BLOCK.index('if(thinClient&&'), BLOCK.index("WEB='http://127.0.0.1:8768'"))
+        self.assertLess(BLOCK.index('(thinClient&&'), BLOCK.index("WEB='http://127.0.0.1:8768'"))
 
     def test_the_button_is_drawn_only_for_people_allowed_and_starts_hidden(self):
         self.assertRegex(PAGE, r'\{% if web_app %\}<button id="ph-web" type="button"[^>]* hidden>')
@@ -197,7 +199,7 @@ const post=(path,data)=>{calls.push(data===undefined?[path]:[path,data]);return 
 const say=()=>{};const state={open:false};const appShown=[];
 class MutationObserver{constructor(fn){observers.push(fn);}observe(){}}
 const addEventListener=(type,fn)=>{listeners[type]=fn;};
-let current=false,sent=false,openedAt=0,firstLook=true;
+let current=false,sent=false,openedAt=0,firstLook=true;const helpCover={on:()=>false};
 """
 
 PROBE_RUN = r"""
@@ -302,7 +304,7 @@ class Downloads(unittest.TestCase):
         self.assertIn('if(running)return running;', BLOCK)
 
     def test_the_interval_is_the_setting_within_its_range(self):
-        self.assertIn('EVERY=Math.max(2,Math.min(60,W.downloads_check_seconds))*1000', BLOCK)
+        self.assertIn('EVERY=Math.max(2,Math.min(60,W.downloads_check_seconds||4))*1000', BLOCK)
         self.assertIn('MAX=Math.max(1,Math.min(100,Number(W.handover_max_mb)||100))*MB', BLOCK)
 
 

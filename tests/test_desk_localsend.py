@@ -315,12 +315,15 @@ class Pinned(unittest.TestCase):
 
     def test_markup(self):
         for part in ['<h2 id="ph-ls-title">Send to…</h2>', 'placeholder="Type a name"', '>Cancel</button>',
-                     '>Try again</button>', '>Decline</button>', '>Accept</button>']:
+                     '>Try again</button>', "label:'Decline'", "label:'Accept'"]:
             self.assertIn(part, PAGE)
+        style = re.sub(r'/\*.*?\*/', '', PAGE[PAGE.index('<style>'):PAGE.index('</style>')].replace('{% raw %}', '').replace('{% endraw %}', ''), flags=re.S)
+        self.assertEqual(style.count('{'), style.count('}'), 'a missing } once kept the marks\' colours for narrow windows only')
 
     def test_a_failed_save_is_told_after_the_last_try(self):
         self.assertIn('const SAVE_TRIES=3;', MODEL)
         keep = GLUE[GLUE.index('async function keep'):]
+        keep = keep[keep.index('const n=(tries.get(f.id)'):]
         self.assertLess(keep.index('if(n<LS.SAVE_TRIES){setTimeout(()=>saving.delete(f.id),60000);return;}'), keep.index('lsApi.failed('))
         self.assertLess(keep.index('lsApi.failed('), keep.index('toast(LS.T.notSaved,true)'))
 
@@ -330,8 +333,8 @@ class Pinned(unittest.TestCase):
         self.assertIn('.ph-ls-ok{color:#2e7d32}', PAGE)
         self.assertIn('.ph-ls-unknown{color:#b7791f}', PAGE)
         self.assertIn('b.append(mark(m.verified),t)', GLUE)
-        self.assertIn("askText.replaceChildren(n,' ',mark(c.verified),c.rest)", GLUE)
-        self.assertIn('n.textContent=c.name', GLUE)
+        self.assertIn("name:c.name,mark:()=>mark(c.verified)", GLUE)
+        self.assertIn("s.textContent=n.name;box.replaceChildren(s,' ',mark,n.text.slice(n.name.length))", SCRIPT)
 
     def test_my_full_name_goes_once_and_never_a_mail_address(self):
         self.assertEqual(model("['  Suresh   Kumar ','someone@example.com','',null].map(m.meName)"), ['Suresh Kumar', '', '', ''])

@@ -3,8 +3,8 @@ platforms"). The Desk knows it only by `window.desktopClient` (integrations/desk
 
 | Situation | What the Desk does |
 | Tabs and keys | the tab row, the applications' strip and the keys as on a thin client (tests/test_desk_keys.py); no "Open in its own window" |
-| Left out | calculator, clock, calendar, volume, the Web app, the "Thin client v1.N" line; no call to a thin client's helper |
-| LocalSend | the thin client's screens over `helper()`; received: "The file is in your downloads." |
+| Left out | calculator, clock, calendar, volume, the "Thin client v1.N" line; no call to a thin client's helper |
+| LocalSend | the thin client's screens over `helper()`; a received file goes into Drive, as on the thin client (tests/test_desk_notices.py) |
 | Put away | the counts go on once a minute; `notify(kind, count)`, never a name or an amount; `open` shows the place |
 | Who sends or receives | the green tick and the full name only when the ERP says so for that address; else "unverified" |
 | An offer, or the end of the sign-in, while put away | `notify('file', n)`, `notify('signin', 1)` |
@@ -244,6 +244,8 @@ APP_PAGE = """<!doctype html><title>app</title><input id="f"><script>
 const kind=location.hostname.split('.')[0],tell=m=>parent.postMessage(Object.assign({source:'cloud-session'},m),'https://erp.example.com');
 addEventListener('message',e=>{const t=e.data&&e.data.type;if(t==='notifications?'&&kind==='mail')tell({type:'notifications',items:[{title:'3 unread in the inbox',path:'/'}]});
 if(t==='notifications?'&&kind==='chat')tell({type:'notifications',items:[],unread:4});if(t==='unsaved?'&&!window.SILENT)tell({type:'unsaved',value:window.DIRTY===true||(kind==='mail'&&!!window.name.length&&document.title==='dirty')});
+if(kind==='drive'&&(t==='ls-save'||t==='save-download')){(window.GAVE=window.GAVE||[]).push([e.data.name,e.data.buffer.byteLength]);
+tell(Object.assign({type:t==='ls-save'?'ls-saved':'download-saved',id:e.data.id},window.DRIVE_SAYS||{ok:true,name:e.data.name,scan:'clean'}));}
 if(t==='signout')tell({type:'logout'});if(t==='localsend')document.title='localsend '+e.data.on;});
 let on=false;const up=key=>top.postMessage({source:'cloud-desk-keys',type:'key',key},'https://erp.example.com');addEventListener('message',e=>{if(e.data&&e.data.type==='keys')on=e.data.on;if(e.data&&e.data.type==='open')window.OPENED=e.data.path;});
 addEventListener('keydown',e=>{const k=on?deskKey(e):'';if(k){e.preventDefault();if(k!=='none')up(k);}},true);addEventListener('keyup',e=>{if(on&&e.key==='Control')up('ctrl-up');},true);
@@ -257,7 +259,7 @@ HOME = {'ok': True, 'cards': {'approvals': {'count': 2}, 'mail': {'unread': 0, '
 PROGRAM = """(()=>{if(window.top!==window||location.origin!=='https://erp.example.com')return;window.SAID=[];window.ON={};window.HELPER=null;window.AWAY=false;
 Object.defineProperty(document,'hidden',{get:()=>window.AWAY});
 Object.defineProperty(window,'desktopClient',{value:Object.freeze({version:'v0.1',can:Object.freeze(window.CAN||['lock','keys-1225']),lock:()=>{SAID.push(['lock']);return Promise.resolve({ok:window.LOCKS!==false});},helper:()=>window.HELPER,notify:(k,n)=>{SAID.push(['notify',k,n]);},
-unsaved:n=>{SAID.push(['unsaved',n]);},keepOffline:(i,t)=>{SAID.push(['keep',i,t]);},signedOut:()=>{SAID.push(['signedOut']);window.OUT&&window.OUT();},on:(e,f)=>{ON[e]=f;},restartForUpdate:()=>{SAID.push(['restart']);}})});})();"""
+unsaved:n=>{SAID.push(['unsaved',n]);},keepOffline:(i,t)=>{SAID.push(['keep',i,t]);},signedOut:()=>{SAID.push(['signedOut']);window.OUT&&window.OUT();},on:(e,f)=>{ON[e]=f;},restartForUpdate:()=>{SAID.push(['restart']);},...(window.EXTRA||{})})});})();"""
 BROWSER = "Object.defineProperty(document,'hidden',{get:()=>window.AWAY===true});"
 
 
@@ -284,6 +286,7 @@ class InABrowser(unittest.TestCase):
         self.asked, self.out, self.errors = [], [], []
         self.status = {'available': True, 'signed_in': True, 'full_name': 'Asha Rao', 'incoming': [], 'received': []}
         self.made, self.names, self.held, self.erp_down, self.peers = 0, {}, None, False, []
+        self.erp = getattr(self, 'erp', {})     # the ERP's answer for the end of a call's name: a value, or a function of its body
         page.expose_function('OUT', lambda: self.out.append(1))
         page.on('pageerror', lambda e: self.errors.append(str(e)))
         page.clock.install()
@@ -298,6 +301,11 @@ class InABrowser(unittest.TestCase):
             self.asked.append((method, url, route.request.headers.get('x-thinclient-web-token'), route.request.post_data))
             send = lambda body: route.fulfill(status=200, content_type='application/json', body=json.dumps(body),
                                               headers={'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*'})
+            for name, says in self.erp.items():
+                if '/api/method/' in url and url.split('?')[0].endswith(name):
+                    return send({'message': says(json.loads(route.request.post_data or '{}')) if callable(says) else says})
+            if '/localsend/received/' in url and method == 'GET':
+                return route.fulfill(status=200, body=b'four', headers={'Access-Control-Allow-Origin': '*'})
             if url.endswith('/session/status'):
                 return send({'device': 'PC-12', 'next_id': 'a' * 32, 'current': None})
             if '.peer_statement' in url:
@@ -421,11 +429,13 @@ class InABrowser(unittest.TestCase):
         self.status['incoming'] = [{'id': 'o1', 'from': {'alias': 'ravi'}, 'files': [{'name': 'plan.pdf', 'size': 2048}]}]
         page.evaluate("HELPER={base:'http://127.0.0.1:5123',token:'tok'};ON.helper()")
         self.run_on(page, 3000)
-        self.assertEqual(page.locator('#ph-ls-ask-text').inner_text().split(), 'LS_ravi wants to send you plan.pdf (2 KB).'.split())
-        page.click('#ph-ls-accept')
+        self.assertEqual(page.locator('#ph-notice-text').inner_text().split(), 'LS_ravi wants to send you plan.pdf (2 KB).'.split())
+        page.click('#ph-notice-acts >> text=Accept')
         self.status['incoming'], self.status['received'] = [], [{'id': 'f1', 'name': 'plan.pdf'}]
         self.run_on(page, 5000)
-        self.assertEqual(page.locator('#ph-saved').inner_text(), 'The file is in your downloads.')
+        drive = next(f for f in page.frames if 'drive.example' in f.url)
+        self.assertEqual(drive.evaluate('window.GAVE'), [['plan.pdf', 4]], 'Drive got the bytes, once')
+        self.assertEqual(page.locator('#ph-notice-text').inner_text(), 'Saved to Drive → Downloads: plan.pdf')
         self.assertTrue(all(re.match('http://127.0.0.1:5123/(localsend|session|renewal|updates)/', a[1]) for a in self.local()))
         begun = [json.loads(a[3]) for a in self.local() if a[1].endswith('/session/begin') and a[0] == 'POST']
         self.assertEqual(begun, [{'session_id': 'a' * 32, 'ticket': 'v1.x.y', 'profile': 'work', 'user': 'asha@example.net'}])
@@ -435,7 +445,7 @@ class InABrowser(unittest.TestCase):
         paths = [(a[0], a[1].split('/localsend')[1]) for a in self.local() if '/localsend' in a[1]]
         self.assertIn(('POST', '/incoming/o1/accept'), paths)
         self.assertEqual(paths.count(('POST', '/received/f1/saved')), 1)
-        self.assertNotIn(('GET', '/received/f1'), paths, 'the bytes stay with the helper')
+        self.assertEqual(paths.count(('GET', '/received/f1')), 1)
         self.run_on(page, 31000)
         self.assertEqual(len(tickets()), 1)
         page.clock.fast_forward(1800000)
@@ -455,8 +465,8 @@ class InABrowser(unittest.TestCase):
                      'files': [{'name': 'plan.pdf', 'size': 2048}]}, **over)
 
     def question(self, page):
-        return (' '.join(page.locator('#ph-ls-ask-text').inner_text().split()),
-                page.locator('#ph-ls-ask-text .ph-ls-mark').get_attribute('aria-label'))
+        return (' '.join(page.locator('#ph-notice-text').inner_text().split()),
+                page.locator('#ph-notice-text .ph-ls-mark').get_attribute('aria-label'))
 
     def test_the_question_never_waits_for_the_erps_answer(self):
         page = self.desk()
@@ -542,12 +552,12 @@ class InABrowser(unittest.TestCase):
         self.assertEqual(files(), [1, 0, 1], 'another one in its place is new')
         page.evaluate("AWAY=false;ON.open('file')")
         self.run_on(page, 1000)
-        self.assertTrue(page.locator('#ph-ls-accept').is_visible())
-        self.assertTrue(page.locator('#ph-ls-decline').is_visible())
+        self.assertTrue(page.locator('#ph-notice-acts >> text=Accept').is_visible())
+        self.assertTrue(page.locator('#ph-notice-acts >> text=Decline').is_visible())
         self.status['incoming'] = []
         self.run_on(page, 3000)
         self.assertEqual(files(), [1, 0, 1, 0])
-        self.assertFalse(page.locator('#ph-ls-accept').is_visible())
+        self.assertFalse(page.locator('#ph-notice').is_visible())
 
     def test_the_approval_is_renewed_quietly(self):
         page = self.desk()
@@ -558,7 +568,7 @@ class InABrowser(unittest.TestCase):
         self.assertEqual(calls, [('challenge', {}), ('proof', {'challenge': 'c' * 64}),
                                  ('renew', {'challenge': 'c' * 64, 'machine_key': 'ab' * 16, 'name': 'wc-0a1b2c3d',
                                             'signature': 'ef' * 64})])
-        self.assertFalse(page.locator('#ph-saved').is_visible() if page.locator('#ph-saved').count() else False)
+        self.assertFalse(page.locator('#ph-notice').is_visible())
 
     def test_the_erp_hears_how_the_updater_is_doing(self):
         page = self.desk()
