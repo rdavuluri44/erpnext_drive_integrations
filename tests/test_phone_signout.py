@@ -68,10 +68,10 @@ class Case(gates.Site):
         fake.session = Bag(user=user, sid=name)
         fake.flags.cloud_oidc_claims = {'sid': 'oidc-' + name, 'sub': 'sub-' + user, 'unformat_device': device,
                                         'unformat_session': uuid}
-        fake.flags.cloud_app_signin = False
+        fake.flags.cloud_app_signin, fake.flags.cloud_signin_way = False, 'phone' if device else 'browser'   # as sso.callback
         fake.local.request = fake.request = types.SimpleNamespace(path='/x', method='GET', headers={}, cookies={})
         sso.on_session_creation(types.SimpleNamespace(user=user))
-        fake.flags.cloud_oidc_claims, fake.local.site = None, 'site1'
+        fake.flags.cloud_oidc_claims, fake.flags.cloud_signin_way, fake.local.site = None, None, 'site1'
         with sso.registry() as db:
             return db.execute('SELECT browser FROM sessions WHERE hash=? AND site=?', (sso.digest(name), site)).fetchone()['browser']
 
@@ -140,6 +140,19 @@ class TheAppSignsOut(Case):
             fake.db.tokens['t1']['status'] = 'Active'          # even if Frappe still called it live
             self.revoke(sent)
         self.assertTrue(self.on(later))
+
+    def test_an_app_token_made_in_a_computers_browser_does_not_keep_it(self):
+        for dead in (False, True):
+            with self.subTest(dead=dead):
+                self.tearDown()
+                self.setUp()
+                pc = self.computer('pc')
+                self.phone('t0', device=None, browser=pc, at=int(time.time()) - 60)
+                self.phone('t1')
+                if dead:
+                    fake.db.tokens['t0']['status'] = 'Revoked'
+                self.revoke('t1')
+                self.assertFalse(self.on(pc))
 
     def test_a_token_that_was_dead_already_ends_nothing(self):
         self.phone('t1')

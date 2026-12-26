@@ -14,6 +14,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 import tempfile
 import types
 import unittest
@@ -50,6 +51,19 @@ class Rule(gates.Site):
             (name, value, kw.get('max_age'))))
         patcher.start()
         self.addCleanup(patcher.stop)
+        self.live_tokens, plain = [], fake.get_all
+        patcher = mock.patch.object(fake, 'get_all', side_effect=lambda doctype, *a, **k: (
+            list(self.live_tokens) if doctype == 'OAuth Bearer Token' else plain(doctype, *a, **k)))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def app_token(self, raw, token='token', created=None, table='mobile_tokens', live=True):
+        """The phone app's token (or code) whose sign-in came from the browser `raw`."""
+        with sso.registry() as db:
+            db.execute(f"INSERT INTO {table} (hash,site,client,user,browser,oidc_sid,created) VALUES (?,?,?,?,?,?,?)",
+                       (sso.digest(token), 'site1', 'app-client', 'pm@x', sso.digest(raw), 'oidc', created or int(time.time())))
+        if table == 'mobile_tokens' and live:
+            self.live_tokens.append(token)
 
     def on(self, raw, claim, user='pm@x', sid='sid-1', app=False, site='site1'):
         """A verified sign-in in the browser whose cookie is `raw` (64 hex digits, or '' for a new browser)."""
@@ -58,12 +72,13 @@ class Rule(gates.Site):
         fake.flags.cloud_oidc_claims = {'sid': 'oidc-' + sid, 'sub': 'sub-' + user, **(
             {'unformat_device': claim} if claim is not None else {})}
         fake.flags.cloud_app_signin = app
+        fake.flags.cloud_signin_way = 'app' if app else 'phone' if claim in ('phone', 'tablet') else 'browser'   # as sso.callback
         fake.local.request = types.SimpleNamespace(path='/api/method/x', method='GET', headers={},
                                                    cookies=Cookies({sso.BROWSER_COOKIE: raw} if raw else {}))
         fake.request = fake.local.request
         sso.on_session_creation(types.SimpleNamespace(user=user))
         fake.flags.cloud_oidc_claims = None
-        fake.flags.cloud_app_signin = None
+        fake.flags.cloud_app_signin = fake.flags.cloud_signin_way = None
         return next(value for name, value, _ in reversed(self.set_cookies) if name == sso.BROWSER_COOKIE)
 
     def live(self, user='pm@x', site='site1'):
@@ -112,20 +127,37 @@ class ANewerComputerSignIn(Rule):
         app = self.on('', None, sid='app', app=True)       # an app sign-in that came without the device claim
         self.assertFalse(self.ended(a))
         self.assertEqual(self.live(), ['none', 'none'])
-        with sso.registry() as db:                          # the app's code came from that browser sign-in
-            db.execute("INSERT INTO mobile_codes (hash,site,client,user,browser,oidc_sid,created) VALUES (?,?,?,?,?,?,?)",
-                       ('code', 'site1', 'app-client', 'pm@x', sso.digest(app), 'oidc-app', 1))
+        self.app_token(app, 'code', table='mobile_codes')   # the app's code came from that browser sign-in
         self.on('', None, sid='b')
         self.assertTrue(self.ended(a))
         self.assertFalse(self.ended(app))
 
-    def test_a_browser_holding_an_app_token_is_never_ended(self):
-        held = self.on('', None, sid='held')
-        with sso.registry() as db:
-            db.execute("INSERT INTO mobile_tokens (hash,site,client,user,browser,oidc_sid,created) VALUES (?,?,?,?,?,?,?)",
-                       ('token', 'site1', 'app-client', 'pm@x', sso.digest(held), 'oidc-held', 1))
+    def test_a_browser_the_app_signed_in_from_stays_while_the_app_is_signed_in(self):
+        held = self.on('', None, sid='held', app=True)
+        self.app_token(held)
         self.on('', None, sid='b')
         self.assertFalse(self.ended(held))
+        self.live_tokens.clear()                            # revoked, by whatever revoked it
+        self.on('', None, sid='c')
+        self.assertTrue(self.ended(held))
+
+    def test_a_token_that_was_signed_out_or_an_old_code_keeps_no_browser(self):
+        out, old = self.on('', None, sid='out', app=True), self.on('', None, sid='old', app=True)
+        self.app_token(out, 'out')
+        with sso.registry() as db:
+            db.execute('UPDATE mobile_tokens SET out_at=1')
+        self.app_token(old, 'code', created=int(time.time()) - 601, table='mobile_codes')
+        self.on('', None, sid='b')
+        self.assertEqual((self.ended(out), self.ended(old)), (True, True))
+
+    def test_a_computers_browser_is_not_kept_by_an_app_token_made_in_it(self):
+        for number, claim in enumerate((None, 'qr')):
+            with self.subTest(claim):
+                pc = self.on('', claim, sid=f'pc{number}')
+                self.app_token(pc, f'token{number}')
+                self.app_token(pc, f'code{number}', table='mobile_codes')
+                self.on('', None, sid=f'b{number}')
+                self.assertTrue(self.ended(pc))
 
     def test_the_tablet_and_qr_second_device_rule_stays(self):
         tablet = self.on('', 'tablet', sid='tablet')
@@ -301,6 +333,39 @@ class FreshPasskeyAfterTheEnd(Rule):
                         callback.index('host_only_cookie()'))
         self.assertIn('require_signin_after_end(bid, claims, redirect_to)\n            frappe.flags.cloud_reset_local_browser = True',
                       callback)
+
+
+class ALinkFromOutside(Rule):
+    """A page of another site can send the person's browser to the sign-out: that ends nothing."""
+    FINISH = '/api/method/erpnext_drive_integrations.portal.sso.finish_logout'
+    OUTS = (FINISH, FINISH + '/x', '/api/v1/method/erpnext_drive_integrations.portal.sso.finish_logout', '/api/method/logout',
+            '/api/v2/method/logout', '/api/method/web_logout', '/api/method/frappe.handler.logout', '/api/method/frappe.handler.web_logout')
+
+    request = TheEndedComputer.request
+
+    def went(self, path, site=None, referer=None, cookies=None):
+        try:
+            self.request(path, headers={k: v for k, v in (('Sec-Fetch-Site', site), ('Referer', referer)) if v}, cookies=cookies)
+        except Redirected as stopped:
+            return stopped.url
+        return None
+
+    def test_it_goes_to_the_start_page_and_stays_signed_in(self):
+        with mock.patch.object(sso, 'current_record', return_value=None), mock.patch.object(sso, 'revoked', return_value=False), \
+                mock.patch('erpnext_drive_integrations.portal.browser_block.stops', return_value=False), \
+                mock.patch.object(sso, 'issuer', return_value='https://sso.example.org/application/o/erp/'):
+            for path in self.OUTS:
+                with self.subTest(path):
+                    for referer in (None, 'https://evil.example.net/', 'https://sso.example.org.evil.example.net/', 'http://sso.example.org/', 'x'):
+                        self.assertEqual(self.went(path, 'cross-site', referer), '/', referer)
+                    self.assertEqual(fake.session.user, 'pm@x')
+                    # our own apps, an address typed in, an older browser, a sign-out under way, and the sign-in service at another domain
+                    for site in ('same-origin', 'same-site', 'none', None):
+                        self.assertIsNone(self.went(path, site), site)
+                    self.assertIsNone(self.went(path, 'cross-site', cookies={sso.PENDING_COOKIE: '1'}))
+                    self.assertIsNone(self.went(path, 'cross-site', 'https://sso.example.org/'))
+            with mock.patch.object(sso, 'issuer', side_effect=fake.AuthenticationError('not set up')):
+                self.assertEqual(self.went(self.FINISH, 'cross-site', 'https://sso.example.org/'), '/')
 
 
 class TheDeskAndTheThinClient(unittest.TestCase):

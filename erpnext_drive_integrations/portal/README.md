@@ -42,7 +42,8 @@ Site config keys: `cloud_sso_enforced`, `cloud_sso_auto_provision`, `cloud_oidc_
 ### One computer session per person (P172)
 
 A newer sign-in on a computer (no device claim, or `qr`) ends the person's older computer browsers on the site; the
-phone app, a tablet and an Apple sign-in are never counted or ended, nor a browser the phone app's sign-in came from.
+phone app, a tablet and an Apple sign-in are never counted or ended, nor a browser a signed-in phone app hangs on
+(`sso.app_browsers`: only while the app's token lives, and never a browser signed in as a computer).
 The ended computer shows `/login` with "You signed in on another computer, so you were signed out here." until its
 next sign-in (cookie `cloud_signed_out_elsewhere`). The registry gets `browsers.ended` at the migrate. No setting; the
 guide is [sign-in](../../docs/guides/sign-in.md), "One computer session per person".

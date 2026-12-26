@@ -466,20 +466,36 @@ def end_older_computers(db, user, keep):
     return end_computers(db, user, keep, ENDED_BY_NEWER_SIGNIN)
 
 
+APP_CODE_SECONDS = 600   # an app code waits this long for the app to fetch its token
+
+
 def app_browsers(db, user):
-    """The browsers of this person on this site that the phone app's sign-in came from: ending one ends the app's."""
+    """The browsers of this person on this site that a signed-in phone app hangs on: ending one would sign the app out. Only
+    while its token lives (or its code was made a moment ago), and never a computer's browser: a token that was signed out,
+    or one made in a computer's own browser, keeps no computer signed in."""
+    from . import mobile
+    site, there = frappe.local.site, {row["name"] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
     out = set()
-    for row in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('mobile_codes','mobile_tokens')").fetchall():
-        out |= {found["browser"] for found in db.execute(
-            f"SELECT DISTINCT browser FROM {row['name']} WHERE site=? AND user=?", (frappe.local.site, user)).fetchall()}
+    if "mobile_codes" in there:
+        out |= {row["browser"] for row in db.execute("SELECT browser FROM mobile_codes WHERE site=? AND user=? AND created>?",
+                                                     (site, user, int(time.time()) - APP_CODE_SECONDS)).fetchall()}
+    if "mobile_tokens" in there:
+        rows = [row for row in db.execute("SELECT * FROM mobile_tokens WHERE site=? AND user=?", (site, user)).fetchall()
+                if not ("out_at" in row.keys() and row["out_at"]) and not mobile.too_old(row)]
+        live = {digest(token) for token in frappe.get_all("OAuth Bearer Token", filters={"user": user, "status": "Active"},
+                                                          pluck="name")} if rows else set()
+        out |= {row["browser"] for row in rows if row["hash"] in live}
+    if out:
+        ways = ("thin-client", "windows-client", "browser")   # browser_block.way
+        out -= {row["browser"] for row in db.execute("SELECT * FROM sessions WHERE site=? AND user=?", (site, user)).fetchall()
+                if ("device" in row.keys() and row["device"] == "qr") or ("way" in row.keys() and row["way"] in ways)}
     return out
 
 
 def end_computers(db, user, keep, why):
     """This person's computer browsers on this site end (P172; P198: also at the phone's sign-out). Never ended: the
     browser signing in now (`keep`: another tab of the same browser, or signing in again on it), a browser that holds a
-    phone, tablet or Apple session, and a browser the phone app's sign-in came from (it holds an app code or token,
-    portal/mobile.py). Each ended browser is marked with `why`. Before the migrate that adds the device
+    phone, tablet or Apple session, and a browser a signed-in phone app hangs on (`app_browsers`). Each ended browser is marked with `why`. Before the migrate that adds the device
     column nothing is ended (no session can then be told from the phone's). Answers the browsers ended."""
     site = frappe.local.site
     try:
@@ -834,10 +850,28 @@ def is_callback(path):
     return method_of(path) == "frappe.integrations.oauth2_logins.custom" and path.endswith(".custom/authentik")
 
 
+SIGN_OUTS = (FINISH_CALL, "logout", "web_logout", "frappe.handler.logout", "frappe.handler.web_logout")
+
+
+def from_outside(request):
+    """Whether a page of another site sent the browser here. Our apps and the sign-in service are the same site; where the
+    sign-in service has a domain of its own, its way back is known by its address in Referer, which no page can make up."""
+    if request.headers.get("Sec-Fetch-Site") != "cross-site" or request.cookies.get(PENDING_COOKIE):
+        return False    # an older browser does not say; a sign-out the person began goes on
+    try:
+        sent, ours = urlsplit(request.headers.get("Referer") or ""), urlsplit(issuer())
+    except (ValueError, frappe.AuthenticationError):
+        return True
+    return (sent.scheme, sent.netloc) != ("https", ours.netloc)
+
+
 def before_request():
     if not enabled():
         return
     path = frappe.request.path
+    # A sign-out is a GET and the cookies come along with a link, so a link on another site would sign the person out here.
+    if method_of(path) in SIGN_OUTS and from_outside(frappe.request):
+        redirect("/")
     # Signed-out landing is public and must never silently resume a session.
     # The landing page cannot be framed (frame-ancestors none). A portal frame that
     # discovers the sign-out must show the ERP's own, frameable sign-out page; its

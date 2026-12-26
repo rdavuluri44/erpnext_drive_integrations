@@ -21,7 +21,7 @@ then. A sign-in of the app that a newer live one has replaced (the app installed
 nothing either. A tablet's or a second device's app sign-in is not the phone. Only who holds the token, the person's own
 sign-out, the sign-in service (its signed logout token) or this server can cause an end; no call here names a person.
 
-Never ended here: a phone, a tablet, an Apple sign-in, and a browser an app sign-in came from. Written with AI assistance.
+Never ended here: a phone, a tablet, an Apple sign-in, and a browser a signed-in app hangs on (`sso.app_browsers`). Written with AI assistance.
 """
 import time
 
