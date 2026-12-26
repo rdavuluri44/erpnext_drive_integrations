@@ -184,7 +184,7 @@ class DeepLinks(unittest.TestCase):
     def test_an_address_may_name_an_application_and_a_path_inside_it(self):
         self.assertIn("const fromHash=()=>{const h=location.hash.slice(1),i=h.indexOf(':');", SCRIPT)
         # one rule for every address, tested in tests/test_desk_keys.py (P198, 25 December 2026)
-        self.assertIn("link=deskLink({path:'/'+location.search+location.hash},apps,location.origin);if(link){first.id=link.id;if(link.href)pendingOpen={id:link.id,path:link.href};}", SCRIPT)
+        self.assertIn("link=deskLink({path:'/'+location.search+location.hash},apps,location.origin);if(link){first.id=link.id;if(fileLink(link.path))setTimeout(()=>archiveOpen(link.path),0);else if(link.href)pendingOpen={id:link.id,path:link.href};}", SCRIPT)
 
 
 

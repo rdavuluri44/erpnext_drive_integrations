@@ -9,6 +9,7 @@ Drive's page, for the Windows client, for the thin client's extension and for th
 import json
 import shutil
 import unittest
+from urllib.parse import quote
 
 try:
     from tests import test_desk_windows_client as wc
@@ -868,7 +869,7 @@ new MutationObserver(l=>ORDER.push(document.documentElement.classList.contains('
 if(ANSWERS&&d.type==='cover')postMessage({source:'thinclient',type:'cover-ok',seq:d.seq},location.origin);});"""
 
     def thin(self, can, **over):
-        page = self.base(client=False, query='?thinclient=1', first=self.THIN, **over)
+        page = self.base(client=False, first=self.THIN, **{'query': '?thinclient=1', **over})
         page.evaluate("can=>{window.thinclientInfo={tc_desk:'',tc_version:'v1.60',can};dispatchEvent(new Event('thinclient-info'));}", can)
         self.run_on(page, 1000)
         return page
@@ -1074,6 +1075,85 @@ items:['f1','f2','f3',''].map((id,i)=>({id,name:'Plan'+i+'.pdf',folder:false,siz
         # the stand-in answers with a page, not with a file: it is shown, not lost
         self.assertIn('https://erp.example.com/received-file?id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', [f.url for f in page.frames])
         self.assertEqual(self.called('seen'), [{'id': 'm1'}])
+
+    FILE = '/received-file?id=' + 'a' * 43
+
+    def file_shown(self, page):
+        """The page of the file stands in the business system's place."""
+        for _ in range(20):
+            self.run_on(page, 1000)
+            if page.evaluate("()=>{const f=document.querySelector('#ph-frames iframe[name=place-holder-erpnext]');try{return!!f&&!f.hidden&&f.contentWindow.location.href.includes('/received-file');}catch(_){return false;}}"):
+                return True
+            page.wait_for_timeout(100)
+        return False
+
+    def test_a_link_to_a_file_from_a_mail_in_the_windows_client(self):
+        page = self.client()
+        page.evaluate("document.querySelector('[data-status=mail]').click()")
+        page.evaluate("path=>ON['open-link']({path})", self.FILE)
+        self.assertTrue(self.file_shown(page))       # the stand-in answers with a page
+        self.assertEqual(self.notice(page), '')
+        page.close()
+        page = self.client()                         # with a file (204: nothing is shown, as with a download) the mail stays
+        page.route('**/received-file**', lambda route: route.fulfill(status=204, body=''))
+        page.evaluate("document.querySelector('[data-status=mail]').click()")
+        page.evaluate("path=>ON['open-link']({path})", self.FILE)
+        self.run_on(page, 3000)
+        self.assertEqual(page.evaluate("document.querySelector('[data-status][aria-current]').dataset.status"), 'mail')
+        self.assertEqual(self.notice(page), '')
+
+    def test_unsaved_work_is_not_lost_to_a_file_from_a_mail(self):
+        page = self.client(own="""<!doctype html><title>x</title><script>window.__cloudSessionGuard=true;window.DIRTY=true;addEventListener('message',e=>{if(e.data&&e.data.type==='unsaved?')parent.postMessage({source:'cloud-session',type:'unsaved',value:DIRTY},'*');});
+parent.postMessage({source:'cloud-session',type:'ready'},'*');</script>""")
+        page.evaluate("document.querySelector('[data-app-id=erpnext]').click()")
+        self.run_on(page, 2000)
+        page.wait_for_timeout(200)
+        erp = next(f for f in page.frames if '/desk/setup' in f.url)
+        page.evaluate("path=>ON['open-link']({path})", self.FILE)
+        for _ in range(20):
+            self.run_on(page, 1000)
+            if page.locator('#ph-say').is_visible():
+                break
+            page.wait_for_timeout(100)
+        self.assertEqual(page.inner_text('#ph-say-text'), 'This link opens when your work in ERP is saved.')
+        self.assertIn('/desk/setup', erp.url)
+        erp.evaluate('window.DIRTY=false')
+        self.assertTrue(self.file_shown(page))
+
+    def test_a_link_to_a_file_on_a_thin_client(self):
+        """Its extension hands over only the Desk's own addresses, so the file's page goes there (session.js) and the Desk opens what the address names."""
+        page = self.thin(['support'])
+        page.evaluate("window.OKS=[];addEventListener('message',e=>{if(e.data&&e.data.source==='desk'&&e.data.type==='open-link')OKS.push(e.data.ok);})")
+        page.evaluate("path=>postMessage({source:'thinclient',type:'open-link',path},location.origin)", '/?open=' + quote(self.FILE, safe=''))
+        self.assertTrue(self.file_shown(page))
+        self.assertEqual(page.evaluate('OKS'), [True])
+        page.close()
+        page = self.thin(['support'], query='?thinclient=1&open=' + quote(self.FILE, safe=''))   # the Desk was loaded anew for it
+        self.assertTrue(self.file_shown(page))
+
+    def test_the_file_page_on_its_own_goes_to_the_desk_only_on_a_thin_client(self):
+        js = (wc.ROOT / 'erpnext_drive_integrations/public/session.js').read_text(encoding='utf-8')
+        out = wc.node(r"""const run=(href,thin,framed)=>{const u=new URL(href),went=[];const location={hostname:u.hostname,pathname:u.pathname,search:u.search,hash:u.hash,origin:u.origin,href,replace:x=>went.push(x)};
+const window={location,matchMedia:()=>({matches:false})};window.self=window;window.top=framed?{}:window;const document={cookie:thin?'a=1; cloud_thinclient=1':'a=1'};
+try{new Function('window','location','document','localStorage','matchMedia','history',CODE)(window,location,document,{getItem:()=>null},window.matchMedia,{});}catch(_){}return went;};
+const at='https://erp.example.com/received-file?id='+'a'.repeat(43);console.log(JSON.stringify([run(at,true),run(at,false),run(at,true,true),run('https://erp.example.com/received-file?id=x',true),run('https://files.example.com/received-file?id='+'a'.repeat(43),true)]));""".replace('CODE', json.dumps(js)))
+        self.assertEqual(out[0], ['/?open=' + quote(self.FILE, safe='')])
+        self.assertEqual(out[1:], [[], [], [], []])
+
+    def test_a_download_told_by_the_thin_client_is_recorded_once(self):
+        self.answers('web_sites_api.record', lambda b: {'ok': True} if b['site'] == 'tax' else {'ok': False, 'error': 'not_found'})
+        page = self.thin(['support'], )
+        tell = lambda **d: page.evaluate("d=>postMessage(Object.assign({source:'thinclient',type:'download'},d),location.origin)", d)
+        tell(site='tax', name='Form.pdf', size=12)
+        self.run_on(page, 5000)
+        self.assertEqual(self.called('record'), [{'site': 'tax', 'direction': 'down', 'name': 'Form.pdf', 'size': 12}])
+        tell(site='tax', name='No size.pdf')
+        tell(site='nobody', name='x.pdf', size=1)
+        tell(site={'a': 1}, name='x.pdf')
+        tell(name='x.pdf')
+        self.run_on(page, 130000)       # an ERP that says no is not asked again
+        self.assertEqual([(b['site'], b['size']) for b in self.called('record')], [('tax', 12), ('tax', 0), ('nobody', 1)])
+        self.assertEqual(self.notice(page), '')
 
     def test_only_a_path_on_our_own_host_opens(self):
         for path in ('', None, 'https://evil.example.net/x', '//evil.example.net/x', '/\\\\evil.example.net', 'javascript:1', '/desk/user', '/api/method/x?id=' + 'a' * 43, '/received-file?id=abc', '/received-file?id=' + 'a' * 43 + '&x=1'):

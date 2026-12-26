@@ -20,6 +20,12 @@
       && !(window.matchMedia && matchMedia('(display-mode: standalone)').matches)) {
     location.replace('/?' + new URLSearchParams({ open: location.pathname + location.search })); return;
   }
+  // P397: the page of a file somebody sent us, opened from a mail on a thin client, has a window of its own there without
+  // a way back. The thin client hands the Desk's own address to the running Desk, which shows the page in its place.
+  if (location.hostname === 'erp.example.com' && window.self === window.top && location.pathname === '/received-file'
+      && /^\?id=[A-Za-z0-9_-]{20,140}$/.test(location.search) && document.cookie.split(';').some(v => v.trim() === 'cloud_thinclient=1')) {
+    location.replace('/?' + new URLSearchParams({ open: location.pathname + location.search })); return;
+  }
   const finish = 'https://erp.example.com/api/method/erpnext_drive_integrations.portal.sso.finish_logout';
   const portal = () => {
     if ((location.hostname === 'suite.example.com' && ['/', '/suite', '/apps'].includes(location.pathname)) || (location.hostname === 'erp.example.com' && ['/suite','/apps'].includes(location.pathname))) {

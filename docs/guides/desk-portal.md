@@ -673,7 +673,9 @@ Downloads, on both clients: "Saved to Drive → Downloads: <file>". A file alrea
 2026: on the Windows client a received file went to the PC's own Downloads folder.)
 
 **The archive.** In "Add a file from Drive" a file in the archive says "In the archive" with "Ask for it", then "Coming from the archive".
-"Open" beside "… is back from the archive" fetches the file from the address the ERP gives (`open`, only `/received-file?id=…` on our own host); without one there is no "Open".
+"Open" beside "… is back from the archive" fetches the file from the address the ERP gives (`open`, only `/received-file?id=…` on our own host); without one there is no "Open". The link in the mail "The file you were sent is ready" does the
+same, on both clients: a file goes to Drive and the person stays where they are; the page of an archived file ("Ask for it") opens in the
+business system's place, after the work there is saved. On a thin client the page first goes to the Desk's own address (`session.js`).
 
 **File requests in mail.** The Desk shows nothing itself. It hands Mail's question about a file link to the ERP and the answer back
 ([file requests](file-requests.md)); without an answer the mail looks as before.
