@@ -275,9 +275,11 @@ def no_client(**_):
 @frappe.whitelist(methods=['POST'])
 def challenge():
     """For the Desk in our Windows client, once per load: so the report knows this PC before the block is switched on,
-    and switching it on ends no session there."""
+    and switching it on ends no session there. A session proven already is asked again while the ERP does not know which client
+    it is on (P347); it stays proven meanwhile, and only a good proof changes anything."""
     record = sso.current_record() if sso.computer_session() else None
-    if not record or 'way' not in record.keys() or record['way'] in (THIN, WINDOWS):
+    if not record or 'way' not in record.keys() or record['way'] == THIN or (
+            record['way'] == WINDOWS and ('client' not in record.keys() or record['client'])):
         return {'ok': False, 'code': 'not_needed'}
     return {'ok': True, 'challenge': once.keep(CHALLENGES, {'session': record['hash']})}
 

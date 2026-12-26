@@ -89,7 +89,8 @@ def init_state():
         # P172: the device the sign-in service says the session is on (`unformat_device`), and a second device's last
         # use and address (idle time, hard cap, the network rule).
         for column in ('sub TEXT', 'device TEXT', 'last_seen INTEGER', 'last_address TEXT', 'apple_group INTEGER',
-                       'auth_time INTEGER', 'amr TEXT', 'login TEXT', 'login_at INTEGER', 'idp TEXT', 'way TEXT', 'gate INTEGER'):
+                       'auth_time INTEGER', 'amr TEXT', 'login TEXT', 'login_at INTEGER', 'idp TEXT', 'way TEXT', 'gate INTEGER',
+                       'client TEXT'):      # P347: which of our Windows clients it proved to be (support_help.devices)
             add_column(db, 'sessions', column)
         # P172 (one computer session per person): why a browser was ended (ENDED_BY_NEWER_SIGNIN), so the computer it
         # was on can say so on its sign-in page.

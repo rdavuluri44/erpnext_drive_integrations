@@ -101,7 +101,8 @@ Nothing is counted by network address: all thin clients share the gate's. The ga
 
 **A name of its own** (for helpers at thin clients; without it they get no picture). Placeholder: `help.example.com`.
 
-1. Choose a name for the relay only, under the domain the thin clients allow (`allowed_hosts`, normally the Desk's parent domain). Point it
+1. Choose a name for the relay only, below the Desk's or beside it under the same parent domain (the ERP and the Desk refuse any other), and allowed
+   on the thin clients (`allowed_hosts`, normally that parent domain). Point it
    at the proxy in the public DNS, so that the proxy gets its certificate.
 2. In the proxy's route put this name in place of the Desk's, and add the thin clients' gate (`GATE_ADDRESS/32`) beside the private network's range.
    On the test site: `"support_relay": {"host": "help.example.com", "gates": ["<GATE_ADDRESS>"]}`.
