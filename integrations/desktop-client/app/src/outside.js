@@ -96,6 +96,7 @@ class Outside {
     if (!this.sites.set(list)) return false;
     for (const t of [...this.#tabs]) if (!this.sites.get(t.site)) this.close(t.site);
     this.filter.recheck();
+    if (this.#tabs.length) this.#said = '';      // a Desk that loaded again hears what is open
     this.#changed();
     return true;
   }
@@ -194,7 +195,8 @@ class Outside {
     const tab = this.#tabs[at];
     this.app.removeView(view);
     tab.views.splice(tab.views.indexOf(view), 1);
-    if (!tab.views.length) { this.#tabs.splice(at, 1); if (this.#active === tab.site) this.#active = (this.#tabs[at] || this.#tabs[at - 1] || { site: '' }).site; }
+    if (!tab.views.length) { this.#tabs.splice(at, 1); if (!this.#tabs.length) this.shown = false;      // the last one: the Desk is in front again, as it does itself
+      if (this.#active === tab.site) this.#active = (this.#tabs[at] || this.#tabs[at - 1] || { site: '' }).site; }
     this.#changed();
   }
   #said = '';

@@ -543,7 +543,7 @@ def in_downloads(name):
 
 def came(name=None):
     """The files that the Desk was given: [name, where from, size]."""
-    return [[g[1].get("name"), g[1].get("from"), g[1].get("size")] for g in desk("got") if g[0] == "download" and (name is None or name in str(g[1].get("name")))]
+    return [[g[1].get("name"), "/".join(str(g[1].get("from")).split("/")[:3]), g[1].get("size")] for g in desk("got") if g[0] == "download" and (name is None or name in str(g[1].get("name")))]
 
 
 def files(wc):
@@ -553,6 +553,7 @@ def files(wc):
     desk("got.length = 0; var a = document.createElement('a'); document.body.append(a); 0")
     desk(f"a.href = '{ours}/{name}.csv'; a.click(); 0")
     check("a download goes to the Desk", until(lambda: came(name) == [[f"{name}.csv", ours, 5]]), (came(), log()[-300:]))
+    check("with the path it came from", [g[1]["from"] for g in desk("got") if g[0] == "download"] == [f"{ours}/{name}.csv"], desk("got"))
     desk(f"a.href = '{ours}/{name}-named'; a.download = '{name}-n.csv'; a.click(); a.removeAttribute('download'); 0")
     check("a page that a link names as a file", until(lambda: came(name + "-n")), (came(), log()[-300:]))
     desk(f"a.href = URL.createObjectURL(new Blob(['abc'])); a.download = '{name}-b.csv'; a.click(); URL.revokeObjectURL(a.href); a.removeAttribute('download'); 0")
@@ -591,7 +592,7 @@ def files(wc):
     for kind in ("url", "lnk", "library-ms", "theme"):
         at = len(log())
         desk(f"got.length = 0; a.href = '{ours}/{name}.{kind}'; a.click(); 0")
-        check(f"a .{kind}, for which Explorer may ask a server, is blocked, and the Desk is told", logged("download: blocked, a type that reaches out", at) and until(lambda: ["download", {"blocked": True}] in desk("got"), 5), (desk("got"), log()[at:]))
+        check(f"a .{kind}, for which Explorer may ask a server, is blocked, and the Desk is told", logged("download: blocked, a type that reaches out", at) and until(lambda: ["download", {"name": f"{name}.{kind}", "blocked": True}] in desk("got"), 5), (desk("got"), log()[at:]))
     at = len(log())
     desk(f"a.href = '{ours}/{name}-gone.csv?broken'; a.click(); 0")
     check("one that breaks off: the note says so", until(lambda: win.named(wc.window, "The file was not downloaded. Try again."), 20) and logged("download: did not finish", at), log()[at:])
@@ -1055,6 +1056,9 @@ def outside(wc):
     check("also when a sign-out clears the session", until(lambda: named("it.session") == ours_, 5), named("it.session"))
     check("and an outside website never does", named("it.outside.session") == [] and not any("unformat_client" in x for x in sites.cookies.get("bank.example.com", [])), named("it.outside.session"))
     check("and wipes what they kept", bank_js("[document.cookie, localStorage.who === undefined]") == ["", True], bank_js("[document.cookie, localStorage.who]"))
+    clear()
+    main.run("it.outside.close('bank')")
+    check("the last site closed: the Desk is in front again, and hears it", until(lambda: main.run("it.outside.shown") is False and events("tabs")[-1:] == [{"type": "tabs", "tabs": []}], 5), events())
     profile = root / "data" / "browser"
     check("no trace of a site on the disk", not any(b"bank.example" in p.read_bytes() for p in profile.rglob("*") if p.is_file() and readable(p)), [str(p) for p in profile.rglob("*") if p.is_file() and readable(p) and b"bank.example" in p.read_bytes()])
 

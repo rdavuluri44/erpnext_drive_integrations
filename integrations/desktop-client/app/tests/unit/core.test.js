@@ -364,6 +364,13 @@ test('versions, the pause and the updater\'s files', () => {
   same([c.lastGood('{"last_good":"2027-01-10T12:00:00Z","reason":"ok"}'), c.lastGood('{}'), c.lastGood('x')], ['2027-01-10T12:00:00Z', '', '']);
 });
 
+test('the Desk hears where a file came from, without what follows the question mark', () => {
+  assert.equal(c.fromOf('https://files.example.com/remote.php/dav/spaces/a/b%20c.pdf?signature=secret#x'), 'https://files.example.com/remote.php/dav/spaces/a/b%20c.pdf');
+  assert.equal(c.fromOf('https://me:pw@files.example.com/a'), 'https://files.example.com/a');
+  assert.equal(c.fromOf('blob:https://files.example.com/1234'), 'https://files.example.com');
+  assert.equal(c.fromOf('no address'), '');
+});
+
 test('the sign-in service learns which program asks, at its own host only', () => {
   assert.deepEqual(c.clientCookie({ sign_in_site: 'https://sso.example.com' }), { url: 'https://sso.example.com/', name: 'unformat_client', value: 'desktop', secure: true, httpOnly: true, sameSite: 'lax' });      // no domain: not for the hosts beside it
   assert.equal(c.clientCookie({ sign_in_site: '' }), null);

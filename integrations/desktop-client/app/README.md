@@ -110,8 +110,8 @@ even a site's name (only "desk", "own site 2", "outside"), a password, a key, a 
 - **Files** (`src/files.js`). Nothing is written to the PC. A server's answer that is a file is read through the engine's own developer interface, from inside this
   program, into memory (500 MB at most), and the download is ended before it begins; a file a page makes itself is read in the page; what the engine still takes for a
   download (Save in the PDF reader, Alt and a click) is ended and asked again into memory. The few bytes that leaves behind are in `data\drop`, emptied at once. The Desk gets
-  the event `download` `{name, from, blob}` (`from`: the site's origin) and stores it in Drive. Only from `desk`, `sites` and `sign_in_site` (`mayDownload`).
-  Types that make Explorer ask a server (`reachesOut`: lnk, url, scf, library-ms, theme and their like) are refused, `{blocked: true}`. A sign-out drops every file on its way.
+  the event `download` `{name, from, blob}` (`from`: site and path, without the part after `?`) and stores it in Drive. Only from `desk`, `sites` and `sign_in_site` (`mayDownload`).
+  Types that make Explorer ask a server (`reachesOut`: lnk, url, scf, library-ms, theme and their like) are refused, `{name, blocked: true}`. A sign-out drops every file on its way.
   A file received by LocalSend goes from the node to the Desk's page; the app has no part in it.
 - **Outside websites** (`src/outside.js`, `src/web.js`; CONTRACT.md 16). In the same window below the Desk's bar, one tab for each site, in our own row. They have a session of their own in memory, wiped at the
   sign-out, no bridge and none of our sites. Their only way out is a filter in this program: it takes https to listed hosts only, looks the name up itself and refuses every

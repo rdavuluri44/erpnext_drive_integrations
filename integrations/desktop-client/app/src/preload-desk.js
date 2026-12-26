@@ -14,11 +14,13 @@ const listeners = create(null), last = create(null);
 const say = (name, ...args) => { send(name, stringify(args)); };
 const run = (fn, value) => { try { fn(value); } catch (_) {} };
 const later = (fn, value) => { P.resolve().then(() => run(fn, value)); };
-const names = ['helper', 'open', 'visible', 'update', 'key', 'open-link', 'web', 'support', 'download'], waits = (name) => name === 'open' || name === 'open-link' || name === 'download';
+const names = ['helper', 'open', 'visible', 'update', 'key', 'open-link', 'web', 'support', 'download'], waits = (name) => name === 'open' || name === 'open-link';
+let files = [];      // that came before the page listened: every one, not only the last
 function fire(name, value) { const all = listeners[name] || []; for (const fn of [...all]) run(fn, value); return all.length; }
 function on(name, fn) {
   if (!names.includes(name) || typeof fn !== 'function') return;
   (listeners[name] || (listeners[name] = [])).push(fn);
+  if (name === 'download') { for (const f of files) later(fn, f); files = []; }
   if (name in last) { later(fn, last[name]); if (waits(name)) delete last[name]; }
 }
 let helper = null, locks = [];
@@ -46,7 +48,8 @@ const take = (name, value) => {
   if (name === 'hold') { held(value); return; }
   if (name === 'key' && !document.hasFocus()) return;      // the engine's own print window or picker has the keyboard
   if (name === 'locked') { const done = locks.shift(); if (done) done(freeze(value)); return; }
-  if (!fire(name, value) && waits(name)) last[name] = value;
+  if (fire(name, value)) return;
+  if (waits(name)) last[name] = value; else if (name === 'download') files.push(value);
 };
 // A file goes beside the text, as bytes.
 const web = freeze({

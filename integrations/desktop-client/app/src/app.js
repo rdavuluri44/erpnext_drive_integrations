@@ -749,10 +749,10 @@ class App {
   }
   file({ name, bytes, address }) {
     if (this.state.ending) return;
-    if (core.reachesOut(name)) { this.log('download: blocked, a type that reaches out'); this.tellDesk('download', { blocked: true }); return; }
+    if (core.reachesOut(name)) { this.log('download: blocked, a type that reaches out'); this.tellDesk('download', { name, blocked: true }); return; }
     this.log('download: given to the Desk');
     if (!this.deskRuns()) return this.fileFailed();
-    this.tellDesk('download', { name, from: core.originOf(address) }, bytes);
+    this.tellDesk('download', { name, from: core.fromOf(address) }, bytes);
   }
   fileFailed() { this.note('failed'); this.log('download: did not finish'); }
   fileBlocked() { this.log('download: blocked, not from one of our sites'); this.note('blocked'); }
