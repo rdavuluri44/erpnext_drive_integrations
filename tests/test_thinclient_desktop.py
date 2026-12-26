@@ -16,6 +16,8 @@ MODULE = ROOT / 'integrations' / 'thinclient'
 WIN = MODULE / 'windows'
 sys.path.insert(0, str(MODULE))
 import thinclient as tc  # noqa: E402
+import os  # noqa: E402
+os.environ.setdefault('TC_WEB_NEVER', str(ROOT / 'tests/fixtures/thinclient_web_never.json'))  # P374: an image needs its never-list
 sys.path.insert(0, str(MODULE / 'rootfs/usr/local/lib/thinclient'))
 import tcsdboot  # noqa: E402
 # pwsh on the GitHub runners; Windows PowerShell 5.1 on a Windows laptop (the version install.cmd runs).

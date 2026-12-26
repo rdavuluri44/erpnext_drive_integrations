@@ -7,7 +7,8 @@ too"): tcphoneupdate.py, the second reader of the update list v2 (integrations/d
     and the same list of phones kept. A new copy of their file replaces ours; nothing else changes.
   - The thin client's own rules with real P-256 signatures, keys made in the test (the cryptography package, as the
     phone's key would sign): replays, an old list, an unapproved phone, a phone added by an approved phone, 60 days.
-  - The switch (off unless the image carries update-approval.json) and the stick's update step.
+  - The switch (off unless the image carries update-approval.json, or the signed settings switched it on once:
+    update.phone_approval, kept on TC_DATA, one way) and the stick's update step; thinclient-settings' part.
 Written with AI assistance (Claude)."""
 import base64
 import datetime
@@ -320,7 +321,8 @@ class Switch(unittest.TestCase):
             if file is None:
                 raise OSError('404')
             return file
-        return t.stick_gate('https://updates.example.com/tc/', self.man, fetch, DAY, str(self.conf), str(self.kept))
+        return t.stick_gate('https://updates.example.com/tc/', self.man, fetch, DAY, str(self.conf), str(self.kept),
+                            str(self.root / 'data' / 'update-approval.json'))
 
     def test_off_when_the_image_has_no_file_and_nothing_is_fetched(self):
         self.assertIsNone(self.gate(None))
@@ -392,7 +394,8 @@ class StickUpdate(unittest.TestCase):
                                                                             return_value=True), \
                 mock.patch.object(self.mod, 'mounted', mounted), \
                 mock.patch.object(t, 'APPROVAL_CONF', str(conf_path)), \
-                mock.patch.object(t, 'PHONES_KEPT', str(self.root / 'kept.json')):
+                mock.patch.object(t, 'PHONES_KEPT', str(self.root / 'kept.json')), \
+                mock.patch.object(t, 'APPROVAL_LATCH', str(self.root / 'latch.json')):
             try:
                 return self.mod.update({'update_url': 'https://updates.example.com/tc', 'update_max_kbps': 0})
             except PastTheChecks:
@@ -406,6 +409,220 @@ class StickUpdate(unittest.TestCase):
         conf.write_text(json.dumps({'mode': 'key-and-phone', 'trusted_phones': phones_list(1, Phone())}),
                         encoding='utf-8')
         self.assertEqual(self.run_update(conf), 3)
+
+
+def erp_first(serial, *phones, channel='stable'):
+    """The first list of phones exactly as the ERP's desktop_updates.service.first_phones("thinclient") gives it in
+    "trusted_phones" (rules.phones_list: no prev, the keys sorted)."""
+    return {'v': 1, 'product': t.PRODUCT, 'channel': channel, 'serial': serial,
+            'phones': sorted((p.public for p in phones), key=lambda k: k.encode())}
+
+
+@unittest.skipIf(ec is None, 'needs the cryptography package')
+class SettingsSwitch(unittest.TestCase):
+    """Owner's choice B (25 December 2026): the image comes with phone approval off; the first list of phones and the
+    switch come in the signed settings (update.phone_approval), one way, kept on TC_DATA."""
+
+    def setUp(self):
+        import tcsettings
+        self.tcsettings = tcsettings
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root, True)
+        self.owner, self.admin, self.other = Phone(), Phone(), Phone()
+        self.first = erp_first(int(DAY.timestamp()) - 7200, self.owner)
+        self.on = {'mode': 'key-and-phone', 'trusted_phones': self.first}
+        self.image = self.root / 'image' / 'update-approval.json'      # not there: no image carries it
+        self.latch = self.root / 'data' / 'update-approval.json'      # TC_DATA
+        self.kept = self.root / 'data' / 'update-phones.json'
+        self.man = manifest()
+        self.lst = tc_list(self.man)
+        self.fetched = []
+
+    def latch_it(self, value, serial=10):
+        return t.settings_latch(value, serial, str(self.latch), str(self.image))
+
+    def gate(self, file):
+        def fetch(url):
+            self.fetched.append(url)
+            return file
+        return t.stick_gate('https://updates.example.com/tc/', self.man, fetch, DAY, str(self.image), str(self.kept),
+                            str(self.latch))
+
+    def by(self, phone):
+        return publish(self.lst, phone.approve(t.KEY_RELEASE, t.shown_release(self.lst)))
+
+    def test_off_by_default(self):
+        self.assertIsNone(self.tcsettings.check({})['update']['phone_approval'])
+        self.assertEqual(self.latch_it(None), ('off', ''))
+        self.assertEqual(self.latch_it({'mode': 'off'}), ('off', ''))
+        self.assertFalse(self.latch.exists())
+        self.assertIsNone(self.gate(b'x'))
+        self.assertEqual(self.fetched, [], 'off: nothing is fetched, the key alone decides as today')
+
+    def test_the_first_file_that_switches_it_on_keeps_it_on_tc_data(self):
+        what, line = self.latch_it(self.on, 12)
+        self.assertEqual(what, 'on')
+        self.assertIn('switched on for good by settings serial 12', line)
+        kept = json.loads(self.latch.read_text(encoding='utf-8'))
+        self.assertEqual((kept['mode'], kept['channel'], kept['settings_serial']), ('key-and-phone', 'stable', 12))
+        self.assertEqual(kept['trusted_phones'], self.first)
+        self.assertEqual(self.gate(None), 'list_missing')
+        self.assertEqual(self.fetched, ['https://updates.example.com/tc/latest.list'])
+        self.assertIsNone(self.gate(self.by(self.owner)))
+        self.assertEqual(self.gate(self.by(self.other)), 'approval_unknown')
+        self.assertEqual(self.latch_it(self.on, 13), ('same', ''), 'the same list again changes nothing')
+
+    def test_the_switch_survives_a_restart(self):
+        self.latch_it(self.on)
+        # A restart: memory is gone (a new process, a new /run); only TC_DATA stays. The module is read again with the
+        # data folder the PC mounts, and finds the switch there.
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('tcphoneupdate_after_restart', LIB / 'tcphoneupdate.py')
+        fresh = importlib.util.module_from_spec(spec)
+        with mock.patch.dict(os.environ, {'THINCLIENT_DATA': str(self.latch.parent),
+                                          'THINCLIENT_UPDATE_APPROVAL': str(self.image)}):
+            os.environ.pop('THINCLIENT_UPDATE_APPROVAL_LATCH', None)
+            spec.loader.exec_module(fresh)
+        self.assertEqual(Path(fresh.APPROVAL_LATCH), self.latch)
+        conf = fresh.approval_settings()
+        self.assertEqual(conf['mode'], 'key-and-phone')
+        self.assertEqual(fresh.phones_sum(conf['phones']), t.phones_sum(t._typed(self.first, t.SPECS['phones'])))
+
+    def test_a_file_that_leaves_it_out_or_switches_it_off_changes_nothing(self):
+        self.latch_it(self.on)
+        before = self.latch.read_bytes()
+        for value, why in ((None, 'they leave it out'), ({'mode': 'off'}, 'they switch it off')):
+            what, line = self.latch_it(value, 20)
+            self.assertEqual(what, 'kept')
+            self.assertIn('update.phone_approval left out of settings serial 20', line)
+            self.assertIn(why, line)
+            self.assertEqual(self.latch.read_bytes(), before)
+        self.assertEqual(self.gate(None), 'list_missing', 'still on')
+
+    def test_a_file_with_another_first_list_changes_nothing(self):
+        self.latch_it(self.on)
+        before = self.latch.read_bytes()
+        for other in (erp_first(int(DAY.timestamp()), self.other),            # a newer list, another phone
+                      erp_first(self.first['serial'], self.owner, self.other),  # the owner's phone and one more
+                      erp_first(self.first['serial'], self.owner, channel='trial')):
+            what, line = self.latch_it({'mode': 'key-and-phone', 'trusted_phones': other}, 21)
+            self.assertEqual(what, 'kept')
+            self.assertIn('another first list of phones', line)
+            self.assertEqual(self.latch.read_bytes(), before)
+        self.assertEqual(self.gate(self.by(self.other)), 'approval_unknown')
+        # Later phones come through the phone-approved chain only.
+        both = phones_list(int(DAY.timestamp()) - 3600, self.owner, self.admin,
+                           prev=t.phones_sum(t._typed(self.first, t.SPECS['phones'])))
+        file = publish(self.lst, self.admin.approve(t.KEY_RELEASE, t.shown_release(self.lst)), [link(both, self.owner)])
+        self.assertIsNone(self.gate(file))
+
+    def test_a_bad_value_refuses_the_whole_file(self):
+        many = [Phone() for _ in range(21)]
+        bad_lists = [
+            dict(self.first, prev='0' * 64),                       # a first list has no prev
+            dict(self.first, product='stand-in'),                  # the Windows client's
+            dict(self.first, channel='beta'),
+            dict(self.first, serial=0),
+            dict(self.first, v=2),
+            dict(self.first, extra=1),
+            dict(self.first, phones=[]),
+            dict(self.first, phones=['not a key']),
+            dict(self.first, phones=list(reversed(erp_first(1, self.owner, self.other)['phones']))),   # not sorted
+            erp_first(1, *many),                                    # over 20
+            {k: v for k, v in self.first.items() if k != 'serial'},
+            'a list',
+        ]
+        bad = ['on', [], {'mode': 'phone'}, {'mode': 'key-and-phone'}, {'mode': 'off', 'trusted_phones': self.first},
+               dict(self.on, channel='stable')] + [{'mode': 'key-and-phone', 'trusted_phones': b} for b in bad_lists]
+        for value in bad:
+            with self.subTest(value=str(value)[:80]):
+                with self.assertRaises(self.tcsettings.SettingsError) as caught:
+                    self.tcsettings.check({'update': {'phone_approval': value}})
+                self.assertIn('update.phone_approval', str(caught.exception))
+        for good in (self.on, {'mode': 'off'}, None,
+                     {'mode': 'key-and-phone', 'trusted_phones': erp_first(5, self.owner, channel='trial')}):
+            self.assertEqual(self.tcsettings.check({'update': {'phone_approval': good}})['update']['phone_approval'],
+                             good)
+
+    def test_the_image_switch_wins(self):
+        self.image.parent.mkdir(parents=True)
+        self.image.write_text(json.dumps({'mode': 'off'}), encoding='utf-8')
+        what, line = self.latch_it(self.on)
+        self.assertEqual(what, 'image')
+        self.assertIn('carries its own switch', line)
+        self.assertFalse(self.latch.exists())
+        self.assertIsNone(self.gate(b'x'))
+
+    def test_a_damaged_kept_switch_waits_for_settings_that_switch_it_on(self):
+        self.latch.parent.mkdir(parents=True)
+        self.latch.write_text('{"mode": "key-and-phone"', encoding='utf-8')
+        self.assertEqual(self.gate(b'x'), 'config_damaged', 'a damaged switch refuses updates')
+        self.assertEqual(self.latch_it(None)[0], 'damaged')
+        what, line = self.latch_it(self.on)
+        self.assertEqual(what, 'on')
+        self.assertIn('again, over a damaged kept switch', line)
+        self.assertIsNone(self.gate(self.by(self.owner)))
+
+    def test_the_notice_file_and_the_signed_file_stay_as_before(self):
+        import thinclient
+        s = self.tcsettings.check({'serial': 3, 'update': {'phone_approval': self.on}})
+        notice = self.tcsettings.files(s)[self.tcsettings.UPDATE_NOTICE_FILE.lstrip('/')][0]
+        self.assertEqual(json.loads(notice), {'remind_hours': 4, 'windows_job_idle_minutes': 0})
+        # The signing side leaves it out while it is off, so images built before it still take the file.
+        self.assertNotIn('update', thinclient.leave_out_defaults(self.tcsettings.check({'serial': 3})))
+        self.assertEqual(thinclient.leave_out_defaults(s)['update'], {'phone_approval': self.on})
+
+
+@unittest.skipIf(ec is None, 'needs the cryptography package')
+class SettingsService(unittest.TestCase):
+    """thinclient-settings hands update.phone_approval of every applied file to the switch, at once and at start."""
+
+    def setUp(self):
+        import tcsettings
+        from test_thinclient_settings import load_service
+        self.tcsettings = tcsettings
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.root, self.data, self.run_dir = self.tmp / 'root', self.tmp / 'data', self.tmp / 'run'
+        (self.root / 'etc/thinclient').mkdir(parents=True)
+        self.svc = load_service({'THINCLIENT_ROOT': str(self.root), 'THINCLIENT_RUN': str(self.run_dir),
+                                 'THINCLIENT_DATA': str(self.data), 'THINCLIENT_CMDLINE': str(self.tmp / 'none'),
+                                 'THINCLIENT_BUILD_INFO': str(self.root / 'etc/thinclient/build.json')})
+        self.latch = self.data / 'update-approval.json'
+        for name, value in (('APPROVAL_LATCH', str(self.latch)), ('APPROVAL_CONF', str(self.root / 'no-image.json'))):
+            patcher = mock.patch.object(t, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.owner = Phone()
+        self.on = {'mode': 'key-and-phone', 'trusted_phones': erp_first(int(DAY.timestamp()), self.owner)}
+
+    def step(self, raw, current):
+        lines = []
+        with mock.patch.object(self.svc, 'fetch', lambda _u: (b'data', b'sig')), \
+                mock.patch.object(self.svc, 'load', lambda _d, _s: self.tcsettings.check(raw)), \
+                mock.patch.object(self.svc, 'run_command'), mock.patch.object(self.svc, 'log', lines.append):
+            return self.svc.step({'url': 'https://settings.example.com/tc/settings.json'}, self.svc.keep_dir(),
+                                 current), lines
+
+    def test_on_once_then_later_files_cannot_switch_it_off(self):
+        current, lines = self.step({'serial': 10}, None)
+        self.assertFalse(self.latch.exists(), 'off by default')
+        current, lines = self.step({'serial': 11, 'update': {'phone_approval': self.on}}, current)
+        self.assertTrue(any('switched on for good by settings serial 11' in line for line in lines), lines)
+        before = self.latch.read_bytes()
+        current, lines = self.step({'serial': 12, 'update': {'phone_approval': {'mode': 'off'}}}, current)
+        self.assertEqual(current['serial'], 12, 'the rest of the file is applied')
+        self.assertTrue(any('left out of settings serial 12' in line for line in lines), lines)
+        self.assertEqual(self.latch.read_bytes(), before)
+        _, lines = self.step({'serial': 12, 'update': {'phone_approval': {'mode': 'off'}}}, current)
+        self.assertFalse(any('phone_approval' in line for line in lines), 'said once, not at every round')
+        # At start the last good copy (without the key) leaves the kept switch as it is.
+        with mock.patch.object(self.svc, 'last_good', lambda _f: self.tcsettings.check({'serial': 12})), \
+                mock.patch.object(self.svc, 'read_json', lambda p, d=None: {'url': 'https://settings.example.com/s'}
+                                  if p == self.svc.SOURCE else d):
+            self.assertEqual(self.svc.main(['thinclient-settings', 'once']), 0)
+        self.assertEqual(self.latch.read_bytes(), before)
+        self.assertEqual(t.approval_settings()['mode'], 'key-and-phone')
 
 
 if __name__ == '__main__':

@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "hosts": {
+    "mail": ["mail.example"],
+    "transfer": ["transfer.example"],
+    "storage": ["storage.example"],
+    "social": ["social.example"]
+  }
+}

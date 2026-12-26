@@ -26,6 +26,7 @@ sys.path.insert(0, str(MODULE / 'rootfs/usr/local/lib/thinclient'))
 import tcenrol  # noqa: E402
 import tcsettings  # noqa: E402
 import thinclient as tc  # noqa: E402
+os.environ.setdefault('TC_WEB_NEVER', str(ROOT / 'tests/fixtures/thinclient_web_never.json'))  # P374: an image needs its never-list
 import sign_settings  # noqa: E402
 
 HAVE_GPG = bool(shutil.which('gpg') and shutil.which('gpgv')) and os.name != 'nt'

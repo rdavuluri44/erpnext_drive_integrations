@@ -299,7 +299,7 @@ Desk menu; their pages stay where they are, so links and bookmarks still open th
   not the shared session script (`session.js`), which passes them on.
 - Sign-out waits only for pages that answer (another application's page, or one of ours with `session.js`).
 
-**Not decided by the screens, done this way** (to be confirmed by the owner): "Web sites on thin clients" (P374) stays
+**Not decided by the screens, done this way** (to be confirmed by the owner): "Websites" (P374; "Web sites on thin clients" until 26 December 2026) stays
 an application of its own (table C does not list it); the column heading "Status" in the Thin clients section; when
 the ticks hide every row the list is empty without a text, and "No thin client is waiting." shows only when there is
 no thin client at all; an unknown time shows "Offline, last seen —"; when the control server does not answer, the

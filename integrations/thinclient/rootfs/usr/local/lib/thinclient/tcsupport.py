@@ -1,26 +1,36 @@
-"""Who may view this thin client's screen (P198; owner, 25 December 2026; integrations/desktop-client/CONTRACT.md,
-section 15): the owner's list in the ERP, "Who may view screens for support", holds for thin clients too.
+"""The thin client's side of "Get help" with the ERP (P198, P347; owner, 26 December 2026;
+integrations/desktop-client/CONTRACT.md, section 17, on the road of section 15).
 
-The support gate (thinclient-vnc-gate, root) asks the ERP about the one person who connects, before the person at the
-thin client is asked and every 20 seconds while a view runs:
+A helper (a manager above the person, or an administrator) sees the person's screen inside their own Desk, through
+our relay. The Desk only names the view's id; the support gate (thinclient-vnc-gate, root) believes no page and asks
+the ERP itself, over the private network, signed with this start's session key (section 14, made and kept by P394's
+tcproof; `tcproof.sign_with_session_key`). Without that key: no view.
 
-  POST https://<site>/api/method/erpnext_drive_integrations.private_network.support_viewers.may_view
-  {machine_key, name, viewer, signature}
+  POST https://<site>/api/method/erpnext_drive_integrations.support_help.device_api.view
+  {machine_key, name, view, signature}
+      signed: five lines joined by a line feed, none at the end: tc-support-view-v1, the site, machine_key, name, view
+      message: {ok: true, allowed, state, helper, kind, until, seconds, secret_sha256, challenge} or {ok: false, code}
 
-`signature` is this start's session key (section 14, made and kept by P394's tcproof; `tcproof.sign_with_session_key`)
-over five lines: `tc-support-v1`, the site, the machine key, the node name and the viewer. A session's proof
-(`tc-session-v2`) is never a question here, nor the other way round. Only the gate signs this, itself, as root (the
-key is root only): the `/session/proof` helper and thinclient-profile-ctl still sign session proofs only, so the
-browser and the page never reach this signature.
+  POST https://<site>/api/method/erpnext_drive_integrations.support_help.device_api.answer
+  {machine_key, name, view, challenge, answer, signature}
+      signed: seven lines: tc-support-answer-v1, the site, machine_key, name, view, challenge, answer
+      answer: allow, decline, no_answer or ended:<reason>
+      message: {ok: true} or {ok: false, code} (a used or old challenge is bad_proof)
 
-The rules here hold whatever the private network's policy lets through:
-- A node with any tag (`tag:admin` included) or without a sign-in name names no person: refused, nobody is asked.
-- Only `{"ok": true, "allowed": true}` lets the person at the thin client be asked. Every other answer, an HTTP status
-  other than 200, a time-out (ASK_SECONDS) or an unreadable text closes the connection, and the person sees nothing.
-- While a view runs (Watch): `allowed: false` or `not_known` ends it at once; it also ends when the last
-  `allowed: true` is GRACE_SECONDS old, counted on a monotonic clock from when that question was sent.
+Same site, the normal TLS check, no cookie, no redirect followed, 10 seconds in all (section 15's road). The codes are
+section 15's: bad_request, not_known, bad_proof, too_many, not_available. Another HTTP status, a time-out or an
+unreadable text is no usable answer. Exact forms (section 17): the view's id is 32 lower-case hex, a challenge and the
+relay's secret 64; `until` is seconds since 1970 (0 before the Allow) and `seconds` the time left, and the view ends at the
+earlier of `seconds` and the gate's own 60 minutes. After `no_answer` the helper may ask again with the same id.
 
-The list is empty until the owner fills it, so nobody can view before that. Written with AI assistance (Claude).
+While the prompt is open and while a view runs (Watch), `view` is asked every 20 seconds: `allowed: false` (or
+`not_known`) ends the view at once; without a usable answer it ends when the last `allowed: true` is 50 seconds old,
+counted on a monotonic clock from when that question was sent. The challenge of an answer is good once, for 60
+seconds; `Watch.take_challenge` hands out only a fresh, unused one.
+
+This replaces section 15's `may_view` and the owner's list of viewers (section 13), and with them the direct viewers:
+a viewer's own device names no one here any more; the relay connects, and only for a view the ERP allowed.
+Written with AI assistance (Claude).
 """
 import json
 import os
@@ -35,70 +45,131 @@ import urllib.request
 import tcproof   # P394 (CONTRACT.md section 14): the site, the node's name and this start's session key
 import tcwaiting
 
-SUPPORT_LINE = 'tc-support-v1'
-PATH = '/api/method/erpnext_drive_integrations.private_network.support_viewers.may_view'
+VIEW_LINE = 'tc-support-view-v1'
+ANSWER_LINE = 'tc-support-answer-v1'
+API = '/api/method/erpnext_drive_integrations.support_help.device_api.'
+VIEW_PATH = API + 'view'
+ANSWER_PATH = API + 'answer'
 DESK_URL = os.environ.get('THINCLIENT_DESK_URL_FILE', '/etc/thinclient/desk-url')
 PROC = os.environ.get('THINCLIENT_PROC', '/proc')
 ASK_SECONDS = 10          # one question waits at most this long, in all
-EVERY_SECONDS = 20        # while a view runs, one question every 20 seconds (from one sending to the next)
+EVERY_SECONDS = 20        # one `view` every 20 seconds (from one sending to the next)
 GRACE_SECONDS = 50        # a view ends when the last yes is this old (from when its question was sent)
-VIEWER_MAX = 140
-# Control and invisible formatting characters (and what is never text: surrogates, line and paragraph separators): the
-# same classes the ERP refuses, so a name the ERP would not read is never sent.
+CHALLENGE_SECONDS = 60    # the contract: a challenge is good once, for 60 seconds
+CHALLENGE_USE = 45        # used only while younger than this, so it still counts when it reaches the ERP
+VIEW_MINUTES = 60         # the contract: a view lasts 60 minutes at most
+HELPER_MAX = 140
+# Control and invisible formatting characters (and what is never text: surrogates, line and paragraph separators):
+# a helper name with one of them is never shown to the person.
 HIDDEN = ('Cc', 'Cf', 'Cs', 'Zl', 'Zp')
 MACHINE_KEY = re.compile(r'^[0-9a-f]{32}$')
+SHA256 = re.compile(r'^[0-9a-f]{64}$')
+# Section 17, "Exact forms": a view's id is 32 lower-case hex; a challenge and the one-time secret are 64 lower-case hex.
+VIEW_ID = re.compile(r'^[0-9a-f]{32}\Z')
+CHALLENGE = re.compile(r'^[0-9a-f]{64}\Z')
+SECRET = re.compile(r'^[0-9a-f]{64}\Z')
 CODES = ('bad_request', 'not_known', 'bad_proof', 'too_many', 'not_available')
-ALLOWED, REFUSED, NO_KEY, NONE = 'allowed', 'refused', 'no key', 'none'
-ENDS_AT_ONCE = (REFUSED, 'not_known')   # section 15: these end a running view at once
-# The log words of section 15 (`answer` in support-log.jsonl and the journal); no screen shows them.
-TAGGED, NO_PERSON = 'refused: tagged device', 'refused: no person'
-NOT_LISTED, NO_ANSWER = 'not on the list', 'no answer from the ERP'
+# The ERP's reasons a view ends (section 17); the device sends `ended:<reason>` with one of them.
+REASONS = ('cancelled', 'declined', 'no_answer', 'ended_person', 'ended_helper', 'lost', 'time_limit', 'not_allowed',
+           'cover_failed', 'signed_out')
+ANSWERS = ('allow', 'decline', 'no_answer')
+ALLOWED, REFUSED, NO_KEY, NONE, OK = 'allowed', 'refused', 'no key', 'none', 'ok'
+ENDS_AT_ONCE = (REFUSED, 'not_known')   # these end a view at once
+# Why a view ends, in the gate's log (`answer` in support-log.jsonl and the journal); no screen shows them.
+NOT_ALLOWED, NO_ANSWER = 'not allowed', 'no answer from the ERP'
 
 
-# ---------- who asks ----------
+# ---------- what may be sent ----------
 
-def viewer_ok(viewer):
-    """A sign-in name the gate may send: 1 to 140 characters, none of them a control or invisible formatting one."""
-    return (isinstance(viewer, str) and 0 < len(viewer) <= VIEWER_MAX
-            and not any(unicodedata.category(ch) in HIDDEN for ch in viewer))
-
-
-def refusal(who):
-    """The log word for a caller that names no person ('' when it names one): any tag, `tag:admin` included, counts
-    before the name, because a tagged node's sign-in name is the control server's, not a person's."""
-    if who.get('tags'):
-        return TAGGED
-    if not viewer_ok(who.get('user')):
-        return NO_PERSON
-    return ''
+def helper_ok(helper):
+    """A helper name the person may be shown: 1 to 140 characters, none of them a control or invisible one."""
+    return (isinstance(helper, str) and 0 < len(helper) <= HELPER_MAX
+            and not any(unicodedata.category(ch) in HIDDEN for ch in helper))
 
 
-def ended_by(result):
-    """Why a view ends after this answer: 'not on the list' for a no or `not_known`, 'no answer from the ERP' for the
-    rest. Before the prompt, every answer but a yes refuses; the same two words tell which."""
-    return NOT_LISTED if result in ENDS_AT_ONCE else NO_ANSWER
+def view_ok(view):
+    return isinstance(view, str) and bool(VIEW_ID.fullmatch(view))
+
+
+def answer_ok(answer):
+    if answer in ANSWERS:
+        return True
+    return isinstance(answer, str) and answer.startswith('ended:') and answer[len('ended:'):] in REASONS
+
+
+def erp_reason(result):
+    """The ERP's reason for a view that ends after this answer: `not_allowed` for a no or `not_known`, `lost` for
+    the rest (no usable answer)."""
+    return 'not_allowed' if result in ENDS_AT_ONCE else 'lost'
+
+
+def log_reason(result):
+    return NOT_ALLOWED if result in ENDS_AT_ONCE else NO_ANSWER
 
 
 # ---------- the bytes ----------
 
-def support_text(site, machine_key, name, viewer):
-    """The signed bytes: five lines joined by a line feed, none at the end, UTF-8."""
-    return '\n'.join((SUPPORT_LINE, site, machine_key, name, viewer)).encode('utf-8')
+def view_text(site, machine_key, name, view):
+    """The signed bytes of `view`: five lines joined by a line feed, none at the end, UTF-8."""
+    return '\n'.join((VIEW_LINE, site, machine_key, name, view)).encode('utf-8')
 
 
-def read_answer(status, body):
-    """'allowed', 'refused', one of CODES, or 'none' (no usable answer)."""
+def answer_text(site, machine_key, name, view, challenge, answer):
+    """The signed bytes of `answer`: seven lines joined by a line feed, none at the end, UTF-8."""
+    return '\n'.join((ANSWER_LINE, site, machine_key, name, view, challenge, answer)).encode('utf-8')
+
+
+def _message(status, body):
     if status != 200:
-        return NONE
+        return None
     try:
         got = json.loads(body.decode('utf-8'))
     except (UnicodeDecodeError, ValueError, AttributeError):
-        return NONE
+        return None
     message = got.get('message') if isinstance(got, dict) else None
-    if not isinstance(message, dict):
+    return message if isinstance(message, dict) else None
+
+
+def empty_view(result):
+    return {'result': result, 'state': '', 'helper': '', 'kind': '', 'until': None, 'seconds': None,
+            'secret_sha256': '', 'challenge': ''}
+
+
+def read_view(status, body):
+    """The answer of `view`: {'result': 'allowed' | 'refused' | one of CODES | 'none', 'state', 'helper', 'kind',
+    'until', 'seconds', 'secret_sha256', 'challenge'}. A field that cannot be read is empty ('' or None); the gate
+    decides what it needs (a helper name before the prompt, a challenge before an answer, the secret's hash before the relay)."""
+    message = _message(status, body)
+    if message is None:
+        return empty_view(NONE)
+    if message.get('ok') is False and message.get('code') in CODES:
+        return empty_view(message['code'])
+    if message.get('ok') is not True or not isinstance(message.get('allowed'), bool):
+        return empty_view(NONE)
+    out = empty_view(ALLOWED if message['allowed'] else REFUSED)
+    for key in ('state', 'kind'):
+        value = message.get(key)
+        out[key] = value if isinstance(value, str) and re.fullmatch(r'[a-z_]{1,32}', value) else ''
+    out['helper'] = message['helper'] if helper_ok(message.get('helper')) else ''
+    secret = message.get('secret_sha256')
+    out['secret_sha256'] = secret if isinstance(secret, str) and SHA256.fullmatch(secret) else ''
+    challenge = message.get('challenge')
+    out['challenge'] = challenge if isinstance(challenge, str) and CHALLENGE.fullmatch(challenge) else ''
+    # `until`: seconds since 1970, 0 before the Allow; `seconds`: the time left, for a device whose clock is wrong
+    # (section 17, "Exact forms"). Only `seconds` is used: counted on the monotonic clock from when its question was sent.
+    for key in ('until', 'seconds'):
+        value = message.get(key)
+        out[key] = value if isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 0 else None
+    return out
+
+
+def read_reply(status, body):
+    """The answer of `answer`: 'ok', one of CODES, or 'none'."""
+    message = _message(status, body)
+    if message is None:
         return NONE
-    if message.get('ok') is True and isinstance(message.get('allowed'), bool):
-        return ALLOWED if message['allowed'] else REFUSED
+    if message.get('ok') is True:
+        return OK
     if message.get('ok') is False and message.get('code') in CODES:
         return message['code']
     return NONE
@@ -143,10 +214,10 @@ def desk_url(path=None):
         return ''
 
 
-# ---------- the question ----------
+# ---------- the questions ----------
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    """A redirect is no answer (section 15: another HTTP status is no usable answer)."""
+    """A redirect is no answer (another HTTP status is no usable answer)."""
 
     def redirect_request(self, *args, **kwargs):
         return None
@@ -180,69 +251,131 @@ def within(fn, seconds):
 
 
 class Asker:
-    """One question to the ERP about one viewer: 'allowed', 'refused', one of CODES, 'no key' (this thin client cannot
-    sign: its session key is not made or does not count, tcproof's `no-key`) or 'none' (no usable answer in time)."""
+    """The two questions to the ERP about one view. `view(id)` gives read_view's dict ('no key' as its result when
+    this thin client cannot sign: the session key is not made or does not count, tcproof's `no-key`);
+    `answer(id, challenge, answer)` gives 'ok', one of CODES, 'no key' or 'none'."""
 
     def __init__(self, proof=tcproof, machine_key_fn=machine_key, desk_url_fn=desk_url, post_fn=post,
                  seconds=ASK_SECONDS):
         self.proof = proof
         self.machine_key, self.desk_url, self.post, self.seconds = machine_key_fn, desk_url_fn, post_fn, seconds
 
-    def fields(self, viewer):
-        """The four fields, or None when this thin client cannot sign the question."""
-        if not viewer_ok(viewer):
-            return None
+    def _who(self):
         site = self.proof.site(self.desk_url())
         key, name = self.machine_key(), self.proof.node_device()
         if not site or not MACHINE_KEY.fullmatch(key or '') or not name:
             return None
+        return site, key, name
+
+    def _sign(self, data):
         try:
-            signed = self.proof.sign_with_session_key(support_text(site, key, name, viewer))
+            signed = self.proof.sign_with_session_key(data)
         except (self.proof.Refused, OSError):
             return None
         signature = (signed or {}).get('signature') if isinstance(signed, dict) else None
-        if not (isinstance(signature, str) and re.fullmatch(r'[0-9a-f]{128}', signature)):
-            return None
-        return site, {'machine_key': key, 'name': name, 'viewer': viewer, 'signature': signature}
+        return signature if isinstance(signature, str) and re.fullmatch(r'[0-9a-f]{128}', signature) else None
 
-    def __call__(self, viewer):
-        got = self.fields(viewer)
+    def view_fields(self, view):
+        """(site, the four fields), or None when this thin client cannot sign the question."""
+        who = self._who() if view_ok(view) else None
+        if who is None:
+            return None
+        site, key, name = who
+        signature = self._sign(view_text(site, key, name, view))
+        if signature is None:
+            return None
+        return site, {'machine_key': key, 'name': name, 'view': view, 'signature': signature}
+
+    def answer_fields(self, view, challenge, answer):
+        """(site, the six fields), or None when this thin client cannot sign the answer."""
+        if not (view_ok(view) and isinstance(challenge, str) and CHALLENGE.fullmatch(challenge) and answer_ok(answer)):
+            return None
+        who = self._who()
+        if who is None:
+            return None
+        site, key, name = who
+        signature = self._sign(answer_text(site, key, name, view, challenge, answer))
+        if signature is None:
+            return None
+        return site, {'machine_key': key, 'name': name, 'view': view, 'challenge': challenge, 'answer': answer,
+                      'signature': signature}
+
+    def _call(self, site, path, fields):
+        body = json.dumps(fields).encode('utf-8')
+        return within(lambda: self.post(site + path, body, self.seconds), self.seconds)
+
+    def view(self, view):
+        got = self.view_fields(view)
+        if got is None:
+            return empty_view(NO_KEY)
+        answer = self._call(got[0], VIEW_PATH, got[1])
+        return read_view(*answer) if answer else empty_view(NONE)
+
+    def answer(self, view, challenge, answer):
+        got = self.answer_fields(view, challenge, answer)
         if got is None:
             return NO_KEY
-        site, fields = got
-        body = json.dumps(fields).encode('utf-8')
-        answer = within(lambda: self.post(site + PATH, body, self.seconds), self.seconds)
-        if not answer:
-            return NONE
-        return read_answer(*answer)
+        reply = self._call(got[0], ANSWER_PATH, got[1])
+        return read_reply(*reply) if reply else NONE
 
 
-# ---------- while a view runs ----------
+# ---------- while the prompt is open and a view runs ----------
 
 class Watch:
-    """The first question before the prompt, then one every EVERY_SECONDS beside the copying of the picture, never
-    blocking it (its own thread). `reason()` says why the view must end now, or ''. The asking goes on while the
-    person's prompt is open, so the last yes is fresh when the view starts."""
+    """The first `view` before the prompt, then one every EVERY_SECONDS on its own thread, beside the copying of the
+    picture and never blocking it. `reason()` says why the view must end now ('not allowed', 'no answer from the ERP')
+    or ''. `last` is the newest answer (read_view's dict); `take_challenge()` hands out its challenge once, while it is
+    fresh. `on_answer(view)` is called after each answer (the gate tells the Desk the state)."""
 
-    def __init__(self, ask, every=EVERY_SECONDS, grace=GRACE_SECONDS, clock=time.monotonic):
+    def __init__(self, ask, every=EVERY_SECONDS, grace=GRACE_SECONDS, clock=time.monotonic, on_answer=None):
         self.ask, self.every, self.grace, self.clock = ask, every, grace, clock
+        self.on_answer = on_answer
         self.lock = threading.Lock()
         self.last_yes = None      # when the question of the last `allowed: true` was sent (monotonic)
         self.over = ''
-        self.last = ''            # the last answer, for the log
+        self.last = empty_view(NONE)
+        self.result = ''          # the last answer's result, for the log
+        self.secret_sha256 = ''   # the newest hash of the relay's secret the ERP gave
+        self.helper = ''          # the newest helper name the ERP gave
+        self.challenge = ('', 0.0, True)   # (challenge, when its question was sent, used)
+        self.ends_at = None       # the ERP's end of the view after the Allow (`seconds` from when its question was sent)
         self.stopped = threading.Event()
         self.thread = None
 
     def question(self):
         sent = self.clock()
         got = self.ask()
+        if not isinstance(got, dict):
+            got = empty_view(NONE)
         with self.lock:
-            self.last = got
-            if got == ALLOWED:
+            self.last, self.result = got, got.get('result', NONE)
+            if self.result == ALLOWED:
                 self.last_yes = sent if self.last_yes is None else max(self.last_yes, sent)
-            elif got in ENDS_AT_ONCE and not self.over:
-                self.over = NOT_LISTED
+                if got.get('secret_sha256'):
+                    self.secret_sha256 = got['secret_sha256']
+                if got.get('helper'):
+                    self.helper = got['helper']
+                if got.get('until') and got.get('seconds') is not None:   # after the Allow: until > 0
+                    self.ends_at = sent + got['seconds']
+            elif self.result in ENDS_AT_ONCE and not self.over:
+                self.over = NOT_ALLOWED
+            if got.get('challenge'):
+                self.challenge = (got['challenge'], sent, False)
+        if self.on_answer is not None:
+            try:
+                self.on_answer(got)
+            except Exception:   # noqa: BLE001 telling the Desk never stops the asking
+                pass
         return got, sent
+
+    def take_challenge(self):
+        """The newest challenge, once, while it is younger than CHALLENGE_USE seconds; '' otherwise."""
+        with self.lock:
+            challenge, sent, used = self.challenge
+            if used or not challenge or self.clock() - sent >= CHALLENGE_USE:
+                return ''
+            self.challenge = (challenge, sent, True)
+            return challenge
 
     def start(self, first_sent):
         def run():
@@ -256,7 +389,7 @@ class Watch:
         self.thread.start()
 
     def reason(self):
-        """'not on the list', 'no answer from the ERP' (the last yes is GRACE_SECONDS old), or ''."""
+        """'not allowed', 'no answer from the ERP' (the last yes is GRACE_SECONDS old), or ''."""
         with self.lock:
             if self.over:
                 return self.over

@@ -107,6 +107,7 @@ def install():
     frappe.log_error = lambda *a, **kw: None
     frappe.db.get_singles_dict = lambda doctype, cast=False: dict(SITE.get(doctype, {}))
     frappe.db.get_single_value = lambda doctype, field, cast=False: SITE.get(doctype, {}).get(field)
+    frappe.get_single = lambda doctype: Document(doctype, dict(SITE.get(doctype, {})))
     frappe.db.exists = lambda *a, **kw: True
     frappe.db.get_value = lambda *a, **kw: None
     frappe.db.get_default = lambda *a, **kw: None
