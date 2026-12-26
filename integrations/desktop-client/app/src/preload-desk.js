@@ -1,0 +1,214 @@
+// In every frame of the Desk's view, before any script of the page. Runs in the engine's sandbox and in a world of its own; the
+// functions below go into the page's world with executeInMainWorld and reach nothing but what they are given. Nothing here is
+// trusted: src/main.js checks again who speaks and what is said (CONTRACT.md 3).
+'use strict';
+const { contextBridge, ipcRenderer } = require('electron');
+const START = JSON.parse(atob(process.argv.find((a) => a.startsWith('--wc=')).slice(5)));      // {desk, chat, version}
+const put = (func, ...args) => contextBridge.executeInMainWorld({ func, args });
+
+// The Desk's own page: window.desktopClient.
+const desktopClient = function(send, version, give) {
+'use strict';
+const {freeze, defineProperty, create} = Object, {parse, stringify} = JSON, P = Promise, isArray = Array.isArray;
+const listeners = create(null), last = create(null);
+const say = (name, ...args) => { send(name, stringify(args)); };
+const run = (fn, value) => { try { fn(value); } catch (_) {} };
+const later = (fn, value) => { P.resolve().then(() => run(fn, value)); };
+const names = ['helper', 'open', 'visible', 'update', 'key', 'open-link', 'web', 'support', 'download'], waits = (name) => name === 'open' || name === 'open-link' || name === 'download';
+function fire(name, value) { const all = listeners[name] || []; for (const fn of [...all]) run(fn, value); return all.length; }
+function on(name, fn) {
+  if (!names.includes(name) || typeof fn !== 'function') return;
+  (listeners[name] || (listeners[name] = [])).push(fn);
+  if (name in last) { later(fn, last[name]); if (waits(name)) delete last[name]; }
+}
+let helper = null, locks = [];
+// Whether the Desk's own part has the keyboard after a key of the switcher or the command box (KeyHold in core.js).
+const field = () => { const a = document.activeElement; return !!a && a.tagName === 'INPUT' && !!a.closest('dialog:modal'); };
+const held = ({n, box, key, text}) => {
+  // Not here (the engine's own print window), or a question or the box itself is open: nothing will open now.
+  const free = !document.hasFocus() || (box && key && !!document.querySelector('dialog:modal'));
+  if (key && document.hasFocus()) fire('key', key);
+  if (free) return say('held', n, 'free');
+  if (!box) { const a = document.activeElement; return say('held', n, a && a.tagName === 'IFRAME' ? 'page' : 'desk'); }
+  const until = performance.now() + 1500;
+  const look = () => {
+    if (!field()) { if (performance.now() < until) setTimeout(look, 10); return; }
+    if (text) document.execCommand('insertText', false, text);
+    say('held', n, 'box');
+  };
+  look();
+};
+const covers = new Map();
+const take = (name, value) => {
+  if (name === 'cover') { const done = covers.get(value.seq); covers.delete(value.seq); if (done) done(value.ok === true); return; }
+  if (name === 'helper') { helper = value ? freeze(value) : null; value = undefined; }
+  if (name === 'update') last.update = value;
+  if (name === 'hold') { held(value); return; }
+  if (name === 'key' && !document.hasFocus()) return;      // the engine's own print window or picker has the keyboard
+  if (name === 'locked') { const done = locks.shift(); if (done) done(freeze(value)); return; }
+  if (!fire(name, value) && waits(name)) last[name] = value;
+};
+// A file goes beside the text, as bytes.
+const web = freeze({
+  sites: (list) => say('web.sites', isArray(list) ? list : []),
+  open: (id) => say('web.open', id),
+  show: () => say('web.show'),
+  hide: () => say('web.hide'),
+  give: (file) => { const {name, blob} = file || {}; if (blob instanceof Blob) blob.arrayBuffer().then((bytes) => give(String(name || ''), bytes), () => {}); },
+});
+const support = freeze({
+  open: (id) => say('support.open', id),
+  cover: (what) => new P((done) => { const {seq, all, boxes} = what || {}; if (covers.has(seq)) covers.get(seq)(false); covers.set(seq, done); say('support.cover', {seq, all, boxes}); }),
+  close: () => say('support.close'),
+  on: (name, fn) => on(name === 'support' ? name : '', fn),
+});
+const api = {
+  version, on, can: freeze(['lock', 'keys-1225', 'web', 'support']),
+  web: freeze({...web, on: (name, fn) => on(name === 'web' ? name : '', fn)}), support,
+  helper: () => helper,
+  notify: (kind, count) => say('notify', kind, count),
+  unsaved: (list) => say('unsaved', isArray(list) ? list : []),
+  keepOffline: (inbox, tasks) => say('keepOffline', inbox || [], tasks || []),
+  signedOut: () => say('signedOut'),
+  restartForUpdate: () => say('restartForUpdate'),
+  lock: () => new P((done) => { locks.push(done); say('lock'); }),
+};
+defineProperty(window, 'desktopClient', {value: freeze(api), enumerable: true, writable: false, configurable: false});
+say('hello');
+return (name, json, bytes) => {
+  const value = parse(json);
+  if (bytes) value.blob = new Blob([bytes]);
+  take(name, value);
+};
+};
+
+// In every frame: one window, so no video in a small window of its own.
+const noVideoWindow = function() {
+delete HTMLVideoElement.prototype.requestPictureInPicture;
+Object.defineProperty(Document.prototype, 'pictureInPictureEnabled', {value: false, enumerable: true});
+};
+
+// In every frame: a click on a link that opens in the running Desk instead goes there as a new window's address would. The app
+// would take the same link when it starts to load, but only after the engine has asked whether to leave what is not saved.
+// taken(address, whether it would take the Desk's place)
+const links = function(taken) {
+'use strict';
+const {apply} = Reflect, open = window.open, top = window === window.top, app = !top && window.parent === window.top;
+addEventListener('click', (e) => {
+  if (e.defaultPrevented || !e.isTrusted || e.button || e.ctrlKey || e.shiftKey || e.altKey || e.metaKey) return;
+  const a = e.composedPath().find((n) => n instanceof HTMLAnchorElement || n instanceof HTMLAreaElement);
+  if (!a || !a.href || a.hasAttribute('download')) return;
+  const base = document.querySelector('base[target]'), target = String(a.target || base && base.target || '_self').toLowerCase();
+  const whole = target === '_top' || (target === '_parent' ? top || app : target === '_self' && top), to = String(a.href);
+  if (!whole && !(app && target === '_self')) return;
+  if (top && to.includes('#') && to.split('#')[0] === location.href.split('#')[0]) return;      // a place in this page
+  if (!taken(to, whole)) return;
+  e.preventDefault();
+  apply(open, window, [to, '_blank']);
+});
+};
+
+// In every frame of the Desk's own origin. There is one window, so the business system's "new window to print from" is a frame
+// nobody sees, and the engine's print shows what is in it. What the app opens elsewhere (a link in the Desk, a file) gives such a
+// page something in the window's place, or it would ask for pop-ups.
+const windows = function() {
+'use strict';
+const open = window.open, {apply} = Reflect, {create, freeze} = Object, PRINT = /^\/printview(?=[?#]|$)/;
+let sheet = null;
+const drop = () => { if (sheet) sheet.remove(); sheet = null; };
+function paper(to) {
+  drop();
+  const frame = sheet = document.createElement('iframe');
+  frame.setAttribute('aria-hidden', 'true');
+  frame.tabIndex = -1;
+  frame.style.cssText = 'position:fixed;left:-20000px;top:0;width:1100px;height:800px;border:0;visibility:hidden';
+  (document.body || document.documentElement).append(frame);
+  const w = frame.contentWindow;
+  let printed = /[?&]trigger_print=1/.test(to);      // that page prints itself
+  if (!to) { const print = w.print; w.print = () => { printed = true; apply(print, w, []); }; }
+  frame.addEventListener('load', () => {
+    let at = '';
+    try { at = w.location.href; } catch (_) { return; }
+    // The page sent its new window on. One that is written into has the address of the page that writes.
+    if (!to && at !== 'about:blank' && at.split('#')[0] !== self.location.href.split('#')[0]) { drop(); window.open(at); return; }
+    if (!w.document.body || !w.document.body.childNodes.length) return;
+    setTimeout(() => { if (sheet === frame && !printed) w.print(); }, 500);      // its pictures and letters
+  });
+  if (to) frame.src = to;
+  return w;
+}
+window.open = {open(url, name, ...more) {
+  const to = url === undefined || url === null ? '' : String(url);
+  const there = name && (/^_(self|parent|top)$/i.test(name) || [...document.querySelectorAll('iframe')].some((f) => f.name === name));
+  if (!there) {
+    if (to === '' || to === 'about:blank') return paper('');
+    try { const u = new URL(to, document.baseURI); if (u.origin === self.origin && PRINT.test(u.pathname)) return paper(u.href); } catch (_) {}
+  }
+  const made = apply(open, window, [to, name, ...more]);
+  return made || freeze({closed: false, close() {}, focus() {}, blur() {}, postMessage() {}, location: create(null), document: null});
+}}.open;
+};
+
+// In every frame of chat_site: calls go over the private network only, so the way to the call server that the node on this PC opens
+// takes the place of the page's own list. The list may come after the connection (LiveKit gives its own later), and our way may
+// change when the node starts again: then what is open gets the new one.
+const calls = function(ask) {
+'use strict';
+const Real = window.RTCPeerConnection;
+if (!Real) return null;
+const {apply, construct, defineProperty, getOwnPropertyDescriptor} = Reflect, {create, freeze} = Object, Ref = WeakRef;
+const proto = Real.prototype, set = proto.setConfiguration, get = proto.getConfiguration;
+const state = getOwnPropertyDescriptor(proto, 'signalingState').get;
+let ours = null, open = [];
+const add = (c) => {
+  if (c === undefined || c === null) c = {};
+  if (typeof c !== 'object' && typeof c !== 'function') return c;      // the engine says what is wrong with it
+  return create(c, {iceServers: {value: ours ? [ours] : [], enumerable: true}});
+};
+defineProperty(proto, 'setConfiguration', {value: function setConfiguration(configuration) { return apply(set, this, [add(configuration)]); },
+  enumerable: true, writable: true, configurable: true});
+const Ours = new Proxy(Real, {construct(target, args, as) {
+  const made = construct(target, [add(args[0]), ...args.slice(1)], as);
+  open = open.filter((r) => r.deref());
+  open.push(new Ref(made));
+  return made;
+}});
+defineProperty(proto, 'constructor', {value: Ours, enumerable: false, writable: true, configurable: true});
+for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection'])
+  if (window[name]) defineProperty(window, name, {value: Ours, enumerable: false, writable: true, configurable: true});
+ask();
+return (port, password) => {
+  ours = port ? freeze({urls: 'turn:127.0.0.1:' + port + '?transport=tcp', username: 'wc', credential: password}) : null;
+  if (!ours) return;
+  for (const r of open) {
+    const c = r.deref();
+    try { if (c && apply(state, c, []) !== 'closed') apply(set, c, [add(apply(get, c, []))]); } catch (_) {}
+  }
+};
+};
+
+put(noVideoWindow);
+put(links, (to, whole) => ipcRenderer.sendSync('wc-taken', to, whole) === true);
+if (self.origin === START.desk) {
+  put(windows);
+  if (process.isMainFrame) {
+    const deliver = put(desktopClient, (name, json) => ipcRenderer.send('wc', name, json), START.version, (name, bytes) => ipcRenderer.send('wc-give', name, bytes));
+    ipcRenderer.on('wc', (e, name, json, bytes) => deliver(name, json, bytes));
+    // How far down the Desk's own bar reaches: the outside websites stand below it.
+    let told = 0, bar = null;
+    const look = new ResizeObserver(() => tell());
+    const tell = () => {
+      const now = document.getElementById('ph-top');
+      if (now !== bar) { if (bar) look.unobserve(bar); bar = now; if (bar) look.observe(bar); }
+      const down = bar ? Math.round(bar.getBoundingClientRect().bottom) : 0;
+      if (down !== told) { told = down; ipcRenderer.send('wc-bar', down); }
+    };
+    addEventListener('DOMContentLoaded', tell);
+    setInterval(tell, 1000);
+  }
+}
+// The origin the page really has: a frame in a sandbox has none, whatever its address says.
+if (START.chat && self.origin === START.chat) {
+  const take = put(calls, () => ipcRenderer.send('wc-calls'));
+  if (take) ipcRenderer.on('wc-calls', (e, port, password) => take(port, password));
+}
