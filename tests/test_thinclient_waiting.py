@@ -131,7 +131,8 @@ class Daemon(unittest.TestCase):
         state_file.write_text(state(PRIVATE), encoding='utf-8')
         calls = []
         code = {'now': 'LAzp nEyH xUd6 DONg'}
-        with mock.patch.object(self.mod.tcwaiting, 'announce', side_effect=lambda *a: calls.append(a) or True):
+        # P394: renew_key goes along as a keyword ('' here: no session key made in this test)
+        with mock.patch.object(self.mod.tcwaiting, 'announce', side_effect=lambda *a, **kw: calls.append(a) or True):
             stop = self.mod.announcer(lambda: code['now'], 'tc-a1b2c3', every=3600)
             deadline = time.time() + 5
             while not calls and time.time() < deadline:
@@ -148,7 +149,7 @@ class Daemon(unittest.TestCase):
     def test_a_failed_message_never_stops_the_wait(self):
         tries = []
 
-        def broken(*args):
+        def broken(*args, **kw):   # P394: renew_key goes along as a keyword
             tries.append(args)
             raise RuntimeError('no network')
         code = {'now': 'ABCD EFGH IJKL'}

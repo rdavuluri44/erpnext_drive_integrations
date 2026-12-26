@@ -86,7 +86,12 @@ class Checks(unittest.TestCase):
                               'update_keyring_b64': main, 'update_spare_keyring_b64': spare,
                               'settings': {'url': 'https://settings.example.com/settings.json',
                                            'keyring_b64': main, 'spare_keyring_b64': spare}})
-        env = dict(line.split('=', 1) for line in tc.build_env(s, '20261211-test').splitlines())
+        # build.env as build.sh reads it (a quoted value may span lines: TC_SOURCES, TC_OWN_DEBS)
+        import tcbase
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'build.env'
+            path.write_text(tc.build_env(s, '20261211-test'), encoding='utf-8')
+            env = tcbase.read_env(path)
         self.assertEqual(base64.b64decode(env['TC_UPDATE_KEYRING_B64']), b'key in usespare key')
         self.assertEqual(base64.b64decode(env['TC_SETTINGS_KEYRING_B64']), b'key in usespare key')
         self.assertEqual(tc.keyring_with_spare(main, ''), main, 'no spare: the keyring is unchanged')

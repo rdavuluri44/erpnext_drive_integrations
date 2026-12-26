@@ -24,7 +24,7 @@ discussion that led to a decision is not repeated here.
 - **Decided (owner):** "all good now. / pl record everything at the necessary places / and start building.. full mast all soldiers". One entry per
   decision follows; "design" marks what the owner did not say.
 - **State:** built on branches, **nothing released and nothing run on our servers.** Tried with unit tests, stand-ins and GitHub's computers. Not joined yet: links in mail (P397). Not built: ~~the administrator's page for updates~~ (built 26 December 2026); the phone app's screens; the thin clients' image.
-- **Where:** the guides and procedures named in each entry; [the Windows client](guides/desktop-client.md), [thin clients](guides/thin-clients.md) section 30.
+- **Where:** the guides and procedures named in each entry; [the Windows client](guides/desktop-client.md), [thin clients](guides/thin-clients.md) sections 30 to 33.
 
 ### One owner; only the owner names administrators; an emergency pause between them (owner, 25 December 2026, P398)
 
@@ -128,7 +128,7 @@ A review of our own code by an AI agent, not an outside audit. Nothing was relea
 - **Settled while building (design):** the switch `thinclient_ticket_proof`, off, watch, on; **off by default**. On when every remaining `none` is a known PC and an administrator is there, not "when none is left",
   because during watch such a PC never asks for a new code. Every desk has a key of its own. The PC's older name is signed too, and only the key's holder can end its approval by a failed proof (security review).
 - **Not tried** on a thin client; its part comes with the next image. The text for a refused person is to be agreed first.
-- **Where:** [thin clients](guides/thin-clients.md) section 30; [the TPM procedure](sop/thin-client-tpm.md), section E.
+- **Where:** [thin clients](guides/thin-clients.md) sections 31 and 33; [the TPM procedure](sop/thin-client-tpm.md), section E.
 
 ### Signing out on the phone ends the person's computers (owner, 25 December 2026, P198)
 
@@ -447,6 +447,53 @@ affected. The points are design, not the owner's words.
   `docs/sop/thin-client-approval.md` (A2), `docs/sop/private-network-devices.md`, `docs/sop/leaver-offboarding.md`;
   register WINCLIENT-1 to WINCLIENT-4; code `integrations/desktop-client/` (`CONTRACT.md` first). AI-assisted by Claude
   Code.
+
+### Who may view a thin client's screen: the owner's list in the ERP, asked by the thin client; a tag no longer counts (P198, owner, 25 December 2026)
+
+- **Decided (owner, 25 December 2026, the agreed list of the Windows client and the thin client, section 6: the
+  setting "Who may view screens for support"; the shared contract `integrations/desktop-client/CONTRACT.md` section
+  15):** the owner's list holds for thin clients too. Before the person at the thin client is asked, the support gate
+  refuses a caller whose node has any tag (`tag:admin` included) or no sign-in name, and asks the ERP
+  (`support_viewers.may_view`), signed with this start's session key (P394) under the first line `tc-support-v1`;
+  only a yes lets the person be asked. While the prompt is open and the view runs it asks every 20 seconds; a no or
+  `not_known` ends the view at once, a last yes 50 seconds old ends it too. The person still allows or declines.
+- **Replaces** for thin clients with this update: "a signed-in administrator looks" (P348, 21 December 2026, the entry
+  "the support screen is viewed with UltraVNC's viewer"): a person on the owner's list looks, and a computer joined
+  with a tag can no longer view by its tag alone. The private network's rules still decide who reaches the port.
+- **Why:** one list, kept by the owner, decides who may see a person's screen, on the Windows client and the thin
+  client alike; a tag names a computer, not a person.
+- **Before such an image goes out:** the list is empty by default, so nobody can view a thin client until the owner
+  fills it; a thin client whose key the ERP did not keep cannot be viewed until its next proof or approval.
+- **Our reading, beside the contract:** the gate also asks while the prompt is open (the contract says while the view
+  runs), so a slow "Allow" does not start a view whose last yes is already 50 seconds old.
+- **Not checked:** a real thin client asking the real ERP over the private network (only unit tests with the contract's
+  test values).
+- **Where:** guide `docs/guides/thin-clients.md` (section 32, and the support bullets at the top), SOP
+  `docs/sop/thin-client-image.md` ("Support with the person's consent"), `integrations/thinclient/README.md`
+  ("Who may view: the owner's list in the ERP"), `rootfs/usr/local/lib/thinclient/tcsupport.py`,
+  `rootfs/usr/local/sbin/thinclient-vnc-gate`. AI-assisted by Claude Code.
+
+### The thin client's keys of 25 December 2026: Ctrl+\` between the apps, Ctrl+Tab between the tabs (P198, owner, 25 December 2026)
+
+- **Decided (owner, 25 December 2026, the agreed list of the Windows client and the thin client, section 1; "4= go"):**
+  Ctrl+\` (the key above Tab, by its place) switches the apps in rotation; Ctrl+Tab / Ctrl+Shift+Tab switch the tabs
+  of the app in front; Ctrl+PageUp / Ctrl+PageDown are left to the pages (the editor's sheets); Alt+PageUp /
+  Alt+PageDown have no job from us; Alt+F4 and Ctrl+N do nothing ("we dont need this anywhere"); Alt+Tab and Win+L do
+  nothing on the thin client ("not set by us"); F5 and Ctrl+R keep working in the Web window.
+- **Replaces:** Ctrl+Tab between the apps (24 December 2026, the entry below; Alt+Tab of 20 December 2026 before it);
+  Ctrl+PageUp / Ctrl+PageDown between the Web window's tabs (owner, 20 December 2026: "keep Ctrl+Pg.up/down on image
+  to change between tabs of one app"); Win+L locks (owner, 21 December 2026: "setup win+L for locking"); "Alt+F4
+  closes a blocked page's window" (P194, 11 December 2026). The lock stays: **Lock** in the person's menu and the idle
+  lock. A blocked window closes by itself (another part of the same update).
+- **Why:** one set of keys on the Windows client and the thin client; Ctrl+Tab is what people know from browsers for
+  tabs, and the editor gets its sheet keys back.
+- **How (image side):** the Web extension's `keys.js` reads Ctrl+\` by `KeyboardEvent.code` "Backquote" (any keyboard
+  layout) and asks for the Desk (`to-desk`, as before), and Ctrl+Tab / Ctrl+Shift+Tab step the tab strip (`step`).
+  sway's default mode binds only Alt+F4 and Ctrl+N, to `nop`, so they never reach Chromium (whose Alt+F4 a page cannot
+  cancel); Win+L's binding is gone; the lock's own mode is unchanged.
+- **Not checked:** a real keyboard on a real thin client.
+- **Where:** guide `docs/guides/thin-clients.md` (section 18.12.6; sections 18.12.3 and 25 marked), SOP
+  `docs/sop/thin-client-image.md`, `integrations/thinclient/README.md` ("Keys"). AI-assisted by Claude Code.
 
 ### A production render refuses an ERP without a private route to the mail server (P261, owner, 15 and 19 December 2026)
 
@@ -17246,3 +17293,89 @@ check themselves in keep their existing workflows.
   (`Voice.say`), `FaceCheck.kt`, `core` `Attendance.kt` (`CueJudge.lean`), `tools/make_check_in_sounds.py`; guide
   `docs/guides/phone-app.md`; tests `CheckInScanTest`, `CheckInVoiceTest`, `CalmCheckTest`, `VoiceStartTest`,
   `AttendanceTest`, `tests/test_mobile_native.py`. AI-assisted by Claude Code.
+
+### Thin clients: our own build of tpm2-tss 4.1.7 replaces Debian 13's 4.1.3-1.2 (24 December 2026)
+
+- **Decided:** the owner, 24 December 2026, choosing "b": build the fixed tpm2-tss ourselves, rebuild the image and
+  test again, instead of accepting the open advisories in writing. Why: Debian 13's tpm2-tss 4.1.3-1.2 has 12 upstream
+  advisories (three high: CVE-2026-73987, CVE-2026-73985, CVE-2026-73982), fixed upstream in 4.1.4 and later; Debian
+  has no fixed trixie build, and under our security rule a known high flaw in what we ship blocks the release.
+- **What:** tpm2-tss 4.1.7 (the newest 4.1.x, 30 November 2026) built with Debian's own 4.1.3-1.2 packaging, unchanged
+  but one changelog entry, as `4.1.7-0unformat1~deb13`: the same binary package names and sonames, so tpm2-tools 5.7-1
+  and systemd (the vault seal) use it as they are. Built in the thin client's pinned trixie container from the image's
+  Debian snapshot, from upstream's signed tag (tag, commit and maintainer key pinned; the signed release tarball
+  checked against it), with the package's unit tests and an ABI check against Debian's binaries. The .debs and the
+  source package are kept in the repository (`integrations/thinclient/packages/tpm2-tss/`, as for the MiniFASNet
+  files built by us); the publisher's files are in `deployment/thinclient-tpm2-tss/build-files.json` for our copies
+  (`tools/upstream_copies.py`). The image build installs them in the base over Debian's packages, each checked
+  against the SHA-256 pinned in `thinclient.py` (`OWN_DEBS`, part of the base's key), and stops when any installed
+  package of the source has another version.
+- **Alternative on record:** accept the three high flaws in writing until Debian ships a fix (in our use two are
+  FAPI-only and one needs write access to a TPM context file); not chosen. Retire our build when Debian 13 ships
+  4.1.4 or later (register THINCLIENT-24).
+- **Tracked daily** (the rule: a project we adopt is tracked in the same change): the upstream watch follows
+  `tpm2-tss` (`deployment/upstream-watch.json`) at the version the build-files list pins (`pins`): upstream's
+  releases, advisories and licence; and Debian 13's own tpm2-tss (`debian`, asked of Debian's madison in trixie,
+  -security, -updates and -proposed-updates), reporting any version other than 4.1.3-1.2, because Debian often
+  backports fixes without moving to 4.1.4; the finding says when our build can go.
+- **Where:** guide `docs/guides/thin-clients.md`, section 16 (stage 1 and the base's key); register
+  `docs/upstream-customizations.md` THINCLIENT-24; code `integrations/thinclient/packages/tpm2-tss/build-debs.sh`,
+  `thinclient.py` (`OWN_DEBS`, `build_env`), `tcbase.py` (`BASE_ENV_KEYS`, `key_document`), `build.sh`,
+  `customize-base.sh`, `tools/upstream_watch.py` (`pins`, `debian`); tests `tests/test_thinclient_base.py`,
+  `tests/test_thinclient.py`, `tests/test_upstream_watch.py`. AI-assisted by Claude Code.
+
+### Thin clients: calls in Chat over the private network only; screen sharing from our own sites (P140, 25 December 2026)
+
+- **Decided:** the owner, 25 December 2026: calls only over the private network, the call server's internet relay
+  switched off (replaces "tailnet and relayed internet" of 1 December 2026 in "Calls in chat" above), with screen
+  sharing in the Desk window. This entry is the thin client's part.
+- **What:** the private network's policy lets thin clients reach the call server's UDP port 7882 on the ERP's node, UDP
+  and that port only (the same line as the Windows client's). The Desk window's Chromium refuses screen sharing to every
+  page but the Desk's host and `media.hosts` (`ScreenCaptureAllowed` false, `ScreenCaptureAllowedByOrigins`, the same
+  list as the camera and the microphone); the Web window keeps `ScreenCaptureAllowed` false.
+- **Held:** sharing the screen or a window on sway needs PipeWire, WirePlumber, `xdg-desktop-portal` and
+  `xdg-desktop-portal-wlr` in the image (55 new Debian packages, about 47 MB installed, about 11 MB compressed). Their
+  Debian 13 versions at the image's snapshot have open advisories rated high or critical by CVSS with no fixed trixie
+  build (PipeWire CVE-2026-5674; xdg-desktop-portal CVE-2026-55888 and CVE-2026-55889; GStreamer's base and good
+  plugins, libsoup 3 and glib-networking, which xdg-desktop-portal pulls in; Debian tracker and OSV, 25 December 2026).
+  Under our security rule they are not added until the owner decides (accept in writing, build our own, or wait).
+- **Where:** guide [thin clients](guides/thin-clients.md), section 23b; `integrations/headscale/policy.hujson`;
+  `tcsettings.chromium_policy`; tests `tests/test_headscale_module.py`, `tests/test_thinclient_sound.py`. AI-assisted
+  by Claude Code.
+
+### Thin clients: updates approved on an administrator's phone, the checker built and switched off (25 December 2026)
+
+- **Decided** (owner, 25 December 2026: "7= go, for TC too"): thin-client updates are approved on an administrator's
+  phone with the fingerprint, as the Windows client's are; no signing key of ours outside a phone. The thin client
+  reads the shared update list v2 (`integrations/desktop-client/CONTRACT.md` section 11) with product `thinclient`, its
+  own lists of phones and its package `latest.json`.
+- **Built:** the thin client's reader (`tcphoneupdate.py`) and a switch in `thinclient-stick update`, off unless the
+  image carries `/etc/thinclient/update-approval.json`; when on (`key-and-phone`) it is a second check after today's
+  gpgv, never instead of it. It reads all 78 of the contract's examples as the Windows client's Go reader does.
+- **Not decided:** turning it on, the move off today's key, the check at every start without the key, and the build
+  VM's images; the proposal and the attack by a taken-over ERP server are in the guide.
+- **Where:** guide `docs/guides/thin-clients.md`, section 30; code
+  `integrations/thinclient/rootfs/usr/local/lib/thinclient/tcphoneupdate.py`, `thinclient-stick` (`update`); tests
+  `tests/test_thinclient_phone_update.py`. AI-assisted by Claude Code.
+
+### Thin clients prove themselves for a session's ticket (P394, 25 December 2026)
+
+- **Decided:** the owner, 25 December 2026: "the ERP gives a thin client session only to a TC that proves itself; with
+  a security chip (TPM) by the chip's proof, without a chip the approved private-network key counts"; then "build".
+  The exchange is the shared contract `integrations/desktop-client/CONTRACT.md` section 14, agreed with the ERP's
+  side; the thin client builds its part to it.
+- **What:** an Ed25519 session key per start, vouched for by the TPM's start proof (`session_key`) or by an
+  administrator's approval of the waiting entry that carried it (`renew_key`); each session's one-time challenge
+  signed by the thin client's helper; the session's device is the node's name (the old card-made name goes along as
+  `was`); a desk never joins under a name of its own; with the ERP's switch on, a key that does not count leads to a
+  new code once per start, only while nobody is signed in. Why: a signed-in person in an ordinary browser could get a
+  thin client's work ticket.
+- **Alternatives considered:** a TPM quote for every session (slower sign-in; replaced by a key the TPM vouches for
+  once per start); a direct call from the thin client to the ERP's private address (a new address and setting; not
+  needed); a Python Ed25519 library in the image (a new package; the image's openssl does it).
+- **Where:** guide `docs/guides/thin-clients.md`, section 31 (and section 26 item 6, replaced); code
+  `integrations/thinclient/rootfs/usr/local/lib/thinclient/tcproof.py`, `tctpm.py`, `tcwaiting.py`, `tcsession.py`,
+  `tcdesks.py`, `thinclient-tailnet`, `thinclient-profile-ctl`, `thinclient-web-helper`, units
+  `thinclient-tpm-reprove.timer`, `thinclient-tailnet-new-code.service`; tests
+  `tests/test_thinclient_session_proof.py`, `tests/test_thinclient_desk_screens.py`. No manual step for people; the
+  switch is the owner's. AI-assisted by Claude Code.

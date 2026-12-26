@@ -29,6 +29,8 @@ ENV = {
     'TC_LANGUAGE': 'en-GB',
     'TC_TAILSCALE_URL': 'https://example.invalid/tailscale_1.0_amd64.tgz',
     'TC_TAILSCALE_SHA256': 'a' * 64,
+    'TC_OWN_DEBS': 'c' * 64 + '  packages/x/libx_1.0-0ours1_amd64.deb\n' + 'd' * 64 + '  packages/x/liby_1.0-0ours1_amd64.deb',
+    'TC_OWN_DEBS_VERSIONS': 'x=1.0-0ours1',
     'TC_TIMEZONE': 'Asia/Kolkata',
     'TC_UPDATE_KEYRING_B64': 'cHVibGlj',
 }
@@ -67,7 +69,9 @@ class KeyTest(unittest.TestCase):
                             ('TC_SOURCES', ENV['TC_SOURCES'].replace('20261216', '20261217')),
                             ('TC_DROP_MODULE_DIRS', 'kernel/sound'), ('TC_DROP_WIFI_FIRMWARE', 'no'),
                             ('TC_LANGUAGE', 'hi'), ('TC_TAILSCALE_URL', 'https://example.invalid/x.tgz'),
-                            ('TC_TAILSCALE_SHA256', 'b' * 64)]:
+                            ('TC_TAILSCALE_SHA256', 'b' * 64),
+                            ('TC_OWN_DEBS', ENV['TC_OWN_DEBS'].replace('c' * 64, 'e' * 64)),
+                            ('TC_OWN_DEBS_VERSIONS', 'x=1.0-0ours2')]:
             env = dict(ENV, **{name: value})
             self.assertNotEqual(self.key(env), base, name)
         self.assertNotEqual(self.key(builder='img@sha256:2'), base)

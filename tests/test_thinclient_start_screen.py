@@ -150,7 +150,15 @@ class OneBrowser(unittest.TestCase):
         self.assertIn('"seconds": 6', config)
         # P219: the way back to the Desk carries the thin-client marker, as the kiosk's start address does
         self.assertEqual(json.loads(files['usr/share/thinclient/consent-extension/desk.json'][0]),
-                         {'desk': 'https://desk.example.com/?thinclient=1'})
+                         {'desk': 'https://desk.example.com/?thinclient=1',
+                          'own_hosts': ['desk.example.com', 'example.com']})
+        # P198 (CONTRACT section 10): our own sites: the Desk's host, allowed_hosts (without "*."), media.hosts
+        s = tcsettings.check({'desk_url': 'https://erp.example.com/', 'allowed_hosts': ['*.example.com', 'files.example.org'],
+                              'media': {'hosts': ['meet.example.com']}})
+        self.assertEqual(json.loads(tcsettings.files(s)['usr/share/thinclient/consent-extension/desk.json'][0])['own_hosts'],
+                         ['erp.example.com', 'example.com', 'files.example.org', 'meet.example.com'])
+        self.assertEqual(json.loads(tcsettings.files(tcsettings.check({}))['usr/share/thinclient/consent-extension/desk.json'][0]),
+                         {'desk': '', 'own_hosts': []})
         self.assertIn('file:///usr/share/thinclient/pages', tcsettings.chromium_policy(s)['URLAllowlist'])
 
 
@@ -226,7 +234,8 @@ class Image(unittest.TestCase):
         self.assertIn('webNavigation', manifest['permissions'])
         script = (EXTENSION / 'background.js').read_text(encoding='utf-8')
         self.assertIn('net::ERR_BLOCKED_BY_ADMINISTRATOR', script)
-        self.assertIn("chrome.tabs.update(e.tabId, {url: desk})", script)
+        # in the Desk's own window (P198: a window the Desk opened closes instead; tests/test_thinclient_windows.py)
+        self.assertIn("chrome.tabs.update(e.tabId, {url: desk}, () => void chrome.runtime.lastError)", script)
 
     def test_the_settings_server_serves_the_logo_and_nothing_else_new(self):
         conf = (ROOT / 'integrations/headscale/settings-nginx.conf').read_text(encoding='utf-8')

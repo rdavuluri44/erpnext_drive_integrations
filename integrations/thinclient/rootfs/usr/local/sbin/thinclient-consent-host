@@ -26,7 +26,24 @@ known). The page shows them in its user menu; the sway bar's "D1" label is gone.
 "level"}. The extension asks for the Desk's page only.
 
 The session lock (22 December 2026): "tc-name" carries the full name the Desk shows and its user (the extension sends it
-for the Desk's origin only) to thinclient-lock (/run/thinclient/lock.sock), for "Locked. <first name> is signed in."."""
+for the Desk's origin only) to thinclient-lock (/run/thinclient/lock.sock), for "Locked. <first name> is signed in.".
+
+P198, the person's menu (agreed with the Desk's team, 25 December 2026). The extension passes these for the Desk's own
+page only (its origin, as for the token); a page of any other origin never reaches this helper with them:
+- {"type": "lock"} -> {"type": "lock", "ok": true}, or {"type": "lock", "ok": false, "error": "not-signed-in"}: what
+  Win+L did (thinclient-lock "now"). "failed" when the lock service does not answer or cannot tell whether anyone is
+  signed in.
+- {"type": "switch-off"} -> {"type": "switch-off", "ok": true}: the Desk then runs its own sign-out (as its Sign out
+  item does: the Web window saved and wiped, the sign-in service's session ended), and thinclient-profile-ctl powers
+  the PC off cleanly once nobody is signed in (in a desk VM the host powers the PC off, only while no other desk has
+  someone signed in). Refused with {"ok": false, "error": "other-desk-signed-in"}, "busy" (an update or an install is
+  being written), and three the agreed list did not name: "not-signed-in" (nobody is signed in here), "kept-on" (this
+  PC offers the build VM, which keeps it on for the admin) and "failed" (anything else: a service or the host did not
+  answer, another desk's state is not known yet, or no answer within 15 s: the Desk gives up at 20 s, so a later yes
+  arms nothing).
+- "tc-info" also gives "can": ["lock", "switch-off", "keys-1225"], what this image's PC side can do (keys-1225: the
+  new keys of 25 December 2026 are in this image). An older image sends no "can".
+The texts are the Desk's; the PC shows none."""
 import json
 import os
 import socket
@@ -45,13 +62,29 @@ SOCK = os.environ.get('THINCLIENT_CONSENT_SOCK', '/run/thinclient/consent.sock')
 # extension asks for it for the Desk's page only.
 WEB_TOKEN = os.environ.get('THINCLIENT_WEB_TOKEN', '/run/thinclient/web-token')
 PROFILE_SOCK = os.environ.get('THINCLIENT_PROFILE_SOCK', '/run/thinclient/profile-ctl.sock')
-LINK_EVENTS = {'desk-link-moved-into-the-desk': 'an address of the Desk opened in a new window was loaded in the Desk'}
+LINK_EVENTS = {
+    'desk-link-moved-into-the-desk': 'an address of the Desk opened in a new window was loaded in the Desk',
+    # P198 (owner, 25 December 2026): opened in the running Desk without a reload; a refused window closed
+    'desk-link-opened-in-the-desk': 'an address of the Desk opened in a new window was opened in the running Desk, '
+                                    'without a reload',
+    # P198, CONTRACT section 10: a link to another of our sites shown in the Desk, or shown by no app (closed)
+    'site-link-opened-in-the-desk': 'a link to another of our sites opened in a new window was opened in the running '
+                                    'Desk',
+    'site-link-not-shown-closed': 'a link to another of our sites opened in a new window is shown by no app of this '
+                                  'person; the window was closed',
+    'blocked-window-closed': 'a window the Desk opened went to a page the thin client may not open and was closed',
+    'blocked-window-closed-desk-told': 'a window the Desk opened went to a page the thin client may not open and was '
+                                       'closed; the Desk said so',
+}
 HOST = __import__('re').compile(r'^[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?$')
 DESK_BT_SOCK = os.environ.get('THINCLIENT_DESK_BT_SOCK', '/run/thinclient/desk-bt.sock')   # P281, desk VMs only
 BT_STATES = ('ready', 'wait', 'busy', 'unavailable', 'done')
 SOUND_SOCK = os.environ.get('THINCLIENT_SOUND_SOCK', '/run/thinclient/sound.sock')   # 22 December 2026
 LOCK_SOCK = os.environ.get('THINCLIENT_LOCK_SOCK', '/run/thinclient/lock.sock')   # the session lock (thinclient-lock)
 UPDATE_VERBS = {'update-status': 'update', 'update-later': 'update-later', 'update-restart': 'update-restart'}
+CAN = ('lock', 'switch-off', 'keys-1225')     # P198: what this image's PC side can do, for the Desk's menu
+SWITCH_OFF_ERRORS = ('not-signed-in', 'other-desk-signed-in', 'busy', 'kept-on', 'failed')   # = tcpower's
+SWITCH_OFF_ANSWER_SECONDS = 15    # = tcpower's: a later yes is no yes (the Desk gives up at 20 s)
 
 
 def update_answer(msg, call=None):
@@ -87,7 +120,7 @@ def tc_info(line=None, medium=None):
         short = tcshort.running(line, medium or os.environ.get('THINCLIENT_MEDIUM', '/run/live/medium'))
     except (OSError, ValueError):
         short = ''
-    return {'type': 'tc-info', 'tc_desk': desk, 'tc_version': short}
+    return {'type': 'tc-info', 'tc_desk': desk, 'tc_version': short, 'can': list(CAN)}
 
 
 def volume_answer(msg, sock_path=None):
@@ -153,6 +186,43 @@ def lock_name(msg, call=None):
     except tcweb.CtlError:
         return False
     return True
+
+
+def lock_answer(call=None):
+    """P198: Lock in the person's menu, as Win+L (thinclient-lock "now")."""
+    call = call or (lambda verb, args: tcweb.Client(LOCK_SOCK).call(verb, args)[0])
+    try:
+        answer = call('now', {})
+    except (tcweb.CtlError, OSError, ValueError):
+        answer = None
+    if not isinstance(answer, dict) or (answer.get('locked') is not True and answer.get('known') is False):
+        return {'type': 'lock', 'ok': False, 'error': 'failed'}
+    if answer.get('locked') is True:
+        return {'type': 'lock', 'ok': True}
+    return {'type': 'lock', 'ok': False, 'error': 'not-signed-in'}
+
+
+def switch_off_answer(call=None, clock=time.monotonic):
+    """P198: Switch off in the person's menu, asked of thinclient-profile-ctl. A yes that took SWITCH_OFF_ANSWER_SECONDS
+    or longer is dropped there again ("switch-off-cancel") and answered "failed": the Desk stops waiting at 20 s and
+    tells the person it did not work, so the PC must not switch off at their next sign-out."""
+    call = call or (lambda verb, args: tcweb.Client(PROFILE_SOCK).call(verb, args)[0])
+    started = clock()
+    try:
+        answer = call('switch-off', {})
+    except tcweb.CtlError as exc:
+        return {'type': 'switch-off', 'ok': False, 'error': exc.code if exc.code in SWITCH_OFF_ERRORS else 'failed'}
+    except (OSError, ValueError):
+        answer = None
+    if not isinstance(answer, dict) or answer.get('switch_off') != 'after-sign-out':
+        return {'type': 'switch-off', 'ok': False, 'error': 'failed'}
+    if clock() - started >= SWITCH_OFF_ANSWER_SECONDS:
+        try:
+            call('switch-off-cancel', {})
+        except (tcweb.CtlError, OSError, ValueError):
+            pass        # nothing more to do here: profile-ctl's own limit and its 5-minute lapse remain
+        return {'type': 'switch-off', 'ok': False, 'error': 'failed'}
+    return {'type': 'switch-off', 'ok': True}
 
 
 def link_line(msg):
@@ -248,6 +318,10 @@ def main():
             write_native(out, tc_info(), lock)
         elif isinstance(msg, dict) and msg.get('type') == 'volume':    # the Desk bar's speaker (22 December 2026)
             write_native(out, volume_answer(msg), lock)
+        elif isinstance(msg, dict) and msg.get('type') == 'lock':      # P198: Lock in the person's menu
+            write_native(out, lock_answer(), lock)
+        elif isinstance(msg, dict) and msg.get('type') == 'switch-off':   # P198: Switch off in the person's menu
+            write_native(out, switch_off_answer(), lock)
         elif isinstance(msg, dict) and msg.get('type') in ('answer', 'end') and joined.get('gate'):
             joined['gate'].sendall((json.dumps({k: msg[k] for k in ('type', 'id', 'answer') if k in msg}) + '\n').encode())
 

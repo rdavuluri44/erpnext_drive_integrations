@@ -334,9 +334,14 @@ class Discovery(unittest.TestCase):
             # a member's own device that calls itself a thin client: no tag, so not one of ours
             'k4': {'HostName': 'thinclient-1a2b3c', 'Online': True, 'TailscaleIPs': ['100.64.0.10']},
             'k5': {'HostName': 'thinclient-4d4d4d', 'Online': True, 'Tags': ['tag:phone'],
-                   'TailscaleIPs': ['100.64.0.11']}}}
+                   'TailscaleIPs': ['100.64.0.11']},
+            # P198: a Windows client an administrator approved is found; one that only calls itself so is not
+            'k6': {'HostName': 'wc-0a1b2c3d', 'Online': True, 'Tags': ['tag:desktopclient'],
+                   'TailscaleIPs': ['100.64.0.12', 'fd7a:115c:a1e0::12']},
+            'k7': {'HostName': 'wc-ffffffff', 'Online': True, 'TailscaleIPs': ['100.64.0.13']}}}
         addresses, thin = ls.tailnet_peers(status)
-        self.assertEqual(thin, [{'name': 'pc-at-desk', 'address': '100.64.0.5'}])
+        self.assertEqual(thin, [{'name': 'pc-at-desk', 'address': '100.64.0.5', 'thin_client': True},
+                                {'name': 'wc-0a1b2c3d', 'address': '100.64.0.12', 'thin_client': False}])
         self.assertIn('100.64.0.9', addresses)
         core = self.core()
         core.tailnet, core.thin_clients = addresses, {p['address'] for p in thin}
@@ -344,6 +349,27 @@ class Discovery(unittest.TestCase):
         core.note_peer(ls.clean_info(fake), '100.64.0.10', 'private-network')
         row = core.peer_list()[0]
         self.assertEqual((row['verified'], row['full_name']), (False, ''), 'a name it gives itself proves nothing')
+        # a Windows client is listed, never verified, whatever name it claims: any program of its user can speak for it
+        for address in ('100.64.0.12', '100.64.0.13'):
+            core = self.core()
+            core.tailnet, core.thin_clients = addresses, {p['address'] for p in thin if p['thin_client']}
+            core.full_name = 'Ravi Kumar'
+            core.note_peer(ls.clean_info({'alias': 'LS_asha', 'fingerprint': 'a' * 64, 'fullName': 'Asha Rao'}), address,
+                           'private-network')
+            row = core.peer_list()[0]
+            self.assertEqual((row['alias'], row['verified'], row['full_name']), ('LS_asha', False, ''), address)
+            offer = {'address': address, 'info': {'fingerprint': 'a' * 64, 'full_name': 'Asha Rao'}}
+            self.assertEqual(core._offer_mark(offer), {'verified': False, 'full_name': ''})
+            facts = core._peer_facts(address, 'a' * 64, 'LS_asha')
+            self.assertEqual((facts['peer_verified'], facts['peer_full_name']), (False, ''), 'the transfer record')
+            self.assertNotIn('fullName', core.info_for(address), 'nor is our own full name told to it')
+        self.assertEqual(ls.tailnet_peers({'Peer': {'k': {'HostName': 'x', 'Online': True, 'TailscaleIPs': ['100.64.0.14'],
+                         'Tags': ['tag:thinclient', 'tag:desktopclient']}}})[1][0]['thin_client'], False)
+
+    def test_the_service_verifies_thin_clients_only(self):
+        daemon = (RFS / 'usr/local/sbin/thinclient-localsend').read_text(encoding='utf-8')
+        self.assertEqual(daemon.count("{p['address'] for p in thin if p['thin_client']}"), 2)
+        self.assertNotIn("{p['address'] for p in thin}", daemon)
 
     def test_a_multicast_source_is_never_the_private_network(self):
         core = self.core()

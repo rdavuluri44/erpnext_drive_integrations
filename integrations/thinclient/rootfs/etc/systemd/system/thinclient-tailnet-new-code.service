@@ -1,0 +1,9 @@
+# P394: a new join request with today's approval page, once per start, while the ERP asks every session for a proof
+# and this start's session key does not count (thinclient-profile-ctl starts it only while nobody is signed in).
+[Unit]
+Description=Thin client asks for a new approval code
+After=thinclient-tailnet.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/thinclient-tailnet new-code

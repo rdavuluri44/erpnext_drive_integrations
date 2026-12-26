@@ -90,6 +90,12 @@ sends to them.
   thin client's LocalSend port, 53317, and nothing else of it (owner, 20 December 2026). Only that path gives the
   green tick: a colleague is verified only when reached over the private network, so without the rule every row would
   show the yellow question mark. Phones, servers and other devices on the private network have no rule for it.
+- **Windows clients (P198; from the thin client's next update).** A thin client finds and lists the organization's
+  Windows clients (the tag `tag:desktopclient`, which only an administrator's approval gives), and files go both ways. They
+  are **never verified**: they show as "LS_name" with the yellow question mark, without a full name, in the send list, in
+  the question before a file is accepted and in the transfer record. The tag proves which PC it is, not who uses it: on a
+  PC any program of its user can speak for the app and claim any name. For the same reason a thin client does not tell a
+  Windows client the full name of the person signed in.
 - **Sign-out** wipes everything held and cancels what is being sent.
 - **Desks on one PC** (P281; owner, 21 December 2026: "i dont see v15 on my windows localsend. why?"). On a PC that runs
   several desks, each desk is found in LocalSend apps on the office network like a thin client of its own: the PC
@@ -231,7 +237,7 @@ Errors are `{"error": code, "message": text}` with an HTTP status; the Desk show
   address: the same alias (even the same device) seen over the private network and on the office network is two
   rows. `"verified": true` only when the device was reached over the private network and its address is one of our
   thin clients in the private network's peer list (`tailscale status`, peers with the tag `tag:thinclient`, which only
-  an administrator's approval gives); every office-network (multicast) row is `false`, whatever its source address. The Desk shows a green tick (hover "verified") or a yellow question mark
+  an administrator's approval gives; a Windows client, `tag:desktopclient`, is listed but always `false`, P198); every office-network (multicast) row is `false`, whatever its source address. The Desk shows a green tick (hover "verified") or a yellow question mark
   (hover "unverified"); no extra confirmation step (owner, 20 December 2026). `"full_name"`: only on verified rows
   (else `""`): our thin clients add `fullName` to their `/info` and `/register` answers only for verified
   callers (one of our thin clients, by the same rule), and to the `info` of their `prepare-upload` only when the receiver is one of

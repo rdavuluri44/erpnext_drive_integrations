@@ -168,8 +168,9 @@ DEFAULTS = {
     },
     # The session lock (owner, 21 December 2026: "we didn't build a session lock. we need it and unlocking by the passkey
     # again"; "setup win+L for locking / also, make 15min as autolock interval / this is not changing our already setup
-    # screen off time and switch off timers"). Win+L locks at once; the screen locks by itself after idle_minutes without
-    # input while someone is signed in, and only that person's passkey unlocks it (thinclient-lock, tclock.py). Read by
+    # screen off time and switch off timers"). "Lock" in the person's menu locks at once (Win+L until 25 December 2026);
+    # the screen locks by itself after idle_minutes without input while someone is signed in, and only that person's
+    # passkey unlocks it (thinclient-lock, tclock.py). Read by
     # thinclient-lock at every round: nothing restarts. Left out of the signed file at its defaults, so images built
     # before it still take the file.
     'lock': {
@@ -709,6 +710,14 @@ def our_domains(s):
     return [h for h in [desk] + hosts if h]
 
 
+def own_hosts(s):
+    """P198 (CONTRACT section 10, 25 December 2026): the hosts of our own sites, for the kiosk extension (desk.json): the
+    Desk's host and allowed_hosts (without "*."; each covers its subdomains, as in the Desk window's URLAllowlist), then
+    media.hosts (each exactly; they are under those already). A link to one of them opens in the running Desk."""
+    media = [h.lower() for h in (s.get('media') or {}).get('hosts') or [] if isinstance(h, str)]
+    return list(dict.fromkeys(our_domains(s) + media))
+
+
 def media_errors(s):
     """The hosts that use the camera and the microphone without a question: host names or addresses, each exactly, and
     each one of ours (the Desk's host or under one of allowed_hosts)."""
@@ -1061,6 +1070,14 @@ def chromium_policy(s, wifi=False, consent=True):
         # 2026).
         'VideoCaptureAllowedUrls': media_urls(s),
         'AudioCaptureAllowedUrls': media_urls(s),
+        # P140 (owner, 25 December 2026: calls over the private network only, with screen sharing in the Desk window):
+        # sharing the screen, a window or a tab (getDisplayMedia) only from our own sites, the same list as the camera
+        # and the microphone (the Desk's host and media.hosts, each exactly). Every other page is refused without a
+        # question (ScreenCaptureAllowed false; a site in ScreenCaptureAllowedByOrigins is not held to it, Chromium 95
+        # and later on Linux). The person still picks what to share in Chromium's own picker. The Web window keeps
+        # ScreenCaptureAllowed false with no exception (web_policy).
+        'ScreenCaptureAllowed': False,
+        'ScreenCaptureAllowedByOrigins': media_urls(s),
         # P310 review (20 December 2026): no page may use Web Bluetooth (the system bus is visible for passkeys by
         # phone). Passkeys by phone do not need it: Chromium's device/fido asks the adapter directly
         # (device::BluetoothAdapterFactory in fido_request_handler_base.cc); the guard is read by Web Bluetooth only.
@@ -1328,8 +1345,9 @@ def files(s, build=None):
             + ';\n', 'kiosk'),
         # The kiosk extension sends a page the thin client may not open (the website a sign-out ends on, an outside
         # link) back to the Desk, which shows the sign-in page when nobody is signed in (owner, 7 December 2026).
-        CONSENT_EXTENSION_DIR.lstrip('/') + '/desk.json': (json.dumps({'desk': desk_start_url(s['desk_url'])}) + '\n',
-                                                         'kiosk'),
+        # P198: and opens a link to one of our own sites (own_hosts) in the running Desk.
+        CONSENT_EXTENSION_DIR.lstrip('/') + '/desk.json': (json.dumps({'desk': desk_start_url(s['desk_url']),
+                                                                       'own_hosts': own_hosts(s)}) + '\n', 'kiosk'),
         # P218: the desktop's boot menu (thinclient-stick menu writes it into TC_DATA/grubenv); P313: a stick's start
         # screen too (stick_seconds, on its start line as tc_keywait=).
         'etc/thinclient/boot-menu.json': (json.dumps(s['boot_menu'], indent=2) + '\n', 'bootmenu'),

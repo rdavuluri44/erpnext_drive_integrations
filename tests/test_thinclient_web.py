@@ -567,9 +567,9 @@ class RootService(CtlCase):
         with self.assertRaises(tcweb.CtlError):
             self.kiosk('download', {'id': 'h1'})
 
-    def test_ctrl_tab_in_the_web_window_goes_to_the_desk(self):
-        # 20 December 2026: tcwindow hands on Ctrl+Tab (Alt+Tab until 24 December 2026) from a Web window; the Web
-        # window is hidden, "switched" goes up
+    def test_ctrl_backquote_in_the_web_window_goes_to_the_desk(self):
+        # 20 December 2026: tcwindow hands on Ctrl+` (from 25 December 2026; Ctrl+Tab from 24, Alt+Tab from 20 December
+        # 2026) from a Web window; the Web window is hidden, "switched" goes up
         self.assertEqual(self.ctl.status()['switched'], 0)
         self.assertFalse(self.window.on_switch())           # no Web browser: nothing to leave
         self.kiosk('show')
@@ -1087,7 +1087,8 @@ const SITES_NOW = {text: JSON.stringify(SITES)};   // what sites.json holds now 
 function world(store, tabs, types) {
   const ev = () => { const l = []; return {addListener: (f) => l.push(f), fire: (...a) => l.forEach((f) => f(...a))}; };
   const T = new Map(), W = new Map();
-  const removed = [], closedWins = [], native = [], intervals = [], reloaded = [];
+  const removed = [], closedWins = [], native = [], intervals = [], reloaded = [], wentBack = [];
+  const history = new Set();   // tabs with a page to go back to
   const dropWin = (id) => { if (!W.has(id)) return; W.get(id).tabs.forEach((t) => { T.delete(t); removed.push(t); });
     W.delete(id); closedWins.push(id); chrome.windows.onRemoved.fire(id); };
   const chrome = {runtime: {id: 'x', lastError: undefined, getURL: (p) => 'chrome-extension://x/' + p, onMessage: ev()},
@@ -1101,7 +1102,8 @@ function world(store, tabs, types) {
       update: (id, o, cb) => { if (T.has(id)) Object.assign(T.get(id), o); cb && cb(); },
       reload: (id) => reloaded.push(id),
       query: (q, cb) => setImmediate(() => cb([...T.values()])),
-      goBack: (id, cb) => { chrome.runtime.lastError = {message: 'no history'}; cb && cb(); chrome.runtime.lastError = undefined; }},
+      goBack: (id, cb) => { if (history.has(id)) { wentBack.push(id); cb && cb(); return; }
+        chrome.runtime.lastError = {message: 'no history'}; cb && cb(); chrome.runtime.lastError = undefined; }},
     windows: {WINDOW_ID_NONE: -1, onRemoved: ev(), onFocusChanged: ev(),
       get: (id, o, cb) => setImmediate(() => cb(W.has(id) ? {id, type: W.get(id).type, tabs: W.get(id).tabs.map((x) => T.get(x))} : null)),
       getAll: (o, cb) => setImmediate(() => cb([...W.values()].map((w) => ({id: w.id})))),
@@ -1109,7 +1111,7 @@ function world(store, tabs, types) {
       update: (id, o, cb) => { cb && cb(); },
       create: (o, cb) => { const id = 100 + W.size; const t = T.get(o.tabId); const old = W.get(t.windowId);
         old.tabs = old.tabs.filter((x) => x !== t.id); W.set(id, {id, type: 'popup', tabs: [t.id]}); t.windowId = id; cb && cb({id}); }},
-    webNavigation: {onErrorOccurred: ev()}, webRequest: {onErrorOccurred: ev()}, commands: {onCommand: ev()}};
+    webNavigation: {onErrorOccurred: ev(), onCommitted: ev()}, webRequest: {onErrorOccurred: ev()}, commands: {onCommand: ev()}};
   chrome.runtime.sendNativeMessage = (host, msg, cb) => { native.push([host, msg]); cb && cb({ok: true}); };
   const add = (t, type) => { T.set(t.id, t); if (!W.has(t.windowId)) W.set(t.windowId, {id: t.windowId, type: type || 'normal', tabs: []});
     W.get(t.windowId).tabs.push(t.id); };
@@ -1123,7 +1125,7 @@ function world(store, tabs, types) {
   vm.createContext(ctx);
   vm.runInContext(code, ctx);
   const tick = () => intervals.forEach((f) => f());
-  return {chrome, T, W, removed, closedWins, open, store, say, native, tick, reloaded};
+  return {chrome, T, W, removed, closedWins, open, store, say, native, tick, reloaded, wentBack, history};
 }
 const settle = () => new Promise((r) => setTimeout(r, 30));
 const summary = (st) => ({tabs: st.tabs.map((t) => [t.site, t.win]), active: st.active, second: st.second, open: st.open});
@@ -1183,11 +1185,11 @@ const summary = (st) => ({tabs: st.tabs.map((t) => [t.site, t.win]), active: st.
     const w = world({st}, [STRIPTAB, {id: 2, windowId: 2, url: 'https://www.tax.example.org/x'},
                            {id: 3, windowId: 3, url: 'https://sales.example.net/'}], {1: 'app', 2: 'app', 3: 'app'});
     await settle();
-    // Ctrl+PageDown / Ctrl+PageUp (keys.js asks for "step"; 20 December 2026)
+    // Ctrl+Tab / Ctrl+Shift+Tab (keys.js asks for "step"; 25 December 2026, Ctrl+PageDown / Ctrl+PageUp before)
     const key = async (by) => { w.chrome.runtime.onMessage.fire({cmd: 'step', by}, {id: 'x'}, () => {}); await settle();
                                 return w.store.st.active; };
     out.keys = [await key(1), await key(1), await key(1), await key(-1), await key(-1)];
-    w.chrome.runtime.onMessage.fire({cmd: 'to-desk'}, {id: 'x'}, () => {});   // Ctrl+Tab (Alt+Tab until 24 December 2026)
+    w.chrome.runtime.onMessage.fire({cmd: 'to-desk'}, {id: 'x'}, () => {});   // Ctrl+` (Ctrl+Tab before)
     w.chrome.runtime.onMessage.fire({cmd: 'to-desk'}, {id: 'x'}, () => {});
     await settle();
     out.sw = w.store.st.sw;
@@ -1203,6 +1205,8 @@ const summary = (st) => ({tabs: st.tabs.map((t) => [t.site, t.win]), active: st.
     out.closed5 = w.removed.includes(5);
     // a site's page refused because it is the Desk's: handed over once (reported as its address and its error)
     const t2 = w.T.get(2);
+    w.chrome.webNavigation.onCommitted.fire({frameId: 0, tabId: 2, url: 'https://www.tax.example.org/x'});   // it showed a page
+    await settle();
     w.chrome.tabs.onUpdated.fire(2, {url: 'https://erp.example.com/desk/sales-invoice/X?a=1'}, t2);
     w.chrome.webNavigation.onErrorOccurred.fire({frameId: 0, tabId: 2, url: 'https://erp.example.com/desk/sales-invoice/X?a=1',
                                                  error: 'net::ERR_BLOCKED_BY_ADMINISTRATOR'});
@@ -1214,6 +1218,52 @@ const summary = (st) => ({tabs: st.tabs.map((t) => [t.site, t.win]), active: st.
                                                  error: 'net::ERR_BLOCKED_BY_ADMINISTRATOR'});
     await settle();
     out.desk3 = w.store.st.desk;
+  } else if (scenario === 'p198-blocked') {
+    // P198 (owner, 25 December 2026): a refused top-level page closes a tab that never showed an allowed page (a site's
+    // tab with its site, and the Desk is told through the strip's title); one that showed a page goes back.
+    const st = {strip: {win: 1, tab: 1}, tabs: [{site: 'tax', win: 2, tab: 2}, {site: 'gst', win: 4, tab: 4}],
+                active: 'tax', second: {win: 3, tab: 3, site: 'tax'}, open: null, seq: 0};
+    const w = world({st}, [STRIPTAB, {id: 2, windowId: 2, url: 'https://www.tax.example.org/x'},
+                           {id: 3, windowId: 3, url: 'https://pay.example.net/p'},
+                           {id: 4, windowId: 4, url: 'https://sales.example.net/'}], {1: 'app', 2: 'app', 3: 'popup', 4: 'app'});
+    await settle();
+    const no = 'net::ERR_BLOCKED_BY_ADMINISTRATOR';
+    const nav = (d) => w.chrome.webNavigation.onCommitted.fire(Object.assign({frameId: 0}, d));
+    const refuse = (d) => w.chrome.webNavigation.onErrorOccurred.fire(Object.assign({frameId: 0, error: no}, d));
+    nav({tabId: 2, url: 'https://www.tax.example.org/x'});
+    nav({tabId: 3, url: 'https://pay.example.net/p'});
+    nav({tabId: 4, url: 'about:blank'});                            // not a page of a site
+    nav({tabId: 4, frameId: 2, url: 'https://sales.example.net/f'}); // a frame is not the tab's page
+    await settle();
+    w.history.add(2); w.history.add(3);
+    refuse({tabId: 2, frameId: 5, url: 'https://ads.example/frame'});   // a refused frame inside a page: nothing
+    refuse({tabId: 1, url: 'https://x.example/'});                      // the strip: never closed
+    await settle();
+    out.frame = {removed: w.removed.slice(), back: w.wentBack.slice(), desk: w.store.st.desk || null};
+    refuse({tabId: 4, url: 'https://sso.blocked.example/login'});       // the GST tab never showed a page: closed
+    await settle();
+    out.never = {removed: w.removed.slice(), tabs: summary(w.store.st).tabs, desk: w.store.st.desk};
+    refuse({tabId: 2, url: 'https://other.example/'});                  // the tax tab showed a page: back
+    refuse({tabId: 3, url: 'https://other.example/'});                  // the second window showed a page: back
+    await settle();
+    out.shown = {removed: w.removed.slice(), back: w.wentBack.slice(), tabs: summary(w.store.st).tabs,
+                 second: w.store.st.second, desk: w.store.st.desk};
+    w.history.delete(3);
+    refuse({tabId: 3, url: 'https://other.example/'});                  // nothing to go back to: closed
+    await settle();
+    out.noHistory = {removed: w.removed.slice(), second: w.store.st.second, desk: w.store.st.desk};
+    // a second window that never showed a page: closed, and the Desk is not told (a site opened it, not the Desk)
+    w.open({id: 6, windowId: 6, openerTabId: 2, url: 'https://pay.example.net/q'}, 'popup');
+    await settle();
+    refuse({tabId: 6, url: 'https://other.example/'});
+    await settle();
+    out.second = {removed: w.removed.slice(), desk: w.store.st.desk};
+    // a site's tab that never showed a page, refused because it is the Desk's: the address goes to the Desk, no text
+    w.open({id: 7, windowId: 7, url: 'https://sales.example.net/'}, 'app');
+    await settle();
+    refuse({tabId: 7, url: 'https://erp.example.com/desk/todo'});
+    await settle();
+    out.deskAddress = {tabs: summary(w.store.st).tabs, desk: w.store.st.desk};
   } else if (scenario === 'blocked') {
     // P374: what a listed site's own page asked for and the policy refused is counted; nothing else.
     const st = {strip: {win: 1, tab: 1}, tabs: [{site: 'tax', win: 2, tab: 2}], active: 'tax',
@@ -1355,6 +1405,36 @@ class WebExtensionWindows(unittest.TestCase):
         self.assertEqual(out['tabsAfter'], [['tax', 2], ['gst', 3]])
         self.assertEqual(out['desk3'], out['desk2'])
 
+    def test_p198_refused_pages_close_or_go_back(self):
+        out = self.run_scenario('p198-blocked')
+        self.assertEqual(out['frame'], {'removed': [], 'back': [], 'desk': None})
+        # never showed an allowed page: the site's tab closes with its site; the Desk is told (the consent extension's
+        # mark, through the strip's title)
+        self.assertEqual(out['never']['removed'], [4])
+        self.assertEqual(out['never']['tabs'], [['tax', 2]])
+        self.assertEqual(out['never']['desk'], {'seq': 1, 'path': '/.thinclient/blocked'})
+        # showed a page: back, nothing closed, nothing told
+        self.assertEqual(out['shown'], {'removed': [4], 'back': [2, 3], 'tabs': [['tax', 2]],
+                                        'second': {'win': 3, 'tab': 3, 'site': 'tax'},
+                                        'desk': {'seq': 1, 'path': '/.thinclient/blocked'}})
+        self.assertEqual(out['noHistory'], {'removed': [4, 3], 'second': None,
+                                            'desk': {'seq': 1, 'path': '/.thinclient/blocked'}})
+        self.assertEqual(out['second'], {'removed': [4, 3, 6], 'desk': {'seq': 1, 'path': '/.thinclient/blocked'}})
+        self.assertEqual(out['deskAddress'], {'tabs': [['tax', 2]], 'desk': {'seq': 2, 'path': '/desk/todo'}})
+        # the mark is the one the consent extension knows
+        consent = (RFS / 'usr/share/thinclient/consent-extension/background.js').read_text(encoding='utf-8')
+        self.assertIn("const BLOCKED_PATH = '/.thinclient/blocked';", consent)
+
+    def test_p198_the_web_window_keeps_reload(self):
+        # F5 and Ctrl+R keep working in the Web window (other sites); the reload block is the consent extension's only
+        manifest = json.loads((RFS / 'usr/share/thinclient/web-extension/manifest.json').read_text(encoding='utf-8'))
+        scripts = [js for cs in manifest['content_scripts'] for js in cs['js']]
+        self.assertNotIn('no-reload.js', scripts)
+        self.assertFalse((RFS / 'usr/share/thinclient/web-extension/no-reload.js').exists())
+        keys = (RFS / 'usr/share/thinclient/web-extension/keys.js').read_text(encoding='utf-8')
+        self.assertNotIn("'F5'", keys)
+        self.assertNotIn('KeyR', keys)
+
     def test_closing_the_strip_ends_the_web_browser(self):
         self.assertEqual(self.run_scenario('strip-closed')['windows'], [])
 
@@ -1368,12 +1448,27 @@ vm.runInNewContext(fs.readFileSync(process.argv[2], 'utf8'), {window, chrome});
 const press = (o) => { const e = Object.assign({isTrusted: true, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false,
   stopped: 0, preventDefault() { this.stopped++; }, stopImmediatePropagation() { this.stopped++; }}, o);
   listeners.forEach((f) => f(e)); return e.stopped; };
-const out = {stopped: [press({ctrlKey: true, key: 'PageDown'}), press({ctrlKey: true, key: 'PageUp'}),
-                       press({altKey: true, key: 'PageDown'}), press({ctrlKey: true, shiftKey: true, key: 'PageDown'}),
-                       press({isTrusted: false, ctrlKey: true, key: 'PageDown'}), press({key: 'PageDown'}),
-                       press({ctrlKey: true, key: 'Tab'}), press({ctrlKey: true, shiftKey: true, key: 'Tab'}),
-                       press({ctrlKey: true, key: 'Tab', repeat: true}), press({key: 'Tab'}),
-                       press({isTrusted: false, ctrlKey: true, key: 'Tab'}), press({altKey: true, key: 'Tab'})]};
+const out = {stopped: [
+  // tab keys (P198, 25 December 2026): Ctrl+Tab next, Ctrl+Shift+Tab previous, held keys step on
+  press({ctrlKey: true, key: 'Tab', code: 'Tab'}), press({ctrlKey: true, shiftKey: true, key: 'Tab', code: 'Tab'}),
+  press({ctrlKey: true, key: 'Tab', code: 'Tab', repeat: true}), press({key: 'Tab', code: 'Tab'}),
+  press({shiftKey: true, key: 'Tab', code: 'Tab'}), press({isTrusted: false, ctrlKey: true, key: 'Tab', code: 'Tab'}),
+  press({altKey: true, key: 'Tab', code: 'Tab'}), press({ctrlKey: true, altKey: true, key: 'Tab', code: 'Tab'}),
+  // left to the pages: Ctrl+PageUp / Ctrl+PageDown (the editor's sheets), Alt+PageUp / Alt+PageDown
+  press({ctrlKey: true, key: 'PageDown', code: 'PageDown'}), press({ctrlKey: true, key: 'PageUp', code: 'PageUp'}),
+  press({altKey: true, key: 'PageDown', code: 'PageDown'}), press({altKey: true, key: 'PageUp', code: 'PageUp'}),
+  // Ctrl+` by the key's place: any layout's character there; not Shift, not another key typing a backquote
+  press({ctrlKey: true, key: '`', code: 'Backquote'}),
+  press({ctrlKey: true, key: '`', code: 'Backquote', repeat: true}),
+  press({ctrlKey: true, key: '^', code: 'Backquote'}),
+  press({ctrlKey: true, shiftKey: true, key: '~', code: 'Backquote'}),
+  press({ctrlKey: true, key: '`', code: 'Equal'}),
+  press({isTrusted: false, ctrlKey: true, key: '`', code: 'Backquote'}),
+  press({key: '`', code: 'Backquote'}),
+  // never taken: reload (other sites), Alt+F4, Ctrl+N
+  press({key: 'F5', code: 'F5'}), press({ctrlKey: true, key: 'r', code: 'KeyR'}),
+  press({ctrlKey: true, shiftKey: true, key: 'R', code: 'KeyR'}), press({ctrlKey: true, key: 'F5', code: 'F5'}),
+  press({altKey: true, key: 'F4', code: 'F4'}), press({ctrlKey: true, key: 'n', code: 'KeyN'})]};
 out.sent = sent;
 console.log(JSON.stringify(out));
 """
@@ -1381,11 +1476,13 @@ console.log(JSON.stringify(out));
 
 @unittest.skipUnless(shutil.which('node'), 'needs node')
 class WebKeys(unittest.TestCase):
-    """Owner, 20 December 2026: "keep Ctrl+Pg.up/down on image to change between tabs of one app" (replaces P276's
-    Alt+PageUp / Alt+PageDown)."""
+    """The keys of 25 December 2026 (P198, the agreed list, section 1): Ctrl+Tab / Ctrl+Shift+Tab step the strip,
+    Ctrl+` (by its place) asks for the Desk. Replaces the owner's Ctrl+PageUp / Ctrl+PageDown of 20 December 2026 ("keep
+    Ctrl+Pg.up/down on image to change between tabs of one app"; P276's Alt+PageUp / Alt+PageDown before) and Ctrl+Tab
+    to the Desk of 24 December 2026."""
     EXT = RFS / 'usr/share/thinclient/web-extension'
 
-    def test_ctrl_page_up_and_down_step_the_strip(self):
+    def test_ctrl_tab_steps_the_strip_and_ctrl_backquote_asks_for_the_desk(self):
         with tempfile.TemporaryDirectory() as d:
             harness = Path(d) / 'keys.js'
             harness.write_text(KEYS_HARNESS)
@@ -1393,10 +1490,13 @@ class WebKeys(unittest.TestCase):
                                   timeout=60)
         self.assertEqual(done.returncode, 0, done.stderr)
         out = json.loads(done.stdout)
-        # Ctrl+Tab goes to the Desk; Ctrl+Shift+Tab and Alt+Tab are not taken (P198, 24 December 2026)
-        self.assertEqual(out['stopped'], [2, 2, 0, 0, 0, 0, 2, 0, 2, 0, 0, 0])
-        self.assertEqual(out['sent'], [{'cmd': 'step', 'by': 1}, {'cmd': 'step', 'by': -1},
-                                       {'cmd': 'to-desk'}])   # a held Ctrl+Tab (repeat) asks once
+        self.assertEqual(out['stopped'], [2, 2, 2, 0, 0, 0, 0, 0,
+                                          0, 0, 0, 0,
+                                          2, 2, 2, 0, 0, 0, 0,
+                                          0, 0, 0, 0, 0, 0])
+        self.assertEqual(out['sent'], [{'cmd': 'step', 'by': 1}, {'cmd': 'step', 'by': -1}, {'cmd': 'step', 'by': 1},
+                                       {'cmd': 'to-desk'},     # a held Ctrl+` (repeat) asks once
+                                       {'cmd': 'to-desk'}])    # the key above Tab on another layout
 
     def test_every_web_window_has_the_keys(self):
         manifest = json.loads((self.EXT / 'manifest.json').read_text())

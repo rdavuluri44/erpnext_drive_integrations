@@ -63,7 +63,7 @@ section 28.
 ### E. From "watch" to "on": only a thin client that proves itself gets a session (P394)
 
 The owner's switch `thinclient_ticket_proof`; built, not released; needs the thin clients' next image. Rules: guide
-[Thin clients](../guides/thin-clients.md), section 30.
+[Thin clients](../guides/thin-clients.md), sections 31 and 33.
 
 1. Every thin client runs the image that can prove itself. Then the owner sets **watch**. Nobody is refused.
 2. For at least a week the admin looks at the session list, column "Proof of the thin client": `TPM`, `Approval` or `none`.

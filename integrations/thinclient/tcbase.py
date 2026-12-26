@@ -53,7 +53,7 @@ MMDEBSTRAP_OPTIONS = [
 ]
 # The build.env values stage 1 may read; nothing else reaches it (build.sh writes base.env from these only).
 BASE_ENV_KEYS = ('TC_SUITE', 'TC_SOURCES', 'TC_PACKAGES', 'TC_DROP_MODULE_DIRS', 'TC_DROP_WIFI_FIRMWARE',
-                 'TC_LANGUAGE', 'TC_TAILSCALE_URL', 'TC_TAILSCALE_SHA256')
+                 'TC_LANGUAGE', 'TC_TAILSCALE_URL', 'TC_TAILSCALE_SHA256', 'TC_OWN_DEBS', 'TC_OWN_DEBS_VERSIONS')
 SNAPSHOT = re.compile(r'/(\d{8}T\d{6}Z)(?:/|\s|$)')
 
 
@@ -102,6 +102,8 @@ def key_document(env, base_script, builder, tools_mirror, fallback_epoch):
         'drop_wifi_firmware': env['TC_DROP_WIFI_FIRMWARE'],
         'language': env['TC_LANGUAGE'],
         'tailscale': {'url': env['TC_TAILSCALE_URL'], 'sha256': env['TC_TAILSCALE_SHA256']},
+        # Our own Debian packages (thinclient.py OWN_DEBS, 24 December 2026): their SHA-256s and versions
+        'own_debs': {'files': env['TC_OWN_DEBS'].split('\n'), 'versions': env['TC_OWN_DEBS_VERSIONS']},
         'base_epoch': epoch if epoch is not None else int(fallback_epoch),
     }
 
