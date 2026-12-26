@@ -30,7 +30,7 @@ for approval once, as it did with PCR 7 alone before P224.
 
 Only with systemd-boot ("strong"). A PC started by GRUB (UEFI before P223, or the first start of the move), or whose
 event log cannot be replayed to its PCR values, keeps the PCR 7 seal ("secure-boot"); a BIOS PC has no Secure Boot and
-keeps the hardware fingerprint where it has no TPM 2.0 (exception PP12).
+keeps the hardware fingerprint where it has no TPM 2.0 (an accepted exception).
 
 The records (TC_DATA/seal.json) hold the expected PCR values of each token, never anything secret.
 """

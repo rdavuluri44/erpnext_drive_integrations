@@ -605,7 +605,7 @@ func TestAPauseLastsUntilTheFixRuns(t *testing.T) {
 
 	w := pausedPC()
 	guard(w, "1.1.0")
-	w.say("1.1.0", false)
+	w.say("1.1.0", false, "1.1.0")
 	w.must("check")
 	is(w, "the fix is offered", true)
 	if st := w.status(); !st.Paused || !w.has(readyIn) || st.Reason != "ok" {
@@ -629,7 +629,7 @@ func TestAPauseLastsUntilTheFixRuns(t *testing.T) {
 	// The fix does not come up: the old version is back, and paused. The next fix ends it.
 	w = pausedPC()
 	guard(w, "1.1.0")
-	w.publish("1.1.0", "bad")
+	w.offer(w.fix("1.1.0", "bad"))
 	w.must("check", "launch")
 	is(w, "the fix did not come up", true)
 	if w.current().Current != "1.0.0" || w.starts() != "1.1.0,1.1.0,1.0.0" || !w.status().Paused {
@@ -640,13 +640,13 @@ func TestAPauseLastsUntilTheFixRuns(t *testing.T) {
 	if st := w.status(); st.Reason != "version_failed" || !st.Paused {
 		t.Errorf("%+v", st)
 	}
-	w.publish("1.1.1", "good")
+	w.offer(w.fix("1.1.1", "good"))
 	w.must("check", "launch")
 	is(w, "the second fix runs", false)
 
 	// The fix cannot be fetched.
 	w = pausedPC()
-	w.say("1.1.0", false)
+	w.say("1.1.0", false, "1.1.0")
 	delete(w.files, "wc-1.1.0.zip")
 	code(t, "no package", do(w.store, w.fetch, "check"), "package_missing")
 	is(w, "no package", true)
@@ -654,9 +654,9 @@ func TestAPauseLastsUntilTheFixRuns(t *testing.T) {
 	// A second fix comes before the first was installed.
 	w = pausedPC()
 	guard(w, "1.2.0")
-	w.say("1.1.0", false)
+	w.say("1.1.0", false, "1.1.0")
 	w.must("check")
-	w.say("1.2.0", false)
+	w.say("1.2.0", false, "1.2.0")
 	w.must("check")
 	is(w, "two fixes", true)
 	w.must("launch")
@@ -667,18 +667,18 @@ func TestAPauseLastsUntilTheFixRuns(t *testing.T) {
 
 	// Paused again while the fix waits: the fix needs a fix.
 	w = pausedPC()
-	w.say("1.1.0", false)
+	w.say("1.1.0", false, "1.1.0")
 	w.must("check")
-	w.say("1.1.0", true)
+	w.say("1.1.0", true, "1.1.0")
 	w.must("check", "launch")
 	is(w, "paused again", true)
-	w.say("1.1.0", false)
+	w.say("1.1.0", false, "1.1.0")
 	w.must("check")
 	is(w, "a false alarm", false)
 
 	// The fix is taken back: what runs is good after all.
 	w = pausedPC()
-	w.say("1.1.0", false)
+	w.say("1.1.0", false, "1.1.0")
 	w.must("check")
 	w.say("1.0.0", false)
 	w.must("check")
@@ -686,7 +686,7 @@ func TestAPauseLastsUntilTheFixRuns(t *testing.T) {
 
 	// By hand: a version before the fix changes nothing; the fix ends the pause when its list was seen, or at the next check.
 	w = pausedPC()
-	w.say("1.2.0", false)
+	w.say("1.2.0", false, "1.2.0")
 	w.must("check", "setup "+w.setupFile("1.1.0", "good"))
 	os.Remove(w.store.path(readyIn))
 	w.must("launch")
@@ -696,7 +696,7 @@ func TestAPauseLastsUntilTheFixRuns(t *testing.T) {
 	w = pausedPC()
 	w.must("setup "+w.setupFile("1.1.0", "good"), "launch")
 	is(w, "the fix by hand, no list seen", true)
-	w.say("1.1.0", false)
+	w.say("1.1.0", false, "1.1.0")
 	w.must("check")
 	is(w, "and its list", false)
 }
@@ -854,7 +854,7 @@ func TestASlowNoBringsTheAppBack(t *testing.T) {
 	os.WriteFile(filepath.Join(w.store.version("1.1.0"), "pages", "start.html"), []byte("other"), 0o600)
 	old := slowAnswer
 	defer func() { slowAnswer = old }()
-	slowAnswer = 0 // the app has ended itself already
+	slowAnswer = -1 // the app has ended itself already; not 0, because Windows' clock may not have moved on
 	code(t, "a changed file", do(w.store, w.fetch, "apply"), "version_damaged")
 	if w.starts() != "starter" {
 		t.Error("the app stays away")
@@ -891,7 +891,7 @@ func TestRemoval(t *testing.T) {
 	w.must("remove")
 	left, _ := os.ReadDir(w.dir)
 	for _, e := range left {
-		if !strings.HasPrefix(e.Name(), "setup-") {
+		if !strings.HasPrefix(e.Name(), "setup-") && e.Name() != "stopped" { // the test's own
 			t.Errorf("%s is left", e.Name())
 		}
 	}
@@ -1006,7 +1006,7 @@ func TestPowerCuts(t *testing.T) {
 			first(w)
 			w.say("1.0.0", true)
 			w.must("check")
-			w.publish("1.1.0", app)
+			w.offer(w.fix("1.1.0", app))
 			w.must("check")
 			return "launch"
 		}, func(w *world, step int, job string) {

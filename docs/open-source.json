@@ -1418,12 +1418,8 @@
         "P348",
         "P194"
       ],
-      "status": "adopted",
-      "also": [
-        "https://uvnc.com"
-      ],
-      "not_watched": "installed by hand on a signed-in administrator's Windows computer, not in an image, a lock or a server; no GitHub releases to watch (builds are published on the official site). Its release page, SHA-256 and signature are checked at every install and update, and its advisories at the quarterly recovery check (SOP thin-client-image.md, \"Support with the person's consent\")",
-      "note": "thin clients (P348, owner 21 December 2026: \"ok, go\"): the viewer an administrator uses to see a thin client's screen in a support session the person accepted (P194), view-only (/viewonly), with the \"None\" security type the gate uses. 1.8.3.2 x64 installer, \"UltraVNC Viewer Only\"; SHA-256 ae1bb545c59e082620997d98589e3aef871e71494cb100144c95608c8323b4f7 as on the official 1.8.3.2 page, Authenticode signature valid (21 December 2026). Advisories: none open at 1.8.3.2 for the viewer (NVD, OSV, GitHub; CVE-2026-128321 fixed in 1.8.3.0). Alternative on record: TigerVNC viewer. Decision log, 21 December 2026"
+      "status": "retired",
+      "note": "thin clients (P348, P194): the viewer an administrator used to see a thin client's screen, view only (1.8.3.2, from 21 December 2026); retired on 26 December 2026, replaced by \"Get help\" through our relay (CONTRACT section 17, P198, P347)"
     },
     {
       "name": "TigerVNC viewer",
@@ -2299,6 +2295,18 @@
       "status": "evaluating",
       "not_watched": "Debian 13 packages from the thin-client image's pinned snapshot, not an image or a lock entry: their Debian security tracker and OSV entries are read whenever the snapshot moves (thin-client image SOP)",
       "note": "thin clients (P140): the portal's screen-sharing part for sway (wlroots' screencopy), xdg-desktop-portal-wlr 0.7.1-2, Debian 13; would run with chooser_type none (the one screen, no chooser program). Open in trixie: none (Debian tracker, 25 December 2026). Owner, 25 December 2026: calls only over the private network, with screen sharing in the Desk window. Already covered? No: Chromium on Wayland shares the screen or a window only through PipeWire and the desktop portal, none of which is in the image. Not added: open advisories rated high or critical by CVSS at Debian 13's versions, no fixed trixie build (Debian tracker https://security-tracker.debian.org/tracker/ and OSV https://osv.dev, read 25 December 2026); held for the owner's decision (guide thin-clients, section 23b)."
+    },
+    {
+      "name": "Public Suffix List",
+      "repo": "https://github.com/publicsuffix/list",
+      "licence": "MPL-2.0",
+      "used_in": [
+        "thinclient-sessions",
+        "P374"
+      ],
+      "status": "borrowed",
+      "note": "the names below which anybody can have a name (co.in, github.io), both sections; a website on our list may not be one of them. An unchanged copy with its licence notice: erpnext_drive_integrations/thinclient_sessions/public_suffix_list.txt, version 2026-12-23_14-22-00_UTC, commit fb7b2f6c14cfb03225337305b59adbc9a0fadc1e, SHA-256 1e517643606d13f3eff2f0b10e76e2617a257784f0737cd1e75e11134b6b52c7, fetched 26 December 2026 from https://publicsuffix.org/list/public_suffix_list.dat; read from the copy, never from the network",
+      "not_watched": "a list of names without releases that changes almost daily; an older copy misses only new suffixes. Renewed by hand, docs/guides/thin-client-web.md, section 6"
     }
   ]
 }

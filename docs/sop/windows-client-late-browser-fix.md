@@ -1,12 +1,12 @@
 # A critical browser fix is late for the Windows client
 
 **Status:** draft, applies when built (P198; never used) · **Owner of this SOP:** operator; the owner decides ·
-**Last reviewed:** 25 December 2026
+**Last reviewed:** 26 December 2026
 
 ## Purpose
 
-The Windows client carries its own browser engine (CEF, made from Chromium). We release a fix as soon as CEF has it, but CEF
-follows Chrome by days: four to six for the updates of 1 and 8 December 2026. Between the two, a known flaw is open on our
+The Windows client carries its own browser engine (Electron, made from Chromium; until the third build CEF). We release a fix as soon as Electron has it, but
+Electron follows Chrome by days (CEF took four to six for the updates of 1 and 8 December 2026; Electron's own time is not measured yet). Between the two, a known flaw is open on our
 PCs. Whether people go on working is the owner's decision (owner, 24 December 2026), not the operator's.
 
 ## Who
@@ -15,30 +15,30 @@ The operator watches and prepares; the owner decides; an administrator approves 
 
 ## When
 
-Chrome publishes a fix marked **critical**, or says that a flaw **is being used in attacks**, and CEF has no build with it on
+Chrome publishes a fix marked **critical**, or says that a flaw **is being used in attacks**, and Electron has no release with it on
 the same day. Every working day the operator looks at the [Chrome releases](https://chromereleases.googleblog.com/) (extended
-stable, desktop): the daily watch does not read them. It does read the
-[CEF builds](https://cef-builds.spotifycdn.com/index.html) and reports a newer build of our branch with the Chromium in it.
+stable, desktop): the daily watch does not read them. Look at
+[Electron's releases](https://releases.electronjs.org/) too: each names its Chromium.
 
-**While a fix is missing,** write the Chromium version that has it, and why, as `chromium_minimum` of `cef` in
-`deployment/upstream-watch.json`, and **raise `chromium_min`** in `integrations/desktop-client/app/cef.lock.json` to the same
+**While a fix is missing,** write the Chromium version that has it, and why, as `chromium_minimum` of the engine's entry in
+`deployment/upstream-watch.json`, and **raise `chromium_min`** in `integrations/desktop-client/app/electron.lock.json` to the same
 version, in one pull request ([release](windows-client-release.md), A1). From then on no release with an older engine can be made. **Approving the version people have again after 45 days still
 works; the phone does not look at the engine:** whether it may go on is the owner's decision (below). The watch then reports "no release to people" until the version we pin has
-it. The day CEF has a build with it, that build is reported as urgent, whatever was decided about waiting.
+it. The day a release with it is out, it is reported as urgent, whatever was decided about waiting.
 
 ## Steps
 
 1. **Read the notice:** the flaw's number, how serious, whether it is used in attacks, the Chromium version that fixes it.
-2. **Compare** with the Chromium version we ship (`integrations/desktop-client/app/cef.lock.json`).
+2. **Compare** with the Chromium version we ship (`integrations/desktop-client/app/electron.lock.json`).
 3. **Tell the owner the same day,** in a few lines: what the flaw lets someone do; that it is or is not used in attacks; how long
-   CEF has taken lately; what protects us meanwhile (only our own sites load, other addresses open in the person's own browser,
+   Electron has taken lately; what protects us meanwhile (only our own sites load, other addresses open in the person's own browser,
    Chromium's sandbox is on); what a pause costs. One recommendation:
    - used in attacks, and our own pages could carry it (for example through a mail or a picture): pause;
    - otherwise: go on, look again every day.
 4. **The owner decides: go on, or pause.**
 5. **A pause:** tell people first: what to use meanwhile (their phone, as the pause's page says; or
    a thin client), and that they need not do anything. Then follow "Pause" below.
-6. **When CEF has the fix:** make a release at once ([release](windows-client-release.md), section A). After a pause: as under "End the
+6. **When Electron has the fix:** make a release at once ([release](windows-client-release.md), section A). After a pause: as under "End the
    pause". Without one, so that nobody stays on the old version: once a test PC runs the fix, approve it again with `paused_below` = the fix's
    version and publish that `updates.list`. The phone shows "Pause: every version older than <it>". From its next check an older version shows the pause's page until the fix
    runs there, so tell people first to save their work. The fix then installs itself.
@@ -70,7 +70,7 @@ one). The policy does not depend on it.
 
 **1. The pause list**
 
-1. An administrator, on their own computer: `start_release` with the version that is out and `paused`, and a reason (it stays in the business system).
+1. An administrator, on their own computer: "Pause" on `/admin-updates`, and a reason (it stays in the business system). The button is there whenever a version is out, also while a new one waits.
 2. On the phone: the version is the one that is out, the code the one in the release record, and the line says **"Pause: every version"**. Fingerprint.
 3. The new `updates.list` goes out by the server's timer within about 5 minutes; the operator looks at it from outside. It needs no package and no build.
 4. The approval counts for 60 days. Still paused then: do it again before that day, for PCs that come later. A PC
@@ -151,8 +151,8 @@ the Devices page ([devices](private-network-devices.md)).
 5. Tell people that they can go on, and that calls work again. Check, then delete `policy.hujson.pause` and
    `policy.hujson.before-pause`.
 
-**A false alarm, or the owner lets the present version go on:** approve the version that is out again with `false_alarm`; the phone shows "Pause: none" (or an older
-lowest good version). Publish `updates.list`, put the policy back. PCs on that version go on at their next check. **Nothing checks its engine here any more** (the
+**A false alarm, or the owner lets the present version go on:** "End the pause" on `/admin-updates`; the phone shows "Pause: none", or "Pause: every version older than ..." when older versions were
+paused before for a flaw: those stay paused. When the new `updates.list` is out, put the policy back. PCs on that version go on at their next check. **Nothing checks its engine here any more** (the
 old tool refused one older than `chromium_min`): look yourself, and have the owner's word.
 
 ## Checks
@@ -163,7 +163,7 @@ old tool refused one older than `chromium_min`): look yourself, and have the own
 
 ## Record
 
-The flaw, the dates (Chrome's fix, CEF's build, our release), what the owner decided and why, the pause's start and end. A
+The flaw, the dates (Chrome's fix, Electron's release, our release), what the owner decided and why, the pause's start and end. A
 decision to go on with a known critical flaw is an exception and is recorded as one.
 
 ## When it goes wrong
@@ -176,7 +176,7 @@ decision to go on with a known critical flaw is an exception and is recorded as 
 - **No phone that counts is at hand:** the network's policy alone stops the client; people then see no reason. Call them.
 - **A PC does not pause:** it cannot reach the updates, or our list is not good (`list_` code in `update.log`). The policy still
   keeps it from the ERP.
-- **CEF has no build after a week:** ask the owner again. Look whether another supported CEF branch has the fix.
+- **Electron has no release after a week:** ask the owner again. Look whether another supported line of Electron has the fix.
 - **People cannot work during a pause:** they use their phone or a thin client. With the browser block on (P198, off by default), a person on its list cannot use a browser on a
   PC either: the owner takes them off the list or gives a pass, if that is wanted.
 

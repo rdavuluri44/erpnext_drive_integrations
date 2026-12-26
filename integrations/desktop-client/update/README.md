@@ -27,8 +27,8 @@ library used here is `golang.org/x/sys` (BSD-3-Clause), at the node's version.
   paused by its first check. It goes by the version that runs: a PC goes on once a good version runs there, and is paused
   again if the old one comes back. Updates still install.
   Only a newer good list changes this. One that nobody approved, one that is older, past its date or not reachable changes nothing, neither
-  way, so a pause does not end after 60 days either. A list that ends `paused` without `paused_below`, and offers a newer
-  version, counts as if it named that version. A setup file decides nothing. What the list said, and its serial, are kept in
+  way, so a pause does not end after 60 days either. A list that ends `paused` without `paused_below` ends it for every
+  version: that is a false alarm. With a fix the ERP always names the lowest good version. A setup file decides nothing. What the list said, and its serial, are kept in
   both `state.json` and `paused.json`, so a PC that loses one of them stays paused and still refuses older lists.
   Limits: a PC first has to read the list, about 2 minutes after its start. **An update server, or whoever stands in front of
   it, can hold back a pause, but cannot make one.** The rule in the network is the control that does not depend on it.
@@ -43,7 +43,7 @@ library used here is `golang.org/x/sys` (BSD-3-Clause), at the node's version.
 | Name | What |
 |:--|:--|
 | `wc.exe` | the starter. Autostart (`wc.exe --autostart`) and the Start menu point here; it hands its words on to the app |
-| `versions\<version>\` | the app: `wc.exe`, `wc.dll`, `pages\`, `wc-node.exe`, `update.exe`, `config.json`. Never write here |
+| `versions\<version>\` | the app: `wc.exe` (Electron), `resources\app.asar`, `pages\`, `wc-node.exe`, `update.exe`, `config.json`. Never write here |
 | `data\` | **for the app and the node** (browser profile, node state). Anything put elsewhere is not removed |
 | `update-ready.json` | `{"version":"1.2.3"}`: a checked update waits for a restart |
 | `too-old.json` | `{"version":"1.2.3","after":"2027-01-31"}`: from the day after `after`, versions older than `version` stop |
@@ -132,9 +132,12 @@ higher serial than the one in `phones.json`, so it counts from then on. Steps: [
    path) on the Desk's own origin, and `hosts` without the Desk's name and port, and a
    `sign_in_site` that is missing, not `https://name`, or not in `hosts`. `chat_site` (one of `sites`) and `call_server`
    (`100.x.y.z:port`, from 100.64.0.0/10) come together, or not at all for a release without calls.
-   It writes `name`, `publisher` and the version into the file properties of our own four programs, and reads them again.
-   **It refuses a browser engine older than `chromium_min` in `../app/cef.lock.json`**. What counts is
-   the version inside `libcef.dll`. Raise `chromium_min` whenever Chrome fixes a critical or an exploited flaw.
+   It writes `name`, `publisher` and the version into the file properties of our own three programs, and reads them again.
+   **It refuses a browser engine older than `chromium_min` in `../app/electron.lock.json`**. What counts is
+   the version inside `wc.exe`. Raise `chromium_min` whenever Chrome fixes a critical or an exploited flaw.
+   It also refuses, for a release and for a trial build: a `wc.exe` whose Electron switches (fuses) are not as section 21 of the
+   [contract](../CONTRACT.md) wants them, or which does not name the fingerprint of the `resources\app.asar` beside it; files of
+   CEF, Electron's own start program and debugging files in the app's folder.
    It writes `wc-1.2.3.zip`, `setup-1.2.3.exe` (for new PCs) and `release-1.2.3.json`, and prints the code.
 3. Put the package beside `updates.list`, in the folder of `update_url`.
 4. Give `release-1.2.3.json` to the ERP and approve it on the phone. The ERP then offers the new `updates.list`
@@ -157,10 +160,23 @@ That key counts for the trial channel only; delete it after the test. A PC refus
 a package of the other channel in its own list, and the other channel's setup file. To change a PC from one to the other,
 remove the program first. (This is not the trial of a new version above.)
 
-**Size** (measured with CEF 156.0.35): 198 MB package, 205 MB setup file, 408 MB on the disk, twice that with the kept
-previous version. Every update is a full download. Sending only the changed parts was measured between two neighbouring
-CEF builds: 79 MB instead of 111 MB for the browser library (zstd 1.6.0, level 9), so it is not worth a second way that
-can fail.
+**Size** (measured on 26 December 2026 with Electron 45.8.2 and a small stand-in for the node): 174 MB package and 386 MB on the
+disk with all of Electron's languages, 159 MB and 336 MB with `locales\en-US.pak` only; the real node comes on top. Twice
+that on the disk with the kept previous version. Unpacking took 6 seconds on a laptop with an SSD, and reading every file
+again before the switch 1 to 2 seconds, virus scanner included.
+**Every update is a full download.** Between Electron 45.8.1 and 45.8.2 the changed files are 137 of the 159 MB, because nearly all
+is in one program, so sending only changed files saves 14 percent. Sending the changed parts inside a file was measured
+for CEF, where it saved less than a third (79 instead of 111 MB). Neither is worth a second way that can fail.
+
+## Electron: one program, many processes
+
+- `versions\<version>\wc.exe` is Electron under our name. Its helpers (graphics, pages, network, crash reports) are the same file,
+  started with `--type=...`. Only a `wc.exe` without that word counts as "the app runs": helpers that a crash left behind do not
+  keep an update from being finished or a new version from being watched.
+- Before a switch **everything** that runs from `versions\` has ended: the app gets its 10 seconds, then what is left is ended, helpers
+  and node too. A version's folder is never written to again, so a program that still ran could not be half old and half new.
+- The first Electron version replaces the last one with CEF like any other update: that one stays as the way back and is
+  removed after the next version runs.
 
 ## Where the name and the publisher show
 
@@ -195,7 +211,8 @@ downloaded setup file says "unknown publisher" whatever is set here: only a Wind
 - `go test ./...`: everything above with small stand-ins, in a temporary folder. For each job the program is ended at every
   single step and the work goes on afterwards. It changes nothing on the PC and shows nothing. Not covered: a disk that
   loses what it said it had written.
-- `tests/release.ps1`: `build.ps1` with the real node and a stand-in app; it installs nothing.
+- `tests/release.ps1`: `build.ps1` with the real node and a stand-in app; it installs nothing. `cmd/testapp` makes the stand-in's folder as the
+  app's build leaves the real one, and takes a real `electron.exe` too.
 - `tests/e2e.ps1`: a real installation with a stand-in app, on GitHub's Windows only (`desktop-client-update.yml`).
 
 **What it does not protect against:** a program that runs as the same person can change this folder, as it can change

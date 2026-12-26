@@ -103,19 +103,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Whether the updater knows this package yet
-        id: updater
-        shell: pwsh
-        run: |
-          $knows = [bool](Select-String -Path integrations/desktop-client/update/build.ps1 -Pattern electron.lock.json -SimpleMatch -Quiet)
-          "knows=$("$knows".ToLower())" >> $env:GITHUB_OUTPUT
-          if (-not $knows) { '::warning::The updater still expects the former engine: the full package was NOT checked' }
       - name: Build
-        if: steps.updater.outputs.knows == 'true'
         shell: pwsh
         run: integrations/desktop-client/app/tools/build.ps1 -Work "$env:RUNNER_TEMP\wc"
       - name: Go, the version of go.mod, checksum checked
-        if: steps.updater.outputs.knows == 'true'
         shell: pwsh
         run: |
           $sum = 'd32fac0b088b92c35df5c230fd5e8a71f3b68c5196c5c53dd349cbcb989e1847'
@@ -124,7 +115,6 @@ jobs:
           Expand-Archive "$env:RUNNER_TEMP\go.zip" "$env:RUNNER_TEMP\sdk"
           "$env:RUNNER_TEMP\sdk\go\bin" >> $env:GITHUB_PATH
       - name: The full package with the real app and node, installed, updated and removed
-        if: steps.updater.outputs.knows == 'true'
         shell: pwsh
         run: integrations/desktop-client/app/tests/e2e/package.ps1 -Built "$env:RUNNER_TEMP\wc" -Work "$env:RUNNER_TEMP\wc\full"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

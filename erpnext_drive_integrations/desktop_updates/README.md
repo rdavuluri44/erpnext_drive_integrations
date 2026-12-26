@@ -23,8 +23,8 @@ for the other: the product's name is in the first line on the phone and in the s
 
 ## The administrators' page
 
-`/admin-updates`, for `windows` only: what is out, approve, approve again, pause, add a phone. It calls `overview`, `start_release` and `start_phones` here, and P364's status and cancel. Its
-texts, and what it leaves out, are in the [guide](../../docs/guides/updates-approved-on-a-phone.md), section 3.
+`/admin-updates`, for `windows` only: the first phone, the file for the setup file, a build's release file, approve, approve again, pause and its end, phones on and off, a new beginning. It calls
+`overview`, `first_phones`, `add_release`, `start_release`, `start_phones` and `restart_phones` here, and P364's status and cancel. Its texts, and what it leaves out, are in the [guide](../../docs/guides/updates-approved-on-a-phone.md), section 3.
 
 ## The way of an update
 
@@ -48,7 +48,7 @@ An approval counts for 60 days. Approve the same version again before; the code 
 
 ## Which phones count
 
-- **The owner's phone counts from the start:** the owner calls `first_phones` on their own computer. The answer goes into
+- **The owner's phone counts from the start:** the owner chooses "Use my phone" on the page (`first_phones`). The answer goes into
   `config.json` as `trusted_phones`, so it reaches the PCs with the setup file. It can be made again until an update is approved.
 - **Another administrator's phone** counts after `start_phones(add=...)` was approved on a phone that counts. Nobody lets
   themselves in. A new key phone of the same person is a new phone too.
@@ -58,7 +58,7 @@ An approval counts for 60 days. Approve the same version again before; the code 
 - **The person counts too, not only the phone.** Someone who is no longer an administrator, is disabled or is paused can neither start nor approve,
   also while their phone is still in the list. `overview` says for each phone whose it is and whether that person can act now (`administrator`:
   true, false, or null while the sign-in service does not answer). The daily job tells the administrators of each phone with false
-  (`update_phone_without_administrator`), so that somebody takes it off with `start_phones(remove=...)`.
+  ("... is no longer an administrator. Take the phone off the list."), so that somebody takes it off with `start_phones(remove=...)`.
 - An owner who is not an administrator approves no updates; they may make themselves one first.
 
 ### When every phone that counts is lost
@@ -81,7 +81,7 @@ stops because of that, except for a last day it had read already. If the new ver
 | Call | Who | What |
 |:--|:--|:--|
 | `overview(product)` | an administrator's computer | builds, what is out, the phones' codes, the PCs' last checks |
-| `first_phones(product, name)` | the owner's computer | the first list |
+| `first_phones(product, name)` | the owner's computer | the first list. `name` is `product` in `config.json`; without it `desktop_updates_product`, or the shown name without spaces |
 | `restart_phones(product, reason)` | the owner's computer | a new beginning, only when no phone belongs to an administrator who can act |
 | `add_release(product, release)` | an administrator's computer | the text of a release file |
 | `start_release(product, version, reason, paused, false_alarm, too_old_after, paused_below)` | the same, whose phone counts | asks for an approval |
@@ -95,6 +95,8 @@ Status and "Cancel" on the computer, the screen and "Not me" on the phone are P3
 build trusts phones that are not known here), `pause_invalid`, `day_invalid`, `product_invalid`, `product_unknown`,
 `product_off`, `field_not_possible`, `phones_invalid`, `phones_exist`,
 `phones_missing`, `phone_not_trusted`, `person_invalid`, `approval_other`, `nothing_to_change`, `owner_only`, `admin_paused`, and those of P364.
+
+**The end of a pause without a newer version** (`false_alarm`) frees the paused version only: `paused_below` stays as it was, and asking for another one in the same call is refused.
 
 ## From the ERP to the update server
 
@@ -145,7 +147,7 @@ what a foreign list calls itself. Only the **code** cannot lie, and only when it
 The Desk on a PC tells once an hour when its updater last looked (`Windows Client`, fields `update_...`). The daily job alerts the administrators
 of a PC in use without a good check for `windows_update_alert_days` (Phone App Settings, 7; 3 to 30; the administrators'). A day counts
 as "in use" when the Desk was open and there was no newer check, and there must be two, so a PC back from a holiday raises nothing.
-A PC that never had a good check counts from its approval (`never_checked`). Not told: a PC whose Desk no longer opens, and one that lies.
+A PC that never had a good check counts from its approval. Not told: a PC whose Desk no longer opens, and one that lies.
 
 ## Contents
 
@@ -163,7 +165,7 @@ For another product add one line to `products.py`, the same word to the `product
 
 ## Configuration
 
-`windows_update_alert_days` (7; 3 to 30), `update_approval_remind_days` (15; 7 to 30) and `windows_client_name` (ERP Desktop; up to 60 characters), all the administrators'. `desktop_updates_folder` in the site config (none: off). `trusted_phones`, made by `first_phones`, goes into each product's own settings.
+`windows_update_alert_days` (7; 3 to 30), `update_approval_remind_days` (15; 7 to 30) and `windows_client_name` (ERP Desktop; up to 60 characters), all the administrators'. `desktop_updates_folder` (none: off) and `desktop_updates_product` (none: made of `windows_client_name`) in the site config, the operator's. `trusted_phones`, made by `first_phones`, goes into each product's own settings.
 
 ## Tests
 

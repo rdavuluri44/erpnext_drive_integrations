@@ -3,7 +3,7 @@
 #             [-Logo logo.svg] [-Icons folder with favicon-*.png] [-Node wc-node.exe] [-Trial -TrialPhones phones-trial.json]
 # -> <Out>\wc-1.2.3.zip, <Out>\setup-1.2.3.exe and <Out>\release-1.2.3.json, and the code that the phone shows too.
 # Nothing is signed here and no key is needed: the release file goes to the ERP, where an administrator approves the update on
-# the phone. A browser engine older than chromium_min in app\cef.lock.json is refused. -Trial takes it, for our own test PCs
+# the phone. A browser engine older than chromium_min in app\electron.lock.json is refused. -Trial takes it, for our own test PCs
 # only: the files are then called wc-trial-, setup-trial- and release-trial-, no PC with a release takes them, and the
 # throw-away phones of -TrialPhones approve them ("testphone", see the README).
 # The settings and a client's logo and icons come from outside this repository.
@@ -42,7 +42,7 @@ try {
     go build -mod=readonly -trimpath -o "$work\pack.exe" ./cmd/pack; Need 'pack'
   } finally { Pop-Location }
   & "$module\app\tools\notices.ps1" -App $App -Programs $Node, "$work\update.exe" -Sources "$module\node", $PSScriptRoot
-  $engine = @('--engine', "$module\app\cef.lock.json")
+  $engine = @('--engine', "$module\app\electron.lock.json")
   if ($Trial) { $engine += '--trial', '--trial-phones', $TrialPhones }
   $more = @(); if ($Logo) { $more = '--logo', $Logo }
   & "$work\pack.exe" build --app $App --pages "$module\app\pages" --node $Node --node-tags $tags --update "$work\update.exe" --config $Config --version $Version --icons $Icons --out $Out @engine @more
