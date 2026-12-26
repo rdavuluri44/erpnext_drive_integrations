@@ -237,6 +237,7 @@
         "tests/test_phone_signout.py",
         "tests/test_browser_block.py",
         "tests/test_desk_keys.py",
+        "tests/test_desk_notices.py",
         "tests/test_desk_commands.py",
         "erpnext_drive_integrations/cloud_integrations/doctype/commands/**",
         "erpnext_drive_integrations/cloud_integrations/doctype/desk_command/**",
