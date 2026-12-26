@@ -1,0 +1,110 @@
+{
+ "doctype": "DocType",
+ "name": "Archive Request",
+ "module": "File Archive",
+ "engine": "InnoDB",
+ "creation": "2026-12-26 23:30:00.000000",
+ "modified": "2026-12-26 23:30:00.000000",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "states": [],
+ "autoname": "field:request_key",
+ "sort_field": "asked_at",
+ "sort_order": "DESC",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "report": 1
+  }
+ ],
+ "description": "The archive for old files (P397): who asked for which file, when, and what came of it. Written by the archive only.",
+ "field_order": [
+  "request_key",
+  "archived_file",
+  "person",
+  "asked_at",
+  "state",
+  "late",
+  "answered_at",
+  "here_until",
+  "told"
+ ],
+ "fields": [
+  {
+   "fieldname": "request_key",
+   "fieldtype": "Data",
+   "label": "Request",
+   "read_only": 1,
+   "unique": 1,
+   "reqd": 1,
+   "hidden": 1
+  },
+  {
+   "fieldname": "archived_file",
+   "fieldtype": "Link",
+   "label": "File",
+   "read_only": 1,
+   "options": "Archived File",
+   "reqd": 1,
+   "in_list_view": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "person",
+   "fieldtype": "Link",
+   "label": "Asked by",
+   "read_only": 1,
+   "options": "User",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "asked_at",
+   "fieldtype": "Datetime",
+   "label": "Asked",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "state",
+   "fieldtype": "Select",
+   "label": "State",
+   "read_only": 1,
+   "options": "Open\nServed\nFailed\nDone",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "late",
+   "fieldtype": "Check",
+   "label": "More than 24 hours",
+   "read_only": 1,
+   "default": "0",
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "answered_at",
+   "fieldtype": "Datetime",
+   "label": "Answered",
+   "read_only": 1
+  },
+  {
+   "fieldname": "here_until",
+   "fieldtype": "Datetime",
+   "label": "Here until",
+   "read_only": 1
+  },
+  {
+   "fieldname": "told",
+   "fieldtype": "Check",
+   "label": "The person has seen the message",
+   "read_only": 1,
+   "default": "0"
+  }
+ ]
+}

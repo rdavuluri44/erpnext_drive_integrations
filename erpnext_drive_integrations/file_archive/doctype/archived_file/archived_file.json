@@ -1,0 +1,173 @@
+{
+ "doctype": "DocType",
+ "name": "Archived File",
+ "module": "File Archive",
+ "engine": "InnoDB",
+ "creation": "2026-12-26 23:30:00.000000",
+ "modified": "2026-12-26 23:30:00.000000",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "states": [],
+ "autoname": "field:entry_key",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "title_field": "file_name",
+ "show_title_field_in_link": 0,
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "report": 1
+  }
+ ],
+ "description": "The archive for old files (P397): one entry for each file that went to the archive, with its state, the name of its two copies, and the SHA-256 and size both must have. Names only, no contents; a private file has no name here. Written by the archive only.",
+ "field_order": [
+  "entry_key",
+  "file_name",
+  "kind",
+  "state",
+  "problem",
+  "person",
+  "private",
+  "column_when",
+  "begun_at",
+  "away_at",
+  "here_until",
+  "checked_at",
+  "next_try",
+  "copies_section",
+  "item",
+  "copy_name",
+  "sha256",
+  "size"
+ ],
+ "fields": [
+  {
+   "fieldname": "entry_key",
+   "fieldtype": "Data",
+   "label": "Entry",
+   "read_only": 1,
+   "unique": 1,
+   "reqd": 1,
+   "hidden": 1
+  },
+  {
+   "fieldname": "file_name",
+   "fieldtype": "Data",
+   "label": "Name",
+   "read_only": 1,
+   "in_list_view": 1,
+   "description": "Empty for a private file: then only the person and the date are shown."
+  },
+  {
+   "fieldname": "kind",
+   "fieldtype": "Select",
+   "label": "Kind",
+   "read_only": 1,
+   "options": "links\nmail\ndrive",
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "state",
+   "fieldtype": "Select",
+   "label": "State",
+   "read_only": 1,
+   "options": "Copying\nLeaving\nIn the archive\nReturning\nBrought back\nDeleting\nDeleted",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "problem",
+   "fieldtype": "Data",
+   "label": "Problem (code)",
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "description": "docs/guides/file-archive.md explains each code."
+  },
+  {
+   "fieldname": "person",
+   "fieldtype": "Link",
+   "label": "Person",
+   "read_only": 1,
+   "options": "User",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "private",
+   "fieldtype": "Check",
+   "label": "Private",
+   "read_only": 1,
+   "default": "0"
+  },
+  {
+   "fieldname": "column_when",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "begun_at",
+   "fieldtype": "Datetime",
+   "label": "Begun",
+   "read_only": 1
+  },
+  {
+   "fieldname": "away_at",
+   "fieldtype": "Datetime",
+   "label": "In the archive since",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "here_until",
+   "fieldtype": "Datetime",
+   "label": "Here until",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "checked_at",
+   "fieldtype": "Datetime",
+   "label": "Both copies last compared",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "next_try",
+   "fieldtype": "Datetime",
+   "label": "Next try",
+   "read_only": 1
+  },
+  {
+   "fieldname": "copies_section",
+   "fieldtype": "Section Break",
+   "label": "Copies"
+  },
+  {
+   "fieldname": "item",
+   "fieldtype": "Data",
+   "label": "File's id in its own list",
+   "read_only": 1,
+   "length": 140
+  },
+  {
+   "fieldname": "copy_name",
+   "fieldtype": "Data",
+   "label": "Name of both copies",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sha256",
+   "fieldtype": "Data",
+   "label": "SHA-256 of the file",
+   "read_only": 1
+  },
+  {
+   "fieldname": "size",
+   "fieldtype": "Long Int",
+   "label": "Size in bytes",
+   "read_only": 1
+  }
+ ]
+}

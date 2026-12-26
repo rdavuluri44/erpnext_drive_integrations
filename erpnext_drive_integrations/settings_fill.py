@@ -93,6 +93,11 @@ def _file_tabs():
     return file_tabs.settings()
 
 
+def _file_archive():
+    from erpnext_drive_integrations.file_archive import service
+    return service.settings()
+
+
 # Each settings page and what applies on it now, {field: value}.
 PAGES = {
     'Phone App Settings': _phone_app,
@@ -107,6 +112,7 @@ PAGES = {
     'Mail Check Settings': _mail_check,
     'Desk Web Settings': _desk_web,
     'Desk File Tab Settings': _file_tabs,
+    'File Archive Settings': _file_archive,
 }
 
 
