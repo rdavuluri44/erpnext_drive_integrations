@@ -123,13 +123,12 @@ def trial(ocis, env, data, admin):
     priya = graph(other, 'GET', 'v1.0/me')['id']
     viewer = 'b1e2218d-eef8-4d4c-b82d-0f1a1b48f3b5'
     graph(admin, 'POST', f'v1beta1/drives/{drive}/items/{file_id}/invite',
-          {'recipients': [{'objectId': priya}], 'roles': [viewer]})
+          {'recipients': [{'objectId': priya, '@libre.graph.recipient.type': 'user'}], 'roles': [viewer]})
     time.sleep(1)
     shared = graph(other, 'GET', 'v1beta1/me/drive/sharedWithMe')['value'][0]
-    shared_path = '/dav/spaces/' + shared['remoteItem']['id'] if 'remoteItem' in shared else None
+    shared_path = '/dav/spaces/' + shared['remoteItem']['id']
     say('the versions before', len(versions(admin, file_id)), 2)
-    say('the shared file opens for the other person', call(other, 'GET', f'/remote.php/dav/spaces/{file_id}')[0], (200, 404))
-    print('       the shared path', bool(shared_path), call(other, 'GET', shared_path)[0] if shared_path else '')
+    say('the shared file opens for the other person', call(other, 'GET', shared_path)[2] == texts[2], True)
     before, listing = props(admin, f'{dav}/old.txt'), props(admin, dav, '1')
 
     print('--- the bytes are taken away')
@@ -151,6 +150,8 @@ def trial(ocis, env, data, admin):
     status, headers, _ = call(admin, 'HEAD', f'{dav}/old.txt')
     say('HEAD', (status, headers.get('Content-Length')), ((200, str(len(texts[2]))),))
     say('the public link', call(None, 'GET', f'/dav/public-files/{link}/old.txt')[0], (500, 404))
+    say('the person it is shared with sees it', call(other, 'PROPFIND', shared_path, PROPS, {'Depth': '0'})[0], 207)
+    say('and opening it answers them', call(other, 'GET', shared_path)[0], (500, 404))
     say('the versions are listed', len(versions(admin, file_id)), 2)
     say('opening an old version', call(admin, 'GET', versions(admin, file_id)[0])[0], (500, 404))
     status = call(admin, 'COPY', f'{dav}/old.txt', headers={'Destination': f'{BASE}{dav}/folder/copy.txt'})[0]
@@ -189,6 +190,7 @@ def trial(ocis, env, data, admin):
         blob.with_suffix('.part').rename(blob)
     found = sorted(call(admin, 'GET', one)[2] for one in versions(admin, file_id))
     say('every old version opens and is the same', found == sorted(texts), True)
+    say('the person it is shared with opens it', call(other, 'GET', shared_path)[2], b'newest words')
     say('the newest too', call(admin, 'GET', where)[2], b'newest words')
 
 
