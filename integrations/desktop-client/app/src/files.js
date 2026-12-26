@@ -35,13 +35,14 @@ class Files {
     await this.#send('Page.enable', {}, session);
     if (this.#ask.chooser) await this.#send('Page.setInterceptFileChooserDialog', { enabled: true }, session);
     await this.#send('Fetch.enable', { patterns: [{ requestStage: 'Response', resourceType: 'Document' }] }, session);
-    await this.#send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true, filter: [{ type: 'iframe', exclude: false }, { exclude: true }] }, session);
+    await this.#send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true, filter: [{ type: 'browser', exclude: true }, { type: 'tab', exclude: true }, {}] }, session);
   }
 
   async #heard(method, p, session) {
     if (method === 'Target.attachedToTarget') {
-      // Not armed: it stays where it is, waiting, and shows nothing.
-      await this.#arm(p.sessionId);
+      // A frame that is not armed stays where it is, waiting, and shows nothing. A worker waits too, also one that is left out of the
+      // filter, and then for ever: it is only let go.
+      if (p.targetInfo.type === 'iframe' || p.targetInfo.type === 'page') await this.#arm(p.sessionId);
       await this.#send('Runtime.runIfWaitingForDebugger', {}, p.sessionId);
     } else if (method === 'Page.fileChooserOpened') {
       if (p.backendNodeId) this.#ask.chooser(file => this.#fill(p.backendNodeId, file, session));
