@@ -325,6 +325,9 @@ link of the chain only the first counts, and its serial's limit: a list of phone
 reader takes it from its own settings only. A reader compares the serial of the list in its settings with the one it has kept, and the higher one counts. So on a Windows
 PC the new setup file, started over the old version, is the visit; before it, the PC refuses every later update list (`approval_unknown`, `chain_broken`) and changes nothing.
 
+**Not on a thin client.** Once a thin client has its first list (signed setting `update.phone_approval`, mode `key-and-phone`), it keeps that on the PC, and no settings file switches it off or
+replaces the first list, also not one with a higher serial: else whoever holds the settings key could swap the phones. After all phones are lost, each thin client needs a visit with a fresh stick.
+
 **The rest, for the Windows client**
 
 - There is no Ed25519 key and no `pack keygen`. The build prints the package's code; the person compares it with the phone.
@@ -516,7 +519,8 @@ one only where an administrator allowed it.
 
 **The list.** A site is `{id, name, url, hosts, media, upload, download}`; `upload` and `download` are off for a new site. The sites
 already listed keep both on when the ticks are introduced (owner, 26 December 2026). In the thin client's signed settings: `web.upload_sites` and `web.download_sites`, lists of site ids like
-`web.media_sites`; absent means off; an older image ignores them and keeps its former behaviour. Limits: 100 sites, 400 hosts, 100 ids per list, 20
+`web.media_sites`. On a thin client an **absent** key means every listed site keeps both on, as before these keys (the image may arrive before the ERP that sends them); a **present** key,
+also an empty list, means only the sites in it. So the ERP always sends both keys. The Windows client reads `upload` and `download` of `sites`: anything but `true` is off. An older image ignores the keys. Limits: 100 sites, 400 hosts, 100 ids per list, 20
 hosts per site. Until every thin client runs an image with these limits the ERP keeps the former ones (20 sites, 100 hosts): site setting, default former.
 
 **Never.** `erpnext_drive_integrations/thinclient_sessions/web_never.json`: `{"version": 1, "hosts": {"mail": [], "transfer": [], "storage": [], "social": []}}`.
@@ -597,20 +601,39 @@ view at once, no usable answer ends it 50 seconds after the last yes. 60 minutes
 **The relay** (`integrations/support-relay/`, Go, one small container): a node of the private network with the tag `tag:support-relay`. The policy opens TCP 5900 of `tag:thinclient` and
 `tag:desktopclient` to this tag only. The helper's Desk connects by WebSocket on the site's own address, `/support-relay/<id>`, Origin checked, with the ticket in the first message, never in the
 address. The relay asks the ERP (`support_help/relay_api.py`, `redeem` and `still`, a secret from its environment) which device it is, dials that node by name, checks
-its tag, and writes one line, `support-v1 <view> <secret>\n`, before the picture's protocol (RFB, no password). It passes only the viewer's messages that ask for a picture; keys, clicks and clipboard are
-dropped here, and at the device again. It keeps no picture and logs no content.
+its tag, and writes one line, `support-v1 <view> <secret>\n`, before the picture's protocol (RFB, no password). After the protocol's opening it passes `SetPixelFormat`, `SetEncodings` and `FramebufferUpdateRequest` from the viewer and
+drops `KeyEvent`, `PointerEvent`, `ClientCutText`; an unknown message ends the view, because its length is not known. The device filters the same way again, and rewrites
+`SetEncodings` to uncompressed pictures, so that it can paint the boxes. The port is 5900 on both clients: from this version on the thin client's `tailnet.vnc_port` is fixed at it. It keeps no picture and logs no content.
 The device accepts a connection only from a node with this tag, only while an allowed view is open, the secret once, compared by its SHA-256 in constant time.
 
-**Covering.** A view **starts covered**. The Desk sends `cover` with a rising `seq`: either `all: true`, or `boxes: [[x, y, w, h], ...]` in device pixels of our window (at most 32), and the
-device answers `ok` with that `seq` once no picture without these boxes can leave any more. An empty `boxes` shows everything. Before a page is drawn the Desk
+**Covering.** A view **starts covered**. The Desk sends `cover` with a rising `seq`: either `all: true`, or `boxes: [[x, y, w, h], ...]` in pixels of the picture (at most 32), and the
+device answers `ok` with that `seq` once no picture without these boxes can leave any more. An empty `boxes` shows everything. The picture is the whole screen on a thin client
+(the Desk window's position plus CSS pixels times `devicePixelRatio`; today the Desk fills the screen, so the position is 0,0) and our own window's page area on the Windows client (CSS pixels times
+`devicePixelRatio`). Round outwards. Before a page is drawn the Desk
 asks `may_show`; until the yes it is covered. A page that may not be shown: its area, its tab's name and any message naming it are boxes. Scrolling, resizing, zooming or a lost message: `all` first, then the new boxes.
 No `ok` within 2 seconds: the view ends (`cover_failed`) and the page is drawn; the person's own work never waits for a view. Another window of any program, the locked screen and a window put away
 count as `all`. The box is flat grey; its text is drawn by the helper's Desk, not into the picture: the relay passes `{"covered": "all" | "part" | "none"}` as a text message.
 
-**Channels.** Thin client: `consent.sock`, beside today's messages: to the gate `support-open {view}`, `cover {seq, all, boxes}`, `support-close`; from it `cover-ok {seq}`, `support-state {state, helper}`,
+**Channels.** Thin client: the page cannot open `consent.sock`. The road is page, our consent extension's content script, native host, gate, and the same way back. The page posts
+`{source: "desk", type, ...}` to its own window; the extension takes these only from the Desk's own address and the top frame, and answers `{source: "thinclient", type, ...}`. Beside today's messages, to the gate `support-open {view}`, `cover {seq, all, boxes}`, `support-close`; from it `cover-ok {seq}`, `support-state {state, helper}`,
+(gate to extension only: `strip {covered}`, and `request` as before with the ERP's helper name as `who`),
 `support-ended {reason}`. Windows client: `desktopClient.can` has `support`; `desktopClient.support` has `open(id)`, `cover({seq, all, boxes})` (a promise of the `ok`), `close()`, `on("support", fn)`
 with `{type: "state", state, helper}` and `{type: "ended", reason}`. App and node carry the same as `support_open`, `support_cover`, `support_cover_ok`, `support_close`, `support_ended`; `support_ask`,
 `support_answer`, `support_bar` stay, with the ERP's helper name.
+
+**Exact forms.**
+- A view's id is 32 lower-case hex; a challenge and the one-time secret are 64 lower-case hex. `secret_sha256` is over the secret's text as the relay sends it, not over the bytes it stands for.
+- `until` is in seconds since 1970, 0 before the Allow; `seconds` is the time left, for a device whose clock is wrong; the device ends at the earlier of `seconds` and its own 60 minutes.
+- Both sides speak RFB 3.8, security type None. Pictures: Raw on the thin client; Raw or ZRLE on the Windows client, whose node paints the boxes before it packs. The relay passes both.
+- **What is covered** goes from the device to the relay in the protocol's `ServerCutText`: exactly `support-covered-v1 all`, `support-covered-v1 part` or `support-covered-v1 none`, before the first picture it is about.
+  The relay takes it out, tells the helper's Desk `{"covered": ...}`, and passes no `ServerCutText` on, whatever it says.
+- **Asked again.** After `no_answer` the helper may ask again: the same id with a new secret and a new challenge. So a device takes `support-open` for an id it has had before, and asks the person anew.
+- **Who reports an end.** The ERP takes `ended:` with any reason of this section; the first one it has stands. The thin client's gate reports the ends it decides itself: `ended_person` (End now), `time_limit`, `lost`; nothing after
+  the ERP's no. For `support-close` the Desk tells the ERP and the gate answers `support-ended {reason: "ended_person"}`; the Windows client's node asks `view` first and reports `lost` when the ERP has no reason yet. A broken connection is noticed by the relay too, which tells the ERP.
+- Another helper's name in the middle of a view ends it (`not_allowed`).
+
+**Who sees "Get help".** Only where the device can be viewed: a thin client whose `tc-info` lists `support` in `can`, or a Windows client whose `desktopClient.can` has it. An older image and a plain browser do not
+show it. Taking a request and seeing the picture needs neither: every helper's Desk has that.
 
 **Record.** Who asked, who took it, the answers, start, end and reason, in the ERP; the device keeps its own lines as before. No picture and no page name is kept.
 
