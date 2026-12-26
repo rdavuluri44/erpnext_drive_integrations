@@ -53,10 +53,11 @@ func TestInABrowser(t *testing.T) {
 	mux.HandleFunc("/said", func(_ http.ResponseWriter, q *http.Request) { b, _ := io.ReadAll(q.Body); said <- string(b) })
 	mux.HandleFunc("/seen", func(http.ResponseWriter, *http.Request) { seen <- true })
 	mux.Handle("/assets/", http.StripPrefix("/assets/", http.FileServer(http.Dir("../../erpnext_drive_integrations/public/support_help"))))
-	page := httptest.NewServer(mux)
-	defer page.Close()
+	page := httptest.NewUnstartedServer(mux)
 	r.l.http.Transport = toERP{strings.TrimPrefix(r.site.URL, "http://")}
-	r.l.site = page.URL // the page's own address is the only origin
+	r.l.site = "http://" + page.Listener.Addr().String() // the page's own address is the only origin
+	page.Start()
+	defer page.Close()
 
 	cmd := exec.Command(chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--user-data-dir="+t.TempDir(), page.URL)
 	if err := cmd.Start(); err != nil {
