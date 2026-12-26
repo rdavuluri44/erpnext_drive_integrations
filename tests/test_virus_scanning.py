@@ -308,10 +308,14 @@ class ScannerStack(unittest.TestCase):
     def test_start_script_settings(self):
         script = (ROOT / 'integrations' / 'scanner' / 'start.sh').read_text(encoding='utf-8')
         for line in ('ConcurrentDatabaseReload no', 'TestDatabases no', 'OnInfected Reject', 'OnFail $ON_FAIL',
-                     'StreamMaxLength ${MAX_SCAN_MB}M', 'TCPSocket 3310'):
+                     'StreamMaxLength ${MAX_SCAN_MB}M', 'TCPSocket 3310', 'AlertExceedsMax $ALERT_OVER_LIMIT',
+                     'MaxScanSize ${MAX_TOTAL_MB}M', 'TemporaryDirectory $SCAN_TMP', 'SCAN_TMP=$DB/scan-tmp',
+                     '[ "$FREE_MB" -ge "$MAX_TOTAL_MB" ] || fail'):
             self.assertIn(line, script)
+        # /tmp is memory: a file as large as the limit would not fit there, with the signatures beside it.
+        self.assertIn('clamav-db:/var/lib/clamav', self.clamav['volumes'])
         self.assertNotIn('\r', script)
-        for name in ('CI_SCANNER_CLAMAV_MAX_SCAN_MB', 'CI_SCANNER_CLAMAV_UPDATE_CHECKS',
+        for name in ('CI_SCANNER_CLAMAV_MAX_SCAN_MB', 'CI_SCANNER_CLAMAV_UPDATE_CHECKS', 'CI_SCANNER_CLAMAV_ALERT_OVER_LIMIT',
                      'CI_SCANNER_CLAMAV_MAIL_WHEN_DOWN'):
             self.assertIn(name, INPUTS)
 
@@ -341,6 +345,7 @@ class Settings(unittest.TestCase):
 
     def test_out_of_range_values_are_refused(self):
         for change in ({'CI_SCANNER_CLAMAV_MAX_SCAN_MB': '0'}, {'CI_SCANNER_CLAMAV_MAX_SCAN_MB': '2000'},
+                       {'CI_SCANNER_CLAMAV_ALERT_OVER_LIMIT': 'maybe'},
                        {'CI_SCANNER_CLAMAV_UPDATE_CHECKS': '0'}, {'CI_SCANNER_CLAMAV_MAIL_WHEN_DOWN': 'drop'},
                        {'CI_SCANNER_CLAMAV_SUBNET': '8.8.8.0/24', 'CI_SCANNER_CLAMAV_ADDRESS': '8.8.8.10'},
                        {'CI_SCANNER_CLAMAV_ADDRESS': '172.30.252.1'}, {'CI_SCANNER_CLAMAV_ADDRESS': '10.1.1.1'},

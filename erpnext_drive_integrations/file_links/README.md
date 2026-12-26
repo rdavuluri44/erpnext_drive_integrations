@@ -241,6 +241,13 @@ Drive-kept files are then attached in full; a mail client attaches the file itse
 `legal_reason_needed`, `legal_note_needed`, `legal_copy_inside`, `record_type_not_listed`, `record_not_found`,
 `file_needed`, `file_too_large`, `file_not_found`, `file_changed`, `drive_unavailable`, and those of `make`.
 
+## A sender's file link becomes an upload to us (P397; built 26 December 2026, on no server yet)
+
+A mail with a link to a file-sharing service: its sender is asked to upload the file on our own page instead. Nothing is
+fetched from such a service. Switch: `cloud_features.file_requests`, off unless `true`. Files: `request_rules.py`,
+`file_requests.py`, `intake.py`, `incoming.py`, `kept_files.py`, `old_files.py`, `request_mail.py`, `request_public.py`.
+Set-up, rules, calls, refusal codes and limits: [file requests](../../docs/guides/file-requests.md).
+
 ## Requirements
 
 Modules: `erp-addon-shell`, `custom-hr` (request IDs, the owner check), `drive-store` (the Drive account, its
@@ -299,6 +306,9 @@ Settings (Desk, **File Link Settings**, admin; limits checked on save; every cha
 | `erp_attachment_max_mb` | 25 | 1 to 2000 | the largest file attached to an ERP record, in MB (it passes through the server's memory) |
 | `erp_attachments_per_person_day` | 200 | 1 to 5000 | files one person attaches to ERP records in a day |
 | `erp_mail_print_as_link` | 1 | 0 to 1 | a tick box: on, the PDF of a mailed ERP document goes as a link; off, it stays attached. Set to 0 on sites updated before P371, as it ran (owner, 23 December 2026; release patch `operations/patches/decided_settings_values.py`) |
+| `file_request_auto_per_day` | 3 | 0 to 20 | automatic file requests to one sender in a day; 0: only by click (P397) |
+| `file_request_max_mb` | 100 | 1 to 500 | the largest file a sender may upload, in MB; never above the scanner's own limit |
+| `file_request_days` | 7 | 1 to 30 | days a file request stays open |
 
 | Setting | Default | Limits | What it is |
 |---|---|---|---|

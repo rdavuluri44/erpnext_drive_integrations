@@ -158,6 +158,10 @@ through sender-only service accounts. Every message is kept in an archive.
   (site config `cloud_features.erp_mail_links`, off unless switched on) and the call `mail_links` for mail
   clients. Not built: the webmail's and the phone app's screens, refusing attachments on the mail server, and
   incoming attachments through Paperless. The mail archive keeps the untouched original.
+- **A link to a file-sharing service becomes a request to its sender to upload the file to us** (P397; owner,
+  26 December 2026; built, on no server yet). The mail server's script puts a copy of such a mail into a mailbox of the
+  ERP, after the archive's copy. The webmail shows beside the mail whether the sender was asked. Set-up, rules and
+  limits: [file requests](file-requests.md).
 
 ## 5. In the code
 
@@ -171,7 +175,8 @@ through sender-only service accounts. Every message is kept in an archive.
 | ERP mailbox administration | `erpnext_drive_integrations/cloud_integrations/` |
 | Files as links in mail (P17) | `erpnext_drive_integrations/file_links/mail_links.py`, `erp_mail.py`, `mail_rules.py`; calls `file_links.api.mail_links`, `mail_full_copy` |
 | Tests | `tests/test_mail_retention.py`, `tests/test_mail_clients_only.py`, `tests/test_rebuild_templates.py`, `tests/test_mail_erp_links.py` |
-| Upstream register | MAIL-1 to MAIL-7, WEBMAIL-1 to WEBMAIL-4 |
+| File requests (P397) | `integrations/mail/file_mail.py` (`apply`, `status`, `rollback`, `history`), `overlay/components/cloud-file-request.tsx`; ERP side in [file requests](file-requests.md) |
+| Upstream register | MAIL-1 to MAIL-10, WEBMAIL-1 to WEBMAIL-5 |
 
 **Settings** (private profile unless noted):
 
@@ -183,6 +188,7 @@ through sender-only service accounts. Every message is kept in an archive.
 | `office-mail` token validity (sign-in service; test: `access_token_minutes`, `refresh_token_days`, `refresh_renew_days` in the test clients' profile) | 5 minutes, 30 days, 7 days | ranges 1-60 minutes, 1-90 days, 0-29 days (below the refresh days); production set by hand ([mail-in-the-phone-app.md](../sop/mail-in-the-phone-app.md)) |
 | `production_mail_ports` | none | only 25 and 465 are accepted |
 | Sender `allowed_networks` | required, not empty | per sender account |
+| `file_requests`: `mailbox`, `credential_file`, `slip_key_file`, `reader_networks` | none | where the ERP finds mails with file links ([file requests](file-requests.md)) |
 | `cloud_features.erp_mail_links` (ERP site config) | off | documents mailed from the ERP carry links |
 | `mail_recipients_max`, `mail_files_max`, `erp_mail_print_as_link`, `company_mail_domains`, `legal_reasons` (File Link Settings, admin) | 20, 10, on, empty, empty | ranges in [files-and-links.md](files-and-links.md) |
 

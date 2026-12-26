@@ -35,6 +35,10 @@ scanner is set up and watched (P273, owner, 15 and 16 December 2026).
 | **Chat** (every upload, in every room) | before the file is stored | **refused**: the person's app shows the upload as failed | **refused** too (fail closed); the person tries again later | the person who uploaded, by their app's failed upload |
 | **Documents** (upload, consume folder) | before the document is read | **not imported**: the task fails (exit 1) | **not imported** (exit 2); upload again later | the uploader, in the documents app's task list: Paperless's own text "Error while executing pre-consume script: Command '['/opt/cloud-extension/virus_scan.py']' returned non-zero exit status 1." (2 when not scanned); our plain line ("Virus found: <name>. The document was not imported." or "Virus check could not be done …") is in Paperless's log |
 
+**Room to scan.** What is being scanned is written to the scanner's volume first (`scan-tmp`, emptied at every start), not
+to `/tmp`, which is 64 MB of memory: a larger file could not be scanned there (found in review, 27 December 2026). The
+container refuses to start with less free disk than four times `CI_SCANNER_CLAMAV_MAX_SCAN_MB`. Not tried on a server yet.
+
 **After a long scanner outage, or a Drive restart while uploads waited,** some Drive uploads can stay "processing"
 for good (their retries ran out or were lost; seen on the test site, 16 December 2026). The operator lists them with
 `ocis storage-users uploads sessions --processing` (inside the oCIS container) and restarts their scan with
@@ -85,6 +89,7 @@ the ranges are checked when the stacks are rendered):
 | Setting | Default | Range | What |
 |:--|:--|:--|:--|
 | `CI_SCANNER_CLAMAV_MAX_SCAN_MB` | `100` | 1 to 1000 | the largest file or message the scanner reads, in MB; a larger one is not scanned and is refused as "not scanned" by chat and documents, and only its first part is scanned by Drive |
+| `CI_SCANNER_CLAMAV_ALERT_OVER_LIMIT` | `no` | `yes`, `no` | what the scanner says of a file it could not read whole: unpacked above `MAX_SCAN_MB` for one file, above four times that together, too many files or levels, or too long. `no`: "OK" for the part it skipped. `yes`: a virus named `Heuristics.Limits.Exceeded...`; then **Drive deletes a large ordinary archive, and mail, chat and documents refuse it** as infected. File requests refuse such zips themselves either way |
 | `CI_SCANNER_CLAMAV_UPDATE_CHECKS` | `12` | 1 to 50 | how many times a day the scanner looks for new signatures |
 | `CI_SCANNER_CLAMAV_MAIL_WHEN_DOWN` | `tempfail` | `tempfail`, `accept` | the mail filter's answer when the scanner cannot be asked; set the mail profile's `virus_scan.when_down` to the same value |
 | `CI_SCANNER_CLAMAV_SUBNET` | `172.30.252.0/24` | a private network, /16 to /28 | the scanner network |

@@ -15,10 +15,12 @@ fail() { echo "scanner: $*" >&2; exit 2; }
 MAX_SCAN_MB=${SCANNER_MAX_SCAN_MB:?Set SCANNER_MAX_SCAN_MB}
 UPDATE_CHECKS=${SCANNER_UPDATE_CHECKS:?Set SCANNER_UPDATE_CHECKS}
 MAIL_WHEN_DOWN=${SCANNER_MAIL_WHEN_DOWN:?Set SCANNER_MAIL_WHEN_DOWN}
+ALERT_OVER_LIMIT=${SCANNER_ALERT_OVER_LIMIT:?Set SCANNER_ALERT_OVER_LIMIT}
 case $MAX_SCAN_MB in ''|*[!0-9]*) fail "SCANNER_MAX_SCAN_MB must be a whole number of megabytes";; esac
 [ "$MAX_SCAN_MB" -ge 1 ] && [ "$MAX_SCAN_MB" -le 1000 ] || fail "SCANNER_MAX_SCAN_MB must be 1 to 1000"
 case $UPDATE_CHECKS in ''|*[!0-9]*) fail "SCANNER_UPDATE_CHECKS must be a whole number";; esac
 [ "$UPDATE_CHECKS" -ge 1 ] && [ "$UPDATE_CHECKS" -le 50 ] || fail "SCANNER_UPDATE_CHECKS must be 1 to 50"
+case $ALERT_OVER_LIMIT in yes|no) ;; *) fail "SCANNER_ALERT_OVER_LIMIT must be yes or no";; esac
 case $MAIL_WHEN_DOWN in
   tempfail) ON_FAIL=Defer;;
   accept) ON_FAIL=Accept;;
@@ -27,7 +29,14 @@ esac
 
 CONF=/tmp/clamav
 DB=/var/lib/clamav
-mkdir -p "$CONF"
+# What is being scanned is written out first, once as it came and once more unpacked. /tmp is memory and too small for
+# that, so it goes to the volume, emptied at every start.
+SCAN_TMP=$DB/scan-tmp
+rm -rf "$SCAN_TMP"
+mkdir -p "$CONF" "$SCAN_TMP"
+MAX_TOTAL_MB=$((MAX_SCAN_MB * 4))
+FREE_MB=$(df -Pk "$SCAN_TMP" | awk 'NR == 2 { print int($4 / 1024) }')
+[ "$FREE_MB" -ge "$MAX_TOTAL_MB" ] || fail "only $FREE_MB MB free for scanning; SCANNER_MAX_SCAN_MB=$MAX_SCAN_MB needs $MAX_TOTAL_MB"
 
 # The scanning daemon. It answers on TCP 3310 on the scanner network only (the stack publishes no port), and on a
 # local socket for the mail filter and the health check.
@@ -45,6 +54,12 @@ TCPAddr 0.0.0.0
 # Everything an app sends is scanned up to this size (Drive's ANTIVIRUS_MAX_SCAN_SIZE stays at or below it).
 StreamMaxLength ${MAX_SCAN_MB}M
 MaxFileSize ${MAX_SCAN_MB}M
+# With everything unpacked, four times that. erpnext_drive_integrations/file_links/incoming.py refuses above three times.
+MaxScanSize ${MAX_TOTAL_MB}M
+# Above its limits the scanner answers "OK" for what it did not read (no), or reports a virus of the name
+# Heuristics.Limits.Exceeded (yes): then Drive deletes such a file, and mail, chat and documents refuse it.
+AlertExceedsMax $ALERT_OVER_LIMIT
+TemporaryDirectory $SCAN_TMP
 ReadTimeout 120
 CommandReadTimeout 30
 SelfCheck 3600
