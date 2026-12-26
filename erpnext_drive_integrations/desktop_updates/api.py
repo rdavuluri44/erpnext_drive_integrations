@@ -17,7 +17,7 @@ def overview(product=None):
 @computer_changes.limited(20, 'POST')
 def first_phones(product=None, name=None):
     """The owner's computer: the owner's phone is the first that counts for this product. Answers its `trusted_phones`.
-    `name`: `product` in the Windows client's config.json."""
+    `name`: `product` in the Windows client's config.json; without it `desktop_updates_product` of the site config, or made of the shown name."""
     require_user()
     return service.first_phones(product, name)
 

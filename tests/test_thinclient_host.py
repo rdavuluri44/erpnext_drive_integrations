@@ -475,7 +475,7 @@ class DeskVM(unittest.TestCase):
         host_text = (RFS / 'usr/local/sbin/thinclient-host').read_text(encoding='utf-8')
         self.assertIn("localsend_ports=tchost.localsend_ports(cfg, desks)", host_text)
         self.assertIn("localsend_port=int((info.get('localsend_ports') or {}).get(str(desk)) or 0)", host_text)
-        # PP23's correction (owner, 18 December 2026): only the devices named; no VAPIC, 9p, SD card, smart card,
+        # Owner, 18 December 2026: only the devices named; no VAPIC, 9p, SD card, smart card,
         # USB redirection, guest agent or other audio
         self.assertEqual(cmd[cmd.index('-global') + 1], 'kvm-apic.vapic=false')
         self.assertIn('-nodefaults', cmd)
@@ -772,7 +772,7 @@ class Units(unittest.TestCase):
         text = (MODULE / 'customize-base.sh').read_text(encoding='utf-8')
         self.assertIn('qemu-system-x86_64', text)
         self.assertNotIn('enable thinclient-host-screen', text)
-        # PP23's correction: QEMU's unused parts are taken out of the image, the ones the desks use are checked
+        # QEMU's unused parts are taken out of the image, the ones the desks use are checked
         for gone in ('audio-pipewire', 'audio-pa', 'audio-jack', 'hw-usb-redirect', 'hw-usb-smartcard', 'ui-sdl',
                      'qemu-bridge-helper', 'vhost-user-gpu'):
             self.assertIn(gone, text[text.index('for m in audio-pipewire'):text.index('for m in audio-alsa')])

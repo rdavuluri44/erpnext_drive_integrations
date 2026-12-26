@@ -31,6 +31,7 @@ sys.path.insert(0, str(MODULE))
 sys.path.insert(0, str(LIB))
 sys.dont_write_bytecode = True
 import thinclient as tc  # noqa: E402
+os.environ.setdefault('TC_WEB_NEVER', str(ROOT / 'tests/fixtures/thinclient_web_never.json'))  # P374: an image needs its never-list
 import tcsettings  # noqa: E402
 import tcweb  # noqa: E402
 import tcwindow  # noqa: E402
@@ -237,10 +238,10 @@ class CameraAndMicrophone(unittest.TestCase):
         self.assertEqual(tcsettings.web_policy(settings())['AudioCaptureAllowedUrls'], [])
 
     def test_the_ticks_are_checked(self):
-        for bad in (['nope'], ['gst', 'gst'], 'gst', [1], ['gst'] * 21):
+        for bad in (['nope'], ['gst', 'gst'], 'gst', [1], ['gst'] * 101, None):
             with self.assertRaises(tcsettings.SettingsError, msg=repr(bad)):
                 settings(media_sites=bad)
-        self.assertEqual(tcsettings.LIMITS['web.media_sites'], (0, 20))
+        self.assertEqual(tcsettings.LIMITS['web.media_sites'], (0, 100))   # P374: 20 before
 
     def test_the_tick_is_a_key_of_the_group_not_of_each_site(self):
         """An image that does not know a key of a group leaves it out and takes the file (P222); a key it does not
@@ -1120,7 +1121,7 @@ function world(store, tabs, types) {
   const say = (msg) => new Promise((r) => chrome.runtime.onMessage.fire(msg, {id: 'x'}, r));
   const setInterval = (fn) => { intervals.push(fn); return intervals.length; };
   const ctx = {chrome, fetch: async () => ({json: async () => JSON.parse(SITES_NOW.text), text: async () => SITES_NOW.text}),
-               URL, setImmediate, setTimeout, setInterval, Date,
+               URL, URLSearchParams, setImmediate, setTimeout, setInterval, Date,
                Map, Set, Promise, JSON, Math, Array};
   vm.createContext(ctx);
   vm.runInContext(code, ctx);
@@ -1403,23 +1404,26 @@ class WebExtensionWindows(unittest.TestCase):
         self.assertTrue(out['closed5'])
         self.assertEqual(out['desk2'], {'seq': 2, 'path': '/desk/sales-invoice/X?a=1'})
         self.assertEqual(out['tabsAfter'], [['tax', 2], ['gst', 3]])
-        self.assertEqual(out['desk3'], out['desk2'])
+        # P374: another host is not the Desk: the Desk is told the page was refused, with its host only; the tab had shown
+        # a page (it goes back), a case today's Desk was never told of: marked extra (desk-link.js gates it)
+        self.assertEqual(out['desk3'], {'seq': 3, 'path': '/.thinclient/blocked#type=blocked&host=erp.example.com.evil.example'
+                                                          '&extra=1'})
 
     def test_p198_refused_pages_close_or_go_back(self):
         out = self.run_scenario('p198-blocked')
         self.assertEqual(out['frame'], {'removed': [], 'back': [], 'desk': None})
         # never showed an allowed page: the site's tab closes with its site; the Desk is told (the consent extension's
-        # mark, through the strip's title)
+        # mark, through the strip's title; P374: with the refused page's host only, in the mark's fragment)
+        told = {'seq': 1, 'path': '/.thinclient/blocked#type=blocked&host=sso.blocked.example'}
         self.assertEqual(out['never']['removed'], [4])
         self.assertEqual(out['never']['tabs'], [['tax', 2]])
-        self.assertEqual(out['never']['desk'], {'seq': 1, 'path': '/.thinclient/blocked'})
-        # showed a page: back, nothing closed, nothing told
+        self.assertEqual(out['never']['desk'], told)
+        # showed a page: back, nothing closed (P374: the Desk is told too, one message per 1.2 s, so the next one waits
+        # behind the first and the same host again within 10 s is told once: see WebFiles)
         self.assertEqual(out['shown'], {'removed': [4], 'back': [2, 3], 'tabs': [['tax', 2]],
-                                        'second': {'win': 3, 'tab': 3, 'site': 'tax'},
-                                        'desk': {'seq': 1, 'path': '/.thinclient/blocked'}})
-        self.assertEqual(out['noHistory'], {'removed': [4, 3], 'second': None,
-                                            'desk': {'seq': 1, 'path': '/.thinclient/blocked'}})
-        self.assertEqual(out['second'], {'removed': [4, 3, 6], 'desk': {'seq': 1, 'path': '/.thinclient/blocked'}})
+                                        'second': {'win': 3, 'tab': 3, 'site': 'tax'}, 'desk': told})
+        self.assertEqual(out['noHistory'], {'removed': [4, 3], 'second': None, 'desk': told})
+        self.assertEqual(out['second'], {'removed': [4, 3, 6], 'desk': told})
         self.assertEqual(out['deskAddress'], {'tabs': [['tax', 2]], 'desk': {'seq': 2, 'path': '/desk/todo'}})
         # the mark is the one the consent extension knows
         consent = (RFS / 'usr/share/thinclient/consent-extension/background.js').read_text(encoding='utf-8')
@@ -1539,7 +1543,7 @@ class StripPage(unittest.TestCase):
         ext = json.loads(tcsettings.files(s)['usr/share/thinclient/web-extension/sites.json'][0])
         self.assertEqual(ext['strip'], tcsettings.WEB_STRIP)
         self.assertEqual([x['id'] for x in ext['sites']], [x['id'] for x in SITES])
-        self.assertEqual(sorted(ext['sites'][0]), ['hosts', 'icon', 'id', 'name', 'url'])
+        self.assertEqual(sorted(ext['sites'][0]), ['download', 'hosts', 'icon', 'id', 'name', 'upload', 'url'])
 
 
 if __name__ == '__main__':

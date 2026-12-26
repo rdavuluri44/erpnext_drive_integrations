@@ -59,7 +59,8 @@ func (h standin) Running(string) int {
 	return 0
 }
 
-func (h standin) Stop(string, time.Duration) bool {
+func (h standin) Stop(_ string, grace time.Duration) bool {
+	os.WriteFile(filepath.Join(h.dir, "stopped"), []byte(grace.String()), 0o600)
 	os.Remove(filepath.Join(h.dir, "runs"))
 	return true
 }
@@ -171,6 +172,14 @@ func (w *world) say(version string, on bool, below ...string) List {
 	return l
 }
 
+// fix is a version that ends a pause: the ERP names it as the lowest good one.
+func (w *world) fix(version, app string) (List, []byte) {
+	pack := zipOf(w.t, w.contentsOf(version, app))
+	l := w.list(version, pack)
+	l.PausedBelow = version
+	return l, pack
+}
+
 // setupFile puts a setup file together and gives its path.
 func (w *world) setupFile(version, app string) string {
 	pack := zipOf(w.t, w.contentsOf(version, app))
@@ -272,6 +281,10 @@ func (w *world) cut(job string, step int) bool {
 }
 
 func TestMain(m *testing.M) {
+	if os.Getenv("WC_SLEEP") != "" { // a program for TestHelpers: it only has to be there
+		time.Sleep(2 * time.Minute)
+		os.Exit(0)
+	}
 	job := os.Getenv("WC_JOB")
 	if job == "" {
 		os.Exit(m.Run())

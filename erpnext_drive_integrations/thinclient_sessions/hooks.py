@@ -6,8 +6,11 @@ after_migrate = ["erpnext_drive_integrations.thinclient_sessions.setup.install"]
 doc_events = {"User": {"before_insert": "erpnext_drive_integrations.thinclient_sessions.setup.give_role"}}
 scheduler_events = {
     "daily": ["erpnext_drive_integrations.thinclient_sessions.api.purge",
-              "erpnext_drive_integrations.thinclient_sessions.localsend_api.purge"],
-    "hourly": ["erpnext_drive_integrations.thinclient_sessions.api.close_stale"],
+              "erpnext_drive_integrations.thinclient_sessions.localsend_api.purge",
+              "erpnext_drive_integrations.thinclient_sessions.web_sites_api.purge"],
+    "hourly": ["erpnext_drive_integrations.thinclient_sessions.api.close_stale",
+               # P374: the websites list again when the settings publisher does not have it yet
+               "erpnext_drive_integrations.thinclient_sessions.web_sites_api.publish_if_behind"],
     # P366 step 2: the week's TPM proofs, one line to the admin's inbox
     "weekly": ["erpnext_drive_integrations.private_network.tpm.weekly_line"],
 }

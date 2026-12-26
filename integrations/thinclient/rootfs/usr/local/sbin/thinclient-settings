@@ -11,6 +11,10 @@ The image carries only the file's address (/etc/thinclient/settings-source.json)
 the checks in tcsettings.py, and its serial is not lower than the last good one. The last good copy (the file and its
 signature, checked again when read) is kept on the stick's or the desktop's TC_DATA partition, so a missing or bad
 file never locks a branch out. Nothing is printed but the outcome and the serial; the journal stays in memory.
+
+Phone-approved updates (owner's choice B, 25 December 2026): update.phone_approval of applied settings goes to
+tcphoneupdate.settings_latch, which keeps the switch on TC_DATA the first time it is switched on and never lets later
+settings switch it off or replace its first list of phones (one line in the journal when it leaves the key out).
 """
 import json
 import os
@@ -24,6 +28,7 @@ sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient')
 import tcsettings  # noqa: E402
 import tcenrol  # noqa: E402  P235: the Universal Client's enrolment
 import tcown  # noqa: E402  P274: the partitions of the device this start came from
+import tcphoneupdate  # noqa: E402  update.phone_approval: the switch for phone-approved updates, one way
 
 SOURCE = os.environ.get('THINCLIENT_SETTINGS_SOURCE', '/etc/thinclient/settings-source.json')
 KEYRING = os.environ.get('THINCLIENT_SETTINGS_KEYRING', '/etc/thinclient/settings-keyring.gpg')
@@ -174,9 +179,9 @@ def fetch(url):
         parts = []
         for address in (url, url + '.sig'):
             with urllib.request.urlopen(address, timeout=FETCH_TIMEOUT) as answer:
-                parts.append(answer.read(256 * 1024 + 1))
-        if any(len(p) > 256 * 1024 for p in parts):
-            log('the settings file is larger than 256 KB; refused')
+                parts.append(answer.read(tcsettings.SETTINGS_MAX_BYTES + 1))
+        if any(len(p) > tcsettings.SETTINGS_MAX_BYTES for p in parts):     # P374: 2 MB (256 KB before)
+            log('the settings file is larger than 2 MB; refused')
             return None
         return parts[0], parts[1]
     except OSError as exc:
@@ -280,6 +285,20 @@ def install_logo(source, folder, s, may_fetch=True):
     return changed
 
 
+PHONE_SAID = ['']   # the last line phone_approval wrote: said once, not at every round
+
+
+def phone_approval(s):
+    """The switch for phone-approved updates from these settings (checked and applied): kept on TC_DATA the first time
+    it is switched on, never switched off or replaced by later settings (tcphoneupdate.settings_latch). Its line goes to
+    the journal once, not at every round of the same file."""
+    what, line = tcphoneupdate.settings_latch((s.get('update') or {}).get('phone_approval'), s.get('serial', 0))
+    if line and line != PHONE_SAID[0]:
+        log(line)
+    PHONE_SAID[0] = line
+    return what
+
+
 FIRST = ('tailnet',)       # the private network first: a new PC's or desk's node name waits for it
 
 
@@ -305,6 +324,7 @@ def step(source, folder, current, restart=True):
     changed = tcsettings.apply(candidate, ROOT, read_json(BUILD, {}), previous=current)
     if install_logo(source, folder, candidate):
         changed.add('kiosk')
+    phone_approval(candidate)
     if changed:
         log(f"applied serial {candidate['serial']}; changed: {', '.join(sorted(changed))}")
         if restart:
@@ -369,6 +389,7 @@ def main(argv):
         if current is not None:
             tcsettings.apply(current, ROOT, read_json(BUILD, {}))
             install_logo(source, folder, current, may_fetch=False)
+            phone_approval(current)
             log(f"last good copy applied, serial {current['serial']}")
         if current is None:
             log('no settings yet: the kiosk shows the waiting page and this keeps trying')

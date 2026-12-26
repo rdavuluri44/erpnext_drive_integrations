@@ -15,7 +15,7 @@
                                key does not count: give up the node's login and join again with today's approval
                                page and a new code
 
-Settings: /etc/thinclient/tailnet.json (login_server, hostname_prefix, vnc_port), rendered from the profile.
+Settings: /etc/thinclient/tailnet.json (login_server, hostname_prefix; vnc_port is fixed at 5900, CONTRACT.md section 17), rendered from the profile.
 The key is never printed or logged. Without a login server, or without state and key, the node does not join and
 the VNC server never starts. A system started with no stick data (no TC_VAULT, no TC_DATA) has nowhere to keep the node's
 state, so it would need an approval at every start: there the node and the support screen do not start at all.
@@ -1421,7 +1421,7 @@ def cmd_up():
     if not server:
         log('no login server set: the node does not join')
         return 0
-    firewall(c.get('vnc_port', 5900))
+    firewall(5900)   # the support port, fixed from the "Get help" image on (CONTRACT.md section 17)
     signin_route(c, joined=False)   # until joined, sign-in uses the public address (and a group member is refused)
     desk = tcdesks.desk_number()
     if not desk:

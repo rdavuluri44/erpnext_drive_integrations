@@ -712,7 +712,7 @@ class SwitchOffConsentHost(unittest.TestCase):
 
     def test_tc_info_says_what_this_image_can_do(self):
         with tempfile.TemporaryDirectory() as tmp:
-            self.assertEqual(consent_mod.tc_info('boot=live', tmp)['can'], ['lock', 'switch-off', 'keys-1225'])
+            self.assertEqual(consent_mod.tc_info('boot=live', tmp)['can'], ['lock', 'switch-off', 'keys-1225', 'support'])
         source = (RFS / 'usr/local/sbin/thinclient-consent-host').read_text(encoding='utf-8')
         self.assertIn("msg.get('type') == 'switch-off':   # P198", source)
         self.assertIn("msg.get('type') == 'lock':      # P198", source)

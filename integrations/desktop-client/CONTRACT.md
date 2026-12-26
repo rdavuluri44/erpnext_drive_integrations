@@ -132,7 +132,7 @@ puts the window away. `paused` comes before `too-old` when both hold. When eithe
 - `update-status.json` at the top: `{"version","channel","paused","offered","list_issued","last_good","last_try","reason"}`, the
   PC's clock in UTC. `paused`: whether the program that was started last is paused. `reason`: `ok`, `version_failed` (the offered
   version did not come up here), `not_checked`, or a code of `update/README.md`.
-- `chromium_min` in `app/cef.lock.json`: a release with an older engine is refused. A trial build (`-Trial`) has its own
+- `chromium_min` in `app/electron.lock.json`: a release with an older engine is refused. A trial build (`-Trial`) has its own
   channel `trial` and file names, and never mixes with the release.
 - A pause comes from the approved update list: `paused` (`true`) pauses every version, `paused_below` (a version) every version older
   than that one, and stays in every later list. While the running version is paused, the updater keeps `paused.json` at the top;
@@ -655,6 +655,8 @@ ERP module `file_links/` (`file_requests.py`, `incoming.py`, `request_rules.py`)
   settings), deleted together with it; no earlier change or deletion, by nobody.
 - Calls for Mail's page: `file_requests.state(message_id)`, `file_requests.ask(message_id)`: `asked`, `asked_before`, `confirm` (unknown sender), `not_a_file_link`.
 - Upload: at most `file_request_max_mb` (100; 1 to 500), `file_request_days` (7; 1 to 30).
+- **In the webmail.** The mail's frame posts `{source: "cloud-session", type: "file-request", id, call: "state"|"ask", message_id, link, confirmed}` to the Desk's page, which relays it to `file_links.file_requests.state` or `.ask` and answers
+  `{source: "cloud-desk", type: "file-request", id, state}`: `not_a_file_link`, `not_asked`, `asked`, `received`, `ended`, or null when it failed. Only from the webmail's own frame and origin. The guide: `docs/guides/file-requests.md`.
 
 ## 20. The archive for old files
 
@@ -663,6 +665,9 @@ ERP module `file_archive/`: one engine, one adapter for each kind (`links`, `mai
   and compared by SHA-256 and size, and only then the adapter removes the original and leaves the entry. Any failure leaves the original and raises one alert.
 - **Ask:** `archive.ask(kind, id)`: `{ok, state}`: `asked`, `coming`, `here`. Brought back at the next quiet time (`archive_quiet_from`, `archive_quiet_to`: 22:00 to 06:00), always within 24 hours, checked by SHA-256, and here
   for `archive_back_days` (30; 1 to 365). `archive.state(kind, ids)` for the note beside a file. Who may ask: who may open the file.
+- **Told:** `archive.news()` gives the fixed place what this person has not read yet (`arrived`, `late`, `failed`), `archive.seen(id)` ends one. `archive.entries(start)` is the administrators' list. The calls are `file_archive.api.*`.
+- **Trials, 26 December 2026:** `mail` and `drive` found no safe way, so both stay off and cannot be switched on. A stored mail can only be replaced by another one, which breaks its signatures; on oCIS 9.0.0-rc.3 a file whose
+  bytes are away answers an error to opening, links, old versions and the download of its folder.
 - **End:** when the kind's own rule deletes the file, both copies go too.
 - Texts: the agreed table; administrators see names, for private files only the person and the date.
 

@@ -8,18 +8,25 @@ here, to the host that serves the signed settings file; this service is the only
 that never leaves this host (gpg's own key store in GNUPGHOME, readable only by this service's user). It:
 
 1. checks the list (the same rules the thin client applies: tcsettings.web_errors, through sign_settings.make);
-2. puts it into the company's settings profile in place of the profile's own web.sites and web.media_sites (the
-   profile file itself is not changed: the merged copy is kept in STATE_DIR, with the ERP's list as web-sites.json),
+2. puts it into the company's settings profile in place of the profile's own web.sites, web.media_sites,
+   web.upload_sites and web.download_sites (the profile file itself is not changed: the merged copy is kept in STATE_DIR,
+   with the ERP's list as web-sites.json),
    and signs and publishes the settings file with sign_settings.py, as an administrator would by hand (the logo and the
    enrolment bundle too);
 3. sends every online thin client on the private network the signed nudge, LS_broadcast (tclocalsend.make_nudge), one
    UDP datagram to its LocalSend port (53317), so it fetches the new file at once. A thin client that misses it fetches
    at its next start or within settings_safety_minutes (an hour by default).
 
-    POST /publish  {"sites": [{"id", "name", "url", "hosts"}], "media_sites": ["<site id>", ...]}
+    POST /publish  {"sites": [{"id", "name", "url", "hosts"}], "media_sites": ["<site id>", ...],
+                    "upload_sites": ["<site id>", ...], "download_sites": ["<site id>", ...]}
                    -> {"ok": true, "serial": N, "nudged": <thin clients told>}
+                   upload_sites and download_sites (P374, CONTRACT.md section 16) may be left out, so an ERP from before
+                   the ticks still works: a list left out stays out of the signed settings (a thin client then lets
+                   every listed site upload and download); a list sent, also [], is signed as sent (only those sites).
+                   Limits are tcsettings' own: 100 sites, 20 hosts a site, 400 hosts together, 100 ids a list.
                    or {"ok": false, "code": "bad_request" | "refused" | "sign_failed" | "busy", "message": "..."}
-    GET  /sites    the list in force (the ERP's last one, else the profile's own), for the ERP page's first view
+    GET  /sites    the list in force (the ERP's last one, else the profile's own), for the ERP page's first view;
+                   upload_sites and download_sites only when that list has them (left out stays left out)
     GET  /healthz
 
     settings_publisher.py serve                   the service (systemd/thinclient-settings-publisher.service)
@@ -71,7 +78,16 @@ import tclocalsend  # noqa: E402
 
 PORT = (1024, 65535, 8088)
 PER_HOUR = (1, 600, 120)
-BODY_MAX = 128 * 1024
+# P374 (26 December 2026): the largest valid body, at tcsettings' limits (100 sites, 400 hosts together, 100 ids a list)
+# and the ERP's longest address (web_sites.parse_address: https://, a host of 253, a path of 201, ASCII), as json.dumps
+# writes it (ensure_ascii: a name's letter outside the BMP is 12 bytes):
+#   a site: id 32 + name 40 x 12 = 480 + url 8 + 253 + 201 = 462 + its keys and punctuation ~50     ~1 024 bytes
+#   100 sites                                                                                      ~102 400
+#   400 hosts of 253, each with its quotes and ", "   400 x 257                                    ~102 800
+#   media_sites, upload_sites, download_sites: 3 x 100 ids of 32 with quotes and ", " (36)          ~10 800
+#   together about 216 KB (measured in test_the_largest_valid_body_fits: 215 666 bytes), over the former 128 KB;
+#   512 KB leaves twice that. The ERP reads GET /sites, the same list, up to 256 KB.
+BODY_MAX = 512 * 1024
 STATE_FILE = 'web-sites.json'      # the ERP's last list, in STATE_DIR
 PROFILE_FILE = 'profile.json'      # the merged profile that was signed, in STATE_DIR
 NUDGE_PEERS_MAX = 2000
@@ -155,32 +171,56 @@ def authorised(config, address, header):
 # ---------- the list from the ERP ----------
 
 SITE_KEYS = ('id', 'name', 'url', 'hosts')
+TICK_KEYS = ('upload_sites', 'download_sites')   # P374: may be left out (an ERP from before the ticks); never filled in
+LIST_KEYS = ('media_sites',) + TICK_KEYS
+# The thin client's own limits (tcsettings.LIMITS), so the two never drift apart.
+SITES_MAX = thinclient.tcsettings.LIMITS['web.sites'][1]
+SITE_HOSTS_MAX = thinclient.tcsettings.LIMITS['web.site_hosts'][1]
+HOSTS_TOTAL_MAX = thinclient.tcsettings.LIMITS['web.hosts_total'][1]
+LIST_MAX = {key: thinclient.tcsettings.LIMITS['web.' + key][1] for key in LIST_KEYS}
 
 
 def web_list(body):
-    """The ERP's list, its shape checked (the rules themselves are tcsettings', applied when it is signed)."""
-    if not isinstance(body, dict) or set(body) - {'sites', 'media_sites'}:
-        raise Refused(400, 'bad_request', 'a JSON object with sites and media_sites')
-    sites, media = body.get('sites'), body.get('media_sites', [])
-    if not isinstance(sites, list) or not isinstance(media, list) or len(sites) > 20:
-        raise Refused(400, 'bad_request', 'sites and media_sites are lists (at most 20 sites)')
-    out = []
+    """The ERP's list, its shape and sizes checked (the rules themselves are tcsettings', applied when it is signed).
+    media_sites left out is []; upload_sites and download_sites left out stay left out."""
+    if not isinstance(body, dict) or set(body) - {'sites', *LIST_KEYS}:
+        raise Refused(400, 'bad_request', 'a JSON object with sites, media_sites, upload_sites and download_sites')
+    sites = body.get('sites')
+    if not isinstance(sites, list) or len(sites) > SITES_MAX:
+        raise Refused(400, 'bad_request', f'sites is a list of at most {SITES_MAX} sites')
+    lists = {key: body.get(key, []) for key in LIST_KEYS if key in body or key == 'media_sites'}
+    for key, ids in lists.items():
+        if not isinstance(ids, list) or len(ids) > LIST_MAX[key]:
+            raise Refused(400, 'bad_request', f'{key} is a list of at most {LIST_MAX[key]} site ids')
+    out, total = [], 0
     for site in sites:
         if not isinstance(site, dict) or set(site) != set(SITE_KEYS):
             raise Refused(400, 'bad_request', 'each site has id, name, url and hosts')
+        if not isinstance(site['hosts'], list) or len(site['hosts']) > SITE_HOSTS_MAX:
+            raise Refused(400, 'bad_request', f'a site has a list of at most {SITE_HOSTS_MAX} hosts')
+        total += len(site['hosts'])
         out.append({k: copy.deepcopy(site[k]) for k in SITE_KEYS})
-    return {'sites': out, 'media_sites': list(media)}
+    if total > HOSTS_TOTAL_MAX:
+        raise Refused(400, 'bad_request', f'at most {HOSTS_TOTAL_MAX} hosts together')
+    return {'sites': out, **{key: list(ids) for key, ids in lists.items()}}
 
 
 def merged_profile(profile, profile_path, listing):
-    """The company's profile with the ERP's list in place of web.sites and web.media_sites. A site's icon is kept from
-    the profile when the same id is there (the ERP's page has no icons). logo_file is made absolute, so the merged copy
-    signs from another folder."""
+    """The company's profile with the ERP's list in place of web.sites, web.media_sites, web.upload_sites and
+    web.download_sites. upload_sites or download_sites the list leaves out is left out here too, also when the profile
+    has it (a thin client then lets every listed site upload and download, as before the ticks); never written as [].
+    A site's icon is kept from the profile when the same id is there (the ERP's page has no icons). logo_file is made
+    absolute, so the merged copy signs from another folder."""
     out = copy.deepcopy(profile)
     web = dict(out.get('web') or {})
     icons = {s.get('id'): s.get('icon', '') for s in web.get('sites') or [] if isinstance(s, dict)}
     web['sites'] = [dict(s, icon=icons[s['id']]) if icons.get(s['id']) else dict(s) for s in listing['sites']]
     web['media_sites'] = list(listing['media_sites'])
+    for key in TICK_KEYS:
+        if key in listing:
+            web[key] = list(listing[key])
+        else:
+            web.pop(key, None)
     out['web'] = web
     logo = (out.get('start_screen') or {}).get('logo_file')
     if logo:
@@ -227,7 +267,8 @@ def publish(config, listing, run_sign=None):
 
 
 def in_force(config):
-    """The web sites list in force: the ERP's last one, else the profile's own web.sites and web.media_sites."""
+    """The web sites list in force: the ERP's last one, else the profile's own web.sites and web.media_sites (and its
+    web.upload_sites and web.download_sites when it has them as lists). A list left out stays left out."""
     keep = Path(config['state']) / STATE_FILE
     try:
         return web_list(json.loads(keep.read_text(encoding='utf-8')))
@@ -237,7 +278,11 @@ def in_force(config):
     web = profile.get('web') or {}
     sites = [{k: s.get(k, [urlsplit_host(s.get('url'))] if k == 'hosts' else '') for k in SITE_KEYS}
              for s in web.get('sites') or [] if isinstance(s, dict)]
-    return {'sites': sites, 'media_sites': list(web.get('media_sites') or [])}
+    out = {'sites': sites, 'media_sites': list(web.get('media_sites') or [])}
+    for key in TICK_KEYS:
+        if isinstance(web.get(key), list):
+            out[key] = list(web[key])
+    return out
 
 
 def urlsplit_host(url):
