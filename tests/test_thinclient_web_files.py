@@ -369,7 +369,8 @@ const chrome = {runtime: {id: 'x', lastError: undefined, getURL: (p) => 'chrome-
             get: (id, o, cb) => setImmediate(() => cb({id, type: 'popup', tabs: [{id}]})),
             getAll: (o, cb) => cb([]), remove: () => {}, create: (o, cb) => cb && cb({id: 99})},
   webNavigation: {onErrorOccurred: ev(), onCommitted: ev()}, webRequest: {onErrorOccurred: ev()},
-  downloads: {onDeterminingFilename: ev(), onCreated: ev(),
+  downloads: {onDeterminingFilename: ev(), onCreated: ev(), onChanged: ev(),
+              search: (q, cb) => setImmediate(() => cb((c.items || []).filter((i) => i.id === q.id))),
               cancel: (id, cb) => { cancelled.push(id); cb && cb(); }, erase: (q, cb) => { erased.push(q.id); cb && cb(); }}};
 let now = 1000000;
 const FakeDate = {now: () => now};
@@ -393,6 +394,7 @@ const look = () => { const d = store.st && store.st.desk; if (d && !desks.some((
       chrome.downloads.onCreated.fire(s.download);
       chrome.downloads.onDeterminingFilename.fire(s.download, () => { out.suggested += 1; });
     }
+    if (s.finish !== undefined) chrome.downloads.onChanged.fire({id: s.finish, state: {previous: 'in_progress', current: s.state || 'complete'}});
     if (s.open) chrome.tabs.onCreated.fire(Object.assign({pendingUrl: s.open.url}, s.open));
     if (s.refuse) chrome.webNavigation.onErrorOccurred.fire(Object.assign({frameId: 0, error: 'net::ERR_BLOCKED_BY_ADMINISTRATOR'}, s.refuse));
     await settle(); await settle();
@@ -427,8 +429,8 @@ def node(harness, *args):
 
 @unittest.skipUnless(shutil.which('node'), 'needs node')
 class WebExtensionFiles(unittest.TestCase):
-    def run_bg(self, steps, sites=None, st=None):
-        case = {'sites': sites or EXT_SITES, 'st': st or EXT_ST, 'steps': steps}
+    def run_bg(self, steps, sites=None, st=None, items=None):
+        case = {'sites': sites or EXT_SITES, 'st': st or EXT_ST, 'steps': steps, 'items': items or []}
         return node(BG_HARNESS, str(EXT / 'background.js'), json.dumps(case))
 
     def test_each_page_learns_what_its_site_may(self):
@@ -474,6 +476,26 @@ class WebExtensionFiles(unittest.TestCase):
         self.assertEqual(out['erased'], [1, 3, 4])
         self.assertEqual(out['suggested'], 5, 'every download gets its answer, so none waits')
         self.assertEqual(out['desk'], [MARK + 'type=download-off&site=tax'])   # once within 10 s
+
+    def test_a_finished_download_a_site_may_make_is_told_with_its_name_and_size(self):
+        # CONTRACT section 16: the Desk records a download; the file's name only, never a path; one per finished file
+        items = [{'id': 11, 'url': 'https://cdn.other.example/r.pdf', 'referrer': 'https://sales.example.net/b',
+                  'filename': '/home/web/Downloads/Return 2026.pdf', 'fileSize': 2048, 'totalBytes': 2048},
+                 {'id': 12, 'url': 'https://www.tax.example.org/f.pdf', 'referrer': 'https://www.tax.example.org/a',
+                  'filename': '/home/web/Downloads/f.pdf', 'fileSize': 10, 'totalBytes': 10},
+                 {'id': 13, 'url': 'https://sales.example.net/c.pdf', 'referrer': 'https://sales.example.net/b',
+                  'filename': '/home/web/Downloads/c.pdf', 'fileSize': 5}]
+        out = self.run_bg([
+            {'download': items[0]}, {'finish': 11},
+            {'download': items[0]}, {'finish': 11},          # the same message again within 10 s: once
+            # tax may not download: refused, cancelled, never told as a download (also if Chromium said complete)
+            {'download': items[1]}, {'finish': 12},
+            {'download': items[2]}, {'finish': 13, 'state': 'interrupted'},   # did not finish: nothing
+        ], items=items)
+        self.assertEqual(out['cancelled'], [12])
+        self.assertEqual(out['desk'], [MARK + 'type=download&site=gst&name=Return+2026.pdf&size=2048',
+                                       MARK + 'type=download-off&site=tax'])
+        self.assertNotIn('home', ' '.join(out['desk']))
 
     def test_a_page_that_is_not_allowed_is_told_with_its_host_only(self):
         out = self.run_bg([
@@ -630,6 +652,8 @@ class DeskMessages(unittest.TestCase):
         base = 'https://erp.example.com/.thinclient/blocked'
         urls = [base, base + '#type=blocked&host=unlisted.example', base + '#type=upload-off&site=gst',
                 base + '#type=download-off&site=tax', base + '#type=uploaded&site=tax&name=Plan+2026.pdf&size=1234',
+                base + '#type=download&site=gst&name=Return+2026.pdf&size=2048',
+                base + '#type=download&site=gst&name=%2Fhome%2Fx.pdf&size=1',
                 base + '#type=blocked&host=a/b', base + '#type=blocked&host=unlisted.example&extra=1', base + '#type=uploaded&site=tax&name=..%2Fx&size=1',
                 base + '#type=other&site=tax', base + '?type=blocked', 'https://evil.example/.thinclient/blocked']
         out = node(CONSENT_HARNESS, str(CONSENT / 'background.js'), json.dumps(urls))
@@ -637,6 +661,7 @@ class DeskMessages(unittest.TestCase):
             [True, None], [True, {'type': 'blocked', 'host': 'unlisted.example'}],
             [True, {'type': 'upload-off', 'site': 'gst'}], [True, {'type': 'download-off', 'site': 'tax'}],
             [True, {'type': 'uploaded', 'site': 'tax', 'name': 'Plan 2026.pdf', 'size': 1234}],
+            [True, {'type': 'download', 'site': 'gst', 'name': 'Return 2026.pdf', 'size': 2048}], [True, None],
             [True, None], [True, {'type': 'blocked', 'host': 'unlisted.example', 'extra': True}],
             [True, None], [True, None], [False, None], [False, None]])
         script = (CONSENT / 'background.js').read_text(encoding='utf-8')
@@ -668,6 +693,13 @@ class DeskMessages(unittest.TestCase):
         out = self.run_link(['open-link', 'blocked', 'upload-off', 'download-off', 'uploaded'], extra)
         self.assertEqual(out['posted'][1:], [[{'source': 'thinclient', 'type': 'blocked', 'host': 'unlisted.example'},
                                               'https://desk.example.com']])
+        # a finished download: only to a Desk whose can has "download" (it records it), without anything else
+        down = {'type': 'download', 'site': 'gst', 'name': 'Return 2026.pdf', 'size': 2048, 'path': 'dropped'}
+        out = self.run_link(['open-link', 'blocked', 'upload-off', 'download-off', 'uploaded'], down)
+        self.assertEqual((out['posted'][1:], out['replies']), ([], [{'told': False}]), 'a Desk without download')
+        out = self.run_link(['open-link', 'blocked', 'download'], down)
+        self.assertEqual(out['posted'][1:], [[{'source': 'thinclient', 'type': 'download', 'site': 'gst',
+                                               'name': 'Return 2026.pdf', 'size': 2048}, 'https://desk.example.com']])
         out = self.run_link(['blocked'], None)          # the plain mark, as before
         self.assertEqual(out['posted'][1:], [[{'source': 'thinclient', 'type': 'blocked'}, 'https://desk.example.com']])
 
