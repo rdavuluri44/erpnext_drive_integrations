@@ -488,7 +488,7 @@ def provisional_desk(bundle):
     import tcsettings
     keyring = os.path.join(workdir(), 'provisional-keyring.gpg')
     try:
-        data = fetch(bundle['settings_url'], 256 * 1024)
+        data = fetch(bundle['settings_url'], tcsettings.SETTINGS_MAX_BYTES)     # P374: 2 MB (256 KB before)
         signature = fetch(bundle['settings_url'] + '.sig', 64 * 1024)
         with open(keyring, 'wb') as handle:
             handle.write(tcenrol.keyring_of(bundle))

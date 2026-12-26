@@ -20,8 +20,7 @@ that is neither:
 * Field Face Settings and Thin Client Profile Settings have their own step (`custom_hr.face_settings.materialise`,
   `thinclient_sessions.setup.store_defaults`);
 * Desk App Access, Commands and Mailbox Administration have no setting with a default;
-* Cockpit Settings has one, the tick box `use_own_cards`, and Thin Client Web Sites one, `seeded`. Both are off by
-  default: empty is off already, and saves.
+* Cockpit Settings has one, the tick box `use_own_cards`, off by default: empty is off already, and saves.
 
 Written with AI assistance (Claude Code).
 """
@@ -93,6 +92,12 @@ def _file_tabs():
     return file_tabs.settings()
 
 
+def _websites():
+    from erpnext_drive_integrations.thinclient_sessions import web_sites
+    # 0 and out of range count as the default there; the ticks are off when empty.
+    return {**web_sites.settings(frappe.db.get_singles_dict('Thin Client Web Sites') or {}), 'all_thin_clients_new': 0}
+
+
 # Each settings page and what applies on it now, {field: value}.
 PAGES = {
     'Phone App Settings': _phone_app,
@@ -107,6 +112,7 @@ PAGES = {
     'Mail Check Settings': _mail_check,
     'Desk Web Settings': _desk_web,
     'Desk File Tab Settings': _file_tabs,
+    'Thin Client Web Sites': _websites,
 }
 
 

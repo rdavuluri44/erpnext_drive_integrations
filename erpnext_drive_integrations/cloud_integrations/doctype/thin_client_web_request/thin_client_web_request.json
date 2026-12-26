@@ -1,0 +1,103 @@
+{
+  "doctype": "DocType",
+  "name": "Thin Client Web Request",
+  "module": "Cloud Integrations",
+  "custom": 0,
+  "autoname": "hash",
+  "in_create": 1,
+  "allow_rename": 0,
+  "sort_field": "creation",
+  "sort_order": "DESC",
+  "title_field": "host",
+  "description": "P374: who asked for which website and what was decided. Decided on the page Websites; read only here.",
+  "field_order": [
+    "host",
+    "user",
+    "reason",
+    "state",
+    "asked_at",
+    "decided_by",
+    "decided_at",
+    "answer",
+    "seen"
+  ],
+  "fields": [
+    {
+      "fieldname": "host",
+      "fieldtype": "Data",
+      "label": "Address",
+      "length": 253,
+      "in_list_view": 1,
+      "search_index": 1,
+      "read_only": 1
+    },
+    {
+      "fieldname": "user",
+      "fieldtype": "Link",
+      "label": "Asked by",
+      "options": "User",
+      "in_list_view": 1,
+      "search_index": 1,
+      "read_only": 1
+    },
+    {
+      "fieldname": "reason",
+      "fieldtype": "Small Text",
+      "label": "Reason",
+      "in_list_view": 1,
+      "read_only": 1
+    },
+    {
+      "fieldname": "state",
+      "fieldtype": "Select",
+      "label": "State",
+      "options": "Waiting\nApproved\nRefused",
+      "default": "Waiting",
+      "in_list_view": 1,
+      "in_standard_filter": 1,
+      "search_index": 1,
+      "read_only": 1
+    },
+    {
+      "fieldname": "asked_at",
+      "fieldtype": "Datetime",
+      "label": "Asked",
+      "read_only": 1
+    },
+    {
+      "fieldname": "decided_by",
+      "fieldtype": "Link",
+      "label": "Decided by",
+      "options": "User",
+      "read_only": 1
+    },
+    {
+      "fieldname": "decided_at",
+      "fieldtype": "Datetime",
+      "label": "Decided",
+      "read_only": 1
+    },
+    {
+      "fieldname": "answer",
+      "fieldtype": "Small Text",
+      "label": "Reason of a refusal",
+      "read_only": 1
+    },
+    {
+      "fieldname": "seen",
+      "fieldtype": "Check",
+      "label": "Seen by the person",
+      "default": "0",
+      "read_only": 1
+    }
+  ],
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1,
+      "report": 1,
+      "export": 1
+    }
+  ],
+  "track_changes": 1
+}

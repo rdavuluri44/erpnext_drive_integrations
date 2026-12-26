@@ -21,6 +21,8 @@ RELEASE, PHONES = 'release', 'phones'
 CHANNEL = 'stable'       # trial builds are approved with a throw-away key and never come here
 DAYS = 60                # as in Go: an approval counts for so long
 PHONES_MAX = 20
+ENGINE = re.compile(r'(?:[0-9.]{1,20}/)?[0-9.]{1,24}')      # "45.8.2/156.0.8078.159": Electron's version, then Chromium's
+RELEASE_MAX = 4096       # characters of a release file; a real one has about 500
 SERIAL_AHEAD_S = 86400
 VERSION = re.compile(r'(0|[1-9]\d{0,4})(\.(0|[1-9]\d{0,4})){1,3}', re.ASCII)
 PRODUCT = re.compile(r'[A-Za-z0-9](?:[A-Za-z0-9._-]{0,38}[A-Za-z0-9])')
@@ -66,16 +68,18 @@ def numbers(version):
 # ---------- a build that is ready ----------
 
 def read_release(text, product):
-    """The release file of a finished build of this product, strictly read."""
+    """The release file of a finished build of this product, strictly read: it comes from a person's computer."""
     try:
+        if not isinstance(text, str) or len(text) > RELEASE_MAX:
+            raise ValueError
         data = json.loads(text, object_pairs_hook=_once)
         package = data['package']
-        good = (data['v'] == 1 and set(data) == {'v', 'product', 'channel', 'version', 'engine', 'phones', 'package'}
+        good = (type(data['v']) is int and data['v'] == 1 and set(data) == {'v', 'product', 'channel', 'version', 'engine', 'phones', 'package'}
                 and set(package) == {'name', 'size', 'sha256'} and PRODUCT.fullmatch(data['product'])
                 and VERSION.fullmatch(data['version']) and product.package.fullmatch(package['name'])
                 and type(package['size']) is int and 0 < package['size'] <= product.size_max and SUM.fullmatch(package['sha256'])
-                and SUM.fullmatch(data['phones']) and re.fullmatch(r'[0-9.]{1,40}', data['engine']))
-    except (ValueError, KeyError, TypeError):
+                and SUM.fullmatch(data['phones']) and ENGINE.fullmatch(data['engine']))
+    except (ValueError, KeyError, TypeError, RecursionError):
         good = False
     if not good:
         raise RuleError('This is not the release file of a finished build.', 'release_invalid')
@@ -138,6 +142,12 @@ def phones_list(product, serial, keys, before=None):
     return dict(data, phones=keys)
 
 
+def product_name(shown):
+    """A product name made of the shown one ("ERP Desktop": ERPDesktop), for a deployment that has none yet; None when nothing is left."""
+    name = re.sub(r'[^A-Za-z0-9._-]+', '', str(shown or ''))[:40].strip('._-')
+    return name if PRODUCT.fullmatch(name) else None
+
+
 def plain_key(spki):
     """A phone's public key in its one spelling, as the PCs want it; also from the sign-in service's form (a dict)."""
     from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
@@ -161,6 +171,8 @@ def lowest_good(last, version, paused, false_alarm=False, told=None):
     lowest, was = last.get('paused_below'), last.get('version')
     if false_alarm and (not last.get('paused') or paused or version != was):
         raise RuleError('Only the paused version itself can be a false alarm.', 'pause_invalid')
+    if false_alarm and told:    # it frees this one version; the older ones that were paused for a flaw stay so
+        raise RuleError('A false alarm does not change which older versions are paused.', 'pause_invalid')
     if last.get('paused'):
         if numbers(version) < numbers(was):
             raise RuleError(f'Version {was} is paused. An older one cannot end that.', 'pause_invalid')

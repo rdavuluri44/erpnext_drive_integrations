@@ -1,0 +1,111 @@
+{
+  "doctype": "DocType",
+  "name": "Thin Client Web Log",
+  "module": "Cloud Integrations",
+  "custom": 0,
+  "autoname": "hash",
+  "in_create": 1,
+  "allow_rename": 0,
+  "sort_field": "creation",
+  "sort_order": "DESC",
+  "title_field": "action",
+  "description": "P374, P397: every request, answer, tick and decision about outside websites, and every file that went up or came down. Lines are only added.",
+  "field_order": [
+    "at",
+    "user",
+    "action",
+    "host",
+    "site_id",
+    "detail",
+    "file_name",
+    "size",
+    "sha256",
+    "request"
+  ],
+  "fields": [
+    {
+      "fieldname": "at",
+      "fieldtype": "Datetime",
+      "label": "Time",
+      "in_list_view": 1,
+      "search_index": 1,
+      "read_only": 1
+    },
+    {
+      "fieldname": "user",
+      "fieldtype": "Link",
+      "label": "Person",
+      "options": "User",
+      "in_list_view": 1,
+      "in_standard_filter": 1,
+      "search_index": 1,
+      "read_only": 1
+    },
+    {
+      "fieldname": "action",
+      "fieldtype": "Data",
+      "label": "What",
+      "in_list_view": 1,
+      "in_standard_filter": 1,
+      "read_only": 1
+    },
+    {
+      "fieldname": "host",
+      "fieldtype": "Data",
+      "label": "Address",
+      "length": 253,
+      "in_list_view": 1,
+      "in_standard_filter": 1,
+      "read_only": 1
+    },
+    {
+      "fieldname": "site_id",
+      "fieldtype": "Data",
+      "label": "Site",
+      "length": 32,
+      "read_only": 1
+    },
+    {
+      "fieldname": "detail",
+      "fieldtype": "Small Text",
+      "label": "Detail",
+      "read_only": 1
+    },
+    {
+      "fieldname": "file_name",
+      "fieldtype": "Data",
+      "label": "File",
+      "in_list_view": 1,
+      "read_only": 1
+    },
+    {
+      "fieldname": "size",
+      "fieldtype": "Data",
+      "label": "Size (bytes)",
+      "length": 20,
+      "read_only": 1
+    },
+    {
+      "fieldname": "sha256",
+      "fieldtype": "Data",
+      "label": "SHA-256",
+      "length": 64,
+      "read_only": 1
+    },
+    {
+      "fieldname": "request",
+      "fieldtype": "Data",
+      "label": "Request",
+      "read_only": 1
+    }
+  ],
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1,
+      "report": 1,
+      "export": 1
+    }
+  ],
+  "track_changes": 1
+}

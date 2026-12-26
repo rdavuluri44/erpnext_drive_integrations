@@ -233,7 +233,14 @@ thinclient_sessions.localsend_api.report
 thinclient_sessions.localsend_api.transfers
 thinclient_sessions.localsend_api.windows_ticket
 thinclient_sessions.ticket_proof.challenge
+thinclient_sessions.web_sites_api.answers
+thinclient_sessions.web_sites_api.ask
 thinclient_sessions.web_sites_api.blocked
+thinclient_sessions.web_sites_api.decide
 thinclient_sessions.web_sites_api.get
 thinclient_sessions.web_sites_api.ignore
+thinclient_sessions.web_sites_api.record
+thinclient_sessions.web_sites_api.requests
 thinclient_sessions.web_sites_api.save
+thinclient_sessions.web_sites_api.seen
+thinclient_sessions.web_sites_api.sites

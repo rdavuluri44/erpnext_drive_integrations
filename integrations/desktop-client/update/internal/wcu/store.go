@@ -37,7 +37,7 @@ type Store struct {
 // Host is what the updater needs from Windows; tests give a stand-in, so that no test changes this PC.
 type Host interface {
 	Start(exe string, args ...string) (Process, error)
-	Running(dir string) int                    // how many wc.exe run from this folder, without this one
+	Running(dir string) int                    // how many apps run from this folder, their helpers not counted
 	Stop(dir string, grace time.Duration) bool // waits for every program from there to end, then ends it
 	Register(c Config, root, version string, first bool) error
 	Unregister(c Config, last bool) error
@@ -324,9 +324,7 @@ func (s *Store) stage(file io.ReaderAt, l List, c Config) error {
 		return err
 	}
 	if _, err := os.Stat(dir); err == nil { // a damaged copy of the same version, or one from another package
-		if s.Host.Running(dir) > 0 {
-			s.Host.Stop(dir, 0)
-		}
+		s.Host.Stop(dir, 0) // also what is left of an app that has ended: it holds the files
 		s.step("move a damaged version away")
 		if move(dir, dir+trashMark+mark()) != nil {
 			os.RemoveAll(part)

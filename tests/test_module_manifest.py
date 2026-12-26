@@ -103,6 +103,7 @@ CROSSED = {
     ('erp-addon-shell', 'outside-chat'): (FILL, 'settings_fill.py'),
     ('erp-addon-shell', 'phone-app-server'): (f'{SHELL}; {FILL}', 'hooks.py settings_fill.py'),
     ('erp-addon-shell', 'portal-sso'): (f'{SHELL}; {FILL}', 'hooks.py settings_fill.py'),
+    ('erp-addon-shell', 'thinclient-sessions'): (FILL, 'settings_fill.py'),
     ('file-links', 'onboarding'): ("a test copy mails a code with the sender of the onboarding forms",
                                    'file_links/service.py file_links/request_mail.py'),
     ('mail', 'portal-sso'): (
@@ -111,8 +112,11 @@ CROSSED = {
         'cloud_integrations/doctype/desk_file_tab_settings/desk_file_tab_settings.py '
         'cloud_integrations/doctype/desk_web_settings/desk_web_settings.py'),
     ('mail', 'thinclient-sessions'): (
-        "the settings record of the thin clients stands in the folder of the mail settings",
-        'cloud_integrations/doctype/thin_client_profile_settings/thin_client_profile_settings.py'),
+        "the records of the thin clients (settings, websites, requests, log) stand in the folder of the mail settings",
+        'cloud_integrations/doctype/thin_client_profile_settings/thin_client_profile_settings.py '
+        'cloud_integrations/doctype/thin_client_web_log/thin_client_web_log.py '
+        'cloud_integrations/doctype/thin_client_web_request/thin_client_web_request.py '
+        'cloud_integrations/doctype/thin_client_web_sites/thin_client_web_sites.py'),
     ('mobile-push', 'admin-alerts'): (ALERT, 'mobile_push/alert_watch.py mobile_push/sender.py'),
     ('mobile-push', 'custom-hr'): ("the request log answers a repeated save once", 'mobile_push/api.py'),
     ('mobile-push', 'notifications'): ("the sender tells the notice it belongs to that no phone was reached", 'mobile_push/sender.py'),

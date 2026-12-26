@@ -1,13 +1,13 @@
 // Puts a release of the Windows client together (P198). Runs on Windows, best on GitHub's build machine:
 //
 //	pack build  --app DIR --pages DIR --node FILE --node-tags TAGS --update FILE --config FILE --version 1.2.3 --out DIR
-//	            --engine app\cef.lock.json [--logo FILE] [--icons DIR]
+//	            --engine app\electron.lock.json [--logo FILE] [--icons DIR]
 //	            -> DIR\wc-1.2.3.zip, DIR\setup-1.2.3.exe and DIR\release-1.2.3.json
 //	pack check  --setup FILE              reads a finished setup file as a PC would, and installs nothing
 //
 // It has no key and signs nothing: the release file goes to the ERP, and an administrator approves the update there on the
-// phone. "build" prints the code that the phone shows too. A browser engine older than chromium_min in cef.lock.json is
-// refused. "--trial --trial-phones FILE" makes a build for our own test PCs instead, with any engine and phones of its own:
+// phone. "build" prints the code that the phone shows too. A browser engine older than chromium_min in electron.lock.json
+// is refused. "--trial --trial-phones FILE" makes a build for our own test PCs instead, with any engine and phones of its own:
 // its channel is "trial" and its files are wc-trial-..., setup-trial-..., release-trial-... and updates-trial.list.
 //
 // Written with AI assistance (Claude).
@@ -65,7 +65,7 @@ func need(f *flag.FlagSet, args []string, names ...string) error {
 var pageRE = regexp.MustCompile(`\.(html|css|js|svg)$`)
 
 func build(f *flag.FlagSet, args []string) error {
-	app := f.String("app", "", "the app's package folder (wc.exe, wc.dll, CEF's files)")
+	app := f.String("app", "", "the app's package folder (wc.exe, which is Electron, resources\\app.asar, Electron's files)")
 	pages := f.String("pages", "", "app/pages")
 	node := f.String("node", "", "wc-node.exe")
 	nodeTags := f.String("node-tags", "", "the build tags wc-node.exe must have")
@@ -75,7 +75,7 @@ func build(f *flag.FlagSet, args []string) error {
 	out := f.String("out", "", "folder for the result")
 	logo := f.String("logo", "", "the deployment's logo.svg (else the one in pages)")
 	icons := f.String("icons", "", "folder with favicon-16/32/48/192.png for the programs' icon")
-	engine := f.String("engine", "", "app/cef.lock.json: the lowest engine a release may have")
+	engine := f.String("engine", "", "app/electron.lock.json: the lowest engine a release may have")
 	trial := f.Bool("trial", false, "for our own test PCs only: any engine, a channel of its own")
 	trialPhones := f.String("trial-phones", "", "with --trial: the phones that approve trial builds")
 	if err := need(f, args, "engine", "app", "pages", "node", "node-tags", "update", "config", "version", "out"); err != nil {
@@ -101,12 +101,12 @@ func build(f *flag.FlagSet, args []string) error {
 	if err := errors.Join(checkNetwork(settings), checkNode(*node, *nodeTags)); err != nil {
 		return err
 	}
-	lib, err := os.Open(filepath.Join(*app, "libcef.dll"))
+	program, err := os.ReadFile(filepath.Join(*app, "wc.exe"))
 	if err != nil {
-		return errors.New("libcef.dll is missing")
+		return errors.New("wc.exe is missing")
 	}
-	chromium, err := checkEngine(lib, *engine, *trial)
-	lib.Close()
+	runs, err := checkEngine(program, *engine, *trial)
+	program = nil
 	if err != nil {
 		return err
 	}
@@ -141,10 +141,8 @@ func build(f *flag.FlagSet, args []string) error {
 		files["pages/logo.svg"] = *logo
 	}
 	files["wc-node.exe"] = *node
-	for _, name := range []string{"wc.exe", "wc.dll", "libcef.dll", "pages/start.html", "pages/logo.svg"} {
-		if files[name] == "" {
-			return fmt.Errorf("%s is missing", name)
-		}
+	if err := checkApp(files); err != nil {
+		return err
 	}
 	if err := os.MkdirAll(*out, 0o700); err != nil {
 		return err
@@ -155,7 +153,7 @@ func build(f *flag.FlagSet, args []string) error {
 	}
 	defer os.RemoveAll(branded)
 	files["update.exe"] = *update
-	for _, name := range []string{"update.exe", "wc.exe", "wc.dll", "wc-node.exe"} { // ours; what others made keeps their names
+	for _, name := range []string{"update.exe", "wc.exe", "wc-node.exe"} { // ours; what others made keeps their names
 		data, err := os.ReadFile(files[name])
 		if err != nil {
 			return err
@@ -172,6 +170,9 @@ func build(f *flag.FlagSet, args []string) error {
 		if err != nil {
 			return fmt.Errorf("%s: %w", name, err)
 		}
+	}
+	if err := checkProgram(files["wc.exe"], files["resources/app.asar"]); err != nil {
+		return err
 	}
 
 	names := make([]string, 0, len(files)+1)
@@ -210,7 +211,7 @@ func build(f *flag.FlagSet, args []string) error {
 	if err := makeSetup(filepath.Join(*out, "setup-"+kind(*trial)+*version+".exe"), files["update.exe"], path, c, *version, p); err != nil {
 		return err
 	}
-	r := wcu.Release{V: 1, Product: c.Product, Channel: c.Channel, Version: *version, Engine: chromium, Phones: c.Phones.Sum(), Package: p}
+	r := wcu.Release{V: 1, Product: c.Product, Channel: c.Channel, Version: *version, Engine: runs, Phones: c.Phones.Sum(), Package: p}
 	data, _ := json.MarshalIndent(r, "", "  ")
 	if err := os.WriteFile(filepath.Join(*out, "release-"+kind(*trial)+*version+".json"), data, 0o600); err != nil {
 		return err

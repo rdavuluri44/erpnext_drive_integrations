@@ -4,19 +4,28 @@
   "module": "Cloud Integrations",
   "issingle": 1,
   "custom": 0,
-  "field_order": ["help", "sites", "addresses", "seeded"],
+  "field_order": ["help", "all_thin_clients_new", "asks_per_day", "log_days", "sites", "addresses", "seeded", "ticks", "published"],
   "fields": [
     {"fieldname": "help", "fieldtype": "HTML",
-     "options": "<p>The sites the thin clients' Web window may open. Change them on the page <a href=\"/thin-client-web-sites\">Web sites on thin clients</a>: a save there is signed and sent to the thin clients at once (P374).</p>"},
+     "options": "<p>The outside websites the thin client and the Windows client may open. Change them on the page <a href=\"/thin-client-web-sites\">Websites</a>: a save there is signed and sent to the thin clients at once (P374). Only the settings below can be changed here.</p>"},
+    {"fieldname": "all_thin_clients_new", "fieldtype": "Check", "label": "Every thin client has the image of the fourth build",
+     "default": "0",
+     "description": "Off: at most 20 sites and 100 addresses together. On: 100 and 400. An older image refuses a longer list, so switch it on only when every thin client has the new one."},
+    {"fieldname": "asks_per_day", "fieldtype": "Int", "label": "Requests for a site, per person and day", "default": "20",
+     "description": "1 to 200"},
+    {"fieldname": "log_days", "fieldtype": "Int", "label": "Days the log is kept", "default": "365", "description": "30 to 3650"},
     {"fieldname": "sites", "fieldtype": "Table", "label": "Sites", "options": "Thin Client Web Site", "read_only": 1},
     {"fieldname": "addresses", "fieldtype": "Table", "label": "Addresses", "options": "Thin Client Web Address",
      "read_only": 1},
-    {"fieldname": "seeded", "fieldtype": "Check", "label": "Taken from the settings in force", "read_only": 1,
-     "hidden": 1, "default": "0",
-     "description": "Set when the page first read the list in force from the settings publisher."}
+    {"fieldname": "seeded", "fieldtype": "Data", "label": "Taken from the settings in force", "read_only": 1,
+     "hidden": 1,
+     "description": "1 once the page first read the list in force from the settings publisher."},
+    {"fieldname": "ticks", "fieldtype": "Data", "label": "The ticks for files", "read_only": 1, "hidden": 1,
+     "description": "set: the sites listed before the ticks came were given both, once."},
+    {"fieldname": "published", "fieldtype": "Data", "label": "What the publisher took last", "read_only": 1, "hidden": 1}
   ],
   "permissions": [
-    {"role": "System Manager", "read": 1, "write": 1, "create": 1}
+    {"role": "System Manager", "read": 1, "write": 1}
   ],
   "track_changes": 1
 }

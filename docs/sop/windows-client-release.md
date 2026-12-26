@@ -1,7 +1,7 @@
 # The Windows client: making, approving and publishing a version
 
 **Status:** draft, applies when built (P198; the parts are tried with made-up keys and a stand-in app; never as a whole) · **Owner of this SOP:**
-operator · **Last reviewed:** 25 December 2026
+operator · **Last reviewed:** 26 December 2026
 
 ## Purpose
 
@@ -37,15 +37,15 @@ other keys apart from the one stored on the user phone". There is no key to keep
 
 ## Steps
 
-**The approval is on the page `/admin-updates`** (guide, section 3). Adding the release file is still a call, `add_release` (guide, section 5): the page has no agreed text for it.
+**Everything the administrator does is on the page `/admin-updates`** (guide, section 3).
 
 ### A. A release
 
-1. **Checks before:** the advisories of CEF, Chromium, Go, the Tailscale library and `golang.org/x/sys` ([advisories](security-advisories-and-adoption.md)).
-   The first staff release needs CEF with Chromium 156.0.8078.159 or later; the daily watch reports "no release to people" until the version we pin has it
-   (`chromium_minimum`, `deployment/upstream-watch.json`). To change CEF: `integrations/desktop-client/app/cef.lock.json`, with the publisher's checksum, by
+1. **Checks before:** the advisories of Electron, Chromium, Go, the Tailscale library and `golang.org/x/sys` ([advisories](security-advisories-and-adoption.md)).
+   The first staff release needs Electron with Chromium 156.0.8078.159 or later (Electron 45.8.2 has it); the daily watch reports "no release to people" until the version we pin has it
+   (`chromium_minimum`, `deployment/upstream-watch.json`). To change Electron: `integrations/desktop-client/app/electron.lock.json`, with the publisher's checksum (`SHASUMS256.txt` of its release), by
    pull request. **Raise `chromium_min` in the same file whenever Chrome fixes a critical flaw or one that is used in attacks**, and `chromium_minimum` of the
-   watch with it. A release with an older engine is then refused when it is put together.
+   watch with it. A release with an older engine is then refused when it is put together, and so is one whose `wc.exe` has Electron's switches set wrongly or belongs to another `app.asar`.
 2. The checks on GitHub are green for the commit: "Windows client", "Windows client, install and update", "Windows client node".
 3. Choose the version: always higher than the last (`1.2.3`; two to four numbers).
 4. **Run the private repository's release workflow** with the commit and the version. It calls `.github/workflows/desktop-client-release.yml`. The
@@ -56,7 +56,7 @@ other keys apart from the one stored on the user phone". There is no key to keep
 6. **The operator puts `wc-1.2.3.zip` on the update server first** and checks from outside that it downloads and its size fits. After the approval the list goes out by itself; the other way
    round PCs are told of a package that is not there (`package_missing`).
 7. **The administrator opens the run on GitHub itself,** by typing the address or from their own bookmark, never by a link the business system or a message
-   gave, and writes down **version and code**. Then, on their own signed-in computer, adds `release-1.2.3.json` and starts the approval on `/admin-updates` with a reason. The
+   gave, and writes down **version and code**. Then, on their own signed-in computer, opens `/admin-updates`, adds `release-1.2.3.json` with "Choose file", compares the code there too, and starts the approval with a reason. The
    reason stays in the business system; the published list always says "Approval of updates".
 8. **On the phone:** compare the version, the code (all 16 characters) and the line "Pause" with the note. The same: fingerprint. **Anything different: "Not me", and
    nothing else.** Then treat the business system's server as broken into.
@@ -77,24 +77,24 @@ PCs look every 4 hours. The person is told and restarts when it suits them; othe
 
 ### C. Approving the same version again
 
-1. Start the approval of the version that is out (`start_release` with the same version). The code is the same as in the release record: compare it with that.
+1. In the last days `/admin-updates` asks for it ("Approve version 1.4 again before ..."), and the administrators get the same as an alert. Start it there. Earlier than that: `start_release` with the same version. The code is the same as in the release record: compare it with that.
 2. The new `updates.list` goes out by itself; look at it from outside.
 3. **During a pause** ask for the pause again ([late fix](windows-client-late-browser-fix.md)); without it the server refuses the same version (`pause_invalid`). If the list had a last day, give it again. The lowest good
    version is carried on by itself.
 
-Nothing reminds anybody before the 60 days are over; the calendar does.
+The page and the alert remind from 15 days before the end (`update_approval_remind_days`, 7 to 30). Keep the calendar entry too: the alert needs the business system's daily job.
 
 ## Checks
 
 - A test PC's `update.log` shows no `list_` or `approval_` code; its installed version is the new one; `update-status.json` in the program's folder says `"reason": "ok"`
   and the right `channel`.
-- `overview`: the version that is out, the phones, the PCs' last checks. A PC with an **empty** date never had a good check; it raises an alert after 7 days from its approval.
+- The page: the version that is out and the phones. `overview`: the PCs' last checks. A PC with an **empty** date never had a good check; it raises an alert after 7 days from its approval.
 - From outside, `updates.list` and the package answer with `https` and without a redirect to another host.
 - Who can read the published list there: it holds the approving person's sign-in name.
 
 ## Record
 
-The release record: version, commit, code, CEF and Chromium version, SHA-256 of package and setup file, who compared and approved, the end of the 60 days, whether it
+The release record: version, commit, code, Electron and Chromium version (in the build's summary), SHA-256 of package and setup file, who compared and approved, the end of the 60 days, whether it
 pauses, the advisories checked, the test PC's result, the previous version.
 
 ## When it goes wrong
@@ -110,8 +110,8 @@ pauses, the advisories checked, the test PC's result, the previous version.
 - **A new version does not start:** the PC goes back to the previous one by itself after two starts. Release a higher version; the failed one is not offered again.
 - **A bad version starts but works badly:** the list never offers a lower version. Build the previous code with a higher version number and release that.
 - **`list_not_yet`, `approval_clock`:** the PC's clock is wrong.
-- **"REFUSED: the browser engine is Chromium ...":** older than `chromium_min`. Take a newer CEF. Never lower the number to get a release out; the owner decides what
-  happens until CEF has the fix ([late fix](windows-client-late-browser-fix.md)).
+- **"REFUSED: the browser engine is Chromium ...":** older than `chromium_min`. Take a newer Electron. Never lower the number to get a release out; the owner decides what
+  happens until Electron has the fix ([late fix](windows-client-late-browser-fix.md)).
 - **`package_channel`, `other_channel`:** a trial build and a release were mixed.
 - **A list nobody approved is published:** no PC takes it. Find out who can write to the update server.
 - **A PC did take a program that is not ours:** a phone approved it. Take the PC off the network and set Windows up again; remove that phone; tell the owner.
