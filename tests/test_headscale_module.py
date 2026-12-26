@@ -119,20 +119,23 @@ class RenderTest(unittest.TestCase):
         others = [r for r in policy["acls"] if r["src"] not in (["group:admins"], ["tag:admin"], ["tag:builddev"])]
         self.assertFalse([d for r in others for d in r["dst"] if d.startswith("tag:buildvm") or d.startswith("*")])
 
-    def test_the_windows_client_reaches_the_erp_and_localsend_and_never_the_signin_gate(self):
-        # P198 (owner, 24 December 2026): the WC's own tag, never the thin clients' sign-in gate.
+    def test_the_windows_client_reaches_the_erp_and_localsend_and_never_the_thin_clients_gate(self):
+        # P198 (owner, 24 December 2026): the WC's own tag, never the thin clients' sign-in gate; its own one since 26 December.
+        own_gate = {"action": "accept", "src": ["tag:desktopclient"], "proto": "tcp", "dst": ["tag:signin-gate-desktop:443"]}
         policy = _policy((MODULE / "policy.hujson").read_text(encoding="utf-8"))
         self.assertEqual(policy["tagOwners"]["tag:desktopclient"], ["group:admins"])
         mine = [r for r in policy["acls"] if any("desktopclient" in s or s == "*" for s in r["src"])]
         self.assertEqual(mine, [
             {"action": "accept", "src": ["tag:desktopclient"], "proto": "tcp", "dst": ["tag:erp:443"]},
             {"action": "accept", "src": ["tag:desktopclient"], "proto": "udp", "dst": ["tag:erp:7882"]},
+            own_gate,
             {"action": "accept", "src": ["tag:desktopclient"], "proto": "tcp",
              "dst": ["tag:desktopclient:53317", "tag:thinclient:53317"]}])
-        # The gate: thin clients only, besides the administrators' rule for every node.
+        self.assertEqual(policy["tagOwners"]["tag:signin-gate-desktop"], ["group:admins"])
+        # Each gate has its own kind of device, besides the administrators' rule for every node.
         everything = (["group:admins"], ["tag:admin"])
         self.assertEqual([r for r in policy["acls"] if any(d.startswith("tag:signin-gate") for d in r["dst"])],
-                         [{"action": "accept", "src": ["tag:thinclient"], "dst": ["tag:signin-gate:443"]}])
+                         [{"action": "accept", "src": ["tag:thinclient"], "dst": ["tag:signin-gate:443"]}, own_gate])
         self.assertEqual([r["src"] for r in policy["acls"] if any(d.startswith("*") for d in r["dst"])], list(everything))
 
     def test_only_the_support_relay_reaches_a_viewing_port(self):

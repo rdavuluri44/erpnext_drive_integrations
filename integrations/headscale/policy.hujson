@@ -18,7 +18,8 @@
     "tag:admin-builder": ["group:admins"],
     "tag:builder": ["group:admins"],
     "tag:desktopclient": ["group:admins"],
-    "tag:support-relay": ["group:admins"]
+    "tag:support-relay": ["group:admins"],
+    "tag:signin-gate-desktop": ["group:admins"]
   },
   "acls": [
     // Administrators signed in through the sign-in service (group:admins; names from the profile) reach every node
@@ -76,6 +77,9 @@
     // One way, as every rule here: the server only answers. A pause of the Windows client takes this line out too, or
     // the ERP's node stays among the devices it knows (docs/sop/windows-client-late-browser-fix.md).
     {"action": "accept", "src": ["tag:desktopclient"], "proto": "udp", "dst": ["tag:erp:7882"]},
+    // The Windows clients' own sign-in gate (signin-gate-desktop.compose.yml; owner, 26 December 2026): never the thin
+    // clients' gate, and no thin client reaches this one.
+    {"action": "accept", "src": ["tag:desktopclient"], "proto": "tcp", "dst": ["tag:signin-gate-desktop:443"]},
     // LocalSend between Windows clients and thin clients, both ways (P198; owner, 24 December 2026): the LocalSend port
     // (TCP 53317) and nothing else of either. Phones and servers have no rule for a Windows client.
     {"action": "accept", "src": ["tag:desktopclient"], "proto": "tcp", "dst": ["tag:desktopclient:53317", "tag:thinclient:53317"]},
