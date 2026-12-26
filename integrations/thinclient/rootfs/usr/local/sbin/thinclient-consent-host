@@ -41,10 +41,19 @@ page only (its origin, as for the token); a page of any other origin never reach
   PC offers the build VM, which keeps it on for the admin) and "failed" (anything else: a service or the host did not
   answer, another desk's state is not known yet, or no answer within 15 s: the Desk gives up at 20 s, so a later yes
   arms nothing).
-- "tc-info" also gives "can": ["lock", "switch-off", "keys-1225"], what this image's PC side can do (keys-1225: the
+- "tc-info" also gives "can": ["lock", "switch-off", "keys-1225", "support"], what this image's PC side can do (keys-1225: the
   new keys of 25 December 2026 are in this image). An older image sends no "can".
-The texts are the Desk's; the PC shows none."""
+The texts are the Desk's; the PC shows none.
+
+"Get help" (owner, 26 December 2026; CONTRACT section 17). The question and the strip are drawn by our extension, with
+the ERP's helper name; the Desk's page never draws them. Beside the answer and "End now", the extension passes three
+messages from the Desk's own page (its address and top frame only) to the gate, and this helper checks their shape
+again: {"type": "support-open", "view"}, {"type": "cover", "seq", "all", "boxes"} (at most 32 boxes of four numbers)
+and {"type": "support-close"}. The gate's lines come back unchanged: "request", "withdrawn", "active", "strip"
+{covered} and "ended" for the screen, "cover-ok" {seq}, "support-state" {state, helper} and "support-ended" {reason} for
+the Desk's page; the extension decides which page gets which."""
 import json
+import math
 import os
 import socket
 import struct
@@ -82,7 +91,15 @@ BT_STATES = ('ready', 'wait', 'busy', 'unavailable', 'done')
 SOUND_SOCK = os.environ.get('THINCLIENT_SOUND_SOCK', '/run/thinclient/sound.sock')   # 22 December 2026
 LOCK_SOCK = os.environ.get('THINCLIENT_LOCK_SOCK', '/run/thinclient/lock.sock')   # the session lock (thinclient-lock)
 UPDATE_VERBS = {'update-status': 'update', 'update-later': 'update-later', 'update-restart': 'update-restart'}
-CAN = ('lock', 'switch-off', 'keys-1225')     # P198: what this image's PC side can do, for the Desk's menu
+# Get help (owner, 26 December 2026; CONTRACT section 17): what the Desk's page may send the gate through us, at most 32
+# boxes, each four numbers in pixels of the picture.
+SUPPORT_FROM_DESK = ('support-open', 'cover', 'support-close')
+VIEW = __import__('re').compile(r'^[A-Za-z0-9][A-Za-z0-9_.:-]{0,139}\Z')
+MAX_BOXES = 32
+MAX_COORD = 100000
+# P198: what this image's PC side can do, for the Desk's menu; "support" (Get help, CONTRACT section 17, 26 December
+# 2026): this image carries the question, the strip and the road to the gate, so the Desk shows "Get help"
+CAN = ('lock', 'switch-off', 'keys-1225', 'support')
 SWITCH_OFF_ERRORS = ('not-signed-in', 'other-desk-signed-in', 'busy', 'kept-on', 'failed')   # = tcpower's
 SWITCH_OFF_ANSWER_SECONDS = 15    # = tcpower's: a later yes is no yes (the Desk gives up at 20 s)
 
@@ -225,6 +242,50 @@ def switch_off_answer(call=None, clock=time.monotonic):
     return {'type': 'switch-off', 'ok': True}
 
 
+def support_shape(msg):
+    """Get help (CONTRACT section 17): the Desk page's message for the gate, checked again here and rebuilt with only its
+    own fields, or None. The extension takes these from the Desk's own address and top frame only."""
+    kind = msg.get('type')
+    if kind == 'support-open':
+        view = msg.get('view')
+        return {'type': 'support-open', 'view': view} if isinstance(view, str) and VIEW.match(view) else None
+    if kind == 'support-close':
+        return {'type': 'support-close'}
+    seq, cover_all = msg.get('seq'), msg.get('all')
+    if kind != 'cover' or type(seq) is not int or not 0 <= seq <= 2 ** 53 - 1 or type(cover_all) is not bool:
+        return None
+    if cover_all:
+        return {'type': 'cover', 'seq': seq, 'all': True, 'boxes': []}
+    boxes = msg.get('boxes')
+    if not isinstance(boxes, list) or len(boxes) > MAX_BOXES:
+        return None
+    out = []
+    for box in boxes:
+        if not isinstance(box, list) or len(box) != 4 or not all(_coord(n) for n in box) or box[2] < 0 or box[3] < 0:
+            return None
+        out.append(list(box))
+    return {'type': 'cover', 'seq': seq, 'all': False, 'boxes': out}
+
+
+def _coord(n):
+    return type(n) in (int, float) and math.isfinite(n) and abs(n) <= MAX_COORD
+
+
+def gate_line(msg):
+    """The line for the gate's socket, or None: the person's answer and End now (only a real click in the prompt or
+    the strip sends them), and Get help's three messages from the Desk's page."""
+    kind = msg.get('type')
+    if kind == 'answer':
+        out = {k: msg[k] for k in ('type', 'id', 'answer') if k in msg}
+    elif kind == 'end':
+        out = {'type': 'end'}
+    elif kind in SUPPORT_FROM_DESK:
+        out = support_shape(msg)
+    else:
+        out = None
+    return (json.dumps(out) + '\n').encode() if out else None
+
+
 def link_line(msg):
     """P276: the log line for the extension's link event, or None when it is not one we know."""
     text = LINK_EVENTS.get(msg.get('event'))
@@ -322,8 +383,10 @@ def main():
             write_native(out, lock_answer(), lock)
         elif isinstance(msg, dict) and msg.get('type') == 'switch-off':   # P198: Switch off in the person's menu
             write_native(out, switch_off_answer(), lock)
-        elif isinstance(msg, dict) and msg.get('type') in ('answer', 'end') and joined.get('gate'):
-            joined['gate'].sendall((json.dumps({k: msg[k] for k in ('type', 'id', 'answer') if k in msg}) + '\n').encode())
+        elif isinstance(msg, dict) and joined.get('gate'):
+            line = gate_line(msg)
+            if line:
+                joined['gate'].sendall(line)
 
 
 if __name__ == '__main__':

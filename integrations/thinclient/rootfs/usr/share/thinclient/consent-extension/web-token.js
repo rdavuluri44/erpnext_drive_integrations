@@ -14,7 +14,7 @@ window.addEventListener('message', (e) => {
   if (e.source !== window || !d || d.type !== 'thinclient-info') return;
   const desk = typeof d.tc_desk === 'string' && /^[1-9]?$/.test(d.tc_desk) ? d.tc_desk : '';
   const version = typeof d.tc_version === 'string' && /^(v1\.[1-9][0-9]{0,4}( test)?)?$/.test(d.tc_version) ? d.tc_version : '';
-  // P198: what this image's PC side can do ("lock", "switch-off", "keys-1225"); an empty list from an older image.
+  // P198: what this image's PC side can do ("lock", "switch-off", "keys-1225", "support"); an empty list from an older image.
   const can = Array.isArray(d.can) ? d.can.filter((c) => typeof c === 'string' && /^[a-z0-9-]{1,32}$/.test(c)).slice(0, 16) : [];
   window.thinclientInfo = Object.freeze({tc_desk: desk, tc_version: version, can: Object.freeze(can)});
   window.dispatchEvent(new CustomEvent('thinclient-info'));
