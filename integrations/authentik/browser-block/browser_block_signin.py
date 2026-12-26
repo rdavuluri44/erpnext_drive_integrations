@@ -34,8 +34,9 @@ What apply makes:
 2. A policy on every authorization flow (the sign-in of an application with an existing session): a session made before
    the mark, by a recovery link, with a pass that has ended, or carried to another computer, opens nothing and ends.
 3. The application `<name>-commands`: the ERP's calls, `GET /api/v3/core/applications/<name>-commands/check_access/
-   ?person=<pk>&action=block|unblock&until=<epoch or 0>&reason=<why>`, answered `passing` or not. Only a member of
-   `caller_group` or an administrator is heard. No permission is given to anyone. The last active administrator who is
+   ?person=<pk>&action=block|unblock&until=<epoch or 0>&reason=<why>`, answered `passing` or not. Only a service
+   account in `caller_group` with its token in `Authorization: Bearer` is heard; an administrator or a browser's session never. No permission is given
+   to anyone. The last active administrator who is
    not marked can never be marked.
    `&action=end&sessions=<uuid,uuid or all>&at=<epoch>` ends these sessions of anybody, marked or not, also after off(): the
    phone's sign-out and "end all sessions" of the ERP. Not `passing` means: ask again.
@@ -326,8 +327,12 @@ def command(request, message):
             or not str(getattr(http, "path", "")).endswith("/core/applications/" + obj.slug + "/check_access/")):
         return False
     caller, query = getattr(http, "user", None), getattr(http, "GET", {})
-    if not (caller is not None and getattr(caller, "is_authenticated", False) and caller.is_active and (
-            caller.is_superuser or caller.all_groups().filter(name=SETTINGS["caller_group"]).exists())):
+    # This address answers GET only, and any other call would need more rights for the ERP's account. So the header is the lock: a link or a
+    # page of another site can carry somebody's cookie, never this header. An empty one leaves the session as who asks, so it is none.
+    scheme, _, token = str(http.META.get("HTTP_AUTHORIZATION", "")).partition(" ")
+    if not (scheme.lower() == "bearer" and token.strip() and caller is not None and getattr(caller, "is_authenticated", False) and caller.is_active
+            and caller.type == "service_account" and not caller.is_superuser
+            and caller.all_groups().filter(name=SETTINGS["caller_group"]).exists()):
         message("BROWSER_BLOCK_REFUSED caller")
         return False
     action, reason, until = str(query.get("action", "")), str(query.get("reason", "")).strip(), str(query.get("until", "0"))

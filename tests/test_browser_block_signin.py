@@ -213,8 +213,9 @@ class Authentik(unittest.TestCase):
     def mark(self, user, **over):
         user.attributes = {**user.attributes, bb.ATTRIBUTE: {**MARK, **over}}
 
-    def http(self, address=OUTSIDE, agent=PC, event=None, path='', user=None, cookie=None, **get):
-        return types.SimpleNamespace(COOKIES={'unformat_client': cookie} if cookie else {}, address=address, META={'HTTP_USER_AGENT': agent}, event=event, path=path, GET=get, user=user)
+    def http(self, address=OUTSIDE, agent=PC, event=None, path='', user=None, cookie=None, auth=None, **get):
+        meta = {'HTTP_USER_AGENT': agent, **({'HTTP_AUTHORIZATION': auth} if auth else {})}
+        return types.SimpleNamespace(COOKIES={'unformat_client': cookie} if cookie else {}, address=address, META=meta, event=event, path=path, GET=get, user=user)
 
     def run_policy(self, kind, request, profile=PROFILE, active=True):
         """The policy's text as authentik runs it: the body of a function with the request as its argument."""
@@ -240,10 +241,10 @@ class Authentik(unittest.TestCase):
         request = types.SimpleNamespace(user=user, http_request=self.http(address, agent, event), context={}, obj=self.flows['to-app'])
         return self.run_policy('application', request, **kw)[0]
 
-    def call(self, person, action='block', until=0, reason='ERP', caller=None, path=None, app=None, **over):
+    def call(self, person, action='block', until=0, reason='ERP', caller=None, path=None, app=None, auth='Bearer t', **over):
         app = app or self.app_class(self.t.Application, slug='browser-block-commands')
         path = path or '/api/v3/core/applications/browser-block-commands/check_access/'
-        http = self.http(path=path, user=caller or self.erp, **{'person': str(getattr(person, 'pk', person)), 'action': action, 'until': str(until), 'reason': reason, **over})
+        http = self.http(path=path, user=caller or self.erp, auth=auth, **{'person': str(getattr(person, 'pk', person)), 'action': action, 'until': str(until), 'reason': reason, **over})
         done, said = self.run_policy('command', types.SimpleNamespace(user=http.user, http_request=http, context={}, obj=app))
         return done, (said or [''])[0].rpartition(' ')[2]
 
@@ -475,7 +476,7 @@ class TheErpsCall(Authentik):
 
     def test_who_and_what_is_refused(self):
         now = int(time.time())
-        for code, case in (('caller', dict(caller=self.anna.__class__(self.t.User, username='x', is_active=True, is_superuser=False, is_authenticated=True, all_groups=Rows))),
+        for code, case in (('caller', dict(caller=self.anna.__class__(self.t.User, username='x', type='service_account', is_active=True, is_superuser=False, is_authenticated=True, all_groups=Rows))),
                            ('caller', dict(caller=self.staff)), ('action', dict(action='status')), ('reason', dict(reason=' ')), ('reason', dict(reason='x' * 281)),
                            ('until', dict(until=now + 90000)), ('until', dict(until='-5')), ('until', dict(until='x')), ('until', dict(until='²'))):
             self.assertEqual(self.call(self.staff, **case), (False, code), case)
@@ -484,6 +485,20 @@ class TheErpsCall(Authentik):
         self.erp.is_active = False
         self.assertEqual(self.call(self.staff), (False, 'caller'))
         self.assertNotIn(bb.ATTRIBUTE, self.staff.attributes)
+
+    def test_only_the_erps_own_account_with_its_token_is_heard(self):
+        """A link opened by a signed-in administrator carries the cookie, never the header: it changes nothing."""
+        pc = self.opened(self.staff, 'a')
+        helper = self.person('helper', False, type='service_account')
+        admin = self.person('admin', True, type='service_account')
+        member = self.person('member', False, groups=['Issuers'])
+        both = self.person('both', True, groups=['Issuers'])
+        for caller, auth in ((self.erp, None), (self.erp, ''), (self.erp, 'Basic t'), (self.erp, 'Bearer '), (self.anna, None), (self.anna, 'Bearer t'),
+                             (helper, 'Bearer t'), (admin, 'Bearer t'), (member, 'Bearer t'), (both, 'Bearer t'), (both, None)):
+            for action, more in (('block', {}), ('unblock', {}), ('end', {'sessions': pc.uuid}), ('end', {'sessions': 'all', 'at': '100'})):
+                self.assertEqual(self.call(self.staff, action, caller=caller, auth=auth, **more), (False, 'caller'), (caller.username, auth, action))
+        self.assertEqual((self.left_of(self.staff), self.staff.attributes), ([1, 1, 1, 1], {'mail': 'staff'}))
+        self.assertTrue(self.call(self.staff, auth='bearer t')[0], 'the word in any case, as authentik reads it')
 
     def test_it_is_only_that_applications_access_check(self):
         for over in (dict(path='/api/v3/core/applications/'), dict(path='/api/v3/policies/all/x/test/'), dict(app=self.app_class(self.t.Application, slug='erp')),

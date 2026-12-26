@@ -57,7 +57,8 @@ people on the list: they sign in through an ordinary browser. The QR sign-in wor
    the one who is left (default: the built-in `akadmin`).
 4. In `ak shell`: load `browser_block_signin.py`, then `plan(profile)`, `apply(profile, '<receipt>')`, `check(profile)` (must be `[]`).
 5. `login-claim/`: put the same address into `desktop_gate_addresses` of its profile and apply it, so the ERP sees the gate too.
-6. The ERP needs nothing more: it calls with the account of the phone sign-up (`cloud_signup_authentik`).
+6. The ERP needs nothing more: it calls with the account of the phone sign-up (`cloud_signup_authentik`). That account must be of the type *service account* and in
+   `caller_group`; it is heard only with its token in `Authorization: Bearer`. An administrator, or any browser's session, is not: the call is a GET, and a link could carry it.
 
 Run `check` again after every change of a flow, an application or authentik's version (register: AUTHENTIK-23).
 

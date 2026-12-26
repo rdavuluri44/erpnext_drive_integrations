@@ -49,8 +49,8 @@ class Rollback(Exception):
     pass
 
 
-def request_from(address, user=None, agent=PC, path='/', **get):
-    http = RequestFactory().get(path, get, REMOTE_ADDR=address, HTTP_USER_AGENT=agent)
+def request_from(address, user=None, agent=PC, path='/', token=None, **get):
+    http = RequestFactory().get(path, get, REMOTE_ADDR=address, HTTP_USER_AGENT=agent, **({'HTTP_AUTHORIZATION': 'Bearer ' + token} if token else {}))
     SessionMiddleware(lambda _: None).process_request(http)
     http.user = user or AnonymousUser()
     return http
@@ -84,9 +84,9 @@ def refused_at_application(flow, user, made_from, used_from, device=None):
         return True
 
 
-def call(app, caller, person, action, until=0, reason='test', **more):
+def call(app, caller, person, action, until=0, reason='test', token='t', **more):
     path = f'/api/v3/core/applications/{app.slug}/check_access/'
-    engine = PolicyEngine(app, caller, request_from('127.0.0.1', caller, path=path, person=str(person.pk), action=action, until=str(until), reason=reason, **more))
+    engine = PolicyEngine(app, caller, request_from('127.0.0.1', caller, path=path, person=str(person.pk), action=action, until=str(until), reason=reason, token=token, **more))
     engine.use_cache = False
     engine.build()
     return engine.result.passing
@@ -133,6 +133,11 @@ try:
             check(refused_at_login(ours, who, OUTSIDE) == (False, None), f'{who.name}: nobody is stopped by apply')
         check(not call(app, other, listed, 'block'), 'a person cannot mark')
         check(not call(app, other, other, 'end', sessions='all', at='1'), 'a person cannot end sessions')
+        check(not call(app, erp, listed, 'block', token=None), 'not even the ERP\'s account without its token')
+        admins = Group.objects.create(name='admins-' + tag, is_superuser=True)
+        admin = User.objects.create(username='admin-' + tag, name='admin', type='internal')
+        admin.groups.add(admins, issuers)
+        check(not call(app, admin, listed, 'block', token=None) and not call(app, admin, listed, 'block'), 'an administrator is not heard, with or without a token')
         check(call(app, erp, other, 'end', sessions='all', at='1') and call(app, erp, other, 'end', sessions=str(uuid4())), 'the ERP\'s account ends sessions of anybody')
         check(call(app, erp, listed, 'block'), 'the ERP\'s account marks')
         listed = User.objects.get(pk=listed.pk)

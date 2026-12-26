@@ -2625,7 +2625,8 @@ every authentik upgrade.**
   (`attributes.unformat_browser_block`) unless the request comes from one of the two gates, the login used the phone app's own key, or a pass
   runs. Objects made live by the tool, with a receipt and a rollback: a deny stage and its policy right before every login stage; a policy on
   every authorization flow; the application `browser-block-commands`, whose policy carries out the ERP's `block`, `unblock` and `end` (the phone's sign-out and "end all sessions", for anybody; called through
-  `check_access`, so the ERP's token needs no right to write people). Nobody is marked unless the ERP's switch is on.
+  `check_access`, so the ERP's token needs no right to write people; only a service account of the ERP's group is heard, with its token in
+  `Authorization: Bearer`, because a link can carry an administrator's cookie into this GET). Nobody is marked unless the ERP's switch is on.
 - **Relies on (2026.8.7):** a flow's own policies being evaluated before the plan cache; `negate` and `failure_result` of a binding; the deny
   stage's text from the plan's `deny_message`; `ReevaluateMarker`; `ak_client_ip`; the session's login event with `client_ip` and
   `auth_method_args.unformat_device` (P173); `create_logout_token`, `IDToken()._resolve_sub` and a stored token's `_id_token` with `claims`;
