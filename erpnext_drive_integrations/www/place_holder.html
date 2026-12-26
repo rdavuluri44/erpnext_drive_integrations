@@ -1457,7 +1457,7 @@ addEventListener('pagehide',()=>{if(!covering.on())return;try{void host.cover({s
 /* ---- the person's side */
 /* One request may be shown more than once: a helper asks again after no answer or a lost connection, and the ERP counts it
    (attempt). Each attempt is handed to the client once, and its end is told once. */
-let request=null,opened='',seenBy=false,first=true,nextMine=0,asking=false,closing=false,soon=0,soonFor='';const ended=new Set(),turn=r=>r.id+' '+(Number(r.attempt)||0);
+let request=null,opened='',seenBy=false,first=true,nextMine=0,asking=false,closing=false,handed='',soon=0,soonFor='';const ended=new Set(),turn=r=>r.id+' '+(Number(r.attempt)||0);
 /* The picture ends first, then the covering. */
 function shut(){if(opened){closing=true;try{Promise.resolve(host.close()).catch(()=>{});}catch(_){}}opened='';seenBy=false;covering.stop();}
 /* No answer or a lost connection: the helper may ask again at once, so the ERP is asked every few seconds for ten minutes. */
@@ -1474,11 +1474,14 @@ async function mine(now){if(!host||!hostCan('support')||asking||(!now&&Date.now(
  if(r.state==='waiting'){if(opened)shut();waitingNotice();return;}
  notices.drop('help');/* a view this page did not cover from its start is not taken over */if(r.state==='allowed'&&!begun){void helpErp('end',{id:r.id});try{host.close();}catch(_){}return;}
  if(r.state==='taken'&&r.reason!=='no_answer'&&opened!==turn(r)){if(opened)shut();opened=turn(r);try{await host.open(r.id);}catch(_){}}}
+/* A device still busy with the attempt before takes the next one for a repeat and asks nobody. Once it says that the old one is over, the
+   next is handed over once more: once per attempt, and only while the ERP still says that this very attempt waits for the person. */
+async function handAgain(){const at=opened;if(!at||handed===at)return;handed=at;const a=await helpErp('mine'),r=a&&a.request;if(!r||r.state!=='taken'||r.reason==='no_answer'||turn(r)!==at||opened!==at||seenBy)return;try{await host.open(r.id);}catch(_){}}
 async function ask(kind){const a=await helpErp('ask',{kind});if(a&&(a.ok===true||a.code==='already')){first=false;await mine(true);return;}
  sayIt(a&&a.code==='device_unknown'?(wc?'This PC could not be confirmed. Close ERP Desktop and open it again. If it still fails, tell your administrator.':'This thin client could not be confirmed. Switch it off and on again. If it still fails, tell your administrator.'):'Could not send. Nothing was sent.');}
 if(host){host.on(d=>{if(!d)return;
  /* the device's answer to our own close names no view: it does not end the next attempt, whose real end the ERP tells within seconds */
- if(d.type==='ended'&&closing&&!seenBy){closing=false;return;}if(!opened)return;if(d.type==='state'&&d.state==='allowed'){closing=false;seenBy=true;for(const f of container.querySelectorAll('iframe'))watch(f);covering.start();}else if(d.type==='ended')over(String(d.reason||'ended'));});
+ if(d.type==='ended'&&closing&&!seenBy){closing=false;void handAgain();return;}if(!opened)return;if(d.type==='state'&&d.state==='allowed'){closing=false;seenBy=true;for(const f of container.querySelectorAll('iframe'))watch(f);covering.start();}else if(d.type==='ended')over(String(d.reason||'ended'));});
  const box=$('ph-help'),button=$('ph-help-open'),paint=()=>{button.hidden=!hostCan('support')||!!(wc&&!wc.support);};paint();addEventListener('thinclient-info',()=>{paint();void mine(true);});
  button.addEventListener('click',()=>{closePops();if(!box.open)box.showModal();});$('ph-help-cancel').addEventListener('click',()=>box.close());for(const b of box.querySelectorAll('[data-help]'))b.addEventListener('click',()=>{box.close();void ask(b.dataset.help);});
  setTimeout(()=>void mine(true),3000);setInterval(()=>void mine(),2000);

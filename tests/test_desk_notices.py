@@ -696,13 +696,29 @@ new MutationObserver(l=>ORDER.push(document.documentElement.classList.contains('
         self.assertEqual(page.evaluate('OPENED_VIEWS'), ['HR-1', 'close', 'HR-1'])
         page.evaluate("VIEW({type:'ended',reason:'ended_person'})")   # the answer to the close, late
         self.run_on(page, 1000)
-        self.assertEqual(page.evaluate('OPENED_VIEWS'), ['HR-1', 'close', 'HR-1'])
+        self.assertEqual(page.evaluate('OPENED_VIEWS'), ['HR-1', 'close', 'HR-1', 'HR-1'], 'a device still busy with the old one took no notice: handed over once more')
+        for _ in range(3):
+            page.evaluate("VIEW({type:'state',state:'taken',helper:'Ravi'})")
+            self.run_on(page, 3000)
+        self.assertEqual(page.evaluate('OPENED_VIEWS').count('HR-1'), 3, 'and only once')
         self.mine = dict(self.mine, state='allowed')
         page.evaluate("COVERS.length=0;VIEW({type:'state',state:'allowed',helper:'Ravi'})")
         self.assertEqual(self.covers(page, want=self.WHOLE), self.WHOLE, 'the next attempt is covered as the first')
         page.evaluate("VIEW({type:'ended',reason:'time_limit'})")     # a real end is one
         self.run_on(page, 1000)
         self.assertEqual((self.notice(page), page.evaluate('OPENED_VIEWS').count('close')), (ENDED, 2))
+
+    def test_a_new_attempt_that_is_over_already_is_not_handed_over_again(self):
+        page = self.person()
+        self.viewed(page)
+        self.mine = dict(self.mine, state='ended', reason='lost')
+        self.run_on(page, 5000)
+        self.mine = dict(self.mine, state='taken', reason='', attempt=2)
+        self.run_on(page, 5000)
+        self.mine = dict(self.mine, state='ended', reason='declined')  # the person said no; the device's word and the ERP's come together
+        page.evaluate("VIEW({type:'ended',reason:'declined'})")
+        self.run_on(page, 6000)
+        self.assertEqual(page.evaluate('OPENED_VIEWS').count('HR-1'), 2)
 
     def test_the_web_window_is_not_shown_when_the_person_went_on_meanwhile(self):
         self.answers('web_sites_api.sites', {'sites': [SITE]})
