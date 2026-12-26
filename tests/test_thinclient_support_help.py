@@ -642,7 +642,7 @@ class GateFlow(unittest.TestCase):
         desk.send({'type': 'cover', 'seq': 1, 'all': False, 'boxes': []})
         desk.wait_for('cover-ok')
         self.assertEqual(session.cover.state(), 'none')
-        desk.conn.shutdown(socket.SHUT_RDWR)   # close() alone tells Linux nothing while the Desk thread still reads
+        desk.conn.shutdown(socket.SHUT_RDWR)   # Linux: a close() while another thread is in recv() sends nothing
         desk.conn.close()
         until = time.monotonic() + 2
         while session.cover.state() != 'all' and time.monotonic() < until:
