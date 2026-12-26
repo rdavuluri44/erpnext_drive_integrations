@@ -1610,6 +1610,35 @@
       ]
     },
     {
+      "id": "support-relay",
+      "title": "Support relay",
+      "summary": "One small container that joins a helper's Desk (WebSocket on the site's own address) to the screen of a thin client or a Windows client over the private network, after the ERP said yes; it passes the picture and drops every key, click and clipboard (P198, P347).",
+      "readme": "integrations/support-relay/README.md",
+      "paths": [
+        "integrations/support-relay/**",
+        "tests/test_support_relay.py",
+        ".github/workflows/support-relay.yml"
+      ],
+      "depends_on": [
+        "headscale"
+      ],
+      "tests": [
+        "tests/test_support_relay.py"
+      ],
+      "upstream": [
+        {
+          "name": "Tailscale (tsnet)",
+          "license": "BSD-3-Clause",
+          "url": "https://github.com/tailscale/tailscale"
+        },
+        {
+          "name": "coder/websocket",
+          "license": "ISC",
+          "url": "https://github.com/coder/websocket"
+        }
+      ]
+    },
+    {
       "id": "scanner",
       "title": "Shared virus scanner",
       "summary": "One ClamAV service (P273) that Drive, mail, chat and the documents app hand every incoming file to; its own internal network, signature updates and monitor.",

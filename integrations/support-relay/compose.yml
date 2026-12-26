@@ -1,0 +1,37 @@
+# The support relay (P198, P347): a helper's Desk reaches the screen of a person who asked for help. A node of the private
+# network of its own (tag:support-relay, which policy.hujson lets reach TCP 5900 of our clients and nothing else), behind
+# the site's proxy on /support-relay/ (deployment/config/proxy/cloud-support-relay.yaml).
+#
+#   SUPPORT_RELAY_IMAGE=support-relay:<commit> SITE_URL=https://<desk host> HEADSCALE_URL=https://<vpn host> \
+#     docker compose -p support-relay -f compose.yml up -d
+#
+# ./keys/relay-key: the key the ERP's site configuration holds too (cloud_support_relay). ./keys/authkey: the single-use
+# key of the first join, tagged tag:support-relay; emptied after it, not removed. Both files belong to user 65532 (mode
+# 400), and so does the folder ./state (mode 700), which holds the node's identity. README.md has the steps.
+services:
+  support-relay:
+    image: ${SUPPORT_RELAY_IMAGE:?set SUPPORT_RELAY_IMAGE to the image built from this folder at the released commit}
+    restart: always
+    read_only: true
+    user: "65532:65532"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    cpus: 1
+    pids_limit: 128
+    stop_grace_period: 15s             # the views' last words to the ERP
+    tmpfs: ["/tmp:size=16m"]
+    environment:
+      SITE_URL: ${SITE_URL:?set SITE_URL to https://<desk host>}
+      HEADSCALE_URL: ${HEADSCALE_URL:?set HEADSCALE_URL to the control server's https address}
+      RELAY_KEY_FILE: /run/support-relay/relay-key
+      AUTH_KEY_FILE: /run/support-relay/authkey
+      MAX_VIEWS: ${MAX_VIEWS:-10}
+    volumes:
+      - ${RELAY_STATE:-./state}:/state
+      - ${RELAY_KEYS:-./keys}:/run/support-relay:ro
+    networks: [coolify]
+    logging: {driver: json-file, options: {max-size: "5m", max-file: "5"}}
+networks:
+  coolify:
+    external: true

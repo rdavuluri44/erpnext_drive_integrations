@@ -273,6 +273,11 @@ def inventory(source, profile):
         else:
             notices.append(spec.get('name', key) + ': no pin in ' + spec['go_mod'])
 
+    # A library shipped as its publisher packed it, with its package.json (P347: noVNC in the Desk).
+    for key, spec in sorted(sources.items()):
+        if spec.get('package_json'):
+            add(key, version=read(spec['package_json'])['version'], used_in=[spec['package_json']])
+
     # Our own builds of an upstream, pinned in a build-files list (THINCLIENT-24: tpm2-tss for the thin-client image):
     # the version is the tag of the upstream GitHub release file the list names.
     for key, spec in sorted(sources.items()):

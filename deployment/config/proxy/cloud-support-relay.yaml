@@ -1,0 +1,24 @@
+# The support relay (P198, P347; integrations/support-relay): the helper's Desk connects by WebSocket on the Desk's own
+# address. The relay checks the page's origin and the one-time ticket itself; the proxy only slows down somebody who tries.
+http:
+  routers:
+    cloud-support-relay:
+      rule: Host(`erp.example.com`) && PathRegexp(`^/support-relay/[0-9a-f]{32}$`) && Method(`GET`)
+      entryPoints:
+      - https
+      priority: 320
+      service: cloud-support-relay
+      middlewares:
+      - cloud-support-relay-rate
+      tls: {}
+  middlewares:
+    cloud-support-relay-rate:
+      rateLimit:
+        average: 20
+        period: 1m
+        burst: 10
+  services:
+    cloud-support-relay:
+      loadBalancer:
+        servers:
+        - url: http://support-relay:8080

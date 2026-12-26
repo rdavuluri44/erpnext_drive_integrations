@@ -78,6 +78,7 @@ type fakeERP struct {
 	s        State
 	silent   bool // no answer
 	refuse   bool // the answer is not taken
+	grants   int  // seconds of a view
 	answers  []string
 	asked    int
 	answered chan string
@@ -106,7 +107,7 @@ func (e *fakeERP) Answer(_ context.Context, _, challenge, word string) (bool, er
 		return false, nil
 	}
 	if word == "allow" {
-		e.s.State, e.s.Seconds = "allowed", 3600
+		e.s.State, e.s.Seconds = "allowed", max(1, e.grants)
 	} else if word == "no_answer" {
 		e.s.Allowed, e.s.Reason = false, word
 	} else {
@@ -146,7 +147,7 @@ func relay(tags ...string) *apitype.WhoIsResponse {
 
 func newRig(t *testing.T, more ...func(*Support)) *rig {
 	r := &rig{t: t, win: &fakeWindow{ok: true}, msgs: make(chan Message, 100), who: relay(RelayTag),
-		erp: &fakeERP{s: State{Allowed: true, State: "taken", Helper: "Priya", SecretSHA256: hashOf(secret), AnswerSeconds: 30}}}
+		erp: &fakeERP{grants: 3600, s: State{Allowed: true, State: "taken", Helper: "Priya", SecretSHA256: hashOf(secret), AnswerSeconds: 30}}}
 	r.win.size(300, 200)
 	o := Options{ERP: r.erp, Title: "Windows client",
 		WhoIs: func(context.Context, string) (*apitype.WhoIsResponse, error) {
@@ -564,8 +565,8 @@ func TestTheERPDuringAView(t *testing.T) {
 	}
 	t.Run("our own clock ends it too", func(t *testing.T) {
 		r := newRig(t, faster(func(w *timing) { w.askEvery = time.Hour }))
+		r.erp.grants = 1
 		r.allowed()
-		r.erp.set(func(s *State) { s.Seconds = 1 })
 		r.Window(7, false)
 		if m := r.next("support_ended"); m.Reason != "time_limit" {
 			t.Fatalf("%+v", m)

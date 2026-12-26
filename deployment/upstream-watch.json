@@ -31,7 +31,8 @@
     "livekit/livekit-server@sha256:b0d5e14b41154c43a4b0128f58f82be2aa2ed1eaddbc4bb9aec2913b4fc23df2": "1.14.0",
     "ghcr.io/element-hq/lk-jwt-service@sha256:72fe4465669c0cd5ebd2ade5466f6d03737543b370fc9978c80088009765f037": "0.11.0",
     "headscale/headscale@sha256:f549a444481d7ab0ad8b506a7ee43cadb00001a20fbaec34b56f8ccb136735e0": "0.29.8",
-    "clamav/clamav@sha256:ee425afd8686954aa1cb6588d92d38ede7b26323e8a1c16b4a9fa1d05032463a": "1.5.5"
+    "clamav/clamav@sha256:ee425afd8686954aa1cb6588d92d38ede7b26323e8a1c16b4a9fa1d05032463a": "1.5.5",
+    "golang@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50": "1.27.5"
   },
   "sources": {
     "apache/tika": {
@@ -461,6 +462,31 @@
       },
       "exposure": "internal",
       "workaround": "docs/upstream-customizations.md THINCLIENT-24 (our own build of 4.1.7 replaces Debian 13's 4.1.3-1.2; drop it when Debian 13 has the fixes)"
+    },
+    "golang": {
+      "name": "Go (the support relay's build)",
+      "endoflife": "go",
+      "exposure": "build"
+    },
+    "coder/websocket": {
+      "name": "coder/websocket (the support relay)",
+      "github": "coder/websocket",
+      "osv": {
+        "ecosystem": "Go",
+        "name": "github.com/coder/websocket"
+      },
+      "go_mod": "integrations/support-relay/go.mod",
+      "exposure": "public"
+    },
+    "novnc": {
+      "name": "noVNC (the helper's picture in the Desk)",
+      "github": "novnc/noVNC",
+      "osv": {
+        "ecosystem": "npm",
+        "name": "@novnc/novnc"
+      },
+      "package_json": "erpnext_drive_integrations/public/support_help/novnc/package.json",
+      "exposure": "public"
     }
   }
 }
