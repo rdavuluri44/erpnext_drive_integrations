@@ -6029,11 +6029,13 @@ extension's (its own section), the ERP's `support_help/`, the relay and the Desk
 2. **The person's Desk** hands the view's id to the gate: `support-open {view}` on the consent channel.
 3. **The gate** asks the ERP itself, `view`. Only `allowed: true` with a helper name goes on; anything else ends here
    (`support-ended`), and the person sees nothing.
-4. **The consent extension** asks the person with the ERP's helper name (`request`); 30 seconds by default; only a real
-   click counts.
+4. **The consent extension** asks the person with the ERP's helper name (`request`) for the ERP's `answer_seconds` (its
+   setting `support_help_answer_seconds`) when it is given and within 10 to 120, otherwise for
+   `support.consent_timeout_seconds` (30 by default); only a real click counts.
 5. **The gate** sends the ERP `answer`: `allow`, `decline` or `no_answer`. Only after the ERP took `allow` does it accept
    the relay's connection. A relay that dials once the person's Allow is on its way to the ERP is held, at most 10
-   seconds, and judged when the ERP's reply is in.
+   seconds, and judged when the ERP's reply is in. Once the ERP took the Allow the gate asks `view` again at once, so
+   the Desk hears `support-state allowed` and uncovers without waiting for the next 20-second question.
 6. **The relay** dials port 5900 on the thin client's private-network address and writes `support-v1 <view> <secret>`;
    the gate checks the relay's tag and the secret, starts wayvnc (view only) and passes the picture through its proxy,
    with the grey boxes painted in.
@@ -6065,6 +6067,13 @@ extension's (its own section), the ERP's `support_help/`, the relay and the Desk
   name, so while the question is open and when the Allow is sent the gate compares both the ERP's helper name and its
   `secret_sha256` with those the person was asked about. A difference ends the view (`not_allowed`, logged as
   `refused: another helper`) and no Allow is sent for it.
+- **The Desk hears the Allow at once** (review finding, 27 December 2026): `support-state` comes only from a `view`
+  answer, and the next question was up to 20 seconds away, so the helper saw grey that long. The gate now asks `view`
+  right after the ERP took the Allow. Every end reaches the Desk as `support-ended` with its reason, also one before
+  the first `allowed` state, and one the gate did not foresee (then `lost`).
+- **One time for the question** (review finding, 27 December 2026): the ERP's `view` answer carries `answer_seconds`
+  (the owner's setting `support_help_answer_seconds`, 30, 10 to 120). The gate uses it when it is a number within its
+  own limits, 10 to 120; otherwise `support.consent_timeout_seconds`.
 - **Any doubt about the Desk's page means grey** (review finding, 27 December 2026): when a consent connection drops
   (the browser, the extension or its helper went away) the gate covers everything at once; a new `cover` with a higher
   `seq` from a Desk that is there again shows it again. On `support-close` the gate covers everything at once, before
