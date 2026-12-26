@@ -50,21 +50,16 @@ test('a start deletes what a person left who signed out, and old copies of opene
   fs.rmSync(data, { recursive: true });
 });
 
-test('a watch that a page load holds back begins anew, and is not taken for a lost one', async () => {
-  const debug = new EventEmitter(), wc = new EventEmitter(), said = [];
-  let on = false, stuck = true;
-  Object.assign(debug, { isAttached: () => on, attach() { on = true; }, detach() { on = false; stuck = false; debug.emit('detach'); }, sendCommand(m) { said.push(m); return stuck ? new Promise(() => {}) : Promise.resolve({}); } });
+test('everything is asked for at once: a page load that has begun holds the answers back', async () => {
+  const debug = new EventEmitter(), wc = new EventEmitter(), said = [], answers = [];
+  Object.assign(debug, { isAttached: () => false, attach() {}, sendCommand(m) { said.push(m); return new Promise(done => answers.push(done)); } });
   Object.assign(wc, { debugger: debug, isDestroyed: () => false });
-  const files = new Files(wc, { lost: () => said.push('lost') });
+  const files = new Files(wc, { chooser() {}, locks: 'x' });
   let ready = false;
   const start = files.start().then(() => { ready = true; });
-  await turn();
+  await files.sent;
+  for (const m of ['Page.setInterceptFileChooserDialog', 'Page.addScriptToEvaluateOnNewDocument', 'Fetch.enable', 'Target.setAutoAttach']) assert.ok(said.includes(m), m);
   assert.equal(ready, false);
-  files.hurry();
-  files.hurry();
+  for (const done of answers) done({});
   await start;
-  await turn();
-  assert.ok(ready && !said.includes('lost') && said.filter(m => m === 'Page.enable').length === 2 && said.includes('Fetch.enable'));
-  files.hurry();
-  assert.equal(said.filter(m => m === 'Page.enable').length, 2);
 });

@@ -11,14 +11,14 @@ const FILE_MOST = 500 * 1024 * 1024;      // bytes kept in memory for one file
 // chooser(fill) -> only for outside websites: a page wants a file; fill({name, bytes}) gives it one; lost(): the interface is gone.
 class Files {
   #d; #ask; #gone = false;
-  #stop = null; #anew = null; #armed = false;
+  #sent; sent = new Promise(done => { this.#sent = done; });      // everything is asked for. The answers come only after a page load that has begun, so that load must not wait for them
   constructor(wc, ask) {
     this.#d = wc.debugger;
     this.#ask = ask;
     this.wc = wc;
     this.#d.on('message', (e, method, p, session) => { this.#heard(method, p, session || undefined).catch(() => {}); });
     // A page that closes ends it too: only one that is still there afterwards goes on without it.
-    this.#d.on('detach', () => setImmediate(() => { if (!this.#gone && !wc.isDestroyed() && !this.#d.isAttached()) ask.lost(); }));
+    this.#d.on('detach', () => setImmediate(() => { if (!this.#gone && !wc.isDestroyed()) ask.lost(); }));
     wc.once('destroyed', () => { this.#gone = true; });
   }
   // blank: a new area without a page answers no question before it has one. Not for a page that another one opened: it has its own.
@@ -26,28 +26,23 @@ class Files {
     if (blank) await this.wc.loadURL('about:blank');
     if (this.wc.isDestroyed()) return;
     if (!this.#d.isAttached()) this.#d.attach('1.3');
-    const stopped = new Promise((ok, no) => { this.#stop = no; });
-    try { await Promise.race([this.#arm(undefined), stopped]); } catch (e) { if (!this.#anew) throw e; await this.#anew; }
-    this.#armed = true;
-  }
-  // A page load that begins while the watch is being set up holds it back until it is over, and that load waits for the watch (outside.js):
-  // a watch that begins now is not held back.
-  hurry() {
-    if (this.#armed || this.#anew || !this.#stop || this.wc.isDestroyed()) return;
-    this.#anew = (async () => { this.#d.detach(); this.#d.attach('1.3'); await this.#arm(undefined); })();
-    this.#anew.catch(() => {});
-    this.#stop(new Error('anew'));
+    const armed = this.#arm(undefined);
+    this.#sent();
+    await armed;
   }
   end() { this.#gone = true; }
   #send(method, params, session) { return this.#d.sendCommand(method, params || {}, session); }
 
   // A frame of another site is an area of its own in there, and waits until it is armed too.
+  // All at once: the engine's own part of each counts from here on, the page's part from its first moment.
   async #arm(session) {
-    await this.#send('Page.enable', {}, session);
-    if (this.#ask.locks) await this.#send('Page.addScriptToEvaluateOnNewDocument', { source: this.#ask.locks, runImmediately: true }, session);
-    if (this.#ask.chooser) await this.#send('Page.setInterceptFileChooserDialog', { enabled: true }, session);
-    await this.#send('Fetch.enable', { patterns: [{ requestStage: 'Response', resourceType: 'Document' }] }, session);
-    await this.#send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true, filter: [{ type: 'browser', exclude: true }, { type: 'tab', exclude: true }, {}] }, session);
+    const all = [];
+    all.push(this.#send('Page.enable', {}, session));
+    if (this.#ask.locks) all.push(this.#send('Page.addScriptToEvaluateOnNewDocument', { source: this.#ask.locks, runImmediately: true }, session));
+    if (this.#ask.chooser) all.push(this.#send('Page.setInterceptFileChooserDialog', { enabled: true }, session));
+    all.push(this.#send('Fetch.enable', { patterns: [{ requestStage: 'Response', resourceType: 'Document' }] }, session));
+    all.push(this.#send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true, filter: [{ type: 'browser', exclude: true }, { type: 'tab', exclude: true }, {}] }, session));
+    await Promise.all(all);
   }
 
   async #heard(method, p, session) {

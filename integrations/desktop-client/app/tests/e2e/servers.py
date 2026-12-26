@@ -35,7 +35,7 @@ PAGES = {
             "for (const n of ['helper','open','visible','update','key','open-link','download']) window.desktopClient && desktopClient.on(n, note(n)); if (window.desktopClient) { desktopClient.web.on('web', note('web')); desktopClient.support.on('support', note('support')); }</script>",
     # Outside websites.
     "bank": "<title>Bank</title><button id=do style='position:fixed;left:200px;top:20px;width:200px;height:40px'>do</button><input id=file type=file style='position:fixed;left:200px;top:80px;width:200px;height:40px'>",
-    "pay": "<title>Pay</title><p>pay",
+    "pay": "<title>Pay</title><p>pay<input id=file type=file style='position:fixed;left:200px;top:80px;width:200px;height:40px'>",
     "alone": "<title>Pay</title><p>a sign-in that wants no opener",
     "frame": "<title>f</title><button>in the frame</button>",
     "page": "<title>Other page</title><p>page",

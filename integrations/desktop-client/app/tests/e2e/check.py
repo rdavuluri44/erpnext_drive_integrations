@@ -1277,6 +1277,9 @@ def outside(wc):
     check("a page it opens of a listed address stands over it, in the same tab", until(lambda: "pay" in sites.jobs, 10) and len(win.windows(wc.process.pid)) == 1 and main.run("it.outside.views.length") == 2, main.run("it.outside.views.length"))
     check("and knows who opened it", sites.run("pay", "!!window.opener") is True)
     picture("18-pay")
+    at = len(log())
+    win.click(260, tab + 100)
+    check("its question for a file opens no window either", logged("web: a page asks for a file", at) and not windows(), (log()[at:], windows()))
     sites.run("pay", "window.close(); 0")
     check("it closes itself, and the first page is there", until(lambda: main.run("it.outside.views.length") == 1, 5) and bank_js("window.other.closed") is True)
 

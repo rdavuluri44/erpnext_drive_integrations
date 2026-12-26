@@ -37,7 +37,7 @@ class Outside {
       const page = d.resourceType === 'mainFrame' || d.resourceType === 'subFrame';
       if (!this.sites.of(d.url.replace(/^ws/i, 'http'))) { if (page) this.#blocked(d.url, d.resourceType === 'mainFrame'); return answer({ cancel: true }); }
       // A page waits until the questions for files in its window are watched.
-      const go = () => { const armed = page && d.webContents && d.webContents.ready; if (armed) { d.webContents.files.hurry(); armed.then(() => answer({})); } else answer({}); };
+      const go = () => { if (page && d.webContents && d.webContents.files) d.webContents.files.sent.then(() => answer({})); else answer({}); };
       if (!d.uploadData) return go();
       const from = this.#siteOfFrame(d);
       if (from && from.upload) return go();
@@ -177,7 +177,7 @@ class Outside {
     wc.on('content-bounds-updated', e => e.preventDefault());
     return view;
   }
-  #ready(wc, blank) { return wc.ready = wc.files.start(blank).catch(() => { this.app.log('web: a page was closed, its file questions could not be watched'); if (!wc.isDestroyed()) wc.close(); }); }
+  #ready(wc, blank) { return wc.files.start(blank).catch(() => { this.app.log('web: a page was closed, its file questions could not be watched'); if (!wc.isDestroyed()) wc.close(); }); }
 
   #choose(wc, fill) {
     const tab = this.#tabOf(wc), site = tab && (this.sites.of(wc.getURL()) || this.sites.get(tab.site));
