@@ -6,7 +6,7 @@ behaviour is in [the guide](../../../docs/guides/desktop-client.md); how the par
 
 `wc.exe` is Electron under our name and icon, **with Chromium's sandbox on for every page**. It shows the Desk full screen, runs as
 the signed-in person and needs no administrator rights and no other program on the PC. Our code is plain JavaScript in `src/`,
-packed into `resources\app.asar`; there is no npm package in it and nothing to compile.
+packed into `resources\app.asar`; there is no npm package in it and nothing to compile. Only two stand-ins of the tests are C++ (`tests/e2e/node.cc`, `update.cc`; built with `-Checks`).
 
 ## Pinned version
 

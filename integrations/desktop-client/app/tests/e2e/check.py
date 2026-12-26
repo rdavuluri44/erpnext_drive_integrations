@@ -1217,11 +1217,11 @@ def moved(wc, to_blob=True):
         return
     name, at, load = "blob:" if to_blob else "about:blank", len(log()), sites.loads.get("desk")
     desk("desktopClient.signedOut(); 0")
-    again = until(lambda: sites.loads.get("desk") != load, 20)
-    check(f"Chat at {name}: found, and the Desk loads again", again and "Chat did not go" in log()[at:], (again, log()[at:]))
+    check(f"Chat at {name}: found and emptied", until(lambda: main.run("it.emptying.size === 0 && !it.state.chatsGo"), 5), (main.run("[...it.emptying]"), log()[at:]))
+    check(f"Chat at {name}: the Desk's page stays", sites.loads.get("desk") == load)
     sites.jobs["chat"] = servers.queue.Queue()
-    left = sites.run("chat", "1", 3), desk("document.querySelectorAll('iframe').length")
-    check(f"Chat at {name}: it is gone", "no answer" in str(left[0]) and left[1] == 1, left)
+    left = sites.run("chat", "1", 3)
+    check(f"Chat at {name}: it is gone", "no answer" in str(left), left)
 
 
 def moved_blank(wc):
@@ -1235,6 +1235,8 @@ def waits(wc):
     desk("document.getElementById('do').onclick = () => { window.clicks = (window.clicks || 0) + 1; window.open('https://app.example.com/page') }; got.length = 0;"
          "const f = document.createElement('iframe'); f.src = 'https://app.example.com/slow'; document.body.append(f); 0")
     back()
+    sites.run("chat", "setTimeout(() => { const end = Date.now() + 40000; while (Date.now() < end); }, 200); 0")
+    time.sleep(1)
     at, load, begin = len(log()), sites.loads.get("desk"), time.monotonic()
     desk("desktopClient.signedOut(); 0")
     time.sleep(max(0, 6.5 - (time.monotonic() - begin)))

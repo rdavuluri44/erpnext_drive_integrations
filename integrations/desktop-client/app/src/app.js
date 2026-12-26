@@ -4,7 +4,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { app, BaseWindow, WebContentsView, Menu, Tray, clipboard, desktopCapturer, dialog, ipcMain, powerMonitor, screen, session, shell } = require('electron');
+const { webFrameMain, app, BaseWindow, WebContentsView, Menu, Tray, clipboard, desktopCapturer, dialog, ipcMain, powerMonitor, screen, session, shell } = require('electron');
 const core = require('./core.js');
 const { isFileAnswer } = require('./web.js');
 const { Files, again } = require('./files.js');
@@ -40,6 +40,7 @@ class App {
       retries: 0, retryAt: 0, lostAt: 0, needsApproval: false, code: '', connected: false, open: false, paused: false, tooOld: false, updateState: '', ready: '', pauseWaits: false, pauseAt: 0, asking: false, forPause: false, thenUpdate: false,
       unsaved: [], filesAt: 0, checkAt: 0, helper: null, calls: { port: 0, password: '' }, chatsEnd: 0, chatsGo: false, noteLeft: 0, note: '', on: null, barSaid: false, noticeKind: '', ending: false, picking: null, finding: null, bar: BAR, turn: 0 };
     this.chats = new Set();
+    this.emptying = new Set();      // Chat's frames that have not become an empty page yet, after a sign-out
     this.altF4 = this.altSpace = -Infinity;
     this.covers = { seq: 0, desk: null, place: '', waiting: new Map() };
     this.deskTop = 0;
@@ -605,6 +606,10 @@ class App {
     wc.setWindowOpenHandler(d => { const click = this.takeClick(wc), from = wc.focusedFrame; setImmediate(() => this.newWindow(wc, from, d.url, click)); return { action: 'deny' }; });
     wc.on('will-attach-webview', e => e.preventDefault());
     wc.on('did-navigate', (e, address, status) => { s.deskReady = false; this.started(); this.moved(address); this.status = status; });
+    wc.on('did-frame-navigate', (e, address, code, text, main, process, frame) => {
+      const f = !main && address === 'about:blank' && this.emptying.size ? webFrameMain.fromId(process, frame) : null;
+      if (f) this.emptying.delete(f.frameTreeNodeId);
+    });
     wc.on('did-navigate-in-page', (e, address, main) => { if (main) this.moved(address); });
     wc.on('did-finish-load', () => this.loaded(this.status, wc.getURL()));
     wc.on('did-fail-load', (e, code, text, address, main) => { if (main) { if (code === -3) this.stayed(); else this.loadFailed(code, address); } });
@@ -842,13 +847,16 @@ class App {
   }
   emptyChats() {
     if (this.state.ending) return;
-    for (const f of this.chatFrames()) f.executeJavaScript('location.replace("about:blank")').catch(() => {});
+    // The address alone says nothing: a page of Chat's can stand at about:blank too. What counts is that a new one came there.
+    const frames = this.chatFrames();
+    this.emptying = new Set(frames.map(f => f.frameTreeNodeId));
+    for (const f of frames) f.executeJavaScript('location.replace("about:blank")').catch(() => {});
     setTimeout(() => this.chatsEnded(0), 2000);
   }
   chatsEnded(turn) {
     const s = this.state;
     if (s.ending || !this.desk || s.leftDesk || this.stopped) return;
-    if (!this.chatFrames().some(f => f.url !== 'about:blank')) { s.chatsGo = false; return; }
+    if (!this.chatFrames().some(f => f.url !== 'about:blank' || this.emptying.has(f.frameTreeNodeId))) { s.chatsGo = false; return; }
     // The Desk may be on its way to the server's own sign-out: that comes first, for a while.
     if (this.desk.webContents.isLoading() && turn < 4) { s.chatsEnd = up() + 5000; setTimeout(() => this.chatsEnded(turn + 1), 2000); return; }
     this.log('calls: Chat did not go, so the Desk loads again');
