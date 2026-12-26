@@ -5,7 +5,7 @@ on:
   workflow_dispatch:      # by hand, when the path filters below skip a commit
   push:
     branches: ['p198/**', main]
-    paths: &paths ['integrations/desktop-client/update/**', 'integrations/desktop-client/app/pages/**', 'integrations/desktop-client/node/**', 'integrations/desktop-client/app/cef.lock.json', 'integrations/desktop-client/app/config.example.json', 'mobile-native/pn/tags.txt', '.github/workflows/desktop-client-update.yml']
+    paths: &paths ['integrations/desktop-client/update/**', 'integrations/desktop-client/app/pages/**', 'integrations/desktop-client/node/**', 'integrations/desktop-client/app/electron.lock.json', 'integrations/desktop-client/app/config.example.json', 'mobile-native/pn/tags.txt', '.github/workflows/desktop-client-update.yml']
   pull_request:
     paths: *paths
 permissions:

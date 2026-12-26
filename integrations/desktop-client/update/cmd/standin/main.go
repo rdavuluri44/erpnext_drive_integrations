@@ -1,23 +1,41 @@
 // A stand-in for the app in the end-to-end test: a wc.exe with a window and nothing in it. It writes each start (its
 // folder and its words) to data\starts.txt. Built with -X main.crash=yes it ends at once instead.
+// Like Electron it carries its versions (-X "main.engine=Chrome/... Electron/... ") and fuses, and starts itself again as
+// helpers (--type=...), which show nothing and here never end by themselves: what is left after a crash.
 // Never part of a release. Written with AI assistance (Claude).
 package main
 
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
 
-var crash string
+var (
+	crash  string
+	engine string // ends with a space: the next text in the file may begin with a number
+)
+
+const fuses = "dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX\x01\x09101100011" // as Electron is delivered; testapp sets them
 
 func main() {
+	for _, word := range os.Args[1:] {
+		if strings.HasPrefix(word, "--type=") {
+			time.Sleep(time.Hour)
+			return
+		}
+	}
+	if len(os.Args) > 999 { // never: so that the two texts stay in the program
+		os.Stdout.WriteString(fuses + engine)
+	}
 	runtime.LockOSThread()
 	self, _ := os.Executable()
 	version := filepath.Base(filepath.Dir(self))
@@ -35,6 +53,9 @@ func main() {
 	}
 	if crash != "" {
 		os.Exit(3)
+	}
+	for _, kind := range []string{"crashpad-handler", "gpu-process", "utility", "renderer"} {
+		exec.Command(self, "--type="+kind).Start()
 	}
 	user := windows.NewLazySystemDLL("user32.dll")
 	class, _ := windows.UTF16PtrFromString("Static")

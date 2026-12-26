@@ -342,7 +342,11 @@ func (s *Store) launchOnce(args []string) (again bool, err error) {
 	running := s.Host.Running(s.path("versions")) > 0
 	if !running {
 		if v, sum, err := s.waiting(); err == nil {
-			if err := s.switchTo(v, sum); err != nil {
+			var err error = Error("still_running")
+			if s.Host.Stop(s.path("versions"), 0) { // helpers and a node that an app left behind when it crashed
+				err = s.switchTo(v, sum)
+			}
+			if err != nil {
 				s.Log("finish", err) // the version that is there still starts
 			}
 		}

@@ -21,6 +21,7 @@ RELEASE, PHONES = 'release', 'phones'
 CHANNEL = 'stable'       # trial builds are approved with a throw-away key and never come here
 DAYS = 60                # as in Go: an approval counts for so long
 PHONES_MAX = 20
+ENGINE = re.compile(r'(?:[0-9.]{1,20}/)?[0-9.]{1,24}')      # "45.8.2/156.0.8078.159": Electron's version, then Chromium's
 RELEASE_MAX = 4096       # characters of a release file; a real one has about 500
 SERIAL_AHEAD_S = 86400
 VERSION = re.compile(r'(0|[1-9]\d{0,4})(\.(0|[1-9]\d{0,4})){1,3}', re.ASCII)
@@ -77,7 +78,7 @@ def read_release(text, product):
                 and set(package) == {'name', 'size', 'sha256'} and PRODUCT.fullmatch(data['product'])
                 and VERSION.fullmatch(data['version']) and product.package.fullmatch(package['name'])
                 and type(package['size']) is int and 0 < package['size'] <= product.size_max and SUM.fullmatch(package['sha256'])
-                and SUM.fullmatch(data['phones']) and re.fullmatch(r'[0-9.]{1,40}', data['engine']))
+                and SUM.fullmatch(data['phones']) and ENGINE.fullmatch(data['engine']))
     except (ValueError, KeyError, TypeError, RecursionError):
         good = False
     if not good:

@@ -5,6 +5,9 @@ $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true') { throw 'only on a throw-away build machine' }
 $update = Split-Path $PSScriptRoot
 $work = New-Item -ItemType Directory "$env:RUNNER_TEMP\wc-e2e"
+# The app's branch brings the real one; until then the test says itself what is pinned.
+$lock = "$update\..\app\electron.lock.json"
+if (-not (Test-Path $lock)) { '{"version":"45.8.2","chromium":"156.0.8078.159","chromium_min":"156.0.8078.159"}' | Set-Content $lock }
 $product = 'wc-e2e-test'; $name = 'ERP Desktop'; $publisher = 'Example Publisher Ltd.'      # as a release: the shown name is not the folder's
 $root = "$env:LOCALAPPDATA\Programs\$product"
 $entry = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$product"
@@ -18,7 +21,10 @@ function Await($what, [scriptblock]$is, $seconds = 60) {
   throw "FAILED: $what"
 }
 function Pointer { try { Get-Content "$root\current.json" -Raw | ConvertFrom-Json } catch { $null } }
-function Apps { @(Get-Process wc -ErrorAction SilentlyContinue | Where-Object Path -like "$root\versions\*") }
+# Electron's helpers are the same wc.exe, started with --type=...; the stand-in's do not end by themselves, as after a crash.
+function Programs { @(Get-CimInstance Win32_Process -Filter "Name = 'wc.exe'" | Where-Object ExecutablePath -like "$root\versions\*") }
+function Apps { @(Programs | Where-Object CommandLine -notlike '*--type=*') }
+function Helpers($version) { @(Programs | Where-Object { $_.CommandLine -like '*--type=*' -and $_.ExecutablePath -like "$root\versions\$version\*" }) }
 function Starts { @(Get-Content "$root\data\starts.txt" -ErrorAction SilentlyContinue) }
 function Updater($version, $word) {   # the updater has no console window: its answer comes through a file
   $p = Start-Process "$root\versions\$version\update.exe" $word -RedirectStandardOutput "$work\answer.json" -PassThru
@@ -32,15 +38,13 @@ $env:CGO_ENABLED = '0'
 foreach ($n in 'testserver', 'pack', 'testphone') { go build -o "$work\$n.exe" "./cmd/$n"; if ($LASTEXITCODE) { throw $n } }
 go build -trimpath -ldflags '-s -w -H=windowsgui' -o "$work\update.exe" ./cmd/update; if ($LASTEXITCODE) { throw 'update' }
 go build -tags standin -ldflags '-H=windowsgui' -o "$work\node.exe" ./cmd/standin; if ($LASTEXITCODE) { throw 'node' }
-$least = (Get-Content "$update\..\app\cef.lock.json" -Raw | ConvertFrom-Json).chromium_min
+go build -o "$work\testapp.exe" ./cmd/testapp; if ($LASTEXITCODE) { throw 'testapp' }
+$least = (Get-Content $lock -Raw | ConvertFrom-Json).chromium_min
 foreach ($n in 'app', 'bad') {
-  New-Item -ItemType Directory "$work\$n" | Out-Null
-  go build -ldflags '-H=windowsgui' -o "$work\$n\wc.exe" ./cmd/standin; if ($LASTEXITCODE) { throw 'standin' }
-  Copy-Item "$work\$n\wc.exe" "$work\$n\wc.dll"      # a real program file: packing writes the names into it
-  [IO.File]::WriteAllBytes("$work\$n\libcef.dll", [byte[]]::new(200KB))
-  [IO.File]::AppendAllText("$work\$n\libcef.dll", "chromium-$least", [Text.Encoding]::Unicode)
+  $crash = if ($n -eq 'bad') { '-X main.crash=yes' } else { '' }
+  go build -ldflags "-H=windowsgui $crash -X 'main.engine=Chrome/$least Electron/45.8.2 '" -o "$work\$n.exe" ./cmd/standin; if ($LASTEXITCODE) { throw 'standin' }
+  & "$work\testapp.exe" --exe "$work\$n.exe" --out "$work\$n"; if ($LASTEXITCODE) { throw 'testapp' }
 }
-go build -ldflags '-H=windowsgui -X main.crash=yes' -o "$work\bad\wc.exe" ./cmd/standin; if ($LASTEXITCODE) { throw 'standin' }
 Pop-Location
 
 $pub = New-Item -ItemType Directory "$work\pub"
@@ -56,7 +60,7 @@ function Approve($version, $more = @(), $kind = '') {
   if ($LASTEXITCODE) { throw 'approve' }
 }
 function Release($version, $app = 'app', $more = @(), $kind = '', $trial = @()) {
-  & "$work\pack.exe" build --app "$work\$app" --pages "$update\..\app\pages" --node "$work\node.exe" --node-tags standin --update "$work\update.exe" --config "$work\config.json" --version $version --icons "$update\..\..\..\branding\unformat" --out $pub --engine "$update\..\app\cef.lock.json" @trial
+  & "$work\pack.exe" build --app "$work\$app" --pages "$update\..\app\pages" --node "$work\node.exe" --node-tags standin --update "$work\update.exe" --config "$work\config.json" --version $version --icons "$update\..\..\..\branding\unformat" --out $pub --engine $lock @trial
   if ($LASTEXITCODE) { throw 'build' }
   Approve $version $more $kind
 }
@@ -82,7 +86,7 @@ try {
 
   # Windows takes the name above a notification, on a pinned icon and in its search from the app that has the process's id.
   Await 'the name Windows gives to that id, as on notifications' { @((New-Object -ComObject Shell.Application).Namespace('shell:AppsFolder').Items() | Where-Object Path -eq $product).Name -eq $name }
-  foreach ($f in 'wc.exe', 'versions\1.0.0\wc.exe', 'versions\1.0.0\wc.dll', 'versions\1.0.0\wc-node.exe', 'versions\1.0.0\update.exe') {
+  foreach ($f in 'wc.exe', 'versions\1.0.0\wc.exe', 'versions\1.0.0\wc-node.exe', 'versions\1.0.0\update.exe') {
     $i = (Get-Item "$root\$f").VersionInfo
     Check "the file properties of $f" ($i.FileDescription -eq $name -and $i.ProductName -eq $name -and $i.CompanyName -eq $publisher -and $i.FileVersion -eq '1.0.0')
   }
@@ -101,9 +105,10 @@ try {
   Release '1.1.0' 'app' @('--paused-below', '1.1.0')
   Updater '1.0.0' 'check'; Check 'the update is ready' ($answer.result -eq 'ready' -and $answer.version -eq '1.1.0')
   Check 'the pause stays until it runs' (Test-Path "$root\paused.json")
-  Check 'the app still runs' ((Apps).Count -eq 1)
+  Check 'the app still runs, with its helpers' ((Apps).Count -eq 1 -and (Helpers '1.0.0').Count -eq 4)
   Updater '1.0.0' 'apply'
   Await 'the new version runs, the old one is kept' { $p = Pointer; $p.current -eq '1.1.0' -and $p.previous -eq '1.0.0' -and @(Starts)[-1] -like '1.1.0*' -and (Apps).Count -eq 1 }
+  Check 'nothing of the old version runs beside it' ((Helpers '1.0.0').Count -eq 0)
   Await 'it came up: no longer on trial' { -not (Pointer).trial }
   Check 'and no longer paused' (-not (Test-Path "$root\paused.json"))
   Check 'the list of installed apps follows' ((Get-ItemProperty $entry).DisplayVersion -eq '1.1.0')
@@ -132,10 +137,12 @@ try {
   Release '1.3.0' 'app' @('--too-old-after', '2020-01-31')
   Updater '1.1.0' 'check'
   Check 'too-old.json names the day' ((Get-Content "$root\too-old.json" -Raw | ConvertFrom-Json).after -eq '2020-01-31')
-  Apps | Stop-Process -Force
+  Apps | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
   Await 'the app has ended' { (Apps).Count -eq 0 }
+  Check 'it left helpers behind, as after a crash' ((Helpers '1.1.0').Count -eq 4)
   cmd /c (Get-ItemProperty $run).$product      # what Windows does after the sign-in
   Await 'the autostart finishes the update' { @(Starts)[-1] -like '1.3.0*--autostart' -and (Pointer).previous -eq '1.1.0' }
+  Check 'what was left has ended' ((Helpers '1.1.0').Count -eq 0)
   Await 'a new name reaches the Start menu and the list' { (Test-Path $renamed) -and -not (Test-Path $link) -and (Get-ItemProperty $entry).DisplayName -eq 'ERP Desktop 2' }
   Await 'only two versions are kept' { Updater '1.3.0' 'check' | Out-Null; @(Get-ChildItem "$root\versions").Count -eq 2 }
 

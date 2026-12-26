@@ -60,6 +60,7 @@ func (h standin) Running(string) int {
 }
 
 func (h standin) Stop(string, time.Duration) bool {
+	os.WriteFile(filepath.Join(h.dir, "stopped"), nil, 0o600)
 	os.Remove(filepath.Join(h.dir, "runs"))
 	return true
 }
@@ -272,6 +273,10 @@ func (w *world) cut(job string, step int) bool {
 }
 
 func TestMain(m *testing.M) {
+	if os.Getenv("WC_SLEEP") != "" { // a program for TestHelpers: it only has to be there
+		time.Sleep(2 * time.Minute)
+		os.Exit(0)
+	}
 	job := os.Getenv("WC_JOB")
 	if job == "" {
 		os.Exit(m.Run())

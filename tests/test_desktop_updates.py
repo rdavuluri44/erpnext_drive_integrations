@@ -18,7 +18,7 @@ from erpnext_drive_integrations.desktop_updates import products, rules  # noqa: 
 VECTORS = ROOT / 'integrations/desktop-client/update/internal/wcu/testdata/approvals.json'
 NOW = datetime.datetime(2027, 1, 10, 12, 0, 0, tzinfo=datetime.timezone.utc)
 SERIAL = int(NOW.timestamp())
-BUILD = {'v': 1, 'product': 'stand-in', 'channel': 'stable', 'version': '1.2.0', 'engine': '156.0.8078.159',
+BUILD = {'v': 1, 'product': 'stand-in', 'channel': 'stable', 'version': '1.2.0', 'engine': '45.8.2/156.0.8078.159',
          'phones': '0' * 64, 'package': {'name': 'wc-1.2.0.zip', 'size': 1000, 'sha256': 'ab' * 32}}
 
 
@@ -99,7 +99,7 @@ class Lists(unittest.TestCase):
                              ({'package': []}, bad), ({'package': dict(BUILD['package'], size=True)}, bad),
                              ({'package': dict(BUILD['package'], name='../wc.zip')}, bad)):
             self.assertEqual(refused(rules.read_release, json.dumps(dict(BUILD, **change)), products.WINDOWS), code, change)
-        for change in ({'v': True}, {'v': 1.0}, {'engine': '1' * 41}, {'engine': 5}, {'version': ['1.2']}, {'product': None}, {'package': 'x'},
+        for change in ({'v': True}, {'v': 1.0}, {'engine': '1' * 41}, {'engine': 5}, {'engine': 'unknown'}, {'engine': '1/2/3'}, {'engine': '45.8.2/'}, {'engine': '45.8.2\n'}, {'version': ['1.2']}, {'product': None}, {'package': 'x'},
                        {'package': dict(BUILD['package'], size=1.5)}, {'package': dict(BUILD['package'], sha256='AB' * 32)}):
             self.assertEqual(refused(rules.read_release, json.dumps(dict(BUILD, **change)), products.WINDOWS), bad, change)
         # from a person's computer: anything may come, of any size and depth
