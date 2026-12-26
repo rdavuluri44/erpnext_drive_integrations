@@ -132,7 +132,7 @@ puts the window away. `paused` comes before `too-old` when both hold. When eithe
 - `update-status.json` at the top: `{"version","channel","paused","offered","list_issued","last_good","last_try","reason"}`, the
   PC's clock in UTC. `paused`: whether the program that was started last is paused. `reason`: `ok`, `version_failed` (the offered
   version did not come up here), `not_checked`, or a code of `update/README.md`.
-- `chromium_min` in `app/cef.lock.json`: a release with an older engine is refused. A trial build (`-Trial`) has its own
+- `chromium_min` in `app/electron.lock.json`: a release with an older engine is refused. A trial build (`-Trial`) has its own
   channel `trial` and file names, and never mixes with the release.
 - A pause comes from the approved update list: `paused` (`true`) pauses every version, `paused_below` (a version) every version older
   than that one, and stays in every later list. While the running version is paused, the updater keeps `paused.json` at the top;
