@@ -2,8 +2,7 @@
 
 ## Purpose
 
-A helper sees the screen of a person who asked for help inside the Desk, without a program of their own and without their
-device being on the private network. This small service is the road between the two: WebSocket from the helper's Desk on
+A helper sees the screen of a person who asked for help inside the Desk, without a program of their own. This small service is the road between the two: WebSocket from the helper's Desk on
 one side, the viewing port of the person's thin client or Windows client on the private network on the other. View only.
 
 It decides nothing. The business system (`erpnext_drive_integrations/support_help/`) says which device a ticket belongs to
@@ -24,8 +23,10 @@ and whether a view may go on; the device itself asks the person. The whole workf
 
 **A view, step by step**
 
-1. `GET /support-relay/<id>` with the Desk's own `Origin` (compared whole). Anything else is 403 or 404; too many at once 503.
-2. The first message, within 10 seconds, is `{"ticket": "..."}`. The ERP takes it once (`relay_api.redeem`) and names the
+1. `GET /support-relay/<id>/<attempt>-<SHA-256 of the ticket>-<signature>`, as the ERP's `viewer` gave it, with the Desk's own `Origin` (compared
+   whole, whatever name leads here; no cookie is read). The signature is HMAC-SHA256 with the relay's key over `support-relay-v1 <id>/<attempt>-<hash>`. Anything
+   else is 403 or 404 before it takes a place; a third waiting connection of one attempt is 503.
+2. The first message, within 10 seconds, is `{"ticket": "..."}`: the one the address was made for, not shown before, or the ERP is not asked. The ERP takes it once (`relay_api.redeem`) and names the
    device, its tag and the one-time word for it.
 3. The device is looked up by the control server's name, never by what a device calls itself. It must be the only one of that
    name and have exactly the tag the ERP named, `tag:thinclient` or `tag:desktopclient`. TCP 5900 is dialled and no other
@@ -50,13 +51,12 @@ reason the device gives the ERP. The Desk closing the connection is `ended_helpe
 
 - The private network's control server with the tag `tag:support-relay` in its policy (`integrations/headscale/policy.hujson`).
 - The business system with `support_help`, and its site configuration `cloud_support_relay` with a `key` of 32 characters or more.
-- A proxy that ends TLS, passes WebSocket, sees the caller's own address and writes `X-Forwarded-For` itself.
+- A proxy that ends TLS, passes WebSocket and sees the caller's own address.
 - **Helpers on the private network.** The proxy's route takes private-network addresses only. A helper elsewhere can take a request but gets
   no picture (`lost`). Who comes through:
   - **ERP Desktop:** when the Desk's name is in its `hosts`, as it has to be: the connection leaves the PC's node and arrives from its address.
-  - **A thin client: not with today's settings.** It reaches the Desk over the ordinary internet; only the names in `tailnet.signin_hosts` go
-    over the private network, to the sign-in gate. With the Desk's name added there, it arrives from the gate's internal address
-    (`GATE_ADDRESS`), which must then be named in this route. All of the thin clients' Desk traffic then takes that way. Not tried.
+  - **A thin client: when the relay has a name of its own** ("A name of its own" below). It reaches the Desk over the ordinary internet, so
+    under the Desk's name its helper gets no picture.
   - An ordinary browser: only on a device of the private network that reaches the Desk's name there.
 
 ## Reuse
@@ -78,8 +78,8 @@ From the environment. Changed by whoever runs the server, with a restart.
 | `STATE_DIR` | `/state` | the node's identity |
 
 Fixed in the code (`relay.go`, `usual`): 15 seconds to reach the device, 20 for the protocol's beginning, 30 for a helper who
-does not take what is sent, 60 minutes for any view, and one address may hold a quarter of the waiting places. The proxy's route lets one
-address try 20 times a minute.
+does not take what is sent, 60 minutes for any view, two waiting connections for one attempt.
+Nothing is counted by network address: all thin clients share the gate's. The gate itself lets one thin client hold 64 connections.
 
 **Setting it up**
 
@@ -93,11 +93,26 @@ address try 20 times a minute.
 4. The container is healthy once it has joined with its own tag. Empty `authkey`. Install the proxy's route
    (`deployment/config/proxy/cloud-support-relay.yaml`) with the private network's address range (`prefix_v4` of the Headscale profile) in place of the
    placeholder; a relay or router that forwards public visitors must not lie inside it. On the test site: `"support_relay": true` in the profile, which
-   uses `admin_networks`; `{"gates": ["<address>"]}` instead of `true` names a gate.
-5. Check: the address `/support-relay/` with 32 zeros answers 403 from the relay in a browser on the private network, not the Desk's own page, and
-   403 from the proxy (nothing in the relay's log) from the ordinary internet. If it is refused on the private network too, the proxy sees another
-   address than the device's own (translated on the way): put that right, do not widen the list. Then a real view with a
+   uses `admin_networks`.
+5. Check: `/support-relay/` with a made-up end of the right form (32 zeros, `/1-`, 64 zeros, `-`, 64 zeros) answers 403 from everywhere; on the
+   ordinary internet, and never on the private network, the proxy's own log names the allow-list as the reason. If the private network is
+   refused too, the proxy sees another address than the device's own (translated on the way): put that right, do not widen the list. Then a real view with a
    colleague ([SOP](../../docs/sop/windows-client-support-viewing.md)).
+
+**A name of its own** (for helpers at thin clients; without it they get no picture). Placeholder: `help.example.com`.
+
+1. Choose a name for the relay only, under the domain the thin clients allow (`allowed_hosts`, normally the Desk's parent domain). Point it
+   at the proxy in the public DNS, so that the proxy gets its certificate.
+2. In the proxy's route put this name in place of the Desk's, and add the thin clients' gate (`GATE_ADDRESS/32`) beside the private network's range.
+   On the test site: `"support_relay": {"host": "help.example.com", "gates": ["<GATE_ADDRESS>"]}`.
+3. The site configuration: `cloud_support_relay` gets `"host": "help.example.com"` beside `key`. `SITE_URL` stays the Desk's: only its page may connect.
+4. Restart the gate with the new `signin-gate-nginx.conf` (64 connections for one client, 1024 together). Signing in stops for that moment.
+5. ERP Desktop: add `help.example.com:443=<the ERP's private address>:443` to its `hosts`, before step 3, or its helpers lose the picture.
+6. Thin clients: add the name to `tailnet.signin_hosts` in the signed settings, before step 3. `tailnet.signin_address` stays.
+
+Who can come from the gate's address: thin clients (`tag:thinclient`) and, by the rules that let administrators reach every node, `group:admins` and
+`tag:admin`. Nothing else of the private network has a rule to the gate, and the gate refuses other containers. The gate does not open TLS and
+passes any name to the proxy, but the route lets its address in for this one name and path only. Whoever comes still needs the Desk's page, a signed address and its ticket.
 
 The state holds the node's private key: keep it in the server's encrypted backup, or make a new join key after a loss. A new
 relay key: replace both places and restart the relay.

@@ -346,13 +346,20 @@ def prepare(source, profile):
         routers[key]=value
     middlewares.update(report.get('middlewares',{}))
     # P347: the support relay, where the profile says it runs here (`support_relay`: true): production's route, private
-    # networks only. `{"gates": [...]}` also names the internal address of a gate only private-network nodes reach (GATE_ADDRESS
-    # of signin-gate.compose.yml), for thin clients whose way to the Desk leads through it.
+    # networks only. `{"host": <a name for the relay only>, "gates": [<GATE_ADDRESS of signin-gate.compose.yml>]}`: thin clients
+    # reach that name through their gate, so its address is let in for this name and no other.
     if profile.get('support_relay'):
+        own=profile['support_relay'] if isinstance(profile['support_relay'],dict) else {}
+        name=own.get('host') or hosts['erp']
+        if not re.fullmatch(r'([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]',name) or own.get('host') in hosts.values():
+            raise ValueError('support_relay.host must be a name of its own')
+        if own.get('gates') and not own.get('host'):
+            raise ValueError('support_relay.gates needs support_relay.host')
         relay=replace(yaml.safe_load((source/'deployment/config/proxy/cloud-support-relay.yaml').read_text())['http'])
         relay['middlewares']['cloud-support-relay-private']={'ipAllowList':{'sourceRange':admin_networks+[
-            str(ipaddress.IPv4Address(gate))+'/32' for gate in
-            (profile['support_relay'].get('gates',[]) if isinstance(profile['support_relay'],dict) else [])]}}
+            str(ipaddress.IPv4Address(gate))+'/32' for gate in own.get('gates') or []]}}
+        for value in relay['routers'].values():
+            value['rule']=value['rule'].replace('Host(`'+hosts['erp']+'`)','Host(`'+name+'`)')
         for key,value in relay['routers'].items():
             value.update({'priority':50000+value['priority'],'tls':{'certResolver':profile.get('cert_resolver','letsencrypt')}})
             if profile.get('relay_target'):value['middlewares']+=['alt-svc-clear']

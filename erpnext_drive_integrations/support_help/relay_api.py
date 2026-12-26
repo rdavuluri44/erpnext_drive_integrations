@@ -2,9 +2,12 @@
 
 The relay (`integrations/support-relay/`) shows a key of its own in the header `X-Support-Relay-Key`; the site's configuration
 holds the same one, `cloud_support_relay` = `{"key": ...}`, at least 32 characters. Without it every call is refused and no
-helper gets a ticket. The key opens these two calls only. Codes: `not_allowed`, `not_available`. Written with AI assistance (Claude).
+helper gets a ticket. The key opens these two calls only. `host` in the same setting is the relay's own name, for helpers whose
+way to the relay is another one than to the Desk (thin clients); empty: the Desk's name. Codes: `not_allowed`, `not_available`. Written with AI assistance (Claude).
 """
+import hashlib
 import hmac
+import re
 import time
 
 import frappe
@@ -16,6 +19,7 @@ from erpnext_drive_integrations.support_help.device_api import limited
 
 CONF, HEADER = 'cloud_support_relay', 'X-Support-Relay-Key'
 KEY_MIN = 32
+HOST = re.compile(r'(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]')
 ENDS = ('lost', 'ended_helper')
 
 
@@ -27,6 +31,18 @@ def key():
     conf = frappe.conf.get(CONF)
     value = conf.get('key') if isinstance(conf, dict) else None
     return value if isinstance(value, str) and len(value) >= KEY_MIN else None
+
+
+def address(origin, view, attempt, ticket):
+    """Where the helper's Desk connects. The pass at the end, made with the relay's key, holds the ticket's hash: so the relay
+    knows an address the ERP gave from a made-up one before it spares a place, and a ticket from a guess before it asks.
+    None: the setting names no usable host."""
+    host = (frappe.conf.get(CONF) or {}).get('host') or origin[len('https://'):]
+    if host != origin[len('https://'):] and (not isinstance(host, str) or not HOST.fullmatch(host)):
+        return None
+    what = f'{view}/{int(attempt)}-{hashlib.sha256(ticket.encode("ascii")).hexdigest()}'
+    signed = hmac.new(key().encode('utf-8'), f'support-relay-v1 {what}'.encode('ascii'), 'sha256').hexdigest()
+    return f'wss://{host}/support-relay/{what}-{signed}'
 
 
 def _relay():

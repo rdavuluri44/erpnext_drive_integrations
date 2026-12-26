@@ -600,7 +600,7 @@ is drawn by the thin client's own extension or the Windows client's own window, 
 view at once, no usable answer ends it 50 seconds after the last yes. 60 minutes at most.
 
 **The relay** (`integrations/support-relay/`, Go, one small container): a node of the private network with the tag `tag:support-relay`. The policy opens TCP 5900 of `tag:thinclient` and
-`tag:desktopclient` to this tag only. The helper's Desk connects by WebSocket on the site's own address, `/support-relay/<id>`, Origin checked, with the ticket in the first message, never in the
+`tag:desktopclient` to this tag only. The helper's Desk connects by WebSocket to the `url` the ERP gives, used exactly as it is: `/support-relay/<id>/<attempt>-<ticket's hash>-<the ERP's signature>`, on the site's own address or on the relay's own name (`cloud_support_relay.host`, so that a helper at a thin client gets the picture through the gate). An unsigned address is refused. Origin checked (the Desk's only), with the ticket in the first message, never in the
 address. The relay asks the ERP (`support_help/relay_api.py`, `redeem` and `still`, a secret from its environment) which device it is, dials that node by name, checks
 its tag, and writes one line, `support-v1 <view> <secret>\n`, before the picture's protocol (RFB, no password). After the protocol's opening it passes `SetPixelFormat`, `SetEncodings` and `FramebufferUpdateRequest` from the viewer and
 drops `KeyEvent`, `PointerEvent`, `ClientCutText`; an unknown message ends the view, because its length is not known. The device filters the same way again, and rewrites

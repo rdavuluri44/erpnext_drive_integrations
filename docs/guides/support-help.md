@@ -49,7 +49,8 @@ Decided while building, with the reason:
   was taken over cannot start a view, and the question's name cannot be made up.
 - **The view ends with either sign-in**, the person's or the helper's.
 - **The helper's Desk gets the picture over the private network only.** The proxy refuses every other address. ERP Desktop comes that way; a thin client
-  only once its settings send the Desk's name over the private network ([relay](../../integrations/support-relay/README.md), "Requirements").
+  when the relay has a name of its own, which its settings send through the thin clients' gate: only the picture takes that way, the Desk does not
+  ([relay](../../integrations/support-relay/README.md), "A name of its own").
 - **A view starts covered.** A picture leaves only after the first message about boxes, and the boxes are painted into the raw picture before
   it is packed. When a change is not confirmed within 2 seconds, the view ends.
 - **Only the relay reaches the viewing port** (`tag:support-relay`, TCP 5900). Administrators' devices no longer do.
@@ -63,6 +64,7 @@ Decided while building, with the reason:
 | A page draws a false question | the question is a window of the device; a click by a program does not count |
 | A picture leaves before the box is there | the box comes first, and the order is kept by one lock in the node |
 | A ticket or the one-time word is used twice | each leaves the server once; the device keeps its SHA-256 and takes it once |
+| Somebody fills the relay's places, or one thin client the gate's, so others get no picture | only addresses the ERP signed take a place, two for each attempt; the gate counts for each thin client |
 | Another device on the private network connects | the network's policy, and the device checks the caller's tag |
 | The helper photographs their screen | **open**: nothing prevents it; the record says who looked and when |
 | A covered page speaks or notifies outside the page | names in tabs and messages are boxes; anything else is for the Desk to name |
@@ -92,7 +94,7 @@ Decided while building, with the reason:
 | `support_help_wait_minutes` (Phone App Settings) | 10 | 1 to 60 minutes | owner |
 | `support_help_keep_days` (Phone App Settings) | 365 | 30 to 3650 days | owner |
 | `support_help` in `cloud_features` | on | on or off | operator |
-| `cloud_support_relay` (site configuration) | none: no picture | a `key` of 32 characters or more | operator |
+| `cloud_support_relay` (site configuration) | none: no picture | a `key` of 32 characters or more; `host`, the relay's own name (empty: the Desk's) | operator |
 | The relay's own settings | | [its README](../../integrations/support-relay/README.md) | operator |
 
 Fixed in the code: 10 requests an hour for each person; a ticket is good for 30 seconds and once; the device's challenge for 60
@@ -117,7 +119,7 @@ in the logs either. The device keeps its own lines.
 2. The policy with `tag:support-relay` is on the control server ([private network](private-network.md)).
 3. The business system is released with its migrate. The four settings show their defaults.
    A Windows client is known to a sign-in from the proof it gives there or at the Desk's next start.
-4. The relay runs, is healthy, and its key is in the site configuration too ([its README](../../integrations/support-relay/README.md), "Setting it up").
+4. The relay runs, is healthy, and its key is in the site configuration too ([its README](../../integrations/support-relay/README.md), "Setting it up"). For helpers at thin clients it has a name of its own.
 5. For thin clients `thinclient_ticket_proof` is `watch` or `on`, and they start an image that can be viewed this way. An older image cannot be viewed at all.
 6. The Windows client is the version with this part.
 7. Try it: ask, allow, open a page the helper may not open (it must be grey), end it from each side; then two helpers at the same moment.

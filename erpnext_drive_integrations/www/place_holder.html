@@ -1397,8 +1397,9 @@ const helpWaiting=(state,remind)=>state!=='waiting'?'':remind===true?'Nobody has
 /* seen: somebody really saw this window. Without it nothing was shown, and nothing is said. */
 const helpEnd=(reason,seen)=>!seen||reason==='signed_out'?'':reason==='lost'?HELP_LOST:HELP_ENDED;
 const helpName=v=>String(v==null?'':v).replace(/[\u0000-\u001f\u007f\p{Cf}]/gu,'').trim().slice(0,80);
-/* The relay's address: this site's own, /support-relay/<id>, nothing else. */
-function helpRelay(url,origin){try{const at=new URL(origin),u=new URL(url,origin.replace(/^http/,'ws'));if(u.protocol==='https:')u.protocol='wss:';return u.protocol==='wss:'&&u.host===at.host&&/^\/support-relay\/[A-Za-z0-9_-]{1,140}$/.test(u.pathname)&&!u.search&&!u.hash&&!u.username?u.href:'';}catch(_){return'';}}
+/* The relay's address as the ERP signed it: /support-relay/<id>/<attempt>-<hash>-<signature>, on this site's own name or on the
+   relay's own one beside or below it (cloud_support_relay.host). Nothing else. */
+function helpRelay(url,origin){try{const at=new URL(origin),u=new URL(url,origin.replace(/^http/,'ws'));if(u.protocol==='https:')u.protocol='wss:';return u.protocol==='wss:'&&(u.host===at.host||!u.port&&!at.port&&(u.host.endsWith('.'+at.host)||at.host.split('.').length>2&&u.host.endsWith(at.host.slice(at.host.indexOf('.')))))&&/^\/support-relay\/[0-9a-f]{32}\/[0-9]{1,9}-[0-9a-f]{64}-[0-9a-f]{64}$/.test(u.pathname)&&!u.search&&!u.hash&&!u.username?u.href:'';}catch(_){return'';}}
 /* P347-MODEL-END */
 if(!ownWindow){const helpErp=(name,data)=>deskErp('support_help.api.'+name,data),wc=window.desktopClient;
 /* The two clients' road to the device. A client that cannot do it (an older thin client) offers no "Get help". */

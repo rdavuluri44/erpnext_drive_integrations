@@ -18,6 +18,9 @@ except ImportError:
 PAGE, SCRIPT = wc.PAGE, wc.SCRIPT
 
 
+RELAY_PASS = 'c' * 32 + '/1-' + 'a' * 64 + '-' + 'b' * 64   # as support_help.relay_api.address makes it
+
+
 def part(name):
     return SCRIPT[SCRIPT.index('/* %s-BEGIN */' % name):SCRIPT.index('/* %s-END */' % name)]
 
@@ -106,11 +109,15 @@ console.log(JSON.stringify([b([0,44,1000,600],1,0,0),b([10.2,44.5,20.1,50],1.25,
         self.assertEqual(out, [[0, 44, 1000, 556], [12, 55, 14, 8], [0, 0, 1000, 600], [200, 100, 20, 20], None, None])
 
     def test_only_this_sites_relay(self):
-        urls = ['wss://erp.example.com/support-relay/ab-1', '/support-relay/ab', 'https://erp.example.com/support-relay/ab', 'ws://erp.example.com/support-relay/ab',
-                'wss://evil.example.net/support-relay/ab', '//evil.example.net/support-relay/ab', '/support-relay/ab?ticket=1', '/support-relay/../x', '/other/ab', 'wss://a@erp.example.com/support-relay/ab', None]
-        out = wc.node(part('P347-MODEL') + 'console.log(JSON.stringify(%s.map(u=>helpRelay(u,"https://erp.example.com"))));' % json.dumps(urls))
-        good = 'wss://erp.example.com/support-relay/ab'
-        self.assertEqual(out, [good + '-1', good, good] + [''] * 8)
+        good = f'/support-relay/{RELAY_PASS}'
+        ask = lambda urls, site: wc.node(part('P347-MODEL') + 'console.log(JSON.stringify(%s.map(u=>helpRelay(u,%s))));' % (json.dumps(urls), json.dumps(site)))
+        yes = ['wss://erp.example.com' + good, good, 'https://erp.example.com' + good, 'wss://help.example.com' + good, 'wss://help.erp.example.com' + good]
+        no = ['ws://erp.example.com' + good, 'wss://evil.example.net' + good, '//evil.example.net' + good, 'wss://evilexample.com' + good, 'wss://example.com' + good,
+              'wss://help.example.com:444' + good, good + '?ticket=1', good + '#x', '/support-relay/../x', '/other/ab', '/support-relay/' + 'c' * 32, good + '0',
+              'wss://a@erp.example.com' + good, None]
+        self.assertEqual(ask(yes + no, 'https://erp.example.com'),
+                         ['wss://erp.example.com' + good] * 3 + ['wss://help.example.com' + good, 'wss://help.erp.example.com' + good] + [''] * len(no))
+        self.assertEqual(ask(['wss://help.example.com' + good, 'wss://other.com' + good], 'https://example.com'), ['wss://help.example.com' + good, ''])
 
     def test_the_archives_texts(self):
         out = wc.node(part('P198-ARCHIVE') + """console.log(JSON.stringify([{name:'Plan.pdf',event:'arrived',until:'2027-03-14 10:00:00'},{name:'Plan.pdf',event:'late'},{name:'Plan.pdf',event:'failed'},
@@ -849,7 +856,7 @@ if(ANSWERS&&d.type==='cover')postMessage({source:'thinclient',type:'cover-ok',se
     def row(self, **over):
         self.list = [dict(self.list[0], **over)]
 
-    READY = {'ok': True, 'url': 'wss://erp.example.com/support-relay/HR-7', 'ticket': 't1'}
+    READY = {'ok': True, 'url': 'wss://erp.example.com/support-relay/' + RELAY_PASS, 'ticket': 't1'}
 
     def picture(self, page):
         """The view is allowed: until the stand-in for the picture is there (it loads in real time)."""
@@ -952,7 +959,7 @@ if(ANSWERS&&d.type==='cover')postMessage({source:'thinclient',type:'cover-ok',se
         self.assertEqual(self.notice(page), '')
 
     def test_a_picture_from_another_address_is_never_opened(self):
-        page = self.helper(dict(self.READY, url='wss://evil.example.net/support-relay/HR-7'))
+        page = self.helper(dict(self.READY, url='wss://evil.example.net/support-relay/' + RELAY_PASS))
         self.press(page, 'Help')
         self.row(state='allowed')
         self.run_on(page, 4000)

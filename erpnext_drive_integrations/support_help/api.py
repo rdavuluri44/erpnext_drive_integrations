@@ -186,7 +186,7 @@ def ticket_key(ticket):
 
 @frappe.whitelist(methods=['POST'])
 def viewer(id=None):  # noqa: A002
-    """After Allow: the relay's address on this site and a ticket, good once and for 30 seconds. Before that `waiting`; when the
+    """After Allow: the relay's address and a ticket, good once and for 30 seconds. Before that `waiting`; when the
     question or the view is over, its reason as the code."""
     from erpnext_drive_integrations.private_network import client_renewal
     from erpnext_drive_integrations.support_help import relay_api
@@ -203,9 +203,12 @@ def viewer(id=None):  # noqa: A002
     if not origin or not relay_api.key():
         return _no('not_available')
     ticket = secrets.token_hex(32)
+    url = relay_api.address(origin, row['name'], row['attempt'], ticket)
+    if not url:
+        return _no('not_available')
     frappe.cache.set_value(ticket_key(ticket), {'view': row['name'], 'helper': user, 'attempt': int(row['attempt']), 'at': time.time()},
                            expires_in_sec=TICKET_SECONDS)
-    return {'ok': True, 'url': f'wss{origin[len("https"):]}/support-relay/{row["name"]}', 'ticket': ticket}
+    return {'ok': True, 'url': url, 'ticket': ticket}
 
 
 @frappe.whitelist(methods=['POST'])

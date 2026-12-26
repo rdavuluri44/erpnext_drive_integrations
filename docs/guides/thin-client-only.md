@@ -63,7 +63,7 @@ this part is assisted by AI agents (see the repository README).
 | Thin client | `integrations/thinclient/rootfs/usr/local/sbin/thinclient-tailnet` (`signin_route`) | Once joined, the hosts in `tailnet.signin_hosts` go to `tailnet.signin_address` (a marked block in the hosts file); before joining, the block is removed. |
 | Thin-client settings | `tcsettings.py`, `thinclient.py` | `tailnet.signin_address` (a private-network address) and `tailnet.signin_hosts` (up to 10 host names), together or not at all; left out of the signed file while empty, so older images keep accepting it. |
 | Private network | `integrations/headscale/policy.hujson` | `tag:signin-gate`; only `tag:thinclient` reaches it, on 443. |
-| The gate | `integrations/headscale/signin-gate.compose.yml`, `signin-gate-nginx.conf` | A Tailscale node (pinned v1.104.4) and nginx passing TLS unchanged to the proxy from `GATE_ADDRESS`; one log line per connection. |
+| The gate | `integrations/headscale/signin-gate.compose.yml`, `signin-gate-nginx.conf` | A Tailscale node (pinned v1.104.4) and nginx passing TLS unchanged to the proxy from `GATE_ADDRESS`; one log line per connection; at most 64 connections for one thin client. It also carries the picture for a helper at a thin client, when the support relay has a name of its own ([relay](../../integrations/support-relay/README.md)). |
 | Sign-in service | `integrations/authentik/thinclient-only/thinclient_only_access.py` | The group, the policy and the refusal stage; `plan`, `apply` (receipt), `check`, `rollback`, `add_member`, `remove_member`. `test_native.py`: 22 live checks, rolled back. |
 
 **The refusal** (shown by the sign-in service): "This account signs in only on the company's thin clients. Use a

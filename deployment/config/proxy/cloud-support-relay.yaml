@@ -1,31 +1,29 @@
-# The support relay (P198, P347; integrations/support-relay): the helper's Desk connects by WebSocket on the Desk's own
-# address, over the private network only (CONTRACT.md, section 17). The relay checks the page's origin and the one-time ticket
-# itself; the proxy refuses every other network and slows down somebody who tries.
-# 192.0.2.10 is a placeholder (documentation range, reaches nothing): replace it with the private network's address range when
-# installing (`prefix_v4` of the Headscale profile); left as it is, the route refuses everyone. On the test site
-# tools/prepare_ingress.py builds the route with `admin_networks` of the profile, as every other private route there.
+# The support relay (P198, P347; integrations/support-relay): the helper's Desk connects by WebSocket, over the private network
+# only (CONTRACT.md, section 17). The relay itself refuses, before it spares a place, every page but the Desk's and every
+# address the ERP did not sign. So there is no limit for each address here: all thin clients share one, the gate's, and one of
+# them could use it up for the others.
+# erp.example.com is the Desk's own name; where thin clients are to see the picture, put the relay's own name here (README of
+# the relay, "A name of its own"). 192.0.2.10 is a placeholder (documentation range, reaches nothing): replace it with the
+# private network's address range (`prefix_v4` of the Headscale profile) and, with a name of its own, add the thin clients'
+# gate as one address (GATE_ADDRESS/32); left as it is, the route refuses everyone. On the test site tools/prepare_ingress.py
+# builds the route from the profile's `admin_networks` and `support_relay`.
 http:
   routers:
     cloud-support-relay:
-      rule: Host(`erp.example.com`) && PathRegexp(`^/support-relay/[0-9a-f]{32}$`) && Method(`GET`)
+      rule: Host(`erp.example.com`) && PathRegexp(`^/support-relay/[0-9a-f]{32}/[0-9]{1,9}-[0-9a-f]{64}-[0-9a-f]{64}$`) && Method(`GET`)
       entryPoints:
       - https
       priority: 320
       service: cloud-support-relay
       middlewares:
       - cloud-support-relay-private
-      - cloud-support-relay-rate
-      tls: {}
+      tls:
+        certResolver: letsencrypt
   middlewares:
     cloud-support-relay-private:
       ipAllowList:
         sourceRange:
         - 192.0.2.10/32
-    cloud-support-relay-rate:
-      rateLimit:
-        average: 20
-        period: 1m
-        burst: 10
   services:
     cloud-support-relay:
       loadBalancer:
