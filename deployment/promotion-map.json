@@ -39,7 +39,7 @@
       "name": "ERP runtime files",
       "paths": ["deployment/erp/backend_start.py", "deployment/erp/netbird_realtime.cjs", "deployment/erp/frappe.conf.template", "deployment/erp/site-config.example.json", "deployment/stacks/erp.compose.json"],
       "stacks": ["erp"],
-      "steps": ["render the ERP stack (tools/prepare_runtime.py) and redeploy it"],
+      "steps": ["render the ERP stack (tools/prepare_runtime.py) and redeploy it", "P397: on a site with the virus scanner, keep scanner in the profile's projects when rendering, and check that the scanner network exists before the redeploy: the ERP does not start without it"],
       "restart": ["every ERP service"]
     },
     {
