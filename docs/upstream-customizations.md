@@ -1205,7 +1205,7 @@ Made against: v16.60.0 (`886ab6a`). See also FRAPPE-5, -7, -8, -18.
   appears: only the hourly check sees the result. **Loud** when a method is renamed: the tests fail. On the test site: an administrator tries to add one on the user page, with a role profile, a data
   import and the API; each is refused.
 - **Tests:** `tests/test_owner_and_administrators.py`, `tests/test_owner_recovery.py`, on a stand-in of Frappe. Not run on a real site yet.
-- **After an Insights upgrade,** on the test site: a chart on ordinary records works, and a native query on the sessions table is refused. **Known limit:** the archive of private files can still be downloaded.
+- **After an Insights upgrade,** on the test site: a chart on ordinary records works, and a native query on the sessions table is refused.
 - **Upstream:** nothing to report: Frappe treats all System Managers as equal on purpose.
 
 ### FRAPPE-44 Our call stands in front of Frappe's OAuth `revoke_token` (P198)
