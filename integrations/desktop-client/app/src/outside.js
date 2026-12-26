@@ -19,7 +19,7 @@ class Outside {
     this.dropFolder = dropFolder;
     this.sites = new Sites(readNever(readWhole(never, 1 << 20) || ''), [...app.config.hostNames, app.config.deskHost, ...app.config.sites.map(s => parseAddress(s).host)]);
     if (!this.sites.never) app.log('web: the list of what is never allowed is missing or damaged, so nothing opens');
-    this.filter = new Filter(this.sites, { blocked: () => app.log('web: an address was refused') });
+    this.filter = new Filter(this.sites, { ...app.filter, blocked: () => app.log('web: an address was refused') });
   }
 
   async start() {
@@ -149,7 +149,7 @@ class Outside {
     if (!site || !site.upload) return this.#uploadOff(site);
     this.#wants = { wc, fill, site: site.id, at: Date.now() };
     if (this.#given && Date.now() - this.#given.at < GIVEN_FOR) return this.#hand();
-    this.app.tell({ type: 'upload', site: site.id });
+    this.app.tell({ type: 'upload-wanted', site: site.id });
   }
   // A file the person picked from Drive, for the next question of a website.
   give(name, bytes) {

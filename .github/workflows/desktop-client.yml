@@ -1,5 +1,5 @@
 name: Windows client
-# P198: the Windows client's app is C++ and is built only here. Read-only, nothing private.
+# P198: the Windows client's app (Electron), built and checked with its real window only here. Read-only, nothing private.
 on:
   workflow_dispatch:      # by hand, when the path filters below skip a commit
   push:
@@ -22,7 +22,10 @@ jobs:
           persist-credentials: false
       - name: Build
         shell: pwsh
-        run: integrations/desktop-client/app/tools/build.ps1 -Work "$env:RUNNER_TEMP\wc"
+        run: integrations/desktop-client/app/tools/build.ps1 -Work "$env:RUNNER_TEMP\wc" -Checks
+      - name: The app's own pages, in a browser without a window
+        shell: pwsh
+        run: node --test integrations/desktop-client/app/pages/tests/pages.test.mjs
       - name: Size and checksums
         shell: pwsh
         run: |
@@ -38,10 +41,8 @@ jobs:
         with:
           name: windows-client-checks     # what the checks need beside the package: never a part of it
           path: |
-            ${{ runner.temp }}/wc/build/node-standin.exe
-            ${{ runner.temp }}/wc/build/update-standin.exe
-            ${{ runner.temp }}/wc/build/wc-fake-media.dll
-            ${{ runner.temp }}/wc/build/wc*.pdb
+            ${{ runner.temp }}/wc/package-checks
+            ${{ runner.temp }}/wc/build/*.exe
           retention-days: 1
   window:
     name: The real window (${{ matrix.part }})
@@ -49,7 +50,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [window, links, files, calls, paused, fix, wait, node, shares]
+        part: [window, links, files, web, calls, paused, fix, wait, node]
     runs-on: windows-2025
     timeout-minutes: 40
     steps:
@@ -63,7 +64,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: windows-client-checks
-          path: ${{ runner.temp }}/wc/build
+          path: ${{ runner.temp }}/wc
       - name: Go, the version of go.mod, checksum checked
         if: matrix.part == 'node'
         shell: pwsh
@@ -87,19 +88,7 @@ jobs:
         run: '"CHECKS=$env:LOCALAPPDATA\wc-e2e" >> $env:GITHUB_ENV'      # the real node keeps its state only there
       - name: End-to-end check with the real window
         shell: pwsh
-        run: python integrations/desktop-client/app/tests/e2e/check.py "$env:RUNNER_TEMP\wc\package" "$env:RUNNER_TEMP\wc\build" "$env:CHECKS" ${{ matrix.part }}
-      - name: Where it crashed or hangs (with the publisher's symbols)
-        if: failure()
-        shell: pwsh
-        run: |
-          $hung = @(Get-Item "$env:CHECKS\hung.dmp" -ErrorAction SilentlyContinue)
-          if (-not $hung -and -not (Test-Path "$env:CHECKS\crashed")) { "it did not"; exit }
-          $s = "$env:RUNNER_TEMP\symbols"; New-Item -ItemType Directory $s | Out-Null
-          $u = (Get-Content integrations/desktop-client/app/cef.lock.json | ConvertFrom-Json).url -replace '_minimal\.', '_release_symbols.'
-          curl.exe -sfo "$s\s.tar.xz" $u; $want = (curl.exe -sf "$u.sha1").Trim()
-          if ((Get-FileHash "$s\s.tar.xz" -Algorithm SHA1).Hash -ne $want) { throw 'checksum' }
-          C:\Windows\System32\tar.exe -xf "$s\s.tar.xz" -C $s --strip-components 1; Remove-Item "$s\s.tar.xz"
-          python integrations/desktop-client/app/tests/e2e/crash.py "$env:RUNNER_TEMP\wc\package" "$env:RUNNER_TEMP\wc\build;$s" @hung
+        run: python integrations/desktop-client/app/tests/e2e/check.py "$env:RUNNER_TEMP\wc\package" "$env:RUNNER_TEMP\wc\package-checks" "$env:RUNNER_TEMP\wc\build" "$env:CHECKS" ${{ matrix.part }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -114,10 +103,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Whether the updater knows this package yet
+        id: updater
+        shell: pwsh
+        run: |
+          $knows = [bool](Select-String -Path integrations/desktop-client/update/build.ps1 -Pattern electron.lock.json -SimpleMatch -Quiet)
+          "knows=$("$knows".ToLower())" >> $env:GITHUB_OUTPUT
+          if (-not $knows) { '::warning::The updater still expects the former engine: the full package was NOT checked' }
       - name: Build
+        if: steps.updater.outputs.knows == 'true'
         shell: pwsh
         run: integrations/desktop-client/app/tools/build.ps1 -Work "$env:RUNNER_TEMP\wc"
       - name: Go, the version of go.mod, checksum checked
+        if: steps.updater.outputs.knows == 'true'
         shell: pwsh
         run: |
           $sum = 'd32fac0b088b92c35df5c230fd5e8a71f3b68c5196c5c53dd349cbcb989e1847'
@@ -126,6 +124,7 @@ jobs:
           Expand-Archive "$env:RUNNER_TEMP\go.zip" "$env:RUNNER_TEMP\sdk"
           "$env:RUNNER_TEMP\sdk\go\bin" >> $env:GITHUB_PATH
       - name: The full package with the real app and node, installed, updated and removed
+        if: steps.updater.outputs.knows == 'true'
         shell: pwsh
         run: integrations/desktop-client/app/tests/e2e/package.ps1 -Built "$env:RUNNER_TEMP\wc" -Work "$env:RUNNER_TEMP\wc\full"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

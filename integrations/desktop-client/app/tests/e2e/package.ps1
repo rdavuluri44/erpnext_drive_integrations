@@ -44,14 +44,13 @@ try {
     if ($LASTEXITCODE) { throw 'the approval' }
   }
   function Release($version) {
-    # In a program of its own: build.ps1 takes in the compiler's settings.
     pwsh -NoProfile -File "$module\app\tools\build.ps1" -Work $Built -Version $version -Name $name | Out-Null; if ($LASTEXITCODE) { throw 'the app' }
     & "$module\update\build.ps1" -App "$Built\package" -Config "$Work\config.json" -Version $version -Out "$Work\pub" @trial
     Approve $version
   }
   # An engine older than chromium_min makes no release; a trial build has the same parts, but its own names and list.
-  $lock = Get-Content "$module\app\cef.lock.json" -Raw | ConvertFrom-Json
-  $old = [version]($lock.version -replace '.*chromium-') -lt [version]$lock.chromium_min
+  $lock = Get-Content "$module\app\electron.lock.json" -Raw | ConvertFrom-Json
+  $old = [version]$lock.chromium -lt [version]$lock.chromium_min
   $trial = if ($old) { @{ Trial = $true; TrialPhones = "$Work\phone\phones-trial.json" } } else { @{} }
   $kind = if ($old) { 'trial-' } else { '' }; $list = "updates$(if ($old) { '-trial' }).list"
   $wrong = $false

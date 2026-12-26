@@ -10,9 +10,9 @@ const win = require('./win.js');
 for (const name of Object.keys(process.env)) if (core.weakensUs(name)) delete process.env[name];
 // Only in the build machine's own copy, which no package gets (tools/package.py leaves it out and refuses it).
 let checks = {};
-try { checks = require('./checks.js')(app); } catch (e) { if (e.code !== 'MODULE_NOT_FOUND') throw e; }
+try { checks = require('./checks.js')(app); } catch { /* it is not there */ }
 
-const folder = path.dirname(process.execPath), bad = core.badArguments(process.argv.slice(1).filter(a => !(checks.arguments || []).includes(a)));
+const folder = path.dirname(process.execPath), bad = core.badArguments(process.argv.slice(1));
 
 // Installed, this folder is <root>\versions\<version>; anything else is a build that was unpacked by hand.
 const installed = path.basename(path.dirname(folder)).toLowerCase() === 'versions';

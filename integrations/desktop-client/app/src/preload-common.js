@@ -34,7 +34,7 @@ contextBridge.executeInMainWorld({
   },
 });
 addEventListener('keydown', (e) => {
-  if (e.defaultPrevented || !e.isTrusted || !e.ctrlKey || e.altKey || !/^(?:[pf0+=_-])$/i.test(e.key)) return;
-  e.preventDefault();
-  ipcRenderer.send('wc-key', { key: e.key, code: e.code, control: true, alt: false, shift: e.shiftKey });
+  if (!e.isTrusted || !e.ctrlKey || e.altKey || !/^[pf0+=_-]$/i.test(e.key)) return;
+  const { key, code, shiftKey: shift } = e;
+  setTimeout(() => { if (!e.defaultPrevented) ipcRenderer.send('wc-key', { key, code, control: true, alt: false, shift }); });
 });

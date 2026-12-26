@@ -39,6 +39,7 @@ class App {
       retries: 0, retryAt: 0, lostAt: 0, needsApproval: false, code: '', connected: false, open: false, paused: false, tooOld: false, updateState: '', ready: '', pauseWaits: false, pauseAt: 0, asking: false, forPause: false, thenUpdate: false,
       unsaved: [], filesAt: 0, checkAt: 0, helper: null, calls: { port: 0, password: '' }, chatsEnd: 0, chatsGo: false, noteLeft: 0, note: '', on: null, barSaid: false, noticeKind: '', ending: false, picking: null, finding: null, bar: BAR, turn: 0 };
     this.chats = new Set();
+    this.altF4 = this.altSpace = -Infinity;
   }
   log(text) { this.logger.write(text); }
 
@@ -50,15 +51,23 @@ class App {
     this.emptyDrop();
     const at = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).bounds;
     const w = this.window = new BaseWindow({ ...at, show: false, frame: false, title: this.config.name, backgroundColor: '#ffffff', resizable: true, maximizable: false, fullscreenable: true, roundedCorners: false, thickFrame: false });
-    w.on('close', e => { if (!s.ending) { e.preventDefault(); this.putAway(); } });
-    w.on('system-context-menu', e => e.preventDefault());
+    // Alt+F4 does nothing; Close in the taskbar's menu puts the window away.
+    w.on('close', e => { if (!s.ending) { e.preventDefault(); if (up() - this.altF4 > 1000) this.putAway(); } });
+    // Alt+Space comes here and not as a key. Held down it comes again and again, the command box once.
+    w.on('system-context-menu', e => {
+      e.preventDefault();
+      const again = up() - this.altSpace < 700;
+      this.altSpace = up();
+      const f = this.front, web = !!this.outside && !!f && this.outside.has(f.webContents);
+      if (!again && f) this.deskKey('commands', web ? 'web' : f === this.desk ? 'desk' : 'page');
+    });
     w.on('minimize', () => this.awayChanged(true));
     w.on('restore', () => { this.fit(); this.awayChanged(false); });
     w.on('show', () => { if (!w.isMinimized()) this.awayChanged(false); });
     w.on('focus', () => { this.focus(); this.questionShown(); });
     w.on('blur', () => this.question.hidden());
     w.on('resize', () => this.layout());
-    w.on('query-session-end', () => {});
+    w.on('query-session-end', () => { if (this.session) this.session.cookies.flushStore().catch(() => {}); });
     w.on('session-end', () => { this.log('window: Windows ends the session'); this.end(); });
     screen.on('display-metrics-changed', () => this.fit());
     screen.on('display-removed', () => this.fit());
@@ -258,7 +267,7 @@ class App {
 
     this.outside = new Outside({
       config, log: t => this.log(t), layout: () => { this.layout(); this.webPage(); }, tell: (event, bytes) => this.tellDesk('web', event, bytes), removeView: v => this.removeView(v),
-      onKey: (wc, e, input) => this.onKey(wc, e, input, 'web'), pickScreen: answer => this.pickScreen(answer), emptyDrop: () => this.emptyDrop(),
+      onKey: (wc, e, input) => this.onKey(wc, e, input, 'web'), pickScreen: answer => this.pickScreen(answer), emptyDrop: () => this.emptyDrop(), filter: this.checks.filter,
     }, { never: path.join(__dirname, 'web_never.json'), dropFolder: this.drop });
     await this.outside.start();
   }
@@ -703,6 +712,8 @@ class App {
 
   onKey(wc, e, input, from) {
     const k = core.keyOf(input), now = up();
+    if (k.alt && k.key === 'F4') this.altF4 = now;
+    if (input.key !== ' ' && input.key !== 'Alt') this.altSpace = -Infinity;
     if (input.type === 'keyUp') { if (this.taken.delete(input.code)) e.preventDefault(); return; }
     if (input.type !== 'keyDown') return;
     const holds = from === 'desk' && this.hold.holds(now), what = core.route(k);
@@ -712,7 +723,9 @@ class App {
     if (what === 'desk') {
       const word = core.deskWord(k);
       // Held down it goes on through the apps or tabs; the command box and Home come once.
-      if (from !== 'page' || word === 'home') if (!input.isAutoRepeat || (word !== 'commands' && word !== 'home')) this.deskKey(word, from);
+      const once = word === 'commands' || word === 'home';
+      if ((from !== 'page' || word === 'home') && !(once && (input.isAutoRepeat || (word === 'commands' && now - this.altSpace < 700)))) this.deskKey(word, from);
+      if (word === 'commands') this.altSpace = now;
     } else if (holds && k.ctrl === k.alt) this.hold.type(input.key);
   }
 

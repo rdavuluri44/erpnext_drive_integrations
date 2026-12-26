@@ -1,6 +1,5 @@
 """The Windows calls the checks need, by ctypes: processes and what each may do, windows, keys."""
 import ctypes
-import msvcrt
 import ctypes.wintypes as w
 import subprocess
 from ctypes import byref, c_void_p, sizeof
@@ -98,7 +97,6 @@ def kind(pid):
 
 # ---- windows, keys, mouse ----
 user32 = ctypes.WinDLL("user32", use_last_error=True)
-shell32 = ctypes.WinDLL("shell32")
 user32.SetProcessDpiAwarenessContext.argtypes = [c_void_p]
 user32.SetProcessDpiAwarenessContext(c_void_p(-4))  # one of our pixels is one of the screen
 ENUM = ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
@@ -131,11 +129,7 @@ class Input(ctypes.Structure):
     _fields_ = [("kind", w.DWORD), ("is_", Either)]
 
 
-class IconId(ctypes.Structure):
-    _fields_ = [("size", w.DWORD), ("window", w.HWND), ("id", w.UINT), ("guid", ctypes.c_byte * 16)]
-
-
-CODES = {"ctrl": 0x11, "alt": 0x12, "shift": 0x10, "tab": 9, "pageup": 0x21, "pagedown": 0x22, "home": 0x24, "enter": 13, "escape": 27, "f4": 0x73, "f5": 0x74, "space": 0x20, "grave": 0xC0, "place": 0xDC, "f11": 0x7A, "f12": 0x7B}
+CODES = {"ctrl": 0x11, "alt": 0x12, "shift": 0x10, "tab": 9, "pageup": 0x21, "pagedown": 0x22, "home": 0x24, "enter": 13, "escape": 27, "f4": 0x73, "f5": 0x74, "space": 0x20, "grave": 0xC0, "place": 0xDC, "plus": 0xBB, "f11": 0x7A, "f12": 0x7B}
 
 
 def text_of(window):
@@ -224,13 +218,6 @@ def answers(window, seconds=5):
     return bool(user32.SendMessageTimeoutW(ctypes.c_void_p(window), 0, 0, 0, 2, seconds * 1000, ctypes.byref(result)))
 
 
-def dump(pid, path):
-    """The stacks of a process that hangs, for crash.py. It stays on the build machine."""
-    process = kernel32.OpenProcess(0x1F0FFF, False, pid)
-    with open(path, "wb") as f:
-        ctypes.WinDLL("dbghelp").MiniDumpWriteDump(ctypes.c_void_p(process), pid, ctypes.c_void_p(msvcrt.get_osfhandle(f.fileno())), 0x1000, None, None, None)
-
-
 def click(x, y, button=2):
     """button: 2 left, 8 right, 32 middle."""
     user32.SetCursorPos(int(x), int(y))
@@ -269,12 +256,6 @@ def alt_click(x, y):
     alt(2)
 
 
-def tray_icon(window):
-    """Whether the window has its icon beside the clock."""
-    r, i = w.RECT(), IconId(sizeof(IconId), window, 1)
-    return shell32.Shell_NotifyIconGetRect(byref(i), byref(r)) == 0
-
-
 def _powershell(script):
     try:
         done = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True, text=True, timeout=60)
@@ -306,17 +287,6 @@ Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 $root = [Windows.Automation.AutomationElement]::FromHandle([IntPtr]{window})
 foreach ($e in $root.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition)) {{ if ($e.Current.Name) {{ "$($e.Current.ControlType.ProgrammaticName): $($e.Current.Name)" }} }}""")
     return [line.removeprefix("ControlType.") for line in out.splitlines()]
-
-
-def role(window):
-    """What Windows itself tells screen readers a control is: (kind, name). 43 is a push button."""
-    out = _powershell(f"""
-Add-Type -ReferencedAssemblies Accessibility -TypeDefinition 'using System; using System.Runtime.InteropServices; public class A {{
-  [DllImport("oleacc.dll")] static extern int AccessibleObjectFromWindow(IntPtr h, uint o, ref Guid i, [MarshalAs(UnmanagedType.IUnknown)] out object a);
-  public static string Say(long h) {{ var g = new Guid("618736e0-3c3d-11cf-810c-00aa00389b71"); object a; AccessibleObjectFromWindow(new IntPtr(h), 0xFFFFFFFC, ref g, out a);
-    var x = (Accessibility.IAccessible)a; return x.get_accRole(0) + " " + x.get_accName(0); }} }}'
-[A]::Say({window})""")
-    return tuple(out.strip().split(" ", 1))
 
 
 def picture(path):
