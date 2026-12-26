@@ -345,7 +345,7 @@ accept:[...document.querySelectorAll('#ph-notice-acts button')].every(b=>{const 
 
     # ---- help: the person
 
-    REQUEST = {'id': 'HR-1', 'kind': 'work', 'state': 'waiting', 'helper': None, 'asked_at': None, 'reason': None}
+    REQUEST = {'id': 'HR-1', 'kind': 'work', 'state': 'waiting', 'helper': None, 'asked_at': '2026-12-26 10:00:00', 'reason': '', 'attempt': 0, 'remind': False}
 
     def person(self, page_of=None, **over):
         """A person whose request is `self.mine`."""
@@ -375,10 +375,10 @@ accept:[...document.querySelectorAll('#ph-notice-acts button')].every(b=>{const 
         self.ask(page, 'Problem with the computer')
         self.assertEqual(self.called('ask'), [{'kind': 'computer'}])
         self.assertEqual((self.notice(page), self.buttons(page)), ('You asked for help. Waiting for someone to answer.', ['Cancel request']))
-        self.run_on(page, 60000)
-        page.clock.fast_forward(560000)
-        self.run_on(page, 4000)
+        self.mine = dict(self.mine, remind=True)
+        self.run_on(page, 6000)
         self.assertEqual((self.notice(page), self.buttons(page)), ('Nobody has answered yet.', ['Keep waiting', 'Cancel request']))
+        self.mine = dict(self.mine, remind=False)
         self.press(page, 'Keep waiting')
         self.run_on(page, 4000)
         self.assertEqual(self.notice(page), 'You asked for help. Waiting for someone to answer.')
@@ -396,7 +396,7 @@ accept:[...document.querySelectorAll('#ph-notice-acts button')].every(b=>{const 
 
     def viewed(self, page):
         self.ask(page)
-        self.mine = dict(self.mine, state='taken', helper='Ravi')
+        self.mine = dict(self.mine, state='taken', helper='Ravi', attempt=1)
         self.run_on(page, 5000)
         self.assertEqual(page.evaluate('OPENED_VIEWS'), ['HR-1'], 'handed to the client once')
         self.assertEqual(self.notice(page), '', 'the page itself never says that somebody looks')
@@ -455,7 +455,7 @@ accept:[...document.querySelectorAll('#ph-notice-acts button')].every(b=>{const 
         page.keyboard.press('Escape')
         page.evaluate("document.querySelector('[data-app-id=drive]').click()")
         self.run_on(page, 2000)
-        self.assertEqual(covers()[-1]['boxes'], [[0, 44, 1280, 756]], 'Drive with its tab row, never asked')
+        self.assertEqual(covers()[-1]['boxes'], [[0, 44, 1280, 756], [0, 44, 1280, 34]], 'Drive with its tab row, never asked')
         self.assertFalse([b for b in self.called('may_show') if b['app'] != 'erpnext'])
 
     def test_the_web_window_waits_for_the_cover(self):
@@ -499,6 +499,24 @@ accept:[...document.querySelectorAll('#ph-notice-acts button')].every(b=>{const 
         self.run_on(page, 5000)
         self.assertEqual(self.notice(page), '')
 
+    def test_a_helper_asks_again_after_a_lost_connection(self):
+        page = self.person()
+        self.viewed(page)
+        self.mine = dict(self.mine, state='ended', reason='lost')
+        page.evaluate("VIEW({type:'ended',reason:'lost'})")
+        self.run_on(page, 1000)
+        self.mine = dict(self.mine, state='taken', reason='', attempt=2)
+        self.run_on(page, 65000)
+        self.assertEqual(page.evaluate('OPENED_VIEWS'), ['HR-1', 'HR-1'], 'the person is asked anew, once')
+        self.assertEqual(self.notice(page), '')
+        page.evaluate("VIEW({type:'ended',reason:'no_answer'})")
+        self.mine = dict(self.mine, reason='no_answer')
+        self.run_on(page, 65000)
+        self.assertEqual(len(page.evaluate('OPENED_VIEWS')), 2)
+        self.mine = dict(self.mine, state='waiting', reason='')       # the helper let go
+        self.run_on(page, 65000)
+        self.assertEqual(self.notice(page), 'You asked for help. Waiting for someone to answer.')
+
     THIN = """window.POSTED=[];window.ANSWERS=true;addEventListener('message',e=>{const d=e.data;if(!d||d.source!=='desk'||!['support-open','cover','support-close'].includes(d.type))return;POSTED.push(d);
 if(ANSWERS&&d.type==='cover')postMessage({source:'thinclient',type:'cover-ok',seq:d.seq},location.origin);});"""
 
@@ -538,28 +556,33 @@ if(ANSWERS&&d.type==='cover')postMessage({source:'thinclient',type:'cover-ok',se
 
     # ---- help: the helper, in a plain browser
 
-    def helper(self, viewer, **over):
-        self.list = [{'id': 'HR-7', 'name': 'Priya', 'kind': 'work', 'state': 'waiting'}]
+    def helper(self, viewer=None, **over):
+        self.list = [{'id': 'HR-7', 'name': 'Priya', 'kind': 'work', 'state': 'waiting', 'mine': False, 'reason': ''}]
         self.answers('support_help.api.list', lambda b: {'requests': self.list})
-        self.answers('support_help.api.take', {'ok': True})
-        self.answers('support_help.api.drop', {'ok': True})
+        self.answers('support_help.api.take', lambda b: self.row(state='taken', mine=True, reason='') or {'ok': True})
+        self.answers('support_help.api.drop', lambda b: self.row(state='waiting', mine=False, reason='') or {'ok': True})
         self.answers('support_help.api.end', {'ok': True})
-        self.answers('support_help.api.viewer', viewer)
+        self.answers('support_help.api.viewer', viewer or self.READY)
         page = self.base(client=False, **over)
         page.route('**/support_help/viewer.js', lambda r: r.fulfill(status=200, content_type='text/javascript', body=VIEWER))
         self.run_on(page, 1000)
         return page
 
+    def row(self, **over):
+        self.list = [dict(self.list[0], **over)]
+
     READY = {'ok': True, 'url': 'wss://erp.example.com/support-relay/HR-7', 'ticket': 't1'}
 
     def test_a_helper_looks(self):
-        page = self.helper([{'ok': False, 'code': 'not_yet'}, self.READY])
+        page = self.helper()
         self.assertEqual((self.notice(page), self.buttons(page)), ('Priya is seeking help with their work.', ['Help']))
         self.press(page, 'Help')
         self.run_on(page, 1000)
         self.assertEqual((self.notice(page), self.buttons(page)), ('Waiting for Priya to allow it.', ['Cancel']))
+        self.assertEqual(self.called('viewer'), [], 'no ticket before the person allowed it')
+        self.row(state='allowed')
         self.run_on(page, 5000)
-        self.assertEqual(self.called('take'), [{'id': 'HR-7'}])
+        self.assertEqual((self.called('take'), len(self.called('viewer'))), ([{'id': 'HR-7'}], 1))
         self.assertTrue(page.locator('#ph-help-view').is_visible())
         self.assertEqual(page.inner_text('#ph-help-who'), "You are seeing Priya's window. You can only look, not click or type.")
         self.assertEqual(page.evaluate('[PICTURE.url,PICTURE.ticket]'), [self.READY['url'], 't1'])
@@ -580,22 +603,53 @@ if(ANSWERS&&d.type==='cover')postMessage({source:'thinclient',type:'cover-ok',se
         self.assertEqual((self.notice(page), self.called('end'), page.evaluate('PICTURE.closed')), ('The help has ended.', [{'id': 'HR-7'}], 1))
         self.assertFalse(page.locator('#ph-help-view').is_visible())
 
-    def test_no_answer_declined_and_lost(self):
-        page = self.helper([{'ok': False, 'code': 'no_answer'}, {'ok': False, 'code': 'declined'}])
+    def test_no_answer_and_declined(self):
+        page = self.helper()
         self.press(page, 'Help')
+        self.row(reason='no_answer')
         self.run_on(page, 3000)
         self.assertEqual((self.notice(page), self.buttons(page)), ('Priya did not answer.', ['Ask again', 'Close']))
-        self.list = []
         self.press(page, 'Ask again')
-        self.run_on(page, 4000)
-        self.assertEqual((len(self.called('take')), len(self.called('drop'))), (2, 1))
-        self.assertEqual(self.notice(page), "Priya declined. You can't see their screen.")
-        page.close()
-        page = self.helper(self.READY)
+        self.run_on(page, 1000)
+        self.assertEqual(self.notice(page), 'Waiting for Priya to allow it.')
+        self.assertEqual((len(self.called('take')), self.called('drop')), (2, []), 'the same helper asks again; nobody else gets it')
+        self.row(state='ended', reason='declined')
+        self.run_on(page, 3000)
+        self.assertEqual((self.notice(page), self.buttons(page)), ("Priya declined. You can't see their screen.", ['×']))
+
+    def test_cancelled_by_the_helper_goes_back_to_the_others(self):
+        page = self.helper()
         self.press(page, 'Help')
+        self.press(page, 'Cancel')
+        self.run_on(page, 1000)
+        self.assertEqual(self.called('drop'), [{'id': 'HR-7'}])
+        self.assertEqual(self.notice(page), 'Priya is seeking help with their work.')
+
+    def test_lost_and_asked_again(self):
+        page = self.helper()
+        self.press(page, 'Help')
+        self.row(state='allowed')
         self.run_on(page, 3000)
         page.evaluate("PICTURE.onEnded('lost')")
         self.assertEqual((self.notice(page), self.buttons(page)), ('The connection was lost.', ['Ask again', 'Close']))
+        late = [{'ok': False, 'code': 'not_allowed'}, {'ok': True}]
+        self.answers('support_help.api.take', late)          # the ERP hears of the loss a moment later
+        self.press(page, 'Ask again')
+        self.row(state='taken')
+        self.run_on(page, 5000)
+        self.assertEqual(self.notice(page), 'Waiting for Priya to allow it.')
+
+    def test_a_reload_while_the_person_is_asked_goes_on_in_this_tab_only(self):
+        page = self.helper()
+        self.press(page, 'Help')
+        self.run_on(page, 1000)
+        page.reload()
+        self.run_on(page, 8000)
+        self.assertEqual(self.notice(page), 'Waiting for Priya to allow it.')
+        page.evaluate("sessionStorage.removeItem('cloud-desk-help')")
+        page.reload()
+        self.run_on(page, 8000)
+        self.assertEqual(self.notice(page), '', 'another tab leaves it alone')
 
     def test_another_helper_was_faster_and_a_cancelled_request(self):
         page = self.helper(self.READY)
@@ -614,9 +668,11 @@ if(ANSWERS&&d.type==='cover')postMessage({source:'thinclient',type:'cover-ok',se
     def test_a_picture_from_another_address_is_never_opened(self):
         page = self.helper(dict(self.READY, url='wss://evil.example.net/support-relay/HR-7'))
         self.press(page, 'Help')
+        self.row(state='allowed')
         self.run_on(page, 4000)
         self.assertEqual(page.evaluate('typeof PICTURE'), 'undefined')
-        self.assertEqual(self.notice(page), 'The connection was lost.')
+        self.assertEqual((self.notice(page), self.buttons(page)), ('The connection was lost.', ['Close']))
+        self.assertEqual(self.called('end'), [{'id': 'HR-7'}], 'the person is not left looked at')
 
     def test_the_put_away_windows_client_is_told_someone_seeks_help(self):
         self.answers('support_help.api.list', {'requests': [{'id': 'HR-7', 'name': 'Priya', 'kind': 'work', 'state': 'waiting'}]})

@@ -1356,13 +1356,11 @@ function helpCovering(io){const WAIT=2000,QUIET=250,MOST=32;let v=null;
  return{on:()=>!!v,start(){if(v)return;v={seq:0,covered:true,covering:false,change:0,timer:0,same:'',next:null,waiting:[]};plan(v);},stop,changed:sure=>void changed(sure),
   /* for what this page does not paint itself */
   covered(){const w=v;if(!w)return Promise.resolve();void changed(true);return w.covered?Promise.resolve():new Promise(f=>w.waiting.push(f));}};}
-/* What the person reads in the fixed place for a request. reminded: 10 minutes went by. */
+/* What the person reads in the fixed place for a request. remind: the ERP says that nobody answered for the time it is set to. */
 const HELP_ENDED='The help has ended. Your screen is no longer shown.',HELP_LOST='The connection was lost. Your screen is no longer shown.';
-const helpWaiting=(state,late)=>state!=='waiting'?'':late?'Nobody has answered yet.':'You asked for help. Waiting for someone to answer.';
+const helpWaiting=(state,remind)=>state!=='waiting'?'':remind===true?'Nobody has answered yet.':'You asked for help. Waiting for someone to answer.';
 /* seen: somebody really saw this window. Without it nothing was shown, and nothing is said. */
 const helpEnd=(reason,seen)=>!seen||reason==='signed_out'?'':reason==='lost'?HELP_LOST:HELP_ENDED;
-/* A date of the ERP as milliseconds: seconds since 1970 or a text with its zone; anything else is not known (0). */
-const helpTime=v=>typeof v==='number'&&v>0?v*1000:typeof v==='string'&&/(Z|[+-]\d{2}:?\d{2})$/.test(v)?Date.parse(v)||0:0;
 const helpName=v=>String(v==null?'':v).replace(/[\u0000-\u001f\u007f\p{Cf}]/gu,'').trim().slice(0,80);
 /* The relay's address: this site's own, /support-relay/<id>, nothing else. */
 function helpRelay(url,origin){try{const at=new URL(origin),u=new URL(url,origin.replace(/^http/,'ws'));if(u.protocol==='https:')u.protocol='wss:';return u.protocol==='wss:'&&u.host===at.host&&/^\/support-relay\/[A-Za-z0-9_-]{1,140}$/.test(u.pathname)&&!u.search&&!u.hash&&!u.username?u.href:'';}catch(_){return'';}}
@@ -1386,11 +1384,11 @@ function watch(f){let w;try{if(originOf(f)!==location.origin)return;w=f.contentW
 container.addEventListener('load',e=>{const f=e.target;if(f.tagName!=='IFRAME'||!covering.on())return;watch(f);settled.add(f);covering.changed(true);},true);
 function pageNow(){if(!view.hidden)return{key:'help'};if(webForSwitch.over?.())return{key:'web'};if(!body.classList.contains('ph-active'))return{key:'home'};
  const shown=[...container.querySelectorAll('iframe')].filter(f=>!f.hidden),f=shown[0];if(shown.length!==1||originOf(f)!==location.origin||!settled.has(f))return{key:'other'};
- try{const at=f.contentWindow.location,app=appOf(f.contentWindow);if(at.origin!==location.origin||!app)return{key:'other'};return{key:app+' '+at.pathname,app,route:at.pathname};}catch(_){return{key:'other'};}}
+ try{const at=f.contentWindow.location,app=appOf(f.contentWindow);if(at.origin!==location.origin||!app)return{key:'other'};const route=at.pathname+at.hash;return{key:app+' '+route,app,route};}catch(_){return{key:'other'};}}
 /* Menus and boxes that name nothing but applications, dates and numbers. Every other one is covered; so is the fixed place, unless it
    holds only the help's own messages. */
 const PLAIN_BOXES=new Set(['ph-user-menu','ph-cal','ph-vol-menu','ph-calc','ph-about','ph-help','ph-leave','ph-off','ph-web-ask']);
-function named(){const out=[...document.querySelectorAll('dialog[open],.ph-pop:not([hidden]),.ph-test-refresh:not([hidden])')].filter(x=>!PLAIN_BOXES.has(x.id)&&x.id!=='ph-notices');if(notices.all().some(n=>!n.plain))out.push($('ph-notice'),$('ph-notices'));return out.filter(x=>x.getClientRects().length);}
+function named(){const out=[...document.querySelectorAll('dialog[open],.ph-pop:not([hidden]),.ph-test-refresh:not([hidden])')].filter(x=>!PLAIN_BOXES.has(x.id)&&x.id!=='ph-notices');if(notices.all().some(n=>!n.plain))out.push($('ph-notice'),$('ph-notices'));/* the tabs name other pages */out.push($('ph-filetabs'));return out.filter(x=>x.getClientRects().length);}
 const where=()=>thinClient?{x:Math.max(0,window.screenX||0),y:Math.max(0,window.screenY||0)}:{x:0,y:0};
 const boxOf=r=>helpBox(r,window.devicePixelRatio||1,where(),innerWidth,innerHeight);
 const pageRect=()=>({left:0,top:$('ph-top').getBoundingClientRect().bottom,right:innerWidth,bottom:innerHeight});
@@ -1407,52 +1405,63 @@ addEventListener('resize',()=>covering.changed(true));document.addEventListener(
 /* The page goes (a reload, a sign-out): nothing may be seen of the next one. */
 addEventListener('pagehide',()=>{if(!covering.on())return;try{void host.cover({seq:1e9,all:true,boxes:[]});}catch(_){}try{host.close();}catch(_){}});
 /* ---- the person's side */
-let request=null,opened='',seenBy=false,first=true,nextMine=0,keptAt=0,asking=false;const ended=new Set();
-const lateAfter=()=>{const n=request&&Number(request.remind_minutes);return(Number.isInteger(n)&&n>=1&&n<=60?n:10)*60000;};
-function over(reason){covering.stop();const id=request&&request.id,kind=request&&request.kind,text=helpEnd(reason,seenBy);seenBy=false;opened='';request=null;notices.drop('help');if(!id||ended.has(id))return;ended.add(id);if(!text)return;
+/* One request may be shown more than once: a helper asks again after no answer or a lost connection, and the ERP counts it
+   (attempt). Each attempt is handed to the client once, and its end is told once. */
+let request=null,opened='',seenBy=false,first=true,nextMine=0,asking=false;const ended=new Set(),turn=r=>r.id+' '+(Number(r.attempt)||0);
+function over(reason){covering.stop();const at=request&&turn(request),kind=request&&request.kind,text=helpEnd(reason,seenBy);if(reason==='cancelled'&&request)ended.add(request.id);seenBy=false;opened='';request=null;notices.drop('help');if(!at||ended.has(at))return;ended.add(at);if(!text)return;
  notices.put({key:'help',plain:true,stay:'seen',bad:reason==='lost',text,actions:reason==='lost'?[{label:'Ask again',main:true,run:()=>void ask(kind)}]:[]});}
-function waitingNotice(){const text=helpWaiting(request.state,Date.now()-Math.max(keptAt,request.from)>=lateAfter()),id=request.id;if(!text){notices.drop('help');return;}if(notices.all().some(n=>n.key==='help'&&n.text===text))return;
+function waitingNotice(){const text=helpWaiting(request.state,request.remind),id=request.id;if(!text){notices.drop('help');return;}if(notices.all().some(n=>n.key==='help'&&n.text===text))return;
  const cancel={label:'Cancel request',run:async()=>{const r=await helpErp('cancel',{id});if(r&&r.ok===true){if(request&&request.id===id)over('cancelled');}else void mine(true);}};
- notices.put({key:'help',plain:true,stay:'act',text,actions:text==='Nobody has answered yet.'?[{label:'Keep waiting',main:true,run:()=>{keptAt=Date.now();void helpErp('keep_waiting',{id}).then(()=>mine(true));waitingNotice();}},cancel]:[cancel]});}
+ notices.put({key:'help',plain:true,stay:'act',text,actions:text==='Nobody has answered yet.'?[{label:'Keep waiting',main:true,run:()=>{if(request)request.remind=false;waitingNotice();void helpErp('keep_waiting',{id}).then(()=>mine(true));}},cancel]:[cancel]});}
 async function mine(now){if(!host||!hostCan('support')||asking||(!now&&Date.now()<nextMine))return;nextMine=Date.now()+(request?3500:60000);asking=true;const a=await helpErp('mine');asking=false;const r=a&&a.request,begun=!first;if(!a||!('request'in a))return;first=false;
  if(!r||typeof r.id!=='string'){if(request)over('ended');return;}
- if(r.state==='ended'){if(request&&request.id===r.id)over(String(r.reason||''));return;}if(ended.has(r.id))return;
- if(request&&request.id!==r.id)over('ended');const from=request&&request.id===r.id?request.from:helpTime(r.asked_at)||Date.now();request=Object.assign({},r,{from});nextMine=Math.min(nextMine,Date.now()+3500);
+ if(r.state==='ended'){if(request&&request.id===r.id)over(String(r.reason||''));return;}if(ended.has(r.id)||(r.state!=='waiting'&&ended.has(turn(r))))return;
+ if(request&&request.id!==r.id)over('ended');request=Object.assign({},r);nextMine=Math.min(nextMine,Date.now()+3500);
  if(r.state==='waiting'){if(opened){opened='';covering.stop();try{host.close();}catch(_){}}waitingNotice();return;}
  notices.drop('help');/* a view this page did not cover from its start is not taken over */if(r.state==='allowed'&&!begun){void helpErp('end',{id:r.id});try{host.close();}catch(_){}return;}
- if(r.state==='taken'&&opened!==r.id){opened=r.id;try{await host.open(r.id);}catch(_){}}}
+ if(r.state==='taken'&&r.reason!=='no_answer'&&opened!==turn(r)){opened=turn(r);try{await host.open(r.id);}catch(_){}}}
 async function ask(kind){const a=await helpErp('ask',{kind});if(a&&(a.ok===true||a.code==='already')){first=false;await mine(true);return;}
  sayIt(a&&a.code==='device_unknown'?(wc?'This PC could not be confirmed. Close ERP Desktop and open it again. If it still fails, tell your administrator.':'This thin client could not be confirmed. Switch it off and on again. If it still fails, tell your administrator.'):'Could not send. Nothing was sent.');}
 if(host){host.on(d=>{if(!d||!opened)return;if(d.type==='state'&&d.state==='allowed'){seenBy=true;for(const f of container.querySelectorAll('iframe'))watch(f);covering.start();}else if(d.type==='ended')over(String(d.reason||'ended'));});
  const box=$('ph-help'),button=$('ph-help-open'),paint=()=>{button.hidden=!hostCan('support')||!!(wc&&!wc.support);};paint();addEventListener('thinclient-info',()=>{paint();void mine(true);});
  button.addEventListener('click',()=>{closePops();if(!box.open)box.showModal();});$('ph-help-cancel').addEventListener('click',()=>box.close());for(const b of box.querySelectorAll('[data-help]'))b.addEventListener('click',()=>{box.close();void ask(b.dataset.help);});
- setTimeout(()=>void mine(true),3000);setInterval(()=>{if(request&&request.state==='waiting')waitingNotice();void mine();},2000);
+ setTimeout(()=>void mine(true),3000);setInterval(()=>void mine(),2000);
  signoutEnds.push(()=>{covering.stop();if(opened)try{host.close();}catch(_){}});}
 /* ---- the helper's side: in every Desk, a plain browser too. The ERP lists only the requests this person may take. */
 const offered=new Map();let helping=null,nextList=0,misses=0,listing=false,told=0;
-const EVERY_MS=20000,ANSWER_MS=150000,forWhat=k=>k==='computer'?'their computer':'their work';
-function offers(list){const now=new Map();for(const r of list.slice(0,20)){const name=r&&typeof r.id==='string'?helpName(r.name):'';if(!name||(helping&&helping.id===r.id))continue;
+const EVERY_MS=20000,TAKEN='cloud-desk-help',forWhat=k=>k==='computer'?'their computer':'their work';
+function offers(list){const now=new Map();for(const r of list.filter(r=>r&&r.mine!==true).slice(0,20)){const name=r&&typeof r.id==='string'?helpName(r.name):'';if(!name||(helping&&helping.id===r.id))continue;
   if(r.state==='waiting')now.set(r.id,{name,kind:r.kind});else if(r.state==='taken_by_other'&&offered.has(r.id))notices.put({key:'help:'+r.id,stay:'short',text:'Someone else is already helping '+name+'.'});}
  for(const id of[...offered.keys()])if(!now.has(id)){offered.delete(id);if(notices.all().some(n=>n.key==='help:'+id&&n.stay==='act'))notices.drop('help:'+id);}
  for(const[id,r]of now){if(offered.has(id)&&(helping||notices.has('help:'+id)))continue;offered.set(id,r);if(!helping)notices.put({key:'help:'+id,stay:'act',text:r.name+' is seeking help with '+forWhat(r.kind)+'.',actions:[{label:'Help',main:true,run:()=>void take(id,r)}]});}
  if(told!==now.size){told=now.size;wcCall('notify','help',told);}}
-async function list(now){const hidden=document.hidden;if((hidden&&!wc)||listing||(!now&&Date.now()<nextList))return;nextList=Date.now()+(misses>2?600000:hidden?60000:EVERY_MS);listing=true;const a=await helpErp('list');listing=false;if(!a||!Array.isArray(a.requests)){misses++;return;}misses=0;offers(a.requests);}
+async function list(now){const hidden=document.hidden;if((hidden&&!wc)||listing||(!now&&Date.now()<nextList))return;nextList=Date.now()+(misses>2?600000:hidden?60000:EVERY_MS);listing=true;const a=await helpErp('list');listing=false;if(!a||!Array.isArray(a.requests)){misses++;return;}misses=0;resume(a.requests);offers(a.requests);}
 const helpNote=(text,actions,stay,bad)=>notices.put({key:'helping',text,actions:actions||[],stay:stay||'act',bad});
-async function take(id,r){if(helping)return;const h=helping={id,name:r.name,kind:r.kind,since:Date.now(),open:null};const a=await helpErp('take',{id});if(helping!==h)return;
+/* This tab's own help, so that a reload while the person is being asked goes on; another tab leaves it alone. */
+const keepTaken=id=>{try{id?sessionStorage.setItem(TAKEN,id):sessionStorage.removeItem(TAKEN);}catch(_){}};let looked=false;
+function resume(all){if(looked)return;looked=true;let id='';try{id=sessionStorage.getItem(TAKEN)||'';}catch(_){}const r=id&&!helping&&all.find(r=>r&&r.id===id&&r.mine===true&&(r.state==='taken'||r.state==='allowed')),name=r&&helpName(r.name);if(!name){if(!helping)keepTaken('');return;}
+ const h=helping={id,name,kind:r.kind,open:null};waitFor(h);}
+function waitFor(h){keepTaken(h.id);for(const x of offered.keys())notices.drop('help:'+x);helpNote('Waiting for '+h.name+' to allow it.',[{label:'Cancel',run:()=>letGo(h)}]);void answerOf(h);}
+async function take(id,r,tries){if(helping)return;const h=helping={id,name:r.name,kind:r.kind,open:null};let a=await helpErp('take',{id});
+ /* after a lost connection the ERP may hear of it a moment later than this page */
+ for(let n=tries||0;n>0&&helping===h&&a&&a.code==='not_allowed';n--){await new Promise(f=>setTimeout(f,3000));a=await helpErp('take',{id});}if(helping!==h)return;
  if(!a||a.ok!==true){helping=null;offered.delete(id);if((a&&a.code)==='taken_by_other')helpNote('Someone else is already helping '+r.name+'.',[],'short');else helpNote('The help has ended.',[],'short');void list(true);return;}
- for(const x of offered.keys())notices.drop('help:'+x);helpNote('Waiting for '+r.name+' to allow it.',[{label:'Cancel',run:()=>letGo(h)}]);void answerOf(h);}
+ waitFor(h);}
 /* Back to the other helpers. */
-function letGo(h){if(helping===h)helping=null;void helpErp('drop',{id:h.id}).then(()=>{offered.clear();void list(true);});}
-const again=h=>[{label:'Ask again',main:true,run:async()=>{if(helping===h)helping=null;if(helping)return;await helpErp('drop',{id:h.id});void take(h.id,h);}},{label:'Close',run:()=>letGo(h)}];
-/* The ticket is there once the person pressed Allow on their own screen. */
-async function answerOf(h){while(helping===h&&!h.open){await new Promise(r=>setTimeout(r,2000));if(helping!==h)return;const a=await helpErp('viewer',{id:h.id});if(helping!==h)return;
-  if(a&&a.ok===true){await openView(h,a);return;}const why=String((a&&(a.reason||a.code))||'');
-  if(why==='declined'){helping=null;helpNote(h.name+" declined. You can't see their screen.",[],'seen');offered.clear();void list(true);return;}
-  if(why==='no_answer'||Date.now()-h.since>ANSWER_MS){helpNote(h.name+' did not answer.',again(h));return;}
-  if(why==='lost'){helpNote('The connection was lost.',again(h),'act',true);return;}
-  if(['cancelled','ended','ended_person','ended_helper','time_limit','not_allowed','not_known','cover_failed','signed_out'].includes(why)){done(h,'ended');return;}}}
-function done(h,reason){if(helping!==h)return;const v=h.open;h.open=null;helping=null;view.hidden=true;$('ph-help-picture').replaceChildren();try{v&&v.close&&v.close();}catch(_){}
- if(reason==='lost'){helping=h;h.since=Date.now();helpNote('The connection was lost.',again(h),'act',true);}else{helpNote('The help has ended.',[],'short');offered.clear();void list(true);}}
+function letGo(h){if(helping===h)helping=null;keepTaken('');void helpErp('drop',{id:h.id}).then(()=>{offered.clear();void list(true);});}
+const again=(h,tries)=>[{label:'Ask again',main:true,run:()=>{if(helping===h)helping=null;void take(h.id,h,tries);}},{label:'Close',run:()=>letGo(h)}];
+/* What became of the question, from the helper's own line in the list; the ticket is there once the person pressed Allow on their own
+   screen. A line that is gone went back to the other helpers. */
+async function answerOf(h){let gone=0;while(helping===h&&!h.open){await new Promise(r=>setTimeout(r,2000));if(helping!==h)return;const l=await helpErp('list');if(helping!==h)return;if(!l||!Array.isArray(l.requests))continue;
+  const r=l.requests.find(x=>x&&x.id===h.id),why=r?String(r.reason||''):'';if(!r||r.mine!==true){if(++gone>1){done(h,'ended');return;}continue;}gone=0;
+  if(r.state==='allowed'){const a=await helpErp('viewer',{id:h.id});if(helping!==h)return;if(a&&a.ok===true)await openView(h,a);else if(a)failed(h);if(a)return;continue;}
+  if(r.state==='taken'){if(why!=='no_answer')continue;helpNote(h.name+' did not answer.',again(h));return;}
+  if(why==='declined'){helping=null;keepTaken('');helpNote(h.name+" declined. You can't see their screen.",[],'seen');void list(true);return;}
+  done(h,why==='lost'?'lost':'ended');return;}}
+/* The picture could not be opened: the view ends on the person's side too, and there is nothing to ask again for. */
+function failed(h){void helpErp('end',{id:h.id});done(h,'failed');}
+function done(h,reason){if(helping!==h)return;const v=h.open;h.open=null;helping=null;keepTaken('');view.hidden=true;$('ph-help-picture').replaceChildren();try{v&&v.close&&v.close();}catch(_){}
+ if(reason==='lost'){helping=h;helpNote('The connection was lost.',again(h,4),'act',true);}else if(reason==='failed'){helpNote('The connection was lost.',[{label:'Close',run(){}}],'act',true);void list(true);}else{helpNote('The help has ended.',[],'short');offered.clear();void list(true);}}
 const seeing=h=>'You are seeing '+h.name+"'s window. You can only look, not click or type.";
 const endView=()=>{const h=helping;if(!h)return;void helpErp('end',{id:h.id});done(h,'ended');};$('ph-help-end').addEventListener('click',endView);
 function showView(h){if(helping!==h||!h.open)return;webForSwitch.hide?.();if(calcForSwitch.hide)calcForSwitch.hide();view.hidden=false;notices.drop('helping');}
@@ -1465,7 +1474,7 @@ function coveredNow(what){clearTimeout(coverNote);const p=$('ph-help-covered');i
 async function openView(h,a){const url=helpRelay(a.url,location.origin);h.open={close(){}};coveredNow('none');$('ph-help-who').textContent=seeing(h);showView(h);
  try{if(!url||typeof a.ticket!=='string'||!a.ticket)throw new Error('');const m=await import('/assets/erpnext_drive_integrations/support_help/viewer.js');if(helping!==h)return;
   const v=await m.open(url,a.ticket,$('ph-help-picture'),{onCovered:x=>{if(helping===h)coveredNow(x);},onEnded:x=>{const why=typeof x==='string'?x:x&&x.reason;done(h,why==='lost'?'lost':'ended');}});if(helping!==h){v&&v.close&&v.close();return;}h.open=v||h.open;}
- catch(_){void helpErp('end',{id:h.id});done(h,'lost');}}
+ catch(_){failed(h);}}
 setTimeout(()=>void list(true),5000);setInterval(()=>void list(),2000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)void list(true);});
 wcCall('on','open',kind=>{if(kind==='help'&&!$('ph-notice').hidden&&$('ph-notices').hidden)$('ph-notice-open').click();void list(true);});
 signoutEnds.push(()=>{const h=helping;if(h&&h.open)endView();});}
