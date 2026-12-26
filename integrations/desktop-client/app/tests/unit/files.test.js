@@ -49,3 +49,22 @@ test('a start deletes what a person left who signed out, and old copies of opene
   assert.equal(win.clearLeft(data), true, 'somebody is in again');
   fs.rmSync(data, { recursive: true });
 });
+
+test('a watch that a page load holds back begins anew, and is not taken for a lost one', async () => {
+  const debug = new EventEmitter(), wc = new EventEmitter(), said = [];
+  let on = false, stuck = true;
+  Object.assign(debug, { isAttached: () => on, attach() { on = true; }, detach() { on = false; stuck = false; debug.emit('detach'); }, sendCommand(m) { said.push(m); return stuck ? new Promise(() => {}) : Promise.resolve({}); } });
+  Object.assign(wc, { debugger: debug, isDestroyed: () => false });
+  const files = new Files(wc, { lost: () => said.push('lost') });
+  let ready = false;
+  const start = files.start().then(() => { ready = true; });
+  await turn();
+  assert.equal(ready, false);
+  files.hurry();
+  files.hurry();
+  await start;
+  await turn();
+  assert.ok(ready && !said.includes('lost') && said.filter(m => m === 'Page.enable').length === 2 && said.includes('Fetch.enable'));
+  files.hurry();
+  assert.equal(said.filter(m => m === 'Page.enable').length, 2);
+});

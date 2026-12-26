@@ -37,7 +37,7 @@ class Outside {
       const page = d.resourceType === 'mainFrame' || d.resourceType === 'subFrame';
       if (!this.sites.of(d.url.replace(/^ws/i, 'http'))) { if (page) this.#blocked(d.url, d.resourceType === 'mainFrame'); return answer({ cancel: true }); }
       // A page waits until the questions for files in its window are watched.
-      const go = () => { const armed = page && d.webContents && d.webContents.ready; if (armed) armed.then(() => answer({})); else answer({}); };
+      const go = () => { const armed = page && d.webContents && d.webContents.ready; if (armed) { d.webContents.files.hurry(); armed.then(() => answer({})); } else answer({}); };
       if (!d.uploadData) return go();
       const from = this.#siteOfFrame(d);
       if (from && from.upload) return go();

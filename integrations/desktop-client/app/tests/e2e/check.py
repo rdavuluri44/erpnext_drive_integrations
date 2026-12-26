@@ -728,13 +728,14 @@ def leaves_nothing(wc):
     desk(keep)
 
     sites.jobs.pop("login", None)
+    at = len(log())
     desk("desktopClient.signedOut(); 0")
     time.sleep(1.5)
     check("the sign-out still has what it needs", desk(has)[0] == mine, desk(has))
     desk("setTimeout(() => { location.href = '/login' }, 100); 0")
     until(lambda: "login" in sites.jobs)
     sites.run("login", "document.cookie = 'fresh=1; path=/; max-age=9999'; 0")
-    check("then it is wiped", logged("sign-out: what our sites kept is wiped") and "not all of it" not in log()[-300:] and until(lambda: main.run("!it.due && !it.holds") is True, 5), log()[-400:])
+    check("then it is wiped", logged("sign-out: what our sites kept is wiped", at) and "not all of it" not in log()[at:] and until(lambda: main.run("!it.due && !it.holds") is True, 5), log()[-400:])
     time.sleep(1)
     got = sites.run("login", has)
     check("nothing is left in the pages", got == ["", "", "", 0, 0], got)
@@ -1279,6 +1280,7 @@ def outside(wc):
     sites.run("pay", "window.close(); 0")
     check("it closes itself, and the first page is there", until(lambda: main.run("it.outside.views.length") == 1, 5) and bank_js("window.other.closed") is True)
 
+    sites.jobs.pop("pay", None)
     # What a page keeps of a new window before that window has a page of its own.
     keep = "const w = window.open(%s, 'p'), f = w.document.createElement('iframe'); w.document.documentElement.append(f); window.kept = {w, print: w.print, exec: w.document.execCommand, inner: f.contentWindow.print, f}"
     ways = {"its print": "kept.print.call(kept.w)", "its execCommand": "kept.exec.call(kept.w.document, 'print')", "its print, for this page": "kept.print.call(window)",
@@ -1303,6 +1305,10 @@ def outside(wc):
         bank_js("kept.w.close(); 0")
         until(lambda: main.run("it.outside.views.length") == 1, 5)
 
+    click("window.other = window.open('about:blank', 'y'); window.other.location = 'https://pay.example.com/pay?later'")
+    check("an empty window that is led to an address at once loads it", until(lambda: "pay" in sites.jobs, 10), log()[-300:])
+    main.run("it.outside.close('bank')")
+    until(lambda: main.run("it.outside.views.length") == 1, 5)
     click("window.other = window.open('https://pay.example.com/alone', 'y')")
     check("a sign-in page that wants no opener loads too", until(lambda: "alone" in sites.jobs, 10), log()[-300:])
     main.run("it.outside.close('bank')")

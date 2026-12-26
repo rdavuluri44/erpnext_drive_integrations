@@ -11,13 +11,14 @@ const FILE_MOST = 500 * 1024 * 1024;      // bytes kept in memory for one file
 // chooser(fill) -> only for outside websites: a page wants a file; fill({name, bytes}) gives it one; lost(): the interface is gone.
 class Files {
   #d; #ask; #gone = false;
+  #stop = null; #anew = null; #armed = false;
   constructor(wc, ask) {
     this.#d = wc.debugger;
     this.#ask = ask;
     this.wc = wc;
     this.#d.on('message', (e, method, p, session) => { this.#heard(method, p, session || undefined).catch(() => {}); });
     // A page that closes ends it too: only one that is still there afterwards goes on without it.
-    this.#d.on('detach', () => setImmediate(() => { if (!this.#gone && !wc.isDestroyed()) ask.lost(); }));
+    this.#d.on('detach', () => setImmediate(() => { if (!this.#gone && !wc.isDestroyed() && !this.#d.isAttached()) ask.lost(); }));
     wc.once('destroyed', () => { this.#gone = true; });
   }
   // blank: a new area without a page answers no question before it has one. Not for a page that another one opened: it has its own.
@@ -25,7 +26,17 @@ class Files {
     if (blank) await this.wc.loadURL('about:blank');
     if (this.wc.isDestroyed()) return;
     if (!this.#d.isAttached()) this.#d.attach('1.3');
-    await this.#arm(undefined);
+    const stopped = new Promise((ok, no) => { this.#stop = no; });
+    try { await Promise.race([this.#arm(undefined), stopped]); } catch (e) { if (!this.#anew) throw e; await this.#anew; }
+    this.#armed = true;
+  }
+  // A page load that begins while the watch is being set up holds it back until it is over, and that load waits for the watch (outside.js):
+  // a watch that begins now is not held back.
+  hurry() {
+    if (this.#armed || this.#anew || !this.#stop || this.wc.isDestroyed()) return;
+    this.#anew = (async () => { this.#d.detach(); this.#d.attach('1.3'); await this.#arm(undefined); })();
+    this.#anew.catch(() => {});
+    this.#stop(new Error('anew'));
   }
   end() { this.#gone = true; }
   #send(method, params, session) { return this.#d.sendCommand(method, params || {}, session); }
