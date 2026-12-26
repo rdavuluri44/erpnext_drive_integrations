@@ -17,9 +17,9 @@
     {"fieldname": "sites", "fieldtype": "Table", "label": "Sites", "options": "Thin Client Web Site", "read_only": 1},
     {"fieldname": "addresses", "fieldtype": "Table", "label": "Addresses", "options": "Thin Client Web Address",
      "read_only": 1},
-    {"fieldname": "seeded", "fieldtype": "Check", "label": "Taken from the settings in force", "read_only": 1,
+    {"fieldname": "seeded", "fieldtype": "Data", "label": "Taken from the settings in force", "read_only": 1,
      "hidden": 1,
-     "description": "Set when the page first read the list in force from the settings publisher."},
+     "description": "1 once the page first read the list in force from the settings publisher."},
     {"fieldname": "ticks", "fieldtype": "Data", "label": "The ticks for files", "read_only": 1, "hidden": 1,
      "description": "set: the sites listed before the ticks came were given both, once."},
     {"fieldname": "published", "fieldtype": "Data", "label": "What the publisher took last", "read_only": 1, "hidden": 1}

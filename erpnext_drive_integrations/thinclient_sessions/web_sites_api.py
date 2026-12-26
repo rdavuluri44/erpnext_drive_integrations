@@ -119,7 +119,7 @@ def publish_if_behind():
     if not _config():
         return
     doc, sites_, _blocked = _load()
-    if doc.get('seeded') and doc.get('published') != web_sites.digest(web_sites.signed(sites_)):
+    if _seeded(doc) and doc.get('published') != web_sites.digest(web_sites.signed(sites_)):
         _publish(sites_)
 
 
@@ -169,19 +169,24 @@ def _write(doc, new=False):
     return doc.insert() if new else doc.save()
 
 
+def _seeded(doc):
+    """Kept as text; a site that had it as a tick box holds '0' or '1'."""
+    return str(doc.get('seeded') or '0') == '1'
+
+
 def _load():
     """(document, sites, blocked), for an administrator's call or a job: the list in force is read once from the
     publisher when nothing is stored yet, and kept at once (a GET would drop it)."""
     doc = frappe.get_single(DOCTYPE)
     rows, blocked_ = _rows(doc)
-    if not doc.get('seeded') and not rows:
+    if not _seeded(doc) and not rows:
         status, answer = _call('GET', '/sites')
         if status == 200 and answer.get('ok'):
             try:
                 rows = web_sites.from_signed(answer)
             except web_sites.Invalid:
                 rows = []
-            doc.seeded = 1
+            doc.seeded = '1'
             _store(doc, rows, blocked_)
             frappe.db.commit()
             doc = frappe.get_single(DOCTYPE)
@@ -245,7 +250,7 @@ def _change(doc, old, blocked_, new, given):
     except web_sites.Asks as exc:
         return None, {'ok': False, 'error': exc.code, 'index': exc.index, 'broken': exc.broken}
     now = int(sessions.clock())
-    doc.seeded = 1
+    doc.seeded = '1'
     _store(doc, rows, blocked_)
     for action, site, host, detail in web_sites.changes(old, rows):
         _log(action, host, site, detail)

@@ -461,12 +461,12 @@ class Page(Site):
         self.assertEqual({r['user'] for r in FAKE.tables[LOG].values()}, {'admin@example.com'})
 
     def test_the_list_in_force_is_read_once_and_kept(self):
-        FAKE.single.update(seeded=0, ticks='')
+        FAKE.single.update(seeded='0', ticks='')
         FAKE.listed = (200, {'ok': True, 'media_sites': [], 'sites': [
             {'id': 'a', 'name': 'A', 'url': 'https://a.example/', 'hosts': ['a.example']}]})
         page = self.api.get()
         self.assertEqual([(s['upload'], s['download']) for s in page['sites']], [(True, True)])
-        self.assertEqual(FAKE.committed[1]['seeded'], 1)
+        self.assertEqual(FAKE.committed[1]['seeded'], '1')
         self.assertTrue(self.api.save(page['sites'], page['version'])['ok'], 'no questions for what was listed')
 
     def test_the_hourly_job_sends_only_what_the_publisher_lacks(self):
