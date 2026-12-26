@@ -1,0 +1,668 @@
+""""Get help" on the thin client (P198, P347; owner, 26 December 2026; integrations/desktop-client/CONTRACT.md, section
+17): the gate's two ERP calls (`view` and `answer`, signed with this start's session key; the signatures checked here
+with the contract's key of section 14), the ERP's answers (allowed, not allowed, no answer, the 50-second rule, the
+60-minute limit), the order of a view (support-open, view, the person's click, answer, only then the relay), the relay's
+tag, the one-time secret and the consent channel's messages. The gate, tcsupport and tccover are imported for real from
+the image's own files; only the network, the ERP, the relay and wayvnc are faked. Written with AI assistance (Claude)."""
+import hashlib
+import importlib.machinery
+import importlib.util
+import json
+import os
+import shutil
+import socket
+import struct
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+
+ROOT = Path(__file__).resolve().parents[1]
+LIB = ROOT / 'integrations/thinclient/rootfs/usr/local/lib/thinclient'
+sys.path.insert(0, str(LIB))
+import tcproof  # noqa: E402
+import tcsupport  # noqa: E402
+
+GATE = ROOT / 'integrations/thinclient/rootfs/usr/local/sbin/thinclient-vnc-gate'
+loader = importlib.machinery.SourceFileLoader('thinclient_vnc_gate_help', str(GATE))
+spec = importlib.util.spec_from_loader(loader.name, loader)
+gate_module = importlib.util.module_from_spec(spec)
+loader.exec_module(gate_module)
+
+# CONTRACT.md section 14's key (section 17 gives no test values of its own)
+PRIVATE = bytes([0x07]) * 32
+KEY = 'ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c'
+SITE = 'https://desk.example.com'
+MACHINE_KEY = 'b' * 32
+NAME = 'thinclient-a1b2c3'
+VIEW = 'HR-HELP-0001'
+HELPER = 'A Helper'
+SECRET = 'ab' * 32
+SECRET_SHA256 = hashlib.sha256(SECRET.encode('ascii')).hexdigest()
+API = SITE + '/api/method/erpnext_drive_integrations.support_help.device_api.'
+
+
+class Refused(Exception):
+    pass
+
+
+class FakeProof:
+    """Stands in for P394's tcproof (site, node_device, sign_with_session_key, Refused) with the contract's key."""
+    Refused = Refused
+
+    def __init__(self, counted=True):
+        self.counted = counted
+        self.key = Ed25519PrivateKey.from_private_bytes(PRIVATE)
+
+    def site(self, desk):
+        return SITE if desk == SITE + '/app' else ''
+
+    def node_device(self):
+        return NAME
+
+    def sign_with_session_key(self, data):
+        if not self.counted:
+            raise Refused('no-key')
+        return {'key': KEY, 'signature': self.key.sign(data).hex()}
+
+
+class FakeERP:
+    """The ERP's device_api as the contract says: checks the signature of the five or seven lines with the kept key;
+    `allowed` and `helper` can be changed while a test runs; each challenge counts once."""
+
+    def __init__(self, allowed=True, helper=HELPER, silent=False):
+        self.allowed, self.helper, self.silent = allowed, helper, silent
+        self.public = Ed25519PublicKey.from_public_bytes(bytes.fromhex(KEY))
+        self.calls, self.answers, self.issued, self.n = [], [], set(), 0
+        self.lock = threading.Lock()
+
+    def __call__(self, url, body, timeout):
+        fields = json.loads(body)
+        with self.lock:
+            self.calls.append((url, fields))
+            if self.silent:
+                return 502, b''
+            if url == API + 'view':
+                lines = ['tc-support-view-v1', SITE, fields['machine_key'], fields['name'], fields['view']]
+            else:
+                lines = ['tc-support-answer-v1', SITE, fields['machine_key'], fields['name'], fields['view'],
+                         fields['challenge'], fields['answer']]
+            try:
+                self.public.verify(bytes.fromhex(fields['signature']), '\n'.join(lines).encode())
+            except Exception:   # noqa: BLE001
+                return 200, json.dumps({'message': {'ok': False, 'code': 'bad_proof'}}).encode()
+            if url == API + 'view':
+                self.n += 1
+                challenge = f'{self.n:064x}'
+                self.issued.add(challenge)
+                return 200, json.dumps({'message': {
+                    'ok': True, 'allowed': self.allowed, 'state': 'taken' if not self.answers else 'allowed',
+                    'helper': self.helper, 'kind': 'work', 'until': None, 'secret_sha256': SECRET_SHA256,
+                    'challenge': challenge}}).encode()
+            if fields['challenge'] not in self.issued:
+                return 200, json.dumps({'message': {'ok': False, 'code': 'bad_proof'}}).encode()
+            self.issued.discard(fields['challenge'])
+            self.answers.append(fields['answer'])
+            return 200, json.dumps({'message': {'ok': True}}).encode()
+
+    def views(self):
+        return [c for c in self.calls if c[0].endswith('.view')]
+
+
+def asker(erp, counted=True):
+    return tcsupport.Asker(proof=FakeProof(counted), machine_key_fn=lambda: MACHINE_KEY,
+                           desk_url_fn=lambda: SITE + '/app', post_fn=erp, seconds=2)
+
+
+class TheBytes(unittest.TestCase):
+    def test_the_view_and_answer_lines(self):
+        self.assertEqual(tcsupport.view_text(SITE, MACHINE_KEY, NAME, VIEW),
+                         f'tc-support-view-v1\n{SITE}\n{MACHINE_KEY}\n{NAME}\n{VIEW}'.encode())
+        self.assertEqual(tcsupport.answer_text(SITE, MACHINE_KEY, NAME, VIEW, 'c' * 64, 'ended:time_limit'),
+                         f'tc-support-answer-v1\n{SITE}\n{MACHINE_KEY}\n{NAME}\n{VIEW}\n{"c" * 64}\n'
+                         'ended:time_limit'.encode())
+
+    def test_the_calls_as_sent_and_checked_by_the_erp(self):
+        erp = FakeERP()
+        ask = asker(erp)
+        got = ask.view(VIEW)
+        self.assertEqual(got['result'], 'allowed')
+        self.assertEqual((got['helper'], got['secret_sha256'], got['state']), (HELPER, SECRET_SHA256, 'taken'))
+        url, fields = erp.calls[0]
+        self.assertEqual(url, API + 'view')
+        self.assertEqual(sorted(fields), ['machine_key', 'name', 'signature', 'view'])
+        self.assertEqual(ask.answer(VIEW, got['challenge'], 'allow'), 'ok')
+        url, fields = erp.calls[1]
+        self.assertEqual(url, API + 'answer')
+        self.assertEqual(sorted(fields), ['answer', 'challenge', 'machine_key', 'name', 'signature', 'view'])
+        self.assertEqual(ask.answer(VIEW, got['challenge'], 'allow'), 'bad_proof', 'a challenge counts once')
+
+    def test_what_is_never_signed(self):
+        ask = asker(FakeERP())
+        for view in ('', 'a b', 'x\n', 'a' * 141, None, '-lead'):
+            self.assertEqual(ask.view(view)['result'], 'no key', view)
+        for answer in ('maybe', 'ended:', 'ended:whatever', 'accept'):
+            self.assertEqual(ask.answer(VIEW, 'c' * 64, answer), 'no key', answer)
+        self.assertEqual(ask.answer(VIEW, 'c c', 'allow'), 'no key')
+        for answer in ('allow', 'decline', 'no_answer', 'ended:lost', 'ended:cover_failed'):
+            self.assertTrue(tcsupport.answer_ok(answer), answer)
+
+    def test_no_session_key_means_no_view(self):
+        erp = FakeERP()
+        self.assertEqual(asker(erp, counted=False).view(VIEW)['result'], 'no key')
+        self.assertEqual(erp.calls, [], 'nothing is sent without the key')
+        no_site = tcsupport.Asker(proof=FakeProof(), machine_key_fn=lambda: MACHINE_KEY, desk_url_fn=lambda: '',
+                                  post_fn=erp)
+        self.assertEqual(no_site.view(VIEW)['result'], 'no key')
+
+    def test_the_answers(self):
+        def body(message):
+            return json.dumps({'message': message}).encode()
+        self.assertEqual(tcsupport.read_view(200, body({'ok': True, 'allowed': False}))['result'], 'refused')
+        for code in tcsupport.CODES:
+            self.assertEqual(tcsupport.read_view(200, body({'ok': False, 'code': code}))['result'], code)
+        for status, raw in ((500, body({'ok': True, 'allowed': True})), (200, b'<html>'), (200, body('x')),
+                            (200, body({'ok': True})), (200, body({'ok': False, 'code': 'other'})), (302, b'')):
+            self.assertEqual(tcsupport.read_view(status, raw)['result'], 'none', (status, raw))
+        odd = tcsupport.read_view(200, body({'ok': True, 'allowed': True, 'helper': 'x\u202ey', 'secret_sha256': 'XY',
+                                             'challenge': 'a b'}))
+        self.assertEqual((odd['result'], odd['helper'], odd['secret_sha256'], odd['challenge']), ('allowed', '', '', ''))
+        self.assertEqual(tcsupport.read_reply(200, body({'ok': True})), 'ok')
+        self.assertEqual(tcsupport.read_reply(200, body({'ok': False, 'code': 'bad_proof'})), 'bad_proof')
+        self.assertEqual(tcsupport.read_reply(404, b''), 'none')
+
+    def test_a_slow_erp_is_no_answer(self):
+        def slow(url, body, timeout):
+            time.sleep(1.5)
+            return 200, b''
+        ask = tcsupport.Asker(proof=FakeProof(), machine_key_fn=lambda: MACHINE_KEY,
+                              desk_url_fn=lambda: SITE + '/app', post_fn=slow, seconds=0.3)
+        started = time.monotonic()
+        self.assertEqual(ask.view(VIEW)['result'], 'none')
+        self.assertLess(time.monotonic() - started, 1.0)
+
+    @unittest.skipUnless(shutil.which('openssl'), 'openssl (the image has it; CI has it)')
+    def test_tcproof_signs_with_the_real_session_key(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        key = os.path.join(tmp, 'session-key.pem')
+        Path(key).write_bytes(tcproof.pem_from_raw(PRIVATE))
+        state = os.path.join(tmp, 'session-key.json')
+        Path(state).write_text(json.dumps({'key': key, 'public': KEY, 'accepted': 'tpm'}), encoding='utf-8')
+        erp = FakeERP()
+        with mock.patch.object(tcproof, 'STATE', state), mock.patch.object(tcproof, 'node_device', lambda: NAME), \
+                mock.patch.object(tcproof, 'OPENSSL', shutil.which('openssl')):
+            ask = tcsupport.Asker(proof=tcproof, machine_key_fn=lambda: MACHINE_KEY,
+                                  desk_url_fn=lambda: 'https://Desk.Example.com/app', post_fn=erp)
+            got = ask.view(VIEW)
+            self.assertEqual(got['result'], 'allowed', 'the ERP checked the signature with the kept key')
+            self.assertEqual(ask.answer(VIEW, got['challenge'], 'allow'), 'ok')
+            self.assertIs(tcsupport.Asker().proof, tcproof, 'the gate signs with tcproof itself')
+
+
+class Clock:
+    def __init__(self):
+        self.now = 1000.0
+
+    def __call__(self):
+        return self.now
+
+
+def view_answer(result, challenge='c' * 64, helper=HELPER):
+    out = tcsupport.empty_view(result)
+    if result == 'allowed':
+        out.update(helper=helper, secret_sha256=SECRET_SHA256)
+    out['challenge'] = challenge
+    return out
+
+
+class WatchTiming(unittest.TestCase):
+    def test_no_usable_answer_ends_50_seconds_after_the_last_yes_was_asked(self):
+        clock = Clock()
+        answers = [view_answer('allowed'), view_answer('none'), view_answer('not_available')]
+        watch = tcsupport.Watch(lambda: answers.pop(0), clock=clock)
+        watch.question()
+        clock.now += 20
+        watch.question()
+        clock.now += 20
+        watch.question()
+        self.assertEqual(watch.reason(), '')
+        clock.now += 9.9
+        self.assertEqual(watch.reason(), '')
+        clock.now += 0.1
+        self.assertEqual(watch.reason(), 'no answer from the ERP')
+
+    def test_allowed_false_or_not_known_ends_at_once(self):
+        for result in ('refused', 'not_known'):
+            watch = tcsupport.Watch(lambda r=result: view_answer(r))
+            watch.question()
+            self.assertEqual(watch.reason(), 'not allowed')
+
+    def test_a_challenge_counts_once_and_only_while_fresh(self):
+        clock = Clock()
+        watch = tcsupport.Watch(lambda: view_answer('allowed', challenge='d' * 64), clock=clock)
+        watch.question()
+        self.assertEqual(watch.take_challenge(), 'd' * 64)
+        self.assertEqual(watch.take_challenge(), '', 'used')
+        watch.question()
+        clock.now += tcsupport.CHALLENGE_USE
+        self.assertEqual(watch.take_challenge(), '', 'too old to reach the ERP in time')
+
+    def test_the_contracts_numbers(self):
+        self.assertEqual((tcsupport.ASK_SECONDS, tcsupport.EVERY_SECONDS, tcsupport.GRACE_SECONDS,
+                          tcsupport.CHALLENGE_SECONDS, tcsupport.VIEW_MINUTES), (10, 20, 50, 60, 60))
+        self.assertLess(tcsupport.CHALLENGE_USE, tcsupport.CHALLENGE_SECONDS)
+        for minutes, expected in ((60, 60), (480, 60), (5, 5), (30, 30)):
+            self.assertEqual(gate_module.view_minutes({'max_session_minutes': minutes}), expected)
+
+
+class FakeShare:
+    def __init__(self):
+        self.terminated = False
+
+    def terminate(self):
+        self.terminated = True
+
+
+class Desk(threading.Thread):
+    """The consent extension's side of consent.sock: reads the gate's messages and answers like the person would."""
+
+    def __init__(self, conn, click=None, end_after=None):
+        super().__init__(daemon=True)
+        self.conn, self.click, self.end_after = conn, click, end_after
+        self.seen = []
+
+    def send(self, msg):
+        self.conn.sendall((json.dumps(msg) + '\n').encode())
+
+    def run(self):
+        buffer = b''
+        try:
+            while True:
+                chunk = self.conn.recv(4096)
+                if not chunk:
+                    return
+                buffer += chunk
+                while b'\n' in buffer:
+                    line, buffer = buffer.split(b'\n', 1)
+                    msg = json.loads(line)
+                    self.seen.append(msg)
+                    if msg['type'] == 'request' and self.click:
+                        self.send({'type': 'answer', 'id': msg['id'], 'answer': self.click})
+                    if msg['type'] == 'active' and self.end_after is not None:
+                        time.sleep(self.end_after)
+                        self.send({'type': 'end'})
+        except OSError:
+            return
+
+    def types(self):
+        return [m['type'] for m in self.seen]
+
+    def wait_for(self, kind, seconds=3):
+        until = time.monotonic() + seconds
+        while time.monotonic() < until:
+            found = [m for m in self.seen if m['type'] == kind]
+            if found:
+                return found
+            time.sleep(0.02)
+        return []
+
+
+def server_side(sock, rects=0):
+    """A tiny wayvnc: the RFB 3.8 opening with security None, a 4x2 screen, 32 bits; answers each update request with
+    one Raw rectangle of the whole screen in white. Runs until the socket closes."""
+    def run():
+        try:
+            sock.sendall(b'RFB 003.008\n')
+            sock.recv(12)
+            sock.sendall(b'\x01\x01')
+            sock.recv(1)
+            sock.sendall(b'\0\0\0\0')
+            sock.recv(1)
+            fmt = struct.pack('>BBBBHHHBBB3x', 32, 24, 0, 1, 255, 255, 255, 16, 8, 0)
+            sock.sendall(struct.pack('>HH', 4, 2) + fmt + struct.pack('>I', 6) + b'WayVNC')
+            while True:
+                kind = sock.recv(1)
+                if not kind:
+                    return
+                if kind == b'\x03':
+                    sock.recv(9)
+                    sock.sendall(struct.pack('>BxH', 0, 1) + struct.pack('>HHHHi', 0, 0, 4, 2, 0) + b'\xff' * 32)
+                elif kind == b'\x02':
+                    count = struct.unpack('>xH', sock.recv(3))[0]
+                    sock.recv(4 * count)
+                elif kind == b'\x00':
+                    sock.recv(19)
+        except OSError:
+            return
+    threading.Thread(target=run, daemon=True).start()
+
+
+class GateFlow(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.log = os.path.join(self.tmp.name, 'support-log.jsonl')
+        self.screen = gate_module.Screen()
+        self.shares, self.desks = [], []
+        self.tags = ['tag:support-relay']
+
+    def desk(self, **kw):
+        ours, theirs = socket.socketpair()
+        self.screen.add(ours)
+        d = Desk(theirs, **kw)
+        d.start()
+        time.sleep(0.05)
+        return d
+
+    def gate(self, erp, timeout=2, every=0.1, grace=0.5, wayvnc=None, focus=None):
+        def share(_path):
+            proc = FakeShare()
+            self.shares.append(proc)
+            return proc
+        g = gate_module.Gate(
+            self.screen, {'consent_timeout_seconds': timeout, 'max_session_minutes': 60}, NAME, asker=asker(erp),
+            whois_fn=lambda ip: {'node': 'relay', 'address': ip, 'tags': list(self.tags)}, share_fn=share,
+            record_fn=lambda e: gate_module.record(e, self.log), connect_fn=lambda _p: wayvnc,
+            desk_fn=lambda: self.desks.append('desk'), focus_fn=focus, every=every, grace=grace)
+        return g
+
+    def entries(self):
+        with open(self.log, encoding='utf-8') as handle:
+            return [json.loads(line) for line in handle]
+
+    def answers(self):
+        return [e['answer'] for e in self.entries()]
+
+    def wait_state(self, g, state, seconds=3):
+        until = time.monotonic() + seconds
+        while time.monotonic() < until:
+            s = g.session
+            if s is not None and s.state == state:
+                return s
+            time.sleep(0.02)
+        self.fail(f'the view never reached {state}')
+
+    def relay(self, g, line=None, peer='relay-peer'):
+        """The relay dials the port: its first line, then the picture's protocol. Returns (our end, the record)."""
+        ours, theirs = socket.socketpair()
+        if line is not False:
+            ours.sendall((line or f'support-v1 {VIEW} {SECRET}\n').encode())
+        entry = g.relay(theirs, peer)
+        return ours, entry
+
+    def test_the_order_view_then_the_person_then_answer_then_the_relay(self):
+        erp = FakeERP()
+        desk = self.desk(click='accept', end_after=0.4)
+        gate_end, wayvnc = socket.socketpair()
+        server_side(gate_end)
+        g = self.gate(erp, wayvnc=wayvnc)
+        _early, early = self.relay(g)
+        self.assertEqual(early['answer'], 'refused: no view open', 'no view yet: the relay is refused')
+        thread = g.open(VIEW)
+        session = self.wait_state(g, 'allowed')
+        request = desk.wait_for('request')[0]
+        self.assertEqual((request['who'], request['device'], request['timeout']), (HELPER, NAME, 2))
+        self.assertEqual(erp.answers, ['allow'], 'the allow reached the ERP before the relay is taken')
+        self.assertEqual(self.desks, ['desk'], 'the Desk comes to the front before the question')
+        viewer, entry = self.relay(g)
+        self.assertEqual(entry['answer'], 'relay connected')
+        viewer.settimeout(3)
+        self.assertEqual(viewer.recv(12), b'RFB 003.008\n', 'the picture flows only now')
+        thread.join(5)
+        self.assertFalse(thread.is_alive())
+        self.assertTrue(self.shares[0].terminated)
+        self.assertEqual(erp.answers, ['allow', 'ended:ended_person'])
+        self.assertEqual(desk.wait_for('support-ended')[0]['reason'], 'ended_person')
+        types = desk.types()
+        self.assertEqual(types.index('request') < types.index('active'), True)
+        self.assertIn('ended', types)
+        self.assertEqual(desk.wait_for('strip')[0], {'type': 'strip', 'covered': True}, 'a view starts covered')
+        states = desk.wait_for('support-state')
+        self.assertEqual(states[0], {'type': 'support-state', 'state': 'taken', 'helper': HELPER})
+        self.assertIsNone(g.session)
+        self.assertEqual(session.used, True)
+        self.assertEqual(self.answers()[:3], ['refused: no view open', 'allow', 'relay connected'])
+        self.assertEqual(self.answers()[-1], 'session over (ended by the person)')
+
+    def test_not_allowed_the_person_sees_nothing(self):
+        erp = FakeERP(allowed=False)
+        desk = self.desk(click='accept')
+        g = self.gate(erp)
+        g.open(VIEW).join(3)
+        self.assertNotIn('request', desk.types())
+        self.assertEqual(desk.wait_for('support-ended')[0]['reason'], 'not_allowed')
+        self.assertEqual(self.answers(), ['refused: not allowed'])
+        self.assertEqual(erp.answers, [])
+
+    def test_no_answer_from_the_erp_the_person_sees_nothing(self):
+        desk = self.desk(click='accept')
+        g = self.gate(FakeERP(silent=True))
+        g.open(VIEW).join(3)
+        self.assertNotIn('request', desk.types())
+        self.assertEqual(desk.wait_for('support-ended')[0]['reason'], 'lost')
+        self.assertEqual(self.entries()[0]['erp'], 'none')
+
+    def test_without_the_session_key_no_view(self):
+        erp = FakeERP()
+        desk = self.desk(click='accept')
+        g = gate_module.Gate(self.screen, {'consent_timeout_seconds': 2, 'max_session_minutes': 60}, NAME,
+                             asker=asker(erp, counted=False), record_fn=lambda e: gate_module.record(e, self.log),
+                             desk_fn=lambda: None)
+        g.open(VIEW).join(3)
+        self.assertEqual(erp.calls, [])
+        self.assertNotIn('request', desk.types())
+        self.assertEqual(self.entries()[0]['erp'], 'no key')
+
+    def test_decline_and_no_answer_are_sent_and_the_relay_never_gets_in(self):
+        for click, timeout, answer, reason in (('decline', 2, 'decline', 'declined'), (None, 0.3, 'no_answer', 'no_answer')):
+            with self.subTest(click=click):
+                self.screen = gate_module.Screen()
+                erp = FakeERP()
+                desk = self.desk(click=click)
+                g = self.gate(erp, timeout=timeout)
+                g.open(VIEW).join(4)
+                self.assertEqual(erp.answers, [answer])
+                self.assertEqual(desk.wait_for('support-ended')[0]['reason'], reason)
+                _v, entry = self.relay(g)
+                self.assertEqual(entry['answer'], 'refused: no view open')
+                self.assertEqual(self.shares, [])
+
+    def test_nobody_at_the_screen_is_no_answer(self):
+        erp = FakeERP()
+        g = self.gate(erp)
+        g.open(VIEW).join(3)
+        self.assertEqual(erp.answers, ['no_answer'])
+
+    def test_the_relay_must_carry_the_tag(self):
+        erp = FakeERP()
+        self.desk(click='accept')
+        g = self.gate(erp)
+        g.open(VIEW)
+        self.wait_state(g, 'allowed')
+        for tags in ([], ['tag:admin'], ['tag:thinclient']):
+            self.tags = tags
+            _v, entry = self.relay(g)
+            self.assertEqual(entry['answer'], 'refused: not the relay', tags)
+        self.assertFalse(g.session.used, 'a refused caller uses up nothing')
+        g.message({'type': 'support-close'})
+
+    def test_the_secret_counts_once_and_only_for_this_view(self):
+        erp = FakeERP()
+        self.desk(click='accept')
+        gate_end, wayvnc = socket.socketpair()
+        server_side(gate_end)
+        g = self.gate(erp, wayvnc=wayvnc)
+        thread = g.open(VIEW)
+        self.wait_state(g, 'allowed')
+        for line in (f'support-v1 {VIEW} {"cd" * 32}\n', f'support-v1 OTHER-1 {SECRET}\n', f'support-v2 {VIEW} {SECRET}\n',
+                     f'support-v1 {VIEW}\n', 'x' * 300):
+            _v, entry = self.relay(g, line)
+            self.assertIn(entry['answer'], ('refused: wrong secret', 'refused: not this view'), line)
+        _v, silent = self.relay(g, False)
+        self.assertEqual(silent['answer'], 'refused: not this view', 'no first line in time')
+        viewer, entry = self.relay(g)
+        self.assertEqual(entry['answer'], 'relay connected')
+        _again, again = self.relay(g)
+        self.assertEqual(again['answer'], 'refused: no view open', 'the secret counted once')
+        g.message({'type': 'support-close'})
+        thread.join(5)
+        self.assertEqual(erp.answers, ['allow'], 'a view the Desk closed is told to the ERP by the Desk')
+
+    def test_secret_compared_by_its_hash(self):
+        self.assertTrue(gate_module.secret_matches(SECRET, SECRET_SHA256))
+        self.assertFalse(gate_module.secret_matches(SECRET.upper(), SECRET_SHA256))
+        self.assertFalse(gate_module.secret_matches(SECRET, ''))
+        source = GATE.read_text(encoding='utf-8')
+        self.assertIn('hmac.compare_digest(digest, secret_sha256)', source)
+
+    def test_allowed_false_while_viewing_ends_at_once(self):
+        erp = FakeERP()
+        desk = self.desk(click='accept')
+        gate_end, wayvnc = socket.socketpair()
+        server_side(gate_end)
+        g = self.gate(erp, wayvnc=wayvnc)
+        thread = g.open(VIEW)
+        self.wait_state(g, 'allowed')
+        viewer, _entry = self.relay(g)
+        self.addCleanup(viewer.close)
+        self.wait_state(g, 'connected')
+        erp.allowed = False
+        thread.join(3)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(desk.wait_for('support-ended')[0]['reason'], 'not_allowed')
+        self.assertEqual(self.answers()[-1], 'session over (not allowed)')
+        self.assertEqual(erp.answers, ['allow'], 'the ERP ended it itself')
+
+    def test_the_erp_falls_silent_while_viewing_50_second_rule(self):
+        erp = FakeERP()
+        desk = self.desk(click='accept')
+        gate_end, wayvnc = socket.socketpair()
+        server_side(gate_end)
+        g = self.gate(erp, wayvnc=wayvnc, every=0.1, grace=0.6)
+        thread = g.open(VIEW)
+        self.wait_state(g, 'allowed')
+        viewer, _entry = self.relay(g)
+        self.addCleanup(viewer.close)
+        self.wait_state(g, 'connected')
+        erp.silent = True
+        started = time.monotonic()
+        thread.join(4)
+        self.assertFalse(thread.is_alive())
+        self.assertGreater(time.monotonic() - started, 0.3, 'not at once: the last yes counts for the grace')
+        self.assertEqual(desk.wait_for('support-ended')[0]['reason'], 'lost')
+        self.assertEqual(self.answers()[-1], 'session over (no answer from the ERP)')
+
+    def test_another_helper_from_the_erp_ends_the_view(self):
+        erp = FakeERP()
+        desk = self.desk(click='accept')
+        g = self.gate(erp)
+        thread = g.open(VIEW)
+        self.wait_state(g, 'allowed')
+        erp.helper = 'Someone Else'
+        thread.join(3)
+        self.assertEqual(desk.wait_for('support-ended')[0]['reason'], 'not_allowed')
+        self.assertEqual(self.answers()[-1], 'session over (another helper)')
+
+    def test_the_60_minute_limit(self):
+        erp = FakeERP()
+        desk = self.desk(click='accept')
+        gate_end, wayvnc = socket.socketpair()
+        server_side(gate_end)
+        g = self.gate(erp, wayvnc=wayvnc)
+        self.assertEqual(g.view_seconds, 3600)
+        g.view_seconds = 0.5
+        thread = g.open(VIEW)
+        self.wait_state(g, 'allowed')
+        viewer, _entry = self.relay(g)
+        self.addCleanup(viewer.close)
+        thread.join(4)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(desk.wait_for('support-ended')[0]['reason'], 'time_limit')
+        self.assertEqual(erp.answers, ['allow', 'ended:time_limit'])
+
+    def test_support_close_while_the_question_is_open_withdraws_it(self):
+        erp = FakeERP()
+        desk = self.desk(click=None)
+        g = self.gate(erp, timeout=5)
+        thread = g.open(VIEW)
+        desk.wait_for('request')
+        desk.send({'type': 'support-close'})
+        thread.join(3)
+        self.assertFalse(thread.is_alive())
+        self.assertIn('withdrawn', desk.types())
+        self.assertEqual(desk.wait_for('support-ended')[0]['reason'], 'ended_person')
+        self.assertEqual(erp.answers, [])
+
+    def test_one_view_at_a_time(self):
+        erp = FakeERP()
+        self.desk(click=None)
+        g = self.gate(erp, timeout=1)
+        first = g.open(VIEW)
+        self.assertIsNone(g.open('OTHER-2'))
+        self.assertIsNone(g.open(VIEW), 'the same id again changes nothing')
+        self.assertIsNone(g.open('bad id'))
+        first.join(3)
+        self.assertIn('refused: busy', self.answers())
+        self.assertIn('refused: not a view id', self.answers())
+
+    def test_support_open_and_cover_reach_the_gate_over_the_consent_channel(self):
+        erp = FakeERP()
+        desk = self.desk(click=None)
+        g = self.gate(erp, timeout=5)
+        desk.send({'type': 'support-open', 'view': VIEW})
+        self.wait_state(g, 'prompt')
+        desk.send({'type': 'cover', 'seq': 1, 'all': False, 'boxes': [[0, 0, 10.2, 10]]})
+        self.assertEqual(desk.wait_for('cover-ok')[0], {'type': 'cover-ok', 'seq': 1})
+        self.assertEqual(g.session.cover.boxes, ((0, 0, 11, 10),))
+        desk.send({'type': 'cover', 'seq': 1, 'all': True})
+        desk.send({'type': 'cover', 'seq': 2, 'all': False, 'boxes': 'x'})
+        time.sleep(0.2)
+        self.assertEqual([m['seq'] for m in desk.seen if m['type'] == 'cover-ok'], [1],
+                         'an old seq and a cover that cannot be read get no ok')
+        self.assertEqual(g.session.cover.state(), 'all', 'a cover that cannot be read covers everything')
+        desk.send({'type': 'support-close'})
+
+    def test_the_log_holds_no_picture_and_no_page_name(self):
+        erp = FakeERP()
+        self.desk(click='decline')
+        g = self.gate(erp)
+        g.open(VIEW).join(3)
+        entry = self.entries()[0]
+        self.assertEqual({k: entry[k] for k in ('view', 'helper', 'device', 'answer')},
+                         {'view': VIEW, 'helper': HELPER, 'device': NAME, 'answer': 'decline'})
+        self.assertRegex(entry['time'], r'^\d{4}-\d{2}-\d{2}T')
+        self.assertFalse({'route', 'app', 'page', 'boxes', 'picture'} & set(entry))
+
+    def test_the_port_is_fixed_and_the_old_direct_viewers_are_gone(self):
+        source = GATE.read_text(encoding='utf-8')
+        self.assertEqual(gate_module.PORT, 5900)
+        self.assertNotIn("get('vnc_port'", source)
+        self.assertNotIn('may_view', source)
+        self.assertNotIn('may_view', (LIB / 'tcsupport.py').read_text(encoding='utf-8').replace(
+            "section 15's `may_view`", ''))
+
+    def test_an_old_settings_file_with_vnc_port_still_passes_and_the_port_stays_5900(self):
+        import tcsettings
+        for port in (5900, 5901):
+            s = tcsettings.check({'tailnet': {'vnc_port': port}})
+            rendered = json.loads(tcsettings.files(s)['etc/thinclient/tailnet.json'][0])
+            self.assertEqual(rendered['vnc_port'], 5900, port)
+        self.assertEqual(tcsettings.VNC_PORT, 5900)
+        tailnet = (ROOT / 'integrations/thinclient/rootfs/usr/local/sbin/thinclient-tailnet').read_text(encoding='utf-8')
+        self.assertNotIn("c.get('vnc_port'", tailnet)
+
+    def test_the_timeout_setting_stays_within_its_range(self):
+        path = os.path.join(self.tmp.name, 'support.json')
+        for value, expected in ((45, 45), (5, 30), (500, 30), (True, 30), ('x', 30)):
+            Path(path).write_text(json.dumps({'consent_timeout_seconds': value}), encoding='utf-8')
+            self.assertEqual(gate_module.support_settings(path)['consent_timeout_seconds'], expected, value)
+
+
+if __name__ == '__main__':
+    unittest.main()

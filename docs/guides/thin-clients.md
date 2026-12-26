@@ -1098,8 +1098,9 @@ client](../sop/thin-client-approval.md).
 | `integrations/headscale/approve-thinclient.sh`, `expire_thinclients.py` | On the control server: approve a waiting stick by its code; thin-client nodes expire after `HEADSCALE_THINCLIENT_EXPIRY_DAYS` (30, 1 to 365) (P194) |
 | `rootfs/usr/local/sbin/thinclient-tailnet` (`on_trial`, `cmd_weak_wipe`, `ids_line`, `note_ids`, `STICK_ID`, `stick_serial`, `fingerprint`), `thinclient-stick` (`trial`, `trial_kind`, the end of `good`), `thinclient-support-report` (`hardware_ids`) | P227 follow-up (14 December 2026): a weak PC's old vault is kept untouched during a trial (`/run/thinclient/weak-vault-kept`) and wiped once the start is marked good; `thinclient-stick trial` exits 0 (a trial), 1 (not one) or 3 (cannot tell: nothing is wiped); the IDs found, by label, in the start log and `/run/thinclient/hardware-ids`; the stick's USB serial (`stick_serial`) on a stick PC short of two IDs; tests `tests/test_thinclient_tailnet.py`, `tests/test_thinclient_seal.py`, `tests/test_thinclient_report.py` |
 | `integrations/headscale/duplicate_nodes.py` (+ `systemd/headscale-duplicate-nodes.*`) | On the control server, every minute: a critical alert when one node holds two or more connections for `HEADSCALE_DUPLICATE_MINUTES` (5, 2 to 60), naming the node; changes nothing (P227) |
-| `rootfs/usr/local/sbin/thinclient-vnc-gate` (+ `thinclient-vnc.service`) | The consent gate on the private-network address only: asks the person, logs, then joins the connection to wayvnc (P194) |
-| `rootfs/usr/local/lib/thinclient/tcsupport.py` | P198: who may view, asked of the ERP (CONTRACT.md section 15; guide section 32) |
+| `rootfs/usr/local/sbin/thinclient-vnc-gate` (+ `thinclient-vnc.service`) | The consent gate on the private-network address only: asks the person, logs, then joins the connection to wayvnc (P194); since 26 December 2026 the "Get help" gate: the ERP's view, the person's click, the relay only (section 34) |
+| `rootfs/usr/local/lib/thinclient/tcsupport.py` | P198: ~~who may view, asked of the ERP (CONTRACT.md section 15; guide section 32)~~; since 26 December 2026 the ERP's `view` and `answer` of "Get help" (CONTRACT.md section 17; guide section 34) |
+| `rootfs/usr/local/lib/thinclient/tcrfb.py`, `tccover.py` | "Get help": the RFB proxy between wayvnc and the relay (input dropped, Raw only, grey boxes painted in) and what is covered (the Desk's boxes, sway's focus) (section 34) |
 | `rootfs/usr/local/sbin/thinclient-vnc` | wayvnc as the kiosk user on a private socket, started by the gate only after consent |
 | `rootfs/usr/share/thinclient/consent-extension/`, `thinclient-consent-host` | The prompt and banner over the page, the return to the Desk from a refused page and from the sign-in gateway's empty 400 (P252), and the Ctrl+N rule (our extension, loaded from the image; no other can arrive), and its native-messaging link to the gate |
 | `rootfs/usr/local/lib/thinclient/tcsettings.py`, `rootfs/usr/local/sbin/thinclient-settings` (+ two services) | The signed settings file: checks, signature (gpgv), last good copy, serial, what each setting becomes on the PC |
@@ -1116,7 +1117,7 @@ Settings (all in the private profile; defaults and ranges in the module README):
 `locale` (section 24), `language`, `timezone`, `keyboard_layout`, `ntp_servers`, `display_scale`, `silent_printing`, `bluetooth`,
 `printers`, `default_printer`, `printer_retry_seconds` (60, 15 to 3600), `time_wait_seconds` (15, 0 to 120),
 `debian.*`, `firmware_packages`, `extra_packages`, `compression`, `drop_module_dirs`, `boot.*`, `tailnet.login_server`
-("" = never joins), `tailnet.hostname_prefix` (`thinclient`), `tailnet.vnc_port` (5900, 1024 to 65535). The operator
+("" = never joins), `tailnet.hostname_prefix` (`thinclient`), `tailnet.vnc_port` (5900; fixed at 5900 since the "Get help" image, section 34). The operator
 changes them through the private profile and a new image; the owner decides on printers, hosts and packages.
 **With `settings.url` (P194)** the operational ones (`desk_url`, `allowed_hosts`, `locale`, `language`, `timezone`,
 `keyboard_layout`,
@@ -1147,7 +1148,7 @@ than tailscaled's `mem:`: still memory, still gone at the next start, but readab
 `tests/test_thinclient_waiting.py`.
 
 Tests: `tests/test_thinclient.py`, `tests/test_thinclient_tailnet.py`, `tests/test_headscale_expiry.py`,
-`tests/test_thinclient_consent.py`, `tests/test_thinclient_support_viewers.py` (P198: the owner's list), `tests/test_thinclient_settings.py` (P194), `tests/test_thinclient_stick.py` (updates,
+`tests/test_thinclient_consent.py`, `tests/test_thinclient_support_help.py` and `tests/test_thinclient_support_rfb.py` ("Get help", section 34; they replace `tests/test_thinclient_support_viewers.py`, P198's owner's list), `tests/test_thinclient_settings.py` (P194), `tests/test_thinclient_stick.py` (updates,
 sticks and desktops), `tests/test_thinclient_desktop.py` (the desktop menu and installers), `tests/test_thinclient_report.py`
 (the support report), `tests/test_thinclient_touchpad.py` (P247: the touchpad), `tests/test_thinclient_start_screen.py` (the built-in logo), `tests/test_thinclient_install.py`
 (P218: TC_INSTALL, its refresh, the install mode, the menu settings; P249: the hidden menus and Space; P250: the signed-list check and `status`), `tests/test_thinclient_sdboot.py` (P223, P249: systemd-boot's lines), `tests/test_thinclient_stick_xz.py` (P239: the
@@ -5653,6 +5654,10 @@ new name at its next start.
 
 ## 32. Who may view a thin client's screen: the owner's list in the ERP (P198; owner, 25 December 2026)
 
+**Replaced on 26 December 2026 by section 34** ("Get help", CONTRACT.md section 17): the owner's list, `may_view` and
+every direct viewer are gone from the thin client. What stays: the road to the ERP, the session key, the codes and the
+times (20 and 50 seconds). Kept below so the history can be read.
+
 The owner's list "Who may view screens for support" (the agreed list of the Windows client and the thin client of 25
 December 2026, section 6) holds for thin clients too. **The exchange is the shared contract,
 `integrations/desktop-client/CONTRACT.md` section 15**; where this section and the contract differ, section 15 counts.
@@ -5721,7 +5726,7 @@ The ERP's side is `erpnext_drive_integrations/private_network/support_viewers.py
   `session over (no answer from the ERP)`. The line's `erp` field holds the ERP's answer. A refused name is escaped in
   the journal line, so it cannot forge another line.
 - **No new text on any screen.**
-- Tests: `tests/test_thinclient_support_viewers.py` (the contract's test values, the signature recomputed, the call's
+- Tests: ~~`tests/test_thinclient_support_viewers.py`~~ (removed with section 34; the contract's test values, the signature recomputed, the call's
   form, refusals, time-outs, the empty list, replays, an end by the list), `tests/test_thinclient_consent.py`.
 
 ### Setup checklist
@@ -5735,3 +5740,129 @@ The ERP's side is `erpnext_drive_integrations/private_network/support_viewers.py
 site's name resolving to its private address on the thin client), its TLS check, a real session key from a TPM proof
 or an approval, `tailscale whois` naming a tagged node and a person on a real control server, and a view ended by the
 list on a real viewer.
+
+## 34. Get help, the support gate's part: the ERP's view, the relay and the grey boxes (P198, P347; owner, 26 December 2026)
+
+A helper sees the person's screen inside their own Desk, through our relay on the server. View only, private network
+only. **The exchange is the shared contract, `integrations/desktop-client/CONTRACT.md` section 17** (with sections 13 to
+15 for the road to the ERP); where this section and the contract differ, section 17 counts. It replaces section 32 (the
+owner's list, `may_view`) and the direct viewers of the SOP (UltraVNC on an administrator's computer). This section is
+the thin client's support gate (`thinclient-vnc-gate`); the question and the strip the person sees are the consent
+extension's (its own section), the ERP's `support_help/`, the relay and the Desk's page are described with their parts.
+
+### Workflow
+
+1. **The person** asks for help in the Desk. **A helper** (everyone above the person by `reports_to`, or an
+   administrator; the ERP decides) takes it.
+2. **The person's Desk** hands the view's id to the gate: `support-open {view}` on the consent channel.
+3. **The gate** asks the ERP itself, `view`. Only `allowed: true` with a helper name goes on; anything else ends here
+   (`support-ended`), and the person sees nothing.
+4. **The consent extension** asks the person with the ERP's helper name (`request`); 30 seconds by default; only a real
+   click counts.
+5. **The gate** sends the ERP `answer`: `allow`, `decline` or `no_answer`. Only after the ERP took `allow` does it accept
+   the relay's connection.
+6. **The relay** dials port 5900 on the thin client's private-network address and writes `support-v1 <view> <secret>`;
+   the gate checks the relay's tag and the secret, starts wayvnc (view only) and passes the picture through its proxy,
+   with the grey boxes painted in.
+7. **While the view runs** the gate asks `view` every 20 seconds. It ends when the ERP says no (at once), when the ERP
+   has given no usable answer for 50 seconds after the last yes, after 60 minutes, when the person presses **End now**,
+   when the Desk sends `support-close`, or when the ERP names another helper. The gate tells the ERP `ended:<reason>`
+   where it decided the end itself (`ended_person` for **End now**, `time_limit`, `lost`).
+
+### Logic
+
+- **The device believes no page** (contract section 17). The Desk only names the id; who may help, the helper's name,
+  the one-time secret's hash and the challenge come from the ERP's signed exchange. Without this start's session key
+  (section 31): no view.
+- **Only the relay connects** (owner, 26 December 2026): a connection is accepted only from a node with the tag
+  `tag:support-relay` (`tailscale whois`), only while an allowed view is open and not yet connected, and only with the
+  first line `support-v1 <view> <secret>\n` for that view, the secret's SHA-256 (over its text as sent) compared in
+  constant time with the ERP's `secret_sha256`. The secret counts once. Everything else is refused and closed, and
+  logged. Administrators' devices, `may_view` and the owner's list are gone.
+- **The port is fixed at 5900** (contract section 17). `tailnet.vnc_port` is still accepted in a signed file so an
+  earlier file passes, but its value is not used.
+- **View only, twice**: wayvnc runs with `--disable-input` (the baseline of 21 December 2026), and the proxy drops
+  `KeyEvent`, `PointerEvent` and `ClientCutText`; the person's clipboard (`ServerCutText`) never leaves either. Any
+  message the proxy does not know ends the view, because its length is not known.
+- **Raw pictures only**: the viewer's `SetEncodings` is rewritten to Raw, so the gate can paint grey into every row.
+  A compressed rectangle ends the view. `SetPixelFormat` passes only before the first picture is asked for (a later one
+  could leave a picture in the old format on its way) and only for true colour at 8, 16 or 32 bits.
+- **A view starts covered.** The Desk sends `cover {seq, all, boxes}`; boxes are `[x, y, w, h]` in screen pixels, at most
+  32, rounded outwards; `all: true` covers everything, `[]` shows everything. The proxy paints each row while holding
+  the cover's lock and `cover` takes the same lock, so `cover-ok {seq}` goes out once no row without the boxes can leave;
+  the wait is at most one row. An old `seq` gets no ok; a cover that cannot be read covers everything and gets no ok (the
+  Desk then ends the view with `cover_failed` after 2 seconds).
+- **The screen itself covers all**: another window of any program (the Web window, a page the Desk opened, a dialog),
+  the locked screen, and the Desk put away. The gate watches sway (window and workspace events, and a look every half
+  second for the lock); the Desk's own window must be the only window on the screen and have the keyboard. When sway
+  cannot be asked, everything is covered.
+- **The strip follows the cover**: `strip {covered: true}` while the whole picture is grey (the helper sees nothing),
+  `false` while any part is shown, so the person is never told the helper sees nothing when they might see something.
+- **The record**: one line per event in the journal and `support-log.jsonl` (the view's id, the helper's name, the
+  device, the relay's node, the time, the answer, and the ERP's answer in `erp`). No picture and no page name.
+
+### The consent channel's messages (the extension builds to exactly this list)
+
+| Direction | Message | Meaning |
+|---|---|---|
+| into the gate | `support-open {view}` | the Desk hands over the view's id |
+| into the gate | `cover {seq, all, boxes}` | what to cover |
+| into the gate | `support-close {}` | the Desk ends the view (it tells the ERP itself) |
+| into the gate | `answer {id, answer}` | the person's click: `accept` or `decline` (as before) |
+| into the gate | `end {}` | the person's **End now** (as before) |
+| out of the gate | `request {id, who, device, timeout}` | ask the person; `who` is the ERP's helper name |
+| out of the gate | `withdrawn {id}` | the question is taken away |
+| out of the gate | `active {who}` | the view runs |
+| out of the gate | `ended {}` | the view ended |
+| out of the gate | `cover-ok {seq}` | no picture without this cover can leave any more |
+| out of the gate | `support-state {state, helper}` | the ERP's state of the view and its helper, when either changes |
+| out of the gate | `support-ended {reason}` | the view ended, with one of the ERP's reasons |
+| out of the gate | `strip {covered}` | whether the whole picture is grey |
+
+`support-ended` reasons the gate uses: `not_allowed` (the ERP said no, or named another helper), `lost` (no usable
+answer, the relay or the screen closed, the picture's protocol broke), `declined`, `no_answer` (no click in time, or
+nobody at the screen), `ended_person` (**End now**, or `support-close`), `time_limit`.
+
+### Code
+
+- `integrations/thinclient/rootfs/usr/local/sbin/thinclient-vnc-gate`: `Screen` (the consent channel), `Gate.open` and
+  `_run` (the order), `_view` (the relay, wayvnc, the proxy, the ends), `Gate.relay` (the tag, the first line, the
+  secret), `read_first_line`, `secret_matches`, `PORT` 5900, `RELAY_TAG`.
+- `integrations/thinclient/rootfs/usr/local/lib/thinclient/tcsupport.py`: `view_text`, `answer_text`, `Asker.view`,
+  `Asker.answer`, `read_view`, `read_reply`, `Watch` (every 20 seconds, the 50-second rule, `take_challenge`).
+- `integrations/thinclient/rootfs/usr/local/lib/thinclient/tcrfb.py`: `Proxy` (the opening, `from_viewer`,
+  `from_screen`), `paint_row`, `grey_pixel`.
+- `integrations/thinclient/rootfs/usr/local/lib/thinclient/tccover.py`: `read_cover`, `Cover`, `desk_alone`, `FocusWatch`.
+- **The calls:** `POST https://<site>/api/method/erpnext_drive_integrations.support_help.device_api.view`
+  `{machine_key, name, view, signature}` (signed: `tc-support-view-v1`, the site, machine_key, name, view) and
+  `...device_api.answer` `{machine_key, name, view, challenge, answer, signature}` (signed: `tc-support-answer-v1`, the
+  site, machine_key, name, view, challenge, answer), joined by line feeds, none at the end; Ed25519 by this start's
+  session key; JSON, no cookie, the normal TLS check, no redirect, 10 seconds. Codes: `bad_request`, `not_known`,
+  `bad_proof`, `too_many`, `not_available`; another status, a time-out or an unreadable text is no usable answer.
+- **Numbers** (the contract's, constants, not settings): `ASK_SECONDS` 10, `EVERY_SECONDS` 20, `GRACE_SECONDS` 50,
+  `CHALLENGE_SECONDS` 60 (a challenge is used only while younger than `CHALLENGE_USE` 45), `VIEW_MINUTES` 60, at most 32
+  boxes. **Settings:** `support.consent_timeout_seconds` (30, 10 to 120) and `support.max_session_minutes` (60, 5 to 480,
+  never more than 60 here), owner-set in the signed settings file.
+- **Log words** (`answer`, on no screen): `refused: not allowed`, `refused: no answer from the ERP`, `refused: no helper
+  name`, `refused: busy`, `refused: not a view id`, `allow`, `decline`, `no_answer`, `closed by the Desk`,
+  `refused: the ERP did not take the allow`, `refused: not the relay`, `refused: no view open`, `refused: not this
+  view`, `refused: wrong secret`, `relay connected`, `session over (...)`.
+- **No text on any screen from the gate**: the extension draws the question and the strip.
+- Tests: `tests/test_thinclient_support_help.py` (the calls and their signatures, the ERP's answers, the 20- and
+  50-second rules, the 60-minute limit, the order, the tag, the one-time secret, the consent channel),
+  `tests/test_thinclient_support_rfb.py` (fake RFB streams: the opening, the Raw rewrite, grey painting, dropped input,
+  unknown messages, the order of `cover-ok`, covers rounded outwards, sway's focus).
+
+### Setup checklist
+
+1. The ERP's `support_help/` (`device_api.view` and `answer`) is on the site the thin clients use, and their keys are
+   kept there (section 31).
+2. The relay runs as a node tagged `tag:support-relay`, and the control server's policy opens TCP 5900 of
+   `tag:thinclient` to that tag only (and no longer to `group:admins` or `tag:admin`).
+3. The thin clients run the image with this gate; the SOP `thin-client-image.md`, "Support with the person's consent",
+   describes the helper's steps.
+
+**Not shown yet, only on a real PC with the test site:** the calls to the real ERP and its signature check, a real
+relay's connection and tag, wayvnc's real picture through the proxy into a real viewer, the speed of Raw pictures over
+the private network, sway's real focus events, and the short moment between another window appearing and its event
+(a picture taken in that moment may show the other window before it is covered).

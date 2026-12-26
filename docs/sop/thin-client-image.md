@@ -716,69 +716,60 @@ the thin clients use (the Desk, hosts, printers, control server, consent rules, 
    the build's fingerprint (printed by `stick_in_container.sh`, written in the release record); compare the printed
    fingerprint with the record.
 
-### Support with the person's consent (P194)
+### Support with the person's consent: Get help (P194, P198, P347; owner, 26 December 2026)
 
-Who may look (P348; owner, 21 December 2026): a **signed-in administrator**, on whatever computer they use. What they
-reach comes from their own sign-in (`group:admins` in the private network's rules), not from the computer; the
-computer is not tagged `tag:admin`. Administrators view for now; a support role with a narrower privilege comes
-later. **View-only is the baseline:** the screen is shared, nothing else; the administrator never types, clicks or
-runs anything on the thin client.
+**Purpose:** a helper sees the person's screen to help them, view only, only with the person's click, and never a page
+the helper may not open (it is grey). Guide `thin-clients.md`, section 34; the shared contract
+`integrations/desktop-client/CONTRACT.md`, section 17.
 
-**Who may view, from the next thin-client update (P198; owner, 25 December 2026):** only a person on the owner's list
-in the ERP, "Who may view screens for support". The thin client asks the ERP before the person at the screen is asked;
-the list is empty until the owner puts names on it, so nobody can view before that. Join the private network as
-yourself (step 1): a computer joined with a tag (`tag:admin` included) is refused. If a request is refused before the
-person sees anything, the thin client's `support-log.jsonl` says why (`refused: not on the list`, `refused: no answer
-from the ERP`, `refused: tagged device`, `refused: no person`). A thin client whose key the ERP did not keep (no TPM
-proof and no approval since this update) cannot be viewed until its next proof or approval. A name taken off the list
-ends a running view within about 20 seconds; with no answer from the ERP it ends after 50 seconds. Guide
-`thin-clients.md`, section 32.
+**Who:** the person at the thin client asks. A **helper** takes it: for a work question, a manager above the person (by
+"reports to" in the ERP, up the line), or an administrator when there is none; for a computer question, an
+administrator. A paused administrator does not count, and nobody helps themselves. The ERP checks this at every step.
+**View-only is the baseline** (owner, 21 December 2026): the helper never types, clicks or runs anything on the thin
+client; the thin client itself drops keys, clicks and pasted text, whatever the helper's side does.
 
-**Once per administrator and computer, before the first session:**
+**Replaced on 26 December 2026** (CONTRACT.md section 17): an administrator connecting UltraVNC Viewer from their own
+computer over the private network (P348, 21 December 2026), and the owner's list "Who may view screens for support"
+(P198, 25 December 2026; guide section 32). Administrators' computers no longer reach the thin client's support port;
+only our relay on the server does. What happens to the viewer already installed on administrators' computers is for
+the owner to decide (not decided here).
 
-1. **Join the private network as yourself:** install the Tailscale client, then
-   `tailscale login --login-server <the network's address>` and sign in in the browser with your own account through
-   the sign-in service. The computer joins under your user, with no tag; nobody makes a key for it. If the sign-in is
-   refused, you are not in the administrators' group: the owner decides who is.
-2. **Install the viewer (UltraVNC Viewer, the version in the decision log, 64-bit):**
-   - Download the x64 installer from the official site's release page (uvnc.com, Downloads, UltraVNC), into an empty
-     folder.
-   - Check its SHA-256 against the one printed on that release page (`Get-FileHash <file>` in PowerShell), and its
-     signature (`Get-AuthenticodeSignature <file>`: "Valid", a Certum "Open Source Developer" certificate). Either
-     one different: do not run it, tell the owner.
-   - Run it and pick **"UltraVNC Viewer Only"**. Never install the UltraVNC server or its service on this computer.
-   - Record the version, the SHA-256 and the computer in the private records.
+**Each time:**
 
-**Each session:**
+1. **The person** asks for help in their Desk, choosing a work or a computer question.
+2. **A helper** sees the request in their own Desk and takes it. Another helper taking it a moment before wins; the
+   request then leaves the list.
+3. **The thin client** asks the ERP itself whether this view may start and who the helper is, then shows the person a
+   question with the helper's name (drawn by the thin client, never by the page). Nothing is shown unless the person
+   allows it; no click within `support.consent_timeout_seconds` (30) counts as no answer.
+4. **After Allow**, the helper's Desk shows the person's screen. A page the helper could not open themselves is grey; so
+   is the whole screen while another window is in front, the screen is locked or the Desk is put away. The person sees
+   a strip while the view runs, with **End now**.
+5. **The view ends** when the person presses **End now**, the helper ends it, the ERP no longer allows it (checked every
+   20 seconds; with no answer from the ERP it ends 50 seconds after the last yes), the thin client cannot cover a page
+   in time, or after 60 minutes (`support.max_session_minutes`, never more than 60).
 
-3. Start the viewer view-only, with the thin client's private-network name or address and its port (5900 unless the
-   private network's settings say otherwise): `vncviewer.exe /viewonly <thin client>::5900`. Keep "View only" ticked
-   in the viewer's menu; never untick it.
-4. The viewer asks whether to trust a server without a password (the thin client's gate has none; the person is the
-   lock). Answer yes: the private network carries and encrypts the session.
-5. The person at the thin client sees "Support wants to see your screen: Allow / Decline" with the administrator's
-   computer and sign-in name. Nothing is shown unless they allow it; no answer within
-   `support.consent_timeout_seconds` (30) is a refusal.
-6. While it runs, a red banner shows with **End now**; the session also ends when the administrator disconnects or
-   after `support.max_session_minutes` (60).
-7. **Record:** every request and answer is logged on the thin client (journal, and `support-log.jsonl` on a stick's or
-   desktop's `TC_DATA` partition). The log is not sent anywhere yet: when a support
-   session matters (a complaint, an incident), the administrator copies the PC's log line into the incident record.
-8. **Nobody at the screen** (overnight, a stuck screen): support cannot look. Restart the PC (it reloads the image).
+**What is checked by the system, not by a person:** the helper's right (the ERP), the thin client's own key (no key, no
+view), the relay's tag (`tag:support-relay`) and its one-time secret, view only, the grey boxes. Nothing to tick.
 
-**Who enforces view-only:** the viewer's `/viewonly` is the administrator's own switch and can be turned off in its
-menu. From the next thin-client update, the thin client itself refuses keys and clicks from a support session
-(wayvnc with its input disabled), so the baseline no longer depends on the viewer. Until a thin client has that
-update, keeping "View only" on is the rule above.
+**Record:** the ERP keeps who asked, who took it, the answers, start, end and reason (the request's record). The thin
+client keeps one line per event in its journal and `support-log.jsonl` (on a stick's or desktop's `TC_DATA` partition):
+the request's id, the helper's name, the time and the answer. No picture and no page name is kept anywhere. When a view
+matters (a complaint, an incident), the administrator copies the request's record and the PC's lines into the incident
+record.
 
-**Keeping the viewer current:** a new release goes through the same SHA-256 and signature check and the usual
-advisories check before it is used, and the decision log's version is updated by a pull request. TigerVNC's viewer is
-the alternative on record.
-
-**When it goes wrong:** the viewer says the connection was refused or closed at once: the person declined or did not
-answer, or the thin client is not on the private network (check it on the control server); try again only after
-talking to the person. The sign-in to the private network fails: check that your account is in the administrators'
-group in the sign-in service.
+**When it goes wrong:**
+- The person never sees the question: the thin client's `support-log.jsonl` says why: `refused: not allowed` (the ERP
+  did not allow it), `refused: no answer from the ERP`, or `refused: busy` (another view runs). A thin client whose key
+  the ERP did not keep (no TPM proof and no approval since its start, guide section 31) cannot be viewed until its next
+  proof or approval.
+- The question was allowed but no picture comes: the log shows whether the relay connected (`relay connected`) or was
+  refused (`refused: not the relay`, `refused: wrong secret`, `refused: no view open`). Check that the relay runs, is
+  tagged `tag:support-relay`, and that the private network's policy opens TCP 5900 of the thin clients to that tag.
+- The view ends at once with every page grey: the thin client could not confirm a cover in time (`cover_failed` in the
+  ERP's record); try again, and if it repeats, open a work item with the PC's log lines.
+- **Nobody at the screen** (overnight, a stuck screen): nobody can be helped without the person's click. Restart the PC
+  (it reloads the image).
 
 ### The support report (owner, 10 December 2026)
 
