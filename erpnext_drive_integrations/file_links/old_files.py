@@ -24,7 +24,8 @@ def _row(item):
 def look(item):
     """None only when the record is gone, which is when its own rule deleted it (`kept_files.forget_old`)."""
     row = _row(item)
-    return row and {'here': os.path.exists(kept_files.path(row.get('name'))), 'name': row.get('file_name')}
+    return row and {'here': os.path.exists(kept_files.path(row.get('name'))), 'name': row.get('file_name'),
+                    'sha256': row.get('sha256')}
 
 
 def open_file(item):

@@ -232,7 +232,11 @@ class S3Store:
             answer.close()
 
     def delete(self, name):
-        self._call('DELETE', _place(name)).close()
+        """Remove the copy; one that is not there is fine."""
+        try:
+            self._call('DELETE', _place(name)).close()
+        except NoCopy:      # some stores say so instead of 204
+            pass
 
     def machines(self):
         return _addresses(self.machine)
