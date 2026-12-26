@@ -13,7 +13,7 @@ this module.
 ## Contents
 
 - [`CONTRACT.md`](CONTRACT.md): how the parts talk to each other. A change there comes first.
-- [`app/`](app/README.md): the window, on CEF with Chromium's sandbox on (C++), and [`app/pages/`](app/pages/README.md), our
+- [`app/`](app/README.md): the window, on Electron with Chromium's sandbox on, and [`app/pages/`](app/pages/README.md), our
   own pages (start, approval, no connection and the others).
 - [`node/`](node/README.md): `wc-node.exe`: the private network, LocalSend and support viewing (Go).
 - [`update/`](update/README.md): setup, starter, updates and removal, and `pack`, which makes and signs a release (Go).
@@ -26,7 +26,7 @@ By hand: [installing](../../docs/sop/windows-client-install.md), [approving](../
 
 - Windows 11, 23H2 or newer. Phone sign-in needs Bluetooth on the PC.
 - The `headscale` module with its approval service, or no private network (`control_url` empty).
-- To build: Go 1.27.5; for `app/` also Visual Studio's C++ tools, CMake, Ninja and Python (GitHub's Windows has them).
+- To build: Go 1.27.5; for `app/` Python and Node.js (GitHub's Windows has them).
 
 ## Reuse
 
@@ -50,6 +50,6 @@ in this folder; they come from the deployment profile.
 
 ## Licenses
 
-Our code: AGPL-3.0-or-later. In the package: CEF (BSD-3-Clause) with Chromium and its credits, Tailscale (BSD-3-Clause) with its
+Our code: AGPL-3.0-or-later. In the package: Electron (MIT) with Chromium and its credits, Tailscale (BSD-3-Clause) with its
 libraries, `golang.org/x/sys` (BSD-3-Clause). The package
 carries every notice in `licences\`, and a build without one of them is refused. See `docs/open-source.md`.
