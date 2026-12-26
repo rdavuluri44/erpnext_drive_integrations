@@ -187,9 +187,11 @@ def _colleague():
     return user
 
 
-def _of_mail(message_id):
+def _of_mail(message_id, host=None):
     """The noticed mail with this Message-ID. Only somebody who has the mail knows it; nothing about the sender or the
     other recipients is ever answered. Several senders with one Message-ID: a checked one first, then the oldest."""
+    if host and not asks.file_host(f'https://{host}/', asks.file_hosts()):
+        return None         # another link in the same mail
     ident = asks.mail_id(message_id)
     rows = ident and frappe.get_all(DOCTYPE, filters={'mail_key': _digest('mail', ident)}, fields=STATE_FIELDS)
     rows = [row for row in rows or [] if row['reason'] not in asks.NEVER_ASKED]
@@ -208,11 +210,12 @@ def state(message_id=None):
 
 
 @frappe.whitelist(methods=['POST'])
-def ask(message_id=None, confirmed=None):
+def ask(message_id=None, confirmed=None, host=None):
     """After a click on a file link: `{state}`: `asked`, `asked_before`, `confirm` (an unknown sender: ask the person,
-    then call again with `confirmed`), `not_a_file_link`. One request for each mail, whoever clicks."""
+    then call again with `confirmed`), `not_a_file_link`. `host`: the clicked link's, so another link in the same mail
+    is told apart; the link itself is not sent to us. One request for each mail, whoever clicks."""
     user = _colleague()
-    row = _of_mail(message_id)
+    row = _of_mail(message_id, host)
     if not row:
         return {'state': 'not_a_file_link'}
     doc = _lock(row['name'])

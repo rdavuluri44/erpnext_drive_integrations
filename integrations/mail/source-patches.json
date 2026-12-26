@@ -26,5 +26,29 @@
       "from": "const destroyResult = destroyResponse.methodResponses?.find(([, , callId]) => callId === \"0\")?.[1];",
       "to": "const destroyResult = this.asDraftDestroyResult(destroyResponse.methodResponses?.find(([, , callId]) => callId === \"0\")?.[1]);"
     }
+  ],
+  "components/email/email-viewer.tsx": [
+    {
+      "why": "P397 (register WEBMAIL-5): beside a mail with a file link, whether its sender was asked to upload the file to us",
+      "from": "import { PhishingMarkBanner } from \"./phishing-mark-banner\";",
+      "to": "import { PhishingMarkBanner } from \"./phishing-mark-banner\";\nimport { CloudFileRequest } from \"@/components/cloud-file-request\";"
+    },
+    {
+      "why": "P397 (register WEBMAIL-5): beside a mail with a file link, whether its sender was asked to upload the file to us",
+      "from": "{phishingMarked && <PhishingMarkBanner />}",
+      "to": "{phishingMarked && <PhishingMarkBanner />}\n        <CloudFileRequest emailId={email?.id} messageId={email?.messageId} />"
+    }
+  ],
+  "components/email/thread-conversation-view.tsx": [
+    {
+      "why": "P397 (register WEBMAIL-5): beside a mail with a file link, whether its sender was asked to upload the file to us",
+      "from": "import { PhishingMarkBanner } from \"./phishing-mark-banner\";",
+      "to": "import { PhishingMarkBanner } from \"./phishing-mark-banner\";\nimport { CloudFileRequest } from \"@/components/cloud-file-request\";"
+    },
+    {
+      "why": "P397 (register WEBMAIL-5): beside a mail with a file link, whether its sender was asked to upload the file to us",
+      "from": "{phishingMarked && <PhishingMarkBanner className=\"px-4\" />}",
+      "to": "{phishingMarked && <PhishingMarkBanner className=\"px-4\" />}\n      <CloudFileRequest emailId={email.id} messageId={email.messageId} />"
+    }
   ]
 }
