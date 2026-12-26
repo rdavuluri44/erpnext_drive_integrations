@@ -1,25 +1,37 @@
-"""The thin clients' web sites list in the admin panel, the rules with no Frappe (P374; owner, 23 December 2026: "make
+"""The list of outside websites in the admin panel, the rules with no Frappe (P374; owner, 23 December 2026: "make
 the allow-list in admin configuration. so they can hand managed. and make the change quicker. like almost
 immediately"; 24 December 2026: "sites need to be added because of dependance will be shown beneath the main site with
 an indent", "if the site is blocked on user for want of dependent site, its captured and shown on admin panel so admin
 can add it", then "go").
 
-The page "Web sites on thin clients" (System Manager) keeps one row per site (its name, its address and the "Camera and
-microphone" tick) and beneath it the other addresses the site needs. A save is checked here, stored, and sent to the
+The page "Websites" (System Manager) keeps one row per site (its name, its address and the ticks "Upload files",
+"Download files" and "Camera and microphone") and beneath it the other addresses the site needs. A save is checked here, stored, and sent to the
 settings publisher next to the settings server (integrations/thinclient/settings_publisher.py), which signs and
 publishes the thin clients' settings and tells them at once. Addresses a listed site's own page asked for and the
 thin client refused come back with the Work session's ticket (`web_sites_api.blocked`); they are shown beneath the
 site, indented and marked "Blocked", with Add and Ignore, and each new one gives one line in the alert inbox. Only
-the address, the site, how many times and when are kept: never a person's name. Written with AI assistance (Claude).
+the address, the site, how many times and when are kept: never a person's name.
+
+Since 26 December 2026 the list is the same for the thin client and the Windows client (P374, P397;
+integrations/desktop-client/CONTRACT.md, section 16): a person asks for a site, an administrator answers three questions
+and approves or refuses; an approval against a guideline needs a written reason and goes to the other administrators; an
+address in web_never.json (private mail, file transfer, personal storage, social media) can never be approved and wins
+over every listed site. Written with AI assistance (Claude).
 """
+import functools
 import hashlib
 import ipaddress
+import json
 import re
 import urllib.parse
+from pathlib import Path
 
-SITES_MAX = 20                 # tcsettings LIMITS['web.sites']
+FORMER_LIMITS = (20, 100)      # sites, hosts together: what a thin client with the former image takes
+NEW_LIMITS = (100, 400)        # the same with the image that knows the ticks; only once every thin client has it
 HOSTS_PER_SITE_MAX = 20        # tcsettings LIMITS['web.site_hosts']: the site's own address and the ones beneath it
-HOSTS_TOTAL_MAX = 100          # tcsettings LIMITS['web.hosts_total']
+REASON_MAX = 300
+# The settings on the record type "Thin Client Web Sites" (System Manager): default, lowest, highest.
+SETTINGS = {'asks_per_day': (20, 1, 200), 'log_days': (365, 30, 3650)}
 BLOCKED_PER_SITE_MAX = 50      # blocked addresses kept beneath one site; more are not recorded
 BLOCKED_ITEMS_MAX = 200        # entries in one report from a thin client (tcblocked.ITEMS_MAX)
 COUNT_MAX = 1000000
@@ -30,33 +42,78 @@ PRIVATE_SUFFIXES = ('.local', '.lan', '.internal', '.home.arpa', '.ts.net', '.lo
 STATES = ('Address', 'Blocked', 'Ignored')
 ALERT_SOURCE = 'thinclient-web'
 PAGE = '/thin-client-web-sites'
+GROUPS = ('mail', 'transfer', 'storage', 'social')
+NEVER_FILE = Path(__file__).with_name('web_never.json')
+GUIDELINES = ('not_work', 'personal_send_out')
+ANSWERS = ('work', 'personal', 'send_out')
+TICKS = ('media', 'upload', 'download')
+CHECKED = object()             # the mark our own code puts on a record it saves; nothing sent to the server can hold it
 
-# The page's texts (agreed by the owner, 24 December 2026; the screens table, section 4).
-TEXT_TITLE = 'Web sites on thin clients'
+# The page's texts (agreed by the owner, 24 December 2026; the screens table, section 4; and 26 December 2026).
+TEXT_TITLE = 'Websites'
 TEXT_SAVED = 'Saved. Thin clients use it within a minute.'
 TEXT_NOT_SAVED = 'Not saved. Nothing was changed. Try again.'
 TEXT_NOT_ADDRESS = 'This is not a web address: {text}.'
+TEXT_NEVER = 'This site cannot be approved. It is for private mail, file sharing or social media.'
+TEXT_REQUEST = '{person} asks for {host}.'
+TEXT_REASON = 'Reason: {reason}'
+TEXT_GUIDELINE = {'not_work': 'This does not follow the guidelines: it is not for our work.',
+                  'personal_send_out': 'This does not follow the guidelines: people can send files out with a personal '
+                                       'account.'}
 TEXT_ALERT = '{site} needed an address that is not allowed: {host}.'
 
 
 class Invalid(ValueError):
-    """A save the page refuses. code: not_address (text: what the admin typed) or not_saved."""
+    """A save the page refuses. code: not_address (text: what the admin typed), never (text: the address) or
+    not_saved."""
 
     def __init__(self, code, text=''):
-        super().__init__(TEXT_NOT_ADDRESS.format(text=text) if code == 'not_address' else TEXT_NOT_SAVED)
+        super().__init__({'not_address': TEXT_NOT_ADDRESS.format(text=text), 'never': TEXT_NEVER}.get(
+            code, TEXT_NOT_SAVED))
         self.code, self.text = code, text
 
 
+class Asks(Exception):
+    """A site (its place in the list) needs something from the administrator first. code: needs_answers (the three
+    questions) or needs_why (broken: the guidelines it does not follow)."""
+
+    def __init__(self, code, index, broken=()):
+        super().__init__(code)
+        self.code, self.index, self.broken = code, index, list(broken)
+
+
+def limits(all_new):
+    return NEW_LIMITS if all_new else FORMER_LIMITS
+
+
+def settings(values):
+    """The settings in force: an empty box, 0 or a value out of range counts as the default."""
+    out = {}
+    for key, (default, low, high) in SETTINGS.items():
+        try:
+            value = int(values.get(key) or 0)
+        except (TypeError, ValueError):
+            value = 0
+        out[key] = value if low <= value <= high else default
+    return out
+
+
 def host_ok(host):
-    """A public host name: lower case, with a domain, no address, no private name."""
+    """A public host name: lower case, with a domain, no address in any form, no private name."""
     if not isinstance(host, str) or not HOST.match(host):
         return False
-    try:
-        ipaddress.ip_address(host)
+    labels = host.split('.')
+    # A last part that is a number makes the whole an address for a browser (10.1, 0x7f.1, 1.2.3.4).
+    if re.fullmatch(r'\d+|0x[0-9a-f]*', labels[-1]):
         return False
-    except ValueError:
-        pass
-    return not (host == 'localhost' or host.endswith(PRIVATE_SUFFIXES) or host.replace('.', '').isdigit())
+    for label in labels:
+        if label.startswith('xn--'):     # punycode must stand for letters that need it
+            try:
+                if label[4:].encode().decode('punycode').isascii():
+                    return False
+            except (UnicodeError, ValueError):
+                return False
+    return not (host == 'localhost' or host.endswith(PRIVATE_SUFFIXES))
 
 
 def parse_address(text):
@@ -64,18 +121,47 @@ def parse_address(text):
     domain, no address, no user name or port. Invalid('not_address', text) otherwise."""
     raw = (text or '').strip() if isinstance(text, str) else ''
     shown = raw[:200]
-    if not raw or len(raw) > 300 or any(c.isspace() for c in raw):
+    if not raw or len(raw) > 300 or any(c.isspace() or not c.isprintable() or c == '\\' for c in raw):
         raise Invalid('not_address', shown)
-    candidate = raw if '://' in raw else 'https://' + raw
-    parts = urllib.parse.urlsplit(candidate)
-    host = (parts.hostname or '').lower().rstrip('.')
-    if parts.scheme.lower() != 'https' or parts.username or parts.password or parts.port or not host_ok(host):
+    try:
+        parts = urllib.parse.urlsplit(raw if '://' in raw else 'https://' + raw)
+    except ValueError:
+        raise Invalid('not_address', shown) from None
+    host = parts.netloc.lower()
+    host = host[:-1] if host.endswith('.') else host
+    # A user name, a port or a bracketed address leaves a sign in the host that no host name has.
+    if parts.scheme.lower() != 'https' or not host_ok(host):
         raise Invalid('not_address', shown)
     path = parts.path or '/'
     if not re.fullmatch(r'/[A-Za-z0-9._~!$&\'()*+,;=:@%/-]{0,200}', path) or parts.fragment:
         raise Invalid('not_address', shown)
     url = f'https://{host}{path}' + (f'?{parts.query}' if parts.query else '')
     return url, host
+
+
+# ---------- the never list ----------
+
+def read_never(text):
+    """{group: (hosts)} of web_never.json's text; ValueError when it is not exactly in its form: a list that cannot be
+    read must stop us, not let everything through."""
+    data = json.loads(text)
+    if not isinstance(data, dict) or set(data) != {'version', 'hosts'} or data['version'] != 1 \
+            or not isinstance(data['hosts'], dict) or set(data['hosts']) != set(GROUPS):
+        raise ValueError('web_never.json: version 1 with the four groups')
+    for group, hosts in data['hosts'].items():
+        if not isinstance(hosts, list) or not all(host_ok(h) for h in hosts) or len(set(hosts)) != len(hosts):
+            raise ValueError(f'web_never.json: {group} is a list of host names, each once')
+    return {group: tuple(data['hosts'][group]) for group in GROUPS}
+
+
+@functools.lru_cache(maxsize=1)
+def never_list():
+    return read_never(NEVER_FILE.read_text(encoding='utf-8'))
+
+
+def never(host):
+    """The host, or a domain it is under, is never allowed, whatever the list says."""
+    return any(_under(host, entry) for hosts in never_list().values() for entry in hosts)
 
 
 def parse_host(text):
@@ -99,12 +185,16 @@ def _under(host, domain):
     return host == domain or host.endswith('.' + domain)
 
 
-def clean(sites):
-    """The page's list, checked: [{id (optional for a new site), name, address, media, addresses: [host]}] ->
-    (rows, signed). rows: what is stored ({id, name, url, host, media, addresses}); signed: what the publisher signs
-    ({'sites': [{id, name, url, hosts}], 'media_sites': [ids]}). Invalid otherwise."""
-    if not isinstance(sites, list) or len(sites) > SITES_MAX:
+def clean(sites, most=FORMER_LIMITS, had=(), own=''):
+    """The page's list, checked: [{id (optional for a new site), name, address, media, upload, download, addresses:
+    [host]}] -> rows as they are stored ({id, name, url, host, media, upload, download, addresses}). Invalid otherwise.
+    had: addresses listed before; one of them that came on the never list later does not stop a save (`listing` leaves it
+    out everywhere). own: this site's own host name, never an outside website."""
+    if not isinstance(sites, list) or len(sites) > most[0]:
         raise Invalid('not_saved')
+    # An id that is given stays with its site, whatever stands above it in the list.
+    given = [s.get('id') for s in sites if isinstance(s, dict) and isinstance(s.get('id'), str)
+             and SITE_ID.match(s['id'])]
     rows, taken, total = [], set(), 0
     for site in sites:
         if not isinstance(site, dict):
@@ -113,39 +203,168 @@ def clean(sites):
         if not SITE_NAME.match(name):
             raise Invalid('not_saved')
         url, host = parse_address(site.get('address'))
-        sid = site.get('id') if isinstance(site.get('id'), str) and SITE_ID.match(site.get('id') or '') else ''
+        sid = site.get('id') if site.get('id') in given else ''
         if not sid or sid in taken:
-            sid = make_id(name, host, taken)
+            sid = make_id(name, host, taken | set(given))
         taken.add(sid)
         hosts = [host]
-        for text in site.get('addresses') or []:
+        extras = site.get('addresses') or []
+        if not isinstance(extras, list) or len(extras) > HOSTS_PER_SITE_MAX * 2:
+            raise Invalid('not_saved')
+        for text in extras:
             extra = parse_host(text)
             if not any(_under(extra, h) for h in hosts):
                 hosts.append(extra)
+        for h in hosts:
+            if never(h) and h not in had:
+                raise Invalid('never', h)
+            if own and (_under(h, own) or _under(own, h)):
+                raise Invalid('not_saved')
         if len(hosts) > HOSTS_PER_SITE_MAX:
             raise Invalid('not_saved')
         total += len(hosts)
-        rows.append({'id': sid, 'name': name, 'url': url, 'host': host, 'media': site.get('media') is True,
+        rows.append({'id': sid, 'name': name, 'url': url, 'host': host, **{t: site.get(t) is True for t in TICKS},
                      'addresses': hosts[1:]})
-    if total > HOSTS_TOTAL_MAX:
+    if total > most[1]:
         raise Invalid('not_saved')
-    signed = {'sites': [{'id': r['id'], 'name': r['name'], 'url': r['url'], 'hosts': [r['host']] + r['addresses']}
-                        for r in rows],
-              'media_sites': [r['id'] for r in rows if r['media']]}
-    return rows, signed
+    return rows
 
 
-def from_signed(listing):
-    """The publisher's list in force (GET /sites) as the page's rows: the first host is the site's own."""
-    rows = []
-    for site in (listing or {}).get('sites') or []:
+def listing(rows):
+    """The sites a client may open, as the calls give them: {id, name, url, hosts, media, upload, download}. An address
+    on the never list is left out, and a site whose own address is on it."""
+    return [{'id': r['id'], 'name': r['name'], 'url': r['url'],
+             'hosts': [r['host']] + [h for h in r['addresses'] if not never(h)], **{t: bool(r[t]) for t in TICKS}}
+            for r in rows if not never(r['host'])]
+
+
+def signed(rows):
+    """What the publisher signs for the thin clients: the sites, and the ids of the sites with each tick. All three lists
+    are always there, also empty: without `upload_sites` or `download_sites` a thin client lets every listed site upload
+    or download (CONTRACT.md, section 16)."""
+    sites = listing(rows)
+    return {'sites': [{k: s[k] for k in ('id', 'name', 'url', 'hosts')} for s in sites],
+            **{f'{tick}_sites': [s['id'] for s in sites if s[tick]] for tick in TICKS}}
+
+
+def digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
+
+
+def version(rows):
+    """Which list a page shows: a save made from an older one is refused, so it never undoes a decision made since."""
+    return digest([{k: r[k] for k in ('id', 'name', 'url', 'addresses', *TICKS)} for r in rows])[:16]
+
+
+def as_page(row):
+    """A stored row as the page sends it."""
+    return {'id': row['id'], 'name': row['name'], 'address': row['url'], 'addresses': list(row['addresses']),
+            **{t: row[t] for t in TICKS}}
+
+
+# ---------- the guidelines ----------
+
+def yes(value):
+    """True or False of an answer as JSON or a form sends it; None when it is no answer."""
+    if value is True or value is False:
+        return value
+    return {'1': True, 'true': True, '0': False, 'false': False}.get(str(value).strip().lower())
+
+
+def answers(given):
+    """The three answers {work, personal, send_out}, or None when one is missing."""
+    got = {k: yes(given.get(k)) for k in ANSWERS} if isinstance(given, dict) else {}
+    return got if got and None not in got.values() else None
+
+
+def reason(text):
+    """A written reason, 1 to REASON_MAX characters, else ''."""
+    text = ' '.join(text.split()) if isinstance(text, str) else ''
+    return text if len(text) <= REASON_MAX else ''
+
+
+def broken(given, upload):
+    """The guidelines a site does not follow. With the upload tick files can be sent out, whatever was answered."""
+    out = [] if given['work'] else ['not_work']
+    return out + (['personal_send_out'] if given['personal'] and (given['send_out'] or upload) else [])
+
+
+def review(rows, old, given):
+    """Nothing gets on the list without the questions. rows: the new list (`clean`), old: the stored one, given: for each
+    row what the page sent ({work, personal, send_out, why}). A new site, one whose own address became another, and one
+    that gets the upload tick are judged; Asks when an answer or a written reason is missing. Puts `answers`, `broken`
+    and `why` into the rows; returns the rows approved against a guideline just now."""
+    before = {r['id']: r for r in old}
+    against = []
+    for index, (row, said) in enumerate(zip(rows, given)):
+        was = before.get(row['id'])
+        was = was if was and was['host'] == row['host'] else None
+        for key, empty in (('answers', None), ('broken', []), ('why', '')):
+            row[key] = was.get(key, empty) if was else empty
+        if was and (was['upload'] or not row['upload']):
+            continue
+        # An answer given before stands: it cannot be answered another way to get the tick.
+        row['answers'] = row['answers'] or answers(said)
+        if row['answers'] is None:
+            raise Asks('needs_answers', index)
+        codes = broken(row['answers'], row['upload'])
+        if set(codes) - set(row['broken']):
+            why = reason(said.get('why'))
+            if not why:
+                raise Asks('needs_why', index, codes)
+            row['why'] = why
+            against.append(row)
+        row['broken'] = codes
+    return against
+
+
+def changes(old, new):
+    """[(action, site id, host, detail)]: what a save changed, for the log."""
+    before, after, out = {r['id']: r for r in old}, {r['id']: r for r in new}, []
+    for sid, r in after.items():
+        was = before.get(sid)
+        if was and was['host'] != r['host']:
+            out.append(('site_removed', sid, was['host'], was['name']))
+            was = None
+        if not was:
+            out.append(('site_added', sid, r['host'], r['name']))
+            was = {**r, 'addresses': [], **{t: False for t in TICKS}}
+        if (was['name'], was['url']) != (r['name'], r['url']):
+            out.append(('site_changed', sid, r['host'], f"{was['name']} {was['url']} -> {r['name']} {r['url']}"))
+        out += [(f'{t}_{"on" if r[t] else "off"}', sid, r['host'], '') for t in TICKS if was[t] != r[t]]
+        out += [('address_added', sid, h, '') for h in r['addresses'] if h not in was['addresses']]
+        out += [('address_removed', sid, h, '') for h in was['addresses'] if h not in r['addresses']]
+    return out + [('site_removed', sid, r['host'], r['name']) for sid, r in before.items() if sid not in after]
+
+
+def from_signed(got):
+    """The publisher's list in force (GET /sites) as rows: the first host is the site's own. As on a thin client, a list
+    from before the ticks (no `upload_sites` or `download_sites` in it) means that every site has them."""
+    rows, got = [], got or {}
+    for site in got.get('sites') or []:
         if not isinstance(site, dict) or not isinstance(site.get('hosts'), list) or not site['hosts']:
             continue
+        try:
+            own = parse_host(site.get('url'))
+        except Invalid:
+            own = ''
         rows.append({'id': site.get('id'), 'name': site.get('name'), 'address': site.get('url'),
-                     'media': site.get('id') in ((listing or {}).get('media_sites') or []),
-                     'addresses': [h for h in site['hosts'] if h != (urllib.parse.urlsplit(site.get('url') or '')
-                                                                     .hostname or '')]})
-    return clean(rows)[0]
+                     'media': site.get('id') in (got.get('media_sites') or []), 
+                     **{t: f'{t}_sites' not in got or site.get('id') in (got[f'{t}_sites'] or [])
+                        for t in ('upload', 'download')},
+                     'addresses': [h for h in site['hosts'] if h != own]})
+    return clean(rows, NEW_LIMITS, had={h for r in rows for h in [*r['addresses'], *_host(r['address'])]})
+
+
+def _host(address):
+    try:
+        return [parse_host(address)]
+    except Invalid:
+        return []
+
+
+def allowed(host, rows):
+    return not never(host) and any(covered(host, rows, r['id']) for r in rows)
 
 
 def covered(host, rows, site_id):
@@ -169,7 +388,7 @@ def merge_blocked(blocked, items, rows, now):
         if not isinstance(item, dict):
             continue
         sid, host, count = item.get('site'), item.get('host'), item.get('count')
-        if sid not in ids or not host_ok(host) or covered(host, rows, sid):
+        if sid not in ids or not host_ok(host) or never(host) or covered(host, rows, sid):
             continue
         if isinstance(count, bool) or not isinstance(count, int) or count < 1:
             continue
@@ -189,8 +408,23 @@ def merge_blocked(blocked, items, rows, now):
 def alert(site_name, host):
     """The alert inbox's line for a new blocked address (once per address)."""
     key = 'web-blocked:' + hashlib.sha256(f'{site_name}\n{host}'.encode()).hexdigest()[:24]
-    return {'key': key, 'severity': 'info', 'state': 'open', 'title': TEXT_ALERT.format(site=site_name, host=host),
+    return {'key': key, 'severity': 'info', 'state': 'open', 'title': TEXT_ALERT.format(site=site_name, host=host)[:140],
             'detail': '', 'host': '', 'link': PAGE}
+
+
+def request_alert(person, host, why, state='open'):
+    """The alert inbox's line for a request (one per address), closed when it is decided."""
+    return {'key': 'web-asked:' + hashlib.sha256(host.encode()).hexdigest()[:24], 'severity': 'info', 'state': state,
+            'title': TEXT_REQUEST.format(person=person, host=host)[:140],
+            'detail': TEXT_REASON.format(reason=why) if why else '', 'host': '', 'link': PAGE}
+
+
+def guideline_alert(row, person, now):
+    """The alert inbox's line for the other administrators: approved against a guideline, by whom and why."""
+    said = ' '.join(TEXT_GUIDELINE[code] for code in row['broken'])
+    return {'key': 'web-against:' + hashlib.sha256(f"{row['host']}\n{now}".encode()).hexdigest()[:24],
+            'severity': 'warning', 'state': 'open', 'title': f"{row['host']}: {said}"[:140],
+            'detail': f"{row['host']}: {said}\n{person}: {row['why']}", 'host': '', 'link': PAGE}
 
 
 def publisher_config(raw):

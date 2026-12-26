@@ -866,7 +866,7 @@ needs another domain, which goes back to step 1.
 ### The web sites list from the ERP (P374)
 
 **Who:** the operator installs it once, after the owner's go for the release; then the admin (System Manager) keeps the
-list on the ERP page "Web sites on thin clients" (guide [Thin clients](../guides/thin-clients.md), section 23a). **When:**
+list on the ERP page "Websites" (guide [Thin clients](../guides/thin-clients.md), section 23a). **When:**
 once per settings server; again when the token is changed.
 
 1. **The update with P374 on the PCs first.** Older images ignore `web.media_sites` and `settings_safety_minutes` and

@@ -49,27 +49,29 @@ class Rules(unittest.TestCase):
         self.assertEqual(str(got.exception), 'This is not a web address: zoom.')
 
     def test_a_save_becomes_the_signed_list(self):
-        rows, signed = web_sites.clean([site(media=True, addresses=['zoom.com', 'https://www.zoom.us/x', 'zoom.com']),
+        rows = web_sites.clean([site(media=True, addresses=['zoom.com', 'https://www.zoom.us/x', 'zoom.com']),
                                         site('Tax portal', 'https://www.tax.example.org/login', sid='tax')])
+        signed = web_sites.signed(rows)
         self.assertEqual([r['id'] for r in rows], ['zoom', 'tax'])
         self.assertEqual(rows[0]['addresses'], ['zoom.com'], 'covered and repeated addresses are left out')
         self.assertEqual(signed, {'sites': [
             {'id': 'zoom', 'name': 'Zoom', 'url': 'https://zoom.us/', 'hosts': ['zoom.us', 'zoom.com']},
             {'id': 'tax', 'name': 'Tax portal', 'url': 'https://www.tax.example.org/login',
-             'hosts': ['www.tax.example.org']}], 'media_sites': ['zoom']})
+             'hosts': ['www.tax.example.org']}], 'media_sites': ['zoom'], 'upload_sites': [], 'download_sites': []})
         # what the thin client itself applies takes it as it is
-        s = tcsettings.check({'desk_url': DESK, 'web': signed})
+        # (a list for the names an image before the two file ticks does not know: it leaves them out, P222)
+        s = tcsettings.check({'desk_url': DESK, 'web': signed}, ignored=[])
         self.assertEqual(tcsettings.web_policy(s)['VideoCaptureAllowedUrls'], ['https://[*.]zoom.us', 'https://[*.]zoom.com'])
 
     def test_ids_are_unique_and_kept(self):
-        rows, _ = web_sites.clean([site(sid='zoom'), site('Zoom', 'zoom.com'), site('9 Lives', '9lives.example')])
+        rows = web_sites.clean([site(sid='zoom'), site('Zoom', 'zoom.com'), site('9 Lives', '9lives.example')])
         self.assertEqual([r['id'] for r in rows], ['zoom', 'zoom-2', 'site-9-lives'])
         for r in rows:
             self.assertRegex(r['id'], tcsettings.SITE_ID.pattern)
 
     def test_limits(self):
         with self.assertRaises(web_sites.Invalid):
-            web_sites.clean([site(f'S{i}', f's{i}.example') for i in range(web_sites.SITES_MAX + 1)])
+            web_sites.clean([site(f'S{i}', f's{i}.example') for i in range(web_sites.FORMER_LIMITS[0] + 1)])
         with self.assertRaises(web_sites.Invalid):
             web_sites.clean([site(addresses=[f'a{i}.example' for i in range(web_sites.HOSTS_PER_SITE_MAX)])])
         with self.assertRaises(web_sites.Invalid):
@@ -77,13 +79,14 @@ class Rules(unittest.TestCase):
         with self.assertRaises(web_sites.Invalid) as got:
             web_sites.clean([site(addresses=['not an address'])])
         self.assertEqual(got.exception.code, 'not_address')
-        self.assertEqual((web_sites.SITES_MAX, web_sites.HOSTS_PER_SITE_MAX, web_sites.HOSTS_TOTAL_MAX),
-                         (tcsettings.LIMITS['web.sites'][1], tcsettings.LIMITS['web.site_hosts'][1],
-                          tcsettings.LIMITS['web.hosts_total'][1]))
+        self.assertEqual(web_sites.HOSTS_PER_SITE_MAX, tcsettings.LIMITS['web.site_hosts'][1])
+        # the thin client of this repository takes the former limits, or the new ones once its image has them
+        self.assertIn((tcsettings.LIMITS['web.sites'][1], tcsettings.LIMITS['web.hosts_total'][1]),
+                      (web_sites.FORMER_LIMITS, web_sites.NEW_LIMITS))
         self.assertEqual(web_sites.SITE_NAME.pattern, tcsettings.SITE_NAME.pattern)
 
     def test_blocked_addresses(self):
-        rows, _ = web_sites.clean([site(addresses=['zoom.com'], sid='zoom')])
+        rows = web_sites.clean([site(addresses=['zoom.com'], sid='zoom')])
         kept = {}
         new = web_sites.merge_blocked(kept, [
             {'site': 'zoom', 'host': 'zoomcdn.com', 'count': 3, 'last': 1},
@@ -117,7 +120,7 @@ class Rules(unittest.TestCase):
             self.assertIsNone(web_sites.publisher_config(bad))
 
     def test_the_agreed_texts(self):
-        self.assertEqual(web_sites.TEXT_TITLE, 'Web sites on thin clients')
+        self.assertEqual(web_sites.TEXT_TITLE, 'Websites')
         self.assertEqual(web_sites.TEXT_SAVED, 'Saved. Thin clients use it within a minute.')
         self.assertEqual(web_sites.TEXT_NOT_SAVED, 'Not saved. Nothing was changed. Try again.')
         page = (ROOT / 'erpnext_drive_integrations/public/thin_client_sessions/web_sites.js').read_text(encoding='utf-8')
@@ -125,14 +128,14 @@ class Rules(unittest.TestCase):
                      ' · blocked · needed by ', "'↳ '", web_sites.TEXT_NOT_SAVED):
             self.assertIn(text, page)
         html = (ROOT / 'erpnext_drive_integrations/www/thin-client-web-sites.html').read_text(encoding='utf-8')
-        for text in ('Web sites on thin clients', 'Add site', '>Save<'):
+        for text in ('<h1>Websites</h1>', 'Add site', '>Save<'):
             self.assertIn(text, html)
 
     def test_the_seed_from_the_list_in_force(self):
         rows = web_sites.from_signed({'sites': [{'id': 'zoom', 'name': 'Zoom', 'url': 'https://zoom.us/',
                                                  'hosts': ['zoom.us', 'zoom.com']}], 'media_sites': ['zoom']})
         self.assertEqual(rows, [{'id': 'zoom', 'name': 'Zoom', 'url': 'https://zoom.us/', 'host': 'zoom.us',
-                                 'media': True, 'addresses': ['zoom.com']}])
+                                 'media': True, 'upload': True, 'download': True, 'addresses': ['zoom.com']}])
 
 
 class Publisher(unittest.TestCase):
@@ -149,7 +152,8 @@ class Publisher(unittest.TestCase):
         self.tmp.cleanup()
 
     def listing(self, **change):
-        _rows, signed = web_sites.clean([site(media=True, addresses=['zoom.com'], sid='zoom')])
+        signed = web_sites.signed(web_sites.clean([site(media=True, addresses=['zoom.com'], sid='zoom')]))
+        signed = {k: signed[k] for k in ('sites', 'media_sites')}
         signed.update(change)
         return signed
 

@@ -17,8 +17,7 @@ app is in front.
 |:--|:--|
 | Office staff | the government sites; files from Drive to upload there; downloads saved into their Drive |
 | Admin (System Manager) | who sees the Web button (Desk App Access); the two settings (Desk Web Settings) |
-| Operator | the list of sites, in the thin clients' signed settings (thin client side) |
-| Owner | which sites are allowed |
+| Administrators | which sites are allowed, and files to and from them (section 6) |
 
 ## 2. Setting it up from scratch
 
@@ -112,7 +111,7 @@ ahead, the Desk tells the thin client to end the web session (the window closes,
 | Open sites are tabs in the web window (a row like the Desk bar, an × on each); switching keeps every site loaded. A site from the Desk's menu opens as a tab, or comes to the front when open. Replaces switching sites with the menu alone, which reloaded the one window. Built on the thin client only: the Desk's calls and menu are unchanged. | Owner, 15 December 2026 (P257): "can you keep the tabbed view so a user can switch tabs? pl add this in your next delta". | "Thin client: the Web app's tabs (P257)" |
 | The web window is hidden while a Desk menu or dialog is open. | Design (P231): it would cover them. | same |
 | A session that ends without the Desk's own sign-out ends the web window as the Desk page leaves (`public/session.js` marks that leave with `__cloudSessionEnded`); a reload of the Desk ends nothing. | P172 (owner, 24 December 2026, one computer session per person): what this guide already said, built; before, only a sign-out the Desk started ended it. | "One computer session per person (P172)" |
-| The sites and the addresses each needs are kept by the admin on the ERP page **Web sites on thin clients** (System Manager), not in a file by hand; a save reaches the thin clients within a minute (signed on the settings server, then the LS_broadcast nudge). | Owner, 23 December 2026 (P374): "make the allow-list in admin configuration. so they can hand managed. and make the change quicker. like almost immediately"; 24 December 2026: "1-9, go as recommended". | "Thin clients: the web sites list in the admin panel, signed within seconds, sent at once (P374)" |
+| The sites and the addresses each needs are kept by the admin on the ERP page **Websites** (System Manager; "Web sites on thin clients" until 26 December 2026), not in a file by hand; a save reaches the thin clients within a minute (signed on the settings server, then the LS_broadcast nudge). | Owner, 23 December 2026 (P374): "make the allow-list in admin configuration. so they can hand managed. and make the change quicker. like almost immediately"; 24 December 2026: "1-9, go as recommended". | "Thin clients: the web sites list in the admin panel, signed within seconds, sent at once (P374)" |
 | A site's other addresses are shown indented beneath it. An address a listed site's own page asked for and the policy refused is counted by the Web window's own extension and shown beneath that site, marked "Blocked", with Add and Ignore; the alert inbox gets one line per new address. Only the address, the site, how many times and when: never a page the person typed or followed off the site, never a person's name. The person sees nothing new. | Owner, 24 December 2026: "sites need to be added because of dependance will be shown beneath the main site with an indent"; "if the site is blocked on user for want of dependent site, its captured and shown on admin panel so admin can add it", then "go". | same |
 | Camera and microphone: a "Camera and microphone" tick per site. A ticked site and its addresses get them with no question from us; every other site is refused with no question, as before. | Owner, 23 December 2026: "yes" to the Zoom camera and microphone proposal; texts agreed 24 December 2026. | same |
 
@@ -186,11 +185,112 @@ Refusals when saving: `web_setting_out_of_range`, `web_setting_not_a_number`.
 
 **Tests:** `tests/test_desk_web_app.py` (the settings and their screen, the mark, the helper's calls, downloads,
 "Add a file from Drive", the sign-out notice, the scripts parse; P231 `WebBelowTheDeskBar`: the calls in order, run
-with node); `tests/test_desk_app_access.py` (Web in the list).
+with node); `tests/test_desk_app_access.py` (Web in the list);
+`tests/test_web_sites_requests.py` and `tests/test_thinclient_web_sites.py` (section 6).
 
-## 6. SOPs and related guides
+## 6. Which websites, and files to and from them (P374, P397; the ERP's side)
 
-- **SOPs:** no manual step: the admin's choices are the settings above, and the person's steps are in the workflow.
+**State:** built 26 December 2026, unit-tested, and the page tried in a headless browser; not yet on the test site. The clients' side
+(refusing, uploads, downloads) is built separately. The interface is `integrations/desktop-client/CONTRACT.md`, section 16.
+
+### Workflow
+
+One list for the thin client and the Windows client, on the page **Websites** (`/thin-client-web-sites`; until 26 December 2026 "Web sites on
+thin clients").
+
+1. **A person** opens an address that is not on the list. The Desk asks why they need it and sends the request. An address on the never
+   list cannot be asked for.
+2. **The administrators** get a line in the alert inbox and see the request at the top of the page. They answer three questions (Is it for our
+   work? Can people sign in with a personal account? Can files be sent out through it?), set the ticks and approve, or refuse with a
+   reason the person sees. How to judge: SOP [Approving a website](../sop/website-approval.md).
+3. **An approval that breaks a guideline** needs a written reason and goes to the alert inbox, unread for the other administrators.
+4. **The person** gets the answer in the Desk. Everybody who asked for the same address gets the same answer; so does everybody who waits for a
+   site an administrator adds on the page.
+5. **An administrator may add a site without a request.** The same three questions come first.
+6. **Files:** the tick "Upload files" lets files go up to a site, "Download files" lets them come down (into Drive). Both are off for a new site.
+   Every file is a line in the log.
+
+### Logic
+
+| Rule | Who decided, when, why |
+|:--|:--|
+| One list for both clients; an outside website gets a file only where an administrator allowed it. | Owner, 26 December 2026. |
+| Sites listed before the ticks came keep both on; new sites start with both off. | Owner, 26 December 2026: "yes, keep them as they are". |
+| The three questions, the two guidelines, the reason and the other administrators seeing it. | Owner, 26 December 2026 (texts agreed the same day). |
+| Private mail, file transfer, personal storage and social media can never be approved, also below a listed site. | Owner, 26 December 2026. |
+| The upload tick counts as "files can be sent out", whatever was answered, and a later upload tick is judged again with the answers given before. | Design: else a site is approved without the tick and gets it afterwards without a question. |
+| A site whose own address is changed is a new site. | Design: same reason. |
+| A list saved from an older page is refused. | Design: it would silently undo a decision made since. |
+| An administrator may decide their own request; the log says so. | Owner, 26 December 2026 (a site may have one administrator). |
+| What a person only tried to open is not kept; a request, a decision and a file are. | P236 (13 December 2026): never the sites visited. |
+| The two file lists are always sent to the thin clients, also empty. | A thin client reads a missing list as "every site has it", so that an image that comes before this ERP changes nothing. |
+
+### The never list
+
+`erpnext_drive_integrations/thinclient_sessions/web_never.json`, in four groups: `mail` (private mail), `transfer` (file transfer), `storage`
+(personal storage) and `social` (social media). The server and both clients read this one file. An entry covers the host and everything below it.
+
+- **To add a service:** put its registrable domain (`example.com`) into its group, in order of the alphabet; when the same domain also serves
+  something work needs, only the exact host (`mail.google.com`, not `google.com`). Lower case, no address, no port. Then run
+  `tests/test_web_sites_requests.py` and release: the list is code, not a setting, so no administrator can shorten it.
+- **On it on purpose, though some work uses them:** `docs.google.com` (it also serves Google Forms), `box.com`, `linkedin.com`,
+  `whatsapp.com`, Zoho Mail. Taking one off is the owner's decision.
+- **Not on it, on purpose:** `sharepoint.com` and Zoho WorkDrive (companies' own storage; many partners use them), `outlook.office.com`
+  (company mail), `mail.gov.in`, YouTube (many work sites show its videos), `outlook.com` (its other addresses check links in partners' mail; private
+  mail itself opens at `outlook.live.com`, which is on it), and the big clouds' raw storage such as `s3.amazonaws.com` (many
+  sites are served from there). An administrator judges these with the three questions.
+- **A site that is listed already and comes on the never list later** stays on the page and is left out of everything the clients get. Remove it there.
+
+### Code
+
+`thinclient_sessions/web_sites.py` (the rules), `web_sites_api.py` (the calls), `www/thin-client-web-sites.html` with
+`public/thin_client_sessions/web_sites.js` (the page), the record types **Thin Client Web Sites** (the list), **Thin Client Web Request** and
+**Thin Client Web Log**. These refuse every save that does not come from `web_sites_api.py`: a form, an import and the API can change only the three
+settings of the list. The step `thinclient_sessions/patches/web_ticks.py` gives the sites listed before both ticks, once.
+
+| Setting (on **Thin Client Web Sites**, System Manager) | Default | Range | What it does |
+|:--|:--|:--|:--|
+| `all_thin_clients_new` | off | on, off | off: 20 sites and 100 addresses together; on: 100 and 400. An older image refuses the longer list whole, so only once every thin client has the new image |
+| `asks_per_day` | 20 | 1 to 200 | requests for a site, per person in 24 hours |
+| `log_days` | 365 | 30 to 3650 | the log and decided requests are deleted after this |
+
+Fixed in code: 20 addresses per site; a reason of 1 to 300 characters.
+
+| Code | When |
+|:--|:--|
+| `not_address` | not a public host name (an IP address in any form, a port, a user name, letters outside a to z; punycode is taken) |
+| `never` | the address, or one beneath the site, is on the never list |
+| `no_reason` | no reason, or a longer one than 300 characters |
+| `too_many` | more requests than `asks_per_day` |
+| `needs_answers` | the three questions are not answered |
+| `needs_why` | it breaks a guideline (`broken`: `not_work`, `personal_send_out`) and no reason is written |
+| `changed` | the list was saved from an older page |
+| `not_saved` | a limit, a name that is not allowed, our own address, or the settings publisher did not take the list; nothing is kept |
+| `not_found`, `decided`, `bad_request` | no such request; decided already; a value that makes no sense |
+| `not_allowed` | a file against the site's tick (it is written into the log all the same) |
+| `web_list_only_on_its_page`, `web_setting_out_of_range`, `web_list_too_long` | a save of the record type itself |
+
+What the log's lines say (`action`): `asked`, `approved`, `refused`, `seen`, `site_added`, `site_changed`, `site_removed`, `address_added`,
+`address_removed`, `ignored`, `media_on`, `media_off`, `upload_on`, `upload_off`, `download_on`, `download_off`, `against_guideline`, `up`,
+`down`, `up_not_allowed`, `down_not_allowed`.
+
+**Order of an update:** the settings publisher first, then the ERP. An older publisher refuses the two new lists, and the page then answers "Not
+saved"; the list is never sent without them. An hourly job sends the list again until the publisher has it.
+
+**What this does not stop:** an address added beneath a site is checked against the never list and logged, but asks no questions; the ERP writes down
+the files a client reports, and cannot see one a client does not report; a person who can run code on the server can change everything.
+
+### Setup checklist
+
+1. Update the settings publisher, then the ERP (`bench migrate` gives the sites listed before their two ticks).
+2. Open **Websites**: every site from before shows both file ticks. Take away the ones no work needs, and save.
+3. When every thin client has the new image, switch on `all_thin_clients_new`.
+4. Tell the administrators about the SOP [Approving a website](../sop/website-approval.md).
+
+## 7. SOPs and related guides
+
+- **SOPs:** [Approving a website](../sop/website-approval.md). The rest needs no manual step: the admin's choices are the settings above, and the
+  person's steps are in the workflow.
 - **Guides:** [Thin clients](thin-clients.md), [The Desk](desk-portal.md), [Drive and work photos](drive-and-work-photos.md).
-- **Work items:** P219, P231, P257; P190 (downloads from the Desk itself), P189 (Desk App Access).
+- **Work items:** P219, P231, P257, P374, P397; P190 (downloads from the Desk itself), P189 (Desk App Access).
 - **Register entries:** DRIVE-7a, DRIVE-7d.
