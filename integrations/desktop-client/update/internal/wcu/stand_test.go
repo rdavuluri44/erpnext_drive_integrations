@@ -59,8 +59,8 @@ func (h standin) Running(string) int {
 	return 0
 }
 
-func (h standin) Stop(string, time.Duration) bool {
-	os.WriteFile(filepath.Join(h.dir, "stopped"), nil, 0o600)
+func (h standin) Stop(_ string, grace time.Duration) bool {
+	os.WriteFile(filepath.Join(h.dir, "stopped"), []byte(grace.String()), 0o600)
 	os.Remove(filepath.Join(h.dir, "runs"))
 	return true
 }
@@ -170,6 +170,14 @@ func (w *world) say(version string, on bool, below ...string) List {
 	}
 	w.offer(l, pack)
 	return l
+}
+
+// fix is a version that ends a pause: the ERP names it as the lowest good one.
+func (w *world) fix(version, app string) (List, []byte) {
+	pack := zipOf(w.t, w.contentsOf(version, app))
+	l := w.list(version, pack)
+	l.PausedBelow = version
+	return l, pack
 }
 
 // setupFile puts a setup file together and gives its path.

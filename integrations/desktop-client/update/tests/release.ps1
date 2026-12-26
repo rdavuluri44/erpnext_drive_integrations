@@ -9,10 +9,10 @@ if ($node -match '-tags "\$\(cat ') {   # step 0's command, until the node's bra
 }
 # The app's branch brings the real one; until then the test says itself what is pinned.
 $lock = "$update\..\app\electron.lock.json"; $made = -not (Test-Path $lock)
-if ($made) { '{"version":"45.8.2","chromium":"156.0.8078.159","chromium_min":"156.0.8078.159"}' | Set-Content $lock }
 $work = Join-Path ([IO.Path]::GetTempPath()) "wc-release-$([guid]::NewGuid().ToString('N'))"
 New-Item -ItemType Directory "$work\app" | Out-Null
 try {
+  if ($made) { '{"version":"45.8.2","chromium":"156.0.8078.159","chromium_min":"156.0.8078.159"}' | Set-Content $lock }
   $least = (Get-Content $lock -Raw | ConvertFrom-Json).chromium_min
   function Engine($version) {
     Push-Location $update
@@ -88,4 +88,4 @@ try {
   if (-not $refused) { throw 'a package without a licence notice was made' }
   'the release is whole, and wrong settings are refused'
   exit 0
-} finally { Remove-Item $work -Recurse -Force; if ($made) { Remove-Item $lock } }
+} finally { if ($made) { Remove-Item $lock -ErrorAction SilentlyContinue }; Remove-Item $work -Recurse -Force }

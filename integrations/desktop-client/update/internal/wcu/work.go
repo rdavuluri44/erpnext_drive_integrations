@@ -221,12 +221,7 @@ func (s *Store) note(l List, now time.Time) (bool, error) {
 	}
 	p, _ := s.pointer()
 	if l.Serial > st.Serial || l.Serial > st.PauseSerial {
-		was := st.pausedFor(p.cameUp())
 		st.Serial, st.PauseSerial, st.Paused, st.PausedBelow = l.Serial, l.Serial, l.Paused, l.PausedBelow
-		// A list that ends the pause without naming the lowest good version, and offers a newer one: that one is the fix.
-		if was && !l.Paused && l.PausedBelow == "" && Compare(l.Version, p.cameUp()) > 0 {
-			st.PausedBelow = l.Version
-		}
 		if err := s.writeJSON(stateIn, st); err != nil {
 			return false, err
 		}
@@ -333,6 +328,9 @@ func (s *Store) Launch(args []string) error {
 	}
 }
 
+// leftGrace is what programs without their app get to end by themselves: the node may be writing its state.
+const leftGrace = 3 * time.Second
+
 func (s *Store) launchOnce(args []string) (again bool, err error) {
 	free, err := s.lock(lockIn, 30*time.Second)
 	if err != nil {
@@ -343,7 +341,7 @@ func (s *Store) launchOnce(args []string) (again bool, err error) {
 	if !running {
 		if v, sum, err := s.waiting(); err == nil {
 			var err error = Error("still_running")
-			if s.Host.Stop(s.path("versions"), 0) { // helpers and a node that an app left behind when it crashed
+			if s.Host.Stop(s.path("versions"), leftGrace) { // helpers and a node of an app that crashed, or that is just ending
 				err = s.switchTo(v, sum)
 			}
 			if err != nil {

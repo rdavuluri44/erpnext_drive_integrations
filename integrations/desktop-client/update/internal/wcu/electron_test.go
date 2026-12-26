@@ -72,8 +72,8 @@ func TestAWaitingUpdateEndsWhatWasLeft(t *testing.T) {
 	}
 	os.Remove(filepath.Join(w.dir, "runs"))
 	w.must("launch")
-	if _, err := os.Stat(stopped); err != nil || w.current().Current != "1.1.0" {
-		t.Fatal("switched beside what was left")
+	if grace, err := os.ReadFile(stopped); err != nil || string(grace) != "3s" || w.current().Current != "1.1.0" {
+		t.Fatalf("switched beside what was left, or without time to end: %s", grace)
 	}
 	os.Remove(stopped)
 	w.must("launch")
@@ -168,4 +168,39 @@ func TestAFalseAlarm(t *testing.T) {
 	}
 	w.offer(before, pack)
 	code(t, "an old list after it", do(w.store, w.fetch, "check"), "list_serial")
+}
+
+// A PC that was still on the version before when a false alarm was paused: nothing is wrong with what it runs, so it goes on
+// when the pause ends, also when the version that is out does not start there.
+func TestAFalseAlarmOnAPCThatIsBehind(t *testing.T) {
+	for _, app := range []string{"not fetched yet", "good", "bad"} {
+		w := installed(t)
+		pack := zipOf(t, w.contentsOf("1.1.0", app))
+		say := func(on bool) {
+			l := w.list("1.1.0", pack)
+			l.Paused = on
+			w.offer(l, pack)
+		}
+		if app == "bad" {
+			say(false)
+			w.must("check", "launch") // two starts that did not come up
+			if w.current().Current != "1.0.0" {
+				t.Fatal("not back")
+			}
+		}
+		say(true)
+		w.must("check")
+		if !w.has(pausedIn) || !w.status().Paused {
+			t.Fatalf("%s: not paused", app)
+		}
+		say(false) // the ERP names no lowest good version: none is known to be bad
+		w.must("check")
+		if st := w.store.state(); w.has(pausedIn) || w.status().Paused || st.PausedBelow != "" {
+			t.Errorf("%s: still paused after the false alarm: %+v", app, st)
+		}
+		w.must("launch", "check")
+		if w.has(pausedIn) {
+			t.Errorf("%s: paused again", app)
+		}
+	}
 }

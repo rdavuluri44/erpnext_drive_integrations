@@ -73,6 +73,7 @@ Check at the end: `overview` shows the phones of step 1 and the version that is 
   looks again by itself." and reads the overview until it has it; then it says what holds.
 - **The page only asks.** The server checks each request, the phone decides, and approving the same version again keeps its pause and its last day for older versions.
 - **Pause is there whenever a version is out and not paused,** also while a new version waits or an approval ends. It always means the version that is out.
+- **Every newer version that was added is listed,** the highest first, each with its own code: a file with a very high number hides neither the real new version nor what the one that is out needs.
 - **What the phone gets is what the page showed.** Before the QR code is shown, the page compares the text that will be signed with the version, the code, the pause or the phone the person just read. If they differ,
   it takes the request back and says that it did not work. The server makes version and code out of the stored release file, never out of a field beside it. This does not replace the comparison with GitHub.
 - **A release file is untrusted:** at most 4,096 characters, one exact form, every name once, of this product and channel. Anything else changes nothing. It gives no right by itself.

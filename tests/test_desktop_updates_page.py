@@ -275,6 +275,17 @@ class TheScript(unittest.TestCase):
             self.assertTrue(self.last([], view({}, releases))['all'].startswith(first), first)
         self.assertTrue(self.last([], view(None, [V15]))['all'].startswith(READY))
 
+    def test_a_file_with_a_high_number_hides_nothing(self):
+        high = dict(V15, version='99999.0', code='0000-0000-0000-0000')
+        said = lambda v: READY.replace('1.5', v['version']).replace(V15['code'], v['code'])
+        seen = self.last([], view({}, [V14, V15, high]))
+        self.assertEqual((seen['texts'], seen['buttons']), ([said(high), READY, FILE], [APPROVE, APPROVE, 'Pause', CHOOSE]))
+        seen = self.last([('type', 'the real one', 1), ('press', APPROVE, 1)], view({}, [high, V15]))
+        self.assertEqual((seen['texts'][0], self.calls[-1]['args']['version']), (WAITING, '1.5'))
+        # nor that the version which is out needs a phone again
+        for more in ({'over': True}, {'phone_removed': True}):
+            self.assertIn(said(V14), self.last([], view(more, [V14, high]))['texts'])
+
     def test_an_approval_about_to_end(self):
         seen = self.last(GO, view({'ending': True, 'too_old_after': '2027-03-01'}))
         self.assertEqual(self.calls[-1]['args'], {'product': 'windows', 'version': '1.4', 'paused': 0, 'too_old_after': '2027-03-01', 'reason': 'a new version'})

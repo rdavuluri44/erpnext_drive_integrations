@@ -566,9 +566,31 @@ class WhoCounts(Site):
         pcs.phones_daily()
         self.assertEqual([a[2] for a, _k in self.alerts], [f'{who}: phone_replaced'])
         self.alerts.clear()
-        self.defaults.clear()
+        for row in self.tables[service.LISTS].values():
+            row.pop('people', None)     # a list from before the names were kept
         pcs.phones_daily()
         self.assertEqual([a[2] for a, _k in self.alerts], [f'{code}: phone_unknown'])
+
+    def test_whose_phone_it_is_stays_with_the_server(self):
+        self.assertEqual(self.defaults, {}, "Frappe gives its defaults to everybody who opens the Desk")
+        code = lambda user: rules.phone_code(rules.plain_key(changes.KEYS[user][1]))
+        newest = max((row for row in self.tables[service.LISTS].values() if row.kind == 'Phones'), key=lambda row: row.serial)
+        self.assertEqual(json.loads(newest.people), {code(ADMIN): ADMIN, code(ADMIN2): ADMIN2})
+        self.assertNotIn(ADMIN2.encode(), service.published('windows').split(b'\n')[2])
+        self.assertNotIn(ADMIN2, newest.list_text)
+        doctype = json.loads((Path(__file__).resolve().parents[1] / 'erpnext_drive_integrations/cloud_integrations/doctype/desktop_update_list/desktop_update_list.json').read_text('utf-8'))
+        field, = [f for f in doctype['fields'] if f['fieldname'] == 'people']
+        self.assertEqual((field['permlevel'], field['hidden']), (1, 1))
+        self.approve(self.request(updates.start_phones, 'windows', WHY, remove=code(ADMIN2)))
+        newest = max((row for row in self.tables[service.LISTS].values() if row.kind == 'Phones'), key=lambda row: row.serial)
+        self.assertEqual(json.loads(newest.people), {code(ADMIN): ADMIN})
+
+    def test_a_lost_phone_goes_while_nobody_can_say_whose_phones_there_are(self):
+        code = rules.phone_code(rules.plain_key(changes.KEYS[ADMIN2][1]))
+        started = self.request(updates.start_phones, 'windows', WHY, remove=code)
+        with mock.patch.object(service, '_phones_of_administrators', side_effect=fake.ValidationError('down')):
+            self.assertEqual(self.approve(started)[1]['code'], 'done')
+            self.assertEqual([row['name'] for row in self.request(updates.overview, 'windows')['phones']], [ownership.full_name(ADMIN)])
 
     def test_the_page_knows_when_every_phone_is_lost(self):
         seen = lambda: self.request(updates.overview, 'windows')

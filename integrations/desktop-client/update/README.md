@@ -27,8 +27,8 @@ library used here is `golang.org/x/sys` (BSD-3-Clause), at the node's version.
   paused by its first check. It goes by the version that runs: a PC goes on once a good version runs there, and is paused
   again if the old one comes back. Updates still install.
   Only a newer good list changes this. One that nobody approved, one that is older, past its date or not reachable changes nothing, neither
-  way, so a pause does not end after 60 days either. A list that ends `paused` without `paused_below`, and offers a newer
-  version, counts as if it named that version. A setup file decides nothing. What the list said, and its serial, are kept in
+  way, so a pause does not end after 60 days either. A list that ends `paused` without `paused_below` ends it for every
+  version: that is a false alarm. With a fix the ERP always names the lowest good version. A setup file decides nothing. What the list said, and its serial, are kept in
   both `state.json` and `paused.json`, so a PC that loses one of them stays paused and still refuses older lists.
   Limits: a PC first has to read the list, about 2 minutes after its start. **An update server, or whoever stands in front of
   it, can hold back a pause, but cannot make one.** The rule in the network is the control that does not depend on it.

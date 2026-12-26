@@ -42,9 +42,8 @@ KINDS = {rules.RELEASE: 'Update', rules.PHONES: 'Phones'}
 REASON = 'Approval of updates'
 FOLDER = 'desktop_updates_folder'     # site config: where `write_published` puts the lists; not set: off
 NAME = 'desktop_updates_product'      # site config: `product` in the Windows client's config.json; not set: made of its shown name
-PEOPLE = 'desktop_updates_people'     # Frappe's defaults: {phone code: person}, so that a phone keeps its name when the person has left
 ROW = ['name', 'product', 'kind', 'reason', 'state', 'serial', 'based_on', 'list_text', 'approval', 'approved_key', 'approved_by', 'approved_on',
-       'change_id']
+       'change_id', 'people']
 
 
 def _refuse(error):
@@ -173,8 +172,7 @@ def first_phones(product, name=None):
     except rules.RuleError as error:
         _refuse(error)
     _write(LISTS, product=product.key, kind=KINDS[rules.PHONES], state=APPROVED, serial=data['serial'], list_text=rules.written(data).decode(),
-           approved_by=user, approved_on=frappe.utils.now_datetime())
-    _remember({data['phones'][0]: user})
+           approved_by=user, approved_on=frappe.utils.now_datetime(), people=_named(None, data, {data['phones'][0]: user}))
     admin_phone.record(user, f'first phone for updates of {product.called}: {rules.phone_code(data["phones"][0])}', '')
     return {'trusted_phones': data, 'code': rules.phone_code(data['phones'][0])}
 
@@ -198,7 +196,8 @@ def restart_phones(product, reason):
     reason = computer_changes.typed_reason(reason)
     answer = computer_changes.keep(user, record, rules.PAGE, rules.PHONES, _short(rules.shown_phones(phones)),
                                    rules.shown_phones(data), REASON,
-                                   lambda change: _wait(product, rules.PHONES, data, before, reason, change))
+                                   lambda change: _wait(product, rules.PHONES, data, before, reason, change,
+                                                        _named(None, data, {data['phones'][0]: user})))
     return dict(answer, trusted_phones=data)
 
 
@@ -272,13 +271,14 @@ def start_phones(product, reason, add=None, remove=None):
     product = _product(product)
     before, phones = _phones(product)
     _require_trusted(user, phones)
-    keys = list(phones['phones'])
+    keys, new = list(phones['phones']), {}
     if remove:
         keys = [key for key in keys if rules.phone_code(key) != str(remove)]
     if add:
         if add not in _administrators():
             _refuse(rules.RuleError('Only an administrator\'s phone can count.', 'person_invalid'))
-        keys.append(_own_key(add))
+        new = {_own_key(add): add}
+        keys += new
     if set(keys) == set(phones['phones']):
         _refuse(rules.RuleError('This changes nothing.', 'nothing_to_change'))
     try:
@@ -288,7 +288,7 @@ def start_phones(product, reason, add=None, remove=None):
     reason = computer_changes.typed_reason(reason)
     return computer_changes.keep(user, record, rules.PAGE, rules.PHONES, _short(rules.shown_phones(phones)),
                                  rules.shown_phones(data), REASON,
-                                 lambda change: _wait(product, rules.PHONES, data, before, reason, change))
+                                 lambda change: _wait(product, rules.PHONES, data, before, reason, change, _named(before, data, new)))
 
 
 def _short(shown):
@@ -296,20 +296,21 @@ def _short(shown):
     return shown.rsplit('\n', 1)[0]
 
 
-def _people():
+def _people(row):
+    """{phone code: person} of a list of phones: whose phone each was when it came on. Only for the names people read, also after the
+    person has left; it gives no right. It lies in the list's own record, never in what the PCs or the public get."""
     try:
-        kept = json.loads(frappe.db.get_default(PEOPLE) or '{}')
+        kept = json.loads((row and row.people) or '{}')
     except ValueError:
         kept = {}
     return kept if isinstance(kept, dict) else {}
 
 
-def _remember(found):
-    """{phone key: person}: whose phone it was when it was put on a list. Only for the names that people read; it gives no right."""
-    kept = _people()
-    new = dict(kept, **{rules.phone_code(key): user for key, user in found.items()})
-    if new != kept:
-        frappe.db.set_default(PEOPLE, json.dumps(new, sort_keys=True))
+def _named(before, data, found):
+    """The names for a new list: those of the list before and {phone key: person} that are new, for the phones in it."""
+    kept = dict(_people(before), **{rules.phone_code(key): user for key, user in found.items()})
+    codes = [rules.phone_code(key) for key in data['phones']]
+    return json.dumps({code: kept[code] for code in codes if code in kept}, sort_keys=True)
 
 
 def _require_trusted(user, phones):
@@ -318,9 +319,9 @@ def _require_trusted(user, phones):
                                 'phone_not_trusted'))
 
 
-def _wait(product, key, data, before, reason, change):
+def _wait(product, key, data, before, reason, change, people=None):
     _write(LISTS, product=product.key, kind=KINDS[key], reason=reason, state=WAITING, serial=data['serial'], based_on=before.name if before else None,
-           list_text=rules.written(data).decode(), change_id=change)
+           list_text=rules.written(data).decode(), change_id=change, people=people)
 
 
 def overview(product):
@@ -329,7 +330,7 @@ def overview(product):
     user, _record = _computer()
     product = _product(product)
     phones, now = _newest(product, rules.PHONES), _out(product)
-    data, trusted, people = _data(now), (_data(phones) or {}).get('phones', []), _people()
+    data, trusted, people = _data(now), (_data(phones) or {}).get('phones', []), _people(phones)
     known = [rules.digest(row.list_text.encode()) for row in _chain(product, True)]
     try:
         present = _phones_of_administrators()
@@ -422,9 +423,6 @@ def approve(row, user, note):
     frappe.db.set_value(LISTS, waiting.name, dict(
         state=APPROVED, approval=json.dumps(rules.approval(signed, signature, body)), approved_key=by, approved_by=user,
         approved_on=frappe.utils.now_datetime(), change_id=None))
-    if row.setting_key == rules.PHONES:
-        present = _phones_of_administrators()
-        _remember({key: present[key] for key in data['phones'] if key in present})
     admin_phone.record(user, f'approved for {product.called}: ' + _short(shown).replace('\n', ', '), waiting.reason, note)
     return {'code': 'done', 'page': row.setting_page, 'key': row.setting_key, 'value': row.new_value}
 
@@ -526,17 +524,17 @@ def approvals_ending():
 def phones_without_administrator():
     """[(product, phone code, person or None, why)] of the phones that count and belong to nobody who can act now. why: `left` (no
     administrator any more), `paused`, `replaced` (an administrator with another phone, or none, now), `unknown` (whose it was)."""
-    lists = [(product.key, _data(_newest(product, rules.PHONES))) for product in products.ALL.values() if product.on]
-    if not any(data for _key, data in lists):
+    lists = [(product.key, _newest(product, rules.PHONES)) for product in products.ALL.values() if product.on]
+    if not any(row for _key, row in lists):
         return []
-    present, people, able = _phones_of_administrators(), _people(), _administrators()
+    present, able = _phones_of_administrators(), _administrators()
 
     def why(user):
         if not user:
             return 'unknown'
         return 'replaced' if user in able else 'paused' if administrators.paused(user) else 'left'
-    codes = [(key, rules.phone_code(phone)) for key, data in lists if data for phone in data['phones'] if phone not in present]
-    return [(key, code, people.get(code), why(people.get(code))) for key, code in codes]
+    gone = [(key, rules.phone_code(phone), _people(row)) for key, row in lists if row for phone in _data(row)['phones'] if phone not in present]
+    return [(key, code, people.get(code), why(people.get(code))) for key, code, people in gone]
 
 
 def purge():

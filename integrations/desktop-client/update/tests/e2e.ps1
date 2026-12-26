@@ -5,9 +5,9 @@ $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true') { throw 'only on a throw-away build machine' }
 $update = Split-Path $PSScriptRoot
 $work = New-Item -ItemType Directory "$env:RUNNER_TEMP\wc-e2e"
-# The app's branch brings the real one; until then the test says itself what is pinned.
+# The app's branch brings the real one; until then the test says itself what is pinned, in its own folder.
 $lock = "$update\..\app\electron.lock.json"
-if (-not (Test-Path $lock)) { '{"version":"45.8.2","chromium":"156.0.8078.159","chromium_min":"156.0.8078.159"}' | Set-Content $lock }
+if (-not (Test-Path $lock)) { $lock = "$work\electron.lock.json"; '{"version":"45.8.2","chromium":"156.0.8078.159","chromium_min":"156.0.8078.159"}' | Set-Content $lock }
 $product = 'wc-e2e-test'; $name = 'ERP Desktop'; $publisher = 'Example Publisher Ltd.'      # as a release: the shown name is not the folder's
 $root = "$env:LOCALAPPDATA\Programs\$product"
 $entry = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$product"

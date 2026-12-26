@@ -159,17 +159,18 @@
         fits: (lines) => lines.includes('Phone ' + you.phone), holds: () => seen.phones.some((phone) => phone.code === you.phone)},
       () => { put.lost = true; show(); })));
     }
+    // Every one: a file with a very high number must not hide the real new version, nor what the version that is out needs.
     const next = seen.releases.filter((each) => each.known && (!out || newer(each.version, out.version)))
-      .reduce((best, each) => (best && !newer(each.version, best.version) ? best : each), null);
+      .sort((a, b) => (newer(a.version, b.version) ? -1 : 1));
     const cards = [], forms = [];
     const text = (said) => el('p', {className: 'ac-value', textContent: said});
     if (!seen.config) cards.push(text(SAY.noPhones));
     if (out && out.paused) cards.push(text(SAY.paused(name)), row(button('End the pause', endPause)));
     // The new list of phones is in no setup file yet, so it is offered until a version is here that knows it.
-    if (seen.config && you.owner && !out && !next) cards.push(text(SAY.setUp), row(download()));
-    if (next) forms.push(ready(next.version, next.code, {version: next.version}));
+    if (seen.config && you.owner && !out && !next.length) cards.push(text(SAY.setUp), row(download()));
+    next.forEach((each) => forms.push(ready(each.version, each.code, {version: each.version})));
     // PCs take this list no more (its phone was removed, or its days are over), so it needs an approval like a new one.
-    else if (out && (out.phone_removed || out.over)) forms.push(ready(out.version, out.code, same()));
+    if (out && (out.phone_removed || out.over)) forms.push(ready(out.version, out.code, same()));
     if (out && out.ending && !out.phone_removed) {
       forms.push(ask([SAY.ending(out.version, day(out.expires))], release(same(), out.code)));
     }
@@ -179,7 +180,7 @@
       cards.push(row(button('Pause', pause)));
     }
     if (seen.config) {
-      cards.push(text(out || next ? SAY.file : SAY.none), choose(out || next ? '' : 'ac-main'));
+      cards.push(text(out || next.length ? SAY.file : SAY.none), choose(out || next.length ? '' : 'ac-main'));
       const people = [...others.map((each) => button(SAY.addName(each.name), () => add(each))),
         // the last phone cannot go
         ...(phones.length > 1 ? phones.map((each) => button(SAY.removeName(whose(each)), () => remove(each))) : [])];
