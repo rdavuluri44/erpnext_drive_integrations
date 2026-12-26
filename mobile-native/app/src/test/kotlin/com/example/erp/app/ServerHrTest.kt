@@ -429,6 +429,32 @@ class ServerHrTest {
 
     @Test @Config(qualifiers = "w1100dp-h800dp") fun asksForLeaveOnATablet() = asksForLeaveOnce(Palettes.LIGHT)
 
+    /** P370, the owner's C3 of 23 Dec 2026, point 1: a kept leave request that cannot be read is asked about on the form's page, as the kept site walk is, and never replaced by the next one. */
+    @Test
+    fun p370_c3_aKeptLeaveRequestThatCannotBeReadIsAskedAboutFirst() {
+        replies[LeaveSend.APPLY] = applied
+        stored = ""
+        show(settings = applyOn)
+        tap("Ask for leave")
+        shown(ServerHr.DRAFT_UNREADABLE)
+        absent("Send")
+        assertEquals("left as it is", "", stored)
+        tap("Remove the leave request from this phone")
+        shown("Remove the leave request from this phone? It may have arrived, so look at My requests first.")
+        checkLayout("unreadable leave request")
+        assertEquals("asked first", "", stored)
+        tap("No, keep it")
+        assertEquals("", stored)
+        tap("Remove the leave request from this phone")
+        tap("Yes, remove it")
+        // The form opens in its place.
+        tap("Casual Leave, 4.5 days left")
+        assertEquals(null, stored)
+        assertTrue(LeaveSend.APPLY !in calls)
+        tap("Send")
+        shown(ServerHr.SENT)
+    }
+
     /** A newer server without the leave calls: Frappe's "Failed to get method" is told as the off sentence, never raw. */
     @Test
     fun aServerWithoutTheCallSaysLeaveIsOff() {

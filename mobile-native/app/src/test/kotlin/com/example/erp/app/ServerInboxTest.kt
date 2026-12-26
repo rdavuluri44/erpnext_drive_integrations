@@ -1948,7 +1948,7 @@ class ServerInboxTest {
     /** b11: a tap on the phone's entry for this signal, as the app makes it: the rule's slot, its place, its one thing. */
     private fun tapSignal(data: Map<String, String>) {
         val show = Alerts.handle(data, AlertState()).second as AlertAction.Show
-        val (place, tool) = alertPlace(show.slot.lead)
+        val (place, tool) = alertPlace(show.slot.lead!!)
         goTo = place
         goTool = tool
         goItem = show.item?.let { InboxJump(it, about = show.about) }

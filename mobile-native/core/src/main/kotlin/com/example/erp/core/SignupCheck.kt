@@ -25,6 +25,8 @@ import java.time.LocalDateTime
  * | SC5  | the fields of each call                                   | exactly API.md's, with `version` and `request_id`               |
  * | SC6  | the fingerprint question                                  | names the person and the decision                               |
  * | SC7  | `done`                                                    | the decision's own sentence; the list is read again             |
+ * | SC7b | `approve` answered `enrolled` (P395; as the code, or as   | [ALREADY_SET_UP]: the person's phone has its key and no new     |
+ * |      | the state `Enrolled` beside `done`)                       | link was made. A server without it answers as SC7               |
  * | SC8  | `check_code_wrong` refused                                | "not the code on their phone", type it again (a new request ID) |
  * | SC9  | `check_code_wrong` answered (the last allowed miss)        | the request is refused: said, the list read again               |
  * | SC10 | `busy` (409), `in_progress`, no answer                    | Try again with the same request ID                              |
@@ -147,10 +149,11 @@ object SignupChecks {
     /** SC23: the server's word for a new phone accepted at once (signup_rules.AUTO). */
     const val AUTO = "auto"
 
-    /** The server's states (signup_rules: PENDING, CONFIRMED, APPROVED) and the re-key's kind. */
+    /** The server's states (signup_rules: PENDING, CONFIRMED, APPROVED, ENROLLED) and the re-key's kind. */
     const val PENDING_IDENTITY = "Pending identity"
     const val CONFIRMED = "Identity confirmed"
     const val APPROVED = "Approved"
+    const val ENROLLED = "Enrolled"
     const val REKEY = "Re-key"
     const val REPLACEMENT = "Replacement"
 
@@ -390,18 +393,21 @@ object SignupChecks {
     /** SC20: said above "Confirm re-key"; fits a call and a meeting alike. */
     const val SPEAK_FIRST = "Confirm only after you have talked to this person."
 
+    /** SC7b, P395 (agreed: owner, 25 December 2026). */
+    const val ALREADY_SET_UP = "This person's phone is set up already. Nothing more to do."
+
     /**
      * SC7 to SC12, SC21, SC22: what an answer means. [code] is the refusal's code, or the answered `code` of a saved call;
-     * [role]: a confirmed re-key's `confirmer_role`.
+     * [role]: a confirmed re-key's `confirmer_role`; [state]: the request's state in a saved call's answer (SC7b).
      */
-    fun said(decision: SignupDecision, outcome: Outcome, code: String?, fallback: String, role: String? = null): SignupSaid {
+    fun said(decision: SignupDecision, outcome: Outcome, code: String?, fallback: String, role: String? = null, state: String? = null): SignupSaid {
         if (outcome == Outcome.SAVED || outcome == Outcome.STORED_DIFFERENTLY) return when (code) {
             "check_code_wrong" -> SignupSaid("That was the last wrong code allowed, so the request is refused. The person asks again from their phone.", done = true, reread = true)
             // Stored differently: the Saver's own warning ("...Please check it."), never a plain "done" sentence.
             else -> SignupSaid(
                 if (outcome == Outcome.STORED_DIFFERENTLY) fallback else when (decision) {
                     SignupDecision.CONFIRM -> "Identity confirmed. An admin approves next."
-                    SignupDecision.APPROVE -> "Approved. The person's phone makes its key the next time the app is open."
+                    SignupDecision.APPROVE -> if (code == "enrolled" || state == ENROLLED) ALREADY_SET_UP else "Approved. The person's phone makes its key the next time the app is open."
                     // A role the app does not know: no "as ..." part (never "as checker").
                     SignupDecision.CONFIRM_REKEY -> "You confirmed the new phone" +
                         (role?.takeIf { it in KNOWN_ROLES }?.let { " as ${roleWords(it).removePrefix("the ")}" } ?: "") + "."

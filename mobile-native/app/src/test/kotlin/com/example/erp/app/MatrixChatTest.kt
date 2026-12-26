@@ -35,8 +35,10 @@ import org.matrix.rustcomponents.sdk.RoomPowerLevelsValues
 import org.matrix.rustcomponents.sdk.PusherIdentifiers
 import org.matrix.rustcomponents.sdk.PusherKind
 import org.matrix.rustcomponents.sdk.RoomMessageEventContentWithoutRelation
+import org.matrix.rustcomponents.sdk.RoomSendQueueUpdate
 import org.matrix.rustcomponents.sdk.RoomType
 import org.matrix.rustcomponents.sdk.SendHandle
+import org.matrix.rustcomponents.sdk.SendQueueRoomUpdateListener
 import org.matrix.rustcomponents.sdk.SendTarget
 import org.matrix.rustcomponents.sdk.Session
 import org.matrix.rustcomponents.sdk.SpaceRoom
@@ -98,10 +100,14 @@ class MatrixChatTest {
         @Volatile var refuse = false
         @Volatile var hold: CompletableDeferred<Unit>? = null
         val sending = CompletableDeferred<Unit>()
+
+        /** The moment a message reaches the library, before it has it. */
+        @Volatile var reached: () -> Unit = {}
         val retried = java.util.concurrent.CopyOnWriteArrayList<String>()
         val aborted = java.util.concurrent.CopyOnWriteArrayList<String>()
 
         override suspend fun send(msg: RoomMessageEventContentWithoutRelation): SendHandle {
+            reached()
             sending.complete(Unit)
             hold?.await()
             if (refuse) throw ClientException.Generic("refused", null)
@@ -169,6 +175,11 @@ class MatrixChatTest {
         val pushers = java.util.concurrent.CopyOnWriteArrayList<String>()
         @Volatile var pusherGate: suspend () -> Unit = {}
 
+        /** P370: what the library's send queue holds when it is asked, then its listener; [queueFails]: it cannot be read. */
+        val queue = java.util.concurrent.CopyOnWriteArrayList<String>()
+        @Volatile var queueFails = false
+        @Volatile var queueTold: SendQueueRoomUpdateListener? = null
+
         /** The library's listeners for the spaces and for each space's rooms. */
         val told = java.util.concurrent.CopyOnWriteArrayList<() -> Unit>()
 
@@ -182,6 +193,13 @@ class MatrixChatTest {
         override fun setDelegate(delegate: ClientDelegate?): TaskHandle = Handle()
 
         override suspend fun restoreSession(session: Session) = Unit
+
+        override suspend fun subscribeToSendQueueUpdates(listener: SendQueueRoomUpdateListener): TaskHandle {
+            if (server.queueFails) throw ClientException.Generic("no store", null)
+            for (id in server.queue) listener.onUpdate("a-eng", RoomSendQueueUpdate.NewLocalEvent(id))
+            server.queueTold = listener
+            return Handle()
+        }
 
         override suspend fun setPusher(identifiers: PusherIdentifiers, kind: PusherKind, appDisplayName: String, deviceDisplayName: String, profileTag: String?, lang: String, append: Boolean) {
             val http = (kind as PusherKind.Http).data
@@ -260,7 +278,10 @@ class MatrixChatTest {
         }
     }
 
-    private fun open(after: kotlinx.coroutines.Job? = null) = ChatOpen(File("unused"), "key", session, emptyList(), renewed = { true }, ended = {}, after = after)
+    /** The store's folder; not there unless a test makes it. */
+    private var dir = File("unused")
+
+    private fun open(after: kotlinx.coroutines.Job? = null) = ChatOpen(dir, "key", session, emptyList(), renewed = { true }, ended = {}, after = after)
 
     /** Chat on the stand-in [server]; [front]: the Chat screen in front, so a failed read is tried again (after 10 ms). */
     /** The message content the app hands the library, as a stand-in (the real one is made natively); [text] kept to check. */
@@ -296,6 +317,134 @@ class MatrixChatTest {
         runBlocking { chat.close().join() }
         assertFalse("chat closed: the next start tells it", chat.pusher("address-3"))
         assertEquals(4, server.pushers.size)
+    }
+
+    /** P370, the owner's C3 of 23 Dec 2026, point 4: the library's own queue is counted: what an earlier run left, what comes and what goes; the same message in a room counts once. */
+    @Test
+    fun p370_c3_theUnsentMessagesInTheLibrarysQueueAreCounted() {
+        val server = Server()
+        server.queue += listOf("txn-1", "txn-2")
+        val chat = chat(server)
+        waitFor("the rooms") { rooms(chat).size == 2 && server.rooms["a-eng"]?.timelines?.isNotEmpty() == true }
+        assertEquals("left by an earlier run", 2, chat.queued)
+        val told = server.queueTold!!
+        told.onUpdate("b-eng", RoomSendQueueUpdate.NewLocalEvent("txn-3"))
+        assertEquals(3, chat.queued)
+        told.onUpdate("a-eng", RoomSendQueueUpdate.SentEvent("txn-1", "event-1"))
+        told.onUpdate("b-eng", RoomSendQueueUpdate.CancelledLocalEvent("txn-3"))
+        assertEquals(1, chat.queued)
+        fun shown(id: String, waiting: Boolean) = Message(id, "A", true, "text", java.time.LocalDateTime.now(), waiting, null, id)
+        chat.shownForTest("a-eng", shown("txn-2", waiting = true))
+        assertEquals("the same one", 1, chat.queued)
+        chat.shownForTest("a-eng", shown("txn-4", waiting = true))
+        chat.shownForTest("a-eng", shown("txn-5", waiting = false))
+        assertEquals("only what is not sent", 2, chat.queued)
+        runBlocking { withTimeout(5_000) { chat.close().join() } }
+        assertEquals("the queue's handle is closed too", emptyList<String>(), unclosed())
+        // The library cannot say: not known, never 0; chat itself goes on.
+        val deaf = Server().also { it.queueFails = true }
+        val second = chat(deaf)
+        waitFor("the rooms") { rooms(second).size == 2 }
+        assertNull(second.queued)
+        runBlocking { withTimeout(5_000) { second.close().join() } }
+    }
+
+    /**
+     * P370, point 4: the number kept on the phone for the sign-out question: put right when chat opens, written before the
+     * library has a message (an app stopped there says one too many, never one too few), also from two rooms at once, lowered
+     * when one was sent or not taken, and never written again once chat is closed.
+     */
+    @Test
+    fun p370_c3_theNumberKeptOnThePhoneIsNeverTooLow() {
+        dir = java.nio.file.Files.createTempDirectory("chat").toFile()
+        val file = File(dir, "unsent")
+        fun says(what: String, n: String) = waitFor("$what: $n, it says ${file.takeIf { it.exists() }?.readText()}") { file.exists() && file.readText() == n }
+        try {
+            file.writeText("7") // left too high by an app stopped in between
+            val server = Server()
+            server.queue += "txn-1"
+            val chat = chat(server)
+            waitFor("rooms") { rooms(chat).size == 2 && server.rooms.size == 2 && server.rooms.values.all { it.timelines.isNotEmpty() } }
+            says("counted anew", "1")
+            val a = timeline(server, "a-eng")
+            a.hold = CompletableDeferred()
+            var before = ""
+            a.reached = { before = file.readText() } // read there: later the reading of the rooms writes the number too
+            actions(chat).send("a-eng", null, "One", "c1")
+            runBlocking { withTimeout(5_000) { a.sending.await() } }
+            assertEquals("before the library has it", "2", before)
+            a.reached = {}
+            // From two rooms at once: only now, so the first is surely the one on its way (it had been left to chance).
+            actions(chat).send("b-eng", null, "Two", "c2")
+            a.hold!!.complete(Unit)
+            says("both on their way", "3")
+            waitFor("both queued") { ChatStore.unsent.isEmpty() }
+            val told = server.queueTold!!
+            told.onUpdate("a-eng", RoomSendQueueUpdate.NewLocalEvent("txn-2"))
+            told.onUpdate("b-eng", RoomSendQueueUpdate.NewLocalEvent("txn-3"))
+            told.onUpdate("a-eng", RoomSendQueueUpdate.SentEvent("txn-1", "event-1"))
+            says("one sent, each counted once", "2")
+            a.refuse = true
+            actions(chat).send("a-eng", null, "Three", "c3")
+            waitFor("not taken") { ChatStore.unsent["c3"]?.failed == true }
+            told.onUpdate("a-eng", RoomSendQueueUpdate.CancelledLocalEvent("txn-2"))
+            says("one removed, one not taken", "1")
+            runBlocking { withTimeout(5_000) { chat.close().join() } }
+            assertEquals("1", file.readText())
+            told.onUpdate("b-eng", RoomSendQueueUpdate.SentEvent("txn-3", "event-3"))
+            Thread.sleep(100)
+            assertEquals("closed: nothing is written any more", "1", file.readText())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    /**
+     * P370, point 4: chat closes (the app locks) while a message is handed over: the library may have stored it without a
+     * word, so it stays counted, also closed so again; the next opening counts what the library really has.
+     */
+    @Test
+    fun p370_c3_aMessageHandedOverWhileChatClosesStaysCounted() {
+        dir = java.nio.file.Files.createTempDirectory("chat").toFile()
+        val file = File(dir, "unsent")
+        try {
+            for (round in 1..2) {
+                val server = Server()
+                server.queue += "txn-1"
+                val chat = chat(server)
+                waitFor("rooms") { rooms(chat).size == 2 && server.rooms.size == 2 && server.rooms.values.all { it.timelines.isNotEmpty() } }
+                waitFor("round $round: counted anew") { file.exists() && file.readText() == "1" }
+                val a = timeline(server, "a-eng")
+                a.hold = CompletableDeferred()
+                actions(chat).send("a-eng", null, "One", "c$round")
+                runBlocking { withTimeout(5_000) { a.sending.await() } }
+                runBlocking { withTimeout(5_000) { chat.close().join() } }
+                assertEquals("round $round: never too low", "2", file.readText())
+                ChatStore.locked() // the typed text goes with the lock, so nothing else names it
+                assertTrue(ChatStore.unsent.isEmpty())
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    /** The library cannot tell its queue: an earlier run's number stands until something is sent; then the number is not known. */
+    @Test
+    fun p370_c3_anUncountedQueueIsNeverKeptAsANumber() {
+        dir = java.nio.file.Files.createTempDirectory("chat").toFile()
+        try {
+            File(dir, "unsent").writeText("0")
+            val server = Server().also { it.queueFails = true }
+            val chat = chat(server)
+            waitFor("rooms") { rooms(chat).size == 2 && server.rooms["a-eng"]?.timelines?.isNotEmpty() == true }
+            assertEquals("0", File(dir, "unsent").readText())
+            actions(chat).send("a-eng", null, "One", "c1")
+            waitFor("queued") { timeline(server, "a-eng").sent.size == 1 }
+            assertNull(File(dir, "unsent").readText().toIntOrNull())
+            runBlocking { withTimeout(5_000) { chat.close().join() } }
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 
     /** C21: no signal, or a call that never ends, holds up neither the rooms nor the closing. */
@@ -628,6 +777,7 @@ class MatrixChatTest {
                 val real = FakeClient(server)
                 override fun setDelegate(delegate: ClientDelegate?): TaskHandle = Handle()
                 override suspend fun restoreSession(session: Session) = Unit
+                override suspend fun subscribeToSendQueueUpdates(listener: SendQueueRoomUpdateListener): TaskHandle = Handle()
                 override fun syncService(): SyncServiceBuilder = real.syncService()
                 override suspend fun spaceService(): SpaceService = if (refuse) throw ClientException.Generic("x", "InvalidCertificate(UnknownIssuer)") else real.spaceService()
                 override fun getRoom(roomId: String): LibraryRoom = real.getRoom(roomId)
@@ -701,6 +851,7 @@ class MatrixChatTest {
             object : Client(NoHandle) {
                 override fun setDelegate(delegate: ClientDelegate?): TaskHandle = Handle()
                 override suspend fun restoreSession(session: Session) = Unit
+                override suspend fun subscribeToSendQueueUpdates(listener: SendQueueRoomUpdateListener): TaskHandle = Handle()
                 override fun syncService(): SyncServiceBuilder = FakeClient(server).syncService()
                 override suspend fun spaceService(): SpaceService = throw refused("UnknownIssuer")
                 override fun close() = Unit

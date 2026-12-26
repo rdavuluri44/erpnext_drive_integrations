@@ -11,7 +11,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Icon
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.window.DialogProperties
@@ -20,6 +19,8 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
@@ -205,8 +206,8 @@ const val COMPUTER_TITLE = "Computer sign-in"
 fun unbrokenDate(day: java.time.LocalDate): String = Format.date(day).replace(' ', '\u00A0').replace('-', '\u2011')
 
 /**
- * Cockpit's first row, as the owner's picture has it: at the left a small muted line (the site and the date, on one
- * line: the site is cut with an ellipsis, the date never breaks) over the bold title "Cockpit" (24 sp); at the right,
+ * Cockpit's first row, as the owner's picture has it: at the left a small muted line (the site and the date, both
+ * always whole: [SiteAndDate]; where they do not fit there, at the page's full width, see below) over the bold title "Cockpit" (24 sp); at the right,
  * centred on the two lines, the round buttons, 8 dp apart: signing in on a computer (a 48 dp card-coloured circle with
  * a line, the code glyph; it opens the computer sign-in screen ([onComputer]) where the route is offered, and
  * elsewhere shows only the notice [ComputerNotice] with why not ([note]: a tablet, no Bluetooth advertising, or
@@ -223,50 +224,65 @@ private fun CockpitHeader(
 ) {
     var computer by remember { mutableStateOf(false) }
     if (computer) ComputerNotice(note) { computer = false }
-    // From a large font size on, the date does not fit whole beside the buttons: the line takes the page's width, over the row.
-    val lineOver = LocalDensity.current.fontScale > 1.3f
-    if (lineOver) SiteAndDate(who, unbrokenDate(now.toLocalDate()))
-    Row(Modifier.fillMaxWidth().padding(top = if (lineOver) 0.dp else 8.dp).heightIn(min = 64.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f).padding(end = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            if (!lineOver) SiteAndDate(who, unbrokenDate(now.toLocalDate()))
-            val title = MaterialTheme.typography.headlineMedium
-            Text(
-                "Cockpit", Modifier.semantics { heading() }, style = title, color = Look.Ink, maxLines = 1, softWrap = false,
-                autoSize = TextAutoSize.StepBased(minFontSize = 15.sp, maxFontSize = title.fontSize, stepSize = 1.sp),
-            )
-        }
-        val round = Modifier.size(Look.Tap)
-        val edge = BorderStroke(Look.LineWidth, Look.Line)
-        Surface({ if (onComputer != null) onComputer() else computer = true }, round.semantics { contentDescription = COMPUTER_TITLE }, shape = CircleShape, color = Look.Surface, contentColor = Look.Ink, border = edge, shadowElevation = Look.Shadow) {
-            Box(contentAlignment = Alignment.Center) { Icon(painterResource(R.drawable.ic_qr), contentDescription = null, modifier = Modifier.size(22.dp)) }
-        }
-        val letters = Today.initials(person)
-        val account = round.semantics { contentDescription = if (letters != null && person != null) "Your account, ${person.trim()}" else "Your account" }
-        val face = @Composable {
-            Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
-                if (letters == null) Icon(painterResource(R.drawable.ic_person), contentDescription = null)
-                else Text(letters, Modifier.clearAndSetSemantics { }, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, fontSize = with(LocalDensity.current) { 17.dp.toSp() }, maxLines = 1, softWrap = false)
+    val date = unbrokenDate(now.toLocalDate())
+    val style = MaterialTheme.typography.labelMedium
+    val measurer = rememberTextMeasurer()
+    BoxWithConstraints {
+        // The line stands over the title only where the site and the date fit whole beside the buttons (two of 48 dp, two
+        // gaps of 8 and 4 of padding), up to 1.3 times the font size. Else it takes the page's width: over the row, or,
+        // with more than two lines of sites, under it, so the buttons stay at the top however many sites there are.
+        val room = constraints.maxWidth - with(LocalDensity.current) { (Look.Tap * 2 + 20.dp).roundToPx() }
+        val beside = LocalDensity.current.fontScale <= 1.3f &&
+            (who == null || listOf(who, SITE_DOT, date).sumOf { measurer.measure(it, style, softWrap = false).size.width } <= room)
+        val over = !beside && (who == null || measurer.measure(who, style, constraints = Constraints(maxWidth = constraints.maxWidth)).lineCount <= 2)
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (over) SiteAndDate(who, date)
+            Row(Modifier.fillMaxWidth().padding(top = if (over) 0.dp else 8.dp).heightIn(min = 64.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f).padding(end = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    if (beside) SiteAndDate(who, date)
+                    val title = MaterialTheme.typography.headlineMedium
+                    Text(
+                        "Cockpit", Modifier.semantics { heading() }, style = title, color = Look.Ink, maxLines = 1, softWrap = false,
+                        autoSize = TextAutoSize.StepBased(minFontSize = 15.sp, maxFontSize = title.fontSize, stepSize = 1.sp),
+                    )
+                }
+                val round = Modifier.size(Look.Tap)
+                val edge = BorderStroke(Look.LineWidth, Look.Line)
+                Surface({ if (onComputer != null) onComputer() else computer = true }, round.semantics { contentDescription = COMPUTER_TITLE }, shape = CircleShape, color = Look.Surface, contentColor = Look.Ink, border = edge, shadowElevation = Look.Shadow) {
+                    Box(contentAlignment = Alignment.Center) { Icon(painterResource(R.drawable.ic_qr), contentDescription = null, modifier = Modifier.size(22.dp)) }
+                }
+                val letters = Today.initials(person)
+                val account = round.semantics { contentDescription = if (letters != null && person != null) "Your account, ${person.trim()}" else "Your account" }
+                val face = @Composable {
+                    Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+                        if (letters == null) Icon(painterResource(R.drawable.ic_person), contentDescription = null)
+                        else Text(letters, Modifier.clearAndSetSemantics { }, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, fontSize = with(LocalDensity.current) { 17.dp.toSp() }, maxLines = 1, softWrap = false)
+                    }
+                }
+                // The 48 dp slot is the tap target; the circle inside it is 44.
+                val circle = @Composable { Surface(shape = CircleShape, color = Look.VaultTop, contentColor = Look.OnVault, border = edge, content = face) }
+                if (onAccount != null) Box(account.clip(CircleShape).clickable(onClick = onAccount, role = androidx.compose.ui.semantics.Role.Button), contentAlignment = Alignment.Center) { circle() }
+                else Box(account, contentAlignment = Alignment.Center) { circle() }
             }
+            if (!beside && !over) SiteAndDate(who, date)
         }
-        // The 48 dp slot is the tap target; the circle inside it is 44.
-        val circle = @Composable { Surface(shape = CircleShape, color = Look.VaultTop, contentColor = Look.OnVault, border = edge, content = face) }
-        if (onAccount != null) Box(account.clip(CircleShape).clickable(onClick = onAccount, role = androidx.compose.ui.semantics.Role.Button), contentAlignment = Alignment.Center) { circle() }
-        else Box(account, contentAlignment = Alignment.Center) { circle() }
     }
 }
 
+/** Between the site and the date. */
+private const val SITE_DOT = " · "
+
 /**
- * Cockpit's first line: the site, " · " and the date on one line, read out as one. The date is never broken or cut: the
- * site gives way with an ellipsis; when the site would be left with less than 64 dp (a large font size on a narrow
- * phone), the date goes on its own line under the site instead.
+ * Cockpit's first line: the site, " · " and the date on one line, read out as one. Neither is ever cut: where the two do
+ * not fit side by side, the site takes the lines it needs and the date goes on its own line under it.
  */
 @Composable
 private fun SiteAndDate(who: String?, date: String) {
     val small = MaterialTheme.typography.labelMedium
     Layout(
         content = {
-            Text(who.orEmpty(), style = small, color = Look.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(" · ", style = small, color = Look.Muted, maxLines = 1, softWrap = false)
+            Text(who.orEmpty(), style = small, color = Look.Muted)
+            Text(SITE_DOT, style = small, color = Look.Muted, maxLines = 1, softWrap = false)
             Text(date, style = small, color = Look.Muted, maxLines = 1, softWrap = false)
         },
         modifier = Modifier.semantics(mergeDescendants = true) { },
@@ -274,9 +290,8 @@ private fun SiteAndDate(who: String?, date: String) {
         val loose = constraints.copy(minWidth = 0, minHeight = 0)
         val day = measurables[2].measure(loose)
         val dot = measurables[1].measure(loose)
-        val room = constraints.maxWidth - day.width - dot.width
-        val inRow = room >= 64.dp.roundToPx()
-        val site = measurables[0].measure(loose.copy(maxWidth = if (inRow) room else constraints.maxWidth))
+        val inRow = measurables[0].maxIntrinsicWidth(constraints.maxHeight) <= constraints.maxWidth - day.width - dot.width
+        val site = measurables[0].measure(loose)
         when {
             who == null -> layout(day.width, day.height) { day.place(0, 0) }
             inRow -> layout(site.width + dot.width + day.width, maxOf(site.height, day.height)) {

@@ -8,7 +8,9 @@ required_apps = ["erpnext", "hrms"]
 before_install = "erpnext_drive_integrations.custom_hr.setup.roles"
 after_install = "erpnext_drive_integrations.custom_hr.setup.install"
 after_migrate = "erpnext_drive_integrations.custom_hr.setup.install"
-after_request = ["erpnext_drive_integrations.custom_hr.web.after_request"]
+after_request = ["erpnext_drive_integrations.custom_hr.web.after_request",
+                 # P396: the person's access number, for the app's call that asked for it
+                 "erpnext_drive_integrations.custom_hr.access_number.after_request"]
 app_include_js = ["/assets/erpnext_drive_integrations/custom_hr/launcher.js?v=013",
                   # P183: the Desk's "Sent to your phone" panel
                   "/assets/erpnext_drive_integrations/custom_hr/phone-request-20261205.js?v=1"]

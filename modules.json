@@ -585,9 +585,9 @@
       "title": "Mobile push",
       "summary": "Alerts to the mobile app while it is closed: the Mobile Device list, register / unregister calls, and data-only messages to Google FCM when something waits for a person or was returned to them.",
       "readme": "erpnext_drive_integrations/mobile_push/README.md",
-      "paths": ["erpnext_drive_integrations/mobile_push/**", "tests/test_mobile_push.py", "tests/test_mobile_push_behaviour.py"],
+      "paths": ["erpnext_drive_integrations/mobile_push/**", "tests/test_mobile_push.py", "tests/test_mobile_push_behaviour.py", "tests/test_access_changed.py"],
       "depends_on": ["erp-addon-shell", "portal-sso"],
-      "tests": ["tests/test_mobile_push.py", "tests/test_mobile_push_behaviour.py", "tests/portal/test_mobile.py"],
+      "tests": ["tests/test_mobile_push.py", "tests/test_mobile_push_behaviour.py", "tests/test_access_changed.py", "tests/portal/test_mobile.py"],
       "upstream": [
         {"name": "Frappe Framework", "license": "MIT", "url": "https://github.com/frappe/frappe"},
         {"name": "Firebase Cloud Messaging HTTP v1 (Google service, no code included)", "license": "Google APIs Terms of Service", "url": "https://firebase.google.com/docs/cloud-messaging"}

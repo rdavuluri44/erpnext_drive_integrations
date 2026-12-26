@@ -2,8 +2,12 @@ package com.example.erp.app
 
 import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import com.example.erp.core.Approvals
 import com.example.erp.core.ApprovedDays
@@ -359,14 +363,19 @@ class OutboxStoreTest {
         val online = checkIn().copy(online = true, limitMs = Outbox.onlineLimitMs(10), header = null, mark = com.example.erp.core.ClockMark(T0, 50_000L, 3))
         assertTrue(store().keep(online))
         store().slowDown = com.example.erp.core.SlowDown { 0L }.also { it.note(Attendance.CHECK_IN, 429, "1800", T0) }
+        val next = mutableListOf<Long>()
+        store().sendIn = { next += it }
         try {
             val server = Server(Attendance.CHECK_IN to Reply.Answer(429))
             flush(store(), server)
             assertEquals("sent whatever the hold said", 1, server.count(Attendance.CHECK_IN))
             assertEquals(ID, store().waiting.single().id)
             assertTrue(store().told.isEmpty())
+            // An item already in its last minute plans no last-call run of its own: else a run every second against a busy server.
+            assertTrue("no run within the last minute: $next", next.none { it < 60_000L })
         } finally {
             store().slowDown = APP_HOLDS
+            store().sendIn = {}
         }
     }
 
@@ -487,6 +496,178 @@ class OutboxStoreTest {
         assertTrue(store().waiting.isEmpty())
     }
 
+    /** OB4: a server failure at the question is asked again in the same run, as `in_progress` is. */
+    @Test
+    fun ob4_aServerFailureAtTheQuestionIsAskedAgainSoon() {
+        store().keep(checkIn(tried = true))
+        val server = Server(
+            Requests.STATUS to Reply.Answer(503),
+            Requests.STATUS to Reply.Answer(200, fields = mapOf("received" to "true", "state" to "done")),
+        )
+        flush(store(), server)
+        assertEquals("asked again, nothing sent again", listOf(Requests.STATUS, Requests.STATUS), server.calls.map { it.first })
+        assertTrue(store().waiting.isEmpty())
+        assertTrue(store().told.single().ok)
+    }
+
+    /** OB4: a server that stays busy is asked three times a run, about 5 s apart, never at once and never without an end. */
+    @Test
+    fun ob4_aServerThatStaysBusyIsAskedAtMostThreeTimesARunWithAWaitBetween() {
+        store().keep(checkIn(tried = true))
+        val server = Server(Requests.STATUS to Reply.Answer(503))
+        val pauses = mutableListOf<Long>()
+        store().flush(server, server, Tracer(), now = { wall }, pause = { pauses += it }, spread = com.example.erp.core.Spread { 0.0 })
+        assertEquals(List(3) { Requests.STATUS }, server.calls.map { it.first })
+        assertEquals(listOf(3_500L, 3_500L), pauses)
+        assertEquals("kept", ID, store().waiting.single().id)
+    }
+
+    /** While the app is open the outbox times its own next question to a busy server: never at once, 5 minutes apart at most, or when the wait it named is over. */
+    private fun nextQuestionAfter(status: Int) {
+        store().keep(checkIn(tried = true).copy(mark = com.example.erp.core.ClockMark(T0, 50_000, 3)))
+        val asked = mutableListOf<Long>()
+        store().sendIn = { asked += it }
+        val hold = com.example.erp.core.SlowDown { 0L }
+        store().slowDown = hold
+        try {
+            for ((waited, next) in listOf(0L to 5_000L, 60_000L to 60_000L, 3_600_000L to 300_000L)) {
+                store().phoneClock = { com.example.erp.core.ClockMark(T0 + waited, 50_000 + waited, 3) }
+                asked.clear()
+                val server = Server(Requests.STATUS to Reply.Answer(status))
+                store().flush(server, server, Tracer(), now = { wall }, pause = {}, spread = com.example.erp.core.Spread.NONE)
+                assertEquals("$status after $waited ms", listOf(next), asked)
+            }
+            hold.note(Requests.STATUS, status, "600", T0)
+            asked.clear()
+            flush(store(), Server(Requests.STATUS to Reply.Answer(status)))
+            assertEquals("the wait the server named", listOf(600_000L), asked)
+            assertEquals("kept", ID, store().waiting.single().id)
+        } finally {
+            store().slowDown = APP_HOLDS
+            store().sendIn = {}
+        }
+    }
+
+    @Test
+    fun ob11_a429AtTheQuestionPlansALaterRunByItself() = nextQuestionAfter(429)
+
+    @Test
+    fun ob4_a503AtTheQuestionPlansALaterRunByItself() = nextQuestionAfter(503)
+
+    /** The wait to the next question runs on the time since boot: a clock set back never makes it short, and a wait not known is the longest. */
+    @Test
+    fun ob4_aClockSetBackNeverShortensTheWaitToTheNextQuestion() {
+        val asked = mutableListOf<Long>()
+        store().sendIn = { asked += it }
+        try {
+            // Kept a minute ago on this boot; then before a restart; then without its clocks. The wall clock went back an hour.
+            wall = T0 - 3_600_000L
+            store().phoneClock = { com.example.erp.core.ClockMark(wall, 110_000, 3) }
+            for ((mark, next) in listOf(com.example.erp.core.ClockMark(T0, 50_000, 3) to 60_000L, com.example.erp.core.ClockMark(T0, 50_000, 2) to 300_000L, null to 300_000L)) {
+                store().keep(checkIn(tried = true).copy(mark = mark))
+                asked.clear()
+                val server = Server(Requests.STATUS to Reply.Answer(503))
+                store().flush(server, server, Tracer(), now = { wall }, pause = {}, spread = com.example.erp.core.Spread.NONE)
+                assertEquals("$mark", listOf(next), asked)
+                store().forget()
+            }
+        } finally {
+            store().sendIn = {}
+        }
+    }
+
+    /**
+     * S6, OB12: past its minutes an own check-in's question goes whatever the hold said, but once a run when the busy server
+     * ([ID]: 503, "600") names a wait; [others] are answered `in_progress`, which asks for a further round. The IDs asked about.
+     */
+    private fun askedWithANamedWait(vararg others: Pending): List<String?> {
+        store().keep(checkIn(tried = true).copy(limitMs = Outbox.onlineLimitMs(5), online = true))
+        for (other in others) store().keep(other)
+        store().phoneClock = { com.example.erp.core.ClockMark(T0, 50_000 + 6 * 60_000, 3) }
+        val slow = com.example.erp.core.SlowDown { 0L }
+        val next = mutableListOf<Long>()
+        store().slowDown = slow
+        store().sendIn = { next += it }
+        try {
+            val asked = mutableListOf<String?>()
+            val server = Transport { method, args, _ ->
+                asked += args["request_id"]
+                if (args["request_id"] == ID) Reply.Answer(503).also { slow.note(method, 503, "600", T0) } else busy
+            }
+            store().flush(server, server, Tracer(), now = { wall }, pause = {})
+            assertEquals("the next run comes when the wait is over", listOf(600_000L), next)
+            assertEquals("all kept", others.size + 1, store().waiting.size)
+            return asked
+        } finally {
+            store().slowDown = APP_HOLDS
+            store().sendIn = {}
+        }
+    }
+
+    @Test
+    fun ob12_aNamedWaitIsNotAskedThroughInTheSameRun() = assertEquals(listOf<String?>(ID), askedWithANamedWait())
+
+    @Test
+    fun ob12_aNamedWaitEndsTheRunAlsoWhenAnotherItemWaits() {
+        val other = checkIn(id = "req-0000000000000002", at = T0 - 1, tried = true).copy(doc = "own|SITE-B|2026-12-06", key = "in|SITE-B|2026-12-06")
+        assertEquals(listOf<String?>(other.id, ID), askedWithANamedWait(other))
+    }
+
+    /**
+     * OB12: a busy server names a wait of 10 minutes for the question, so past an own online check-in's 10 minutes. The next run
+     * comes at the check-in's last call all the same, a minute before its minutes end, and sends it. [first]: a save made before
+     * it whose question gets that answer; null: the check-in's own question does.
+     */
+    private fun lastCallComesBefore(status: Int, first: Pending?) {
+        var since = 0L
+        store().phoneClock = { com.example.erp.core.ClockMark(T0 + since, 50_000L + since, 3) }
+        val slow = com.example.erp.core.SlowDown { since }
+        val next = mutableListOf<Long>()
+        store().slowDown = slow
+        store().sendIn = { next += it }
+        try {
+            first?.let { store().keep(it) }
+            store().keep(checkIn(tried = first == null).copy(online = true, limitMs = Outbox.onlineLimitMs(10), header = null))
+            var asked = 0
+            val busyNow = Transport { method, _, _ -> if (slow.held(method)) Reply.Answer(429) else Reply.Answer(status).also { asked++; slow.note(method, status, "600", T0) } }
+            store().flush(busyNow, busyNow, Tracer(), now = { wall }, pause = {})
+            assertEquals("each call once", if (first == null) 1 else 2, asked)
+            assertEquals("at the last call, not when the wait is over", listOf(9 * 60_000L), next)
+            since = 9 * 60_000L
+            val sent = mutableListOf<String>()
+            val back = Transport { method, _, _ ->
+                if (slow.held(method)) Reply.Answer(429)
+                else (if (method == Requests.STATUS) notReceived else Reply.Answer(200, fields = mapOf("name" to "FAE-1"))).also { sent += method }
+            }
+            store().flush(back, back, Tracer(), now = { wall }, pause = {})
+            assertEquals("asked first, then sent in time", listOf(Requests.STATUS, Attendance.CHECK_IN), sent)
+            assertEquals(listOfNotNull(first?.id), store().waiting.map { it.id })
+        } finally {
+            store().slowDown = APP_HOLDS
+            store().sendIn = {}
+        }
+    }
+
+    @Test
+    fun ob12_aNamedWaitForAnotherSavesQuestionNeverSkipsTheLastCall() =
+        lastCallComesBefore(503, checkIn(id = "req-0000000000000002", at = T0 - 1, tried = true).copy(doc = "own|SITE-B|2026-12-06", key = "in|SITE-B|2026-12-06"))
+
+    @Test
+    fun ob12_aNamedWaitForItsOwnQuestionNeverSkipsTheLastCall() {
+        for (status in listOf(429, 503)) lastCallComesBefore(status, null)
+    }
+
+    /** OB11: a 429 at the question is not asked again in the same run. */
+    @Test
+    fun ob11_a429AtTheQuestionIsNotAskedAgainInTheSameRun() {
+        store().keep(checkIn(tried = true))
+        val server = Server(Requests.STATUS to Reply.Answer(429))
+        flush(store(), server)
+        assertEquals(listOf(Requests.STATUS), server.calls.map { it.first })
+        assertEquals(ID, store().waiting.single().id)
+        assertTrue(store().told.isEmpty())
+    }
+
     @Test
     fun i7_aDocumentsLaterItemWaitsForTheOneBefore() {
         store().keep(checkIn())
@@ -552,6 +733,28 @@ class OutboxStoreTest {
         assertTrue("never sent", server.calls.isEmpty())
         assertEquals(Outbox.tooOldWords(checkIn()), store().told.single().sentence)
         assertTrue(store().waiting.isEmpty())
+    }
+
+    /**
+     * I8: a check-in the busy server never answered about is not dropped at the end of its day: it waits. Once the server says it
+     * never came, its line with what to do stays on the screen, over a new start of the app, until the person taps OK.
+     */
+    @Test
+    fun i8_pastItsDayTheLineStaysOnTheScreenUntilThePersonReadIt() {
+        store().keep(checkIn(tried = true))
+        wall = T0 + Outbox.ONE_DAY_MS
+        flush(store(), Server(Requests.STATUS to Reply.Answer(503)))
+        assertEquals("not known yet: still waiting", ID, store().waiting.single().id)
+        assertTrue(store().told.isEmpty())
+        val server = Server(Requests.STATUS to notReceived)
+        flush(store(), server)
+        assertEquals("never sent past its day", listOf(Requests.STATUS), server.calls.map { it.first })
+        assertTrue(store().waiting.isEmpty())
+        newProcess()
+        compose.setContent { ErpTheme(Palettes.LIGHT) { OutboxLines(store()) } }
+        compose.onNodeWithText("Check in at Site A, without signal: saved on this phone too long ago, so it was not sent. Ask your approver to record the day.").assertIsDisplayed()
+        compose.onNodeWithText("OK").performClick()
+        compose.runOnIdle { assertTrue("only the person's OK takes it away", store().told.isEmpty()) }
     }
 
     @Test
@@ -677,6 +880,26 @@ class OutboxStoreTest {
     private fun hrWith(sealed: () -> String?, save: (String?) -> Unit, writer: Transport = Server()) =
         ServerHr(Server(), writer, Tracer(), store(), lateDays = { 7 }, clock = { T0 }, loadDraft = sealed, saveDraft = { save(it); true })
 
+    /** P370, the owner's C3 of 23 Dec 2026, point 1: a kept leave request that cannot be read is never saved over: nothing is sent until the person removed it. */
+    @Test
+    fun p370_c3_aNewLeaveRequestNeverReplacesOneThatCannotBeRead() {
+        store().keepClock(0)
+        for (kept in listOf("", "not a leave request", """{"request_id":"req-0000000000000001"}""")) {
+            var sealed: String? = kept
+            val writer = Server(MyHr.APPLY to Reply.Answer(200, fields = mapOf("name" to "LA-9", "status" to "Open")))
+            val hr = hrWith({ sealed }, { sealed = it }, writer)
+            assertTrue(hr.draftUnreadable())
+            assertFalse(hr.adoptUnsent())
+            assertEquals(LeaveAnswer(false, ServerHr.DRAFT_UNREADABLE), hr.ask(dec2, "req-0000000000000021", "EMP-A"))
+            assertEquals("left as it is", kept, sealed)
+            assertTrue("nothing was sent", writer.calls.isEmpty())
+            hr.dropUnreadableDraft()
+            assertNull(sealed)
+            assertTrue(hr.ask(dec2, "req-0000000000000022", "EMP-A").done)
+        }
+        assertFalse("nothing kept, or locked", hrWith({ null }, {}).draftUnreadable())
+    }
+
     /** Second recheck: a send on its way is never adopted by the outbox's thread; once it ends, it may be. */
     @Test
     fun c51_adoptNeverTakesASendOnItsWay() {
@@ -785,15 +1008,20 @@ class OutboxStoreTest {
         assertTrue(store().waiting.isEmpty())
     }
 
-    /** Second recheck: a sealed copy from before the recheck (no employee or time) is dropped on read. */
+    /** Second recheck: a sealed copy from before the recheck (no employee or time) is never sent. P370 (the owner's C3, point 1): nor dropped unsaid; the person removes it. */
     @Test
-    fun c51_anOldSealedCopyIsDropped() {
+    fun c51_anOldSealedCopyIsNeverSentAndStaysUntilThePersonRemovesIt() {
         store().keepClock(0)
         var sealed: String? = """{"user": "EMP-A", "request_id": "req-0000000000000020", "leave_type": "Casual Leave", "from_date": "2026-12-02", "to_date": "2026-12-02"}"""
         val hr = hrWith({ sealed }, { sealed = it })
+        val old = sealed
         assertFalse(hr.adoptUnsent())
-        assertNull(sealed)
+        assertTrue(store().waiting.isEmpty())
         assertNull(hr.unsent("EMP-A"))
+        assertTrue("the page asks about it", hr.draftUnreadable())
+        assertEquals("not dropped unsaid", old, sealed)
+        hr.dropUnreadableDraft()
+        assertNull(sealed)
     }
 
     /** Second recheck: "Failed to get method" for a kept request is told as the off sentence, never the raw words. */
@@ -813,14 +1041,19 @@ class OutboxStoreTest {
     fun c51_inProgressIsKeptAndTheSealedCopyGoes() {
         store().keepClock(0)
         var sealed: String? = null
+        var copy: String? = null
         val busy = Server(MyHr.APPLY to Reply.Answer(409, "busy", mapOf("code" to "in_progress"), frappe = true))
-        val hr = ServerHr(Server(), busy, Tracer(), store(), lateDays = { 7 }, clock = { T0 }, loadDraft = { sealed }, saveDraft = { sealed = it; true })
+        val hr = ServerHr(Server(), busy, Tracer(), store(), lateDays = { 7 }, clock = { T0 }, loadDraft = { sealed }, saveDraft = { sealed = it; if (it != null) copy = it; true })
         assertEquals(LeaveAnswer(true, Outbox.KEPT, kept = true), hr.ask(dec2, "req-0000000000000014", "EMP-A"))
         assertNull(sealed)
         assertEquals(1, store().waiting.size)
-        sealed = "left over"
+        sealed = copy!! // left over: the app stopped between the outbox's write and this one
         assertEquals(LeaveAnswer(true, Outbox.KEPT, kept = true), hr.ask(dec2, "req-0000000000000014", "EMP-A"))
         assertNull("kept already: the sealed copy goes too", sealed)
+        // P370 (the owner's C3, point 1): one that cannot be read may be another request: only the person removes it.
+        sealed = "cannot be read"
+        assertEquals(LeaveAnswer(true, Outbox.KEPT, kept = true), hr.ask(dec2, "req-0000000000000014", "EMP-A"))
+        assertEquals("cannot be read", sealed)
     }
 
     /** #359 review: a busy server (503) or "slow down" (429, with or without a code) keeps the request to send by itself. */
@@ -1848,12 +2081,43 @@ class OutboxStoreTest {
     fun theSignOutQuestionListsWhatIsUnsentFirst() {
         store().keep(checkIn())
         compose.setContent { ErpTheme(Palettes.LIGHT) { SignOutDialog({}, {}) } }
+        listed()
         compose.onNodeWithText("Not sent yet, and erased by signing out: Check in at Site A, without signal.", substring = true).assertIsDisplayed()
         assertEquals("1 saved on this phone not sent yet. Signing out erases them.", unsentWords(store().waiting, list = false))
         assertNull(unsentWords(emptyList(), list = true))
     }
 
-    /** P370 rows 1 and 2: every other value sign-out erases, put on the phone as the app keeps it; [run], then all of it goes. */
+    /** The sign-out question has read what waits (off the main thread). */
+    private fun listed() {
+        compose.waitForIdle()
+        compose.waitUntil(30_000) { compose.onAllNodesWithText("Loading…").fetchSemanticsNodes().isEmpty() }
+    }
+
+    /** The owner's agent's review of 3de434d2b: what waits is read off the main thread; "Sign out" waits for the list, but not for ever; "Cancel" never waits. */
+    @Test
+    fun p370_signOutWaitsForTheListButNeverForEver() {
+        val (held, go) = java.util.concurrent.CountDownLatch(1) to java.util.concurrent.CountDownLatch(1)
+        val holder = kotlin.concurrent.thread { synchronized(ChatStore) { held.countDown(); go.await() } }
+        try {
+            held.await()
+            var (out, stay) = 0 to 0
+            compose.setContent { ErpTheme(Palettes.LIGHT) { SignOutDialog({ out++ }, { stay++ }) } }
+            compose.onNodeWithText("Loading…").assertIsDisplayed()
+            compose.onNodeWithText(SIGN_OUT_QUESTION, substring = true).assertIsDisplayed()
+            compose.onNodeWithText("Sign out").assertIsNotEnabled().performClick()
+            compose.onNodeWithText("Cancel").performClick()
+            assertEquals("only Cancel answers", 0 to 1, out to stay)
+            listed()
+            compose.onNodeWithText("Chat messages not sent yet could not be counted. Signing out erases them. ${Outbox.CANNOT_READ_ERASED}").assertIsDisplayed()
+            compose.onNodeWithText("Sign out").assertIsEnabled().performClick()
+            assertEquals(1, out)
+        } finally {
+            go.countDown()
+            holder.join()
+        }
+    }
+
+    /** P370 rows 1 to 5: every other value sign-out erases, put on the phone as the app keeps it; [run], then all of it goes. */
     private fun keptElsewhere(run: () -> Unit) {
         val times = app.getSharedPreferences(SendSafe.FILE, Context.MODE_PRIVATE)
         val (canSend, now, word) = Triple(ReceiverInbox.canSend, ReceiverInbox.now, ReceiverInbox.word)
@@ -1881,10 +2145,12 @@ class OutboxStoreTest {
 
     private val leaveWords = "Leave request: ${com.example.erp.core.Inbox.short("Casual Leave")}, ${MyHr.span(java.time.LocalDate.of(2026, 12, 28), java.time.LocalDate.of(2026, 12, 29))}"
 
+    /** P370 rows 1 and 5. */
     @Test
-    fun p300_row1_theSignOutQuestionNamesWhatWaitsOutsideTheOutbox() = keptElsewhere {
+    fun p370_row1_theSignOutQuestionNamesWhatWaitsOutsideTheOutbox() = keptElsewhere {
         store().keep(checkIn())
         compose.setContent { ErpTheme(Palettes.LIGHT) { SignOutDialog({}, {}) } }
+        listed()
         compose.onNodeWithText(
             "Not sent yet, and erased by signing out: Check in at Site A, without signal; Site walk of Site B, signed; $leaveWords; Site entry and exit times; Number-check messages: 1.",
             substring = true,
@@ -1901,14 +2167,92 @@ class OutboxStoreTest {
         assertTrue(otherUnsent(app, emptyList()).none { "alk" in it })
     }
 
+    /** P370 row 2: points recorded, not signed yet. */
     @Test
-    fun p300_row2_theSignOutQuestionNamesWorkItCannotRead_neverWhileLocked() = keptElsewhere {
+    fun p370_row2_aWalkNotFinishedIsNamedSo() {
+        Safe(app).put(ServerWalk.KEPT, """{"label":"Site B","points":[[1,2,3,"t"]],"signed":null}""")
+        try {
+            compose.setContent { ErpTheme(Palettes.LIGHT) { SignOutDialog({}, {}) } }
+            listed()
+            compose.onNodeWithText("Not sent yet, and erased by signing out: Site walk of Site B, not finished.").assertIsDisplayed()
+        } finally {
+            Safe(app).remove(ServerWalk.KEPT)
+        }
+    }
+
+    /** A chat client whose library still keeps [count] messages. */
+    private fun chatWith(count: Int?) = object : ChatClient {
+        override fun spaces() = emptyList<com.example.erp.core.Space>()
+        override fun actions(sign: (String, (Boolean, String?) -> Unit) -> Unit): ChatActions = error("not used")
+        override fun pusher(address: String?) = true
+        override fun close(): kotlinx.coroutines.Job? = null
+        override val queued: Int? = count
+    }
+
+    /** P370, the owner's C3 of 23 Dec 2026, point 4: unsent chat messages are named by their count, never their words; also when the store is closed; not known is said as not known. */
+    @Test
+    fun p370_c3_theSignOutQuestionNamesUnsentChatMessages() {
+        ChatStore.forget(app)
+        try {
+            assertEquals("no chat on this phone", 0, ChatStore.unsentCount(app))
+            Safe(app).put(ChatStore.SESSION, "a chat session")
+            ChatStore.hold(chatWith(2))
+            ChatStore.unsent["typed"] = ChatUnsent("room", null, "Concrete at 11", java.time.LocalDateTime.of(2026, 12, 23, 9, 0))
+            val list = androidx.compose.runtime.mutableStateOf(true)
+            compose.setContent { ErpTheme(Palettes.LIGHT) { SignOutDialog({}, {}, list.value) } }
+            listed()
+            compose.onNodeWithText("Not sent yet, and erased by signing out: Chat messages: 3.").assertIsDisplayed()
+            compose.onNodeWithText("Concrete", substring = true).assertDoesNotExist()
+            // Past the offline hours, or Chat not opened since the app started: the number chat left, and only how many things.
+            ChatStore.close()
+            assertNull("no number: not known", ChatStore.unsentCount(app))
+            val folder = ChatStore.dir(app).apply { mkdirs() }
+            assertTrue(ChatStore.note(folder, 2))
+            assertEquals(3, ChatStore.unsentCount(app))
+            list.value = false
+            listed()
+            compose.onNodeWithText("At least 1 saved on this phone not sent yet. Signing out erases them.").assertIsDisplayed()
+            compose.onNodeWithText("hat", substring = true).assertDoesNotExist()
+            // Nothing waits: nothing is said, also without Chat opened.
+            ChatStore.unsent.clear()
+            assertTrue(ChatStore.note(folder, 0))
+            assertEquals(0, ChatStore.unsentCount(app))
+            assertTrue(otherUnsent(app, emptyList()).none { "hat" in it })
+            // Not known, damaged, or a new number that could not be written: never an old number.
+            for (kept in listOf("?", "", "-1", "two")) {
+                java.io.File(folder, "unsent").writeText(kept)
+                assertNull(kept, ChatStore.unsentCount(app))
+            }
+            assertTrue(ChatStore.note(folder, 0))
+            java.io.File(folder, "unsent.new").mkdirs()
+            assertFalse(ChatStore.note(folder, 1))
+            assertNull(ChatStore.unsentCount(app))
+            java.io.File(folder, "unsent.new").delete()
+            assertTrue(ChatStore.note(folder, 4))
+            // The wipe takes the number with the store; a late write never brings the folder back.
+            ChatStore.forget(app)
+            assertEquals("a wipe leaves no count", 0, ChatStore.unsentCount(app))
+            assertFalse(ChatStore.note(folder, 4))
+            assertFalse(folder.exists())
+            Safe(app).put(ChatStore.SESSION, "the next person's chat session")
+            assertNull(ChatStore.unsentCount(app))
+            assertEquals("Chat messages not sent yet could not be counted. Signing out erases them.", unsentWords(emptyList(), list = true, chatUnknown = true))
+            assertEquals("This phone may hold more that is not sent yet. Signing out erases it.", unsentWords(emptyList(), list = false, chatUnknown = true))
+        } finally {
+            ChatStore.forget(app)
+        }
+    }
+
+    /** P370 rows 3 and 4. */
+    @Test
+    fun p370_row3_theSignOutQuestionNamesWorkItCannotRead_neverWhileLocked() = keptElsewhere {
         ReceiverInbox.forget(app)
         Safe(app).put(OutboxStore.NAME, "not an outbox")
         Safe(app).put(ServerWalk.KEPT, "not a walk")
         Safe(app).put(ServerHr.DRAFT, "not a leave request")
         Safe(app, "safe-receiver").put("waiting", "not a list")
         compose.setContent { ErpTheme(Palettes.LIGHT) { SignOutDialog({}, {}) } }
+        listed()
         compose.onNodeWithText(
             "Not sent yet, and erased by signing out: A site walk that cannot be read; A leave request that cannot be read; Site entry and exit times; " +
                 "Number-check messages that cannot be read. ${Outbox.CANNOT_READ_ERASED}",
@@ -1925,25 +2269,25 @@ class OutboxStoreTest {
     /** P370: all five kinds at the largest text: the list scrolls, so the question is reached and both answers stay on screen. */
     @Test
     @Config(sdk = [35], fontScale = 2.0f)
-    fun p300_aLongListNeverPushesTheQuestionOutOfReach() = keptElsewhere {
+    fun p370_aLongListNeverPushesTheQuestionOutOfReach() = keptElsewhere {
         store().keep(checkIn())
         // Counted by its file, never opened here (kept that way by PhoneFacesTest's x32 cases).
         java.io.File(app.noBackupFilesDir, "team-marks").apply { mkdirs() }.resolve("final-capture-1.sealed").writeText("x")
         compose.setContent { ErpTheme(Palettes.LIGHT) { SignOutDialog({}, {}) } }
+        listed()
         compose.onNodeWithText("Number-check messages: 1. Also erased: 1 team mark the company system refused.", substring = true).assertExists()
         compose.onNodeWithText(SIGN_OUT_QUESTION, substring = true).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Sign out").assertIsDisplayed()
         compose.onNodeWithText("Cancel").assertIsDisplayed()
     }
 
-    /** P298 with P370: a drawn fence that waits keeps its own sentence beside the list, and its own line beside the outbox's. */
+    /** P298 with P370: a drawn fence that waits has its own line beside the outbox's. */
     @Test
-    fun p298_theQuestionAndTheLinesNameADrawnFenceBesideTheRest() {
+    fun p298_theLinesSayADrawnFenceBesideTheRest() {
         Safe(app).put(OutboxStore.NAME, "not an outbox")
         DrawnWaiting.count = 1
         try {
-            compose.setContent { ErpTheme(Palettes.LIGHT) { androidx.compose.foundation.layout.Column { OutboxLines(store()); SignOutDialog({}, {}) } } }
-            compose.onNodeWithText("${Outbox.CANNOT_READ_ERASED} ${com.example.erp.core.DrawnFence.SIGN_OUT_WAITING}").assertExists()
+            compose.setContent { ErpTheme(Palettes.LIGHT) { OutboxLines(store()) } }
             compose.onNodeWithText(Outbox.CANNOT_READ).assertExists()
             compose.onNodeWithText(com.example.erp.core.DrawnFence.WAITING).assertExists()
         } finally {
@@ -1951,9 +2295,57 @@ class OutboxStoreTest {
         }
     }
 
-    /** P370: refused marks never go, so they are not "not sent yet" and not in its count; their sentence may stand alone. */
+    /** The kept drawn fences ([ServerWalk.DRAWN]) as the draw page keeps them; put on the phone while [run] runs. */
+    private fun drawnKept(text: String, run: () -> Unit) {
+        assertEquals("the app was just started: no sending pass has counted them", 0, DrawnWaiting.count)
+        assertTrue(Safe(app).put(ServerWalk.DRAWN, text))
+        try {
+            run()
+            assertEquals("the question only reads", text, Safe(app).get(ServerWalk.DRAWN) ?: text.takeIf { !Session.isOpen })
+        } finally {
+            Safe(app).remove(ServerWalk.DRAWN)
+        }
+    }
+
+    private fun fence(name: String, more: String = "") = """{"site":"SITE-A","name":"$name","reason":"","args":{"label":"$name"},"corners":[]$more}"""
+
+    /** P298, P370: the fence is named from the safe, also just after a start, when no pass has counted what waits. */
     @Test
-    fun p300_refusedTeamMarksHaveTheirOwnSentence() {
+    fun p298_theQuestionNamesASignedFenceJustAfterAStart() = drawnKept("""{"a":${fence("Yard")},"b":${fence("Gate", ""","refused":"No."""")}}""") {
+        val list = androidx.compose.runtime.mutableStateOf(true)
+        compose.setContent { ErpTheme(Palettes.LIGHT) { SignOutDialog({}, {}, list.value) } }
+        listed()
+        compose.onNodeWithText("Not sent yet, and erased by signing out: Fence drawn on the map: Yard. Also erased: 1 fence drawn on the map that the company system refused.").assertIsDisplayed()
+        // Past the offline hours ("Not finished"): how many, never what.
+        list.value = false
+        listed()
+        compose.onNodeWithText("At least 1 saved on this phone not sent yet. Signing out erases them. Also erased: 1 thing saved on this phone that the company system refused.").assertIsDisplayed()
+        compose.onNodeWithText("ence", substring = true).assertDoesNotExist()
+        Session.lock()
+        assertEquals("locked: nothing is said to be damaged", emptyList<String>(), otherUnsent(app, emptyList()))
+    }
+
+    /** P298, P370: a refused fence is never "not sent yet"; what cannot be read is said, once; nothing kept says nothing. */
+    @Test
+    fun p298_aFenceIsSaidAsItIs() {
+        val unreadable = "Fences drawn on the map that cannot be read"
+        assertEquals(emptyList<String>() to 0, ServerWalk.drawnWords(null))
+        assertEquals("does not open with the open key", listOf(unreadable) to 0, ServerWalk.drawnWords(""))
+        assertEquals(listOf(unreadable) to 0, ServerWalk.drawnWords("not the fences"))
+        val notKnown = com.example.erp.core.DrawnFence.SAVED_NOT_KNOWN
+        assertEquals(
+            "the readable ones by name beside those that are not",
+            listOf("Fence drawn on the map: Yard", unreadable) to 0,
+            ServerWalk.drawnWords("""{"a":7,"b":{"name":"Pit"},"c":${fence("Yard")},"d":{"name":"Pit","args":"x","refused":"$notKnown"}}"""),
+        )
+        assertEquals("refused, also when the rest of it cannot be read", emptyList<String>() to 2, ServerWalk.drawnWords("""{"a":${fence("Yard", ""","refused":"No."""")},"b":{"refused":"No."}}"""))
+        assertEquals("Also erased: 2 fences drawn on the map that the company system refused.", unsentWords(emptyList(), list = true, refusedFences = 2))
+        assertEquals("Also erased: 2 things saved on this phone that the company system refused.", unsentWords(emptyList(), list = false, refusedFences = 2))
+    }
+
+    /** P370 row 11: refused marks never go, so they are not "not sent yet" and not in its count; their sentence may stand alone. */
+    @Test
+    fun p370_row11_refusedTeamMarksHaveTheirOwnSentence() {
         val two = "Also erased: 2 team marks the company system refused."
         assertEquals(two, unsentWords(emptyList(), list = true, refused = 2))
         assertEquals("1 saved on this phone not sent yet. Signing out erases them. $two", unsentWords(listOf(checkIn()), list = false, refused = 2))
@@ -1962,7 +2354,7 @@ class OutboxStoreTest {
 
     /** P370: null is only "nothing stored" or "locked"; what does not open with the open key reads as "". */
     @Test
-    fun p300_theSafeTellsLockedFromDamaged() {
+    fun p370_theSafeTellsLockedFromDamaged() {
         val safe = Safe(app)
         assertNull("nothing stored", safe.read("walk"))
         safe.put("walk", "a walk")
@@ -1976,8 +2368,26 @@ class OutboxStoreTest {
         safe.remove("walk")
     }
 
+    /** P370 row 6, for a site entry or exit time that cannot be read (C3, point 2): the same line. */
     @Test
-    fun p300_row3_aLineShowsWhileKeptWorkCannotBeRead() {
+    fun p370_row6_aLineShowsWhileASiteTimeCannotBeRead() {
+        val before = SendSafe.chip
+        SendSafe.chip = PlayedChip()
+        try {
+            assertTrue(SendSafe.ready(app))
+            assertTrue(SendSafe.put(app, SendSafe.FENCE_EVENTS, """[{"id":"e-1"}]"""))
+            compose.setContent { ErpTheme(Palettes.LIGHT) { OutboxLines(store()) } }
+            compose.waitUntil(30_000) { compose.onAllNodesWithText(Outbox.CANNOT_READ).fetchSemanticsNodes().isNotEmpty() }
+            assertEquals(listOf("Site entry and exit times that cannot be read"), otherUnsent(app, emptyList()))
+        } finally {
+            SendSafe.wipe(app)
+            SendSafe.chip = before
+        }
+    }
+
+    /** P370 row 6. */
+    @Test
+    fun p370_row6_aLineShowsWhileKeptWorkCannotBeRead() {
         Safe(app).put(OutboxStore.NAME, "not an outbox")
         compose.setContent { ErpTheme(Palettes.LIGHT) { OutboxLines(store()) } }
         compose.onNodeWithText(Outbox.CANNOT_READ).assertIsDisplayed()
@@ -1997,9 +2407,9 @@ class OutboxStoreTest {
         compose.onNodeWithText(Outbox.CANNOT_READ).assertDoesNotExist()
     }
 
-    /** P370 row 6: an unreadable outbox goes too, its senders' stores with it; while locked nothing goes. */
+    /** P370 row 7: an unreadable outbox goes too, its senders' stores with it; while locked nothing goes. */
     @Test
-    fun p300_row6_anUnreadableOutboxIsErasedOnceTheAppIsOpen_neverWhileLocked() {
+    fun p370_row7_anUnreadableOutboxIsErasedOnceTheAppIsOpen_neverWhileLocked() {
         Safe(app).put(OutboxStore.NAME, "not an outbox")
         var gone = 0
         store().senders = mapOf("team" to object : OutboxStore.Sender {

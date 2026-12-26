@@ -196,6 +196,31 @@ class AlertCenterTest {
         assertEquals("no id and no seq: never dropped", 2, shown().size)
     }
 
+    /**
+     * P396: the app is closed or behind: one quiet entry with fixed words, none of what the signal carries; a tap only opens
+     * the app. Open in front: no entry, the app says it itself. The next start answer takes the entry away.
+     */
+    @Test
+    fun p396_theAccessAlertShowsItsWordsOnAClosedAppOnly() {
+        pushed(mapOf("v" to "2", "kind" to "access_changed", "alert_id" to "ev-1", "role" to "HR Manager"))
+        assertEquals(mapOf(Slot.ACCESS.id to "Your access in the app has changed."), shown())
+        val entry = shadowOf(app.getSystemService(NotificationManager::class.java)).activeNotifications.single().notification
+        assertEquals(AlertKind.NOTICES.id, entry.channelId)
+        assertFalse("HR" in entry.extras.toString())
+        val tap = shadowOf(entry.contentIntent).savedIntent
+        assertEquals(MainActivity::class.java.name, tap.component?.className)
+        assertEquals("no place: the app opens where it opens by itself", null, AlertCenter.placeAsked(app, tap))
+        assertEquals(null, AlertCenter.asked(app, tap))
+        AlertCenter.accessShown(app)
+        assertEquals(emptyMap<Int, String?>(), shown())
+        Session.open(ByteArray(32) { 7 })
+        val told = mutableListOf<AlertAction.Show>()
+        AlertCenter.inApp = { told += it }
+        pushed(mapOf("v" to "2", "kind" to "access_changed", "alert_id" to "ev-2"))
+        assertEquals(emptyMap<Int, String?>(), shown())
+        assertEquals("no line of an arrival: it has no \"Open\"", 0, told.size)
+    }
+
     private fun pushed(data: Map<String, String>) = org.robolectric.Robolectric.setupService(AlertService::class.java)
         .onMessageReceived(com.google.firebase.messaging.RemoteMessage.Builder("x@fcm.googleapis.com").setData(data).build())
 

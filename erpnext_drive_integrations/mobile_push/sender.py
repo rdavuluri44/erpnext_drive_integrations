@@ -196,6 +196,22 @@ def deliver(users, kind, about=None, marks=None, extra=None, seqs=None, record=N
     return accepted
 
 
+def last_alert(user, kind):
+    """Background job (P396): one content-free message to the phones of an account that was just switched off, tried once,
+    then those phones' records are deleted for good. Until then they are switched off (`events.on_user_update`), so
+    nothing else reaches them; should this job be lost, the daily clean-up deletes them."""
+    devices = frappe.get_all('Mobile Device', filters={'user': user, 'enabled': 0}, fields=['name', 'token'])
+    try:
+        google = _google() if devices and configured() else None
+    except TROUBLE:
+        google = None
+    for device in devices:
+        if google:
+            message = rules.message(device.token, kind, alert=uuid.uuid4().hex[:24])['message']
+            _log(kind, _try(google, device.token, message)[0], 1)
+        frappe.delete_doc('Mobile Device', device.name, ignore_permissions=True, force=True, delete_permanently=True)
+
+
 def _settle(row, outcome, answer, after, now):
     """Write down one try of a send (`row`: its stored fields; `name` once it is kept) and answer `sent`, `retry` or
     `failed`."""

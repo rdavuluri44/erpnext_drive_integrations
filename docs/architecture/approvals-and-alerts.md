@@ -54,7 +54,8 @@ manager, for HR's confirmations the HR Head or HR Exec. Being the admin does not
 
 - Verify, approve and pay only on the key phone, each with its own signature, used once (P172, P217).
 - An alert carries a sort and a mark, never a document, a name or an amount; the app writes the words (P108).
-- Every message goes through `notifications.service.notify`, so there is one record per person and thing (P108).
+- Every message goes through `notifications.service.notify`, so there is one record per person and thing (P108). One is
+  no thing that waits and has no record: `access_changed`, sent by `mobile_push/events.py` itself (P396).
 - Every amount and the whole document are shown before money is approved (P238).
 - Nobody moves their own document's state (P118).
 - No approval is lost: a busy answer is sent again, an unknown one is asked for, a lost alert is tried again (P299, P319, P321).

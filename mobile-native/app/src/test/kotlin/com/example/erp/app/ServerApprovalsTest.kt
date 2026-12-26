@@ -999,6 +999,13 @@ class ServerApprovalsTest {
         absent("Sign out")
     }
 
+    /** The dialog's "Sign out", once it has read what waits. */
+    private fun signOutInDialog() {
+        val button = hasText("Sign out") and androidx.compose.ui.test.isEnabled() and hasClickAction() and androidx.compose.ui.test.hasAnyAncestor(androidx.compose.ui.test.isDialog())
+        compose.waitUntil(WAIT_MS) { compose.onAllNodes(button).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(button).performClick()
+    }
+
     @Test
     fun p25_awayTodayAndASuspendedKeyLeadToSigningOut() {
         answers += Reply.Answer(403, "Away today.", mapOf("code" to "away_today"))
@@ -1016,7 +1023,7 @@ class ServerApprovalsTest {
         // The button, then the dialog's own "Sign out".
         tap("Sign out")
         shown(SIGN_OUT_QUESTION)
-        compose.onNode(hasText("Sign out") and hasClickAction() and androidx.compose.ui.test.hasAnyAncestor(androidx.compose.ui.test.isDialog())).performClick()
+        signOutInDialog()
         assertEquals(1, signOuts)
         absent(SIGN_OUT_QUESTION)
         // A reading refused because the key is suspended: the same way out, with the same question.
@@ -1027,7 +1034,7 @@ class ServerApprovalsTest {
         tap("Sign out")
         shown(SIGN_OUT_QUESTION)
         assertEquals(1, signOuts)
-        compose.onNode(hasText("Sign out") and hasClickAction() and androidx.compose.ui.test.hasAnyAncestor(androidx.compose.ui.test.isDialog())).performClick()
+        signOutInDialog()
         assertEquals(2, signOuts)
     }
 

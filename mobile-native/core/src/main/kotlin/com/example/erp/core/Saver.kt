@@ -13,7 +13,8 @@ sealed interface Reply {
     /** The server (or the gateway in front of it) answered. [message] is the server's own sentence, when it sent one. */
     /** [frappe]: a refusal in Frappe's own JSON frame (`exc_type` or `_server_messages`), not a gateway's page. */
     /** [serverMs]: the answer's `Date` header, the server's own time (UTC); null when it sent none (P321). */
-    data class Answer(val status: Int, val message: String? = null, val fields: Map<String, String?> = emptyMap(), val tookMs: Long = 0, override val kept: Boolean = false, val frappe: Boolean = false, val serverMs: Long? = null) : Reply
+    /** [access]: the number of what the person may do, when this call asked for it (P396, [AccessWatch]). */
+    data class Answer(val status: Int, val message: String? = null, val fields: Map<String, String?> = emptyMap(), val tookMs: Long = 0, override val kept: Boolean = false, val frappe: Boolean = false, val serverMs: Long? = null, val access: String? = null) : Reply
 
     /**
      * Nothing answered: no signal, a timeout, an address that does not resolve. [sent]: the request had left the

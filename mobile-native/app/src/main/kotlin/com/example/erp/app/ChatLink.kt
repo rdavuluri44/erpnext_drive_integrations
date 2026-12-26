@@ -54,6 +54,9 @@ interface ChatClient {
     /** Counts up whenever [spaces] changed, so the screen draws again; null: the screen reads [spaces] when it is drawn. */
     val changes: StateFlow<Long>? get() = null
 
+    /** P370: how many of the person's own messages the library still keeps unsent, in every room; null: not known (yet). */
+    val queued: Int? get() = null
+
     /** The Chat screen came in front (true) or left: a read that failed is tried again only while it is in front. */
     fun front(shown: Boolean) = Unit
 }
@@ -126,6 +129,39 @@ object ChatStore {
 
     /** SF3: typed text the library has not queued yet, by its composer ID; memory only, gone with the lock and every wipe. */
     internal val unsent = java.util.concurrent.ConcurrentHashMap<String, ChatUnsent>()
+
+    /** P370: the file of [note], in the store's own folder, so it goes wherever the store goes. */
+    private const val UNSENT = "unsent"
+
+    /**
+     * P370: how many messages the library keeps unsent ([count]; null: not known), written into the store's folder [dir]
+     * for the sign-out question while chat is closed. A number only, in the clear: never a word, a room or a person. False:
+     * not written, and an older number goes too, so it can never say too few. Never makes the folder (a wipe took it).
+     */
+    internal fun note(dir: File, count: Int?): Boolean = try {
+        val next = File(dir, "$UNSENT.new")
+        java.io.FileOutputStream(next).use { out ->
+            out.write((count?.toString() ?: "?").toByteArray())
+            out.fd.sync()
+        }
+        java.nio.file.Files.move(next.toPath(), File(dir, UNSENT).toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+        true
+    } catch (e: java.io.IOException) {
+        File(dir, UNSENT).delete()
+        false
+    }
+
+    /**
+     * P370 (the owner's C3 of 23 Dec 2026): how many chat messages a sign-out would erase unsent: typed ones the library has
+     * not queued, and its own queue, or while chat is closed the number it left ([note]). Null: chat is signed in here and
+     * that number is missing (chat not opened since an update or its sign-in) or cannot be read. The safe is asked before
+     * this store's lock is taken (as [goodbye]).
+     */
+    fun unsentCount(context: Context): Int? {
+        val signedIn = Safe(context).sealed(SESSION) != null
+        val noted = runCatching { File(dir(context), UNSENT).readText().toInt() }.getOrNull()?.takeIf { it >= 0 }
+        return synchronized(this) { if (signedIn) (client?.queued ?: noted)?.plus(unsent.size) else unsent.size }
+    }
 
     @Synchronized
     internal fun client(): ChatClient? = client

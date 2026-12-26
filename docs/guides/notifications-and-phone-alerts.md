@@ -82,6 +82,10 @@ Firebase Cloud Messaging (FCM) as data-only messages; the app writes every word 
    wait (a count only), and the app reads its Inbox again (P353).
 
 **Exceptions:**
+- **A person's own access changed** (P396): after a role, a place in a site's team or an account changed, that person's
+  phone shows "Your access in the app has changed." without a sound: no role, no site, no name. The open app shows no entry;
+  it reads the start answer again and follows it. It is no record and never mailed: a lost one is found by the app itself
+  ([phone-app.md](phone-app.md)). An account just switched off gets this one alert and then no other.
 - **No phone:** one mail when the decision starts to wait, and no reminders.
 - **The workflow already mails its approvers:** no second mail; the record says `workflow mail`.
 - **Google is busy or the network drops** (no answer, 429, 500, 503; P299): the phone channel tries again with

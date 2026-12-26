@@ -182,20 +182,27 @@ object TeamMarks {
     /** True when any mark waits to be sent (no key needed): no complete sync is sent then (X29). */
     fun anyWaiting(context: Context): Boolean = names(context).isNotEmpty()
 
-    /** The rows that are checking or still to be told; nothing while locked. A row that cannot be read is left out (P370); a damaged list goes (X31). */
+    /**
+     * The rows that are checking or still to be told; nothing while locked. A row that cannot be read, or a list that
+     * cannot, becomes a told row that says so (P370), the same one at every read, so the next write keeps it in its place
+     * and it goes with OK. Aged from the proven time, else the phone's clock.
+     */
     private fun storedRows(context: Context): List<MarkRow> {
         var bad = false
         val text = read(context, ROWS) { bad = true }
-        val list = text?.let(::jsonOf)
-        val rows = TeamOffline.rows(list)
-        val left = if (rows == null) 0 else (list as List<*>).size - rows.size
-        if (left > 0) Log.e(TAG, "$left kept row(s) could not be read; left out")
-        if (bad || (text != null && rows == null)) {
-            Log.e(TAG, "the kept rows could not be read; deleted")
-            file(context, ROWS).delete()
+        val list = text?.let(::jsonOf) as? List<*>
+        val lost = if (bad || (text != null && list == null)) listOf<Any?>(null) else list.orEmpty().filter { TeamOffline.rows(listOf(it)).isNullOrEmpty() }
+        val rows = TeamOffline.rows(list).orEmpty()
+        if (lost.isEmpty()) return rows
+        Log.e(TAG, "${lost.size} kept row(s) could not be read")
+        val now = PhoneFaces.provenNowMs(context) ?: System.currentTimeMillis()
+        return rows + lost.mapIndexed { i, it ->
+            MarkRow(UUID.nameUUIDFromBytes("$i $it".toByteArray()).toString(), ANYONE, "?", "?", TeamOffline.ANY_SITE, "?", java.time.LocalDate.ofEpochDay(0), now, MarkState.NOT_RECORDED, TeamOffline.RESULT_DAMAGED)
         }
-        return rows.orEmpty()
     }
+
+    /** P370: the person of a row that could not be read: whoever is signed in (another person's sign-in wipes everything). */
+    private const val ANYONE = "?"
 
     /** The waiting marks, oldest first, and the names of the files that do not open (X31); nothing while locked. */
     private fun storedMarks(context: Context): Pair<List<TeamMark>, List<String>> {
@@ -291,7 +298,7 @@ object TeamMarks {
         val seen = rows.filter { it.words == TeamOffline.SEEN_FINAL }.map { it.captureId }.toSet()
         val finals = finals(context, token).filter { it.captureId !in seen }
             .map { TeamOffline.row(it).copy(state = MarkState.NOT_RECORDED, words = TeamOffline.finalWords(it.name)) }
-        return (marks.map(TeamOffline::row) + rows.filter { it.words != TeamOffline.SEEN_FINAL } + finals).filter { it.user == user }
+        return (marks.map(TeamOffline::row) + rows.filter { it.words != TeamOffline.SEEN_FINAL } + finals).filter { it.user == user || it.user == ANYONE }
     }
 
     /**

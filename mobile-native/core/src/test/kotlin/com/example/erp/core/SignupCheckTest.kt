@@ -97,6 +97,21 @@ class SignupCheckTest {
         assertTrue(SignupChecks.said(SignupDecision.CONFIRM, Outcome.SAVED, "done", "x").sentence.startsWith("Identity confirmed"))
     }
 
+    /** P395: approved again although the phone has its key; a server that does not say so is read as before. */
+    @Test
+    fun sc7b_approvingAPhoneThatHasItsKeySaysSo() {
+        val words = "This person's phone is set up already. Nothing more to do."
+        for ((code, state) in listOf("enrolled" to null, "done" to "Enrolled")) {
+            val said = SignupChecks.said(SignupDecision.APPROVE, Outcome.SAVED, code, "x", state = state)
+            assertEquals(words, said.sentence)
+            assertTrue(said.done && said.reread && !said.keepId)
+        }
+        for (state in listOf(null, "Approved")) {
+            assertEquals("Approved. The person's phone makes its key the next time the app is open.", SignupChecks.said(SignupDecision.APPROVE, Outcome.SAVED, "done", "x", state = state).sentence)
+        }
+        assertTrue("only for an approval", SignupChecks.said(SignupDecision.REFUSE, Outcome.SAVED, "done", "x", state = "Enrolled").sentence.startsWith("Refused"))
+    }
+
     @Test
     fun sc20_aReKeyIsConfirmedWithItsThreeFieldsAndSaysWhoConfirms() {
         val rekey = item.copy(kind = SignupChecks.REKEY, actions = setOf("confirm_rekey", "refuse"))

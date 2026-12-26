@@ -320,12 +320,11 @@ object DrawnFence {
     const val DRAWN_UNCONFIRMED = "Drawn on the map, not yet confirmed on site"
     const val DRAWN_CONFIRMED = "Fence confirmed on site"
     const val DRAWN_NOT_COUNTING = "Drawn on the map, not yet confirmed on site. It counts for attendance only after the person who drew it, or the project manager, checks in inside it."
-    /** M1: the open app's waiting line while a signed fence waits to be sent, and the sign-out question's part. */
+    /** M1: the open app's waiting line while a signed fence waits to be sent. */
     const val WAITING = "A fence is waiting to be sent."
 
     /** M3: on the approve step of a drawn zone. */
     const val APPROVE_DRAWN = "Drawn on the map, not walked. Check that its area is right for the work place. It counts only after someone also confirms it on site."
-    const val SIGN_OUT_WAITING = "A fence drawn on the map is not sent yet. Signing out erases it."
 
     /** A20: a refusal this app has no own words for. */
     const val REFUSED = "The company system did not take the fence. Nothing was saved. Try again later, or ask the admin."

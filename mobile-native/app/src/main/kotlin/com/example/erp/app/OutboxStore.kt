@@ -342,6 +342,9 @@ class OutboxStore private constructor(private val app: Context) {
         if (gone?.decision != null) DecisionReminder.changed(app, this, kept = false) // b137: the reminder's count follows
     }
 
+    /** P370: how much an erase took ([Account]), one line until its OK, also when told again. False: not kept (locked, or a full phone). */
+    fun tellErased(sentence: String): Boolean = change { now -> now.copy(told = now.told.filterNot { it.id == ERASED } + Told(ERASED, sentence, ok = false)) }
+
     /** The person read what they were told. */
     fun dismiss(id: String) {
         change { now -> now.copy(told = now.told.filterNot { it.id == id }) }
@@ -535,6 +538,9 @@ class OutboxStore private constructor(private val app: Context) {
             tidyPhotos()
             for (round in 1..ROUNDS) {
                 if (!once(writer, reader, tracer, now, progress, boxTried, spread) || round == ROUNDS) return
+                // S6, S10: another round asks `request_status` first, so a wait the server named for it ends the run (also
+                // where OB12 releases the hold each round); the next run comes when it is over.
+                slowDown.leftMs(Requests.STATUS).takeIf { it > 0 }?.let { nextSend = minOf(nextSend, it); return }
                 // b56 S1: spread, so the phones of one site do not ask again in the same second.
                 pause(spread.wait(AGAIN_MS))
             }
@@ -548,7 +554,11 @@ class OutboxStore private constructor(private val app: Context) {
             if (job) SendBox.sending.set(false)
             if (mine) {
                 running.set(false)
-                nextSend.takeIf { it != Long.MAX_VALUE }?.let { sendIn(maxOf(it, Spread.MIN_MS)) }
+                // OB12: however the run ended, an own online check-in or check-out that waits still gets its run at its last call.
+                // One already in its last minute is left out (else a run every second); this run was its last call, unless an
+                // older item stopped the run before it was reached.
+                val lastCall = waiting.mapNotNull { Outbox.lastCallInMs(it, phoneClock()) }.filter { it > 0 }.minOrNull() ?: Long.MAX_VALUE
+                minOf(nextSend, lastCall).takeIf { it != Long.MAX_VALUE }?.let { sendIn(maxOf(it, Spread.MIN_MS)) }
             }
         }
     }
@@ -598,9 +608,18 @@ class OutboxStore private constructor(private val app: Context) {
                 if (reply is Reply.NoConnection || reply is Reply.Unsafe || (reply is Reply.Answer && (reply.status == 401 || reply.status in 300..399))) return again
                 // Q14: nothing is decided from an answer that cannot be read.
                 val status = Requests.status(reply)
-                // Unreadable (a server failure, busy): kept and asked again, so a late "done" still says sent.
+                // Unreadable (a server failure, busy): kept and asked again, so a late "done" still says sent. In this run
+                // only after a server failure (OB4), a 429 ends its asking (OB11); after both a later run comes by itself
+                // while the app is open ([lateOnes] asks for its own). With the app closed the job asks (J8).
                 if (status == null) {
                     held += item.doc
+                    if (reply is Reply.Answer && (reply.status == 429 || reply.status >= 500)) {
+                        if (reply.status >= 500) again = true
+                        // On the time since boot, as in [lateOnes]; not known (a restart, no clocks): the longest wait.
+                        val at = phoneClock()
+                        val waitedMs = item.mark?.takeIf { it.boot == at.boot }?.let { at.sinceBootMs - it.sinceBootMs }?.takeIf { it >= 0 } ?: Long.MAX_VALUE
+                        if (!late) nextSend = minOf(nextSend, askAgainMs(waitedMs, spread))
+                    }
                     continue
                 }
                 keepDays = status.keepDays
@@ -699,11 +718,14 @@ class OutboxStore private constructor(private val app: Context) {
                 changes++
                 val now = phoneClock()
                 val pastMs = item.mark?.takeIf { it.boot == now.boot }?.let { now.sinceBootMs - it.sinceBootMs - (item.limitMs ?: 0L) } ?: Long.MAX_VALUE
-                val askMs = slowDown.leftMs(Requests.STATUS).takeIf { it > 0 } ?: spread.wait(pastMs.coerceIn(Recovery.WAITS_MS.first(), Recovery.WAITS_MS.last()))
-                nextSend = minOf(nextSend, askMs)
+                nextSend = minOf(nextSend, askAgainMs(pastMs, spread))
             }
         }
     }
+
+    /** The question a busy server did not answer comes again when the wait it named is over, else after as long as it waited already ([waitedMs]), 5 s to 5 min. */
+    private fun askAgainMs(waitedMs: Long, spread: Spread): Long =
+        slowDown.leftMs(Requests.STATUS).takeIf { it > 0 } ?: spread.wait(waitedMs.coerceIn(Recovery.WAITS_MS.first(), Recovery.WAITS_MS.last()))
 
     companion object {
         /** SD22: this long after a change's time is over its run comes. */
@@ -715,6 +737,9 @@ class OutboxStore private constructor(private val app: Context) {
 
         /** The safe's name of the outbox. The safe binds each value to its name. */
         const val NAME = "outbox"
+
+        /** The ID of the line [tellErased] keeps. */
+        private const val ERASED = "erased"
 
         /** `act`'s proof photo (a data URL), kept here only as its file's name ([ProofPhotos]). */
         private const val PHOTO = "photo"
@@ -812,13 +837,13 @@ internal fun ResendLost(outbox: OutboxStore, send: () -> Unit) =
 @Composable
 fun OutboxLines(
     outbox: OutboxStore, modifier: Modifier = Modifier, online: (Context) -> Boolean = com.example.erp.face.PhoneEnv::online,
+    unreadable: Boolean = keptUnreadable(outbox),
     /** SD22: opens the person or setting a told change is about; null: it only has OK. */
     opens: (Told) -> (() -> Unit)? = { null },
 ) {
     val context = LocalContext.current
     val waiting = outbox.waiting
     val told = outbox.told
-    val unreadable = outbox.unreadable
     if (waiting.isEmpty() && told.isEmpty() && DrawnWaiting.count == 0 && !unreadable) return
     // The lines lie over the page: with the largest text they take at most half the window, and the rest scrolls.
     val half = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() } / 2
@@ -844,6 +869,19 @@ fun OutboxLines(
     }
 }
 
+/**
+ * P370: kept work cannot be read: the outbox, or a site entry or exit time (its store needs no fingerprint; read off the
+ * main thread). The frame reads it once, for [OutboxLines] and for the space it leaves for them, so both change together.
+ */
+@Composable
+internal fun keptUnreadable(outbox: OutboxStore): Boolean {
+    val context = LocalContext.current
+    val times by androidx.compose.runtime.produceState(false, outbox.changes) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.example.erp.app.fence.FenceWatch.unreadable(context) }
+    }
+    return outbox.unreadable || times
+}
+
 /** Whether the phone has a network now, drawn again when the phone's default network comes or goes. */
 @Composable
 private fun rememberOnline(context: Context, online: (Context) -> Boolean): androidx.compose.runtime.State<Boolean> {
@@ -864,9 +902,10 @@ private fun rememberOnline(context: Context, online: (Context) -> Boolean): andr
  * The sign-out question's part about what waits (I2): the count, and with [list] what each is. Null: nothing waits.
  * [others] (P370): what is kept outside the outbox ([otherUnsent]), one of which may hold several, so then "at least".
  * [unreadable]: the outbox cannot be read, so what it holds cannot be named. [refused]: team marks refused for good
- * (X32), never sent again, so never counted as "not sent yet".
+ * (X32), never sent again, so never counted as "not sent yet"; [refusedFences] (P298): drawn fences the same, without
+ * [list] only how many things, never what. [chatUnknown]: the chat messages that wait could not be counted ([ChatStore.unsentCount]).
  */
-internal fun unsentWords(waiting: List<Pending>, list: Boolean, others: List<String> = emptyList(), unreadable: Boolean = false, refused: Int = 0): String? {
+internal fun unsentWords(waiting: List<Pending>, list: Boolean, others: List<String> = emptyList(), unreadable: Boolean = false, refused: Int = 0, refusedFences: Int = 0, chatUnknown: Boolean = false): String? {
     val named = waiting.map { it.about ?: it.what } + others
     return listOfNotNull(
         when {
@@ -874,18 +913,24 @@ internal fun unsentWords(waiting: List<Pending>, list: Boolean, others: List<Str
             !list -> (if (others.isEmpty()) "" else "At least ") + "${named.size} saved on this phone not sent yet. Signing out erases them."
             else -> "Not sent yet, and erased by signing out: " + named.joinToString("; ") + "."
         },
+        (if (list) "Chat messages not sent yet could not be counted. Signing out erases them." else "This phone may hold more that is not sent yet. Signing out erases it.").takeIf { chatUnknown },
         Outbox.CANNOT_READ_ERASED.takeIf { unreadable },
         "Also erased: $refused team ${if (refused == 1) "mark" else "marks"} the company system refused.".takeIf { refused > 0 },
+        refusedFences.takeIf { it > 0 }?.let { n ->
+            val s = if (n == 1) "" else "s"
+            "Also erased: $n ${if (list) "fence$s drawn on the map" else "thing$s saved on this phone"} that the company system refused."
+        },
     ).joinToString(" ").ifEmpty { null }
 }
 
 /**
  * P370: the unsent work sign-out erases outside the outbox, each by what it is, also when it cannot be read: the kept
- * site walk, a leave request still sealed as a draft (not one the outbox holds already), the site entry and exit times,
- * the receiver's messages. Only read here: nothing is changed or removed.
+ * site walk, the signed fences drawn on the map (P298), a leave request still sealed as a draft (not one the outbox holds already), the site entry and exit times,
+ * the receiver's messages, the chat messages ([ChatStore.unsentCount], a count only). Only read here: nothing is changed or removed.
  */
-internal fun otherUnsent(context: Context, waiting: List<Pending>): List<String> = listOfNotNull(
+internal fun otherUnsent(context: Context, waiting: List<Pending>, chat: Int? = ChatStore.unsentCount(context)): List<String> = listOfNotNull(
     ServerWalk.keptWords(Safe(context).read(ServerWalk.KEPT)),
+    *ServerWalk.drawnWords(Safe(context).read(ServerWalk.DRAWN)).first.toTypedArray(),
     ServerHr.draftWords(Safe(context).read(ServerHr.DRAFT)) { id -> waiting.any { it.id == id } },
-    "Site entry and exit times".takeIf { com.example.erp.app.fence.FenceWatch.waiting(context) },
-) + ReceiverInbox.unsentWords(context)
+) + com.example.erp.app.fence.FenceWatch.unsentWords(context) + ReceiverInbox.unsentWords(context) +
+    listOfNotNull(chat?.takeIf { it > 0 }?.let { "Chat messages: $it" })

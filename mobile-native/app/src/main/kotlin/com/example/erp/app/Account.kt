@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.edit
 import com.example.erp.core.Access
+import com.example.erp.core.AccessWatch
 import com.example.erp.core.AppSettings
 import com.example.erp.core.Attendance
 import com.example.erp.core.Door
@@ -18,6 +19,7 @@ import com.example.erp.core.Earlier
 import com.example.erp.core.Grant
 import com.example.erp.core.LockNumbers
 import com.example.erp.core.LockRules
+import com.example.erp.core.OpenWork
 import com.example.erp.core.Outbox
 import com.example.erp.core.Outcome
 import com.example.erp.core.RefusalCodes
@@ -42,6 +44,9 @@ import java.util.UUID
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
+
+/** P396: what is finished before the pages follow a changed access: a fingerprint question, a face capture, a save on its way. */
+internal val OPEN_WORK = OpenWork(SystemClock::elapsedRealtime)
 
 /**
  * Who is signed in on this phone, and everything that follows from it: starting the sign-in, believing (or not)
@@ -98,6 +103,7 @@ class Account(
         http?.pendingCheckIn = { if (signOutDue) null else store.pendingCheckIn() }
         // S10 (SD5): a decision's header: the kept one for its ID, the one made in this run, or signed now once.
         http?.signDecision = { method, id, body -> DECISIONS.header(method, id, body, user, store.clockOffsetS, store.decisionHeader(id) ?: again[id]) }
+        http?.asksAccess = { access.asks(running()) } // P396
         // The team's marks without signal (b38, C12): sent per capture; the last ones before a role ends (G4). They go
         // with the sign-out, another person, a key erase and `no_access` only (TeamMarks), never with a withdrawal.
         store.senders = store.senders + (com.example.erp.core.TeamOffline.SYNC to com.example.erp.face.TeamMarks.Sender(app))
@@ -187,6 +193,25 @@ class Account(
             // S6 (b88): what waits on a receiver phone follows every start answer, wipe and ending of the sign-in (ReceiverInbox).
             ReceiverInbox.follow(app, value)
         }
+
+    /** P396 (core [AccessWatch]): the number of what this person may do, of the last start answer. In memory only. */
+    private val access = AccessWatch()
+
+    /** P396: the start answer must be read again: an alert said so, or another answer's number did. */
+    val accessOwed: Boolean get() = access.owed
+
+    /** P396: told, from whichever thread, when [accessOwed] turned true; the open screen then reads the start answer. */
+    @Volatile
+    var onAccessOwed: () -> Unit = {}
+
+    /** P396: the app came to the front: its next call also asks for the number. */
+    fun accessFront() = access.front()
+
+    /** P396: the alert `access_changed` came. It says nothing and gives nothing; a start answer decides ([start]). */
+    fun accessAlert() {
+        access.alert()
+        onAccessOwed()
+    }
 
     /** Goes up with every start answer that set [granted]: a reading on an alert that began before one is dropped. */
     private var grantedBy = 0L
@@ -451,9 +476,16 @@ class Account(
     private fun signedCall(method: String, args: Map<String, String?>, trackingId: String, read: Boolean, expect: Int? = null): Reply {
         // P319: the sign-in's number last, so a wipe between these reads leaves the others old and nothing is kept.
         val begun = Begun(PhoneLock.keyId(app), outbox.erasures, expect ?: generation)
-        val reply = if (read) signedOnce(method, args, trackingId, read = true, expect = expect) else noted(method, args, trackingId, expect)
-        if (read || !SignedDecision.resends(method, args)) return reply
-        return decided(method, args, trackingId, reply, begun)
+        // P396: a screen's own save (the outbox and the background sends name their sign-in, [expect]) ends before pages go.
+        val save = !read && expect == null
+        if (save) OPEN_WORK.begin()
+        try {
+            val reply = if (read) signedOnce(method, args, trackingId, read = true, expect = expect) else noted(method, args, trackingId, expect)
+            if (read || !SignedDecision.resends(method, args)) return reply
+            return decided(method, args, trackingId, reply, begun)
+        } finally {
+            if (save) OPEN_WORK.end()
+        }
     }
 
     /**
@@ -488,7 +520,7 @@ class Account(
 
     /** No sign-out asked for or done since, and no erase of the outbox done or due (`no_access`, `account_disabled`). */
     private fun stillTheirs(begun: Begun) =
-        !signOutDue && PhoneLock.keyId(app) == begun.keyId && outbox.erasures == begun.erasures && !prefs.getBoolean(ERASE_DUE, false)
+        !signOutDue && PhoneLock.keyId(app) == begun.keyId && outbox.erasures == begun.erasures && !eraseDue
 
     /**
      * [OutboxStore.keepDecision], asked and written under this account's lock: [wipe] and this class's erases of the outbox
@@ -585,6 +617,7 @@ class Account(
         // Nothing is sent for nobody: locked, or signed out.
         val first = usable(mine, held) ?: return Reply.Answer(401)
         val reply = http.callAs(first.access, method, args, trackingId, read, start, stillGoes(held, mine))
+        if (!start) compared(method, reply, mine)
         if (reply !is Reply.Answer || reply.status != 401) return reply
         // DA-1 (the owner, #225; PR #286): the account switched off (rule 7: deactivation): no renewal, all of it goes.
         if (refusalCode(http, first, reply.fields["code"], read) == ACCOUNT_DISABLED) return reply.also { disabled(mine) }
@@ -602,6 +635,13 @@ class Account(
         // P216 (S9): an ending code (`refresh_reused`, a pair a grace revoked used again) ends it with its own reason.
         if (again is Reply.Answer && again.status == 401) refusalCode(http, second, again.fields["code"], read).let { if (it == ACCOUNT_DISABLED) disabled(mine) else endedBy(mine, it) }
         return again
+    }
+
+    /** P396: the number that came with an answer the app read anyway; the start answer's own is read in [use]. */
+    private fun compared(method: String, reply: Reply, mine: Int) {
+        if (reply !is Reply.Answer || reply.status !in 200..299 || generation != mine) return
+        val number = reply.fields[AccessWatch.FIELD]?.takeIf { method == SignIn.BOOTSTRAP } ?: reply.access ?: return
+        if (access.heard(number, running())) onAccessOwed()
     }
 
     /**
@@ -788,7 +828,8 @@ class Account(
     @Synchronized
     private fun disabled(of: Int) {
         if (of != generation) return
-        val erased = eraseOutbox()
+        val (chat, times) = counted()
+        val erased = eraseOutbox(now = sum(chat, times))
         // BG-1: the send copies, the token and the job go now, also while locked (the outbox's own erase may wait for it).
         SendSafe.wipe(app)
         grantedBy++
@@ -797,8 +838,130 @@ class Account(
         if (erased != 0) show(Door.Out(SignInFailure.NOT_ALLOWED.sentence + " " + Outbox.erasedWords(erased)))
     }
 
-    /** S-b: the unsent work goes now; while locked, at the next opening ([opened]), never uncounted. How many went now ([Outbox.UNCOUNTED]: it could not be read). */
-    private fun eraseOutbox(): Int = outbox.forget() ?: 0.also { prefs.edit(commit = true) { putBoolean(ERASE_DUE, true) } }
+    /** S-b: the unsent work goes now; while locked, at the next opening ([opened]), never uncounted. How many went now ([Outbox.UNCOUNTED]: it could not be read). [now], [withOutbox]: see [forgetUnsent]. */
+    private fun eraseOutbox(now: Int, withOutbox: Int = 0): Int = forgetUnsent(now, withOutbox) ?: 0.also { noteErase() }
+
+    /**
+     * P370: an erase is due from now on, under a number of its own ([eraseDue]), beside those not finished: a storage
+     * that refuses this write keeps the earlier note, so the next erase must mark that one's numbers as done too. Only what
+     * the safe says is done leaves the note (locked: nothing), so it does not grow with each refusal on a full phone.
+     */
+    private fun noteErase() = writeNote(dueErases() - erasesDone().orEmpty() + id())
+
+    /**
+     * P370: done numbers the storage may still hold: it refused the write that took them out of the note. A key erase takes
+     * the safe's word that they are done ([ERASE_DONE]), so this run keeps it too, and [finishErase] writes it again.
+     */
+    @Volatile
+    private var stillStored = emptySet<String>()
+
+    @SuppressLint("UseKtx") // the suggested form hides whether the note was written
+    private fun writeNote(numbers: Set<String>) {
+        val before = dueErases() + stillStored
+        val edit = prefs.edit().apply { if (numbers.isEmpty()) remove(ERASE_DUE) else putString(ERASE_DUE, numbers.joinToString(" ")) }
+        stillStored = if (edit.commit()) emptySet() else before - numbers
+    }
+
+    /**
+     * P370: an erase is due ([noteErase]) and the safe does not say that each one noted is done ([ERASE_DONE], put there by the
+     * very write that takes the work out). So on a full phone the note and the work never contradict each other, also when
+     * the app ends in between: either the old work is still on the storage and the erase is due, or both are gone and what
+     * is there now was kept later. An earlier build's note is a plain `true`: a number like any other.
+     */
+    private val eraseDue: Boolean get() = (dueErases() - erasesDone().orEmpty()).isNotEmpty()
+
+    /** The numbers in the note. One erase is the erase of all of them. */
+    private fun dueErases(): Set<String> = prefs.all[ERASE_DUE]?.toString()?.split(" ")?.toSet().orEmpty()
+
+    /** All of them until the wipe, not the last alone: a full phone may still have an earlier note on its storage. Null while the app is locked and some are there: nobody knows then, so nothing is erased. */
+    private fun erasesDone(): Set<String>? = if (safe.sealed(ERASE_DONE) == null) stillStored else safe.read(ERASE_DONE)?.split(" ")?.toSet()?.plus(stillStored)
+
+    /**
+     * P370: how many unsent chat messages and site entry and exit times are kept, only for the sentence, so an erase never
+     * waits for it: read on a thread of its own, both within [countWaitMs]; not known, failed or too late is
+     * [Outbox.UNCOUNTED]. A late read only reads, its answer is dropped, and it holds no lock the erase needs
+     * (`SendSafe.peek`).
+     */
+    private fun counted(chat: Boolean = true): Pair<Int, Int> = runCatching {
+        val read = java.util.concurrent.FutureTask {
+            ((if (chat) ChatStore.unsentCount(app) else 0) ?: Outbox.UNCOUNTED) to (com.example.erp.app.fence.FenceWatch.unsentCount(app) ?: Outbox.UNCOUNTED)
+        }
+        kotlin.concurrent.thread(isDaemon = true) { read.run() }
+        read.get(countWaitMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+    }.onFailure { if (it is InterruptedException) Thread.currentThread().interrupt() }.getOrDefault(Outbox.UNCOUNTED to Outbox.UNCOUNTED)
+
+    /** One part not known: no number is claimed for the whole. */
+    private fun sum(vararg counts: Int): Int = if (Outbox.UNCOUNTED in counts) Outbox.UNCOUNTED else counts.sum()
+
+    /**
+     * P370 (the owner's C3 of 23 Dec 2026): the outbox, the team's waiting marks before it ([OutboxStore.forget]), then
+     * the kept site walk, the leave request sealed as a draft and the signed fences drawn on the map (the owner, 25 Dec 2026). How many went, as [OutboxStore.forget]; null while
+     * locked: nothing goes. Stopped half way: whoever asked asks again (the server refuses again, or the erase is
+     * still due, [eraseDue]), and it goes on with what is left. Under the leave request's own lock, so the draft is never moved into the
+     * outbox behind this erase. Null too when the phone could not write the removal (storage full), so it is not said to
+     * be done and stays due; how many went is said once it is ([unsaid]).
+     * [now]: how many things the caller erases itself right after this, also while locked. [withOutbox]: how many go with
+     * the outbox's send copies ([SendSafe.wipe]).
+     */
+    private fun forgetUnsent(now: Int, withOutbox: Int): Int? = synchronized(ServerHr.InFlight) {
+        fun locked(): Int? = null.also { unsaid = sum(unsaid, now) }
+        // The outbox alone answers also while locked when nothing waits in it; these are read first, so they do not.
+        val apart = listOf(ServerWalk.KEPT, ServerHr.DRAFT, ServerWalk.DRAWN)
+        val own = apart.filter { safe.sealed(it) != null }.associateWith { safe.read(it) ?: return locked() }
+        val before = erasesDone() ?: return locked()
+        val waiting = outbox.waiting
+        val words = listOfNotNull(ServerWalk.keptWords(own[ServerWalk.KEPT]), ServerHr.draftWords(own[ServerHr.DRAFT]) { id -> waiting.any { it.id == id } })
+        val gone = outbox.forget() ?: return locked()
+        val erased = sum(gone, words.size, ServerWalk.drawnUnsent(own[ServerWalk.DRAWN]), withOutbox, now)
+        // Every name, always: this write holds the whole file, so its answer is also about a removal that failed before.
+        // The due erases' numbers with it: from this write on they are done, and what is kept later is never taken for them.
+        val done = dueErases().ifEmpty { null }?.let { mapOf(ERASE_DONE to (before + it).joinToString(" ")) }.orEmpty()
+        val written = safe.put(done, removed = apart)
+        if (safe.sealed(ServerWalk.DRAWN) == null) DrawnWaiting.count = 0 // the open app's waiting line
+        when {
+            // Locked just before that write: the walk, the draft and the fences are still there and are counted when they go.
+            !written -> null.also { unsaid = if (own.keys.any { safe.sealed(it) != null }) sum(unsaid, gone, withOutbox, now) else sum(unsaid, erased) }
+            // A new sign-in the server has not named yet may be another person's: they never read the earlier number.
+            fresh != null && freshOwner == null -> erased
+            else -> sum(erased, unsaid).also { unsaid = 0 }
+        }
+    }
+
+    /**
+     * How many went and nobody read it yet ([forgetUnsent] unwritten or locked, [finishErase]); said with the next refusal,
+     * or to the same person let in again ([use]). A number only, kept across a restart; the wipe clears it.
+     */
+    private var unsaid: Int
+        get() = prefs.getInt(ERASE_UNSAID, 0)
+        set(count) { if (count != unsaid) prefs.edit(commit = true) { putInt(ERASE_UNSAID, count) } }
+
+    /**
+     * P370: an erase still due ([eraseDue]) is done now. How many went; null when it could not be done or written. Not
+     * written (storage full), the open app holds nothing of the old work any more. With a pair held (let in again, or
+     * `no_access`, which keeps it) this run never erases for it again: it would take what the person keeps from now on (a
+     * server that still refuses erases again). With nobody in it is due anew, so the next opening says how many went.
+     */
+    private fun finishErase(): Int? {
+        val due = (dueErases() + stillStored).ifEmpty { return null }
+        val done = erasesDone() ?: return null // locked just now: asked again at the unlock
+        if (done.containsAll(due)) {
+            // Done already. Its note goes only once that is surely on the storage, in a new key's empty safe too.
+            if (safe.put(mapOf(ERASE_DONE to done.joinToString(" ")))) writeNote(emptySet())
+            return null
+        }
+        val erased = forgetUnsent(now = 0, withOutbox = counted(chat = false).second)
+        val held = tokens() != null
+        if (erased != null) writeNote(emptySet()) else if (!held && !eraseDue) noteErase()
+        if (erased != null && held) unsaid = sum(unsaid, erased) // the next answer replaces the page at once: said with a refusal
+        return erased
+    }
+
+    /**
+     * P370: a page's write of its unsent work (the site walk, the leave request, a drawn fence): only for a person who is in, and under
+     * the lock [forgetUnsent] runs in: a page still open when the account was switched off puts nothing back.
+     */
+    @Synchronized
+    fun whileIn(write: () -> Boolean): Boolean = door is Door.In && write()
 
     /**
      * b93 (MD, 11 Dec 2026): a 401 after a renewal, by its code: a server's ending code ([SignIn.ENDING_CODES],
@@ -821,6 +984,7 @@ class Account(
         if (of != generation) return
         generation++
         granted = emptyList()
+        access.forget() // P396
         fresh = null
         freshStart = null
         freshOwner = null
@@ -962,6 +1126,7 @@ class Account(
         // The sign-in this start is for: a late answer of an earlier one (signed out, another person) changes nothing.
         val mine = generation
         if (tokens() == null) return
+        val begun = access.begin() // P396: an alert that comes from here on asks for a start answer of its own
         val callId = id()
         // P333 review: a step of the sign-in, so never behind four transfers (HttpTransport's lane of decisions).
         val codes = RefusalCodes(Transport { method, args, trackingId -> signedOnce(method, args, trackingId, read = true, start = true) })
@@ -976,7 +1141,7 @@ class Account(
         when (if (result.outcome == Outcome.NOT_ALLOWED && !noAccess) Outcome.SERVER_FAILED else result.outcome) {
             Outcome.SAVED, Outcome.STORED_DIFFERENTLY -> {
                 // A late answer of an earlier sign-in: nothing follows (no alerts, crash reports or faces for it).
-                if (!use(startText(result.fields), firstHand = true, mine = mine, byItself = byItself)) return
+                if (!use(startText(result.fields), firstHand = true, mine = mine, byItself = byItself, begun = begun)) return
                 tellAlerts()
                 // BG-1 (N1): the send-only token, only from the open app and the phone's own sign-in.
                 user?.let { me -> if (door is Door.In && Session.isOpen) SendJob.issue(app, me, transport) }
@@ -997,7 +1162,8 @@ class Account(
                     // `no_access` (P134): the account may not use the app (rule 7: deactivation), so its unsent work goes,
                     // and the person is told how much. After the check above, so a late refusal of an earlier sign-in
                     // never erases the next person's outbox.
-                    val erased = eraseOutbox()
+                    val (chat, times) = counted()
+                    val erased = eraseOutbox(now = chat, withOutbox = times)
                     // B70's kept word stays: `no_access` keeps the tokens, so a restart still follows the server's last word.
                     generation++
                     PhoneReports.forget(app) // P331: a deactivation takes the unsent phone reports too (after the number moved)
@@ -1147,7 +1313,7 @@ class Account(
      * dropped or ended the sign-in (too long unused): nothing more follows from it.
      */
     @Synchronized
-    private fun use(text: String, firstHand: Boolean, mine: Int? = null, byItself: Boolean = false): Boolean {
+    private fun use(text: String, firstHand: Boolean, mine: Int? = null, byItself: Boolean = false, begun: Int = 0): Boolean {
         if (firstHand && (generation != mine || tokens() == null)) return false
         val answer = startMap(text)
         val who = SignIn.who(answer)
@@ -1170,6 +1336,7 @@ class Account(
                 }
                 fresh = mine
             }
+            finishErase() // P370: before the door opens, so an erase still due never takes work kept after it
             prefs.edit(commit = true) {
                 putString(USER, who)
                 (answer["full_name"] as? String)?.trim()?.takeIf { it.isNotEmpty() }.let { if (it == null) remove(NAME) else putString(NAME, it) }
@@ -1218,7 +1385,12 @@ class Account(
                 val facts = Access.facts(answer)
                 // R15: a person without face work (a PM anywhere, or a role that no longer uses it) keeps no workers' faces.
                 if (Access.faceWithdrawn(facts)) com.example.erp.face.FaceKit.withdraw(app)
-                show(Door.In(start.person, start.newerServer, start.settings.problems, facts, start.contract))
+                // P396: only the server's own answer says what the person may do; the number says whether that changed.
+                val changed = firstHand && access.started(answer[AccessWatch.FIELD] as? String, begun, running())
+                if (!firstHand) access.kept(answer[AccessWatch.FIELD] as? String) else if (!access.owed) AlertCenter.accessShown(app)
+                show(Door.In(start.person, start.newerServer, start.settings.problems, facts, start.contract, accessChanged = changed))
+                // P370: the same person let in again (another's sign-in wiped it above) reads what went before; locked: at the next start answer.
+                if (firstHand && unsaid != 0 && outbox.tellErased(Outbox.erasedWords(unsaid))) unsaid = 0
             }
         }
         settle()
@@ -1251,10 +1423,7 @@ class Account(
         if (signOutDue(app)) return false
         settle()
         // S-b: an erase decided while locked runs now, and the person is told how much went.
-        if (prefs.getBoolean(ERASE_DUE, false)) outbox.forget()?.let { erased ->
-            prefs.edit(commit = true) { remove(ERASE_DUE) }
-            if (erased != 0) show(Door.Out(SignInFailure.NOT_ALLOWED.sentence + " " + Outbox.erasedWords(erased)))
-        }
+        finishErase()?.let { erased -> if (erased != 0) show(Door.Out(SignInFailure.NOT_ALLOWED.sentence + " " + Outbox.erasedWords(erased))) }
         if (tokens() == null) {
             if (door !is Door.Out) show(Door.Out())
             return false
@@ -1407,10 +1576,11 @@ class Account(
         fun note() = written(true) { wiping(app).edit().putBoolean(WIPE_STARTED, true).commit() }
         var noted = note() || note()
         if (!noted) {
-            // P323 (owner's review of 3086bd617, 1): a full storage: the wipe's own copies and opened files go first, to make
-            // room, then the note once more. Both are steps of the wipe anyway, safe to run early and again.
+            // P323 (owner's review of 3086bd617, 1): a full storage: the wipe's own copies, opened files and kept site maps
+            // (P298) go first, to make room, then the note once more. All are steps of the wipe anyway, safe to run early and again.
             runCatching { KeptCopies.wipe(app) }
             runCatching { forgetServerFiles(app) }
+            runCatching { ServerSiteMaps.wipe(app) }
             noted = note()
         }
         // Still not written: every step runs, the sign-out says it did not finish, and this run lets nobody sign in.
@@ -1429,6 +1599,7 @@ class Account(
             {
                 generation++
                 granted = emptyList()
+                access.forget() // P396
                 attempt = null
                 fresh = null
                 freshStart = null
@@ -1452,7 +1623,7 @@ class Account(
             { check(SignupStore.forget(app)) }, // the sign-up's record, and the sign-in key's name and ID (P82)
             {
                 outbox.forgetMemory() // the outbox went with the safe (lock.forget); nothing of it stays in memory
-                DrawnWaiting.count = 0 // P298: nor how many drawn fences wait (the waiting line, the sign-out question)
+                DrawnWaiting.count = 0 // P298: nor how many drawn fences wait (the waiting line)
             },
             { onWipe?.invoke() }, // what the sign-up's desk holds in memory (the request, the form's copy with the photo)
             { tracer.clear() },
@@ -1610,6 +1781,13 @@ class Account(
          */
         private const val RENEW_WAIT_MS = 25_000L
         private const val ERASE_DUE = "outbox-erase-due"
+
+        /** In the safe: the numbers of the due erases that are done ([eraseDue]). */
+        private const val ERASE_DONE = "outbox-erase-done"
+        private const val ERASE_UNSAID = "outbox-erase-unsaid"
+
+        /** P370: how long an erase waits for [counted]; a test sets its own. */
+        internal var countWaitMs = 1_500L
 
         /** P323: the file and the note of a wipe under way; its own file, so the wipe's clearing of [FILE] keeps it. */
         internal const val WIPING = "account-wipe"

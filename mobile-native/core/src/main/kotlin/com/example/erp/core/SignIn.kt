@@ -265,7 +265,8 @@ sealed interface Door {
 
     /** Signed in. [problems] are the settings the server sent wrongly. */
     /** [contract]: the start answer's `contract`, so a screen is offered only where the server has its calls (b113). */
-    data class In(val person: SignedIn, val newerServer: Boolean = false, val problems: List<String> = emptyList(), val facts: Facts? = null, val contract: String? = null) : Door
+    /** [accessChanged] (P396): this start answer's access is not the one the app showed before; the person is told. */
+    data class In(val person: SignedIn, val newerServer: Boolean = false, val problems: List<String> = emptyList(), val facts: Facts? = null, val contract: String? = null, val accessChanged: Boolean = false) : Door
 
     data class Update(val have: String, val need: String) : Door
 

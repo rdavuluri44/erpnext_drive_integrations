@@ -13,13 +13,15 @@ phone and, by QR code, on a computer. The same fingerprint opens the locked app.
 ## Entry files
 
 - App, `core`: `SignIn.kt` (the sign-in's paths, its limits, the known contracts), `AuthFlow.kt`, `WebAuthn.kt`,
-  `Signup.kt`, `StartAgain.kt`, `Lock.kt` (when it locks), `Seal.kt` (how things are sealed), `Hybrid.kt` (QR sign-in).
+  `Signup.kt`, `StartAgain.kt`, `AccessWatch.kt` (when a changed access is read again, P396), `Lock.kt` (when it locks),
+  `Seal.kt` (how things are sealed), `Hybrid.kt` (QR sign-in).
 - App, Android: `Account.kt` (sign-in, renewal, start answer, wipe), `AppKey.kt` (the passkey), `KeyFlow.kt`,
   `SignUp.kt`, `PhoneLock.kt` (the lock and its key), `Safe.kt` (sealed storage), `SendSafe.kt` (the second, smaller one).
 - Server: `portal/sso.py` (sessions, sign-out), `portal/mobile.py` (the app's tokens tied to the passkey session),
   `portal/native_app.py` (the app's client and link file), `custom_hr/presence.py` with `custom_hr/presence_rules.py`
   (which device may do what), `custom_hr/signin_service.py`, `custom_hr/kill_switch.py`, `custom_hr/app_start.py` and
-  `custom_hr/handshake.py` (the start answer), `phone_app/signup.py` (access and re-key). `presence_hooks.py` loads
+  `custom_hr/handshake.py` (the start answer), `custom_hr/access_number.py` (its number for the person's access),
+  `phone_app/signup.py` (access and re-key). `presence_hooks.py` loads
   whatever features a site switches off.
 - Sign-in service: `integrations/authentik`.
 
@@ -67,6 +69,8 @@ Everyone signs in the same way. The project manager confirms who a new person is
 
 ## What breaks if you change it
 
+- **What a person may do:** a new fact of the start answer about the person belongs in `custom_hr/access_number.py` too, or an
+  open app finds its change only at the next start answer (P396).
 - **The start answer:** every screen is chosen from it. A changed field renews the contract (`custom_hr/contract.py`), and
   the app's contract lists follow, or older and newer versions hide features.
 - **The sealed files or the lock's key:** unsent work, chat, mail and faces are sealed with the same key. A change without

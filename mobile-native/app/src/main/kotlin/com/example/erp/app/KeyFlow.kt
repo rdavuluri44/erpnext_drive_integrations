@@ -39,6 +39,8 @@ class KeyFlow(
     private val jar: CookieManager = newJar(),
     /** b122: test builds only ([TestParts.keyChecks]; never in a release): the key check's one line when the key is refused. */
     private val keyChecks: Boolean = TestParts.keyChecks,
+    /** P395: the pause before a step is read again ([readAgain]); the tests wait for nothing. */
+    private val rest: (ms: Long) -> Unit = Thread::sleep,
 ) {
     /** What the caller does next. */
     sealed interface Step {
@@ -54,18 +56,28 @@ class KeyFlow(
         /** The sign-in came back to the app: hand [link] to [Account.returned]. */
         class Back(val link: String) : Step
 
-        /** Stopped; [refusal] when the service refused, with what that means. [again]: the same step may be tried again. */
-        class Stop(val sentence: String, val refusal: FlowRefusal? = null, val again: Boolean = false) : Step
+        /**
+         * Stopped; [refusal] when the service refused, with what that means. [again]: the same step may be tried again.
+         * [lost]: because no answer came ([readAgain]), never because of one.
+         */
+        class Stop(val sentence: String, val refusal: FlowRefusal? = null, val again: Boolean = false, val lost: Boolean = false) : Step
     }
 
     private val origin = "https://" + scope.rpId
     private var executor: String? = null
     private var userName: String? = null
-    private var made: Created? = null
+    @Volatile private var made: Created? = null
+
+    /** P395: the key was made and sent in this session: a lost answer is read again ([readAgain]), so a wait can take minutes. */
+    val keySent: Boolean get() = made != null
     /** The prompt step was sent: the key may be taken although its last answer was lost. */
     var prompted = false
         private set
     private var enrolment = false
+    /** P395: [readAgain] is reading by itself: nothing that was sent already is sent again, and no new key is asked for. */
+    private var reading = false
+    /** P395: whether [readAgain] may still go on: false once this session was dropped or a wipe began. Set by the desk with each step. */
+    @Volatile var go: () -> Boolean = { true }
     /** The steps of one call from outside ([open], [sendKey], [signIn], [sendSignature]): a retry starts its own count. */
     private var hops = 0
     /** The last answer of this call, for the one log line of [unknown] (its status, whether it had a body, its component). */
@@ -79,7 +91,7 @@ class KeyFlow(
         val address = executor ?: AuthFlow.executor(signInBase, Signup.FLOW, AuthFlow.invitationQuery(invitation)) ?: return unknown("executor-null")
         executor = address
         // Opened again after the key was sent: the key exists, and only its answer is missing.
-        return answer(hop("open", address), lost = if (made == null) ENROL_LOST else KEY_SENT_LOST)
+        return readAgain(answer(hop("open", address), lost = if (made == null) ENROL_LOST else KEY_SENT_LOST))
     }
 
     /** Contract 2.2, then 2.3 when the service asks for the prompt step. */
@@ -88,8 +100,30 @@ class KeyFlow(
         hops = 0
         last = null
         val body = AuthFlow.registration(created) ?: return unknown("registration-body")
-        return post(body, KEY_SENT_LOST, "key")
+        return readAgain(post(body, KEY_SENT_LOST, "key"))
     }
+
+    /**
+     * P395, point 3 (core `AuthFlow` FL20): the key was sent and no answer came: the session's step is read again (a GET,
+     * nothing sent) by itself, after each of [READ_PAUSES_MS]. What is read may only carry on what was sent once: the
+     * prompt step not sent yet, the end, a refusal. A step the service still waits for (the key's, or the prompt sent
+     * already) is not answered by itself: that is the person's next tap on Make my key (FL18), as before.
+     */
+    private fun readAgain(first: Step): Step {
+        var step = first
+        if (made == null) return step
+        reading = true
+        for (pause in READ_PAUSES_MS) {
+            if ((step as? Step.Stop)?.lost != true) break
+            rest(pause)
+            if (!go()) break
+            step = answer(hop("read", executor ?: break), KEY_SENT_LOST)
+        }
+        reading = false
+        return step
+    }
+
+    private fun noAnswer(sentence: String) = Step.Stop(sentence, again = true, lost = true)
 
     /** Contract 3a: from the sign-in's start address to the return, as [name] (the user name the key was made for). */
     fun signIn(address: String, name: String): Step {
@@ -129,10 +163,10 @@ class KeyFlow(
 
     /** One answer of the flow API to what the app does next (core `AuthFlow.stage`). */
     private fun answer(page: Page?, lost: String): Step {
-        page ?: return Step.Stop(lost, again = true)
+        page ?: return noAnswer(lost)
         last = page
         // A gateway's failure or page (502 at a site with poor signal) is no answer of the flow: the same step again.
-        if (page.status >= 500 || (page.body == null && page.status !in 300..399)) return Step.Stop(lost, again = true)
+        if (page.status >= 500 || (page.body == null && page.status !in 300..399)) return noAnswer(lost)
         if (++hops > AuthFlow.MOST_HOPS) return Step.Stop(AuthFlow.TOO_MANY)
         // FL19: authentik answers a passed stage with a plain 302 to the same executor: followed with a GET, nowhere else.
         if (page.status in 300..399 && page.body == null) {
@@ -146,12 +180,15 @@ class KeyFlow(
             Stage.Identify -> userName?.let { post(AuthFlow.identify(it), lost, "identify") } ?: unknown("identify-no-user")
             is Stage.Register -> {
                 if (!enrolment) return unknown("register-not-enrolment")
+                if (reading) return noAnswer(lost)
                 // The relying party must be this build's sign-in host, the origin exactly its https address (K1-K3).
                 CreateRequest.own(scope, stage.rpId, origin, stage.challenge, stage.userHandle, stage.algorithms, stage.excluded, stage.challengeText)
                     ?.let { Step.MakeKey(it, stage.userName) } ?: Step.Stop(WRONG_SERVICE)
             }
             Stage.Prompt -> {
                 val key = made ?: return unknown("prompt-before-key")
+                // Also when the key was lost or a wipe began while the answer was on its way: nothing more is sent.
+                if (reading && (prompted || !go())) return noAnswer(lost)
                 prompted = true
                 post(AuthFlow.prompt(key) ?: return unknown("prompt-body"), lost, "prompt")
             }
@@ -271,6 +308,9 @@ class KeyFlow(
 
         /** The cookie jar of one session. In memory only (the MD decides whether it may be kept sealed): change it here. */
         fun newJar(): CookieManager = CookieManager(null, CookiePolicy.ACCEPT_ORIGINAL_SERVER)
+
+        /** P395: after a lost answer the step is read again after each of these pauses, then the person is told. */
+        val READ_PAUSES_MS = listOf(2_000L, 5_000L, 10_000L)
 
         const val ENROL_LOST = "No connection, so the key was not made yet. Your approval is kept while the app stays open: tap Make my key when you have signal."
         const val KEY_SENT_LOST = "Your key was made and sent, but no answer came back, so the app cannot tell whether the login service took it. Your approval is kept while the app stays open: tap Make my key when you have signal. The app asks the login service first, and makes a new key only if the first one did not arrive."

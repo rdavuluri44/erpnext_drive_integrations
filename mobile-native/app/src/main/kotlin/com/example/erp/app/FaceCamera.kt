@@ -111,7 +111,14 @@ import kotlin.math.hypot
 @Composable
 fun FaceCamera(selfie: Boolean, cue: Cue? = null, pair: Boolean = false, onPair: (String, String) -> Unit = { _, _ -> },
     step: StepAsk? = null, onStepped: (String?, HeldStep?) -> Unit = { _, _ -> }, calm: Boolean = false, onDone: (String?) -> Unit,
-) = CameraAllowed({ onDone(null) }) { Viewfinder(selfie, cue, pair, onPair, step, onStepped, calm, onDone) }
+) = CameraAllowed({ onDone(null) }) { CaptureOpen(); Viewfinder(selfie, cue, pair, onPair, step, onStepped, calm, onDone) }
+
+/** P396: a running face capture is finished before the pages follow a changed access ([OPEN_WORK]). */
+@Composable
+internal fun CaptureOpen() = DisposableEffect(Unit) {
+    OPEN_WORK.begin()
+    onDispose { OPEN_WORK.end() }
+}
 
 /** [content] once the camera is allowed for the app: asked for first; refused, the way to the app's settings and [onBack]. */
 @Composable

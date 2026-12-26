@@ -797,6 +797,89 @@ affected. The points are design, not the owner's words.
 - **Where:** guide `docs/guides/desktop-client.md`; `integrations/desktop-client/` (README; the browser window
   in `shell/`, the node in `node/`); `integrations/headscale/policy.hujson`; `modules.json`;
   `docs/open-source.json`; tests `tests/test_desktop_client.py`, `tests/test_headscale_module.py`.
+### The sign-up survives a second tap and a late answer — P395 (25 December 2026)
+
+- **Decided:** agreed: owner, 25 December 2026 (#225, comment 8062644230: "Yes: P395"), points 1 to 4 of comment 8023865377,
+  with a security review of its own; the MD, 25 December 2026 (#225, 8062444766: "sign-up repair yes").
+- **Why:** on 24 December an invitation was started twice on a phone. The second start deleted the phone's unconfirmed key,
+  although the sign-in service had accepted it and only its answer was lost. The person could not go on without an admin.
+- **1. A new start keeps an unconfirmed key.** The app deletes it when the service asks for a new one (just before that one is
+  made), or says that it does not hold this one: at the sign-in it names other keys, or refuses this key by its own code. The
+  person's own "Request access", "I had the app before", "Ask again" and "Start again" delete it too, as before.
+  This replaces the owner's earlier rule (b1b67a5) that a new start deletes the unfinished key.
+  The test that held the old rule, `aNewInvitationDeletesTheKeyOfTheUnfinishedAttempt`, is changed openly: it is now
+  `aNewInvitationDeletesTheOldKeyWhenTheServiceAsksForANewOne`, and `p395_aSecondStartKeepsTheKeyTheServiceMayHold` holds the new one.
+- **2. After "Invalid invite"** with an unconfirmed key on the phone, the app offers the sign-in with that key. The page names the
+  account. Nothing starts before the person taps "Sign in with fingerprint" and uses the finger. With an own request `status` is
+  asked as before, and the offer stands beside it. No offer after a refused or expired request, after a wipe, or while the phone
+  holds another person's data. The key counts as the person's own once a sign-in made with exactly this key succeeded.
+- **3. After a lost answer** to the key, the app reads the session's step again by itself (a GET, nothing sent), after 2, 5 and 10
+  seconds. It goes on when the service has finished, refuses, or waits for the second step and that was never sent: then the app
+  sends the second step by itself, once. It never sends the key or its second step twice by itself and makes no new key by
+  itself: when the service still waits for one of them, the person is told and taps Make my key, as before. A wipe or a lost
+  key ends the reading. **The price is time:** each read may itself wait 60 seconds. With a silent service that is about 4
+  minutes 20 seconds at worst (about 5 minutes 20 if the second step also goes out and is lost). The page then shows "Talking
+  to the login service…" and its main buttons are off. After the first minute a second line stands under it: "No answer yet.
+  The app keeps trying for a few minutes. Please keep it open." (agreed in wording with the owner's agent, 25 December 2026,
+  #225, 8066260730; for the owner).
+- **4. The app's own log** gets the class name of the connection error ("no answer: SocketTimeoutException"), never its message.
+- **The approver's page (agreed by the owner on 25 December 2026, relayed by his agent):** when an admin approves again although the person's phone already
+  has its key, a later server answers `enrolled` and makes no new link. The app then says "This person's phone is set up
+  already. Nothing more to do." A server without that change answers as before, and the app says what it said before.
+- **Not changed:** the key stays in the phone's chip behind the fingerprint; one key at a time; the wipe of an earlier person's
+  data (a key is never offered while the phone holds another person's data; otherwise the page names its account, and only a
+  tap and a fingerprint use it); an unconfirmed key signs no document; a refused key is deleted at once; "Ask again", "Request access" and "I had the
+  app before" give up a key nobody confirmed ("Start again" on an open request asks `status` first).
+- **Left out:** the offer after the service's other refusal of an invitation (`APP_KEY_INVITATION_REFUSED`): the agreed text
+  names "Invalid invite" only. The key is kept there too.
+- **Where:** `mobile-native` `SignUp.kt` (`start`, `make`, `stopped`, `tryKey`), `KeyFlow.kt` (`readAgain`), `HttpTransport.kt`
+  (`hop`), `WelcomeScreen.kt` (`tryKeyWords`), the test builds' `InvitedKey.kt`; path tables in core `Signup.kt` (SU18, SU19) and
+  `AuthFlow.kt` (FL18, FL20); tests `SignUpTest` (`p395_*`), `ScreensTest`; guide `docs/guides/sign-in.md`, SOP
+  `docs/sop/onboarding-identity-and-biometrics.md`; the approver's page: core `SignupCheck.kt` (SC7b), `SignupChecks.kt`. No
+  server change here, no manual step. AI-assisted by Claude Code.
+
+### A new role shows while the app is open — P396 (25 December 2026)
+
+- **Decided:** the MD's wish of 24 December 2026 (the app should follow a new role by itself while it is open, and tell the
+  person); the plan's points 1 to 4 on #225 (comment 8022592288); the owner's yes, 25 December 2026 (comment 8062644230: "Yes:
+  P396"), with two sentences: "Your access in the app has changed." and "Your access has changed. The app is up to date."
+- **1. The server tells the person once.** After a role, a place in a site's team or an account changed, one alert
+  (`access_changed`) goes to that person's phone, whoever changed it and wherever: it follows the save of the User or the
+  Field Site. It carries nothing but its kind. An account that was just switched off gets one last alert; its phone's record
+  is switched off with the save itself, so no other alert reaches it, and is deleted right after.
+- **2. The open app follows.** The alert is only a hint: the app reads the start answer again, and that answer alone decides
+  what is shown. The page on screen stays with all that is typed on it; one the person may no longer use closes with a
+  sentence that stays until it is read. What waits to be sent stays in the outbox and goes; the server decides it, as always.
+  *Except in two cases, by the rules agreed before:* the account is switched off (`account_disabled`), or the person's last tie
+  to the app is gone (`no_access`). Then the phone erases the unsent work, the faces and the kept copies, and tells the person how
+  much went. New is only the time: an open app that nobody touched erased nothing until its next call; now it asks within
+  seconds. So a wrong switch-off, or a move done in two saves that leaves the person without any place in between, costs the
+  unsent work at once. *What to do:* give the new place or role first, then take the old one.
+  **A site switched off is the bigger case:** its whole team is told, and everybody whose only tie to the app was that site (no
+  active Employee record, no HR or admin role) meets this at the same moment. *What to do:* let the team send first (no phone
+  says "Saved on this phone, ... waiting to send." any more), then switch the site off.
+- **3. A lost alert is found.** The start answer carries one number for what the person may do (`access_number`: their roles,
+  their places in the teams, the teams they lead, their Employee record; it names nothing). When the app comes to the front, and at most
+  every 5 minutes, one call it makes anyway asks for the number in the header `X-Unformat-Access`; another number: the start answer is
+  read again. No call is added. *So an open app that nobody touches may make no call and compare nothing:* there the alert does it, else
+  the next call. (On the key phone the heartbeats of the same-network rule, where it is on, ask for the number too.)
+- **4. What is open is finished first:** a fingerprint question, a face capture, a save on its way, and two seconds after.
+- **An older app** drops the alert it does not know and reads its access at the next opening, as before. An older server
+  sends no number, and the app then compares nothing. The contract's fingerprint does not change: no covered function did.
+- **Exception to P108** ("The notification service: one trigger, one record per person and thing"): `access_changed` does not go through
+  the service. It has no record, no mail and no Inbox entry; the number finds a lost one.
+- **A hint stops nothing:** an error while queueing the alert (the queue is down) is written to the server's log; the save goes through.
+- **Also told:** the person who made the change, when it is their own access; the whole team of a site that is new or switched
+  on or off; an account switched on again, if it has a phone; an engineer whom a supervisor is given to or taken from.
+- **Not told by an alert, but found by the number:** the role Request Approver, which the system gives and takes by itself
+  (P291), and any other role row written directly, without a save of the User; an engineer's first own team; the person's Employee record
+  (linked, unlinked, no longer Active); their own worker assignment; a Field Site that is deleted. A module or a setting switched for everybody is not a person's access.
+- **For the owner's yes:** the sentence of a page that closes, "You can no longer use this page, so it was closed. If you typed
+  something or took a photo and did not send it, it was not sent."
+- **Where:** `mobile_push/events.py`, `mobile_push/sender.py` (`last_alert`), `custom_hr/access_number.py`; the app's core
+  `AccessWatch.kt`, `Account.kt`, `MainActivity.kt`, `AppFrame.kt`; tests `test_access_changed`, `AccessWatchTest`, `AccountTest`,
+  `AccessFrameTest`; guides `docs/guides/notifications-and-phone-alerts.md`, `docs/guides/phone-app.md`,
+  `docs/guides/device-and-presence.md`; the pages `docs/architecture/modules/mobile-push.md` and `sign-in-and-keys.md`.
   AI-assisted by Claude Code.
 
 ### The load test plays a morning of 200 phones on ten made-up sites, from another computer (P144, 24 December 2026)
@@ -8552,6 +8635,7 @@ replaced by its default, so the service never stops over a setting.
   "inform" yet (admin alerts and document notices will); the portal's older opt-in browser alerts keep their own
   triggers for now.
 - **Where:** `erpnext_drive_integrations/notifications/`, `erpnext_drive_integrations/mobile_push/`.
+- **Exception, 25 December 2026:** the alert that a person's own access changed; P396, see there.
 - **Replaced in part on 29 November 2026** by "The phone app has five places" (three kinds of notice, only a decision rings) and "No personal Notices room in chat; notices are in the Inbox": inform no longer goes to a Notices room in chat. The rest of this entry stands.
 - **Where (SOP, guide):** `docs/guides/notifications-and-phone-alerts.md`; no manual step: the service runs by itself; its settings are on its admin page (P162).
 
@@ -16895,8 +16979,12 @@ check themselves in keep their existing workflows.
 - **The question before the sign-out** now also names: a site walk kept on the phone (signed, or not finished), a leave
   request still kept as a draft (one the outbox holds already is named once), waiting site entry and exit times, how
   many number-check messages wait, and each of these that cannot be read; and, in a sentence of its own, how many team
-  marks were refused for good. Past the offline hours it says only how many, never what. Unsent chat messages are still
-  not named (P331's entry).
+  marks were refused for good. Past the offline hours it says only how many, never what.
+- **Fences drawn on the map** (P298; added 23 December 2026) are named the same way: each signed fence not sent yet by its
+  name, fences that cannot be read, and, in a sentence of its own, how many the company system refused and the person has
+  not seen yet; past the offline hours only how many, never what. The question reads them from the phone's encrypted
+  storage when it opens. Before, it asked a count kept in memory, which is empty after a restart until the first sending:
+  a fence signed without signal could be erased unnamed when the app was opened again past the offline hours.
 - **"Cannot be read" is never said of a locked app:** the safe now tells three things apart: nothing stored or locked,
   readable, and stored but not opened by the open key (`Safe.read`). Only the last counts as damage; while the app is
   locked nothing is erased, replaced or called damaged. A damaged outbox is still never written over.
@@ -16906,14 +16994,81 @@ check themselves in keep their existing workflows.
 - **The receiver's messages:** a sealed list that cannot be read stays until the person removes it on "Receive number
   checks", after a question, or until this phone is no longer a receiver or is signed out; new messages are handed over
   meanwhile and sealed beside it. Before, the next message replaced it, also when the app locked at the wrong moment.
-- **Known limits:** a leave draft that cannot be read is named at the sign-out but still replaced by the next leave
-  request; one site entry or exit time that cannot be read still holds all of them back. Neither was part of the
-  decision.
-- **Texts:** the owner agreed all eleven new sentences on 23 December 2026 ("go as recommended").
-- **Where:** `mobile-native` `Safe.kt` (`read`), `OutboxStore.kt` (`unsentWords`, `otherUnsent`, `OutboxLines`, `forget`),
-  `Parts.kt` (`SignOutDialog`), `WalkScreen.kt`, `ServerHr.kt`, `ReceiverInbox.kt`, `ReceiverScreen.kt`, `Account.kt`,
-  `core` `TeamOffline.rows`, `Outbox`, `NumberReceiver`; guide `docs/guides/phone-app.md`; tests named `p300_...` in
-  `OutboxStoreTest`, `AccountTest`, `PhoneFacesTest`, `WalkScreenTest`, `ReceiverInboxTest`, `ReceiverScreenTest`.
+- **Four more points** (owner, 23 December 2026, on #225: "yes to the four points you left as they are today: a leave
+  draft that cannot be read is asked about first, as for the walk; only the bad site entry or exit time is skipped; after
+  'account disabled' a kept site walk and a leave draft are erased too; unsent chat messages are named at the sign-out"):
+  - **Leave request:** one that cannot be read is never replaced by the next one. The page "Ask for leave" says so and
+    removes it only after a question; until then no new request is sent.
+  - **Site entry and exit times:** the others are sent and new ones are kept, also when the whole sealed list is damaged
+    (`SendSafe.read` tells that from a key that does not answer now). One that cannot be read stays until the sign-out,
+    is named there, and the line for unreadable kept work shows meanwhile. When the server ends the send-only token, the
+    whole list goes at once, as before (P288).
+  - **After "account disabled" or "no access"** the kept site walk and the leave request kept as a draft go too: after the
+    team's waiting marks and the outbox, counted in the same sentence, one that cannot be read as one. Locked, nothing
+    goes until the next unlock. Stopped half way, it goes on: the server refuses again, or the note of the erase still
+    stands. When the phone cannot write the removal (storage full), how many went is said only once the erase is
+    done, with the server's next refusal when the sign-in is still held ("no access"). The note stays until then. Somebody let in again: an erase still due is finished before the app opens, and it
+    never takes work kept after that, also on a full phone (found in the owner's review of #523, 24 December 2026): the note
+    has a number, and the write that takes the work out leaves the same number beside it, in the same file. A due erase
+    whose number stands there is done. The note keeps every number not finished yet, never only the last, and one erase
+    finishes all of them, so a number that a full phone kept on its storage never erases later work. When the storage
+    refuses to let a finished number go and the key is then erased and made anew, which empties the safe, the running app
+    still knows that number is done and writes it into the new safe before the app opens. So when
+    a full phone refuses the write and the app ends, the storage holds either the old
+    work, and it still goes before the app opens, or only what was kept later, and that stays. Not taken: keeping the app
+    closed while the phone is full (a person with signal could not work, and it needs a new sentence), or refusing new
+    work until then (the same). A page still open puts nothing back. Every other ending keeps both for the next sign-in, as
+    before.
+  - **A signed fence drawn on the map and not sent yet** (P298; agreed: owner, 25 December 2026 (#225, 8054966366)) goes the
+    same way after these two answers, in the same write as the kept site walk and the leave draft, and is counted in the same
+    sentence. One the company system had already refused goes too and is not counted, because it is not unsent work (the
+    sign-out question names those apart). When one cannot be read, no number is said. A sending under way at that moment puts
+    nothing back and sends no further fence. Every other answer keeps the fences, as before.
+  - **What that sentence counts** (review of the pull request, 23 December 2026): also the site entry and exit times and the
+    unsent chat messages, which go at the same moment. When one part is not known (chat's number is missing, a list is damaged as
+    a whole), no number is said, only the sentence agreed for work that could not be read. The unsent phone reports go too
+    and are not counted: they are not the person's work. Counting only reads, on a thread of its own and for at most
+    1.5 seconds in all, and it holds no lock the erase needs; what is not counted by then is "not known", and the erase goes on. How many went and was not said yet is kept as a number only, also across a restart: said with
+    the next refusal, or to the same person let in again as a line inside the app, once, until OK. The wipe clears it, and a
+    refusal before the server named who signs in does not say it, so the kept number is never said to another person (see "Known limits" for the work itself).
+  - **The sign-out question** reads what waits off the main thread, each store once. Meanwhile it says "Loading…" and
+    "Sign out" cannot be tapped; "Cancel" can. After 5 seconds without an answer it says that what waits could not be counted
+    or read, and "Sign out" works, so a phone that does not answer never keeps a person signed in.
+  - **Chat messages:** named by how many: what was typed and not queued yet, and the chat library's own queue, never a
+    word of them. Chat's store opens only when the person opens Chat, so the queue's number is also kept on the phone, in
+    chat's own folder: a number only, in the clear, never a word, a room or a person. A message can start to wait only while
+    Chat is open (no reply from an alert, no share into chat), so the number is written before a message enters the queue and
+    again when one was sent or removed. An app stopped in between leaves it too high, never too low, and chat's next opening
+    puts it right. A chat that closes (the app locks) while a message is handed over counts that message too: the library may
+    have stored it. Only a message the library refused is taken off the number. With 0 nothing is said. The question says "could not be counted" only when the number is missing (Chat not
+    opened since this update or since its sign-in) or cannot be read or written. The number goes with the folder, so with
+    every wipe and every ending that erases chat; no step of the wipe was added. Not taken: asking the library at the question.
+    It needs its whole client opened on the store, starts the sending of what waits, and may not run past the offline hours.
+- **A single damaged row** among the receiver's messages stays and is said as a damaged list is, until the person removes
+  it; a damaged result of a team mark becomes a result that says so, until OK. Before, both went unsaid with the next
+  write.
+- **Known limits:** a site time that cannot be read cannot be removed by the person without a sign-out, although the
+  line says not to sign out (its removal is agreed: owner, 24 December 2026, #225; the next pull request brings it). Switched off while locked, or on a full phone: an app that ends between the
+  saved number and the erase of chat or the site times counts those once more at the next refusal. When the
+  server ended a person's sign-in, their unsent work stays for them; another person who then signs in on that phone and is
+  refused ("no access") before the server named them has that work erased and reads how many things went (as before this
+  change, and since 25 December 2026 the signed drawn fences with it; a small rule for it is with the owner, #225). Refused while locked on a phone so full that it refuses the note of the
+  erase too, and the app then ends: after the restart nothing is due until the server refuses again (as before). Site entry
+  and exit times stand in a file of their own: when a full phone refuses only the file of the other work, the person let in
+  again gets new times kept, and the app ends before that file is written, those times go with the old work. When only the safe's file refuses the write and the app
+  then ends, the old work is back until the next unlock erases it: the sentence can then name each thing twice, too many and never too few.
+  Two or more signed fences wait and the sign-in ends while one is on its way: one the server has taken in that moment stays on the phone, is
+  named as unsent, and goes once more at the next sign-in with the same tracking ID, so the server keeps it once. A fence
+  signed at the very moment the app closes its pages (a newer version is needed) is not kept, as a site walk and a leave draft: it is drawn again. That the chat library hands over what an earlier run left in its queue is tested only on a stand-in; a phone round shows it.
+- **Texts:** the owner agreed the first eleven new sentences on 23 December 2026 ("go as recommended"); the ones of the
+  second part (drawn fences and the four points) on 24 December 2026 (#225, 8016488260, point 7).
+- **Where:** `mobile-native` `Safe.kt` and `SendSafe.kt` (`read`), `OutboxStore.kt` (`unsentWords`, `otherUnsent`, `tellErased`, `OutboxLines`, `forget`),
+  `Parts.kt` (`SignOutDialog`, `unsentParts`), `WalkScreen.kt`, `MainActivity.kt`, `ServerHr.kt`, `ReceiverInbox.kt`, `ReceiverScreen.kt`, `Account.kt` (`forgetUnsent`),
+  `FenceWatch.kt` (`unsentCount`), `TeamMarks.kt` (`storedRows`), `ChatLink.kt` (`ChatStore.unsentCount`, `note`), `MatrixChat.kt` (`queued`, `note`),
+  `core` `TeamOffline.rows`, `Outbox`, `NumberReceiver`; guide `docs/guides/phone-app.md`; tests named `p370_...` (the row
+  numbers are those of the agreed table of sentences, `c3` the four points, `fence` the drawn fences) in `OutboxStoreTest`, `AccountTest`,
+  `PhoneFacesTest`, `WalkScreenTest`, `ReceiverInboxTest`, `ReceiverScreenTest`, `ServerHrTest`, `FenceWatchTest`,
+  `MatrixChatTest`.
   AI-assisted by Claude Code.
 
 ### The phone test gets a release build of its own, and no numbered test build goes out without chat and mail (P387, 24 December 2026)

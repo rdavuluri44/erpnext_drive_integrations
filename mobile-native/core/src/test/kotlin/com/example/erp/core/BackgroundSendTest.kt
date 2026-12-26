@@ -217,6 +217,19 @@ class BackgroundSendTest {
         }
     }
 
+    /** The question before a resend is answered by a busy server, a gateway or a page: the item waits, so the job comes back. */
+    @Test
+    fun j8_anUnreadableAnswerToTheQuestionIsAskedAgainLater() {
+        for (reply in listOf(Reply.Answer(500), Reply.Answer(502), Reply.Answer(503), Reply.Answer(429), Reply.Answer(404), ok("value" to "x"))) {
+            val server = Server(Requests.STATUS to reply, Tasks.ACT to ok("ok" to "true"))
+            val r = run(listOf(checkIn(tried = true), act()), server)
+            assertEquals(reply.toString(), PassEnd.AGAIN, r.end)
+            assertEquals("asked once a pass, never sent on such an answer", listOf(Requests.STATUS, Tasks.ACT), server.calls.map { it.first })
+            assertEquals("only the other item is answered", listOf("req-0000000000000003"), r.answers.map { it.id })
+            assertTrue("its copy stays", r.dropped.isEmpty())
+        }
+    }
+
     @Test
     fun j9_theTokenNoLongerTakenEndsTheBackgroundSending() {
         for (reply in listOf(refused(401, "send_token_invalid"), refused(403, "phone_only"), refused(403, "key_suspended"), Reply.Answer(401), Reply.Answer(302))) {

@@ -322,6 +322,17 @@ class AccessRequestsScreenTest {
         compose.waitUntil(WAIT_MS) { pendingReads.get() > reads }
     }
 
+    /** P395: the server found the key on the person's phone: said so, and no word of a new link. */
+    @Test
+    fun approvingAPhoneThatIsSetUpAlreadySaysSo() {
+        answers += Reply.Answer(200, fields = mapOf("code" to "done", "name" to "PSR-A", "state" to "Enrolled", "version" to "v2"))
+        show()
+        tap("Worker A")
+        tap("Approve with fingerprint")
+        shown("This person's phone is set up already. Nothing more to do.")
+        absent("makes its key the next time")
+    }
+
     @Test
     fun refusing_theSheetCountsAsTheServerAndSaysWhatThePersonSees() {
         show()

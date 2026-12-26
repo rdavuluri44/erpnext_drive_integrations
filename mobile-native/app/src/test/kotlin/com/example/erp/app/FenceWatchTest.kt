@@ -159,4 +159,55 @@ class FenceWatchTest {
         assertFalse(FenceWatch.waiting(app))
         assertNull(FenceWatch.plan(app))
     }
+
+    /** P370, the owner's C3 of 23 Dec 2026, point 2: only the time that cannot be read stays, and is said; the others go, and new ones are kept. */
+    @Test
+    fun p370_c3_oneTimeThatCannotBeReadNeverHoldsTheOthersBack() {
+        planned()
+        assertTrue(FenceWatch.heard(app, "SITE-A", true, ms("2026-12-16T08:45:00"), 10f))
+        val good = SendSafe.get(app, SendSafe.FENCE_EVENTS)!!
+        val bad = """{"id":"e-bad","entered":"later"}"""
+        assertTrue(SendSafe.put(app, SendSafe.FENCE_EVENTS, "[$bad," + good.drop(1)))
+        assertEquals(listOf("Site entry and exit times", "Site entry and exit times that cannot be read"), FenceWatch.unsentWords(app))
+        assertEquals("both are counted", 2, FenceWatch.unsentCount(app))
+        assertTrue("a new one is kept", FenceWatch.heard(app, "SITE-A", false, ms("2026-12-16T18:10:00"), null))
+        val sent = mutableListOf<String?>()
+        assertEquals(FenceTimes.Step.DONE, FenceWatch.send(app, me, Transport { _, args, _ -> sent += args["request_id"]; Reply.Answer(200, fields = mapOf("name" to "FFE-1")) }))
+        assertEquals("both good ones went", 2, sent.size)
+        assertFalse("nothing is left to send: the job ends", FenceWatch.waiting(app))
+        assertTrue(FenceWatch.unreadable(app))
+        assertEquals("the bad one is still there", "[$bad]", SendSafe.get(app, SendSafe.FENCE_EVENTS))
+        assertEquals(listOf("Site entry and exit times that cannot be read"), FenceWatch.unsentWords(app))
+        // No list at all: one such row, and still nothing is held back.
+        assertTrue(SendSafe.put(app, SendSafe.FENCE_EVENTS, "not a list"))
+        assertTrue(FenceWatch.heard(app, "SITE-A", true, ms("2026-12-16T08:50:00"), 10f))
+        assertEquals(1, FenceWatch.events(app)!!.size)
+        assertTrue(FenceWatch.unreadable(app))
+    }
+
+    /** P370, point 2: the sealed list itself is damaged: said, and new times are kept and sent; a chip that does not answer now is no damage. */
+    @Test
+    fun p370_c3_aListDamagedAsAWholeIsSaidAndNeverHoldsNewTimesBack() {
+        planned()
+        assertTrue(FenceWatch.heard(app, "SITE-A", true, ms("2026-12-16T08:45:00"), 10f))
+        (SendSafe.chip as PlayedChip).made = false
+        assertNull("the key does not answer", SendSafe.read(app, SendSafe.FENCE_EVENTS))
+        assertNull("not known", FenceWatch.unsentCount(app))
+        assertEquals(listOf("Site entry and exit times"), FenceWatch.unsentWords(app))
+        assertEquals(FenceTimes.Step.KEEP, FenceWatch.send(app, me, Transport { _, _, _ -> error("nothing is sent") }))
+        (SendSafe.chip as PlayedChip).made = true
+        val prefs = app.getSharedPreferences(SendSafe.FILE, Context.MODE_PRIVATE)
+        for (damaged in listOf("%%%", prefs.getString(SendSafe.TOKEN, null)!!)) {
+            prefs.edit().putString(SendSafe.FENCE_EVENTS, damaged).commit()
+            assertEquals("", SendSafe.read(app, SendSafe.FENCE_EVENTS))
+            assertEquals(listOf("Site entry and exit times that cannot be read"), FenceWatch.unsentWords(app))
+            assertTrue("a new one is kept", FenceWatch.heard(app, "SITE-A", false, ms("2026-12-16T18:10:00"), null))
+            val sent = mutableListOf<String?>()
+            assertEquals(FenceTimes.Step.DONE, FenceWatch.send(app, me, Transport { _, args, _ -> sent += args["request_id"]; Reply.Answer(200, fields = mapOf("name" to "FFE-1")) }))
+            assertEquals(1, sent.size)
+            assertNull("a whole list that cannot be read is not one time", FenceWatch.unsentCount(app))
+            assertFalse(FenceWatch.waiting(app))
+            assertTrue("still said", FenceWatch.unreadable(app))
+        }
+    }
 }

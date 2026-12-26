@@ -364,6 +364,13 @@ class ScreensTest {
     /** A button of the open dialog (the page behind it may have a button with the same word). */
     private fun inDialog(label: String) = compose.onNode(hasText(label) and hasClickAction() and androidx.compose.ui.test.hasAnyAncestor(androidx.compose.ui.test.isDialog()))
 
+    /** The dialog's "Sign out", once it has read what waits. */
+    private fun signOutInDialog() {
+        val button = hasText("Sign out") and androidx.compose.ui.test.isEnabled() and hasClickAction() and androidx.compose.ui.test.hasAnyAncestor(androidx.compose.ui.test.isDialog())
+        compose.waitUntil(30_000) { compose.onAllNodes(button).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(button).performClick()
+    }
+
     /** Every button of the open dialog is at least 48 dp tall. */
     private fun checkTargets(where: String) {
         val dialog = androidx.compose.ui.test.hasAnyAncestor(androidx.compose.ui.test.isDialog())
@@ -472,7 +479,7 @@ class ScreensTest {
         absent(SIGN_OUT_QUESTION)
         shown("Not finished")
         tap("Sign out")
-        inDialog("Sign out").performClick()
+        signOutInDialog()
         shown("Sign in with your fingerprint.")
         go(Situation.UPDATE)
         shown("Update the app")
@@ -521,7 +528,7 @@ class ScreensTest {
         tap("Sign out")
         compose.onNode(androidx.compose.ui.test.isDialog()).assertExists()
         checkTargets("the sign-out dialog")
-        inDialog("Sign out").performClick()
+        signOutInDialog()
         assertEquals(1, signOuts)
         absent(SIGN_OUT_QUESTION)
     }
@@ -629,6 +636,67 @@ class ScreensTest {
         assertFalse(NEW_KEY_QUESTION.contains("still has the old key"))
         assertTrue(NEW_KEY_QUESTION.contains("You then prove it's you with your face, and your project manager confirms."))
     }
+
+    /** P395: the offered key: its account named, one button for it, and the page's own ways stay; without the offer nothing of it. */
+    @Test
+    fun theKeyOfALostAnswerIsOfferedByNameOnBothSignedOutPages() {
+        val asked = com.example.erp.core.SignupRecord("S".repeat(48), "042517", com.example.erp.core.SignupState.APPROVED, java.time.Instant.parse("2026-12-26T10:00:00Z"))
+        val none = WelcomeFacts(account = "", keyFor = "a@example.com", now = java.time.LocalDateTime.of(2026, 12, 25, 9, 0))
+        var facts by mutableStateOf(none)
+        var front by mutableStateOf<com.example.erp.core.Welcome>(com.example.erp.core.Welcome.RequestAccess)
+        var signIns = 0
+        val nothing = {}
+        val actions = WelcomeActions(nothing, {}, nothing, {}, nothing, nothing, nothing, nothing, nothing, nothing, { signIns++ }, null, nothing, nothing, {}, {}, nothing, nothing)
+        compose.setContent { ErpTheme(Palettes.LIGHT) { WelcomeScreen(front, facts, actions) } }
+        for ((page, own) in listOf(com.example.erp.core.Welcome.RequestAccess to "Request access", com.example.erp.core.Welcome.Asked(asked, "words") to "Check now")) {
+            front = page
+            facts = none
+            compose.waitForIdle()
+            absent("a@example.com")
+            absent("Sign in with fingerprint")
+            facts = none.copy(tryKey = true)
+            compose.waitForIdle()
+            shown("This phone made a key for a@example.com, but the app does not know if the login service took it. To try this key, tap Sign in with fingerprint.")
+            shown(own)
+            val before = signIns
+            compose.onNode(hasText("Sign in with fingerprint") and hasClickAction()).performScrollTo().performClick()
+            assertEquals("the person's tap", before + 1, signIns)
+        }
+        // While it signs in, "Request access" and the new-phone check, which would do nothing, are not drawn.
+        front = com.example.erp.core.Welcome.RequestAccess
+        facts = none.copy(tryKey = true, busy = SignupDesk.WORKING)
+        compose.waitForIdle()
+        shown(SignupDesk.WORKING)
+        absent("Request access")
+        absent("I had the app before")
+    }
+
+    /** P395: the long wait's two lines, whole on every page that shows the wait, in each look. */
+    private fun theLongWaitIsReadable() {
+        val asked = com.example.erp.core.SignupRecord("S".repeat(48), "042517", com.example.erp.core.SignupState.APPROVED, java.time.Instant.parse("2026-12-26T10:00:00Z"))
+        val words = "Talking to the login service…\nNo answer yet. The app keeps trying for a few minutes. Please keep it open."
+        assertEquals(words, SignupDesk.WORKING + "\n" + SignupDesk.STILL_TRYING)
+        var palette by mutableStateOf(Palettes.LIGHT)
+        var front by mutableStateOf<com.example.erp.core.Welcome>(com.example.erp.core.Welcome.MakeAppKey)
+        val facts = WelcomeFacts(account = "", keyFor = "a@example.com", now = java.time.LocalDateTime.of(2026, 12, 25, 9, 0), busy = words)
+        val nothing = {}
+        val actions = WelcomeActions(nothing, {}, nothing, {}, nothing, nothing, nothing, nothing, nothing, nothing, nothing, null, nothing, nothing, {}, {}, nothing, nothing)
+        compose.setContent { ErpTheme(palette) { WelcomeScreen(front, facts, actions) } }
+        for (look in Palettes.all) for (page in listOf(com.example.erp.core.Welcome.MakeAppKey, com.example.erp.core.Welcome.RequestAccess, com.example.erp.core.Welcome.Asked(asked, "words"), com.example.erp.core.Welcome.NeedsSignIn())) {
+            palette = look
+            front = page
+            compose.waitForIdle()
+            compose.onNodeWithText(words).performScrollTo().assertIsDisplayed()
+            val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+            compose.onNodeWithText(words).fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult].action!!(layouts)
+            assertFalse("${look.name}: cut", layouts.single().hasVisualOverflow)
+            assertTrue("${look.name}: at least 15 sp", layouts.single().layoutInput.style.fontSize.value >= 15f)
+        }
+    }
+
+    @Test fun p395_theLongWaitInEveryLook() = theLongWaitIsReadable()
+
+    @Test @Config(fontScale = 2.0f) fun p395_theLongWaitInEveryLookAtDoubleFontSize() = theLongWaitIsReadable()
 
     /** P331: the reports' notice, word for word as the owner agreed on 22 Dec 2026; its second sentence (P336): docs/decisions.md, 23 Dec 2026; only the title differs between builds. */
     @Test
@@ -2388,7 +2456,9 @@ class ScreensTest {
     fun signedInTheCockpitAndTheInboxNumberAreTheServersAndStandInsSaySo() {
         val shift = """[{"name": "NIGHT", "label": "Night", "start": "19:00", "end": "07:00", "attendance_date": "2026-12-01"}]"""
         val workers = (1..10).joinToString(",", "[", "]") { """{"employee": "W$it", "employee_name": "fake-staff$it", "state": "Not recorded", "can_capture": true}""" }
+        val teamLateMs = java.util.concurrent.atomic.AtomicLong()
         val reader = com.example.erp.core.Transport { method, _, _ ->
+            if (method.endsWith(".team")) Thread.sleep(teamLateMs.get())
             when (method.substringAfterLast('.')) {
                 "bootstrap" -> com.example.erp.core.Reply.Answer(200, fields = mapOf(
                     "user" to "sup@example.com", "employee" to "ME",
@@ -2454,7 +2524,9 @@ class ScreensTest {
         // My sent records hold the team's rejected entry only, as information (walk R8, R9, b125).
         place(Place.COCKPIT).performClick()
         compose.waitUntil(30_000) { compose.onAllNodes(hasText("Crew Attendance") and hasClickAction()).fetchSemanticsNodes().isNotEmpty() } // Cockpit reads its cards again
+        teamLateMs.set(500)
         reach(compose.onNode(hasText("Crew Attendance") and hasClickAction())).performClick()
+        compose.waitUntil(30_000) { compose.onAllNodes(hasText("My sent records") and hasClickAction()).fetchSemanticsNodes().isNotEmpty() } // My team is read first, beside the screen
         tap("My sent records")
         compose.waitUntil(5_000) { compose.onAllNodesWithText("fake-staff3", substring = true).fetchSemanticsNodes().isNotEmpty() }
         absent("Own Person")

@@ -39,7 +39,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.erp.core.AppSettings
 import com.example.erp.core.DayWords
@@ -591,7 +590,7 @@ private fun TasksPage(content: @Composable ColumnScope.() -> Unit) = BoxWithCons
 private fun ViewSwitch(current: TasksView, onChoose: (TasksView) -> Unit) = Segmented(TasksView.entries.map { it.word }, current.ordinal, { onChoose(TasksView.entries[it]) })
 
 /**
- * One task in the list (the design's ledger row, 56 dp or more): the title on up to two lines with the status pill at
+ * One task in the list (the design's ledger row, 56 dp or more): the whole title, on as many lines as it needs, with the status pill at
  * its right, and under it the project, when the task has one, with the due date and the person. With large text the
  * pill moves under the title. The whole card is one tap; the open one is marked.
  */
@@ -609,7 +608,7 @@ private fun TaskCard(task: TeamTask, today: LocalDate, names: Map<String, String
           // With large text the tile goes, so the words keep the row's width.
           if (!pillBelow) IconTile(R.drawable.ic_tasks, ground = if (selected) Look.Surface else Look.Soft)
           Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            val title = @Composable { modifier: Modifier -> Text(task.title, modifier, style = MaterialTheme.typography.titleMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+            val title = @Composable { modifier: Modifier -> Text(task.title, modifier, style = MaterialTheme.typography.titleMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold) }
             if (pillBelow) title(Modifier) else Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
                 title(Modifier.weight(1f))
                 Pill(kind(tone), word)

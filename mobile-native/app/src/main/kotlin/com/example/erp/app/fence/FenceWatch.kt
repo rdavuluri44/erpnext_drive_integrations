@@ -102,8 +102,27 @@ object FenceWatch {
         return FenceTimes.state(allowed(context), canKeep, fences.available(context)) to plan
     }
 
-    /** True while events wait to be sent (read without the key). */
-    fun waiting(context: Context): Boolean = SendSafe.has(context, SendSafe.FENCE_EVENTS)
+    /** True while events wait to be sent, also when they cannot be opened now; one that cannot be read never goes (P370). */
+    fun waiting(context: Context): Boolean = waits(kept(context))
+
+    private fun waits(kept: Kept?): Boolean = kept?.events?.isEmpty() != true
+
+    /**
+     * P370: an entry or exit time is kept that cannot be read: it is never sent. It stays until the sign-out, or until the
+     * server ends the send-only token, which takes the whole list ([SendBox.forgetToken], P288).
+     */
+    fun unreadable(context: Context): Boolean = kept(context)?.bad?.isNotEmpty() == true
+
+    /** P370: what waits here as the sign-out question names it. */
+    internal fun unsentWords(context: Context): List<String> = kept(context).let { kept -> // opened once
+        listOfNotNull(
+            "Site entry and exit times".takeIf { waits(kept) }, "Site entry and exit times that cannot be read".takeIf { kept?.bad?.isNotEmpty() == true },
+        )
+    }
+
+    /** P370: how many times are kept, also ones that cannot be read; null: not known (locked, or a list damaged as a whole). Takes no lock ([SendSafe.peek]). */
+    internal fun unsentCount(context: Context): Int? = if (!SendSafe.has(context, SendSafe.FENCE_EVENTS)) 0 else
+        SendSafe.peek(context, SendSafe.FENCE_EVENTS)?.let(::parseEvents)?.takeIf { kept -> kept.bad.none { it is String } }?.run { events.size + bad.size }
 
     /** F3: one crossing the phone reported; kept when it is one of the plan's sites inside its window. */
     internal fun heard(context: Context, site: String, entered: Boolean, atMs: Long, accuracyM: Float?, nowMs: Long = System.currentTimeMillis(), mock: Boolean = false): Boolean {
@@ -118,30 +137,38 @@ object FenceWatch {
 
     @Synchronized
     internal fun keep(context: Context, event: FenceTimes.Event): Boolean {
-        val kept = events(context) ?: return false
-        return write(context, FenceTimes.add(kept, event))
+        val kept = kept(context) ?: return false
+        return write(context, FenceTimes.add(kept.events, event), kept.bad)
     }
 
-    /** The waiting events; empty when none; null when they cannot be opened now. */
+    /** The list as stored: the [events] that can be sent, and the rows that cannot be read ([bad], as they are; P370). */
+    private class Kept(val events: List<FenceTimes.Event>, val bad: List<Any>)
+
+    /** Empty when nothing is kept; null when the list cannot be opened now. */
     @Synchronized
-    internal fun events(context: Context): List<FenceTimes.Event>? {
-        if (!SendSafe.has(context, SendSafe.FENCE_EVENTS)) return emptyList()
-        return SendSafe.get(context, SendSafe.FENCE_EVENTS)?.let(::parseEvents)
+    private fun kept(context: Context): Kept? {
+        if (!SendSafe.has(context, SendSafe.FENCE_EVENTS)) return Kept(emptyList(), emptyList())
+        // A sealed list damaged as a whole reads as "": one bad row, so new times are kept and sent beside it (P370).
+        return SendSafe.read(context, SendSafe.FENCE_EVENTS)?.let(::parseEvents)
     }
+
+    /** The waiting events that can be sent; empty when none; null when they cannot be opened now. */
+    internal fun events(context: Context): List<FenceTimes.Event>? = kept(context)?.events
 
     @Synchronized
     private fun drop(context: Context, ids: Set<String>): Boolean {
         if (ids.isEmpty()) return true
-        val kept = events(context) ?: return false
-        return write(context, kept.filterNot { it.id in ids })
+        val kept = kept(context) ?: return false
+        return write(context, kept.events.filterNot { it.id in ids }, kept.bad)
     }
 
-    private fun write(context: Context, events: List<FenceTimes.Event>): Boolean =
-        if (events.isEmpty()) { SendSafe.remove(context, SendSafe.FENCE_EVENTS); true } else SendSafe.put(context, SendSafe.FENCE_EVENTS, eventsText(events))
+    private fun write(context: Context, events: List<FenceTimes.Event>, bad: List<Any>): Boolean =
+        if (events.isEmpty() && bad.isEmpty()) { SendSafe.remove(context, SendSafe.FENCE_EVENTS); true } else SendSafe.put(context, SendSafe.FENCE_EVENTS, eventsText(events, bad))
 
     /**
      * F5, F6: the job's pass for [user]'s waiting events through the token's [transport]. Another person's events and
-     * those past `late_save_max_days` go unsent. KEEP: something waits for the next pass.
+     * those past `late_save_max_days` go unsent; one that cannot be read is skipped and stays ([unreadable], P370). KEEP:
+     * something waits for the next pass.
      */
     internal fun send(context: Context, user: String, transport: Transport, nowMs: Long = System.currentTimeMillis()): FenceTimes.Step {
         val kept = events(context) ?: return FenceTimes.Step.KEEP
@@ -182,22 +209,27 @@ object FenceWatch {
         null
     }
 
-    private fun eventsText(events: List<FenceTimes.Event>): String = JSONArray().apply {
+    private fun eventsText(events: List<FenceTimes.Event>, bad: List<Any>): String = JSONArray().apply {
+        for (row in bad) put(row)
         for (e in events) put(
             JSONObject().put("id", e.id).put("user", e.user).put("site", e.site).put("entered", e.entered).put("at", e.at).put("offset_s", e.offsetS)
                 .put("accuracy_m", e.accuracyM ?: JSONObject.NULL).put("made_ms", e.madeMs),
         )
     }.toString()
 
-    private fun parseEvents(text: String): List<FenceTimes.Event>? = try {
-        val a = JSONArray(text)
-        (0 until a.length()).map { i ->
-            val e = a.getJSONObject(i)
-            FenceTimes.Event(
-                e.getString("id"), e.getString("user"), e.getString("site"), e.getBoolean("entered"), e.getString("at"), e.getLong("offset_s"),
-                if (e.isNull("accuracy_m")) null else e.getDouble("accuracy_m"), e.getLong("made_ms"),
-            )
-        }
+    /** Row by row (P370): one that cannot be read never holds the others back; a text that is no list is one such row. */
+    private fun parseEvents(text: String): Kept {
+        val a = try { JSONArray(text) } catch (e: JSONException) { return Kept(emptyList(), listOf(text)) }
+        val (events, bad) = (0 until a.length()).map { i -> event(a, i) ?: a.get(i) }.partition { it is FenceTimes.Event }
+        return Kept(events.filterIsInstance<FenceTimes.Event>(), bad)
+    }
+
+    private fun event(rows: JSONArray, i: Int): FenceTimes.Event? = try {
+        val e = rows.getJSONObject(i)
+        FenceTimes.Event(
+            e.getString("id"), e.getString("user"), e.getString("site"), e.getBoolean("entered"), e.getString("at"), e.getLong("offset_s"),
+            if (e.isNull("accuracy_m")) null else e.getDouble("accuracy_m"), e.getLong("made_ms"),
+        )
     } catch (e: JSONException) {
         null
     }

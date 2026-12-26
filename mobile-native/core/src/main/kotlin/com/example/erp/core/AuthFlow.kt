@@ -56,7 +56,12 @@ import java.util.Base64
  * | FL18 | the enrolment's connection lost after step 1 (the owner,        | the executor asked again in the same session: the prompt is     |
  * |      | b1b67a5)                                                  | resent with the same bytes; a new registration makes a new key  |
  * |      |                                                           | (the unsent one deleted); `xak-flow-redirect` after the key was |
- * |      |                                                           | sent is enrolled; without the session: a new approval           |
+ * |      |                                                           | sent is enrolled; without the session: a new approval, and the  |
+ * |      |                                                           | key stays until the service asks for a new one (P395, SU18)     |
+ * | FL20 | no answer after the key was sent (P395)                   | the executor read again by the app itself (a GET, nothing sent) |
+ * |      |                                                           | three times, 2, 5 and 10 s apart: it goes on at the end, a      |
+ * |      |                                                           | refusal or a step not sent yet; a step that was sent already,   |
+ * |      |                                                           | or a new registration, waits for the person's tap (FL18)        |
  */
 
 /** One answer of the sign-in service or the ERP to a step of the app's own sign-in: [body] when it was a JSON object. */

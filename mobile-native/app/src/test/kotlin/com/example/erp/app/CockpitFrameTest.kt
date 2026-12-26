@@ -201,6 +201,58 @@ class CockpitFrameTest {
         }
     }
 
+    /** P298: only a drawn fence waits: the screen ends above its line, so the line never covers a bottom button. */
+    @Test
+    fun theScreenEndsAboveTheLineOfAWaitingFence() {
+        DrawnWaiting.count = 1
+        try {
+            show()
+            endsAbove(com.example.erp.core.DrawnFence.WAITING)
+        } finally {
+            DrawnWaiting.count = 0
+        }
+    }
+
+    /** The page under the line [words] ends above it. Until Cockpit's data came ("Reading your day.") no page scrolls yet, so there is nothing to measure: waited for. */
+    private fun endsAbove(words: String) {
+        var measured = ""
+        fun holds(): Boolean {
+            val line = compose.onNodeWithText(words).assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
+            // SD22: the lines scroll too when they are many; they are not the screen.
+            val lines = androidx.compose.ui.test.hasAnyDescendant(hasText(words))
+            val screens = compose.onAllNodes(androidx.compose.ui.test.hasScrollAction() and !lines).fetchSemanticsNodes().map { it.boundsInRoot.bottom }
+            measured = "$screens end above $line"
+            return screens.isNotEmpty() && screens.all { it <= line }
+        }
+        try {
+            compose.waitUntil(WAIT_MS) { holds() }
+        } catch (e: androidx.compose.ui.test.ComposeTimeoutException) {
+            throw AssertionError(measured, e)
+        }
+        // Not only for a moment: once the page is at rest too.
+        compose.waitForIdle()
+        assertTrue(measured, holds())
+    }
+
+    /** P370: the same for a site entry or exit time that cannot be read, which nothing else shows. */
+    @Test
+    fun p370_theScreenEndsAboveTheLineOfASiteTimeThatCannotBeRead() {
+        val app = org.robolectric.RuntimeEnvironment.getApplication()
+        val before = SendSafe.chip
+        SendSafe.chip = PlayedChip()
+        try {
+            assertTrue(SendSafe.ready(app))
+            assertTrue(SendSafe.put(app, SendSafe.FENCE_EVENTS, """[{"id":"e-1"}]"""))
+            show()
+            waitFor(com.example.erp.core.Outbox.CANNOT_READ)
+            compose.waitForIdle()
+            endsAbove(com.example.erp.core.Outbox.CANNOT_READ)
+        } finally {
+            SendSafe.wipe(app)
+            SendSafe.chip = before
+        }
+    }
+
     /** One arrival while the app is open (see ServerInboxTest): the frame must see it before the clock is driven on. */
     private fun arrives() {
         compose.runOnUiThread { changed += 1 }
@@ -523,6 +575,82 @@ class CockpitFrameTest {
     @Test @Config(qualifiers = "w320dp-h640dp") fun theDateIsWholeAtDoubleFontSizeOn320() = theDateIsWholeAndTheSiteIsThere(2f)
 
     @Test @Config(qualifiers = "w320dp-h640dp") fun theDateIsWholeAtNormalFontSizeOn320() = theDateIsWholeAndTheSiteIsThere(1f)
+
+    /** The first line's words are whole (no dots, nothing outside the page), with the date in [inOneLine] beside them or under them. */
+    private fun theSiteIsReadInFull(scale: Float, inOneLine: Boolean, who: String = "Site supervisor \u00B7 Site A") {
+        compose.setContent {
+            ErpTheme(Palettes.LIGHT) {
+                androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(androidx.compose.ui.platform.LocalDensity.current.density, scale)) {
+                    TodayScreen(who, TodayFacts(), LocalDateTime.of(2026, 12, 25, 9, 0), onOpen = {}, onRefresh = {}, person = "Vasu Dev", onAccount = {})
+                }
+            }
+        }
+        val laid = layoutOf(who)
+        val last = laid.lineCount - 1
+        assertTrue("$who is cut: ${laid.size}, ${last + 1} lines to ${laid.getLineBottom(last)}, last letter ${laid.getLineEnd(last)}, overflow ${laid.hasVisualOverflow}",
+            (0..last).none { laid.isLineEllipsized(it) || laid.getLineRight(it) > laid.size.width + 1 } && laid.size.height >= laid.getLineBottom(last) - 1 && laid.getLineEnd(last) == who.length)
+        fun box(text: String) = compose.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val root = compose.onAllNodes(androidx.compose.ui.test.isRoot()).fetchSemanticsNodes().first().boundsInRoot
+        val site = box(who)
+        val date = box(unbrokenDate(java.time.LocalDate.of(2026, 12, 25)))
+        val title = compose.onNode(hasText("Cockpit")).fetchSemanticsNode().boundsInRoot
+        val qr = compose.onNodeWithContentDescription(COMPUTER_TITLE).fetchSemanticsNode().boundsInRoot
+        assertTrue("$site $date $root", site.left >= 0 && site.right <= root.right && date.right <= root.right)
+        if (inOneLine) assertTrue("$site $date", laid.lineCount == 1 && date.left >= site.right && date.top < site.bottom)
+        else assertTrue("$site $date", date.top >= site.bottom - 1)
+        assertTrue("nothing over the title or the buttons: $site $date $title $qr", maxOf(site.bottom, date.bottom) <= title.top + 1 && (site.right <= qr.left || site.bottom <= qr.top + 1))
+    }
+
+    /** Over the row there is room for both on one line. */
+    @Test @Config(qualifiers = "w360dp-h640dp") fun theSiteIsReadInFullOn360() = theSiteIsReadInFull(1f, inOneLine = true)
+
+    @Test @Config(qualifiers = "w360dp-h640dp") fun theSiteIsReadInFullAtDoubleFontSizeOn360() = theSiteIsReadInFull(2f, inOneLine = false)
+
+    @Test @Config(qualifiers = "w411dp-h914dp") fun theSiteIsReadInFullAtDoubleFontSizeOnALargerPhone() = theSiteIsReadInFull(2f, inOneLine = false)
+
+    @Test @Config(qualifiers = "w360dp-h640dp") fun severalSitesWrapOn360() = theSiteIsReadInFull(1f, inOneLine = false, who = "A long site name, Another site, A third site")
+
+    /** On a tablet, and for a short site name on a phone, the line stays one line. */
+    @Test @Config(qualifiers = "w840dp-h1200dp") fun theFirstLineStaysOneLineOnATablet() = theSiteIsReadInFull(1f, inOneLine = true)
+
+    @Test @Config(qualifiers = "w360dp-h640dp") fun aShortSiteNameStaysBesideTheDateOn360() = theSiteIsReadInFull(1f, inOneLine = true, who = "Site A")
+
+    /** Ten long site names: every one is laid out, at the page's full width, and the round buttons stay whole at the top right beside the title. */
+    private fun tenSitesLeaveTheButtonsAtTheTop(scale: Float) {
+        val names = (1..10).map { "Long site name $it of the river works" }
+        val who = names.joinToString(", ")
+        compose.setContent {
+            ErpTheme(Palettes.LIGHT) {
+                androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(androidx.compose.ui.platform.LocalDensity.current.density, scale)) {
+                    TodayScreen(who, TodayFacts(), LocalDateTime.of(2026, 12, 25, 9, 0), onOpen = {}, onRefresh = {}, person = "Vasu Dev", onAccount = {})
+                }
+            }
+        }
+        val dp = compose.density.density
+        val laid = layoutOf(who)
+        val last = laid.lineCount - 1
+        assertTrue((0..last).none { laid.isLineEllipsized(it) || laid.getLineRight(it) > laid.size.width + 1 } && laid.size.height >= laid.getLineBottom(last) - 1 && laid.getLineEnd(last) == who.length)
+        for (name in names) assertTrue(name, laid.getBoundingBox(who.indexOf(name) + name.length - 1).let { it.width > 0 && it.bottom <= laid.size.height + 1 })
+        val root = compose.onAllNodes(androidx.compose.ui.test.isRoot()).fetchSemanticsNodes().first().boundsInRoot
+        // Where they are laid out, also past the screen's lower edge (the page scrolls).
+        fun laidOut(text: String) = compose.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode().let { androidx.compose.ui.geometry.Rect(it.positionInRoot, androidx.compose.ui.geometry.Size(it.size.width.toFloat(), it.size.height.toFloat())) }
+        val site = laidOut(who)
+        val date = laidOut(unbrokenDate(java.time.LocalDate.of(2026, 12, 25)))
+        val title = compose.onNode(hasText("Cockpit")).fetchSemanticsNode().boundsInRoot
+        val qr = compose.onNodeWithContentDescription(COMPUTER_TITLE).fetchSemanticsNode().boundsInRoot
+        val account = compose.onNodeWithContentDescription("Your account, Vasu Dev").fetchSemanticsNode().boundsInRoot
+        for (button in listOf(qr, account)) {
+            assertTrue("$button", button.width >= 48 * dp - 1 && button.height >= 48 * dp - 1)
+            assertTrue("at the top: $button", button.top <= 40 * dp)
+        }
+        assertTrue("at the right: $account $root", account.right >= root.right - 16 * dp - 1 && account.right <= root.right && title.right <= qr.left && qr.right <= account.left)
+        assertTrue("the page's width: $site", site.width > 280 * dp && site.right <= root.right)
+        assertTrue("under the row: $site $date $title $qr", site.top >= maxOf(title.bottom, qr.bottom) - 1 && date.top >= site.bottom - 1)
+    }
+
+    @Test @Config(qualifiers = "w360dp-h640dp") fun tenSitesLeaveTheButtonsAtTheTopOn360() = tenSitesLeaveTheButtonsAtTheTop(1f)
+
+    @Test @Config(qualifiers = "w360dp-h640dp") fun tenSitesLeaveTheButtonsAtTheTopAtDoubleFontSizeOn360() = tenSitesLeaveTheButtonsAtTheTop(2f)
 
     /** At double font size the round buttons stay 48 dp and nothing lies over anything; without a name: a person glyph, no letters. */
     @Test

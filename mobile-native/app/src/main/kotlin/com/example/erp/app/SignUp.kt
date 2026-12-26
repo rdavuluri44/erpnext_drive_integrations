@@ -166,6 +166,8 @@ class SignupDesk internal constructor(
     private val invitations: Boolean = TestParts.invitations,
     /** b122: the steady clock (ms) that tells a double tap from a tap after a key's question went away unanswered. */
     private val clock: () -> Long = android.os.SystemClock::elapsedRealtime,
+    /** P395: [KeyFlow]'s pause before it reads a step again after a lost answer. */
+    private val rest: (ms: Long) -> Unit = Thread::sleep,
 ) {
     private val app = context.applicationContext
     private val store = SignupStore(app)
@@ -206,9 +208,26 @@ class SignupDesk internal constructor(
     var words by mutableStateOf<String?>(null)
         private set
 
-    /** Something is on its way: its words ("Sending…"); the buttons wait. */
-    var busy by mutableStateOf<String?>(null)
-        private set
+    private var busyNow by mutableStateOf<String?>(null)
+
+    /**
+     * Something is on its way: its words ("Sending…"); the buttons wait. Every end of a wait and every new one comes through
+     * here, so the second line of a long wait ([longWait]) never stands under the next one.
+     */
+    var busy: String?
+        get() = busyNow
+        private set(value) {
+            busyNow = value
+            longWait = false
+            longWaits.removeCallbacksAndMessages(null)
+        }
+
+    /** P395: the app has waited [LONG_WAIT_MS] for an answer about the key it sent, and goes on by itself. */
+    private var longWait by mutableStateOf(false)
+    private val longWaits = Handler(Looper.getMainLooper())
+
+    /** [busy] as every page says it: with a second line once the wait for the key's answer is long ([STILL_TRYING]). */
+    val busyWords: String? get() = busy?.let { if (longWait) "$it\n$STILL_TRYING" else it }
 
     /** Why the last step did not work, in plain words. */
     var trouble by mutableStateOf<String?>(null)
@@ -254,6 +273,22 @@ class SignupDesk internal constructor(
 
     private var keyChanged by mutableStateOf(0)
 
+    /** P395: the sign-in service said "Invalid invite" ([stopped]) while this phone holds an unconfirmed key ([tryKey]). */
+    private var spent by mutableStateOf(false)
+
+    /**
+     * P395, point 2: the sign-in with the key on this phone is offered, although nobody confirmed that the service took it: the
+     * page names its account ([name]), and only the person's tap ([signIn]) and fingerprint start it, never the app. Not for
+     * a key the service gave its word on ([newKey]), nor while the phone holds another person's data.
+     */
+    val tryKey: Boolean get() = keyChanged >= 0 && spent && !newKey && unconfirmed()
+
+    /** A key was made here for an account and nobody confirmed yet that the service took it; and no other person's data is here. */
+    private fun unconfirmed(): Boolean {
+        val name = store.name ?: return false
+        return !store.enrolled && store.keyId != null && account.user?.let { Account.samePerson(it, name) } != false
+    }
+
     /** W2: an enrolled key and its name. Read again after every change of the key ([keyChanged]). */
     val hasKey: Boolean get() = keyChanged >= 0 && store.enrolled
 
@@ -280,7 +315,10 @@ class SignupDesk internal constructor(
     private var faceStops = 0
     private val timer = Handler(Looper.getMainLooper())
     private var invitation: Invitation? = null
-    private var flow: KeyFlow? = null
+    @Volatile private var flow: KeyFlow? = null
+
+    /** P395: the ID of the key that signed the sign-in under way: only that one is confirmed when it came back. */
+    private var signedWith: ByteArray? = null
 
     /**
      * b122: a key's fingerprint question is open ([make]): cleared by its answer, a new start, an ended enrolment or a
@@ -554,6 +592,7 @@ class SignupDesk internal constructor(
                         if (answer.forget) {
                             store.forgetRequest()
                             record = null
+                            spent = false // P395: the request ran out: its key is not offered
                         }
                         trouble = answer.sentence
                     }
@@ -570,6 +609,7 @@ class SignupDesk internal constructor(
         val before = record?.state
         store.keep(now)
         record = now
+        if (now.state.closed) spent = false // P395: a refused or expired request's key is not offered ("Ask again" gives it up)
         approvedPolls = if (now.state == SignupState.APPROVED && answer.invitation == null) approvedPolls + 1 else 0
         words = when {
             answer.linkLost -> Signup.words(now, linkLost = true)
@@ -630,9 +670,10 @@ class SignupDesk internal constructor(
         invitation = given
         making = false
         attempt++ // a question still open answers into nothing
-        // A new start: a key of an earlier attempt that never finished is deleted here (the owner, b1b67a5).
-        dropUnsent(keys)
-        flow = KeyFlow(http!!, scope!!, bases!!.first, bases.second, account.config.returnAddress)
+        // P395, point 1 (it changes the owner's b1b67a5): a key of an earlier attempt that nobody confirmed stays, because the
+        // service may hold it. It goes when the service asks for a new one ([make]) or says it does not hold it.
+        spent = false
+        flow = session()
         enrolling = true
         words = null
         run(keys) { it.open(given) }
@@ -696,7 +737,8 @@ class SignupDesk internal constructor(
         val who = store.name ?: return
         if (busy != null || !ready) return
         val address = account.begin() ?: return
-        flow = KeyFlow(http!!, scope!!, bases!!.first, bases.second, account.config.returnAddress)
+        flow = session()
+        signedWith = null
         trouble = null
         newKey = false
         run(keys) { it.signIn(address, who) }
@@ -769,9 +811,16 @@ class SignupDesk internal constructor(
         drop() // RK24
     }
 
+    private fun session() = KeyFlow(http!!, scope!!, bases!!.first, bases.second, account.config.returnAddress, rest = rest)
+
     private fun run(keys: KeyAsk, work: (KeyFlow) -> KeyFlow.Step) {
         val session = flow ?: return KeyFlow.note("no-session")
         busy = WORKING
+        // P395: it reads again by itself only while it is the session in use and no wipe began.
+        val at = wipes
+        session.go = { flow === session && at == wipes && !Account.wipeDue(app) }
+        // The wait started with [busy]: the line comes after its first minute, never for a step without a key on its way.
+        longWaits.postDelayed({ longWait = flow === session && session.keySent }, LONG_WAIT_MS)
         later {
             val next = work(session)
             main { if (flow === session) handle(next, keys) else KeyFlow.note("answer-dropped") }
@@ -798,20 +847,37 @@ class SignupDesk internal constructor(
                 signIn(keys)
             }
             is KeyFlow.Step.SignKey -> keys.sign(next.request) { outcome ->
+                // P395: beside a waiting request a new invitation can start meanwhile: the answer is not that session's.
+                if (flow !== session) return@sign KeyFlow.note("sign-in key: stale result ignored")
                 when (outcome) {
-                    is KeyOutcome.Done -> run(keys) { it.sendSignature(outcome.value) }
+                    is KeyOutcome.Done -> {
+                        signedWith = outcome.value.credentialId
+                        run(keys) { it.sendSignature(outcome.value) }
+                    }
                     KeyOutcome.Gone -> {
                         KeyFlow.note("sign-in key: gone")
+                        // P395: the new-phone check is only for a person whose key was in use.
+                        val why = if (store.enrolled) KEY_GONE else KEY_LOST
                         store.forgetKey()
                         keyChanged++
-                        stopSignIn(KEY_GONE)
+                        stopSignIn(why)
                     }
                     // The service named other keys, not this one: as its "no key" refusal, the key is kept and giving
                     // it up is the person's own, confirmed choice ("Ask for a new key").
+                    // P395, point 1: an unconfirmed key goes: the service names the account's keys, and this is none of them. Its
+                    // name is forgotten, and "deleted" said, only once its record is gone: else the offer stays for another try.
                     KeyOutcome.NotNamed -> {
                         KeyFlow.note("sign-in key: not named")
-                        newKey = true
-                        stopSignIn(NOT_NAMED)
+                        if (store.enrolled) {
+                            newKey = true
+                            stopSignIn(NOT_NAMED)
+                        } else if (store.keyId?.let { keys.giveUp(it) } == false) {
+                            stopSignIn(NOT_GIVEN_UP)
+                        } else {
+                            store.forgetKey()
+                            keyChanged++
+                            stopSignIn(NOT_HELD)
+                        }
                     }
                     KeyOutcome.Cancelled -> {
                         KeyFlow.note("sign-in key: cancelled")
@@ -828,11 +894,15 @@ class SignupDesk internal constructor(
             is KeyFlow.Step.Back -> {
                 flow = null
                 step = null
+                val signer = signedWith
                 later {
                     account.returned(next.link)
-                    // A key whose enrolment answer was lost signed in, and the server took the code: it is the one now.
-                    val id = store.keyId
-                    if (id != null && account.door is com.example.erp.core.Door.In) main { if (keys.confirmed(id)) keyTaken() }
+                    // A key whose enrolment answer was lost signed in, and the server took the code: it is the one now. P395:
+                    // only the key that signed; also when just the start answer after it was lost (Stuck with a retry), or the
+                    // person would be signed in on a phone that says it holds no key.
+                    val id = store.keyId?.takeIf { it.contentEquals(signer) }
+                    val door = account.door
+                    if (id != null && (door is com.example.erp.core.Door.In || (door is com.example.erp.core.Door.Stuck && door.retry))) main { if (keys.confirmed(id)) keyTaken() }
                 }
             }
             is KeyFlow.Step.Stop -> stopped(next, session, keys)
@@ -884,6 +954,7 @@ class SignupDesk internal constructor(
                     KeyFlow.note("make-key: done")
                     store.making(next.userName, outcome.value.credentialId)
                     keyChanged++
+                    newKey = false // P395: the service's word was on an earlier key
                     KeyFlow.note("send-key")
                     run(keys) { it.sendKey(outcome.value) }
                 }
@@ -918,7 +989,7 @@ class SignupDesk internal constructor(
         }
     }
 
-    private fun endEnrolment(why: String) {
+    private fun endEnrolment(why: String?) {
         enrolling = false
         making = false
         attempt++ // a question still open answers into nothing
@@ -932,10 +1003,12 @@ class SignupDesk internal constructor(
 
     private fun stopped(stop: KeyFlow.Step.Stop, session: KeyFlow, keys: KeyAsk) {
         KeyFlow.note("stop enrolling=$enrolling refusal=${stop.refusal?.name ?: "none"} again=${stop.again} prompted=${session.prompted}")
-        if (enrolling && stop.refusal == FlowRefusal.INVITE_UNKNOWN && session.prompted) {
-            // The prompt step's answer was lost after the service finished: the invitation is spent because the key
-            // was taken. `status` says so (enrolled), and the key is confirmed there.
-            endEnrolment(CHECKING)
+        if (enrolling && stop.refusal == FlowRefusal.INVITE_UNKNOWN && unconfirmed()) {
+            // The invitation is spent, and this phone holds a key nobody confirmed: the service may have taken it, and only
+            // the answer was lost. `status` of an own request says so (enrolled), and the key is confirmed there. P395, point 2:
+            // the sign-in with it is offered as well ([tryKey]): without an own request nothing else can tell.
+            spent = true
+            endEnrolment(if (record?.state?.closed == false) CHECKING else if (tryKey) null else stop.sentence)
             poll(keys)
             return
         }
@@ -989,6 +1062,7 @@ class SignupDesk internal constructor(
         main {
             record = ownRecord()
             offered = null // b102: a link the earlier person opened is not offered to the next
+            spent = false // P395: nor the sign-in with a key of theirs that stayed
             newKey = false
             drop()
             rekeyForm = null
@@ -1023,6 +1097,10 @@ class SignupDesk internal constructor(
 
         const val SENDING = "Sending your request…"
         const val WORKING = "Talking to the login service…"
+
+        /** P395: under [WORKING] after the first minute of a wait for the key's answer. */
+        const val STILL_TRYING = "No answer yet. The app keeps trying for a few minutes. Please keep it open."
+        const val LONG_WAIT_MS = 60_000L
         const val LOST = "No answer came back, so the app cannot tell whether your request arrived. Tap Send again: it is the same request, so it is counted once."
         const val NO_CONNECTION = "No connection, so nothing was sent. Send it when you have signal."
         const val UNREADABLE = "The answer could not be read, so nothing was changed. Try again; if it stays, ask your admin."
@@ -1044,6 +1122,11 @@ class SignupDesk internal constructor(
         const val NOT_SUPPORTED = "The login service does not take the kind of key this phone makes. Ask your admin."
         const val NOT_SIGNED = "The phone's key could not sign this. Try again; if it stays, ask your admin."
         const val NOT_NAMED = "The login service did not ask for this phone's key, so nothing was signed. Try again; if it stays, ask your admin."
+        /** P395: an unconfirmed key that the phone's chip no longer has (a fingerprint was added). */
+        const val KEY_LOST = "The key on this phone is gone. Ask your admin to approve your request again."
+
+        /** P395: an unconfirmed key the service does not name. */
+        const val NOT_HELD = "The login service does not have this phone's key, so the key was deleted from this phone. Ask your admin to approve your request again."
         const val KEY_GONE = "This phone has no sign-in key that the login service accepts any more. To get a new one, tap I had the app before and prove it's you with your face."
         const val ASKING_CUE = "Getting the face check…"
         const val CHECKING_NOW = "Still checking. Please wait a moment and try again."

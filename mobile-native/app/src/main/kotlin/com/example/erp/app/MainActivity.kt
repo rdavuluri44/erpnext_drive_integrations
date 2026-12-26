@@ -131,8 +131,8 @@ class MainActivity : FragmentActivity() {
     private val serverHr by lazy {
         ServerHr(
             keptReader, account.transport, account.tracer, outbox, lateDays = { SettingsInUse.now.lateSaveMaxDays },
-            loadDraft = { Safe(this).get(ServerHr.DRAFT) },
-            saveDraft = { text -> if (text == null) true.also { Safe(this).remove(ServerHr.DRAFT) } else Safe(this).put(ServerHr.DRAFT, text) },
+            loadDraft = { Safe(this).read(ServerHr.DRAFT) },
+            saveDraft = { text -> if (text == null) true.also { Safe(this).remove(ServerHr.DRAFT) } else account.whileIn { Safe(this).put(ServerHr.DRAFT, text) } },
         )
     }
     private val serverPresence by lazy { ServerPresence(account.reader, account.transport, account.tracer) }
@@ -156,7 +156,7 @@ class MainActivity : FragmentActivity() {
             grants = { account.granted.filterIsInstance<Grant.SiteBoundary>() },
             load = { Safe(this).read(ServerWalk.KEPT) },
             save = { text ->
-                if (text == null) true.also { Safe(this).remove(ServerWalk.KEPT) } else Safe(this).put(ServerWalk.KEPT, text)
+                if (text == null) true.also { Safe(this).remove(ServerWalk.KEPT) } else account.whileIn { Safe(this).put(ServerWalk.KEPT, text) }
             },
             sign = { activity, signed, done ->
                 if (activity == null) done(KeyOutcome.Trouble("This screen cannot ask for the fingerprint."))
@@ -176,7 +176,7 @@ class MainActivity : FragmentActivity() {
             clockOffsetS = { outbox.clockOffsetS },
             loadDrawn = { Safe(this).get(ServerWalk.DRAWN) },
             saveDrawn = { text ->
-                if (text == null) true.also { Safe(this).remove(ServerWalk.DRAWN) } else Safe(this).put(ServerWalk.DRAWN, text)
+                if (text == null) true.also { Safe(this).remove(ServerWalk.DRAWN) } else account.whileIn { Safe(this).put(ServerWalk.DRAWN, text) }
             },
             drawnStored = { Safe(this).sealed(ServerWalk.DRAWN) != null },
             sessionOpen = { Session.isOpen },
@@ -342,14 +342,76 @@ class MainActivity : FragmentActivity() {
     private val outdoorSwitch = OutdoorSwitch()
     private val lock by lazy { PhoneLock(this) }
     private var lockView by mutableStateOf<LockView?>(null)
+    /** A fingerprint question is open; the pages follow a changed access only after it (P396, [OPEN_WORK]). */
     private var asking = false
+        set(value) {
+            if (value != field) if (value) OPEN_WORK.begin() else OPEN_WORK.end()
+            field = value
+        }
     private var traces by mutableStateOf(emptyList<Trace>())
 
     /** b42: the connection watch, and what a recovery pass does outside the screens: a stuck start is asked again. */
     private val watch by lazy { ConnectionWatch(this) { Session.isOpen } }
     private val onPass: () -> Unit = {
         if ((account.door as? Door.Stuck)?.retry == true && Session.isOpen) starting { account.retry() }
+        followAccess()
         askStart(pass = true)
+    }
+
+    private val accessToken = Any()
+    private val accessLater = Runnable { followAccess() }
+    private val onAccessOwed: () -> Unit = { runOnUiThread { followAccess() } }
+
+    /**
+     * P396 (core `AccessWatch`): what this person may do changed (the alert, or another number with an answer): the start
+     * answer is read again and the pages follow it. Only in the open app in front (a closed one reads it at its next
+     * opening), and first what is open is finished ([OPEN_WORK]). Without an answer it stays owed and goes at the passes.
+     */
+    private fun followAccess() {
+        mainHandler.removeCallbacks(accessLater)
+        if (!account.accessOwed || !Session.isOpen || account.door !is Door.In || !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
+        if (Recover.online == false) return // its return is a pass
+        if (OPEN_WORK.busy) {
+            mainHandler.postDelayed(accessLater, HOLD_LOOK_MS)
+            return
+        }
+        val goes = starting {
+            account.start(byItself = true)
+            runOnUiThread { Recover.mark(accessToken, account.accessOwed && Session.isOpen) }
+        }
+        if (!goes) mainHandler.postDelayed(accessLater, HOLD_LOOK_MS) // another start is on its way: asked before the change, or after it
+    }
+
+    /** P396: what the frame says ([AppFrame] `accessChanged`): goes up with every changed access; 0 once it was said. */
+    private var accessRounds = 0
+    private var accessChanged by mutableIntStateOf(0)
+
+    /** P396: a start answer with a changed access waits here until what is open is finished. */
+    private var accessWaits = false
+
+    /** P396: the start answer whose change was said last, by identity (as [startSeen]): [door] keeps the earlier one of two that look the same. */
+    private var accessSaid: Door.In? = null
+    private val doorLater = Runnable { followDoor() }
+
+    /** The screen follows [Account.door], at once; only a changed access waits for what is open ([OPEN_WORK]). */
+    private fun followDoor() {
+        mainHandler.removeCallbacks(doorLater)
+        val next = account.door as? Door.In
+        val shown = door as? Door.In
+        val stays = next != null && next.person.user == shown?.person?.user
+        accessWaits = next != null && ((stays && accessWaits) || (next !== accessSaid && next.accessChanged))
+        if (stays && accessWaits && OPEN_WORK.busy) {
+            mainHandler.postDelayed(doorLater, HOLD_LOOK_MS)
+            return
+        }
+        door = account.door
+        if (!accessWaits) return
+        accessWaits = false
+        accessSaid = next
+        // What was just read was read with the earlier access: nothing of it is handed out again (core `Lanes` L5).
+        APP_LANES.tap()
+        inboxChanged++
+        accessChanged = ++accessRounds
     }
 
     /**
@@ -429,7 +491,7 @@ class MainActivity : FragmentActivity() {
         // P308: the door that caused this change, so two changes read late never count one try twice.
         val changed = account.door
         runOnUiThread {
-            door = account.door
+            followDoor()
             // A tap waiting for the unlock goes with its person: signed out, or someone else. Not by the door alone: it is
             // Out also in a just started app that still waits for the same person's fingerprint.
             if (account.user != wishOf) wentThere()
@@ -437,10 +499,10 @@ class MainActivity : FragmentActivity() {
             Recover.mark(onPass, (account.door as? Door.Stuck)?.retry == true)
             planStartAgain(changed)
             // Round 8: a new start answer sends the network rule's heartbeat; signed out, it stops (`PhoneBeat`).
-            PhoneBeat.of(this).follow(door)
+            PhoneBeat.of(this).follow(account.door)
             // OB10 (b56): a new start answer sends what was refused without a lasting code again, once.
             // Review S1: sent at once, after any run on its way (the unlock's send may still run).
-            (door as? Door.In)?.takeIf { it !== startSeen }?.let {
+            (account.door as? Door.In)?.takeIf { it !== startSeen }?.let {
                 startSeen = it
                 mainHandler.post(askLater) // the hours count from this answer; after an unlock's own question went
                 followPrivateNetwork() // b94: the start answer carries the setting; first, so its hold rule is kept before anything goes
@@ -461,6 +523,9 @@ class MainActivity : FragmentActivity() {
         // The account outlives this screen; it must not hold on to it. (A newer screen may have taken over already.)
         if (account.onChange === onAccount) account.onChange = {}
         if (account.onSendsWaiting === inAppGone) account.onSendsWaiting = {}
+        if (account.onAccessOwed === onAccessOwed) account.onAccessOwed = {}
+        asking = false // P396: a question that goes with this screen no longer holds anything back
+        mainHandler.removeCallbacks(doorLater)
         if (PrivateLink.changed === onNetwork) PrivateLink.changed = {}
         getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(network)
         if (AlertCenter.sendWake === sendWake) AlertCenter.sendWake = null
@@ -851,6 +916,7 @@ class MainActivity : FragmentActivity() {
         // P349: the person's own face is deleted past its days; the same look, on every door. A wipe still due deletes it all.
         if (!Account.wipeDue(this)) com.example.erp.face.OwnFaceKeep.check(this)
         // Back in front with the app still open: what waits may have changed meanwhile, and what waits here may go now.
+        account.accessFront() // P396: the reading that follows asks whether what the person may do changed
         if (Session.isOpen) inboxChanged++
         Recover.arrived()
         followPrivateNetwork() // first: its hold rule is kept before anything goes (PN20)
@@ -873,6 +939,8 @@ class MainActivity : FragmentActivity() {
         startTimer.stop()
         Recover.unlisten(onPass)
         mainHandler.removeCallbacks(askLater)
+        mainHandler.removeCallbacks(accessLater)
+        Recover.mark(accessToken, false)
         Recover.mark(onPass, false)
         Recover.unlisten(drawnPass)
         Recover.mark(drawnToken, false)
@@ -907,11 +975,13 @@ class MainActivity : FragmentActivity() {
         SettingsInUse.start(account.doorSettings())
         account.onChange = onAccount
         account.onSendsWaiting = inAppGone // P353: alerts wait for this phone: Inbox is read again
+        account.onAccessOwed = onAccessOwed
         PrivateLink.changed = onNetwork
         PrivateLink.load(applicationContext)
         PrivateLink.signedIn = { account.signedIn }
         companyNetwork = PrivateLink.shown()
         door = account.door
+        accessSaid = door as? Door.In
         noticeDue = account.reportsNoticeDue()
         planStartAgain(door) // P308: a stuck start from before this screen is tried at its front (StartTimer)
         getSystemService(ConnectivityManager::class.java)?.registerDefaultNetworkCallback(network)
@@ -1114,6 +1184,8 @@ class MainActivity : FragmentActivity() {
                     // Q8 (`approve_off`): the start answer read again, as when the app comes to the front.
                     onSettingsStale = ::startNow,
                     onSignOut = if (now is Door.In) ::signOut else null,
+                    accessChanged = accessChanged,
+                    onAccessSaid = { accessChanged = 0 },
                 )
             }
         }
@@ -1140,7 +1212,7 @@ class MainActivity : FragmentActivity() {
                 trouble = (view.trouble ?: desk.trouble?.takeIf { it != Account.SIGNOUT_UNFINISHED }
                     ?: (door as? Door.Out)?.why?.takeIf { front == Welcome.RequestAccess || it == Account.SIGNOUT_UNFINISHED })
                     ?.let { if (it == Account.SIGNOUT_UNFINISHED && Account.storageFull) Account.SIGNOUT_STORAGE_FULL else it },
-                busy = desk.busy,
+                busy = desk.busyWords,
                 canSignIn = account.config.ready && desk.ready,
                 server = account.config.host,
                 appName = com.example.erp.core.AppName.shown(BuildConfig.APP_NAME),
@@ -1155,6 +1227,7 @@ class MainActivity : FragmentActivity() {
                 gate = if (front == Welcome.Working || (front is Welcome.Stuck && front.retry)) GateView(startWaitFailed, Recover.online, (door as? Door.Stuck)?.noAnswer == true) else null,
                 faceLocked = desk.faceLocked,
                 photosWaiting = desk.photosWaiting,
+                tryKey = desk.tryKey,
             ),
             WelcomeActions(
                 requestAccess = { desk.startOver(keys) },
@@ -1198,6 +1271,9 @@ class MainActivity : FragmentActivity() {
 /** Test builds' stand-in chat name, until the start answer carries the person's own (cleanup 2.87). */
 private const val TEST_CHAT_NAME = "test"
 private const val ASK_ALERTS = 7
+
+/** P396: how often the app looks whether what is open is finished. */
+private const val HOLD_LOOK_MS = 1_000L
 
 /**
  * The closest pages to a closed app's battery and autostart switches, in order (b11): the app's own page (Battery,
