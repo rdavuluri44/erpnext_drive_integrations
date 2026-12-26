@@ -85,8 +85,8 @@ console.log(JSON.stringify([b([0,44,1000,600],1,0,0),b([10.2,44.5,20.1,50],1.25,
         self.assertEqual(out, [good + '-1', good, good] + [''] * 8)
 
     def test_the_archives_texts(self):
-        out = wc.node(part('P198-ARCHIVE') + """console.log(JSON.stringify([{name:'Plan.pdf',state:'here',until:'2027-03-14 10:00:00'},{name:'Plan.pdf',state:'late'},{name:'Plan.pdf',state:'failed'},
-{name:'Plan.pdf',state:'here',until:'soon'},{state:'late'},{name:'x',state:'new'},null].map(archiveText)));""")
+        out = wc.node(part('P198-ARCHIVE') + """console.log(JSON.stringify([{name:'Plan.pdf',event:'arrived',until:'2027-03-14 10:00:00'},{name:'Plan.pdf',event:'late'},{name:'Plan.pdf',event:'failed'},
+{name:'Plan.pdf',event:'arrived',until:'soon'},{event:'late'},{name:'x',event:'new'},null].map(archiveText)));""")
         self.assertEqual(out, ['Plan.pdf is back from the archive. You can open it until 14 March.', 'Plan.pdf is taking longer than 24 hours. Your administrator has been told.',
                                'Plan.pdf could not be brought back. Your administrator has been told.', '', '', '', ''])
 
@@ -708,10 +708,10 @@ if(ANSWERS&&d.type==='cover')postMessage({source:'thinclient',type:'cover-ok',se
 
     def test_the_archives_notes(self):
         self.answers('web_sites_api.sites', {'sites': [SITE]})
-        self.answers('file_archive.archive.state', {'states': {'f1': 'archived', 'f2': 'coming', 'f3': 'here'}})
-        self.answers('file_archive.archive.ask', {'ok': True, 'state': 'asked'})
-        self.answers('file_archive.archive.messages', [{'messages': [{'id': 'm1', 'name': 'Old.pdf', 'state': 'here', 'until': '2027-03-14', 'open': {'app': 'drive', 'path': '/f/x'}}]}, {'messages': []}])
-        self.answers('file_archive.archive.seen', {'ok': True})
+        self.answers('file_archive.api.state', {'ok': True, 'files': {'f1': {'state': 'archived', 'until': None}, 'f2': {'state': 'coming', 'until': None}, 'f3': {'state': 'here', 'until': None}}})
+        self.answers('file_archive.api.ask', {'ok': True, 'state': 'asked'})
+        self.answers('file_archive.api.news', [{'ok': True, 'news': [{'id': 'm1', 'kind': 'drive', 'file': 'x!1', 'name': 'Old.pdf', 'event': 'arrived', 'until': '2027-03-14 00:00:00'}]}, {'ok': True, 'news': []}])
+        self.answers('file_archive.api.seen', {'ok': True})
         page = self.client()
         self.assertEqual((self.notice(page), self.buttons(page)), ('Old.pdf is back from the archive. You can open it until 14 March.', ['Open']))
         page.evaluate("document.querySelector('[data-app-id=drive]').click()")
@@ -729,6 +729,20 @@ items:['f1','f2','f3',''].map((id,i)=>({id,name:'Plan'+i+'.pdf',folder:false,siz
         self.assertEqual(page.inner_text('#ph-say-text'), 'Plan0.pdf is in the archive. It will be here within 24 hours. We will tell you.')
         self.assertEqual(rows()[0], '0.pdf Coming from the archive')
         self.assertEqual(self.called('ask')[-1], {'kind': 'drive', 'id': 'f1'})
+
+    def test_a_file_back_from_the_archive_opens(self):
+        came = {'id': 'm1', 'kind': 'drive', 'file': 'x!1', 'name': 'Old.pdf', 'event': 'arrived', 'until': '2027-03-14'}
+        self.answers('file_archive.api.news', [{'ok': True, 'news': [came]}, {'ok': True, 'news': []}])
+        self.answers('file_archive.api.seen', {'ok': True})
+        page = self.client()
+        self.press(page, 'Open')
+        for _ in range(20):
+            self.run_on(page, 1000)
+            if [f for f in page.frames if f.url == 'https://drive.example.com/f/x!1']:
+                break
+            page.wait_for_timeout(100)
+        self.assertIn('https://drive.example.com/f/x!1', [f.url for f in page.frames])
+        self.assertEqual(self.called('seen'), [{'id': 'm1'}])
 
     # ---- three places, one page
 
