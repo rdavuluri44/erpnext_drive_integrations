@@ -111,6 +111,14 @@ SETTINGS = (
      'low': 1, 'high': 2000},
     {'key': 'erp_attachments_per_person_day', 'label': 'Files one person stores from ERP records in a day',
      'default': 200, 'low': 1, 'high': 5000},
+    # File requests (P397; owner, 26 December 2026): a sender of a file link uploads the file to us instead.
+    #   file_request_max_mb above the scanner's own limit (CI_SCANNER_CLAMAV_MAX_SCAN_MB) means files that cannot be
+    #   scanned, so they are not kept: raise that one first.
+    {'key': 'file_request_auto_per_day', 'label': 'Automatic file requests to one sender in a day (0 = only by click)',
+     'default': 3, 'low': 0, 'high': 20},
+    {'key': 'file_request_max_mb', 'label': 'Largest file a sender may upload, in MB', 'default': 100, 'low': 1,
+     'high': 500},
+    {'key': 'file_request_days', 'label': 'Days a file request stays open', 'default': 7, 'low': 1, 'high': 30},
     {'key': 'erp_mail_print_as_link', 'label': 'The PDF of a mailed ERP document goes as a link (1) or stays '
                                                'attached (0)', 'default': 1, 'low': 0, 'high': 1},
 )

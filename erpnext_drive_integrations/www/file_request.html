@@ -1,0 +1,104 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex, nofollow"><meta name="referrer" content="no-referrer"><title>Choose the file to send</title>
+<style>body{margin:0;background:#f8fafc;color:#26364b;font:18px/1.5 system-ui;min-height:100dvh;display:grid;place-items:center}main{max-width:460px;width:100%;box-sizing:border-box;padding:24px}p{overflow-wrap:anywhere}#wrong{color:#b42318}button{font:inherit;width:100%;min-height:48px;padding:12px 28px;margin-top:12px;border:0;border-radius:9px;background:#086b9f;color:#fff;cursor:pointer}button:disabled{opacity:.55;cursor:default}button:focus-visible,input:focus-visible{outline:3px solid #9bc5e5;outline-offset:3px}#typed{font:inherit;font-size:24px;letter-spacing:.3em;padding:10px 12px;width:100%;box-sizing:border-box;border:1px solid #94a3b8;border-radius:9px}progress{width:100%;height:16px}[hidden]{display:none!important}</style></head>
+<body><main>
+<p id="wrong" role="alert" hidden></p>
+<p id="text" role="status"></p>
+<form id="code" hidden>
+<input id="typed" inputmode="numeric" autocomplete="one-time-code" maxlength="6" aria-labelledby="text">
+<button id="go">Continue</button>
+</form>
+<input type="file" id="file" hidden>
+<button type="button" id="choose" hidden>Choose file</button>
+<progress id="bar" max="1" value="0" aria-labelledby="text" hidden></progress>
+</main>
+<script>
+(function () {
+	const $ = (id) => document.getElementById(id);
+	const token = location.hash.replace(/^#/, "");
+	const call = "/api/method/erpnext_drive_integrations.file_links.request_public.";
+	let ticket = "", person = "", maxMb = 0, partBytes = 0;
+	// The texts were agreed with the owner on 26 December 2026; "failed", "mail_failed" and "rate_limited" are those of
+	// our link page (www/file_link, file_links/rules.py).
+	const T = {
+		code: "We sent a code to your mail address. Enter it here.",
+		wrong: "This code is not right. Try again.",
+		choose: (p) => "Choose the file to send to " + p + ".",
+		done: "Your file was sent. You can close this page.",
+		big: (mb) => "This file is too big. The limit is " + mb + " MB.",
+		kind: "We do not accept this kind of file.",
+		over: (p) => "This link has ended." + (p ? " Please write to " + p + "." : ""),
+		failed: "Something went wrong. Try again in a few minutes.",
+		mail_failed: "We could not send the code now. Try again in a few minutes.",
+		rate_limited: "Too many requests. Try again later.",
+	};
+	function show(text, wrong, parts) {
+		$("text").textContent = text; $("text").hidden = !text;
+		$("wrong").textContent = wrong || ""; $("wrong").hidden = !wrong;
+		for (const id of ["code", "choose", "bar"]) $(id).hidden = !(parts || []).includes(id);
+	}
+	// No cookie is sent: the page works the same for a visitor and for someone signed in to this site.
+	async function post(method, body) {
+		const form = new FormData();
+		for (const [name, value] of Object.entries(Object.assign({ token }, body))) form.append(name, value);
+		try {
+			const r = await fetch(call + method, { method: "POST", credentials: "omit", headers: { Accept: "application/json" }, body: form });
+			return (await r.json()).message || { ok: false };
+		} catch (e) { return { ok: false }; }
+	}
+	function refused(a) {
+		if (a.code === "link_used") return show(T.done);
+		if (["link_ended", "link_locked", "link_not_found", "not_available"].includes(a.code)) return show(T.over(a.person));
+		show("", T[a.code] || T.failed);
+	}
+	async function start() {
+		if (!token) return show(T.over());
+		const a = await post("open_link", {});
+		if (!a.ok) return refused(a);
+		$("typed").value = "";
+		show(T.code, "", ["code"]);
+		$("typed").focus();
+	}
+	$("code").addEventListener("submit", async (e) => {
+		e.preventDefault();
+		$("go").disabled = true;
+		const a = await post("confirm", { code: $("typed").value });
+		$("go").disabled = false;
+		if (a.ok) {
+			ticket = a.ticket; person = a.person; maxMb = a.max_mb; partBytes = a.part_bytes;
+			return show(T.choose(person), "", ["choose"]);
+		}
+		if (a.code === "code_expired") return start();	// a new code goes out
+		if (["wrong_code", "code_needed"].includes(a.code)) {
+			$("typed").value = ""; show(T.code, T.wrong, ["code"]); return $("typed").focus();
+		}
+		refused(a);
+	});
+	$("choose").addEventListener("click", () => $("file").click());
+	const again = (wrong) => { $("choose").textContent = "Choose another file"; show("", wrong, ["choose"]); };
+	$("file").addEventListener("change", async () => {
+		const file = $("file").files[0];
+		$("file").value = "";
+		if (!file) return;
+		if (file.size > maxMb * 1048576) return again(T.big(maxMb));
+		show(file.name, "", ["bar"]);
+		let have = 0, tries = 0, a;
+		while (have < file.size) {
+			$("bar").value = have / file.size;
+			a = await post("part", { ticket, offset: have, piece: file.slice(have, have + partBytes) });
+			if (a.ok) { have = a.have; tries = 0; continue; }
+			if (a.code === "wrong_part" && Number.isInteger(a.have) && ++tries < 5) { have = a.have; continue; }
+			if (!a.code && ++tries < 5) { await new Promise((r) => setTimeout(r, 2000 * tries)); continue; }	// a weak signal
+			break;
+		}
+		if (have < file.size || !file.size) a = a || { ok: false };
+		else { $("bar").removeAttribute("value"); a = await post("finish", { ticket, name: file.name, size: file.size }); }
+		if (a.ok) return show(T.done);
+		if (a.code === "file_too_large") return again(T.big(maxMb));
+		if (a.code === "refused_kind") return again(T.kind);
+		if (a.code === "ticket_ended") return start();
+		if (["link_used", "link_ended", "link_locked"].includes(a.code)) return refused(a);
+		show(T.choose(person), T[a.code] || T.failed, ["choose"]);
+	});
+	start();
+})();
+</script></body></html>

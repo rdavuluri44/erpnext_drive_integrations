@@ -1,0 +1,36 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex, nofollow"><title>{{ (file_name or "File") | e }}</title>
+<style>body{margin:0;background:#f8fafc;color:#26364b;font:18px/1.5 system-ui;min-height:100dvh;display:grid;place-items:center}main{max-width:460px;width:100%;box-sizing:border-box;padding:24px}p{overflow-wrap:anywhere}button{font:inherit;min-height:48px;padding:12px 28px;border:0;border-radius:9px;background:#086b9f;color:#fff;cursor:pointer}button:disabled{opacity:.55}button:focus-visible{outline:3px solid #9bc5e5;outline-offset:3px}</style></head>
+<body><main>
+{% if file %}
+<p id="name">{{ file_name | e }}</p>
+<p id="text" role="status">In the archive</p>
+<button type="button" id="ask">Ask for it</button>
+<script>
+(function () {
+	const $ = (id) => document.getElementById(id);
+	const name = {{ file_name | tojson }}, file = {{ file | tojson }}, csrf = {{ csrf_token | tojson }};
+	let asked = false;
+	$("ask").addEventListener("click", async () => {
+		if (asked) { $("text").textContent = "Coming from the archive"; $("ask").remove(); return; }
+		$("ask").disabled = true;
+		let a = {};
+		try {
+			const r = await fetch("/api/method/erpnext_drive_integrations.file_archive.api.ask", { method: "POST",
+				headers: { "Content-Type": "application/json", Accept: "application/json", "X-Frappe-CSRF-Token": csrf },
+				body: JSON.stringify({ kind: "links", id: file }) });
+			a = (await r.json()).message || {};
+		} catch (e) { /* the text below says it */ }
+		$("ask").disabled = false;
+		if (a.state === "here") return location.reload();
+		if (a.state !== "asked" && a.state !== "coming") { $("text").textContent = "Something went wrong. Try again in a few minutes."; return; }
+		asked = true;
+		$("name").hidden = true;
+		$("text").textContent = name + " is in the archive. It will be here within 24 hours. We will tell you.";
+		$("ask").textContent = "OK";
+	});
+})();
+</script>
+{% else %}
+<p role="status" data-code="{{ code | e }}">This link has ended.</p>
+{% endif %}
+</main></body></html>

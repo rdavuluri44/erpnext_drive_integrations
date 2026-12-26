@@ -545,6 +545,8 @@
       "paths": [
         "erpnext_drive_integrations/file_links/**",
         "erpnext_drive_integrations/www/file_link.*",
+        "erpnext_drive_integrations/www/file_request.*",
+        "erpnext_drive_integrations/www/received_file.*",
         "tests/test_file_links.py",
         "tests/test_chat_files.py",
         "tests/test_mail_erp_links.py"
