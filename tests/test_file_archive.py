@@ -21,6 +21,7 @@ import tempfile
 import threading
 import types
 import unittest
+import urllib.parse
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
@@ -169,7 +170,7 @@ import erpnext_drive_integrations.admin_alerts as alerts_package  # noqa: E402
 
 alerts_package.api = alerts
 
-from erpnext_drive_integrations.file_archive import api, engine, guards, kinds, ledger, rules, sealing, service, stores  # noqa: E402
+from erpnext_drive_integrations.file_archive import api, engine, found, guards, kinds, ledger, rules, sealing, service, stores  # noqa: E402
 from erpnext_drive_integrations.file_archive.kinds import links  # noqa: E402
 
 
@@ -206,7 +207,9 @@ def cuts(target, *methods):
 # ---------- the files of a kind, in memory ----------
 
 class Files:
-    """`file_links/old_files.py` as this module needs it (kinds/links.py, NEEDED)."""
+    """`file_links/old_files.py` as this module needs it (kinds/links.py, NEEDED), with the rules of the real one: what may
+    leave and what may come back is what the file's own record names, and `old_files` goes by the record's mark."""
+    says_sha256 = False         # the real `look` does not name it; the engine must be safe without
 
     def __init__(self):
         self.rows, self.bytes, self.busy, self.refuse = {}, {}, set(), set()
@@ -216,13 +219,23 @@ class Files:
                            'sha256': hashlib.sha256(content).hexdigest()}
         self.bytes[item] = content
 
+    def edit(self, item, content):
+        """A new version, for a kind whose files change: its record knows of it."""
+        self.rows[item].update(size=len(content), sha256=hashlib.sha256(content).hexdigest())
+        self.bytes[item] = content
+
+    def right(self, item, sha256, size):
+        if (self.rows[item]['sha256'], self.rows[item]['size']) != (sha256, size):
+            raise kinds.Changed(item)
+
     def old_files(self, before, after, count):
         return [row for key, row in sorted(self.rows.items())
-                if key > after and row['made_at'] < before and key in self.bytes][:count]
+                if key > after and row['made_at'] < before and not frappe.db.table('mark').get(key, {}).get('away')][:count]
 
     def look(self, item):
         row = self.rows.get(item)
-        return dict(row, here=item in self.bytes) if row else None
+        return row and {'here': item in self.bytes, 'name': row['name'],
+                        **({'sha256': row['sha256']} if self.says_sha256 else {})}
 
     def open_file(self, item):
         if item not in self.bytes:
@@ -232,14 +245,18 @@ class Files:
     def leave_entry(self, item, sha256, size):
         if item in self.busy:
             raise kinds.Busy(item)
-        if item in self.bytes:
-            if hashlib.sha256(self.bytes[item]).hexdigest() != sha256:
-                raise kinds.Changed(item)
+        self.right(item, sha256, size)
+        if item in self.bytes and hashlib.sha256(self.bytes[item]).hexdigest() != sha256:
+            raise kinds.Changed(item)
         self.mark(item, 1)
         self.bytes.pop(item, None)
 
     def put_back(self, item, source, sha256, size):
-        self.bytes[item] = b''.join(source)
+        self.right(item, sha256, size)
+        content = b''.join(source)
+        if hashlib.sha256(content).hexdigest() != sha256:
+            raise kinds.Changed(item)
+        self.bytes[item] = content
         self.mark(item, 0)
 
     @staticmethod
@@ -414,18 +431,20 @@ class Moving(Case):
         self.files.add('f1', content(1, 3000))
         self.files.add('f2', content(2, 3000))
         self.files.busy.add('f2')
+        self.patch(links.Links, 'fixed', False)
         self.start()
         real = self.files.leave_entry
 
         def changed(item, sha256, size):
             if item == 'f1' and self.files.bytes['f1'] != b'new words':
-                self.files.bytes['f1'] = b'new words'
+                self.files.edit('f1', b'new words')
             real(item, sha256, size)
         self.files.leave_entry = changed
         report = service.work()
         self.assertEqual((report.moved, report.waiting, report.unmoved), (0, 2, []))
         self.assertEqual(self.files.bytes['f1'], b'new words')
         self.assertEqual(ALERTS, {})        # nothing is wrong: it waits for the next night
+        self.assertEqual([self.entry(n).state for n in ('f1', 'f2')], [rules.COPYING] * 2)       # not "in the archive"
         # The next night the new words are copied, and the old copies are gone.
         NOW[0] += timedelta(days=1)
         self.files.busy.clear()
@@ -485,8 +504,60 @@ class Moving(Case):
         self.start()
         self.files.add('f1', b'1'), self.files.add('f2', b'2')
         self.files.old_files = lambda before, after, count: list(self.files.rows.values())[::-1] * 25
-        with self.assertRaises(ValueError):
-            service.work()
+        self.assertEqual(service.work().failed, [('links', 'failed_ValueError')])
+
+    def test_an_error_in_one_kind_is_told_and_the_rest_gets_its_turn(self):
+        for n in ('f1', 'f2'):
+            self.files.add(n, content(n, 2500))
+        self.start(), service.work()
+        self.bring('f1'), service.work()
+        NOW[0] += timedelta(days=181)       # f1's days are over, f2 is due for the regular check
+
+        def broken(*_, **__):
+            raise ConnectionError('x')
+        real, self.files.old_files = self.files.old_files, broken
+        report = service.work()
+        self.assertEqual((report.failed, report.moved, report.checked), ([('links', 'failed_ConnectionError')], 1, 1))
+        self.assertIn('file-archive-move', ALERTS)
+        self.files.old_files = real
+        service.work()
+        self.assertEqual(ALERTS, {})
+        with mock.patch.object(engine.Engine, 'step', broken):
+            self.assertEqual(service.work().failed, [('step', 'failed_ConnectionError')])
+        self.assertIn('file-archive-move', ALERTS)
+
+    def test_a_file_that_is_damaged_before_its_first_move_is_told_and_stays(self):
+        for says in (False, True):
+            with self.subTest(record_says=says):
+                self.setUp()
+                self.files.says_sha256 = says
+                self.files.add('f1', content(1, 2500))
+                self.files.bytes['f1'] = b'X' + self.files.bytes['f1'][1:]
+                self.start()
+                report = service.work()
+                self.assertEqual((report.moved, [code for _, code in report.damaged]), (0, ['damaged_here']))
+                self.assertEqual((self.entry('f1').problem, self.entry('f1').state), ('damaged_here', rules.COPYING))
+                self.assertEqual(ALERTS['file-archive-damaged']['title'], 'File archive: damaged_here')
+                self.assertIn('f1', self.files.bytes)
+                # Made whole by hand, from a backup: it goes, and the alert closes.
+                self.files.bytes['f1'] = content(1, 2500)
+                NOW[0] += timedelta(days=1)
+                self.assertEqual(service.work().moved, 1)
+                self.assertEqual(ALERTS, {})
+                self.bring(), service.work()
+                self.assertEqual(self.files.bytes['f1'], content(1, 2500))
+
+    def test_a_store_that_changes_just_before_the_original_goes_stops_the_move(self):
+        self.files.add('f1', content(1, 2500))
+        self.start()
+        real = engine.Engine._make_copies
+
+        def unmounted(self_, entry, adapter):
+            real(self_, entry, adapter)
+            os.rename(self.path('b'), self.path('b-away')), os.mkdir(self.path('b'))
+        with mock.patch.object(engine.Engine, '_make_copies', unmounted):
+            self.assertEqual([code for _, code in service.work().unmoved], ['store_missing'])
+        self.assertIn('f1', self.files.bytes)
 
 
 class CutOff(Case):
@@ -544,6 +615,22 @@ class CutOff(Case):
             self.assertTrue(self.safe())
             self.assertEqual((len(self.copies('a')), len(self.copies('b'))), (1, 1))
         self.run_with_cuts(lambda: None, service.work, check, least=12)
+
+    def test_a_new_version_on_its_way_out(self):
+        self.patch(links.Links, 'fixed', False)
+
+        def prepare():
+            self.files.edit('f1', content('earlier', 2600))
+            service.work()
+            self.bring(), service.work()
+            self.files.edit('f1', self.TEXT)
+            NOW[0] += timedelta(days=31)
+
+        def check():
+            self.assertEqual((self.entry('f1').state, self.files.bytes, self.entry('f1').old_copy), (rules.AWAY, {}, ''))
+            self.assertTrue(self.safe())
+            self.assertEqual((len(self.copies('a')), len(self.copies('b'))), (1, 1))
+        self.run_with_cuts(prepare, service.work, check, least=16)
 
     def test_on_the_way_back(self):
         def prepare():
@@ -621,6 +708,140 @@ class Back(Case):
         else:
             text[len(text) // 2] ^= 1
         found.write_bytes(text)
+
+    def test_a_file_that_broke_here_is_made_whole_from_the_copies_and_they_stay(self):
+        """The review's critical finding: the damaged bytes counted as another version, and both good copies were deleted."""
+        for says in (False, True):
+            with self.subTest(record_says=says):
+                self.setUp()
+                self.files.says_sha256 = says
+                self.bring(), service.work()
+                before = {s: self.copies(s)[0].read_bytes() for s in 'ab'}
+                self.files.bytes['f1'] = b'X' + self.TEXT[1:]
+                NOW[0] += timedelta(days=31)
+                report = service.work()
+                self.assertEqual((report.moved, [code for _, code in report.damaged]), (0, ['damaged_here']))
+                self.assertEqual({s: self.copies(s)[0].read_bytes() for s in 'ab'}, before)
+                self.assertEqual(self.files.bytes['f1'], self.TEXT)
+                self.assertIn('file-archive-damaged', ALERTS)
+                NOW[0] += timedelta(days=1)
+                self.assertEqual(service.work().moved, 1)
+                self.assertEqual(ALERTS, {})
+                # Broken again, and no copy is right either: nothing is deleted, nothing goes.
+                self.bring(), service.work()
+                self.files.bytes['f1'] = b'X' + self.TEXT[1:]
+                self.damage('a'), self.damage('b')
+                NOW[0] += timedelta(days=31)
+                self.assertEqual((service.work().moved, len(self.copies('a')), len(self.copies('b'))), (0, 1, 1))
+                self.assertIn('f1', self.files.bytes)
+
+    def test_the_copies_of_an_earlier_version_go_when_the_new_one_is_safe(self):
+        self.patch(links.Links, 'fixed', False)
+        self.bring(), service.work()
+        [old] = self.copies('a')
+        self.files.edit('f1', b'new words')
+        NOW[0] += timedelta(days=31)
+
+        def full(store, name, source, size):
+            raise stores.StoreFull('full')
+        with mock.patch.object(stores.FolderStore, 'put', full):
+            self.assertEqual([code for _, code in service.work().unmoved], ['store_full'])
+        self.assertEqual((self.copies('a'), len(self.copies('b'))), ([old], 1))         # the last ones known to be right
+        # The file is lost here before the new version was safe: the earlier one can still be had.
+        kept = self.files.bytes.pop('f1')
+        self.files.rows['f1'].update(size=len(self.TEXT), sha256=hashlib.sha256(self.TEXT).hexdigest())
+        self.bring(), service.work()
+        NOW[0] += timedelta(days=1)
+        service.work()
+        self.assertEqual(self.files.bytes['f1'], self.TEXT)
+        self.files.edit('f1', kept)
+        NOW[0] += timedelta(days=31)
+        self.assertEqual(service.work().moved, 1)
+        self.assertEqual((len(self.copies('a')), len(self.copies('b'))), (1, 1))
+        self.assertNotIn(old, self.copies('a'))
+        self.bring(), service.work()
+        self.assertEqual(self.files.bytes['f1'], b'new words')
+
+    def test_a_file_that_disappeared_here_can_be_asked_for_again(self):
+        self.bring(), service.work()
+        self.assertEqual(api.ask('links', 'f1')['state'], 'here')
+        del self.files.bytes['f1']
+        self.assertEqual(api.state('links', ['f1'])['files']['f1']['state'], 'archived')
+        self.assertEqual(self.bring()['state'], 'asked')
+        self.assertEqual(service.work().returned, 1)
+        self.assertEqual(self.files.bytes['f1'], self.TEXT)
+        # Nobody asks: at the end of its days it is in the archive.
+        del self.files.bytes['f1']
+        NOW[0] += timedelta(days=31)
+        report = service.work()
+        self.assertEqual((len(report.gone), self.entry('f1').state), (1, rules.AWAY))
+        self.assertEqual((frappe.db.table('mark')['f1']['away'], ALERTS), (1, {}))
+
+    def test_newer_bytes_are_never_replaced_by_an_older_copy(self):
+        """Cut off between "leaving" and the removal, and changed since then."""
+        self.patch(links.Links, 'fixed', False)
+        self.bring(), service.work()
+        frappe.db.table(rules.ENTRY)[self.entry('f1').name]['state'] = rules.LEAVING
+        self.files.edit('f1', b'newer')
+        self.assertEqual(api.state('links', ['f1'])['files']['f1']['state'], 'here')
+        self.bring(user='priya@example.com')
+        service.work()
+        self.assertEqual((self.files.bytes['f1'], self.entry('f1').state), (b'newer', rules.HERE))
+
+    def test_no_room_here_for_what_comes_back(self):
+        self.bring()
+        with mock.patch.object(engine, 'ROOM_LEFT', 1 << 60):
+            self.assertEqual(service.work().undelivered[0][1], 'no_room_here')
+        self.assertEqual((self.entry('f1').state, self.files.bytes), (rules.AWAY, {}))
+
+    def test_a_deletion_that_does_not_get_through_is_told(self):
+        service.forget('links', 'f1')
+        frappe.db.commit()
+        frappe.db.singles['archive_links'] = '0'        # also when every kind is off
+        os.rename(self.path('b'), self.path('b-away'))
+        report = service.work()
+        self.assertEqual([code for _, code in report.undeleted], ['not_deleted'])
+        self.assertEqual(ALERTS['file-archive-delete']['title'], 'File archive: not_deleted')
+        os.rename(self.path('b-away'), self.path('b'))
+        NOW[0] += timedelta(hours=2)
+        self.assertEqual(service.work().deleted, 1)
+        self.assertEqual(ALERTS, {})
+
+    def test_copies_that_are_right_again_are_no_problem_any_more(self):
+        good = {s: self.copies(s)[0].read_bytes() for s in 'ab'}
+        self.damage('a'), self.damage('b')
+        NOW[0] += timedelta(days=181)
+        service.work()
+        self.assertEqual(self.entry('f1').problem, 'both_copies_wrong')
+        for s in 'ab':
+            self.copies(s)[0].write_bytes(good[s])
+        NOW[0] += timedelta(days=2)
+        self.assertEqual(service.work().checked, 1)
+        self.assertEqual((self.entry('f1').problem, ALERTS), ('', {}))
+
+    def test_after_the_database_was_put_back_the_copies_are_found_and_adopted(self):
+        self.files.add('f2', content('two', 2500))
+        self.files.add('f3', content('three', 2600))
+        service.work()
+        for doctype in (rules.ENTRY, rules.REQUEST, 'mark'):        # the database of a day before the move
+            frappe.db.table(doctype).clear()
+        self.files.rows.pop('f3')       # its record is not in that database either
+        service.work()                  # the night job goes on meanwhile; it finds files without bytes, and tells
+        self.assertIn('file-archive-deliver', ALERTS)
+        names = [p.name for p in self.copies('a')]
+        looked = found.copies()
+        self.assertEqual((sorted(c['copy'] for c in looked['unknown']), looked['adopted'], looked['left']), (sorted(names), 0, 3))
+        answer = found.copies(adopt=True)
+        self.assertEqual((answer['adopted'], answer['left']), (2, 1))
+        self.assertEqual([p.name for p in self.copies('a')], names)      # nothing is ever deleted
+        self.assertEqual(found.copies(adopt=True)['adopted'], 0)
+        self.bring('f1'), self.bring('f2'), service.work()
+        self.assertEqual(self.files.bytes, {'f1': self.TEXT, 'f2': content('two', 2500)})
+        # The other way round: the database says "in the archive", and the file is here.
+        frappe.db.table(rules.ENTRY)[self.entry('f1').name].update(state=rules.AWAY)
+        self.assertEqual(api.state('links', ['f1'])['files']['f1']['state'], 'here')
+        service.work()
+        self.assertEqual((self.entry('f1').state, len(self.copies('a'))), (rules.HERE, 3))
 
     def test_two_people_ask_and_both_are_told(self):
         self.assertEqual(api.state('links', '["f1"]'), {'ok': True, 'files': {'f1': {'state': 'archived', 'until': None}}})
@@ -812,8 +1033,9 @@ class Back(Case):
     def test_an_older_key_still_opens_and_a_missing_one_is_not_damage(self):
         frappe.conf['file_archive']['keys'] = [OLD_KEY]
         self.bring()
-        self.assertEqual(service.work().undelivered[0][1], 'store_missing')
-        self.assertEqual(self.entry('f1').state, rules.RETURNING)
+        self.assertEqual(service.work().undelivered[0][1], 'key_missing')
+        self.assertIn('file-archive-deliver', ALERTS)       # at once: nothing in the archive opens without its key
+        self.assertEqual(api.news()['news'], [])
         frappe.conf['file_archive']['keys'] = [OLD_KEY, KEY]
         NOW[0] += timedelta(hours=2)
         self.assertEqual(service.work().returned, 1)
@@ -905,6 +1127,37 @@ class SetUp(Case):
         with self.assertRaises(stores.SamePlace):
             stores.apart(stores.make(dict(s3, url='https://Store.example.com')),
                          stores.make(dict(s3, url='https://store.example.com:9000', bucket='other')))
+
+    def test_one_machine_under_two_names_or_with_two_shares_is_one_place(self):
+        names = {'nas': '192.0.2.7', 'nas.example.com': '192.0.2.7', 'other.example.com': '192.0.2.9'}
+
+        def resolve(host, _port):
+            if host in names or host in names.values():
+                return [(2, 1, 6, '', (names.get(host, host), 0))]
+            raise OSError('no such name')
+        line = '36 25 0:52 / {} rw,relatime shared:1 - {} {} rw,vers=4.2{}\n'
+        mounts = ('25 1 8:1 / / rw - ext4 /dev/sda1 rw\n' + line.format('/mnt/a', 'nfs4', 'nas:/pool/one', ',addr=192.0.2.7')
+                  + line.format('/mnt/b\\040two', 'nfs4', 'nas.example.com:/pool/two', '')
+                  + line.format('/mnt/c', 'cifs', '//other.example.com/files', '')
+                  + line.format('/mnt/docker', 'nfs4', ':/pool/three', ',addr=192.0.2.7'))
+        with mock.patch.object(stores.socket, 'getaddrinfo', resolve):
+            served = {path: stores._served_by(mounts, path) for path in
+                      ('/mnt/a/archive', '/mnt/b two', '/mnt/c/x', '/mnt/docker', '/srv', '/mnt/another')}
+            self.assertEqual((served['/srv'], served['/mnt/another']), (set(), set()))
+            self.assertTrue(served['/mnt/a/archive'] & served['/mnt/b two'] & served['/mnt/docker'])
+            self.assertFalse(served['/mnt/a/archive'] & served['/mnt/c/x'])
+            s3 = dict(type='s3', bucket='abc', access_key='x', secret_key='y')
+            one, alias, address, other = (stores.make(dict(s3, url=f'https://{host}')) for host in
+                                          ('nas', 'nas.example.com', '192.0.2.7', 'other.example.com'))
+            stores.apart(one, other)
+            for same in (alias, address):
+                with self.assertRaises(stores.SamePlace):
+                    stores.apart(one, same)
+            folder = stores.FolderStore(self.path('a'))
+            with mock.patch.object(stores.FolderStore, 'machines', lambda s: served['/mnt/a/archive']):
+                with self.assertRaises(stores.SamePlace):       # the share and the bucket of one machine
+                    stores.apart(folder, alias)
+                stores.apart(folder, other)
 
     def test_two_folders_of_one_disk_are_one_place(self):
         with mock.patch.object(stores.FolderStore, 'device', lambda s: 1), self.assertRaises(stores.SamePlace):
@@ -1031,7 +1284,7 @@ class Rules(unittest.TestCase):
                          for name in ('engine.py', 'service.py'))
         codes = {'store_missing', 'store_full', 'store_error', 'copy_wrong', 'no_room_here', 'in_use', 'original_missing',
                  'both_copies_wrong', 'put_back_wrong', 'one_copy_only', 'copy_mended', 'not_deleted', 'same_place',
-                 'no_profile', 'stores_wrong', 'keys_wrong', 'stores_not_set_up', 'module_missing', 'no_safe_way'}
+                 'damaged_here', 'gone_here', 'key_missing', 'no_profile', 'stores_wrong', 'keys_wrong', 'stores_not_set_up', 'module_missing', 'no_safe_way'}
         for code in codes:
             self.assertIn(f"'{code}'", source)
         for name in (*codes, *rules.REFUSALS, *(s['key'] for s in (*rules.SETTINGS, *rules.TIMES, *rules.SWITCHES))):
@@ -1091,6 +1344,15 @@ class Bucket(http.server.BaseHTTPRequestHandler):
             return self.error(403, 'SignatureDoesNotMatch')
         if self.refuse:
             return self.error(*self.refuse)
+        if query.startswith('list-type=2') or query.startswith('continuation-token='):
+            asked = dict(urllib.parse.parse_qsl(query))
+            keys = sorted(k for k in (p.split('/', 2)[2] for p in self.things) if k.startswith(asked['prefix']))
+            start = int(asked.get('continuation-token') or 0)
+            more = f'<NextContinuationToken>{start + 1}</NextContinuationToken>' if start + 1 < len(keys) else ''
+            return self.answer(200, f'<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><IsTruncated>'
+                                    f'{str(bool(more)).lower()}</IsTruncated>{more}'
+                                    f'{"".join(f"<Contents><Key>{k}</Key></Contents>" for k in keys[start:start + 1])}'
+                                    '</ListBucketResult>'.encode())
         if query == 'versioning=':
             return self.answer(200, f'<VersioningConfiguration><Status>{self.versioning}</Status></VersioningConfiguration>'
                                .encode())
@@ -1125,6 +1387,10 @@ class S3(Case):
         name = self.entry('f1').copy_name
         self.assertEqual(sorted(Bucket.things), sorted([f'/archive/erp/files/{stores.MARK}',
                                                         f'/archive/erp/files/copies/{name[:2]}/{name}']))
+        self.files.add('f2', b'two'), self.files.add('f3', b'three')
+        service.work()
+        self.assertEqual(sorted(stores.make(self.conf).names()), sorted(p.name for p in self.copies('a')))      # page by page
+        self.assertEqual(found.copies()['unknown'], [])
         shutil.rmtree(self.path('a'))
         self.bring()
         self.assertEqual(service.work().returned, 1)
@@ -1138,11 +1404,12 @@ class S3(Case):
             b''.join(store.get('0' * 32))
         for refuse, wanted in (((507, 'XMinioStorageFull'), stores.StoreFull), ((404, 'NoSuchBucket'), stores.StoreMissing),
                                ((403, 'AccessDenied'), stores.StoreError), ((307, 'TemporaryRedirect'), stores.StoreError),
-                               ((500, '<b>odd</b>'), stores.StoreError)):
+                               ((500, '<b>odd</b>'), stores.StoreError), ((404, ''), stores.StoreError)):
             Bucket.refuse = refuse
             with self.assertRaises(wanted) as raised:
                 store.put('0' * 32, io.BytesIO(b'x'), 1)
             self.assertNotIn('secret', str(raised.exception))
+            self.assertNotIsInstance(raised.exception, stores.NoCopy)
         self.assertIsNone(store.keeps_deleted())
         Bucket.refuse, Bucket.versioning = None, 'Suspended'
         self.assertFalse(store.keeps_deleted())

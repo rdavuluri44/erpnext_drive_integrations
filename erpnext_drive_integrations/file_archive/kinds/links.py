@@ -13,6 +13,8 @@ PIECE = 1024 * 1024
 
 
 class Links:
+    fixed = True        # what a sender gave us is proof: its record names its SHA-256, and nobody may change it
+
     def _files(self):
         module = importlib.import_module(MODULE)
         if not all(callable(getattr(module, name, None)) for name in NEEDED):
@@ -33,7 +35,7 @@ class Links:
 
     def look(self, item):
         found = self._files().look(item)
-        return None if found is None else {'here': bool(found['here'])}
+        return None if found is None else {'here': bool(found['here']), 'sha256': found.get('sha256')}
 
     def read(self, item):
         try:

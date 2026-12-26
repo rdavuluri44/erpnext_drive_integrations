@@ -16,14 +16,13 @@ import json
 import os
 import secrets
 import time
-from datetime import timedelta
 from io import BytesIO
 
 import frappe
 from frappe.utils import get_datetime, now_datetime
 
 from erpnext_drive_integrations.file_archive import kinds, ledger, rules, sealing, stores
-from erpnext_drive_integrations.file_archive.engine import Engine
+from erpnext_drive_integrations.file_archive.engine import LONG_AGO, Engine
 
 LOCK = 'file_archive'
 JOB = 'erpnext_drive_integrations.file_archive.service.work'
@@ -32,11 +31,13 @@ JOB_SECONDS = 6 * 3600      # one file of 5 GB, read and written several times a
 MB, GB = 1000 ** 2, 1000 ** 3
 STORE_FIELDS = ('store_1', 'store_2')
 LIST = '/desk/archived-file'
-LOST = ('both_copies_wrong', 'original_missing')     # told at once; anything else is tried again until 24 hours are over
-HARMLESS = ('in_use', 'copy_mended')
+LOST = ('both_copies_wrong', 'original_missing', 'key_missing')     # told at once; the rest is tried again for 24 hours
+OTHER = ('in_use', 'copy_mended', 'gone_here', 'damaged_here')      # no reason for the first alert
 # Agreed words (owner, 26 December 2026).
 ALERTS = {'move': 'Some files could not be moved to the archive. Nothing was lost; they are still where they were.',
-          'deliver': 'A file from the archive could not be delivered in time.'}
+          'deliver': 'A file from the archive could not be delivered in time.',
+          # No words are agreed for these two: their codes (docs/guides/file-archive.md).
+          'damaged': 'File archive: damaged_here', 'delete': 'File archive: not_deleted'}
 
 
 # ---------- settings and profile ----------
@@ -145,6 +146,8 @@ def work():
                 frappe.log_error(title=f'File archive: {error}')
                 if wanted():
                     _alert('move', True)
+                if frappe.db.exists(rules.ENTRY, {'state': rules.DELETING}):
+                    _alert('delete', True)
             return None
         begun, quiet = time.monotonic(), rules.quiet(now, on)
         limits = {'after_days': on['archive_after_days'], 'back_days': on['archive_back_days'],
@@ -153,7 +156,13 @@ def work():
         engine = Engine(ledger.Ledger(), kinds.adapters(), found, store_ids(), sealer,
                         frappe.get_site_path('private', 'file_archive'), limits, now_datetime,
                         stop=lambda: time.monotonic() - begun > STEP_SECONDS)
-        report = engine.step(moving=moving() if quiet else (), asked_only=not quiet)
+        report = engine.report
+        try:
+            engine.step(moving=moving() if quiet else (), asked_only=not quiet)
+        except Exception as error:  # noqa: BLE001 - the administrators hear of it in any case
+            frappe.db.rollback()
+            report.failed.append(('step', f'failed_{type(error).__name__}'[:40]))
+            report.finished = False
         if report.bytes:
             _night_bytes(now, on, report.bytes)
         _tell_admins(report, quiet)
@@ -169,18 +178,25 @@ def _night_bytes(now, on, more=0):
 
 
 def _tell_admins(report, quiet):
-    """Two alerts, one for each agreed text; which file and why is in the list and the log."""
+    """One alert for each kind of trouble; which file and why is in the list and the log."""
     found = {'not_moved': report.unmoved[:50], 'not_delivered': report.undelivered[:50], 'stores': report.stores,
-             'copies_mended': report.mended[:50], 'one_copy_only': report.single[:50]}
+             'copies_mended': report.mended[:50], 'one_copy_only': report.single[:50], 'damaged': report.damaged[:50],
+             'gone_here': report.gone[:50], 'not_deleted': report.undeleted[:50], 'failed': report.failed}
     if any(found.values()):
         frappe.log_error(title='File archive: a step had problems', message=json.dumps(found))
     lost = frappe.db.exists(rules.ENTRY, {'problem': ['in', LOST], 'state': ['!=', rules.DELETED]})
     _alert('deliver', bool(lost) or _waiting_late())
-    if report.unmoved or (report.stores and wanted()):
+    _alert('damaged', bool(report.damaged) or _problem('damaged_here'))
+    _alert('delete', bool(report.undeleted) or _problem('not_deleted'))
+    if report.unmoved or report.failed or (report.stores and wanted()):
         _alert('move', True)
     elif quiet and report.finished and not report.stores and not frappe.db.exists(rules.ENTRY, {
-            'state': ['in', (rules.COPYING, rules.LEAVING, rules.HERE)], 'problem': ['not in', ('', *HARMLESS)]}):
+            'state': ['in', (rules.COPYING, rules.LEAVING, rules.HERE)], 'problem': ['not in', ('', *OTHER)]}):
         _alert('move', False)
+
+
+def _problem(code):
+    return bool(frappe.db.exists(rules.ENTRY, {'problem': code, 'state': ['!=', rules.DELETED]}))
 
 
 def _alert(which, opened):
@@ -280,7 +296,7 @@ def setup(replace=None):
     frappe.db.set_single_value(rules.SETTINGS_DOCTYPE, dict(zip(STORE_FIELDS, ids)))
     if replace:
         for name in frappe.get_all(rules.ENTRY, filters={'state': rules.AWAY}, pluck='name'):
-            frappe.db.set_value(rules.ENTRY, name, {'checked_at': now_datetime() - timedelta(days=36500), 'next_try': None})
+            frappe.db.set_value(rules.ENTRY, name, {'checked_at': LONG_AGO, 'next_try': None})
     frappe.db.commit()
     return {'ok': True, 'keeps_deleted': [store.keeps_deleted() for store in both],
             'kinds': {kind: why_not(kind) or 'ready' for kind in rules.KINDS}}

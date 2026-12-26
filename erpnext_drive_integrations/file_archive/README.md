@@ -13,6 +13,7 @@ less. How it works, the rules and the trials: [the guide](../../docs/guides/file
 
 - `engine.py`: moves, brings back, checks and deletes; `rules.py`: settings, states, times; `sealing.py`: the encryption of
   the copies; `stores.py`: a folder or an S3 bucket. These four need no Frappe.
+- `found.py`: finds copies that no entry names, after the database was put back to an earlier day, and gives them back.
 - `ledger.py`: the records; `service.py`: the jobs, the alerts, the set-up and what other modules call; `api.py`: the calls;
   `guards.py`, `hooks.py`; the records `Archived File`, `Archive Request` and `File Archive Settings`.
 - `kinds/__init__.py`: what the engine asks of a kind of file; `kinds/links.py`: the files that came in through a file request.

@@ -13,6 +13,7 @@ COPYING, LEAVING, AWAY, RETURNING, HERE, DELETING, DELETED = (
     'Copying', 'Leaving', 'In the archive', 'Returning', 'Brought back', 'Deleting', 'Deleted')
 STATES = (COPYING, LEAVING, AWAY, RETURNING, HERE, DELETING, DELETED)
 OUT = (LEAVING, AWAY, RETURNING)        # the person sees "In the archive"
+HELD = (COPYING, *OUT, HERE)            # there may be copies: a file that is not here can be asked for
 
 # A request's states.
 OPEN, SERVED, FAILED, DONE = 'Open', 'Served', 'Failed', 'Done'

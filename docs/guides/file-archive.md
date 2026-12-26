@@ -16,7 +16,9 @@ other places.
 3. **A person needs the file.** They ask for it at its entry. They read that it will be here within 24 hours, and are told in
    the Desk's fixed place when it is. Others who ask meanwhile are told too.
 4. **It is brought back** in the next quiet hours, or earlier when 20 of the 24 hours are over. It stays 30 days, and then goes
-   to the archive again. If it was changed meanwhile, the changed file is copied anew.
+   to the archive again. A kind whose files may change: a changed file is copied anew, and the earlier copies go when the new
+   ones are safe. A kind whose files never change (what came in through a file request): other bytes are damage; the file is
+   made whole from the copies and the administrators are told.
 5. **More than 24 hours:** the person and the administrators are told, and it is still tried.
 6. **Neither copy is right:** the person and the administrators are told that it could not be brought back.
 7. **The end.** When the kind's own rule deletes a file, both copies are deleted in the next quiet hours.
@@ -27,8 +29,13 @@ other places.
 | Rule | Why |
 |:--|:--|
 | An original goes only when two copies in two places have just been read back and are the same, byte for byte | nothing may be lost, whatever step is cut off (owner, 26 December 2026: two stores, copy, read back, compare, then remove) |
-| The two stores may not be one place: not one disk or share, not one S3 machine, not this server's own disk at the set-up | one broken disk must not take both |
+| A copy that was proven right goes only when a newer version has left safely, or the file's own rule deletes it | the original here may be the broken one |
+| The two stores may not be one place: not one disk or share, not one machine that serves both (as shares, as buckets, or one of each, also under another name or by its address), not this server's own disk at the set-up | one broken machine must not take both |
 | Each store carries a mark with an id, written at the set-up; a store without it is not used | a share that is not mounted is an empty folder on this server |
+| Bytes that are here are never replaced by a copy, unless the file's record says that they are damaged | they may be newer |
+| "Here" or "In the archive" is asked of the file itself, not taken from the archive's list | a file may have disappeared, or a move may have been cut off |
+| Copies no entry names are never deleted by the archive; they can be found and given back to their files (`found.py`) | the database may have been put back to an earlier day |
+| An error in one part of a step is told, and the other parts still get their turn | one broken kind must not stop the way back |
 | A changed or used file is never removed: the kind removes only the exact bytes the copies hold | somebody may work on it between two steps |
 | The way back checks the whole copy first; if one store's copy is wrong, the other's is used and the wrong one is made anew | half a file is never put in its place |
 | Both copies are read again every 180 days | copies lie for years |
@@ -92,6 +99,7 @@ read in its source (7.2.0), not tried.
 | Records, states changed one by one and committed at once | `ledger.py`; nobody else may write them (`guards.py`) |
 | The jobs (every ten minutes), alerts, set-up, `forget`, `is_out` | `service.py` |
 | Calls | `api.py` |
+| Copies without an entry, after the database was put back | `found.py` |
 | What a kind of file must offer | `kinds/__init__.py`; file requests: `kinds/links.py` |
 
 **Calls** (`erpnext_drive_integrations.file_archive.api.`…, signed in):
@@ -137,10 +145,13 @@ where it is.
 | `no_room_here` | the server's own disk has no room for a copy on its way |
 | `copy_wrong` | a copy was not the same when it was read back; the original stays |
 | `in_use` | changed or in use; tried again the next night |
+| `damaged_here` | the file here is not the one its record names; no copy is touched, and it is made whole when a copy is right |
+| `gone_here` | the file had disappeared here; the copies are right, and it is "In the archive" again |
+| `key_missing` | a copy was sealed with a key the deployment profile does not hold |
 | `copy_mended`, `one_copy_only` | one copy was wrong and was made anew, or could not be yet |
 | `both_copies_wrong` | neither copy is right |
 | `put_back_wrong` | the file was not the same after it was put back; the copies stay |
-| `original_missing` | the original was gone before the archive removed it |
+| `original_missing` | the file has its record, but no bytes here and no right copy the archive knows of |
 | `not_deleted` | a copy could not be deleted yet |
 | `failed_…` | anything else, with the kind of error |
 
@@ -155,8 +166,9 @@ where it is.
 
 ## 6. Open
 
-- Texts that nobody has agreed yet are codes: why a switch is refused, one good copy left, too many files asked for.
-- A share of the machine that also serves the bucket looks like a second place; the check cannot see it, the SOP asks.
+- Texts that nobody has agreed yet are codes: why a switch is refused, one good copy left, too many files asked for, a
+  damaged file (`damaged_here`), copies that could not be deleted (`not_deleted`).
+- One machine with several addresses, or two virtual machines on one computer, look like two places; the SOP asks.
 - After a deletion at the end of the keeping time, a bucket with versions or a NAS with snapshots holds the sealed copy
   until its own time is over.
 - Who takes over the ERP server holds the key and may delete in both stores. Only versions or snapshots that the server cannot

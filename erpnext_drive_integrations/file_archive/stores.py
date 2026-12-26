@@ -14,6 +14,7 @@ import hashlib
 import hmac
 import os
 import re
+import socket
 import urllib.parse
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
@@ -70,6 +71,26 @@ class FolderStore:
             return os.stat(self.path).st_dev
         except OSError:
             raise StoreMissing('folder') from None
+
+    def machines(self):
+        """The names and addresses of the machine that serves the share; empty for a disk of this server."""
+        try:
+            with open('/proc/self/mountinfo', encoding='utf-8') as source:
+                return _served_by(source.read(), os.path.realpath(self.path))
+        except OSError:
+            return set()
+
+    def names(self):
+        """The names of all copies."""
+        try:
+            for folder in sorted(os.listdir(os.path.join(self.path, 'copies'))):
+                for name in sorted(os.listdir(os.path.join(self.path, 'copies', folder))):
+                    if NAME.fullmatch(name):
+                        yield name
+        except FileNotFoundError:
+            self.mark()     # nothing was ever kept here; or the share is not there
+        except OSError as error:
+            self._raise(error)
 
     def _raise(self, error):
         if isinstance(error, FileNotFoundError):
@@ -213,6 +234,28 @@ class S3Store:
     def delete(self, name):
         self._call('DELETE', _place(name)).close()
 
+    def machines(self):
+        return _addresses(self.machine)
+
+    def names(self):
+        """The names of all copies."""
+        place, more = '/'.join(part for part in (self.prefix, 'copies/') if part), None
+        while True:
+            asked = {'list-type': '2', 'prefix': place, **({'continuation-token': more} if more else {})}
+            answer = self._call('GET', '', query='&'.join(
+                f'{key}={urllib.parse.quote(asked[key], safe="-_.~")}' for key in sorted(asked)))
+            try:
+                page = ET.fromstring(answer.content)
+            except ET.ParseError:
+                raise StoreError('s3: list') from None
+            for key in page.findall('.//{*}Contents/{*}Key'):
+                name = (key.text or '').rpartition('/')[2]
+                if NAME.fullmatch(name):
+                    yield name
+            more = page.findtext('{*}NextContinuationToken')
+            if page.findtext('{*}IsTruncated') != 'true' or not more:
+                return
+
     def mark(self):
         return _read_mark(self)
 
@@ -243,8 +286,37 @@ def _s3_code(answer):
         found = ET.fromstring(answer.content[:4096]).findtext('.//{*}Code') or ''
     except (ET.ParseError, requests.RequestException):
         found = ''
-    found = re.sub(r'[^A-Za-z]', '', found)[:40]
-    return found or ('NoSuchKey' if answer.status_code == 404 else '')
+    return re.sub(r'[^A-Za-z]', '', found)[:40]      # a bare 404 may come from a proxy: it says nothing about a copy
+
+
+def _addresses(host):
+    """The name and every address it has now. A name that cannot be resolved stays a name: such a store does not answer
+    either, and is not used."""
+    host = host.strip('[]').lower()
+    try:
+        return {host, *(row[4][0].split('%')[0] for row in socket.getaddrinfo(host, None))}
+    except (OSError, UnicodeError):
+        return {host}
+
+
+def _served_by(mounts, path):
+    """Who serves the mount `path` lies on, from the text of `/proc/self/mountinfo` (proc(5))."""
+    best, found = -1, set()
+    for line in mounts.splitlines():
+        left, _, right = line.partition(' - ')
+        left, right = left.split(' '), right.split(' ')
+        if len(left) < 5 or len(right) < 2:
+            continue
+        point = re.sub(r'\\([0-7]{3})', lambda one: chr(int(one[1], 8)), left[4]).rstrip('/')
+        if not (path == point or path.startswith(point + '/')) or len(point) < best:
+            continue        # of two mounts on one point the later one is on top
+        best, found = len(point), set()
+        host = re.match(r'//([^/]+)/|(?:[^@/]*@)?(\[[^\]]+\]|[^:/\[]+):', right[1])
+        if host:
+            found = _addresses(host[1] or host[2])
+        for address in re.findall(r'(?:^|,)addr=([^,]+)', right[2] if len(right) > 2 else ''):
+            found |= _addresses(address)
+    return found
 
 
 def _read_mark(store):
@@ -271,11 +343,12 @@ def make(conf):
 
 
 def apart(one, two):
-    """Refuse two stores that are one place: the same disk or share, or the same S3 machine. What this cannot see (a
-    share of the machine that also serves the bucket) the marks and the administrator's SOP cover."""
+    """Refuse two stores that are one place: the same disk or share, or one machine that serves both, whether as a share or
+    as a bucket, under whichever name. What this cannot see (a machine with several addresses, two virtual machines on
+    one computer) is asked in the administrator's SOP."""
     if isinstance(one, FolderStore) and isinstance(two, FolderStore) and one.device() == two.device():
         raise SamePlace('one disk')
-    if isinstance(one, S3Store) and isinstance(two, S3Store) and one.machine == two.machine:
+    if one.machines() & two.machines():
         raise SamePlace('one machine')
 
 

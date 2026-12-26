@@ -39,7 +39,10 @@
   "item",
   "copy_name",
   "sha256",
-  "size"
+  "size",
+  "old_copy",
+  "old_sha256",
+  "old_size"
  ],
  "fields": [
   {
@@ -167,6 +170,25 @@
    "fieldname": "size",
    "fieldtype": "Long Int",
    "label": "Size in bytes",
+   "read_only": 1
+  },
+  {
+   "fieldname": "old_copy",
+   "fieldtype": "Data",
+   "label": "Name of the earlier version's copies",
+   "read_only": 1,
+   "description": "Kept until the newer version is safe in both stores."
+  },
+  {
+   "fieldname": "old_sha256",
+   "fieldtype": "Data",
+   "label": "SHA-256 of the earlier version",
+   "read_only": 1
+  },
+  {
+   "fieldname": "old_size",
+   "fieldtype": "Long Int",
+   "label": "Size of the earlier version in bytes",
    "read_only": 1
   }
  ]

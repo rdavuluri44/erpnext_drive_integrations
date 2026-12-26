@@ -24,9 +24,14 @@ def _person():
     return user
 
 
-def _state(entry, waiting):
-    """(state, until): `here`, `archived` or `coming`."""
-    if entry and entry['state'] in rules.OUT:
+def _here(adapter, item):
+    return bool((adapter.look(item) or {}).get('here'))
+
+
+def _state(entry, waiting, adapter, item):
+    """(state, until): `here`, `archived` or `coming`. Whether the bytes are here is asked, not taken from the entry: a move
+    may have been cut off, and a file may have disappeared."""
+    if entry and entry['state'] in rules.HELD and not _here(adapter, item):
         return ('coming' if waiting else 'archived'), None
     return 'here', entry['here_until'] if entry and entry['state'] == rules.HERE else None
 
@@ -46,9 +51,9 @@ def ask(kind=None, id=None):
     if item is None or not adapter.may_open(item, user):
         return _no('not_found')
     entry = ledger.find(kind, item, lock=True)      # the row is held: the engine cannot pass by between look and note
-    if not entry or entry['state'] in (rules.COPYING, rules.HERE):
+    if not entry or entry['state'] in (rules.COPYING, rules.HERE) and _here(adapter, item):
         return {'ok': True, 'state': 'here'}
-    if entry['state'] not in rules.OUT:
+    if entry['state'] not in rules.HELD:
         return _no('not_found')
     already, key = _waiting(entry), ledger.request_key(entry['name'], user)
     mine = frappe.db.get_value(rules.REQUEST, key, ['state'], as_dict=True, for_update=True)
@@ -84,7 +89,7 @@ def state(kind=None, ids=None):
     for item in filter(None, map(rules.clean_id, ids)):
         if adapter.may_open(item, user):
             entry = ledger.find(kind, item, ['name', 'state', 'here_until'])
-            found, until = _state(entry, _waiting(entry))
+            found, until = _state(entry, _waiting(entry), adapter, item)
             files[item] = {'state': found, 'until': str(until) if until else None}
     return {'ok': True, 'files': files}
 

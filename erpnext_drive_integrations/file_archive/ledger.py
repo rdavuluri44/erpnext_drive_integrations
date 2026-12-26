@@ -9,7 +9,7 @@ The records are written here only; the record classes refuse a form, an import a
 Written with AI assistance (Claude Code).
 """
 import hashlib
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import frappe
 from frappe.utils import get_datetime, now_datetime
@@ -17,7 +17,7 @@ from frappe.utils import get_datetime, now_datetime
 from erpnext_drive_integrations.file_archive import rules
 
 FIELDS = ['name', 'kind', 'item', 'copy_name', 'sha256', 'size', 'state', 'person', 'private', 'here_until', 'checked_at',
-          'next_try', 'problem']
+          'next_try', 'problem', 'away_at', 'old_copy', 'old_sha256', 'old_size']
 PAGE = 200
 
 
@@ -75,12 +75,16 @@ class Ledger:
         """Write down why a step did not finish, and leave the file alone for so long: one bad file neither holds up the
         others nor is read again every ten minutes. 12 hours: the next night."""
         frappe.db.rollback()
-        frappe.db.set_value(rules.ENTRY, entry['name'], {
-            'problem': problem, 'next_try': now_datetime() + timedelta(hours=hours) if hours else None})
+        values = {'problem': problem, 'next_try': now_datetime() + timedelta(hours=hours) if hours else None}
+        frappe.db.set_value(rules.ENTRY, entry['name'], values)
         frappe.db.commit()
+        entry.update(values)
 
-    def checked(self, entry, at):
-        frappe.db.set_value(rules.ENTRY, entry['name'], {'checked_at': at, 'next_try': None})
+    def undo(self):
+        frappe.db.rollback()
+
+    def checked(self, entry, at, problem=''):
+        frappe.db.set_value(rules.ENTRY, entry['name'], {'checked_at': at, 'next_try': None, 'problem': problem})
         frappe.db.commit()
 
     # ---------- what there is to do ----------
@@ -100,6 +104,10 @@ class Ledger:
     def unchecked(self, before):
         return self._some({'state': rules.AWAY, 'checked_at': ['<', before]}, 'checked_at asc')
 
+    def superseded(self):
+        """In the archive with a newer version; the earlier one's copies are still there."""
+        return self._some({'state': rules.AWAY, 'old_copy': ['is', 'set']})
+
     def asked(self, urgent=False):
         """The entries people wait for, the longest wait first."""
         now, names = now_datetime(), {}
@@ -108,8 +116,8 @@ class Ledger:
             if not urgent or rules.urgent(get_datetime(row['asked_at']), now):
                 names[row['archived_file']] = True
         entries = [self._read(name) for name in names if frappe.db.exists(rules.ENTRY, name)]
-        # HERE with an open request: the step was cut off between the two records.
-        return [entry for entry in entries if entry['state'] in (*rules.OUT, rules.HERE)
+        # COPYING, HERE with an open request: a step was cut off, or the file has disappeared here.
+        return [entry for entry in entries if entry['state'] not in (rules.DELETING, rules.DELETED)
                 and (not entry['next_try'] or get_datetime(entry['next_try']) <= now)]
 
     # ---------- the people who asked ----------
@@ -125,6 +133,22 @@ class Ledger:
 
     def failed(self, entry):
         self._answer(entry, rules.FAILED)
+
+
+def adopt(kind, file, copy):
+    """An entry for a copy that had none (`found.py`): the file is in the archive, and both copies are read at the next
+    check. The entry's name."""
+    name = entry_key(kind, file['id'])
+    values = {'copy_name': copy['copy'], 'sha256': copy['sha256'], 'size': copy['size'], 'state': rules.AWAY,
+              'away_at': now_datetime(), 'checked_at': datetime(2000, 1, 1), 'problem': '', 'next_try': None}
+    if frappe.db.exists(rules.ENTRY, name):
+        frappe.db.set_value(rules.ENTRY, name, values)
+    else:
+        insert(rules.ENTRY, {'entry_key': name, 'kind': kind, 'item': file['id'], 'begun_at': now_datetime(),
+                             'person': file.get('person') or '', 'private': 1 if file.get('private') else 0,
+                             'file_name': '' if file.get('private') else str(file.get('name') or '')[:140], **values})
+    frappe.db.commit()
+    return name
 
 
 def forget(kind, item):
