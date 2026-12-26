@@ -148,7 +148,7 @@ copy without a slip is dropped.
 | Mail server | `integrations/mail/file_mail.py`, `retention.py` (`journal_script`) |
 | Webmail | `integrations/mail/overlay/components/cloud-file-request.tsx`, `overlay/lib/cloud-file-request.ts`, `source-patches.json` |
 | Records | File Request, File Request Event (the trail; never changed), Kept Mail File, Mail Written To |
-| Tests | `tests/test_file_requests.py`, `tests/test_file_mail.py`, `tests/test_webmail_file_request.py` |
+| Tests | `tests/test_file_requests.py`, `tests/test_file_request_page.py` (the upload page in Chrome, at the size of a phone), `tests/test_file_mail.py`, `tests/test_webmail_file_request.py` |
 | Upstream register | MAIL-10, WEBMAIL-5 |
 
 ### The webmail and the Desk
@@ -246,7 +246,7 @@ Unit tests use stand-ins for Frappe, the mail server and the scanner. To try on 
 - the Sieve script on the pinned Stalwart: a mail from outside, one with a blind copy, one with a forged address, one
   marked as spam, one we send; each has its archive copy and its slip;
 - the app password: it reads and empties this mailbox and can do nothing else;
-- a known and an unknown sender, the page on a phone, a file above 25 MB, the scanner's test file, the scanner stopped;
+- a known and an unknown sender, the page on a real phone, a file above 25 MB, the scanner's test file, the scanner stopped;
 - the request mail and the "ready" mail stand in the same thread, in the webmail and at the sender's side;
 - the line and the question in the webmail inside the Desk;
 - `retention.py status` and `file_mail.py status` after a restart of the mail server.
