@@ -17,7 +17,7 @@
   if (window.top !== window) return;
   const MAX_BOXES = 32;         // CONTRACT section 17
   const MAX_COORD = 100000;     // pixels; far beyond any screen, so a stray number cannot overflow the gate
-  const VIEW = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,139}$/;   // the Help Request's id, as the ERP names it
+  const VIEW = /^[0-9a-f]{32}$/;   // the Help Request's id: 32 lower-case hex (CONTRACT section 17, exact forms)
   const WORD = /^[a-z][a-z0-9_]{0,31}$/;
 
   const num = (n) => typeof n === 'number' && Number.isFinite(n) && Math.abs(n) <= MAX_COORD;

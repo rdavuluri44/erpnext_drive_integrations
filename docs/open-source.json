@@ -1405,12 +1405,8 @@
         "P348",
         "P194"
       ],
-      "status": "adopted",
-      "also": [
-        "https://uvnc.com"
-      ],
-      "not_watched": "installed by hand on a signed-in administrator's Windows computer, not in an image, a lock or a server; no GitHub releases to watch (builds are published on the official site). Its release page, SHA-256 and signature are checked at every install and update, and its advisories at the quarterly recovery check (SOP thin-client-image.md, \"Support with the person's consent\")",
-      "note": "thin clients (P348, owner 21 December 2026: \"ok, go\"): the viewer an administrator uses to see a thin client's screen in a support session the person accepted (P194), view-only (/viewonly), with the \"None\" security type the gate uses. 1.8.3.2 x64 installer, \"UltraVNC Viewer Only\"; SHA-256 ae1bb545c59e082620997d98589e3aef871e71494cb100144c95608c8323b4f7 as on the official 1.8.3.2 page, Authenticode signature valid (21 December 2026). Advisories: none open at 1.8.3.2 for the viewer (NVD, OSV, GitHub; CVE-2026-128321 fixed in 1.8.3.0). Alternative on record: TigerVNC viewer. Decision log, 21 December 2026"
+      "status": "retired",
+      "note": "thin clients (P348, P194): the viewer an administrator used to see a thin client's screen, view only (1.8.3.2, from 21 December 2026); retired on 26 December 2026, replaced by \"Get help\" through our relay (CONTRACT section 17, P198, P347)"
     },
     {
       "name": "TigerVNC viewer",

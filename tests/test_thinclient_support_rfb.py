@@ -52,6 +52,7 @@ class Pair(unittest.TestCase):
         self.cover = tccover.Cover()
         self.proxy = tcrfb.Proxy(viewer_proxy, server_proxy, self.cover, open_seconds=2)
         self.result = {}
+        self.notices = []
         self.thread = threading.Thread(target=lambda: self.result.update(reason=self.proxy.run()), daemon=True)
         self.thread.start()
 
@@ -84,9 +85,18 @@ class Pair(unittest.TestCase):
     def update(self, pixels, x=0, y=0, w=W, h=H, encoding=0):
         """The screen sends one rectangle; returns what the viewer gets of its pixels."""
         self.server.sendall(struct.pack('>BxH', 0, 1) + struct.pack('>HHHHi', x, y, w, h, encoding) + pixels)
-        head = recv_exact(self.viewer, 4 + 12)
+        head = self.notices_then(4 + 12)
         self.assertEqual(head[4:], struct.pack('>HHHHi', x, y, w, h, encoding))
         return recv_exact(self.viewer, len(pixels))
+
+    def notices_then(self, size):
+        """The covered notices (ServerCutText) the viewer gets first, kept in self.notices; then `size` bytes."""
+        first = recv_exact(self.viewer, 1)
+        while first == b'\x03':
+            length = struct.unpack('>3xI', recv_exact(self.viewer, 7))[0]
+            self.notices.append(recv_exact(self.viewer, length).decode('ascii'))
+            first = recv_exact(self.viewer, 1)
+        return first + recv_exact(self.viewer, size - 1)
 
 
 class Opening(Pair):
@@ -180,6 +190,9 @@ class FromTheScreen(Pair):
         grey = tcrfb.grey_pixel(tcrfb.pixel_format(FMT32))
         self.assertEqual(grey, bytes((0x80, 0x80, 0x80, 0)))
         self.assertEqual(got, grey * (W * H))
+        self.assertEqual(self.notices, ['support-covered-v1 all'], 'the relay is told before the first picture')
+        self.update(self.white())
+        self.assertEqual(self.notices, ['support-covered-v1 all'], 'told again only when it changes')
 
     def test_boxes_are_painted_and_the_rest_is_shown(self):
         self.open()
@@ -191,6 +204,7 @@ class FromTheScreen(Pair):
         self.assertEqual(rows[0], white * 4)
         self.assertEqual(rows[1], white + grey * 2 + white)
         self.assertEqual(rows[2], white * 4)
+        self.assertEqual(self.notices, ['support-covered-v1 part'])
 
     def test_boxes_follow_the_rectangles_place(self):
         self.open()
@@ -203,6 +217,7 @@ class FromTheScreen(Pair):
         self.open()
         self.cover.set(1, False, ())
         self.assertEqual(self.update(self.white()), self.white())
+        self.assertEqual(self.notices, ['support-covered-v1 none'])
 
     def test_the_screens_focus_covers_all_whatever_the_desk_said(self):
         self.open()
@@ -212,6 +227,7 @@ class FromTheScreen(Pair):
         self.assertEqual(self.update(self.white()), grey * (W * H))
         self.cover.force(False)
         self.assertEqual(self.update(self.white()), self.white())
+        self.assertEqual(self.notices, ['support-covered-v1 all', 'support-covered-v1 none'])
 
     def test_grey_in_a_16_bit_big_endian_format(self):
         self.open()
@@ -246,7 +262,8 @@ class CoverOrder(Pair):
         self.open()
         self.cover.set(1, False, ())
         self.server.sendall(struct.pack('>BxH', 0, 1) + struct.pack('>HHHHi', 0, 0, W, H, 0) + b'\xff' * (W * 4))
-        first = recv_exact(self.viewer, 16 + W * 4)
+        first = self.notices_then(16 + W * 4)
+        self.assertEqual(self.notices, ['support-covered-v1 none'])
         self.assertEqual(first[16:], b'\xff' * (W * 4), 'the first row went out before the cover')
         done = threading.Event()
         threading.Thread(target=lambda: (self.cover.set(2, True, ()), done.set()), daemon=True).start()
@@ -255,6 +272,23 @@ class CoverOrder(Pair):
         rest = recv_exact(self.viewer, W * 4 * 2)
         grey = tcrfb.grey_pixel(tcrfb.pixel_format(FMT32))
         self.assertEqual(rest, grey * (W * 2), 'every row after the ok carries the new cover')
+
+    def test_a_cover_lifted_mid_update_keeps_the_old_boxes_until_the_next_notice(self):
+        self.open()
+        self.server.sendall(struct.pack('>BxH', 0, 1) + struct.pack('>HHHHi', 0, 0, W, H, 0) + b'\xff' * (W * 4))
+        grey = tcrfb.grey_pixel(tcrfb.pixel_format(FMT32))
+        self.assertEqual(self.notices_then(16 + W * 4)[16:], grey * W)
+        self.assertEqual(self.notices, ['support-covered-v1 all'])
+        self.assertTrue(self.cover.set(1, False, ()))
+        self.server.sendall(b'\xff' * (W * 4 * 2))
+        self.assertEqual(recv_exact(self.viewer, W * 4 * 2), grey * (W * 2), 'the relay was told "all" for this update')
+        self.assertEqual(self.update(b'\xff' * (W * H * 4)), b'\xff' * (W * H * 4))
+        self.assertEqual(self.notices, ['support-covered-v1 all', 'support-covered-v1 none'])
+
+    def test_the_notice_is_exactly_the_contracts_text(self):
+        for state in ('all', 'part', 'none'):
+            text = ('support-covered-v1 ' + state).encode()
+            self.assertEqual(tcrfb.covered_message(state), struct.pack('>BxxxI', 3, len(text)) + text)
 
     def test_set_waits_while_a_row_is_being_painted(self):
         self.cover.set(1, False, ())

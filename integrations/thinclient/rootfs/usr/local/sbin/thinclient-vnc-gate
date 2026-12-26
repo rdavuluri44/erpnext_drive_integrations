@@ -20,8 +20,15 @@ Order (section 17):
 6. wayvnc (thinclient-vnc, `--disable-input`, the kiosk user, a private unix socket) is started and the picture goes
    through the RFB proxy (tcrfb): input and clipboard dropped, Raw pictures only, the grey boxes painted in.
 7. `view` is asked every 20 seconds: `allowed: false` (or `not_known`) ends the view at once; without a usable
-   answer it ends 50 seconds after the last yes. 60 minutes at most (support.max_session_minutes, never more than 60).
-   A different helper name from the ERP than the one the person allowed ends it too.
+   answer it ends 50 seconds after the last yes. It ends at the earlier of the ERP's `seconds` (the time left) and 60
+   minutes (support.max_session_minutes, never more than 60). A different helper name from the ERP than the one the
+   person allowed ends it too (`not_allowed`).
+8. After `no_answer` the helper may ask again with the same id (a new secret and challenge): a `support-open` for an id
+   the gate has had before starts anew, with the ERP asked again and the person asked anew.
+
+Exact forms (section 17): the view's id is 32 lower-case hex, the challenge and the secret 64; RFB 3.8, security None.
+What is covered goes to the relay as an RFB `ServerCutText`, exactly `support-covered-v1 all`, `... part` or `... none`,
+before the first picture it is about (tcrfb; the relay takes it out and tells the helper's Desk).
 
 Covering (tccover): a view starts covered; the Desk's `cover` boxes, its `all`, and the screen itself (another window,
 the locked screen, a window put away: watched over sway's IPC socket) decide what is grey. `cover-ok {seq}` is sent
@@ -498,8 +505,8 @@ class Gate:
             return 'ended_person', 'closed by the Desk', False
         if self.screen.ended.is_set():
             return 'ended_person', 'ended by the person', True
-        if self.clock() >= deadline:
-            return 'time_limit', 'time limit', True
+        if self.clock() >= deadline or (watch.ends_at is not None and self.clock() >= watch.ends_at):
+            return 'time_limit', 'time limit', True   # the earlier of the ERP's `seconds` and our own 60 minutes
         return None
 
     def _view(self, session, watch, entry):
@@ -587,7 +594,8 @@ class Gate:
             conn.close()
             return self.record(dict(base, answer='refused: not this view'))
         with session.lock:
-            ok = not session.used and session.state == 'allowed' and secret_matches(parts[2], session.secret_sha256)
+            ok = (not session.used and session.state == 'allowed' and bool(tcsupport.SECRET.fullmatch(parts[2]))
+                  and secret_matches(parts[2], session.secret_sha256))
             if ok:
                 session.used = True
                 session.relay, session.node = conn, base['node']

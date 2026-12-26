@@ -94,7 +94,7 @@ UPDATE_VERBS = {'update-status': 'update', 'update-later': 'update-later', 'upda
 # Get help (owner, 26 December 2026; CONTRACT section 17): what the Desk's page may send the gate through us, at most 32
 # boxes, each four numbers in pixels of the picture.
 SUPPORT_FROM_DESK = ('support-open', 'cover', 'support-close')
-VIEW = __import__('re').compile(r'^[A-Za-z0-9][A-Za-z0-9_.:-]{0,139}\Z')
+VIEW = __import__('re').compile(r'^[0-9a-f]{32}\Z')   # the Help Request's id: 32 lower-case hex (section 17)
 MAX_BOXES = 32
 MAX_COORD = 100000
 # P198: what this image's PC side can do, for the Desk's menu; "support" (Get help, CONTRACT section 17, 26 December

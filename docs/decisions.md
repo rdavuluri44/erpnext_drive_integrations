@@ -20,9 +20,14 @@ discussion that led to a decision is not repeated here.
   such as UltraVNC on an administrator's computer (21 December 2026).
 - **Why:** the helper works in the Desk they already use; the ERP decides who may help from the reporting line; a page
   the helper could not open is never shown.
-- **Our reading, beside the contract:** a different helper name from the ERP during a view ends it (`not_allowed`);
-  `SetPixelFormat` passes only before the first picture is asked for; `support-close` is not reported to the ERP by
-  the gate (the Desk reports it); the secret's SHA-256 is taken over its hex text as sent.
+- **Exact forms, settled in the contract the same day:** a view's id is 32 lower-case hex, a challenge and the secret
+  64; `secret_sha256` is over the secret's text as sent; `until` is seconds since 1970 and `seconds` the time left (the
+  view ends at the earlier of `seconds` and 60 minutes); what is covered goes to the relay as an RFB `ServerCutText`
+  `support-covered-v1 all|part|none` before the first picture it is about; after `no_answer` the same id may be asked
+  again; another helper mid-view ends it (`not_allowed`); `support-close` is reported to the ERP by the Desk, not the
+  gate; RFB 3.8 on both sides.
+- **Our reading, beside the contract:** `SetPixelFormat` passes only before the first picture is asked for; each picture
+  update keeps the boxes it started with until the next notice, so the relay's notice never understates what is shown.
 - **Not checked:** a real thin client with the real ERP, relay and viewer (only unit tests with fake RFB streams).
 - **Where:** guide `docs/guides/thin-clients.md` (section 34; section 32 marked replaced), SOP
   `docs/sop/thin-client-image.md` ("Support with the person's consent: Get help"), `integrations/thinclient/README.md`,

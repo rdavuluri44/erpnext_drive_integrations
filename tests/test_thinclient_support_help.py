@@ -40,7 +40,8 @@ KEY = 'ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c'
 SITE = 'https://desk.example.com'
 MACHINE_KEY = 'b' * 32
 NAME = 'thinclient-a1b2c3'
-VIEW = 'HR-HELP-0001'
+VIEW = '0123456789abcdef0123456789abcdef'   # section 17: 32 lower-case hex
+OTHER = 'fedcba9876543210fedcba9876543210'
 HELPER = 'A Helper'
 SECRET = 'ab' * 32
 SECRET_SHA256 = hashlib.sha256(SECRET.encode('ascii')).hexdigest()
@@ -75,10 +76,11 @@ class FakeERP:
     """The ERP's device_api as the contract says: checks the signature of the five or seven lines with the kept key;
     `allowed` and `helper` can be changed while a test runs; each challenge counts once."""
 
-    def __init__(self, allowed=True, helper=HELPER, silent=False):
-        self.allowed, self.helper, self.silent = allowed, helper, silent
+    def __init__(self, allowed=True, helper=HELPER, silent=False, seconds=3600):
+        self.allowed, self.helper, self.silent, self.seconds = allowed, helper, silent, seconds
         self.public = Ed25519PublicKey.from_public_bytes(bytes.fromhex(KEY))
         self.calls, self.answers, self.issued, self.n = [], [], set(), 0
+        self.allowed_at = None   # `seconds` counts down from the allow, as the ERP's time left does
         self.lock = threading.Lock()
 
     def __call__(self, url, body, timeout):
@@ -100,14 +102,19 @@ class FakeERP:
                 self.n += 1
                 challenge = f'{self.n:064x}'
                 self.issued.add(challenge)
+                allowed = bool(self.answers) and self.answers[-1] == 'allow'
                 return 200, json.dumps({'message': {
-                    'ok': True, 'allowed': self.allowed, 'state': 'taken' if not self.answers else 'allowed',
-                    'helper': self.helper, 'kind': 'work', 'until': None, 'secret_sha256': SECRET_SHA256,
+                    'ok': True, 'allowed': self.allowed, 'state': 'allowed' if allowed else 'taken',
+                    'helper': self.helper, 'kind': 'work', 'until': 1798000000 if allowed else 0,
+                    'seconds': max(0.0, self.seconds - (time.monotonic() - self.allowed_at)) if allowed else 0,
+                    'secret_sha256': SECRET_SHA256,
                     'challenge': challenge}}).encode()
             if fields['challenge'] not in self.issued:
                 return 200, json.dumps({'message': {'ok': False, 'code': 'bad_proof'}}).encode()
             self.issued.discard(fields['challenge'])
             self.answers.append(fields['answer'])
+            if fields['answer'] == 'allow':
+                self.allowed_at = time.monotonic()
             return 200, json.dumps({'message': {'ok': True}}).encode()
 
     def views(self):
@@ -144,11 +151,13 @@ class TheBytes(unittest.TestCase):
 
     def test_what_is_never_signed(self):
         ask = asker(FakeERP())
-        for view in ('', 'a b', 'x\n', 'a' * 141, None, '-lead'):
+        for view in ('', 'a b', 'x\n', 'a' * 141, None, '-lead', 'HR-0001', VIEW.upper(), VIEW[:31], VIEW + 'a',
+                     VIEW[:31] + '\n'):
             self.assertEqual(ask.view(view)['result'], 'no key', view)
         for answer in ('maybe', 'ended:', 'ended:whatever', 'accept'):
             self.assertEqual(ask.answer(VIEW, 'c' * 64, answer), 'no key', answer)
-        self.assertEqual(ask.answer(VIEW, 'c c', 'allow'), 'no key')
+        for challenge in ('c c', 'c' * 63, 'C' * 64, 'g' * 64, 'c' * 65):
+            self.assertEqual(ask.answer(VIEW, challenge, 'allow'), 'no key', challenge)
         for answer in ('allow', 'decline', 'no_answer', 'ended:lost', 'ended:cover_failed'):
             self.assertTrue(tcsupport.answer_ok(answer), answer)
 
@@ -170,8 +179,11 @@ class TheBytes(unittest.TestCase):
                             (200, body({'ok': True})), (200, body({'ok': False, 'code': 'other'})), (302, b'')):
             self.assertEqual(tcsupport.read_view(status, raw)['result'], 'none', (status, raw))
         odd = tcsupport.read_view(200, body({'ok': True, 'allowed': True, 'helper': 'x\u202ey', 'secret_sha256': 'XY',
-                                             'challenge': 'a b'}))
-        self.assertEqual((odd['result'], odd['helper'], odd['secret_sha256'], odd['challenge']), ('allowed', '', '', ''))
+                                             'challenge': 'a b', 'until': True, 'seconds': -1}))
+        self.assertEqual((odd['result'], odd['helper'], odd['secret_sha256'], odd['challenge'], odd['until'],
+                          odd['seconds']), ('allowed', '', '', '', None, None))
+        good = tcsupport.read_view(200, body({'ok': True, 'allowed': True, 'until': 1798000000, 'seconds': 120}))
+        self.assertEqual((good['until'], good['seconds']), (1798000000, 120))
         self.assertEqual(tcsupport.read_reply(200, body({'ok': True})), 'ok')
         self.assertEqual(tcsupport.read_reply(200, body({'ok': False, 'code': 'bad_proof'})), 'bad_proof')
         self.assertEqual(tcsupport.read_reply(404, b''), 'none')
@@ -500,7 +512,7 @@ class GateFlow(unittest.TestCase):
         g = self.gate(erp, wayvnc=wayvnc)
         thread = g.open(VIEW)
         self.wait_state(g, 'allowed')
-        for line in (f'support-v1 {VIEW} {"cd" * 32}\n', f'support-v1 OTHER-1 {SECRET}\n', f'support-v2 {VIEW} {SECRET}\n',
+        for line in (f'support-v1 {VIEW} {"cd" * 32}\n', f'support-v1 {OTHER} {SECRET}\n', f'support-v2 {VIEW} {SECRET}\n',
                      f'support-v1 {VIEW}\n', 'x' * 300):
             _v, entry = self.relay(g, line)
             self.assertIn(entry['answer'], ('refused: wrong secret', 'refused: not this view'), line)
@@ -586,6 +598,48 @@ class GateFlow(unittest.TestCase):
         self.assertEqual(desk.wait_for('support-ended')[0]['reason'], 'time_limit')
         self.assertEqual(erp.answers, ['allow', 'ended:time_limit'])
 
+    def test_the_erps_seconds_end_the_view_before_our_60_minutes(self):
+        erp = FakeERP(seconds=0.6)
+        desk = self.desk(click='accept')
+        gate_end, wayvnc = socket.socketpair()
+        server_side(gate_end)
+        g = self.gate(erp, wayvnc=wayvnc)
+        thread = g.open(VIEW)
+        self.wait_state(g, 'allowed')
+        viewer, _entry = self.relay(g)
+        self.addCleanup(viewer.close)
+        thread.join(4)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(desk.wait_for('support-ended')[0]['reason'], 'time_limit')
+        self.assertEqual(erp.answers, ['allow', 'ended:time_limit'])
+
+    def test_seconds_count_only_after_the_allow(self):
+        clock = Clock()
+        before = dict(view_answer('allowed'), until=0, seconds=0)
+        after = dict(view_answer('allowed'), until=1798000000, seconds=100)
+        answers = [before, after]
+        watch = tcsupport.Watch(lambda: answers.pop(0), clock=clock)
+        watch.question()
+        self.assertIsNone(watch.ends_at, 'until 0: before the Allow, no end yet')
+        clock.now += 20
+        watch.question()
+        self.assertEqual(watch.ends_at, 1020 + 100)
+
+    def test_after_no_answer_the_helper_asks_again_with_the_same_id(self):
+        erp = FakeERP()
+        desk = self.desk(click=None)
+        g = self.gate(erp, timeout=0.3)
+        g.open(VIEW).join(4)
+        self.assertEqual(erp.answers, ['no_answer'])
+        desk.click = 'accept'
+        again = g.open(VIEW)
+        self.assertIsNotNone(again, 'an id the gate has had before starts anew')
+        self.wait_state(g, 'allowed')
+        self.assertEqual(len(desk.wait_for('request')), 2, 'the person is asked anew')
+        self.assertEqual(erp.answers, ['no_answer', 'allow'], 'with a new challenge from the ERP')
+        g.message({'type': 'support-close'})
+        again.join(4)
+
     def test_support_close_while_the_question_is_open_withdraws_it(self):
         erp = FakeERP()
         desk = self.desk(click=None)
@@ -604,7 +658,7 @@ class GateFlow(unittest.TestCase):
         self.desk(click=None)
         g = self.gate(erp, timeout=1)
         first = g.open(VIEW)
-        self.assertIsNone(g.open('OTHER-2'))
+        self.assertIsNone(g.open(OTHER))
         self.assertIsNone(g.open(VIEW), 'the same id again changes nothing')
         self.assertIsNone(g.open('bad id'))
         first.join(3)

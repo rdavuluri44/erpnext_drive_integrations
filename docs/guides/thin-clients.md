@@ -187,8 +187,13 @@ enrolment bundle. Section 8 and the SOP "Enrolling a company's thin clients" hav
   2026, below: the administrator's own sign-in and the private network are the outer gates). Why: the person is the
   lock and it protects their privacy; a password in a disk image would be copied everywhere. Accepted trade-off: nobody
   can look at a thin client nobody is sitting at; for those the answer is a reload of the image.
-- **Who looks, with what, and view-only** (owner, 21 December 2026, P348; decision log "the support screen is viewed
-  with UltraVNC's viewer"): a signed-in administrator looks, on whatever computer they use; what they reach comes from
+- **Who looks: a helper, inside their own Desk, through our relay** (owner, 26 December 2026; contract section 17;
+  section 34): the person asks for help in the Desk; a manager above them, or an administrator, takes it in the ERP and
+  sees the screen in their own Desk; only our relay (`tag:support-relay`) connects to the thin client, for a view the ERP
+  allowed, and a page the helper may not open is grey. View only stays the baseline (wayvnc's input disabled, and the
+  gate drops keys, clicks and clipboard). UltraVNC Viewer and every other direct viewer are retired. Replaced:
+- ~~**Who looks, with what, and view-only**~~ (replaced on 26 December 2026 by the bullet above; owner, 21 December 2026,
+  P348; decision log "the support screen is viewed with UltraVNC's viewer"): a signed-in administrator looks, on whatever computer they use; what they reach comes from
   their own sign-in to the private network through the sign-in service (`group:admins`), not from the computer, which
   carries no tag ("dont go by devices. its always the logged user and his previleges"). Administrators view for now; a
   support role with a narrower privilege comes later. The viewer is the UltraVNC Viewer (Windows, "Viewer Only"),
@@ -5854,8 +5859,9 @@ section covers the thin client's own browser extension (the consent extension) a
 - **On the page's window**: the page posts `{source: "desk", type: "support-open" | "cover" | "support-close", ...}`; the
   extension posts `{source: "thinclient", type: "cover-ok" | "support-state" | "support-ended", ...}` to the page's own
   address.
-- **Numbers** (constants, the contract's, not settings): at most 32 boxes; a coordinate at most 100000; a helper name and
-  a request id at most 140 characters.
+- **Numbers** (constants, the contract's, not settings): at most 32 boxes; a coordinate at most 100000; a helper name at
+  most 140 characters; a request id exactly 32 lower-case hex (contract section 17, "Exact forms"; ~~at most 140
+  characters~~ until 26 December 2026).
 - **No setting**, and no text on the screen beyond the three of the table.
 - Tests: `tests/test_thinclient_get_help_extension.py` (the three texts and the buttons, `isTrusted`, hiding, each
   message both ways, the address and top-frame checks, the shapes, the native helper's line);
@@ -5895,9 +5901,13 @@ extension's (its own section), the ERP's `support_help/`, the relay and the Desk
    the gate checks the relay's tag and the secret, starts wayvnc (view only) and passes the picture through its proxy,
    with the grey boxes painted in.
 7. **While the view runs** the gate asks `view` every 20 seconds. It ends when the ERP says no (at once), when the ERP
-   has given no usable answer for 50 seconds after the last yes, after 60 minutes, when the person presses **End now**,
+   has given no usable answer for 50 seconds after the last yes, at the earlier of the ERP's `seconds` (the time left)
+   and 60 minutes, when the person presses **End now**,
    when the Desk sends `support-close`, or when the ERP names another helper. The gate tells the ERP `ended:<reason>`
    where it decided the end itself (`ended_person` for **End now**, `time_limit`, `lost`).
+8. **Asked again:** after `no_answer` the helper may ask again with the same id (the ERP makes a new secret and
+   challenge). The gate takes a `support-open` for an id it has had before as a new view: the ERP is asked again and
+   the person is asked anew.
 
 ### Logic
 
@@ -5926,6 +5936,15 @@ extension's (its own section), the ERP's `support_help/`, the relay and the Desk
   the locked screen, and the Desk put away. The gate watches sway (window and workspace events, and a look every half
   second for the lock); the Desk's own window must be the only window on the screen and have the keyboard. When sway
   cannot be asked, everything is covered.
+- **The relay is told what is covered** (contract section 17, "Exact forms"): an RFB `ServerCutText` with exactly
+  `support-covered-v1 all`, `support-covered-v1 part` or `support-covered-v1 none`, at the start of the first picture
+  update it is about (and only when it changes). Every row of that update keeps the boxes it started with as well as
+  any newer ones, so nothing the notice calls covered is shown before the next notice. The relay takes these out and
+  passes no `ServerCutText` on, so the helper's viewer never sees the person's clipboard or the notice.
+- **Exact forms** (contract section 17): the view's id is exactly 32 lower-case hex (the gate, the consent extension
+  and its native helper refuse anything else), a challenge and the relay's secret exactly 64; `secret_sha256` is over
+  the secret's text as sent; `until` is seconds since 1970 (0 before the Allow) and `seconds` the time left, counted
+  here on the monotonic clock from when its question was sent, so a PC with a wrong clock still ends in time.
 - **The strip follows the cover**: `strip {covered: true}` while the whole picture is grey (the helper sees nothing),
   `false` while any part is shown, so the person is never told the helper sees nothing when they might see something.
 - **The record**: one line per event in the journal and `support-log.jsonl` (the view's id, the helper's name, the
@@ -5961,7 +5980,7 @@ nobody at the screen), `ended_person` (**End now**, or `support-close`), `time_l
 - `integrations/thinclient/rootfs/usr/local/lib/thinclient/tcsupport.py`: `view_text`, `answer_text`, `Asker.view`,
   `Asker.answer`, `read_view`, `read_reply`, `Watch` (every 20 seconds, the 50-second rule, `take_challenge`).
 - `integrations/thinclient/rootfs/usr/local/lib/thinclient/tcrfb.py`: `Proxy` (the opening, `from_viewer`,
-  `from_screen`), `paint_row`, `grey_pixel`.
+  `from_screen`), `paint_row`, `grey_pixel`, `covered_message`.
 - `integrations/thinclient/rootfs/usr/local/lib/thinclient/tccover.py`: `read_cover`, `Cover`, `desk_alone`, `FocusWatch`.
 - **The calls:** `POST https://<site>/api/method/erpnext_drive_integrations.support_help.device_api.view`
   `{machine_key, name, view, signature}` (signed: `tc-support-view-v1`, the site, machine_key, name, view) and
@@ -5970,8 +5989,8 @@ nobody at the screen), `ended_person` (**End now**, or `support-close`), `time_l
   session key; JSON, no cookie, the normal TLS check, no redirect, 10 seconds. Codes: `bad_request`, `not_known`,
   `bad_proof`, `too_many`, `not_available`; another status, a time-out or an unreadable text is no usable answer.
 - **Numbers** (the contract's, constants, not settings): `ASK_SECONDS` 10, `EVERY_SECONDS` 20, `GRACE_SECONDS` 50,
-  `CHALLENGE_SECONDS` 60 (a challenge is used only while younger than `CHALLENGE_USE` 45), `VIEW_MINUTES` 60, at most 32
-  boxes. **Settings:** `support.consent_timeout_seconds` (30, 10 to 120) and `support.max_session_minutes` (60, 5 to 480,
+  `CHALLENGE_SECONDS` 60 (a challenge is used only while younger than `CHALLENGE_USE` 45), `VIEW_MINUTES` 60 (or the
+  ERP's `seconds`, whichever ends first), at most 32 boxes. **Settings:** `support.consent_timeout_seconds` (30, 10 to 120) and `support.max_session_minutes` (60, 5 to 480,
   never more than 60 here), owner-set in the signed settings file.
 - **Log words** (`answer`, on no screen): `refused: not allowed`, `refused: no answer from the ERP`, `refused: no helper
   name`, `refused: busy`, `refused: not a view id`, `allow`, `decline`, `no_answer`, `closed by the Desk`,
@@ -5979,9 +5998,10 @@ nobody at the screen), `ended_person` (**End now**, or `support-close`), `time_l
   view`, `refused: wrong secret`, `relay connected`, `session over (...)`.
 - **No text on any screen from the gate**: the extension draws the question and the strip.
 - Tests: `tests/test_thinclient_support_help.py` (the calls and their signatures, the ERP's answers, the 20- and
-  50-second rules, the 60-minute limit, the order, the tag, the one-time secret, the consent channel),
+  50-second rules, the 60-minute limit and the ERP's `seconds`, the order, asking again with the same id, the tag, the
+  one-time secret, the exact forms, the consent channel),
   `tests/test_thinclient_support_rfb.py` (fake RFB streams: the opening, the Raw rewrite, grey painting, dropped input,
-  unknown messages, the order of `cover-ok`, covers rounded outwards, sway's focus).
+  unknown messages, the order of `cover-ok`, the covered notice to the relay, covers rounded outwards, sway's focus).
 
 ### Setup checklist
 

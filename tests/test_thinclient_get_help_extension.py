@@ -243,9 +243,11 @@ class DeskBridge(unittest.TestCase):
         return self.bridge(f'post({data_js}, {json.dumps(opts)})')['sent']
 
     def test_support_open_with_the_requests_id(self):
-        self.assertEqual(self.sent("{source: 'desk', type: 'support-open', view: 'HR-0001', extra: 1}"),
-                         [{'type': 'support-open', 'view': 'HR-0001'}])
-        for view in ("''", "'a/b'", "'x'.repeat(141)", '7', "' HR-1'", "'HR-1\\n'"):
+        self.assertEqual(self.sent("{source: 'desk', type: 'support-open', view: '0123456789abcdef0123456789abcdef', extra: 1}"),
+                         [{'type': 'support-open', 'view': '0123456789abcdef0123456789abcdef'}])
+        for view in ("''", "'a/b'", "'x'.repeat(141)", '7', "' HR-1'", "'HR-1\\n'", "'HR-0001'",
+                     "'0123456789ABCDEF0123456789ABCDEF'", "'0123456789abcdef0123456789abcde'",
+                     "'0123456789abcdef0123456789abcdef0'", "'0123456789abcdef0123456789abcdef\\n'"):
             with self.subTest(view=view):
                 self.assertEqual(self.sent(f"{{source: 'desk', type: 'support-open', view: {view}}}"), [])
 
@@ -406,10 +408,10 @@ class BackgroundRoutes(unittest.TestCase):
         self.assertEqual((out['toTabs'], out['hellos']), ([], [None]))
 
     def test_the_desks_messages_reach_the_gate_from_its_top_frame_only(self):
-        out = self.bg("page({type: 'support-open', view: 'HR-0001', x: 1})",
+        out = self.bg("page({type: 'support-open', view: '0123456789abcdef0123456789abcdef', x: 1})",
                       "page({type: 'cover', seq: 2, all: false, boxes: [[0, 0, 10, 10]], x: 1})",
                       "page({type: 'support-close'})")
-        self.assertEqual(out['native'], [{'type': 'support-open', 'view': 'HR-0001'},
+        self.assertEqual(out['native'], [{'type': 'support-open', 'view': '0123456789abcdef0123456789abcdef'},
                                          {'type': 'cover', 'seq': 2, 'all': False, 'boxes': [[0, 0, 10, 10]]},
                                          {'type': 'support-close'}])
         out = self.bg("page({type: 'support-close'}, {frameId: 3})",
@@ -418,7 +420,8 @@ class BackgroundRoutes(unittest.TestCase):
                       "page({type: 'support-close'}, {id: 'another-extension'})",
                       "page({type: 'support-close'}, {tab: undefined})",
                       "page({type: 'cover', seq: 2, all: false, boxes: [[0, 0, 10]]})",
-                      "page({type: 'support-open', view: '../x'})")
+                      "page({type: 'support-open', view: '../x'})",
+                      "page({type: 'support-open', view: 'HR-0001'})")
         self.assertEqual(out['native'], [])
 
     def test_answer_and_end_rebuilt_with_their_own_fields(self):
@@ -437,7 +440,7 @@ class NativeHelper(unittest.TestCase):
         return json.loads(out) if out else None
 
     def test_support_messages_pass_in_their_shape(self):
-        self.assertEqual(self.line({'type': 'support-open', 'view': 'HR-0001', 'x': 1}), {'type': 'support-open', 'view': 'HR-0001'})
+        self.assertEqual(self.line({'type': 'support-open', 'view': '0123456789abcdef0123456789abcdef', 'x': 1}), {'type': 'support-open', 'view': '0123456789abcdef0123456789abcdef'})
         self.assertEqual(self.line({'type': 'support-close', 'x': 1}), {'type': 'support-close'})
         self.assertEqual(self.line({'type': 'cover', 'seq': 7, 'all': True, 'boxes': [[1, 2, 3, 4]]}),
                          {'type': 'cover', 'seq': 7, 'all': True, 'boxes': []})
@@ -448,6 +451,8 @@ class NativeHelper(unittest.TestCase):
 
     def test_anything_else_is_dropped(self):
         for msg in ({'type': 'support-open', 'view': 'a/b'}, {'type': 'support-open', 'view': 'HR-1\n'},
+                    {'type': 'support-open', 'view': 'HR-0001'}, {'type': 'support-open', 'view': 'A' * 32},
+                    {'type': 'support-open', 'view': 'a' * 32 + '\n'}, {'type': 'support-open', 'view': 'a' * 33},
                     {'type': 'support-open'}, {'type': 'cover', 'seq': 1, 'all': False, 'boxes': [[0, 0, 1, 1]] * 33},
                     {'type': 'cover', 'seq': 1, 'all': False, 'boxes': [[0, 0, 1]]},
                     {'type': 'cover', 'seq': 1, 'all': False, 'boxes': [[0, 0, -1, 1]]},

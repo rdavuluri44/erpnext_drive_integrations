@@ -9,7 +9,7 @@ tcproof; `tcproof.sign_with_session_key`). Without that key: no view.
   POST https://<site>/api/method/erpnext_drive_integrations.support_help.device_api.view
   {machine_key, name, view, signature}
       signed: five lines joined by a line feed, none at the end: tc-support-view-v1, the site, machine_key, name, view
-      message: {ok: true, allowed, state, helper, kind, until, secret_sha256, challenge} or {ok: false, code}
+      message: {ok: true, allowed, state, helper, kind, until, seconds, secret_sha256, challenge} or {ok: false, code}
 
   POST https://<site>/api/method/erpnext_drive_integrations.support_help.device_api.answer
   {machine_key, name, view, challenge, answer, signature}
@@ -19,7 +19,9 @@ tcproof; `tcproof.sign_with_session_key`). Without that key: no view.
 
 Same site, the normal TLS check, no cookie, no redirect followed, 10 seconds in all (section 15's road). The codes are
 section 15's: bad_request, not_known, bad_proof, too_many, not_available. Another HTTP status, a time-out or an
-unreadable text is no usable answer.
+unreadable text is no usable answer. Exact forms (section 17): the view's id is 32 lower-case hex, a challenge and the
+relay's secret 64; `until` is seconds since 1970 (0 before the Allow) and `seconds` the time left, and the view ends at the
+earlier of `seconds` and the gate's own 60 minutes. After `no_answer` the helper may ask again with the same id.
 
 While the prompt is open and while a view runs (Watch), `view` is asked every 20 seconds: `allowed: false` (or
 `not_known`) ends the view at once; without a usable answer it ends when the last `allowed: true` is 50 seconds old,
@@ -62,11 +64,10 @@ HELPER_MAX = 140
 HIDDEN = ('Cc', 'Cf', 'Cs', 'Zl', 'Zp')
 MACHINE_KEY = re.compile(r'^[0-9a-f]{32}$')
 SHA256 = re.compile(r'^[0-9a-f]{64}$')
-# The view's id: the ERP's record name (the Desk names it). It goes into a signed line and into the relay's first line
-# (`support-v1 <view> <secret>`), so no space, line feed or other separator is ever in it.
-VIEW_ID = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,139}$')
-# The challenge goes into a signed line; the contract does not give its form, so anything without a separator.
-CHALLENGE = re.compile(r'^[A-Za-z0-9._~+/=-]{8,256}$')
+# Section 17, "Exact forms": a view's id is 32 lower-case hex; a challenge and the one-time secret are 64 lower-case hex.
+VIEW_ID = re.compile(r'^[0-9a-f]{32}\Z')
+CHALLENGE = re.compile(r'^[0-9a-f]{64}\Z')
+SECRET = re.compile(r'^[0-9a-f]{64}\Z')
 CODES = ('bad_request', 'not_known', 'bad_proof', 'too_many', 'not_available')
 # The ERP's reasons a view ends (section 17); the device sends `ended:<reason>` with one of them.
 REASONS = ('cancelled', 'declined', 'no_answer', 'ended_person', 'ended_helper', 'lost', 'time_limit', 'not_allowed',
@@ -130,14 +131,14 @@ def _message(status, body):
 
 
 def empty_view(result):
-    return {'result': result, 'state': '', 'helper': '', 'kind': '', 'until': None, 'secret_sha256': '',
-            'challenge': ''}
+    return {'result': result, 'state': '', 'helper': '', 'kind': '', 'until': None, 'seconds': None,
+            'secret_sha256': '', 'challenge': ''}
 
 
 def read_view(status, body):
     """The answer of `view`: {'result': 'allowed' | 'refused' | one of CODES | 'none', 'state', 'helper', 'kind',
-    'until', 'secret_sha256', 'challenge'}. A field that cannot be read is empty ('' or None); the gate decides what
-    it needs (a helper name before the prompt, a challenge before an answer, the secret's hash before the relay)."""
+    'until', 'seconds', 'secret_sha256', 'challenge'}. A field that cannot be read is empty ('' or None); the gate
+    decides what it needs (a helper name before the prompt, a challenge before an answer, the secret's hash before the relay)."""
     message = _message(status, body)
     if message is None:
         return empty_view(NONE)
@@ -154,8 +155,11 @@ def read_view(status, body):
     out['secret_sha256'] = secret if isinstance(secret, str) and SHA256.fullmatch(secret) else ''
     challenge = message.get('challenge')
     out['challenge'] = challenge if isinstance(challenge, str) and CHALLENGE.fullmatch(challenge) else ''
-    until = message.get('until')
-    out['until'] = until if isinstance(until, (str, int, float)) and not isinstance(until, bool) else None
+    # `until`: seconds since 1970, 0 before the Allow; `seconds`: the time left, for a device whose clock is wrong
+    # (section 17, "Exact forms"). Only `seconds` is used: counted on the monotonic clock from when its question was sent.
+    for key in ('until', 'seconds'):
+        value = message.get(key)
+        out[key] = value if isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 0 else None
     return out
 
 
@@ -334,6 +338,7 @@ class Watch:
         self.secret_sha256 = ''   # the newest hash of the relay's secret the ERP gave
         self.helper = ''          # the newest helper name the ERP gave
         self.challenge = ('', 0.0, True)   # (challenge, when its question was sent, used)
+        self.ends_at = None       # the ERP's end of the view after the Allow (`seconds` from when its question was sent)
         self.stopped = threading.Event()
         self.thread = None
 
@@ -350,6 +355,8 @@ class Watch:
                     self.secret_sha256 = got['secret_sha256']
                 if got.get('helper'):
                     self.helper = got['helper']
+                if got.get('until') and got.get('seconds') is not None:   # after the Allow: until > 0
+                    self.ends_at = sent + got['seconds']
             elif self.result in ENDS_AT_ONCE and not self.over:
                 self.over = NOT_ALLOWED
             if got.get('challenge'):

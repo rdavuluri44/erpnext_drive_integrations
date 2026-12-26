@@ -663,22 +663,9 @@ switch** (owner: "i decided against switchable"). They are off until the profile
   buttons count only for a real click (`isTrusted`), so a web page can neither see nor press them. The same extension
   closes a second ordinary window opened from the keyboard (Ctrl+N: a "normal" window no page opened; P194,
   11 December 2026); the Desk's own pop-up windows and links stay. It needs no further permission.
-- ~~**Who may view: the owner's list in the ERP**~~ (replaced on 26 December 2026 by "Get help", below; P198, owner, 25 December 2026; `integrations/desktop-client/CONTRACT.md`
-  section 15; `rootfs/usr/local/lib/thinclient/tcsupport.py`). Before the person is asked, the gate refuses a caller
-  whose node has any tag (`tag:admin` included: a tag names no person) or no sign-in name, or a name over 140 characters
-  or with a control or invisible formatting character, and asks the ERP
-  (`erpnext_drive_integrations.private_network.support_viewers.may_view`, POST, JSON, no cookie, the normal TLS check,
-  at most 10 seconds) with `machine_key`, `name`, `viewer` and `signature`: this start's session key
-  (`tcproof.sign_with_session_key`, called by the gate itself as root) over `tc-support-v1`, the site, the machine key
-  (from tailscaled's state, as `waiting.announce` sends it), the node name and the viewer, joined by line feeds. Only
-  `{"ok":true,"allowed":true}` lets the person be asked ("Allow / Decline" as before); anything else closes the
-  connection and the person sees nothing. While the prompt is open and the view runs it asks every 20 seconds on its
-  own thread: a no or `not_known` ends the view at once, and so does a last yes 50 seconds old (from when its question
-  was sent). The list is empty until the owner fills it, so nobody views a thin client with this update before that;
-  a thin client whose key the ERP did not keep cannot be viewed until its next proof or approval. Log words (no
-  screen): `refused: tagged device`, `refused: no person`, `refused: not on the list`, `refused: no answer from the
-  ERP`, `session over (not on the list)`, `session over (no answer from the ERP)`, with the ERP's answer in `erp`. No
-  new text on any screen. See the guide, section 32.
+- ~~**Who may view: the owner's list in the ERP**~~ (P198, 25 December 2026; the gate asked the ERP's
+  `support_viewers.may_view` about each direct viewer). Replaced on 26 December 2026 by "Get help", below: the thin
+  client no longer asks `may_view`, and no viewer's own device connects. History: the guide, section 32.
 - **Get help: a helper sees the person's screen inside their own Desk** (P198, P347; owner, 26 December 2026;
   `integrations/desktop-client/CONTRACT.md` section 17; replaces the owner's list, `may_view` and every direct viewer:
   administrators' devices no longer reach the support port). View only, private network only. The person asks in the
@@ -694,7 +681,10 @@ switch** (owner: "i decided against switchable"). They are off until the profile
   unknown message ends the view, and the Desk's grey boxes (`cover`, answered `cover-ok` once no picture without them
   can leave) painted in. A view starts covered; another window, the locked screen or a window put away covers it all
   (sway's IPC socket, `tccover.py`). `view` is asked every 20 seconds: `allowed: false` ends the view at once, no usable
-  answer ends it 50 seconds after the last yes; 60 minutes at most. No picture and no page name is logged. The gate's
+  answer ends it 50 seconds after the last yes; it ends at the earlier of the ERP's `seconds` (time left) and 60
+  minutes. Exact forms: the view's id is 32 lower-case hex, the challenge and the secret 64; RFB 3.8, security None.
+  What is covered goes to the relay as an RFB `ServerCutText` (`support-covered-v1 all|part|none`) before the first
+  picture it is about. After `no_answer` the helper may ask again with the same id, and the person is asked anew. No picture and no page name is logged. The gate's
   consent-channel messages are listed in its docstring and in the guide, section 34.
 - **The signed settings file** (owner, 7 December 2026): the image holds only `settings.url` and the key that signs
   it. `thinclient-settings once` (before the kiosk and the private network) applies the last good copy and fetches;

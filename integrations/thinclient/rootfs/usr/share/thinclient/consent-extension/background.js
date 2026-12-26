@@ -46,7 +46,7 @@ const MAX_COORD = 100000;
 // The Desk's message for the gate, checked and rebuilt with only its own fields, or null (as desk-support.js checks it).
 function supportShape(m) {
   if (m.type === 'support-open') {
-    return typeof m.view === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,139}$/.test(m.view) ? {type: 'support-open', view: m.view} : null;
+    return typeof m.view === 'string' && /^[0-9a-f]{32}$/.test(m.view) ? {type: 'support-open', view: m.view} : null;
   }
   if (m.type === 'support-close') return {type: 'support-close'};
   if (m.type !== 'cover' || !Number.isSafeInteger(m.seq) || m.seq < 0 || typeof m.all !== 'boolean') return null;

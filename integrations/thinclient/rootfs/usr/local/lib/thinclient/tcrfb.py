@@ -14,6 +14,12 @@ viewer). It reads RFB 3.8 (RFC 6143) both ways and lets through only what a view
 - from wayvnc: `FramebufferUpdate` with Raw rectangles only (any other encoding ends the view), each row painted with
   the cover's boxes (or all grey) while holding `Cover.lock`; `Bell` passes; `ServerCutText` (the person's clipboard)
   is read and dropped; anything else ends the view.
+- to the relay, what is covered (section 17, "Exact forms"): an RFB `ServerCutText` with exactly
+  `support-covered-v1 all`, `support-covered-v1 part` or `support-covered-v1 none`, sent before the first picture it is
+  about: at the start of a `FramebufferUpdate` whose state differs from the last one told (and before the first). Every
+  row of that update is painted with the boxes it started with as well as the current ones, so nothing the notice says
+  is covered is shown before the next notice; a cover that arrives mid-update still applies to the next row (cover-ok).
+  The relay takes these out and passes no `ServerCutText` on.
 
 wayvnc itself runs with `--disable-input`, so even a key that got through would reach nothing (the baseline, owner,
 21 December 2026). Nothing of the picture is kept or logged. Written with AI assistance (Claude).
@@ -33,6 +39,7 @@ ENCODINGS_MAX = 1024
 CUT_MAX = 1 << 20        # the longest clipboard text read (and dropped)
 SIDE_MAX = 16384         # the largest rectangle side taken
 GREY = (0x80, 0x80, 0x80)
+COVERED = b'support-covered-v1 '
 
 
 class Ended(Exception):
@@ -56,6 +63,12 @@ def grey_pixel(fmt):
         value |= ((level * top + 127) // 255) << shift
     size = fmt['bpp'] // 8
     return (value & ((1 << fmt['bpp']) - 1)).to_bytes(size, 'big' if fmt['big'] else 'little')
+
+
+def covered_message(state):
+    """The RFB ServerCutText that tells the relay what is covered ('all', 'part' or 'none')."""
+    text = COVERED + state.encode('ascii')
+    return struct.pack('>BxxxI', 3, len(text)) + text
 
 
 def paint_row(row, x, y, width, grey, everything, boxes):
@@ -87,6 +100,8 @@ class Proxy:
         self.reason = ''
         self.fmt = None
         self.asked = False          # a FramebufferUpdateRequest went through
+        self.told = ''              # the covered state last told to the relay
+        self.started = (True, ())   # the cover an update started with
         self.lock = threading.Lock()
         for sock in (viewer, screen):
             sock.settimeout(send_seconds)
@@ -205,7 +220,14 @@ class Proxy:
             kind = self._read(s, 1)[0]
             if kind == 0:      # FramebufferUpdate
                 count = struct.unpack('>xH', self._read(s, 3))[0]
-                self._send(v, struct.pack('>BxH', 0, count))
+                with self.cover.lock:
+                    everything, boxes = self.cover.current()
+                    self.started = (everything, boxes)
+                    state = 'all' if everything else ('part' if boxes else 'none')
+                    if state != self.told:
+                        self._send(v, covered_message(state))
+                        self.told = state
+                    self._send(v, struct.pack('>BxH', 0, count))
                 for _ in range(count):
                     self._rectangle()
             elif kind == 2:    # Bell
@@ -236,7 +258,8 @@ class Proxy:
             row = self._read(s, row_bytes) if row_bytes else b''
             with self.cover.lock:
                 everything, boxes = self.cover.current()
-                self._send(v, paint_row(row, x, y + line, w, grey, everything, boxes))
+                was_all, was_boxes = self.started
+                self._send(v, paint_row(row, x, y + line, w, grey, everything or was_all, boxes + was_boxes))
 
     # ---------- the whole view ----------
 
