@@ -325,6 +325,9 @@ link of the chain only the first counts, and its serial's limit: a list of phone
 reader takes it from its own settings only. A reader compares the serial of the list in its settings with the one it has kept, and the higher one counts. So on a Windows
 PC the new setup file, started over the old version, is the visit; before it, the PC refuses every later update list (`approval_unknown`, `chain_broken`) and changes nothing.
 
+**Not on a thin client.** Once a thin client has its first list (signed setting `update.phone_approval`, mode `key-and-phone`), it keeps that on the PC, and no settings file switches it off or
+replaces the first list, also not one with a higher serial: else whoever holds the settings key could swap the phones. After all phones are lost, each thin client needs a visit with a fresh stick.
+
 **The rest, for the Windows client**
 
 - There is no Ed25519 key and no `pack keygen`. The build prints the package's code; the person compares it with the phone.
