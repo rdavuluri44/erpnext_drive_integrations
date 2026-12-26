@@ -119,6 +119,18 @@ class RenderTest(unittest.TestCase):
         others = [r for r in policy["acls"] if r["src"] not in (["group:admins"], ["tag:admin"], ["tag:builddev"])]
         self.assertFalse([d for r in others for d in r["dst"] if d.startswith("tag:buildvm") or d.startswith("*")])
 
+    def test_the_windows_clients_sign_in_gate_is_never_the_thin_clients(self):
+        # P198 (owner, 26 December 2026): another node, folder, key and address; the same pinned programs and pass-through.
+        thin, mine = ((MODULE / name).read_text(encoding="utf-8") for name in ("signin-gate.compose.yml", "signin-gate-desktop.compose.yml"))
+        images = re.compile(r"image: (\S+@sha256:[0-9a-f]{64})")
+        self.assertEqual((images.findall(mine), len(images.findall(mine))), (images.findall(thin), 2))
+        body = mine[mine.index("services:"):]
+        for line in ("hostname: signin-gate-desktop", "TS_HOSTNAME: signin-gate-desktop", "./signin-gate-desktop/state",
+                     "./signin-gate-desktop/key", "${GATE_ADDRESS:?", "./signin-gate-nginx.conf"):
+            self.assertIn(line, body)
+        self.assertNotIn("./signin-gate/", body)
+        self.assertNotIn("ports:", body)
+
     def test_the_windows_client_reaches_the_erp_and_localsend_and_never_the_thin_clients_gate(self):
         # P198 (owner, 24 December 2026): the WC's own tag, never the thin clients' sign-in gate; its own one since 26 December.
         own_gate = {"action": "accept", "src": ["tag:desktopclient"], "proto": "tcp", "dst": ["tag:signin-gate-desktop:443"]}

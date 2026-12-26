@@ -33,7 +33,8 @@ When a phone is lost or stolen, a person is suspected of misuse, or a leaver mus
 2. Press "Block now", write the reason (5 to 1,000 characters; who, when and why is kept) and confirm.
 3. Read the answer: each of the three steps (face phones, phone key, sessions) shows **done**, **nothing to do** or
    **failed** with a code. For every **failed** step, finish it by hand: remove the face phone in the Desk (Field Face
-   Phone), suspend the key or end the sessions at the sign-in service. The admin also gets a critical alert when a
+   Phone), suspend the key or end the sessions at the sign-in service. The sessions step also ends Drive, mail and chat
+   (P198); when it **failed** because the sign-in service or chat did not answer, the system goes on asking for a day. The admin also gets a critical alert when a
    step failed. When it says "Not done: this person's phone may still send waiting work. Block the person again.", do
    just that: a send-only token is left (point 5), and the sign-in service cannot end it.
 4. Tell the person's project manager and HR.

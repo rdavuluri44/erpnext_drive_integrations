@@ -9,6 +9,7 @@ difference before it renews a Windows client's approval. `login_claim.py` adds o
 | `"unformat_login": "passkey"` | this session's own login was made in a named sign-in flow, and every device it used is one and the same passkey, which the person still has |
 | `"unformat_session": "<uuid>"` | always: the name under which authentik lists this session (`core/authenticated_sessions`), not its key; the ERP ends exactly this one when the phone signs out |
 | `"unformat_gate": true` | this session's own login came from an address in the profile's `gate_addresses` (the thin clients' gate node, `../thinclient-only/`); without that list never |
+| `"unformat_desktop_gate": true` | the same for the profile's `desktop_gate_addresses` (the Windows clients' own gate, `../browser-block/`); an address in both lists is refused |
 | absent | everything else, and whenever it is not certain |
 
 **Absent for:** a code, a static token, SMS, mail or Duo; a password, also with a passkey after it; a recovery link; a
@@ -37,7 +38,8 @@ The profile (private; no secret):
 
 ```json
 {"expect_base_url": "https://sso.example.com", "providers": ["Workspace ERPNext"],
- "login_flows": ["cloud-passkey-login"], "gate_addresses": ["10.0.1.250"]}
+ "login_flows": ["cloud-passkey-login"], "gate_addresses": ["10.0.1.250"],
+ "desktop_gate_addresses": ["10.0.1.251"]}
 ```
 
 `login_flows` names only the ordinary sign-in flows, never a recovery or enrolment flow. On another instance than

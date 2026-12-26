@@ -311,7 +311,7 @@ SETTINGS = (
             1, 30, owner_only=True, phone=False),
     # P198 (owner, 25 December 2026): portal/browser_block.py; on only after our Windows client is in production.
     Setting('browser_signin_block', 'no', 'yes_no', 'People on the list "PC Browser Block" sign in on a computer only in '
-            'ERP Desktop', 'phones and thin clients are not affected; no: everyone may use any browser',
+            'ERP Desktop', 'or on a thin client, and on a phone only with our phone app; no: everyone may use any browser',
             owner_only=True, phone=False),
     # P302 (owner and MD, 19 December 2026, #225): a site's edge recorded by tapping its corners, with a typed distance
     # and direction for a corner nobody can reach (site_boundary_service `start` with `way=corners`).

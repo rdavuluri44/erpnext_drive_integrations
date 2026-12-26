@@ -35,6 +35,7 @@ REASON_MAX = 280
 
 class Unavailable(Exception):
     """The sign-in service is not set up here or could not do it. The message names no secret."""
+    status = None     # the HTTP status it answered, where it answered
 
 
 class KeyHeld(Unavailable):
@@ -74,7 +75,9 @@ def _client_call(method, path, data=None):
     try:
         return client().call(method, path, data, ok=(200, 201, 204))
     except signup_authentik.SigninServiceError as error:
-        raise Unavailable(str(error)) from None
+        failed = Unavailable(str(error))
+        failed.status = getattr(error, 'status', None)
+        raise failed from None
 
 
 def person_pk(user):
@@ -171,13 +174,22 @@ def end_sessions(user, only=None, keep_systems=()):
     browser does not say it runs on one of `keep_systems`. A row of anyone else is never touched."""
     if only is not None and not only:
         return 0
+    return len(_sessions(user, only, keep_systems, True))
+
+
+def session_names(user, keep_systems=()):
+    """The uuids of the sessions `end_sessions` would end."""
+    return _sessions(user, None, keep_systems, False)
+
+
+def _sessions(user, only, keep_systems, end):
     from erpnext_drive_integrations.phone_app import signup_authentik
     pk = person_pk(user)
     try:
         service = client()
         rows = service.pages('core/authenticated_sessions/?' + urllib.parse.urlencode({'user__username':
                                                                                         username(user)}))
-        ended = 0
+        names = []
         for row in rows:
             owner = row.get('user')
             owner = owner.get('pk') if isinstance(owner, dict) else owner
@@ -186,12 +198,13 @@ def end_sessions(user, only=None, keep_systems=()):
             system = ((row.get('user_agent') or {}).get('os') or {}).get('family')
             if only is None and str(system or '').lower() in keep_systems:
                 continue
-            service.call('DELETE', f'core/authenticated_sessions/{urllib.parse.quote(str(row["uuid"]), safe="")}/',
-                         ok=(200, 204, 404))
-            ended += 1
+            if end:
+                service.call('DELETE', f'core/authenticated_sessions/{urllib.parse.quote(str(row["uuid"]), safe="")}/',
+                             ok=(200, 204, 404))
+            names.append(str(row['uuid']))
     except signup_authentik.SigninServiceError as error:
         raise Unavailable(str(error)) from None
-    return ended
+    return names
 
 
 def allow_tablet(user, reason):

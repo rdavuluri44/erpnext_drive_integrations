@@ -5,7 +5,8 @@ ERP cannot tell them apart. A Windows client's approval is renewed only after a 
 
 Two more claims of the same session, each on its own (P198, the phone's sign-out and the browser block):
 `"unformat_session": "<uuid>"`: the name under which this sign-in service lists the session (not its key), so the ERP can
-end exactly this one; `"unformat_gate": true`: the login came through the thin clients' gate node (`gate_addresses`).
+end exactly this one; `"unformat_gate": true`: the login came through the thin clients' gate node (`gate_addresses`);
+`"unformat_desktop_gate": true`: through the Windows clients' own gate (`desktop_gate_addresses`), which is never the same.
 
 Run inside `ak shell` on an existing authentik. Load this file, then call one of:
 
@@ -20,6 +21,7 @@ The profile (private: it holds the deployment's names; no secrets):
      "providers": ["<the ERP's OAuth2 provider>"],
      "login_flows": ["<slug of the ordinary passkey sign-in flow>"],
      "gate_addresses": ["10.0.1.250"],   # optional: the gate node's fixed address, as thinclient-only/ has it
+     "desktop_gate_addresses": ["10.0.1.251"],   # optional: the Windows clients' gate, as browser-block/ has it
      "reviewed_mappings": {}}      # optional, see conflicts()
 
 It adds one scope mapping, for the scope `openid`, to the named providers and touches nothing else: no flow, policy, key
@@ -33,7 +35,7 @@ import re
 from pathlib import Path
 
 CLAIM = 'unformat_login'
-CLAIMS = (CLAIM, 'unformat_session', 'unformat_gate')
+CLAIMS = (CLAIM, 'unformat_session', 'unformat_gate', 'unformat_desktop_gate')
 MAPPING = 'unformat-login-claim'
 SCOPE = 'openid'      # every OpenID sign-in asks for it
 SLUG = re.compile(r'[a-z0-9][a-z0-9_-]{0,99}')
@@ -95,28 +97,35 @@ def login_claim(token, flows):
     return {}
 
 
-def session_claims(token, gates):
-    """Which session this is, and whether its login (this person's, by the server's own event) came from a gate address."""
+def session_claims(token, gates, desktop_gates=()):
+    """Which session this is, and through which gate its login (this person's, by the server's own event) came, if any."""
     out = {}
     try:
         from authentik.events.signals import get_login_event
         session, user = getattr(token, "session", None), getattr(token, "user", None)
         if session and user:
             out["unformat_session"] = str(session.uuid)
-            event = get_login_event(session) if gates else None
+            event = get_login_event(session) if gates or desktop_gates else None
             person = getattr(event, "user", None)
-            if getattr(event, "action", None) == "login" and isinstance(person, dict) and str(person.get("pk")) == str(user.pk) \
-                    and str(getattr(event, "client_ip", None)) in gates:
-                out["unformat_gate"] = True
+            if getattr(event, "action", None) == "login" and isinstance(person, dict) and str(person.get("pk")) == str(user.pk):
+                address = str(getattr(event, "client_ip", None))
+                if address in gates:
+                    out["unformat_gate"] = True
+                elif address in desktop_gates:
+                    out["unformat_desktop_gate"] = True
     except Exception:
         pass
     return out
 '''
 
 
-def expression(flows, gates=()):
+def expression(flows, gates=(), desktop_gates=()):
     return (f'# Made by integrations/authentik/login-claim/login_claim.py; do not edit here.{RULE}\n\n'
-            f'return {{**session_claims(token, {tuple(sorted(gates))!r}), **login_claim(token, {tuple(sorted(flows))!r})}}\n')
+            f'return {{**session_claims(token, {tuple(sorted(gates))!r}, {tuple(sorted(desktop_gates))!r}), **login_claim(token, {tuple(sorted(flows))!r})}}\n')
+
+
+def _expression(p):
+    return expression(p['login_flows'], p['gate_addresses'], p['desktop_gate_addresses'])
 
 
 def checked(profile):
@@ -130,11 +139,15 @@ def checked(profile):
         if not isinstance(value, list) or not value or not all(
                 isinstance(v, str) and v and (form is None or form.fullmatch(v)) for v in value):
             problems.append(f'{key}: at least one name')
-    p.setdefault('gate_addresses', [])
-    try:
-        p['gate_addresses'] = [str(ipaddress.ip_address(a)) for a in p['gate_addresses']]
-    except (TypeError, ValueError):
-        problems.append('gate_addresses: single addresses, no networks')
+    for key in ('gate_addresses', 'desktop_gate_addresses'):
+        p.setdefault(key, [])
+        try:
+            p[key] = [str(ipaddress.ip_address(a)) for a in p[key]]
+        except (TypeError, ValueError):
+            problems.append(f'{key}: single addresses, no networks')
+            p[key] = []
+    if set(p['gate_addresses']) & set(p['desktop_gate_addresses']):
+        problems.append('desktop_gate_addresses: never a thin clients\' gate')
     p.setdefault('reviewed_mappings', {})
     if not isinstance(p['reviewed_mappings'], dict):
         problems.append('reviewed_mappings: mapping name to the SHA-256 of its expression')
@@ -203,7 +216,7 @@ def plan(profile):
     out = []
     if mapping is None:
         out.append(f'make the scope mapping {MAPPING}')
-    elif (mapping.expression, mapping.scope_name, mapping.description) != (expression(p['login_flows'], p['gate_addresses']), SCOPE, ''):
+    elif (mapping.expression, mapping.scope_name, mapping.description) != (_expression(p), SCOPE, ''):
         out.append(f'renew the scope mapping {MAPPING}')
     with_it = set() if mapping is None else {
         x.pk for x in OAuth2Provider.objects.filter(property_mappings__name=MAPPING)}
@@ -248,7 +261,7 @@ def apply(profile, receipt_path):
         raise RuntimeError('the receipt was written for another sign-in service')
     with transaction.atomic():
         mapping, _ = ScopeMapping.objects.update_or_create(name=MAPPING, defaults={
-            'scope_name': SCOPE, 'description': '', 'expression': expression(p['login_flows'], p['gate_addresses'])})
+            'scope_name': SCOPE, 'description': '', 'expression': _expression(p)})
         _give(mapping, p['providers'])
     return todo
 

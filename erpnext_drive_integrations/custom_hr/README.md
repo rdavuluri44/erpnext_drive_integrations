@@ -1021,7 +1021,7 @@ list.
 | `support_help_keep_days` (owner) | 365 | 30 to 3650 | P198, P347 (owner, 26 December 2026): days the record of a request is kept; it holds no picture and no page name (`support_help/`). Not in `settings`. |
 | `thinclient_ticket_proof` (owner) | off | off, watch, on | P394: whether a thin client must prove itself (TPM, or without one the key of its approval) before a session's ticket is given (`thinclient_sessions/ticket_proof.py`). Watch: the session's row says what was proven, nobody is refused. On: refused `tc_not_proven`. On only once every thin client runs an image that can. Not in `settings`. |
 | `thinclient_key_days` (owner) | 7 | 1 to 30 | P394: how long the signing key of a start that proved its TPM is good; every start and every later proof brings it anew. Not in `settings`. |
-| `browser_signin_block` (owner) | no | yes or no | P198 (owner, 25 December 2026): yes: a person on the list **PC Browser Block** signs in on a computer only in our Windows client or on a thin client (`portal/browser_block.py`); phones are not affected. Not in `settings`. |
+| `browser_signin_block` (owner) | no | yes or no | P198 (owner, 25 December 2026): yes: a person on the list **PC Browser Block** signs in on a computer only in our Windows client or on a thin client, and on a phone only with our phone app; also in Drive, mail and chat, through the sign-in service (`portal/browser_block.py`, [guide](../../docs/guides/sign-in.md)). Not in `settings`. |
 | `boundary_corner_points` | yes | yes or no | P302 (owner and MD, 19 December 2026): yes: a site's edge (or a new zone) may be recorded by tapping its corners, with a typed distance and direction for a corner nobody can reach. No: the app offers only the walk along the edge and `site_boundary_service.start` with `way=corners` is refused `corner_points_off`. The admin. |
 | `boundary_corner_offset_max_m` | 50 | 5 to 100 | P302: the longest typed distance from where one stands to a corner nobody can reach; longer is refused `offset_too_far`. 50 m because the phone compass is good to a few degrees (5 degrees at 50 m is about 4 m sideways). The admin. |
 | `boundary_corner_offset_manual_max_m` | 15 | 5 to 30 | P302 (the owner's agent, 19 December 2026): the longest typed distance with a direction picked by hand (eight directions, about 22 degrees either way, so about 6 m sideways at 15 m); a longer one needs the compass, else `offset_too_far`. The admin. |
@@ -1108,8 +1108,8 @@ Pure Python on `cryptography` (already a Frappe dependency); no Frappe imports. 
   account is refused at every request, whatever it is signed in with.
 - **Getting ownership back** (`owner_recovery.py`, kept for now only): on a new phone after the owner's own live face
   check, by the old phone, the master password, a code to a recovery email outside our own domains, or 3 of 4 of the
-  other administrators; the last two after 24 hours in which the old phone or any administrator stops it. What the old
-  phone or the master password accepted is stopped by the owner alone. Nobody refuses or undoes the owner's re-key, and
+  other administrators; the last three after 24 hours (the password too since 26 December 2026) in which the old phone or any administrator stops it. What the old
+  phone accepted is stopped by the owner alone. Nobody refuses or undoes the owner's re-key, and
   the day's numbers per person (requests, face checks) do not hold for it, so nobody uses them up. The last ten stops
   are kept with who made them and shown to the owner and the administrators. It never changes who the owner is.
 - **The server itself** is a bench command only. No flag makes a request or a background job count as one, also not the

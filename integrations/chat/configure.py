@@ -587,6 +587,9 @@ def mas(values):
             'id': values['UPSTREAM_ID'], 'human_name': values['UPSTREAM_NAME'], 'issuer': values['UPSTREAM_ISSUER'],
             'client_id': values['UPSTREAM_CLIENT_ID'], 'client_secret': values['UPSTREAM_CLIENT_SECRET'],
             'token_endpoint_auth_method': 'client_secret_basic', 'scope': 'openid profile email chat',
+            # P198: when the sign-in service says that a session, or a person's access, is over, chat ends the browser's sign-in
+            # and the chat screen's own tokens with it (MAS's default does nothing; its device code sign-in is off above).
+            'on_backchannel_logout': 'logout_all',
             'claims_imports': {
                 # A person's first sign-in makes their chat account at once, without an "import your data" page
                 # (every value comes from the sign-in service and cannot be changed).

@@ -884,7 +884,7 @@
    "options": "yes\nno",
    "default": "no",
    "permlevel": 1,
-   "description": "Default no; allowed yes or no. Phones and thin clients are not affected. Look at the report of who would be refused first. The owner."
+   "description": "Default no; allowed yes or no. Or on a thin client, and on a phone only with our phone app. Look at the report of who would be refused first. The owner."
   },
   {
    "fieldname": "section_fence",

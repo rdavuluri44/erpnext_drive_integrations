@@ -67,6 +67,9 @@ stands up the server, its policy and the approval service.
   (`tag:signin-gate`, reachable only from thin clients) that passes sign-in connections unchanged to the proxy from
   one fixed internal address, so the sign-in service can tell a thin client's sign-in from any other
   (`docs/guides/thin-client-only.md`).
+- `signin-gate-desktop.compose.yml`: the same for the Windows clients (P198): a node of its own (`tag:signin-gate-desktop`,
+  reachable only from `tag:desktopclient`, on 443) with a fixed address of its own. Never one gate for both, or "thin client
+  only" would let in a PC. ERP Desktop's `hosts` sends the sign-in host there: `<sign-in host>:443=<this node's private address>:443`.
 
 ## Requirements
 
