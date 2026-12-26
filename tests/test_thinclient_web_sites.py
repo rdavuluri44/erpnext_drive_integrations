@@ -229,6 +229,156 @@ class Publisher(unittest.TestCase):
         self.assertEqual(web['media_sites'], ['zoom'])
         self.assertEqual([s['hosts'] for s in web['sites']], [['zoom.us', 'zoom.com']])
 
+    def signed_web(self, listing):
+        """The web group of the settings file the real signing tool would sign (gpg replaced)."""
+        signed = {}
+
+        def fake_sign(settings, key, out, gnupghome=None, name='settings.json'):
+            signed[name] = settings
+            return Path(out) / name
+        with mock.patch.object(pub.sign_settings, 'sign', fake_sign), mock.patch('sys.stdout', io.StringIO()):
+            pub.publish(self.config, listing)
+        return signed['settings.json']['web']
+
+    def test_the_two_file_ticks_present_left_out_and_empty(self):
+        """P374, CONTRACT.md section 16: a list sent is signed as sent, [] included; a list left out stays left out
+        through the merge, the signed file, the kept list and GET /sites (never written as [])."""
+        both = self.listing(upload_sites=[], download_sites=['zoom'])
+        self.assertEqual(pub.web_list(both)['upload_sites'], [])
+        web = self.signed_web(both)
+        self.assertEqual((web['upload_sites'], web['download_sites']), ([], ['zoom']))
+        self.assertEqual(pub.in_force(self.config), both)
+        got = pub.in_force(self.config)
+        self.assertEqual((got['upload_sites'], got['download_sites']), ([], ['zoom']))
+
+        older = self.listing()            # an ERP from before the ticks
+        older.pop('upload_sites', None)
+        older.pop('download_sites', None)
+        self.assertNotIn('upload_sites', pub.web_list(older))
+        # the profile's own lists are left out too: the ERP's list replaces the profile's web lists
+        self.profile.write_text(json.dumps({'desk_url': DESK, 'web': {'sites': [
+            {'id': 'zoom', 'name': 'Zoom', 'url': 'https://zoom.us/', 'hosts': ['zoom.us'], 'icon': ''}],
+            'upload_sites': [], 'download_sites': []}}))
+        web = self.signed_web(older)
+        self.assertNotIn('upload_sites', web)
+        self.assertNotIn('download_sites', web)
+        merged = json.loads((Path(self.config['state']) / pub.PROFILE_FILE).read_text())
+        self.assertNotIn('upload_sites', merged['web'])
+        got = pub.in_force(self.config)
+        self.assertNotIn('upload_sites', got)
+        self.assertNotIn('download_sites', got)
+        self.assertNotIn('upload_sites', json.loads((Path(self.config['state']) / pub.STATE_FILE).read_text()))
+
+        only_one = dict(older, download_sites=[])
+        got = pub.web_list(only_one)
+        self.assertEqual(('upload_sites' in got, got['download_sites']), (False, []))
+        for bad in (dict(older, upload_sites=None), dict(older, download_sites='zoom'),
+                    dict(older, upload_sites=['s%d' % i for i in range(101)])):
+            with self.assertRaises(pub.Refused):
+                pub.web_list(bad)
+        with self.assertRaises(pub.Refused) as refused:     # an id that is not one of the sites: tcsettings' rule
+            pub.check(self.config, dict(older, upload_sites=['nope']))
+        self.assertEqual(refused.exception.code, 'refused')
+
+    def test_get_sites_from_the_profile_keeps_left_out_left_out(self):
+        """Before the ERP's first save GET /sites answers the profile's own list: its tick lists only when it has them."""
+        self.assertNotIn('upload_sites', pub.in_force(self.config))
+        self.profile.write_text(json.dumps({'desk_url': DESK, 'web': {'sites': [
+            {'id': 'zoom', 'name': 'Zoom', 'url': 'https://zoom.us/', 'hosts': ['zoom.us']}], 'upload_sites': []}}))
+        got = pub.in_force(self.config)
+        self.assertEqual(got['upload_sites'], [])
+        self.assertNotIn('download_sites', got)
+
+    def test_the_limits_are_the_thin_clients(self):
+        self.assertEqual((pub.SITES_MAX, pub.SITE_HOSTS_MAX, pub.HOSTS_TOTAL_MAX),
+                         (tcsettings.LIMITS['web.sites'][1], tcsettings.LIMITS['web.site_hosts'][1],
+                          tcsettings.LIMITS['web.hosts_total'][1]))
+        self.assertEqual((pub.SITES_MAX, pub.SITE_HOSTS_MAX, pub.HOSTS_TOTAL_MAX), (100, 20, 400))
+        self.assertEqual(set(pub.LIST_MAX.values()), {100})
+
+        def body(count, hosts_each):
+            sites = [{'id': f's{i}', 'name': f'Site {i}', 'url': f'https://s{i}.example.org/',
+                      'hosts': [f'h{j}.s{i}.example.org' for j in range(hosts_each)]} for i in range(count)]
+            sites[0]['hosts'][0] = 's0.example.org'
+            return {'sites': sites, 'media_sites': [], 'upload_sites': [], 'download_sites': []}
+        for count, each in ((100, 1), (100, 4), (20, 20)):
+            self.assertEqual(len(pub.web_list(body(count, each))['sites']), count)
+        with self.assertRaises(pub.Refused) as got:
+            pub.web_list(body(101, 1))
+        self.assertIn('at most 100 sites', got.exception.message)
+        over = body(100, 4)
+        over['sites'][0]['hosts'].append('one-more.example.org')     # 401 together
+        with self.assertRaises(pub.Refused) as got:
+            pub.web_list(over)
+        self.assertIn('at most 400 hosts together', got.exception.message)
+        with self.assertRaises(pub.Refused) as got:
+            pub.web_list(body(1, 21))
+        self.assertIn('at most 20 hosts', got.exception.message)
+        # the thin client's whole check takes 100 sites with 400 hosts
+        full = body(100, 4)
+        full['sites'] = [dict(s, url=f"https://{s['hosts'][0]}/") for s in full['sites']]
+        pub.check(self.config, full)
+
+    def largest_valid_body(self):
+        """At every limit: 100 sites of 4 hosts (400 together) of 253 characters, ids of 32, names of 40 letters
+        outside the BMP (12 bytes each as JSON), the ERP's longest address (a 201-character path), and all three
+        lists with all 100 ids."""
+        letter = '\U0001D400'     # MATHEMATICAL BOLD CAPITAL A: a word character, written \\ud835\\udc00
+        sites = []
+        for i in range(100):
+            hosts = [f'h{i:03d}{j}' + 'a' * 58 + '.' + 'b' * 63 + '.' + 'c' * 63 + '.' + 'd' * 61 for j in range(4)]
+            sites.append({'id': f's{i:031d}', 'name': letter * 40, 'url': f'https://{hosts[0]}/' + 'p' * 200,
+                          'hosts': hosts})
+        ids = [s['id'] for s in sites]
+        return {'sites': sites, 'media_sites': ids, 'upload_sites': list(ids), 'download_sites': list(ids)}
+
+    def test_the_largest_valid_body_fits(self):
+        body = self.largest_valid_body()
+        self.assertEqual({len(h) for s in body['sites'] for h in s['hosts']}, {253})
+        self.assertEqual(sum(len(s['hosts']) for s in body['sites']), 400)
+        self.assertEqual(len(body['sites'][0]['url']), 8 + 253 + 201)
+        data = json.dumps(body).encode()        # as the ERP sends it (ensure_ascii)
+        self.assertGreater(len(data), 128 * 1024, 'the former BODY_MAX was too small')
+        self.assertLessEqual(len(data), pub.BODY_MAX // 2, 'BODY_MAX leaves twice the largest valid body')
+        pub.check(self.config, pub.web_list(json.loads(data)))    # valid for the thin client too
+        # GET /sites answers the same list; the ERP reads at most 256 KB of the answer
+        self.assertLessEqual(len(json.dumps(dict(body, ok=True)).encode()), 256 * 1024)
+
+    def test_the_service_takes_the_largest_body_and_refuses_a_larger_one(self):
+        """Through the real request handler: the largest valid body reaches the publish; one over BODY_MAX does not."""
+        import hashlib
+        import threading
+        import urllib.error
+        import urllib.request
+        from http.server import HTTPServer
+        config = dict(self.config, allow=[pub.ipaddress.ip_address('127.0.0.1')],
+                      token_sha256=hashlib.sha256(b'the-token').hexdigest())
+        published = []
+        server = HTTPServer(('127.0.0.1', 0), pub.handler(config, pub.Counter(10), threading.Lock()))
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+
+        def post(data):
+            request = urllib.request.Request(f'http://127.0.0.1:{server.server_port}/publish', data=data,
+                                             method='POST', headers={'Authorization': 'Bearer the-token'})
+            try:
+                with urllib.request.urlopen(request, timeout=20) as answer:
+                    return answer.status, json.loads(answer.read())
+            except urllib.error.HTTPError as exc:
+                return exc.code, json.loads(exc.read())
+        try:
+            with mock.patch.object(pub, 'publish', lambda c, listing: published.append(listing) or 7), \
+                    mock.patch.object(pub, 'nudge', lambda c, what: 0), mock.patch.object(pub, 'log', lambda t: None):
+                body = self.largest_valid_body()
+                self.assertEqual(post(json.dumps(body).encode()), (200, {'ok': True, 'serial': 7, 'nudged': 0}))
+                self.assertEqual(published[0]['upload_sites'], body['upload_sites'])
+                status, answer = post(b' ' * (pub.BODY_MAX + 1))
+                self.assertEqual((status, answer['code']), (400, 'bad_request'))
+                self.assertEqual(len(published), 1)
+        finally:
+            server.shutdown()
+            server.server_close()
+
     def test_the_nudge_goes_to_the_online_thin_clients(self):
         status = {'Peer': {
             'a': {'Online': True, 'Tags': ['tag:thinclient'], 'TailscaleIPs': ['100.64.0.5', 'fd7a::5'], 'HostName': 'a'},

@@ -4735,6 +4735,9 @@ now, Later; section 10) stays. With nobody signed in, the PC switches at its nex
   `PUBLISH_ALLOW_FROM` (the ERP's private address or addresses, required), `PUBLISH_PER_HOUR_MAX` (120, 1 to 600),
   `THINCLIENT_PROFILE`, `SETTINGS_FOLDER`, `SIGNING_KEY` (key id; the key stays in that host's `GNUPGHOME`),
   `TAILSCALE`. The private network's policy lets `tag:server` reach `tag:thinclient:53317` over UDP only, for the nudge.
+  `POST /publish` takes `sites`, `media_sites` and, since section 23c, `upload_sites` and `download_sites`; its limits
+  are the thin client's own (`tcsettings.LIMITS`: 100 sites, 20 hosts a site, 400 hosts together, 100 ids a list), and a
+  body may be 512 KB (`BODY_MAX`; the largest valid list is about 216 KB, see section 23c).
 - Thin client: `tclocalsend.py` (`make_nudge`, `nudge_datagram`, `nudge_parts`, `nudge_message`, `NudgeGate`,
   `touch_nudge`), `thinclient-localsend` (`on_nudge`, `nudge_signed`: gpgv with `/etc/thinclient/settings-keyring.gpg`),
   `thinclient-settings` (`wait`, `interval_seconds`), `thinclient-update-nudge.path`; `tcsettings.py`
@@ -4835,7 +4838,7 @@ them (the thin client only tells the Desk what happened). Written with AI assist
 | Who | Does |
 |:--|:--|
 | Admin (System Manager) | on the ERP page **Web sites on thin clients**, ticks **Upload files** and **Download files** per site, beside **Camera and microphone**; the ERP writes `web_never.json` (the hosts no site may have) |
-| The ERP and the settings publisher | put the ticks into the signed settings as `web.upload_sites` and `web.download_sites` (ids of `web.sites`) |
+| The ERP and the settings publisher | put the ticks into the signed settings as `web.upload_sites` and `web.download_sites` (ids of `web.sites`). The ERP always sends both lists, also empty; the publisher signs a list it is sent as sent (`[]` stays `[]`) and leaves out a list it is not sent (an ERP from before the ticks), also when the company's profile has one: never `[]` in its place |
 | Thin client (`thinclient-settings`) | writes them into the Web browser's policy, the Web extension's `sites.json` and `thinclient-web-ctl`'s `web.json`, as for the other Web settings |
 | The person, on a site that may | uploads (file chooser, drop, paste) and downloads as before; the Desk hears of each upload (`uploaded`: the site, the file's name and size) |
 | The person, on a site that may not | the file chooser does not open, a dropped or pasted file does nothing, a download is cancelled, Ctrl+S does nothing; the Desk shows the agreed text ("You cannot upload files to this site. Ask your administrator if your work needs it." or "You cannot download files from this site. Ask your administrator if your work needs it.") |
@@ -4847,6 +4850,17 @@ them (the thin client only tells the Desk what happened). Written with AI assist
 
 The signing tool leaves a key out only while it is absent, so `[]` reaches the thin client as "none". An image older than
 this one ignores both keys (P222) and keeps its former behaviour: every site may upload and download.
+
+**The settings publisher** (`integrations/thinclient/settings_publisher.py`) keeps the same difference all the way:
+`POST /publish` may leave `upload_sites` or `download_sites` out (an older ERP still works); a list left out is left
+out of the merged profile, the signed settings file, the kept list (`web-sites.json`) and `GET /sites`; a list sent,
+`[]` included, is kept and answered as sent. Before the ERP's first save, `GET /sites` answers the profile's own lists
+only when the profile has them. The ERP reads that answer the same way (a list left out: every site has the tick).
+
+**Deploy order: the settings publisher goes out before the ERP release.** The ERP with the ticks always sends
+`upload_sites` and `download_sites`; a publisher from before them refuses a body with keys it does not know, so every
+save on the Websites page would answer "Not saved. Nothing was changed. Try again." The new publisher takes the former
+body too, so it can go out first at any time.
 
 **Longer lists.** 100 sites, 400 host names together, 100 ids in each of `web.media_sites`, `web.upload_sites` and
 `web.download_sites`, 20 host names per site (20 sites and 100 hosts before); the settings file may be 2 MB (256 KB
@@ -4911,8 +4925,19 @@ and `blocked` (today's production Desk) gets nothing new until the ERP release.
 - `thinclient.py` (`WEB_NEVER_SOURCE`, `WEB_NEVER_ALLOW_EMPTY`, `web_never_text`, `render`: stops on a missing or
   empty list, or writes `web_never_empty` into `build.json` under the test switch), `build_in_container.sh` (mounts the
   file as `TC_WEB_NEVER`; stops without it unless `TC_WEB_NEVER_ALLOW_EMPTY=1`, which it passes on).
+- `integrations/thinclient/settings_publisher.py`: `web_list` (takes `upload_sites` and `download_sites`, each optional;
+  `SITES_MAX`, `SITE_HOSTS_MAX`, `HOSTS_TOTAL_MAX`, `LIST_MAX` read from `tcsettings.LIMITS`, and the refusals name
+  them: "sites is a list of at most 100 sites", "a site has a list of at most 20 hosts", "at most 400 hosts together",
+  "upload_sites is a list of at most 100 site ids"), `merged_profile` and `in_force` (a list left out stays left out),
+  `BODY_MAX` 512 KB (128 KB before). The largest valid body: 100 sites, each with an id of 32, a name of 40 letters
+  written as 12 bytes each by JSON, the ERP's longest address (`https://`, a host of 253, a path of 201: 462), 400
+  hosts of 253 together, and the three lists with all 100 ids: 215 666 bytes, measured by
+  `test_the_largest_valid_body_fits`; the ERP reads `GET /sites`, the same list, up to 256 KB.
 - Tests that render an image use `tests/fixtures/thinclient_web_never.json` (example names only).
-- Tests: `tests/test_thinclient_web_files.py`; `tests/test_thinclient_web.py` (the blocked scenarios now carry the host).
+- Tests: `tests/test_thinclient_web_files.py`; `tests/test_thinclient_web.py` (the blocked scenarios now carry the host);
+  `tests/test_thinclient_web_sites.py` (the publisher: both lists present, left out and `[]` through the merge, the
+  signed file and `GET /sites`; 100 sites and 400 hosts taken, 101 and 401 refused; the largest valid body within
+  `BODY_MAX`, through the real request handler).
 
 **Not covered by the unit tests** (to try on a PC): a real file chooser, a file dragged from another window, a picture
 pasted from the Desk, "save page" from the page's menu (whether Chromium makes it a download the extension sees), and a
