@@ -1436,7 +1436,8 @@ Refusal codes of the helper: `not-allowed` (403: wrong host, origin, user or tok
 `no-room` (507, the folder is full), `not-running` (503), `failed` (500).
 
 Settings (in the signed file; who changes them: the operator, with the owner's approval for sites):
-`web.sites` (`[]`, 0 to 20 sites, 1 to 20 hosts each, 100 in all), `web.idle_minutes` (60, 5 to 240; 15 until the session lock),
+`web.sites` (`[]`, 0 to 100 sites, 1 to 20 hosts each, 400 in all; 20 and 100 until P374, section 23c), `web.media_sites`,
+`web.upload_sites` and `web.download_sites` (0 to 100 ids each; section 23c), `web.idle_minutes` (60, 5 to 240; 15 until the session lock),
 `web.save_seconds` (60, 10 to 300), `web.handover_mb` (256, 32 to 1024), `web.memory_max_mb` (1200, 400 to 3000),
 `web.ports` (`[80, 443]`, 1 to 10 ports), `web.pdf_download` (`true`).
 
@@ -4812,6 +4813,97 @@ stack (`integrations/chat/README.md`); the Windows client's line (`tag:desktopcl
   picture, and (once the packages are in) a shared screen.
 - Whether Chromium's picker offers the Desk's own tab in the Desk window, and its texts (Chromium's, not agreed with
   the owner).
+
+## 23c. Uploads and downloads per site, never-allowed hosts, longer lists (P374, P219; 26 December 2026)
+
+**State:** code on branch `tc/next-1226-web` (26 December 2026), unit-tested; not yet in an image, on the test site or on
+a PC. Decided by the owner, 26 December 2026 (CONTRACT section 16, "Outside websites and files"): the same rules on the
+thin client and the Windows client; files of ours never land on the PC, and an outside website gets one only where an
+administrator allowed it; "Upload files" and "Download files" ticks per site, off for a new site; the sites already
+listed keep both on when the ticks are introduced. The texts the person sees were agreed the same day; the Desk draws
+them (the thin client only tells the Desk what happened). Written with AI assistance (Claude).
+
+### Workflow
+
+| Who | Does |
+|:--|:--|
+| Admin (System Manager) | on the ERP page **Web sites on thin clients**, ticks **Upload files** and **Download files** per site, beside **Camera and microphone**; the ERP writes `web_never.json` (the hosts no site may have) |
+| The ERP and the settings publisher | put the ticks into the signed settings as `web.upload_sites` and `web.download_sites` (ids of `web.sites`) |
+| Thin client (`thinclient-settings`) | writes them into the Web browser's policy, the Web extension's `sites.json` and `thinclient-web-ctl`'s `web.json`, as for the other Web settings |
+| The person, on a site that may | uploads (file chooser, drop, paste) and downloads as before; the Desk hears of each upload (`uploaded`: the site, the file's name and size) |
+| The person, on a site that may not | the file chooser does not open, a dropped or pasted file does nothing, a download is cancelled, Ctrl+S does nothing; the Desk shows the agreed text ("You cannot upload files to this site. Ask your administrator if your work needs it." or "You cannot download files from this site. Ask your administrator if your work needs it.") |
+| The person, on a page that is not allowed | the page is refused as before (closed, or back); the Desk hears `blocked` with the host only and decides, with the ERP's `ask`, whether the person may ask for it ("This site is not on our list. Why do you need it?") or reads "This site is not allowed." |
+
+**The settings, absent and present.** `web.upload_sites` and `web.download_sites` are keys of the `web` group:
+- **absent** (a settings file from an ERP that does not know them yet): every listed site keeps both on, as before;
+- **present, `[]` included**: only the sites in the list may (`[]` = none).
+
+The signing tool leaves a key out only while it is absent, so `[]` reaches the thin client as "none". An image older than
+this one ignores both keys (P222) and keeps its former behaviour: every site may upload and download.
+
+**Longer lists.** 100 sites, 400 host names together, 100 ids in each of `web.media_sites`, `web.upload_sites` and
+`web.download_sites`, 20 host names per site (20 sites and 100 hosts before); the settings file may be 2 MB (256 KB
+before). An older image refuses a whole settings file with a value out of its range, so the ERP keeps the former limits
+until every thin client runs an image with these (its own setting, default the former).
+
+**Never-allowed hosts.** `erpnext_drive_integrations/thinclient_sessions/web_never.json`,
+`{"version": 1, "hosts": {"mail": [], "transfer": [], "storage": [], "social": []}}`, written by the ERP, copied into
+the image at the build (`/usr/share/thinclient/web-never.json`). An entry covers the host and everything below it and
+wins over every listed site: a listed `example.com` never opens a refused `mail.example.com`. A site whose own address
+is under an entry is not offered at all. A build without the file goes on with empty lists and prints a warning.
+
+**Messages to the Desk** (the existing blocked-message path, section 10 of the contract): the Web extension hands the
+consent mark `/.thinclient/blocked` over as before, now with one message in its fragment (never sent to the Desk's
+server): `type=blocked&host=...`, `type=upload-off&site=...`, `type=download-off&site=...`,
+`type=uploaded&site=...&name=...&size=...`. The consent extension checks it and posts `{source: "thinclient", type, ...}`
+to the Desk's page, each type only when the Desk announced it in its `hello` (`can`); the plain mark stays the
+`blocked` of before. One message per 1.2 s, the same one again within 10 s once.
+
+### Logic
+
+| Rule | Who, when, why |
+|:--|:--|
+| Upload and download are ticks per site; a new site has both off. | Owner, 26 December 2026 (CONTRACT section 16). |
+| Absent keys keep both on for every listed site; a present list, `[]` included, allows only its sites. | Owner, 26 December 2026: "sites already on the list keep upload and download on"; the coordinator's precision the same day: `[]` means none, never absent. |
+| Ticks are keys of the group, not of each site. | P222: an older image leaves an unknown key of a group out and takes the file; an unknown key inside a site refuses it. |
+| A never-allowed entry wins over every listed site and covers everything below it. | Owner, 26 December 2026 (CONTRACT section 16). |
+| The Desk is told the host only, never a path; for an upload only the file's name and size. | CONTRACT section 16. |
+| What the person reads is drawn by the Desk, not the thin client. | CONTRACT section 16 ("It tells the Desk, and the Desk shows the texts"). |
+| Printing stays off for every site, so there is no print to PDF. | P219 (`PrintingEnabled` false), unchanged. |
+
+### Code
+
+- `rootfs/usr/local/lib/thinclient/tcsettings.py`: `DEFAULTS['web']` (`upload_sites`, `download_sites`: `None`),
+  `LIMITS` (`web.sites` 100, `web.hosts_total` 400, `web.media_sites`, `web.upload_sites`, `web.download_sites` 100),
+  `web_errors`, `SETTINGS_MAX_BYTES` (2 MB), `WEB_NEVER_FILE`, `web_never`, `never_hosts`, `never_covers`,
+  `web_open_sites` (each site's `upload` and `download`), `web_hosts`, `web_file_blocks`; `web_policy`
+  (`URLBlocklist` with the never-allowed hosts, `DownloadRestrictions` 3 while no site may download,
+  `FileSystemReadBlockedForUrls`, `ClipboardBlockedForUrls`, `FileSystemWriteBlockedForUrls`), `web_settings` and
+  `sites.json` (`upload`, `download`, `never`).
+- `rootfs/usr/local/sbin/thinclient-settings` and `thinclient-enrol`: the 2 MB fetch.
+- `rootfs/usr/share/thinclient/web-extension/files.js` (new; every frame, the extension's own world, from the document's
+  start): the file chooser (click and the box's `input` and `change`), drag and drop, paste, Ctrl+S; `background.js`:
+  `filesFor`, `fileMessage`, `checkDownload` (`chrome.downloads.onDeterminingFilename` and `onCreated`), `never`,
+  `tellBlocked`, `deskMessage` (`DESK_GAP_MS` 1.2 s, `DESK_SAME_MS` 10 s, at most 20 waiting, names cut to 120
+  characters); `manifest.json` (`downloads`, `files.js`).
+- `rootfs/usr/share/thinclient/consent-extension/background.js` (`blockedMark`, `blockedInfo`, `handedBlocked`,
+  `tellDeskBlocked`) and `desk-link.js` (`webInfo`).
+- `rootfs/usr/local/sbin/thinclient-web-ctl`: `downloads_allowed`, and `scan` deletes a finished download while no site
+  may download.
+- `thinclient.py` (`WEB_NEVER_SOURCE`, `web_never_text`, `render`), `build_in_container.sh` (mounts the file as
+  `TC_WEB_NEVER`).
+- Tests: `tests/test_thinclient_web_files.py`; `tests/test_thinclient_web.py` (the blocked scenarios now carry the host).
+
+**Not covered by the unit tests** (to try on a PC): a real file chooser, a file dragged from another window, a picture
+pasted from the Desk, "save page" from the page's menu (whether Chromium makes it a download the extension sees), and a
+download from a site with the tick off. A file box inside a closed shadow root is not seen by `files.js` (its events are
+retargeted); the download check and the policy do not depend on it.
+
+**Setup checklist:** (1) an image with this on every thin client before the ERP raises its limits; (2) `web_never.json`
+in the repository at the build (else the warning); (3) the ticks on the ERP page; (4) on one thin client: a site with
+both ticks (an upload and a download as before, `uploaded` reaches the Desk), a site with both off (chooser, drop, paste,
+download, Ctrl+S refused, the Desk shows its texts), an unlisted link (`blocked` with its host), a never-allowed host
+under a listed domain (refused).
 
 ## 24. The locale: India by default; dates as dd-MMM-yy (owner, 22 December 2026)
 

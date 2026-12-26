@@ -266,10 +266,10 @@ function closeOpened(win, tabId, deskWin) {
   else chrome.tabs.remove(tabId, () => void chrome.runtime.lastError);
 }
 
-function tellDeskBlocked(deskWin) {
+function tellDeskBlocked(deskWin, info) {
   const deskTab = deskTabOf(deskWin);
   if (!deskTab) { linkLog('blocked-window-closed'); return; }
-  askDesk(deskTab.id, {type: 'desk-blocked'}, (answer) => {
+  askDesk(deskTab.id, info ? {type: 'desk-blocked', info} : {type: 'desk-blocked'}, (answer) => {
     linkLog(answer && answer.told === true ? 'blocked-window-closed-desk-told' : 'blocked-window-closed');
   });
 }
@@ -407,13 +407,38 @@ function ownSite(url) {
 // P198: the Web window's way to tell the Desk that a page was not allowed. The Web extension hands this path of the
 // Desk's own site over as it hands over any address of the Desk (the strip's title, thinclient-web-ctl, a second
 // kiosk browser process); here it is never loaded: its window closes and the Desk is told, as for a window of its own.
+// P374 (owner, 26 December 2026; CONTRACT section 16): the Web window's messages come the same way, in the mark's
+// fragment (never sent to the Desk's server): {type: 'blocked', host}, {type: 'upload-off', site},
+// {type: 'download-off', site} or {type: 'uploaded', site, name, size}. Anything else in it is dropped; the mark alone
+// is the plain "blocked" of before.
 const BLOCKED_PATH = '/.thinclient/blocked';
-function blockedMark(url) { return !!deskOrigin && url === deskOrigin + BLOCKED_PATH; }
+function blockedMark(url) {
+  if (!deskOrigin || typeof url !== 'string') return false;
+  return url === deskOrigin + BLOCKED_PATH || url.startsWith(deskOrigin + BLOCKED_PATH + '#');
+}
+const WEB_HOST = /^[a-z0-9.-]{1,253}$/;
+const WEB_SITE = /^[a-z][a-z0-9-]{0,31}$/;
+function blockedInfo(url) {
+  const at = url.indexOf('#');
+  if (at < 0) return null;
+  let q;
+  try { q = new URLSearchParams(url.slice(at + 1)); } catch (e) { return null; }
+  const type = q.get('type'), host = q.get('host') || '', site = q.get('site') || '';
+  if (type === 'blocked') return WEB_HOST.test(host) && host.includes('.') ? {type, host} : null;
+  if (type === 'upload-off' || type === 'download-off') return WEB_SITE.test(site) ? {type, site} : null;
+  if (type === 'uploaded') {
+    const name = q.get('name') || '', size = q.get('size') || '';
+    if (!WEB_SITE.test(site) || !name || name.length > 255 || /[\u0000-\u001f\u007f\\/]/.test(name) ||
+        !/^[0-9]{1,15}$/.test(size)) return null;
+    return {type, site, name, size: Number(size)};
+  }
+  return null;
+}
 
 const moving = new Set();
 const leftAlone = new Set();   // P198: tabs on another of our sites the Desk did not answer for: their window stays
 function toDesk(tab, url) {
-  if (blockedMark(url)) { handedBlocked(tab); return; }
+  if (blockedMark(url)) { handedBlocked(tab, blockedInfo(url)); return; }
   const target = deskTarget(url);
   const other = target ? null : ownSite(url);
   if ((!target && !other) || moving.has(tab.id) || (other && leftAlone.has(tab.id))) return;
@@ -464,7 +489,7 @@ function toDesk(tab, url) {
   });
 }
 
-function handedBlocked(tab) {
+function handedBlocked(tab, info) {
   if (moving.has(tab.id)) return;
   moving.add(tab.id);
   chrome.windows.getAll({populate: true}, (all) => {
@@ -473,7 +498,7 @@ function handedBlocked(tab) {
     const deskWin = kioskWindow(all);
     const win = all.find((w) => w.id === tab.windowId);
     if (win) closeOpened(win, tab.id, deskWin);
-    if (deskWin) tellDeskBlocked(deskWin);
+    if (deskWin) tellDeskBlocked(deskWin, info);
   });
 }
 chrome.tabs.onCreated.addListener((tab) => deskReady.then(() => toDesk(tab, tab.pendingUrl || tab.url)));

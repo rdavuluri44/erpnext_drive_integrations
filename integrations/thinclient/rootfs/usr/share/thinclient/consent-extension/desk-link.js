@@ -15,6 +15,9 @@
 // The background gets {ok, answered}: answered is true only when the Desk itself answered.
 //   {source: 'thinclient', type: 'blocked'}  (no address) only when the Desk's can has "blocked"; the Desk shows
 //       "That page is not allowed on this thin client." (owner, 25 December 2026).
+//   P374 (CONTRACT section 16), from the Web window: {type: 'blocked', host} (the host name only, never a path), when
+//       the Desk's can has "blocked"; {type: 'upload-off', site}, {type: 'download-off', site} and
+//       {type: 'uploaded', site, name, size}, each only when the Desk's can has its type. The Desk shows the texts.
 // A message counts only when it comes from this window (event.source) and from the Desk's origin (event.origin).
 // Written with AI assistance (Claude).
 (() => {
@@ -22,6 +25,17 @@
   let can = null;              // what the Desk announced in its hello; null before it
   const waiting = [];          // open-link answers awaited, oldest first
   const post = (msg) => window.postMessage(Object.assign({source: 'thinclient'}, msg), location.origin);
+  // P374: only the agreed fields of the Web window's messages (the background checked them already).
+  const FIELDS = {'blocked': ['host'], 'upload-off': ['site'], 'download-off': ['site'], 'uploaded': ['site', 'name', 'size']};
+  const webInfo = (info) => {
+    if (!info || typeof info !== 'object' || !Object.prototype.hasOwnProperty.call(FIELDS, info.type)) return null;
+    const out = {type: info.type};
+    for (const k of FIELDS[info.type]) {
+      if (info[k] === undefined || info[k] === null || info[k] === '') return null;
+      out[k] = info[k];
+    }
+    return out;
+  };
 
   window.addEventListener('message', (e) => {
     const d = e.data;
@@ -63,8 +77,9 @@
       return true;   // the answer comes later
     }
     if (msg.type === 'desk-blocked') {
-      const told = !!can && can.includes('blocked');
-      if (told) post({type: 'blocked'});
+      const info = webInfo(msg.info);
+      const told = !!can && can.includes(info ? info.type : 'blocked');
+      if (told) post(info || {type: 'blocked'});
       reply({told});
       return false;
     }

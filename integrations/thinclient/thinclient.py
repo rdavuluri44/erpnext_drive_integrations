@@ -19,6 +19,7 @@ import binascii
 import copy
 import ipaddress
 import json
+import os
 import re
 import shlex
 import sys
@@ -944,6 +945,40 @@ def builtin_logo(profile, profile_path):
     raise ProfileError('start_screen.logo_file: an .svg or .png file')
 
 
+# P374 (owner, 26 December 2026; CONTRACT section 16): the never-allowed hosts, which the ERP writes and the image
+# carries (tcsettings.WEB_NEVER_FILE). TC_WEB_NEVER names another copy (build_in_container.sh mounts it, as the module
+# alone is mounted there).
+WEB_NEVER_SOURCE = HERE.parents[1] / 'erpnext_drive_integrations' / 'thinclient_sessions' / 'web_never.json'
+
+
+def web_never_text(path=None):
+    """(the file for the image, a warning or None). A missing file gives empty lists and a warning (the build goes
+    on); a file that is not {"version": 1, "hosts": {"mail": [...], "transfer": [...], "storage": [...],
+    "social": [...]}} with host names stops the build."""
+    path = Path(path or os.environ.get('TC_WEB_NEVER') or WEB_NEVER_SOURCE)
+    groups = {g: [] for g in tcsettings.WEB_NEVER_GROUPS}
+    if not path.is_file():
+        return (json.dumps({'version': 1, 'hosts': groups}, indent=2) + '\n',
+                f'warning: {path.name} was not found; the image carries empty never-allowed lists')
+    try:
+        data = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError) as exc:
+        raise ProfileError(f'{path.name}: not JSON ({exc})') from None
+    if not isinstance(data, dict) or data.get('version') != 1 or not isinstance(data.get('hosts'), dict) or \
+            set(data['hosts']) - set(groups):
+        raise ProfileError(f'{path.name}: {{"version": 1, "hosts": {{"mail": [], "transfer": [], "storage": [], '
+                           f'"social": []}}}} expected')
+    for group, hosts in data['hosts'].items():
+        if not isinstance(hosts, list):
+            raise ProfileError(f'{path.name}: hosts.{group} must be a list')
+        for h in hosts:
+            if not isinstance(h, str) or tcsettings.never_hosts({'version': 1, 'hosts': {group: [h]}}) != \
+                    [h.lower().rstrip('.')]:
+                raise ProfileError(f'{path.name}: hosts.{group}: {h!r} is not a host name')
+        groups[group] = sorted({h.lower().rstrip('.') for h in hosts})
+    return json.dumps({'version': 1, 'hosts': groups}, indent=2) + '\n', None
+
+
 def render(s, out, version, logo=None):
     if not VERSION.match(version):
         raise ProfileError('version: letters, digits, dot, dash or underscore (up to 64)')
@@ -966,6 +1001,13 @@ def render(s, out, version, logo=None):
     shorts = out / 'rootfs' / 'usr/local/lib/thinclient/versions.txt'
     shorts.parent.mkdir(parents=True, exist_ok=True)
     shorts.write_bytes((HERE / 'versions.txt').read_bytes().replace(b'\r\n', b'\n'))
+    # P374: the never-allowed hosts (the Web window and thinclient-settings read them)
+    never, warning = web_never_text()
+    if warning:
+        print(warning, file=sys.stderr)
+    target = out / 'rootfs' / tcsettings.WEB_NEVER_IMAGE.lstrip('/')
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(never, encoding='utf-8', newline='\n')
     if logo:   # the deployment's own logo, shown until (or without) a signed one
         blob, name = logo
         pages = out / 'rootfs' / tcsettings.PAGES_DIR.lstrip('/')

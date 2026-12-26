@@ -175,6 +175,34 @@ discussion that led to a decision is not repeated here.
   volume and calculator"), `docs/guides/thin-clients.md` (18.12.6), `docs/guides/office-editor.md`; no manual step:
   the keys and the pages do it by themselves. AI-assisted by Claude Code.
 
+### Thin clients: uploads and downloads per site, never-allowed hosts, longer lists (P374, P219, 26 December 2026)
+
+- **Decided:** the owner, 26 December 2026 (CONTRACT section 16, "Outside websites and files"): files of ours never land
+  on the PC and an outside website gets one only where an administrator allowed it; "Upload files" and "Download files"
+  ticks per site, off for a new site; the sites already listed keep both on when the ticks are introduced; a
+  never-allowed list (private mail, file sharing, storage, social media) that wins over every listed site; 100 sites
+  and 400 hosts. The texts the person sees were agreed the same day and are drawn by the Desk.
+- **Now:** the thin client's signed settings carry `web.upload_sites` and `web.download_sites` (ids of `web.sites`). An
+  absent key keeps both on for every listed site (a file from an ERP that does not know them); a present list, `[]`
+  included, allows only its sites. In the Web window the extension's `files.js` stops the file chooser, dropped and
+  pasted files and Ctrl+S where the site may not; the background cancels downloads before they get their name; the
+  policy refuses the File System Access pickers and the async clipboard per site, and every download while no site may
+  download (with `thinclient-web-ctl` deleting what lands anyway); printing stays off everywhere. The Desk is told
+  `blocked` (host only), `upload-off`, `download-off` and `uploaded` (name and size) on the existing blocked-message
+  path, in the consent mark's fragment. The image carries `web_never.json` from the ERP's module (empty lists and a
+  warning when it is missing at the build). Limits: 100 sites, 400 hosts, 100 ids per list; the settings file up to
+  2 MB (256 KB before).
+- **Why this way:** keys of the group, not of each site, so an older image ignores them (P222) instead of refusing the
+  file; Chromium has no per-site form of the file dialog or of downloads, so the extension decides by the window's
+  site and the policy covers what it can per URL; the ERP keeps the former limits until every thin client has this
+  image, because an older image refuses a whole file on a value out of its range.
+- **Replaced:** every listed site could upload and download (P219's `AllowFileSelectionDialogs` and
+  `DownloadRestrictions` 1 for all); 20 sites and 100 hosts; a 256 KB settings file.
+- **Where:** guide `docs/guides/thin-clients.md` (section 23c); no manual step beyond the ticks on the ERP page (section
+  23a). Code `tcsettings.py`, `thinclient-settings`, `thinclient-enrol`, `thinclient-web-ctl`, the Web extension
+  (`files.js`, `background.js`, `manifest.json`), the consent extension (`background.js`, `desk-link.js`),
+  `thinclient.py`, `build_in_container.sh`. AI-assisted by Claude Code.
+
 ### Thin clients: the web sites list in the admin panel, signed within seconds, sent at once (P374, 24 December 2026)
 
 - **Decided:** the owner, 23 December 2026: "make the allow-list in admin configuration. so they can hand managed. and
