@@ -206,6 +206,3 @@ def among(user, names):
 
 # What signs somebody in: read from these tables, it makes the reader that person.
 SIGN_IN_TABLES = re.compile(r'tab\W*(sessions|oauth\s+(bearer|authorization))|__auth', re.IGNORECASE)
-# The archives of files among Frappe's backups, by the names Frappe gives them; everything else there is the database
-# or the site config.
-FILES_ARCHIVE = re.compile(r'/backups/[\w-]+-files(-enc)?\.(tar|tgz)')

@@ -1192,14 +1192,14 @@ Made against: v16.60.0 (`886ab6a`). See also FRAPPE-5, -7, -8, -18.
     Applications and Report are guarded too;
   - `has_permission` and `permission_query_conditions` on OAuth Bearer Token and OAuth Authorization Code: each person sees only their own; console queries and reports do not read those tables;
   - `before_rename` of Employee and Field Face Enrolment for the owner's;
-  - `before_request` lets only the archives of files through under `/backups`, by the names Frappe gives them (`<...>-files.tar` or `.tgz`, also `-files-enc`): no database backup, no site configuration;
+  - `before_request` refuses everything under `/backups`: no database backup, no site configuration, no archive of files;
     the same for the backup links of Frappe's Cloud Settings (`frappe.integrations.frappe_providers.cloud_settings.pilot_request`);
   - `extend_doctype_class` on Insights' `Insights Data Source v3` (`InsightsSource`): it looks at each query text on its way to the database (`_get_ibis_backend`, the connection's `query` of mysqlclient) and
     refuses the tables of sessions, tokens and passwords; a driver it cannot watch is refused for this site's own database;
   - no DocType may be called `Sessions`;
   - an hourly check compares the administrators in the database with the record, for what was written past the document events.
 - **How:** hooks only, `custom_hr/owner_hooks.py`, always loaded and last; `custom_hr/administrators.py`, `owner_recovery.py`. Nothing of Frappe's is patched.
-- **Relies on:** those document types and their event names; the order in which Frappe runs `auth_hooks`; the console's and the wizard's method names and arguments; backups served under `/backups/` with those names; Insights' method and driver named above; the site's
+- **Relies on:** those document types and their event names; the order in which Frappe runs `auth_hooks`; the console's and the wizard's method names and arguments; backups served under `/backups`; Insights' method and driver named above; the site's
   `encryption_key`; zxcvbn as Frappe ships it (common passwords); that Frappe's own permission check still runs.
 - **Upgrade:** **re-check** on every Frappe release: search its source for new writers of `Has Role` and for new ways to run code or sign in from the browser. **Silent** when a new way
   appears: only the hourly check sees the result. **Loud** when a method is renamed: the tests fail. On the test site: an administrator tries to add one on the user page, with a role profile, a data

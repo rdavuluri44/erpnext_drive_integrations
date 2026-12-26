@@ -1116,8 +1116,8 @@ Pure Python on `cryptography` (already a Frappe dependency); no Frappe imports. 
   `operations/bootstrap.py configure`, which turns `cloud_sso_enforced` on and makes the profile's administrator; (4) that
   person signs in with their key phone and names the owner. After step 3 the wizard is refused in the browser: with
   single sign-on enforced no sign-in without the sign-in service is accepted, and a site with an administrator is in use.
-- **Backups never leave by the web:** under `/backups` Frappe serves only the archives of files. The database (it holds
-  usable sessions and tokens), the site config and any other name answer `server_only`, for everybody, also from a mailed
+- **Backups never leave by the web:** every name under `/backups` answers `server_only`: the database (it holds usable
+  sessions and tokens), the site config and, since 26 December 2026, the archives of files (all private files at once), for everybody, also from a mailed
   link; so do the host's backup links of Frappe's Cloud Settings. `bench backup`, Frappe's nightly backup and our own job
   (`integrations/backup/backup.py`, a dump from the database container) are untouched. Insights' own database connections
   refuse a query on the tables of sessions, tokens and passwords (`InsightsSource`), and no record type is called

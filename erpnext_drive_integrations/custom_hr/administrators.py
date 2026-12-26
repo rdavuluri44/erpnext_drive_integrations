@@ -353,10 +353,10 @@ def refuse_login(login_manager):
 
 def refuse_backup_download():
     """before_request: a database backup holds every session and token, and the copy of the site config beside it the key
-    every sealed and encrypted text is made with. Neither leaves the server by the web, for anybody. Of what Frappe
-    serves under /backups only the archives of files go on; any other name is refused."""
+    every sealed and encrypted text is made with. The archive of private files holds everybody's documents at once.
+    Nothing Frappe serves under /backups leaves the server by the web, for anybody."""
     path = str(getattr(getattr(frappe.local, 'request', None), 'path', '') or '')
-    if (path.lower().startswith('/backups') or '/backups/' in path.lower()) and not rules.FILES_ARCHIVE.fullmatch(path):
+    if path.lower().startswith('/backups') or '/backups/' in path.lower():
         refuse('server_only')
 
 

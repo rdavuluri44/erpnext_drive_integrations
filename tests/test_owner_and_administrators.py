@@ -721,7 +721,7 @@ class WaysRound(OwnerSite):
             fake.local.request = types.SimpleNamespace(path=path)
             self.assertEqual(self.code(administrators.refuse_backup_download), 'server_only')
 
-    def test_no_database_backup_leaves_by_the_web(self):
+    def test_no_backup_leaves_by_the_web(self):
         """The names Frappe v16.63.1 gives (`BackupGenerator.set_backup_file_name`), and ways to write round them."""
         stamp = '/backups/20261225_020000-site1_example'
         files = '20261225_020000-site1_example-files.tar'
@@ -729,15 +729,17 @@ class WaysRound(OwnerSite):
                      stamp + '-database-mariadb.sql.gz', stamp + '-DATABASE.sql.gz', '/backups', '/backups/', '/backupsx',
                      '/backups/other.db', f'/backups/x-database.sql.gz/../{files}', f'/backups/x-database.sql.gz?{files}',
                      f'/backups/x-database.sql.gz#{files}', f'/backups/{files}/../x-database.sql.gz', f'/backups/{files}\n',
-                     f'/backups/x-database.sql.gz\x00{files}', '/x/backups/a-database.sql.gz'):
+                     f'/backups/x-database.sql.gz\x00{files}', '/x/backups/a-database.sql.gz',
+                     # The archives of files: everybody's documents at once (owner, 26 December 2026).
+                     stamp + '-files.tar', stamp + '-files.tgz', stamp + '-private-files.tar',
+                     stamp + '-private-files-enc.tgz'):
             for user in (A, OWNER, 'Administrator'):
                 with self.subTest(path=path, user=user):
                     self.act(user, 'qr', app=False)
                     fake.local.request = types.SimpleNamespace(path=path)
                     self.assertEqual(self.code(administrators.refuse_backup_download), 'server_only')
-        # The archives of files are not the database; an ordinary page is no backup.
-        for path in (stamp + '-files.tar', stamp + '-files.tgz', stamp + '-private-files.tar', stamp + '-private-files-enc.tgz',
-                     '/desk/backups', '/files/backups.txt', '/api/method/ping'):
+        # An ordinary page is no backup.
+        for path in ('/desk/backups', '/files/backups.txt', '/api/method/ping'):
             fake.local.request = types.SimpleNamespace(path=path)
             administrators.refuse_backup_download()
 

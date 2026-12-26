@@ -114,12 +114,10 @@ larger number of administrators, of the start and of now, so removing people doe
   passwords. No record type may be called `Sessions`, because it would list that table.
 - Account names count the same in capital and small letters, as in the database.
 
-- No database backup and no copy of the site configuration leaves the business system through a request, for anybody, also not by a mailed link (`server_only`). The server's own backup job and
+- No database backup, no copy of the site configuration and no archive of the files (all private files at once; owner, 26 December 2026) leaves the business system through a request, for anybody, also not by a mailed link (`server_only`). The server's own backup job and
   Frappe's nightly backup go on as before.
 
 **Known:** a copy of such a table that Insights imported into its own store earlier stays there until somebody deletes it.
-
-**Still possible, the owner decides (P398):** the archive of private files that Frappe's backup makes can be downloaded by an administrator.
 
 **What cannot be closed:** full access to the server. Whoever has it can name another owner. Keep that access with as few people as possible.
 
