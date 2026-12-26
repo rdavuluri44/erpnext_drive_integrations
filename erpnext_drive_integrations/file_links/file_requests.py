@@ -142,8 +142,8 @@ def _noticed(mail, people, is_checked, is_spam, domains):
     known = any(frappe.db.exists(asks.WRITTEN, {'pair': _pair(person, mail.sender)}) for person in people)
     problem = asks.automatic_problem(
         is_checked, is_spam, mail.automatic, asks.domain(mail.sender) in domains, known,
-        all(link in seen for link in links), today, values['file_request_auto_per_day'],
-        answer=any(i.startswith(asks.REPLY_MARK) for i in mail.references))
+        all(_digest('link', link) in seen for link in mail.new_links), today, values['file_request_auto_per_day'],
+        answer=any(i.startswith(asks.REPLY_MARK) for i in mail.references), in_new_text=bool(mail.new_links))
     doc = kept_files.write(frappe.get_doc({
         'doctype': DOCTYPE, 'state': asks.NOTICED, 'request_key': key, 'mail_key': _digest('mail', mail.id),
         'mail_id': mail.id, 'mail_references': '\n'.join(mail.references), 'subject': mail.subject,
@@ -187,10 +187,10 @@ def _colleague():
     return user
 
 
-def _of_mail(message_id, host=None):
+def _of_mail(message_id, link=None):
     """The noticed mail with this Message-ID. Only somebody who has the mail knows it; nothing about the sender or the
     other recipients is ever answered. Several senders with one Message-ID: a checked one first, then the oldest."""
-    if host and not asks.file_host(f'https://{host}/', asks.file_hosts()):
+    if link and not asks.file_host(link, asks.file_hosts()):
         return None         # another link in the same mail
     ident = asks.mail_id(message_id)
     rows = ident and frappe.get_all(DOCTYPE, filters={'mail_key': _digest('mail', ident)}, fields=STATE_FIELDS)
@@ -210,12 +210,12 @@ def state(message_id=None):
 
 
 @frappe.whitelist(methods=['POST'])
-def ask(message_id=None, confirmed=None, host=None):
+def ask(message_id=None, confirmed=None, link=None):
     """After a click on a file link: `{state}`: `asked`, `asked_before`, `confirm` (an unknown sender: ask the person,
-    then call again with `confirmed`), `not_a_file_link`. `host`: the clicked link's, so another link in the same mail
-    is told apart; the link itself is not sent to us. One request for each mail, whoever clicks."""
+    then call again with `confirmed`), `not_a_file_link`. `link`: the clicked one, so an ordinary link in the same
+    mail is told apart; only its form is looked at, it is neither opened nor kept. One request for each mail, whoever clicks."""
     user = _colleague()
-    row = _of_mail(message_id, host)
+    row = _of_mail(message_id, link)
     if not row:
         return {'state': 'not_a_file_link'}
     doc = _lock(row['name'])

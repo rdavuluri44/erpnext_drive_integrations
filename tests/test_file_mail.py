@@ -92,7 +92,8 @@ class FileMail(unittest.TestCase):
         text = self.script(retention.FILE_MAIL_SCRIPT)["contents"]
         key = (self.dir / "slip.key").read_text().strip()
         self.assertIn(f'if envelope :is "to" "{MAILBOX}" {{ reject ', text)
-        self.assertIn('body :content "text" :contains ["drive.google.com", "we.tl"]', text)
+        listed = json.loads('[' + text.split('body :content "text" :contains [')[1].split(']')[0] + ']')
+        self.assertEqual(listed, sorted({"drive.google.com", "we.tl", *json.loads(file_mail.SHARED.read_text(encoding='utf-8'))["hosts"]}))
         self.assertIn('"<file-request."', text)
         self.assertNotIn("mail.example", text)
         self.assertLess(text.index("authenticated_as"), text.index("redirect"), "a mail of ours is never copied")

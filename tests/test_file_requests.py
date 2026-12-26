@@ -19,6 +19,7 @@ import socketserver
 import sys
 import tempfile
 import threading
+import time
 import types
 import unittest
 import zipfile
@@ -43,7 +44,6 @@ KEY = 'k' * 43
 LINK = 'https://we.tl/t-AbCdEf1234'
 TYPES = (asks.DOCTYPE, asks.EVENT, asks.KEPT, asks.WRITTEN)
 MAILS, COMMITS = [], []
-_save, _insert = base.Doc.save, base.Doc.insert
 
 
 def _checked(original):
@@ -109,7 +109,9 @@ class Scanner(socketserver.ThreadingTCPServer):
 
 
 def setUpModule():
-    global scanner, site
+    # As they are now, not at the import: other test files put checks of their own there too.
+    global scanner, site, _save, _insert
+    _save, _insert = base.Doc.save, base.Doc.insert
     base.Doc.save, base.Doc.insert = _checked(_save), _checked(_insert)
     base.Doc.delete, base._doc_delete = _delete, base.Doc.delete
     for name in ('frappe.email', 'frappe.email.doctype', 'frappe.email.doctype.email_queue'):
@@ -262,9 +264,84 @@ class Links(unittest.TestCase):
 
     def test_links_in_text_and_html(self):
         found = asks.links_in(f'See ({LINK}). Or <https://mega.nz/file/a#b>')
-        self.assertEqual(found, [LINK, 'https://mega.nz/file/a#b'])
+        self.assertEqual(found[1], [LINK, 'https://mega.nz/file/a#b'])
         page = f'<a href="{LINK}?a=1&amp;b=2">here</a> https://mega.nz/x <img src="https://we.tl/pixel">'
-        self.assertEqual(asks.links_in(page, True), [LINK + '?a=1&b=2', 'https://mega.nz/x'])
+        self.assertEqual(asks.links_in(page, True), ([LINK + '?a=1&b=2', 'https://mega.nz/x'],) * 2)
+
+    def test_a_share_link_of_a_service_a_company_may_work_with_itself(self):
+        for href in ('https://acme.sharepoint.com/:x:/s/Site/Eabc?e=1', 'https://acme-my.sharepoint.com/%3Ab%3A/g/personal/a/E1',
+                     'https://acme-my.sharepoint.com/:f:/r/x', 'https://acme-my.sharepoint.com/personal/a_b/Documents/x.pdf',
+                     'https://acme.sharepoint.com/sites/x/_layouts/15/guestaccess.aspx?share=1',
+                     'https://workdrive.zohoexternal.com/external/3iW-Ocg', 'https://workdrive.zoho.in/file/abc',
+                     'https://acme.egnyte.com/dl/6a7IL', 'https://acme.sharefile.com/d-s12'):
+            self.assertTrue(asks.file_host(href, frozenset()), href)
+        for href in ('https://acme.sharepoint.com/', 'https://acme.sharepoint.com/sites/Team/SitePages/Home.aspx',
+                     'https://acme.sharepoint.com/sites/personal/x', 'https://sharepoint.com.evil.example/:x:/s/a',
+                     'https://workdrive.zoho.com/home', 'https://www.egnyte.com/pricing', 'https://www.sharefile.com/',
+                     'https://evil.example/:x:/s/a'):
+            self.assertIsNone(asks.file_host(href, frozenset()), href)
+
+    def test_every_host_of_our_own_list_can_go_into_the_mail_server_s_script(self):
+        for host in asks.SHARED_HOSTS:
+            self.assertRegex(host, r'^[a-z0-9-]+(\.[a-z0-9-]+)+$')
+            self.assertTrue(asks.SHARED_HOSTS[host])
+
+    def new(self, content, is_html=False):
+        found, new = asks.links_in(content, is_html)
+        self.assertIn(LINK, found, 'a person can still ask')
+        return LINK in new
+
+    def test_a_link_in_a_quote_a_signature_or_an_older_mail_is_not_new(self):
+        for text in (f'Hello,\nhere: {LINK}\nRegards\nVendor', f'Thanks for the call. Files:\n\n{LINK}\n',
+                     f'> old question\n{LINK}', f'De: is no header here {LINK}',
+                     f'{LINK}\nRegards\n> {LINK}'):
+            self.assertTrue(self.new(text), text)
+        for text in (f'ok\n> {LINK}', f'ok\n-- \nVendor\n{LINK}', f'ok\nBest regards,\nVendor\nBrochure: {LINK}',
+                     f'ok\nOn Fri, 1 Jan 2027 at 10:00, Ravi <ravi@example.com> wrote:\n{LINK}',
+                     f'ok\nOn Fri, 1 Jan 2027 at 10:00, Ravi\n<ravi@example.com> wrote:\n\n{LINK}',
+                     f'ok\n-----Original Message-----\n{LINK}', f'ok\n---------- Forwarded message ---------\n{LINK}',
+                     f'ok\n________________________________\n{LINK}', f'ok\nFrom: Ravi <ravi@example.com>\nSent: x\n{LINK}',
+                     f'ok\nSent from my phone\n{LINK}', f'ok\nThanks & Regards\n{LINK}'):
+            self.assertFalse(self.new(text), text)
+
+    def test_the_same_in_a_page(self):
+        link = f'<a href="{LINK}">Plan</a>'
+        for page in (f'<p>Here: {link}</p><p>Regards</p>', f'<blockquote>old</blockquote><p>{link}</p>',
+                     f'<div>Hi<br>{link}<br></div><div class="gmail_quote">old</div>',
+                     f'<style>.gmail_quote{{}}</style><p>Hi <img src="x"> {link}'):
+            self.assertTrue(self.new(page, True), page)
+        for page in (f'<p>ok</p><blockquote type="cite"><p>{link}</p></blockquote>',
+                     f'ok<div class="gmail_quote"><div>x</div><div>{link}</div></div>',
+                     f'ok<div data-x="1" class="a gmail_signature">{link}</div>', f'ok<div id="Signature"><p>{link}</p></div>',
+                     f'ok<div id="appendonsend"></div><hr><div>{link}</div>',
+                     f'ok<div id="divRplyFwdMsg"><b>From:</b> Ravi</div><div>{link}</div>',
+                     f'ok<div style="border-top:solid #E1E1E1"><b>From:</b> Ravi &lt;r@example.com&gt;<br></div>{link}',
+                     f'ok<p>Best regards,<br>Vendor</p>{link}', f'ok <a href="{LINK}"><img src="logo.png"></a>'):
+            self.assertFalse(self.new(page, True), page)
+
+    def test_a_page_of_very_many_tags_is_read_at_once(self):
+        started = time.monotonic()
+        for page in ('<div>x' * 40000, '<b>x</b>' * 40000, '<i>' * 40000 + '</u>' * 40000, 'on ' * 80000):
+            asks.links_in(page, True)
+        self.assertLess(time.monotonic() - started, 20)
+
+    def test_a_quote_that_only_one_form_of_the_mail_marks_is_a_quote(self):
+        mail = EmailMessage()
+        mail['From'], mail['Message-ID'] = SENDER, '<a@b.example>'
+        mail.set_content(f'ok {LINK} https://mega.nz/x')
+        mail.add_alternative(f'ok https://mega.nz/x <blockquote>{LINK}</blockquote>', subtype='html')
+        got = asks.read_mail(mail.as_bytes(), self.HOSTS)
+        self.assertEqual((got.links, got.new_links), ([LINK, 'https://mega.nz/x'], ['https://mega.nz/x']))
+
+    def test_the_links_of_a_mail_attached_to_a_mail_are_old(self):
+        inner, mail = EmailMessage(), EmailMessage()
+        inner['From'], inner['Message-ID'] = 'x@y.example', '<i@b.example>'
+        inner.set_content(LINK)
+        mail['From'], mail['Message-ID'] = SENDER, '<a@b.example>'
+        mail.set_content('see the mail')
+        mail.add_attachment(inner)
+        got = asks.read_mail(mail.as_bytes(), self.HOSTS)
+        self.assertEqual((got.links, got.new_links), ([LINK], []))
 
     def test_a_mail_is_read_with_its_files_but_not_its_pictures(self):
         mail = EmailMessage()
@@ -472,7 +549,17 @@ class Arrives(Case):
         again, _ = arrive(ident='auto1@x.example', text='Ticket 7 opened. https://we.tl/other', References=f'<{ours}>')
         self.assertEqual(again['reason'], 'answer_to_us')
         quoted, _ = arrive(ident='auto2@x.example', text=f'> {LINK}')
-        self.assertEqual(quoted['reason'], 'link_seen')
+        self.assertEqual(quoted['reason'], 'old_text')
+        self.assertEqual(arrive(ident='auto3@x.example', text=LINK)[0]['reason'], 'link_seen')
+        self.assertEqual(len(MAILS), 1)
+
+    def test_a_link_only_in_the_signature_is_asked_for_by_a_click(self):
+        know()
+        row, _ = arrive(text=f'See you at ten.\nBest regards,\nVendor\nOur brochure: {LINK}')
+        self.assertEqual((row['reason'], len(MAILS)), ('old_text', 0))
+        fake.session.user = OURS[0]
+        self.assertEqual(file_requests.ask(row['mail_id'], link='https://supplier.example/')['state'], 'not_a_file_link')
+        self.assertEqual(file_requests.ask(row['mail_id'], link=LINK)['state'], 'asked')
         self.assertEqual(len(MAILS), 1)
 
     def test_a_second_delivery_adds_its_recipients(self):

@@ -8,7 +8,7 @@ export type AskState = 'not_a_file_link' | 'asked' | 'asked_before' | 'confirm';
 
 export interface FileRequestDesk {
   state(messageId: string): Promise<FileState | null>;
-  ask(messageId: string, host: string, confirmed: boolean): Promise<AskState | null>;
+  ask(messageId: string, link: string, confirmed: boolean): Promise<AskState | null>;
 }
 
 /** The part of a window this file uses, so it can be tried without a browser. */
@@ -41,8 +41,8 @@ function call(win: DeskWindow, desk: string, message: Record<string, unknown>, w
 export function deskFor(win: DeskWindow, desk: string, wait = 8000): FileRequestDesk {
   return {
     state: (messageId) => call(win, desk, { call: 'state', message_id: messageId }, wait) as Promise<FileState | null>,
-    ask: (messageId, host, confirmed) =>
-      call(win, desk, { call: 'ask', message_id: messageId, host, confirmed }, wait) as Promise<AskState | null>,
+    ask: (messageId, link, confirmed) =>
+      call(win, desk, { call: 'ask', message_id: messageId, link, confirmed }, wait) as Promise<AskState | null>,
   };
 }
 
@@ -52,13 +52,11 @@ export function deskFor(win: DeskWindow, desk: string, wait = 8000): FileRequest
  */
 export async function clicked(desk: FileRequestDesk, messageId: string, href: string,
   question: () => Promise<boolean>): Promise<'open' | 'asked' | 'cancel'> {
-  let host = '';
-  try { host = new URL(href).hostname; } catch { return 'open'; }
-  if (!host) return 'open';
-  let answer = await desk.ask(messageId, host, false);
+  if (!/^https?:\/\//i.test(href)) return 'open';
+  let answer = await desk.ask(messageId, href, false);
   if (answer === 'confirm') {
     if (!await question()) return 'cancel';
-    answer = await desk.ask(messageId, host, true);
+    answer = await desk.ask(messageId, href, true);
     if (answer !== 'asked' && answer !== 'asked_before') return 'cancel';
   }
   return answer === 'asked' || answer === 'asked_before' ? 'asked' : 'open';

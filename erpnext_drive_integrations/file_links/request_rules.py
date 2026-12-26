@@ -9,21 +9,22 @@ files, `request_mail.py` writes the mails.
 * **Who is asked without a click** (`automatic_problem`): a sender one of our recipients has written to before, whose
   address passed the server's checks, of a mail that is neither spam nor automatic, with a file link not seen before
   from them, up to a number a day. Everybody else is asked when a person clicks.
-* **Links:** hosts under `transfer` and `storage` in `thinclient_sessions/web_never.json`. A link is never opened or
-  fetched by us; only a keyed hash of it is kept.
+* **Links:** hosts under `transfer` and `storage` in `thinclient_sessions/web_never.json`, and the share links of the
+  hosts in `link_hosts.json` (services a company may also work with itself). A link is never opened or fetched by us;
+  only a keyed hash of it is kept. A link only in a quote or a signature asks nobody by itself (`links_in`).
 """
 import hashlib
 import hmac
 import html
 import json
 import re
-from collections import namedtuple
+from collections import Counter, namedtuple
 from email import message_from_bytes
 from email.header import decode_header, make_header
 from email.utils import getaddresses
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from erpnext_drive_integrations.file_links import rules
 
@@ -41,6 +42,7 @@ RECIPIENTS_MAX = 200
 KEEP_DAYS = 2557                # seven years, the mail archive's own keeping time (integrations/mail/retention.py)
 UPLOAD_MINUTES = 120            # a right code opens the upload for so long
 LINKS_MAX = 200
+TEXT_MAX = 2 * 1024 * 1024      # of one text of a mail; the mail server searches less with our list of hosts
 REPLY_MARK = 'file-request.'    # our requests' Message-ID starts with it; the mail server's script looks for it
 
 REFUSALS = {
@@ -74,6 +76,7 @@ REASONS = {
     'unknown_sender': 'none of our recipients has written to this address',
     'day_limit': 'the sender got the most automatic requests of a day already',
     'automatic_off': 'the number of automatic requests is set to 0',
+    'old_text': 'the link stands only in a quote, an older mail or a signature',
     'link_seen': 'the same link came from this sender before (a quoted mail)',
     'automatic_mail': 'a list, a machine or an automatic answer sent it',
     'own_address': 'it says it comes from one of our own addresses',
@@ -97,8 +100,21 @@ def file_hosts(path=None):
         return frozenset()
 
 
-def file_host(href, hosts):
-    """The host of a link to a file-sharing service (an entry covers everything below it), or None."""
+SHARED = Path(__file__).resolve().parent / 'link_hosts.json'
+
+
+def shared_hosts(path=None):
+    """`{host: forms}` of the services a company may also work with itself: only their share links count."""
+    groups = json.loads(Path(path or SHARED).read_text(encoding='utf-8'))['hosts']
+    return {host: tuple(re.compile(form, re.I) for form in forms) for host, forms in groups.items()}
+
+
+SHARED_HOSTS = shared_hosts()
+
+
+def file_host(href, hosts, shared=None):
+    """The host of a link to a file-sharing service, or None. An entry covers everything below it. At a host of
+    `link_hosts.json` only a link in the form of a share link counts, not an ordinary page there."""
     try:
         parts = urlsplit(str(href or '').strip())
         host = (parts.hostname or '').rstrip('.').lower()
@@ -107,34 +123,120 @@ def file_host(href, hosts):
     if parts.scheme.lower() not in ('http', 'https') or '\\' in str(href):
         return None
     labels = host.split('.')
-    return host if any('.'.join(labels[i:]) in hosts for i in range(len(labels) - 1)) else None
-
-
-class _Links(HTMLParser):
-    def __init__(self):
-        super().__init__(convert_charrefs=True)
-        self.found, self.text = [], []
-
-    def handle_starttag(self, tag, attrs):
-        self.found += [value for name, value in attrs if name == 'href' and value]
-
-    def handle_data(self, data):
-        self.text.append(data)
+    above = ['.'.join(labels[i:]) for i in range(len(labels) - 1)]
+    if any(name in hosts for name in above):
+        return host
+    shared, path = SHARED_HOSTS if shared is None else shared, unquote(parts.path)
+    return host if any(form.match(path) for name in above for form in shared.get(name, ())) else None
 
 
 _URL = re.compile(r'https?://[^\s<>"\'\u200b]{4,2000}', re.I)
+_BREAKS = frozenset('address article blockquote br dd div dl dt fieldset footer form h1 h2 h3 h4 h5 h6 header hr li ol p '
+                    'pre section table td th tr ul'.split())
+_VOID = frozenset('area base br col embed hr img input link meta source track wbr'.split())
+# How mail programs mark what they quote and the signature. `_AFTER`: everything below it is the older mail.
+_OLD = re.compile(r'gmail_quote|gmail_extra|gmail_signature|gmail_attr|yahoo_quoted|zmail_extra|protonmail_quote|'
+                  r'protonmail_signature|moz-signature|moz-cite|moz-forward|mobile-signature|^signature$|x_signature$|'
+                  r'^_?mailautosig$|email-signature|reference-message-container', re.I)
+_AFTER = re.compile(r'divrplyfwdmsg|appendonsend|^stopspelling$|_mailoriginal|moz-cite-prefix', re.I)
+_MARKS = (
+    re.compile(r'--$'),                                                                 # a signature (RFC 3676)
+    re.compile(r'[-_*=]{3,}\s*(original|forwarded|urspr|weitergeleitet|message d.origine|mensaje)', re.I),
+    re.compile(r'[_-]{20,}$'),
+    re.compile(r'begin forwarded message', re.I),
+    re.compile(r'(on|am|le|el|op|il|em)\b.{5,300}\b(wrote|schrieb|.crit|escribi.|schreef|ha scritto|escreveu)\b.{0,80}:$', re.I),
+    re.compile(r'\*?(from|von|de|van|da)\s?:\*?\s*\S.*@', re.I),
+    re.compile(r'\*?(from|von)\s?:\*?\s*\S', re.I),
+    re.compile(r'sent from (my|outlook|yahoo|mail)\b|get outlook for\b|von meinem\b.*gesendet', re.I),
+    # The closing words on a line of their own: what follows may be a signature.
+    re.compile(r'(with )?(many |warm |warmest |best |kind |kindest )*(thanks|thank you|regards|wishes|cheers|sincerely|'
+               r'yours( \w+)?)( and( \w+)? regards| again| in advance)?( &.{0,20})?[,.! ]*$', re.I))
+
+
+class _Lines(HTMLParser):
+    """A page as lines of (text, links, old): `old` is what stands in a quote or a signature the mail program marked,
+    and a link with nothing to read on it (a picture, as in signatures)."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        # A line is [its pieces of text, links, old]; `open` holds (tag, old, hidden) with what the tags above say, so
+        # that a page of very many tags costs no more than its length.
+        self.lines, self.open, self.count = [[[], [], False]], [], Counter()
+        self.below, self.link = False, None
+
+    def _line(self):
+        if self.lines[-1][0] or self.lines[-1][1]:
+            self.lines.append([[], [], False])
+
+    def _old(self):
+        return self.below or bool(self.open and self.open[-1][1])
+
+    def handle_starttag(self, tag, attrs):
+        given = dict(attrs)
+        names = ' '.join(str(given.get(n) or '') for n in ('class', 'id', 'name')).split()
+        self.below = self.below or any(_AFTER.search(n) for n in names)
+        if tag in _BREAKS:
+            self._line()
+        if tag not in _VOID:
+            _, old, hidden = self.open[-1] if self.open else ('', False, False)
+            self.open.append((tag, old or tag == 'blockquote' or any(_OLD.search(n) for n in names),
+                              hidden or tag in ('style', 'script', 'title')))
+            self.count[tag] += 1
+        if given.get('href'):
+            self._line()
+            self.lines[-1][1].append(given['href'])
+            self.lines[-1][2] = self._old()
+            self.link = self.lines[-1] if tag == 'a' else None
+
+    def handle_endtag(self, tag):
+        while self.count[tag]:
+            closed = self.open.pop()[0]
+            self.count[closed] -= 1
+            if closed == tag:
+                break
+        if tag == 'a' and self.link:
+            self.link[2] = self.link[2] or not self.link[0]
+            self.link = None
+            self._line()
+        elif tag in _BREAKS:
+            self._line()
+
+    def handle_data(self, data):
+        if self.open and self.open[-1][2]:
+            return
+        if data.strip():
+            self.lines[-1][0].append(data)
+        elif self.lines[-1][0]:
+            self.lines[-1][0].append(' ')
+        self.lines[-1][2] = self.lines[-1][2] or self._old()
+
+
+def _page_lines(content):
+    page = _Lines()
+    try:
+        page.feed(content)
+        page.close()
+    except (AssertionError, ValueError):    # a page the parser gives up on: what it found counts
+        pass
+    return [(' '.join(''.join(text).split()), links, old) for text, links, old in page.lines]
 
 
 def links_in(content, is_html=False):
-    if is_html:
-        page = _Links()
-        try:
-            page.feed(content)
-            page.close()
-        except (AssertionError, ValueError):    # a page the parser gives up on: what it found counts
-            pass
-        return page.found + links_in(' '.join(page.text))
-    return [url.rstrip(').,;:!?]}*_') for url in _URL.findall(content)]
+    """`(links, new)`: all links of a text or page, and those the writer put into the new text of this mail: not in a
+    quote, a signature or an older mail below. Told by the marks mail programs leave. In doubt a link is not new: then
+    nobody is asked by itself, and a person can still ask."""
+    lines = _page_lines(content) if is_html else [(line.strip(), [], line.lstrip().startswith('>'))
+                                                  for line in content.replace('\r', '').split('\n')]
+    links, new, below, before = [], [], False, ''
+    for text, hrefs, old in lines:
+        # The line "On ... wrote:" is often broken in two.
+        below = below or any(mark.match(text) for mark in _MARKS) or bool(_MARKS[4].match(f'{before[-400:]} {text[:400]}'))
+        found = hrefs + [url.rstrip(').,;:!?]}*_') for url in _URL.findall(text)]
+        links += found
+        if not (below or old):
+            new += found
+        before = text or before
+    return links, new
 
 
 # ---------- the arriving mail ----------
@@ -181,17 +283,18 @@ def _text(part):
 
 
 Attached = namedtuple('Attached', 'name content')
-Mail = namedtuple('Mail', 'id sender subject references to cc links automatic attached')
+Mail = namedtuple('Mail', 'id sender subject references to cc links new_links automatic attached')
 _NOT_FILES = ('application/pkcs7-signature', 'application/x-pkcs7-signature', 'application/pgp-signature',
               'application/ms-tnef', 'text/calendar')
 
 
 def read_mail(raw, hosts):
     """What counts of an arrived mail. `sender` is None unless it names exactly one address; `links` are its links to
-    file-sharing services; `attached` are its attached files (not pictures in the text, not signatures)."""
+    file-sharing services, `new_links` those of them in its new text; `attached` are its attached files (not pictures in the text, not signatures)."""
     message = message_from_bytes(raw)
     senders = _addresses(message, 'From')
-    links, attached = [], []
+    links, new, old, attached = [], [], set(), []
+    inside = {id(p) for mail in message.walk() if mail.get_content_type() == 'message/rfc822' for p in mail.walk()}
     for part in message.walk():
         if part.is_multipart():
             continue
@@ -201,12 +304,16 @@ def read_mail(raw, hosts):
             if part.get_content_type() not in _NOT_FILES and not part.get('Content-ID'):
                 attached.append(Attached(_decoded(name) or 'file', part))
         elif part.get_content_type() in ('text/plain', 'text/html'):
-            links += links_in(_text(part), part.get_content_type() == 'text/html')
+            found, fresh = links_in(_text(part)[:TEXT_MAX], part.get_content_type() == 'text/html')
+            fresh = [] if id(part) in inside else fresh     # a mail attached to this one is an older mail
+            links, new, old = links + found, new + fresh, old | (set(found) - set(fresh))
     links = [link for link in dict.fromkeys(links) if file_host(link, hosts)][:LINKS_MAX]
+    # The text and the page of one mail say the same; one of them may miss the marks of a quote.
+    new = [link for link in links if link in new and link not in old]
     return Mail(mail_id(message.get('Message-ID')), senders[0] if len(message.get_all('From') or ()) == 1
                 and len(senders) == 1 else None, _header(message, 'Subject')[:300],
                 (mail_ids(message.get('References')) + mail_ids(message.get('In-Reply-To')))[-40:],
-                _addresses(message, 'To'), _addresses(message, 'Cc'), links, is_automatic(message, senders), attached)
+                _addresses(message, 'To'), _addresses(message, 'Cc'), links, new, is_automatic(message, senders), attached)
 
 
 def _decoded(name):
@@ -296,7 +403,8 @@ def spam(slip):
     return not (slip and slip.spam in ('0', 'false'))
 
 
-def automatic_problem(checked_sender, is_spam, automatic, ours, known, link_seen, today, per_day, answer=False):
+def automatic_problem(checked_sender, is_spam, automatic, ours, known, link_seen, today, per_day, answer=False,
+                      in_new_text=True):
     """Why no request goes out by itself, or None. `today`: the automatic requests this sender got today."""
     if ours:
         return 'own_address'
@@ -304,6 +412,8 @@ def automatic_problem(checked_sender, is_spam, automatic, ours, known, link_seen
         return 'automatic_mail'
     if answer:
         return 'answer_to_us'
+    if not in_new_text:
+        return 'old_text'
     if link_seen:
         return 'link_seen'
     if not checked_sender:

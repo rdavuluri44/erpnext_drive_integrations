@@ -103,7 +103,8 @@ CROSSED = {
     ('erp-addon-shell', 'outside-chat'): (FILL, 'settings_fill.py'),
     ('erp-addon-shell', 'phone-app-server'): (f'{SHELL}; {FILL}', 'hooks.py settings_fill.py'),
     ('erp-addon-shell', 'portal-sso'): (f'{SHELL}; {FILL}', 'hooks.py settings_fill.py'),
-    ('file-links', 'onboarding'): ("a test copy mails a code with the sender of the onboarding forms", 'file_links/service.py'),
+    ('file-links', 'onboarding'): ("a test copy mails a code with the sender of the onboarding forms",
+                                   'file_links/service.py file_links/request_mail.py'),
     ('mail', 'portal-sso'): (
         "the settings records of the Desk stand in the folder of the mail settings, their rules in the portal",
         'cloud_integrations/doctype/pc_browser_block/pc_browser_block.py '

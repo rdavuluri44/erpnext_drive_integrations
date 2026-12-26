@@ -44,7 +44,7 @@ const never = async () => assert.fail('no question here');
 {
   const d = desk('asked');
   assert.equal(await clicked(d, 'm', 'https://we.tl/t-secret', never), 'asked');
-  assert.deepEqual(d.asked, [['m', 'we.tl', false]], 'the host only, not the link');
+  assert.deepEqual(d.asked, [['m', 'https://we.tl/t-secret', false]]);
 }
 assert.equal(await clicked(desk('asked_before'), 'm', 'https://we.tl/x', never), 'asked');
 assert.equal(await clicked(desk('not_a_file_link'), 'm', 'https://example.org/', never), 'open');

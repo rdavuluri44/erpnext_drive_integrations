@@ -3488,6 +3488,25 @@ site (P292, 17 December 2026); moved to 1.3.2 and re-checked on the test site (P
 
 Made against: commit `c843a4a` (1.22.1, re-applied 2 December 2026, P163), `integrations/mail/upstream.json`.
 
+### MAIL-10 Mails with file links copied to the ERP's mailbox (P397; made against Stalwart 1.3.2, from its source)
+
+- **What and why:** a mail from outside with a link to a file-sharing service leads to a request to its sender. The
+  ERP must learn of the mail and of what the server itself found out about it.
+  `integrations/mail/file_mail.py` adds the system Sieve script `p397-file-mail`; the journal of MAIL-7 includes it as
+  its last line (`include :global :optional`). It makes a `redirect :copy` to one mailbox and a slip with `notify`
+  (mailto).
+- **Relies on:** the DATA stage setting `env.authenticated_as`, `env.dmarc.result`, `env.dkim.domains`,
+  `env.spam.is_spam` and the whole envelope (`${envelope.to}` with every recipient) for the script; redirected and
+  notified mails not passing the DATA stage again; `notify` sending nothing for a mail marked `Auto-Submitted` (the
+  copy is then dropped by the ERP); `body :content "text" :contains` with a list of hosts; the permission names of
+  the mailbox and `allowedIps` of its app password; the JMAP session, `Email/query`, `Email/get`, blob download and
+  `Email/set` destroy.
+- **Upgrade:** **re-check** on the test site with `file_mail.py status` and one mail each: known sender, blind copy,
+  forged address, spam, a mail we send. **Silent**: a renamed variable is empty, and an empty result counts as "not
+  checked", so senders are then asked by click only.
+- **Not proved yet:** nothing of this has run on a server (26 December 2026).
+- **Tests:** `tests/test_file_mail.py`, `tests/test_file_requests.py` (fake server).
+
 ### MAIL-8 Webhook to the ERP for mail alerts, and the ERP's account-listing login (P149; made against Stalwart 1.1.1)
 
 - **What:** `alerts_setup` in `integrations/mail/stalwart_bootstrap.py`, when the profile has `alerts`:
@@ -3649,6 +3668,19 @@ Made against: commit `c843a4a` (1.22.1, re-applied 2 December 2026, P163), `inte
   destroying them, or Stalwart Community gains a per-folder destroy right (then Drafts
   alone can allow it).
 - **Tests:** `tests/test_mail_retention.py`.
+
+### WEBMAIL-5 Beside a mail with a file link: whether its sender was asked (P397; made against 1.22.1)
+
+- **What and why:** `overlay/components/cloud-file-request.tsx` shows the agreed line beside such a mail, and a click on
+  the link asks instead of opening it.
+- **How:** `source-patches.json` puts the component after the phishing banner in `components/email/email-viewer.tsx` and
+  `components/email/thread-conversation-view.tsx` (two exact replacements each, else the build fails: **loud**). The
+  click uses upstream's own plugin hook `uiHooks.onBeforeExternalLink`; answering `false` keeps the link closed.
+- **Relies on:** `emailId` and `href` in that hook's context, and `messageId` on the mail.
+- **Upgrade:** **re-apply** when the build stops; **re-check** the hook: with a changed context the link opens as any
+  other (**silent**).
+- **Retire when:** never by itself; it is our own workflow.
+- **Tests:** `tests/test_webmail_file_request.py`; the TypeScript was checked against the pinned source.
 
 ## Paperless-ngx (documents)
 

@@ -85,6 +85,34 @@
       "restart": ["the mail server, when the set-up changed something"]
     },
     {
+      "name": "File requests (P397)",
+      "paths": [
+        "integrations/mail/file_mail.py",
+        "integrations/mail/retention.py",
+        "erpnext_drive_integrations/file_links/request*.py",
+        "erpnext_drive_integrations/file_links/file_requests.py",
+        "erpnext_drive_integrations/file_links/intake.py",
+        "erpnext_drive_integrations/file_links/link_hosts.json",
+        "erpnext_drive_integrations/thinclient_sessions/web_never.json"
+      ],
+      "stacks": [
+        "erp",
+        "mail"
+      ],
+      "steps": [
+        "set up as in docs/guides/file-requests.md: file_requests in the private mail profile, integrations/mail/file_mail.py apply and status on the mail host, history once, then cloud_file_requests and cloud_features.file_requests on the ERP",
+        "after a change of the list of file-sharing hosts: file_mail.py apply again"
+      ],
+      "restart": [
+        "the mail server, when file_mail.py apply changed a script"
+      ],
+      "live": [
+        "company_mail_domains in File Link Settings lists all our mail domains; empty means nobody is noticed",
+        "keep_days equals the mail archive's retention_days"
+      ],
+      "not_covered": "The test site takes no mail from outside: the sender check, blind copies and the spam mark need a temporary listener there, and one real mail from an outside address right after promotion. The production proxy route of the upload page (GET /file-request and POST open_link, confirm, part, finish) is checked right after promotion too."
+    },
+    {
       "name": "DMS",
       "paths": ["integrations/dms/**", "deployment/stacks/dms.compose.json"],
       "stacks": ["dms"],

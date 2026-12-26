@@ -39,6 +39,7 @@ import retention  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 HOSTS = ROOT / "erpnext_drive_integrations/thinclient_sessions/web_never.json"
+SHARED = ROOT / "erpnext_drive_integrations/file_links/link_hosts.json"
 SCRIPT = retention.FILE_MAIL_SCRIPT
 REPLY_MARK = "file-request."     # request_rules.REPLY_MARK
 SLIP_SUBJECT = "file-mail slip"  # request_rules.SLIP_SUBJECT
@@ -53,11 +54,14 @@ KEY = re.compile(r"[A-Za-z0-9_-]{43}")
 
 
 def file_hosts(path=HOSTS):
+    """The hosts the script looks for. At those of `link_hosts.json` only share links count; the script cannot tell
+    them, so the ERP gets a copy of any mail that names such a host and drops the others unread by anybody."""
     groups = json.loads(Path(path).read_text(encoding="utf-8"))["hosts"]
     hosts = sorted({h.lower() for group in ("transfer", "storage") for h in groups[group]})
     if not hosts or not all(re.fullmatch(r"[a-z0-9-]+(\.[a-z0-9-]+)+", h) for h in hosts):
         raise ValueError("web_never.json holds no usable list of hosts")
-    return hosts
+    shared = json.loads(SHARED.read_text(encoding="utf-8"))["hosts"]
+    return sorted({*hosts, *shared})
 
 
 def script(mailbox, key, hosts):
