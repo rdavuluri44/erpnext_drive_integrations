@@ -10,7 +10,7 @@
 #
 # The first start joins with a single-use key, tagged tag:signin-gate-desktop, put in ./signin-gate-desktop/key/authkey
 # (root-only); it is emptied after the join, as for the thin clients' gate. ERP Desktop sends the sign-in host there
-# through its node's proxy (docs/guides/sign-in.md).
+# through its node's proxy (README.md).
 services:
   node:
     image: tailscale/tailscale@sha256:ed6480b33c6eb67c9cbd203ed42b9fb57e361986725b6856def71b7a3d9e276c   # v1.104.4

@@ -231,7 +231,7 @@ only, so Ctrl+S saves in the Desk and Ctrl+W closes nothing. Copy, paste, print,
 | Updates: builds, approvals, the PCs' last checks | [`desktop_updates/`](../../erpnext_drive_integrations/desktop_updates/README.md) |
 | Who may view a screen | `erpnext_drive_integrations/private_network/support_viewers.py`; the node asks it |
 | The approval's key in the chip | `node/`, through Windows' own key store; `private_network/client_renewal.py`; `desktopclient-keys.json` beside the approval service |
-| The browser block | `erpnext_drive_integrations/portal/browser_block.py` |
+| The browser block, and the gate ERP Desktop signs in through | `erpnext_drive_integrations/portal/browser_block.py`; `integrations/authentik/browser-block/`; `integrations/headscale/signin-gate-desktop.compose.yml` |
 | The Desk's part: notifications, unsaved work, last copy, update notice, LocalSend | `erpnext_drive_integrations/www/place_holder.html` (`P198-WC`), `public/session.js`; it knows the WC only by `window.desktopClient` |
 | Which lines may be kept for reading without a connection | `erpnext_drive_integrations/team_tasks/offline_copy.py`, asked with `home?offline=1` |
 | Waiting and approval, shared with the thin clients | `erpnext_drive_integrations/private_network/waiting.py`, `thinclient_approval.py`; `integrations/headscale/desktopclient_approval.py` |

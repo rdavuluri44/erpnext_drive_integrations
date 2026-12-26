@@ -407,13 +407,12 @@ def compare():
     """Every hour: a mark that was taken away, changed or left over at the sign-in service is put right by the next `sync`.
     A pass given there from the command line stays until it ends."""
     from erpnext_drive_integrations.custom_hr import signin_service
-    from erpnext_drive_integrations.phone_app import signup_authentik
     told = _told()
     if not told and not switched_on():
         return
     try:
         rows = signin_service.client().pages('core/users/?' + urlencode({'page_size': 200}))
-    except (signin_service.Unavailable, signup_authentik.SigninServiceError):
+    except Exception:  # noqa: BLE001 - a list that cannot be read in full changes nothing; `sync` logs what fails
         return
     marks = {signin_service.username(row.get('username')): (row.get('attributes') or {}).get('unformat_browser_block') for row in rows}
     ours = {signin_service.username(user): user for user in {*told, *listed()}}

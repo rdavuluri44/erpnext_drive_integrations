@@ -74,6 +74,13 @@ authentik's `amr` says `mfa` for a passkey and for a code alike. `login-claim/lo
 own login event, and nothing when it is not certain (register AUTHENTIK-22). See
 [`login-claim/README.md`](login-claim/README.md).
 
+### The browser block (P198)
+
+People on the ERP's list "PC Browser Block" sign in only on a thin client, in ERP Desktop or with the phone app.
+`browser-block/browser_block_signin.py` (run in `ak shell`: `plan`, `apply` with a receipt, `check`, `rollback`; way back `off`,
+`on_again`, `let_in`, `unmark`) checks it for every application (register AUTHENTIK-23). Off until the ERP marks somebody. See
+[`browser-block/README.md`](browser-block/README.md).
+
 ### The "thin client only" group (P193)
 
 Members sign in only on our thin clients. `thinclient-only/thinclient_only_access.py` (run in `ak shell`: `plan`,

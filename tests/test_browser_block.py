@@ -568,6 +568,9 @@ class TheSignInService(Case):
         self.rows = [{'username': 'hr@x', 'attributes': {'unformat_browser_block': {'until': 0}}}]
         block.compare(), block.sync()
         self.assertEqual(self.told(), [('unblock', 'hr@x', False)], 'a mark nobody here made')
+        with mock.patch.object(signin_service, 'client', side_effect=signin_service.Unavailable('down')):
+            block.compare(), block.sync()
+        self.assertEqual(self.told(), [], 'a list that cannot be read changes nothing')
 
     def row(self, new=False, changed=True, **values):
         model = types.ModuleType('frappe.model.document')

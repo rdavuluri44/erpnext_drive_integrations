@@ -50,6 +50,7 @@ this part is assisted by AI agents (see the repository README).
   | A forged forwarding header | The proxy drops it; tested. |
   | Another container on the server using the gate's address | The gate lets in only the private network's range. |
   | A phone, server or build machine on the private network | The policy lets only thin clients reach the gate; tested. |
+  | ERP Desktop on a PC (P198) | It has a gate of its own (`tag:signin-gate-desktop`, `signin-gate-desktop.compose.yml`) with another address, which this check does not name: a member is refused there. Never put both clients behind one gate. |
   | An administrator's own device on the private network | Administrators reach every node. Accepted: an administrator could also add the person to the group. |
   | A new sign-in flow added later | `check()` reports every flow that signs people in without the refusal. |
   | A hand edit of the policy | `plan`/`apply` refuse to overwrite it; `check()` reports it. |
