@@ -270,8 +270,11 @@ class Engine:
         if entry['state'] == rules.LEAVING:     # cut off after the original had gone; both copies were read back before
             adapter.leave_entry(entry['item'], entry['sha256'], entry['size'])      # its own mark may be missing
             return self.ledger.move(entry, rules.AWAY, away_at=self.clock(), here_until=None, problem='')
+        why = []
         for version in self._versions(entry):
-            if not self._good(version)[0]:
+            good, reasons = self._good(version)
+            if not good:
+                why += reasons
                 continue
             try:
                 adapter.leave_entry(entry['item'], version['sha256'], version['size'])
@@ -282,8 +285,16 @@ class Engine:
                 self.report.gone.append((entry['name'], 'gone_here'))
                 return True
             return False
-        self._undelivered(entry, 'original_missing', asked)
+        code, lost = self._reason(why, 'original_missing')
+        self._undelivered(entry, code, asked and lost)
         return False
+
+    def _reason(self, why, code):
+        """(the code, whether nothing more can be hoped for). Nothing is given up while a store merely does not answer or a
+        key is missing: `code` is for when every store answered and no copy is right."""
+        if all(isinstance(error, WRONG) for error in why):
+            return code, True
+        return 'key_missing' if any(isinstance(error, sealing.NoKey) for error in why) else 'store_missing', False
 
     def _make_copies(self, entry, adapter):
         """Both stores hold a copy that opens and is the file. A copy that is there and right is not sent again."""
@@ -366,11 +377,8 @@ class Engine:
                 return
             good, why = self._good(entry)
             if good is None:
-                # Nothing is given up while a store merely does not answer or a key is missing. Both answered and neither
-                # copy is right: the person is told that it could not be brought back.
-                lost = all(isinstance(error, WRONG) for error in why)
-                self._undelivered(entry, 'both_copies_wrong' if lost else 'key_missing' if any(
-                    isinstance(error, sealing.NoKey) for error in why) else 'store_missing', lost and not broken)
+                code, lost = self._reason(why, 'both_copies_wrong')     # lost: the person is told at once
+                self._undelivered(entry, code, lost and not broken)
                 return
             self._room(entry['size'])
             if not self.ledger.move(entry, rules.RETURNING):
