@@ -663,7 +663,7 @@ image says `support`, and in the Windows client when its `can` has `support`. No
 <name> to allow it."; then the picture inside the Desk, view only, with "End". Another application may be opened meanwhile: the fixed
 place keeps "You are seeing <name>'s window…", and a click on it in the list goes back.
 
-**Outside websites.** A link to a listed site opens in Web, after the ERP was asked: a part of a listed site may be one that is never allowed. For another site the Desk asks "This site is not on our list. Why do you
+**Outside websites.** A link to a listed site opens in Web, after the ERP was asked: a part of a listed site may be one that is never allowed. When the ERP does not answer, the list the Desk has stands. For another site the Desk asks "This site is not on our list. Why do you
 need it?", or says "This site is not allowed." The answer comes in the fixed place. An older thin client does not name
 the address: then the Desk only says "This site is not allowed." The same site never fills the place: its message is replaced, and the
 question opens by itself once in ten minutes, after that it waits in the fixed place with "Ask" (a page may be refused without a click).
@@ -673,7 +673,7 @@ Downloads, on both clients: "Saved to Drive → Downloads: <file>". A file alrea
 2026: on the Windows client a received file went to the PC's own Downloads folder.)
 
 **The archive.** In "Add a file from Drive" a file in the archive says "In the archive" with "Ask for it", then "Coming from the archive".
-"Open" beside "… is back from the archive" fetches the file from the address the ERP gives (`open`, a path on our own host only); without one there is no "Open".
+"Open" beside "… is back from the archive" fetches the file from the address the ERP gives (`open`, only `/received-file?id=…` on our own host); without one there is no "Open".
 
 **File requests in mail.** The Desk shows nothing itself. It hands Mail's question about a file link to the ERP and the answer back
 ([file requests](file-requests.md)); without an answer the mail looks as before.

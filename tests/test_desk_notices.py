@@ -315,6 +315,38 @@ accept:[...document.querySelectorAll('#ph-notice-acts button')].every(b=>{const 
             self.run_on(page, 3000)
         self.assertLessEqual(opened(), 2)
 
+    def test_a_link_to_a_listed_site_opens_at_every_click(self):
+        self.answers('web_sites_api.sites', {'sites': [SITE]})
+        self.answers('web_sites_api.ask', {'ok': True, 'state': 'allowed'})
+        page = self.client()
+        for count in (1, 2, 3):          # each time from an application, a moment after the one before
+            page.evaluate("document.querySelector('[data-app-id=erpnext]').click();OUTSIDE({type:'blocked',host:'tax.example.net'})")
+            self.run_on(page, 1000)
+            self.assertEqual(page.evaluate("WEB.filter(x=>x[0]==='open').length"), count)
+        self.assertFalse(page.locator('#ph-say').is_visible())
+
+    def test_a_click_right_after_another_question_is_not_lost(self):
+        self.answers('web_sites_api.sites', {'sites': [SITE]})
+        self.answers('web_sites_api.ask', {'ok': True, 'state': 'never'})
+        page = self.client()
+        page.evaluate("for(const host of['a.example.net','b.example.net'])OUTSIDE({type:'blocked',host})")
+        self.run_on(page, 1000)
+        page.evaluate("OUTSIDE({type:'blocked',host:'c.example.net'})")
+        self.run_on(page, 1000)
+        self.assertEqual([b['host'] for b in self.called('ask')], ['a.example.net', 'b.example.net', 'c.example.net'])
+
+    def test_a_listed_site_opens_without_the_erps_answer(self):
+        self.answers('web_sites_api.sites', {'sites': [SITE]})
+        self.answers('web_sites_api.ask', [{'ok': True, 'state': 'never'}, None])
+        page = self.client()
+        click = "h=>{document.querySelector('[data-app-id=erpnext]').click();OUTSIDE({type:'blocked',host:h});}"
+        for host, opened in (('bad.tax.example.net', 0), ('bad.tax.example.net', 0), ('tax.example.net', 1), ('other.example.net', 1)):
+            page.evaluate(click, host)
+            self.run_on(page, 3000)
+            self.assertEqual(page.evaluate("WEB.filter(x=>x[0]==='open').length"), opened, host)
+            if host.startswith('bad'):
+                self.assertEqual(self.notice(page), 'This site is not allowed.')
+
     def test_a_host_of_a_listed_site_that_is_never_allowed(self):
         self.answers('web_sites_api.sites', {'sites': [SITE]})
         self.answers('web_sites_api.ask', {'ok': True, 'state': 'never'})
@@ -606,6 +638,12 @@ accept:[...document.querySelectorAll('#ph-notice-acts button')].every(b=>{const 
         erp.evaluate("document.head.insertAdjacentHTML('beforeend','<style id=s>.modal{display:block!important}</style>')")
         self.assertEqual(self.covers(page, want=self.WHOLE), self.WHOLE)
 
+    def test_our_own_bar_on_a_narrow_window_names_nothing(self):
+        page = self.person(own=ERP)
+        erp = self.erp_shown(page)
+        erp.evaluate("document.body.insertAdjacentHTML('beforeend','<nav class=uf-bottom-bar style=position:fixed;bottom:0>Menu</nav>')")
+        self.assertEqual(self.covers(page, want=[]), [])
+
     def test_a_page_made_bigger_by_two_fingers_is_covered(self):
         page = self.person(own=ERP)
         self.erp_shown(page)
@@ -647,6 +685,24 @@ new MutationObserver(l=>ORDER.push(document.documentElement.classList.contains('
             self.run_on(page, 1000)
             self.assertEqual(page.evaluate('COVERS.length'), before, 'and only then covers no more')
             page.close()
+
+    def test_the_answer_to_our_own_close_does_not_end_the_next_attempt(self):
+        page = self.person()
+        self.viewed(page)
+        self.mine = dict(self.mine, state='ended', reason='lost')     # only the ERP says so: this page closes the view
+        self.run_on(page, 5000)
+        self.mine = dict(self.mine, state='taken', reason='', attempt=2)
+        self.run_on(page, 5000)
+        self.assertEqual(page.evaluate('OPENED_VIEWS'), ['HR-1', 'close', 'HR-1'])
+        page.evaluate("VIEW({type:'ended',reason:'ended_person'})")   # the answer to the close, late
+        self.run_on(page, 1000)
+        self.assertEqual(page.evaluate('OPENED_VIEWS'), ['HR-1', 'close', 'HR-1'])
+        self.mine = dict(self.mine, state='allowed')
+        page.evaluate("COVERS.length=0;VIEW({type:'state',state:'allowed',helper:'Ravi'})")
+        self.assertEqual(self.covers(page, want=self.WHOLE), self.WHOLE, 'the next attempt is covered as the first')
+        page.evaluate("VIEW({type:'ended',reason:'time_limit'})")     # a real end is one
+        self.run_on(page, 1000)
+        self.assertEqual((self.notice(page), page.evaluate('OPENED_VIEWS').count('close')), (ENDED, 2))
 
     def test_the_web_window_is_not_shown_when_the_person_went_on_meanwhile(self):
         self.answers('web_sites_api.sites', {'sites': [SITE]})
@@ -899,7 +955,7 @@ if(ANSWERS&&d.type==='cover')postMessage({source:'thinclient',type:'cover-ok',se
         self.answers('web_sites_api.sites', {'sites': [SITE]})
         self.answers('file_archive.api.state', {'ok': True, 'files': {'f1': {'state': 'archived', 'until': None}, 'f2': {'state': 'coming', 'until': None}, 'f3': {'state': 'here', 'until': None}}})
         self.answers('file_archive.api.ask', {'ok': True, 'state': 'asked'})
-        self.answers('file_archive.api.news', [{'ok': True, 'news': [{'id': 'm1', 'kind': 'drive', 'file': 'x!1', 'name': 'Old.pdf', 'event': 'arrived', 'until': '2027-03-14 00:00:00', 'open': '/received-file?id=x'}]}, {'ok': True, 'news': []}])
+        self.answers('file_archive.api.news', [{'ok': True, 'news': [{'id': 'm1', 'kind': 'drive', 'file': 'x!1', 'name': 'Old.pdf', 'event': 'arrived', 'until': '2027-03-14 00:00:00', 'open': '/received-file?id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}]}, {'ok': True, 'news': []}])
         self.answers('file_archive.api.seen', {'ok': True})
         page = self.client()
         self.assertEqual((self.notice(page), self.buttons(page)), ('Old.pdf is back from the archive. You can open it until 14 March.', ['Open']))
@@ -920,7 +976,7 @@ items:['f1','f2','f3',''].map((id,i)=>({id,name:'Plan'+i+'.pdf',folder:false,siz
         self.assertEqual(self.called('ask')[-1], {'kind': 'drive', 'id': 'f1'})
 
     def test_a_file_back_from_the_archive_opens(self):
-        came = {'id': 'm1', 'kind': 'links', 'file': 'KMF-1', 'name': 'Old.pdf', 'event': 'arrived', 'until': '2027-03-14', 'open': '/received-file?id=abc'}
+        came = {'id': 'm1', 'kind': 'links', 'file': 'KMF-1', 'name': 'Old.pdf', 'event': 'arrived', 'until': '2027-03-14', 'open': '/received-file?id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}
         self.answers('file_archive.api.news', [{'ok': True, 'news': [came]}, {'ok': True, 'news': []}])
         self.answers('file_archive.api.seen', {'ok': True})
         page = self.client()
@@ -931,11 +987,11 @@ items:['f1','f2','f3',''].map((id,i)=>({id,name:'Plan'+i+'.pdf',folder:false,siz
                 break
             page.wait_for_timeout(100)
         # the stand-in answers with a page, not with a file: it is shown, not lost
-        self.assertIn('https://erp.example.com/received-file?id=abc', [f.url for f in page.frames])
+        self.assertIn('https://erp.example.com/received-file?id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', [f.url for f in page.frames])
         self.assertEqual(self.called('seen'), [{'id': 'm1'}])
 
     def test_only_a_path_on_our_own_host_opens(self):
-        for path in ('', None, 'https://evil.example.net/x', '//evil.example.net/x', '/\\\\evil.example.net', 'javascript:1'):
+        for path in ('', None, 'https://evil.example.net/x', '//evil.example.net/x', '/\\\\evil.example.net', 'javascript:1', '/desk/user', '/api/method/x?id=' + 'a' * 43, '/received-file?id=abc', '/received-file?id=' + 'a' * 43 + '&x=1'):
             self.answers('file_archive.api.news', {'ok': True, 'news': [{'id': 'm1', 'kind': 'links', 'file': 'K', 'name': 'Old.pdf', 'event': 'arrived', 'until': '2027-03-14', 'open': path}]})
             page = self.base(client=False)
             self.run_on(page, 6000)
