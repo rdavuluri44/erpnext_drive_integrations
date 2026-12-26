@@ -597,17 +597,21 @@ view at once, no usable answer ends it 50 seconds after the last yes. 60 minutes
 **The relay** (`integrations/support-relay/`, Go, one small container): a node of the private network with the tag `tag:support-relay`. The policy opens TCP 5900 of `tag:thinclient` and
 `tag:desktopclient` to this tag only. The helper's Desk connects by WebSocket on the site's own address, `/support-relay/<id>`, Origin checked, with the ticket in the first message, never in the
 address. The relay asks the ERP (`support_help/relay_api.py`, `redeem` and `still`, a secret from its environment) which device it is, dials that node by name, checks
-its tag, and writes one line, `support-v1 <view> <secret>\n`, before the picture's protocol (RFB, no password). It passes only the viewer's messages that ask for a picture; keys, clicks and clipboard are
-dropped here, and at the device again. It keeps no picture and logs no content.
+its tag, and writes one line, `support-v1 <view> <secret>\n`, before the picture's protocol (RFB, no password). After the protocol's opening it passes `SetPixelFormat`, `SetEncodings` and `FramebufferUpdateRequest` from the viewer and
+drops `KeyEvent`, `PointerEvent`, `ClientCutText`; an unknown message ends the view, because its length is not known. The device filters the same way again, and rewrites
+`SetEncodings` to uncompressed pictures, so that it can paint the boxes. The port is 5900 on both clients: from this version on the thin client's `tailnet.vnc_port` is fixed at it. It keeps no picture and logs no content.
 The device accepts a connection only from a node with this tag, only while an allowed view is open, the secret once, compared by its SHA-256 in constant time.
 
-**Covering.** A view **starts covered**. The Desk sends `cover` with a rising `seq`: either `all: true`, or `boxes: [[x, y, w, h], ...]` in device pixels of our window (at most 32), and the
-device answers `ok` with that `seq` once no picture without these boxes can leave any more. An empty `boxes` shows everything. Before a page is drawn the Desk
+**Covering.** A view **starts covered**. The Desk sends `cover` with a rising `seq`: either `all: true`, or `boxes: [[x, y, w, h], ...]` in pixels of the picture (at most 32), and the
+device answers `ok` with that `seq` once no picture without these boxes can leave any more. An empty `boxes` shows everything. The picture is the whole screen on a thin client
+(the Desk window's position plus CSS pixels times `devicePixelRatio`; today the Desk fills the screen, so the position is 0,0) and our own window's page area on the Windows client (CSS pixels times
+`devicePixelRatio`). Round outwards. Before a page is drawn the Desk
 asks `may_show`; until the yes it is covered. A page that may not be shown: its area, its tab's name and any message naming it are boxes. Scrolling, resizing, zooming or a lost message: `all` first, then the new boxes.
 No `ok` within 2 seconds: the view ends (`cover_failed`) and the page is drawn; the person's own work never waits for a view. Another window of any program, the locked screen and a window put away
 count as `all`. The box is flat grey; its text is drawn by the helper's Desk, not into the picture: the relay passes `{"covered": "all" | "part" | "none"}` as a text message.
 
-**Channels.** Thin client: `consent.sock`, beside today's messages: to the gate `support-open {view}`, `cover {seq, all, boxes}`, `support-close`; from it `cover-ok {seq}`, `support-state {state, helper}`,
+**Channels.** Thin client: the page cannot open `consent.sock`. The road is page, our consent extension's content script, native host, gate, and the same way back. The page posts
+`{source: "desk", type, ...}` to its own window; the extension takes these only from the Desk's own address and the top frame, and answers `{source: "thinclient", type, ...}`. Beside today's messages, to the gate `support-open {view}`, `cover {seq, all, boxes}`, `support-close`; from it `cover-ok {seq}`, `support-state {state, helper}`,
 `support-ended {reason}`. Windows client: `desktopClient.can` has `support`; `desktopClient.support` has `open(id)`, `cover({seq, all, boxes})` (a promise of the `ok`), `close()`, `on("support", fn)`
 with `{type: "state", state, helper}` and `{type: "ended", reason}`. App and node carry the same as `support_open`, `support_cover`, `support_cover_ok`, `support_close`, `support_ended`; `support_ask`,
 `support_answer`, `support_bar` stay, with the ERP's helper name.
