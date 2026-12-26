@@ -99,6 +99,13 @@ class Lists(unittest.TestCase):
                              ({'package': []}, bad), ({'package': dict(BUILD['package'], size=True)}, bad),
                              ({'package': dict(BUILD['package'], name='../wc.zip')}, bad)):
             self.assertEqual(refused(rules.read_release, json.dumps(dict(BUILD, **change)), products.WINDOWS), code, change)
+        for change in ({'v': True}, {'v': 1.0}, {'engine': '1' * 41}, {'engine': 5}, {'version': ['1.2']}, {'product': None}, {'package': 'x'},
+                       {'package': dict(BUILD['package'], size=1.5)}, {'package': dict(BUILD['package'], sha256='AB' * 32)}):
+            self.assertEqual(refused(rules.read_release, json.dumps(dict(BUILD, **change)), products.WINDOWS), bad, change)
+        # from a person's computer: anything may come, of any size and depth
+        self.assertEqual(rules.read_release(good + ' ' * (rules.RELEASE_MAX - len(good)), products.WINDOWS), BUILD)
+        for text in (None, 5, BUILD, good.encode(), good + ' ' * rules.RELEASE_MAX, '[' * 4000, '{"a":' * 700, '9' * 4090, '\x00', 'MZ\x90'):
+            self.assertEqual(refused(rules.read_release, text, products.WINDOWS), bad, str(text)[:9])
         for text in ('', '[]', 'null', good + 'x', '{"v":1,' + good[1:]):
             self.assertEqual(refused(rules.read_release, text, products.WINDOWS), bad, text[:9])
 
@@ -118,6 +125,8 @@ class Lists(unittest.TestCase):
                 ('the paused version, without a word', last('1.0', None, True), '1.0', False, False, no),
                 ('the pause again', last('1.0', None, True), '1.0', True, False, None),
                 ('an older version in a pause', last('1.1', None, True), '1.0', False, False, no),
+                ('a false alarm that frees older ones', last('1.2', '1.1', True), '1.2', False, True, no, 'none'),
+                ('a false alarm that is a pause', last('1.2', '1.1', True), '1.2', True, True, no),
                 ('a false alarm without a pause', last('1.0'), '1.0', False, True, no),
                 ('a false alarm with another version', last('1.0', None, True), '1.1', False, True, no),
                 ('a paused version', last('1.2', '1.1'), '1.0', False, False, no),
@@ -146,6 +155,8 @@ class Products(unittest.TestCase):
             self.assertEqual(product.key, key)
             self.assertTrue(product.package and product.size_max and product.place, key)
             self.assertLessEqual(product.fields, {'too_old_after', 'paused', 'paused_below'})
+        self.assertEqual([product.label for product in products.ALL.values()], ['Updates of the Windows client', 'Updates of the thin client'],
+                         'the headings on the phone (owner, 26 December 2026)')
         self.assertEqual((products.THIN_CLIENT.name, products.THIN_CLIENT.takes_name('thinclient')), ('thinclient', True))
         for name in ('thinclient', 'ThinClient', None, 5):
             self.assertFalse(products.WINDOWS.takes_name(name), name)

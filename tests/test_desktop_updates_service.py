@@ -43,8 +43,11 @@ class Site(changes.Computer):
             microsecond=0, tzinfo=datetime.timezone.utc))
         cint = mock.patch.object(gates.utils, 'cint', lambda v: int(v or 0), create=True)
         ini = mock.patch.dict(gates.SETTINGS, {'windows_update_alert_days': 7, 'update_approval_remind_days': 15,
-                                               'windows_client_name': 'Example Desktop'})
-        for patch in (utc, cint, ini):
+                                               'windows_client_name': 'Example Desktop', 'chat_calls_outside': 'no'})
+        self.defaults = {}
+        kept = mock.patch.object(fake.db, 'get_default', side_effect=self.defaults.get, create=True)
+        keeps = mock.patch.object(fake.db, 'set_default', side_effect=self.defaults.__setitem__, create=True)
+        for patch in (utc, cint, ini, kept, keeps):
             patch.start()
             self.addCleanup(patch.stop)
         self.keep()
@@ -302,6 +305,98 @@ class AnUpdate(Site):
         shown, _answer = self.release('1.2.0', self.config)     # again before its 60 days end: the same code
         self.assertIn('Code ' + rules.code(rules.digest(b'1.2.0')), shown['value'])
 
+    def test_a_false_alarm(self):
+        """It frees the paused version and nothing older: what was paused before for a flaw stays named in this list and in every later one."""
+        self.release('1.0.0', self.config)
+        self.release('1.0.0', self.config, paused=1)
+        self.release('1.1.0', self.config)      # the fix: everything older is bad for good
+        old = service.published('windows')
+        self.release('1.1.0', self.config, paused=1, too_old_after='2030-01-31')
+        self.request(updates.add_release, 'windows', build('1.2.0', self.config))
+        for more in (dict(paused_below='none'), dict(paused_below='1.0.0'), dict(paused=1)):
+            self.turned_away('pause_invalid', updates.start_release, 'windows', '1.1.0', WHY, false_alarm=1, **more)
+        self.turned_away('pause_invalid', updates.start_release, 'windows', '1.2.0', WHY, false_alarm=1)
+        shown, _answer = self.release('1.1.0', self.config, false_alarm=1, too_old_after='2030-01-31')
+        self.assertIn('Pause: every version older than 1.1.0', shown['value'].split('\n'))
+        self.assertIn('Pause: every version, and later still every version older than 1.1.0', shown['before'].split('\n'))
+        found = self.out()[0]
+        self.assertEqual((found.get('paused'), found['paused_below'], found['too_old_after']), (None, '1.1.0', '2030-01-31'))
+        self.assertGreater(found['serial'], json.loads(old.split(b'\n')[2])['serial'], 'a PC takes no older list after it')
+        self.turned_away('pause_invalid', updates.start_release, 'windows', '1.1.0', WHY, false_alarm=1)    # nothing is paused now
+        self.release('1.2.0', self.config)
+        self.assertEqual(self.out()[0]['paused_below'], '1.1.0')
+        # a pause of a version before any flaw was known leaves nothing behind when it was a false alarm
+        self.assertIsNone(rules.lowest_good({'version': '1.0', 'paused': True}, '1.0', False, True))
+
+    def test_a_pause_while_a_new_version_waits(self):
+        self.release('1.0.0', self.config)
+        self.request(updates.add_release, 'windows', build('1.1.0', self.config))
+        self.release('1.0.0', self.config, paused=1)
+        self.assertTrue(self.out()[0]['paused'])
+        self.release('1.1.0', self.config)
+        self.assertEqual((self.out()[0].get('paused'), self.out()[0]['paused_below']), (None, '1.1.0'))
+
+    def test_what_is_shown_is_what_is_signed(self):
+        self.request(updates.add_release, 'windows', build('1.0.0', self.config))
+        self.tables[service.RELEASES]['windows-1.0.0'].update(code='AAAA-AAAA-AAAA-AAAA', version='9.9.9')    # changed in the records
+        seen, = self.request(updates.overview, 'windows')['releases']
+        self.assertEqual((seen['version'], seen['code']), ('1.0.0', rules.code(rules.digest(b'1.0.0'))))
+        self.tables[service.RELEASES]['windows-1.0.0'].update(version='1.0.0')
+        started = self.request(updates.start_release, 'windows', '1.0.0', WHY)
+        self.assertIn('Code ' + seen['code'], started['value'].split('\n'))
+
+    def test_the_first_phone_without_a_product_name(self):
+        def first():
+            self.owner = True
+            try:
+                return self.request(updates.first_phones, 'windows')['trusted_phones']['product']
+            finally:
+                self.owner = False
+        self.assertEqual(first(), 'stand-in', 'made again it keeps its name')
+        self.tables[service.LISTS].clear()
+        self.assertEqual(first(), 'ExampleDesktop')
+        self.tables[service.LISTS].clear()
+        with mock.patch.dict(fake.conf, {service.NAME: 'wc-prod'}):
+            self.assertEqual(first(), 'wc-prod')
+        self.tables[service.LISTS].clear()
+        for shown in ('\u0928\u092e', 'Thin Client', 'x'):
+            with mock.patch.dict(gates.SETTINGS, windows_client_name=shown):
+                self.owner = True
+                self.turned_away('product_invalid', updates.first_phones, 'windows')
+                self.owner = False
+
+    def test_the_reminder_goes_to_the_administrators(self):
+        def night():
+            self.alerts.clear()
+            pcs.approvals_daily()
+            return [(a, k.get('state', 'open')) for a, k in self.alerts]
+        self.assertEqual(night(), [])
+        self.release('1.0.0', self.config)
+        end = gates.NOW[0] + datetime.timedelta(days=60)
+        self.later(days=44)
+        self.assertEqual(night(), [])
+        self.later(days=1)
+        text = f'Approve version 1.0.0 again before {end.day} {pcs.MONTHS[end.month - 1]}. After that, PCs stop getting updates.'
+        self.assertEqual(night(), [(('update-approval-windows', 'Updates of the Windows client', text), 'open')])
+        self.tables['System Alert']['A'] = gates.Bag(name='A', alert_key='custom_hr:update-approval-windows', status='Open')
+        self.later(days=20)
+        self.assertEqual([state for _a, state in night()], ['open'], 'it does not close itself because the day has passed')
+        self.computer(ADMIN)
+        self.release('1.0.0', self.config)
+        self.assertEqual([state for _a, state in night()], ['resolved'])
+
+    def test_calls_with_other_servers_changed(self):
+        def told():
+            self.alerts.clear()
+            pcs.calls_changed()
+            return [a[1:] for a, _k in self.alerts]
+        self.assertEqual(told(), [])
+        said = 'Calls with people on other Matrix servers was changed. It takes effect after the server has been updated.'
+        for value, wanted in (('yes', [(said, '')]), ('yes', []), ('no', [(said, '')]), ('no', [])):
+            with mock.patch.dict(gates.SETTINGS, chat_calls_outside=value):
+                self.assertEqual(told(), wanted)
+        self.assertLessEqual(len(said), 140, 'an alert takes no longer title')
+
     def test_what_the_page_is_told(self):
         seen = lambda: self.request(updates.overview, 'windows')
         self.assertEqual((seen()['name'], seen()['out'], seen()['releases']), ('Example Desktop', None, []))
@@ -432,6 +527,9 @@ class WhoCounts(Site):
         def seen():
             return {row['user']: row['administrator'] for row in self.request(updates.overview, 'windows')['phones']}
 
+        def names():
+            return sorted(row['name'] for row in self.request(updates.overview, 'windows')['phones'])
+
         def night():
             self.alerts.clear()
             pcs.phones_daily()
@@ -442,7 +540,10 @@ class WhoCounts(Site):
         self.role_gone()
         self.assertEqual(seen(), {ADMIN: True, None: False})
         (args, state), = night()
-        self.assertEqual((args[1:], state), (('update_phone_without_administrator', f'windows {code}'), 'open'))
+        who = ownership.full_name(ADMIN2)
+        self.assertEqual((args[1:], state), (('Updates of the Windows client', f"{who}'s phone still approves updates, but {who} is no longer an "
+                                              'administrator. Take the phone off the list.'), 'open'))
+        self.assertEqual(names(), sorted([ownership.full_name(ADMIN), who]), 'the page can still say whose it is')
         self.tables['System Alert']['A'] = gates.Bag(name='A', alert_key='custom_hr:' + args[0], status='Open')
         # the sign-in service does not answer: neither a new alert nor an end of this one
         with mock.patch.object(service, '_phones_of_administrators', side_effect=fake.ValidationError('down')):
@@ -450,6 +551,35 @@ class WhoCounts(Site):
             self.assertEqual({row['administrator'] for row in self.request(updates.overview, 'windows')['phones']}, {None})
         self.approve(self.request(updates.start_phones, 'windows', WHY, remove=code))
         self.assertEqual([state for _a, state in night()], ['resolved'])
+
+    def test_a_phone_is_not_said_to_be_of_no_administrator_when_that_is_not_so(self):
+        def night():
+            self.alerts.clear()
+            pcs.phones_daily()
+            return [a[2] for a, _k in self.alerts]
+        self.pause(ADMIN2)
+        self.assertEqual(night(), [f'{ownership.full_name(ADMIN2)}: phone_paused'])
+
+    def test_an_administrator_with_a_new_phone(self):
+        who, code = ownership.full_name(ADMIN2), rules.phone_code(rules.plain_key(changes.KEYS[ADMIN2][1]))
+        self.new_phone(ADMIN2)
+        pcs.phones_daily()
+        self.assertEqual([a[2] for a, _k in self.alerts], [f'{who}: phone_replaced'])
+        self.alerts.clear()
+        self.defaults.clear()
+        pcs.phones_daily()
+        self.assertEqual([a[2] for a, _k in self.alerts], [f'{code}: phone_unknown'])
+
+    def test_the_page_knows_when_every_phone_is_lost(self):
+        seen = lambda: self.request(updates.overview, 'windows')
+        self.assertEqual((seen()['lost'], seen()['you']), (False, {'owner': False, 'phone': rules.phone_code(rules.plain_key(changes.KEYS[ADMIN][1]))}))
+        self.disabled()
+        self.assertFalse(seen()['lost'])
+        self.new_phone(ADMIN)
+        self.owner = True
+        self.assertEqual((seen()['lost'], seen()['you']['owner']), (True, True))
+        with mock.patch.object(service, '_phones_of_administrators', side_effect=fake.ValidationError('down')):
+            self.assertFalse(seen()['lost'], 'not known is not lost')
 
     def restart(self):
         return updates.restart_phones('windows', 'all phones are lost')
@@ -621,7 +751,7 @@ class ThePCs(Site):
 
     def night(self):
         self.alerts.clear()
-        with mock.patch.object(service, 'purge'), mock.patch.object(pcs, 'phones_daily', create=True), mock.patch.object(fake.db, 'get_value', side_effect=lambda doctype, *a, **k: (
+        with mock.patch.object(service, 'purge'), mock.patch.object(pcs, 'phones_daily', create=True), mock.patch.object(pcs, 'approvals_daily'), mock.patch.object(fake.db, 'get_value', side_effect=lambda doctype, *a, **k: (
                 'Ravi' if doctype == 'User' else self.get_value(doctype, *a, **k))):
             pcs.daily()
         return [(a[1], a[2], k.get('state', 'open')) for a, k in self.alerts]
@@ -649,7 +779,7 @@ class ThePCs(Site):
         self.tells(None)
         self.assertEqual(self.night(), [], 'two days of use, but not yet 7 days')
         self.later(days=1, minutes=1)
-        self.assertEqual(self.night(), [('A Windows PC gets no updates.', 'PC-12: never_checked', 'open')])
+        self.assertEqual(self.night(), [('A Windows PC gets no updates.', 'PC-12 has never looked for updates.', 'open')])
         self.tables['System Alert']['A'] = gates.Bag(name='A', alert_key='custom_hr:' + self.alerts[0][0][0], status='Open')
         self.tells(gates.NOW[0])
         self.assertEqual([state for _t, _d, state in self.night()], ['resolved'])
