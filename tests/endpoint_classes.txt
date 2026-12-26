@@ -91,6 +91,11 @@ drive_store.api.file
 drive_store.api.photo
 drive_store.api.photos
 drive_store.api.upload_photo
+file_archive.api.ask
+file_archive.api.entries
+file_archive.api.news
+file_archive.api.seen
+file_archive.api.state
 file_links.api.chat_file
 file_links.api.chat_link
 file_links.api.chat_upload
