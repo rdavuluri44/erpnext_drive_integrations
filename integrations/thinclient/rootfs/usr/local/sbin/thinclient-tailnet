@@ -9,6 +9,11 @@
   thinclient-tailnet up        close the VNC port to everything but the private network, then join: with the
                                state kept from an earlier start, or with the single-use key on the stick (removed
                                once it has been used); write the node's address for the VNC service
+  thinclient-tailnet prove     (P394, thinclient-tpm-reprove.timer, every 12 hours) a PC with a TPM proves itself
+                               again with this start's session key, so the ERP keeps the key while the PC runs
+  thinclient-tailnet new-code  (P394) once per start, while the ERP asks every session for a proof and this start's
+                               key does not count: give up the node's login and join again with today's approval
+                               page and a new code
 
 Settings: /etc/thinclient/tailnet.json (login_server, hostname_prefix, vnc_port), rendered from the profile.
 The key is never printed or logged. Without a login server, or without state and key, the node does not join and
@@ -62,6 +67,7 @@ import tcwaiting  # noqa: E402  P234: tell the ERP this PC is waiting
 import tctpm  # noqa: E402  P366: the PC proves itself with its TPM
 import tcdesks  # noqa: E402  a desk of a multi-desk PC: its node name after its PC
 import tchost  # noqa: E402  the PC's node name for its desks (tchost.PC_NAME_FILE)
+import tcproof  # noqa: E402  P394: this start's session key, which the TPM or the approval vouches for
 
 CONF = os.environ.get('THINCLIENT_TAILNET_CONF', '/etc/thinclient/tailnet.json')
 DATA = os.environ.get('THINCLIENT_DATA', '/run/thinclient-data')
@@ -1177,14 +1183,50 @@ def tpm_proof(name, code=''):
     Not on a desk of a multi-desk PC (a desk VM has no TPM of its own)."""
     if tcdesks.desk_number() or not tctpm.available():
         return {'result': 'failed', 'tpm': '', 'code': 'no_tpm'}
+    public = session_public()
     try:
         desk = desk_url() or first_approval().get('desk', '')
-        got = tctpm.prove(desk, name, tcwaiting.machine_key_fingerprint(state_file()), code, log=log)
+        machine_key = tcwaiting.machine_key_fingerprint(state_file())
+        got = tctpm.prove(desk, name, machine_key, code, log=log, session_key=public,
+                          key_signer=lambda cid: tcproof.start_signature(desk, cid, machine_key, name, public))
     except Exception as exc:  # noqa: BLE001 - the approval page as today, whatever went wrong
         log(f'TPM proof: not made ({exc.__class__.__name__})')
         return {'result': 'failed', 'tpm': '', 'code': 'error'}
     log(f"TPM proof: {got['result']}" + (f" ({got['code']})" if got.get('code') else ''))
+    if got.get('kept') and public:   # P394: the ERP keeps this start's session key for this thin client
+        tcproof.accept('tpm', public)
+        log('session key: kept by the ERP after the TPM proof')
+    elif got.get('result') == 'failed' and public:
+        tcproof.note_failed(public)   # P394: the first failed proof ends an approval given before it
     return got
+
+
+def session_key(desk):
+    """P394 (CONTRACT.md section 14): this start's Ed25519 session key. With a TPM (not on a desk): new at each start,
+    in memory (tctpm.WORK). Without one: kept beside the node's saved state, and it counts again at a start that
+    reconnects with the saved node when an administrator's approval took it. Returns the public half ('' when it could
+    not be made: no proof, the sessions go on as before)."""
+    tpm = not desk and tctpm.available()
+    key = tcproof.key_path(tpm, os.path.dirname(state_file()), tctpm.WORK)
+    try:
+        public, made = tcproof.ensure_key(key)
+    except OSError as exc:
+        log(f'session key: not made ({exc})')
+        return ''
+    old = tcproof.read_state()
+    same = old.get('public') == public and old.get('key') == key   # the join ran again at this start (new code)
+    if same:
+        tcproof.write_state(key, public, old.get('accepted', ''), None, old.get('accepted_at'), old.get('failed_at'),
+                            old.get('refused_at'))
+    else:
+        tcproof.write_state(key, public, '')
+    log('session key: ' + ('made for this start' if made else 'kept from before') + (' (TPM)' if tpm else ''))
+    return public
+
+
+def session_public():
+    got = tcproof.read_state().get('public') or ''
+    return got if tcproof.PUBLIC.fullmatch(got) else ''
 
 
 def shown_code(shown):
@@ -1274,15 +1316,17 @@ def announcer(get_code, name, every=tcwaiting.ANNOUNCE_SECONDS, get_tpm=None):
         sent = ('', 0.0)
         while not stop.is_set():
             code = get_code().replace(' ', '')
-            tpm = get_tpm() if get_tpm else ''
+            # P394 (CONTRACT.md section 14): a desk never sends a TPM's six; the PC's TPM never speaks for a desk
+            tpm = get_tpm() if get_tpm and not tcdesks.desk_number() else ''
             if code and (code + tpm != sent[0] or time.monotonic() - sent[1] >= every):
                 try:
                     # P235 one code: before its first approval the PC knows its company's Desk only from the
                     # signed settings it read but does not use yet (thinclient-enrol begin), for this message only.
                     desk = desk_url() or first_approval().get('desk', '')
                     extra = {'tpm': tpm} if tpm else {}
+                    # P394: this start's session key, in every message, with or without the TPM's six
                     ok = tcwaiting.announce(desk, code, tcwaiting.machine_key_fingerprint(state_file()), name,
-                                            **extra)
+                                            renew_key=session_public(), **extra)
                 except Exception:  # noqa: BLE001 - the next minute tries again; the wait goes on
                     ok = False
                 if ok and code + tpm != sent[0]:
@@ -1379,16 +1423,27 @@ def cmd_up():
         return 0
     firewall(c.get('vnc_port', 5900))
     signin_route(c, joined=False)   # until joined, sign-in uses the public address (and a group member is refused)
+    desk = tcdesks.desk_number()
+    if not desk:
+        # P394: the PC's node name is known before it joins, so its desks are named after it at once (before, only
+        # after the PC had joined) and its sessions' device is that name.
+        name = hostname(c.get('hostname_prefix') or 'thinclient')
+        keep_node_name(name)
     status = vault_status()
     if status == 'locked':
         log('not joined: the stick vault could not be made or opened (see the SOP)')
         return 0
-    desk = tcdesks.desk_number()
-    # A desk of a multi-desk PC is named after its PC, <PC's node name>-d<N> (owner, 19 December 2026, "go A"); its own
-    # name when its PC does not say within tcdesks.PCNAME_WAIT seconds.
-    name = (tcdesks.pc_name_for_desk(desk) if desk else '') or hostname(c.get('hostname_prefix') or 'thinclient')
     if desk:
+        # A desk of a multi-desk PC is named after its PC, <PC's node name>-d<N> (owner, 19 December 2026, "go A").
+        # ~~its own name when its PC does not say within tcdesks.PCNAME_WAIT seconds~~ (replaced 25 December 2026,
+        # P394: a session's device is the node's name, never one made from a network card): without its PC's name it
+        # does not join yet; the join is tried again 30 seconds later (Restart=on-failure) and asks again.
+        name = tcdesks.pc_name_for_desk(desk)
+        if not name:
+            log(f"desk {desk}: its PC's node name is not known yet; the join waits for it")
+            return 1
         log(f'desk {desk}: node name {name}')
+    public = session_key(desk)
     common = [TAILSCALE, '--socket', SOCKET, 'up', f'--login-server={server}', '--accept-dns=false',
               '--accept-routes=false', '--timeout=90s']
     base = common[:4] + [f'--hostname={name}'] + common[4:]
@@ -1401,6 +1456,7 @@ def cmd_up():
                 return 1
             log('joined after an administrator\'s approval')
             key = ''
+            approved_with_key(desk, name, public)
         if key:
             done = subprocess.run(base + [f'--auth-key=file:{key}'], capture_output=True, timeout=120)
             if done.returncode:
@@ -1416,6 +1472,10 @@ def cmd_up():
         log('joined with the saved state')
         if not desk:   # P366 step 4: a proven PC renews its key at start, so it never runs out before sign-in
             tpm_proof(name)
+        if public and tcproof.read_state().get('accepted') != 'tpm' and \
+                tcproof.approved_public(tcproof.read_state().get('key') or '') == public:
+            tcproof.accept('approval', public)   # P394: no TPM proof; the approval took this kept key
+            log('session key: counts by the approval that took it')
     ip = subprocess.run([TAILSCALE, '--socket', SOCKET, 'ip', '-4'], capture_output=True, timeout=20).stdout.decode().strip()
     if not re.fullmatch(r'\d{1,3}(\.\d{1,3}){3}', ip):
         log('the node has no private-network address yet')
@@ -1430,6 +1490,66 @@ def cmd_up():
         keep_node_name(name)
     signin_route(c, joined=True)
     return 0
+
+
+def approved_with_key(desk, name, public):
+    """P394: joined after an administrator's approval; every waiting message carried this start's session key, so the
+    approval makes it count. A PC with a TPM then proves itself once more without a code, so the ERP keeps the key by
+    the TPM too (CONTRACT.md section 14: a first approval's "recorded" keeps no key)."""
+    if not public:
+        return
+    tcproof.accept('approval', public)
+    log('session key: counts by the approval')
+    if not desk and tcproof.read_state().get('accepted') != 'tpm':
+        tpm_proof(name)
+
+
+def cmd_new_code():
+    """P394 (agreed 25 December 2026 with the server's side): thinclient-profile-ctl asks for it (through
+    thinclient-tailnet-new-code.service) while the ERP asks every session for a proof, this start's session key does not
+    count, and nobody is signed in. Once per start: the node's login is given up (`tailscale logout`; the machine key
+    and the saved state stay), and the join runs again as at a start without a node: today's approval page with a new
+    code (and the TPM's six), the waiting messages with this start's key (`renew_key`), and an administrator's approval
+    makes it count."""
+    if not conf().get('login_server'):
+        return 0
+    if os.path.exists(tcproof.NEW_CODE_ASKED + '.done'):
+        log('a new code was asked for at this start already')
+        return 0
+    try:
+        with open(tcproof.NEW_CODE_ASKED + '.done', 'w', encoding='utf-8'):
+            pass
+    except OSError:
+        pass
+    log('asking for a new code: the ERP does not count this start\'s session key')
+    done = subprocess.run([TAILSCALE, '--socket', SOCKET, 'logout'], capture_output=True, timeout=60)
+    if done.returncode:
+        log('giving up the login failed: ' + done.stderr.decode(errors='replace')[-200:].replace('\n', ' '))
+        return 1
+    for name in ('tailnet-ip',):
+        try:
+            os.unlink(os.path.join(RUN, name))
+        except OSError:
+            pass
+    subprocess.run(['systemctl', 'restart', '--no-block', 'thinclient-tailnet.service'], capture_output=True,
+                   timeout=30)
+    return 0
+
+
+def cmd_prove():
+    """P394 (CONTRACT.md section 14: "prove again at least daily while running"): thinclient-tpm-reprove.timer, every
+    12 hours. The same proof as at a start that reconnects (no code), with this start's session key; the ERP keeps the
+    key for its `thinclient_key_days` again. Nothing on a desk, without a TPM, or before the PC has joined."""
+    if tcdesks.desk_number() or not tctpm.available() or not conf().get('login_server'):
+        return 0
+    name = tcdesks.pc_name()
+    if not name or not os.path.exists(os.path.join(RUN, 'tailnet-ip')):
+        log('proving again: not joined yet')
+        return 0
+    if not session_public():
+        session_key(0)
+    got = tpm_proof(name)
+    return 0 if got.get('result') in ('approved', 'renewed') else 1
 
 
 def keep_node_name(name):
@@ -1487,7 +1607,7 @@ def signin_route(c, joined):
 
 def main(argv):
     commands = {'enabled': cmd_enabled, 'prepare': cmd_prepare, 'daemon': cmd_daemon, 'up': cmd_up,
-                'weak-wipe': cmd_weak_wipe}
+                'weak-wipe': cmd_weak_wipe, 'prove': cmd_prove, 'new-code': cmd_new_code}
     if len(argv) != 2 or argv[1] not in commands:
         print(__doc__, file=sys.stderr)
         return 2

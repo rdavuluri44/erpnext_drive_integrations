@@ -15,11 +15,18 @@ in minutes with no key, mouse or touchpad input; 0 = never.
 
 The idle time comes from thinclient-profile-ctl, which swayidle tells when the seat goes idle (after 30 seconds) and
 when it is used again. When that service does not answer, or anything else is in doubt, nothing happens: the monitor
-stays as it is and the PC stays on. Used by thinclient-power (root) and tcpower-bar (the notice). Written with AI
-assistance (Claude).
+stays as it is and the PC stays on. Used by thinclient-power (root) and tcpower-bar (the notice).
+
+"Switch off" in the person's menu on the Desk (P198, agreed 25 December 2026): SwitchOff below is its state in
+thinclient-profile-ctl, busy_reason what refuses it. The Desk asks; the PC answers ok, the Desk runs its own sign-out
+(exactly the sign-out of its Sign out item), and once nobody has been signed in for SWITCH_OFF_SIGNOUT_SECONDS and
+nothing is being written, the PC powers off cleanly. In a desk VM the desk asks its host first (thinclient-desk,
+thinclient-host): the host powers the PC off only while no other desk has someone signed in. Written with AI assistance
+(Claude).
 """
 import json
 import os
+import time
 
 import tcsettings
 
@@ -36,6 +43,25 @@ BUSY_PROGRAMS = ('thinclient-stick', 'thinclient-install', 'thinclient-erase-ins
 # VM's own system holds, and deletes it otherwise), the PC never powers itself off, so the admin can reach it at any
 # time; the monitor still goes off.
 BUILDVM_ON_FILE = os.environ.get('THINCLIENT_BUILDVM_ON', '/run/thinclient/buildvm-on')
+BUILDVM_UNIT = 'thinclient-buildvm.service'
+
+# P198 "Switch off" (agreed with the Desk's team, 25 December 2026). The answers the Desk knows: ok, or one of
+# SWITCH_OFF_ERRORS. "not-signed-in": nobody is signed in here, so no Desk of a signed-in person asked (the menu is only
+# in a signed-in Desk). "other-desk-signed-in": someone is signed in on another desk of the same PC. "busy": an update or
+# an install is being written. "kept-on": this PC offers the build VM (P279: it stays on for the admin), or the build VM
+# is running. "failed": anything else (the host did not answer, another desk's state is not known yet, the service is
+# down). The Desk shows the texts; the PC shows none.
+SWITCH_OFF_ERRORS = ('not-signed-in', 'other-desk-signed-in', 'busy', 'kept-on', 'failed')
+SWITCH_OFF_WAIT_SECONDS = 300      # after ok, the Desk's sign-out must go ahead within this; otherwise nothing happens
+SWITCH_OFF_SIGNOUT_SECONDS = 8     # nobody signed in this long (the Desk's own sign-out requests go first), then off
+# The Desk waits 20 s for the answer, then tells the person it did not work (its team, 25 December 2026). An answer that
+# could not be given within this is "failed" and nothing is armed, so a late yes never switches the PC off at the next
+# sign-out; the consent helper drops one that reaches it late all the same (verb "switch-off-cancel").
+SWITCH_OFF_ANSWER_SECONDS = 15
+# In a desk VM: thinclient-desk listens here (root only) and carries thinclient-profile-ctl's asks to the host.
+DESK_POWER_SOCK = os.environ.get('THINCLIENT_DESK_POWER_SOCK', '/run/thinclient/desk-power.sock')
+HOST_ANSWER_SECONDS = 5            # the host's answer to a desk's ask; none by then: "failed"
+HOST_ANSWERS = ('ok', 'other-desk-signed-in', 'busy', 'kept-on', 'failed')
 
 
 def settings(path=None):
@@ -91,6 +117,11 @@ def busy(systemctl, proc='/proc', buildvm_on=None):
         return True
     if systemctl(BUSY_UNITS):
         return True
+    return writing_program(proc)
+
+
+def writing_program(proc='/proc'):
+    """True while one of BUSY_PROGRAMS runs (or the process list cannot be read: keep the PC on)."""
     try:
         pids = [p for p in os.listdir(proc) if p.isdigit()]
     except OSError:
@@ -105,6 +136,102 @@ def busy(systemctl, proc='/proc', buildvm_on=None):
             if os.path.basename(arg.decode('utf-8', 'replace')) in BUSY_PROGRAMS:
                 return True
     return False
+
+
+def busy_reason(systemctl, proc='/proc', buildvm_on=None):
+    """P198 "Switch off": why the PC may not be switched off now, or None. 'kept-on' while the build VM is offered on
+    this PC (its mark) or runs; 'busy' while an update or an install is being written (the units and programs busy()
+    knows). systemctl(units): True when one of them is active."""
+    if os.path.exists(buildvm_on or BUILDVM_ON_FILE) or systemctl((BUILDVM_UNIT,)):
+        return 'kept-on'
+    writing = tuple(u for u in BUSY_UNITS if u != BUILDVM_UNIT)
+    if systemctl(writing) or writing_program(proc):
+        return 'busy'
+    return None
+
+
+class SwitchOff:
+    """P198 "Switch off": the state in thinclient-profile-ctl (in memory; a service restart forgets an ask, and the PC
+    stays on).
+
+    ask(sid): the Desk asked and was told ok (the checks are the caller's); sid is the open session at that moment (or
+    None). due(signed_in, busy, sid_now) is asked every few seconds: True once nobody has been signed in for
+    SWITCH_OFF_SIGNOUT_SECONDS and busy() is False. It is dropped (the PC stays on) when the sign-out did not go ahead
+    within SWITCH_OFF_WAIT_SECONDS, or when another session begins meanwhile (someone signed in after the sign-out)."""
+
+    def __init__(self, clock=time.monotonic):
+        self.clock = clock
+        self.until = 0
+        self.sid = None
+        self.out_since = None
+
+    def pending(self):
+        return bool(self.until) and self.clock() < self.until
+
+    def ask(self, sid):
+        self.until = self.clock() + SWITCH_OFF_WAIT_SECONDS
+        self.sid = sid
+        self.out_since = None
+        return {'switch_off': 'after-sign-out'}
+
+    def drop(self):
+        self.until, self.sid, self.out_since = 0, None, None
+
+    def due(self, signed_in, busy, sid_now):
+        if not self.until:
+            return False
+        now = self.clock()
+        if now >= self.until:
+            self.drop()                      # the sign-out did not go ahead in time: the PC stays on
+            return False
+        if sid_now is not None and sid_now != self.sid:
+            self.drop()                      # a new session began: someone else signed in
+            return False
+        if signed_in:
+            self.out_since = None
+            return False
+        if self.out_since is None:
+            self.out_since = now
+        if now - self.out_since < SWITCH_OFF_SIGNOUT_SECONDS or busy():
+            return False
+        self.drop()
+        return True
+
+
+def ask_host(ask, path=None, timeout=HOST_ANSWER_SECONDS + 3):
+    """In a desk VM, for thinclient-profile-ctl (root): "ask" gives the host's answer (one of HOST_ANSWERS); "go"
+    gives "sent" once it is on the host's channel. "failed" when thinclient-desk does not answer."""
+    import socket
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+            conn.settimeout(timeout)
+            conn.connect(path or DESK_POWER_SOCK)
+            conn.sendall(json.dumps({'switch-off': ask}).encode() + b'\n')
+            data = b''
+            while b'\n' not in data and len(data) < 256:
+                chunk = conn.recv(256)
+                if not chunk:
+                    break
+                data += chunk
+        value = json.loads(data.split(b'\n', 1)[0]).get('switch-off')
+    except (OSError, ValueError, AttributeError):
+        return 'failed'
+    return value if value in HOST_ANSWERS + ('sent',) else 'failed'
+
+
+def desk_number(line=None):
+    """The desk's number in a desk VM (tc_desk= on the kernel line, which the host sets), else 0."""
+    if line is None:
+        try:
+            with open(os.environ.get('THINCLIENT_CMDLINE', '/proc/cmdline'), encoding='utf-8', errors='replace') as f:
+                line = f.read()
+        except OSError:
+            line = ''
+    for word in line.split():
+        if word.startswith('tc_desk='):
+            value = word.split('=', 1)[1]
+            return int(value) if value.isdigit() and 1 <= int(value) <= 9 else 0
+    return 0
 
 
 def write_notice(at, path=None):

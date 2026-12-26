@@ -4713,6 +4713,46 @@ read from the trial server that day).
   the name is **loud:** nobody may view.
 - **Tests:** `tests/test_thinclient_approval.py`, `tests/test_support_viewers.py`, the node's own, with stand-ins. **The real name was not looked at yet.**
 
+### THINCLIENT-24 Our own build of tpm2-tss 4.1.7 replaces Debian 13's 4.1.3-1.2 in the image
+
+- **What and why (owner, 24 December 2026: "b", build the fixed version ourselves, rebuild the image and test
+  again):** Debian 13 ships tpm2-tss 4.1.3-1.2, and upstream published 12 advisories for 4.1.3 and older on 26 October
+  and 4 November 2026, three of them high (CVE-2026-73987 in ESAPI session unmarshalling, CVE-2026-73985 and
+  CVE-2026-73982 in FAPI), fixed in 4.1.4 and later. Debian has no fixed build for trixie (no trixie-security,
+  -updates or -backports upload; checked 24 December 2026). The image carries the libraries for the vault seal
+  (systemd's TPM unlock) and for tpm2-tools 5.7-1 (the TPM proof, `tctpm.py`). We build 4.1.7, the newest 4.1.x
+  (30 November 2026), with **Debian's own 4.1.3-1.2 packaging unchanged** (all six of its patches apply to 4.1.7 as
+  they are; one changelog entry), so the binary package names and sonames stay Debian's and tpm2-tools 5.7-1 and
+  systemd use them as they are. Version `4.1.7-0unformat1~deb13`: above Debian's, and says it is ours.
+- **How:** `integrations/thinclient/packages/tpm2-tss/build-debs.sh` (in the thin client's pinned trixie container,
+  from the image's Debian snapshot): Debian's source of 4.1.3-1.2; upstream's signed tag 4.1.7 (tag object and commit
+  pinned, signature by the maintainer key in `upstream-signing-key.asc`, whose fingerprint is in upstream's
+  MAINTAINERS.md); the signed release tarball checked against the tag; the source package and the binary packages,
+  built as an unprivileged user with the package's unit tests; and an ABI check against Debian's 4.1.3-1.2 binaries
+  (every soname and exported symbol kept). The .debs the image uses, the source package and `SHA256SUMS` are in that
+  folder; their SHA-256s are pinned in `thinclient.py` (`OWN_DEBS`) and part of the base's key (`tcbase.py`).
+  `customize-base.sh` checks each .deb, installs it over the package of the same name, and stops the build when any
+  installed package of the source tpm2-tss has another version. Our copy of the publisher's files:
+  `deployment/thinclient-tpm2-tss/build-files.json` (read by `tools/upstream_copies.py`). The daily upstream watch
+  follows it as `tpm2-tss` (`deployment/upstream-watch.json`): upstream's releases, advisories and licence at the
+  version that list pins, and Debian 13's own tpm2-tss (madison: trixie, -security, -updates, -proposed-updates), so
+  a Debian version other than 4.1.3-1.2 is reported the day it appears.
+- **Upstream version:** tpm2-tss 4.1.7 (tag `4.1.7`, commit `382aa4e3930382f31288aa299833565e351585fb`); Debian
+  packaging 4.1.3-1.2 (snapshot 20261221T000000Z).
+- **Upgrade:** **re-check**: drop our build when Debian 13 ships 4.1.4 or later (take the entry out of `OWN_DEBS`,
+  delete `packages/tpm2-tss/`, keep the record here). Until then, at every image build: read upstream's 4.1.x
+  advisories and releases; a newer 4.1.x with a security fix means running `build-debs.sh` again with the new tag pins
+  and updating `OWN_DEBS`. A change to the image's Debian snapshot needs no rebuild (the libraries are built against
+  trixie and only need what trixie keeps), but its `packages.txt` must still show our version for every libtss2
+  package.
+- **Test:** `packages.txt` of the built image lists `4.1.7-0unformat1~deb13` for every `libtss2-*` package (the build
+  stops otherwise); the quick check and the full round's TPM cases (the vault seal on a software TPM, the TPM proof's
+  `tpm2_*` calls). On a real PC: a start that unseals the vault, and a TPM proof against the approval service.
+- **Upstream issue:** none (we use upstream's own release; the request for a Debian 13 update is Debian's to answer,
+  not posted).
+- **Workaround to retire:** yes, when Debian 13 has tpm2-tss 4.1.4 or later, or a trixie security update that carries
+  the fixes (Debian often backports them into 4.1.3; the watch reports any new version and its reason says which).
+
 ## FusionPBX and FreeSWITCH (office phone system)
 
 ### PBX-1 FusionPBX's installer, pinned and changed on the VM (P167)

@@ -28,6 +28,10 @@ systemd -> thinclient-kiosk.service: user "kiosk" -> sway -> Chromium --kiosk on
 - **System:** Debian 13 (trixie), built by `build.sh` with `mmdebstrap` from a pinned snapshot of the Debian
   archive (`snapshot.debian.org`), so one profile and one commit give the same package versions. Packages are
   installed without "recommends"; manuals, documentation (except the copyright files) and translations are left out.
+  One exception, built by us: tpm2-tss 4.1.7 (`packages/tpm2-tss/`, Debian's own packaging on the signed upstream
+  tag) replaces Debian 13's 4.1.3-1.2, which has open upstream advisories; its .debs are pinned by SHA-256 in
+  `thinclient.py` (`OWN_DEBS`), and the build stops if any other tpm2-tss version is in the image (24 December 2026,
+  register THINCLIENT-24).
 - **Boot: Debian's `live-boot`.** The stick reads its system as it runs (no `toram` since 7 December 2026: copying
   the whole system into memory first made the start slow; the stick stays in anyway, it holds TC_DATA). The desktop
   option keeps `toram`, because its system sits on TC_DATA, which must be free for the vault file. Chosen over mkosi: live-boot's initramfs keeps the
@@ -37,7 +41,8 @@ systemd -> thinclient-kiosk.service: user "kiosk" -> sway -> Chromium --kiosk on
   live-boot is part of Debian, maintained with it and covered by the same snapshot.
 - **Kiosk:** `sway` (a Wayland compositor; since P219, 11 December 2026, in place of `cage`) runs Chromium full-screen
   for the unprivileged user `kiosk` (no password, no shell), with our configuration only
-  (`/usr/share/thinclient/sway/config`): no key bindings at all, Ctrl+Alt+F1 to F12 are plain keys (`srvrkeys:none`,
+  (`/usr/share/thinclient/sway/config`): no key binding that does something (Alt+F4 and Ctrl+N are bound to `nop`
+  since the keys of 25 December 2026, P198; see "Keys" below), Ctrl+Alt+F1 to F12 are plain keys (`srvrkeys:none`,
   no switching to a text console), no Xwayland (the build stops if the package is there), no sway messages. logind has
   no consoles (`NAutoVTs=0`), every getty, the debug shell and Ctrl+Alt+Del are masked, root is locked, magic SysRq is
   off. When the browser is closed, sway ends and systemd starts both again. Without Web sites the screen is exactly as
@@ -185,11 +190,13 @@ thin client next to Windows or Linux). The boot state that follows keeps each sl
 | `rootfs/usr/local/sbin/thinclient-make-stick` | "Make a new stick" (P226): from a stick or an office desktop, a fresh stick of the running good version onto a second, removable disk, laid out as `build_stick.sh` makes one, with the slot's signed list and nothing of the thin client's identity; shows only the agreed texts (P264, below) and only the sticks it can write; never the stick the PC started from (known again by its serial if re-plugged), the PC's own disks or the floppy; YES typed; read back; any failure ends on "Failed"; each run noted in `make-stick.log` on TC_DATA (sent by the support report). |
 | `blocklist.py`, `blocklist-lock.json` | P236: the personal profile's block list (adult, gambling, malware) from one pinned release of StevenBlack/hosts, only its sources whose licence allows commercial use; each file checked against its SHA-256 at the build (`build`); `pin --tag` moves the lock to a newer release in a pull request. |
 | `rootfs/usr/local/sbin/thinclient-clock`, `rootfs/usr/local/lib/thinclient/tcclock.py`, `thinclient-clock-rtc.service`, `thinclient-clock-net.service` | The hardware clock read as local time where Windows is present (never written), UTC on a PC with the thin client only; then the internet time, else our server's HTTPS Date (see "Network and time"). |
-| `rootfs/usr/local/sbin/thinclient-lock`, `rootfs/usr/local/lib/thinclient/tclock.py`, `rootfs/usr/share/thinclient/pages/lock.html`, `thinclient-lock.service` | The session lock: Win+L and the lock after `lock.idle_minutes` without input, unlocked only by the signed-in person's passkey; the session's end after `web.idle_minutes` (see "The session lock"). |
+| `rootfs/usr/local/sbin/thinclient-lock`, `rootfs/usr/local/lib/thinclient/tclock.py`, `rootfs/usr/share/thinclient/pages/lock.html`, `thinclient-lock.service` | The session lock: Lock in the person's menu (Win+L until 25 December 2026) and the lock after `lock.idle_minutes` without input, unlocked only by the signed-in person's passkey; the session's end after `web.idle_minutes` (see "The session lock"). |
 | `windows/boot-guard.ps1` | Windows' task `ThinClientBootOrder` (P305): puts the thin client's entry first again when Windows changed the start order. Its Windows jobs (owner, 21 December 2026; `thinclient-winjob`, its timer, `tcwinjob.py`) were removed from the image on 23 December 2026 (owner: a thin client alone or a Windows client; guide, sections 26 and 27; the code is at the tag `archive/tc-next-to-windows-20261223`). |
 | `rootfs/usr/local/sbin/thinclient-power`, `rootfs/usr/local/lib/thinclient/tcpower.py`, `tcpower-bar` | P251: the monitor off after `power.screen_off_minutes` without input, and the PC off after `power.poweroff_minutes` at the sign-in page only, with a notice in the last minute (see "The monitor and the power-off when idle"). |
 | `rootfs/usr/local/sbin/thinclient-buildvm`, `rootfs/usr/local/lib/thinclient/tcbuildvm.py`, `thinclient-buildvm{-check.service,-proxy.socket,-proxy@.service,.service,-idle.timer}` | P279: the build VM, on demand and for the admin only: the check at start, the build port on the private-network interface only, one proxy per connection (source logged), QEMU with the capped share at the lowest priority, the idle stop (see "The build VM"). |
 | `rootfs/usr/local/lib/thinclient/tcupdate.py`, `rootfs/usr/share/thinclient/consent-extension/update-notice.js` | P258: "An update is ready. Restart to finish it." once an update is in the spare slot, with Restart now (after the Desk's own sign-out) and Later (see "The restart notice after an update"). |
+| `rootfs/usr/share/thinclient/consent-extension/no-reload.js` | P198 (the keys of 25 December 2026): F5 (with any modifier), Ctrl+R, Ctrl+F5 and Ctrl+Shift+R do nothing in every frame of the Desk window's browser (all frames, frames without an address of their own too, document start, capture phase). The Web window's browser does not load it: there reload keeps working. |
+| `rootfs/usr/share/thinclient/consent-extension/desk-link.js` | P198 (owner, 25 December 2026): in the Desk's own page only, hello both ways with the Desk (`{source: "desk", type: "hello", can}`, `{source: "thinclient", type: "hello"}`), only from the page's own window and the Desk's origin; on the background's ask, `{source: "thinclient", type: "open-link", path}` when `can` has `"open-link"` (the Desk's `{source: "desk", type: "open-link", ok}` within 2 seconds decides; otherwise the old reload) and `{source: "thinclient", type: "blocked"}` (no address) when `can` has `"blocked"`. See "Nothing beside the Desk" below. |
 | `rootfs/usr/share/thinclient/consent-extension/signin-reload.js` | The sign-in page (the sign-in service's flow pages, `/if/flow/...`, top frame) reloads itself once when a part of it fails to load (a script, style or lazily loaded module of its own; owner, 21 December 2026). Once per sign-in: a mark in the tab's session storage, cleared when the page is opened afresh and kept across the reload it makes, so it never loops. A part that fails again shows the agreed "The sign-in page did not load. Check the network, then press Try again." with a "Try again" button (owner, 22 December 2026, Table 8), which loads the page again. |
 | `rootfs/` | Fixed files copied into the system (kiosk, printer and status services, PAM, logind, journald, sysctl, network, initramfs). |
 
@@ -292,12 +299,12 @@ default (in `thinclient.py`, `DEFAULTS`) and a range checked before anything is 
 | `touchpad.scroll` | `natural` | `natural`: two fingers move the page the way they move, as on Windows; `traditional`: the other way (libinput's own default, which felt reversed on a laptop). Touchpads only. In the signed file, applied at once like `touchpad.tap`. |
 | `power.screen_off_minutes` | `10` | 0 to 120; 0 = never (P251, in the signed file): minutes with no key, mouse or touchpad input before the monitor goes off (DPMS), on the sign-in page and in a session alike. Any input brings it back at once and the session carries on. Applied within seconds of a new signed file, without restarting the kiosk. |
 | `power.poweroff_minutes` | `60` | 0 to 1440; 0 = never (P251, in the signed file): minutes with no input before the PC powers off (`systemctl poweroff`), **only at the sign-in page** with nobody signed in and no update or install being written; in the last minute the monitor comes on with "This PC turns off in 60 s — move the mouse to keep it on". Applied without restarting the kiosk. Both power settings stay out of the signed file at their defaults, so images built before P251 (and before P222) still take the file. |
-| `lock.idle_minutes` | `15` | 1 to 120 (the session lock, in the signed file): minutes with no key, mouse or touchpad input before the screen locks, while someone is signed in. Win+L locks at once. Read every round: nothing restarts. |
+| `lock.idle_minutes` | `15` | 1 to 120 (the session lock, in the signed file): minutes with no key, mouse or touchpad input before the screen locks, while someone is signed in. Lock in the person's menu locks at once (Win+L until 25 December 2026). Read every round: nothing restarts. |
 | `lock.unlock_seconds` | `120` | 30 to 600: an unlock (the sign-in service's passkey page in the lock window) not finished within this goes back to the lock screen with "Unlock did not work. The screen is still locked." |
 | `lock.phone_unlock` | `false` | Decision 2 (owner, 22 December 2026: "build but dont apply until mobile app is ready"): unlock from the company phone app. Keep it off: the phone app and its server part do not exist yet, and its texts are not agreed (`tclock.TEXT_PENDING_OWNER`). |
 | `update.remind_hours` | `4` | 1 to 24 (P258, in the signed file): after **Later** on the notice "An update is ready. Restart to finish it.", the hours before it shows again. Read at every "Later": nothing restarts. Left out of the signed file at its default, so images built before P258 (and before P222) still take the file. |
 | `update.windows_job_idle_minutes` | `0` | 0 to 240. **Not read since 23 December 2026** (Windows jobs removed, guide, section 27); still accepted so signed settings that name it are not refused. |
-| `media.hosts` | `[]` | 0 to 10 host names, each exactly (no `*.`), each one of ours (the Desk's host or under `allowed_hosts`), in the signed file: besides the Desk's own host, the hosts whose pages use the camera and the microphone without Chromium's question (for example the chat's, for calls in the Desk). `[]`: the Desk's host only. A change rewrites the kiosk's policy (the kiosk starts again). Left out of the signed file while empty. See the guide, section 23. |
+| `media.hosts` | `[]` | 0 to 10 host names, each exactly (no `*.`), each one of ours (the Desk's host or under `allowed_hosts`), in the signed file: besides the Desk's own host, the hosts whose pages use the camera and the microphone without Chromium's question (for example the chat's, for calls in the Desk), and the only pages that may share the screen (P140: `ScreenCaptureAllowedByOrigins`; every other page is refused). `[]`: the Desk's host only. A change rewrites the kiosk's policy (the kiosk starts again). Left out of the signed file while empty. See the guide, section 23. |
 | `clock.server_wait_seconds` | `30` | 5 to 600 (in the signed file): at every start, how long the thin client waits for the usual internet time before it takes the time from our own server's HTTPS answer (the settings file's, the Desk's or the updates' address; the certificate is checked as for any request). Read once per start: nothing restarts. Left out of the signed file at its default, so older images still take the file. See "Network and time". |
 | `admin.ssh_keys` | `[]` | 0 to 10 lines (P287, in the signed file): the admins' SSH public keys (type, key, optional comment; no options, never a private key, each once). With at least one, the thin client runs SSH on its private-network address only, root by key only (see "The admins' SSH and tc-diag"); empty: nothing listens. A change restarts `thinclient-ssh` at once. Left out of the signed file while empty, so images built before P287 still take the file. |
 | `host.enabled` | `true` | P281 (in the signed file): on a PC installed on its own disk with virtualization, at least `host.min_memory_gb` (desk 2 from `host.second_desk_memory_gb`) and graphics that drive two or more monitors, each desk is its own thin client in a VM (see "Several desks on one PC"). `false`: one desk directly on the PC, as before P281. The PC is a thin client of its own on a host too (its own enrolment, approval and settings): the value comes from its own settings and applies at the next start. |
@@ -635,14 +642,16 @@ switch** (owner: "i decided against switchable"). They are off until the profile
   `thinclient-vnc-gate` holds the support port on the node's private-network address only (a firewall rule, `nft`,
   table `thinclient_vnc`, also drops it on every interface but `tailscale0`). For each connection it names who asks
   (the connecting node and user, from the private network) and shows the person a prompt over the page: "Support
-  wants to see your screen: Accept / Decline". Declined, unanswered within `support.consent_timeout_seconds`, nobody
+  wants to see your screen: Allow / Decline" (the button said "Accept" until the owner's word of 24 December 2026,
+  P198). Declined, unanswered within `support.consent_timeout_seconds`, nobody
   at the screen, or a session already running: refused and closed. Accepted: wayvnc starts as the kiosk user on a
   private socket, **view-only** (`--disable-input`, owner, 21 December 2026: "only the screen is shared. remote admin
   can't operate or execute any commands in the remote session. thats the baseline": wayvnc binds no seat, keyboard,
   pointer or clipboard, so the viewer's keys, clicks and pasted text never reach the thin client, whatever viewer is
   used; the option is in wayvnc 0.9.1, Debian 13's), the connection is joined to it, and a red banner with **End now** shows until the person ends it,
   the administrator disconnects or `support.max_session_minutes` pass. **No VNC password:** the person is the lock;
-  the tag and the private network stay the outer gates. Every request and answer is logged (who, device, time,
+  ~~the tag and the private network stay the outer gates~~ (replaced by the owner's list below, P198, 25 December
+  2026). Every request and answer is logged (who, device, time,
   answer): the journal and `support-log.jsonl` on the stick's or desktop's `TC_DATA` partition (in memory on a
   network-booted PC). The prompt is our own browser extension (`/usr/share/thinclient/consent-extension`, a fixed
   identity, loaded from the image; `BlockExternalExtensions` refuses extensions placed by other programs); it reaches the gate only through Chromium's native messaging
@@ -650,6 +659,22 @@ switch** (owner: "i decided against switchable"). They are off until the profile
   buttons count only for a real click (`isTrusted`), so a web page can neither see nor press them. The same extension
   closes a second ordinary window opened from the keyboard (Ctrl+N: a "normal" window no page opened; P194,
   11 December 2026); the Desk's own pop-up windows and links stay. It needs no further permission.
+- **Who may view: the owner's list in the ERP** (P198, owner, 25 December 2026; `integrations/desktop-client/CONTRACT.md`
+  section 15; `rootfs/usr/local/lib/thinclient/tcsupport.py`). Before the person is asked, the gate refuses a caller
+  whose node has any tag (`tag:admin` included: a tag names no person) or no sign-in name, or a name over 140 characters
+  or with a control or invisible formatting character, and asks the ERP
+  (`erpnext_drive_integrations.private_network.support_viewers.may_view`, POST, JSON, no cookie, the normal TLS check,
+  at most 10 seconds) with `machine_key`, `name`, `viewer` and `signature`: this start's session key
+  (`tcproof.sign_with_session_key`, called by the gate itself as root) over `tc-support-v1`, the site, the machine key
+  (from tailscaled's state, as `waiting.announce` sends it), the node name and the viewer, joined by line feeds. Only
+  `{"ok":true,"allowed":true}` lets the person be asked ("Allow / Decline" as before); anything else closes the
+  connection and the person sees nothing. While the prompt is open and the view runs it asks every 20 seconds on its
+  own thread: a no or `not_known` ends the view at once, and so does a last yes 50 seconds old (from when its question
+  was sent). The list is empty until the owner fills it, so nobody views a thin client with this update before that;
+  a thin client whose key the ERP did not keep cannot be viewed until its next proof or approval. Log words (no
+  screen): `refused: tagged device`, `refused: no person`, `refused: not on the list`, `refused: no answer from the
+  ERP`, `session over (not on the list)`, `session over (no answer from the ERP)`, with the ERP's answer in `erp`. No
+  new text on any screen. See the guide, section 32.
 - **The signed settings file** (owner, 7 December 2026): the image holds only `settings.url` and the key that signs
   it. `thinclient-settings once` (before the kiosk and the private network) applies the last good copy and fetches;
   `thinclient-settings-watch` fetches again every `settings_interval_minutes` (5), and at once when the server's
@@ -779,7 +804,24 @@ SMB share or the office network.
   - the kiosk's extension loads an address of the Desk that opened in an ordinary new window (the Desk page itself, or
     a page of the business system under `/desk/` or `/insights`) in the Desk's own window, through the Desk's deep
     links with `?thinclient=1` (so the Desk loads again and opens that place), and closes the window; pop-ups (print
-    view, sign-in) and other addresses keep their windows;
+    view, sign-in) and other addresses keep their windows; **since P198** (owner, 25 December 2026, "one window, no
+    reload") a page of the business system, and a link to the Desk's own address (with its query and fragment),
+    goes to a Desk that announced `"open-link"` as a message
+    (`desk-link.js`) and opens there without a reload; the reload through the deep link stays as the fallback (the
+    Desk answers `ok: false`, does not answer within 2 seconds, or does not announce it); a link in an ordinary new window to
+    another of our own sites (`desk.json` `own_hosts`: the Desk's host and `allowed_hosts`, each with subdomains, and
+    `media.hosts`; CONTRACT section 10) goes as `open-link` with `site` (its exact origin); an answered `ok: false`
+    closes the window without a reload, no answer leaves it as before;
+  - **a page the thin client may not open** (P198; replaces sending every refused tab to the Desk's address): a
+    refusal (`net::ERR_BLOCKED_BY_ADMINISTRATOR`) of the top frame of a window or tab the Desk opened closes it when
+    it never showed an allowed page (`webNavigation.onCommitted` in the top frame), and otherwise goes back (three
+    times a minute, then it closes); the Desk's own window (the kiosk's first ordinary or app window, and its first
+    tab) never closes and goes back to the Desk's address as before; a refused frame inside a page closes nothing. The
+    Web extension does the same for a site's tab (closed with its site) and its second window (back when it showed a
+    page, else closed without a text). The Desk is told `{source: "thinclient", type: "blocked"}` when it announced
+    `"blocked"` and shows "That page is not allowed on this thin client." (owner, 25 December 2026). The Web window
+    hands the fixed path `/.thinclient/blocked` over like any Desk address (`SEQ:PATH` in the strip's title); the
+    kiosk extension never loads it, closes its window and tells the Desk. Chromium's print preview is unchanged;
   - the Web browser's policy refuses the Desk's host (`URLBlocklist`, more specific than a site's domain); the Web
     extension hands such an address over through a fifth word of the strip's title, `SEQ:PATH` (base64url, at most 2000
     characters, once per SEQ); `thinclient-web-ctl` accepts only a path on the Desk's origin, hides the Web window and
@@ -787,8 +829,9 @@ SMB share or the office network.
     extension loads it in the Desk;
   - a site's second window that Chromium opened as an ordinary window (tabs, address bar) is moved into a window
     without them;
-  - Alt+PageUp / Alt+PageDown are the Web extension's `commands`: the previous / next tab of the strip (the tiles, then
-    the open sites, round); sway keeps no binding;
+  - Ctrl+Tab / Ctrl+Shift+Tab (since 25 December 2026, P198; Ctrl+PageDown / Ctrl+PageUp from 20 December 2026,
+    Alt+PageDown / Alt+PageUp, the extension's `commands`, before) are read by the Web extension's `keys.js`: the next /
+    previous tab of the strip (the tiles, then the open sites, round); sway keeps no binding for them;
   - `thinclient-web-ctl` logs every new and closed window (`window: new desk browser window`, `window: new web app
     window of site tax (www.tax.example.org)`, ...), every window placed again and every address handed to the Desk
     (`link: ...`); the consent host logs the kiosk extension's moves as `thinclient-links`. Only who opened a window
@@ -805,6 +848,23 @@ SMB share or the office network.
 - **The hidden Desk keeps its speed:** with sites, the kiosk browser runs with
   `--disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling`,
   so the Desk saves the Web app's downloads within seconds while the Web window is in front.
+
+## Keys (P198, the keys of 25 December 2026)
+
+The same keys as the Windows client; the guide is `docs/guides/thin-clients.md`, section 18.12.6.
+
+| Keys | On the thin client | Where |
+|:--|:--|:--|
+| Ctrl+\` (the key above Tab, by its place: `KeyboardEvent.code` "Backquote") | Switches the apps in rotation; in the Web window it hands over to the Desk (`to-desk`) | the Desk page; the Web extension's `keys.js` |
+| Ctrl+Tab / Ctrl+Shift+Tab | The next / previous tab of the app in front; in the Web window, its tab strip (`step`) | the Desk page; `keys.js` |
+| Ctrl+PageUp / Ctrl+PageDown, Alt+PageUp / Alt+PageDown | Not taken by us: left to the pages (the editor's sheets) | — |
+| Alt+F4, Ctrl+N | Nothing | `sway/config`: `bindsym --to-code Mod1+F4 nop`, `bindsym --to-code Ctrl+n nop` |
+| Alt+Tab, Win+L | Nothing: not set by us (no binding). The lock: Lock in the person's menu and the idle lock | — |
+| F5, Ctrl+R | Reload the page in the Web window; nothing in the Desk window | the consent extension (Desk window) |
+
+**Replaces** Ctrl+Tab between the apps (24 December 2026), Ctrl+PageUp / Ctrl+PageDown between the Web window's tabs
+(20 December 2026), Win+L's lock binding (21 December 2026) and "Alt+F4 closes a blocked page's window" (P194,
+11 December 2026): a blocked window now closes by itself.
 
 ## The Universal Client (P235, owner, 13 December 2026)
 
@@ -988,9 +1048,10 @@ also, make 15min as autolock interval / this is not changing our already setup s
 "15min is too short. when we're planning a locked session, make it something bigger, say 1hr? if someone want it
 desparately, they just can restart pc". The guide is `docs/guides/thin-clients.md` ("The session lock").
 
-- **When:** Win+L (sway's only key binding, `thinclient-lock now`), or `lock.idle_minutes` (15) without input, only
-  while a Work or Personal session with a known user is open (`thinclient-profile-ctl status`). Nobody signed in: Win+L
-  does nothing, nothing locks. `web.idle_minutes` (60) without input, plus `web.save_seconds`, ends the session (log
+- **When:** Lock in the person's menu (`now`; Win+L, sway's binding to `thinclient-lock now`, from 21 to 25 December
+  2026: since the keys of 25 December 2026, P198, Win+L does nothing), or `lock.idle_minutes` (15) without input, only
+  while a Work or Personal session with a known user is open (`thinclient-profile-ctl status`). Nobody signed in:
+  nothing locks. `web.idle_minutes` (60) without input, plus `web.save_seconds`, ends the session (log
   reason `idle`) and the kiosk starts again on the sign-in page. Screen off and power off are unchanged.
 - **What it shows:** sway switches at once to the empty workspace `thinclient-lock` and the binding mode
   `thinclient-lock` (no binding acts), then `thinclient-lock` (root) starts the lock window: Chromium as the kiosk user
@@ -1021,6 +1082,17 @@ desparately, they just can restart pc". The guide is `docs/guides/thin-clients.m
 - **Desks:** each desk VM has its own kiosk, sway and `thinclient-lock`: each desk locks on its own.
 - **Phone-app unlock (Decision 2):** `lock.phone_unlock` (off). With it on, the lock page shows a pending line with two
   digits and nothing answers it yet; no server part exists.
+- **Lock and Switch off in the person's menu (P198, 25 December 2026):** the Desk's page asks through the consent
+  extension (the Desk's own origin only) and `thinclient-consent-host`. `{"type":"lock"}` is `thinclient-lock now`
+  (answer `ok`, or `error` `not-signed-in`, `failed`). `{"type":"switch-off"}` goes to `thinclient-profile-ctl`
+  (verb `switch-off`): refused with `not-signed-in`, `busy` (an update or install is being written), `kept-on` (the
+  build VM is offered or runs), and in a desk VM with the host's `other-desk-signed-in`, `busy`, `kept-on` or `failed`;
+  otherwise ok, the Desk runs its own sign-out, and the PC powers off once nobody has been signed in for 8 seconds
+  (`tcpower.SwitchOff`). An answer not ready within 15 s is `failed` and arms nothing (the Desk gives up at 20 s; a
+  yes that reaches the helper later is dropped again with `switch-off-cancel`). A desk asks its host over its own channel (`thinclient-desk`, socket
+  `/run/thinclient/desk-power.sock`, root only; messages `signed_in`, `switch-off` `ask`/`go`); the host powers the PC
+  off after that desk has stopped, only while no other desk has someone signed in. `tc-info` also gives
+  `"can":["lock","switch-off","keys-1225"]`. The guide: "Lock and Switch off in the person's menu on the Desk".
 
 ## The restart notice after an update (P258, owner, 15 December 2026)
 
@@ -1173,6 +1245,18 @@ journal and the support report.
   client counts only the connections through its port 2222. An admin who wants an idle session to hold the VM connects
   through port 2222.
 
+## Calls in Chat over the private network only (P140, owner, 25 December 2026)
+
+- **The private network:** thin clients reach the call server's UDP port 7882 on the ERP's node, by UDP and that port
+  only (`integrations/headscale/policy.hujson`, the same line as the Windows client's); the internet relay is off.
+- **Screen sharing in the Desk window only, from our own sites only:** `ScreenCaptureAllowed` false and
+  `ScreenCaptureAllowedByOrigins` = the Desk's host and `media.hosts` (`tcsettings.chromium_policy`); the Web window
+  keeps `ScreenCaptureAllowed` false.
+- **Not in the image yet:** sharing the screen or a window on sway needs PipeWire, WirePlumber, `xdg-desktop-portal` and
+  `xdg-desktop-portal-wlr`. Their Debian 13 packages have open advisories rated high or critical (checked 25 December
+  2026), so they wait for the owner's decision; about 11 MB compressed when added (measured from Debian's packages).
+  Details, and how sound is kept on ALSA when they come: [the guide](../../docs/guides/thin-clients.md), section 23b.
+
 ## LocalSend (P308, owner, 20 December 2026)
 
 Files to and from ordinary [LocalSend](https://github.com/localsend/localsend) apps (Windows, macOS, Linux, Android,
@@ -1182,7 +1266,7 @@ open protocol, version 2 (no LocalSend code is copied): `thinclient-localsend` (
 
 - **While a person is signed in** (a Work session, from `thinclient-profile-ctl`), the thin client is `LS_<sign-in name
   up to "@">`: it announces itself by multicast (224.0.0.167:53317), answers LocalSend's HTTPS API on TCP 53317, and
-  asks the private network's other thin clients (peers tagged `tag:thinclient` in `tailscale status --json`) every 2 minutes,
+  asks the private network's other thin clients (peers tagged `tag:thinclient`, and Windows clients, `tag:desktopclient`, P198, which are listed but never verified, in `tailscale status --json`) every 2 minutes,
   since multicast does not cross the private network. Nobody signed in, a Personal session, or both switches off:
   silent, refusing, port closed.
 - **Receiving:** the Desk asks the person Accept or Decline (60 s); only then are the bytes taken, into memory only,
@@ -1341,6 +1425,8 @@ Later builds record theirs in the release record.
 - Bluetooth phone sign-in on real hardware and real adapters; the two real printers (driverless printing is
   expected to work but not checked against these models).
 - Our own copy of the Debian snapshot (rule "Our own copy of every upstream").
+- Screen and window sharing in calls (P140): PipeWire and the desktop portal wait for the owner's decision on their
+  open advisories (section "Calls in Chat over the private network only"); a real call without the internet relay.
 
 ## Licenses
 

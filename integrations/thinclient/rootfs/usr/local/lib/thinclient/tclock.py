@@ -40,7 +40,7 @@ import urllib.request
 
 RUN = os.environ.get('THINCLIENT_RUN', '/run/thinclient')
 STATE = os.path.join(RUN, 'locked')            # root writes it while locked: {"pid": the lock browser's pid}
-SOCK = os.path.join(RUN, 'lock.sock')          # Win+L (the kiosk user) and the Desk's name (the consent helper)
+SOCK = os.path.join(RUN, 'lock.sock')          # "now" (the kiosk user) and the Desk's name (the consent helper)
 SETTINGS = os.environ.get('THINCLIENT_LOCK_SETTINGS', '/etc/thinclient/lock.json')
 PAGE = 'file:///usr/share/thinclient/pages/lock.html'
 WORKSPACE = 'thinclient-lock'                  # the empty workspace shown while locked (sway config)

@@ -6,8 +6,9 @@
 # another app is in front; thinclient-web-ctl places, shows and hides it over sway's IPC socket (tcwindow.py), when
 # the person presses "Web" or another app on the Desk bar. No bar of sway's own.
 #
-# One key binding only, Win+L (the session lock, below): no key switches workspaces, reloads this file or ends sway.
-# While the screen is locked sway is in the lock's own mode, which has no binding at all.
+# Key bindings only to do nothing (below): Alt+F4 and Ctrl+N since 25 December 2026 (Win+L, the session lock, from
+# 21 to 25 December 2026). No key switches workspaces, reloads this file or ends sway. While the screen is locked sway
+# is in the lock's own mode, whose bindings all do nothing.
 # Written with AI assistance (Claude).
 
 # No X11 programs (the image has no Xwayland); no sway messages or dialogs on the screen.
@@ -124,8 +125,9 @@ exec /usr/local/sbin/thinclient-desk show-label
 # Owner, 22 December 2026 (Table 3 of the next thin-client update, option B): on a PC that runs one desk directly, a
 # second monitor shows "This PC can run one desk only." over the whole monitor. This bar starts on no monitor (the
 # output named here never exists); thinclient-host onedesk-watch adds every monitor but the Desk's to it at run time
-# and shows it ("mode overlay": over the screen, taking no room and no input). On a host, in a desk VM and at an install
-# or other special start the watcher ends at once and the bar stays on no monitor.
+# and shows it ("mode overlay": over the screen, taking no room and no input). On a host, in a desk VM, next to Windows
+# (the desktop option: nothing is shown there, screens table of 24 December 2026) and at an install or other special
+# start the watcher ends at once and the bar stays on no monitor.
 bar {
   id onedesk
   output thinclient-no-output
@@ -147,16 +149,25 @@ bar {
 }
 exec /usr/local/sbin/thinclient-host onedesk-watch
 
-# The session lock (owner, 21 December 2026: "setup win+L for locking"; screens agreed 22 December 2026). Win+L asks
-# thinclient-lock to lock now; it does nothing while nobody is signed in. While locked, thinclient-lock puts sway in the
-# mode "thinclient-lock", in which no key binding does anything (Win+L does nothing there; sway makes a mode only from
-# a binding in it, so it holds Win+L doing nothing, "nop"), shows the empty workspace "thinclient-lock" and the lock
-# window above everything; it puts sway back in the default mode at unlock. --to-code: the same key whatever the
-# keyboard layout. In the lock's mode the keys that close a Chromium window or tab, or quit it, do nothing either
-# (review, 22 December 2026): sway takes them before the lock window sees them, so a passer-by cannot close the lock
-# window (that would end the person's session). A page cannot cancel these keys, and Chromium has no policy for them.
-# Not checked on a real PC yet: that the Shift forms match with --to-code.
-bindsym --to-code Mod4+l exec /usr/local/sbin/thinclient-lock now
+# The keys of 25 December 2026 (P198, the agreed list of 25 December 2026, section 1): Alt+F4 and Ctrl+N do nothing on
+# the thin client ("we dont need this anywhere"). sway takes them in its default mode and does nothing ("nop"), before
+# any window sees them: Chromium's own Alt+F4 would close the window in front (a page cannot cancel it), and Ctrl+N
+# would open a window that the extensions then close. Replaces "Alt+F4 closes a blocked page's window" (SOP, P194,
+# 11 December 2026): a blocked window now closes by itself. Alt+Tab and Win+L are "not set by us": no binding, and
+# Chromium gives them no job either. Win+L's binding of 21 December 2026 ("setup win+L for locking": "exec
+# /usr/local/sbin/thinclient-lock now") is gone; the lock itself stays, reached from the person's menu and by the idle
+# lock. Ctrl+` and Ctrl+Tab are never sway's: the pages read them (the Desk page and the Web extension's keys.js).
+# --to-code: the same key whatever the keyboard layout.
+bindsym --to-code Mod1+F4 nop
+bindsym --to-code Ctrl+n nop
+
+# The session lock (owner, 21 December 2026; screens agreed 22 December 2026). While locked, thinclient-lock puts sway
+# in the mode "thinclient-lock", in which no key binding does anything (sway makes a mode only from a binding in it, so
+# it holds Win+L doing nothing, "nop"), shows the empty workspace "thinclient-lock" and the lock window above
+# everything; it puts sway back in the default mode at unlock. In the lock's mode the keys that close a Chromium window
+# or tab, or quit it, do nothing either (review, 22 December 2026): sway takes them before the lock window sees them,
+# so a passer-by cannot close the lock window (that would end the person's session). A page cannot cancel these keys,
+# and Chromium has no policy for them. Not checked on a real PC yet: that the Shift forms match with --to-code.
 mode "thinclient-lock" {
   bindsym --to-code Mod4+l nop
   bindsym --to-code Ctrl+w nop

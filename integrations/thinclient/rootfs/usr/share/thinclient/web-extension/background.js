@@ -10,9 +10,10 @@
 // P276 (owner, 16 December 2026): the second window is never an ordinary browser window with tabs and an address bar
 // of Chromium's own: a page's link to a new window from an app window opens one, and its tab is moved into a window
 // of its own without tabs. An address of the Desk (our own ERP) never opens here (the policy refuses its host): the
-// strip's title asks thinclient-web-ctl to open it in the Desk. Ctrl+PageUp / Ctrl+PageDown move to the previous / next
-// tab of the strip (the tiles first, then the sites in their order, round; owner, 20 December 2026, replacing P276's
-// Alt+PageUp / Alt+PageDown). keys.js and the strip's page read the keys and ask for "step".
+// strip's title asks thinclient-web-ctl to open it in the Desk. Ctrl+Tab / Ctrl+Shift+Tab move to the next / previous
+// tab of the strip (the tiles first, then the sites in their order, round; 25 December 2026, P198, replacing the
+// owner's Ctrl+PageUp / Ctrl+PageDown of 20 December 2026 and P276's Alt+PageUp / Alt+PageDown before them). keys.js
+// (in the sites' pages and the strip's page) reads the keys and asks for "step".
 //
 // The state (which window is which site, the site in front, the last request to open a site) is kept in session
 // storage, in memory: the strip draws itself from it, and the worker may be stopped and started again at any time.
@@ -316,8 +317,8 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     if (msg.cmd === 'activate' && (msg.site === '' || st.tabs.some((t) => t.site === msg.site))) activate(msg.site);
     else if (msg.cmd === 'open' && typeof msg.site === 'string') requestOpen(msg.site);
     else if (msg.cmd === 'close' && typeof msg.site === 'string') closeSite(msg.site);
-    else if (msg.cmd === 'step' && (msg.by === 1 || msg.by === -1)) step(msg.by);   // Ctrl+PageUp / Ctrl+PageDown
-    else if (msg.cmd === 'to-desk') { st.sw = (st.sw || 0) + 1; save(); }   // Ctrl+Tab: to the Desk (thinclient-web-ctl)
+    else if (msg.cmd === 'step' && (msg.by === 1 || msg.by === -1)) step(msg.by);   // Ctrl+Shift+Tab / Ctrl+Tab
+    else if (msg.cmd === 'to-desk') { st.sw = (st.sw || 0) + 1; save(); }   // Ctrl+`: to the Desk (thinclient-web-ctl)
     reply({ok: true});
   });
   return true;
@@ -325,7 +326,40 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
 
 // A page the Web app may not open (blocked by its policy): a site's window goes back, or to the site's own address;
 // any other window closes. At most three times a minute, so a site that keeps leading to a refused page never loops.
+// P198 (owner, 25 December 2026; the way out now that Alt+F4 does nothing): only the top frame counts (a refused frame
+// inside a page closes nothing). A tab that never showed an allowed page closes: a site's tab (opened from the Desk's
+// menu) with its site, and the Desk is told; a site's second window too, silently (a site opened it, not the Desk).
+// A tab that already showed a page goes back instead (the second window too, which closed before). The strip is never
+// closed. The Desk hears of it as it hears of any address of the Desk: BLOCKED_PATH is handed over through the strip's
+// title (st.desk), thinclient-web-ctl brings the Desk to the front and hands the path to the kiosk browser, whose
+// extension never loads it: it tells the Desk ({source: 'thinclient', type: 'blocked'}, when the Desk announced
+// "blocked"; the Desk shows "That page is not allowed on this thin client.").
+const BLOCKED_PATH = '/.thinclient/blocked';   // the consent extension's mark (consent-extension/background.js)
+const SHOWN_MAX = 100;                         // tabs remembered as having shown a page; the oldest are dropped
+chrome.webNavigation.onCommitted.addListener((e) => ready.then(() => {
+  if (e.frameId !== 0 || !/^(https|file):/.test(e.url || '')) return;
+  const list = (st.shown || []).filter((id) => id !== e.tabId);
+  list.push(e.tabId);
+  st.shown = list.slice(-SHOWN_MAX);
+  save();
+}));
+
+function tellDeskBlocked() {
+  if (!cfg.desk) return;
+  st.dseq = (st.dseq || 0) + 1;
+  st.desk = {seq: st.dseq, path: BLOCKED_PATH};
+  save();
+}
+
 const backs = new Map();
+function withinThree(tabId) {
+  const now = Date.now();
+  const recent = (backs.get(tabId) || []).filter((t) => now - t < 60000);
+  if (recent.length >= 3) return false;
+  recent.push(now);
+  backs.set(tabId, recent);
+  return true;
+}
 chrome.webNavigation.onErrorOccurred.addListener((e) => ready.then(() => {
   if (e.frameId !== 0) return;
   if (st.strip && e.tabId === st.strip.tab) {     // the strip is never closed here; refused at the start: again
@@ -333,14 +367,23 @@ chrome.webNavigation.onErrorOccurred.addListener((e) => ready.then(() => {
     return;
   }
   if (e.error !== 'net::ERR_BLOCKED_BY_ADMINISTRATOR') return;
-  toDesk(e.url);      // P276: refused because it is the Desk's: it opens in the Desk
+  const handed = toDesk(e.url);      // P276: refused because it is the Desk's: it opens in the Desk
+  const wasShown = (st.shown || []).includes(e.tabId);
   const entry = st.tabs.find((t) => t.tab === e.tabId);
-  if (!entry) { closeTab(e.tabId); return; }
-  const now = Date.now();
-  const recent = (backs.get(e.tabId) || []).filter((t) => now - t < 60000);
-  if (recent.length >= 3) return;
-  recent.push(now);
-  backs.set(e.tabId, recent);
+  if (!entry) {
+    if (st.second && e.tabId === st.second.tab && wasShown && withinThree(e.tabId)) {
+      chrome.tabs.goBack(e.tabId, () => { if (chrome.runtime.lastError) closeTab(e.tabId); });
+      return;
+    }
+    closeTab(e.tabId);
+    return;
+  }
+  if (!wasShown) {
+    closeSite(entry.site);
+    if (!handed) tellDeskBlocked();
+    return;
+  }
+  if (!withinThree(e.tabId)) return;
   chrome.tabs.goBack(e.tabId, () => {
     const site = (cfg.sites || []).find((s) => s.id === entry.site);
     if (chrome.runtime.lastError && site) chrome.tabs.update(e.tabId, {url: site.url});

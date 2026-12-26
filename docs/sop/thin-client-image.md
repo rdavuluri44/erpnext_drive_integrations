@@ -68,11 +68,14 @@ The office's thin clients start from a USB stick that stays in the PC, or from a
    both printer queues listed, and `screen.png` shows the browser full-screen with no other window (and no bar).
    `boot.software_render` is never set in a profile for real thin clients: the check refuses it without
    `boot.serial_log`.
-   On the first PC with a new Chromium, also press Ctrl+H and Ctrl+J: each must show "This page is blocked"
-   (the browser's own pages, P194), and Ctrl+P must show the print preview with the page in it. Ctrl+N must open
-   no second window (it may flash and close), and the Desk's print view must still open. Our own extension must
-   load: a page outside the allowed hosts goes back to the Desk instead of "This page is blocked", and with
-   `boot.serial_log` the start-up shows no "Loading of unpacked extensions is disabled" line.
+   On the first PC with a new Chromium, also press Ctrl+H and Ctrl+J: the browser's own pages are blocked
+   (P194, "This page is blocked"); since the keys of 25 December 2026 (P198) that window closes by itself and the
+   Desk says "That page is not allowed on this thin client." Ctrl+P must show the print preview with the page in it.
+   Ctrl+N and Alt+F4 must do nothing (no window, not even a flash; nothing closes), and the Desk's print view must
+   still open. Ctrl+\` (the key above Tab) must switch the apps and Ctrl+Tab / Ctrl+Shift+Tab the tabs of the app in
+   front; in the Web window F5 must still reload the site (the keys: `docs/guides/thin-clients.md`, section 18.12.6).
+   Our own extension must load: a page outside the allowed hosts goes back to the Desk instead of "This page is
+   blocked", and with `boot.serial_log` the start-up shows no "Loading of unpacked extensions is disabled" line.
    On a real thin client with the sign-in gate (the virtual PC is not on the private network), sign in and open the
    Drive and the DMS from the Desk: both show their own pages, not "trouble connecting to the login service" or "The
    connection is blocked … local network" (P193, 11 December 2026).
@@ -721,6 +724,16 @@ computer is not tagged `tag:admin`. Administrators view for now; a support role 
 later. **View-only is the baseline:** the screen is shared, nothing else; the administrator never types, clicks or
 runs anything on the thin client.
 
+**Who may view, from the next thin-client update (P198; owner, 25 December 2026):** only a person on the owner's list
+in the ERP, "Who may view screens for support". The thin client asks the ERP before the person at the screen is asked;
+the list is empty until the owner puts names on it, so nobody can view before that. Join the private network as
+yourself (step 1): a computer joined with a tag (`tag:admin` included) is refused. If a request is refused before the
+person sees anything, the thin client's `support-log.jsonl` says why (`refused: not on the list`, `refused: no answer
+from the ERP`, `refused: tagged device`, `refused: no person`). A thin client whose key the ERP did not keep (no TPM
+proof and no approval since this update) cannot be viewed until its next proof or approval. A name taken off the list
+ends a running view within about 20 seconds; with no answer from the ERP it ends after 50 seconds. Guide
+`thin-clients.md`, section 32.
+
 **Once per administrator and computer, before the first session:**
 
 1. **Join the private network as yourself:** install the Tailscale client, then
@@ -743,8 +756,8 @@ runs anything on the thin client.
    in the viewer's menu; never untick it.
 4. The viewer asks whether to trust a server without a password (the thin client's gate has none; the person is the
    lock). Answer yes: the private network carries and encrypts the session.
-5. The person at the thin client sees "Support wants to see your screen: Accept / Decline" with the administrator's
-   computer and sign-in name. Nothing is shown unless they accept; no answer within
+5. The person at the thin client sees "Support wants to see your screen: Allow / Decline" with the administrator's
+   computer and sign-in name. Nothing is shown unless they allow it; no answer within
    `support.consent_timeout_seconds` (30) is a refusal.
 6. While it runs, a red banner shows with **End now**; the session also ends when the administrator disconnects or
    after `support.max_session_minutes` (60).
@@ -925,7 +938,7 @@ every message, including the kiosk's own errors. Photograph the screen where it 
 | A black screen with a mouse pointer, or the browser restarting | The browser or sway cannot start (graphics) | Try `display_scale` or another PC; a test boot with `boot.serial_log` true shows the reason on a serial cable (sway's "Could not initialize renderer" means the graphics driver: tell the owner, with the PC model). |
 | The browser's "This site can't be reached" | Network, DNS or time | Check the office network; wait a minute (the clock); the address is in the private profile. |
 | The browser's "blocked by administrator" page | The page is not in `allowed_hosts` | Add the host to the private profile and build a new image. |
-| "This page is blocked" after Ctrl+H, Ctrl+J or another browser shortcut | Intended: the browser's own pages are blocked (P194, 11 December 2026) | Nothing to do; Alt+F4 closes the blocked page's window (if it was the only one, the kiosk starts again on the Desk). If printing shows "Loading preview" for ever, tell the owner: the print pages may have been renamed in a new Chromium. |
+| "This page is blocked" after Ctrl+H, Ctrl+J or another browser shortcut | Intended: the browser's own pages are blocked (P194, 11 December 2026) | Nothing to do. The blocked page's window closes by itself and the Desk says "That page is not allowed on this thin client."; a Web-window tab that already showed a page goes back (since the keys of 25 December 2026, P198). **Replaces** "Alt+F4 closes the blocked page's window" (P194, 11 December 2026): Alt+F4 now does nothing on the thin client. If a blocked window stays open, tell the owner. If printing shows "Loading preview" for ever, tell the owner: the print pages may have been renamed in a new Chromium. |
 | "error: file `/live/vmlinuz` not found" on a desktop | A desktop set up before 10 December 2026 found a plugged-in stick's TC_DATA | Take the stick out and restart; then upgrade the desktop ("Upgrade a desktop set up before"). |
 | A page's own "trouble connecting to the login service" (the Drive) | An image before 10 December 2026 with the sign-in gate on: the browser blocked the page's call to the gate's private address. On an image of 10 or 11 December: the same, for the Drive shown in the Desk's frame | Update the thin client (the update or a new stick). |
 | "The connection is blocked because it was initiated by a public page to connect to devices or servers on your local network" (the DMS in the Desk) | An image before the P193 fix of 11 December 2026: the Desk's frame was not allowed to reach the gate's private address | Update the thin client (the update or a new stick). |

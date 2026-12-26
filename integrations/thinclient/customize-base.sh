@@ -23,6 +23,34 @@ fi
 in_root test -x /usr/bin/qemu-system-x86_64 || { echo "customize-base.sh: QEMU is missing (P281, P279)" >&2; exit 1; }
 in_root test -e /usr/lib/x86_64-linux-gnu/qemu/ui-gtk.so || { echo "customize-base.sh: QEMU's screen (qemu-system-gui) is missing (P281)" >&2; exit 1; }
 
+echo "== base: our own builds of Debian packages (thinclient.py OWN_DEBS; tpm2-tss 4.1.7 since 24 December 2026)"
+# Each .deb is checked against its pinned SHA-256 and replaces the installed package of the same name (Debian's
+# version, installed by mmdebstrap with its dependants); a pinned package the image does not have is not added.
+mkdir -p "$root/tmp/own-debs"
+while read -r sha path; do
+  [ -n "$path" ] || continue
+  deb="$basework/debs/${path##*/}"
+  echo "$sha  $deb" | sha256sum -c --quiet || { echo "customize-base.sh: ${path##*/} is not its pinned SHA-256" >&2; exit 1; }
+  if in_root dpkg-query -W -f='${Status}' "$(dpkg-deb -f "$deb" Package)" 2>/dev/null | grep -q 'install ok installed'; then
+    cp "$deb" "$root/tmp/own-debs/"
+  fi
+done <<< "$TC_OWN_DEBS"
+if ls "$root"/tmp/own-debs/*.deb >/dev/null 2>&1; then
+  in_root sh -c 'dpkg -i /tmp/own-debs/*.deb'
+fi
+rm -rf "$root/tmp/own-debs" "$basework/debs"
+# Every installed package of each source must now be our version: a package of the source we did not build (a new
+# dependency) or a missing replacement stops the build.
+for want in $TC_OWN_DEBS_VERSIONS; do
+  src=${want%%=*} version=${want#*=}
+  found=$(in_root dpkg-query -W -f='${db:Status-Abbrev} ${source:Package} ${Package} ${Version}\n' | awk -v s="$src" '$1 ~ /^.i/ && $2 == s')
+  [ -n "$found" ] || { echo "customize-base.sh: no package of $src in the image; take its pin out of OWN_DEBS" >&2; exit 1; }
+  if wrong=$(echo "$found" | awk -v v="$version" '$4 != v' | grep .); then
+    echo "customize-base.sh: $src must be $version (our build), found:" >&2; echo "$wrong" >&2; exit 1
+  fi
+  echo "$src: $(echo "$found" | wc -l) packages at our $version"
+done
+
 echo "== base: the private-network client (P194; the publisher's static build, pinned and checked)"
 python3 - "$TC_TAILSCALE_URL" "$TC_TAILSCALE_SHA256" "$basework/tailscale.tgz" <<'FETCH'
 import hashlib, sys, urllib.request

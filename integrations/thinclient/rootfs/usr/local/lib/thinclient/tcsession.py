@@ -213,15 +213,21 @@ def post_event(origin, event, timeout=10, opener=None):
     return 'drop', None
 
 
-def get_offer(origin, device, zone, timeout=8, opener=None):
+def get_offer(origin, device, zone, timeout=8, opener=None, was=''):
     """Whether the company offers Personal on this thin client now (before anyone signs in). {'personal', 'until',
-    'answered'}; Personal is offered only on the ERP's word. 'answered' (single update, 13 December 2026): the ERP
-    answered, yes or no (an HTTP error, such as an ERP without this call, is an answer too); False only when it could
-    not be reached, so the start page knows whether to wait for it."""
+    'answered', 'ticket_proof'}; Personal is offered only on the ERP's word. 'answered' (single update, 13 December
+    2026): the ERP answered, yes or no (an HTTP error, such as an ERP without this call, is an answer too); False only
+    when it could not be reached, so the start page knows whether to wait for it. was (P394, CONTRACT.md section 14):
+    the old name made from the network card when it differs from the node's name (`device`), so a site or hours set
+    under the old name still count; not signed. 'ticket_proof' (P394): the ERP's switch, read by `proof_switch`, in an
+    answer of the ERP's (missing = "off")."""
     if not origin:
         return {'personal': False, 'until': None, 'answered': True}
     from urllib.parse import urlencode
-    url = origin + API + 'offer?' + urlencode({'device': device, 'tz': zone})
+    query = {'device': device, 'tz': zone}
+    if was and was != device and DEVICE.fullmatch(was):
+        query['was'] = was
+    url = origin + API + 'offer?' + urlencode(query)
     request = urllib.request.Request(url, headers={'Accept': 'application/json'})
     try:
         with (opener or urllib.request.urlopen)(request, timeout=timeout) as answer:
@@ -237,4 +243,16 @@ def get_offer(origin, device, zone, timeout=8, opener=None):
         return {'personal': False, 'until': None, 'answered': True}
     until = message.get('until')
     return {'personal': message.get('personal') is True, 'answered': True,
-            'until': until if isinstance(until, int) and not isinstance(until, bool) else None}
+            'until': until if isinstance(until, int) and not isinstance(until, bool) else None,
+            'ticket_proof': proof_switch(message)}
+
+
+PROOF_SWITCH = ('off', 'on')
+
+
+def proof_switch(message):
+    """P394: the ERP's switch `thinclient_ticket_proof` as `offer` gives it ("ticket_proof": "on" | "off"; the ERP
+    reports its "watch" as "off"; agreed 25 December 2026 with the server's side, to be written into CONTRACT.md
+    section 14). Missing or anything else (an older ERP): "off". The one place that reads it."""
+    got = message.get('ticket_proof') if isinstance(message, dict) else None
+    return got if got in PROOF_SWITCH else 'off'

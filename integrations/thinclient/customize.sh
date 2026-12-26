@@ -89,7 +89,7 @@ if [ ! -s "$root/usr/share/thinclient/personal/blocklist/adult.txt" ]; then
 fi
 in_root systemctl enable thinclient-profile-ctl.service
 
-echo "== the session lock: Win+L, the lock after the idle time, unlocked by the person's passkey"
+echo "== the session lock: Lock in the menu, the lock after the idle time, unlocked by the person's passkey"
 chmod 755 "$root/usr/local/sbin/thinclient-lock"
 in_root systemctl enable thinclient-lock.service
 
@@ -169,7 +169,8 @@ fi
 if [ "$TC_WIFI" = yes ]; then
   in_root systemctl enable iwd.service thinclient-wifi-restore.service thinclient-wifi.service
 fi
-in_root systemctl enable thinclient-stick-good.timer thinclient-stick-update.timer thinclient-support-report.timer
+in_root systemctl enable thinclient-stick-good.timer thinclient-stick-update.timer thinclient-support-report.timer \
+    thinclient-tpm-reprove.timer
 # P374: a published update is downloaded at once when the server's signed nudge says so (thinclient-localsend)
 in_root systemctl enable thinclient-update-nudge.path
 # P218: the stick's install drive follows the good slot (a timer); the install mode is a target the boot menu names.
