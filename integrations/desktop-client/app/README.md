@@ -98,6 +98,7 @@ even a site's name (only "desk", "own site 2", "outside"), a password, a key, a 
   | Address | Goes to |
   |:--|:--|
   | `/desk/...` or `/insights...` on the Desk's own origin (`/app/...` counts as `/desk/...`; also inside `?open=` and `#open:`) | event `open-link` `{path}` |
+  | `/received-file?id=` and 20 to 140 letters, digits, `-` or `_`, on the Desk's own origin | asked first: a file goes into Drive; else (in the archive, ended) event `open-link` `{path}` |
   | another of `sites` | event `open-link` `{site, path}` |
   | the Desk's page itself | nowhere: it is there |
   | anything else on the Desk's origin, and `blob:` | the Desk as a file, when a file comes; a page is dropped and logged |

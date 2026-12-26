@@ -102,6 +102,11 @@ test('links', () => {
     ['/place', ''], ['/place/', ''], ['/place#drive', ''], ['/place?x=1', ''], ['/place#open:/desk/x', '/desk/x'], ['/place?a=1&open=%2Fdesk%2Fx%3Fy#z', '/desk/x?y'],
     ['/place#open:https://other.example.com/desk/', ''], ['/place?open=%2Fdesk%2Fa%20b', ''], ['/place?reopen=/desk/x', '']]) assert.equal(of(erp + s), '|' + want, s);
   for (const s of ['/desk', '/insightsx', '/files/a.pdf', '/api/method/x', '/printview?a', '/login', '/', '/desk/a b', '/desk/a\\b', '/place2', '//desk/x', '/desk/' + 'x'.repeat(5000)]) assert.equal(of(erp + s), 'no', s);
+  // A file somebody sent: exactly this address.
+  const sent = '/received-file?id=' + 'aZ0_-'.repeat(4);
+  for (const s of [sent, sent + 'x'.repeat(120), '/place#open:' + sent]) assert.equal(of(erp + s), '|' + s.replace('/place#open:', ''), s);
+  for (const s of [sent.slice(0, -1), sent + 'x'.repeat(121), sent + '&a=1', sent + '#a', sent + '%20', '/received-file', '/received-file/?id=' + 'a'.repeat(20), '/received-file?x=1&id=' + 'a'.repeat(20)]) assert.equal(of(erp + s), 'no', s);
+  assert.equal(of(files + sent), files + '|' + sent);
   same([of(files + '/f/1?a#b'), of(files), of(files + '?a')], [files + '|/f/1?a#b', files + '|/', files + '|/?a']);
   for (const s of ['https://sso.example.com/if/user', 'https://other.example.com/desk/x', 'https://erp.example.com.other.example/desk/x', 'http://erp.example.com/desk/x', 'javascript:alert(1)', 'about:blank', '',
     files + '//other.example.com', 'blob:https://erp.example.com/1']) assert.equal(of(s), 'no', s);

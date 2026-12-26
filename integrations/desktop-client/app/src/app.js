@@ -483,9 +483,10 @@ class App {
     this.offline.clear();
     this.notices.clear();
     s.unsaved = [];
-    if (this.question.open || s.on) { const id = this.question.id || s.on.id; if (this.node) this.node.send(this.question.open ? { t: 'support_answer', id, allow: false } : { t: 'support_end', id }); }
+    // The node ends an open question or view by itself then, with the reason "signed_out": nothing of ours may come before it.
     this.question.clear();
     s.on = null;
+    this.opened = this.allowed = '';
     // First of all: the node ends the calls and takes no old password any more, however long Chat's old page stays.
     if (this.node) s.calls.password = this.node.signedOut();
     this.endChats();
@@ -724,7 +725,7 @@ class App {
     const stays = () => { this.watch.stays(); this.coverAgain(); };
     wc.on('did-stop-loading', () => { this.settle(); if (!wc.isLoadingMainFrame()) stays(); });
     wc.on('input-event', (e, input) => { if (/^(?:rawKeyDown|keyDown|mouseDown|touchStart|pointerDown)$/.test(input.type)) this.touched = true; });
-    wc.on('did-navigate', (e, address, status) => { this.touched = false; this.passkeys = 0; this.pageGone(); this.watch.stays(); s.deskReady = false; this.started(); this.moved(address); this.status = status; });
+    wc.on('did-navigate', (e, address, status) => { this.touched = false; this.passkeys = 0; s.deskReady = false; this.started(); this.moved(address); this.pageGone(); this.watch.stays(); this.status = status; });
     wc.on('did-frame-navigate', (e, address, code, text, main, process, frame) => {
       const f = !main && address === 'about:blank' && this.emptying.size ? webFrameMain.fromId(process, frame) : null;
       if (f) this.emptying.delete(f.frameTreeNodeId);
@@ -831,6 +832,8 @@ class App {
     if (go !== 'load') { this.log('site: blocked in a new window, ' + core.kindOf(config, address)); return; }
     if (!this.deskRuns()) { if (this.desk) this.desk.webContents.loadURL(address).catch(() => {}); return; }      // at the sign-in: nothing is open that could be lost
     const link = core.linkOf(config, address);
+    // A file somebody sent is a file while it is here; in the archive, or ended, its address is a page.
+    if (link && !link.site && core.isReceived(link.path)) { this.lateFile([config.deskOrigin + link.path], '', wc, true, link); return; }
     if (link) { this.log('site: a link for the Desk, ' + core.kindOf(config, address)); if (link.path) this.tellDesk('open-link', link.site ? link : { path: link.path }); return; }
     // Nothing the Desk can show: a file, which goes into Drive.
     if (this.requests.closed) return;
@@ -839,8 +842,8 @@ class App {
 
   // ---- files --------------------------------------------------------------------------------------------------------------
 
-  // What the engine itself took for a download, or a new window's address: asked again, into memory. window: only when it is a file.
-  async lateFile(chain, name, wc, window) {
+  // What the engine itself took for a download, or a new window's address: asked again, into memory. window: only when it is a file; link: what the Desk opens when it is none.
+  async lateFile(chain, name, wc, window, link) {
     const { config, state: s } = this, turn = s.turn, address = chain[chain.length - 1];
     if (!chain.every(x => core.mayDownload(config, x))) return this.fileBlocked();
     if (this.requests.closed) return this.log('download: not begun, its person signed out');
@@ -849,9 +852,11 @@ class App {
     if (address.startsWith('data:')) try { f = { bytes: Buffer.from(await (await fetch(address)).arrayBuffer()), address, headers: {} }; } catch { /* below */ }
     else f = await again(this.session, address, wc).catch(() => null);
     if (turn !== s.turn) return this.log('download: stopped at the sign-out');
+    const page = f && window && !address.startsWith('blob:') && !isFileAnswer(f.headers) && !/^(?!text\/html|application\/xhtml)./i.test(f.headers['content-type'] || '');
+    if (link && (!f || page)) { this.log('site: a link for the Desk, a file that is not here'); this.tellDesk('open-link', { path: link.path }); return; }
     if (!f) return this.fileFailed();
     if (!core.mayDownload(config, f.address)) return this.fileBlocked();
-    if (window && !address.startsWith('blob:') && !isFileAnswer(f.headers) && !/^(?!text\/html|application\/xhtml)./i.test(f.headers['content-type'] || '')) return this.log('window: a page the Desk has no place for');
+    if (page) return this.log('window: a page the Desk has no place for');
     this.file({ name: name ? core.fileName(name) : core.nameFrom(f.headers['content-disposition'], address), bytes: f.bytes, address: f.address.startsWith('blob:') ? core.originOf(f.address) + '/' : f.address });
   }
   // Alt and a click makes the engine ask twice, for a download and for a page. Two answers alone are two files: a page may ask for both.

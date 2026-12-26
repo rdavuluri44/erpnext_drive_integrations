@@ -143,7 +143,9 @@ const mayDownload = (config, s) => s.startsWith('data:') || isOurs(config, s);
 
 const odd = s => s.length > 4000 || /[\0-\x20\\\x7F]/.test(s);
 // The Desk's rule for "#open:" and "?open=": a page of the business system, without a space or a backslash.
-const isDeskPath = p => !odd(p) && (p.startsWith('/desk/') || /^\/insights(?:$|[/?])/.test(p));
+// And the page of a file that somebody sent (P397): exactly its address.
+const isReceived = p => /^\/received-file\?id=[A-Za-z0-9_-]{20,140}$/.test(p);
+const isDeskPath = p => !odd(p) && (p.startsWith('/desk/') || /^\/insights(?:$|[/?])/.test(p) || isReceived(p));
 
 // A link to one of our own sites opens in the running Desk (CONTRACT.md 10). `site` is empty for the Desk's own origin; `path`
 // is empty when it is the Desk's page itself. null for an address the Desk has no place for: a file, a print, the sign-in.
@@ -604,6 +606,6 @@ class DeskWatch {
 // The Desk's boxes, moved down to where its page stands. `down` need not be whole (125 and 150 %): up and down to whole pixels, never smaller.
 const moveBoxes = (boxes, down) => boxes.map(([x, y, w, h]) => { const top = Math.floor(y + down); return [x, top, w, Math.ceil(y + down + h) - top]; });
 
-module.exports = { samePerson, fromOf, KEPT_COOKIES, cookiesToGo, cookieKey, reaches, isDeskPage, moveBoxes, DeskWatch, CLIENT_COOKIE, clientCookie, PAGES, parseAddress, isAppAddress, ipv4, isPrivateNetwork, isHostName, isLoopback, parseConfig, decide, isOurs, originOf, kindOf, mayDownload, linkOf, leavesDesk, takenLink, atSignIn, signInFailed,
+module.exports = { isReceived, samePerson, fromOf, KEPT_COOKIES, cookiesToGo, cookieKey, reaches, isDeskPage, moveBoxes, DeskWatch, CLIENT_COOKIE, clientCookie, PAGES, parseAddress, isAppAddress, ipv4, isPrivateNetwork, isHostName, isLoopback, parseConfig, decide, isOurs, originOf, kindOf, mayDownload, linkOf, leavesDesk, takenLink, atSignIn, signInFailed,
   keyOf, deskWord, route, KeyHold, FileRequests, ProxyRule, resolverRules, isChat, mayCapture, nodeHello, parseNodeLine, restartPause, noticeText, parseDeskCall, isCount, CALL_MOST, coverOf, isPage, parsePageCall,
   pageFileType, SupportQuestion, Notices, OfflineCopy, fileName, fileType, reachesOut, nameFrom, weakensUs, badArguments, compareVersions, isTooOld, readyVersion, lastGood, PauseWait, pauseTry, STARTS_AWAY_SECONDS };
