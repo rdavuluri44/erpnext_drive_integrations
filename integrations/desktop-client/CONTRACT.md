@@ -22,7 +22,7 @@ App to node:
 - `{"t":"config","v":1,"proxy_password","helper_token","control_url","state_dir","hosts":[...],"device_name","downloads_dir","approval_url","support_admins":[...],"support_consent_seconds","support_session_minutes","call_server","call_password"}`
   first, once. Both secrets are new at each start, 32 characters or more. `support_admins` is accepted and not
   used any more (section 13); the two support limits are optional
-  (defaults 30 s and 60 min, ranges 10-120 s and 5-480 min). `call_server` (`100.x.y.z:port`, the call server's address on
+  (defaults 30 s and 60 min, ranges 10-120 s and 5-60 min). `call_server` (`100.x.y.z:port`, the call server's address on
   the private network, from 100.64.0.0/10) and `call_password` (new at each start, 32 characters or more) come together or not
   at all, else `bad_config`; without them the node opens no call relay (section 7). The app makes the password (64 hex digits)
   and sends both only when `chat_site` is set too.

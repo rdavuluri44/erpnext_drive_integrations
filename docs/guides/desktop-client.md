@@ -278,7 +278,7 @@ on this PC"; the log names the rule, never the value.
 | `call_server` | empty: no calls | `100.x.y.z:port`, the call server's address on the private network; the port must be the one the policy names (7882) |
 | `offline_hours` | 12 | 0 (off) to 12 |
 | `support_consent_seconds` | 30 | 10 to 120 |
-| `support_session_minutes` | 60 | 5 to 480 |
+| `support_session_minutes` | 60 | 5 to 60 |
 | `product` | none, needed to install | 2 to 40 letters, digits, `.`, `_`, `-`; folder, registry and Windows id. **Never change it later** |
 | `name` | none, needed to install | up to 60 characters: Start menu, notifications, installed apps, icon beside the clock, file properties, the pause's text; a change reaches the Start menu with the next update |
 | `publisher` | none, needed to install | up to 60 characters: installed apps and file properties. The real one stands only in the private profile. Windows' warning on a downloaded setup file says "unknown publisher" until the file has a Windows signature |
