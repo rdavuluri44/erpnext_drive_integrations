@@ -329,7 +329,10 @@ def wanted():
     """{user: what the sign-in service must hold}: '' refused, 'pass <until>', 'ended <until>' (for a day, for its text). It
     raises when the setting or the list cannot be read: then nothing is changed there, neither way."""
     from erpnext_drive_integrations.custom_hr import app_settings
-    if frappe.conf.get(OFF_KEY) or app_settings.value(SETTING) != 'yes':
+    if frappe.conf.get(OFF_KEY):
+        return {}
+    frappe.db.get_singles_dict(app_settings.DOCTYPE, cast=False)   # raises here; `value` would answer the default, "no"
+    if app_settings.value(SETTING) != 'yes':
         return {}
     out = {}
     for row in frappe.get_all(LIST, fields=['user', 'pass_until']):

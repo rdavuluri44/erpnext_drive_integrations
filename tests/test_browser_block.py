@@ -470,7 +470,8 @@ class TheSignInService(Case):
                 raise self.answer
             self.calls.append({k: v[0] for k, v in parse_qs(path.partition('?')[2]).items()} | {'path': path.partition('?')[0]})
             return {'passing': self.answer}
-        for patch in (mock.patch.object(signin_service, 'config', return_value=('https://signin.example.com', 'x' * 20)),
+        for patch in (mock.patch.object(fake.db, 'get_singles_dict', return_value={}, create=True),
+                      mock.patch.object(signin_service, 'config', return_value=('https://signin.example.com', 'x' * 20)),
                       mock.patch.object(signin_service, 'person_pk', side_effect=lambda user: user),
                       mock.patch.object(signin_service, '_client_call', side_effect=call),
                       mock.patch.object(signin_service, 'client', return_value=types.SimpleNamespace(pages=lambda path: self.rows)),
@@ -530,6 +531,9 @@ class TheSignInService(Case):
         with mock.patch.object(gates.app_settings, 'value', side_effect=OSError):
             block.sync()
         with mock.patch.object(fake, 'get_all', side_effect=OSError):
+            block.sync()
+        self.on = 'no'          # what the settings answer when their record cannot be read
+        with mock.patch.object(fake.db, 'get_singles_dict', side_effect=OSError):
             block.sync()
         self.assertEqual(self.told(), [])
 
