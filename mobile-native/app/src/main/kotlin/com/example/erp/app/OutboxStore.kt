@@ -538,6 +538,9 @@ class OutboxStore private constructor(private val app: Context) {
             tidyPhotos()
             for (round in 1..ROUNDS) {
                 if (!once(writer, reader, tracer, now, progress, boxTried, spread) || round == ROUNDS) return
+                // S6, S10: another round asks `request_status` first, so a wait the server named for it ends the run (also
+                // where OB12 releases the hold each round); the next run comes when it is over.
+                slowDown.leftMs(Requests.STATUS).takeIf { it > 0 }?.let { nextSend = minOf(nextSend, it); return }
                 // b56 S1: spread, so the phones of one site do not ask again in the same second.
                 pause(spread.wait(AGAIN_MS))
             }
@@ -551,7 +554,11 @@ class OutboxStore private constructor(private val app: Context) {
             if (job) SendBox.sending.set(false)
             if (mine) {
                 running.set(false)
-                nextSend.takeIf { it != Long.MAX_VALUE }?.let { sendIn(maxOf(it, Spread.MIN_MS)) }
+                // OB12: however the run ended, an own online check-in or check-out that waits still gets its run at its last call.
+                // One already in its last minute is left out (else a run every second); this run was its last call, unless an
+                // older item stopped the run before it was reached.
+                val lastCall = waiting.mapNotNull { Outbox.lastCallInMs(it, phoneClock()) }.filter { it > 0 }.minOrNull() ?: Long.MAX_VALUE
+                minOf(nextSend, lastCall).takeIf { it != Long.MAX_VALUE }?.let { sendIn(maxOf(it, Spread.MIN_MS)) }
             }
         }
     }
@@ -601,9 +608,18 @@ class OutboxStore private constructor(private val app: Context) {
                 if (reply is Reply.NoConnection || reply is Reply.Unsafe || (reply is Reply.Answer && (reply.status == 401 || reply.status in 300..399))) return again
                 // Q14: nothing is decided from an answer that cannot be read.
                 val status = Requests.status(reply)
-                // Unreadable (a server failure, busy): kept and asked again, so a late "done" still says sent.
+                // Unreadable (a server failure, busy): kept and asked again, so a late "done" still says sent. In this run
+                // only after a server failure (OB4), a 429 ends its asking (OB11); after both a later run comes by itself
+                // while the app is open ([lateOnes] asks for its own). With the app closed the job asks (J8).
                 if (status == null) {
                     held += item.doc
+                    if (reply is Reply.Answer && (reply.status == 429 || reply.status >= 500)) {
+                        if (reply.status >= 500) again = true
+                        // On the time since boot, as in [lateOnes]; not known (a restart, no clocks): the longest wait.
+                        val at = phoneClock()
+                        val waitedMs = item.mark?.takeIf { it.boot == at.boot }?.let { at.sinceBootMs - it.sinceBootMs }?.takeIf { it >= 0 } ?: Long.MAX_VALUE
+                        if (!late) nextSend = minOf(nextSend, askAgainMs(waitedMs, spread))
+                    }
                     continue
                 }
                 keepDays = status.keepDays
@@ -702,11 +718,14 @@ class OutboxStore private constructor(private val app: Context) {
                 changes++
                 val now = phoneClock()
                 val pastMs = item.mark?.takeIf { it.boot == now.boot }?.let { now.sinceBootMs - it.sinceBootMs - (item.limitMs ?: 0L) } ?: Long.MAX_VALUE
-                val askMs = slowDown.leftMs(Requests.STATUS).takeIf { it > 0 } ?: spread.wait(pastMs.coerceIn(Recovery.WAITS_MS.first(), Recovery.WAITS_MS.last()))
-                nextSend = minOf(nextSend, askMs)
+                nextSend = minOf(nextSend, askAgainMs(pastMs, spread))
             }
         }
     }
+
+    /** The question a busy server did not answer comes again when the wait it named is over, else after as long as it waited already ([waitedMs]), 5 s to 5 min. */
+    private fun askAgainMs(waitedMs: Long, spread: Spread): Long =
+        slowDown.leftMs(Requests.STATUS).takeIf { it > 0 } ?: spread.wait(waitedMs.coerceIn(Recovery.WAITS_MS.first(), Recovery.WAITS_MS.last()))
 
     companion object {
         /** SD22: this long after a change's time is over its run comes. */

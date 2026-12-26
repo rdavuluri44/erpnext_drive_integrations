@@ -59,7 +59,8 @@ tap leads to a finished screen. This folder currently holds the foundation every
     a code (a 404 during a deploy, 408, 413, 425, a 403 page), an unknown or passing code, and any 429 keep it waiting
     until its age limit; it is asked `request_status` first at the next chance. An own online check-in or check-out goes at the latest a minute before
     its minutes end, whatever a hold or that wait says (OB12); the outbox times its own next send (a hold's end, that
-    last call), and a slow-down on a screen says the kept words ("Saved on this phone. It is sent by itself ...").
+    last call, `request_status` that a busy server did not answer: when the wait it named is over, else after as long as the save waited already,
+    5 s to 5 min; for a save made without signal always about 5 min), and a slow-down on a screen says the kept words ("Saved on this phone. It is sent by itself ...").
   - Bounded reads (b55, 8 Dec 2026; app `OfflineReads`): the reads through `OfflineReads.read` (Cockpit and its figures,
     My attendance, My team, HR's first page, Inbox and an entry, Tasks and a task page, other sign-ins) and the bar's
     Inbox and Tasks numbers end within 40 s, all their calls together. Past that the screen is answered as without a
@@ -444,7 +445,8 @@ tap leads to a finished screen. This folder currently holds the foundation every
   answer per capture). An offline check-out, `self_correct` and one's own task add / start / wait / done go once they
   carry their late signature; an online check-in or check-out and `save_capture` are not taken by the token, so they
   are never copied. Each goes with the token in `X-Unformat-Send-Token` alone (never `Authorization`, a
-  cookie or the waiting check-in's header), asks `request_status` first after a lost answer, follows Retry-After and
+  cookie or the waiting check-in's header), asks `request_status` first after a lost answer (an answer to that question
+  that cannot be read, from a busy server, a gateway or a hotspot's page, plans the job again, J8), follows Retry-After and
   the busy hold, and runs one at a time with the open app's sending. The token and the copies are sealed with a second
   key in the chip that needs no fingerprint (StrongBox where the phone has it; deleted when the chip did not make it in
   hardware, AES-256 and without a fingerprint; usable only after the first unlock since a restart). Every wipe takes that

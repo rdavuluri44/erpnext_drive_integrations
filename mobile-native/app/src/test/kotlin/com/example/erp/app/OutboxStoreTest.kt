@@ -363,14 +363,19 @@ class OutboxStoreTest {
         val online = checkIn().copy(online = true, limitMs = Outbox.onlineLimitMs(10), header = null, mark = com.example.erp.core.ClockMark(T0, 50_000L, 3))
         assertTrue(store().keep(online))
         store().slowDown = com.example.erp.core.SlowDown { 0L }.also { it.note(Attendance.CHECK_IN, 429, "1800", T0) }
+        val next = mutableListOf<Long>()
+        store().sendIn = { next += it }
         try {
             val server = Server(Attendance.CHECK_IN to Reply.Answer(429))
             flush(store(), server)
             assertEquals("sent whatever the hold said", 1, server.count(Attendance.CHECK_IN))
             assertEquals(ID, store().waiting.single().id)
             assertTrue(store().told.isEmpty())
+            // An item already in its last minute plans no last-call run of its own: else a run every second against a busy server.
+            assertTrue("no run within the last minute: $next", next.none { it < 60_000L })
         } finally {
             store().slowDown = APP_HOLDS
+            store().sendIn = {}
         }
     }
 
@@ -491,6 +496,178 @@ class OutboxStoreTest {
         assertTrue(store().waiting.isEmpty())
     }
 
+    /** OB4: a server failure at the question is asked again in the same run, as `in_progress` is. */
+    @Test
+    fun ob4_aServerFailureAtTheQuestionIsAskedAgainSoon() {
+        store().keep(checkIn(tried = true))
+        val server = Server(
+            Requests.STATUS to Reply.Answer(503),
+            Requests.STATUS to Reply.Answer(200, fields = mapOf("received" to "true", "state" to "done")),
+        )
+        flush(store(), server)
+        assertEquals("asked again, nothing sent again", listOf(Requests.STATUS, Requests.STATUS), server.calls.map { it.first })
+        assertTrue(store().waiting.isEmpty())
+        assertTrue(store().told.single().ok)
+    }
+
+    /** OB4: a server that stays busy is asked three times a run, about 5 s apart, never at once and never without an end. */
+    @Test
+    fun ob4_aServerThatStaysBusyIsAskedAtMostThreeTimesARunWithAWaitBetween() {
+        store().keep(checkIn(tried = true))
+        val server = Server(Requests.STATUS to Reply.Answer(503))
+        val pauses = mutableListOf<Long>()
+        store().flush(server, server, Tracer(), now = { wall }, pause = { pauses += it }, spread = com.example.erp.core.Spread { 0.0 })
+        assertEquals(List(3) { Requests.STATUS }, server.calls.map { it.first })
+        assertEquals(listOf(3_500L, 3_500L), pauses)
+        assertEquals("kept", ID, store().waiting.single().id)
+    }
+
+    /** While the app is open the outbox times its own next question to a busy server: never at once, 5 minutes apart at most, or when the wait it named is over. */
+    private fun nextQuestionAfter(status: Int) {
+        store().keep(checkIn(tried = true).copy(mark = com.example.erp.core.ClockMark(T0, 50_000, 3)))
+        val asked = mutableListOf<Long>()
+        store().sendIn = { asked += it }
+        val hold = com.example.erp.core.SlowDown { 0L }
+        store().slowDown = hold
+        try {
+            for ((waited, next) in listOf(0L to 5_000L, 60_000L to 60_000L, 3_600_000L to 300_000L)) {
+                store().phoneClock = { com.example.erp.core.ClockMark(T0 + waited, 50_000 + waited, 3) }
+                asked.clear()
+                val server = Server(Requests.STATUS to Reply.Answer(status))
+                store().flush(server, server, Tracer(), now = { wall }, pause = {}, spread = com.example.erp.core.Spread.NONE)
+                assertEquals("$status after $waited ms", listOf(next), asked)
+            }
+            hold.note(Requests.STATUS, status, "600", T0)
+            asked.clear()
+            flush(store(), Server(Requests.STATUS to Reply.Answer(status)))
+            assertEquals("the wait the server named", listOf(600_000L), asked)
+            assertEquals("kept", ID, store().waiting.single().id)
+        } finally {
+            store().slowDown = APP_HOLDS
+            store().sendIn = {}
+        }
+    }
+
+    @Test
+    fun ob11_a429AtTheQuestionPlansALaterRunByItself() = nextQuestionAfter(429)
+
+    @Test
+    fun ob4_a503AtTheQuestionPlansALaterRunByItself() = nextQuestionAfter(503)
+
+    /** The wait to the next question runs on the time since boot: a clock set back never makes it short, and a wait not known is the longest. */
+    @Test
+    fun ob4_aClockSetBackNeverShortensTheWaitToTheNextQuestion() {
+        val asked = mutableListOf<Long>()
+        store().sendIn = { asked += it }
+        try {
+            // Kept a minute ago on this boot; then before a restart; then without its clocks. The wall clock went back an hour.
+            wall = T0 - 3_600_000L
+            store().phoneClock = { com.example.erp.core.ClockMark(wall, 110_000, 3) }
+            for ((mark, next) in listOf(com.example.erp.core.ClockMark(T0, 50_000, 3) to 60_000L, com.example.erp.core.ClockMark(T0, 50_000, 2) to 300_000L, null to 300_000L)) {
+                store().keep(checkIn(tried = true).copy(mark = mark))
+                asked.clear()
+                val server = Server(Requests.STATUS to Reply.Answer(503))
+                store().flush(server, server, Tracer(), now = { wall }, pause = {}, spread = com.example.erp.core.Spread.NONE)
+                assertEquals("$mark", listOf(next), asked)
+                store().forget()
+            }
+        } finally {
+            store().sendIn = {}
+        }
+    }
+
+    /**
+     * S6, OB12: past its minutes an own check-in's question goes whatever the hold said, but once a run when the busy server
+     * ([ID]: 503, "600") names a wait; [others] are answered `in_progress`, which asks for a further round. The IDs asked about.
+     */
+    private fun askedWithANamedWait(vararg others: Pending): List<String?> {
+        store().keep(checkIn(tried = true).copy(limitMs = Outbox.onlineLimitMs(5), online = true))
+        for (other in others) store().keep(other)
+        store().phoneClock = { com.example.erp.core.ClockMark(T0, 50_000 + 6 * 60_000, 3) }
+        val slow = com.example.erp.core.SlowDown { 0L }
+        val next = mutableListOf<Long>()
+        store().slowDown = slow
+        store().sendIn = { next += it }
+        try {
+            val asked = mutableListOf<String?>()
+            val server = Transport { method, args, _ ->
+                asked += args["request_id"]
+                if (args["request_id"] == ID) Reply.Answer(503).also { slow.note(method, 503, "600", T0) } else busy
+            }
+            store().flush(server, server, Tracer(), now = { wall }, pause = {})
+            assertEquals("the next run comes when the wait is over", listOf(600_000L), next)
+            assertEquals("all kept", others.size + 1, store().waiting.size)
+            return asked
+        } finally {
+            store().slowDown = APP_HOLDS
+            store().sendIn = {}
+        }
+    }
+
+    @Test
+    fun ob12_aNamedWaitIsNotAskedThroughInTheSameRun() = assertEquals(listOf<String?>(ID), askedWithANamedWait())
+
+    @Test
+    fun ob12_aNamedWaitEndsTheRunAlsoWhenAnotherItemWaits() {
+        val other = checkIn(id = "req-0000000000000002", at = T0 - 1, tried = true).copy(doc = "own|SITE-B|2026-12-06", key = "in|SITE-B|2026-12-06")
+        assertEquals(listOf<String?>(other.id, ID), askedWithANamedWait(other))
+    }
+
+    /**
+     * OB12: a busy server names a wait of 10 minutes for the question, so past an own online check-in's 10 minutes. The next run
+     * comes at the check-in's last call all the same, a minute before its minutes end, and sends it. [first]: a save made before
+     * it whose question gets that answer; null: the check-in's own question does.
+     */
+    private fun lastCallComesBefore(status: Int, first: Pending?) {
+        var since = 0L
+        store().phoneClock = { com.example.erp.core.ClockMark(T0 + since, 50_000L + since, 3) }
+        val slow = com.example.erp.core.SlowDown { since }
+        val next = mutableListOf<Long>()
+        store().slowDown = slow
+        store().sendIn = { next += it }
+        try {
+            first?.let { store().keep(it) }
+            store().keep(checkIn(tried = first == null).copy(online = true, limitMs = Outbox.onlineLimitMs(10), header = null))
+            var asked = 0
+            val busyNow = Transport { method, _, _ -> if (slow.held(method)) Reply.Answer(429) else Reply.Answer(status).also { asked++; slow.note(method, status, "600", T0) } }
+            store().flush(busyNow, busyNow, Tracer(), now = { wall }, pause = {})
+            assertEquals("each call once", if (first == null) 1 else 2, asked)
+            assertEquals("at the last call, not when the wait is over", listOf(9 * 60_000L), next)
+            since = 9 * 60_000L
+            val sent = mutableListOf<String>()
+            val back = Transport { method, _, _ ->
+                if (slow.held(method)) Reply.Answer(429)
+                else (if (method == Requests.STATUS) notReceived else Reply.Answer(200, fields = mapOf("name" to "FAE-1"))).also { sent += method }
+            }
+            store().flush(back, back, Tracer(), now = { wall }, pause = {})
+            assertEquals("asked first, then sent in time", listOf(Requests.STATUS, Attendance.CHECK_IN), sent)
+            assertEquals(listOfNotNull(first?.id), store().waiting.map { it.id })
+        } finally {
+            store().slowDown = APP_HOLDS
+            store().sendIn = {}
+        }
+    }
+
+    @Test
+    fun ob12_aNamedWaitForAnotherSavesQuestionNeverSkipsTheLastCall() =
+        lastCallComesBefore(503, checkIn(id = "req-0000000000000002", at = T0 - 1, tried = true).copy(doc = "own|SITE-B|2026-12-06", key = "in|SITE-B|2026-12-06"))
+
+    @Test
+    fun ob12_aNamedWaitForItsOwnQuestionNeverSkipsTheLastCall() {
+        for (status in listOf(429, 503)) lastCallComesBefore(status, null)
+    }
+
+    /** OB11: a 429 at the question is not asked again in the same run. */
+    @Test
+    fun ob11_a429AtTheQuestionIsNotAskedAgainInTheSameRun() {
+        store().keep(checkIn(tried = true))
+        val server = Server(Requests.STATUS to Reply.Answer(429))
+        flush(store(), server)
+        assertEquals(listOf(Requests.STATUS), server.calls.map { it.first })
+        assertEquals(ID, store().waiting.single().id)
+        assertTrue(store().told.isEmpty())
+    }
+
     @Test
     fun i7_aDocumentsLaterItemWaitsForTheOneBefore() {
         store().keep(checkIn())
@@ -556,6 +733,28 @@ class OutboxStoreTest {
         assertTrue("never sent", server.calls.isEmpty())
         assertEquals(Outbox.tooOldWords(checkIn()), store().told.single().sentence)
         assertTrue(store().waiting.isEmpty())
+    }
+
+    /**
+     * I8: a check-in the busy server never answered about is not dropped at the end of its day: it waits. Once the server says it
+     * never came, its line with what to do stays on the screen, over a new start of the app, until the person taps OK.
+     */
+    @Test
+    fun i8_pastItsDayTheLineStaysOnTheScreenUntilThePersonReadIt() {
+        store().keep(checkIn(tried = true))
+        wall = T0 + Outbox.ONE_DAY_MS
+        flush(store(), Server(Requests.STATUS to Reply.Answer(503)))
+        assertEquals("not known yet: still waiting", ID, store().waiting.single().id)
+        assertTrue(store().told.isEmpty())
+        val server = Server(Requests.STATUS to notReceived)
+        flush(store(), server)
+        assertEquals("never sent past its day", listOf(Requests.STATUS), server.calls.map { it.first })
+        assertTrue(store().waiting.isEmpty())
+        newProcess()
+        compose.setContent { ErpTheme(Palettes.LIGHT) { OutboxLines(store()) } }
+        compose.onNodeWithText("Check in at Site A, without signal: saved on this phone too long ago, so it was not sent. Ask your approver to record the day.").assertIsDisplayed()
+        compose.onNodeWithText("OK").performClick()
+        compose.runOnIdle { assertTrue("only the person's OK takes it away", store().told.isEmpty()) }
     }
 
     @Test

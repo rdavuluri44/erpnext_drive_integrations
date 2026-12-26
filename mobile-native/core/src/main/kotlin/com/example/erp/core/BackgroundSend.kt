@@ -245,10 +245,11 @@ object BackgroundSend {
                     Step.LATER -> { held += item.doc; again = true; continue }
                     null -> Unit
                 }
-                // Outbox Q14: nothing is decided from an answer that cannot be read.
+                // Outbox Q14: nothing is decided from an answer that cannot be read; J8: the item waits, so the job comes back.
                 val status = Requests.status(reply)
                 if (status == null) {
                     held += item.doc
+                    again = true
                     continue
                 }
                 when (status.next) {
