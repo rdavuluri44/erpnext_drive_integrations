@@ -17,7 +17,12 @@ scanner is set up and watched (P273, owner, 15 and 16 December 2026).
    `projects` if the profile lists them). It creates the scanner network (`<workspace network>-scanner`, or the
    profile's `scanner_network`) with the subnet `CI_SCANNER_CLAMAV_SUBNET`, and downloads the signatures on its
    first start (about 300 MB, a few minutes; the health check allows ten).
-2. Then deploy **Drive, mail, chat and documents**: each joins the scanner network.
+2. Then deploy **Drive, mail, chat, documents and the ERP**: each joins the scanner network, which must exist by then.
+   **Without the scanner stack:** Drive, mail, chat and documents do not start, because their stacks always name that
+   network. The ERP does: when the profile lists `projects` without `scanner` and names no `scanner_network`, it is
+   rendered without the network (the renderer says so), and only the files outside senders upload cannot be taken
+   ([file requests](file-requests.md)). Keep `scanner` in `projects` when you render the ERP of a site that has the
+   scanner, also when nothing else is rendered with it.
 3. Run the **mail set-up** (`integrations/mail/stalwart_bootstrap.py`): it adds the mail filter and restarts the mail
    server. Its profile may hold `virus_scan` (below); without it the defaults apply.
 4. Install the **monitor** on the host: `integrations/monitoring/scanner_probe.py` to `/opt/cloud-monitoring/`, and
@@ -34,6 +39,10 @@ scanner is set up and watched (P273, owner, 15 and 16 December 2026).
 | **Mail** (everything arriving over SMTP) | at the end of the message, before it is accepted | **refused** (5xx): the sender's server returns it to the sender with our refusal text | **deferred** (4xx, `tempfail`, the default): the sender's server tries again later; with `accept`, taken unscanned | the sender, by the bounce; nobody here receives it |
 | **Chat** (every upload, in every room) | before the file is stored | **refused**: the person's app shows the upload as failed | **refused** too (fail closed); the person tries again later | the person who uploaded, by their app's failed upload |
 | **Documents** (upload, consume folder) | before the document is read | **not imported**: the task fails (exit 1) | **not imported** (exit 2); upload again later | the uploader, in the documents app's task list: Paperless's own text "Error while executing pre-consume script: Command '['/opt/cloud-extension/virus_scan.py']' returned non-zero exit status 1." (2 when not scanned); our plain line ("Virus found: <name>. The document was not imported." or "Virus check could not be done …") is in Paperless's log |
+
+**Room to scan.** What is being scanned is written to the scanner's volume first (`scan-tmp`, emptied at every start), not
+to `/tmp`, which is 64 MB of memory: a larger file could not be scanned there (found in review, 27 December 2026). The
+container refuses to start with less free disk than four times `CI_SCANNER_CLAMAV_MAX_SCAN_MB`. Not tried on a server yet.
 
 **After a long scanner outage, or a Drive restart while uploads waited,** some Drive uploads can stay "processing"
 for good (their retries ran out or were lost; seen on the test site, 16 December 2026). The operator lists them with
@@ -64,6 +73,10 @@ its attachments come from Drive or from mail that was scanned when it arrived.
 - The scanner reads hostile files and its file parsers have had memory-safety fixes in every 2026 release, so it runs
   on its own internal network, as a non-root user with a read-only root and no capabilities, with no published port,
   and its updates are taken quickly (decision log).
+- Of the ERP, only the web process (the upload's own scan) and the two workers (the every-minute job runs in queue
+  `default`, which both take) are on that network; the front end, websocket, scheduler and databases are not. The scanner
+  can therefore reach the ERP's web process at its port 8000 without the proxy; that process believes sign-in headers
+  from the front end's address only (`deployment/erp/backend_start.py`).
 - One copy of the signatures in memory (`ConcurrentDatabaseReload no`): during the daily reload scans wait about half
   a minute instead of the scanner needing twice the memory.
 
@@ -77,7 +90,7 @@ its attachments come from Drive or from mail that was scanned when it arrived.
 | `integrations/chat/configure.py` (`COMPANY_RULES`, `check_media_file_for_spam`) | chat uploads; the module answers `M_FORBIDDEN`, Synapse turns it into HTTP 400 `{"errcode": "M_UNKNOWN", "error": "Bad content"}` (seen on the test site) |
 | `integrations/dms/virus_scan.py` | documents' pre-consume script; exit 1 infected, 2 not scanned |
 | `integrations/monitoring/scanner_probe.py`, `cloud-scanner-monitor.*` | the monitor; alert key `virus-scanner` |
-| `tools/prepare_runtime.py` (`check_scanner_settings`, `SCANNER_MEMBERS`) | the settings' ranges; only the four apps may join the scanner network |
+| `tools/prepare_runtime.py` (`check_scanner_settings`, `SCANNER_MEMBERS`) | the settings' ranges; only the four apps, and the ERP's `backend`, `queue-short` and `queue-long` (P397), may join the scanner network, and nothing else may be called `clamav` |
 
 **Settings** (deployment profile, `settings`; defaults in `deployment/stacks/inputs.json`; the operator changes them,
 the ranges are checked when the stacks are rendered):
@@ -85,6 +98,7 @@ the ranges are checked when the stacks are rendered):
 | Setting | Default | Range | What |
 |:--|:--|:--|:--|
 | `CI_SCANNER_CLAMAV_MAX_SCAN_MB` | `100` | 1 to 1000 | the largest file or message the scanner reads, in MB; a larger one is not scanned and is refused as "not scanned" by chat and documents, and only its first part is scanned by Drive |
+| `CI_SCANNER_CLAMAV_ALERT_OVER_LIMIT` | `no` | `yes`, `no` | what the scanner says of a file it could not read whole: unpacked above `MAX_SCAN_MB` for one file, above four times that together, too many files or levels, or too long. `no`: "OK" for the part it skipped. `yes`: a virus named `Heuristics.Limits.Exceeded...`; then **Drive deletes a large ordinary archive, and mail, chat and documents refuse it** as infected. File requests refuse such zips themselves either way |
 | `CI_SCANNER_CLAMAV_UPDATE_CHECKS` | `12` | 1 to 50 | how many times a day the scanner looks for new signatures |
 | `CI_SCANNER_CLAMAV_MAIL_WHEN_DOWN` | `tempfail` | `tempfail`, `accept` | the mail filter's answer when the scanner cannot be asked; set the mail profile's `virus_scan.when_down` to the same value |
 | `CI_SCANNER_CLAMAV_SUBNET` | `172.30.252.0/24` | a private network, /16 to /28 | the scanner network |

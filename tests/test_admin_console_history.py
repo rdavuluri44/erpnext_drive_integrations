@@ -401,7 +401,9 @@ class Gaps(unittest.TestCase):
         'KYC Amendment Change', 'Response Request', 'Response Request Event', 'Response Request Key',
         'Vendor Onboarding Document', 'Vendor Onboarding Person', 'App Crash Report', 'Team Task', 'Team Task Scope Item',
         'Team Task Step',
+        'File Request', 'File Request Event', 'Kept Mail File', 'Mail Written To',  # P397: work, with a trail of its own
         'Desktop Release', 'Desktop Update List',  # P198: each approved list is itself the record
+        'Archived File', 'Archive Request',  # P397: written by the archive only
         'Owner Record',  # P398: one sealed text; every change of it is a line in the Activity Log
         'Help Request',  # P347: who asked, who took it and how it ended are the record itself
         'Thin Client Key',  # written by its proof or its approval

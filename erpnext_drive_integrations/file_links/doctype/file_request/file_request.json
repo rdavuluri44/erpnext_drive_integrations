@@ -1,0 +1,291 @@
+{
+ "doctype": "DocType",
+ "name": "File Request",
+ "module": "File Links",
+ "engine": "InnoDB",
+ "creation": "2026-12-26 12:00:00.000000",
+ "modified": "2026-12-26 12:00:00.000000",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "autoname": "hash",
+ "sort_field": "noticed_at",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "subject",
+ "show_title_field_in_link": 0,
+ "description": "One mail with a link to a file-sharing service, and the request to its sender to upload the file to us (P397). Written only by file_links/file_requests.py; kept as long as mail. The upload link, the code and the outside links are kept only as keyed hashes.",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "report": 1
+  }
+ ],
+ "field_order": [
+  "state",
+  "sender",
+  "subject",
+  "noticed_at",
+  "reason",
+  "checked",
+  "known_sender",
+  "column_asked",
+  "automatic",
+  "asked_by",
+  "asked_at",
+  "expires_at",
+  "named",
+  "section_mail",
+  "mail_id",
+  "reply_id",
+  "recipients",
+  "mail_references",
+  "links",
+  "request_key",
+  "mail_key",
+  "token_digest",
+  "code_digest",
+  "code_sent_at",
+  "code_expires_at",
+  "code_tries_used",
+  "ticket_digest",
+  "ticket_expires_at",
+  "waiting_name",
+  "waiting_since",
+  "virus_told"
+ ],
+ "fields": [
+  {
+   "fieldname": "state",
+   "fieldtype": "Select",
+   "label": "State",
+   "read_only": 1,
+   "options": "Noticed\nAsked\nReceived\nEnded\nLocked",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "sender",
+   "fieldtype": "Data",
+   "label": "Sender",
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "search_index": 1,
+   "length": 250
+  },
+  {
+   "fieldname": "subject",
+   "fieldtype": "Data",
+   "label": "Subject of the mail",
+   "read_only": 1,
+   "in_list_view": 1,
+   "length": 300
+  },
+  {
+   "fieldname": "noticed_at",
+   "fieldtype": "Datetime",
+   "label": "Mail arrived",
+   "read_only": 1,
+   "in_list_view": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "reason",
+   "fieldtype": "Data",
+   "label": "Why no request went out by itself",
+   "read_only": 1
+  },
+  {
+   "fieldname": "checked",
+   "fieldtype": "Check",
+   "label": "The sender's address passed the mail server's checks",
+   "read_only": 1,
+   "default": "0"
+  },
+  {
+   "fieldname": "known_sender",
+   "fieldtype": "Check",
+   "label": "One of our recipients had written to this address",
+   "read_only": 1,
+   "default": "0"
+  },
+  {
+   "fieldname": "column_asked",
+   "fieldtype": "Column Break",
+   "label": "",
+   "read_only": 1
+  },
+  {
+   "fieldname": "automatic",
+   "fieldtype": "Check",
+   "label": "Sent by itself",
+   "read_only": 1,
+   "default": "0"
+  },
+  {
+   "fieldname": "asked_by",
+   "fieldtype": "Link",
+   "label": "Asked by",
+   "read_only": 1,
+   "options": "User"
+  },
+  {
+   "fieldname": "asked_at",
+   "fieldtype": "Datetime",
+   "label": "Request sent",
+   "read_only": 1
+  },
+  {
+   "fieldname": "expires_at",
+   "fieldtype": "Datetime",
+   "label": "The upload link works until",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "named",
+   "fieldtype": "Data",
+   "label": "The person of ours the request names",
+   "read_only": 1,
+   "length": 250
+  },
+  {
+   "fieldname": "section_mail",
+   "fieldtype": "Section Break",
+   "label": "The mail",
+   "read_only": 1
+  },
+  {
+   "fieldname": "mail_id",
+   "fieldtype": "Data",
+   "label": "Message-ID of the mail",
+   "read_only": 1,
+   "length": 250
+  },
+  {
+   "fieldname": "reply_id",
+   "fieldtype": "Data",
+   "label": "Message-ID of our request",
+   "read_only": 1,
+   "length": 250,
+   "search_index": 1
+  },
+  {
+   "fieldname": "recipients",
+   "fieldtype": "Small Text",
+   "label": "Our recipients (blind copies too)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "mail_references",
+   "fieldtype": "Small Text",
+   "label": "Thread",
+   "read_only": 1,
+   "hidden": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "links",
+   "fieldtype": "Small Text",
+   "label": "Hashes of the outside links",
+   "read_only": 1,
+   "hidden": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "request_key",
+   "fieldtype": "Data",
+   "label": "Key of mail and sender",
+   "read_only": 1,
+   "unique": 1,
+   "hidden": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "mail_key",
+   "fieldtype": "Data",
+   "label": "Key of the mail",
+   "read_only": 1,
+   "search_index": 1,
+   "hidden": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "token_digest",
+   "fieldtype": "Data",
+   "label": "Hash of the upload link",
+   "read_only": 1,
+   "search_index": 1,
+   "hidden": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "code_digest",
+   "fieldtype": "Data",
+   "label": "Hash of the code",
+   "read_only": 1,
+   "hidden": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "code_sent_at",
+   "fieldtype": "Datetime",
+   "label": "Code sent",
+   "read_only": 1,
+   "hidden": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "code_expires_at",
+   "fieldtype": "Datetime",
+   "label": "Code works until",
+   "read_only": 1,
+   "hidden": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "code_tries_used",
+   "fieldtype": "Int",
+   "label": "Wrong codes",
+   "read_only": 1
+  },
+  {
+   "fieldname": "ticket_digest",
+   "fieldtype": "Data",
+   "label": "Hash of the upload ticket",
+   "read_only": 1,
+   "hidden": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "ticket_expires_at",
+   "fieldtype": "Datetime",
+   "label": "Upload open until",
+   "read_only": 1,
+   "hidden": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "waiting_name",
+   "fieldtype": "Data",
+   "label": "File waiting for the virus scanner",
+   "read_only": 1,
+   "length": 200
+  },
+  {
+   "fieldname": "waiting_since",
+   "fieldtype": "Datetime",
+   "label": "Waiting since",
+   "read_only": 1
+  },
+  {
+   "fieldname": "virus_told",
+   "fieldtype": "Check",
+   "label": "Our recipients were told of a virus",
+   "read_only": 1,
+   "default": "0"
+  }
+ ]
+}

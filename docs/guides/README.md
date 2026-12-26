@@ -57,6 +57,7 @@ a page there and a guide disagree, the guide holds.
 | [Visible cells (Alt+;)](visible-cells.md) | Selecting, pasting and filling only the visible rows of a filtered spreadsheet |
 | [Documents](documents-dms.md) | The document system and the document worker |
 | [Mail](mail.md) | The mail server, webmail and mail from the business system |
+| [File requests](file-requests.md) | A file link in mail: the sender is asked to upload the file to us instead (P397) |
 | [Chat](chat.md) | Chat, its rooms and its alerts |
 | [Outside communication](outside-communication.md) | The Telegram bot for outsiders (P178: first part built, not deployed) |
 | [Team tasks and the Inbox](team-tasks-and-inbox.md) | Tasks, their levels, and the Inbox |
@@ -72,6 +73,7 @@ a page there and a guide disagree, the guide holds.
 | [The Windows client](desktop-client.md) | Our own Windows app with its own private-network node (P198: built in three rounds, nothing released) |
 | [Updates approved on a phone](updates-approved-on-a-phone.md) | An administrator approves each update of the Windows client with the fingerprint; which phones count (P198: built, not released) |
 | [Files and links](files-and-links.md) | Drive as the one home, and links that expire: our own link page, files in chat and a project's Drive space in the app are built (server side), the rest is planned (P181, P182, P73, P74) |
+| [The archive for old files](file-archive.md) | Files older than three years go to slow storage and leave their entry; all kinds off by default (P397: built, nothing released) |
 
 **Files, approvals and contacts (planned, 4 December 2026)**
 

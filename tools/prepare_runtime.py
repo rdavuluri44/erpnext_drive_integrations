@@ -14,6 +14,7 @@ from pathlib import Path
 import re
 import secrets
 import shutil
+import sys
 from urllib.parse import urlsplit
 
 from render_runtime import render, FAVICON_FILES, public_mappings
@@ -113,8 +114,25 @@ def documents_network(profile):
 # the apps that hand it files join that network. The scanner itself has one other network, `updates`, its only way
 # out, for its signature updates; it is on no shared network.
 SCANNER_MEMBERS={('scanner','clamav'),('drive','ocis'),('drive','collaboration'),('mail','stalwart'),
-                 ('chat','synapse'),('dms','paperless')}
+                 ('chat','synapse'),('dms','paperless'),
+                 # P397: the upload page's scan runs in the web process, the job that scans later in queue `default`,
+                 # which both workers take.
+                 ('erp','backend'),('erp','queue-short'),('erp','queue-long')}
 SCANNER_NETWORKS={'scanner','updates'}
+SCANNER_NAMES={'clamav','scanner-clamav'}
+
+
+def leave_scanner_out(compose,project,profile):
+    """P397: the ERP must start on a site without the scanner. Its stack does not create the scanner network, and Docker
+    starts nothing of a stack that names an external network which is not there. So the ERP joins only when this profile
+    has the scanner stack among its projects, or names the network of a scanner that another profile deploys. Drive,
+    mail, chat and documents always join: they scan every file and need the scanner. Answers whether it left it out."""
+    if project!='erp' or 'scanner' in profile.get('projects',DEFAULT_PROJECTS) or profile.get('scanner_network'):
+        return False
+    compose['networks'].pop('scanner',None)
+    for service in compose['services'].values():
+        (service.get('networks') or {}).pop('scanner',None)
+    return True
 
 
 def scanner_network(profile):
@@ -140,6 +158,8 @@ def check_scanner_settings(values):
         return int(value)
     limit=whole('CI_SCANNER_CLAMAV_MAX_SCAN_MB',1,1000)
     whole('CI_SCANNER_CLAMAV_UPDATE_CHECKS',1,50)
+    if values.get('CI_SCANNER_CLAMAV_ALERT_OVER_LIMIT') not in ('yes','no'):
+        raise ValueError('CI_SCANNER_CLAMAV_ALERT_OVER_LIMIT must be yes or no')
     if values.get('CI_SCANNER_CLAMAV_MAIL_WHEN_DOWN') not in ('tempfail','accept'):
         raise ValueError('CI_SCANNER_CLAMAV_MAIL_WHEN_DOWN must be tempfail or accept')
     try:
@@ -200,10 +220,16 @@ def check_call_public(source,values):
 
 def isolation_problems(compose,project):
     """P164: services that join the documents network without belonging there, or an isolated service on more.
-    P273: the same for the scanner network, and the scanner on any network but its own two."""
+    P273: the same for the scanner network, and the scanner on any network but its own two.
+    P397: and any other service that answers to the scanner's name, on whatever network."""
     problems=[]
     for name,service in compose.get('services',{}).items():
         networks=set(service.get('networks') or {})
+        names={name,service.get('container_name'),service.get('hostname')}
+        for entry in (service.get('networks') or {}).values():
+            names|=set((entry or {}).get('aliases') or [])
+        if (project,name)!=('scanner','clamav') and names&SCANNER_NAMES:
+            problems.append(project+'/'+name+' may not use the scanner\'s name '+', '.join(sorted(names&SCANNER_NAMES)))
         if 'scanner' in networks and (project,name) not in SCANNER_MEMBERS:
             problems.append(project+'/'+name+' may not join the scanner network')
         if project=='scanner' and networks-SCANNER_NETWORKS:
@@ -678,6 +704,9 @@ def prepare(source, output, profile):
                 have=compose['services'][follower].setdefault('networks',{})
                 for network in compose['services'][leader].get('networks',{}):
                     have.setdefault(network,{})
+        if leave_scanner_out(compose,project,profile):
+            print('ERP: rendered without the virus scanner, because this profile has no scanner stack: files that '
+                  'outside senders upload (P397) cannot be taken',file=sys.stderr)
         problems=isolation_problems(compose,project)
         if problems:
             raise ValueError('Network isolation (P164, P273): '+'; '.join(problems))

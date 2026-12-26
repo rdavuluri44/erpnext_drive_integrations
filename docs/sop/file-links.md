@@ -71,6 +71,49 @@ admin's incident notes, with the link's name.
 - No code mails arrive for anyone: the site's mail is down. Tell the admin.
 - A link is opened from places the recipient does not know: withdraw it and tell the admin.
 
+## Somebody sends us a link to a file-sharing service (P397; applies when it is switched on)
+
+**Everyone**
+1. Look beside the mail. "We asked the sender to upload the file to us." means: wait, nothing to do.
+2. If you click the link and the question "You have not written to this sender before. Ask them to upload the file to
+   us?" comes: check the sender's address and that you expect a file. Then **Ask**, else **Cancel**. One of you is
+   enough for everybody who got the mail.
+3. When the mail "The file you were sent is ready" comes, open the address in it. Put the file where it belongs in Drive
+   yourself; nothing goes there by itself.
+4. Do not open the outside link on a private phone or computer to get the file faster, and do not ask the sender to
+   mail it to a private address.
+5. Send the address of a received file only to colleagues who need it: every signed-in colleague who has it can open it,
+   and every opening is recorded.
+
+**The sender says it does not work**
+- "This link has ended": the days are over, or the code was wrong too often. Ask the sender to send a new mail.
+- No code arrives: the code goes only to the address that sent the first mail. The sender looks in their spam folder.
+- "We do not accept this kind of file": a program, an office file with macros, an archive with a password, or a zip that
+  unpacks to very much. Ask for a PDF, an ordinary office file or a smaller zip. A virus gives the sender the same words; you get a mail that says so.
+- "This file is too big": the limit is a setting; the admin decides whether to raise it.
+
+**A file had a virus:** nothing was kept. Tell the sender by phone or in a new mail, not by forwarding theirs.
+
+**Admin**
+1. Every working day, look at the ERP's error log for titles that begin with "File requests:". "An uploaded file could
+   not be scanned for a day" means the file is gone: tell the person named in the request to ask the sender again, and
+   look at the virus scanner.
+2. When the list of file-sharing services changed in a release, run `file_mail.py apply` on the mail host (it restarts
+   the mail server) and `file_mail.py status`.
+3. A reported sender who was asked although they sent nothing: open the File Request, read its reason and trail, and
+   tell the owner the same day; the switch `cloud_features.file_requests` stops all requests and the page at once.
+4. **Switching off for longer than a day:** the switch does not stop the mail server from copying such mails to the ERP's
+   mailbox; the ERP then empties it unread every minute. Also run `file_mail.py rollback` on the mail host, then
+   `file_mail.py status` says that the script is inactive. Take `cloud_file_requests` out of the site config only after
+   that: without it nobody empties the mailbox, and it fills up to its 2 GB.
+5. The alert "File requests: the mailbox could not be emptied" (key `file-requests-mailbox`) comes after 30 minutes and
+   ends by itself. Look whether the mail server runs and whether the credential file is this site's own. Mails wait
+   meanwhile, in the mailbox or at the mail server.
+6. "A mail could not be read or handled; it is dropped" in the error log: nothing to do. The person has the mail.
+
+The system records who was asked, when, by whom, what arrived and who opened it. Nobody corrects these records.
+Set-up and rules: [file requests](../guides/file-requests.md).
+
 ## Private companion
 
 Names, mail addresses, host names and the list of people who hold a maker role are in the private companion.

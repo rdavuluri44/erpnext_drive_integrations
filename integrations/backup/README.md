@@ -53,6 +53,8 @@ the timer.
   that registers with it: Drive's `ocis` before its editor bridge
   (`collaboration`), which otherwise races Drive's start and can fail to
   register (P80). Every container is started even if a wait times out.
+- Include the ERP's whole sites volume in `paths`, not only its `files` folders: files outside senders gave us lie in
+  `private/file_requests` (P397).
 - Include the sign-in service's media volume (authentik `/data`: branding,
   invitation pages) and invitation templates in `paths`; its database is in
   `databases` and its secret key lives in the Coolify compose under

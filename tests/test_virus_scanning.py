@@ -308,10 +308,14 @@ class ScannerStack(unittest.TestCase):
     def test_start_script_settings(self):
         script = (ROOT / 'integrations' / 'scanner' / 'start.sh').read_text(encoding='utf-8')
         for line in ('ConcurrentDatabaseReload no', 'TestDatabases no', 'OnInfected Reject', 'OnFail $ON_FAIL',
-                     'StreamMaxLength ${MAX_SCAN_MB}M', 'TCPSocket 3310'):
+                     'StreamMaxLength ${MAX_SCAN_MB}M', 'TCPSocket 3310', 'AlertExceedsMax $ALERT_OVER_LIMIT',
+                     'MaxScanSize ${MAX_TOTAL_MB}M', 'TemporaryDirectory $SCAN_TMP', 'SCAN_TMP=$DB/scan-tmp',
+                     '[ "$FREE_MB" -ge "$MAX_TOTAL_MB" ] || fail'):
             self.assertIn(line, script)
+        # /tmp is memory: a file as large as the limit would not fit there, with the signatures beside it.
+        self.assertIn('clamav-db:/var/lib/clamav', self.clamav['volumes'])
         self.assertNotIn('\r', script)
-        for name in ('CI_SCANNER_CLAMAV_MAX_SCAN_MB', 'CI_SCANNER_CLAMAV_UPDATE_CHECKS',
+        for name in ('CI_SCANNER_CLAMAV_MAX_SCAN_MB', 'CI_SCANNER_CLAMAV_UPDATE_CHECKS', 'CI_SCANNER_CLAMAV_ALERT_OVER_LIMIT',
                      'CI_SCANNER_CLAMAV_MAIL_WHEN_DOWN'):
             self.assertIn(name, INPUTS)
 
@@ -329,6 +333,39 @@ class ScannerStack(unittest.TestCase):
         self.assertTrue(pr.isolation_problems({'services': {'clamav': {'networks': {'scanner': {}, 'workspace': {}}}}},
                                               'scanner'))
 
+    def test_only_the_erp_s_web_process_and_workers_join(self):
+        erp = stack('erp')
+        joined = {name for name, service in erp['services'].items() if 'scanner' in service['networks']}
+        self.assertEqual(joined, {'backend', 'queue-short', 'queue-long'})
+        self.assertTrue(erp['networks']['scanner']['external'], 'the scanner stack makes the network')
+        # Frappe puts a cron job into the queue `default`; both workers take it.
+        for name in ('queue-short', 'queue-long'):
+            self.assertIn('default', erp['services'][name]['command'].split()[-1].split(','))
+
+    def test_an_erp_without_the_scanner_names_no_network_that_is_not_there(self):
+        for profile, left_out in (({'projects': ['erp', 'website']}, True), ({'projects': ['scanner', 'erp']}, False), ({}, False),
+                                  ({'projects': ['erp'], 'scanner_network': 'shared-scanner'}, False)):
+            with self.subTest(profile=profile):
+                erp = stack('erp')
+                self.assertEqual(pr.leave_scanner_out(erp, 'erp', profile), left_out)
+                self.assertEqual('scanner' in json.dumps(erp).lower(), not left_out)
+                self.assertEqual(set(erp['services']['backend']['networks']) - {'scanner'}, {'default', 'workspace'})
+        self.assertFalse(pr.leave_scanner_out(stack('drive'), 'drive', {'projects': ['drive']}), 'Drive always scans')
+
+    def test_nothing_else_answers_to_the_scanner_s_name(self):
+        seen = []
+        for path in sorted(STACKS.glob('*.compose.json')):
+            project, compose = path.name.split('.')[0], json.loads(path.read_text(encoding='utf-8'))
+            self.assertFalse([p for p in pr.isolation_problems(compose, project) if "scanner's name" in p], project)
+            for name, service in compose.get('services', {}).items():
+                if 'scanner' in (service.get('networks') or {}):
+                    seen += [name, *((service['networks']['scanner'] or {}).get('aliases') or [])]
+        self.assertEqual(sorted(set(seen)), sorted(set(seen) | {'clamav'}))
+        others = [n for n in seen if n not in pr.SCANNER_NAMES]
+        self.assertEqual(len(others), len(set(others)), 'every name on the scanner network means one container')
+        for service in ({'networks': {'workspace': {'aliases': ['clamav']}}}, {'container_name': 'clamav'}):
+            self.assertEqual(len(pr.isolation_problems({'services': {'x': service}}, 'chat')), 1)
+
 
 class Settings(unittest.TestCase):
     def defaults(self, **changes):
@@ -341,6 +378,7 @@ class Settings(unittest.TestCase):
 
     def test_out_of_range_values_are_refused(self):
         for change in ({'CI_SCANNER_CLAMAV_MAX_SCAN_MB': '0'}, {'CI_SCANNER_CLAMAV_MAX_SCAN_MB': '2000'},
+                       {'CI_SCANNER_CLAMAV_ALERT_OVER_LIMIT': 'maybe'},
                        {'CI_SCANNER_CLAMAV_UPDATE_CHECKS': '0'}, {'CI_SCANNER_CLAMAV_MAIL_WHEN_DOWN': 'drop'},
                        {'CI_SCANNER_CLAMAV_SUBNET': '8.8.8.0/24', 'CI_SCANNER_CLAMAV_ADDRESS': '8.8.8.10'},
                        {'CI_SCANNER_CLAMAV_ADDRESS': '172.30.252.1'}, {'CI_SCANNER_CLAMAV_ADDRESS': '10.1.1.1'},

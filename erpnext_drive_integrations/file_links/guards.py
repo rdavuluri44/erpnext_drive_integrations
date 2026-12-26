@@ -38,3 +38,17 @@ def pointer_write(doc):
         return
     frappe.throw('This pointer is written only when a file is attached to or taken off its record.',
                  frappe.PermissionError)
+
+
+def request_write(doc):
+    """File requests, kept files and their trail (P397) are written only by their own steps; a row of the trail once."""
+    if _setup() or (doc.flags.get('file_requests_service') and (doc.doctype != 'File Request Event' or doc.is_new())):
+        return
+    frappe.throw('File requests are changed only by their own steps.', frappe.PermissionError)
+
+
+def request_keep(doc):
+    """They go only at the end of the mail archive's keeping time (`kept_files.forget_old`)."""
+    if not _setup() and not doc.flags.get('file_requests_over'):
+        frappe.throw('File requests and their files are kept as long as mail; they cannot be deleted.',
+                     frappe.PermissionError)

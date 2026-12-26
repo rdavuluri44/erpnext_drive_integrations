@@ -39,7 +39,7 @@
       "name": "ERP runtime files",
       "paths": ["deployment/erp/backend_start.py", "deployment/erp/netbird_realtime.cjs", "deployment/erp/frappe.conf.template", "deployment/erp/site-config.example.json", "deployment/stacks/erp.compose.json"],
       "stacks": ["erp"],
-      "steps": ["render the ERP stack (tools/prepare_runtime.py) and redeploy it"],
+      "steps": ["render the ERP stack (tools/prepare_runtime.py) and redeploy it", "P397: on a site with the virus scanner, keep scanner in the profile's projects when rendering, and check that the scanner network exists before the redeploy: the ERP does not start without it"],
       "restart": ["every ERP service"]
     },
     {
@@ -83,6 +83,34 @@
       "stacks": ["mail"],
       "steps": ["after the mail stack is redeployed: run integrations/mail/stalwart_bootstrap.py with the deployment's private mail profile (it keeps the sign-in directory, the people policy, the alert webhook and, since P273, the virus scanner's mail filter; it restarts the mail server when any of them changed)", "P273: check the mail server's start-up log has no \"Unable to resolve milter hostname\" line"],
       "restart": ["the mail server, when the set-up changed something"]
+    },
+    {
+      "name": "File requests (P397)",
+      "paths": [
+        "integrations/mail/file_mail.py",
+        "integrations/mail/retention.py",
+        "erpnext_drive_integrations/file_links/request*.py",
+        "erpnext_drive_integrations/file_links/file_requests.py",
+        "erpnext_drive_integrations/file_links/intake.py",
+        "erpnext_drive_integrations/file_links/link_hosts.json",
+        "erpnext_drive_integrations/thinclient_sessions/web_never.json"
+      ],
+      "stacks": [
+        "erp",
+        "mail"
+      ],
+      "steps": [
+        "set up as in docs/guides/file-requests.md: file_requests in the private mail profile, integrations/mail/file_mail.py apply and status on the mail host, history once, then cloud_file_requests and cloud_features.file_requests on the ERP",
+        "after a change of the list of file-sharing hosts: file_mail.py apply again"
+      ],
+      "restart": [
+        "the mail server, when file_mail.py apply changed a script"
+      ],
+      "live": [
+        "company_mail_domains in File Link Settings lists all our mail domains; empty means nobody is noticed",
+        "keep_days equals the mail archive's retention_days"
+      ],
+      "not_covered": "The test site takes no mail from outside: the sender check, blind copies and the spam mark need a temporary listener there, and one real mail from an outside address right after promotion. The production proxy route of the upload page (GET /file-request and POST open_link, confirm, part, finish) is checked right after promotion too."
     },
     {
       "name": "DMS",
@@ -328,6 +356,8 @@
       "live": ["the private profile's site_settings carry cloud_signup_authentik (url of the sign-in service, token, erp_mobile_aaguid; flow only when not erp-mobile-enrollment); on the test site the profile's signup_authentik (token_file, erp_mobile_aaguid)"],
       "not_covered": "The production proxy route of the five open calls (POST mobile_signup.request, status, rekey_request, rekey_cue and rekey_face pass without a sign-in, nothing else does) and the production sign-in service's invitation: check both right after promotion with a test person, and remove that person's request and key afterwards."
     },
+    {"name": "Trials of the archive for old files (P397)", "paths": ["integrations/file-archive/**"], "stacks": [], "live": ["nothing: generated mails and files, on a computer or GitHub's runner; run again before the mail server or Drive is upgraded with an eye to the archive"]},
+    {"name": "Archive for old files (P397)", "paths": ["erpnext_drive_integrations/file_archive/**"], "stacks": ["erp"], "steps": ["after the migrate: File Archive Settings shows its defaults (Desk, admin) with every kind off; nothing moves", "to use it: two stores in two places and a key in the private profile's site_settings (file_archive), the key also in the password manager, then the set-up of docs/sop/file-archive.md; on the test site with a store and a key of its own, never production's"], "live": ["the private profile's site_settings carry file_archive (stores, keys) once it is used"], "not_covered": "Production's own two stores: the set-up proves each with a generated copy; ask for one moved file right after the first night."},
     {"name": "Our own link page (P182, P181)", "paths": ["erpnext_drive_integrations/file_links/**", "erpnext_drive_integrations/www/file_link.*"], "stacks": ["erp"], "steps": ["after the migrate: File Link Settings shows its defaults (Desk, admin); the feature stays off until cloud_features.file_links is true", "to switch it on: set cloud_features.file_links to true in the private profile's site_settings, render and redeploy the ERP stack; the photo store's Drive account (drive_store) must be set up", "on the test site, with a file in a project's Drive space: make a link, open it in a private browser window, download; then an ended, a revoked and a used-up link, a sensitive file with its one-time code, and a file changed after the link was made", "files in chat and a project's Drive space (P181, P73, P74): the chat stack's bot must be set up on the site (chat_rooms); on the test site send a photo from the phone into a site room and into a head-office room (one original in Drive under Chat (rooms) or in the space Chat files, none in the chat store), open it as another member, be refused as a person outside the room, and fetch a file of a project's space as a site member and be refused as a member of another site", "an upload into chat above 25 MB needs the site's max_file_size and the proxy's request size raised with the setting chat_upload_mb"], "live": ["the private profile's site_settings carry cloud_features.file_links (true) and drive_store (already there for the photo store)"], "not_covered": "The production proxy route of the link page (GET /file-link and POST look, send_code and download of file_links.public pass without a sign-in, nothing else does), the visitor's address the production proxies hand to the ERP, and the mail with the one-time code from the production mail server: check right after promotion with a test file and a test recipient, and revoke that link afterwards."},
     {"name": "Work from home with the leave application (P174)", "paths": ["erpnext_drive_integrations/custom_hr/work_from_home.py", "erpnext_drive_integrations/custom_hr/wfh_rules.py", "tests/test_work_from_home.py"], "stacks": ["erp"], "steps": ["after the migrate: Frappe HR's Leave Application shows the \"Work from home\" part (Desk, a new leave application) and Field Attendance Entry has work_from_home, leave_application and leave_day_flagged", "before the release: every employee who may work from home has a leave approver on record (the Employee's Leave Approver, or their department's leave approvers) who is not themselves; and their face is registered (the work-from-home check-in checks it)", "release the phone app build that reads check_in_sites[].work_from_home_today and answers wfh_not_for_supervisors in the same batch (an older build may warn about the fence; the server decides)"], "live": ["HR Settings and the Leave Application workflow stay as they are; nothing to set"], "not_covered": "Frappe HR's own Leave Application screen with the new part, an approval by the leave approver and by HR, and a work-from-home check-in from a phone away from the site: checked on the test site, not in the offline tests."},
     {"name": "Help inside the Desk (P198, P347)", "paths": ["erpnext_drive_integrations/support_help/**", "erpnext_drive_integrations/public/support_help/**"], "stacks": ["erp"], "steps": ["after the migrate: the record Help Request exists and Phone App Settings shows its four values (support_help_minutes 60, support_help_answer_seconds 30, support_help_wait_minutes 10, support_help_keep_days 365)", "the site configuration carries cloud_support_relay (a key of 32 characters or more, made on the server); without it nobody gets a picture", "on the test site: ask on a Windows client and on a thin client, take it as the person above and as an administrator, allow, decline, let it run out, take it with two helpers at once, open a salary slip the helper may not open (it must stay grey), end it from each side"], "live": ["the private profile's site_settings carry cloud_support_relay"], "not_covered": "The production route /support-relay/ and the production policy: after the release one real view with a colleague"},

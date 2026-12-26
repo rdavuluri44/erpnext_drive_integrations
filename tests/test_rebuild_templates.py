@@ -41,6 +41,25 @@ class Reconstruction(unittest.TestCase):
             self.assertEqual(env['OAUTH_CLIENT_ID'],'test-office-mail')
             self.assertEqual(env['OAUTH_ISSUER_URL'],'https://sso.example.net/application/o/test-office-mail/')
             self.assertEqual(env['SESSION_SECRET'],'literal-office-mail-example.com-private-value')
+    def test_the_erp_is_rendered_with_and_without_the_virus_scanner(self):
+        with tempfile.TemporaryDirectory() as folder:
+            base={'instance':'scan','tier':'test','domain':'example.net',
+                'hosts':{k:('test.example.net' if k=='erp' else 'test-'+k+'.example.net') for k in
+                    ['erp','sso','drive','office','mail','dms','respond']},
+                'network':'isolated-workspace','network_subnet':'10.44.0.0/24',
+                'erp_image':'example/erp:test','mail_image':'example/mail:test'}
+            for name,more,network in (('without',{'projects':['erp']},None),
+                                      ('with',{'projects':['scanner','erp']},'isolated-workspace-scanner'),
+                                      ('elsewhere',{'projects':['erp'],'scanner_network':'shared-scanner'},'shared-scanner')):
+                output=Path(folder)/name;prepare(ROOT,output,dict(base,**more))
+                erp=json.loads((output/'compose/erp.json').read_text())
+                self.assertEqual(erp['networks'].get('scanner'),{'external':True,'name':network} if network else None,name)
+                self.assertEqual({n for n,s in erp['services'].items() if 'scanner' in s['networks']},
+                                 {'backend','queue-short','queue-long'} if network else set(),name)
+                # Docker refuses a service on a network the stack does not declare.
+                for service in erp['services'].values():
+                    self.assertLessEqual(set(service['networks']),set(erp['networks']))
+                self.assertNotIn('${',json.dumps(erp['networks']))
     def test_onlyoffice_editor_replaces_collabora(self):
         with tempfile.TemporaryDirectory() as folder:
             hosts={k:('test.example.net' if k=='erp' else ('sso.example.net' if k=='sso' else 'test-'+k+'.example.net')) for k in

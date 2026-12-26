@@ -323,6 +323,9 @@ records, besides those of the signed-in calls: `recipients_needed`, `too_many_re
 | `erp_attachment_max_mb` | 25 | 1 to 2000 | admin |
 | `erp_attachments_per_person_day` | 200 | 1 to 5000 | admin |
 | `erp_mail_print_as_link` | on; set to off on sites updated before P371, as it ran (owner, 23 December 2026; release patch `decided_settings_values`) | on / off | admin |
+| `file_request_auto_per_day` | 3 | 0 to 20 | admin; see [file requests](file-requests.md) (P397) |
+| `file_request_max_mb` | 100 | 1 to 500 | admin; as above |
+| `file_request_days` | 7 | 1 to 30 | admin; as above |
 | `erp_record_types` | empty | at most 200 existing record types | admin |
 | `company_mail_domains` | empty | at most 20 domains | admin |
 | `legal_reasons` | empty | at most 30 lines | admin, with the lawyer |
