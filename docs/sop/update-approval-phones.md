@@ -1,6 +1,6 @@
 # The phones that approve updates: adding and removing one
 
-**Status:** draft, applies when built (P198: adding a phone is on the page `/admin-updates`, the rest are calls) · **Owner of this SOP:** owner ·
+**Status:** draft, applies when built (P198: every step is on the page `/admin-updates`) · **Owner of this SOP:** owner ·
 **Last reviewed:** 26 December 2026
 
 The rules are in the guide [updates approved on a phone](../guides/updates-approved-on-a-phone.md).
@@ -24,8 +24,8 @@ A: once per product. B: production's second phone, a new administrator or a new 
 
 ### A. The first phone
 
-The owner, signed in on their own computer, makes the first list (`first_phones`). They must be an administrator too. The operator puts the answer,
-`trusted_phones`, into the private `config.json`. It can be made again until the first update is approved; after that, only B and C.
+The owner, signed in on their own computer, opens `/admin-updates` and chooses "Use my phone". They must be an administrator too. "Download" gives `trusted_phones.json`; the operator puts it into the private
+`config.json` as `trusted_phones`, and checks that `product` is the same in both. It can be made again until the first update is approved; after that, only B and C.
 
 ### B. Adding a phone
 
@@ -36,8 +36,8 @@ The owner, signed in on their own computer, makes the first list (`first_phones`
 
 ### C. Removing a phone
 
-1. Another administrator, or the owner, starts it (`start_phones`, `remove`) and approves on a phone that counts. For a lost phone: at once.
-2. **Look at `phone_removed` in the overview.** If it is true, the update that is out was approved on that phone: approve the same version again on
+1. Another administrator, or the owner, chooses "Remove ...'s phone?" on `/admin-updates`, compares the code with the list (two phones may belong to one person), and approves on a phone that counts. For a lost phone: at once.
+2. **Look at the page once more.** If it asks for the version that is out again (`phone_removed` in the overview), that one was approved on the phone you removed: approve it on
    another ([release](windows-client-release.md), C), or the PCs get no update from it any more.
 3. The new list goes to the update server by itself. Until a PC has read it, the old phone still counts there.
 
@@ -48,8 +48,8 @@ not enforce it. ~~Always two~~ (replaced 26 December 2026). The last one cannot 
 
 1. **Is one administrator of the list only paused?** A pause counts as "cannot act". If it is to end anyway, the owner lifts it first; that administrator then adds the owner's new phone (B), and no PC is visited.
 2. The owner is an administrator (or adds themselves) and has set up a new key phone.
-3. On their own computer the owner starts `restart_phones` with a reason, and approves on the new phone.
-4. The operator puts the new `trusted_phones` into the private `config.json`, builds a **higher version** ([release](windows-client-release.md), A); it is approved on the new phone. A build made for the old
+3. On their own computer the owner opens `/admin-updates`. It says that no phone on the list can approve any more: a reason, then approve on the new phone. ("Cancel" puts the question away until the page is opened again.)
+4. The operator puts the new `trusted_phones` ("Download") into the private `config.json`, builds a **higher version** ([release](windows-client-release.md), A); it is approved on the new phone. A build made for the old
    phones is refused (`release_phones`).
 5. In production add a second person's phone now (B), before the visits.
 6. **Visit every PC:** start the new setup file there, as the person's own Windows user. It installs over the old version; what the program keeps stays. Tick off a list of all PCs. A PC not visited goes on working but
