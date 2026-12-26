@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -78,6 +80,15 @@ func newRig(t *testing.T, places int, change func(*timing)) *rig {
 	return r
 }
 
+// passFor is the end of the address as the ERP makes it.
+func passFor(attempt int, ticket string) string {
+	sum := sha256.Sum256([]byte(ticket))
+	what := fmt.Sprintf("%s/%d-%x", testView, attempt, sum)
+	mac := hmac.New(sha256.New, []byte(testKey))
+	mac.Write([]byte("support-relay-v1 " + what))
+	return fmt.Sprintf("%s-%x", what, mac.Sum(nil))
+}
+
 func (r *rig) erp(w http.ResponseWriter, q *http.Request) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -121,11 +132,8 @@ type helper struct {
 	b []byte
 }
 
-func (r *rig) dial(p, origin string, more ...string) (*helper, int) {
+func (r *rig) dial(p, origin string) (*helper, int) {
 	h := http.Header{}
-	for i := 0; i < len(more); i += 2 {
-		h.Set(more[i], more[i+1])
-	}
 	if origin != "" {
 		h.Set("Origin", origin)
 	}
@@ -144,8 +152,14 @@ func (r *rig) dial(p, origin string, more ...string) (*helper, int) {
 }
 
 // comes is a helper who has sent the first message.
-func (r *rig) comes(first string) *helper {
-	h, _ := r.dial(path+testView, r.site.URL)
+func (r *rig) comes(first string) *helper { return r.with(1, testTicket, first) }
+
+func (r *rig) with(attempt int, ticket, first string) *helper {
+	r.t.Helper()
+	h, code := r.dial(path+passFor(attempt, ticket), r.site.URL)
+	if h == nil {
+		r.t.Fatal(code)
+	}
 	if err := h.c.Write(context.Background(), websocket.MessageText, []byte(first)); err != nil {
 		r.t.Fatal(err)
 	}
@@ -256,16 +270,28 @@ func (r *rig) wantEnd(want string) {
 	}
 }
 
+// The same value stands in tests/test_support_help.py: the ERP makes it, the relay reads it.
+func TestTheAddressIsTheERPs(t *testing.T) {
+	const mac = "c6e5025fddc46e8c15ae96156801d25312be03d8b33c6ff31321cf6f32cb31ce"
+	if p := passFor(1, testTicket); !strings.HasSuffix(p, "-"+mac) {
+		t.Fatal(p)
+	}
+}
+
 func TestWhoMayConnect(t *testing.T) {
 	r := newRig(t, 2, nil)
+	pass := path + passFor(1, testTicket)
 	for _, x := range []struct {
 		path, origin string
 		want         int
 	}{
-		{path + testView, "", 403}, {path + testView, "https://evil.example.com", 403}, {path + testView, r.site.URL + ".evil.example.com", 403},
-		{path + testView, "null", 403}, {path + testView, strings.Replace(r.site.URL, "http:", "https:", 1), 403},
-		{path + "x", r.site.URL, 404}, {path + strings.ToUpper(testView), r.site.URL, 404}, {path + testView + "/x", r.site.URL, 404}, {"/", r.site.URL, 404},
-		{path + testView + "?ticket=" + testTicket, r.site.URL, 404}, // never in the address
+		{pass, "", 403}, {pass, "https://evil.example.com", 403}, {pass, r.site.URL + ".evil.example.com", 403}, {pass, "null", 403},
+		{pass, strings.Replace(r.site.URL, "http:", "https:", 1), 403},
+		{pass, r.web.URL, 403},                                                                                 // the relay's own name is no page of ours
+		{pass[:len(pass)-1] + "x", r.site.URL, 404}, {strings.Replace(pass, "/1-", "/2-", 1), r.site.URL, 403}, // signed for another attempt
+		{strings.Replace(pass, "cc/", "cd/", 1), r.site.URL, 403},
+		{path + testView, r.site.URL, 404}, {path + "x", r.site.URL, 404}, {pass + "/x", r.site.URL, 404}, {"/", r.site.URL, 404},
+		{pass + "?ticket=" + testTicket, r.site.URL, 404}, // never in the address
 	} {
 		if _, code := r.dial(x.path, x.origin); code != x.want {
 			t.Errorf("%s from %q: %d, want %d", x.path, x.origin, code, x.want)
@@ -290,7 +316,7 @@ func TestTheTicket(t *testing.T) {
 	})
 	t.Run("too late", func(t *testing.T) {
 		r := newRig(t, 2, func(w *timing) { w.ticket = 100 * time.Millisecond })
-		h, _ := r.dial(path+testView, r.site.URL)
+		h, _ := r.dial(path+passFor(1, testTicket), r.site.URL)
 		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 		defer cancel()
 		if _, _, err := h.c.Read(ctx); err == nil || ctx.Err() != nil {
@@ -299,26 +325,34 @@ func TestTheTicket(t *testing.T) {
 	})
 	t.Run("too many wait", func(t *testing.T) {
 		r := newRig(t, 2, nil)
-		want := func(from string, want int) {
+		want := func(pass string, want int) {
 			t.Helper()
-			if _, code := r.dial(path+testView, r.site.URL, "X-Forwarded-For", from); code != want {
-				t.Fatal(from, code)
+			if _, code := r.dial(path+pass, r.site.URL); code != want {
+				t.Fatal(pass, code)
 			}
 		}
-		for i := range 4 { // eight places, two for one address
-			from := fmt.Sprintf("192.0.2.%d", i)
-			want(from, 101)
-			want("192.0.2.9, "+from, 101) // what a caller writes there itself is not the proxy's word
-			if i == 0 {
-				want(from, 503)
-			}
+		// All from one address, as thin clients come: made-up addresses take no place, one attempt takes two of the eight.
+		for range 20 {
+			want(testView+"/1-"+strings.Repeat("0", 64)+"-"+strings.Repeat("0", 64), 403)
 		}
-		want("192.0.2.200", 503)
+		for i := range 4 {
+			want(passFor(i, testTicket), 101)
+			want(passFor(i, strings.Repeat("3", 64)), 101)
+			want(passFor(i, testTicket), 503)
+		}
+		want(passFor(9, testTicket), 503)
+	})
+	t.Run("a guess or a second showing never reaches the ERP", func(t *testing.T) {
+		r := newRig(t, 2, nil)
+		r.silent = true // an ERP that is asked gives "lost"
+		r.comes(`{"ticket":"` + strings.Repeat("2", 64) + `"}`).want(`{"ended":"not_allowed"}`)
+		r.with(2, testTicket, ticketLine).want(`{"ended":"lost"}`)
+		r.with(3, testTicket, ticketLine).want(`{"ended":"not_allowed"}`)
 	})
 	t.Run("a place is given back", func(t *testing.T) {
 		r := newRig(t, 1, func(w *timing) { w.ticket = 50 * time.Millisecond })
 		for range 5 {
-			if _, code := r.dial(path+testView, r.site.URL); code != 101 {
+			if _, code := r.dial(path+passFor(1, testTicket), r.site.URL); code != 101 {
 				t.Fatal(code)
 			}
 			time.Sleep(200 * time.Millisecond)
@@ -340,7 +374,7 @@ func TestTheTicket(t *testing.T) {
 	t.Run("too many views", func(t *testing.T) {
 		r := newRig(t, 1, nil)
 		r.open()
-		r.comes(ticketLine).want(`{"ended":"lost"}`)
+		r.with(1, strings.Repeat("3", 64), `{"ticket":"`+strings.Repeat("3", 64)+`"}`).want(`{"ended":"lost"}`)
 	})
 	// What the ERP says is checked too: no other tag, no address for a name, no secret that would break the line.
 	for name, change := range map[string]any{"tag": "tag:admin", "device": "100.64.0.1", "secret": "x\ny", "seconds": 0, "ok": false} {

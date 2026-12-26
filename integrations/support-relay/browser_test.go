@@ -20,7 +20,7 @@ const canvas = () => document.querySelector('#x canvas');
 const at = (x, y) => [...canvas().getContext('2d').getImageData(x, y, 1, 1).data.slice(0, 3)].join();
 try {
   const {open} = await import('/assets/viewer.js');
-  await open(location.origin.replace('http', 'ws') + '/support-relay/' + 'c'.repeat(32), '1'.repeat(64), document.getElementById('x'),
+  await open('RELAY', '1'.repeat(64), document.getElementById('x'),
     {onCovered: x => said.push(x), onEnded: x => { ended = true; tell(said.join() + ' ' + seen + ' ' + x); }});
   const look = setInterval(() => {
     if (ended) { clearInterval(look); return; }
@@ -36,7 +36,7 @@ try {
 </script>`
 
 // TestInABrowser: the Desk's own viewer, with noVNC as we ship it, in a real browser through the relay. On GitHub only:
-// RELAY_CHROME names the browser.
+// RELAY_CHROME names the browser. The page is localhost, the relay another name and port, as for a thin client.
 func TestInABrowser(t *testing.T) {
 	chrome := os.Getenv("RELAY_CHROME")
 	if chrome == "" {
@@ -45,21 +45,27 @@ func TestInABrowser(t *testing.T) {
 	r := newRig(t, 2, nil)
 	said, seen := make(chan string, 9), make(chan bool, 9)
 	mux := http.NewServeMux()
-	mux.Handle(path, r.l)
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
-		io.WriteString(w, browserPage)
+		io.WriteString(w, strings.Replace(browserPage, "RELAY", strings.Replace(r.web.URL, "http", "ws", 1)+path+passFor(1, testTicket), 1))
 	})
 	mux.HandleFunc("/said", func(_ http.ResponseWriter, q *http.Request) { b, _ := io.ReadAll(q.Body); said <- string(b) })
 	mux.HandleFunc("/seen", func(http.ResponseWriter, *http.Request) { seen <- true })
 	mux.Handle("/assets/", http.StripPrefix("/assets/", http.FileServer(http.Dir("../../erpnext_drive_integrations/public/support_help"))))
 	page := httptest.NewUnstartedServer(mux)
 	r.l.http.Transport = toERP{strings.TrimPrefix(r.site.URL, "http://")}
-	r.l.site = "http://" + page.Listener.Addr().String() // the page's own address is the only origin
+	_, port, _ := net.SplitHostPort(page.Listener.Addr().String())
+	r.l.site = "http://localhost:" + port // the page's own address is the only origin
 	page.Start()
 	defer page.Close()
 
-	cmd := exec.Command(chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--user-data-dir="+t.TempDir(), page.URL)
+	// Not t.TempDir(): Chrome's own children may still write for a moment after it was ended, and that is no fault of the relay.
+	profile, err := os.MkdirTemp("", "relay-chrome-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(profile)
+	cmd := exec.Command(chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--user-data-dir="+profile, r.l.site)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}

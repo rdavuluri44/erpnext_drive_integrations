@@ -48,13 +48,14 @@ class Relay(unittest.TestCase):
         http = yaml.safe_load((ROOT / 'deployment/config/proxy/cloud-support-relay.yaml').read_text(encoding='utf-8'))['http']
         rule = http['routers']['cloud-support-relay']['rule']
         path = re.compile(re.search(r'PathRegexp\(`([^`]+)`\)', rule)[1])
-        self.assertTrue(path.search('/support-relay/' + 'a' * 32))
-        for other in ('/support-relay/', '/support-relay/' + 'a' * 33, '/x/support-relay/' + 'a' * 32, '/healthz', '/support-relay/' + 'A' * 32):
+        good = f"/support-relay/{'a' * 32}/1-{'b' * 64}-{'c' * 64}"
+        self.assertTrue(path.search(good))
+        for other in ('/support-relay/', '/support-relay/' + 'a' * 32, '/x' + good, good + 'd', good + '/x', '/healthz', good.upper()):
             self.assertFalse(path.search(other), other)
-        self.assertEqual(http['routers']['cloud-support-relay']['middlewares'], ['cloud-support-relay-private', 'cloud-support-relay-rate'])
+        self.assertEqual(http['routers']['cloud-support-relay']['middlewares'], ['cloud-support-relay-private'])
         self.assertEqual(http['middlewares']['cloud-support-relay-private'], {'ipAllowList': {'sourceRange': ['192.0.2.10/32']}},
                          'refuses everyone until the private network\'s range is put in')
-        self.assertIn('rateLimit', http['middlewares']['cloud-support-relay-rate'])
+        self.assertNotIn('rateLimit', str(http), 'thin clients share the gate\'s address: one would use it up for all')
 
     def test_the_test_sites_route_takes_private_addresses_only(self):
         sys.path.insert(0, str(ROOT / 'tools'))
@@ -64,7 +65,7 @@ class Relay(unittest.TestCase):
         http = prepare(ROOT, dict(profile, support_relay=True, relay_target='100.64.0.20', proxy_protocol_trusted_ips=['100.64.0.20']))['http']
         router = http['routers']['x-cloud-support-relay']
         self.assertIn('Host(`erp.example.net`)', router['rule'])
-        self.assertEqual(router['middlewares'][:2], ['x-cloud-support-relay-private', 'x-cloud-support-relay-rate'])
+        self.assertEqual(router['middlewares'], ['x-cloud-support-relay-private', 'x-alt-svc-clear'])
         self.assertIn(router['service'], http['services'])
         self.assertGreater(router['priority'], http['routers']['x-erp']['priority'])
         ranges = [ipaddress.ip_network(each) for each in http['middlewares']['x-cloud-support-relay-private']['ipAllowList']['sourceRange']]
@@ -77,12 +78,23 @@ class Relay(unittest.TestCase):
         self.assertTrue(passes(nodes[5]) and passes(nodes[-2]))
         for outside in ('203.0.113.7', '192.168.1.20', '172.18.0.1', '100.64.0.20'):
             self.assertFalse(passes(outside), outside)
-        # A thin client comes from the gate's address when its settings send the Desk's name there, and only if the profile names the gate.
-        http = prepare(ROOT, dict(profile, support_relay={'gates': ['172.18.0.1']}))['http']
+        # A thin client comes from the gate's address, for the relay's own name only.
+        http = prepare(ROOT, dict(profile, support_relay={'host': 'help.example.net', 'gates': ['172.18.0.1']}))['http']
+        self.assertTrue(http['routers']['x-cloud-support-relay']['rule'].startswith('Host(`help.example.net`) && PathRegexp'))
+        self.assertEqual([name for name, each in http['routers'].items() if 'help.example.net' in each['rule']], ['x-cloud-support-relay'])
         self.assertEqual(http['middlewares']['x-cloud-support-relay-private']['ipAllowList']['sourceRange'][-1], '172.18.0.1/32')
-        self.assertNotIn('172.18.0.1/32', http['middlewares']['x-private-admin']['ipAllowList']['sourceRange'])
-        with self.assertRaises(ValueError):
-            prepare(ROOT, dict(profile, support_relay={'gates': ['0.0.0.0/0']}))
+        self.assertEqual([name for name, each in http['middlewares'].items() if '172.18.0.1' in str(each)], ['x-cloud-support-relay-private'])
+        for bad in ({'host': 'help.example.net', 'gates': ['0.0.0.0/0']}, {'gates': ['172.18.0.1']}, {'host': 'erp.example.net'},
+                    {'host': 'help.example.net`) || Host(`x'}):
+            with self.assertRaises(ValueError):
+                prepare(ROOT, dict(profile, support_relay=bad))
+
+    def test_one_thin_client_cannot_use_up_the_gate(self):
+        conf = (ROOT / 'integrations/headscale/signin-gate-nginx.conf').read_text(encoding='utf-8')
+        places = int(re.search(r'worker_connections (\d+);', conf)[1]) // 2      # a client's and the proxy's side
+        self.assertIn('limit_conn_zone $binary_remote_addr zone=device:1m;', conf)
+        self.assertLessEqual(int(re.search(r'limit_conn device (\d+);', conf)[1]) * 10, places)
+        self.assertGreater(int(re.search(r'proxy_timeout (\d+)s;', conf)[1]), 20, 'the relay sends something every 20 seconds')
 
     def test_one_name_for_the_call_the_key_and_the_tag(self):
         go = ''.join((RELAY / name).read_text(encoding='utf-8') for name in ('relay.go', 'main.go'))

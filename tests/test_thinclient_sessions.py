@@ -1095,7 +1095,7 @@ const calls=[];let helperState=null,ticketAnswer=null,beginFails=false,finished=
 const thinClient=true,signoutEnds=[];const finish=()=>{finished++;};
 const els={};const mk=id=>({id,hidden:false,style:{},children:[],textContent:'',setAttribute(){},append(...c){this.children.push(...c);},
  replaceChildren(){this.children=[];},addEventListener(t,f){this['on'+t]=f;},focus(){}});
-const $=id=>els[id]||null;
+const $=id=>els[id]||null;const told=[],notices={put:n=>told.push([n.text,...n.actions.map(a=>a.label)])};
 els['ph-tc-data']={textContent:JSON.stringify({user:'ann@example.com',csrf:'tok'})};
 globalThis.document={createElement:t=>{const e=mk(t);return e;},body:{append(e){els[e.id]=e;}}};
 globalThis.window={thinclientWebToken:'T0'};const listeners={};globalThis.addEventListener=(t,f)=>{listeners[t]=f;};
@@ -1107,11 +1107,11 @@ globalThis.fetch=async(url,init)=>{init=init||{};const body=init.body?JSON.parse
  if(url.endsWith('/session/begin'))return beginFails?reply(500,{error:'failed',message:'no'}):reply(200,{ok:true});
  return reply(200,{});};
 const settle=()=>new Promise(r=>setImmediate(r));
-async function run(state,answer){calls.length=0;helperState=state;ticketAnswer=answer;finished=0;for(const k of Object.keys(els))if(k!=='ph-tc-data')delete els[k];
+async function run(state,answer){calls.length=0;helperState=state;ticketAnswer=answer;finished=0;told.length=0;for(const k of Object.keys(els))if(k!=='ph-tc-data')delete els[k];
  signoutEnds.length=0;
 """ + '\n' + 'BLOCK_HERE' + '\n' + r"""
  for(let i=0;i<20;i++)await settle();return {calls:calls.map(c=>[c[0].replace(/^\/api\/method\/erpnext_drive_integrations\.thinclient_sessions\.api\./,'api.'),c[1]]),
-  finished,note:els['ph-tc-note']?els['ph-tc-note'].children.map(c=>c.textContent):[],ends:signoutEnds.length,headers:calls.map(c=>c[2])};}
+  finished,told:told.slice(),note:els['ph-tc-note']?els['ph-tc-note'].children.map(c=>c.textContent):[],ends:signoutEnds.length,headers:calls.map(c=>c[2])};}
 (async()=>{const st={available:true,device:'thinclient-a1b2c3',tz:'Asia/Kolkata',chosen:'work',offered:true,current:null,next_id:'a'.repeat(32)};
 const out={};
 out.work=await run(st,{ok:true,ticket:'TK'});
@@ -1502,8 +1502,12 @@ class DeskPage(unittest.TestCase):
         self.assertEqual(out['told']['headers'][-1], {'X-Thinclient-Web-Token': 'T1', 'Content-Type': 'application/json'})
         for name in ('proven', 'cannot', 'untold', 'otherRefusal'):
             self.assertEqual(refused(name), [], name)
-        self.assertEqual((out['lost'], out['told']['note'], out['told404']['note']), ([], [], []), 'nothing more on the screen')
-        self.assertEqual(out['toldPersonal']['note'], ['Personal could not start: tc_not_proven', 'Continue to Work'], 'as before')
+        self.assertEqual((out['lost'], out['told']['note'], out['told404']['note'], out['toldPersonal']['note']), ([], [], [], []))
+        text = 'This thin client could not be confirmed. Switch it off and on again. If it still fails, tell your administrator.'
+        for name in ('told', 'told404', 'toldLost', 'toldPersonal', 'untold'):
+            self.assertEqual(out[name]['told'], [[text, 'Try again']], name)
+        for name in ('proven', 'cannot', 'otherRefusal', 'work', 'refused'):
+            self.assertEqual(out[name]['told'], [], name)
 
 
 class Page(unittest.TestCase):
