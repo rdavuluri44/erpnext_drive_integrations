@@ -21,6 +21,11 @@ for the other: the product's name is in the first line on the phone and in the s
 | Last day, pause, lowest good version | all | none: its reader refuses such a list, so asking for one is refused here (`field_not_possible`) |
 | Published list | `updates.list` in the folder of `update_url` | `latest.list` in the folder of its update address, beside `latest.json` and `latest.json.sig` |
 
+## The administrators' page
+
+`/admin-updates`, for `windows` only: what is out, approve, approve again, pause, add a phone. It calls `overview`, `start_release` and `start_phones` here, and P364's status and cancel. Its
+texts, and what it leaves out, are in the [guide](../../docs/guides/updates-approved-on-a-phone.md), section 3.
+
 ## The way of an update
 
 1. A build on GitHub makes the package, the setup file and `release-<version>.json`, and prints a **code**.
@@ -158,11 +163,11 @@ For another product add one line to `products.py`, the same word to the `product
 
 ## Configuration
 
-`windows_update_alert_days` (7; 3 to 30; the administrators'). `desktop_updates_folder` in the site config (none: off). `trusted_phones`, made by `first_phones`, goes into each product's own settings.
+`windows_update_alert_days` (7; 3 to 30), `update_approval_remind_days` (15; 7 to 30) and `windows_client_name` (ERP Desktop; up to 60 characters), all the administrators'. `desktop_updates_folder` in the site config (none: off). `trusted_phones`, made by `first_phones`, goes into each product's own settings.
 
 ## Tests
 
-`tests/test_desktop_updates.py`, `tests/test_desktop_updates_service.py`, and Go's `approval_test.go` and `vectors_test.go`, which read the same example files.
+`tests/test_desktop_updates.py`, `tests/test_desktop_updates_service.py`, `tests/test_desktop_updates_page.py` (needs Node), and Go's `approval_test.go` and `vectors_test.go`, which read the same example files.
 `tests/desktop_update_vectors.py` writes the examples for every reader.
 
 ## Licenses

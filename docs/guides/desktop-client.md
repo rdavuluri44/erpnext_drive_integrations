@@ -7,7 +7,7 @@ itself, two more notifications, the pause) is built and joined, and passes the s
 
 **Its third round** (agreed by the owner on 25 December 2026) is described here as it will be: new keys, one window, Lock, updates approved on a
 phone, the approval's key in the security chip, the owner's list for support viewing. The server's, the Desk's, the node's, the updater's
-and the window's own (keys, one window, Lock, the pause's new texts) are built and joined; what is said of the window was seen on GitHub's Windows with a stand-in Desk. The administrator's page for updates and links in mail (P397) are not built. Development of this part is assisted by AI agents (see the repository README).
+and the window's own (keys, one window, Lock, the pause's new texts) are built and joined; what is said of the window was seen on GitHub's Windows with a stand-in Desk. The administrators' page for updates is `/admin-updates` (26 December 2026; not tried on a site). Links in mail (P397) are not built. Development of this part is assisted by AI agents (see the repository README).
 
 ## 1. What it is for, and who uses it
 
@@ -44,7 +44,7 @@ Operator, once per company:
    Renewal needs the site settings `host_name` (https) and `cloud_thinclient_approval`.
    **The sign-in service** gets the claim `unformat_login` ([README](../../integrations/authentik/login-claim/README.md)). Without it
    everything works but the renewal: each PC is approved again after 30 days. The order of the two does not matter.
-4. **The phones that approve updates** are set up, two at least ([SOP](../sop/update-approval-phones.md)); their list goes into the settings as `trusted_phones`. ~~The
+4. **The phones that approve updates** are set up: on a test site only the owner's; in production two, of which either one approves alone (owner, 26 December 2026; not enforced) ([SOP](../sop/update-approval-phones.md)); their list goes into the settings as `trusted_phones`. ~~The
    signing key and its spare~~ (replaced 25 December 2026).
 5. **The settings** (`config.json`, section 5) are written in the private deployment profile. In `hosts`, name every
    address of ours that must go through the private network, the sign-in service too, and name that service as
@@ -292,6 +292,8 @@ on this PC"; the log names the rule, never the value.
 |:--|:--|:--|:--|
 | `support_viewers`, "Who may view screens for support" | empty: nobody | accounts of administrators; anybody else is refused (`not_an_administrator`, `user_unknown`) | owner |
 | `windows_update_alert_days` | 7 | 3 to 30 | administrators |
+| `update_approval_remind_days` | 15 | 7 to 30 | administrators |
+| `windows_client_name`, the shown name on `/admin-updates` | ERP Desktop | up to 60 characters; the same as `name` below | administrators |
 | `browser_signin_block` | no | yes or no; switched on only after the Windows client is in production | owner |
 
 **Two locks for support viewing.** The list says who may ask. The network's policy lets only `group:admins` and `tag:admin` devices reach the viewing port, and a device

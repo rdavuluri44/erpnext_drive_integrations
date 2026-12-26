@@ -126,7 +126,9 @@
   "section_computer_changes",
   "computer_change_minutes",
   "computer_change_keep_days",
-  "windows_update_alert_days"
+  "windows_update_alert_days",
+  "update_approval_remind_days",
+  "windows_client_name"
  ],
  "fields": [
   {
@@ -1018,6 +1020,20 @@
    "fieldtype": "Int",
    "default": "7",
    "description": "Default 7; allowed 3 to 30. After them the administrators get an alert."
+  },
+  {
+   "fieldname": "update_approval_remind_days",
+   "label": "Days before the end of an update's approval the page asks for it again",
+   "fieldtype": "Int",
+   "default": "15",
+   "description": "Default 15; allowed 7 to 30. An approval counts for 60 days."
+  },
+  {
+   "fieldname": "windows_client_name",
+   "label": "Name of the Windows client",
+   "fieldtype": "Data",
+   "default": "ERP Desktop",
+   "description": "Default ERP Desktop; up to 60 characters. As name in its config.json; shown on the page for its updates."
   }
  ],
  "permissions": [

@@ -304,12 +304,13 @@ def _wait(product, key, data, before, reason, change):
 
 
 def overview(product):
-    """For the administrator's computer, one product: the builds, what is out, the phones that count; the PCs for the Windows
-    client only."""
-    _computer()
+    """For the administrator's computer, one product: the builds, what is out, the phones that count and those that could; the
+    PCs and the shown name for the Windows client only."""
+    user, _record = _computer()
     product = _product(product)
     phones, now = _newest(product, rules.PHONES), _out(product)
     data, trusted = _data(now), (_data(phones) or {}).get('phones', [])
+    known = [rules.digest(row.list_text.encode()) for row in _chain(product, True)]
     try:
         present = _phones_of_administrators()
     except frappe.ValidationError:      # the sign-in service does not answer: whose phone it is is not known now
@@ -317,19 +318,33 @@ def overview(product):
         present = None
     return {
         'product': product.key,
-        'releases': [dict(row) for row in frappe.get_all(RELEASES, filters={'product': product.key}, fields=['version', 'code', 'engine', 'creation'],
-                                                         order_by='creation desc', limit=50)],
+        'name': presence.setting('windows_client_name') if product is products.WINDOWS else None,
+        # known: whether it trusts phones known here; `start_release` refuses the others
+        'releases': [{'version': row.version, 'code': row.code, 'engine': row.engine, 'creation': row.creation,
+                      'known': json.loads(row.release_text)['phones'] in known}
+                     for row in frappe.get_all(RELEASES, filters={'product': product.key}, order_by='creation desc', limit=50,
+                                               fields=['version', 'code', 'engine', 'creation', 'release_text'])],
         'out': now and dict(version=data['version'], code=rules.code(data['package']['sha256']), issued=data['issued'],
                             expires=data['expires'], paused=bool(data.get('paused')), paused_below=data.get('paused_below'),
                             too_old_after=data.get('too_old_after'), approved_on=str(now.approved_on),
                             # approved on a phone that was removed since: the PCs refuse it until it is approved again
-                            phone_removed=now.approved_key not in trusted),
+                            phone_removed=now.approved_key not in trusted, **_ending(data['expires'])),
         # administrator: whether it belongs to an administrator who can act; None: not known now
         'phones': [{'code': rules.phone_code(key), 'user': (present or {}).get(key),
                     'administrator': None if present is None else key in present} for key in trusted],
+        # the administrators whose key phone does not count yet, without the person who asks
+        'others': [{'user': who, 'name': ownership.full_name(who), 'code': rules.phone_code(key)}
+                   for key, who in (present or {}).items() if key not in trusted and who != user],
         'config': _data(phones),
         'pcs': [dict(row) for row in frappe.get_all('Windows Client', fields=[
             'node_name', 'person', 'update_version', 'update_checked_on', 'update_told_on'], order_by='node_name', limit=500)] if product is products.WINDOWS else []}
+
+
+def _ending(expires):
+    """Whether the approval is over, and whether it ends within the days of the administrators' setting; by the server's clock."""
+    left = datetime.datetime.strptime(expires, '%Y-%m-%dT%H:%M:%S%z') - _utc()
+    over = left <= datetime.timedelta(0)
+    return {'over': over, 'ending': not over and left <= datetime.timedelta(days=int(presence.setting('update_approval_remind_days')))}
 
 
 # ---------- the phone, through custom_hr.computer_changes ----------

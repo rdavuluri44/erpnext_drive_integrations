@@ -51,6 +51,7 @@ LATE_SIGNATURE_KINDS = ('correction', 'check_out', 'tasks')  # P217 (S10): send_
 DATE_FORMATS = ('dd-MMM-yy', 'd MMM yyyy', 'dd-MM-yyyy', 'dd/MM/yyyy', 'yyyy-MM-dd')  # 22-Dec-26 (P363), 22 Dec 2026, ...
 VERSION_TEXT = re.compile(r'[0-9A-Za-z][0-9A-Za-z.+-]{0,39}')
 SHA256 = re.compile(r'[0-9a-f]{64}')
+SHOWN_NAME = re.compile(r'[^\x00-\x1f\x7f<>]{1,60}')
 DATETIME = re.compile(r'\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\.\d{1,6})?')
 DOMAIN = re.compile(r'(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}')
 ROOM = re.compile(r'[#!][^\s:]{1,120}(:[A-Za-z0-9.-]{1,200})?')
@@ -94,6 +95,8 @@ class Setting:
         if self.kind == 'text':
             if self.pattern is DATETIME:
                 return 'a date and time, YYYY-MM-DD HH:MM:SS'
+            if self.pattern is SHOWN_NAME:
+                return 'up to 60 characters'
             return '64 hexadecimal characters' if self.pattern is SHA256 else 'up to 40 letters, digits, . + -'
         return {'roles': 'roles that exist', 'domains': 'domain names', 'rooms': 'room addresses',
                 'users': 'user accounts'}[self.kind]
@@ -399,6 +402,11 @@ SETTINGS = (
     # P198 (owner, 24 December 2026: 7 days, the administrators' setting): desktop_updates/pcs.py.
     Setting('windows_update_alert_days', 7, 'number', 'Days a Windows PC in use may go without an update check',
             'after them the administrators get an alert', 3, 30, phone=False),
+    # P198 (owner, 26 December 2026: the page /admin-updates): desktop_updates/service.py.
+    Setting('update_approval_remind_days', 15, 'number', 'Days before the end of an update\'s approval the page asks for it again',
+            'an approval counts for 60 days', 7, 30, phone=False),
+    Setting('windows_client_name', 'ERP Desktop', 'text', 'Name of the Windows client',
+            'as `name` in its config.json; shown on the page for its updates', pattern=SHOWN_NAME, phone=False),
 )
 BY_KEY = {s.key: s for s in SETTINGS}
 DEFAULTS = {s.key: s.default for s in SETTINGS}

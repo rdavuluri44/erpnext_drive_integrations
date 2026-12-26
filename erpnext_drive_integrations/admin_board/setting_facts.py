@@ -62,7 +62,8 @@ _BY_TOPIC = {
         mail_owners_seconds mail_group_max_members'''},
     'alerts': {'app': '''remind_hours latest_app_version latest_app_sha256 app_download_per_hour test_reports_per_hour
         test_reports_per_day test_reports_kept_per_phone test_report_store_mb phone_report_screens speed_record
-        speed_record_people_off windows_update_alert_days''',
+        speed_record_people_off windows_update_alert_days
+        update_approval_remind_days windows_client_name''',
                'crash': 'retention_days max_report_kb reports_per_person_hour rising_per_hour new_kind_alerts_per_hour',
                'notifications': '''day_start day_end notice_mail reminder_hours notice_mail_after_hours
         notice_mail_within_days keep_days'''},
@@ -83,7 +84,8 @@ _NOW = {
         support_viewers thinclient_ticket_proof thinclient_key_days browser_signin_block
         thinclient_waiting_minutes phone_admin_roles face_report_roles private_network_roles
         private_network_joins_per_day test_reports_per_hour test_reports_per_day test_reports_kept_per_phone
-        test_report_store_mb phone_report_screens computer_change_keep_days hr_link_stamp_since windows_update_alert_days''',
+        test_report_store_mb phone_report_screens computer_change_keep_days hr_link_stamp_since windows_update_alert_days
+        update_approval_remind_days windows_client_name''',
     'face': '''hand_mark_review_percent attestation_list_max_days identify_per_hour capture_per_hour enrol_per_hour
         queue_photo_per_hour request_keep_days recheck_tries report_close_margin''',
     'signup': '''requests_per_address_hour requests_per_install_day requests_per_person_day status_per_install_hour
