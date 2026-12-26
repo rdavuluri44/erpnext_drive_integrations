@@ -233,7 +233,7 @@ Where it differs from the sections above, this part counts. The owner of a part 
 ## 10. One window, links in the running Desk
 
 - The app opens no second window except the print view and Windows' own sign-in windows. A page's new window with an address of our own: the app sends
-  the Desk the event `open-link` `{path}`; the Desk opens it in the right app and tab without a reload. Another website: the PC's own browser.
+  the Desk the event `open-link` `{path}`; the Desk opens it in the right app and tab without a reload. Another website: section 16, never the PC's own browser.
 - `path` is an address of the Desk's own origin without the origin, checked by the app **and** the Desk against the same rule as `#open:`. An address
   of another of our own sites goes as `{site, path}`, `site` the site's origin from the Windows app (`https://files.example.com`: it knows no app
   names) or an app's id; the Desk takes only the origin or id of an app this person has.
@@ -506,3 +506,45 @@ comes in through `announce` under its own name `x-d<N>`, and its key is kept und
 **Test values.** Private key 32 bytes `07`; site `https://desk.example.com`; machine_key 32 x `b`; name `thinclient-a1b2c3`; viewer `boss@example.com`:
 - key `ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c`
 - signature `c2716a4eccd79d677773a5493e8a7165c06bc0baffbbaf2311eea9b4df6ed3b9c7870ce22023c6d95bf023127e79bb9ef79a540fd1bca012e01cfca3234abf04`
+
+## 16. Outside websites and files (P374, P397)
+
+The same rules on the thin client and the Windows client (owner, 26 December 2026). Files of ours never land on the PC, and an outside website gets
+one only where an administrator allowed it.
+
+**The list.** A site is `{id, name, url, hosts, media, upload, download}`; `upload` and `download` are off for a new site. When the ticks are
+introduced, the sites already listed get both on. In the thin client's signed settings: `web.upload_sites` and `web.download_sites`, lists of site ids like
+`web.media_sites`; absent means off; an older image ignores them and keeps its former behaviour. Limits: 100 sites, 400 hosts, 100 ids per list, 20
+hosts per site. Until every thin client runs an image with these limits the ERP keeps the former ones (20 sites, 100 hosts): site setting, default former.
+
+**Never.** `erpnext_drive_integrations/thinclient_sessions/web_never.json`: `{"version": 1, "hosts": {"mail": [], "transfer": [], "storage": [], "social": []}}`.
+An entry covers the host and everything below it, and **wins over every listed site** (a listed `example.com` never opens a refused
+`mail.example.com`). The server refuses to approve a site with such an address, a client refuses to open it; both read this one file.
+
+**Calls** (`thinclient_sessions/web_sites_api.py`; the ERP session of the person at the Desk; the outside window never calls the ERP):
+
+| Call | Who | In | Out |
+|---|---|---|---|
+| `sites` GET | signed in | - | `{sites: [the site above]}` |
+| `ask` POST | signed in | `host`, `reason` (1 to 300 characters) | `{ok, state}`: `sent`, `waiting` (asked already), `allowed`, `never`; refusals `{ok: false, error}`: `not_address`, `no_reason`, `too_many` |
+| `answers` GET | signed in | - | `{answers: [{id, host, state: approved or refused, reason}]}`, own ones not yet seen |
+| `seen` POST | signed in | `id` | `{ok}` |
+| `record` POST | signed in | `site`, `direction` (`up`, `down`), `name`, `size`, `sha256` when known | `{ok}`; refused `not_allowed` when the tick is off |
+| `requests` GET, `decide` POST | administrators | `id`, `approve`, `name`, `work`, `personal`, `send_out`, `upload`, `download`, `media`, `why` | `{ok}`; `needs_why` with `broken` (list of guideline codes) when a guideline is broken and `why` is empty |
+
+Guidelines: `not_work` (the answer to "for our work" is no) and `personal_send_out` (personal accounts and files out are both yes). An approval against
+one needs `why` and goes to the alert inbox of the other administrators. Every request, answer, tick and decision is logged.
+
+**Window and Desk.** The outside window has its own data, wiped at the sign-out, shares nothing with the Desk and cannot reach the private network. It tells the
+Desk, and the Desk shows the texts. Windows client: `desktopClient.can` has `web`; `desktopClient.web` has `sites(list)`, `open(id)`, `show()`, `hide()`,
+`give({name, blob})` (a file picked from Drive, for the next upload) and `on("web", fn)` with one of
+`{type: "blocked", host}`, `{type: "upload-off", site}`, `{type: "download-off", site}`, `{type: "download", site, name, blob}`, `{type: "uploaded", site, name, size}`,
+`{type: "tabs", tabs}`. Thin client: the same `type`s in the message the Desk already gets from its extension (`source: "thinclient"`); `host` is the host name only,
+never a path. The Desk decides by `ask` whether the person may ask or reads "This site is not allowed.".
+
+**Files of the Desk's own apps in the Windows client.** A download from Mail, Drive, the editor or the ERP, and a file received by LocalSend, goes into the person's
+Drive, Personal, Downloads, as on the thin client; the bytes stay in memory, never in the PC's Downloads folder. A file already in Drive is not saved a second time.
+
+**File links in mail.** A link to a host under `transfer` or `storage` is not opened. On the click: a sender we have written to before gets the request at once,
+for any other the person confirms. The request carries our own upload link; the upload needs a code sent to the sender's address, is scanned, lands in the person's Drive,
+Personal, Downloads, and the trail (mail id, request, upload, scan result, SHA-256, times) is kept.
