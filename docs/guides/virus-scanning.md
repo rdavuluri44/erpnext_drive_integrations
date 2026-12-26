@@ -17,7 +17,12 @@ scanner is set up and watched (P273, owner, 15 and 16 December 2026).
    `projects` if the profile lists them). It creates the scanner network (`<workspace network>-scanner`, or the
    profile's `scanner_network`) with the subnet `CI_SCANNER_CLAMAV_SUBNET`, and downloads the signatures on its
    first start (about 300 MB, a few minutes; the health check allows ten).
-2. Then deploy **Drive, mail, chat and documents**: each joins the scanner network.
+2. Then deploy **Drive, mail, chat, documents and the ERP**: each joins the scanner network, which must exist by then.
+   **Without the scanner stack:** Drive, mail, chat and documents do not start, because their stacks always name that
+   network. The ERP does: when the profile lists `projects` without `scanner` and names no `scanner_network`, it is
+   rendered without the network (the renderer says so), and only the files outside senders upload cannot be taken
+   ([file requests](file-requests.md)). Keep `scanner` in `projects` when you render the ERP of a site that has the
+   scanner, also when nothing else is rendered with it.
 3. Run the **mail set-up** (`integrations/mail/stalwart_bootstrap.py`): it adds the mail filter and restarts the mail
    server. Its profile may hold `virus_scan` (below); without it the defaults apply.
 4. Install the **monitor** on the host: `integrations/monitoring/scanner_probe.py` to `/opt/cloud-monitoring/`, and
@@ -68,6 +73,10 @@ its attachments come from Drive or from mail that was scanned when it arrived.
 - The scanner reads hostile files and its file parsers have had memory-safety fixes in every 2026 release, so it runs
   on its own internal network, as a non-root user with a read-only root and no capabilities, with no published port,
   and its updates are taken quickly (decision log).
+- Of the ERP, only the web process (the upload's own scan) and the two workers (the every-minute job runs in queue
+  `default`, which both take) are on that network; the front end, websocket, scheduler and databases are not. The scanner
+  can therefore reach the ERP's web process at its port 8000 without the proxy; that process believes sign-in headers
+  from the front end's address only (`deployment/erp/backend_start.py`).
 - One copy of the signatures in memory (`ConcurrentDatabaseReload no`): during the daily reload scans wait about half
   a minute instead of the scanner needing twice the memory.
 
@@ -81,7 +90,7 @@ its attachments come from Drive or from mail that was scanned when it arrived.
 | `integrations/chat/configure.py` (`COMPANY_RULES`, `check_media_file_for_spam`) | chat uploads; the module answers `M_FORBIDDEN`, Synapse turns it into HTTP 400 `{"errcode": "M_UNKNOWN", "error": "Bad content"}` (seen on the test site) |
 | `integrations/dms/virus_scan.py` | documents' pre-consume script; exit 1 infected, 2 not scanned |
 | `integrations/monitoring/scanner_probe.py`, `cloud-scanner-monitor.*` | the monitor; alert key `virus-scanner` |
-| `tools/prepare_runtime.py` (`check_scanner_settings`, `SCANNER_MEMBERS`) | the settings' ranges; only the four apps may join the scanner network |
+| `tools/prepare_runtime.py` (`check_scanner_settings`, `SCANNER_MEMBERS`) | the settings' ranges; only the four apps, and the ERP's `backend`, `queue-short` and `queue-long` (P397), may join the scanner network, and nothing else may be called `clamav` |
 
 **Settings** (deployment profile, `settings`; defaults in `deployment/stacks/inputs.json`; the operator changes them,
 the ranges are checked when the stacks are rendered):
