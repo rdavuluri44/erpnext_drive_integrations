@@ -709,7 +709,7 @@ const menuOpen=()=>!$('ph-user-menu').hidden,front=()=>menuOpen()?'user':calcFor
 /* "User" is never the most recent: it stays the last stop */
 const known=()=>{switcher.known(ids().slice(0,-1));switcher.known(ids());};known();if(manifest.has(current))switcher.used(current);
 appShown.push(id=>{current=manifest.has(id)?id:'';switcher.used(current);});
-webForSwitch.shown=()=>switcher.used('web');calcForSwitch.shown=()=>switcher.used('calc');
+webForSwitch.shown=()=>switcher.used('web');webForSwitch.refocus=()=>focusFront();calcForSwitch.shown=()=>switcher.used('calc');
 /* The Desk's keys (P198, third build), the same wherever the focus is: here, in a page of our own (deskKeys.listen,
    session.js), in another site's page (it was told {source:'cloud-desk',type:'keys',on:true} and answers window.top with
    {source:'cloud-desk-keys',type:'key',key}) or in the Windows client itself (its event "key"). A question that waits
@@ -917,7 +917,7 @@ const state={available:false,open:false,sites:[],unsaved:[],waiting:0},jobs=new 
 const wcFilesKept=new Map();let wcOpen=false,wcShown=false;
 const wcHost=async(path,init)=>{const [at,query]=path.split('?'),body=(init||{}).body,json=x=>({json:async()=>x}),did=async a=>{const r=await a;if(r&&r.ok===false)throw new Error('');return json({ok:true});};
 if(at==='/web/status')return json({available:true,open:wcOpen,shown:wcShown,sites:webSites,unsaved:[...wcFilesKept.values()].map(f=>({id:f.id,name:f.name,size:f.size}))});
-if(at==='/web/show'){const site=JSON.parse(body||'{}').site;if(!wcWeb)throw new Error('');if(wcShown&&!site)return json({ok:true});wcOpen=wcShown=true;try{return await did(site?wcWeb.open(site):wcWeb.show());}catch(e){wcShown=false;throw e;}}
+if(at==='/web/show'){const site=JSON.parse(body||'{}').site;if(!wcWeb)throw new Error('');if(wcShown&&!site)return json({ok:true});const was=[wcOpen,wcShown];wcOpen=wcShown=true;try{return await did(site?wcWeb.open(site):wcWeb.show());}catch(e){/* refused: it is as it was */[wcOpen,wcShown]=was;throw e;}}
 if(at==='/web/hide'){wcShown=false;return did(wcWeb&&wcWeb.hide());}
 if(at==='/web/downloads')return json([...wcFilesKept.values()].map(f=>({id:f.id,name:f.name,size:f.size})));
 if(at==='/web/delete-unsaved'){for(const id of wcFilesKept.keys())notices.drop('save:'+id);wcFilesKept.clear();return json({ok:true});}
@@ -997,11 +997,15 @@ t.textContent=s.name.slice(0,80);try{small.textContent=new URL(s.url).hostname;}
 const barTop=()=>Math.ceil(Math.max(1,$('ph-top').getBoundingClientRect().bottom)*(window.devicePixelRatio||1));
 let hiding=0;const covered=()=>[...document.querySelectorAll('.ph-pop,.ph-test-refresh')].some(e=>!e.hidden)||!!document.querySelector('dialog[open]');
 function mark(on){if(on){button.setAttribute('aria-current','page');for(const a of strip.querySelectorAll('a[aria-current]'))a.removeAttribute('aria-current');markStatus('');}else button.removeAttribute('aria-current');}
-function place(force){const want=current&&!covered();if(!force&&want===sent)return;sent=want;const go=()=>(want?post('/web/show',{top:barTop()}):post('/web/hide')).catch(e=>{sent=!want;if(want)say(notOpen(e),true);});
+/* The web window did not open. It may still show another site: then "Web" stays in front. If not, the application that shows is marked
+   again and has the keyboard. was: it showed before; the answer of the window itself counts more. turn: a newer try decides for itself. */
+let turn=0;async function refused(was,my){let on=was;try{const s=await(await helper('/web/status')).json();if(typeof s?.shown==='boolean')on=s.shown;}catch(_){}
+if(my!==turn||!current)return;if(on){sent=true;return;}current=false;sent=false;mark(false);show(fromHash().id,false);if(typeof webForSwitch==='object')webForSwitch.refocus?.();}
+function place(force){const want=current&&!covered();if(!force&&want===sent)return;const was=sent,my=++turn;sent=want;const go=()=>(want?post('/web/show',{top:barTop()}):post('/web/hide')).catch(e=>{if(!want){sent=true;return;}say(notOpen(e),true);return refused(was,my);});
 /* While a helper sees this window: covered before the Web window shows, and until it is gone. */
 if(!helpCover.on()){void go();return;}if(want)void helpCover.covered().then(()=>{if(sent)void go();});else{hiding++;void go().then(()=>{hiding--;helpCover.changed();});}}
 const notOpen=e=>'The web browser did not open'+(e.message?': '+e.message:'.');
-async function openWeb(site){current=true;mark(true);closePops();if(typeof webForSwitch==='object')webForSwitch.shown?.();sent=true;openedAt=Date.now();if(helpCover.on()){await helpCover.covered();/* the person went on meanwhile */if(!current||!sent||covered())return;}try{await post('/web/show',Object.assign(site?{site}:{},{top:barTop()}));state.open=true;}catch(e){sent=false;say(notOpen(e),true);}}
+async function openWeb(site){const was=sent,my=++turn;current=true;mark(true);closePops();if(typeof webForSwitch==='object')webForSwitch.shown?.();sent=true;openedAt=Date.now();if(helpCover.on()){await helpCover.covered();/* the person went on meanwhile */if(!current||!sent||covered())return;}try{await post('/web/show',Object.assign(site?{site}:{},{top:barTop()}));state.open=true;}catch(e){say(notOpen(e),true);await refused(was,my);}}
 appShown.push(()=>{if(!current)return;current=false;mark(false);place();});
 /* P277: the Web app in the Desk's Alt+Tab switcher (block P277-SWITCH): it is listed while its window is open; choosing
    it shows the window as the "Web" button does; a key that reaches the Desk while it was in front means the thin
