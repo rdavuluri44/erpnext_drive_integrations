@@ -411,16 +411,19 @@ function parseDeskCall(name, args) {
 }
 
 const PAGE_ACTS = { start: [], approval: [], 'signin-failed': ['sign_in'], 'no-bluetooth': ['bluetooth_settings'], offline: [], 'too-old': ['update_now', 'retry'], 'not-set-up': ['close'], paused: ['close'],
-  'support-ask': ['allow', 'decline'], 'support-bar': ['end_support'], unsaved: ['keep_working', 'close_anyway'], download: ['close'] };
+  'support-ask': [], 'support-bar': ['end_support'], unsaved: ['keep_working', 'close_anyway'], download: ['close'],
+  strip: ['put_away'], web: [], find: ['close'], pick: ['close'] };
+// These name something beside the word: which question, which site, which text, which screen.
+const PAGE_ACTS_OF = { 'support-ask': ['allow', 'decline'], web: ['open_site', 'show_site', 'close_site'], find: ['find', 'find_next', 'find_before'], pick: ['pick'] };
 const isPage = name => Object.hasOwn(PAGE_ACTS, name);
 // Only what the page in front can say.
 function parsePageCall(page, name, args) {
   if (!isPage(page) || !Array.isArray(args) || sizeOf(args) > 2000) return null;
   if (name === 'hello' && !args.length) return { what: 'hello' };
-  const question = page === 'support-ask';
-  if (name !== 'act' || args.length !== (question ? 2 : 1) || !PAGE_ACTS[page].includes(args[0])) return null;
-  if (!question) return { what: 'act', act: args[0] };
-  return typeof args[1] === 'string' && args[1] ? { what: 'act', act: args[0], id: args[1] } : null;
+  if (name !== 'act') return null;
+  if (args.length === 1) return PAGE_ACTS[page].includes(args[0]) ? { what: 'act', act: args[0] } : null;
+  if (args.length !== 2 || !(PAGE_ACTS_OF[page] || []).includes(args[0]) || typeof args[1] !== 'string' || (!args[1] && page !== 'find')) return null;
+  return { what: 'act', act: args[0], id: args[1] };
 }
 
 const TYPES = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml' };

@@ -293,6 +293,7 @@ test('what our own pages may say', () => {
   for (const a of [['allow'], ['allow', ''], ['allow', 1], ['allow', 's1', 's2']]) assert.equal(say('support-ask', ...a), null);      // which question?
   yes(!say('support-bar', 'end_support', 's1') && say('support-bar', 'end_support') && !say('start', 'allow') && !say('unsaved', 'keep_working close_anyway') && !say('constructor', 'x') && !say('unsaved', 'constructor'));
   yes(say('paused', 'close') && !say('paused', 'update_now') && !say('download', 'open_file') && say('download', 'close') && c.parsePageCall('start', 'hello', []));
+  yes(say('strip', 'put_away') && say('web', 'open_site', 'bank').id === 'bank' && say('find', 'find', '') && say('pick', 'pick', '0') && !say('web', 'open_site') && !say('web', 'open_site', '') && !say('start', 'open_site', 'x') && !say('find', 'pick', '0') && !say('constructor', 'open_site', 'x'));
   assert.equal(c.pageFileType('start.html'), 'text/html');
   for (const f of ['', '.html', '../config.json', 'config.json', 'a/b.html', 'A.html', 'a.html/', 'a..html', 'README.md', 'a.constructor']) assert.equal(c.pageFileType(f), '');
 });
