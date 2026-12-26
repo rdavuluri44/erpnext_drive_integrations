@@ -31,6 +31,7 @@ doc_events = {
        for each in ("Server Script", "Package Import", "Social Login Key", "LDAP Settings", "Installed Applications",
                     "Installed Application")},
     "Field Face Enrolment": {**_all(R + "guard_face", "validate", "on_trash"), "before_rename": R + "guard_rename"},
+    "System Settings": {"on_update": O + "zone_changed"},
     "Employee": {**_all(R + "guard_employee", "validate", "on_trash"), "before_rename": R + "guard_rename"},
 }
 # After Frappe signed the caller in, whatever they came with (a cookie, a token, an API key).

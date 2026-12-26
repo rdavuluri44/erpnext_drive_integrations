@@ -11,7 +11,7 @@ import json
 import sys
 import types
 import unittest
-from datetime import timedelta
+from datetime import timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -28,6 +28,7 @@ from erpnext_drive_integrations.custom_hr import (owner_api, owner_hooks, owner_
 from erpnext_drive_integrations.portal import sso  # noqa: E402
 
 OWNER, PASSWORD, MAIL = 'ravi@example.com', 'Quartz!Lemon7&Otter', 'ravi@mail.example.net'
+INDIA = timezone(timedelta(hours=5, minutes=30))   # what base.utils.get_system_timezone names
 ADMINS = sorted(['admin@example.com', 'admin2@example.com', 'admin3@example.com', 'admin4@example.com'])
 FACE = 'Field Face Enrolment'
 
@@ -62,6 +63,8 @@ class Site(unittest.TestCase):
         fake.db.sql = lambda query, values=None, **_: [[TABLES['Owner Record']['owner']['sealed']]]
         TABLES['Owner Record'] = {'owner': {'name': 'owner', 'sealed': ownership.seal(ownership.EMPTY)}}
         for patch in (
+                mock.patch.object(ownership, '_clock', create=True, side_effect=lambda: NOW[0].replace(tzinfo=INDIA)),
+                mock.patch.object(ownership, 'zone', create=True, side_effect=lambda: INDIA),
                 mock.patch.object(base.password, 'decrypt', create=True, side_effect=lambda text: text[len('locked:'):]),
                 mock.patch.object(owner_recovery, '_send', side_effect=lambda *m: self.mails.append(m) or True),
                 mock.patch.object(ownership, 'require_app', side_effect=lambda: fake.session.user),
@@ -391,6 +394,95 @@ class RecoveryMail(Site):
         self.phone()
         self.row()['expires_at'] = NOW[0] + timedelta(hours=24)
         self.assertEqual(self.refused(owner_api.owner_recover_code_send), 'request_too_old')
+
+
+class TheTimeZone(Site):
+    """An administrator can change the site's time zone; that shortens nothing the owner has, and lengthens nothing."""
+
+    def moved(self, hours):
+        """The site's clock as Frappe gives it (`now_datetime`) after such a change; the real time is the same."""
+        zone = timezone(timedelta(hours=5.5 + hours))
+        for patch in (mock.patch.object(base.utils, 'now_datetime', lambda: NOW[0] + timedelta(hours=hours)),
+                      mock.patch.object(ownership, 'zone', create=True, side_effect=lambda: zone)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_the_24_hours_stay_24_hours(self):
+        for hours in (-18, 0):                       # asked in the zone furthest behind; then moved to the furthest ahead
+            with self.subTest(hours=hours):
+                self.doCleanups()
+                self.setUp()
+                self.moved(hours)
+                self.phone()
+                before = self.new(owner_api.owner_recover_password, PASSWORD)
+                self.assertEqual(before['accepted_from'], (NOW[0] + timedelta(hours=24 + hours)).isoformat(), 'told in the site\'s time, as before')
+                self.moved(8.5)
+                self.assertEqual((self.step()['state'], self.row()['state']), ('waiting', rules.FACE_MATCHED))
+                NOW[0] += timedelta(hours=23, minutes=59)
+                self.assertEqual(self.step()['state'], 'waiting')
+                self.assertEqual(self.step()['accepted_from'], (NOW[0] + timedelta(hours=8.5, minutes=1)).isoformat())
+                NOW[0] += timedelta(minutes=2)
+                self.assertEqual(self.step()['state'], 'face_needed')
+
+    def test_nor_do_the_password_lock_and_the_code_end_sooner_or_live_longer(self):
+        self.phone()
+        for _ in range(5):
+            self.refused(owner_api.owner_recover_password, 'Wrong!Lemon7&Otter')
+        self.moved(8.5)
+        self.assertEqual(self.refused(owner_api.owner_recover_password, PASSWORD), 'password_locked')
+        self.new(owner_api.owner_recover_code_send)
+        NOW[0] += timedelta(minutes=16)
+        self.moved(-18)
+        self.assertEqual(self.refused(owner_api.owner_recover_code, self.code_mailed()), 'code_expired')
+
+    def test_an_old_face_check_does_not_become_fresh(self):
+        self.phone()
+        NOW[0] += timedelta(minutes=61)
+        self.moved(-18)
+        self.assertEqual(self.refused(owner_api.owner_recover_password, PASSWORD), 'face_needed')
+        self.moved(0)
+        self.assertEqual(self.step()['state'], 'face_needed')
+        self.face_again()
+        self.moved(8.5)
+        self.assertEqual(self.step()['state'], 'choose', 'and a fresh one stays fresh')
+
+    def test_a_face_check_counts_for_its_own_request(self):
+        self.phone()
+        with ownership.change() as state:
+            state['private']['face_at']['request'] = 'PSU-OTHER'
+        self.assertEqual(self.refused(owner_api.owner_recover_password, PASSWORD), 'face_needed')
+
+    def test_what_was_stored_before_is_kept_as_the_same_moment(self):
+        local = NOW[0].isoformat()
+        with ownership.change() as state:
+            state['private'].update(locked_until=local, code={'until': local, 'mark': 'x'})
+            state.update(recovery={'request': 'r', 'at': local, 'from': local}, next={'user': 'x', 'at': local}, made=local,
+                         stops=[{'by': 'x', 'at': local}], paused={'x': {'by': 'y', 'at': local, 'reason': 'z'}, 'w': {'by': 'y', 'at': None}})
+            state['owner']['since'] = local
+        self.assertEqual(ownership.when(local), NOW[0].replace(tzinfo=INDIA), 'read rightly before the update too')
+        with mock.patch.object(owner_recovery, '_send'), mock.patch('erpnext_drive_integrations.custom_hr.administrators.check'):
+            for _ in range(2):
+                ownership.forget()
+                ownership.setup()
+        ownership.forget()
+        state, utc = ownership.current(), '2026-12-02T04:30:00+00:00'
+        self.assertEqual(NOW[0].hour, 10)
+        self.assertEqual([state['private']['locked_until'], state['private']['code']['until'], state['recovery']['at'], state['recovery']['from'],
+                          state['next']['at'], state['made'], state['stops'][0]['at'], state['paused']['x']['at'], state['owner']['since']], [utc] * 9)
+        self.assertIsNone(state['paused']['w']['at'])
+        self.assertEqual(ownership.shown(utc), local)
+
+    def test_the_change_is_written_down(self):
+        saved = types.SimpleNamespace(time_zone='Pacific/Kiritimati', has_value_changed=lambda field: field == 'time_zone',
+                                      get_doc_before_save=lambda: types.SimpleNamespace(time_zone='Asia/Kolkata'))
+        self.assertEqual(owner_hooks.doc_events['System Settings'], {'on_update': owner_hooks.O + 'zone_changed'})
+        fake.session.user = ADMINS[0]
+        ownership.zone_changed(saved)
+        self.assertIn('Asia/Kolkata to Pacific/Kiritimati', json.dumps([TABLES['Activity Log'], base.LOGGED], default=str))
+        before = len(TABLES['Activity Log'])
+        saved.has_value_changed = lambda field: False
+        ownership.zone_changed(saved)
+        self.assertEqual(len(TABLES['Activity Log']), before)
 
 
 class TheVote(Site):

@@ -96,6 +96,12 @@ def text(code, /, **values):
     return found.format(**values) if values else found
 
 
+def bell(line):
+    """A line for the ERP's bell, with words somebody typed in it. The Desk shows it as HTML, the phone and the lists as plain
+    text, so it is not escaped (they would show the escapes): it only holds nothing that could open a tag."""
+    return line.replace('<', '\u2039').replace('>', '\u203a')
+
+
 # ---------- fixed numbers (security floors; no setting) ----------
 PASSWORD_LEAST = 16
 PASSWORD_MOST = 200          # a slow hash of a huge text would be a way to keep the server busy

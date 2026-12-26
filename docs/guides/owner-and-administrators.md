@@ -171,6 +171,10 @@ settings; OAuth clients except a new one that asks the person; reports and Insig
 **A role given around the owner** (for example by SQL) does not count: the person gets `admin_not_confirmed` (403). A paused administrator gets
 `admin_paused` (401) at every request.
 
+**The times of the record** (the 24 hours, the lock after wrong passwords, a code, the hour of a face check, a naming) are kept in UTC and compared with the server's real time, never
+with the site's time zone: an administrator can change that zone, and nothing gets shorter or longer by it (security review, 27 December 2026). The phone is still shown the site's own
+time. Times stored before are converted at the migrate. A changed zone is written in the Activity Log (`owner: the time zone of the site was changed ...`).
+
 **A record that cannot be read** is never taken as "no record yet". Administrators' calls answer `owner_record_unreadable`, nobody is the owner, everybody
 else works on, and only the server repairs it.
 
@@ -201,6 +205,7 @@ These wait for the owner's decision (P398):
 - **What the old phone accepted, only the owner stops.** The agreement speaks of stopping within the 24 hours; this way has none.
 - ~~A removed, leaving or paused administrator's phone goes on counting for updates.~~ *Closed 25 December 2026:* on the server such a person approves nothing, and a daily alert asks for the phone to be taken off the list
   ([SOP](../sop/update-approval-phones.md)).
+- **The owner gets no notice when the time zone of the site is changed.** No text is agreed for it; it stands in the Activity Log only.
 - **"Make one for me"** (a password of 20 characters) is not in the server; it belongs to the app's screen.
 
 ## 7. Not tried yet

@@ -304,7 +304,7 @@ def people():
         items.append({'user': each, 'full_name': ownership.full_name(each), 'own': rules.one_account(each, user),
                       'administrator': each in state['admins'], 'owner': rules.among(each, owners),
                       'enabled': bool(frappe.db.get_value('User', each, 'enabled')), 'paused': bool(stopped),
-                      'paused_at': stopped and stopped['at'], 'paused_by_name': stopped and ownership.full_name(stopped['by']),
+                      'paused_at': stopped and ownership.shown(stopped['at']), 'paused_by_name': stopped and ownership.full_name(stopped['by']),
                       'paused_reason': stopped and stopped['reason'],
                       'may_remove': owner and each in state['admins'] and not rules.one_account(each, user),
                       'may_lift': owner and bool(stopped),

@@ -23,15 +23,22 @@ class PCBrowserBlock(Document):
                 browser_block.refuse_admin(code, self.user)
         if not self.has_value_changed('off_reason'):
             self.off_reason = None       # a reason serves the removal it was written for, not a later one
+        # The two hidden times are the real time, whatever zone the site is set to, and never what the caller sent for them.
+        self.off_reason_at = str(browser_block.clock()) if reason_of(self.off_reason) else None
+        before = self.get_doc_before_save()
+        self.pass_ends = before.pass_ends if before and self.pass_until else None
         self.flags.pass_given = False
         if not self.pass_until:
             self.pass_reason = None
         if self.pass_until and self.has_value_changed('pass_until'):
-            if browser_block.pass_left(self.pass_until) > browser_block.PASS_HOURS * 3600:
+            from frappe.utils import get_datetime, now_datetime
+            left = int((get_datetime(self.pass_until) - now_datetime()).total_seconds())
+            if left > browser_block.PASS_HOURS * 3600:
                 browser_block.refuse_admin('pass_too_long', self.user)
             if not reason_of(self.pass_reason) or not self.has_value_changed('pass_reason'):   # each pass its own
                 browser_block.refuse_admin('pass_needs_reason', self.user)
-            self.flags.pass_given = browser_block.pass_left(self.pass_until) > 0
+            self.pass_ends = str(browser_block.clock() + left)
+            self.flags.pass_given = left > 0
 
     def on_update(self):
         if self.flags.pass_given:
@@ -41,7 +48,7 @@ class PCBrowserBlock(Document):
         browser_block.changed()
 
     def on_trash(self):
-        if not reason_of(self.off_reason) or browser_block.pass_left(self.modified) < -OFF_REASON_SECONDS:
+        if not reason_of(self.off_reason) or browser_block.clock() - int(self.off_reason_at or 0) > OFF_REASON_SECONDS:
             browser_block.refuse_admin('off_needs_reason', self.user)
 
     def after_delete(self):

@@ -89,11 +89,11 @@ def switched_on():
 
 
 def listed():
-    """{user: the end of a pass, or ''} of everyone on the list; the record type may not be there before the migrate."""
+    """{user: the end of a pass (seconds of the real time), or ''} of everyone on the list; the record type may not be there before the migrate."""
     found = frappe.cache.get_value(LIST_CACHE)
     if not isinstance(found, dict):
         try:
-            found = {row['user']: str(row['pass_until'] or '') for row in frappe.get_all(LIST, fields=['user', 'pass_until'])}
+            found = {row['user']: str(row['pass_ends'] or '') for row in frappe.get_all(LIST, fields=['user', 'pass_ends'])}
         except Exception:  # noqa: BLE001
             return {}
         frappe.cache.set_value(LIST_CACHE, found, expires_in_sec=300)
@@ -104,10 +104,15 @@ def forget_list(*_):
     frappe.cache.delete_value(LIST_CACHE)
 
 
-def pass_left(until):
-    """Seconds until this pass ends, negative after it; None without one."""
-    from frappe.utils import get_datetime, now_datetime
-    return (get_datetime(until) - now_datetime()).total_seconds() if until else None
+def clock():
+    return int(time.time())
+
+
+def pass_left(ends):
+    """Seconds until this pass ends, negative after it; None without one. ends: the row's `pass_ends`, seconds of the real
+    time, which `PC Browser Block` writes. Never its `pass_until`: that follows the time zone in the System Settings, so a new
+    zone would make a pass longer."""
+    return int(ends) - clock() if ends else None
 
 
 def blocked(user):
@@ -367,9 +372,9 @@ def wanted():
     if app_settings.value(SETTING) != 'yes':
         return {}
     out = {}
-    for row in frappe.get_all(LIST, fields=['user', 'pass_until']):
-        left = pass_left(row['pass_until'])
-        out[row['user']] = '' if left is None or left <= -86400 else f"{'pass' if left > 0 else 'ended'} {row['pass_until']}"
+    for row in frappe.get_all(LIST, fields=['user', 'pass_ends']):
+        left = pass_left(row['pass_ends'])
+        out[row['user']] = '' if left is None or left <= -86400 else f"{'pass' if left > 0 else 'ended'} {row['pass_ends']}"
     return out
 
 
@@ -436,8 +441,8 @@ def tell_signin_service():
             if before['problem']:
                 failed.append(user)
             continue
-        left = pass_left(state.partition(' ')[2]) if state else None
-        until = int(time.time() + left) if left is not None else 0
+        until = int(state.partition(' ')[2] or 0) if state else 0
+        left = pass_left(until)
         try:
             _command(user, 'unblock' if state is None else 'block', until, 'pass' if left and left > 0 else 'list')
             _keep(user, state, until)
@@ -503,7 +508,8 @@ def tell_owner(code, user, **values):
 def refuse_admin(code, user):
     from erpnext_drive_integrations.custom_hr import ownership
     frappe.local.response['code'] = code
-    frappe.throw(ADMIN_TEXTS[code].format(name=ownership.full_name(user)))
+    frappe.throw(ADMIN_TEXTS[code].format(name=html.escape(ownership.full_name(user))))   # the Desk shows it as HTML
+
 
 def why_not(user):
     """Why this person may not be put on the list, as a code, or None: nobody is locked out by the list itself."""

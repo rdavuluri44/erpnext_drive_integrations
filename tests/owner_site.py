@@ -35,6 +35,11 @@ PASSWORD = 'Quartz!Lemon7&Otter'
 TEXT_FIELDS = ('enabled', 'user_type', 'email', 'username', 'api_key', 'api_secret', 'new_password', 'full_name')
 
 
+# The record's own clock (UTC) shows the time of the fake site, which lies in UTC here.
+ownership._clock = lambda: gates.NOW[0].replace(tzinfo=__import__('datetime').timezone.utc)
+ownership.zone = lambda: __import__('datetime').timezone.utc
+
+
 class Row(Bag):
     pass
 

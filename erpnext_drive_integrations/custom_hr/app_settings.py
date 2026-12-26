@@ -799,16 +799,18 @@ def tell_owners(title, detail):
     """A notice to the owner (P398, ownership.py; else every owner of `custom_hr_owners`): in their ERP
     notifications and by mail, so an admin who changed a security setting around the page cannot be the only one who hears of it. Answers how many
     owners were told (0: none is named, none is enabled, or every notice failed)."""
+    import html
+
     import frappe
-    from erpnext_drive_integrations.custom_hr import ownership
-    told = 0
+    from erpnext_drive_integrations.custom_hr import owner_rules, ownership
+    told, words = 0, html.escape(detail)   # names and typed words among them, in a mail that is HTML
     for user in ownership.users():
         if not frappe.db.get_value('User', user, 'enabled'):
             continue
         try:
-            frappe.get_doc({'doctype': 'Notification Log', 'subject': title, 'email_content': detail,
+            frappe.get_doc({'doctype': 'Notification Log', 'subject': owner_rules.bell(title), 'email_content': words,
                             'for_user': user, 'type': 'Alert'}).insert(ignore_permissions=True)
-            frappe.sendmail(recipients=[user], subject=title, message=detail, delayed=True)
+            frappe.sendmail(recipients=[user], subject=title, message=words, delayed=True)
             told += 1
         except Exception:  # noqa: BLE001 - the admin alert stands even when a notice fails
             frappe.log_error(title='The owner could not be told about a security setting')

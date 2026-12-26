@@ -14,7 +14,9 @@
     "user",
     "pass_until",
     "pass_reason",
-    "off_reason"
+    "off_reason",
+    "pass_ends",
+    "off_reason_at"
   ],
   "fields": [
     {
@@ -46,6 +48,22 @@
       "fieldtype": "Small Text",
       "label": "Why off the list",
       "description": "Needed before this row is deleted. The owner is told."
+    },
+    {
+      "fieldname": "pass_ends",
+      "fieldtype": "Data",
+      "label": "May use a browser until (seconds of the real time)",
+      "hidden": 1,
+      "read_only": 1,
+      "no_copy": 1
+    },
+    {
+      "fieldname": "off_reason_at",
+      "fieldtype": "Data",
+      "label": "Reason written at (seconds of the real time)",
+      "hidden": 1,
+      "read_only": 1,
+      "no_copy": 1
     }
   ],
   "permissions": [

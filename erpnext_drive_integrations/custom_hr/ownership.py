@@ -25,6 +25,7 @@ import contextlib
 import datetime
 import hashlib
 import hmac
+import html
 import json
 
 import frappe
@@ -52,12 +53,57 @@ def refuse_suspended():
                     frappe.AuthenticationError)
 
 
+# ---------- the time ----------
+# Every moment of the record is kept and compared in UTC. Frappe's own clock (`now_datetime`) follows the time zone in the
+# System Settings, so an administrator who changed the zone could make 24 hours of the owner end at once.
+
+def _clock():
+    return datetime.datetime.now(datetime.timezone.utc)
+
+
 def now():
-    return frappe.utils.now_datetime().replace(microsecond=0)
+    return _clock().astimezone(datetime.timezone.utc).replace(microsecond=0)
+
+
+def zone():
+    """The site's time zone, for what people see and for a moment stored before this rule."""
+    import zoneinfo
+
+    from frappe.utils import get_system_timezone
+    try:
+        return zoneinfo.ZoneInfo(str(get_system_timezone()))
+    except (zoneinfo.ZoneInfoNotFoundError, ValueError):
+        return datetime.timezone.utc
 
 
 def when(value):
-    return datetime.datetime.fromisoformat(value) if value else None
+    if not value:
+        return None
+    found = datetime.datetime.fromisoformat(value)
+    return found if found.tzinfo else found.replace(tzinfo=zone())
+
+
+def shown(value):
+    """A stored moment as the phone reads it: the site's own time, without a zone, as in every other answer."""
+    return when(value).astimezone(zone()).replace(tzinfo=None).isoformat() if value else None
+
+
+def _in_utc(state):
+    """What was stored before that rule, once: the same moments in UTC."""
+    private = state['private']
+    for row, key in ((private, 'locked_until'), (private.get('code'), 'until'), (state['recovery'], 'at'), (state['recovery'], 'from'),
+                     (state['next'], 'at'), (state['owner'], 'since'), (state, 'made'), *((stop, 'at') for stop in state.get('stops') or []),
+                     *((pause, 'at') for pause in state['paused'].values())):
+        if row and row.get(key) and not datetime.datetime.fromisoformat(row[key]).tzinfo:
+            row[key] = when(row[key]).astimezone(datetime.timezone.utc).isoformat()
+
+
+def zone_changed(doc, method=None):
+    """System Settings, on_update: a new time zone moves no time of the record; it is written down for the administrators."""
+    if doc.has_value_changed('time_zone'):
+        before = doc.get_doc_before_save()
+        record(f'the time zone of the site was changed from {(before and before.time_zone) or "none"} to {doc.time_zone or "none"}; '
+               "the owner's times stay as they were")
 
 
 # ---------- the sealed text ----------
@@ -244,6 +290,8 @@ def setup():
         forget()
         with contextlib.suppress(frappe.PermissionError), change() as state:
             state['made'] = state.get('made') or now().isoformat()
+    with contextlib.suppress(frappe.PermissionError), change() as state:   # one that cannot be read waits for its repair
+        _in_utc(state)
     administrators.check()
 
 
@@ -363,11 +411,11 @@ def tell(people, code, link=None, mail=True, **values):
         try:
             if not frappe.db.get_value('User', user, 'enabled'):
                 continue
-            frappe.get_doc({'doctype': 'Notification Log', 'subject': title, 'email_content': title, 'for_user': user,
+            frappe.get_doc({'doctype': 'Notification Log', 'subject': rules.bell(title), 'email_content': html.escape(title), 'for_user': user,
                             'type': 'Alert'}).insert(ignore_permissions=True)
             told += 1
             if mail:
-                frappe.sendmail(recipients=[user], subject=title, message=title, delayed=True)
+                frappe.sendmail(recipients=[user], subject=title, message=html.escape(title), delayed=True)
         except _busy():
             raise
         except Exception:  # noqa: BLE001

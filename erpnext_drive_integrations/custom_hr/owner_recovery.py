@@ -201,6 +201,8 @@ def face_matched(doc):
     state = ownership.current()
     if doc.get('employee') != state['owner']['employee'] or not face_ready(state):
         refuse('face_not_usable', frappe.ValidationError)
+    with ownership.change() as state:   # in UTC and in the record: the request's own time follows the site's time zone
+        state['private']['face_at'] = {'request': doc.name, 'at': ownership.now().isoformat()}
     return True
 
 
@@ -226,10 +228,10 @@ def _request(signup_id, install_id, limit_key='status'):
     return doc
 
 
-def _fresh(doc):
-    from frappe.utils import get_datetime
-    return get_datetime(doc.face_passed_at) + datetime.timedelta(minutes=rules.FACE_FRESH_MINUTES) >= \
-        frappe.utils.now_datetime()
+def _fresh(doc, state):
+    passed = state['private'].get('face_at')
+    return bool(passed and passed['request'] == doc.name
+                and ownership.when(passed['at']) + datetime.timedelta(minutes=rules.FACE_FRESH_MINUTES) >= ownership.now())
 
 
 def _open(doc, state):
@@ -239,7 +241,7 @@ def _open(doc, state):
     owner = state['owner']
     if not owner or not rules.one_account(doc.get('account'), owner['user']) or doc.get('employee') != owner['employee']:
         refuse('not_found', frappe.DoesNotExistError)
-    if doc.state == signup_rules.FACE_NEEDED or (doc.state == signup_rules.FACE_MATCHED and not _fresh(doc)):
+    if doc.state == signup_rules.FACE_NEEDED or (doc.state == signup_rules.FACE_MATCHED and not _fresh(doc, state)):
         refuse('face_needed', frappe.ValidationError)
     if doc.state != signup_rules.FACE_MATCHED:
         refuse('not_found', frappe.DoesNotExistError)
@@ -604,7 +606,7 @@ def state_of(signup_id, install_id):
     with ownership.change() as state:
         running = _running(state, doc)
         due = running and running['from'] and ownership.when(running['from']) <= ownership.now()
-        if doc.state == signup_rules.FACE_MATCHED and not _fresh(doc) and (due or not running):
+        if doc.state == signup_rules.FACE_MATCHED and not _fresh(doc, state) and (due or not running):
             doc.state = signup_rules.FACE_NEEDED   # `rekey_cue` and `rekey_face` again, with the same sign-up ID
             signup.save(doc)
         if running and not due:
@@ -626,7 +628,7 @@ def _answer(doc, step):
         answer['ways'] = [BY_PHONE, BY_PASSWORD] + ([BY_MAIL] if state['private'].get('mail') else []) + (
             [BY_VOTE] if _voters(state) else [])
     if step == 'waiting' and running:
-        answer.update(text=rules.text('waiting'), accepted_from=running['from'])
+        answer.update(text=rules.text('waiting'), accepted_from=ownership.shown(running['from']))
     if step == 'voting' and running:
         answer.update(votes=len(running['votes']), needed=_needed(state))
     if step == 'stopped':
@@ -642,7 +644,7 @@ def pending():
     owner = access.is_owner(user)
     if not state or not (owner or administrators.is_admin(user, state)):
         refuse('not_allowed')
-    stops = [{'by': s['by'], 'by_name': ownership.full_name(s['by']), 'at': s['at']} for s in reversed(state.get('stops') or [])]
+    stops = [{'by': s['by'], 'by_name': ownership.full_name(s['by']), 'at': ownership.shown(s['at'])} for s in reversed(state.get('stops') or [])]
     nothing = {'running': False, 'stops': stops}
     from erpnext_drive_integrations.phone_app import signup_rules
     running = state['recovery']
@@ -654,7 +656,7 @@ def pending():
     voting = running['way'] == BY_VOTE and not running['from'] and not running['granted']
     return {'running': True, 'state': 'voting' if voting else 'accepted' if running['granted'] else 'waiting',
             'text': rules.text('vote', name=ownership.full_name(state['owner']['user'])) if voting
-            else rules.text('asked'), 'accepted_from': running['from'],
+            else rules.text('asked'), 'accepted_from': ownership.shown(running['from']),
             'votes': len(running['votes']) if voting else None, 'needed': _needed(state) if voting else None,
             'may_vote': voting and rules.among(user, running['voters']) and not rules.among(user, running['votes']),
             'may_stop': True, 'stops': stops}

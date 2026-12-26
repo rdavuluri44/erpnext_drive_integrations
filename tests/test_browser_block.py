@@ -65,6 +65,7 @@ class Case(gates.Site):
         self.people, self.on, self.jar, self.jobs, self.tokens, self.after = {'pm@x': ''}, 'yes', {}, [], 0, []
         self.client = Bag(machine_key=MKEY, node_name=NAME, until='2027-01-24', renew_key=KEY.public_key().public_bytes_raw().hex())
         real_exists, real_get, real_all = fake.db.exists, fake.get_doc, fake.get_all
+        self.started = int(time.time()), gates.NOW[0]
 
         def cookie(name, value, **_):
             self.jar[name] = value
@@ -76,7 +77,8 @@ class Case(gates.Site):
             fake.flags.cloud_oidc_claims = None
         settings = mock.patch.object(gates.app_settings, 'value', side_effect=lambda key: {'browser_signin_block': self.on}[key])
         for patch in (
-                settings, mock.patch.object(sso, 'cookie', side_effect=cookie),
+                settings, mock.patch.object(block, 'clock', create=True, side_effect=lambda: self.epoch(gates.NOW[0])),
+                mock.patch.object(sso, 'cookie', side_effect=cookie),
                 mock.patch.object(sso, 'login_oauth_user', side_effect=signed_in), mock.patch.object(sso, 'ensure_app_user'),
                 mock.patch.object(sso, 'remember_signin_username', create=True), mock.patch.object(sso, 'create_oauth_state', side_effect=lambda to: to),
                 mock.patch.object(sso, 'native_client_id', return_value='app'),
@@ -89,9 +91,17 @@ class Case(gates.Site):
                     self.client is not None and what in (MKEY, {'person': 'pm@x'})) if doctype == client_renewal.RECORD else real_exists(doctype, what)),
                 mock.patch.object(fake, 'get_doc', side_effect=lambda *a, **k: self.client if a[0] == client_renewal.RECORD else real_get(*a, **k)),
                 mock.patch.object(fake, 'get_all', side_effect=lambda doctype, **k: (
-                    [{'user': u, 'pass_until': p} for u, p in self.people.items()] if doctype == block.LIST else real_all(doctype, **k)))):
+                    self.listed_rows() if doctype == block.LIST else real_all(doctype, **k)))):
             patch.start()
             self.addCleanup(patch.stop)
+
+    def epoch(self, at):
+        """The real time of a time of the fake site, before anybody moves the site's time zone."""
+        at = datetime.datetime.fromisoformat(at) if isinstance(at, str) else at
+        return self.started[0] + int((at - self.started[1]).total_seconds())
+
+    def listed_rows(self):
+        return [{'user': u, 'pass_until': p, 'pass_ends': str(self.epoch(p)) if p else None} for u, p in self.people.items()]
 
     def ask(self, path, method='GET', agent=WINDOWS, jar=None):
         fake.local.request = fake.request = types.SimpleNamespace(
@@ -397,7 +407,11 @@ class SessionsFromBefore(Case):
         with sso.registry() as db:
             db.execute('UPDATE sessions SET way=NULL')
             browser = db.execute('SELECT browser FROM sessions').fetchone()['browser']
-            db.execute("INSERT INTO mobile_tokens(hash,site,client,user,browser,oidc_sid,created) VALUES('h','site1','app','pm@x',?,'o1',1)", (browser,))
+            db.execute("INSERT INTO mobile_tokens(hash,site,client,user,browser,oidc_sid,created) VALUES(?,'site1','app','pm@x',?,'o1',?)", (sso.digest('live'), browser, int(time.time())))
+        real = fake.get_all
+        tokens = mock.patch.object(fake, 'get_all', side_effect=lambda doctype, **k: ['live'] if doctype == 'OAuth Bearer Token' else real(doctype, **k))
+        tokens.start()
+        self.addCleanup(tokens.stop)
         self.on = 'yes'
         self.open('/api/method/frappe.integrations.oauth2.authorize', 'GET', ANDROID)
         for agent in (ANDROID, WINDOWS):
@@ -449,7 +463,7 @@ class TheAdministrator(Case):
                 mock.patch.object(gates.utils, 'add_days', side_effect=lambda t, d: t + datetime.timedelta(days=d), create=True), \
                 mock.patch.object(fake, 'only_for', create=True), \
                 mock.patch.object(fake, 'get_all', side_effect=lambda doctype, **k: list(admins) + ['Administrator'] if doctype == 'Has Role'
-                                  else [{'user': u, 'pass_until': p} for u, p in self.people.items()] if doctype == block.LIST else ['x']):
+                                  else self.listed_rows() if doctype == block.LIST else ['x']):
             yield
 
     def test_who_may_be_listed(self):
@@ -541,7 +555,7 @@ class TheSignInService(Case):
 
     def told(self):
         """The calls since the last look, as (action, person, seconds of the pass or 0)."""
-        out = [(c['action'], c['person'], c['until'] != '0' and round(int(c['until']) - time.time(), -1)) for c in self.calls]
+        out = [(c['action'], c['person'], c['until'] != '0' and round(int(c['until']) - block.clock(), -1)) for c in self.calls]
         self.calls.clear()
         return out
 
@@ -654,14 +668,14 @@ class TheSignInService(Case):
             block.compare(), block.sync()
         self.assertEqual(self.told(), [], 'a list that cannot be read changes nothing')
 
-    def row(self, new=False, changed=True, **values):
+    def row(self, new=False, changed=True, before=None, **values):
         model = types.ModuleType('frappe.model.document')
         model.Document = type('Document', (), {})
         with mock.patch.dict(sys.modules, {'frappe.model.document': model}):
             sys.modules.pop(ROW, None)
             made = importlib.import_module(ROW).PCBrowserBlock()
             sys.modules.pop(ROW, None)
-        made.__dict__.update({'user': 'pm@x', 'pass_until': None, 'pass_reason': None, 'off_reason': None, 'flags': Bag(), 'is_new': lambda: new, 'modified': '2026-12-02 10:30:00',
+        made.__dict__.update({'user': 'pm@x', 'pass_until': None, 'pass_reason': None, 'off_reason': None, 'pass_ends': None, 'off_reason_at': str(self.epoch('2026-12-02 10:30:00')), 'flags': Bag(), 'is_new': lambda: new, 'get_doc_before_save': lambda: before,
                               'has_value_changed': lambda key: key in changed if isinstance(changed, tuple) else changed, **values})
         return made
 
@@ -675,7 +689,8 @@ class TheSignInService(Case):
             for code, row, step in (('pass_too_long', self.row(pass_until='2026-12-03 11:00:01', pass_reason='x'), 'validate'),
                                     ('pass_needs_reason', self.row(pass_until='2026-12-02 14:30:00', pass_reason=' '), 'validate'),
                                     ('pass_needs_reason', self.row(pass_until='2026-12-02 14:30:00', pass_reason='old', changed=('pass_until',)), 'validate'),
-                                    ('off_needs_reason', self.row(off_reason='old', modified='2026-12-02 09:59:00'), 'on_trash'),
+                                    ('off_needs_reason', self.row(off_reason='old', off_reason_at=str(self.epoch('2026-12-02 09:59:00'))), 'on_trash'),
+                                    ('off_needs_reason', self.row(off_reason='old', off_reason_at=None), 'on_trash'),
                                     ('off_needs_reason', self.row(off_reason=' \n'), 'on_trash')):
                 with self.assertRaises(ValueError):
                     getattr(row, step)()
@@ -701,6 +716,34 @@ class TheSignInService(Case):
             gone.on_trash(), gone.after_delete()
             self.assertEqual(notes, [(['owner@x'], 'Ravi took Priya off the list. Priya can use any browser now. Reason: left the field.')])
             self.assertEqual([m for m, _ in self.jobs], [block.JOB] * 3)
+
+    def test_a_new_time_zone_makes_no_pass_longer(self):
+        """The site's clock goes back 18 hours, as with another zone in System Settings: the pass ends when it was to end."""
+        with mock.patch.object(ownership, 'tell', return_value=1), mock.patch.object(ownership, 'users', return_value=['owner@x']), \
+                mock.patch.object(ownership, 'full_name', side_effect=str):
+            given = self.row(pass_until='2026-12-02 14:30:00', pass_reason='laptop broken')
+            given.validate()
+            ends = str(self.epoch('2026-12-02 14:30:00'))
+            self.assertEqual(given.pass_ends, ends)
+            before = Bag(pass_ends=ends, off_reason_at='7')
+            for sent in (str(int(ends) + 900000), None):      # what a caller sends for the hidden fields counts for nothing
+                again = self.row(pass_until='2026-12-02 14:30:00', changed=False, before=before, pass_ends=sent, off_reason='x', off_reason_at=str(self.epoch('2026-12-02 11:00:00')))
+                again.validate()
+                self.assertEqual((again.pass_ends, again.off_reason_at), (ends, None))
+            sent = self.row(pass_ends=ends, off_reason='left', changed=('off_reason',), before=before)
+            sent.validate()
+            self.assertEqual((sent.pass_ends, sent.off_reason_at), (None, str(self.epoch('2026-12-02 11:00:00'))))
+        self.people['pm@x'] = '2026-12-02 14:30:00'
+        with mock.patch.object(block, 'switched_on', return_value=True):
+            self.assertFalse(block.blocked('pm@x'))
+            gates.NOW[0] = datetime.datetime(2026, 12, 2, 14, 31)
+            with mock.patch.object(gates.utils, 'now_datetime', lambda: gates.NOW[0] - datetime.timedelta(hours=18)):
+                block.forget_list()
+                self.assertTrue(block.blocked('pm@x'))
+                self.assertTrue(block.wanted()['pm@x'].startswith('ended '))
+        with mock.patch.object(fake, 'get_all', side_effect=lambda *a, **k: [{'user': 'pm@x', 'pass_until': '2030-01-01 00:00:00', 'pass_ends': None}]):
+            block.forget_list()
+            self.assertEqual(block.listed(), {'pm@x': ''}, 'a time written around the form is no pass')
 
 
 @unittest.skipUnless(shutil.which('node'), 'needs node')

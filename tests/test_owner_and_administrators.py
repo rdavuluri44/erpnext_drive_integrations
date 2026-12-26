@@ -13,6 +13,7 @@ import unittest
 from unittest import mock
 
 from owner_site import (A, B, C, OWNER, PASSWORD, PERSON, Account, OwnerSite, Row, access, administrators, admin_tools,
+                        app_settings,
                         fake, gates, owner_hooks, owner_recovery, owner_rules, ownership, password, presence, signin_service)
 
 from erpnext_drive_integrations.portal import sso
@@ -360,6 +361,23 @@ class BecomingTheOwner(OwnerSite):
         with mock.patch.object(presence, 'require_signed_decision', side_effect=fake.PermissionError('signature_invalid')):
             self.assertIn('signature_invalid', self.code(ownership.confirm, PASSWORD))
         self.assertIsNone(self.state()['owner'])
+
+    def test_typed_words_stay_words_in_a_notice_and_a_mail(self):
+        """A reason (or a name) with a link in it: no link in the mail and none in the bell, which the Desk shows as HTML."""
+        self.make_owner()
+        typed = 'broken <a href="https://evil.example.net">open</a> & \'so\''
+        for told in (lambda: ownership.tell([OWNER], 'notice_browser_pass', by='Anna', name='<img src=x>', until='14:30', reason=typed),
+                     lambda: app_settings.tell_owners('Changed by <b>Anna</b>', typed)):
+            logs, mails, real = [], [], fake.get_doc
+            with mock.patch.object(fake, 'get_doc', side_effect=lambda *a, **k: logs.append(a[0]) or real(*a, **k)), \
+                    mock.patch.object(fake, 'sendmail', side_effect=lambda **mail: mails.append(mail)):
+                self.assertEqual(told(), 1)
+            log, mail = next(row for row in logs if isinstance(row, dict) and row.get('doctype') == 'Notification Log'), mails[0]
+            for html in (log['subject'], log['email_content'], mail['message']):
+                self.assertNotRegex(html, '[<>]')
+            for html in (log['email_content'], mail['message']):
+                self.assertIn('broken &lt;a href=', html)
+            self.assertIn('<', mail['subject'], 'a subject is no HTML')
 
     def test_a_naming_ends_after_a_week_or_is_taken_back(self):
         self.done(A, ownership.name_owner, OWNER)
