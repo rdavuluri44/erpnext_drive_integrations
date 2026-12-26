@@ -1,0 +1,176 @@
+{
+ "doctype": "DocType",
+ "name": "Help Request",
+ "module": "Support Help",
+ "custom": 0,
+ "autoname": "prompt",
+ "in_create": 1,
+ "sort_field": "asked_at",
+ "sort_order": "DESC",
+ "title_field": "person_name",
+ "search_fields": "person,helper",
+ "description": "P198, P347: a person asked for help and who helped. Written only by support_help; never a picture or a page name.",
+ "field_order": [
+  "kind",
+  "person",
+  "person_name",
+  "state",
+  "reason",
+  "helper",
+  "device",
+  "machine_key",
+  "session",
+  "asked_at",
+  "waiting_since",
+  "taken_at",
+  "attempt",
+  "allowed_at",
+  "until",
+  "ended_at",
+  "device_seen",
+  "secret_sha256",
+  "redeemed"
+ ],
+ "fields": [
+  {
+   "fieldname": "kind",
+   "fieldtype": "Select",
+   "label": "Kind",
+   "read_only": 1,
+   "options": "work\ncomputer",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "person",
+   "fieldtype": "Link",
+   "label": "Person",
+   "read_only": 1,
+   "options": "User",
+   "in_list_view": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "person_name",
+   "fieldtype": "Data",
+   "label": "Name",
+   "read_only": 1
+  },
+  {
+   "fieldname": "state",
+   "fieldtype": "Select",
+   "label": "State",
+   "read_only": 1,
+   "options": "waiting\ntaken\nallowed\nended",
+   "in_list_view": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "reason",
+   "fieldtype": "Data",
+   "label": "Why it ended",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "helper",
+   "fieldtype": "Link",
+   "label": "Helper",
+   "read_only": 1,
+   "options": "User",
+   "in_list_view": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "device",
+   "fieldtype": "Data",
+   "label": "Device",
+   "read_only": 1
+  },
+  {
+   "fieldname": "machine_key",
+   "fieldtype": "Data",
+   "label": "Machine key",
+   "read_only": 1,
+   "length": 32,
+   "hidden": 1
+  },
+  {
+   "fieldname": "session",
+   "fieldtype": "Data",
+   "label": "Session",
+   "read_only": 1,
+   "hidden": 1
+  },
+  {
+   "fieldname": "asked_at",
+   "fieldtype": "Datetime",
+   "label": "Asked",
+   "read_only": 1
+  },
+  {
+   "fieldname": "waiting_since",
+   "fieldtype": "Datetime",
+   "label": "Waiting since",
+   "read_only": 1
+  },
+  {
+   "fieldname": "taken_at",
+   "fieldtype": "Datetime",
+   "label": "Taken",
+   "read_only": 1
+  },
+  {
+   "fieldname": "attempt",
+   "fieldtype": "Int",
+   "label": "Times the person was asked",
+   "read_only": 1
+  },
+  {
+   "fieldname": "allowed_at",
+   "fieldtype": "Datetime",
+   "label": "Allowed",
+   "read_only": 1
+  },
+  {
+   "fieldname": "until",
+   "fieldtype": "Datetime",
+   "label": "Until",
+   "read_only": 1
+  },
+  {
+   "fieldname": "ended_at",
+   "fieldtype": "Datetime",
+   "label": "Ended",
+   "read_only": 1
+  },
+  {
+   "fieldname": "device_seen",
+   "fieldtype": "Datetime",
+   "label": "Device last heard",
+   "read_only": 1,
+   "hidden": 1
+  },
+  {
+   "fieldname": "secret_sha256",
+   "fieldtype": "Data",
+   "label": "Hash of the one-time secret",
+   "read_only": 1,
+   "length": 64,
+   "hidden": 1
+  },
+  {
+   "fieldname": "redeemed",
+   "fieldtype": "Check",
+   "label": "Secret given out",
+   "read_only": 1,
+   "hidden": 1
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "report": 1
+  }
+ ]
+}

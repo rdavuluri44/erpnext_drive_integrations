@@ -135,7 +135,7 @@ CROSSED = {
     ('private-network-devices', 'admin-alerts'): (ALERT, 'private_network/api.py private_network/tpm.py private_network/waiting.py'),
     ('private-network-devices', 'custom-hr'): (
         "a change needs the key phone and the day's check-in; its limits are phone app settings",
-        'private_network/api.py private_network/phone.py private_network/support_viewers.py '
+        'private_network/api.py private_network/phone.py '
         'private_network/thinclient_keys.py private_network/tpm.py private_network/waiting.py www/thinclient_approvals.py'),
     ('team-tasks', 'notifications'): (
         "the notice of a cancelled day is known by its word and its record in the notices' rules: the worker may not open "

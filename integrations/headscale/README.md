@@ -17,7 +17,9 @@ stands up the server, its policy and the approval service.
 - `policy.hujson`: the access policy (deny by default; tags decide who reaches what). P374: `tag:server` reaches a
   thin client only on UDP 53317 (`"proto": "udp"`), for the signed nudge. The Windows clients
   (`tag:desktopclient`, P198) reach the ERP on TCP 443, the call server on the ERP's node on UDP 7882 (calls in Chat) and, with the thin clients, each other's LocalSend port (TCP 53317);
-  only `tag:admin` reaches their viewing port (TCP 5900); they never reach the sign-in gate.
+  they never reach the sign-in gate. Only `tag:support-relay` (`integrations/support-relay/`) reaches the viewing port (TCP 5900) of
+  a thin client or a Windows client, and nothing else: the administrators' own rules leave port 5900 out on every node, since
+  Headscale has no "deny" (P347; owner, 26 December 2026).
 - `systemd/thinclient-settings-publisher.service` (P374): the settings publisher (`integrations/thinclient/settings_publisher.py`)
   on the settings server: the ERP's web sites list is signed there with the settings key, which never leaves the host,
   then the thin clients are nudged. Its own user, the ERP token's SHA-256 as a systemd credential, private network

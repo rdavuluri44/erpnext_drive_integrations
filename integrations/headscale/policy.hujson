@@ -17,14 +17,17 @@
     "tag:signin-gate": ["group:admins"],
     "tag:admin-builder": ["group:admins"],
     "tag:builder": ["group:admins"],
-    "tag:desktopclient": ["group:admins"]
+    "tag:desktopclient": ["group:admins"],
+    "tag:support-relay": ["group:admins"]
   },
   "acls": [
     // Administrators signed in through the sign-in service (group:admins; names from the profile) reach every node
-    // (owner, 7 December 2026: the admin approves and supports devices from their own computer).
-    {"action": "accept", "src": ["group:admins"], "dst": ["*:*"]},
-    // Administrators' devices reach every node (the admin desk's list of clients and its reach).
-    {"action": "accept", "src": ["tag:admin"], "dst": ["*:*"]},
+    // (owner, 7 December 2026: the admin approves and supports devices from their own computer), on every port but 5900:
+    // a screen is seen inside the Desk only, through the support relay below (P347; owner, 26 December 2026). Headscale has
+    // no "deny" rule, so the port is left out of the range, on every node.
+    {"action": "accept", "src": ["group:admins"], "dst": ["*:1-5899", "*:5901-65535"]},
+    // Administrators' devices reach every node (the admin desk's list of clients and its reach), but 5900 as above.
+    {"action": "accept", "src": ["tag:admin"], "dst": ["*:1-5899", "*:5901-65535"]},
     // Thin clients reach only the servers' web ports and, below, each other's LocalSend port; never the admin devices.
     {"action": "accept", "src": ["tag:thinclient"], "dst": ["tag:server:443"]},
     // Calls in Chat on thin clients (P140; owner, 25 December 2026: calls only over the private network): sound and
@@ -77,10 +80,10 @@
     // (TCP 53317) and nothing else of either. Phones and servers have no rule for a Windows client.
     {"action": "accept", "src": ["tag:desktopclient"], "proto": "tcp", "dst": ["tag:desktopclient:53317", "tag:thinclient:53317"]},
     {"action": "accept", "src": ["tag:thinclient"], "proto": "tcp", "dst": ["tag:desktopclient:53317"]},
-    // Support viewing (P198): only the administrators' devices reach a Windows client's viewing port (5900, as the thin
-    // clients' tailnet.vnc_port), and the person allows it each time. They reach every node already (the first two
-    // rules); this line keeps the port theirs if those rules are ever narrowed. The Windows client itself then hears only
-    // persons on the ERP's list, so a viewer signs in as a person (group:admins): a tagged device is refused there.
-    {"action": "accept", "src": ["tag:admin"], "proto": "tcp", "dst": ["tag:desktopclient:5900"]}
+    // Help inside the Desk (P198, P347; owner, 26 December 2026): only the support relay, one container of ours, reaches the
+    // viewing port (TCP 5900) of a thin client and of a Windows client, and nothing else of them or of any other node. No
+    // node has a rule to the relay: the helper's Desk reaches it by the site's own address. The device lets it in only while
+    // the person has allowed a view, and only with that view's one-time secret.
+    {"action": "accept", "src": ["tag:support-relay"], "proto": "tcp", "dst": ["tag:thinclient:5900", "tag:desktopclient:5900"]}
   ]
 }

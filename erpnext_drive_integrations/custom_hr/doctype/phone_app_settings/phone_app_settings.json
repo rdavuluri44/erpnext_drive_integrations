@@ -100,7 +100,10 @@
   "thinclient_waiting_minutes",
   "thinclient_tpm_self_approve",
   "thinclient_tpm_renew",
-  "support_viewers",
+  "support_help_minutes",
+  "support_help_answer_seconds",
+  "support_help_wait_minutes",
+  "support_help_keep_days",
   "thinclient_ticket_proof",
   "thinclient_key_days",
   "browser_signin_block",
@@ -826,11 +829,36 @@
    "description": "Default yes; allowed yes or no. So the person always meets the sign-in screen; no: the key runs out after its days and the admin approves again, or the TPM does. The owner."
   },
   {
-   "fieldname": "support_viewers",
-   "label": "Who may view screens for support",
-   "fieldtype": "Small Text",
-   "description": "Default empty; allowed user accounts of administrators, one a line. Empty: nobody. One who is switched off, left, is paused or is no longer an administrator does not count. Security setting (owner only).",
-   "permlevel": 1
+   "fieldname": "support_help_minutes",
+   "label": "Minutes a helper may see a screen",
+   "fieldtype": "Int",
+   "default": "60",
+   "permlevel": 1,
+   "description": "Default 60; allowed 5 to 480. Then the view ends and the person may ask again. The owner."
+  },
+  {
+   "fieldname": "support_help_answer_seconds",
+   "label": "Seconds a person has to allow or decline a view",
+   "fieldtype": "Int",
+   "default": "30",
+   "permlevel": 1,
+   "description": "Default 30; allowed 10 to 120. No answer: nothing is shown. The owner."
+  },
+  {
+   "fieldname": "support_help_wait_minutes",
+   "label": "Minutes before a person hears that nobody answered their request for help",
+   "fieldtype": "Int",
+   "default": "10",
+   "permlevel": 1,
+   "description": "Default 10; allowed 1 to 60. They may keep waiting or cancel. The owner."
+  },
+  {
+   "fieldname": "support_help_keep_days",
+   "label": "Days a request for help is kept",
+   "fieldtype": "Int",
+   "default": "365",
+   "permlevel": 1,
+   "description": "Default 365; allowed 30 to 3650. Who asked, who helped, the answers and times; never a picture or a page. The owner."
   },
   {
    "fieldname": "thinclient_ticket_proof",
