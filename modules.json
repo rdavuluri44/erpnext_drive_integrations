@@ -538,6 +538,18 @@
       ]
     },
     {
+      "id": "file-archive",
+      "title": "Archive for old files",
+      "summary": "Files older than three years move to slow storage and leave their entry (P397): sealed copies in two places, read back and compared before the original goes; a person asks for a file and has it within 24 hours. Every kind of file is off by default; mail and Drive have no adapter, with the trials that show why.",
+      "readme": "erpnext_drive_integrations/file_archive/README.md",
+      "paths": ["erpnext_drive_integrations/file_archive/**", "integrations/file-archive/**", "tests/test_file_archive.py"],
+      "depends_on": ["erp-addon-shell", "admin-alerts", "file-links"],
+      "tests": ["tests/test_file_archive.py"],
+      "upstream": [
+        {"name": "Frappe Framework", "license": "MIT", "url": "https://github.com/frappe/frappe"}
+      ]
+    },
+    {
       "id": "file-links",
       "title": "Our own link page",
       "summary": "Links to files in Drive that end, allow a number of downloads, may ask for a one-time code, keep an unchangeable download record and prove what was sent (P182); and the two functions that resolve and stream a Drive file for the business system (P181). A file sent in chat is kept once, in Drive, with a link only the people in the room open; a project's Drive space in the phone app (P73, P74). A file goes out by mail as a link, a document mailed from the ERP carries links, and files attached to listed ERP record types live in Drive with a pointer on the record (P17, P20). Off unless switched on.",

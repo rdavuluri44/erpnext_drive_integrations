@@ -66,9 +66,9 @@ class Engine:
         the kinds in `moving`, then the way back, then the regular check of old copies. `asked_only` (outside the quiet
         hours): only files whose 24 hours are running out."""
         self._clean_spool()
-        usable = [self._usable(index) for index in (0, 1)]
-        both = all(usable) and self._apart()
-        if any(usable):
+        self.usable = [self._usable(index) for index in (0, 1)]
+        both = all(self.usable) and self._apart()
+        if any(self.usable):
             for entry in self.ledger.asked(urgent=asked_only):      # not held back by the night's GB: 24 hours are promised
                 if self._over():
                     return self.report
@@ -235,6 +235,9 @@ class Engine:
                 return
             good, why = None, []
             for index, store in enumerate(self.stores):
+                if not self.usable[index]:      # an empty folder where the share was: it has not answered
+                    why.append(places.StoreMissing('not ours'))
+                    continue
                 try:
                     self._verify(store, entry)      # the whole copy first: half a file is never put in its place
                     good = index

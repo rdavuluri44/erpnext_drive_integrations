@@ -87,8 +87,7 @@ def unpacked(body):
 
 
 def say(what, found, wanted):
-    """`wanted`: the value, or a tuple of the accepted ones."""
-    right = found in wanted if isinstance(wanted, tuple) else found == wanted
+    right = found == wanted
     print(f"{'  ok ' if right else 'WRONG'} {what}: {found}", flush=True)
     if not right:
         WRONG.append(what)
@@ -177,32 +176,30 @@ def trial(ocis, env, data, admin):
     if after != listing:
         print('       before:', listing, '\n       after: ', after)
     status, headers, body = call(admin, 'GET', f'{dav}/old.txt')
-    say('opening it', (status, len(body)), ((500, 0), (404, 0)))
+    say('opening it', (status, len(body)), (500, 0))
     print('       a client that has the file asks whether it changed:', call(admin, 'GET', f'{dav}/old.txt', headers=unchanged)[0])
     status, _, body = call(admin, 'GET', zipped)
     inside = unpacked(body)
-    print('       the folder as one download:', status, 'readable parts:', len(inside), 'the file in it:', texts[2] in inside)
+    say('the folder as one download, and the file in it', (status, texts[2] in inside), (500, False))
     status, headers, _ = call(admin, 'HEAD', f'{dav}/old.txt')
-    say('HEAD', (status, headers.get('Content-Length')), ((200, str(len(texts[2]))),))
-    say('the public link', call(None, 'GET', f'/dav/public-files/{link}/old.txt')[0], (500, 404))
+    say('HEAD', (status, headers.get('Content-Length')), (200, str(len(texts[2]))))
+    say('the public link', call(None, 'GET', f'/dav/public-files/{link}/old.txt')[0], 500)
     say('the person it is shared with sees it', call(other, 'PROPFIND', shared_path, PROPS, {'Depth': '0'})[0], 207)
-    say('and opening it answers them', call(other, 'GET', shared_path)[0], (500, 404))
+    say('and opening it answers them', call(other, 'GET', shared_path)[0], 500)
     say('the versions are listed', len(versions(admin, file_id)), 2)
-    say('opening an old version', call(admin, 'GET', versions(admin, file_id)[0])[0], (500, 404))
+    say('opening an old version', call(admin, 'GET', versions(admin, file_id)[0])[0], 500)
     status = call(admin, 'COPY', f'{dav}/old.txt', headers={'Destination': f'{BASE}{dav}/folder/copy.txt'})[0]
     found = call(admin, 'PROPFIND', f'{dav}/folder/copy.txt', PROPS, {'Depth': '0'})[0]
-    size = re.search(r'<d:getcontentlength>(\d+)', props(admin, f'{dav}/folder/copy.txt'))[1] if found == 207 else None
-    print('       copying it answers', status, '; a copy is there:', found, size, flush=True)
-    COPY.update(status=status, there=found, size=size)
+    say('copying it, and whether a copy is there', (status, found), (500, 404))
     say('moving and renaming it', call(admin, 'MOVE', f'{dav}/old.txt', headers={
-        'Destination': f'{BASE}{dav}/folder/new name.txt'})[0], (201, 204))
+        'Destination': f'{BASE}{dav}/folder/new%20name.txt'})[0], 201)
     where = f'{dav}/folder/new%20name.txt'
     say('its id is the same afterwards', re.search(r'<oc:fileid>([^<]+)', props(admin, where))[1], file_id)
     say('going back to an old version', call(admin, 'COPY', versions(admin, file_id)[-1], headers={
-        'Destination': f'{BASE}/remote.php/dav/spaces/{file_id}'})[0], (201, 204))
+        'Destination': f'{BASE}/remote.php/dav/spaces/{file_id}'})[0], 204)
     time.sleep(1)
     now = props(admin, where)
-    say('a new version over it', call(admin, 'PUT', where, b'newest words')[0], (201, 204))
+    say('a new version over it', call(admin, 'PUT', where, b'newest words')[0], 204)
     time.sleep(2)
     say('the new version opens', call(admin, 'GET', where)[2], b'newest words')
     say('and the old ones are still listed', len(versions(admin, file_id)), 3)
@@ -228,8 +225,6 @@ def trial(ocis, env, data, admin):
     say('the person it is shared with opens it', call(other, 'GET', shared_path)[2], b'newest words')
     say('the newest too', call(admin, 'GET', where)[2], b'newest words')
 
-
-COPY = {}
 
 if __name__ == '__main__':
     main(os.path.abspath(sys.argv[1]))

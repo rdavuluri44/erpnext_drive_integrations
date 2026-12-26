@@ -221,6 +221,7 @@ private companion.
 | L1 | Sending a full copy by email with a legal reason (P17) | sender, admin | legal need | partly (server rule and record built, not yet on test; no screens yet; the reasons wait for the lawyer) | [legal copy](legal-copy-by-email.md) | yes |
 | L4 | Sending a file by link on our own page; a link sent to the wrong person; a recipient who cannot open it (P182; owner, 4 Dec) | sender, admin, owner | every file sent; on a wrong send or a complaint | partly (server built, not yet on test; no screens yet) | [file links](file-links.md) | yes |
 | L5 | ERP attachments in Drive and links in ERP mail: switching on, listing record types, a file that does not open (P17, P20; owner, 4 Dec) | admin | at switch-on; a new record type; a reported file or mail | partly (server built, not yet on test) | [ERP attachments and mail links](erp-attachments-and-mail-links.md) | yes |
+| L6 | The archive for old files: the two stores and the key, switching a kind on, a file that does not come back, a lost store (P397) | admin, operator | set-up; an alert; every quarterly recovery check | draft, applies when released | [archive for old files](file-archive.md) | yes |
 
 ### M. Office phone system (P167)
 

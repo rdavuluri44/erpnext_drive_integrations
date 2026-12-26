@@ -114,6 +114,8 @@ class FolderStore:
         """The copy's bytes in pieces."""
         try:
             with open(self._path(name), 'rb') as source:
+                if hasattr(os, 'posix_fadvise'):      # from the disk or the share, not from this server's memory
+                    os.posix_fadvise(source.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
                 while block := source.read(CHUNK):
                     yield block
         except OSError as error:

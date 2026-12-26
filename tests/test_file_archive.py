@@ -670,6 +670,26 @@ class Back(Case):
         report = service.work()
         self.assertEqual((report.returned, self.files.bytes.get('f1')), (1, self.TEXT))
 
+    def test_a_store_without_its_mark_is_neither_believed_nor_written(self):
+        """The share is not mounted (an empty folder), or another installation's store hangs there."""
+        for number, mark in enumerate((None, 'f' * 32)):
+            with self.subTest(mark=mark):
+                self.setUp()        # f1 is in the archive
+                shutil.rmtree(self.path('a'))
+                os.makedirs(self.path('a'))
+                if mark:
+                    Path(self.path('a'), stores.MARK).write_text(mark)
+                good = self.copies('b')[0].read_bytes()
+                self.copies('b')[0].write_bytes(b'damaged')
+                self.bring()
+                self.assertEqual(service.work().undelivered[0][1], 'store_missing')      # not: lost
+                self.assertEqual(self.entry('f1')['problem'], 'store_missing')
+                self.copies('b')[0].write_bytes(good)
+                NOW[0] += timedelta(hours=2)
+                self.assertEqual(service.work().returned, 1)
+                self.assertEqual(self.files.bytes['f1'], self.TEXT)
+                self.assertEqual(self.copies('a'), [])
+
     def test_both_copies_damaged_is_said_and_hands_over_nothing(self):
         self.damage('a'), self.damage('b', 'cut')
         self.bring()
@@ -876,6 +896,16 @@ class SetUp(Case):
         with self.assertRaises(stores.SamePlace):
             stores.apart(stores.make(dict(s3, url='https://Store.example.com')),
                          stores.make(dict(s3, url='https://store.example.com:9000', bucket='other')))
+
+    def test_two_folders_of_one_disk_are_one_place(self):
+        with mock.patch.object(stores.FolderStore, 'device', lambda s: 1), self.assertRaises(stores.SamePlace):
+            service.setup()
+        self.start()
+        self.files.add('f1', b'text')
+        with mock.patch.object(stores.FolderStore, 'device', lambda s: 1):      # both shares hang on one disk now
+            report = service.work()
+        self.assertEqual((report.moved, report.stores), (0, [(1, 'same_place')]))
+        self.assertIn('f1', self.files.bytes)
 
     def test_a_folder_on_the_servers_own_disk_is_refused(self):
         with mock.patch.object(stores.FolderStore, 'device', lambda s: os.stat(SITE[0]).st_dev if s.path.endswith('b') else 1):
