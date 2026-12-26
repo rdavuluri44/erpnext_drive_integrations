@@ -1,0 +1,615 @@
+"""The browser block at the sign-in service, so that it covers the ERP, Drive, mail and chat (P198; owner, 26 December 2026).
+
+A person the ERP has put on its list "PC Browser Block" signs in only: through the thin clients' gate, through the Windows
+clients' own gate, with the phone app's own signed-in key on that phone or tablet, or with a live pass (24 hours at most).
+Everything else is refused: a computer's browser, a phone's browser whatever it calls itself, Drive's desktop and phone
+programs, a QR sign-in outside a gate, an Apple passkey in a browser. **A person without the mark is never touched.**
+
+Run inside `ak shell` on an existing authentik (written for 2026.8.7). Load this file, then call one of:
+
+    plan(profile)                  # {"problems": [...], "changes": [...]}; changes nothing
+    apply(profile, receipt_path)   # writes the before-state receipt first, then changes; nobody is marked by it
+    check(profile)                 # [] when the live state matches the profile and nothing makes a hole
+    rollback(receipt_path)         # removes exactly what apply made, and every mark
+    marked()                       # who is marked now
+    off()                          # THE WAY BACK: the check does nothing for anybody, at once, whatever the ERP says
+    on_again()                     # the check works again
+    let_in(username, hours=4)      # a pass for one person (the ERP may write its own state over it later)
+    unmark(username)               # takes one person's mark away (the ERP may set it again)
+
+The profile (private: it holds the deployment's addresses and names; no secret):
+
+    {"expect_base_url": "<this sign-in service's own address>",
+     "thin_gate_addresses": ["10.0.1.250"],       # as gate_addresses in thinclient-only/
+     "desktop_gate_addresses": ["10.0.1.251"],    # the Windows clients' own gate; never one of the above
+     "caller_group": "<the group of the ERP's service account, as for the phone sign-up>",
+     "name": "browser-block"}                     # optional: the start of every object's name
+
+What apply makes:
+1. A deny stage right before the login stage of every flow that logs somebody in, with a policy evaluated when it runs.
+2. A policy on every authorization flow (the sign-in of an application with an existing session): a session made before
+   the mark, by a recovery link, with a pass that has ended, or carried to another computer, opens nothing and ends.
+3. The application `<name>-commands`: the ERP's calls, `GET /api/v3/core/applications/<name>-commands/check_access/
+   ?person=<pk>&action=block|unblock&until=<epoch or 0>&reason=<why>`, answered `passing` or not. Only a member of
+   `caller_group` or an administrator is heard. No permission is given to anyone. The last active administrator who is
+   not marked can never be marked.
+
+The mark is `attributes.unformat_browser_block` on the person: {since, until, by, reason}. How a login was made is read from
+authentik's own login event (its address), and from `auth_method_args.unformat_device`, which the app-keys rule (P173) writes
+from the counter inside the key's signature. A User-Agent only chooses which text is shown.
+
+An error never locks out everybody: a mark that cannot be read counts as none, and every binding lets pass when the policy
+breaks. Only for a person whose mark was read does an error refuse. Written with AI assistance (Claude).
+"""
+import ipaddress
+import json
+import os
+import re
+from pathlib import Path
+
+ATTRIBUTE = 'unformat_browser_block'
+DEVICE = 'unformat_device'
+HEAD = '# P198 browser block: made by integrations/authentik/browser-block/browser_block_signin.py; do not edit here.\n'
+NAME = re.compile(r'[a-z][a-z0-9-]{1,38}')
+TEXTS = {
+    'desktop': 'Use ERP Desktop on this PC to sign in. Ask your administrator if you do not have it.',
+    'phone': 'Use our phone app to sign in. Ask your administrator if you do not have it.',
+    'pass': 'Your pass has ended. Use ERP Desktop on your PC to sign in.',
+}
+
+# What the policies run. SETTINGS and ACTIVE stand before it. Everything is read by the server from its own records.
+RULE = r'''
+ATTRIBUTE = "unformat_browser_block"
+OWN_KEY = ("phone", "tablet")     # the phone app signed in with its own key on that device (P173)
+PASS_SECONDS = 24 * 3600 + 300    # five minutes for two clocks
+
+
+def mark_of(user):
+    """The person's mark, or None: not marked, nobody, switched off here, or it cannot be read (nobody is locked out by that)."""
+    try:
+        if not ACTIVE or not getattr(user, "pk", None):
+            return None
+        from authentik.core.models import User
+        row = User.objects.filter(pk=user.pk).first()
+        return (row.attributes or {}).get(ATTRIBUTE) or None if row is not None else None
+    except Exception:
+        return None
+
+
+def until_of(mark):
+    value = mark.get("until") if isinstance(mark, dict) else None
+    return value if isinstance(value, int) and not isinstance(value, bool) else 0
+
+
+def pass_lives(mark, now):
+    return now < until_of(mark) <= now + PASS_SECONDS
+
+
+def gate_of(address):
+    """Which gate this address is: "thin", "desktop", or None."""
+    text = str(address or "")
+    for name in ("thin", "desktop"):
+        if text and text in SETTINGS[name]:
+            return name
+    return None
+
+
+def text_for(mark, agent, now):
+    import re
+    if re.search(r"Android|iPhone|iPad|iPod", str(agent or "")):
+        return SETTINGS["texts"]["phone"]
+    if 0 <= now - until_of(mark) < 86400:
+        return SETTINGS["texts"]["pass"]
+    return SETTINGS["texts"]["desktop"]
+
+
+def own_key(args):
+    return isinstance(args, dict) and args.get("unformat_device") in OWN_KEY
+
+
+def login_allowed(event):
+    """Whether this session's login came through a gate or from the phone app's own key: authentik's login event."""
+    context = getattr(event, "context", None)
+    if getattr(event, "action", None) != "login" or not isinstance(context, dict):
+        return False
+    return bool(gate_of(getattr(event, "client_ip", None))) or own_key(context.get("auth_method_args"))
+
+
+def end_what_is_not_allowed(user):
+    """End every session of the person that no gate and no key of the phone app made, and the tokens given through it.
+    authentik tells the applications (back-channel logout); it keeps refresh and device tokens, so they go here first,
+    also those whose session is over."""
+    from authentik.core.models import AuthenticatedSession
+    from authentik.events.signals import get_login_event
+    from authentik.providers.oauth2.models import AccessToken, DeviceToken, RefreshToken
+    ended = 0
+    for auth in AuthenticatedSession.objects.filter(user=user).select_related("session"):
+        try:
+            if login_allowed(get_login_event(auth)):
+                continue
+        except Exception:
+            pass
+        for model in (RefreshToken, DeviceToken):
+            model.objects.filter(session=auth).delete()
+        auth.delete()
+        ended += 1
+    for model in (RefreshToken, DeviceToken, AccessToken):
+        model.objects.filter(user=user, session__isnull=True).delete()
+    return ended
+
+
+def note(http, user, **values):
+    """One line in authentik's own event log; never in the way of the decision."""
+    try:
+        from authentik.events.models import Event
+        event = Event.new("browser_block", app="browser-block", **values)
+        event.from_http(http, user=user) if http is not None else event.save()
+    except Exception:
+        pass
+
+
+def refuse_login(request):
+    """Before a login stage: true shows the refusal."""
+    import time
+    from authentik.root.middleware import ClientIPMiddleware
+    context = request.context
+    http = request.http_request
+    user = context.get("pending_user") or request.user
+    mark = mark_of(user)
+    if not mark:
+        return False
+    text = SETTINGS["texts"]["desktop"]
+    try:
+        now = int(time.time())
+        if pass_lives(mark, now) or gate_of(ClientIPMiddleware.get_client_ip(http)):
+            return False
+        plan = context.get("flow_plan")
+        if own_key((plan.context if plan is not None else context).get("auth_method_args")):
+            return False
+        text = text_for(mark, http.META.get("HTTP_USER_AGENT"), now)
+        plan.context["deny_message"] = text
+    except Exception:
+        pass
+    note(http, user, result="refused", where="login", text=text)
+    return True
+
+
+def refuse_application(request, message):
+    """On an authorization flow: true refuses the application's sign-in (the binding is negated), and the session ends."""
+    import time
+    from authentik.root.middleware import ClientIPMiddleware
+    http, user = request.http_request, request.user
+    mark = mark_of(user)
+    if not mark:
+        return False
+    text = SETTINGS["texts"]["desktop"]
+    try:
+        from authentik.events.signals import get_login_event
+        now = int(time.time())
+        if pass_lives(mark, now):
+            return False
+        event = get_login_event(http)
+        if login_allowed(event):
+            gate = gate_of(getattr(event, "client_ip", None))
+            # A session made behind a gate works only behind the same gate: a cookie carried elsewhere opens nothing.
+            if gate is None or gate == gate_of(ClientIPMiddleware.get_client_ip(http)):
+                return False
+        text = text_for(mark, http.META.get("HTTP_USER_AGENT"), now)
+    except Exception:
+        pass
+    message(text)
+    note(http, user, result="refused", where="application", text=text)
+    try:
+        from django.contrib.auth import logout
+        end_what_is_not_allowed(user)
+        logout(http)
+    except Exception:
+        pass
+    return True
+
+
+def last_administrator(person):
+    """Whether no other active administrator would be left without a mark."""
+    from authentik.core.models import User
+    if not person.is_superuser:
+        return False
+    others = (u for u in User.objects.filter(is_active=True, type="internal").exclude(pk=person.pk) if u.is_superuser)
+    return not any(not (u.attributes or {}).get(ATTRIBUTE) for u in others)
+
+
+def command(request, message):
+    """The ERP's call. Anything else that evaluates the application (a library, a policy test) is refused."""
+    import time
+    from datetime import datetime, timezone
+    from django.db import transaction
+    from authentik.core.models import Application, Group, User
+    http, obj = request.http_request, request.obj
+    if (http is None or request.context.get("flow_plan") is not None or not isinstance(obj, Application) or obj.slug != SETTINGS["app"]
+            or not str(getattr(http, "path", "")).endswith("/core/applications/" + obj.slug + "/check_access/")):
+        return False
+    caller, query = getattr(http, "user", None), getattr(http, "GET", {})
+    if not (caller is not None and getattr(caller, "is_authenticated", False) and caller.is_active and (
+            caller.is_superuser or caller.all_groups().filter(name=SETTINGS["caller_group"]).exists())):
+        message("BROWSER_BLOCK_REFUSED caller")
+        return False
+    action, reason, until = str(query.get("action", "")), str(query.get("reason", "")).strip(), str(query.get("until", "0"))
+    number = str(query.get("person", ""))
+    code, ended, person, now = None, 0, None, int(time.time())
+    if action not in ("block", "unblock"):
+        code = "action"
+    elif not reason or len(reason) > 280:
+        code = "reason"
+    elif not (until.isascii() and until.isdigit() and len(until) < 12 and int(until) <= now + PASS_SECONDS):
+        code = "until"
+    elif not (number.isascii() and number.isdigit() and len(number) < 12):
+        code = "person"
+    else:
+        with transaction.atomic():
+            # Every change waits for the one before it, so two of them at once cannot mark the last two administrators.
+            list(Group.objects.select_for_update().filter(is_superuser=True).order_by("pk"))
+            person = User.objects.select_for_update().filter(pk=int(number)).first()
+            if person is None or person.type != "internal":
+                code = "person"
+            elif action == "block" and last_administrator(person):
+                code = "last-administrator"
+            else:
+                attributes = dict(person.attributes or {})
+                attributes.pop(ATTRIBUTE, None)
+                if action == "block":
+                    attributes[ATTRIBUTE] = {"since": datetime.now(timezone.utc).isoformat(), "until": int(until),
+                                             "by": caller.username, "reason": reason}
+                person.attributes = attributes
+                person.save(update_fields=["attributes"])
+        if code is None and action == "block" and ACTIVE and not pass_lives({"until": int(until)}, now):
+            ended = end_what_is_not_allowed(person)
+    if code:
+        message("BROWSER_BLOCK_REFUSED " + code)
+        note(http, person or caller, result="refused", where="command", code=code, command=action[:20])
+        return False
+    message("BROWSER_BLOCK_OK")
+    note(http, person, result="accepted", where="command", command=action, reason=reason, until=int(until), ended=ended)
+    return True
+'''
+
+CALLS = {
+    'login': 'return refuse_login(request)\n',
+    'application': 'return refuse_application(request, ak_message)\n',
+    'command': 'return command(request, ak_message)\n',
+}
+
+
+def names(profile):
+    base = profile['name']
+    return {'login': f'{base}-login', 'application': f'{base}-application', 'command': f'{base}-command',
+            'stage': f'{base}-refused', 'app': f'{base}-commands'}
+
+
+def expression(profile, kind, active=True):
+    settings = {'thin': sorted(profile['thin_gate_addresses']), 'desktop': sorted(profile['desktop_gate_addresses']),
+                'caller_group': profile['caller_group'], 'app': names(profile)['app'], 'texts': TEXTS}
+    return f'{HEAD}ACTIVE = {bool(active)!r}\nSETTINGS = {settings!r}\n{RULE}\n{CALLS[kind]}'
+
+
+def checked(profile):
+    """The profile, or ValueError naming every problem."""
+    problems, p = [], {'name': 'browser-block', **profile}
+    if not isinstance(p.get('expect_base_url'), str) or not p['expect_base_url'].startswith('https://'):
+        problems.append('expect_base_url: the https address of the sign-in service this profile is for')
+    for key in ('thin_gate_addresses', 'desktop_gate_addresses'):
+        try:
+            p[key] = [str(ipaddress.ip_address(a)) for a in p.get(key, []) if isinstance(a, str) or 1 / 0]
+        except (TypeError, ValueError, ZeroDivisionError):
+            problems.append(f'{key}: single addresses, no networks')
+            p[key] = []
+    if not p['desktop_gate_addresses']:
+        problems.append('desktop_gate_addresses: the Windows clients could not sign in')
+    if set(p['thin_gate_addresses']) & set(p['desktop_gate_addresses']):
+        problems.append('desktop_gate_addresses: never a thin clients\' gate, or "thin client only" would let Windows clients in')
+    if not isinstance(p.get('caller_group'), str) or not p['caller_group'].strip():
+        problems.append('caller_group: the group of the ERP\'s service account')
+    if not isinstance(p['name'], str) or not NAME.fullmatch(p['name']):
+        problems.append('name: small letters, digits and "-"')
+    if problems:
+        raise ValueError('; '.join(problems))
+    return p
+
+
+# ---------- the live state ----------
+
+def _login_bindings():
+    from authentik.flows.models import FlowStageBinding
+    from authentik.stages.user_login.models import UserLoginStage
+    logins = set(UserLoginStage.objects.all().values_list('pk', flat=True))
+    return [b for b in FlowStageBinding.objects.all().select_related('target').order_by('order') if b.stage_id in logins]
+
+
+def _deny_stages():
+    from authentik.stages.deny.models import DenyStage
+    return set(DenyStage.objects.all().values_list('pk', flat=True))
+
+
+def _authorization_flows():
+    from authentik.core.models import Provider
+    from authentik.flows.models import Flow
+    flows = {f.pk: f for f in Flow.objects.filter(designation='authorization')}
+    for provider in Provider.objects.exclude(authorization_flow=None).select_related('authorization_flow'):
+        flows[provider.authorization_flow.pk] = provider.authorization_flow
+    return sorted(flows.values(), key=lambda f: f.slug)
+
+
+DEVICE_WRITE = 'method_args[DEVICE_CLAIM]'     # the line of app-keys/app_keys.py that writes the device into the login
+
+
+def _writes_device(binding):
+    """Whether a policy of this stage binding is the app-keys rule, which names the device (P173)."""
+    from authentik.policies.models import PolicyBinding
+    return any(DEVICE_WRITE in (getattr(b.policy, 'expression', None) or '') for b in PolicyBinding.objects.filter(target=binding, enabled=True))
+
+
+def _steps_before(login, ours):
+    """The orders of this flow's other steps before the login stage, and the last one that says who or with which device."""
+    from authentik.flows.models import FlowStageBinding
+    denies = _deny_stages()
+    others = [b for b in FlowStageBinding.objects.filter(target=login.target) if b.order < login.order and (ours is None or b.pk != ours.pk)]
+    return {b.order for b in others}, max([b.order for b in others if b.stage_id not in denies or _writes_device(b)], default=-1)
+
+
+def _place(login, ours):
+    """The free order nearest before the login stage and after every step that says who or with which device; None: there is none."""
+    taken, least = _steps_before(login, ours)
+    return next((order for order in range(login.order - 1, least, -1) if order not in taken), None)
+
+
+def _in_place(profile, login, ours):
+    return ours is not None and _login_binding_ok(profile, ours) and _steps_before(login, ours)[1] < ours.order < login.order
+
+
+def _policies(profile):
+    from authentik.policies.expression.models import ExpressionPolicy
+    return {kind: ExpressionPolicy.objects.filter(name=names(profile)[kind]).first() for kind in CALLS}
+
+
+def _look(profile):
+    """(problems, changes): what is not as the profile wants it. A problem stops apply."""
+    from authentik.core.models import Application, Group
+    from authentik.flows.models import FlowStageBinding
+    from authentik.policies.models import PolicyBinding
+    from authentik.stages.deny.models import DenyStage
+    n, problems, changes = names(profile), [], []
+    if os.environ.get('AUTHENTIK_WEB__BASE_URL', '').rstrip('/') != profile['expect_base_url'].rstrip('/'):
+        problems.append('this authentik is not the one the profile names (expect_base_url)')
+    if not Group.objects.filter(name=profile['caller_group']).exists():
+        problems.append(f'no group {profile["caller_group"]!r}: the ERP could mark nobody')
+    policies = _policies(profile)
+    for kind, policy in policies.items():
+        if policy is not None and not policy.expression.startswith(HEAD):
+            problems.append(f'a policy {policy.name} exists that this tool did not make')
+        elif policy is None or policy.expression != expression(profile, kind) or policy.execution_logging:
+            changes.append(f'{"make" if policy is None else "renew"} the policy {n[kind]}')
+    stage = DenyStage.objects.filter(name=n['stage']).first()
+    if stage is None or stage.deny_message != TEXTS['desktop']:
+        changes.append(f'{"make" if stage is None else "renew"} the deny stage {n["stage"]}')
+    logins = _login_bindings()
+    if not logins:
+        problems.append('no flow logs anyone in: nothing to bind')
+    if not any(_writes_device(b) for b in FlowStageBinding.objects.filter(target__in=[b.target for b in logins])):
+        problems.append('no sign-in flow names the device (app-keys, P173): the phone app of everybody on the list would be refused')
+    for login in logins:
+        ours = FlowStageBinding.objects.filter(target=login.target, stage=stage).first() if stage else None
+        if not _in_place(profile, login, ours):
+            changes.append(f'{login.target.slug}: the refusal right before the login stage')
+            if _place(login, ours) is None:
+                problems.append(f'{login.target.slug}: no free place between the step that names the device and the login stage; give the '
+                                'login stage a higher order')
+    for flow in _authorization_flows():
+        others = PolicyBinding.objects.filter(target=flow, enabled=True).exclude(policy=policies['application']) if policies['application'] \
+            else PolicyBinding.objects.filter(target=flow, enabled=True)
+        if others.exists() and flow.policy_engine_mode != 'all':
+            problems.append(f'{flow.slug} has other policies in mode {flow.policy_engine_mode!r}: ours must hold on its own (mode all)')
+        if flow.policy_engine_mode != 'all' or not _flow_binding_ok(policies['application'], flow):
+            changes.append(f'{flow.slug}: the check on the application\'s sign-in')
+    app = Application.objects.filter(slug=n['app']).first()
+    if app is None or app.provider_id or app.policy_engine_mode != 'all' or not policies['command'] \
+            or [(b.policy_id, b.enabled, b.negate, b.failure_result) for b in PolicyBinding.objects.filter(target=app)] \
+            != [(policies['command'].pk, True, False, False)]:
+        changes.append(f'the application {n["app"]} for the ERP\'s calls')
+    if _policy_cache_seconds():
+        problems.append('authentik keeps policy results (AUTHENTIK_CACHE__TIMEOUT_POLICIES is not 0): an ended pass would go on')
+    return problems, changes
+
+
+def _policy_cache_seconds():
+    from authentik.lib.config import CONFIG
+    return CONFIG.get_int('cache.timeout_policies')
+
+
+def _login_binding_ok(profile, binding):
+    from authentik.policies.models import PolicyBinding
+    policy = _policies(profile)['login']
+    return bool(policy) and not binding.evaluate_on_plan and binding.re_evaluate_policies and binding.policy_engine_mode == 'all' and [
+        (b.policy_id, b.enabled, b.negate, b.failure_result) for b in PolicyBinding.objects.filter(target=binding)] == [(policy.pk, True, False, False)]
+
+
+def _flow_binding_ok(policy, flow):
+    from authentik.policies.models import PolicyBinding
+    return bool(policy) and [(b.enabled, b.negate, b.failure_result) for b in PolicyBinding.objects.filter(target=flow, policy=policy)] == [(True, True, True)]
+
+
+def plan(profile):
+    problems, changes = _look(checked(profile))
+    return {'problems': problems, 'changes': changes}
+
+
+def check(profile):
+    """[] when everything is in place. Run it after every change of a flow, a provider or authentik's version."""
+    problems, changes = _look(checked(profile))
+    return problems + changes
+
+
+# ---------- changing it ----------
+
+def apply(profile, receipt_path):
+    from django.db import transaction
+    from authentik.core.models import Application
+    from authentik.flows.models import FlowStageBinding
+    from authentik.policies.expression.models import ExpressionPolicy
+    from authentik.policies.models import PolicyBinding
+    from authentik.stages.deny.models import DenyStage
+    p = checked(profile)
+    n = names(p)
+    receipt = Path(receipt_path)
+    problems, todo = _look(p)
+    if problems:
+        raise RuntimeError('; '.join(problems))
+    if receipt.exists():                      # a rerun keeps the first before-state
+        said = json.loads(receipt.read_text(encoding='utf-8'))
+        if (said['for'], said['name']) != (p['expect_base_url'], p['name']):
+            raise RuntimeError('the receipt was written for another sign-in service')
+        modes = said['modes']
+    else:
+        said, modes = {'for': p['expect_base_url'], 'name': p['name']}, {}
+        receipt.touch(mode=0o600)
+    for flow in _authorization_flows():
+        modes.setdefault(flow.slug, flow.policy_engine_mode)
+    receipt.write_text(json.dumps({**said, 'modes': modes}, indent=2) + '\n', encoding='utf-8')
+    with transaction.atomic():
+        policies = {kind: ExpressionPolicy.objects.update_or_create(name=n[kind], defaults={
+            'expression': expression(p, kind), 'execution_logging': False})[0] for kind in CALLS}
+        stage, _ = DenyStage.objects.update_or_create(name=n['stage'], defaults={'deny_message': TEXTS['desktop']})
+        flows = {b.target.pk for b in _login_bindings()}
+        for stale in FlowStageBinding.objects.filter(stage=stage).exclude(target__in=flows):
+            stale.delete()
+        for login in _login_bindings():
+            ours = FlowStageBinding.objects.filter(target=login.target, stage=stage).first()
+            if _in_place(p, login, ours):
+                continue
+            order = _place(login, ours)
+            if ours is not None:
+                ours.delete()                 # its policy bindings go with it
+            binding = FlowStageBinding.objects.create(target=login.target, stage=stage, order=order, evaluate_on_plan=False,
+                                                      re_evaluate_policies=True, policy_engine_mode='all')
+            # An error lets pass: the policy itself refuses a marked person when something breaks, and nobody else.
+            PolicyBinding.objects.create(target=binding, policy=policies['login'], order=0, enabled=True, negate=False, failure_result=False)
+        for flow in _authorization_flows():
+            if flow.policy_engine_mode != 'all':
+                flow.policy_engine_mode = 'all'
+                flow.save(update_fields=['policy_engine_mode'])
+            if not _flow_binding_ok(policies['application'], flow):
+                PolicyBinding.objects.filter(target=flow, policy=policies['application']).delete()
+                last = PolicyBinding.objects.filter(target=flow).order_by('-order').first()
+                # Negated: "refused" is true, so an empty or broken answer lets pass, as failure_result does.
+                PolicyBinding.objects.create(target=flow, policy=policies['application'], order=last.order + 1 if last else 0,
+                                             enabled=True, negate=True, failure_result=True)
+        app, _ = Application.objects.update_or_create(slug=n['app'], defaults={
+            'name': 'Browser block: the ERP\'s calls', 'provider': None, 'meta_launch_url': '', 'policy_engine_mode': 'all'})
+        PolicyBinding.objects.filter(target=app).delete()
+        PolicyBinding.objects.create(target=app, policy=policies['command'], order=0, enabled=True, negate=False, failure_result=False)
+        _forget_plans()
+        left = check(p)
+        if left:
+            raise RuntimeError('not in place, nothing was changed: ' + '; '.join(left))
+    _forget_plans()
+    return todo
+
+
+def _forget_plans():
+    """authentik keeps planned flows: without this the old plan, without the refusal, would be used until it runs out."""
+    from django.core.cache import cache
+    keys = cache.keys('goauthentik.io/flows/planner/*') if hasattr(cache, 'keys') else []
+    if keys:
+        cache.delete_many(keys)
+
+
+def rollback(receipt_path):
+    from django.db import transaction
+    from authentik.core.models import Application
+    from authentik.flows.models import FlowStageBinding
+    from authentik.policies.expression.models import ExpressionPolicy
+    from authentik.policies.models import PolicyBinding
+    from authentik.stages.deny.models import DenyStage
+    said = json.loads(Path(receipt_path).read_text(encoding='utf-8'))
+    if os.environ.get('AUTHENTIK_WEB__BASE_URL', '').rstrip('/') != said['for'].rstrip('/'):
+        raise RuntimeError('the receipt was written for another sign-in service')
+    n = names(said)
+    with transaction.atomic():
+        for name in marked():
+            unmark(name)
+        for app in Application.objects.filter(slug=n['app']):
+            app.delete()
+        for stage in DenyStage.objects.filter(name=n['stage']):
+            for binding in FlowStageBinding.objects.filter(stage=stage):
+                binding.delete()
+            stage.delete()
+        for flow in _authorization_flows():
+            others = PolicyBinding.objects.filter(target=flow).exclude(policy__name=n['application'])
+            if not others.exists() and said['modes'].get(flow.slug, flow.policy_engine_mode) != flow.policy_engine_mode:
+                flow.policy_engine_mode = said['modes'][flow.slug]
+                flow.save(update_fields=['policy_engine_mode'])
+        for kind in CALLS:
+            for policy in ExpressionPolicy.objects.filter(name=n[kind]):
+                policy.delete()               # its bindings go with it
+    _forget_plans()
+    return 'rolled back'
+
+
+# ---------- the way back, from the server ----------
+
+def marked():
+    from authentik.core.models import User
+    return sorted(u.username for u in User.objects.all() if (u.attributes or {}).get(ATTRIBUTE))
+
+
+def _switch(active):
+    from authentik.policies.expression.models import ExpressionPolicy
+    done = 0
+    for policy in ExpressionPolicy.objects.all():
+        if policy.expression.startswith(HEAD):
+            text = policy.expression.replace(f'\nACTIVE = {not active!r}\n', f'\nACTIVE = {active!r}\n', 1)
+            if text != policy.expression:
+                policy.expression = text
+                policy.save(update_fields=['expression'])
+            done += 1
+    return done
+
+
+def off():
+    """Nobody is stopped any more, at once. The marks stay, and the ERP's switch cannot undo it: only on_again() (or apply)."""
+    if not _switch(False):
+        return 'there is no browser block on this sign-in service'
+    return 'the browser block is off at the sign-in service'
+
+
+def on_again():
+    if not _switch(True):
+        return 'there is no browser block on this sign-in service'
+    return 'the browser block works again'
+
+
+def _change(username, change):
+    from django.db import transaction
+    from authentik.core.models import User
+    with transaction.atomic():
+        user = User.objects.select_for_update().get(username=username)
+        attributes = dict(user.attributes or {})
+        change(attributes)
+        user.attributes = attributes
+        user.save(update_fields=['attributes'])
+
+
+def let_in(username, hours=4):
+    import time
+    if not 0 < hours <= 24:
+        raise ValueError('a pass can last 24 hours at most')
+    until = int(time.time() + hours * 3600)
+
+    def change(attributes):
+        if attributes.get(ATTRIBUTE):
+            mark = attributes[ATTRIBUTE] if isinstance(attributes[ATTRIBUTE], dict) else {}
+            attributes[ATTRIBUTE] = {**mark, 'until': until, 'by': 'server', 'reason': 'From the command line'}
+    _change(username, change)
+    return f'{username} may use any browser for {hours} hours'
+
+
+def unmark(username):
+    _change(username, lambda attributes: attributes.pop(ATTRIBUTE, None))
+    return f'{username} is not marked any more'

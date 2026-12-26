@@ -2,13 +2,16 @@
 and `private_network.client_renewal` on the fake site of `test_presence_gates`, with the client's real signing key.
 
 These checks fail if the block does anything while it is off or to a person who is not listed; if an ordinary browser of a
-listed person gets a session, by its User-Agent, by the page's own word, with another PC's, an old, a used or a foreign
-proof; if a phone, a tablet, a thin client or our Windows client is stopped; if one proof signs in twice; if a session from
+listed person, a phone's too, gets a session, by its User-Agent, by the page's own word, with another PC's, an old, a used
+or a foreign proof; if the phone app, a thin client or our Windows client is stopped; if the sign-in service is not told of
+the list, a pass or its end, or a failure to read anything changes what it holds; if the owner does not hear of a pass or of
+somebody taken off, or either goes without a reason; if one proof signs in twice; if a session from
 before the switch goes on, or the phone app is signed out by it; if the list can lock out the last administrator; or if
 there is no way back without a browser. Written with AI assistance (Claude).
 """
 import contextlib
 import datetime
+import importlib
 import json
 import re
 import shutil
@@ -16,9 +19,11 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import types
 import unittest
 from pathlib import Path
+from urllib.parse import parse_qs
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -28,6 +33,9 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey 
 
 from erpnext_drive_integrations.portal import browser_block as block, mobile, phone_signout, sso  # noqa: E402
 from erpnext_drive_integrations.private_network import client_renewal, once  # noqa: E402
+from erpnext_drive_integrations.custom_hr import owner_rules, ownership, signin_service  # noqa: E402
+
+ROW = 'erpnext_drive_integrations.cloud_integrations.doctype.pc_browser_block.pc_browser_block'
 
 fake, Bag = gates.fake, gates.Bag
 KEY = Ed25519PrivateKey.from_private_bytes(b'\x07' * 32)
@@ -161,17 +169,59 @@ class AtTheSignIn(Case):
         self.assertEqual([(m, k['user'], k['sessions']) for m, k in self.jobs], [(phone_signout.JOB, 'pm@x', [UUID])])
 
     def test_phones_tablets_and_thin_clients_are_let_in(self):
-        for want, given in (('phone', {'unformat_device': 'phone'}), ('phone', {'unformat_device': 'tablet'}),
-                            ('phone', {'unformat_device': 'apple'}), ('thin-client', {'unformat_gate': True}),
-                            ('thin-client', {'unformat_gate': True, 'unformat_device': 'qr'}), ('phone-browser', {'agent': ANDROID})):
+        for want, given in (('phone', {'unformat_device': 'phone'}), ('phone', {'unformat_device': 'tablet'}), ('phone', {'unformat_device': 'phone', 'agent': ANDROID}),
+                            ('thin-client', {'unformat_gate': True}), ('thin-client', {'unformat_gate': True, 'unformat_device': 'qr'})):
             with self.subTest(given):
                 self.jar.clear()
                 self.assertEqual(self.sign_in(**given), want)
                 self.open()
                 self.assertEqual(fake.session.user, 'pm@x')
 
+    def test_a_phones_browser_is_refused_whatever_it_says(self):
+        for given in ({}, {'unformat_device': 'qr'}, {'unformat_device': 'apple'}):
+            self.jobs.clear()
+            with self.assertRaises(Page) as caught:
+                self.sign_in(agent=ANDROID, **given)
+            self.assertEqual(caught.exception.status, 403)
+            self.assertIn('Use our phone app to sign in. Ask your administrator if you do not have it.', caught.exception.html)
+            self.assertNotIn('Try again', caught.exception.html)
+            self.assertEqual((fake.session.user, len(self.jobs)), ('Guest', 1), 'and the one at the sign-in service ends')
+        self.jar.clear()
+        self.assertEqual(self.sign_in(user='hr@x', agent=ANDROID), 'phone-browser', 'nobody else')
+
+    def test_a_session_of_a_phones_browser_or_an_apple_passkey_ends(self):
+        for given in ({'agent': ANDROID}, {'unformat_device': 'apple'}):
+            self.on = 'no'
+            self.jar.clear()
+            self.sign_in(**given)
+            self.on = 'yes'
+            with self.assertRaises(fake.AuthenticationError):
+                self.open(agent=given.get('agent', WINDOWS))
+            self.assertEqual(fake.session.user, 'Guest')
+
+    def test_the_text_for_each_situation(self):
+        def shown(**kw):
+            with self.assertRaises(Page) as caught:
+                self.sign_in(**kw)
+            self.assertIn('Signing you in\u2026', caught.exception.html)
+            return re.search(r'<p id="t"[^>]*>(.*?)</p>', caught.exception.html, re.S).group(1)
+        self.assertEqual(shown(), 'Use ERP Desktop on this PC to sign in. Ask your administrator if you do not have it.')
+        self.people['pm@x'] = '2026-12-02 10:00:00'            # now is 11:00
+        block.forget_list()
+        self.assertEqual(shown(), 'Your pass has ended. Use ERP Desktop on your PC to sign in.')
+        self.people['pm@x'] = '2026-12-01 10:00:00'
+        block.forget_list()
+        self.assertIn('Use ERP Desktop on this PC', shown())
+        self.jar[sso.THINCLIENT_COOKIE] = '1'
+        said = shown(to='/drive?a=1')
+        self.assertTrue(said.startswith('This thin client could not be confirmed. Switch it off and on again. If it still fails, tell your administrator.<br>'))
+        self.assertIn('href="/login?redirect-to=%2Fdrive%3Fa%3D1"', said)
+        self.assertIn('>Try again</a>', said)
+        for bad in ('//evil.example', '/\\evil.example', 'https://evil.example', None):
+            self.assertEqual(block.once_more(bad), '/login?redirect-to=%2Fplace_holder')
+
     def test_no_other_word_is_the_gate_or_the_client(self):
-        for given in ({'unformat_gate': 'true'}, {'unformat_gate': 1}, {'unformat_device': 'qr'}, {'unformat_device': 'Phone'},
+        for given in ({'unformat_gate': 'true'}, {'unformat_gate': 1}, {'unformat_desktop_gate': True}, {'unformat_device': 'apple'}, {'unformat_device': 'qr'}, {'unformat_device': 'Phone'},
                       {'agent': WINDOWS + ' ERPDesktop/1.0'}, {'agent': 'X11; Linux x86_64 cage'}, {'agent': ''}):
             self.held(**given)
 
@@ -190,7 +240,11 @@ class AtTheSignIn(Case):
                 fields = self.proof(got, **wrong) if wrong else {'challenge': got}
                 with self.assertRaises(Page) as caught:
                     self.prove(**fields)
-                self.assertEqual((caught.exception.status, 'wc_not_proven' in caught.exception.html), (403, True))
+                self.assertEqual((caught.exception.status, fake.local.response['code']), (403, 'wc_not_proven'))
+                self.assertNotIn('wc_not_proven', caught.exception.html)
+                self.assertIn('This PC could not be confirmed. Close ERP Desktop and open it again. If it still fails, tell your administrator.<br>',
+                              caught.exception.html)
+                self.assertIn('>Try again</a>', caught.exception.html)
                 self.assertEqual(fake.session.user, 'Guest')
         self.assertEqual(len(self.jobs), 5)
 
@@ -289,9 +343,10 @@ class SessionsFromBefore(Case):
             browser = db.execute('SELECT browser FROM sessions').fetchone()['browser']
             db.execute("INSERT INTO mobile_tokens(hash,site,client,user,browser,oidc_sid,created) VALUES('h','site1','app','pm@x',?,'o1',1)", (browser,))
         self.on = 'yes'
-        self.open(agent=ANDROID)
-        with self.assertRaises(fake.AuthenticationError):
-            self.open()
+        self.open('/api/method/frappe.integrations.oauth2.authorize', 'GET', ANDROID)
+        for agent in (ANDROID, WINDOWS):
+            with self.assertRaises(fake.AuthenticationError):
+                self.open(agent=agent)
         with sso.registry() as db:
             self.assertEqual(db.execute('SELECT revoked FROM browsers').fetchone()['revoked'], 0)
 
@@ -344,6 +399,9 @@ class TheAdministrator(Case):
     def test_who_may_be_listed(self):
         self.people = {}
         with self.site():
+            self.assertEqual(block.why_not('pm@x'), 'no_windows_client', 'the client has not been seen through its own gate')
+        self.sign_in(unformat_desktop_gate=True)
+        with self.site():
             self.assertIsNone(block.why_not('pm@x'))
             self.assertEqual(block.why_not('hr@x'), 'no_windows_client')
         with self.site(thin=True):
@@ -360,7 +418,7 @@ class TheAdministrator(Case):
 
     def test_the_report_says_beforehand_who_would_be_refused(self):
         self.on = 'no'
-        self.sign_in(sid='1')
+        self.sign_in(sid='1', unformat_desktop_gate=True)
         self.sign_in(sid='2', unformat_device='phone')
         self.jar.clear()
         self.sign_in(sid='3', user='hr@x')
@@ -368,6 +426,7 @@ class TheAdministrator(Case):
             got = block.report()
             self.assertEqual((got['on'], [p['user'] for p in got['people']]), (False, ['pm@x']))
             row = got['people'][0]
+            self.assertEqual((row['desktop_gate'], row['signin_service']), (True, 'not_told'))
             self.assertEqual((row['sign_ins'], row['refused'], row['not_known'], row['may_be_listed']), ({'browser': 1, 'phone': 1}, 1, 0, 'yes'))
             self.assertEqual([(p['user'], p['listed'], p['refused']) for p in block.report(everyone=1)['people']],
                              [('hr@x', False, 1), ('pm@x', True, 1)])
@@ -379,22 +438,187 @@ class TheAdministrator(Case):
             block.off(), block.on_again()
         self.assertEqual(wrote, [('cloud_browser_block_off', 1), ('cloud_browser_block_off', 'None')])
 
+    def test_the_agreed_refusals(self):
+        with mock.patch.object(ownership, 'full_name', return_value='Priya'), \
+                mock.patch.object(fake, 'throw', side_effect=lambda text, *_: (_ for _ in ()).throw(ValueError(text))):
+            for code, text in {
+                    'no_windows_client': 'Priya has not used ERP Desktop yet. They would be locked out. Nothing was changed.',
+                    'thin_client_not_ready': "Priya's thin client is not ready for this yet. They would be locked out. Nothing was changed.",
+                    'last_administrator': 'At least one administrator must still be able to sign in with a browser. Nothing was changed.',
+                    'pass_too_long': 'A pass can last 24 hours at most.', 'pass_needs_reason': 'Write why Priya needs a pass.',
+                    'off_needs_reason': 'Write why Priya is taken off the list.'}.items():
+                with self.assertRaises(ValueError) as said:
+                    block.refuse_admin(code, 'pm@x')
+                self.assertEqual((str(said.exception), fake.local.response['code']), (text, code))
+        self.assertEqual(len(block.ADMIN_TEXTS), 6)
+
     def test_the_setting_is_off_and_the_owners(self):
         setting = gates.app_settings.BY_KEY['browser_signin_block']
         self.assertEqual((setting.default, setting.owner_only, setting.phone), ('no', True, False))
 
 
+class TheSignInService(Case):
+    """What the sign-in service is told (`sync`, `compare`), and the list's own record."""
+    def setUp(self):
+        super().setUp()
+        self.calls, self.answer, self.rows = [], True, []
+        real = fake.db.get_value
+        self.reasons = {}
+
+        def call(method, path, data=None):
+            if isinstance(self.answer, Exception):
+                raise self.answer
+            self.calls.append({k: v[0] for k, v in parse_qs(path.partition('?')[2]).items()} | {'path': path.partition('?')[0]})
+            return {'passing': self.answer}
+        for patch in (mock.patch.object(signin_service, 'config', return_value=('https://signin.example.com', 'x' * 20)),
+                      mock.patch.object(signin_service, 'person_pk', side_effect=lambda user: user),
+                      mock.patch.object(signin_service, '_client_call', side_effect=call),
+                      mock.patch.object(signin_service, 'client', return_value=types.SimpleNamespace(pages=lambda path: self.rows)),
+                      mock.patch.object(fake.db, 'get_value', side_effect=lambda d, n, f=None, **k: self.reasons.get(n) if d == block.LIST else real(d, n, f, **k)),
+                      mock.patch.object(fake.db, 'set_value', side_effect=lambda d, n, f, v, **k: self.reasons.pop(n), create=True)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def told(self):
+        """The calls since the last look, as (action, person, seconds of the pass or 0)."""
+        out = [(c['action'], c['person'], c['until'] != '0' and round(int(c['until']) - time.time(), -1)) for c in self.calls]
+        self.calls.clear()
+        return out
+
+    def test_the_list_a_pass_its_end_and_the_way_off(self):
+        self.assertEqual((block.sync(), self.told()), ([], [('block', 'pm@x', False)]))
+        self.assertEqual((block.sync(), self.told()), ([], []), 'once')
+        self.people['pm@x'], self.reasons['pm@x'] = '2026-12-02 12:00:00', 'laptop broken'
+        block.sync()
+        self.assertEqual(self.told(), [('block', 'pm@x', 3600)])
+        self.assertIn('pm@x', self.reasons)
+        gates.NOW[0] = datetime.datetime(2026, 12, 2, 12, 1)
+        block.sync()
+        self.assertEqual(self.told(), [('block', 'pm@x', -60)], 'the sign-in service ends the browser there')
+        self.assertEqual(self.reasons, {}, 'the next pass needs a reason of its own')
+        self.people.clear()
+        block.sync()
+        self.assertEqual(self.told(), [('unblock', 'pm@x', False)])
+        self.assertEqual((block.sync(), self.told()), ([], []))
+
+    def test_the_switch_and_the_way_back_free_everybody(self):
+        block.sync()
+        self.told()
+        self.on = 'no'
+        block.sync()
+        self.assertEqual(self.told(), [('unblock', 'pm@x', False)])
+        self.on = 'yes'
+        block.sync()
+        self.told()
+        installer = types.ModuleType('frappe.installer')
+        installer.update_site_config = lambda key, value: None
+        with mock.patch.dict(sys.modules, {'frappe.installer': installer}):
+            self.assertIn('and at the sign-in service', block.off())
+            self.assertEqual(self.told(), [('unblock', 'pm@x', False)])
+            block.on_again()
+            block.sync()
+            self.told()
+            self.answer = signin_service.Unavailable('down')
+            self.assertIn('still holds pm@x', block.off())
+        self.answer = True
+        block.sync()
+        self.assertEqual(self.told(), [('unblock', 'pm@x', False)], 'asked again until it is done')
+
+    def test_what_cannot_be_read_changes_nothing_there(self):
+        block.sync()
+        self.told()
+        with mock.patch.object(gates.app_settings, 'value', side_effect=OSError):
+            block.sync()
+        with mock.patch.object(fake, 'get_all', side_effect=OSError):
+            block.sync()
+        self.assertEqual(self.told(), [])
+
+    def test_a_refusal_or_a_failure_is_shown_and_asked_again(self):
+        self.answer = False
+        self.assertEqual(block.sync(), ['pm@x'])
+        self.told()
+        self.assertEqual((block.sync(), self.told()), (['pm@x'], []), 'a refusal: only once an hour')
+        self.assertEqual(block._told()['pm@x']['problem'], 'refused')
+        with sso.registry() as db:
+            db.execute('UPDATE browser_block SET at=at-3601')
+        self.answer = signin_service.Unavailable('down')
+        self.assertEqual(block.sync(), ['pm@x'])
+        self.answer = True
+        self.assertEqual(block.sync(), [])
+        self.assertIsNone(block._told()['pm@x']['problem'])
+
+    def test_a_site_without_the_sign_in_services_part(self):
+        with mock.patch.object(signin_service, 'config', side_effect=signin_service.Unavailable('no')):
+            self.assertEqual(block.sync(), ['pm@x'])
+        self.assertEqual((self.told(), block._told()), ([], {}))
+
+    def test_the_hourly_comparison(self):
+        block.sync()
+        self.told()
+        self.rows = [{'username': 'PM@x', 'attributes': {'unformat_browser_block': {'until': 0, 'by': 'erp'}}}, {'username': 'hr@x', 'attributes': {}}]
+        block.compare(), block.sync()
+        self.assertEqual(self.told(), [], 'as told')
+        for mark in (None, {'until': int(time.time()) + 9, 'by': 'someone'}):
+            self.rows[0]['attributes'] = {'unformat_browser_block': mark}
+            block.compare(), block.sync()
+            self.assertEqual(self.told(), [('block', 'pm@x', False)], mark)
+        self.rows[0]['attributes'] = {'unformat_browser_block': {'until': int(time.time()) + 900, 'by': 'server'}}
+        block.compare(), block.sync()
+        self.assertEqual(self.told(), [], 'a pass from the command line there stays')
+        self.rows = [{'username': 'hr@x', 'attributes': {'unformat_browser_block': {'until': 0}}}]
+        block.compare(), block.sync()
+        self.assertEqual(self.told(), [('unblock', 'hr@x', False)], 'a mark nobody here made')
+
+    def row(self, new=False, changed=True, **values):
+        model = types.ModuleType('frappe.model.document')
+        model.Document = type('Document', (), {})
+        with mock.patch.dict(sys.modules, {'frappe.model.document': model}):
+            sys.modules.pop(ROW, None)
+            made = importlib.import_module(ROW).PCBrowserBlock()
+            sys.modules.pop(ROW, None)
+        made.__dict__.update({'user': 'pm@x', 'pass_until': None, 'pass_reason': None, 'off_reason': None, 'flags': Bag(), 'is_new': lambda: new,
+                              'has_value_changed': lambda key: changed, **values})
+        return made
+
+    def test_the_lists_record(self):
+        fake.session = Bag(user='admin@x')
+        notes = []
+        with mock.patch.object(ownership, 'tell', side_effect=lambda people, code, **v: notes.append((people, owner_rules.text(code, **v)))), \
+                mock.patch.object(ownership, 'users', return_value=['owner@x']), \
+                mock.patch.object(ownership, 'full_name', side_effect=lambda u: {'admin@x': 'Ravi', 'pm@x': 'Priya'}[u]), \
+                mock.patch.object(fake, 'throw', side_effect=lambda text, *_: (_ for _ in ()).throw(ValueError(text))):
+            for code, row, step in (('pass_too_long', self.row(pass_until='2026-12-03 11:00:01', pass_reason='x'), 'validate'),
+                                    ('pass_needs_reason', self.row(pass_until='2026-12-02 14:30:00', pass_reason=' '), 'validate'),
+                                    ('off_needs_reason', self.row(off_reason=' \n'), 'on_trash')):
+                with self.assertRaises(ValueError):
+                    getattr(row, step)()
+                self.assertEqual(fake.local.response['code'], code)
+            with mock.patch.object(block, 'why_not', return_value='last_administrator'), self.assertRaises(ValueError):
+                self.row(new=True).validate()
+            self.assertEqual((notes, self.jobs), ([], []))
+            given = self.row(pass_until='2026-12-02 14:30:00', pass_reason='laptop\nbroken')
+            given.validate(), given.on_update()
+            self.assertEqual(notes.pop(), (['owner@x'], 'Ravi gave Priya a pass for normal browsers until 14:30. Reason: laptop broken.'))
+            same = self.row(pass_until='2026-12-02 14:30:00', changed=False)
+            same.validate(), same.on_update()
+            self.assertEqual(notes, [], 'saved again, nothing new')
+            gone = self.row(off_reason='left the field')
+            gone.on_trash(), gone.after_delete()
+            self.assertEqual(notes, [(['owner@x'], 'Ravi took Priya off the list. Priya can use any browser now. Reason: left the field.')])
+            self.assertEqual([m for m, _ in self.jobs], [block.JOB] * 3)
+
+
 @unittest.skipUnless(shutil.which('node'), 'needs node')
 class ThePage(unittest.TestCase):
     RUN = r"""
-const calls=[],t={hidden:true};let sent=null;const el=()=>({append(...a){(this.kids=this.kids||[]).push(...a);}});
-globalThis.document={getElementById:()=>t,createElement:el,body:{append(f){sent=f;}}};globalThis.HTMLFormElement=function(){};HTMLFormElement.prototype.submit=function(){this.done=true;};
+const calls=[],t={hidden:true},w={hidden:false};let sent=null;const el=()=>({append(...a){(this.kids=this.kids||[]).push(...a);}});
+globalThis.document={getElementById:id=>id==='w'?w:t,createElement:el,body:{append(f){sent=f;}}};globalThis.HTMLFormElement=function(){};HTMLFormElement.prototype.submit=function(){this.done=true;};
 globalThis.setTimeout=(f)=>{setImmediate(f);};let left=MISSES;
 globalThis.fetch=async(url,init)=>{calls.push([url,init.headers]);if(url.includes('no_client'))return{ok:true,json:async()=>({})};
  if(left-->0)throw new Error('down');return{ok:true,json:async()=>({machine_key:'mk',name:'n',signature:'sig'})};};
 globalThis.window=CLIENT?{desktopClient:{helper:()=>({base:'http://127.0.0.1:5',token:'T'})}}:{};
 SCRIPT
-setTimeout(()=>{},0);process.on('exit',()=>console.log(JSON.stringify({calls,text:!t.hidden,form:sent&&sent.done&&[sent.action,Object.fromEntries(sent.kids.map(k=>[k.name,k.value]))]})));
+setTimeout(()=>{},0);process.on('exit',()=>console.log(JSON.stringify({calls,text:!t.hidden,wait:!w.hidden,form:sent&&sent.done&&[sent.action,Object.fromEntries(sent.kids.map(k=>[k.name,k.value]))]})));
 """
 
     def run_page(self, client, misses=0):
@@ -409,14 +633,14 @@ setTimeout(()=>{},0);process.on('exit',()=>console.log(JSON.stringify({calls,tex
 
     def test_a_browser_shows_the_text(self):
         got = self.run_page('false')
-        self.assertTrue(got['text'])
+        self.assertEqual((got['text'], got['wait']), (True, False))
         self.assertIsNone(got['form'])
         self.assertEqual([c[0].rsplit('.', 1)[1] for c in got['calls']], ['no_client'])
 
     def test_our_client_asks_its_node_and_sends_the_proof(self):
         for misses in (0, 3):
             got = self.run_page('true', misses)
-            self.assertFalse(got['text'])
+            self.assertEqual((got['text'], got['wait']), (False, True))
             self.assertEqual(got['form'], ['/api/method/erpnext_drive_integrations.portal.browser_block.prove', {
                 'challenge': 'c' * 64, 'csrf_token': '</script>', 'machine_key': 'mk', 'name': 'n', 'signature': 'sig'}])
             self.assertEqual(got['calls'][-1][1]['X-Thinclient-Web-Token'], 'T')

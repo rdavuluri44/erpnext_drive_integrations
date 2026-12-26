@@ -204,8 +204,17 @@ class WhichSession(Authentik):
             self.assertNotIn('unformat_gate', self.got(address, **more), (address, more))
             self.assertEqual(self.got(address, **more)['unformat_session'], self.UUID)
 
+    def test_the_windows_clients_gate_is_another_one(self):
+        found = event()
+        for address, claim in ((self.GATE, 'unformat_gate'), ('10.0.1.251', 'unformat_desktop_gate'), ('10.0.1.252', None)):
+            found.client_ip = address
+            got = self.claim(found, session=types.SimpleNamespace(uuid=self.UUID), text=lc.expression([FLOW], [self.GATE], ['10.0.1.251']))
+            self.assertEqual({k for k in got if 'gate' in k}, {claim} - {None})
+        with self.assertRaises(ValueError):
+            lc.checked(dict(PROFILE, gate_addresses=[self.GATE], desktop_gate_addresses=[self.GATE]))
+
     def test_the_erps_own_words(self):
-        for file, line in (('sso', 'SESSION_CLAIM = "unformat_session"'), ('browser_block', "GATE_CLAIM = 'unformat_gate'")):
+        for file, line in (('sso', 'SESSION_CLAIM = "unformat_session"'), ('browser_block', "GATE_CLAIM, DESKTOP_GATE_CLAIM = 'unformat_gate', 'unformat_desktop_gate'")):
             self.assertIn(line, (ROOT / f'erpnext_drive_integrations/portal/{file}.py').read_text(encoding='utf-8'))
 
     def test_no_other_mapping_and_no_network_as_a_gate(self):

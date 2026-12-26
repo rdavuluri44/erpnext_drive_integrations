@@ -89,7 +89,7 @@ def init_state():
         # P172: the device the sign-in service says the session is on (`unformat_device`), and a second device's last
         # use and address (idle time, hard cap, the network rule).
         for column in ('sub TEXT', 'device TEXT', 'last_seen INTEGER', 'last_address TEXT', 'apple_group INTEGER',
-                       'auth_time INTEGER', 'amr TEXT', 'login TEXT', 'login_at INTEGER', 'idp TEXT', 'way TEXT'):
+                       'auth_time INTEGER', 'amr TEXT', 'login TEXT', 'login_at INTEGER', 'idp TEXT', 'way TEXT', 'gate INTEGER'):
             add_column(db, 'sessions', column)
         # P172 (one computer session per person): why a browser was ended (ENDED_BY_NEWER_SIGNIN), so the computer it
         # was on can say so on its sign-in page.
@@ -213,7 +213,7 @@ def callback(code, state):
     from . import browser_block
     app = bool(native_app_authorize_target(redirect_to, native_client_id(), frappe.conf.get("host_name")))
     way = browser_block.way(claims, app)
-    if way == browser_block.BROWSER and browser_block.blocked(email):
+    if browser_block.refuses(way, email):
         browser_block.hold(email, info, claims, redirect_to)   # the page that asks for the proof; nobody is signed in
     complete_signin(email, info, claims, redirect_to, way, app)
 
@@ -380,6 +380,8 @@ def on_session_creation(login_manager):
         try:
             db.execute("UPDATE sessions SET idp=?, way=? WHERE site=? AND hash=?",
                        (claim_session(claims), frappe.flags.get("cloud_signin_way"), *row[:2]))
+            if claims.get("unformat_desktop_gate") is True:   # browser_block.DESKTOP_GATE_CLAIM
+                db.execute("UPDATE sessions SET gate=1 WHERE site=? AND hash=?", row[:2])
         except sqlite3.OperationalError as error:
             if "no such column" not in str(error).lower():
                 raise
