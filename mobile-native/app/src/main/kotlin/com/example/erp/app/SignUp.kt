@@ -166,6 +166,8 @@ class SignupDesk internal constructor(
     private val invitations: Boolean = TestParts.invitations,
     /** b122: the steady clock (ms) that tells a double tap from a tap after a key's question went away unanswered. */
     private val clock: () -> Long = android.os.SystemClock::elapsedRealtime,
+    /** P392: takes the cookies of the ERP sign-in that came back, for mail's and chat's own ([OneSignIn.keep]); by default they go. */
+    private val keep: (SignInJar) -> Unit = SignInJar::end,
     /** P395: [KeyFlow]'s pause before it reads a step again after a lost answer. */
     private val rest: (ms: Long) -> Unit = Thread::sleep,
 ) {
@@ -319,6 +321,14 @@ class SignupDesk internal constructor(
 
     /** P395: the ID of the key that signed the sign-in under way: only that one is confirmed when it came back. */
     private var signedWith: ByteArray? = null
+
+    /** P392: the cookies of the app's own sign-in under way ([signIn]); null: none. Emptied however it ends. */
+    private var jar: SignInJar? = null
+
+    private fun dropJar() {
+        jar?.end()
+        jar = null
+    }
 
     /**
      * b122: a key's fingerprint question is open ([make]): cleared by its answer, a new start, an ended enrolment or a
@@ -673,6 +683,8 @@ class SignupDesk internal constructor(
         // P395, point 1 (it changes the owner's b1b67a5): a key of an earlier attempt that nobody confirmed stays, because the
         // service may hold it. It goes when the service asks for a new one ([make]) or says it does not hold it.
         spent = false
+        // P392: a sign-in beside a waiting request can still stand at its fingerprint: this session replaces it, and its cookies end here.
+        dropJar()
         flow = session()
         enrolling = true
         words = null
@@ -737,7 +749,9 @@ class SignupDesk internal constructor(
         val who = store.name ?: return
         if (busy != null || !ready) return
         val address = account.begin() ?: return
-        flow = session()
+        dropJar()
+        val made = SignInJar().also { jar = it }
+        flow = session(made.cookies)
         signedWith = null
         trouble = null
         newKey = false
@@ -799,6 +813,7 @@ class SignupDesk internal constructor(
         keyChanged++
         newKey = false
         flow = null // an answer still on its way is dropped ([run])
+        dropJar()
         step = null
         invitation = null
         enrolling = false
@@ -811,7 +826,9 @@ class SignupDesk internal constructor(
         drop() // RK24
     }
 
-    private fun session() = KeyFlow(http!!, scope!!, bases!!.first, bases.second, account.config.returnAddress, rest = rest)
+    /** One session with the sign-in service; [cookies]: the sign-in's own ([SignInJar], P392), a fresh jar for an enrolment. */
+    private fun session(cookies: java.net.CookieManager = KeyFlow.newJar()) =
+        KeyFlow(http!!, scope!!, bases!!.first, bases.second, account.config.returnAddress, cookies, rest = rest)
 
     private fun run(keys: KeyAsk, work: (KeyFlow) -> KeyFlow.Step) {
         val session = flow ?: return KeyFlow.note("no-session")
@@ -894,9 +911,14 @@ class SignupDesk internal constructor(
             is KeyFlow.Step.Back -> {
                 flow = null
                 step = null
+                val cookies = jar
+                jar = null
                 val signer = signedWith
                 later {
+                    // P392: before the code is exchanged, so the start answer that follows finds them.
+                    cookies?.let(keep)
                     account.returned(next.link)
+                    if (account.door is com.example.erp.core.Door.Out) cookies?.end() // not signed in after all
                     // A key whose enrolment answer was lost signed in, and the server took the code: it is the one now. P395:
                     // only the key that signed; also when just the start answer after it was lost (Stuck with a retry), or the
                     // person would be signed in on a phone that says it holds no key.
@@ -1041,6 +1063,7 @@ class SignupDesk internal constructor(
     }
 
     private fun stopSignIn(why: String?) {
+        dropJar()
         flow = null
         step = null
         account.stopped(why)
@@ -1064,6 +1087,7 @@ class SignupDesk internal constructor(
             offered = null // b102: a link the earlier person opened is not offered to the next
             spent = false // P395: nor the sign-in with a key of theirs that stayed
             newKey = false
+            dropJar()
             drop()
             rekeyForm = null
             faceMisses = 0
@@ -1092,6 +1116,8 @@ class SignupDesk internal constructor(
                 KeyFlow.bases()?.let { (erp, sso) -> HttpTransport(erp, BuildConfig.VERSION_NAME, sso) },
                 AppKey.scope(), KeyFlow.bases(), account.config.host,
                 Handler(Looper.getMainLooper()).let { h -> { block: () -> Unit -> h.post(block) } },
+                // P392: only a build with Chat and Mail has further sign-ins to make; any other drops the cookies at once.
+                keep = if (BuildConfig.CHAT_AND_MAIL) OneSignIn.of(context, account)::keep else SignInJar::end,
             ).also { one = it }
         }
 

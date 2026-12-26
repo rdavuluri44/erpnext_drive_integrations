@@ -669,7 +669,10 @@ object PhoneReports {
         // A message's text by its name (name=..., name: ... or "name":"..."): quoted, or else the rest of the line.
         Regex("""(?i)("?)\b([\w-]*(body|text|message|msg|sms|subject|content)[\w-]*)\1(\s*[:=]\s*)(?!\[removed\])("(\\.|[^"\\])*"|[^\n]+)""") to "$1$2$1$4[removed]",
         // A secret, token, password or code by its name, as name=value, name: value or "name":"value".
-        Regex("""(?i)("?)\b([\w-]*(token|secret|password|passwd|cookie|session|sid|otp|pin|code|verifier|assertion|signature|nonce|api_?key)[\w-]*)\1(\s*[:=]\s*)(?!\[removed\])("(\\.|[^"\\])*"|[^\s,;&}\]]+)""") to "$1$2$1$4[removed]",
+        Regex("""(?i)("?)\b([\w-]*(token|secret|password|passwd|cookie|session|sid|otp|pin|code|verifier|assertion|signature|nonce|csrf|api_?key)[\w-]*)\1(\s*[:=]\s*)(?!\[removed\])("(\\.|[^"\\])*"|[^\s,;&}\]]+)""") to "$1$2$1$4[removed]",
+        // P392: a sign-in's `state`, by that name alone and only with a value like one (16 or more of base64url): a thread's
+        // or a view's own "state: RUNNING" stays readable.
+        Regex("""(?i)("?)\b(state)\1(\s*[:=]\s*)"?[A-Za-z0-9_-]{16,}"?""") to "$1$2$1$3[removed]",
         // Links: the address's path and query (invitation links, sign-in codes in a link); the host stays.
         Regex("""(?i)\b([a-z][a-z0-9+.-]*://[^\s/?#"']+)[^\s"']*""") to "$1/[removed]",
         // Mail addresses and long numbers (phone numbers).

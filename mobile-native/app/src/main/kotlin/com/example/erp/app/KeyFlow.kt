@@ -3,6 +3,7 @@ package com.example.erp.app
 import com.example.erp.core.Asserted
 import com.example.erp.core.AttestationCheck
 import com.example.erp.core.AuthFlow
+import com.example.erp.core.ConsentFor
 import com.example.erp.core.CreateRequest
 import com.example.erp.core.Created
 import com.example.erp.core.FlowRefusal
@@ -27,6 +28,7 @@ import java.net.CookiePolicy
  * and (b121) [note]'s one line per step sent and per redirect (the step's name and the answer's shape, never a value).
  *
  * @param erpBase the ERP's https address (scheme and host) and [signInBase] the sign-in service's: the only two places it goes.
+ * In a chat or mail [Round] (P392) the ERP is not one of them: [erpBase] is then the chat sign-in service's address, or for mail the sign-in service's own.
  * @param returnAddress the sign-in's App Link return: a redirect there ends the walk and is handed back, never opened.
  */
 class KeyFlow(
@@ -39,9 +41,19 @@ class KeyFlow(
     private val jar: CookieManager = newJar(),
     /** b122: test builds only ([TestParts.keyChecks]; never in a release): the key check's one line when the key is refused. */
     private val keyChecks: Boolean = TestParts.keyChecks,
+    /** P392: the rules of a chat or mail round; null: the ERP's own sign-in or the enrolment. */
+    private val round: Round? = null,
     /** P395: the pause before a step is read again ([readAgain]); the tests wait for nothing. */
     private val rest: (ms: Long) -> Unit = Thread::sleep,
 ) {
+    /**
+     * P392: one chat or mail sign-in after the ERP's, on a session of its own. Not [tapped]: it goes on in the ERP
+     * sign-in's cookies and ends where a signature would be needed; [tapped]: exactly one signature. [consent]: chat's
+     * consent page is answered, once, only when it shows this. [go] false: over (a sign-out, a lock, its time): no
+     * further request, nothing of an answer still on its way is used, and none of its cookies is kept.
+     */
+    class Round(val tapped: Boolean, val consent: ConsentFor? = null, val go: () -> Boolean)
+
     /** What the caller does next. */
     sealed interface Step {
         /** Make the key with the fingerprint, then [sendKey]. [userName] is whom the invitation is for. */
@@ -80,6 +92,20 @@ class KeyFlow(
     @Volatile var go: () -> Boolean = { true }
     /** The steps of one call from outside ([open], [sendKey], [signIn], [sendSignature]): a retry starts its own count. */
     private var hops = 0
+    /** P392: the signature questions still allowed: in a round none or one, never a second by itself. */
+    private var signatures = when {
+        round == null -> Int.MAX_VALUE
+        round.tapped -> 1
+        else -> 0
+    }
+    /** P392: the consent was posted (once a round, whatever came back). */
+    private var agreed = false
+    /** The walk line's fixed word for [erpBase]. */
+    private val host = when {
+        round == null -> "erp"
+        round.consent != null -> "chat"
+        else -> "sign-in"
+    }
     /** The last answer of this call, for the one log line of [unknown] (its status, whether it had a body, its component). */
     private var last: Page? = null
 
@@ -154,11 +180,17 @@ class KeyFlow(
     private fun hop(what: String, address: String, body: Map<String, Any?>? = null): Page? {
         val began = System.nanoTime()
         // b121: the enrolment's steps (open, follow, the key and prompt posts) wait the longer total of CallLimits.ENROL.
-        val page = http.hop(jar, address, body, enrol = enrolment)
+        val page = ask(address, body)
         val seconds = (System.nanoTime() - began) / 1_000_000_000
         val line = sentLine(what, page)
         note("$line s=$seconds")
         return page
+    }
+
+    /** One request; in a round (P392) on its own terms ([HttpTransport.roundHop]), and nothing once the round is over. */
+    private fun ask(address: String, json: Map<String, Any?>? = null, form: String? = null): Page? {
+        val now = round ?: return http.hop(jar, address, json, enrol = enrolment)
+        return if (now.go()) http.roundHop(jar, address, json, form, now.go).takeIf { now.go() } else null
     }
 
     /** One answer of the flow API to what the app does next (core `AuthFlow.stage`). */
@@ -192,7 +224,7 @@ class KeyFlow(
                 prompted = true
                 post(AuthFlow.prompt(key) ?: return unknown("prompt-body"), lost, "prompt")
             }
-            is Stage.Validate -> GetRequest.own(scope, stage.rpId, origin, stage.challenge, stage.allow)?.let { Step.SignKey(it) } ?: Step.Stop(WRONG_SERVICE)
+            is Stage.Validate -> if (signatures-- <= 0) unknown("signature-not-allowed") else GetRequest.own(scope, stage.rpId, origin, stage.challenge, stage.allow)?.let { Step.SignKey(it) } ?: Step.Stop(WRONG_SERVICE)
             is Stage.Consent -> if (enrolment) unknown("consent-in-enrolment") else post(AuthFlow.consent(stage.token), lost, "consent")
             is Stage.Redirect -> {
                 // b121: one line at the flow's end: whether this is an enrolment and a key was sent (never the address).
@@ -232,23 +264,45 @@ class KeyFlow(
         var page = first
         while (true) {
             if (++hops > AuthFlow.MOST_HOPS) return Step.Stop(AuthFlow.TOO_MANY)
-            val now = page ?: http.hop(jar, at) ?: return Step.Stop(SignInFailure.NO_CONNECTION.sentence, again = true)
+            val now = page ?: ask(at) ?: return Step.Stop(SignInFailure.NO_CONNECTION.sentence, again = true)
             last = now
             page = null
+            round?.consent?.let { AuthFlow.consentCsrf(at, now, erpBase, it) }?.let { return agree(at, it) }
             val hop = AuthFlow.next(at, now, returnAddress, listOf(erpBase, signInBase), signInBase)
             // b124: one line per step of the walk (which host, which kind of step, the answer, where it leads; never a value).
-            note(walkLine(at, erpBase, now, hop))
+            note(walkLine(at, erpBase, now, hop, host))
             when (hop) {
-                is Hop.Back -> return Step.Back(hop.link)
+                is Hop.Back -> return back(hop)
                 is Hop.Stop -> return Step.Stop(hop.sentence)
                 is Hop.Go -> at = hop.address
                 is Hop.Flow -> {
+                    // P392: the session is gone: a round without a signature left never enters the login flow.
+                    if (signatures <= 0) return unknown("flow-not-allowed")
                     val flow = AuthFlow.executor(signInBase, hop.slug, hop.query) ?: return Step.Stop(AuthFlow.ELSEWHERE)
                     executor = flow
                     return answer(hop("flow", flow), SignInFailure.NO_CONNECTION.sentence)
                 }
             }
         }
+    }
+
+    /** The return, handed over as it came. In a round (P392) only an empty fragment may follow it (the chat sign-in service adds one). */
+    private fun back(hop: Hop.Back): Step =
+        if (round != null && hop.link.substringAfter('#', "").isNotEmpty()) Step.Stop(AuthFlow.ELSEWHERE) else Step.Back(hop.link)
+
+    /**
+     * P392: the consent, posted once to the page's own address [at] with its [csrf]. Only a 303 to the return address counts;
+     * another page, another place or no answer ends the round, and it is never sent again.
+     */
+    private fun agree(at: String, csrf: String): Step {
+        if (agreed) return unknown("consent-again")
+        agreed = true
+        if (++hops > AuthFlow.MOST_HOPS) return Step.Stop(AuthFlow.TOO_MANY)
+        val now = ask(at, form = "csrf=$csrf") ?: return Step.Stop(SignInFailure.NO_CONNECTION.sentence)
+        last = now
+        val hop = AuthFlow.next(at, now, returnAddress, listOf(erpBase, signInBase), signInBase)
+        note(walkLine(at, erpBase, now, hop, host))
+        return if (now.status == 303 && hop is Hop.Back) back(hop) else unknown("consent-not-taken")
     }
 
     /** Every stop with [AuthFlow.UNKNOWN_STEP]: one log line saying which [branch] and what the last answer was like. */
@@ -266,13 +320,13 @@ class KeyFlow(
             "unknown step: branch=$branch ${shape(page)}" + (why?.let { " why=$it" } ?: "")
 
         /**
-         * b124: the line of one step of the walk: `host=erp|sign-in`, the kind of step (the ERP gate's own path, an
+         * b124: the line of one step of the walk: `host=erp|chat|sign-in` ([first]: the fixed word for [erpBase], P392), the kind of step (the ERP gate's own path, an
          * authorize, the ERP's login, a flow page, or other), the answer's status and where it leads (go, flow, back,
          * stop). Fixed words only: never an address, query, code or cookie.
          */
-        internal fun walkLine(at: String, erpBase: String, page: Page, hop: Hop): String {
+        internal fun walkLine(at: String, erpBase: String, page: Page, hop: Hop, first: String = "erp"): String {
             val uri = runCatching { java.net.URI(at) }.getOrNull()
-            val host = if (uri != null && runCatching { java.net.URI(erpBase).rawAuthority == uri.rawAuthority }.getOrDefault(false)) "erp" else "sign-in"
+            val host = if (uri != null && runCatching { java.net.URI(erpBase).rawAuthority == uri.rawAuthority }.getOrDefault(false)) first else "sign-in"
             val path = uri?.rawPath.orEmpty()
             val step = when {
                 path.startsWith("/outpost.goauthentik.io/callback") -> "gate-callback"
@@ -280,6 +334,9 @@ class KeyFlow(
                 path.startsWith("/application/o/authorize") || path.endsWith(".authorize") -> "authorize"
                 path.startsWith("/api/method/") -> "method"
                 path.startsWith("/login") -> "login"
+                path.startsWith("/upstream/") -> "upstream"
+                path.startsWith("/consent/") -> "consent"
+                path == "/authorize" -> "authorize"
                 path.startsWith("/flows/") || path.startsWith("/if/flow/") -> "flow-page"
                 else -> "other"
             }
@@ -308,6 +365,14 @@ class KeyFlow(
 
         /** The cookie jar of one session. In memory only (the MD decides whether it may be kept sealed): change it here. */
         fun newJar(): CookieManager = CookieManager(null, CookiePolicy.ACCEPT_ORIGINAL_SERVER)
+
+        /**
+         * P392: empties a round's jar. After its [Round.go] answers false, no cookie of an answer still on its way comes back
+         * into it: [HttpTransport.roundHop] asks [Round.go] and keeps under this same lock.
+         */
+        fun emptyJar(jar: CookieManager) {
+            synchronized(jar) { jar.cookieStore.removeAll() }
+        }
 
         /** P395: after a lost answer the step is read again after each of these pauses, then the person is told. */
         val READ_PAUSES_MS = listOf(2_000L, 5_000L, 10_000L)

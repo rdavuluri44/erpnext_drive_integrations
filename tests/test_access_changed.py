@@ -105,6 +105,7 @@ class Told(unittest.TestCase):
     def test_a_save_that_changes_no_role_tells_nobody_and_a_new_account_neither(self):
         same = user('a@example.com', ['Employee'])
         self.save_user(same, same)
+        self.save_user(Row(same, custom_chat_name='a.person'), same)  # the chat name: the number finds it (P392)
         self.save_user(user('b@example.com', ['Employee']), None)
         self.assertEqual(self.commit(), [])
 
@@ -216,12 +217,15 @@ class Number(unittest.TestCase):
     def setUp(self):
         self.roles, self.places, self.checks, self.leads = {'Employee'}, [('SITE-1', 'Staff', '')], [], set()
         self.employee, self.assigned, self.asked, self.logged, self.header = 'EMP-1', None, [], [], '1'
+        self.chat = ()  # the site has no chat; else the person's chat name in a tuple
         fake.get_roles = lambda who=None: list(self.roles)
 
         def sql(query, values):
             self.asked.append(values)
             return self.checks if 'm.verifier=%s' in query else self.places
-        fake.db = types.SimpleNamespace(sql=sql, get_value=lambda *a, **k: self.employee, exists=lambda *a: self.assigned)
+        fake.db = types.SimpleNamespace(sql=sql, exists=lambda *a: self.assigned,
+                                        get_value=lambda doctype, *a, **k: self.employee if doctype == 'Employee' else self.chat[0],
+                                        has_column=lambda doctype, field: bool(self.chat))
         fake.log_error = lambda title=None, message=None: self.logged.append(title)
         fake.logger = lambda name=None: types.SimpleNamespace(error=lambda *a, **k: self.logged.append(a[0]))
         fake.get_request_header = lambda name: self.header if name == 'X-Unformat-Access' else None
@@ -247,6 +251,14 @@ class Number(unittest.TestCase):
                 setattr(self, name, value)
             seen.add(access_number.number('a@example.com'))
         self.assertEqual(len(seen), 9)
+
+    def test_a_chat_name_given_changed_or_taken_away_gives_another(self):
+        numbers = []
+        for self.chat in ((), (None,), ('a.person',), ('a.person2',), ('',)):
+            numbers.append(access_number.number('a@example.com'))
+        self.assertEqual(len(set(numbers[:4])), 4, 'no chat here, none yet, given, changed')
+        self.assertEqual(numbers[4], numbers[1], 'taken away is the same as none')
+        self.assertEqual(self.logged, [])
 
     def answered(self):
         response = types.SimpleNamespace(headers={})

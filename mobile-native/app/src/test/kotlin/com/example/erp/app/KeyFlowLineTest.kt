@@ -10,6 +10,7 @@ class KeyFlowLineTest {
     private val branches = listOf(
         "executor-null", "registration-body", "signature-body", "post-no-executor", "identify-no-user", "register-not-enrolment",
         "prompt-before-key", "prompt-body", "consent-in-enrolment", "redirect-before-key", "redirect-off-executor", "unreadable",
+        "flow-not-allowed", "signature-not-allowed", "consent-again", "consent-not-taken",
     )
     private val secret = "itoken=3fa85f64-5717-4562-b3fc-2c963f66afa6"
 

@@ -44,6 +44,8 @@ import androidx.lifecycle.lifecycleScope
 import com.example.erp.core.Spread
 import com.example.erp.core.Access
 import com.example.erp.core.ChatConnect
+import com.example.erp.core.ChatGate
+import com.example.erp.core.MailGate
 import com.example.erp.core.AlertAction
 import com.example.erp.core.Door
 import com.example.erp.core.Grant
@@ -193,7 +195,10 @@ class MainActivity : FragmentActivity() {
      */
     private val chatLink by lazy {
         ChatLink(
-            this, ChatAttempt.CONFIG, connect = { MatrixChat(it) },
+            this, ChatAttempt.CONFIG,
+            // P392: whose chat it is, the sign-in's number and the chat name: a sign-in begun for one person is never finished for another.
+            who = { account.signedInAs()?.let { (made, _) -> chatName()?.let { ChatWho(made, it) } } },
+            connect = { MatrixChat(it) },
             round = { dir, key, roots -> MatrixSignIn(dir, key, BuildConfig.CHAT_SERVER, roots, ChatAttempt.CONFIG, "https://" + BuildConfig.APP_LINK_HOST) },
         )
     }
@@ -201,9 +206,9 @@ class MainActivity : FragmentActivity() {
 
     /**
      * The person's chat name (C5): the start answer's `chat_name` (S3, CH-T2). A server without it gives none, so chat
-     * stays shut in a real build; a test build then uses a stand-in.
+     * stays shut, in a test build too: no made-up name signs in to a real chat server.
      */
-    private fun chatName(): String? = ChatConnect.chatName(account.keptStart()) ?: if (BuildConfig.DEBUG) TEST_CHAT_NAME else null
+    private fun chatName(): String? = ChatConnect.chatName(account.keptStart())
 
     private val serverCockpit by lazy { ServerCockpit(keptReader) }
     /** R29: HR's area, read live as the person (never kept). */
@@ -310,6 +315,54 @@ class MainActivity : FragmentActivity() {
 
         override fun giveUp(credentialId: ByteArray) = appKey.giveUp(credentialId)
     }
+
+    /** P392: mail's and chat's sign-ins after the ERP's, and at a tap on their own button. */
+    private val oneSignIn by lazy { OneSignIn.of(this, account) }
+
+    /**
+     * P392: one signature of the app's own sign-in for a tapped round, through the guard of every question of the app; the
+     * question's [title] names the service.
+     */
+    private fun asserts(title: String, request: com.example.erp.core.GetRequest, done: (KeyOutcome<com.example.erp.core.Asserted>) -> Unit) {
+        var outcome: KeyOutcome<com.example.erp.core.Asserted>? = null
+        guarded({ answer ->
+            var close: () -> Unit = {}
+            appKey.getAssertion(request, { t, signature, answered, onMatch -> close = lock.sign(this, t, signature, answered, onMatch) }, title, AppKey.Route.OWN) { o ->
+                outcome = o
+                answer(
+                    when (o) {
+                        is KeyOutcome.Done -> LockResult.Confirmed
+                        is KeyOutcome.Trouble -> LockResult.Trouble(o.sentence)
+                        KeyOutcome.Gone -> LockResult.Erased
+                        else -> LockResult.Cancelled
+                    },
+                )
+            }
+            return@guarded { close() }
+        }) { result -> done(outcome?.takeIf { it !is KeyOutcome.Done || result is LockResult.Confirmed } ?: KeyOutcome.Cancelled) }
+    }
+
+    /**
+     * P392: the start answer came. After a sign-in just made, mail and then chat sign in with it, each only where its own
+     * gate asks for a sign-in; a phone already signed in has no such cookies, so nothing happens ([OneSignIn.afterStart]).
+     */
+    private fun signInToTheRest() = oneSignIn.afterStart(
+        listOf(
+            OneSignIn.Round(
+                OneSignIn.Service.MAIL,
+                due = { !mail.signingIn && mailGate() in listOf(MailGate.SIGN_IN, MailGate.ENDED) },
+            ) { walk, done -> mail.signIn(walk) { runOnUiThread { mailVersion++ }; done() } },
+            OneSignIn.Round(
+                OneSignIn.Service.CHAT,
+                // With a session kept, chat is not even started here: it runs or stays as it is.
+                due = { !chatLink.signingIn && ChatStore.SESSION !in Safe(this).names() && startChat() in listOf(ChatGate.SIGN_IN, ChatGate.ENDED) },
+            ) { walk, done -> chatLink.signIn(SystemClock::elapsedRealtime, walk) { runOnUiThread { chatVersion++ }; done() } },
+        ),
+    )
+
+    private fun startChat(): ChatGate = chatLink.start(SettingsInUse.now.modules, chatName(), Session.isOpen, account.copiesHidden())
+
+    private fun mailGate(): MailGate = mail.gate(SettingsInUse.now.modules, (account.door as? Door.In)?.facts?.mailbox == true, Session.isOpen, account.copiesHidden())
 
     /**
      * The sign-up's fingerprint questions need the lock's key (the sign-in key's misses count in its row): made here
@@ -508,6 +561,11 @@ class MainActivity : FragmentActivity() {
                 followPrivateNetwork() // b94: the start answer carries the setting; first, so its hold rule is kept before anything goes
                 outbox.unpark()
                 sendWaiting(wait = true)
+                if (BuildConfig.CHAT_AND_MAIL) {
+                    signInToTheRest()
+                    // The chat name was taken away while chat ran ([Account.start] took chat off this phone): its page says so now.
+                    if (chatName() == null && chatLink.gate == ChatGate.RUN) chatVersion++
+                }
             }
             traces = tracer.all()
             if (!asking) readLock()
@@ -618,11 +676,11 @@ class MainActivity : FragmentActivity() {
     }
 
     /**
-     * A page in the phone's browser, only where the person asked for one (the chat sign-in, a link in a mail); never as
+     * A page in the phone's browser, only where the person asked for one (a link in a mail); never a sign-in (P392) nor
      * the way to do something the app does not do (MD, 13 Dec 2026). [address]: one page of the
      * server; without one, its home page.
      * False: no browser on this phone takes it, or the one that would is not allowed to be started, so the caller says
-     * so ([NO_BROWSER]); nothing else is caught, so a real fault still shows.
+     * so; nothing else is caught, so a real fault still shows.
      */
     private fun openWeb(address: String? = null): Boolean = try {
         startActivity(Intent(Intent.ACTION_VIEW, (address ?: account.config.server).toUri()).addCategory(Intent.CATEGORY_BROWSABLE))
@@ -739,12 +797,9 @@ class MainActivity : FragmentActivity() {
             // A link opened the app: the return from the sign-in in the browser, or something posing as it. The
             // rules decide whether it is believed; nothing in it is used before that.
             // An invitation link (P82, L9) goes to the sign-up only; everything else is a sign-in's return or nothing.
-            // A chat sign-in's return goes to chat only, never to the ERP sign-in (the owner, C2).
+            // Chat's and mail's own returns never come this way: the app reads them itself and no link opens it for them (P392).
             intent.dataString?.let { link ->
                 when {
-                    ChatAttempt.isChatReturn(link) -> chatLink.returned(link, SystemClock.elapsedRealtime()) { chatVersion++ }
-                    // b61: the mail sign-in's return goes to mail only.
-                    mail.isReturn(link) -> work { mail.returned(link); runOnUiThread { mailVersion++ } }
                     !desk.link(link, keys) -> work { account.returned(link) }
                     // b102 (test builds): an invitation link with no own request opens its test page (b121: signed out
                     // too, in place of the Welcome screens).
@@ -1118,11 +1173,11 @@ class MainActivity : FragmentActivity() {
                         person = (now as? Door.In)?.person?.shownName,
                         // P387: Chat and Mail only in test builds and the phone test's release; a production release has neither.
                         chat = if (now is Door.In && BuildConfig.CHAT_AND_MAIL) {
-                            ChatHere(chatLink, chatVersion, start = { chatLink.start(SettingsInUse.now.modules, chatName(), Session.isOpen, account.copiesHidden()) }, open = { openWeb(it) }, hiddenIn = account::copiesHiddenInMs)
+                            ChatHere(chatLink, chatVersion, start = ::startChat, walk = oneSignIn.tapped(OneSignIn.Service.CHAT) { request, done -> asserts(SIGN_IN_TO_CHAT, request, done) }, hiddenIn = account::copiesHiddenInMs)
                         } else null,
                         // b74: the real Mail only in a build with the mail values; the gate decides everything else each time.
                         mail = if (now is Door.In && BuildConfig.CHAT_AND_MAIL && mail.config.ready) {
-                            MailHere(mail, mailVersion, gate = { mail.gate(SettingsInUse.now.modules, now.facts?.mailbox == true, Session.isOpen, account.copiesHidden()) }, mailboxes = now.facts?.mailboxes.orEmpty(), open = { openWeb(it) }, hiddenIn = account::copiesHiddenInMs)
+                            MailHere(mail, mailVersion, gate = ::mailGate, mailboxes = now.facts?.mailboxes.orEmpty(), open = { openWeb(it) }, walk = oneSignIn.tapped(OneSignIn.Service.MAIL) { request, done -> asserts(SIGN_IN_TO_MAIL, request, done) }, hiddenIn = account::copiesHiddenInMs)
                         } else null,
                         holdsKey = desk.hasKey,
                         companyNetwork = companyNetwork,
@@ -1268,8 +1323,6 @@ class MainActivity : FragmentActivity() {
     private fun addSample(): Trace? = TestParts.sampleTraces(tracer)
 }
 
-/** Test builds' stand-in chat name, until the start answer carries the person's own (cleanup 2.87). */
-private const val TEST_CHAT_NAME = "test"
 private const val ASK_ALERTS = 7
 
 /** P396: how often the app looks whether what is open is finished. */

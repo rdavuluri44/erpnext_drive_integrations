@@ -82,7 +82,8 @@
                  (set privately for the build). The phone hands such a link only to the app that the host's own
                  app-link file names (autoVerify); an unverified link stays in the browser. No private scheme: any
                  app could claim one. The link is believed only as the answer to the sign-in this phone started
-                 (`core` SignIn.checkReturn). One screen (singleTask), so the return reaches the screen that asked. -->
+                 (`core` SignIn.checkReturn). One screen (singleTask), so the return reaches the screen that asked.
+                 Chat's and mail's returns have no link here: the app reads them itself (P392). -->
             <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -90,28 +91,6 @@
                 <data android:scheme="https" />
                 <data android:host="${appLinkHost}" />
                 <data android:path="${appLinkPath}" />
-            </intent-filter>
-            <!-- The chat sign-in's return (the owner, C2): the same kind of verified https App Link on the same host, its own
-                 path. Believed only as the answer to the chat sign-in this phone started (`core`
-                 ChatConnect.checkReturn, app ChatAttempt); never handed to the ERP sign-in. -->
-            <intent-filter android:autoVerify="true">
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="https" />
-                <data android:host="${appLinkHost}" />
-                <data android:path="${chatLinkPath}" />
-            </intent-filter>
-            <!-- The mail sign-in's return (b61; plan #226): the same kind of verified https App Link on the same host, its
-                 own path. Believed only as the answer to the mail sign-in this phone started (`core` MailSignIn,
-                 app MailLink); never handed to the ERP sign-in. -->
-            <intent-filter android:autoVerify="true">
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="https" />
-                <data android:host="${appLinkHost}" />
-                <data android:path="${mailLinkPath}" />
             </intent-filter>
             <!-- The sign-up's invitation (P82, L9): a verified https App Link on the ERP host, path /erp-mobile-invite.
                  Its token is in the fragment, which a browser never sends; the app reads only that and runs the

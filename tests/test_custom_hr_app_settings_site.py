@@ -544,12 +544,24 @@ class StartAnswer(SiteTest):
         self.assertNotIn('latest_app_version', out)  # no release offered
         self.assertIsNone(out['chat_name'], 'no chat name yet: null')
 
+    def test_p392_the_field_is_there_but_empty_the_chat_name_is_sent_as_null(self):
+        start = self.fresh('app_start')
+        for empty in (None, ''):
+            self.site.users['hr@x']['custom_chat_name'] = empty
+            out = start.extras('hr@x')
+            self.assertIn('chat_name', out)
+            self.assertIsNone(out['chat_name'])
+
+    def test_p392_the_site_has_no_such_field_the_chat_name_is_left_out(self):
+        start = self.fresh('app_start')
+        self.site.users['hr@x']['custom_chat_name'] = 'asha.d'
+        self.site.columns['User'].clear()  # a site without chat: the field was never made
+        self.assertNotIn('chat_name', start.extras('hr@x'), 'not known is never "taken away"')
+
     def test_ch_t2_the_chat_name_is_sent_when_the_person_has_one_and_the_site_the_field(self):
         start = self.fresh('app_start')
         self.site.users['hr@x']['custom_chat_name'] = 'asha.d'
         self.assertEqual(start.extras('hr@x')['chat_name'], 'asha.d')
-        self.site.columns['User'].clear()  # a site without chat: the field was never made
-        self.assertIsNone(start.extras('hr@x')['chat_name'])
         from erpnext_drive_integrations.chat_rooms import sync
         self.assertEqual(start.CHAT_NAME_FIELD, sync.CHAT_NAME_FIELD)
 

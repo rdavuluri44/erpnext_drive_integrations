@@ -66,7 +66,7 @@ discussion that led to a decision is not repeated here.
   active Employee record, no HR or admin role) meets this at the same moment. *What to do:* let the team send first (no phone
   says "Saved on this phone, ... waiting to send." any more), then switch the site off.
 - **3. A lost alert is found.** The start answer carries one number for what the person may do (`access_number`: their roles,
-  their places in the teams, the teams they lead, their Employee record; it names nothing). When the app comes to the front, and at most
+  their places in the teams, the teams they lead, their Employee record, and since P392 their chat name; it names nothing). When the app comes to the front, and at most
   every 5 minutes, one call it makes anyway asks for the number in the header `X-Unformat-Access`; another number: the start answer is
   read again. No call is added. *So an open app that nobody touches may make no call and compare nothing:* there the alert does it, else
   the next call. (On the key phone the heartbeats of the same-network rule, where it is on, ask for the number too.)
@@ -80,8 +80,8 @@ discussion that led to a decision is not repeated here.
   on or off; an account switched on again, if it has a phone; an engineer whom a supervisor is given to or taken from.
 - **Not told by an alert, but found by the number:** the role Request Approver, which the system gives and takes by itself
   (P291), and any other role row written directly, without a save of the User; an engineer's first own team; the person's Employee record
-  (linked, unlinked, no longer Active); their own worker assignment; a Field Site that is deleted. A module or a setting switched for everybody is not a person's access.
-- **For the owner's yes:** the sentence of a page that closes, "You can no longer use this page, so it was closed. If you typed
+  (linked, unlinked, no longer Active); their chat name (P392); their own worker assignment; a Field Site that is deleted. A module or a setting switched for everybody is not a person's access.
+- **Agreed by the owner, 25 December 2026:** the sentence of a page that closes, "You can no longer use this page, so it was closed. If you typed
   something or took a photo and did not send it, it was not sent."
 - **Where:** `mobile_push/events.py`, `mobile_push/sender.py` (`last_alert`), `custom_hr/access_number.py`; the app's core
   `AccessWatch.kt`, `Account.kt`, `MainActivity.kt`, `AppFrame.kt`; tests `test_access_changed`, `AccessWatchTest`, `AccountTest`,
@@ -16159,7 +16159,7 @@ check themselves in keep their existing workflows.
     again when one was sent or removed. An app stopped in between leaves it too high, never too low, and chat's next opening
     puts it right. A chat that closes (the app locks) while a message is handed over counts that message too: the library may
     have stored it. Only a message the library refused is taken off the number. With 0 nothing is said. The question says "could not be counted" only when the number is missing (Chat not
-    opened since this update or since its sign-in) or cannot be read or written. The number goes with the folder, so with
+    opened since this update; a sign-in on a new store notes 0, P392) or cannot be read or written. The number goes with the folder, so with
     every wipe and every ending that erases chat; no step of the wipe was added. Not taken: asking the library at the question.
     It needs its whole client opened on the store, starts the sending of what waits, and may not run past the offline hours.
 - **A single damaged row** among the receiver's messages stays and is said as a damaged list is, until the person removes
@@ -16205,7 +16205,7 @@ check themselves in keep their existing workflows.
   private values would else have opened production's chat or mail in an app called TEST.
 - **Chat and Mail are shown in it** (found on 24 December 2026, before any such app was made): both were places of debug
   builds only, so this release would have asked for their settings and then shown neither. Now it shows the real Chat and
-  the real Mail while someone is signed in, each with its own sign-in, and never made-up ones: it has none. A production
+  the real Mail while someone is signed in, both opened by the ERP's own fingerprint (P392), and never made-up ones: it has none. A production
   release and a release without a number show neither, as before. The check of the finished file fails when one of the two
   pages is missing from the phone test's release or is inside another release.
 - **Signing:** the build still signs no release. The phone test's file gets the test certificate afterwards; a production
@@ -16214,12 +16214,49 @@ check themselves in keep their existing workflows.
 - **Known limit:** a release build refuses invitation links (they are for test sign-ups in debug builds), so a phone signs up
   first and gets this build as an update. It has no "Sign in in the browser" either: each phone must have its own sign-in key
   before the update. An approval that rings offers "Open" and "Stop", not "Remind me later", as in every release build. A
-  person without a chat name reads "Your chat name is not set yet. Ask the admin."; a debug build lets them go on.
+  person without a chat name reads "Your chat name is not set yet. Ask the admin.", since P392 in a debug build too.
 - **For its release:** once the phones have the app without the SMS permission (P377), the admin switches every number-check
   receiver off at the server; else it still gives out a receiver's number (the owner's side, #225, 8034594315).
 - **Where:** `mobile-native/app/build.gradle.kts` (`testRelease`, `testBuildProblem`, `CHAT_AND_MAIL`, `checkReleaseContents`,
   `checkSignedApk`), `MainActivity.kt` and `AppFrame.kt` (`shownIn`), `mobile-native/app/src/testRelease/res`; guide `docs/guides/phone-app.md`; `mobile-native/README.md`
   "Release build"; `tests/test_mobile_native.py`. AI-assisted by Claude Code.
+
+### One fingerprint opens the ERP, Chat and Mail, and no browser opens for them (P392, 24 December 2026)
+
+- **Decided:** the owner's yes, 24 December 2026, on #225, to the developer's proposal there, with the MD's yes.
+- **Before:** Chat and Mail each opened the phone's browser with a sign-in of its own, and a finger was asked for again.
+- **Now:** the person signs in to the app with one fingerprint. When the ERP's start answer has come and its tokens are kept,
+  the app signs in to Mail and then to Chat by itself, once, in the same session with the sign-in service. Later, "Sign in to
+  mail" and "Sign in to chat" do the same for one service with one fingerprint, and the question names it.
+- **Three sign-ins, not one token:** each has its own code, its own proof (PKCE S256) and its own client. The ERP's tokens go to
+  neither service, and neither service's tokens go to the ERP. No password and no registration call.
+- **The session's cookies** stay in memory only. They go when both rounds are done, after 60 seconds in any case, and at once
+  at the lock, a sign-out, a wipe and every ending of the ERP's sign-in; at most 10 minutes while the start answer is waited
+  for. A sign-in that a new invitation replaces while it waits at the fingerprint loses its cookies at that moment (joined
+  with P395). A tapped sign-in has fresh ones of its own. A page of the chat service that asks for consent is answered once, only
+  when it shows this person's own chat name.
+- **A failed Chat or Mail sign-in changes nothing else:** the person stays signed in, the sign-in key and the ERP's tokens
+  stay, whatever the service answered and whatever became of the fingerprint question. New sentences: "Chat could not be
+  opened. Tap Sign in to chat to try again." and "Mail could not be opened. Tap Sign in to mail to try again."
+- **Taken away:** a chat name the server sends empty takes chat, and only chat, off the phone. A server without that field now
+  leaves it out, and that, no answer or a failure takes nothing. When the start answer lists no mailbox and mail is kept, the
+  mail server is asked, and only its clear answer takes mail off the phone. When the server ends the sign-in, Chat and Mail end
+  with it (see P389), the mail sign-in is revoked, best effort, and the unsent work stays as before.
+- **Phones already signed in** notice nothing: no question, no wipe, Chat and Mail as they were.
+- **No link into the app for Chat and Mail:** their returns are read inside the app, so their two verified links left the
+  manifest; the ERP's return and the invitation's stay. The check of the finished release now allows exactly these two.
+- **Not changed:** the certificate rules, the sign-in key, the lock and its times, the fingerprint questions of the ERP. A
+  production release still has neither Chat nor Mail.
+- **Known limits:** a chat or mail sign-in that needs a page the app does not know stops with the sentence above. A person
+  whose phone has no sign-in key of the app's own signs in to the ERP as before and reads that sentence for Chat and Mail.
+  When the chat service fails at a person's first chat sign-in, the app does not try again by itself: the same sentence.
+- **Unsent chat messages before Chat is opened once** (agreed: owner, 25 December 2026): a chat sign-in that made a new,
+  empty store notes 0 unsent messages. So the sign-out question no longer says that they could not be counted, and the
+  sentence after "account disabled" or "no access" names how many things went. A store that was there already keeps its
+  number, and one without a number stays "not known". Before, the number of P370 was missing until Chat was opened once.
+- **Where:** `mobile-native` `OneSignIn.kt`, `KeyFlow.kt`, `HttpTransport.kt`, `ChatLink.kt`, `MailLink.kt`, `Account.kt`,
+  `SignUp.kt`, `MainActivity.kt`, `core` `AuthFlow`; `custom_hr/app_start.py`; guide `docs/guides/phone-app.md`; tests
+  `OneSignInTest`, `RoundWalkTest`, `AccountTest`, `ChatLinkTest`, `MailLinkTest`. AI-assisted by Claude Code.
 
 ### Chat and Mail look at the offline limit again when the app comes back to the front (24 December 2026)
 

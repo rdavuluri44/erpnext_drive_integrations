@@ -1146,6 +1146,59 @@ class SignUpTest {
         assertFalse(account.door is Door.In)
     }
 
+    /** P392 with P395: a sign-in beside a waiting request, its fingerprint question open; every step's cookie jar in the list. */
+    private fun signInAtTheFingerprint(): List<CookieManager> {
+        val jars = mutableListOf<CookieManager>()
+        desk = opened(http = object : HttpTransport(server.base, "0.1.0", sso.base) {
+            override fun hop(jar: CookieManager, address: String, json: Map<String, Any?>?, enrol: Boolean) = super.hop(jar, address, json, enrol).also { jars += jar }
+        })
+        takenWithoutAnswer { approve() }
+        flowRefuses("Invalid invite/invite not found")
+        desk.makeAgain(keys)
+        keys.holdSign = true
+        desk.signIn(keys)
+        assertNotNull("the question is open", keys.heldSign)
+        assertTrue("with the cookies of its session", jars.last().cookieStore.cookies.isNotEmpty())
+        // Approved once more: the next status hands a link the service takes.
+        sentKey = null
+        sso.route = ::signInService
+        handLink = true
+        return jars
+    }
+
+    /** P392 with P395: the new invitation's session replaces the sign-in at its fingerprint, and that sign-in's cookies are gone at once. */
+    @Test
+    fun p392_aNewInvitationEndsTheCookiesOfTheSignInItReplaces() {
+        val jars = signInAtTheFingerprint()
+        val old = jars.last()
+        keys.cancelMaking = true
+        desk.poll(keys)
+        assertTrue("the new session lives", desk.enrolling)
+        assertTrue("the replaced sign-in's cookies are gone", old.cookieStore.cookies.isEmpty())
+        assertFalse("a session of its own", jars.last() === old)
+        assertTrue("with its own cookies", jars.last().cookieStore.cookies.isNotEmpty())
+    }
+
+    /** P392 with P395: the replaced sign-in's late signature is ignored and does not end the cookies of the newer sign-in. */
+    @Test
+    fun p392_aLateSignatureLeavesTheCookiesOfANewerSignIn() {
+        val jars = signInAtTheFingerprint()
+        val old = jars.last()
+        val late = keys.heldSign!!
+        keys.holdSign = true
+        desk.poll(keys) // the new key is made and taken; its own sign-in waits at the fingerprint
+        assertTrue(desk.hasKey)
+        val newer = jars.last()
+        assertFalse(newer === old)
+        assertTrue(newer.cookieStore.cookies.isNotEmpty())
+        val steps = jars.size
+        late()
+        assertEquals("nothing is sent", steps, jars.size)
+        assertTrue("the newer sign-in keeps its cookies", newer.cookieStore.cookies.isNotEmpty())
+        keys.heldSign!!()
+        assertTrue("and comes back", account.door is Door.In)
+    }
+
     /** Only the key that signed is confirmed: a sign-in made with another key says nothing about this one. */
     @Test
     fun p395_aSignInWithAnotherKeyConfirmsNothing() {
@@ -1389,6 +1442,9 @@ class SignUpTest {
         ShadowLog.clear()
         sso.close()
         assertNull(http.hop(CookieManager(), sso.base + flowPath + "?query=itoken%3D$token"))
+        assertEquals(listOf("no answer: ConnectException"), lines())
+        ShadowLog.clear()
+        assertNull("a chat or mail round's step as well (P392)", http.roundHop(CookieManager(), sso.base + flowPath + "?query=itoken%3D$token"))
         assertEquals(listOf("no answer: ConnectException"), lines())
         assertTrue(ShadowLog.getLogs().none { token in it.msg.orEmpty() })
     }

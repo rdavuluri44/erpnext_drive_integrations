@@ -167,7 +167,7 @@ class MatrixSignIn(
 ) : ChatSignInRound {
     private var client: Client? = null
 
-    /** The sign-in address for the phone's browser; [ChatAttempt.begin] judges it before anything opens it. */
+    /** The sign-in address the app walks to; [ChatAttempt.begin] judges it before anything is asked of it. */
     override suspend fun address(): String {
         close()
         // L-1: a wipe while the client is built is seen after it (as F1): the client made is closed, never kept.

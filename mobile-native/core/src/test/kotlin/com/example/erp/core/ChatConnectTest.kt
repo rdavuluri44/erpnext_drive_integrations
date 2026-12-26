@@ -20,9 +20,12 @@ class ChatConnectTest {
     )
     private val challenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
 
+    /** As the pinned library asks for them (`login_scopes`): the chat API and this phone's device ID. */
+    private val scopes = "urn:matrix:client:api:* urn:matrix:client:device:AbCdEf1234"
+
     private fun address(vararg change: Pair<String, String?>, host: String = "chat-signin.example.com"): String {
         val fields = linkedMapOf(
-            "response_type" to "code", "client_id" to config.clientId, "redirect_uri" to config.returnLink, "scope" to "openid",
+            "response_type" to "code", "client_id" to config.clientId, "redirect_uri" to config.returnLink, "scope" to scopes,
             "state" to "state-1", "code_challenge" to challenge, "code_challenge_method" to "S256",
         )
         for ((name, value) in change) if (value == null) fields.remove(name) else fields[name] = value
@@ -115,6 +118,59 @@ class ChatConnectTest {
         refused.forEach { assertNull(it, ChatConnect.checkAddress(config, it)) }
     }
 
+    /** P392 (A5): the app agrees to the chat sign-in itself, so only the two scopes the pinned library asks for are believed. */
+    @Test
+    fun c12OnlyTheTwoScopesOfThePinnedLibrary() {
+        assertEquals("the order says nothing", "state-1", ChatConnect.checkAddress(config, address("scope" to scopes.split(" ").reversed().joinToString(" "))))
+        for (scope in listOf(
+            null, "", "openid", "urn:matrix:client:api:*", scopes.substringAfter(" "), "$scopes openid", "$scopes urn:synapse:admin:*", "$scopes urn:mas:admin",
+            "urn:synapse:admin:* " + scopes.substringAfter(" "), "$scopes urn:matrix:client:device:AbCdEf1235", "urn:matrix:client:api:* urn:matrix:client:api:*",
+            "urn:matrix:client:device:AbCdEf1234 urn:matrix:client:device:AbCdEf1235", "urn:matrix:client:api:* urn:matrix:client:device:", scopes.replace(" ", "  "),
+            "urn:matrix:client:api:* urn:matrix:client:device:AbCdEf1234\nurn:synapse:admin:*",
+        )) assertNull(scope, ChatConnect.checkAddress(config, address("scope" to scope)))
+    }
+
+    /** P392: the chat sign-in service ends every return with an empty "#"; anything in the fragment is still refused. */
+    @Test
+    fun c13AnEmptyFragmentIsTheServicesOwnAndAnyOtherIsRefused() {
+        val good = config.returnLink + "?code=code-1&state=state-1"
+        assertEquals(ChatReturned.Use("$good#"), back("$good#"))
+        for (fragment in listOf("x", "code=code-2", "%20", "/")) assertEquals(fragment, wrong, back("$good#$fragment"))
+        assertEquals("the state is still asked for", wrong, back(config.returnLink + "?code=code-1&state=state-2#"))
+        assertEquals("the address without its query", wrong, back(config.returnLink + "#"))
+    }
+
+    /** C28 (A4): only a `chat_name` that is there and empty; a missing key is "not known". */
+    @Test
+    fun c28OnlyAnEmptyChatNameThatIsThereIsTakenAway() {
+        for (gone in listOf(null, "", "  ")) assertTrue("$gone", ChatConnect.nameTakenAway(mapOf("user" to "a@example.com", "chat_name" to gone)))
+        for (kept in listOf(emptyMap(), mapOf("user" to "a@example.com"), mapOf("chat_name" to "site.e"), mapOf("chat_name" to 7), mapOf("chat_name" to false), mapOf("chat_name" to emptyList<String>()))) {
+            assertFalse("$kept", ChatConnect.nameTakenAway(kept))
+        }
+    }
+
+    @Test
+    fun c29TheChatUserIsThePersonsOwnChatName() {
+        assertTrue(ChatConnect.isChatUser("site.e", "@site.e:chat.example.com"))
+        for (user in listOf("@site.e2:chat.example.com", "@other.e:chat.example.com", "site.e:chat.example.com", "@site.e", "", "@x:site.e:chat.example.com")) assertFalse(user, ChatConnect.isChatUser("site.e", user))
+        assertFalse("no name is nobody's", ChatConnect.isChatUser("", "@:chat.example.com"))
+        assertFalse("a name never brings its own server", ChatConnect.isChatUser("site.e:evil.example.com", "@site.e:evil.example.com:chat.example.com"))
+    }
+
+    /** C1 of P392: the code, the tokens and the person never come out through a generated text. */
+    @Test
+    fun theCodeAndTheTokensAreNeverInAText() {
+        val session = ChatSession("@site.e:chat.example.com", "DEVICE1", "access-marker", "refresh-marker", "https://$chatHost", "oauth-marker")
+        val texts = listOf(session, ChatReturned.Use(config.returnLink + "?code=code-marker&state=state-marker"), listOf(session)).joinToString()
+        for (secret in listOf("marker", "site.e", "DEVICE1", "code=")) assertFalse(secret, secret in texts)
+    }
+
+    @Test
+    fun noChatTextNamesABrowser() {
+        assertEquals("Chat could not be opened. Tap Sign in to chat to try again.", ChatSignInFailure.NOT_OPENED.sentence)
+        for (s in ChatSignInFailure.entries.map { it.sentence } + ChatGate.entries.mapNotNull { it.sentence }) assertFalse(s, s.contains("browser", ignoreCase = true))
+    }
+
     @Test
     fun c13ReturnsThatAreNotOurs() {
         val good = config.returnLink + "?code=code-1&state=state-1"
@@ -139,7 +195,7 @@ class ChatConnectTest {
 
     @Test
     fun c15ThePageReportsAProblem() {
-        assertEquals(ChatReturned.Refused(ChatSignInFailure.NOT_FINISHED), back(config.returnLink + "?error=access_denied&state=state-1"))
+        assertEquals(ChatReturned.Refused(ChatSignInFailure.NOT_OPENED), back(config.returnLink + "?error=access_denied&state=state-1"))
         assertEquals(ChatReturned.Refused(ChatSignInFailure.PAGE_PROBLEM), back(config.returnLink + "?error=server_error&state=state-1"))
         assertEquals("an error is believed only with this phone's state", wrong, back(config.returnLink + "?error=access_denied&state=state-2"))
     }

@@ -62,10 +62,12 @@ import java.util.Base64
  * |      |                                                           | three times, 2, 5 and 10 s apart: it goes on at the end, a      |
  * |      |                                                           | refusal or a step not sent yet; a step that was sent already,   |
  * |      |                                                           | or a new registration, waits for the person's tap (FL18)        |
+ * | FL21 | the chat sign-in's consent page (P392)                    | its csrf value, only when every check of [AuthFlow.consentCsrf] |
+ * |      |                                                           | holds; anything else: nothing is agreed to                      |
  */
 
-/** One answer of the sign-in service or the ERP to a step of the app's own sign-in: [body] when it was a JSON object. */
-data class Page(val status: Int, val location: String?, val body: Map<String, Any?>?) {
+/** One answer of the sign-in service, the ERP or chat (P392) to a step of the app's own sign-in: [body] when it was a JSON object, [html] when a 200 page. */
+data class Page(val status: Int, val location: String?, val body: Map<String, Any?>?, val html: String? = null) {
     override fun toString(): String = "Page($status)" // a Location can hold a code: never printed
 }
 
@@ -104,6 +106,11 @@ enum class FlowRefusal(val sentence: String) {
 
     /** After these the person asks for access again from the start (the phone's key cannot sign in). */
     val signUpAgain: Boolean get() = this == SIGN_IN || this == NO_KEY
+}
+
+/** P392, FL21: whose consent the page must show: this attempt's own [state], and the signed-in person's [chatName] (without `@` and server). */
+class ConsentFor(val state: String, val chatName: String) {
+    override fun toString(): String = "ConsentFor(…)" // never printed
 }
 
 /** What one answer of the flow API asks the app to do. */
@@ -410,6 +417,38 @@ object AuthFlow {
         }
         if (to.rawUserInfo != null || to.rawFragment != null || !same(to, signInBase) || to.rawPath != path || !path.startsWith("/api/v3/flows/executor/")) return null
         return to.toString()
+    }
+
+    private val CONSENT_PATH = Regex("/consent/[0-9A-Za-z]{26}")
+    private val STATE = Regex("[A-Za-z0-9._-]{16,512}")
+    private val CSRF = Regex("[A-Za-z0-9_-]{1,256}")
+    private val FORM = Regex("<form\\b[^>]*>", RegexOption.IGNORE_CASE)
+    private val INPUT = Regex("<input\\b[^>]*>", RegexOption.IGNORE_CASE)
+    private val ATTRIBUTE = Regex("([A-Za-z-]+)\\s*=\\s*\"([^\"]*)\"")
+
+    private fun attributes(tag: String): Map<String, String> = ATTRIBUTE.findAll(tag).associate { it.groupValues[1].lowercase() to it.groupValues[2] }
+
+    /**
+     * FL21 (P392): the csrf value to post back to [at], or null: not the consent page of this very attempt, so nothing is
+     * agreed to. Every check must hold: a 200 page at exactly [base] + `/consent/<its 26-letter id>`; this attempt's state
+     * (the page's cancel link carries it) and this person's chat name on it; exactly one form `cloud-continue`, a POST with
+     * no address of its own, holding one hidden `csrf` and no other field. The page's logout form carries a csrf too, and so
+     * do the service's refusal pages at the same address: the value is read from inside that one form only.
+     */
+    fun consentCsrf(at: String, page: Page, base: String, whose: ConsentFor): String? {
+        val html = page.html ?: return null
+        val home = base.trimEnd('/')
+        if (page.status != 200 || !at.startsWith(home) || !CONSENT_PATH.matches(at.substring(home.length))) return null
+        if (!STATE.matches(whose.state) || whose.chatName.isBlank()) return null
+        if (!Regex("[?;&]state=" + Regex.escape(whose.state) + "(?![A-Za-z0-9._%-])").containsMatchIn(html) || "@${whose.chatName}:" !in html) return null
+        val form = FORM.findAll(html).filter { "cloud-continue" in it.value }.singleOrNull() ?: return null
+        val of = attributes(form.value)
+        if (of["id"] != "cloud-continue" || !of["method"].equals("POST", ignoreCase = true) || form.value.contains("action", ignoreCase = true)) return null
+        val inside = html.substring(form.range.last + 1).let { rest -> rest.indexOf("</form>", ignoreCase = true).takeIf { it >= 0 }?.let { rest.substring(0, it) } } ?: return null
+        if (FORM.containsMatchIn(inside)) return null
+        val field = INPUT.findAll(inside).singleOrNull()?.let { attributes(it.value) } ?: return null
+        if (field["type"] != "hidden" || field["name"] != "csrf") return null
+        return field["value"]?.takeIf { CSRF.matches(it) }
     }
 
     private fun same(to: URI, base: String): Boolean = try {

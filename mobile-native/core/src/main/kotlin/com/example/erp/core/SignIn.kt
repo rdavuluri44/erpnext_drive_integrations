@@ -151,7 +151,9 @@ data class Tokens(val access: String, val refresh: String?, val expiresAt: Long)
 
 /** The return link, checked. */
 sealed interface Returned {
-    data class Code(val code: String) : Returned
+    data class Code(val code: String) : Returned {
+        override fun toString(): String = "Code(…)" // P392: never a code in a log
+    }
 
     data class Refused(val why: SignInFailure) : Returned
 }

@@ -513,6 +513,8 @@ object Session {
         dataKey?.fill(0)
         dataKey = null
         askOnArrival = true
+        // P392: a chat or mail sign-in under way is over, and the cookies of the last sign-in go.
+        SignInJar.endAll()
         // Nothing the outbox opened stays in memory after the lock (core `Outbox`; Opus review of b35).
         OutboxStore.dropMemory()
         // C6: chat's client, with the store it holds open, and a chat sign-in under way close with the lock (the store and the session stay).

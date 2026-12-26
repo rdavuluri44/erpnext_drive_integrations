@@ -93,9 +93,6 @@ private fun json(value: Any?): String? = when (value) {
     else -> value.toString()
 }
 
-/** N4: what a tap that should open a browser page (a mail's link) says when no browser on the phone takes it. */
-const val NO_BROWSER = "No browser on this phone could open the web page. Turn on or install a browser, then try again."
-
 /**
  * The person's figures, as a block for Cockpit's page: each card with its figure, read live, and the place it opens:
  * a place of the app this person has ([open], K6: Inbox for the attendance entries), else its own list in the app

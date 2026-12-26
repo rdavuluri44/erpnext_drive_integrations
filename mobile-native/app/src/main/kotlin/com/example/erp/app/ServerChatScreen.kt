@@ -28,12 +28,12 @@ import kotlinx.coroutines.withContext
 
 /**
  * Chat against the library (P1b), for the frame: the activity's [link], started with the facts only the activity has
- * ([start]: the modules, the chat name, the lock, the offline limit). [open] gives the phone's browser a chat sign-in
- * address (false: no browser). [version] moves when a chat sign-in's return was used, so the place starts chat again.
+ * ([start]: the modules, the chat name, the lock, the offline limit). [walk] walks a tapped chat sign-in inside the app,
+ * with a fingerprint. [version] moves when chat was signed in or taken away elsewhere, so the place starts chat again.
  * [hiddenIn]: how long until the offline limit hides what is kept (0: now), so chat is started again at that moment,
  * not up to a minute later (rule 7, as Mail's b74).
  */
-class ChatHere(val link: ChatLink, val version: Int, val start: () -> ChatGate, val open: (String) -> Boolean, val hiddenIn: () -> Long = { Long.MAX_VALUE })
+class ChatHere(val link: ChatLink, val version: Int, val start: () -> ChatGate, val walk: Walk, val hiddenIn: () -> Long = { Long.MAX_VALUE })
 
 /** How often the open Chat place reads the lock and the offline limit again by itself. */
 private const val RECHECK_MS = 60_000L
@@ -70,12 +70,11 @@ const val SIGN_IN_TO_CHAT = "Sign in to chat"
 fun ServerChatScreen(here: ChatHere, sign: (String, (Boolean, String?) -> Unit) -> Unit, settings: AppSettings, asked: String?, onOpened: () -> Unit) {
     val link = here.link
     var tick by remember { mutableIntStateOf(0) }
-    var busy by remember { mutableStateOf(false) }
     // SF2: the gate is the link's Compose state, so an ending by the server or a pause redraws at once. Each change the
     // library tells starts chat again (the lock and the offline limit are read anew), and so does every minute here, so
     // nothing of chat stays on the screen past the offline limit without a word from the library (rule 7).
     val changed = link.changes()?.collectAsState()?.value
-    LaunchedEffect(here.version, tick, changed) {
+    LaunchedEffect(here.version, tick, changed, link.signingIn) {
         while (true) {
             // Asked before the start and after it: a limit that ends in between answers "nothing to wait for" the second time,
             // and chat then stayed for the whole minute (the owner, 23 Dec 2026). On this thread, as the start's own look at
@@ -112,13 +111,7 @@ fun ServerChatScreen(here: ChatHere, sign: (String, (Boolean, String?) -> Unit) 
             ChatGate.SIGN_IN, ChatGate.ENDED -> Column(Modifier.padding(Look.Gap), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 g.sentence?.let { Notice(StatusKind.WARN, it) }
                 link.signInNote?.let { Notice(StatusKind.WARN, it) }
-                MainButton(SIGN_IN_TO_CHAT, {
-                    busy = true
-                    link.signIn(SystemClock::elapsedRealtime, here.open) {
-                        busy = false
-                        tick++
-                    }
-                }, enabled = !busy)
+                MainButton(SIGN_IN_TO_CHAT, { link.signIn(SystemClock::elapsedRealtime, here.walk) { tick++ } }, enabled = !link.signingIn)
             }
             else -> g.sentence?.let { Notice(StatusKind.WARN, it, Modifier.padding(Look.Gap)) }
         }

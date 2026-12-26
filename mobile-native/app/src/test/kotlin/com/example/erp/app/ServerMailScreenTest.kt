@@ -73,6 +73,10 @@ class ServerMailScreenTest {
     @Volatile
     private var noSignal = false
 
+    /** P392: the admin took the mailbox away: the account refuses, and the session lists none any more. */
+    @Volatile
+    private var boxGone = false
+
     @Volatile
     private var withSecondMail = false
 
@@ -129,8 +133,12 @@ class ServerMailScreenTest {
     private val files = CopyOnWriteArrayList<String>()
 
     private inner class Pretend : HttpTransport("https://$mailHost", signIn = "https://$ssoHost") {
+        override fun signInForm(path: String, fields: String) =
+            com.example.erp.core.Reply.Answer(200, fields = mapOf("access_token" to "a1", "refresh_token" to "r1", "token_type" to "Bearer", "expires_in" to "9000"))
+
         override fun mail(address: String, json: Map<String, Any?>?, bearer: String): MailReply {
             if (noSignal) return MailReply.NoConnection
+            if (boxGone) return if (json == null) MailReply.Answer(200, sessionBody() + ("accounts" to emptyMap<String, Any>())) else MailReply.Answer(403, null)
             if (json == null) return MailReply.Answer(200, sessionBody())
             @Suppress("UNCHECKED_CAST")
             val asked = (json["methodCalls"] as List<List<Any?>>).map { it[0] as String to it[2] as String }
@@ -203,6 +211,14 @@ class ServerMailScreenTest {
     private val link by lazy { MailLink(app, config, Pretend(), running = { 1_000L }, user = { "pm@example.com" }, wall = { 1_000L }) }
     private var version by mutableIntStateOf(0)
     private val browser = CopyOnWriteArrayList<String>()
+
+    /** The addresses walked to, and whether the walk comes back. */
+    private val walked = CopyOnWriteArrayList<String>()
+    private var walkFails = false
+    private val walk: Walk = { address, back ->
+        walked += address
+        back(if (walkFails) null else "https://" + "app.example.com/mail-signed-in?code=code-1&state=" + address.substringAfter("&state=").substringBefore("&"))
+    }
     private var left = 0
 
     @Before
@@ -227,7 +243,7 @@ class ServerMailScreenTest {
         androidx.compose.runtime.CompositionLocalProvider(androidx.lifecycle.compose.LocalLifecycleOwner provides window) { ErpTheme(palette) {
             view = androidx.compose.ui.platform.LocalView.current
             val here = MailHere(
-                link, version, gate = { link.gate(listOf("mail"), hasMailbox = true, open = Session.isOpen, offlineDue = offline || compose.mainClock.currentTime >= ends.get()).also { gateAsks += it } }, mailboxes = listOf(me), open = { browser += it; true },
+                link, version, gate = { link.gate(listOf("mail"), hasMailbox = true, open = Session.isOpen, offlineDue = offline || compose.mainClock.currentTime >= ends.get()).also { gateAsks += it } }, mailboxes = listOf(me), open = { browser += it; true }, walk = walk,
                 hiddenIn = { hiddenIn() },
             )
             ServerMailScreen(here, AppSettings.DEFAULTS, asked = asked, onOpened = {}, onLeave = { left++ }, maxSide = 1024, metered = { onData }, room = { roomLeft })
@@ -413,15 +429,43 @@ class ServerMailScreenTest {
 
     @Test @Config(qualifiers = "w1100dp-h800dp") fun atTabletWidth() = walk(Palettes.LIGHT, wide = true)
 
+    /** P392: without a mail sign-in only the button shows; it signs in inside the app and the list opens by itself. */
     @Test
-    fun withoutTheMailSignInOnlyTheButtonShowsAndItOpensTheBrowser() {
+    fun theButtonSignsInInsideTheAppWithOneFingerprint() {
+        walkFails = true
         show()
-        tap(SIGN_IN_TO_MAIL)
-        compose.waitUntil(WAIT_MS) { browser.isNotEmpty() }
-        assertTrue(browser.single().startsWith("https://$ssoHost/application/o/authorize/?"))
+        shown(SIGN_IN_TO_MAIL)
         absent("Pour checklist")
-        assertTrue("nothing asked of the mail host", calls.isEmpty())
+        absent("browser")
+        assertTrue("nothing by itself", walked.isEmpty() && calls.isEmpty())
         checkLayout("sign in")
+        tap(SIGN_IN_TO_MAIL)
+        shown("Mail could not be opened. Tap Sign in to mail to try again.")
+        checkLayout("sign in, failed")
+        compose.waitUntil(WAIT_MS) { !link.signingIn }
+        walkFails = false
+        reach(compose.onAllNodes(hasText(SIGN_IN_TO_MAIL) and hasClickAction())[0]).performClick()
+        shown("Pour checklist")
+        assertEquals("one walk a tap", 2, walked.size)
+        assertTrue(walked.all { it.startsWith("https://$ssoHost/application/o/authorize/?") })
+        assertTrue("no browser", browser.isEmpty())
+    }
+
+    /** P392: the mailbox goes away while Mail is open: the mail goes, one sentence says why, and no button that could not help. */
+    @Test
+    fun aMailboxTakenAwayWhileMailIsOpenIsSaidAndTheMailGoes() {
+        signedIn()
+        show()
+        shown("Pour checklist")
+        boxGone = true
+        // The account's refusal first; the next look asks the mail server what is open now.
+        compose.waitUntil(WAIT_MS) { compose.mainClock.advanceTimeBy(10_000); compose.onAllNodesWithText(MailTrouble.NO_MAILBOX.sentence).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(WAIT_MS) { !link.signedIn }
+        compose.mainClock.advanceTimeBy(130_000)
+        shown(MailTrouble.NO_MAILBOX.sentence)
+        absent("Pour checklist")
+        assertEquals(0, compose.onAllNodes(hasText(SIGN_IN_TO_MAIL) and hasClickAction()).fetchSemanticsNodes().size)
+        assertTrue(Safe(app, Safe.MAIL).names().isEmpty())
     }
 
     @Test

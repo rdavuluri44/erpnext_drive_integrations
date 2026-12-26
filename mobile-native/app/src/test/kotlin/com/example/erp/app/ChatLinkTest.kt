@@ -82,11 +82,17 @@ class ChatLinkTest {
         }
     }
 
+    /** Who is signed in to the ERP now. */
+    @Volatile private var me: ChatWho? = ChatWho(1, "a")
+
+    /** A page's walk that is never tapped here. */
+    private val noWalk: Walk = { _, back -> back(null) }
+
     private val made = mutableListOf<Stand>()
     private val told = java.util.concurrent.CopyOnWriteArrayList<Pair<ChatSession, String?>>()
 
     private fun link(abis: List<String> = listOf("arm64-v8a"), roots: Map<String, Int> = ChatLink.ROOT_FILES) =
-        ChatLink(app, config, connect = { Stand(it).also(made::add) }, abis = abis, rootFiles = roots, random = { ByteArray(32) { 3 } })
+        ChatLink(app, config, who = { me }, connect = { Stand(it).also(made::add) }, abis = abis, rootFiles = roots, random = { ByteArray(32) { 3 } })
 
     private fun start(link: ChatLink, open: Boolean = true, offlineDue: Boolean = false) = link.start(modules, name, open, offlineDue)
 
@@ -183,7 +189,7 @@ class ChatLinkTest {
 
     @Test
     fun c09NoHttpsReturnSignsNobodyIn() {
-        val privateReturn = ChatLink(app, config.copy(returnLink = "com.example.erp:/chat-signed-in"), connect = { Stand(it) }, abis = listOf("arm64-v8a"))
+        val privateReturn = ChatLink(app, config.copy(returnLink = "com.example.erp:/chat-signed-in"), who = { me }, connect = { Stand(it) }, abis = listOf("arm64-v8a"))
         assertEquals(ChatGate.NOT_SET_UP, start(privateReturn))
         assertEquals(ChatGate.SIGN_IN, start(link()))
     }
@@ -325,7 +331,7 @@ class ChatLinkTest {
     /** Review F1: a client made while a wipe came is closed, never held. */
     @Test
     fun f1AClientMadeAcrossAWipeIsNotHeld() {
-        val chat = ChatLink(app, config, connect = { open -> Stand(open).also { made += it; ChatStore.forget(app) } }, abis = listOf("arm64-v8a"), random = { ByteArray(32) { 3 } })
+        val chat = ChatLink(app, config, who = { me }, connect = { open -> Stand(open).also { made += it; ChatStore.forget(app) } }, abis = listOf("arm64-v8a"), random = { ByteArray(32) { 3 } })
         assertTrue(signIn(chat))
         start(chat)
         assertTrue(made.single().closed)
@@ -558,7 +564,7 @@ class ChatLinkTest {
         empty = true
         compose.setContent {
             ServerChatScreen(
-                ChatHere(chat, 0, start = { start(chat) }, open = { true }),
+                ChatHere(chat, 0, start = { start(chat) }, walk = noWalk),
                 sign = { _, done -> done(true, null) }, settings = com.example.erp.core.AppSettings.DEFAULTS, asked = asked.value, onOpened = { opened++; asked.value = null },
             )
         }
@@ -582,7 +588,7 @@ class ChatLinkTest {
         val chat = link()
         assertTrue(signIn(chat))
         empty = true
-        val here = ChatHere(chat, 0, start = { start(chat) }, open = { true })
+        val here = ChatHere(chat, 0, start = { start(chat) }, walk = noWalk)
         val wish = androidx.compose.runtime.mutableStateOf<InboxJump?>(InboxJump("payment")) // Inbox's stand-in knows this one
         compose.setContent {
             ErpTheme(com.example.erp.core.Palettes.LIGHT) {
@@ -621,8 +627,8 @@ class ChatLinkTest {
     fun p387ANumberedReleaseShowsTheRealChatAndMailAndNeverAStandIn() {
         val chat = link()
         val box = MailLink(app, com.example.erp.core.MailSignInConfig("https://$signInHost", "office-mail", appHost, "/mail-signed-in", "https://$appHost/jmap"), HttpTransport("https://$appHost", signIn = "https://$signInHost"), running = { 1_000L }, user = { "pm@example.com" })
-        val chatHere = ChatHere(chat, 0, start = { start(chat) }, open = { true })
-        val mailHere = MailHere(box, 0, gate = { box.gate(listOf("mail"), hasMailbox = true, open = Session.isOpen, offlineDue = false) }, mailboxes = listOf("office@example.com"), open = { true })
+        val chatHere = ChatHere(chat, 0, start = { start(chat) }, walk = noWalk)
+        val mailHere = MailHere(box, 0, gate = { box.gate(listOf("mail"), hasMailbox = true, open = Session.isOpen, offlineDue = false) }, mailboxes = listOf("office@example.com"), open = { true }, walk = noWalk)
         val real = androidx.compose.runtime.mutableStateOf(false)
         val screens = androidx.compose.runtime.mutableStateOf<Set<com.example.erp.core.Screen>?>(null)
         val wish = androidx.compose.runtime.mutableStateOf<Pair<Place, Tool?>?>(null)
@@ -673,23 +679,36 @@ class ChatLinkTest {
     private var empty = false
 
     private val roundAddress get() = "https://$signInHost/authorize?response_type=code&client_id=chat-app-client&redirect_uri=" +
-        java.net.URLEncoder.encode(config.returnLink, "UTF-8") + "&state=state-1&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256"
+        java.net.URLEncoder.encode(config.returnLink, "UTF-8") + "&state=state-1&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256" +
+        "&scope=urn%3Amatrix%3Aclient%3Aapi%3A*+urn%3Amatrix%3Aclient%3Adevice%3AAbCdEf1234"
 
-    /** The library's half of a sign-in, as the stand-in: [address] made, [session] given back (or [fails]), its closings counted. */
-    private inner class Round(val address: String, val fails: Boolean = false) : ChatSignInRound {
+    /** The library's half of a sign-in, as the stand-in: [address] made (empty: no answer), [gives] given back (or [fails]) after [hold], its closings counted. */
+    private inner class Round(val address: String = roundAddress, val fails: Boolean = false, val gives: ChatSession = session, val hold: () -> Unit = {}) : ChatSignInRound {
         @Volatile var closed = 0
 
-        override suspend fun address() = address
+        /** The returns the library was given. */
+        val finished = java.util.concurrent.CopyOnWriteArrayList<String>()
 
-        override suspend fun finish(link: String) = if (fails) throw IllegalStateException("refused") else session
+        override suspend fun address() = address.ifEmpty { throw IllegalStateException("no answer") }
+
+        override suspend fun finish(link: String): ChatSession {
+            finished += link
+            hold()
+            return if (fails) throw IllegalStateException("refused") else gives
+        }
 
         override fun close() {
             closed++
         }
     }
 
-    private fun roundLink(round: Round) =
-        ChatLink(app, config, connect = { Stand(it).also(made::add) }, round = { _, _, _ -> round }, abis = listOf("arm64-v8a"), random = { ByteArray(32) { 3 } })
+    /** How many rounds the library was asked for. */
+    private val begun = java.util.concurrent.atomic.AtomicInteger()
+
+    private fun roundLink(round: Round, onBegin: () -> Unit = {}) = ChatLink(
+        app, config, who = { me }, connect = { Stand(it).also(made::add) },
+        round = { _, _, _ -> round.also { begun.incrementAndGet(); onBegin() } }, abis = listOf("arm64-v8a"), random = { ByteArray(32) { 3 } },
+    )
 
     private fun waited(run: (() -> Unit) -> Unit) {
         val done = java.util.concurrent.CountDownLatch(1)
@@ -697,66 +716,400 @@ class ChatLinkTest {
         assertTrue(done.await(5, java.util.concurrent.TimeUnit.SECONDS))
     }
 
-    /** P1b wiring: the round's address goes to the browser once believed; its return signs in, and chat runs. */
+    private val roundReturn get() = config.returnLink + "?code=code-1&state=state-1"
+
+    /** The addresses walked to. */
+    private val walked = java.util.concurrent.CopyOnWriteArrayList<String>()
+
+    /** A walk that comes back with [link], after [meanwhile]. */
+    private fun walk(link: String? = "$roundReturn#", meanwhile: () -> Unit = {}): Walk = { address, back ->
+        walked += address
+        meanwhile()
+        back(link)
+    }
+
+    private fun signsIn(chat: ChatLink, walk: Walk) = waited { done -> chat.signIn({ 1_000L }, walk, done) }
+
+    private val storeFile get() = File(folder.apply { mkdirs() }, "store.sqlite3")
+
+    private fun kept() = ChatSession.parse(Safe(app).get(ChatStore.SESSION))
+
+    private fun nothingLeft() {
+        assertNull("no session kept", Safe(app).get(ChatStore.SESSION))
+        assertNull("the store's key gone", Safe(app).get(ChatStore.STORE_KEY))
+        assertFalse("the folder gone", folder.exists())
+    }
+
+    /** P392: the round's address is walked to once believed; its return (with the service's empty "#") signs in, and chat runs. */
     @Test
-    fun p1bASignInRoundOpensItsAddressAndItsReturnSignsIn() {
-        val round = Round(roundAddress)
+    fun p1bASignInRoundWalksToItsReturnAndSignsIn() {
+        val round = Round()
         val chat = roundLink(round)
-        val opened = mutableListOf<String>()
-        waited { done -> chat.signIn({ 1_000L }, { opened += it; true }, done) }
-        assertEquals(listOf(roundAddress), opened)
+        signsIn(chat, walk())
+        assertEquals(listOf(roundAddress), walked)
+        assertEquals(listOf("$roundReturn#"), round.finished)
         assertNull(chat.signInNote)
-        waited { done -> chat.returned(config.returnLink + "?code=code-1&state=state-1", 2_000, done) }
-        assertNull(chat.signInNote)
+        assertFalse(chat.signingIn)
         assertTrue("the round ended once used", round.closed > 0)
+        assertEquals(session, kept())
         assertEquals(ChatGate.RUN, start(chat))
+        assertTrue("nothing was ended at the server", told.isEmpty())
     }
 
     @Test
-    fun p1bAnAddressNotBelievedOrNoBrowserOpensNothingAndEndsTheRound() {
+    fun p1bAnAddressNotBelievedIsNotWalkedToAndAFailedWalkEndsTheRound() {
         val bad = Round(roundAddress.replace("S256", "plain"))
-        val opened = mutableListOf<String>()
         val first = roundLink(bad)
-        waited { done -> first.signIn({ 1_000L }, { opened += it; true }, done) }
-        assertTrue(opened.isEmpty())
+        signsIn(first, walk())
+        assertTrue(walked.isEmpty())
         assertEquals(ChatSignInFailure.BAD_ADDRESS.sentence, first.signInNote)
         assertTrue(bad.closed > 0)
-        val good = Round(roundAddress)
-        val chat = roundLink(good)
-        waited { done -> chat.signIn({ 1_000L }, { false }, done) }
-        assertEquals(ChatLink.NO_BROWSER_FOR_CHAT, chat.signInNote)
-        assertTrue("no attempt waits for a return", good.closed > 0)
-        assertEquals(ChatReturned.Refused(ChatSignInFailure.NOT_EXPECTED), ChatAttempt.returned(config.returnLink + "?code=code-1&state=state-1", 2_000, config))
+        nothingLeft()
+        for (failed in listOf<Walk>(walk(null), { _, _ -> error("a fault of the walk's own") })) {
+            val good = Round()
+            val chat = roundLink(good) { storeFile.writeText("half made") }
+            signsIn(chat, failed)
+            assertEquals("Chat could not be opened. Tap Sign in to chat to try again.", chat.signInNote)
+            assertTrue("no attempt waits for a return", good.closed > 0)
+            assertTrue(good.finished.isEmpty())
+            assertEquals(ChatReturned.Refused(ChatSignInFailure.NOT_EXPECTED), ChatAttempt.returned(roundReturn, 2_000, config))
+            nothingLeft()
+            assertFalse("the button is there again", chat.signingIn)
+        }
     }
 
-    private val roundReturn get() = config.returnLink + "?code=code-1&state=state-1"
+    /** A return that is not this attempt's: the code never reaches the library, and the attempt is over. */
+    @Test
+    fun aWrongStateIsNotExchanged() {
+        for (link in listOf(config.returnLink + "?code=code-1&state=state-2#", "$roundReturn#x", "https://$signInHost/chat-signed-in?code=code-1&state=state-1")) {
+            val round = Round()
+            val chat = roundLink(round)
+            signsIn(chat, walk(link))
+            assertTrue(link, round.finished.isEmpty())
+            assertEquals(ChatSignInFailure.WRONG_LINK.sentence, chat.signInNote)
+            assertEquals(ChatReturned.Refused(ChatSignInFailure.NOT_EXPECTED), ChatAttempt.returned(roundReturn, 2_000, config))
+            nothingLeft()
+        }
+    }
 
     /** Review SF1: a return while locked is not used; the round is closed and nothing is kept. */
     @Test
     fun sf1AReturnWhileLockedIsNotUsed() {
-        val round = Round(roundAddress)
+        val round = Round()
         val chat = roundLink(round)
-        assertNotNull(chat.storeKey())
-        Session.lock()
-        assertEquals(roundAddress, ChatAttempt.begin(roundAddress, 1_000, config, round))
-        waited { done -> chat.returned(roundReturn, 2_000, done) }
-        assertEquals(ChatLink.NOT_KEPT, chat.signInNote)
+        signsIn(chat, walk { Session.lock() })
+        assertTrue(round.finished.isEmpty())
         assertTrue(round.closed > 0)
         unlock()
-        assertNull("no session kept", Safe(app).get(ChatStore.SESSION))
+        nothingLeft()
     }
 
-    /** Review SF1: a finish whose session was not kept wipes chat, so the next try starts on a clean store. */
+    /** P392: the lock ends a round whose walk never answers, so the button never waits for it. */
+    @Test
+    fun theLockEndsARoundWhoseWalkNeverAnswers() {
+        val chat = roundLink(Round())
+        signsIn(chat) { _, _ -> Session.lock() }
+        assertFalse(chat.signingIn)
+    }
+
+    /** P392: chat's server gives no answer at the start: the agreed sentence, and nobody is sent to a page. */
+    @Test
+    fun aSignInThatCannotStartSaysTheAgreedSentence() {
+        val chat = roundLink(Round(address = ""))
+        signsIn(chat, walk())
+        assertEquals(ChatSignInFailure.NOT_OPENED.sentence, chat.signInNote)
+        assertEquals("the library was asked", 1, begun.get())
+        assertTrue(walked.isEmpty())
+        nothingLeft()
+    }
+
+    /** Review SF1: a finish that failed wipes what it made, so the next try starts on a clean store. */
     @Test
     fun sf1ASignInNotKeptLeavesACleanStore() {
-        val round = Round(roundAddress, fails = true)
-        val chat = roundLink(round)
-        waited { done -> chat.signIn({ 1_000L }, { true }, done) }
-        File(folder.apply { mkdirs() }, "store.sqlite3").writeText("half made")
-        waited { done -> chat.returned(roundReturn, 2_000, done) }
-        assertEquals(ChatSignInFailure.PAGE_PROBLEM.sentence, chat.signInNote)
-        assertNull("the store's key gone", Safe(app).get(ChatStore.STORE_KEY))
-        assertFalse("the folder gone", folder.exists())
+        val chat = roundLink(Round(fails = true)) { storeFile.writeText("half made") }
+        signsIn(chat, walk())
+        assertEquals(ChatSignInFailure.NOT_OPENED.sentence, chat.signInNote)
+        nothingLeft()
+    }
+
+    /** SF1, B3: locked while the library finished: the session cannot be kept, so it is ended at the chat server. */
+    @Test
+    fun aSessionThePhoneCannotKeepIsEndedAtTheServer() {
+        val chat = roundLink(Round(hold = { Session.lock() }))
+        signsIn(chat, walk())
+        assertEquals(ChatLink.NOT_KEPT, chat.signInNote)
+        until("ended at the server") { told.isNotEmpty() }
+        assertEquals(listOf<Pair<ChatSession, String?>>(session to null), told.toList())
+        unlock()
+        nothingLeft()
+    }
+
+    /**
+     * B3 (P392): the first person's answer comes after a wipe, when the next person has begun: their store, its key, what
+     * waits in it and their session stay as they are; the late session is ended at the chat server and nothing is said.
+     */
+    @Test
+    fun aLateChatAnswerAfterAWipeIsNotStoredForTheNextPerson() {
+        for (signedInAlready in listOf(false, true)) for (fails in listOf(false, true)) {
+            val what = "signed in already: $signedInAlready, the late answer fails: $fails"
+            told.clear()
+            me = ChatWho(1, "a")
+            val inFinish = java.util.concurrent.CountDownLatch(1)
+            val release = java.util.concurrent.CountDownLatch(1)
+            val chat = roundLink(Round(fails = fails, hold = { inFinish.countDown(); release.await(5, java.util.concurrent.TimeUnit.SECONDS) }))
+            val done = java.util.concurrent.CountDownLatch(1)
+            chat.signIn({ 1_000L }, walk()) { done.countDown() }
+            assertTrue(what, inFinish.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            ChatStore.forget(app) // signed out, or another person
+            me = ChatWho(2, "b")
+            val next = link()
+            val key = next.storeKey()
+            assertNotNull(what, key)
+            storeFile.writeText("a message waiting to be sent")
+            val theirs = session.copy(user = "@b:chat.example.com", access = "access-b")
+            if (signedInAlready) assertTrue(next.signedIn(theirs))
+            release.countDown()
+            assertTrue(what, done.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            assertEquals(what, if (signedInAlready) theirs else null, kept())
+            assertEquals(what, key, Safe(app).get(ChatStore.STORE_KEY))
+            assertEquals(what, "a message waiting to be sent", storeFile.readText())
+            assertNull("$what: another person's sentence", chat.signInNote)
+            if (!fails) {
+                until("$what: ended at the server") { told.isNotEmpty() }
+                assertEquals(what, listOf<Pair<ChatSession, String?>>(session to null), told.toList())
+            }
+            ChatStore.forget(app)
+        }
+    }
+
+    /** B3: the store's own check, without the round's: a wipe since the sign-in began keeps the late session out. */
+    @Test
+    fun aSessionFromBeforeAWipeIsNeverWritten() {
+        val chat = link()
+        val seen = ChatStore.wipes
+        ChatStore.forget(app)
+        assertNotNull(chat.storeKey())
+        assertFalse(chat.signedIn(session, seen))
+        assertNull(kept())
+        assertTrue(chat.signedIn(session, ChatStore.wipes))
+    }
+
+    /** B3: a session of another chat name is not the person's: nothing kept, ended at the server. */
+    @Test
+    fun aSessionOfAnotherChatNameIsNotKept() {
+        val other = session.copy(user = "@boss:chat.example.com")
+        val chat = roundLink(Round(gives = other))
+        signsIn(chat, walk())
+        assertEquals(ChatSignInFailure.NOT_OPENED.sentence, chat.signInNote)
+        until("ended at the server") { told.isNotEmpty() }
+        assertEquals(listOf<Pair<ChatSession, String?>>(other to null), told.toList())
+        nothingLeft()
+    }
+
+    /** B3: the ERP sign-in moved on while the walk ran (ended, another person, the chat name taken away): the code is not used. */
+    @Test
+    fun aSignInThatMovedOnMeanwhileExchangesNothing() {
+        for (now in listOf(null, ChatWho(2, "a"), ChatWho(1, "b"))) {
+            me = ChatWho(1, "a")
+            val round = Round()
+            signsIn(roundLink(round), walk { me = now })
+            assertTrue("$now", round.finished.isEmpty())
+            nothingLeft()
+        }
+        // And while the library finished: not kept.
+        me = ChatWho(1, "a")
+        signsIn(roundLink(Round(hold = { me = ChatWho(2, "a") })), walk())
+        nothingLeft()
+    }
+
+    /** A2 (P392): a chat that is signed in is never touched by a sign-in: no request, and the store is the same to the byte. */
+    @Test
+    fun aKeptChatIsNeverTouchedByASignIn() {
+        val chat = roundLink(Round(fails = true))
+        assertTrue(signIn(chat))
+        storeFile.writeText("a message waiting to be sent")
+        fun state() = listOf(Safe(app).sealed(ChatStore.SESSION), Safe(app).sealed(ChatStore.STORE_KEY), storeFile.readText(), storeFile.lastModified(), ChatStore.wipes)
+        val before = state()
+        signsIn(chat, walk(null))
+        assertEquals("closed", before, state())
+        assertEquals(ChatGate.RUN, start(chat))
+        signsIn(chat, walk(null))
+        assertEquals("running", before, state())
+        assertFalse(made.single().closed)
+        Session.lock()
+        signsIn(chat, walk(null))
+        unlock()
+        assertEquals("locked", before, state())
+        assertEquals("the library was never asked", 0, begun.get())
+        assertTrue(walked.isEmpty())
+        assertTrue(told.isEmpty())
+    }
+
+    @Test
+    fun nobodySignedInOrNoChatNameAsksNothing() {
+        me = null
+        val chat = roundLink(Round())
+        assertNotNull(chat.storeKey())
+        storeFile.writeText("x")
+        signsIn(chat, walk())
+        assertEquals(0, begun.get())
+        assertTrue(walked.isEmpty())
+        assertTrue("nothing deleted", storeFile.exists())
+        assertNull(chat.signInNote)
+    }
+
+    /** B3: what is taken after a failed round is only that round's own half-made store. */
+    @Test
+    fun onlyAFailedRoundsOwnStoreGoes() {
+        val chat = link()
+        // A session is kept: somebody's chat.
+        assertTrue(signIn(chat))
+        storeFile.writeText("a message waiting to be sent")
+        ChatStore.roundGone(app, ChatStore.wipes)
+        assertEquals(session, kept())
+        assertTrue(storeFile.exists())
+        // The same while locked, when the session cannot be read.
+        Session.lock()
+        ChatStore.roundGone(app, ChatStore.wipes)
+        unlock()
+        assertEquals(session, kept())
+        assertTrue(storeFile.exists())
+        // An open client's store.
+        assertEquals(ChatGate.RUN, start(chat))
+        Safe(app).remove(ChatStore.SESSION)
+        ChatStore.roundGone(app, ChatStore.wipes)
+        assertNotNull(Safe(app).get(ChatStore.STORE_KEY))
+        assertTrue(storeFile.exists())
+        // A store made after a wipe.
+        val seen = ChatStore.wipes
+        ChatStore.forget(app)
+        assertNotNull(chat.storeKey())
+        storeFile.writeText("the next round's")
+        ChatStore.roundGone(app, seen)
+        assertNotNull(Safe(app).get(ChatStore.STORE_KEY))
+        assertTrue(storeFile.exists())
+        // Its own.
+        ChatStore.roundGone(app, ChatStore.wipes)
+        nothingLeft()
+    }
+
+    /** C4 (P392): what a stopped sign-in left in the store (a key, no session) is gone before the library opens it; locked, nothing goes. */
+    @Test
+    fun aStoreKeyWithoutASessionIsEmptiedBeforeTheRound() {
+        val old = link().storeKey()
+        assertNotNull(old)
+        storeFile.writeText("another device's store")
+        Session.lock()
+        val locked = roundLink(Round())
+        signsIn(locked, walk())
+        assertEquals("locked: not begun", 0, begun.get())
+        assertEquals(ChatSignInFailure.NOT_OPENED.sentence, locked.signInNote)
+        assertTrue("locked: nothing deleted", storeFile.exists())
+        unlock()
+        var there = true
+        val chat = roundLink(Round()) { there = File(folder, "store.sqlite3").exists() }
+        signsIn(chat, walk())
+        assertFalse(there)
+        assertEquals(session, kept())
+    }
+
+    /** What a store left behind keeps when its folder cannot be emptied (Linux, not as root: the build machines); writable again once the library has it. */
+    private fun signsInOverAStoreThatStays(unsent: Int?) {
+        assertNotNull(link().storeKey())
+        storeFile.writeText("an earlier store")
+        if (unsent != null) assertTrue(ChatStore.note(folder, unsent))
+        folder.setWritable(false)
+        try {
+            signsIn(roundLink(Round()) { folder.setWritable(true) }, walk())
+        } finally {
+            folder.setWritable(true)
+        }
+        assertTrue("the earlier store is still there", File(folder, "store.sqlite3").exists())
+        assertEquals(session, kept())
+    }
+
+    /** P392 with P370: a sign-in that made a new, empty store: nothing waits, known before Chat is opened once. */
+    @Test
+    fun aSignInOnANewStoreSaysThatNothingWaits() {
+        // An earlier store without a session, and its number, go first (C4).
+        assertNotNull(link().storeKey())
+        storeFile.writeText("another device's store")
+        assertTrue(ChatStore.note(folder, 5))
+        signsIn(roundLink(Round()) { storeFile.writeText("made by the library") }, walk())
+        assertEquals(session, kept())
+        assertEquals(0, ChatStore.unsentCount(app))
+        assertTrue("Chat was never opened", made.isEmpty())
+    }
+
+    /** A store that was there already keeps its number: a sign-in never says 0 over messages that wait. */
+    @Test
+    fun aSignInOnAStoreThatWasThereKeepsItsNumber() {
+        signsInOverAStoreThatStays(2)
+        assertEquals("signed in over it", 2, ChatStore.unsentCount(app))
+        val chat = roundLink(Round())
+        signsIn(chat, walk())
+        assertEquals("signed in already: a tap changes nothing", 2, ChatStore.unsentCount(app))
+        assertTrue(chat.signedIn(session.copy(access = "access-2")))
+        assertEquals("the session kept again", 2, ChatStore.unsentCount(app))
+    }
+
+    /** A store that was there already without a number: still not known, never 0. */
+    @Test
+    fun aSignInOnAStoreWithoutANumberLeavesItNotKnown() {
+        signsInOverAStoreThatStays(null)
+        assertNull("signed in over it", ChatStore.unsentCount(app))
+        val chat = roundLink(Round())
+        signsIn(chat, walk())
+        assertNull("signed in already: a tap changes nothing", ChatStore.unsentCount(app))
+        assertTrue(chat.signedIn(session.copy(access = "access-2")))
+        assertNull("the session kept again", ChatStore.unsentCount(app))
+    }
+
+    /** P392: one round at a time in the whole app: a tap while the round by itself runs, also from another screen's link. */
+    @Test
+    fun aTapDuringTheAutomaticRoundStartsNoSecond() {
+        val chat = roundLink(Round())
+        val other = roundLink(Round())
+        val inWalk = java.util.concurrent.CountDownLatch(1)
+        var answer: ((String?) -> Unit)? = null
+        val done = java.util.concurrent.CountDownLatch(1)
+        chat.signIn({ 1_000L }, { _, back -> answer = back; inWalk.countDown() }) { done.countDown() }
+        assertTrue(inWalk.await(5, java.util.concurrent.TimeUnit.SECONDS))
+        assertTrue(chat.signingIn && other.signingIn)
+        for (tapped in listOf(chat, other)) signsIn(tapped, walk())
+        assertEquals("only the first asked the library", 1, begun.get())
+        assertTrue(walked.isEmpty())
+        answer!!("$roundReturn#")
+        answer!!(null) // only the first answer counts
+        assertTrue(done.await(5, java.util.concurrent.TimeUnit.SECONDS))
+        assertEquals(session, kept())
+        assertFalse(chat.signingIn || other.signingIn)
+    }
+
+    /** P392: the button signs in inside the app; Chat then opens by itself. */
+    @Test
+    fun theButtonSignsInInsideTheAppWithOneFingerprint() {
+        val chat = roundLink(Round())
+        showChat(chat, walk = walk())
+        compose.waitUntil(5_000) { shows(SIGN_IN_TO_CHAT) }
+        assertTrue("nothing by itself", walked.isEmpty())
+        compose.onNodeWithText(SIGN_IN_TO_CHAT).performClick()
+        compose.waitUntil(5_000) { shows("Site A") }
+        assertEquals("one walk, one fingerprint", 1, walked.size)
+        assertFalse(shows(SIGN_IN_TO_CHAT))
+    }
+
+    @Test
+    fun aFailedRoundSaysSoAndTheButtonIsThereAgain() {
+        val chat = roundLink(Round())
+        showChat(chat, walk = walk(null))
+        compose.waitUntil(5_000) { shows(SIGN_IN_TO_CHAT) }
+        compose.onNodeWithText(SIGN_IN_TO_CHAT).performClick()
+        compose.waitUntil(5_000) { shows(ChatSignInFailure.NOT_OPENED.sentence) }
+        compose.waitUntil(5_000) { !chat.signingIn }
+        compose.onNodeWithText(SIGN_IN_TO_CHAT).performClick()
+        compose.waitUntil(5_000) { walked.size == 2 }
+        for (text in listOf(ChatSignInFailure.NOT_OPENED.sentence, ChatLink.NOT_KEPT)) assertFalse(text, text.contains("browser", ignoreCase = true))
     }
 
     /** Review SF1: the lock closes chat's client and a chat sign-in under way; its return is then not expected. */
@@ -798,23 +1151,9 @@ class ChatLinkTest {
         assertFalse("deleted once it closed", folder.exists())
     }
 
-    /** Review SF3: a second tap closes the first attempt's client before a second one opens the store. */
-    @Test
-    fun sf3ASecondTapClosesTheFirstRound() {
-        val first = Round(roundAddress)
-        val second = Round(roundAddress)
-        val rounds = mutableListOf(first, second)
-        val chat = ChatLink(app, config, connect = { Stand(it).also(made::add) }, round = { _, _, _ -> rounds.removeAt(0) }, abis = listOf("arm64-v8a"), random = { ByteArray(32) { 3 } })
-        waited { done -> chat.signIn({ 1_000L }, { true }, done) }
-        assertEquals(0, first.closed)
-        waited { done -> chat.signIn({ 1_100L }, { true }, done) }
-        assertTrue("the first round closed", first.closed > 0)
-        assertEquals(0, second.closed)
-    }
-
-    private fun showChat(chat: ChatLink, open: () -> Boolean = { Session.isOpen }, offline: () -> Boolean = { false }, hiddenIn: () -> Long = { Long.MAX_VALUE }) = compose.setContent {
+    private fun showChat(chat: ChatLink, open: () -> Boolean = { Session.isOpen }, offline: () -> Boolean = { false }, hiddenIn: () -> Long = { Long.MAX_VALUE }, walk: Walk = noWalk) = compose.setContent {
         ServerChatScreen(
-            ChatHere(chat, 0, start = { chat.start(modules, name, open(), offline()) }, open = { true }, hiddenIn = hiddenIn),
+            ChatHere(chat, 0, start = { chat.start(modules, name, open(), offline()) }, walk = walk, hiddenIn = hiddenIn),
             sign = { _, done -> done(true, null) }, settings = com.example.erp.core.AppSettings.DEFAULTS, asked = null, onOpened = {},
         )
     }
@@ -1005,12 +1344,8 @@ class ChatLinkTest {
     @Test
     fun c13TheChatReturnIsBelievedOnlyForThisPhonesOwnAttempt() {
         val good = config.returnLink + "?code=code-1&state=state-1"
-        assertTrue(ChatAttempt.isChatReturn(good, config))
-        assertFalse("the ERP's return is not chat's", ChatAttempt.isChatReturn("https://$appHost/signed-in?code=c&state=s", config))
-        assertFalse(ChatAttempt.isChatReturn("com.example.erp:/chat-signed-in?code=c&state=s", config))
         assertEquals(ChatReturned.Refused(ChatSignInFailure.NOT_EXPECTED), ChatAttempt.returned(good, 2_000, config))
-        val address = "https://$signInHost/authorize?response_type=code&client_id=chat-app-client&redirect_uri=" +
-            java.net.URLEncoder.encode(config.returnLink, "UTF-8") + "&state=state-1&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256"
+        val address = roundAddress
         assertEquals(address, ChatAttempt.begin(address, 1_000, config))
         assertEquals("a wrong link leaves the attempt", ChatReturned.Refused(ChatSignInFailure.WRONG_LINK), ChatAttempt.returned(config.returnLink + "?code=c&state=state-2", 1_500, config))
         assertEquals(ChatReturned.Use(good), ChatAttempt.returned(good, 2_000, config))

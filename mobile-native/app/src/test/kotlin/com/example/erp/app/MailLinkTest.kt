@@ -138,8 +138,6 @@ class MailLinkTest {
         assertEquals(MailGate.SIGN_IN, mail.gate(listOf("mail"), hasMailbox = true, open = true, offlineDue = false))
         val address = mail.begin()!!
         assertTrue(address.startsWith("https://$ssoHost${MailSignIn.AUTHORISE}?"))
-        assertTrue(mail.isReturn(back()))
-        assertFalse(mail.isReturn("https://$appHost/chat-signed-in?code=x"))
         assertNull(mail.returned(back()))
         assertEquals(MailSignIn.TOKEN, net.forms.single().first)
         assertTrue("the verifier went with the code", "code_verifier=" in net.forms.single().second)
@@ -152,6 +150,244 @@ class MailLinkTest {
         // The same return a second time finds nothing in progress.
         assertEquals(MailSignInFailure.NOT_EXPECTED, mail.returned(back()))
         assertEquals(1, net.forms.size)
+    }
+
+    private fun signsIn(mail: MailLink, walk: Walk) {
+        val done = CountDownLatch(1)
+        mail.signIn(walk) { done.countDown() }
+        assertTrue(done.await(5, TimeUnit.SECONDS))
+        assertFalse(mail.signingIn)
+    }
+
+    /** P392: the round inside the app: the address walked to, the code exchanged before [MailLink.signIn] says it is done. */
+    @Test
+    fun theMailRoundSignsInInsideTheApp() {
+        val mail = link()
+        val walked = mutableListOf<String>()
+        signsIn(mail) { address, back -> walked += address; back(back()) }
+        assertTrue(walked.single().startsWith("https://$ssoHost${MailSignIn.AUTHORISE}?"))
+        assertEquals(listOf(MailSignIn.TOKEN), net.forms.map { it.first })
+        assertNull(mail.note)
+        assertTrue(mail.signedIn)
+        assertEquals(MailGate.RUN, mail.gate(listOf("mail"), hasMailbox = true, open = true, offlineDue = false))
+        // A pair is kept: a second sign-in asks nothing and leaves it.
+        val before = Safe(app, Safe.MAIL).sealed(MailLink.TOKENS)
+        signsIn(mail) { address, back -> walked += address; back(null) }
+        assertEquals(1, walked.size)
+        assertEquals(before, Safe(app, Safe.MAIL).sealed(MailLink.TOKENS))
+    }
+
+    @Test
+    fun aFailedMailRoundSaysSoAndExchangesNothing() {
+        val mail = link()
+        for (walk in listOf<Walk>({ _, back -> back(null); back(back()) }, { _, _ -> error("a fault of the walk's own") })) {
+            signsIn(mail, walk)
+            assertEquals("Mail could not be opened. Tap Sign in to mail to try again.", mail.note?.sentence)
+            assertEquals("the attempt is over", MailSignInFailure.NOT_EXPECTED, mail.returned(back()))
+        }
+        // A return with another state: not exchanged, and over as well (no other app can send one here any more).
+        signsIn(mail) { _, answer -> answer(back("code=code-1&state=other")) }
+        assertEquals(MailSignInFailure.WRONG_LINK, mail.note)
+        assertEquals(MailSignInFailure.NOT_EXPECTED, mail.returned(back()))
+        // Locked, or nobody signed in: no walk at all.
+        Session.lock()
+        signsIn(mail) { _, _ -> error("walked while locked") }
+        Session.open(ByteArray(32) { 7 })
+        who = null
+        signsIn(mail) { _, _ -> error("walked for nobody") }
+        assertTrue(net.forms.isEmpty())
+        assertFalse(mail.signedIn)
+    }
+
+    @Test
+    fun aTapDuringTheAutomaticRoundStartsNoSecond() {
+        val mail = link()
+        val inWalk = CountDownLatch(1)
+        val done = CountDownLatch(1)
+        var answer: ((String?) -> Unit)? = null
+        mail.signIn({ _, back -> answer = back; inWalk.countDown() }) { done.countDown() }
+        assertTrue(inWalk.await(5, TimeUnit.SECONDS))
+        assertTrue(mail.signingIn)
+        val tapped = CountDownLatch(1)
+        mail.signIn({ _, _ -> error("a second walk") }) { tapped.countDown() }
+        assertEquals("answered at once", 0, tapped.count)
+        answer!!(back())
+        assertTrue(done.await(5, TimeUnit.SECONDS))
+        assertTrue(mail.signedIn)
+        assertEquals(1, net.forms.size)
+    }
+
+    /** B2, B3: a wipe or another person while the walk runs: nothing kept, a pair already given is revoked, nothing said. */
+    @Test
+    fun aWipeDuringTheMailRoundKeepsNothing() {
+        val mail = link()
+        signsIn(mail) { _, back -> Safe.wipe(app); back(back()) }
+        assertFalse(mail.signedIn)
+        assertEquals(listOf(MailSignIn.TOKEN, MailSignIn.REVOKE), net.forms.map { it.first })
+        assertNull(mail.note)
+        net.forms.clear()
+        signsIn(mail) { _, back -> who = "someone@example.com"; back(back()) }
+        assertTrue(net.forms.isEmpty())
+        assertFalse(mail.signedIn)
+    }
+
+    /** A sign-out may first send what waits, for seconds: an answer that comes in that time is revoked, not kept. */
+    @Test
+    fun anAnswerThatComesWhileASignOutRunsIsRevoked() {
+        val mail = link()
+        var tell = {}
+        signsIn(mail) { _, back -> tell = mail.beforeSignOut(); back(back()) }
+        assertFalse(mail.signedIn)
+        assertEquals(listOf(MailSignIn.TOKEN, MailSignIn.REVOKE), net.forms.map { it.first })
+        tell() // nothing was kept when it was asked
+        assertEquals(2, net.forms.size)
+    }
+
+    /** Everything of mail that is kept, sealed, as it lies on the phone. */
+    private fun mailKept() = Safe(app, Safe.MAIL).let { safe -> safe.names().associateWith { safe.sealed(it) } }
+
+    /** A person with mail read once, chat and the ERP signed in. */
+    private fun full(mail: MailLink) {
+        signedIn(mail)
+        mail.refresh((mail.session(listOf(me)) as MailResult.Got).value, "a")
+        assertTrue(Safe(app).put("erp-thing", "kept"))
+        assertTrue(Safe(app).put(ChatStore.SESSION, "a chat session"))
+        net.mails.clear()
+        net.forms.clear()
+    }
+
+    private fun noAccounts() = MailReply.Answer(200, sessionBody() + ("accounts" to emptyMap<String, Any>()))
+
+    private val refusedRenewal = Reply.Answer(400, fields = mapOf("error" to "invalid_grant"))
+
+    /** A3, A4: the three clear answers; each takes mail, and only mail. */
+    @Test
+    fun theMailServerSayingNoMailboxWipesMailOnly() {
+        for ((what, play) in listOf<Pair<String, () -> Unit>>(
+            "a session without any mail account" to { net.answer = { _, _, _ -> noAccounts() } },
+            "an account, but not one with mail" to {
+                net.answer = { _, _, _ -> MailReply.Answer(200, sessionBody() + ("accounts" to mapOf("a" to mapOf("name" to me, "isReadOnly" to false, "accountCapabilities" to emptyMap<String, Any>())))) }
+            },
+            "the renewal refused" to { net.answer = { _, _, _ -> MailReply.Answer(401, null) }; net.token = { refusedRenewal } },
+            "a 401 after a fresh renewal" to { net.answer = { _, _, _ -> MailReply.Answer(401, null) }; net.token = { good("a2", "r2") } },
+        )) {
+            val mail = link()
+            net.token = { good("a1", "r1") }
+            net.answer = { address, json, _ -> serve(address, json) }
+            full(mail)
+            play()
+            mail.check()
+            assertTrue("$what: mail is gone", mailKept().isEmpty())
+            assertFalse(what, mail.signedIn)
+            assertEquals("$what: the ERP goes on", "kept", Safe(app).get("erp-thing"))
+            assertEquals("$what: chat goes on", "a chat session", Safe(app).get(ChatStore.SESSION))
+        }
+        // The pair of a session without a mailbox is revoked too.
+        net.token = { good("a1", "r1") }
+        net.answer = { address, json, _ -> serve(address, json) }
+        val mail = link()
+        full(mail)
+        net.answer = { _, _, _ -> noAccounts() }
+        mail.check()
+        assertEquals(MailSignIn.REVOKE, net.forms.single().first)
+    }
+
+    /** A4: everything that is not clear keeps mail to the byte, and the next start answer asks again. */
+    @Test
+    fun anUnclearMailAnswerWipesNothing() {
+        val mail = link()
+        full(mail)
+        val before = mailKept()
+        val page = MailReply.Answer(200, null)
+        for (reply in listOf(
+            MailReply.Answer(403, null), MailReply.Answer(404, null), MailReply.Answer(429, null), MailReply.Answer(500, null), MailReply.Answer(503, null), MailReply.Answer(302, null), page,
+            MailReply.Answer(200, emptyMap()), MailReply.Answer(200, mapOf("accounts" to emptyMap<String, Any>(), "username" to me)), MailReply.Answer(403, noAccounts().body),
+            MailReply.Answer(200, noAccounts().body!! - "username"), MailReply.NoConnection, MailReply.Late, MailReply.TooBig, MailReply.Unsafe(clock = false), MailReply.Unsafe(clock = true),
+            MailReply.Answer(200, sessionBody()), MailReply.Answer(200, sessionBody(user = "shared@example.com")),
+        )) {
+            net.mails.clear()
+            net.answer = { _, _, _ -> reply }
+            mail.check()
+            assertEquals("$reply", before, mailKept())
+            assertEquals("$reply: asked once", 1, net.mails.size)
+        }
+        // A 401, but no clear word from the renewal: a page, a gateway's refusal, a limit, a failure, no answer.
+        net.answer = { _, _, _ -> MailReply.Answer(401, null) }
+        for (renewal in listOf(
+            Reply.Answer(200), Reply.Answer(400), Reply.Answer(401), Reply.Answer(403), Reply.Answer(429), Reply.Answer(500), Reply.Answer(400, fields = mapOf("error" to "invalid_client")),
+            Reply.NoConnection("x"), Reply.NoConnection("x", sent = true), Reply.Unsafe("x", clock = false),
+        )) {
+            net.token = { renewal }
+            mail.check()
+            assertEquals("the renewal: $renewal", before, mailKept())
+            assertFalse(mail.ended)
+        }
+        assertTrue(mail.signedIn)
+    }
+
+    /** A3, A4: the start answer's empty list also means "not known": nothing is asked with it, nothing goes. */
+    @Test
+    fun anEmptyListFromTheStartAnswerAloneWipesNothing() {
+        val mail = link()
+        full(mail)
+        val before = mailKept()
+        for (fresh in listOf(false, true)) assertEquals(MailTrouble.NO_MAILBOX, (mail.session(emptyList(), fresh) as MailResult.Failed).why)
+        assertTrue("nothing asked", net.mails.isEmpty())
+        assertEquals(before, mailKept())
+        // The question asks the server; it still has the mailbox: everything stays.
+        mail.check()
+        assertEquals(1, net.mails.size)
+        assertEquals(before, mailKept())
+        // Without a pair, or locked: no question.
+        net.mails.clear()
+        Session.lock()
+        mail.check()
+        Session.open(ByteArray(32) { 7 })
+        assertEquals(before, mailKept())
+        mail.forget()
+        mail.check()
+        assertTrue(net.mails.isEmpty())
+    }
+
+    /** B3: a clear "no" to an earlier person's sign-in comes after the wipe: the mail of the next person stays. */
+    @Test
+    fun aLateClearAnswerNeverTakesTheNextPersonsMail() {
+        for ((what, answer) in listOf("no mailbox" to noAccounts(), "a 401" to MailReply.Answer(401, null))) {
+            val mail = link()
+            net.answer = { address, json, _ -> serve(address, json) }
+            full(mail)
+            val inCall = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            net.answer = { _, _, _ -> inCall.countDown(); release.await(5, TimeUnit.SECONDS); answer }
+            net.token = { refusedRenewal }
+            val asking = thread { mail.check() }
+            assertTrue(inCall.await(5, TimeUnit.SECONDS))
+            Safe.wipe(app)
+            signedIn(mail, access = "b1", refresh = "s1")
+            val before = mailKept()
+            release.countDown()
+            asking.join(5_000)
+            assertEquals(what, before, mailKept())
+            assertFalse(what, mail.ended)
+            assertEquals("$what: never asked with the next person's sign-in", listOf("a1"), net.mails.map { it.third })
+            assertTrue("$what: nothing of theirs is revoked", net.forms.none { "s1" in it.second })
+            Safe.wipe(app)
+        }
+    }
+
+    /** P392: with Mail open, the mail server's own "no mailbox" ends mail; one account gone or a 403 does not. */
+    @Test
+    fun theSessionWithoutAMailboxEndsMailAndA403DoesNot() {
+        val mail = link()
+        full(mail)
+        val before = mailKept()
+        net.answer = { _, _, _ -> MailReply.Answer(403, null) }
+        assertEquals(MailTrouble.BOX_GONE, (mail.session(listOf(me), fresh = true) as MailResult.Failed).why)
+        assertEquals(before, mailKept())
+        net.answer = { _, _, _ -> noAccounts() }
+        assertEquals(MailTrouble.NO_MAILBOX, (mail.session(listOf(me), fresh = true) as MailResult.Failed).why)
+        assertTrue(mailKept().isEmpty())
+        assertEquals("kept", Safe(app).get("erp-thing"))
     }
 
     @Test

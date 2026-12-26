@@ -360,7 +360,7 @@ class JmapTest {
         assertEquals(wrong, back("code=code-1&state=$state", base = "https://$ssoHost/mail-signed-in"))
         assertEquals(null to MailSignInFailure.NOT_EXPECTED, back("code=code-1&state=$state", expected = null))
         assertEquals(null to MailSignInFailure.TOO_LATE, back("code=code-1&state=$state", now = 1_000 + 10 * 60_000L + 1))
-        assertEquals(null to MailSignInFailure.NOT_FINISHED, back("error=access_denied&state=$state"))
+        assertEquals(null to MailSignInFailure.NOT_OPENED, back("error=access_denied&state=$state"))
         assertEquals(null to MailSignInFailure.PAGE_PROBLEM, back("error=server_error&state=$state"))
     }
 
@@ -388,6 +388,22 @@ class JmapTest {
         assertEquals(MailSignInFailure.NO_CONNECTION, MailSignIn.failure(SignIn.tokens(Reply.NoConnection("x"), 0)))
         assertEquals(MailSignInFailure.FAILED, MailSignIn.failure(SignIn.tokens(Reply.Answer(502), 0)))
         assertEquals(MailSignInFailure.CLOCK, MailSignIn.failure(SignIn.tokens(Reply.Unsafe("x", clock = true), 0)))
+    }
+
+    /** P392: what a renewal's answer means for the mail kept: one clear "no", everything else keeps it. */
+    @Test
+    fun j24OnlyInvalidGrantIsAClearNoToARenewal() {
+        for (status in listOf(400, 401)) assertTrue(MailSignIn.renewalRefused(Reply.Answer(status, fields = mapOf("error" to "invalid_grant"))))
+        for (reply in listOf(
+            Reply.Answer(200), Reply.Answer(200, fields = mapOf("error" to "invalid_grant")), Reply.Answer(400), Reply.Answer(401), Reply.Answer(400, fields = mapOf("error" to "invalid_client")),
+            Reply.Answer(403, fields = mapOf("error" to "invalid_grant")), Reply.Answer(429), Reply.Answer(500), Reply.Answer(502), Reply.NoConnection("x"), Reply.Unsafe("x", clock = false),
+        )) assertFalse("$reply", MailSignIn.renewalRefused(reply))
+    }
+
+    @Test
+    fun noMailTextNamesABrowser() {
+        assertEquals("Mail could not be opened. Tap Sign in to mail to try again.", MailSignInFailure.NOT_OPENED.sentence)
+        for (s in MailSignInFailure.entries.map { it.sentence } + MailTrouble.entries.map { it.sentence } + MailGate.entries.mapNotNull { it.sentence }) assertFalse(s, s.contains("browser", ignoreCase = true))
     }
 
     @Test

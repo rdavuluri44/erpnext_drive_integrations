@@ -668,8 +668,8 @@ object Jmap {
 
 /*
  * The mail sign-in (plan, #226 77004937 and 12.ad; the owner's ML-2): a second sign-in, through the webmail's own public
- * client at the sign-in service, in the phone's browser, PKCE S256, back through the https App Link `/mail-signed-in`
- * on the ERP's host; scopes `openid email profile offline_access office_mail`. Its pair is kept sealed, renewed one at a
+ * client at the sign-in service, walked inside the app (P392), PKCE S256, back on the https return `/mail-signed-in`
+ * of the ERP's host, which is read and never opened; scopes `openid email profile offline_access office_mail`. Its pair is kept sealed, renewed one at a
  * time (access 5 minutes, renewal 30 days and replaced in its last 7: the new renewal is stored before the new access is
  * used). The sign-in host, the client and the JMAP address are private build values.
  *
@@ -685,8 +685,9 @@ object Jmap {
  * |     | name twice, no code, too late, the page's own problem          |                                                            |      |
  * | J23 | the code exchanged, the pair renewed, revoked                  | forms with the client only, never a secret; the exchange   | j23  |
  * |     |                                                                | sends the verifier and the same return                     |      |
- * | J24 | the token answer                                               | a pair; a 4xx or not a bearer pair: refused (mail ends);   | j24  |
- * |     |                                                                | no answer: the pair kept; no new renewal sent: the old one |      |
+ * | J24 | the token answer                                               | a pair; a sign-in's 4xx or no bearer pair: refused; no new | j24  |
+ * |     |                                                                | renewal sent: the old one. A renewal ends mail only on     |      |
+ * |     |                                                                | `invalid_grant`; anything else keeps the pair (P392)       |      |
  * | J25 | the access about to run out (by the clock), or a 401           | renewed first, once                                        | j25  |
  */
 
@@ -723,7 +724,7 @@ enum class MailSignInFailure(val sentence: String) {
     LOCKED("Unlock the app, then sign in to mail again."),
     WRONG_LINK("That link did not belong to the mail sign-in this phone started, so it was not used. Sign in to mail again."),
     TOO_LATE("Signing in to mail took longer than 10 minutes, so it was stopped. Sign in to mail again."),
-    NOT_FINISHED("The mail sign-in was not finished in the browser. Sign in to mail again."),
+    NOT_OPENED("Mail could not be opened. Tap Sign in to mail to try again."),
     PAGE_PROBLEM("The mail sign-in page reported a problem. Sign in to mail again."),
     REFUSED("The mail sign-in was not accepted. Sign in to mail again."),
     NO_CONNECTION("No connection, so the mail sign-in could not be finished. Sign in to mail again when you have signal."),
@@ -750,7 +751,7 @@ object MailSignIn {
         else -> MailGate.SIGN_IN
     }
 
-    /** J21: the address the browser opens; null for a build without the mail values. */
+    /** J21: the address the app walks to; null for a build without the mail values. */
     fun authorise(config: MailSignInConfig, state: String, verifier: String): String? {
         if (!config.ready) return null
         return config.signIn + AUTHORISE + "?" + SignIn.form(
@@ -768,7 +769,7 @@ object MailSignIn {
             is Returned.Refused -> null to when (got.why) {
                 SignInFailure.NOT_EXPECTED -> MailSignInFailure.NOT_EXPECTED
                 SignInFailure.TOO_LATE -> MailSignInFailure.TOO_LATE
-                SignInFailure.NOT_FINISHED -> MailSignInFailure.NOT_FINISHED
+                SignInFailure.NOT_FINISHED -> MailSignInFailure.NOT_OPENED
                 SignInFailure.PAGE_PROBLEM -> MailSignInFailure.PAGE_PROBLEM
                 else -> MailSignInFailure.WRONG_LINK
             }
@@ -780,6 +781,12 @@ object MailSignIn {
     fun renewForm(config: MailSignInConfig, refresh: String) = SignIn.renewForm(config.asSignIn, refresh)
 
     fun revokeForm(config: MailSignInConfig, token: String) = linkedMapOf("token" to token, "client_id" to config.clientId)
+
+    /**
+     * P392: the sign-in service's clear "no" to a renewal, the only answer to one that ends mail: `invalid_grant`. A page,
+     * a 403, a 429, a failure or any other refusal keeps the pair.
+     */
+    fun renewalRefused(reply: Reply): Boolean = reply is Reply.Answer && (reply.status == 400 || reply.status == 401) && reply.fields["error"] == "invalid_grant"
 
     /** J24: the first sentence for a sign-in the token answer did not complete. */
     fun failure(answer: TokenAnswer): MailSignInFailure? = when (answer) {

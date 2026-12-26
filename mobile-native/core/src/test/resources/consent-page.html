@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Allow access to your account?</title>
+  </head>
+  <body>
+    <div class="layout-container consent">
+  <header class="page-heading">
+    <div class="header">
+      <h1 class="title">Continue to the app?</h1>
+    </div>
+  </header>
+
+  <section class="flex items-center p-4 gap-4 border border-[var(--cpd-color-gray-400)] rounded-xl">
+    <div class="avatar-placeholder" data-color="3">N</div>
+    <div class="flex flex-col">
+      <div class="text-primary cpd-text-body-lg-semibold">Name</div>
+      <div class="text-secondary cpd-text-body-md-regular">@name:chat.example.invalid</div>
+    </div>
+  </section>
+
+  <section class="flex flex-col gap-6">
+    <form method="POST" class="cpd-form-root" id="cloud-continue">
+      <input type="hidden" name="csrf" value="Zm9ybS12YWx1ZS1vZi10aGUtY29uc2VudC1wYWdlLTE" />
+      <button
+    name=""
+    value=""
+    type="submit"
+    class="cpd-button "
+    data-kind="primary"
+    data-size="lg"
+  >Continue</button>
+    </form>
+    <script>document.getElementById("cloud-continue").submit();</script>
+
+  <form method="POST" action="/logout" class="inline-flex [&>button]:flex-1">
+    <input type="hidden" name="csrf" value="Zm9ybS12YWx1ZS1vZi10aGUtY29uc2VudC1wYWdlLTE" />
+      <input type="hidden" name="kind" value="continue_authorization_grant" />
+      <input type="hidden" name="id" value="01KBCONSENT0000000000000AA" />
+      <button type="submit" class="cpd-button primary" data-kind="secondary" data-size="lg" type="submit">
+        Use another account
+      </button>
+  </form>
+
+    <a class="cpd-button" data-kind="tertiary" data-size="lg" href="https:&#x2f;&#x2f;erp.example.invalid&#x2f;chat-signed-in?error=access_denied&amp;state=c3RhdGUtb2YtdGhpcy1vbmU">Cancel</a>
+  </section>
+    </div>
+  </body>
+</html>

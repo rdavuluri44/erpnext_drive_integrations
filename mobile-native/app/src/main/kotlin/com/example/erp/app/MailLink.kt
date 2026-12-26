@@ -1,6 +1,9 @@
 package com.example.erp.app
 
 import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.example.erp.core.Jmap
 import com.example.erp.core.MailAttachment
 import com.example.erp.core.MailGate
@@ -18,6 +21,12 @@ import com.example.erp.core.SignIn
 import com.example.erp.core.TokenAnswer
 import com.example.erp.core.Tokens
 import java.security.SecureRandom
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONException
 import org.json.JSONObject
 
@@ -63,17 +72,53 @@ class MailLink(
     fun gate(modules: List<String>, hasMailbox: Boolean, open: Boolean, offlineDue: Boolean): MailGate =
         MailSignIn.gate(modules, hasMailbox, open, offlineDue, config.ready && http != null, open && signedIn, ended)
 
-    /** A link on the mail return's own host and path: mail's to judge, never the ERP sign-in's. */
-    fun isReturn(link: String): Boolean = try {
-        val uri = java.net.URI(link)
-        uri.scheme == "https" && uri.rawAuthority == config.linkHost && uri.rawPath == config.linkPath
-    } catch (e: java.net.URISyntaxException) {
-        false
+    /** A mail sign-in is under way (Compose state): the button waits, and a tap never crosses the round that runs by itself. */
+    var signingIn by mutableStateOf(false)
+        private set
+
+    private val work = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    @Synchronized
+    private fun begun(): Boolean = !signingIn.also { signingIn = true }
+
+    /**
+     * J21-J24 (P392): one mail sign-in inside the app: [walk] to the return, its code exchanged, the pair sealed. [done]
+     * once, on any thread, after that; at once, with nothing asked, while another mail sign-in runs. With a pair kept, or
+     * the app locked, nothing is asked either.
+     */
+    fun signIn(walk: Walk, done: () -> Unit) {
+        if (!begun()) return done()
+        val mine = generation
+        note = null
+        work.launch {
+            try {
+                if (Session.isOpen && !signedIn) {
+                    val why = signInRound(walk)
+                    write(mine) { note = why; true } // after a wipe it is another person's
+                }
+            } finally {
+                signingIn = false
+                done()
+            }
+        }
     }
 
-    /** J21: a new attempt; the address for the phone's browser, or null for a build without the mail values. */
+    private suspend fun signInRound(walk: Walk): MailSignInFailure? = try {
+        val back = CompletableDeferred<String?>()
+        val link = begin()?.let { address ->
+            walk(address) { back.complete(it) }
+            withTimeoutOrNull(SignIn.RETURN_WITHIN_MS) { back.await() }
+        }
+        if (link == null) MailSignInFailure.NOT_OPENED else finish(link)
+    } catch (e: Exception) {
+        MailSignInFailure.NOT_OPENED
+    } finally {
+        attempt = null // its return came, or none will
+    }
+
+    /** J21: a new attempt; the address the app walks to, or null for a build without the mail values. */
     @Synchronized
-    fun begin(): String? {
+    internal fun begin(): String? {
         val who = user() ?: return null
         val made = Attempt(SignIn.secret(random()), SignIn.secret(random()), running(), who, generation)
         val address = MailSignIn.authorise(config, made.state, made.verifier) ?: return null
@@ -85,9 +130,9 @@ class MailLink(
      * J22-J24: a return. Null when the mail sign-in is done (the pair sealed); else why not. A wrong link leaves the
      * attempt in progress (another app cannot cancel it); any other answer ends it.
      */
-    fun returned(link: String): MailSignInFailure? = finish(link).also { note = it }
+    internal fun returned(link: String): MailSignInFailure? = finish(link).also { note = it }
 
-    /** What the last mail sign-in return ended with, for the Mail place to say once; null: nothing to say. */
+    /** What the last mail sign-in ended with, for the Mail place to say once; null: nothing to say. */
     @Volatile
     var note: MailSignInFailure? = null
 
@@ -125,26 +170,60 @@ class MailLink(
      * J25: the pair to use, renewed first when the clock says it is about to run out, or when [refused] is the access
      * the mail host just refused. Null: none (locked, signed out, the renewal refused or not stored).
      */
-    private fun pair(refused: String? = null): Tokens? = synchronized(renewing) {
-        val mine = generation
+    private fun pair(mine: Int, refused: String? = null): Tokens? = synchronized(renewing) {
+        if (generation != mine) return null // a wipe came: the pair kept now is not this call's
         val now = Tokens.parse(safe.get(TOKENS)) ?: return null
         // Another caller renewed meanwhile: its pair is the one to use.
         if (refused != null && now.access != refused) return now
         if (refused == null && !SignIn.renewDue(now, wall())) return now
-        val refresh = now.refresh ?: return null.also { if (refused != null) end() }
+        val refresh = now.refresh ?: return null.also { if (refused != null) end(mine) }
         val http = http ?: return null
-        when (val answer = SignIn.tokens(http.signInForm(MailSignIn.TOKEN, SignIn.form(MailSignIn.renewForm(config, refresh))), wall(), before = now)) {
+        val reply = http.signInForm(MailSignIn.TOKEN, SignIn.form(MailSignIn.renewForm(config, refresh)))
+        val answer = SignIn.tokens(reply, wall(), before = now)
+        when {
             // The new renewal stored before use; one that cannot be kept (a wipe came meanwhile) is revoked.
-            is TokenAnswer.Got -> if (store(mine, answer.tokens)) answer.tokens else null.also { revoke(answer.tokens) }
-            TokenAnswer.Refused, is TokenAnswer.Ended -> null.also { end() }
-            is TokenAnswer.NoAnswer -> if (refused == null) now else null // kept; a refused access is not sent again
+            answer is TokenAnswer.Got -> if (store(mine, answer.tokens)) answer.tokens else null.also { revoke(answer.tokens) }
+            MailSignIn.renewalRefused(reply) -> null.also { end(mine) }
+            else -> if (refused == null) now else null // kept; a refused access is not sent again
         }
     }
 
-    /** The mail sign-in ended: mail only is wiped; the rest of the app is untouched. */
-    private fun end() {
-        forget()
+    /**
+     * The mail sign-in ended: mail only is wiped; the rest of the app is untouched. Never when a wipe came since [mine]:
+     * a late answer to an earlier sign-in says nothing about the mail kept now. True when it was wiped.
+     */
+    private fun end(mine: Int): Boolean = write(mine) {
+        emptied()
         ended = true
+        true
+    }
+
+    /** Under [MAIL_LOCK]: everything of mail goes; without this link's own lock ([forget] holds it while it waits for that one). */
+    private fun emptied() {
+        attempt = null
+        reset()
+        wipe(app)
+    }
+
+    /** The mail server's word that this mail sign-in is not to be kept: dropped first, then revoked, best effort. */
+    private fun dropped(mine: Int) {
+        val tell = revokedLater()
+        if (write(mine) { emptied(); true }) tell()
+    }
+
+    /**
+     * P392: the start answer lists no mailbox while a pair is kept. That list is empty also when the sign-in service could
+     * not be asked, so the mail server itself is asked, once. Mail is wiped only on a clear answer: a well-formed session
+     * without any mail account, a renewal refused with `invalid_grant`, or a 401 after a renewal. A 403, a 429, a failure, a
+     * page, no connection, an unsafe one: everything stays, and the next start answer asks again. Off the main thread.
+     */
+    fun check() {
+        if (!signedIn) return
+        val mine = generation
+        val body = (call(config.session, null) as? MailReply.Answer)?.takeIf { it.status in 200..299 }?.body ?: return
+        // Whose it is was asked at the sign-in: here only whether any mailbox is open to it.
+        val own = body["username"] as? String ?: return
+        if (Jmap.session(body, config.session, listOf(own)) == MailResult.Failed(MailTrouble.NO_MAILBOX)) dropped(mine)
     }
 
     /**
@@ -153,30 +232,32 @@ class MailLink(
      */
     private fun <T> withPair(none: T, lost: T, refused: (T) -> Boolean, send: (HttpTransport, String) -> T): T {
         val http = http ?: return lost
-        val first = pair() ?: return none
+        val mine = generation
+        val first = pair(mine) ?: return none
         val reply = send(http, first.access)
         if (!refused(reply)) return reply
-        val second = pair(refused = first.access) ?: return if (ended) reply else lost
-        return send(http, second.access).also { if (refused(it)) end() }
+        val second = pair(mine, refused = first.access) ?: return if (ended) reply else lost
+        return send(http, second.access).also { if (refused(it)) end(mine) }
     }
 
     private fun call(address: String, json: Map<String, Any?>?): MailReply =
         withPair(MailReply.Answer(401, null), MailReply.NoConnection, { it is MailReply.Answer && it.status == 401 }) { http, access -> http.mail(address, json, access) }
 
-    /** J1-J5: the session, read again when [fresh] or when none is kept. OTHER_PERSON: the mail sign-in is not kept. */
+    /**
+     * J1-J5: the session, read again when [fresh] or when none is kept. OTHER_PERSON, and the mail server's own NO_MAILBOX
+     * (P392): the mail sign-in is not kept. An empty [mailboxes] is no word about either ("not known" looks the same):
+     * nothing is asked, and nothing kept goes.
+     */
     fun session(mailboxes: List<String>, fresh: Boolean = false): MailResult<MailSession> {
+        if (mailboxes.isEmpty()) return MailResult.Failed(MailTrouble.NO_MAILBOX)
         if (!fresh) safe.get(SESSION)?.let(::plain)?.let { kept -> (Jmap.session(kept, config.session, mailboxes) as? MailResult.Got)?.let { return it } }
         val mine = generation
         val reply = call(config.session, null)
         val answer = (reply as? MailReply.Answer)?.takeIf { it.status in 200..299 }
         if (answer == null) return MailResult.Failed(Jmap.trouble(reply))
         val got = Jmap.session(answer.body, config.session, mailboxes)
-        if (got is MailResult.Failed && got.why == MailTrouble.OTHER_PERSON) {
-            // Another person's mail sign-in: its pair is dropped before anything of it is stored, then revoked.
-            val tell = beforeSignOut()
-            forget()
-            tell()
-        }
+        // Another person's mail sign-in, or one without any mailbox: its pair is dropped before anything of it is stored.
+        if (got is MailResult.Failed && (got.why == MailTrouble.OTHER_PERSON || got.why == MailTrouble.NO_MAILBOX)) dropped(mine)
         if (got is MailResult.Got) write(mine) {
             safe.put(SESSION, jsonOf(answer.body).toString())
             val open = got.value.accounts.map { WINDOW + it.id }.toSet()
@@ -269,8 +350,16 @@ class MailLink(
         return result
     }
 
-    /** Before the sign-out's wipe: what it returns runs after it, off the main thread (the renewal revoked, best effort). */
-    fun beforeSignOut(): () -> Unit {
+    /**
+     * Before the sign-out's wipe: what it returns runs after it, off the main thread (the renewal revoked, best effort).
+     * From here on an answer still on its way is not kept: the wipe can be seconds later, so the pair is revoked instead.
+     */
+    fun beforeSignOut(): () -> Unit = synchronized(MAIL_LOCK) {
+        generation++
+        revokedLater()
+    }
+
+    private fun revokedLater(): () -> Unit {
         val pair = Tokens.parse(safe.get(TOKENS))
         val http = http
         return { if (pair?.refresh != null && http != null) http.signInForm(MailSignIn.REVOKE, SignIn.form(MailSignIn.revokeForm(config, pair.refresh!!))) }
@@ -279,9 +368,7 @@ class MailLink(
     /** Everything of mail on this phone goes, also while locked. [Safe.wipe] empties the file too. */
     @Synchronized
     fun forget() {
-        attempt = null
-        reset()
-        wipe(app)
+        synchronized(MAIL_LOCK) { emptied() }
     }
 
     /** What this phone knew of the last mail sign-in goes with every wipe (cleanup 2.88 g). */

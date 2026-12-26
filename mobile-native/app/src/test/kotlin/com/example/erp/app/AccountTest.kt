@@ -319,7 +319,7 @@ class AccountTest {
     private val first = pool(2)
 
     /** [limitMs]: every call's total time limit (b59) instead of the real ones; [renewWaitMs]: a call's wait for a renewal on its way. */
-    private fun account(server: Pretend, version: String = "0.1.0", config: SignInConfig = server.config, tracer: Tracer = Tracer(), askAddress: (() -> String?)? = null, limitMs: Long? = null, renewWaitMs: Long = 25_000) =
+    private fun account(server: Pretend, version: String = "0.1.0", config: SignInConfig = server.config, tracer: Tracer = Tracer(), askAddress: (() -> String?)? = null, limitMs: Long? = null, renewWaitMs: Long = 25_000, mail: () -> MailLink = { MailLink.of(app) }) =
         Account(app, config, version, PhoneLock(app), tracer, wall = { wall }, running = { running }, askAddress = askAddress, boot = { boot }, autoTime = { autoTime }, renewWaitMs = renewWaitMs, busyPause = { busyPauses += it; onBusyPause(it) }, transport = { base, v ->
             object : HttpTransport(base, v, limit = { method, save -> com.example.erp.core.CallLimits.totalMs(method, save)?.let { limitMs ?: it } }, calls = calls, first = first) {
                 override fun form(method: String, fields: String, trackingId: String, bearer: String?, streamed: Boolean): Reply =
@@ -335,7 +335,7 @@ class AccountTest {
                 override fun picture(bearer: String?, method: String, args: Map<String, String?>, trackingId: String, go: () -> Boolean, refused: (com.example.erp.core.Reply.Answer) -> Unit): ByteArray? =
                     duringPicture().let { "JPEG".toByteArray() }
             }
-        })
+        }, mail = mail)
 
     private fun param(address: String, name: String) = address.substringAfter("?").split("&").first { it.startsWith("$name=") }.substringAfter("=")
 
@@ -2906,6 +2906,143 @@ class AccountTest {
         assertFalse("P298: the kept site maps go on `no_access` too", maps.exists())
     }
 
+    /** Mail as a mail sign-in leaves it, and what the sign-in service and the mail server are asked afterwards. */
+    private fun mailLink(asked: MutableList<String>) = MailLink(
+        app, com.example.erp.core.MailSignInConfig("https:" + "//sso.example.com", "office-mail", "erp.example.com", "/mail-signed-in", "https:" + "//mail.example.com/jmap"),
+        object : HttpTransport("https:" + "//mail.example.com", signIn = "https:" + "//sso.example.com") {
+            override fun signInForm(path: String, fields: String): Reply = Reply.Answer(200).also { asked += "$path $fields" }
+            override fun mail(address: String, json: Map<String, Any?>?, bearer: String): com.example.erp.core.MailReply = com.example.erp.core.MailReply.Answer(503, null).also { asked += "mail server" }
+        }, { running }, { "a@example.com" }, { wall },
+    )
+
+    private fun mailPair() = assertTrue(Safe(app, Safe.MAIL).put(MailLink.TOKENS, com.example.erp.core.Tokens("mail-access", "mail-refresh", wall + 86_400_000).sealed()))
+
+    /** P392 (C5): any ending by the server revokes mail's renewal at the sign-in service too, after mail left the phone. */
+    @Test
+    fun p392_theServersEndingRevokesTheMailSignIn() {
+        for ((status, code) in listOf(401 to "account_disabled", 403 to "no_access", 401 to null)) Pretend().use { server ->
+            OutboxStoreTest.newStore()
+            val asked = CopyOnWriteArrayList<String>()
+            val account = account(server, mail = { mailLink(asked) }).also { signIn(it, server); open(it) }
+            mailPair()
+            if (status == 403) {
+                server.bootstrapStatus = 403
+                server.bootstrapCode = code
+                account.start()
+            } else {
+                server.valid.clear()
+                server.tokenCode = code
+                server.renewStatus = 400
+                account.reader.call(ping, emptyMap(), callId)
+            }
+            mailGone()
+            // The start answer of the opening may have asked the mail server meanwhile (no mailbox): only the revoking counts here.
+            fun revoked() = asked.filter { it.startsWith(com.example.erp.core.MailSignIn.REVOKE + " ") }
+            until("$code: the renewal is revoked") { revoked().isNotEmpty() }
+            assertTrue("$code", revoked().single().let { "token=mail-refresh" in it && "office-mail" in it })
+        }
+    }
+
+    /** P392: a start answer without a mailbox has the mail server asked; its failure takes nothing, and with a mailbox or no pair nothing is asked. */
+    @Test
+    fun p392_aStartAnswerWithoutAMailboxAsksTheMailServerOnlyWhereMailIsKept(): Unit = Pretend().use { server ->
+        val asked = CopyOnWriteArrayList<String>()
+        val account = account(server, mail = { mailLink(asked) }).also { signIn(it, server); open(it) }
+        account.start()
+        Thread.sleep(200)
+        assertEquals("no pair: nothing to ask about", emptyList<String>(), asked.toList())
+        mailPair()
+        server.boot = serverBoot("a@example.com", hr = false, sites = "[]").dropLast(1) + ", \"has_mailbox\": true, \"mailboxes\": [\"a@example.com\"]}"
+        account.start()
+        Thread.sleep(200)
+        assertEquals("a mailbox: nothing to ask about", emptyList<String>(), asked.toList())
+        server.boot = null
+        account.start()
+        until("asked") { asked.isNotEmpty() }
+        assertEquals(listOf("mail server"), asked.toList())
+        assertNotNull("a failure is no answer: mail stays", Safe(app, Safe.MAIL).get(MailLink.TOKENS))
+        MailLink.wipe(app)
+    }
+
+    /** P392, the owner's rule on a block: ERP, Chat and Mail end together; the unsent work stays, sealed. */
+    @Test
+    fun aBlockEndsAllThreeAndKeepsTheUnsentWork() = Pretend().use { server ->
+        OutboxStoreTest.newStore()
+        val account = signedInAndOpen(server)
+        until("the start answer is used") { account.door is Door.In }
+        val chat = chatHeld()
+        mailKept()
+        assertTrue(OutboxStore.of(app).keep(waitingCheckIn()))
+        val round = SignInJar().held()
+        server.valid.clear()
+        server.renewStatus = 401
+        server.renewCode = "sign_in_ended"
+        account.reader.call(ping, emptyMap(), callId)
+        assertEquals(Door.Out(SignIn.ENDING_CODES.getValue("sign_in_ended").sentence), account.door)
+        assertNull(stored(Account.TOKENS))
+        chatGone(chat)
+        mailGone()
+        assertTrue("a chat or mail sign-in under way ends too", round.over)
+        assertNotNull("the unsent work stays", Safe(app).sealed(OutboxStore.NAME))
+    }
+
+    private fun bootWithChatName(name: String?) = serverBoot("a@example.com", hr = false, sites = "[]").dropLast(1) + ", \"chat_name\": ${name?.let { "\"$it\"" }}}"
+
+    /** P392: the server says the chat name is empty: chat goes from this phone, and nothing else does. */
+    @Test
+    fun aChatNameTakenAwayWipesChatOnly() {
+        for (empty in listOf(null, " ")) Pretend().use { server ->
+            OutboxStoreTest.newStore()
+            server.boot = bootWithChatName("name")
+            val account = signedInAndOpen(server)
+            account.start()
+            val chat = chatHeld()
+            mailKept()
+            assertTrue(OutboxStore.of(app).keep(waitingCheckIn()))
+            account.start()
+            assertTrue("the name is still there", chat.exists())
+            val before = stored(Account.TOKENS)
+            server.boot = bootWithChatName(empty)
+            account.start()
+            chatGone(chat)
+            assertTrue("signed in as before", account.door is Door.In)
+            assertEquals(before, stored(Account.TOKENS))
+            assertNotNull("mail stays", plain(Safe.MAIL)[MailLink.TOKENS])
+            assertNotNull("the unsent work stays", Safe(app).sealed(OutboxStore.NAME))
+            // The kept answer says it again at the next unlock: only the server's own word counts, so chat signed in since stays.
+            val again = chatHeld()
+            Session.lock()
+            open(account)
+            assertTrue(again.exists())
+            ChatStore.forget(app)
+            MailLink.wipe(app)
+        }
+    }
+
+    /** P392: "not known" is never "taken away": a server without the field, a failure, a page, no signal. */
+    @Test
+    fun aMissingChatNameFieldOrNoAnswerWipesNothing() = Pretend().use { server ->
+        server.boot = bootWithChatName("name")
+        val account = signedInAndOpen(server)
+        account.start()
+        val chat = chatHeld()
+        server.boot = null // the field is not sent at all
+        account.start()
+        assertTrue("no such field", chat.exists())
+        for (status in listOf(403, 429, 500, 502)) {
+            server.bootstrapStatus = status
+            account.start()
+            assertTrue("$status", chat.exists())
+        }
+        server.bootstrapStatus = 200
+        onTheWay = { method -> Reply.NoConnection("no signal").takeIf { method == SignIn.BOOTSTRAP } }
+        account.start()
+        assertTrue("no signal", chat.exists())
+        assertEquals("a chat session", stored(ChatStore.SESSION))
+        ChatStore.forget(app)
+        Unit
+    }
+
     @Test
     fun mailGoesWhenTheKeyIsErasedAfterMisses() = Pretend().use { server ->
         signedInAndOpen(server)
@@ -3788,6 +3925,50 @@ class AccountTest {
                     assertFalse(eraseDue())
                 }
             }
+        }
+    }
+
+    /** P392: chat signed in by itself and was never opened: its count is 0, not "not known", so the sentence names how many things went. */
+    @Test
+    fun p392_theErasedCountIsNamedWhenChatWasNeverOpened() {
+        val (signInHost, appHost, chatHost) = listOf("chat-signin.example.com", "app.example.com", "chat.example.com")
+        val config = com.example.erp.core.ChatSignInConfig("https://$signInHost", "chat-app-client", "https://$appHost/chat-signed-in")
+        val address = "https://$signInHost/authorize?response_type=code&client_id=chat-app-client&redirect_uri=" +
+            java.net.URLEncoder.encode(config.returnLink, "UTF-8") + "&state=state-1&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256" +
+            "&scope=urn%3Amatrix%3Aclient%3Aapi%3A*+urn%3Amatrix%3Aclient%3Adevice%3AAbCdEf1234"
+        for (code in listOf("account_disabled", "no_access")) Pretend().use { server ->
+            OutboxStoreTest.newStore()
+            val account = signedInAndOpen(server)
+            until("the start answer is used") { account.door is Door.In }
+            for (n in 1..3) assertTrue(OutboxStore.of(app).keep(waitingCheckIn().copy(id = "req-000000000000000$n", doc = "own|SITE-$n|2026-12-06", key = "in|SITE-$n|2026-12-06")))
+            val chat = ChatLink(
+                app, config, who = { ChatWho(1, "a") }, connect = { error("Chat is never opened") },
+                round = { dir, _, _ ->
+                    object : ChatSignInRound {
+                        override suspend fun address() = address.also { File(dir, "data").mkdirs() }
+                        override suspend fun finish(link: String) = com.example.erp.core.ChatSession("@a:chat.example.com", "DEVICE1", "access-1", "refresh-1", "https://$chatHost", null)
+                        override fun close() = Unit
+                    }
+                },
+            )
+            val signedIn = java.util.concurrent.CountDownLatch(1)
+            chat.signIn({ 1_000L }, { _, back -> back(config.returnLink + "?code=code-1&state=state-1#") }) { signedIn.countDown() }
+            assertTrue(signedIn.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            assertTrue("chat signed in by itself", ChatStore.SESSION in Safe(app).names())
+            val says = SignInFailure.NOT_ALLOWED.sentence + " 3 things saved on this phone and not sent were erased."
+            if (code == "no_access") {
+                server.bootstrapStatus = 403
+                server.bootstrapCode = code
+                account.start()
+                assertEquals(code, Door.Stuck(says, retry = false), account.door)
+            } else {
+                server.valid.clear()
+                server.tokenCode = code
+                account.reader.call(ping, emptyMap(), callId)
+                assertEquals(code, Door.Out(says), account.door)
+            }
+            assertFalse("chat goes as before", ChatStore.dir(app).exists())
+            assertFalse(ChatStore.SESSION in Safe(app).names())
         }
     }
 
@@ -7678,38 +7859,61 @@ class AccountTest {
         }
     }
 
+    /** The calls at the server that asked for the number, whoever made them. */
+    private fun OpenScreen.asks() = server.requests.count { "X-Unformat-Access: 1" in it.head }
+
     /** Point 3: the alert was lost: at the return to the front the next call asks for the number; no call is added for it. */
     @Test
-    fun p396_aLostAlertIsFoundByTheNumberAtTheFront() = onTheOpenScreenWithAccess { shown ->
+    fun p396_aLostAlertIsFoundByTheNumberAtTheFront() = aLostAlertIsFound(screenFirst = false)
+
+    /** The same when a reading of the open screen leaves before the test's own call: that one asks, and no other while its answer is late. */
+    @Test
+    fun p396_aLostAlertIsFoundAlsoWhenAReadingOfTheScreenLeavesFirst() = aLostAlertIsFound(screenFirst = true)
+
+    private fun aLostAlertIsFound(screenFirst: Boolean) = onTheOpenScreenWithAccess { shown ->
         val first = asked()
         server.boot = bootWith(8, hr = true)
         server.access = "8"
         account.transport.call(ping, emptyMap(), callId)
         assertFalse("not asked for within the few minutes", "X-Unformat-Access" in server.requests.last { it.path.endsWith(ping) }.head)
         assertFalse(account.accessOwed)
+        val before = asks()
         account.accessFront()
-        account.transport.call(ping, emptyMap(), callId)
-        assertTrue("X-Unformat-Access: 1" in server.requests.last { it.path.endsWith(ping) }.head)
+        val late = java.util.concurrent.CountDownLatch(1)
+        val reading = if (!screenFirst) null else {
+            val waited = server.gateWaits.get()
+            server.gate = "frappe.screen_reading" to late
+            thread { account.reader.call("frappe.screen_reading", emptyMap(), callId) }.also { until("the screen's reading is at the server") { server.gateWaits.get() > waited } }
+        }
+        repeat(2) { account.transport.call(ping, emptyMap(), callId) }
+        // Whichever signed-in call left first has it: the screen reads by itself too, so it need not be the test's own.
+        until("the question went after the return to the front") { asks() > before }
+        assertEquals("with one call only", before + 1, asks())
+        late.countDown()
+        reading?.join()
         went(first + 1, "another number: the start answer is read again")
         later(5_000)
         assertTrue(shown().facts!!.hr)
         assertEquals(1, rounds(this))
         assertFalse(account.accessOwed)
+        assertEquals("and not asked again", before + 1, asks())
     }
 
     /** Point 3: every few minutes while the app is open, with a call it makes anyway; the same number is nothing. */
     @Test
     fun p396_everyFewMinutesACallAsksForTheNumber() = onTheOpenScreenWithAccess { _ ->
         server.access = "7"
-        fun asks() = server.requests.count { "X-Unformat-Access: 1" in it.head }
+        val earlier = asks()
         account.accessFront()
         account.transport.call(ping, emptyMap(), callId)
+        until("asked at the front, by this call or one of the screen's") { asks() > earlier }
         val before = asks()
         val first = asked()
         repeat(3) { account.transport.call(ping, emptyMap(), callId) }
         assertEquals(before, asks())
         running += 5 * minute
         repeat(3) { account.transport.call(ping, emptyMap(), callId) }
+        until("asked again") { asks() > before }
         assertEquals("one of the calls", before + 1, asks())
         later(3_000)
         assertEquals("the same access: nothing is read again", first, asked())

@@ -31,11 +31,12 @@ import java.util.Base64
  * | C11 | The safe could not keep a renewed chat session (storage full)      | "Phone storage is full. Chat is paused."; nothing in the clear  | c11; ChatLinkTest.c11 |
  * | C12 | The sign-in address the library made                               | believed only as https at the chat sign-in host, with `code`,   | c12 |
  * |     |                                                                    | S256 and a 43-letter challenge, a state, this app's client and  | |
- * |     |                                                                    | return, and no secret in it                                     | |
+ * |     |                                                                    | return, exactly the two chat scopes, and no secret in it        | |
  * | C13 | A return: wrong or replayed state, another scheme, host or path,   | refused; nothing is handed to the library                       | c13 |
- * |     | a name twice, a fragment, no code, another `iss`                   |                                                                 | |
+ * |     | a name twice, a fragment with anything in it, no code, another     | (the chat sign-in service ends every return with an empty "#")  | |
+ * |     | `iss`                                                              |                                                                 | |
  * | C14 | A return more than 10 minutes after the start                      | refused                                                         | c14 |
- * | C15 | The chat sign-in page reports a problem in the return              | "not finished" for a refusal there, else "reported a problem"   | c15 |
+ * | C15 | The chat sign-in service reports a problem in the return           | "could not be opened" for a refusal, else "reported a problem"  | c15 |
  * | C16 | The chat session read back from the safe                           | every part or nothing: a damaged one is no session (sign in to  | c16 |
  * |     |                                                                    | chat again), never half of one                                  | |
  * | C17 | Everything in place                                                | chat runs                                                       | c17 |
@@ -58,6 +59,10 @@ import java.util.Base64
  * | C26 | A chat push: signed out, a sign-out due, no key, chat not signed   | nothing shown, nothing kept                                     | AlertCenterTest.c26 |
  * |     | in here, or not exactly the chat sender's shape                    |                                                                 | AlertsTest |
  * | C27 | A build without the alert gateway's values                         | no pusher; chat works as before                                 | MatrixChatTest.c27 |
+ * | C28 | The start answer says the person has no chat name any more         | chat is wiped; only when `chat_name` is there and empty: a      | c28 |
+ * |     |                                                                    | missing key is "not known" and changes nothing                  | |
+ * | C29 | A chat sign-in that ends after a wipe, or for another person or    | nothing kept, no other store touched; that session is ended at  | c29; ChatLinkTest.aLate* |
+ * |     | another chat name                                                  | the chat server                                                 | |
  */
 
 /** The chat connection trusts only these roots (owner, CH3, 6 Dec 2026), and never the phone's own store. */
@@ -122,13 +127,15 @@ enum class ChatSignInFailure(val sentence: String) {
     NOT_EXPECTED("No chat sign-in was in progress on this phone, so that link was not used."),
     WRONG_LINK("That link did not belong to the chat sign-in this phone started, so it was not used. Sign in to chat again."),
     TOO_LATE("Signing in to chat took longer than 10 minutes, so it was stopped. Sign in to chat again."),
-    NOT_FINISHED("The chat sign-in was not finished in the browser. Sign in to chat again."),
+    NOT_OPENED("Chat could not be opened. Tap Sign in to chat to try again."),
     PAGE_PROBLEM("The chat sign-in page reported a problem. Sign in to chat again."),
 }
 
 sealed interface ChatReturned {
     /** The return as it came: the library reads the code from it (`loginWithOauthCallback`). */
-    data class Use(val link: String) : ChatReturned
+    data class Use(val link: String) : ChatReturned {
+        override fun toString() = "Use" // never the code in a log
+    }
 
     data class Refused(val why: ChatSignInFailure) : ChatReturned
 }
@@ -140,6 +147,9 @@ sealed interface ChatReturned {
 data class ChatSession(val user: String, val device: String, val access: String, val refresh: String?, val homeserver: String, val oauth: String?) {
     /** One text for one write into the safe, so a renewed session can never be half stored. */
     fun sealed(): String = listOf(user, device, access, refresh.orEmpty(), homeserver, oauth.orEmpty()).joinToString(".") { enc.encodeToString(it.toByteArray()) }
+
+    /** Never the tokens or the person in a log or a crash report. */
+    override fun toString() = "ChatSession"
 
     companion object {
         private val enc = Base64.getUrlEncoder().withoutPadding()
@@ -166,6 +176,16 @@ object ChatConnect {
 
     /** C23: the chat name in the start answer (S3, CH-T2); null when the server sends none (older servers: absent). */
     fun chatName(start: Map<String, Any?>?): String? = (start?.get("chat_name") as? String)?.trim()?.takeIf { it.isNotEmpty() }
+
+    /**
+     * C28: the server says the person has no chat name any more: `chat_name` is there and empty. A missing key (an older
+     * server, or one being updated) or anything that is no name at all is "not known", never "taken away": a wipe of chat
+     * takes messages that wait to be sent.
+     */
+    fun nameTakenAway(start: Map<String, Any?>): Boolean = "chat_name" in start && start["chat_name"].let { it == null || (it is String && it.isBlank()) }
+
+    /** C29: [user] (`@name:server`) is the chat user of [chatName]. */
+    fun isChatUser(chatName: String, user: String): Boolean = chatName.isNotEmpty() && ':' !in chatName && user.startsWith("@$chatName:")
 
     /**
      * The pusher (the owner, CF-3, 6 Dec): kind `http`, format `event_id_only` (no names, no text in an alert), the same
@@ -257,9 +277,22 @@ object ChatConnect {
     private val CHALLENGE = Regex("^[A-Za-z0-9_-]{43}$")
 
     /**
-     * C12: the sign-in address the library made, before the browser opens it. Its `state` when it is believed, else
+     * The two scopes the library asks for, and nothing else (matrix-rust-sdk 1278a0d7, the commit the release notes of
+     * sdk-android 26.11.17 name: `crates/matrix-sdk/src/authentication/oauth/mod.rs`, `login_scopes`): the chat API and
+     * this phone's device ID. The chat sign-in is agreed to by the app itself, so a library that asks for more is refused.
+     */
+    private const val API_SCOPE = "urn:matrix:client:api:*"
+    private val DEVICE_SCOPE = Regex("^urn:matrix:client:device:[A-Za-z0-9._~-]{10,64}$")
+
+    private fun scopesFit(scope: String): Boolean {
+        val asked = scope.split(" ")
+        return asked.size == 2 && API_SCOPE in asked && asked.count(DEVICE_SCOPE::matches) == 1
+    }
+
+    /**
+     * C12: the sign-in address the library made, before the app walks to it. Its `state` when it is believed, else
      * null (BAD_ADDRESS): only https at the chat sign-in host, the code flow with S256, this app's client and return,
-     * and never a verifier or a secret in it.
+     * exactly the two scopes, and never a verifier or a secret in it.
      */
     fun checkAddress(config: ChatSignInConfig, address: String): String? {
         val uri = try {
@@ -277,14 +310,15 @@ object ChatConnect {
         if ("code_verifier" in values || "client_secret" in values) return null
         val state = values["state"].orEmpty()
         val fits = values["response_type"] == "code" && values["client_id"] == config.clientId && values["redirect_uri"] == config.returnLink &&
-            values["code_challenge_method"] == "S256" && CHALLENGE.matches(values["code_challenge"].orEmpty()) && state.isNotEmpty() && state.length <= 512
+            values["code_challenge_method"] == "S256" && CHALLENGE.matches(values["code_challenge"].orEmpty()) && state.isNotEmpty() && state.length <= 512 && scopesFit(values["scope"].orEmpty())
         return if (fits) state else null
     }
 
     private fun same(a: String, b: String): Boolean = MessageDigest.isEqual(a.toByteArray(), b.toByteArray())
 
     /**
-     * C13-C15: whether a link that opened the app is the return of the chat sign-in this phone started.
+     * C13-C15: whether a link is the return of the chat sign-in this phone started. The service always ends it with an
+     * empty "#", which is accepted; a fragment with anything in it is not.
      * @param expectedState the state of [checkAddress] for the attempt in progress; null when there is none.
      * @param startedAt when that attempt began, by a clock the person cannot set.
      */
@@ -296,13 +330,13 @@ object ChatConnect {
         } catch (e: java.net.URISyntaxException) {
             return wrong
         }
-        if (uri.scheme != expected.scheme || uri.rawAuthority != expected.rawAuthority || uri.rawPath != expected.rawPath || uri.rawFragment != null) return wrong
+        if (uri.scheme != expected.scheme || uri.rawAuthority != expected.rawAuthority || uri.rawPath != expected.rawPath || !uri.rawFragment.isNullOrEmpty()) return wrong
         val values = query(uri.rawQuery) ?: return wrong
         // The state first: nothing else in a link is believed before it is this phone's own.
         if (!same(values["state"].orEmpty(), expectedState)) return wrong
         values["iss"]?.let { if (it.trimEnd('/') != config.issuer.trimEnd('/')) return wrong }
         if (now < startedAt || now - startedAt > RETURN_WITHIN_MS) return ChatReturned.Refused(ChatSignInFailure.TOO_LATE)
-        values["error"]?.let { return ChatReturned.Refused(if (it == "access_denied") ChatSignInFailure.NOT_FINISHED else ChatSignInFailure.PAGE_PROBLEM) }
+        values["error"]?.let { return ChatReturned.Refused(if (it == "access_denied") ChatSignInFailure.NOT_OPENED else ChatSignInFailure.PAGE_PROBLEM) }
         val code = values["code"].orEmpty()
         if (code.isEmpty() || code.length > 512) return wrong
         return ChatReturned.Use(link)

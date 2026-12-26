@@ -60,9 +60,10 @@ import kotlinx.coroutines.withContext
 
 /**
  * The real Mail for the frame (b74, mail phase 3): the activity's [link], where Mail stands now ([gate]: the modules,
- * the mailbox, the lock, the offline limit), the person's mailbox addresses from the start answer, and the phone's
- * browser for the mail sign-in ([open]; false: no browser). [version] moves when a mail sign-in's return was used and
- * when a mail alert arrives while the app is open, so the place reads again. [hiddenIn]: how long until the offline
+ * the mailbox, the lock, the offline limit), the person's mailbox addresses from the start answer, the phone's browser
+ * for a link inside a mail ([open]), and [walk], which walks a tapped mail sign-in inside the app, with a fingerprint.
+ * [version] moves when mail was signed in or taken away elsewhere and when a mail alert arrives while the app is open,
+ * so the place reads again. [hiddenIn]: how long until the offline
  * limit hides what is kept (0: now), so the gate is asked again at that moment, not up to a minute later (rule 7).
  */
 class MailHere(
@@ -71,6 +72,7 @@ class MailHere(
     val gate: () -> MailGate,
     val mailboxes: List<String>,
     val open: (String) -> Boolean,
+    val walk: Walk,
     val hiddenIn: () -> Long = { Long.MAX_VALUE },
 )
 
@@ -110,7 +112,6 @@ fun ServerMailScreen(here: MailHere, settings: AppSettings, asked: String?, onOp
     // The loop below lives on across recompositions: it always asks the newest gate, addresses and limit.
     val current by rememberUpdatedState(here)
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val company = settings.mailCompanyDomains.toSet()
     var tick by remember { mutableIntStateOf(0) }
     var gate by remember { mutableStateOf<MailGate?>(null) }
@@ -121,7 +122,6 @@ fun ServerMailScreen(here: MailHere, settings: AppSettings, asked: String?, onOp
     var window by remember { mutableStateOf<MailWindow?>(null) }
     var chosenFolder by remember { mutableStateOf<String?>(null) }
     var openId by remember { mutableStateOf<String?>(null) }
-    var busy by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf<String?>(null) }
 
     fun clear() {
@@ -158,7 +158,7 @@ fun ServerMailScreen(here: MailHere, settings: AppSettings, asked: String?, onOp
         }
     }
 
-    LaunchedEffect(here.version, tick, chosenAccount) {
+    LaunchedEffect(here.version, tick, chosenAccount, link.signingIn) {
         // b80 (cleanup 3.50 b): the repeat every minute is a background read (lane 3, core `Lanes` L11): at most two at
         // once, none during the busy hold (the list on screen stays and is read again at the next minute). Opening Mail,
         // an alert and another mailbox are the person's reads (lane 2), as before. The gate is asked again once the place
@@ -171,8 +171,11 @@ fun ServerMailScreen(here: MailHere, settings: AppSettings, asked: String?, onOp
             val now = withContext(Dispatchers.IO) { current.gate() }
             gate = now
             if (now != MailGate.RUN) {
+                // Said until Mail is left: signing in again would open no mailbox either.
+                val noMailbox = trouble.takeIf { it == MailTrouble.NO_MAILBOX }
                 clear()
-                // What the last mail sign-in return ended with, said once (cleanup 2.88 f).
+                trouble = noMailbox
+                // What the last mail sign-in ended with, said once (cleanup 2.88 f).
                 link.note?.let { note = it.sentence; link.note = null }
             } else {
                 note = null
@@ -192,7 +195,10 @@ fun ServerMailScreen(here: MailHere, settings: AppSettings, asked: String?, onOp
                             }
                             is MailResult.Failed -> {
                                 trouble = read.why
-                                if (read.why == MailTrouble.BOX_GONE) window = null
+                                if (read.why == MailTrouble.BOX_GONE) {
+                                    window = null
+                                    freshSession = true // the kept session still lists it: the mail server is asked what is open now
+                                }
                             }
                             MailResult.ReadAgain -> Unit
                         }
@@ -260,15 +266,10 @@ fun ServerMailScreen(here: MailHere, settings: AppSettings, asked: String?, onOp
                 g.sentence?.let { Notice(StatusKind.WARN, it) }
                 trouble?.takeIf { it.sentence != g.sentence }?.let { Notice(StatusKind.WARN, it.sentence) }
                 note?.let { Notice(StatusKind.WARN, it) }
-                Text("Mail has its own sign-in. It opens in your browser and comes back here.", style = MaterialTheme.typography.bodyLarge, color = Look.Muted)
-                MainButton(SIGN_IN_TO_MAIL, {
-                    busy = true
-                    scope.launch {
-                        val address = withContext(Dispatchers.IO) { link.begin() }
-                        busy = false
-                        note = if (address != null && here.open(address)) null else NO_BROWSER
-                    }
-                }, enabled = !busy)
+                if (trouble != MailTrouble.NO_MAILBOX) MainButton(SIGN_IN_TO_MAIL, {
+                    note = null
+                    link.signIn(here.walk) { tick++ }
+                }, enabled = !link.signingIn)
             }
             else -> Page(onLeave) {
                 Title("Mail")

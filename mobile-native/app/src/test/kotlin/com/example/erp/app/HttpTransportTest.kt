@@ -1481,6 +1481,89 @@ class HttpTransportTest {
         }
     }
 
+    /** P392: the consent's POST in a round: a plain form with the host's cookies, no JSON and no header of the sign-in service. */
+    @Test
+    fun p392_aRoundsFormGoesAsAPlainFormWithItsCookies() {
+        Pretend(303, "", "Location: /next\r\nSet-Cookie: later=l1; Path=/\r\n").use { server ->
+            val jar = KeyFlow.newJar().also { keepCookies(it, URI(server.base), mapOf("Set-Cookie" to listOf("csrf=c1; Path=/; HttpOnly", "authentik_csrf=a1; Path=/"))) }
+            val page = HttpTransport(server.base, "0.1.0", server.base).roundHop(jar, server.base + "/consent/x", form = "csrf=v1")
+            assertEquals(303, page?.status)
+            assertEquals("/next", page?.location)
+            val (head, body) = server.request.split("\n\n", limit = 2)
+            assertTrue(head, head.startsWith("POST /consent/x "))
+            assertEquals("csrf=v1", body)
+            assertTrue(head, head.contains("Content-Type: application/x-www-form-urlencoded", ignoreCase = true))
+            assertTrue(head, "csrf=c1" in head)
+            assertFalse(head, listOf("json", "X-authentik-CSRF", "X-App-Version", "Authorization").any { head.contains(it, ignoreCase = true) })
+            assertTrue("the answer's cookies are kept", jar.cookieStore.cookies.any { it.name == "later" })
+        }
+    }
+
+    /** P392: only a round reads a page, and only a 200 of type text/html. */
+    @Test
+    fun p392_aPageIsReadOnlyInARoundAndOnlyA200() {
+        fun page(status: Int, type: String, round: Boolean = true) = Pretend(status, "<p>x</p>", "Content-Type: $type\r\n").use { server ->
+            HttpTransport(server.base).run { if (round) roundHop(KeyFlow.newJar(), server.base + "/x") else hop(KeyFlow.newJar(), server.base + "/x") }!!
+        }
+        assertEquals("<p>x</p>", page(200, "text/html; charset=utf-8").html)
+        assertNull(page(200, "text/plain").html)
+        assertNull(page(403, "text/html").html)
+        assertNull("the ERP's own sign-in never reads one", page(200, "text/html", round = false).html)
+    }
+
+    /** P392 (B8): a round waits in the ordinary lane, never in the one of decisions and renewals; the ERP's own sign-in as before. */
+    @Test
+    fun p392_aRoundUsesTheOrdinaryLane() {
+        fun lane(name: String) = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, name).apply { isDaemon = true } }
+        val used = java.util.concurrent.CopyOnWriteArrayList<String>()
+        Pretend(200, "{}").use { server ->
+            val http = HttpTransport(server.base, calls = lane("ordinary"), first = lane("first"))
+            http.roundHop(KeyFlow.newJar(), server.base + "/x", go = { used += Thread.currentThread().name; true })
+        }
+        assertEquals("asked as it leaves, and before its cookies are kept", listOf("ordinary", "ordinary"), used)
+    }
+
+    /** P392 (B4): over before it leaves: nothing is sent; over while its answer comes: nothing of it is kept. */
+    @Test
+    fun p392_aRoundThatIsOverSendsAndKeepsNothing() {
+        Pretend(200, "{}").use { server ->
+            assertNull(HttpTransport(server.base).roundHop(KeyFlow.newJar(), server.base + "/x", go = { false }))
+            assertEquals("", server.request.trim())
+        }
+        Pretend(200, "{}", "Set-Cookie: session=s1; Path=/\r\n").use { server ->
+            val jar = KeyFlow.newJar()
+            var asked = 0
+            assertNull(HttpTransport(server.base).roundHop(jar, server.base + "/x", go = { asked++ == 0 }))
+            assertTrue(server.request.startsWith("GET /x "))
+            assertEquals(emptyList<Any>(), jar.cookieStore.cookies)
+        }
+    }
+
+    /** P392: two hosts a round, by its own transport: the chat host only in the chat round, the ERP in neither. */
+    @Test
+    fun theChatHostIsReachedOnlyInTheChatRound() {
+        val erp = address("https", "erp.example.invalid")
+        val sso = address("https", "sso.example.invalid")
+        val chat = address("https", "chat-auth.example.invalid")
+        fun reached(first: String): Set<String> {
+            val opened = mutableSetOf<String>()
+            val http = object : HttpTransport(first, "0.1.0", sso) {
+                override fun open(uri: URI, signIn: Boolean, times: com.example.erp.core.CallTimes?): java.net.HttpURLConnection {
+                    opened += uri.toString().substringBefore("/x")
+                    throw java.io.IOException("not opened in a test")
+                }
+            }
+            for (host in listOf(erp, sso, chat, address("http", "sso.example.invalid"), "$sso:444", address("https", "sso.example.invalid@evil.example.invalid"))) {
+                assertNull(http.roundHop(KeyFlow.newJar(), "$host/x"))
+                assertNull(http.hop(KeyFlow.newJar(), "$host/x"))
+            }
+            return opened
+        }
+        assertEquals("the ERP's own sign-in: as before", setOf(erp, sso), reached(erp))
+        assertEquals("mail: the sign-in service only", setOf(sso), reached(sso))
+        assertEquals("chat: the chat sign-in and the sign-in service, never the ERP", setOf(chat, sso), reached(chat))
+    }
+
     private fun uuid() = java.util.UUID.randomUUID().toString()
 
     /** P336 R1: one row per call, however it ends, with its marks in order, its bytes and its own request ID. */

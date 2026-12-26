@@ -132,7 +132,21 @@ open class HttpTransport(
      * (P395) the class name of the error when no answer came: never its message, which can hold an address.
      * Null: no answer (no connection, a timeout, an address that is not one of the two).
      */
-    open fun hop(jar: CookieManager, address: String, json: Map<String, Any?>? = null, enrol: Boolean = false): Page? {
+    open fun hop(jar: CookieManager, address: String, json: Map<String, Any?>? = null, enrol: Boolean = false): Page? = step(jar, address, json, enrol, null)
+
+    /**
+     * P392: one step of a chat or mail sign-in after the ERP's ([KeyFlow.Round]), as [hop] but for four things: it waits in
+     * the ordinary lane ([CALLS]), so a slow service never holds up a decision or a renewal; [form] is posted as a plain form,
+     * without the sign-in service's own header; a 200 page's text is handed back ([Page.html]); and the cookies stay with
+     * their hosts ([roundCookies], [keepRoundCookies]). [go] (the round goes on) is asked as the request leaves and again
+     * before its answer's cookies are kept.
+     */
+    open fun roundHop(jar: CookieManager, address: String, json: Map<String, Any?>? = null, form: String? = null, go: () -> Boolean = { true }): Page? =
+        step(jar, address, json, false, InRound(form, go))
+
+    private class InRound(val form: String?, val go: () -> Boolean)
+
+    private fun step(jar: CookieManager, address: String, json: Map<String, Any?>?, enrol: Boolean, round: InRound?): Page? {
         val uri = try {
             URI(address)
         } catch (e: java.net.URISyntaxException) {
@@ -148,11 +162,15 @@ open class HttpTransport(
             KeyFlow.note(lostLine(e))
             return null
         }
-        // b121: a key enrolment's step ([enrol]) waits CallLimits.ENROL's longer total: its invitation is used once.
         // P395: why no answer came. The first reason counts: past the limit the connection is ended, which is an error too.
         val why = java.util.concurrent.atomic.AtomicReference<Exception?>()
-        val page = bounded(limit(if (enrol) CallLimits.ENROL else "", false), connection, { why.compareAndSet(null, TimeoutException()); null }, urgent = true) { gate ->
-            hopOn(connection, gate, jar, uri, json, enrol) { why.compareAndSet(null, it) }
+        val lost: (Exception) -> Unit = { why.compareAndSet(null, it) }
+        val page = if (round != null) {
+            // P392: a chat or mail round's step: the ordinary lane, never recorded either.
+            unrecorded().bounded(limit("", false), connection, { lost(TimeoutException()); null }, go = round.go) { gate -> hopOn(connection, gate, jar, uri, json, enrol, round, lost) }
+        } else {
+            // b121: a key enrolment's step ([enrol]) waits CallLimits.ENROL's longer total: its invitation is used once.
+            bounded(limit(if (enrol) CallLimits.ENROL else "", false), connection, { lost(TimeoutException()); null }, urgent = true) { gate -> hopOn(connection, gate, jar, uri, json, enrol, null, lost) }
         }
         if (page == null) why.get()?.let { KeyFlow.note(lostLine(it)) }
         return page
@@ -161,9 +179,11 @@ open class HttpTransport(
     /** P395: the error's class name and nothing else of it. */
     private fun lostLine(e: Exception) = "no answer: ${e.javaClass.simpleName}"
 
-    private fun hopOn(connection: HttpURLConnection, gate: Gate, jar: CookieManager, uri: URI, json: Map<String, Any?>?, enrol: Boolean, lost: (Exception) -> Unit): Page? {
+    private fun hopOn(connection: HttpURLConnection, gate: Gate, jar: CookieManager, uri: URI, json: Map<String, Any?>?, enrol: Boolean, round: InRound?, lost: (Exception) -> Unit): Page? {
         try {
-            connection.requestMethod = if (json == null) "GET" else "POST"
+            val form = round?.form
+            val cookies = if (round == null) sessionCookies(jar, uri) else roundCookies(jar, uri, root, signInRoot)
+            connection.requestMethod = if (json == null && form == null) "GET" else "POST"
             connection.instanceFollowRedirects = false
             // b121: an enrolment's step waits as long for its connection and each read as its total ([CallLimits.ENROL]):
             // a slow service is never cut by the shorter per-read limit before it (bounded still caps the whole hop).
@@ -171,12 +191,12 @@ open class HttpTransport(
             connection.readTimeout = if (enrol) CallLimits.SAVE_MS.toInt() else READ_MS
             connection.useCaches = false
             // JSON for every step, as the owner's reference client (p82/android-key-reference) does against the same service.
-            connection.setRequestProperty("Accept", "application/json")
-            cookieHeader(jar, uri)?.let { connection.setRequestProperty("Cookie", it) }
-            if (json != null) {
-                sessionCookies(jar, uri).firstOrNull { it.name == "authentik_csrf" }?.let { connection.setRequestProperty("X-authentik-CSRF", it.value) }
-                val bytes = JSONObject(json).toString().toByteArray()
-                connection.setRequestProperty("Content-Type", "application/json")
+            connection.setRequestProperty("Accept", if (form == null) "application/json" else "text/html")
+            cookieLine(cookies)?.let { connection.setRequestProperty("Cookie", it) }
+            if (json != null || form != null) {
+                if (form == null) cookies.firstOrNull { it.name == "authentik_csrf" }?.let { connection.setRequestProperty("X-authentik-CSRF", it.value) }
+                val bytes = (form ?: JSONObject(json!!).toString()).toByteArray()
+                connection.setRequestProperty("Content-Type", if (form == null) "application/json" else "application/x-www-form-urlencoded")
                 connection.doOutput = true
                 connection.setFixedLengthStreamingMode(bytes.size)
                 connection.connect()
@@ -189,8 +209,14 @@ open class HttpTransport(
             val status = connection.responseCode
             // Past the limit nothing of a late answer is kept in the session.
             gate.pass(body = false)
-            keepCookies(jar, uri, connection.headerFields)
+            if (round == null) keepCookies(jar, uri, connection.headerFields) else synchronized(jar) {
+                if (!round.go()) return null // over meanwhile: the jar may be empty already, and stays so ([KeyFlow.emptyJar])
+                keepRoundCookies(jar, uri, connection.headerFields, signInRoot)
+            }
             val text = (if (status < 400) connection.inputStream else connection.errorStream)?.use { readCapped(it, gate = gate) }.orEmpty()
+            if (round != null && status == 200 && connection.contentType?.substringBefore(';')?.trim().equals("text/html", ignoreCase = true)) {
+                return Page(status, null, null, text)
+            }
             // Nested too deep (b64, L3: JsonDepth) is unreadable as a page is, never a crash of the app.
             val body = if (com.example.erp.core.JsonDepth.tooDeep(text)) null else try {
                 settingsMap(JSONObject(text))
@@ -1044,7 +1070,29 @@ internal fun sessionCookies(jar: java.net.CookieManager, uri: URI): List<java.ne
 
 /** b124: the Cookie header for [uri] from the session [jar] ([sessionCookies]), `name=value; ...`; null for none. */
 internal fun cookieHeader(jar: java.net.CookieManager, uri: URI): String? =
-    sessionCookies(jar, uri).joinToString("; ") { "${it.name}=${it.value}" }.takeIf { it.isNotEmpty() }
+    cookieLine(sessionCookies(jar, uri))
+
+private fun cookieLine(cookies: List<java.net.HttpCookie>): String? = cookies.joinToString("; ") { "${it.name}=${it.value}" }.takeIf { it.isNotEmpty() }
+
+private fun sameHost(domain: String?, uri: URI?): Boolean = domain != null && uri?.host != null && domain.removePrefix(".").equals(uri.host, ignoreCase = true)
+
+/**
+ * P392: [sessionCookies] in a chat or mail round. The sign-in service ([signIn]) gets its cookies as before, but never one of
+ * the other host's ([other]); any other host gets only the cookies of exactly its own name, so none that the ERP or the
+ * sign-in service set for a domain they share with it.
+ */
+internal fun roundCookies(jar: java.net.CookieManager, uri: URI, other: URI, signIn: URI?): List<java.net.HttpCookie> =
+    sessionCookies(jar, uri).filter { sameHost(it.domain, uri) || (sameHost(uri.host, signIn) && !sameHost(it.domain, other)) }
+
+/** P392: [keepCookies] in a round: of any host but the sign-in service, only cookies for exactly that host are kept. */
+internal fun keepRoundCookies(jar: java.net.CookieManager, uri: URI, headers: Map<String, List<String>>, signIn: URI?) {
+    if (sameHost(uri.host, signIn)) return keepCookies(jar, uri, headers)
+    val own = headers.entries.filter { "Set-Cookie".equals(it.key, ignoreCase = true) }.flatMap { it.value }.filter { line ->
+        val set = runCatching { java.net.HttpCookie.parse(line) }.getOrNull().orEmpty()
+        set.isNotEmpty() && set.all { it.domain == null || sameHost(it.domain, uri) }
+    }
+    keepCookies(jar, uri, mapOf("Set-Cookie" to own))
+}
 
 /** What one face file request ended with ([HttpTransport.fetch]). */
 sealed interface Fetched {

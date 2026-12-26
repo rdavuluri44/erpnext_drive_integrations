@@ -153,6 +153,11 @@ class PhoneReportsTest {
             "call +91 98765 43210 now" to "98765",
             "call 98765-43210" to "43210",
             "call +91-98765-43210" to "43210",
+            // P392: a sign-in's state and the consent form's value, by name.
+            "state=c3RhdGUtb2YtdGhpcw&iss=x" to "c3RhdGUtb2YtdGhpcw",
+            """{"state": "c3RhdGUtb2YtdGhpcw"}""" to "c3RhdGUtb2YtdGhpcw",
+            "csrf=Zm9ybS12" to "Zm9ybS12",
+            "authentik_csrf: abc" to "abc",
         )
         for ((line, secret) in cases) {
             val out = PhoneReports.scrub(line)
@@ -163,6 +168,7 @@ class PhoneReportsTest {
         val plain = "12-21 10:08:23.123  4321  4350 W SendJob: a pass ended, 3 waiting"
         assertEquals(plain, PhoneReports.scrub(plain))
         assertEquals("Bearer [removed]", PhoneReports.scrub("Bearer [removed]"))
+        for (line in listOf("java.lang.Thread.State: RUNNABLE", "lifecycle state=RESUMED, was state: STARTED")) assertEquals(line, PhoneReports.scrub(line))
         // The libraries' own info lines are in the release's log too (the owner's review of 259da64e4): one of Google Play
         // services as it is, and what such a line could carry is taken out.
         val head = "12-22 10:08:23.123 14321 14350 I "

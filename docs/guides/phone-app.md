@@ -32,8 +32,10 @@ colleague signs the app and we exchange the keys after the development", 1 Decem
 
 ## 3. The workflow
 
-1. The person installs the app and signs in once in the phone's browser through the sign-in service (passkey); the
-   app gets its token by PKCE S256 and returns through the verified link.
+1. The person installs the app and signs in once, inside the app, with the phone's own sign-in key and one fingerprint;
+   the app gets its token by PKCE S256. Where the build has Chat and Mail, the same fingerprint opens them: the app signs
+   in to each by itself, with its own code and client, and no browser opens (P392). If one fails, the person stays signed
+   in and taps "Sign in to chat" or "Sign in to mail".
 2. `bootstrap` tells the app who the person is, what they may do at each site, the server's version and clock, and
    the settings.
 3. The app works offline within its limits, keeps every save in an outbox with its request ID, and sends it again

@@ -37,6 +37,7 @@ class SignInTest {
         assertFalse("the verifier never leaves in an address", verifier in address)
         // The good return, and what is then sent for the tokens: the verifier, the same return address, no secret.
         assertEquals(Returned.Code("code-1"), check(link("code=code-1&state=$state")))
+        assertEquals("P392: never the code in a log", "Code(…)", check(link("code=code-1&state=$state")).toString())
         assertEquals(
             mapOf("grant_type" to "authorization_code", "code" to "code-1", "redirect_uri" to config.returnAddress, "client_id" to "client-1", "code_verifier" to verifier),
             SignIn.exchangeForm(config, "code-1", verifier),

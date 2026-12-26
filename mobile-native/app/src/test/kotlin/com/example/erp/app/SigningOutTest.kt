@@ -250,7 +250,7 @@ class SigningOutTest {
         signInAndOpen()
         val made = Robolectric.buildActivity(MainActivity::class.java)
         fun put(name: String, value: Any) = MainActivity::class.java.getDeclaredField("$name\$delegate").apply { isAccessible = true }.set(made.get(), lazyOf(value))
-        put("chatLink", ChatLink(app, com.example.erp.core.ChatSignInConfig("https:" + "//sso.example.com", "chat-app-client", "https:" + "//app.example.com/chat-signed-in"), connect = { error("no chat client here") }, abis = listOf("arm64-v8a")))
+        put("chatLink", ChatLink(app, com.example.erp.core.ChatSignInConfig("https:" + "//sso.example.com", "chat-app-client", "https:" + "//app.example.com/chat-signed-in"), who = { null }, connect = { error("no chat client here") }, abis = listOf("arm64-v8a")))
         put("mail", MailLink(app, com.example.erp.core.MailSignInConfig("https:" + "//sso.example.com", "office-mail", "app.example.com", "/mail-signed-in", "https:" + "//mail.example.com/.well-known/jmap"), HttpTransport(base, "0.1.0", base), android.os.SystemClock::elapsedRealtime, { "a@example.com" }))
         screens += made.setup()
         compose.waitForIdle()
