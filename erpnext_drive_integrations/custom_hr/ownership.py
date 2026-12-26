@@ -41,7 +41,7 @@ SERVER = ('Administrator', 'Guest')
 
 
 def refuse(code, exc=None):
-    """The one refusal here: the agreed text of the code, or the code while there is no text."""
+    """The one refusal here: the agreed text, with its code beside it in the answer."""
     from erpnext_drive_integrations.custom_hr import presence
     presence.refuse(rules.text(code), code, exc or frappe.PermissionError)
 
@@ -354,9 +354,10 @@ def record(text, reason=''):
     admin_phone.record(frappe.session.user, f'{RECORD}: {text}', reason)
 
 
-def tell(people, code, link=None, **values):
+def tell(people, code, link=None, mail=True, **values):
     """A notice in the ERP (the phone shows it) and by mail to each of these users. It never stops what it tells of.
-    Answers how many were told."""
+    `mail=False`: only in the ERP, for what administrators must not read in the list of sent mails. Answers how many
+    were told."""
     title, told = rules.text(code, **values), 0
     for user in sorted({str(u) for u in people if u and u not in SERVER}):
         try:
@@ -365,7 +366,8 @@ def tell(people, code, link=None, **values):
             frappe.get_doc({'doctype': 'Notification Log', 'subject': title, 'email_content': title, 'for_user': user,
                             'type': 'Alert'}).insert(ignore_permissions=True)
             told += 1
-            frappe.sendmail(recipients=[user], subject=title, message=title, delayed=True)
+            if mail:
+                frappe.sendmail(recipients=[user], subject=title, message=title, delayed=True)
         except _busy():
             raise
         except Exception:  # noqa: BLE001
@@ -422,7 +424,8 @@ def name_owner(user):
         person = _person(user)
         state['next'] = {'user': person, 'by': actor, 'at': now().isoformat()}
     record(f'{person} named as the owner')
-    tell([person] + administrators.active(state, but=actor), 'notice_owner_named')
+    tell([person], 'notice_owner_named')
+    tell([u for u in administrators.active(state, but=actor) if not rules.one_account(u, person)], 'notice_owner_named_others')
     return {'code': 'done', 'user': person}
 
 
@@ -508,7 +511,8 @@ def confirm(master_password):
         owner_recovery.keep_face(state)
         admins = administrators.active(state, but=user)
     record(f'{user} is the owner' + (f', after {before["user"]}' if before else ''))
-    tell(admins, 'notice_owner_changed')
+    tell(admins if not before else [u for u in admins if not rules.one_account(u, before['user'])],
+         'notice_owner_changed', name=full_name(user))
     if before:
         tell([before['user']], 'notice_owner_was')
     return dict({'code': 'done'}, **view())
@@ -554,7 +558,9 @@ def take_from_server():
         state.update(owner=None, private={}, next=None, recovery=None)
         admins = administrators.active(state)
     record('taken back on the server' + (f', from {before["user"]}' if before else ''))
-    tell(admins + users() + ([before['user']] if before else []), 'notice_owner_changed')
+    now_owner, was = users(), [before['user']] if before and not is_owner_account(before['user']) else []
+    tell([u for u in admins + now_owner if not rules.among(u, was)], 'notice_owner_changed', name=full_name(now_owner[0]))
+    tell(was, 'notice_owner_was')
     frappe.db.commit()
     return users()
 

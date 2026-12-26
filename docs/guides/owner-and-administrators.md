@@ -51,13 +51,13 @@ administrators holds exactly the people you expect.
 | Step | What the owner needs | When it counts |
 |:--|:--|:--|
 | 1 | the old phone with its fingerprint | at once |
-| 2 | the master password and a face check | at once |
+| 2 | the master password and a face check | after 24 hours |
 | 3 | a code sent to the recovery email and a face check | after 24 hours |
 | 4 | the yes of at least 3 of 4 of the other administrators (rounded up; paused ones count in the total) and a face check | after 24 hours |
 | 5 | somebody with full access to the server ([SOP](../sop/ownership-last-resort-on-the-server.md)) | at once |
 
-During the 24 hours all administrators, the old phone and the recovery email are told, and the old phone or an administrator can stop it. What the old phone or the
-master password accepted at once (steps 1 and 2) only the owner stops. The last ten stops are kept with who made them and shown to the owner and the administrators.
+During the 24 hours all administrators, the old phone and the recovery email are told, and the old phone or an administrator can stop it. What the old phone
+accepted at once (step 1) only the owner stops. That it was the master password is told only to the old phone and the recovery email; the administrators see a request like any other. The last ten stops are kept with who made them and shown to the owner and the administrators.
 **This part is agreed for now only and is to be revisited** (section 4).
 
 **Agreed texts** (owner, 25 December 2026; names are examples):
@@ -76,8 +76,34 @@ master password accepted at once (steps 1 and 2) only the owner stops. The last 
 | The last administrator left | "You are now the administrator, because the last one left." |
 | The owner has no phone yet | "The owner's phone is not set up yet. Set it up first, then you can leave." |
 
-**Every other refusal and notice: text to be agreed.** The list is `NO_TEXT_YET` in `custom_hr/owner_rules.py`; until then the message is
-the code itself.
+**Refusals** (owner, 26 December 2026). Each ends with "Nothing was changed."; the code stays in the answer and the log.
+
+| Codes | Text |
+|:--|:--|
+| `owner_only`, `face_owner_only`, `not_allowed` | "Only the owner can do this." |
+| `owner_phone_only`, `leave_on_phone_only`, `phone_only` | "Do this in the phone app, with your fingerprint." |
+| `phone_not_confirmed`, `signature_needed` | "Your phone is not set up for this yet." |
+| `administrator_protected` | "Only the owner can change an administrator." |
+| `admin_paused`; `admin_not_confirmed` | "This administrator is paused. Only the owner can lift it."; "The owner has not confirmed this administrator." |
+| `already_admin`, `not_admin`, `already_paused`, `not_paused`, `owner_exists` | "This is already done." |
+| `own_request`; `not_found`, `person_inactive` | "Choose another person."; "This person was not found or cannot sign in." |
+| `role_profile`; `last_admin` | "This person's roles come from a role profile. Change the profile first."; "This is the last administrator who can sign in." |
+| `no_owner`, `not_named`; `owner_named_already` | "There is no owner yet."; "An owner has already been named." |
+| `several_owners`, `owner_record_unreadable`, `server_only` | "This needs the person who runs the server." |
+| `mail_invalid`, `mail_not_outside`; `mail_not_sent` | "Use a mail address outside this company."; "The code could not be sent. Try again." |
+| `code_wrong`, `code_expired`; `code_limit` | "This code is wrong or too old. Ask for a new one."; "Too many codes today. Try again tomorrow." |
+| `face_needed`; `face_not_usable` | "Do the face check first."; "Your face check cannot be used here. Try another way." |
+| `way_not_available`; `request_running` | "This way is not set up. Try another way."; "A request is already running." |
+| `request_too_old`; `nothing_to_stop`; `already_voted` | "This request is too old. Start again."; "There is nothing to stop."; "You have already answered." |
+| `password_needed` (without the last sentence) | the text for making the master password, above |
+
+**Messages** (the same day): "You were named as the owner. Confirm it on your phone."; "Ravi is now the owner."; "You are no longer the owner."; "Priya is
+now an administrator."; "Priya is no longer an administrator."; "Priya was paused by Ravi."; "Priya is active again."; "You are now an administrator.";
+"Someone tried five times to become the owner again and failed. Call the owner."; "Someone tried to change the owner or an administrator outside the
+allowed way."; only to the old phone and the recovery email: "Your master password was used to ask for a new phone. If this was not you, stop it now.";
+the mail with the code: "Your code is 12345678. It works for 15 minutes. Give it to nobody."
+
+A new refusal or message needs an agreed text first: `NO_TEXT_YET` in `custom_hr/owner_rules.py` is empty, and a test keeps it so.
 
 ## 4. The rules (logic)
 
@@ -93,6 +119,7 @@ All by the owner on 25 December 2026, unless a line says otherwise.
 | The owner cannot be paused or blocked. ~~An administrator may block an owner's account, and every owner is told~~ (14 December 2026, P242) | *Replaced.* A stolen administrator phone could otherwise shut the owner out |
 | Today's owner-only settings stay the owner's, also when they do no administration | Security is not an administrator's to loosen |
 | A master password is made while becoming the owner, never later, and is asked for only to get ownership back | Nobody types it often enough to lose it to someone watching |
+| After it, 24 hours of waiting, as with the code and the vote; the old phone or any administrator stops it. ~~It counts at once~~ (26 December 2026) | *Replaced.* A paper somebody found must not make them the owner before anybody can stop it |
 | It is kept only as a slow hash; five wrong tries close it for an hour and the administrators are told | Guessing takes too long and does not stay unseen |
 | The owner's saved face is changed or removed by the owner only | It is one of the two proofs for getting ownership back |
 | Every way round inside the business system is closed, and the sign-in service's holders are checked | A rule that holds only in the app is none |
@@ -130,7 +157,7 @@ larger number of administrators, of the start and of now, so removing people doe
 | `erpnext_drive_integrations/custom_hr/ownership.py` | the sealed record **Owner Record** (encrypted, no role has a right on it) with a copy in the sign-in registry; naming, confirming, passing on, the server commands |
 | `custom_hr/administrators.py` | who is an administrator; adding, removing, leaving, pausing, lifting; the hourly check |
 | `custom_hr/owner_recovery.py` | getting ownership back |
-| `custom_hr/owner_rules.py` | the numbers, the texts, `NO_TEXT_YET` |
+| `custom_hr/owner_rules.py` | the numbers and the texts |
 | `custom_hr/owner_hooks.py` | every way round that is refused (below) |
 | `custom_hr/owner_api.py` | the calls; [API.md](../../erpnext_drive_integrations/custom_hr/API.md), "The owner and the administrators" |
 | `tests/test_owner_and_administrators.py`, `tests/test_owner_recovery.py` | the tests |
@@ -169,9 +196,9 @@ A refresh of the test site drops production's record by itself (`after_test_refr
 
 These wait for the owner's decision (P398):
 
-- ~~Five wrong tries of the master password send "Someone asks to become the owner again ..."~~ *Closed 25 December 2026:* they send a notice of their own (`notice_owner_tries`; text to be agreed).
+- ~~Five wrong tries of the master password send "Someone asks to become the owner again ..."~~ *Closed 25 December 2026:* they send a notice of their own.
 - **A paused administrator cannot stop a request.** Agreed was "any administrator can stop it".
-- **What the old phone or the master password accepted, only the owner stops.** The agreement speaks of stopping within the 24 hours; these two ways have none.
+- **What the old phone accepted, only the owner stops.** The agreement speaks of stopping within the 24 hours; this way has none.
 - ~~A removed, leaving or paused administrator's phone goes on counting for updates.~~ *Closed 25 December 2026:* on the server such a person approves nothing, and a daily alert asks for the phone to be taken off the list
   ([SOP](../sop/update-approval-phones.md)).
 - **"Make one for me"** (a password of 20 characters) is not in the server; it belongs to the app's screen.

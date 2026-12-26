@@ -52,7 +52,7 @@ class Rules(unittest.TestCase):
             self.assertIsNone(owner_rules.mail_domain(wrong), wrong)
 
     def test_every_text_is_the_agreed_one_word_for_word(self):
-        self.assertEqual(owner_rules.TEXTS, {
+        agreed = {
             'make_password': 'Make your master password. You need it only if you lose your phone. Write it down and keep it in a safe place.',
             'password_weak': 'Use at least 16 characters, with capital and small letters, a number and a sign.',
             'password_common': 'This password is easy to guess. Choose another one.',
@@ -66,8 +66,55 @@ class Rules(unittest.TestCase):
             'asked': 'Someone asks to become the owner again. If this is not right, stop it now.',
             'stopped': 'The request was stopped. Nothing was changed.',
             'owner_is_admin': 'You are now the administrator, because the last one left.',
-            'owner_phone_needed': "The owner's phone is not set up yet. Set it up first, then you can leave."})
-        self.assertFalse(set(owner_rules.TEXTS) & set(owner_rules.NO_TEXT_YET))
+            'owner_phone_needed': "The owner's phone is not set up yet. Set it up first, then you can leave."}
+        # The owner's page and its messages, agreed on 26 December 2026.
+        for codes, sentence in (
+                ('owner_only face_owner_only not_allowed', 'Only the owner can do this.'),
+                ('owner_phone_only leave_on_phone_only phone_only', 'Do this in the phone app, with your fingerprint.'),
+                ('phone_not_confirmed signature_needed', 'Your phone is not set up for this yet.'),
+                ('administrator_protected', 'Only the owner can change an administrator.'),
+                ('admin_paused', 'This administrator is paused. Only the owner can lift it.'),
+                ('admin_not_confirmed', 'The owner has not confirmed this administrator.'),
+                ('already_admin not_admin already_paused not_paused owner_exists', 'This is already done.'),
+                ('own_request', 'Choose another person.'),
+                ('not_found person_inactive', 'This person was not found or cannot sign in.'),
+                ('role_profile', "This person's roles come from a role profile. Change the profile first."),
+                ('last_admin', 'This is the last administrator who can sign in.'),
+                ('no_owner not_named', 'There is no owner yet.'),
+                ('owner_named_already', 'An owner has already been named.'),
+                ('several_owners owner_record_unreadable server_only', 'This needs the person who runs the server.'),
+                ('mail_invalid mail_not_outside', 'Use a mail address outside this company.'),
+                ('mail_not_sent', 'The code could not be sent. Try again.'),
+                ('code_wrong code_expired', 'This code is wrong or too old. Ask for a new one.'),
+                ('code_limit', 'Too many codes today. Try again tomorrow.'),
+                ('face_needed', 'Do the face check first.'),
+                ('face_not_usable', 'Your face check cannot be used here. Try another way.'),
+                ('way_not_available', 'This way is not set up. Try another way.'),
+                ('request_running', 'A request is already running.'),
+                ('request_too_old', 'This request is too old. Start again.'),
+                ('nothing_to_stop', 'There is nothing to stop.'),
+                ('already_voted', 'You have already answered.')):
+            agreed.update({code: sentence + ' Nothing was changed.' for code in codes.split()})
+        agreed.update({
+            'password_needed': agreed['make_password'],
+            'notice_owner_named': 'You were named as the owner. Confirm it on your phone.',
+            'notice_owner_named_others': 'An owner has already been named.',
+            'notice_owner_changed': '{name} is now the owner.',
+            'notice_owner_was': 'You are no longer the owner.',
+            'notice_admin_added': '{name} is now an administrator.',
+            'notice_admin_removed': '{name} is no longer an administrator.',
+            'notice_admin_paused': '{name} was paused by {by}.',
+            'notice_admin_lifted': '{name} is active again.',
+            'notice_you_are_admin': 'You are now an administrator.',
+            'notice_owner_tries': 'Someone tried five times to become the owner again and failed. Call the owner.',
+            'notice_tampering': 'Someone tried to change the owner or an administrator outside the allowed way.',
+            'notice_new_phone_reason': 'Your master password was used to ask for a new phone. If this was not you, stop it now.',
+            'mail_code': 'Your code is {code}. It works for 15 minutes. Give it to nobody.',
+            'mail_code_subject': 'It works for 15 minutes. Give it to nobody.',
+            'notice_browser_pass': '{by} gave {name} a pass for normal browsers until {until}. Reason: {reason}',
+            'notice_browser_off_list': '{by} took {name} off the list. {name} can use any browser now. Reason: {reason}'})
+        self.assertEqual(owner_rules.TEXTS, agreed)
+        self.assertEqual(owner_rules.NO_TEXT_YET, (), 'every situation has its agreed text, and stays so')
         with self.assertRaises(KeyError):
             owner_rules.text('a_code_nobody_knows')
 
@@ -75,15 +122,11 @@ class Rules(unittest.TestCase):
         import re
         from pathlib import Path
         folder = Path(owner_rules.__file__).parent
-        everything = ''
         for name in ('ownership', 'administrators', 'owner_recovery', 'owner_rules'):
             code = (folder / f'{name}.py').read_text(encoding='utf-8')
-            everything += code if name != 'owner_rules' else code.split('# ---------- the vote')[1]
             for used in re.findall(r"(?<![.\w])(?:ownership\.)?refuse\('(\w+)'", code) + re.findall(r"rules\.text\('(\w+)'", code) \
-                    + re.findall(r"ownership\.tell\([^\n]*'(\w+)'\)", code):
-                owner_rules.text(used)
-        for code in owner_rules.NO_TEXT_YET:
-            self.assertIn(f"'{code}'", everything, 'a code nothing uses')
+                    + re.findall(r"'(notice_\w+)'", code):
+                self.assertIn(used, owner_rules.TEXTS)
 
 
 class TheRecord(OwnerSite):
@@ -418,7 +461,7 @@ class Administrators(OwnerSite):
         self.assertEqual(self.code(administrators.require_admin), 'not_allowed')
         self.world.rollback()
         self.assertEqual(administrators.check(), [PERSON])
-        self.assertIn((OWNER, 'notice_tampering'), self.world.notices)
+        self.assertIn((OWNER, owner_rules.TEXTS['notice_tampering']), self.world.notices)
 
 
 class AtTheSameMoment(OwnerSite):
@@ -516,7 +559,7 @@ class ThePause(OwnerSite):
         self.assertIn(('end_other', B), self.calls)
         self.assertIn(B, gates.CLEARED)
         self.assertIsNone(self.world.committed['User'][B]['api_key'])
-        self.assertIn((OWNER, 'notice_admin_paused'), self.world.notices, 'the owner is told at once')
+        self.assertIn((OWNER, 'Bina was paused by Anna.'), self.world.notices, 'the owner is told at once')
         self.act(B)   # even with a session that somehow lived on, or a new one
         self.assertEqual(self.code(administrators.check_request), 'admin_paused')
         self.assertEqual(self.code(administrators.refuse_login, types.SimpleNamespace(user=B)), 'admin_paused')

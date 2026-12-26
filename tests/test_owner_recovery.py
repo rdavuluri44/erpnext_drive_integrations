@@ -3,7 +3,7 @@
 These fail if anything but the owner's own ways gives the owner's account a new phone key; if a step works without the
 owner's own fresh, live face or with a face changed since the owner accepted it; if a wrong master password is not
 counted, or a sixth try works within the hour; if a code, the address or the password is kept or shown anywhere; if the
-24 hours can be cut short or not be stopped; if fewer than 3 of 4 votes are enough, or pausing or removing someone
+24 hours can be cut short or not be stopped, also after the master password (26 December 2026); if fewer than 3 of 4 votes are enough, or pausing or removing someone
 makes the vote smaller; if administrators can learn that a master password exists; or if any way through it ends with
 another person being the owner.
 """
@@ -123,11 +123,11 @@ class Site(unittest.TestCase):
         return self.new(owner_api.owner_recover_state)
 
     def notices(self, code):
-        text = owner_rules.TEXTS.get(code, code)
+        text = owner_rules.TEXTS[code]
         return sorted(n['for_user'] for n in TABLES['Notification Log'].values() if n['subject'] == text)
 
     def code_mailed(self):
-        return [m[2] for m in self.mails if m[1] == 'mail_code'][-1]
+        return [m[2] for m in self.mails if m[1] == owner_rules.TEXTS['mail_code_subject']][-1].split()[3].strip('.')
 
     def everything_stored(self):
         return json.dumps([TABLES, base.LOGGED, base.SENT, fake.cache.store], default=str)
@@ -192,7 +192,7 @@ class TheFace(Site):
         self.assertEqual(self.as_refused(OWNER, owner_recovery.by_old_phone), 'face_needed')
         self.assertEqual(self.step()['state'], 'face_needed')
         self.face_again()
-        self.assertEqual(self.new(owner_api.owner_recover_password, PASSWORD)['state'], 'accepted')
+        self.assertEqual(self.new(owner_api.owner_recover_password, PASSWORD)['state'], 'waiting')
 
     def test_a_face_changed_since_the_owner_accepted_it_opens_nothing(self):
         self.phone()
@@ -225,9 +225,10 @@ class OldPhone(Site):
         NOW[0] += timedelta(minutes=1)
         mobile_signup.status(signup_id=signup_id, install_id=INSTALL)
         self.assertEqual(self.row()['state'], rules.ENROLLED)
-        self.assertEqual(self.notices('new_phone'), ADMINS)
+        self.assertEqual(self.notices('new_phone'), sorted([*ADMINS, OWNER]))
         self.assertEqual([k['pk'] for k in SERVICE[0].keys], ['new-key'], 'the old phone key is gone')
-        self.assertEqual([m for m in self.mails if 'old_phone' in m[2]][0][0], MAIL, 'the reason goes to the owner only')
+        self.assertIn((MAIL, owner_rules.TEXTS['new_phone']), [m[:2] for m in self.mails])
+        self.assertEqual(self.notices('notice_new_phone_reason'), [], 'no password was used')
         ownership.forget()
         self.assertIsNone(ownership.current()['recovery'])
 
@@ -249,8 +250,46 @@ class MasterPassword(Site):
         NOW[0] += timedelta(minutes=2)
         self.assertEqual(self.step()['state'], 'face_needed')
         self.face_again()
-        self.assertEqual(self.new(owner_api.owner_recover_password, PASSWORD)['state'], 'accepted')
-        self.assertEqual(self.row()['state'], rules.APPROVED)
+        self.assertEqual(self.new(owner_api.owner_recover_password, PASSWORD)['state'], 'waiting')
+        self.assertEqual(self.row()['state'], rules.FACE_MATCHED, 'nothing is accepted yet')
+
+    def test_the_right_one_waits_24_hours_and_everybody_is_told(self):
+        self.phone()
+        answer = self.new(owner_api.owner_recover_password, PASSWORD)
+        self.assertEqual((answer['state'], answer['text']), ('waiting', owner_rules.TEXTS['waiting']))
+        self.assertEqual(self.notices('asked'), sorted([*ADMINS, OWNER]))
+        self.assertIn(MAIL, [m[0] for m in self.mails if m[1] == owner_rules.TEXTS['asked']])
+        self.assertEqual(self.notices('notice_new_phone_reason'), [OWNER], 'the old phone alone hears what it was')
+        self.assertIn(MAIL, [m[0] for m in self.mails if m[1] == owner_rules.TEXTS['notice_new_phone_reason']])
+        self.assertNotIn('password', json.dumps(base.SENT, default=str).lower(), 'no such mail lies in the queue')
+        NOW[0] += timedelta(hours=23, minutes=59)
+        self.assertEqual((self.step()['state'], self.row()['state']), ('waiting', rules.FACE_MATCHED))
+        for again in (lambda: self.refused(owner_api.owner_recover_password, PASSWORD),
+                      lambda: self.refused(owner_api.owner_recover_code_send)):
+            self.assertIn(again(), ('request_running', 'face_needed'), 'asking again shortens nothing')
+        NOW[0] += timedelta(minutes=2)
+        self.assertEqual(self.step()['state'], 'face_needed')
+        self.face_again()
+        self.assertEqual((self.step()['state'], self.row()['state']), ('accepted', rules.APPROVED))
+
+    def test_the_old_phone_or_any_administrator_stops_it_until_the_new_key(self):
+        for late in (False, True):
+            for user in (OWNER, ADMINS[3]):
+                with self.subTest(user=user, late=late):
+                    self.doCleanups()
+                    self.setUp()
+                    self.phone()
+                    self.new(owner_api.owner_recover_password, PASSWORD)
+                    if late:
+                        NOW[0] += timedelta(hours=24, minutes=1)
+                        self.step()
+                        self.face_again()
+                        self.assertEqual(self.step()['state'], 'accepted')
+                    pending = self.as_(ADMINS[0], owner_recovery.pending)
+                    self.assertTrue(pending['may_stop'])
+                    self.assertNotIn('password', json.dumps(pending).lower())
+                    self.as_(user, owner_recovery.stop)
+                    self.assertEqual((self.step()['state'], self.row()['state']), ('stopped', rules.REFUSED))
 
     def test_the_count_holds_for_another_request_too(self):
         self.phone()
@@ -269,9 +308,13 @@ class MasterPassword(Site):
         self.phone()
         for _ in range(5):
             self.refused(owner_api.owner_recover_password, 'Wrong!Lemon7&Otter')
+        NOW[0] += timedelta(minutes=61)
+        self.step()
+        self.face_again()
+        self.new(owner_api.owner_recover_password, PASSWORD)
         pending = self.as_(ADMINS[0], owner_recovery.pending)
-        told = json.dumps([pending, list(TABLES['Notification Log'].values()), list(TABLES['Activity Log'].values()), self.row()],
-                          default=str).lower()
+        theirs = [n for n in TABLES['Notification Log'].values() if n['for_user'] != OWNER]
+        told = json.dumps([pending, theirs, list(TABLES['Activity Log'].values()), self.row()], default=str).lower()
         self.assertNotIn('password', told)
         self.assertNotIn('master', told)
 
@@ -288,7 +331,7 @@ class MasterPassword(Site):
         self.as_(OWNER, owner_recovery.set_password, 'Another!Lemon7&Otter')
         self.phone()
         self.assertEqual(self.refused(owner_api.owner_recover_password, PASSWORD), 'password_wrong')
-        self.assertEqual(self.new(owner_api.owner_recover_password, 'Another!Lemon7&Otter')['state'], 'accepted')
+        self.assertEqual(self.new(owner_api.owner_recover_password, 'Another!Lemon7&Otter')['state'], 'waiting')
 
 
 class RecoveryMail(Site):
@@ -437,7 +480,7 @@ class Stopping(Site):
 
     def test_also_between_the_acceptance_and_the_new_key(self):
         signup_id = self.phone()
-        self.new(owner_api.owner_recover_password, PASSWORD)
+        self.as_(OWNER, owner_recovery.by_old_phone)
         fake.session.user = 'Guest'
         mobile_signup.status(signup_id=signup_id, install_id=INSTALL)
         self.assertTrue(SERVICE[0].invitations)
@@ -481,22 +524,22 @@ class NobodyKeepsTheOwnerOut(Site):
         self.assertEqual(signup.actions(fake.get_doc('Phone Sign-up Request', self.name), 'pm@example.com'), [])
         self.assertEqual(code_of(lambda: signup.rekey_undo(self.name, 'not today'))[0], 'owner_only')
 
-    def test_what_the_old_phone_or_the_password_accepted_is_stopped_by_the_owner_alone(self):
-        for way in (lambda: self.as_(OWNER, owner_recovery.by_old_phone),
-                    lambda: self.new(owner_api.owner_recover_password, PASSWORD)):
-            with self.subTest(way):
-                self.doCleanups()
-                self.setUp()
-                self.phone()
-                way()
-                for user in ADMINS:
-                    self.assertEqual(self.as_refused(user, owner_recovery.stop), 'nothing_to_stop', user)
-                    self.assertEqual(self.as_(user, owner_recovery.pending), {'running': False, 'stops': []},
-                                     'they do not see that a way without 24 hours was used')
-                self.assertEqual(self.row()['state'], rules.APPROVED)
-                self.assertTrue(self.as_(OWNER, owner_recovery.pending)['may_stop'])
-                self.as_(OWNER, owner_recovery.stop)
-                self.assertEqual(self.row()['state'], rules.REFUSED)
+    def test_what_the_old_phone_accepted_is_stopped_by_the_owner_alone(self):
+        self.phone()
+        self.as_(OWNER, owner_recovery.by_old_phone)
+        for user in ADMINS:
+            self.assertEqual(self.as_refused(user, owner_recovery.stop), 'nothing_to_stop', user)
+            self.assertEqual(self.as_(user, owner_recovery.pending), {'running': False, 'stops': []},
+                             'they do not see that a way without 24 hours was used')
+        self.assertEqual(self.row()['state'], rules.APPROVED)
+        self.assertTrue(self.as_(OWNER, owner_recovery.pending)['may_stop'])
+        self.as_(OWNER, owner_recovery.stop)
+        self.assertEqual(self.row()['state'], rules.REFUSED)
+
+    def test_the_old_phone_is_the_only_way_at_once(self):
+        self.assertEqual(owner_recovery.AT_ONCE, (owner_recovery.BY_PHONE,))
+        source = Path(owner_recovery.__file__).read_text(encoding='utf-8')
+        self.assertEqual(source.count('_grant(doc, state, '), 3, 'its definition, the old phone, and the end of the 24 hours')
 
     def test_the_24_hour_ways_are_stopped_by_an_administrator_until_the_new_key(self):
         self.phone()
@@ -529,14 +572,14 @@ class NobodyKeepsTheOwnerOut(Site):
             self.as_(ADMINS[1], owner_recovery.stop)
         self.assertEqual(len(ownership.read()['stops']), owner_rules.STOPS_KEPT)
 
-    def test_the_fast_ways_work_after_any_number_of_stops_and_requests(self):
+    def test_the_password_works_after_any_number_of_stops_and_requests(self):
         most = signup.settings()['requests_per_person_day']
         for _ in range(most + 2):
             self.phone()
             self.new(owner_api.owner_recover_vote_ask)
             self.as_(ADMINS[0], owner_recovery.stop)
         self.phone()
-        self.assertEqual(self.new(owner_api.owner_recover_password, PASSWORD)['state'], 'accepted')
+        self.assertEqual(self.new(owner_api.owner_recover_password, PASSWORD)['state'], 'waiting')
 
     def test_a_short_life_of_requests_closes_no_way(self):
         kept = signup.settings
@@ -550,7 +593,7 @@ class NobodyKeepsTheOwnerOut(Site):
                 signup.count('rekey-face', 'EMP-1', signup.FACE_TRIES_DAY, 99)
             self.phone()
         self.assertIn('-face-tries', str(alerts.call_args_list), 'it is told')
-        self.assertEqual(self.new(owner_api.owner_recover_password, PASSWORD)['state'], 'accepted')
+        self.assertEqual(self.new(owner_api.owner_recover_password, PASSWORD)['state'], 'waiting')
 
     def test_everybody_elses_daily_number_stands(self):
         with ownership.change() as state:
@@ -565,7 +608,7 @@ class NobodyKeepsTheOwnerOut(Site):
                                        'cell_number': '9876543210', 'personal_email': OWNER}
         self.phone()
         self.assertEqual((self.row()['account'], self.row()['employee']), (OWNER, 'EMP-1'))
-        self.assertEqual(self.new(owner_api.owner_recover_password, PASSWORD)['state'], 'accepted')
+        self.assertEqual(self.new(owner_api.owner_recover_password, PASSWORD)['state'], 'waiting')
 
     def test_stop_locks_the_request_before_the_record_as_every_other_step(self):
         self.phone()
@@ -667,8 +710,7 @@ class TheOpenCalls(unittest.TestCase):
         source = (folder / 'owner_api.py').read_text(encoding='utf-8')
         for name in re.findall(r'\ndef ([a-z]\w+)\(', source):
             self.assertIn(f'`{name}`', page)
-        notices = [c for c in owner_rules.NO_TEXT_YET if not c.startswith('notice_') and c != 'mail_code']
-        for code in [*notices, 'password_weak', 'password_common', 'password_wrong', 'password_locked', 'owner_phone_needed']:
+        for code in [*(code for codes in owner_rules.REFUSALS for code in codes), 'password_needed', 'password_weak', 'password_common', 'password_wrong', 'password_locked', 'owner_phone_needed']:
             self.assertIn(f'`{code}`', page)
 
 

@@ -1105,8 +1105,8 @@ Pure Python on `cryptography` (already a Frappe dependency); no Frappe imports. 
   account is refused at every request, whatever it is signed in with.
 - **Getting ownership back** (`owner_recovery.py`, kept for now only): on a new phone after the owner's own live face
   check, by the old phone, the master password, a code to a recovery email outside our own domains, or 3 of 4 of the
-  other administrators; the last two after 24 hours in which the old phone or any administrator stops it. What the old
-  phone or the master password accepted is stopped by the owner alone. Nobody refuses or undoes the owner's re-key, and
+  other administrators; the last three after 24 hours (the password too since 26 December 2026) in which the old phone or any administrator stops it. What the old
+  phone accepted is stopped by the owner alone. Nobody refuses or undoes the owner's re-key, and
   the day's numbers per person (requests, face checks) do not hold for it, so nobody uses them up. The last ten stops
   are kept with who made them and shown to the owner and the administrators. It never changes who the owner is.
 - **The server itself** is a bench command only. No flag makes a request or a background job count as one, also not the

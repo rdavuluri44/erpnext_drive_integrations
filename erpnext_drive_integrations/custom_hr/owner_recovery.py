@@ -10,7 +10,8 @@ The new phone asks as every person with a new phone does (`phone_app/signup.py`:
 nobody confirms that request (no project manager, no automatic accept, no full sign-up). Instead, in this order:
 
 1. **the old phone** (`by_old_phone`): signed by its key; at once;
-2. **the master password** (`by_password`): at once; five wrong ones close it for an hour;
+2. **the master password** (`by_password`): then 24 hours (owner, 26 December 2026; it was at once before); five wrong ones
+   close it for an hour;
 3. **a code to the recovery email** (`send_code`, `by_code`): then 24 hours;
 4. **a vote** (`ask_vote`, `vote`): at least 3 of 4 of the other administrators, rounded up, paused ones counted in the
    total; then 24 hours;
@@ -36,7 +37,7 @@ from erpnext_drive_integrations.custom_hr import ownership
 ENROLMENT = 'Field Face Enrolment'
 REQUEST = 'Phone Sign-up Request'
 BY_PHONE, BY_PASSWORD, BY_MAIL, BY_VOTE = 'old_phone', 'master_password', 'recovery_email', 'vote'
-AT_ONCE = (BY_PHONE, BY_PASSWORD)   # the ways without 24 hours: nobody but the owner stops them
+AT_ONCE = (BY_PHONE,)   # the way without 24 hours: nobody but the owner stops it
 CONFIRMED_BY = 'owner'   # what the request keeps as the role that confirmed it
 refuse = ownership.refuse
 
@@ -294,19 +295,24 @@ def by_old_phone():
 # ---------- 2. the master password ----------
 
 def by_password(signup_id, install_id, master_password):
-    """The master password on the new phone: at once. Five wrong ones close this way for an hour and tell the
-    administrators that somebody is trying, not how. The count is kept even though the call is refused."""
+    """The master password on the new phone: then 24 hours, in which everybody is told and the old phone or any
+    administrator stops it, as with the code and the vote. That it was the password is told only to the old phone and the
+    recovery email. Five wrong ones close this way for an hour and tell the administrators that somebody is trying, not
+    how. The count is kept even though the call is refused."""
     doc = _request(signup_id, install_id, 'owner-password')
     wrong = None
     with ownership.change() as state:
         _open(doc, state)
+        _slow_way(doc, state)
         private = state['private']
         until = ownership.when(private.get('locked_until'))
         if until and until > ownership.now():
             refuse('password_locked', frappe.ValidationError)
         if rules.password_matches(master_password, private.get('password')):
             private.update(tries=0, locked_until=None)
-            _grant(doc, state, BY_PASSWORD)
+            state['recovery'] = _asked(doc, BY_PASSWORD, start=_in_a_day())
+            _tell_all(state, 'asked')
+            _tell_owner(state, 'notice_new_phone_reason', mail=False)
         else:
             wrong = 'password_wrong'
             private.update(tries=int(private.get('tries') or 0) + 1, locked_until=None)
@@ -314,11 +320,11 @@ def by_password(signup_id, install_id, master_password):
                 wrong = 'password_locked'
                 until = ownership.now() + datetime.timedelta(hours=rules.PASSWORD_LOCK_HOURS)
                 private.update(tries=0, locked_until=until.isoformat())
-                # Nothing runs that anybody could stop; the code names no password, because it is what people see for now.
+                # Nothing runs that anybody could stop; the text names no password.
                 _tell_all(state, 'notice_owner_tries')
     if wrong:
         _counted(wrong)
-    return _answer(doc, 'accepted')
+    return _answer(doc, 'waiting')
 
 
 def set_password(master_password):
@@ -373,7 +379,7 @@ def _new_code(private, purpose, address):
     private['codes_sent'] = {today: count}
     private['code'] = {'mark': _code_mark(purpose, address, code), 'for': purpose, 'address': address, 'tries': 0,
                        'until': until.isoformat()}
-    if not _send(address, rules.text('mail_code'), code):
+    if not _send(address, rules.text('mail_code_subject'), rules.text('mail_code', code=code)):
         refuse('mail_not_sent', frappe.ValidationError)
 
 
@@ -539,16 +545,16 @@ def _tell_all(state, code):
     _tell_owner(state, code)
 
 
-def _tell_owner(state, code):
-    ownership.tell([state['owner']['user']], code)   # their old phone, whoever has it
+def _tell_owner(state, code, mail=True):
+    ownership.tell([state['owner']['user']], code, mail=mail)   # their old phone, whoever has it
     if state['private'].get('mail'):
         _send(state['private']['mail'], rules.text(code), rules.text(code))
 
 
 def stop():
     """The old phone or any administrator stops a request with 24 hours, also in the moment between its acceptance and
-    the new phone's key. What the old phone or the master password accepted at once is the owner's alone to stop. No
-    check-in is asked for: it only takes something away. Who stopped it is kept and shown to all of them (`pending`)."""
+    the new phone's key. What the old phone accepted at once is the owner's alone to stop. No check-in is asked for: it
+    only takes something away. Who stopped it is kept and shown to all of them (`pending`)."""
     from erpnext_drive_integrations.custom_hr import access, administrators
     from erpnext_drive_integrations.phone_app import signup, signup_rules
     user = ownership.signed()
@@ -655,19 +661,15 @@ def pending():
 
 
 def enrolled(doc):
-    """signup.check_enrolment, once the new phone's key is there: the administrators hear the agreed text; why it was
-    accepted goes only to the owner's phone and recovery email."""
+    """signup.check_enrolment, once the new phone's key is there: the administrators, the owner's phone and the recovery
+    email hear the agreed text."""
     if not handles(doc.get('account')):
         return
     from erpnext_drive_integrations.custom_hr import administrators
     try:
         with ownership.change() as state:
-            running, state['recovery'] = _running(state, doc), None
-            ownership.tell(administrators.active(state, but=state['owner']['user']), 'new_phone')
-            reason = rules.text('notice_new_phone_reason')
-            ownership.tell([state['owner']['user']], 'notice_new_phone_reason')
-            if state['private'].get('mail'):
-                _send(state['private']['mail'], reason, f"{reason}: {running['way'] if running else CONFIRMED_BY}")
+            state['recovery'] = None
+            _tell_all(state, 'new_phone')
     except ownership._busy():
         raise
     except Exception:  # noqa: BLE001 - the phone is enrolled; the notice is not worth undoing it
