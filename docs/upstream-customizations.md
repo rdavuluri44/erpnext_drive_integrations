@@ -1216,6 +1216,27 @@ Made against: v16.60.0 (`886ab6a`). See also FRAPPE-5, -7, -8, -18.
 - **Upgrade:** **re-check:** on the test site a sign-out on a phone ends a computer's session within seconds. **Silent** if Frappe signs tokens out another way: computers would stay signed in.
 - **Tests:** `tests/test_phone_signout.py`. Upstream issue: none.
 
+### FRAPPE-45 While somebody helps, the Desk reads from Frappe's own objects whether a page is drawn (P347)
+
+- **What:** a helper sees a page of the business system only once Frappe has drawn it and nothing stands over it. Frappe
+  changes the address first and keeps the page before on the screen until the new record has come, so the address alone
+  is not enough. Nothing of Frappe is changed; the Desk only reads.
+- **How:** `erpnext_drive_integrations/www/place_holder.html`. `helpDrawn` reads `frappe.router` (`current_route`, `routes`,
+  `path_on_screen()`, `private_workspace()`), `frappe.container.page` (`label`, `frm`), `cur_frm` (`doctype`, `docname`, `doc`,
+  `layout.doc`), `frappe.workspaces`, `frappe.workspace._page`, `.workspace-skeleton`, `frappe.query_report` (`report_name`, `report_doc`,
+  `datatable`); `erpStands` reads `frappe.request.ajax_count`. `openOver` knows what opens over a page by its role and class
+  (the lists `OVER` and `BESIDE`: `.modal`, `.awesomplete`, `.dropdown-menu`, `.popover`, `.side-panel`, `.es-toast`, ...), and
+  counts everything beside `.main-section` in the document.
+- **Made against:** Frappe 16.63.1.
+- **Upgrade:** **re-check.** A renamed object covers the page (safe, but the helper sees nothing). **Silent and unsafe:** a new kind of
+  box, list or panel drawn inside `.main-section` with a class or role that is not in `OVER` is shown to the helper; so is an old
+  page if Frappe sets the objects above before it draws. Compare `router.js`, `views/container.js`, `views/formview.js`,
+  `form/form.js`, `views/workspace/workspace.js`, `views/reports/query_report.js` and `ui/components/` with the version before.
+- **Tests:** `tests/test_desk_notices.py` (a stand-in for Frappe, not Frappe itself). On the test site, with a second person
+  helping: open a form, a list, a report and a workspace (each is seen); go from one record to another on a slow line (the old one is
+  never seen under the new address); open a dialog, a link field's list, a menu, the notifications and a mail (the page is
+  covered while each is open).
+
 ## HRMS (Frappe HR)
 
 Made against: v16.60.0 (`1b2d7e0`). See also FRAPPE-5, -7, -8.
