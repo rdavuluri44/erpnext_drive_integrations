@@ -785,6 +785,7 @@ def leaves_nothing(wc):
         time.sleep(6)
         until(lambda: main.run("it.holds && !it.due && !it.wiping") is True, 20)
         got = desk(has)
+        check("the ERP's sign-in is known", main.run("!!it.who.sid") is True, main.run("it.session.cookies.get({}).then((l) => l.map((c) => [c.name, c.domain, c.session]))"))
         check(f"a start straight into the Desk of {user}: " + ("what this person kept is there" if what else "nothing of anybody else"), got[0] == what, got)
         desk(keep)
         time.sleep(1)

@@ -103,7 +103,8 @@ class Sites:
                 if body:
                     self.send_header("Content-Type", kind)
                 for name, value in more.items():
-                    self.send_header(name.replace("_", "-"), value)
+                    for one in value if isinstance(value, list) else [value]:
+                        self.send_header(name.replace("_", "-"), one)
                 self.end_headers()
                 self.wfile.write(body)
 
@@ -166,7 +167,7 @@ class Sites:
                 else:
                     who = "desk" if url.path == "/app" else url.path[1:]
                     self.give(sites.status if who == "desk" else 200, ("<!doctype html>" + AGENT % who + PAGES.get(who, "")).encode(),
-                              **({"Set_Cookie": f"user_id={sites.user}; Path=/\r\nSet-Cookie: sid=of-{sites.user}; Path=/; Max-Age=9999; HttpOnly"} if who == "desk" else {"Cross_Origin_Opener_Policy": "same-origin-allow-popups"} if who == "alone" else {}))
+                              **({"Set_Cookie": [f"user_id={sites.user}; Path=/", f"sid=of-{sites.user}; Path=/; Max-Age=9999; HttpOnly"]} if who == "desk" else {"Cross_Origin_Opener_Policy": "same-origin-allow-popups"} if who == "alone" else {}))
 
             def do_POST(self):
                 body = self.rfile.read(int(self.headers["Content-Length"]))
