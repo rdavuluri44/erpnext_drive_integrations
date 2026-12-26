@@ -43,6 +43,15 @@ const DESK_ONLY = ['cover-ok', 'support-state', 'support-ended'];
 const SUPPORT_FROM_DESK = ['support-open', 'cover', 'support-close'];
 const MAX_BOXES = 32;
 const MAX_COORD = 100000;
+// The tabs whose Desk page handed a view over. When such a tab's top frame commits a new document (a load or a reload;
+// not an in-page history change, which keeps the page) or the tab closes, the gate gets support-close at once: it
+// covers everything and ends the view, so the next page in that tab is never seen. desk-support.js also sends it on
+// pagehide; whichever comes first counts, and a second one changes nothing.
+const supportTabs = new Set();
+function supportGone(tabId) {
+  if (!supportTabs.delete(tabId)) return;
+  if (port) port.postMessage({type: 'support-close'});
+}
 // The Desk's message for the gate, checked and rebuilt with only its own fields, or null (as desk-support.js checks it).
 function supportShape(m) {
   if (m.type === 'support-open') {
@@ -233,7 +242,11 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     try { origin = origin || new URL(sender.url).origin; } catch (e) { origin = ''; }
     deskReady.then(() => {
       const out = supportShape(msg);
-      if (port && out && deskOrigin && origin === deskOrigin && sender.frameId === 0) port.postMessage(out);
+      if (!port || !out || !deskOrigin || origin !== deskOrigin || sender.frameId !== 0) return;
+      const tab = sender.tab && sender.tab.id;
+      if (out.type === 'support-open' && tab !== undefined) supportTabs.add(tab);
+      if (out.type === 'support-close') supportTabs.delete(tab);
+      port.postMessage(out);
     });
     return;
   }
@@ -285,12 +298,13 @@ function withinThree(tabId) {
 // commit). Kept in memory: the native helper's open port keeps this worker running; the oldest are dropped past 500.
 const shown = new Set();
 chrome.webNavigation.onCommitted.addListener((e) => {
+  if (e.frameId === 0) supportGone(e.tabId);   // Get help: a new document in the Desk's tab, whatever its address
   if (e.frameId !== 0 || !/^https?:/.test(e.url || '')) return;
   shown.delete(e.tabId);
   shown.add(e.tabId);
   if (shown.size > 500) shown.delete(shown.values().next().value);
 });
-chrome.tabs.onRemoved.addListener((tabId) => { shown.delete(tabId); backs.delete(tabId); leftAlone.delete(tabId); });
+chrome.tabs.onRemoved.addListener((tabId) => { supportGone(tabId); shown.delete(tabId); backs.delete(tabId); leftAlone.delete(tabId); });
 
 // The Desk's own window: the kiosk's first (its lowest id) ordinary or app window. Pop-ups (print view, sign-in) and
 // later windows are windows the Desk opened.

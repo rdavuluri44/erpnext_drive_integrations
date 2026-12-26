@@ -631,7 +631,9 @@ with `{type: "state", state, helper}` and `{type: "ended", reason}`. App and nod
 - **Asked again.** After `no_answer` the helper may ask again: the same id with a new secret and a new challenge. So a device takes `support-open` for an id it has had before, and asks the person anew.
 - **Who reports an end.** The ERP takes `ended:` with any reason of this section; the first one it has stands. The thin client's gate reports the ends it decides itself: `ended_person` (End now), `time_limit`, `lost`; nothing after
   the ERP's no. For `support-close` the Desk tells the ERP and the gate answers `support-ended {reason: "ended_person"}`; the Windows client's node asks `view` first and reports `lost` when the ERP has no reason yet. A broken connection is noticed by the relay too, which tells the ERP.
-- Another helper's name in the middle of a view ends it (`not_allowed`).
+- Another helper's name in the middle of a view ends it (`not_allowed`). `secret_sha256` is the same from the question to the end of a view: the ERP makes a new secret only when a helper takes or asks
+  again. So another hash, during the question or the view, is another helper or another attempt and ends the running one; an empty hash alone ends nothing.
+- When the Desk's page goes away (another document, a closed tab, a lost connection to it), the device covers everything at once and ends the view.
 
 **Who sees "Get help".** Only where the device can be viewed: a thin client whose `tc-info` lists `support` in `can`, or a Windows client whose `desktopClient.can` has it. An older image and a plain browser do not
 show it. Taking a request and seeing the picture needs neither: every helper's Desk has that.

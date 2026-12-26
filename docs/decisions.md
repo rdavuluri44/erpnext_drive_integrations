@@ -28,6 +28,12 @@ discussion that led to a decision is not repeated here.
   gate; RFB 3.8 on both sides.
 - **Our reading, beside the contract:** `SetPixelFormat` passes only before the first picture is asked for; each picture
   update keeps the boxes it started with until the next notice, so the relay's notice never understates what is shown.
+- **After an independent review (27 December 2026):** when the Desk's page goes away (sign-out, reload, crash, the tab
+  closed) the consent extension sends `support-close` (on `pagehide`, and when the tab's top frame commits a new
+  document or the tab closes), and the gate covers everything at once on `support-close` and whenever a consent
+  connection drops; a relay that dials while the ERP's reply to the Allow is on its way is held up to 10 seconds
+  instead of refused (its secret is good only once); and the helper is compared by name and by `secret_sha256`, because
+  two people can share a name.
 - **Not checked:** a real thin client with the real ERP, relay and viewer (only unit tests with fake RFB streams).
 - **Where:** guide `docs/guides/thin-clients.md` (section 34; section 32 marked replaced), SOP
   `docs/sop/thin-client-image.md` ("Support with the person's consent: Get help"), `integrations/thinclient/README.md`,
