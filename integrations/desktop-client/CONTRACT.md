@@ -618,6 +618,9 @@ count as `all`. The box is flat grey; its text is drawn by the helper's Desk, no
 with `{type: "state", state, helper}` and `{type: "ended", reason}`. App and node carry the same as `support_open`, `support_cover`, `support_cover_ok`, `support_close`, `support_ended`; `support_ask`,
 `support_answer`, `support_bar` stay, with the ERP's helper name.
 
+**Who sees "Get help".** Only where the device can be viewed: a thin client whose `tc-info` lists `support` in `can`, or a Windows client whose `desktopClient.can` has it. An older image and a plain browser do not
+show it. Taking a request and seeing the picture needs neither: every helper's Desk has that.
+
 **Record.** Who asked, who took it, the answers, start, end and reason, in the ERP; the device keeps its own lines as before. No picture and no page name is kept.
 
 ## 18. The Desk's fixed place for messages
