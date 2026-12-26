@@ -5,66 +5,42 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/url"
 	"os"
 	"path"
 	"regexp"
 	"strings"
 
+	"example.com/erp/wc-update/internal/pe"
 	"example.com/erp/wc-update/internal/wcu"
 )
 
-// The browser engine of a release is never older than chromium_min in app/cef.lock.json. What counts is the version that
-// stands in libcef.dll itself, not what the lock file says it should be: the package may have been built long ago.
+// The browser engine of a release is never older than chromium_min in app/electron.lock.json. What counts is the version that
+// stands in wc.exe itself, not what the lock file says it should be: the package may have been built long ago.
 
-var chromiumRE = regexp.MustCompile(`^\d{1,5}\.\d{1,5}\.\d{1,5}\.\d{1,5}$`)
-
-// engineVersion reads "chromium-156.0.8078.159" out of the library's version information, where it stands as UTF-16. If
-// there is more than one, the oldest counts.
-func engineVersion(r io.Reader) (string, error) {
-	const keep = 128 // longer than the text, which may lie across two pieces
-	mark := []byte("c\x00h\x00r\x00o\x00m\x00i\x00u\x00m\x00-\x00")
-	oldest := ""
-	piece, have := make([]byte, 1<<20), 0
-	for {
-		n, err := io.ReadFull(r, piece[have:])
-		have += n
-		end := err == io.EOF || err == io.ErrUnexpectedEOF
-		if err != nil && !end {
-			return "", err
-		}
-		for at := 0; ; {
-			i := bytes.Index(piece[at:have], mark)
-			if i < 0 || (!end && at+i > have-keep) { // the last part comes again with the next piece
-				break
-			}
-			at += i + len(mark)
-			var text []byte
-			for j := at; j+1 < have && len(text) < 40 && piece[j+1] == 0 && strings.IndexByte("0123456789.", piece[j]) >= 0; j += 2 {
-				text = append(text, piece[j])
-			}
-			if v := string(text); chromiumRE.MatchString(v) && (oldest == "" || wcu.Compare(v, oldest) < 0) {
-				oldest = v
+// engineVersion gives the versions of Electron and Chromium in the program. If there is more than one, the oldest counts.
+func engineVersion(exe []byte) (electron, chromium string, err error) {
+	oldest := func(all []string) (v string) {
+		for _, each := range all {
+			if v == "" || wcu.Compare(each, v) < 0 {
+				v = each
 			}
 		}
-		if end {
-			break
-		}
-		copy(piece, piece[have-keep:have])
-		have = keep
+		return v
 	}
-	if oldest == "" {
-		return "", errors.New("libcef.dll does not say which Chromium it is")
+	e, c := pe.Versions(exe)
+	if electron, chromium = oldest(e), oldest(c); electron == "" || chromium == "" {
+		return "", "", errors.New("wc.exe does not say which Electron and Chromium it is")
 	}
-	return oldest, nil
+	return electron, chromium, nil
 }
 
-// checkEngine gives the engine's version, and refuses a release with one that is too old.
-func checkEngine(lib io.Reader, lock string, trial bool) (string, error) {
+// checkEngine gives the engine as the release file names it, "45.8.2/156.0.8078.159" (Electron's version, then Chromium's),
+// and refuses a release with one that is too old.
+func checkEngine(exe []byte, lock string, trial bool) (string, error) {
 	data, err := os.ReadFile(lock)
 	if err != nil {
-		return "", errors.New("--engine: app/cef.lock.json cannot be read")
+		return "", errors.New("--engine: app/electron.lock.json cannot be read")
 	}
 	var l struct {
 		Min string `json:"chromium_min"`
@@ -72,23 +48,54 @@ func checkEngine(lib io.Reader, lock string, trial bool) (string, error) {
 	if json.Unmarshal(data, &l) != nil || !chromiumRE.MatchString(l.Min) {
 		return "", errors.New("--engine: no chromium_min in it")
 	}
-	have, err := engineVersion(lib)
+	electron, chromium, err := engineVersion(exe)
 	if trial {
+		have := electron + "/" + chromium
 		if err != nil {
-			have = "unknown"
+			have, chromium = "unknown", "unknown"
 		}
 		fmt.Fprintf(os.Stderr, "\n"+strings.Repeat("*", 78)+"\n"+
 			"***  TRIAL BUILD, NOT A RELEASE. For our own test PCs only: give it to nobody else.\n"+
-			"***  Browser engine: Chromium %s. A release needs %s or newer.\n"+strings.Repeat("*", 78)+"\n\n", have, l.Min)
+			"***  Browser engine: Chromium %s. A release needs %s or newer.\n"+strings.Repeat("*", 78)+"\n\n", chromium, l.Min)
 		return have, nil
 	}
 	if err != nil {
 		return "", err
 	}
-	if wcu.Compare(have, l.Min) < 0 {
-		return "", fmt.Errorf("REFUSED: the browser engine is Chromium %s, and a release needs %s or newer (chromium_min in cef.lock.json)", have, l.Min)
+	if wcu.Compare(chromium, l.Min) < 0 {
+		return "", fmt.Errorf("REFUSED: the browser engine is Chromium %s, and a release needs %s or newer (chromium_min in electron.lock.json)", chromium, l.Min)
 	}
-	return have, nil
+	return electron + "/" + chromium, nil
+}
+
+var (
+	chromiumRE = regexp.MustCompile(`^\d{1,5}\.\d{1,5}\.\d{1,5}\.\d{1,5}$`)
+	// What must not come along: Electron's own start program, which would run any folder it is given, and the app before Electron.
+	leftoverRE = regexp.MustCompile(`(?i)^(electron\.exe|libcef\.dll|chrome_elf\.dll|wc\.dll|resources/(default_app\.asar|app/.*)|.*\.(pdb|map))$`)
+)
+
+// checkApp refuses an app's folder that is not whole or holds something of these.
+func checkApp(files map[string]string) error {
+	for _, name := range []string{"wc.exe", "resources/app.asar", "pages/start.html", "pages/logo.svg"} {
+		if files[name] == "" {
+			return fmt.Errorf("%s is missing", name)
+		}
+	}
+	for name := range files {
+		if leftoverRE.MatchString(name) {
+			return fmt.Errorf("%s does not belong into a package", name)
+		}
+	}
+	return nil
+}
+
+// checkProgram looks at the finished wc.exe: Electron's switches as the contract wants them, and the app.asar that it names.
+func checkProgram(exe, asar string) error {
+	data, err := os.ReadFile(exe)
+	if err != nil {
+		return err
+	}
+	return errors.Join(pe.CheckFuses(data), pe.CheckSeal(exe, asar))
 }
 
 func kind(trial bool) string {

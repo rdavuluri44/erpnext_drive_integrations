@@ -66,7 +66,8 @@ SERVICE_REFUSALS = {
                    'command on the control server.',
     'unknown_node': 'The control server has no thin client with this machine key and name.',
     'renewed_recently': 'This thin client was renewed a short time ago.',
-    'key_changed': 'This thin client was approved with another signing key: it is approved again, not renewed.',
+    # The owner's sentence (26 December 2026), as `worded` says it: "This Windows client was approved with another key. Approve it again."
+    'key_changed': 'This thin client was approved with another key. Approve it again.',
     'node_expired': 'This thin client\'s time on the private network ran out: it is approved again, not renewed.',
 }
 
