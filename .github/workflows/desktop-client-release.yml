@@ -2,6 +2,9 @@ name: Windows client, a release
 # P198: makes a release of the Windows client. It is called from a deployment's own private repository, which holds the
 # settings (config.json) and the logo; the package has them inside, so it stays there as an artifact and never comes here.
 # It needs no key and signs nothing: the code in the summary is what the administrator compares on the phone.
+# A release that ends a pause must stand in a list with `paused_below`, or the PCs go on with the old version until it is installed.
+# Nothing to set here: the ERP adds it when the version is approved (`lowest_good`, erpnext_drive_integrations/desktop_updates/rules.py),
+# and the phone shows "Pause: every version older than ...". A list made by hand must carry it.
 #
 #   jobs:
 #     release:

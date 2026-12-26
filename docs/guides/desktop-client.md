@@ -5,6 +5,9 @@ The program and its full package pass their checks on GitHub's Windows; with the
 has not run yet (section 7). **Its second round** (calls in Chat, the tick between Windows clients, approval that renews by
 itself, two more notifications, the pause) is built and joined, and passes the same checks.
 
+**Its fourth round** (agreed by the owner on 26 December 2026) moves the window from CEF to Electron, sends every file to Drive instead of the PC, opens listed outside websites inside
+the window and shows help inside the Desk. The window is built; the parts are being joined.
+
 **Its third round** (agreed by the owner on 25 December 2026) is described here as it will be: new keys, one window, Lock, updates approved on a
 phone, the approval's key in the security chip, the owner's list for support viewing. The server's, the Desk's, the node's, the updater's
 and the window's own (keys, one window, Lock, the pause's new texts) are built and joined; what is said of the window was seen on GitHub's Windows with a stand-in Desk. The administrators' page for updates is `/admin-updates` (26 December 2026; not tried on a site). Links in mail (P397) are not built. Development of this part is assisted by AI agents (see the repository README).
@@ -59,7 +62,7 @@ For each PC:
 8. Install and approve ([SOP: installing](../sop/windows-client-install.md), [SOP: approving](../sop/thin-client-approval.md),
    section A2).
 
-Check at the end: the Desk opens after the phone sign-in; a page prints; a download arrives; the keys of section 4 work, F5 and Alt+F4 do nothing;
+Check at the end: the Desk opens after the phone sign-in; a page prints; a download arrives in Drive; the keys of section 4 work, F5 and Alt+F4 do nothing;
 Lock locks Windows; the window comes back from the taskbar after Close; Alt+Tab, the Win key, Ctrl+Alt+Del and Win+L still
 belong to Windows.
 
@@ -74,15 +77,15 @@ belong to Windows.
    days, or ended by an administrator: the code comes again.
 3. **Sign-in** by phone only. No password and no passkey is kept on the PC. A newer sign-in on another computer ends
    this one, with the Desk's own message (P172).
-4. **Work.** The Desk full screen, with Close as the only window button. Files a page downloads go to the PC's Downloads.
+4. **Work.** The Desk full screen, with Close as the only window button. Files a page downloads go to Drive, Personal, Downloads, as on a thin client (owner, 26 December 2026); nothing is saved on the PC.
    **Calls in Chat** have camera, microphone and screen sharing, there and nowhere else. For screen sharing the person picks
-   each time what to share; our own window is not in that list: to show it, choose "Entire Screen". A call goes on while the window is put away and ends at the sign-out or a pause. It uses the
+   each time what to share; our own window is not in that list: to show it, choose "Entire screen". A call goes on while the window is put away and ends at the sign-out or a pause. It uses the
    microphone, loudspeaker and camera that are chosen as default **in Windows' settings** (section 5, limits).
 5. **Close** puts the window away, and only Close: it stays on the taskbar, in Alt+Tab and as an icon beside the clock ("Open", "Quit").
    The person stays signed in. Notifications come only now. **Lock**, in the person's menu just above Sign out and in the command box, locks Windows.
 6. **With Windows** it starts put away, ready on the taskbar.
 7. **No connection.** It says so and tries again by itself. The Inbox and tasks read last can still be read.
-8. **LocalSend.** As on a thin client, between Windows clients and thin clients. Received files go to the PC's Downloads.
+8. **LocalSend.** As on a thin client, between Windows clients and thin clients. Received files go to Drive, Personal, Downloads.
    Between Windows clients the tick and the full name appear when the ERP itself vouches for the person at the other PC.
 9. **Support.** An administrator on the owner's list asks to view; the PC asks the business system about them first, and again every 20 seconds; the window comes to the front and the person answers Allow or Decline,
    each time. Allow works after one second. A strip with "End now" stays while it runs. While the window is put away,
@@ -97,7 +100,7 @@ belong to Windows.
 12. **The phone's sign-out signs this PC out too,** at once ([sign-in](sign-in.md)).
 13. **One window.** A link to one of our own pages opens in the running Desk, without a reload and without a question. Only the print view, and Windows' own
     phone sign-in, are windows of their own; a report the business system prints "from a new window" opens the print window too. An empty new window of Mail, Drive or Chat is refused, there
-    are no small video windows, and one of our own addresses that has no place in the Desk opens nothing (a file goes to the downloads). Other websites open in the PC's own browser.
+    are no small video windows, and one of our own addresses that has no place in the Desk opens nothing (a file goes to Drive). **Outside websites** on the administrators' list open in the same window, below the Desk's bar, one tab for each ([outside websites](thin-client-web.md)); the PC's own browser is never started.
 14. **Removal** from Windows' list of installed apps takes the program and its data away. **The PC's device stays on the
     private network until an administrator removes it** ([SOP](../sop/private-network-devices.md)).
 
@@ -116,18 +119,19 @@ on 25 December 2026, the pause and Lock once more that day; the texts are in `ap
 | Too old | "This version is too old. Update it to go on." Failed: "It did not work. Nothing was changed." | "Update now", "Try again" |
 | Settings missing | "This program is not set up on this PC. Ask your administrator." | "Close" |
 | The engine does not start | "The program could not start. Restart the PC. If it happens again, ask your administrator." | "Close" |
-| A LocalSend file arrived (the Desk's) | "The file is in your downloads." Failed: "Could not save the file. Nothing was saved." | |
-| A page's download, 20 seconds at the bottom of the window | "The file is in your downloads." Failed: "The file was not downloaded. Try again." | "Open" (for documents and pictures; for any other type it only shows the folder), "Show in folder" |
+| A LocalSend file arrived (the Desk's) | the same words as on a thin client: "Saved to Drive, Personal, Downloads: ..." ([LocalSend](thin-client-localsend.md); owner, 26 December 2026). ~~"The file is in your downloads."~~ | |
+| A page's download (the Desk's) | the same words. It did not come through: "The file was not downloaded. Try again." ~~"The file is in your downloads.", "Open", "Show in folder"~~ (replaced 26 December 2026: nothing is saved on the PC) | "Close" |
 | A download from another site is blocked | "This file was blocked. It is not from one of our sites." | |
-| A download of a refused type (section 4) | today the same words, which do not fit it. **The text is with the owner** | |
+| A download of a refused type (the Desk's; section 4) | "This file was blocked. This kind of file is not allowed." (owner, 26 December 2026) | "Close" |
+| A website that is not on the list, or not allowed to take or give files | the Desk says it ([outside websites](thin-client-web.md)) | ask, where asking is possible |
 | Paused | "<name> is paused for a security update. Use your phone for now." ~~"Use the ERP in your browser for now."~~ | "Close" |
 | A pause comes, with unsaved work | "<name> will pause for a security update at 14:30. Save your work in <app> before then, or it will be lost." | "Keep working", "Close anyway" |
 | Lock did not work (the Desk's) | "It did not work. The screen is not locked. Try again." | "OK" |
 | A browser on the PC, for a person whose block is on ([sign-in](sign-in.md)) | "Use ERP Desktop on this PC to sign in. Ask your administrator if you do not have it." | |
-| Support asks | "Support wants to see your screen" "<name> asks to see this window. Nothing is shown unless you allow it. You can end it at any time." | "Allow", "Decline" |
-| Support is viewing | "Support (<name>) is seeing this window." | "End now" |
+| A helper asks to see the window | "<name> wants to help you and asks to see this window. Nothing is shown unless you allow it. You can end it at any time." (owner, 26 December 2026) | "Allow", "Decline" |
+| A helper sees the window | "<name> is seeing this window." On a page the helper may not see: "<name> can't see this page." | "End now" |
 | Quit, with unsaved work | "You have unsaved work in <app>. If you close now, it will be lost." | "Keep working", "Close anyway" |
-| Something waits, window put away | "An approval is waiting for you." "You have new mail." "You have a new chat message." "A task is overdue." "Someone wants to send you a file." "Sign in again to keep getting notifications." | click it |
+| Something waits, window put away | "An approval is waiting for you." "You have new mail." "You have a new chat message." "A task is overdue." "Someone wants to send you a file." "Someone is seeking help." "Sign in again to keep getting notifications." | click it |
 
 ## 4. The rules (logic)
 
@@ -141,14 +145,16 @@ unless a line says otherwise.
 | Installs and starts with Windows without asking | Owner. Pinning to the taskbar cannot be done without Windows asking the person, so starting with Windows takes its place |
 | Notifications on by default, only while the window is put away, no names and no amounts | Owner: "so the user knows if something is waiting for him"; other people can see the screen |
 | Sign-in by phone only | As on thin clients; no secret on the PC |
-| CEF used directly, with Chromium's sandbox on | The sandbox keeps a page that exploits a flaw away from the person's files. CefSharp runs without it. The trial's window (C#, CefSharp) was replaced by `app/` and removed |
-| Only our own sites load. Another address the person clicks opens in their own browser, one per click; anything else is blocked | A smaller target, and no second browser to manage |
-| Downloads only from our own sites (`desk`, `sites`, `sign_in_site`), or made by one of their pages; checked again after a redirect (security review, 25 December 2026) | A page cannot bring a stranger's file onto the PC |
+| Electron, with Chromium's sandbox on for every page and no Node.js in any page (owner, 26 December 2026, after a trial; sections 5 and 6) | The sandbox keeps a page that exploits a flaw away from the person's files |
+| Only our own sites load in the Desk. Another address the person clicks goes to the Desk, one per click: a listed website opens inside the window, for any other the person can ask. Nothing opens in the PC's own browser (owner, 26 December 2026) | One rule for thin clients and Windows clients |
+| **Outside websites** open below the Desk's bar, one tab for each. They have a memory of their own that is wiped at the sign-out, share nothing with the Desk, and reach only the hosts on the list, never this PC or a private network. Uploads and downloads only where an administrator ticked them; a file for an upload comes from Drive, never from the PC (owner, 26 December 2026) | An outside page must not reach our data or carry a file away |
+| An outside website never fills the whole screen (design) | Without our tabs above it, a site could pass for the Desk |
+| Downloads only from our own sites (`desk`, `sites`, `sign_in_site`), or made by one of their pages; checked again after a redirect (security review, 25 December 2026). **They stay in memory and go to the person's Drive, Personal, Downloads, never to the PC's disk** (owner, 26 December 2026) | Files of ours never land on the PC, and a page cannot bring a stranger's file |
 | Scripts, pictures, fonts and connections that our own sites take from elsewhere are **not** blocked by the program (design) | It could not stop every kind (WebSockets), and it would break pictures in mail and Drive's maps. Each site's own content security policy decides |
 | "No Bluetooth" and "sign-in failed" come up only over the sign-in site (`sign_in_site`) or the Desk's own sign-in | The engine does not say when a page asks for a passkey, so a setting names the site |
-| Browser security fixes **as soon as CEF has them**; when a critical one is late, the owner decides ([SOP](../sop/windows-client-late-browser-fix.md)) | CEF follows Chrome by days; we cannot be faster than CEF |
-| No release to staff before CEF has Chromium 156.0.8078.159 or later | It fixes a critical flaw (CVE-2026-155242). Enforced: `chromium_min` in `app/cef.lock.json`; a release with an older engine cannot be put together, so no phone is asked to approve one |
-| A trial build, for our own test PCs, may have an older engine. It has its own channel and file names, and never mixes with a release | Testing must go on while CEF is late, without a way for that build to reach staff |
+| Browser security fixes **as soon as Electron has them**; when a critical one is late, the owner decides ([SOP](../sop/windows-client-late-browser-fix.md)) | Electron follows Chrome by days; we cannot be faster than Electron |
+| No release to staff with a Chromium older than 156.0.8078.159 | It fixes a critical flaw (CVE-2026-155242). Electron 45.8.2 has it. Enforced: `chromium_min` in `app/electron.lock.json`; a release with an older engine cannot be put together, so no phone is asked to approve one |
+| A trial build, for our own test PCs, may have an older engine. It has its own channel and file names, and never mixes with a release | Testing must go on while Electron is late, without a way for that build to reach staff |
 | Approval per Windows user, for 30 days | One person cannot use another's device; a forgotten device ends by itself |
 | It renews by itself while its person signs in there with a passkey (owner, 25 December 2026: "go = all others", to the recommendation). At most once in 24 hours, never past one full period, never after an administrator's Remove or Expire. The passkey sign-in is at most 30 days old, and never older than one period of the approval (security review, 25 December 2026) | A PC in daily use needs no monthly visit; an unused or removed one still ends. Without the age limit, one passkey sign-in long ago would renew for as long as the session lives |
 | Camera, microphone and screen sharing for Chat's site only (owner, 25 December 2026: "webcam /mic th user ever need in the app is for matrix calls") | Every other page has no need of them |
@@ -156,12 +162,12 @@ unless a line says otherwise.
 | A pause comes in the signed update list and lasts until the version with the fix runs. After it, every list names the lowest good version (`paused_below`), so an older one stays paused for good | A PC must not go on with the old engine because the fix failed to install, or because it was off during the pause |
 | A pause waits for unsaved work, 30 minutes at most (owner, 25 December 2026: "build the 30 minutes"). Then it comes and what is not saved is lost | People can finish a sentence, but nobody goes on for days in an engine with a known flaw |
 | While paused, a ready fix installs by itself, without a question (design) | The Desk is closed anyway; nobody has to know that a restart is needed |
-| "Open" starts documents and pictures only: pdf, txt, csv, rtf, md, docx, xlsx, pptx, jpg, jpeg, png, gif, webp, heic, heif, bmp, tif, tiff. Every other type, the older doc, xls and ppt too, is only shown in its folder (design, security review, 25 December 2026) | A program or a file that can hold macros does not start by one click |
-| Some types are never saved: lnk, url, scf, pif, website, library-ms, search-ms, searchconnector-ms, theme, themepack, deskthemepack, `desktop.ini`, names that end in `{...}`, and a file the engine itself renames to "download" (design, security review, 25 December 2026) | Windows may contact somebody's server when such a file is only shown in its folder, and give away a hash of the person's password |
+| ~~"Open" starts documents and pictures only; every other type is only shown in its folder~~ | Replaced 26 December 2026: no file lands on the PC, so there is no "Open" and no folder |
+| Some types are never taken: lnk, url, scf, pif, website, library-ms, search-ms, searchconnector-ms, theme, themepack, deskthemepack, `desktop.ini`, names that end in `{...}` (security review, 25 December 2026; kept 26 December 2026) | Windows may contact somebody's server when such a file is only shown in its folder, also later, on a PC that takes it from Drive |
 | Support sees no picture before the strip with "End now" is on the person's screen. Not there within 5 seconds, or gone while the window is shown: the view ends (design, security review, 25 December 2026) | Nobody is watched without seeing it |
 | When Windows does not say clearly whether the PC is locked, it counts as locked and the picture is blank (design) | The safe side |
 | Every sign-out gives the calls a new password; only a page of Chat made afterwards gets it (design, security review, 25 December 2026) | The page of the person who left cannot call again, however slow it goes |
-| At a sign-out every window a page opened closes (since 25 December 2026 only a print view can be open), and Chat ends (security review, 25 December 2026) | Otherwise a chat window could go on, or call, for the person who left |
+| At a sign-out every outside website closes, and Chat ends (security review, 25 December 2026) | Otherwise a chat window could go on, or call, for the person who left |
 | The Desk and Chat each have page processes of their own (security review, 25 December 2026) | Chromium would put all sites under one domain together; what takes over one page would then be in the others too |
 | Updates come over the ordinary internet, never through the private network | The network's part of a pause closes the ERP; the fix must still arrive |
 | A tag of its own, `tag:desktopclient`, never the thin client's | "Thin client only" (P193) is enforced by the network, not by a check in a program people can change |
@@ -188,7 +194,10 @@ unless a line says otherwise.
 | ~~"Use the ERP in your browser for now." during a pause~~ | Replaced 25 December 2026 by "Use your phone for now." |
 | ~~Full screen with a minimise button~~ | Replaced 24 December 2026 by "only a Close button" |
 | ~~The last copy is gone when the window is closed~~ | Replaced 24 December 2026: closing only puts away; the copy goes at Quit, sign-out, restart or after 12 hours |
-| ~~Security fixes within days~~ | Replaced 24 December 2026 by "as soon as CEF has them" |
+| ~~Security fixes within days~~ | Replaced 24 December 2026 by "as soon as the engine has them" |
+| ~~CEF (C++) as the browser engine~~ | Replaced 26 December 2026 by Electron, section 6 |
+| ~~Downloads and LocalSend's files in the PC's Downloads, with Windows' mark~~ | Replaced 26 December 2026: they go to Drive |
+| ~~Other websites open in the PC's own browser~~ | Replaced 26 December 2026: listed websites open inside the window |
 | ~~Velopack as installer and updater~~ (a recommendation of step 0) | Replaced 24 December 2026 by our own small program, section 6 |
 | ~~`tag:desktopclient` reaches the ERP and nothing else~~ | Replaced 24 December 2026: LocalSend's port too, and administrators reach the viewing port |
 | ~~The trial runs on Windows 10 and 11~~ | Replaced 24 December 2026 by "Windows 11 only" |
@@ -224,7 +233,7 @@ only, so Ctrl+S saves in the Desk and Ctrl+W closes nothing. Copy, paste, print,
 | Part | Where |
 |:--|:--|
 | How the parts talk to each other | [CONTRACT.md](../../integrations/desktop-client/CONTRACT.md) |
-| The window, on CEF 156 (C++) | [`app/`](../../integrations/desktop-client/app/README.md) |
+| The window, on Electron 45 (JavaScript) | [`app/`](../../integrations/desktop-client/app/README.md) |
 | Our own pages: start, approval, no connection and the others | [`app/pages/`](../../integrations/desktop-client/app/pages/README.md) |
 | Private network, LocalSend, support viewing, the call relay (`calls.go`), the renewal's proof (`renewal.go`): `wc-node.exe` (Go) | [`node/`](../../integrations/desktop-client/node/README.md) |
 | Setup, updates, removal (Go) | [`update/`](../../integrations/desktop-client/update/README.md) |
@@ -244,7 +253,7 @@ only, so Ctrl+S saves in the Desk and Ctrl+W closes nothing. Copy, paste, print,
 Installed in `%LOCALAPPDATA%\Programs\<product>\`: the starter `wc.exe`, `versions\<version>\`, and `data\` (browser
 profile, the node's sealed identity, `app.log`, the support record). Beside them, the updater's own files:
 `current.json`, `state.json`, `phones.json` (the newest list of phones that approve), `waiting.list` (the approved list of the version that waits), `update.log` and
-`update-status.json`. Nothing of ours is written elsewhere but Downloads.
+`update-status.json`. Nothing of ours is written elsewhere.
 
 **`update-status.json`: does this PC still get updates?** Written at each start and each look for an update: `version`,
 `channel`, `paused`, `offered`, `list_issued`, `last_good`, `last_try` and `reason` (`ok`, `not_checked`, `version_failed` or a code
@@ -302,7 +311,7 @@ with any tag names no person and is refused by the program. So a person on the l
 **Set when a list is approved** (administrator, on the phone): the version, a pause (`paused`), the lowest good version (`paused_below`, carried on by itself), a last day for old
 versions (`too_old_after`), the end of a false alarm. It counts for 60 days. ~~`pack sign`, `pack pause` and their options~~ are gone with the signing key.
 
-**Set in the repository** (developer, by pull request): `chromium_min` in `app/cef.lock.json`, the oldest Chromium a release may
+**Set in the repository** (developer, by pull request): `chromium_min` in `app/electron.lock.json`, the oldest Chromium a release may
 have, now 156.0.8078.159. It is raised whenever Chrome fixes a critical flaw or one that is used in attacks
 ([SOP](../sop/windows-client-release.md), A1).
 
@@ -335,7 +344,7 @@ counted apart for Windows clients) are the thin clients' settings, shared
 | Connections to the node that have not shown the password | 1024 each at the call relay, the helper and the browser's port. One more takes the place of the oldest, once that has had half a second; never of one that has shown it |
 | Support viewing | TCP 5900 on the private network only; ends after 5 minutes with an idle viewer; the last 1000 lines are kept in `support-record.jsonl`, a refused device once a minute, refused ones dropped first |
 | Allow | after one second in front, checked by the page and by the program |
-| The support strip | a window of its own above every other window of ours, put back there five times a second; it goes and comes with our window |
+| The strip while a helper looks | a row of our own at the top of the window, above everything a page can draw, also when a page fills the screen; the Desk moves down for it |
 | A version is switched to | only if its folder came from the package the signed list names; the list's signature and every file are read again just before |
 | The Desk's part | counts once a minute, unsaved work every 5 seconds, at most 50 decisions and 50 tasks in the last copy |
 
@@ -344,15 +353,17 @@ certificates, password boxes, wrong certificates. Given: the clipboard, several 
 Desk's calls to the node on this PC.
 
 **Limits to know:**
-- **One click or key opens at most one outside address, and a script may choose it.** Chromium counts what a page does in
-  the 5 seconds after a click or a key as the person's own step. A double click counts as one. The address opens in the
-  person's own browser, never in our window; further ones are blocked and logged.
-- **A blocked address shows no message.** Only the log has it. A blocked download has its strip, but only when it is a real download
+- **One click or key asks for at most one outside address, and a script may choose it.** Chromium counts what a page does in
+  the 5 seconds after a click or a key as the person's own step. A double click counts as one. Further ones are blocked and logged.
+- **A blocked address inside a page** (a picture, a frame) shows no message; only the log has it. A clicked one is told to the Desk.
   (Alt+click, or a server that passes it on to another site); an ordinary link to another site is treated as a link.
 - ~~Files, Mail and the editor in windows of their own close without a question.~~ There is one window now, and its unsaved work is asked about.
 - **A link that waits for unsaved work shows nothing** until it opens. A text for that is to be agreed.
 - **If a page's own script leaves the Desk after a click while work is unsaved,** the engine's own "Leave?" may still come first. The work stays either way.
-- **At every sign-out running downloads stop:** the unfinished part is deleted and the strip goes. Finished files stay in the Downloads of the Windows user.
+- **At every sign-out running downloads stop:** nothing of them is left. Files that Drive has are safe; for others the Desk asks first.
+- **A file on its way is held in memory,** 500 MB at most for one; a larger one does not come through.
+- **A click on a website's upload box shows nothing** when no file was picked in the Desk first ("Add a file from Drive").
+- **Printing shows Windows' own dialog,** without a preview (Chrome's was there until the third build).
 - **A file inside a zip is not looked at,** also not one of a refused type.
 - **What the approval of an update on a phone protects against:** the download server and the network. **Not against a program that runs as the same Windows user:** ours is installed in that person's own folder, without
   administrator rights, so such a program can change its files and settings.
@@ -361,13 +372,10 @@ Desk's calls to the node on this PC.
 - **Variables left in the person's Windows environment are cleared** at the start of every process, among them `SSLKEYLOGFILE`, which would write the keys of all connections into a file (the list: `app/README.md`). That stops a setting
   somebody left behind, not a program of the same Windows user.
 - **A pause restarts the program when the fix is there,** also while a file is being downloaded: that download ends (not tried).
-- **The program itself cannot be shared as a window** in a call; "Entire Screen" shows it (next point).
+- **The program itself cannot be shared as a window** in a call; "Entire screen" shows it (next point). **The PC's sound is not shared.**
 - **Calls use Windows' default microphone, loudspeaker and camera,** chosen in Windows' settings. In the Desk, Chat's list of devices has no names:
   Chromium looks at the page around it, and the Desk is refused the devices. There is no window of Chat's own any more (one window), so a headset cannot be chosen by name inside Chat.
-- **The window for "share your screen" is Chrome's own.** It names the Desk's address, and its tab "Chromium Tab" may list hidden parts of
-  the program.
-- **Solved: the window hung after "Share".** Chrome's picker photographs every window, ours too, while ours waited for the picker. Our window is now left out of its
-  list. Seen on GitHub's Windows: two runs of 20 minutes with 373 picks each, none hung (before: after 10, 14 and 24).
+- **The page for "share your screen" is ours,** with pictures of the screens first and then the windows.
 - **Chat's page can reach other programs' ports on the same PC,** because its relay is there and Chromium allows this by site, not by
   port. Our own ports ask for a password; another program's port without one could be reached.
 - **Who may put Chat into a page:** only the Desk, by the chat server's `frame-ancestors 'self' https://<the Desk>`
@@ -376,7 +384,7 @@ Desk's calls to the node on this PC.
 - **A sign-in that ends on the server while the Desk stays open and says nothing** does not end Chat in the program.
 - **When the node starts again during a call,** the call stands still until its page restarts the connection. LiveKit does (read in its
   source, not seen in a real call).
-- **Another program's window can cover the support strip.** It stays above our own windows only.
+- **Another program's window, and Windows' own dialogs (the print window), can cover the strip.** It stays above our pages only.
 - **Any program of the same Windows user can use that person's connection** to the private network ("What protects the
   device's identity").
 - **Camera and microphone in Chat only**, so no scanning in this program.
@@ -404,7 +412,7 @@ Desk's calls to the node on this PC.
 - **The tick can stay up to about 2.5 minutes** in a Desk that is already open after the other person signed out.
 - **An approval can outlive the last passkey sign-in by up to two periods,** 60 days with the usual 30: renewed for the last time on
   the sign-in's 30th day. For a leaver or a lost PC, remove the device.
-- **No release to staff until CEF has Chromium 156.0.8078.159** (section 4).
+- ~~No release to staff until CEF has Chromium 156.0.8078.159~~: Electron 45.8.2 has it (section 4).
 
 **Refusal and failure codes.** For logs and callers; a person sees only the texts of section 3.
 
@@ -416,6 +424,7 @@ Desk's calls to the node on this PC.
 | Node's call relay | none of ours: the browser gets TURN's own answers; after 3 wrong passwords the connection is closed |
 | Node, `/renewal/proof` | `bad-request` (400), `not-ready`, `no-key` (the chip was cleared), `new-key` (another key waits for its approval) (409), `too-many` (429) |
 | Node, `/localsend/statement` | `bad-request` (400), `not-signed-in` (409) |
+| The Desk's calls for outside websites | `web.open`: `not_listed`, `never_allowed`; `web.give`: `no_file`, `upload_off`, `failed` |
 | LocalSend helper | the thin client's codes ([guide](thin-client-localsend.md)); new: `old-session` (409), and 500 to the sender when the file could not be saved |
 | Support record | refused before asking: `not an administrator` (also: not on the owner's list, or no answer from the business system), `busy`, `nobody` (no window); the answer: accepted, declined, timeout, closed; the end: ended, signed out, quit, time limit, `viewer idle`, `bar not shown`, protocol error |
 | Update: the list and its approval | `list_missing`, `list_too_large`, `list_damaged`, `list_invalid`, `list_product`, `list_channel`, `list_serial`, `list_expired`, `list_not_yet`, `chain_broken`, `approval_unknown`, `approval_other`, `approval_damaged`, `approval_clock` |
@@ -443,13 +452,13 @@ worthless.
 
 ## 6. Why these parts
 
-- **CEF's extended branch** ([kinds of branches](https://chromiumembedded.github.io/cef/branches_and_building)): fixes
-  for about 8 weeks per version. Stable changes every few weeks; long-term leaves out fixes that concern Windows only.
-  Now 156; by CEF's pattern the next is 160. CEF followed the Chrome updates of 1 and 8 December 2026 after four to six
-  days.
-- **CefSharp set aside:** it fixes `no_sandbox = true` in its code
-  ([`CefSettingsBase.h`](https://github.com/cefsharp/CefSharp/blob/v158.0.70/CefSharp.Core.Runtime/CefSettingsBase.h)),
-  and its newest package for 156 was five weeks old on 24 December 2026.
+- **Electron instead of CEF** (owner, 26 December 2026, after a trial with the Desk, outside websites and the phone sign-in). It gives views, sessions, downloads
+  and tabs that we had to build ourselves in C++, and its own check that only our code runs. The newest stable line is pinned,
+  now 45 with Chromium 156. How fast it follows Chrome's critical fixes is not measured yet; CEF took four to six days for the updates of 1 and 8 December 2026.
+- **What Electron does not do, and we do:** it has no protection against pages that call this PC or the private network, so outside websites go
+  through a filter of ours; it would write a download to the disk before it can be refused, so files are taken earlier, into memory.
+- **CEF set aside after three builds** (24 to 26 December 2026; nothing with it was released), and **CefSharp** before it: that one switches the sandbox off in its code
+  ([`CefSettingsBase.h`](https://github.com/cefsharp/CefSharp/blob/v158.0.70/CefSharp.Core.Runtime/CefSettingsBase.h)).
 - **WebView2 set aside:** closed source (decision log).
 - **Our own setup and updater instead of Velopack** (read at version 1.2.161): its helper shows a progress window, asks
   for administrator rights when it cannot write, switches with two renames that a power cut can leave half done,
@@ -486,7 +495,7 @@ real document):
 - on GitHub's Windows: the setup, update, going back and removal with a stand-in app; the node with Tailscale's own test
   control server, LocalSend both ways against the thin client's code, support viewing of a window.
 
-**The window's own check** (GitHub's Windows, real keys and mouse, a stand-in Desk; commit `74580c509`, run
+**The window's own check in the first rounds, on CEF** (GitHub's Windows, real keys and mouse, a stand-in Desk; commit `74580c509`, run
 51744705833; P198): 395 of 395 points pass, in seven parts. Among them: approval, the Desk through the node's port, sandbox and bridge, every
 key of section 4, other sites blocked or opened outside, one address per click, a download from another site blocked, a refused sign-in,
 downloads with Windows' mark, the print window
@@ -496,11 +505,9 @@ camera and microphone, sharing the screen, the relay given to Chat only, a node 
 sign-out, a blocked download, the two new notifications, a pause with and without unsaved work, a fix that installs itself; and
 the real node on Tailscale's test network, with a call through its relay to a stand-in call server.
 
-**The full package** (the same run): the build as a release refused, because today's CEF is older than `chromium_min`; then, as
-a trial build, the real app and the real node built, signed with a key made on the spot (as it was before the third round), installed and
+**The full package** (as it was before the third round; the same run): the real app and the real node built, signed with a key made on the spot, installed and
 started with an ordinary user's rights, updated from 1.0.0 to 1.1.0, paused while it ran, brought back by a fix that installed
-itself, and removed without a trace. No control server was there, so
-the node did not connect.
+itself, and removed without a trace. No control server was there, so the node did not connect.
 
 **The second round** (25 December 2026):
 - the real Headscale 0.29.8 on GitHub's runner, with our approval service, our policy and real nodes: approval, renewal, what each
@@ -518,6 +525,14 @@ the node did not connect.
 - the last security review's changes (section 4) have tests with stand-ins in the code; **not tried on a real PC:** a support view that ends because the strip is missing, a refused type from a real site, a call after a
   real sign-out, typing after Alt+Space with the real Desk;
 - **not:** this window with the real Desk of the same branch.
+
+**The fourth round, the window on Electron** (26 and 27 December 2026; GitHub's Windows, real keys and mouse, a stand-in Desk and stand-in sites; commit `207522423`,
+run 51995478453; the checks are listed in [`app/README.md`](../../integrations/desktop-client/app/README.md)):
+- every part passed: the window and its keys, links, files that go to the Desk without touching the disk, outside websites with and without the ticks, calls and
+  sharing, help's question and strip, a pause, the real node on Tailscale's test network;
+- the full package with the real updater: installed as an ordinary user, updated, paused, brought back by a fix that installed itself, removed without a trace;
+- **not:** the real Desk, the real sign-in service and a real control server with this window; the change from the last CEF version on a real PC. People sign in once
+  more after it, because the browser's data begins anew.
 
 **Not tried yet** (P198, step 1's test on real PCs):
 - a key in a real security chip: no test machine had a working one;

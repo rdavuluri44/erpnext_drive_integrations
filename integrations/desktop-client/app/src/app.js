@@ -329,7 +329,11 @@ class App {
       const call = core.parseDeskCall(name, parsed(args));
       if (call) this.deskSaid(call); else this.log('bridge: a call was refused');
     });
-    ipcMain.on('wc-give', (e, name, bytes) => { if (top(e) && this.outside && typeof name === 'string' && bytes) this.outside.give(name, Buffer.from(bytes)); });
+    ipcMain.on('wc-give', (e, n, name, bytes) => {
+      if (!top(e) || !core.isCount(n)) return;
+      const ok = this.outside && !this.state.ending && typeof name === 'string' && bytes;
+      Promise.resolve(ok ? this.outside.give(name, Buffer.from(bytes)) : 'no_file').then(code => this.answerDesk(n, code));
+    });
     ipcMain.on('wc-bar', (e, down) => { if (top(e) && Number.isFinite(down)) { this.state.bar = Math.min(300, Math.max(0, Math.round(down * this.desk.webContents.zoomFactor))) || BAR; this.layout(); } });
     ipcMain.on('wc-taken', (e, to, whole) => {
       const f = deskFrame(e);
@@ -369,6 +373,8 @@ class App {
     if (this.slots.page === slot || slot === this.slots.find) { if (this.window.isFocused()) slot.view.webContents.focus(); }
   }
 
+  answerDesk(n, code) { this.tellDesk('answer', code ? { n, ok: false, code } : { n, ok: true }); }
+
   deskSaid(call) {
     const s = this.state;
     switch (call.what) {
@@ -395,7 +401,12 @@ class App {
       case 'lock': this.lock(); break;
       case 'restartForUpdate': if (s.ready) this.quit(true, true); break;
       case 'web.sites': if (!this.outside.setSites(call.sites)) this.log('web: the list was refused'); break;
-      case 'web.open': if (!this.outside.open(call.id)) break; this.webPage(); this.refresh(); this.focus(); break;
+      case 'web.open': {
+        const code = this.outside.open(call.id);
+        if (!code) { this.webPage(); this.refresh(); this.focus(); }
+        this.answerDesk(call.n, code);
+        break;
+      }
       case 'web.show': this.outside.show(); this.focus(); break;
       case 'web.hide': this.outside.hide(); this.focus(); break;
       case 'support.open': if (this.node) this.node.send({ t: 'support_open', id: call.id }); else this.tellDesk('support', { type: 'ended', reason: 'lost' }); break;

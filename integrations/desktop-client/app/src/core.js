@@ -396,6 +396,7 @@ function coverOf(o) {
 
 // A call of window.desktopClient -> {what, ...}, or null for anything that is not exactly one of them. A file is not in here: its
 // bytes come beside the call (web.give).
+const isCount = n => Number.isSafeInteger(n) && n > 0;
 function parseDeskCall(name, args) {
   if (!Array.isArray(args) || sizeOf(args) > CALL_MOST) return null;
   const [a, b] = args, n = args.length;
@@ -405,7 +406,8 @@ function parseDeskCall(name, args) {
   if (name === 'unsaved' && n === 1 && Array.isArray(a) && a.length <= 50 && a.every(x => typeof x === 'string' && x.length <= 320)) return { what: name, names: a.filter(Boolean).map(x => x.slice(0, 80)) };
   if (name === 'keepOffline' && n === 2) { const inbox = lines(a), tasks = lines(b); return inbox && tasks ? { what: name, inbox, tasks } : null; }
   if (name === 'web.sites' && n === 1 && Array.isArray(a)) return { what: name, sites: a };
-  if ((name === 'web.open' || name === 'support.open') && n === 1 && isId(a)) return { what: name, id: a };
+  if (name === 'web.open' && n === 2 && isCount(a) && typeof b === 'string') return { what: name, n: a, id: isId(b) ? b : '' };      // it always gets an answer
+  if (name === 'support.open' && n === 1 && isId(a)) return { what: name, id: a };
   if (name === 'support.cover' && n === 1) { const cover = coverOf(a); return cover ? { what: name, cover } : null; }
   return null;
 }
@@ -564,5 +566,5 @@ const CLIENT_COOKIE = 'unformat_client';
 const clientCookie = config => (config.sign_in_site ? { url: config.sign_in_site + '/', name: CLIENT_COOKIE, value: 'desktop', secure: true, httpOnly: true, sameSite: 'lax' } : null);
 
 module.exports = { fromOf, CLIENT_COOKIE, clientCookie, PAGES, parseAddress, isAppAddress, ipv4, isPrivateNetwork, isHostName, isLoopback, parseConfig, decide, isOurs, originOf, kindOf, mayDownload, linkOf, leavesDesk, takenLink, atSignIn, signInFailed,
-  keyOf, deskWord, route, KeyHold, FileRequests, ProxyRule, resolverRules, isChat, mayCapture, nodeHello, parseNodeLine, restartPause, noticeText, parseDeskCall, CALL_MOST, coverOf, isPage, parsePageCall,
+  keyOf, deskWord, route, KeyHold, FileRequests, ProxyRule, resolverRules, isChat, mayCapture, nodeHello, parseNodeLine, restartPause, noticeText, parseDeskCall, isCount, CALL_MOST, coverOf, isPage, parsePageCall,
   pageFileType, SupportQuestion, Notices, OfflineCopy, fileName, fileType, reachesOut, nameFrom, weakensUs, badArguments, compareVersions, isTooOld, readyVersion, lastGood, PauseWait, pauseTry, STARTS_AWAY_SECONDS };

@@ -163,7 +163,7 @@ private companion.
 | G12 | Rebuild from our own copies of the upstream components; quarterly drill (P124) | operator | upstream gone, every quarter | partly | [restore from copies](upstream-copies-restore.md) | yes |
 | G17 | The phones that approve updates: the first one, adding and removing a phone, a lost phone (P198) | owner, admin | once; a new administrator; a lost phone | draft, applies when built | [update approval phones](update-approval-phones.md) | yes |
 | G15 | Making, approving on a phone and publishing a version of the Windows client; approving it again before its 60 days end (P198; ~~with a signing key and its spare~~) | operator, admin, owner go | once; each release; every 45 days | draft, applies when built | [Windows client release](windows-client-release.md) | yes |
-| G16 | A critical browser fix is late for the Windows client: the owner decides whether to pause (P198) | operator, owner decides | Chrome fixes a critical flaw and CEF has no build | draft, applies when built | [late browser fix](windows-client-late-browser-fix.md) | yes |
+| G16 | A critical browser fix is late for the Windows client: the owner decides whether to pause (P198) | operator, owner decides | Chrome fixes a critical flaw and Electron has no release with it | draft, applies when built | [late browser fix](windows-client-late-browser-fix.md) | yes |
 | G14 | The launch load test on the test site, with the test-only stand-in for the phone hardware check (P144) | operator | before the first app release; after a face-sync or server change | designed | [load test](load-test.md) (draft) | yes |
 
 ### H. Security and secrets

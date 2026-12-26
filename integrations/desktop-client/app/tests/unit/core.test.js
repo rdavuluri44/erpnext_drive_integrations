@@ -275,7 +275,7 @@ test('what the Desk may say', () => {
   const many = (n, title) => !!ok('keepOffline', Array.from({ length: n }, () => ({ title })), []);
   yes(many(50, '€'.repeat(200)) && !many(51, 'a') && !many(1, '€'.repeat(201)) && many(0, '') && !ok('keepOffline', [{ detail: 'b' }], []) && !ok('keepOffline', []));
   yes(ok('signedOut') && !ok('signedOut', 1) && !ok('run') && !ok('unsaved', ['x'.repeat(c.CALL_MOST)]) && ok('lock') && ok('restartForUpdate') && ok('hello'));
-  yes(ok('web.open', 'bank-1') && !ok('web.open', '../x') && !ok('web.open') && ok('web.sites', []) && !ok('web.sites', {}) && ok('web.show') && ok('web.hide') && ok('support.open', 'HR-1') && !ok('support.open', 5) && ok('support.close'));
+  yes(ok('web.open', 1, 'bank-1') && !ok('web.open', 0, 'bank-1') && !ok('web.open', 'bank-1') && !ok('web.open') && ok('web.sites', []) && !ok('web.sites', {}) && ok('web.show') && ok('web.hide') && ok('support.open', 'HR-1') && !ok('support.open', 5) && ok('support.close'));
   const cover = o => { const r = ok('support.cover', o); return r && r.cover; };
   same(cover({ seq: 1, all: true, boxes: [[1, 2, 3, 4]] }), { seq: 1, all: true, boxes: [] });
   same(cover({ seq: 2, boxes: [[1, -2, 3, 4]] }), { seq: 2, all: false, boxes: [[1, -2, 3, 4]] });

@@ -117,8 +117,9 @@ even a site's name (only "desk", "own site 2", "outside"), a password, a key, a 
   sign-out, no bridge and none of our sites. Their only way out is a filter in this program: it takes https to listed hosts only, looks the name up itself and refuses every
   address on this PC or a private network. The list comes from the Desk; `web_never.json` in the package wins over it, and without that file nothing opens.
   Not ticked: no download (the server's file is answered away before the engine sees it, and the page loses the right to save), no upload (the window to
-  choose a file never opens, dropped and pasted files do not arrive). Ticked: a file goes to the Desk as `web` `{type: "download"}`; for an upload the Desk hears `{type: "upload-wanted"}`, and the page
-  gets what the Desk gives from Drive, never a file of the PC. When the watch over the file questions ends, the page closes. A page that a site opens on a listed address stands over it in its tab.
+  choose a file never opens, dropped and pasted files do not arrive). Ticked: a file goes to the Desk as `web` `{type: "download"}`; for an upload the page
+  gets what the Desk gives from Drive, for up to 10 minutes before or after its question, never a file of the PC. While nothing was given, its upload box does nothing.
+  `web.open` answers `{ok: true}` or `{ok: false, code}`: `not_listed`, `never_allowed`; `web.give`: `no_file`, `upload_off` (no open site may upload), `failed` (the page did not take it within a minute). When the watch over the file questions ends, the page closes. A page that a site opens on a listed address stands over it in its tab.
 - **Help** (CONTRACT.md 17). The question and the strip are pages of ours, above everything a page can draw, also when a page fills the screen. Allow counts only after the question
   has been in front for a second. The Desk names what must be covered; the app moves those boxes to where the Desk stands in the window, covers everything while a page of ours or an outside website
   is in front, and covers everything again when the Desk moves. The strip then says that the helper can't see the page. Without the strip on the screen the node sends nothing.

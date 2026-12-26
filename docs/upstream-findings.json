@@ -825,12 +825,11 @@
     },
     {
       "finding": "minimum:cef@156.0.35:156.0.8078.159",
-      "decided": "2026-12-24",
-      "disposition": "wait",
+      "decided": "2026-12-26",
+      "disposition": "not affected",
       "item": "P198",
-      "until": "2027-01-07",
-      "checked": "CEF's build list (cef-builds.spotifycdn.com/index.json, 24 December 2026): the newest stable build of branch 156 is 156.0.35 with Chromium 156.0.8078.149, the one we pin",
-      "reason": "the Windows client is with no staff member yet, and goes to none before CEF has Chromium 156.0.8078.159 or later (docs/sop/windows-client-release.md, B1)"
+      "checked": "integrations/desktop-client/app/electron.lock.json: Electron 45.8.2 with Chromium 156.0.8078.159; no file of CEF is in the package (the updater's packer refuses one)",
+      "reason": "CEF is no longer used: Electron replaced it in the Windows client's fourth build (register WINCLIENT-1). Until then, from 24 December 2026, the decision was to wait; nothing with CEF was released"
     },
     {
       "finding": "release:tpm2-tss@4.1.7:4.2.3",

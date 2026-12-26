@@ -43,6 +43,7 @@ const held = ({n, box, key, text}) => {
 const covers = new Map();
 const take = (name, value) => {
   if (name === 'cover') { const done = covers.get(value.seq); covers.delete(value.seq); if (done) done(value.ok === true); return; }
+  if (name === 'answer') { const {n, ...said} = value, done = asks.get(n); asks.delete(n); if (done) done(freeze(said)); return; }
   if (name === 'helper') { helper = value ? freeze(value) : null; value = undefined; }
   if (name === 'update') last.update = value;
   if (name === 'hold') { held(value); return; }
@@ -51,13 +52,20 @@ const take = (name, value) => {
   if (fire(name, value)) return;
   if (waits(name)) last[name] = value; else if (name === 'download') files.push(value);
 };
+// Calls that the app answers: {ok: true} or {ok: false, code}.
+const asks = new Map();
+let asked = 0;
+const answered = (go) => new P((done) => { const n = ++asked; asks.set(n, done); go(n); });
 // A file goes beside the text, as bytes.
 const web = freeze({
   sites: (list) => say('web.sites', isArray(list) ? list : []),
-  open: (id) => say('web.open', id),
+  open: (id) => answered((n) => say('web.open', n, String(id).slice(0, 200))),
   show: () => say('web.show'),
   hide: () => say('web.hide'),
-  give: (file) => { const {name, blob} = file || {}; if (blob instanceof Blob) blob.arrayBuffer().then((bytes) => give(String(name || ''), bytes), () => {}); },
+  give: (file) => {
+    const {name, blob} = file || {}, no = freeze({ok: false, code: 'no_file'});
+    return blob instanceof Blob ? blob.arrayBuffer().then((bytes) => answered((n) => give(n, String(name || ''), bytes)), () => no) : P.resolve(no);
+  },
 });
 const support = freeze({
   open: (id) => say('support.open', id),
@@ -195,7 +203,7 @@ put(links, (to, whole) => ipcRenderer.sendSync('wc-taken', to, whole) === true);
 if (self.origin === START.desk) {
   put(windows);
   if (process.isMainFrame) {
-    const deliver = put(desktopClient, (name, json) => ipcRenderer.send('wc', name, json), START.version, (name, bytes) => ipcRenderer.send('wc-give', name, bytes));
+    const deliver = put(desktopClient, (name, json) => ipcRenderer.send('wc', name, json), START.version, (n, name, bytes) => ipcRenderer.send('wc-give', n, name, bytes));
     ipcRenderer.on('wc', (e, name, json, bytes) => deliver(name, json, bytes));
     // How far down the Desk's own bar reaches: the outside websites stand below it.
     let told = 0, bar = null;

@@ -8,6 +8,7 @@ const { Sites, Filter, readNever, isFileAnswer, carriesFile, SANDBOX } = require
 const { Files, again } = require('./files.js');
 const { readWhole } = require('./win.js');
 
+const HAND_MOST = 60000;      // milliseconds a page has to take a file
 const GIVEN_FOR = 10 * 60000;      // milliseconds a file picked from Drive waits for the website's question, and the other way round
 
 // app: {config, tell(event, bytes), log, layout(), front(view), onKey(wc, e, input), pickScreen(...), hasClick(wc)}
@@ -101,10 +102,11 @@ class Outside {
     return true;
   }
 
-  // One tab for each site; a site that is open already comes to the front as it was.
+  // One tab for each site; a site that is open already comes to the front as it was. Returns '' or why not.
   open(id) {
     const site = this.sites.get(id);
-    if (!site || !this.sites.of(site.url)) { this.app.log('web: that site is not on the list'); return false; }
+    if (!site) { this.app.log('web: that site is not on the list'); return 'not_listed'; }
+    if (!this.sites.of(site.url)) { this.app.log('web: that site is never allowed'); return 'never_allowed'; }
     this.shown = true;
     if (!this.#tabs.some(t => t.site === id)) {
       const tab = { site: id, views: [] };
@@ -114,7 +116,7 @@ class Outside {
       this.#ready(wc, true).then(() => { if (!wc.isDestroyed()) wc.loadURL(site.url).catch(() => {}); });
     }
     this.activate(id);
-    return true;
+    return '';
   }
 
   #view(tab, given) {
@@ -156,20 +158,28 @@ class Outside {
     if (!site || !site.upload) return this.#uploadOff(site);
     this.#wants = { wc, fill, site: site.id, at: Date.now() };
     if (this.#given && Date.now() - this.#given.at < GIVEN_FOR) return this.#hand();
-    this.app.tell({ type: 'upload-wanted', site: site.id });
+    this.app.log('web: a page asks for a file');
   }
-  // A file the person picked from Drive, for the next question of a website.
+  // A file the person picked from Drive, for the page that asks or for the next one that will. Returns '' or why it was not taken;
+  // the answer waits until the page that asks has it.
   give(name, bytes) {
+    const asks = this.#wants && !this.#wants.wc.isDestroyed() && Date.now() - this.#wants.at < GIVEN_FOR;
+    if (!asks && this.#tabs.length && !this.#tabs.some(t => (this.sites.get(t.site) || {}).upload)) { this.#uploadOff(this.sites.get(this.#active)); return 'upload_off'; }
     this.#given = { name: fileName(name), bytes, at: Date.now() };
-    if (this.#wants && Date.now() - this.#wants.at < GIVEN_FOR) this.#hand();
+    return asks ? this.#hand() : '';
   }
-  #hand() {
+  async #hand() {
     const file = this.#given, to = this.#wants;
     this.#given = this.#wants = null;
-    if (to.wc.isDestroyed()) return;
     const site = this.sites.get(to.site);
-    if (!site || !site.upload) return this.#uploadOff(site);
-    to.fill(file).then(ok => { if (ok) { this.app.log('web: a file was given to a website'); this.app.tell({ type: 'uploaded', site: to.site, name: file.name, size: file.bytes.length }); } }, () => this.app.log('web: a file could not be given'));
+    if (!site || !site.upload) { this.#uploadOff(site); return 'upload_off'; }
+    let timer;
+    const ok = await Promise.race([to.fill(file).catch(() => false), new Promise(done => { timer = setTimeout(done, HAND_MOST, false); })]);
+    clearTimeout(timer);
+    if (!ok) { this.app.log('web: a file could not be given'); return 'failed'; }
+    this.app.log('web: a file was given to a website');
+    this.app.tell({ type: 'uploaded', site: to.site, name: file.name, size: file.bytes.length });
+    return '';
   }
 
   activate(id) { if (id && !this.#tabs.some(t => t.site === id)) return; this.#active = id; this.#wants = null; this.#changed(); }
