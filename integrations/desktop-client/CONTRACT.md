@@ -516,7 +516,8 @@ one only where an administrator allowed it.
 
 **The list.** A site is `{id, name, url, hosts, media, upload, download}`; `upload` and `download` are off for a new site. The sites
 already listed keep both on when the ticks are introduced (owner, 26 December 2026). In the thin client's signed settings: `web.upload_sites` and `web.download_sites`, lists of site ids like
-`web.media_sites`; absent means off; an older image ignores them and keeps its former behaviour. Limits: 100 sites, 400 hosts, 100 ids per list, 20
+`web.media_sites`. On a thin client an **absent** key means every listed site keeps both on, as before these keys (the image may arrive before the ERP that sends them); a **present** key,
+also an empty list, means only the sites in it. So the ERP always sends both keys. The Windows client reads `upload` and `download` of `sites`: anything but `true` is off. An older image ignores the keys. Limits: 100 sites, 400 hosts, 100 ids per list, 20
 hosts per site. Until every thin client runs an image with these limits the ERP keeps the former ones (20 sites, 100 hosts): site setting, default former.
 
 **Never.** `erpnext_drive_integrations/thinclient_sessions/web_never.json`: `{"version": 1, "hosts": {"mail": [], "transfer": [], "storage": [], "social": []}}`.
@@ -612,6 +613,7 @@ count as `all`. The box is flat grey; its text is drawn by the helper's Desk, no
 
 **Channels.** Thin client: the page cannot open `consent.sock`. The road is page, our consent extension's content script, native host, gate, and the same way back. The page posts
 `{source: "desk", type, ...}` to its own window; the extension takes these only from the Desk's own address and the top frame, and answers `{source: "thinclient", type, ...}`. Beside today's messages, to the gate `support-open {view}`, `cover {seq, all, boxes}`, `support-close`; from it `cover-ok {seq}`, `support-state {state, helper}`,
+(gate to extension only: `strip {covered}`, and `request` as before with the ERP's helper name as `who`),
 `support-ended {reason}`. Windows client: `desktopClient.can` has `support`; `desktopClient.support` has `open(id)`, `cover({seq, all, boxes})` (a promise of the `ok`), `close()`, `on("support", fn)`
 with `{type: "state", state, helper}` and `{type: "ended", reason}`. App and node carry the same as `support_open`, `support_cover`, `support_cover_ok`, `support_close`, `support_ended`; `support_ask`,
 `support_answer`, `support_bar` stay, with the ERP's helper name.
