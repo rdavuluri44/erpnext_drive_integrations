@@ -86,6 +86,7 @@ class Sites:
         subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=wc check", "-addext",
                         "subjectAltName=DNS:*.example.com,DNS:localhost", "-keyout", key, "-out", cert], check=True, capture_output=True)
         subprocess.run(["certutil", "-f", "-addstore", "Root", cert], check=True, capture_output=True)
+        self.cookies = {}      # host -> every Cookie header it got
         self.jobs, self.loads, self.answers, self.number, self.status = {}, {}, {}, itertools.count(1), 200
         self.posted = []
         sites = self
@@ -104,6 +105,7 @@ class Sites:
                 self.wfile.write(body)
 
             def do_GET(self):
+                sites.cookies.setdefault(self.headers.get("Host", "").split(":")[0], set()).add(self.headers.get("Cookie") or "")
                 url = urllib.parse.urlsplit(self.path)
                 ask = dict(urllib.parse.parse_qsl(url.query))
                 if url.path == "/next":

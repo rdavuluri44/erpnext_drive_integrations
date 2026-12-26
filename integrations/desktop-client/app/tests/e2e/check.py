@@ -517,6 +517,8 @@ def elsewhere(wc):
     check("another site in the same window has no bridge", sites.run("page", "typeof window.desktopClient") == "undefined")
     sites.run("page", "setTimeout(() => { location.href = 'https://sso.example.com/signin' }, 100); 0")
     check("the sign-in site without Bluetooth on this PC: the page that says so", logged("page: no-bluetooth", at), log()[at:])
+    check("the sign-in service learns from the first page on which program asks", sites.cookies.get("sso.example.com") and all("unformat_client=desktop" in x for x in sites.cookies["sso.example.com"]), sites.cookies)
+    check("and no other site does", not any("unformat_client" in x for host, all_ in sites.cookies.items() if host != "sso.example.com" for x in all_), sites.cookies)
     sites.jobs.pop("desk")
     win.click(700, top + 500)
     win.press("alt+home")
@@ -1046,6 +1048,12 @@ def outside(wc):
     sites.jobs.pop("bank", None)
     desk("desktopClient.web.open('bank'); 0")
     until(lambda: "bank" in sites.jobs)
+    named = lambda who: main.run(f"{who}.cookies.get({{name: 'unformat_client'}}).then((l) => l.map((c) => [c.domain, c.value, c.secure, c.httpOnly, c.hostOnly]))")
+    ours_ = [["sso.example.com", "desktop", True, True, True]]
+    check("after the sign-out the sign-in service still learns which program asks", until(lambda: named("it.session") == ours_, 5), named("it.session"))
+    main.run("it.session.clearStorageData()")
+    check("also when a sign-out clears the session", until(lambda: named("it.session") == ours_, 5), named("it.session"))
+    check("and an outside website never does", named("it.outside.session") == [] and not any("unformat_client" in x for x in sites.cookies.get("bank.example.com", [])), named("it.outside.session"))
     check("and wipes what they kept", bank_js("[document.cookie, localStorage.who === undefined]") == ["", True], bank_js("[document.cookie, localStorage.who]"))
     profile = root / "data" / "browser"
     check("no trace of a site on the disk", not any(b"bank.example" in p.read_bytes() for p in profile.rglob("*") if p.is_file() and readable(p)), [str(p) for p in profile.rglob("*") if p.is_file() and readable(p) and b"bank.example" in p.read_bytes()])

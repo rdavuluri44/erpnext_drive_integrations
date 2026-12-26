@@ -246,6 +246,9 @@ class App {
     s.setDownloadPath(this.drop);
     for (const f of ['preload-common.js', 'preload-desk.js']) s.registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, f) });
     await this.useProxy(null);
+    await this.nameUs();
+    // However it goes, by a sign-out or by a site that clears its things, it comes back. Our own setting of it is an "overwrite".
+    s.cookies.on('changed', (e, cookie, cause, removed) => { if (removed && cookie.name === core.CLIENT_COOKIE && cause !== 'overwrite') this.nameUs(); });
     // The second lock on where a page goes: the first (will-frame-navigate) says no before the page is left.
     s.webRequest.onBeforeRequest((d, answer) => {
       if (d.resourceType !== 'mainFrame' && d.resourceType !== 'subFrame') return answer({});
@@ -285,6 +288,8 @@ class App {
     }, { never: path.join(__dirname, 'web_never.json'), dropFolder: this.drop });
     await this.outside.start();
   }
+
+  nameUs() { const c = core.clientCookie(this.config); return c && !this.state.ending ? this.session.cookies.set(c).catch(() => this.log('sign-in: the name of this program could not be left')) : Promise.resolve(); }
 
   // The bytes a cancelled download leaves for a moment: in our own folder, and never for long.
   emptyDrop() {
@@ -441,6 +446,7 @@ class App {
     this.cancelPick();
     this.closeFind();
     if (this.outside) this.outside.wipe();
+    this.nameUs();
     this.refresh();
   }
 

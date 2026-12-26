@@ -122,6 +122,8 @@ even a site's name (only "desk", "own site 2", "outside"), a password, a key, a 
 - **Help** (CONTRACT.md 17). The question and the strip are pages of ours, above everything a page can draw, also when a page fills the screen. Allow counts only after the question
   has been in front for a second. The Desk names what must be covered; the app moves those boxes to where the Desk stands in the window, covers everything while a page of ours or an outside website
   is in front, and covers everything again when the Desk moves. The strip then says that the helper can't see the page. Without the strip on the screen the node sends nothing.
+- **The sign-in service learns which program asks** (`clientCookie`): the cookie `unformat_client=desktop`, for `sign_in_site`'s host only, set before the first page and again whenever it goes. It chooses
+  the text of a refusal and decides nothing. The outside websites' session never has it.
 - **Own sites** (`decide`). Only `desk` and `sites` load. **Scripts, pictures and connections from elsewhere are not blocked** in them: that is for each site's own content security policy.
 - **Bridge** (`src/preload-desk.js`). `window.desktopClient` exists only in the top page of the Desk's own origin, `window.wcPage` only in our own pages. The page's process is not
   trusted: `src/app.js` checks again who speaks, `parseDeskCall` and `parsePageCall` check every value. **Every page of the ERP's own origin can reach the Desk's powers**

@@ -363,3 +363,10 @@ test('versions, the pause and the updater\'s files', () => {
   yes(!c.pauseTry.startsAway({ good: '', until: '' }, 0) && !c.pauseTry.startsAway({ good: '', until: '12x' }, 0) && !c.pauseTry.read('{"good":"a"}') && !c.pauseTry.read('x'));
   same([c.lastGood('{"last_good":"2027-01-10T12:00:00Z","reason":"ok"}'), c.lastGood('{}'), c.lastGood('x')], ['2027-01-10T12:00:00Z', '', '']);
 });
+
+test('the sign-in service learns which program asks, at its own host only', () => {
+  assert.deepEqual(c.clientCookie({ sign_in_site: 'https://sso.example.com' }), { url: 'https://sso.example.com/', name: 'unformat_client', value: 'desktop', secure: true, httpOnly: true, sameSite: 'lax' });      // no domain: not for the hosts beside it
+  assert.equal(c.clientCookie({ sign_in_site: '' }), null);
+  const outside = fs.readFileSync(path.join(__dirname, '../../src/outside.js'), 'utf8');
+  assert.ok(!/clientCookie|CLIENT_COOKIE|unformat_client|cookies\.set/.test(outside), 'never in the outside websites');
+});

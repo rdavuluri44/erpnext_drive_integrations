@@ -554,6 +554,11 @@ const pauseTry = {
   startsAway: (t, now) => /^[0-9]{1,15}$/.test(t.until) && now < Number(t.until) && Number(t.until) - now <= STARTS_AWAY_SECONDS,
 };
 
-module.exports = { PAGES, parseAddress, isAppAddress, ipv4, isPrivateNetwork, isHostName, isLoopback, parseConfig, decide, isOurs, originOf, kindOf, mayDownload, linkOf, leavesDesk, takenLink, atSignIn, signInFailed,
+// Which program asks, for the sign-in service: it chooses the text of a refusal by it and nothing else. Only for its host, and never
+// in the outside websites' session.
+const CLIENT_COOKIE = 'unformat_client';
+const clientCookie = config => (config.sign_in_site ? { url: config.sign_in_site + '/', name: CLIENT_COOKIE, value: 'desktop', secure: true, httpOnly: true, sameSite: 'lax' } : null);
+
+module.exports = { CLIENT_COOKIE, clientCookie, PAGES, parseAddress, isAppAddress, ipv4, isPrivateNetwork, isHostName, isLoopback, parseConfig, decide, isOurs, originOf, kindOf, mayDownload, linkOf, leavesDesk, takenLink, atSignIn, signInFailed,
   keyOf, deskWord, route, KeyHold, FileRequests, ProxyRule, resolverRules, isChat, mayCapture, nodeHello, parseNodeLine, restartPause, noticeText, parseDeskCall, CALL_MOST, coverOf, isPage, parsePageCall,
   pageFileType, SupportQuestion, Notices, OfflineCopy, fileName, fileType, reachesOut, nameFrom, weakensUs, badArguments, compareVersions, isTooOld, readyVersion, lastGood, PauseWait, pauseTry, STARTS_AWAY_SECONDS };
