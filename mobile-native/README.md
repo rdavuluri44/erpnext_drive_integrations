@@ -59,7 +59,8 @@ tap leads to a finished screen. This folder currently holds the foundation every
     a code (a 404 during a deploy, 408, 413, 425, a 403 page), an unknown or passing code, and any 429 keep it waiting
     until its age limit; it is asked `request_status` first at the next chance. An own online check-in or check-out goes at the latest a minute before
     its minutes end, whatever a hold or that wait says (OB12); the outbox times its own next send (a hold's end, that
-    last call), and a slow-down on a screen says the kept words ("Saved on this phone. It is sent by itself ...").
+    last call, `request_status` that a busy server did not answer: when the wait it named is over, else after as long as the save waited already,
+    5 s to 5 min; for a save made without signal always about 5 min), and a slow-down on a screen says the kept words ("Saved on this phone. It is sent by itself ...").
   - Bounded reads (b55, 8 Dec 2026; app `OfflineReads`): the reads through `OfflineReads.read` (Cockpit and its figures,
     My attendance, My team, HR's first page, Inbox and an entry, Tasks and a task page, other sign-ins) and the bar's
     Inbox and Tasks numbers end within 40 s, all their calls together. Past that the screen is answered as without a
@@ -84,6 +85,16 @@ tap leads to a finished screen. This folder currently holds the foundation every
     while the network is known to be lost. From half of the hours on, with the network up and no answer, it asks every 5
     minutes while it is in front. A failed question changes nothing on the screen; an answer works as at an
     unlock, but is no use of the app (S34): it checks `key_unused_days` and does not renew them. An unlock's own question waits for one on its way and then goes (`OneAtATime`).
+  - `AccessWatch` and `OpenWork` (P396, 25 Dec 2026): a new role shows while the app is open. Two things only say "read the
+    start answer again" (`MainActivity.followAccess`): the alert `access_changed`, whose content is never read, and another number
+    in the header `X-Unformat-Access` than the start answer's `access_number`. The number is asked for with a call the app
+    makes anyway: the first after the return to the front, then one every 5 minutes; no call is added. The start answer alone decides
+    what is shown. The page on screen stays; one that is no longer the person's closes (`AccessWatch.PAGE_CLOSED`, until "OK"),
+    and one line says `AccessWatch.UP_TO_DATE`. An open fingerprint question, a face capture and a screen's save on its way
+    (`OPEN_WORK`), and 2 s after, come first: the question waits, and an answer that came meanwhile waits too (`followDoor`). Without
+    an answer it stays owed and goes at Recovery's passes. The outbox stays and goes on sending, except where the start answer itself ends the
+    access (`account_disabled`, `no_access`): the erase of the unsent work, the faces and the copies is the existing rule and is said with
+    its count, but an open app now meets it within seconds of the alert, not at its next call.
   - `Recovery` (b42, 6 Dec 2026): automatic recovery while the app is open and unlocked. One watcher in the app
     (`ConnectionWatch`: the platform's default-network callback, validated networks only, no library) gives one
     "pass" 2 s after the connection returns, at the start, the unlock and every return to the front, and again after
@@ -399,10 +410,11 @@ tap leads to a finished screen. This folder currently holds the foundation every
   save, decision) only when it is the one the sign-up names as this person's enrolled key; any other key record on the
   phone signs nothing, and a key the sign-up gives up (a new key asked for, or refused by the sign-in service) is
   deleted with its record (b109). Only the signed-in person's items are shown or sent; the sign-out question lists them before
-  they are erased, with what waits outside the outbox (P370, `otherUnsent`: a kept site walk, a sealed leave draft, site
-  entry and exit times, the receiver's messages, team marks refused for good); a key erase, another person and `no_access` erase them too. An outbox that
+  they are erased, with what waits outside the outbox (P370, `otherUnsent`: a kept site walk, the signed
+  fences drawn on the map (read from the safe when the question opens), a sealed leave draft, site
+  entry and exit times, the receiver's messages, how many chat messages (`ChatStore.unsentCount`; while chat is closed the number in `noBackupFilesDir/chat/unsent`, a count only), team marks and drawn fences refused for good; past the offline hours only how many); a key erase and another person erase them too, and so does `no_access`. An outbox that
   cannot be read (`Safe.read`: stored, but not opened by the open key; never a locked app) is never written over: a line over
-  the app and the sign-out question say so, and `no_access` or `account_disabled` erases it uncounted. **Not yet:** team face marking without
+  the app and the sign-out question say so, and `no_access` or `account_disabled` erases it uncounted; both take the kept site walk, the sealed leave draft and the signed drawn fences too (`Account.forgetUnsent`; a fence the server had refused goes uncounted), counted with the site times and the unsent chat messages that go at the same moment; the same person let in again before they read the count reads it once in the app (`OutboxStore.tellErased`). The question is read off the main thread (`unsentParts`, at most 5 s); until then "Sign out" cannot be tapped. **Not yet:** team face marking without
   signal (the next piece), sending while the app is closed, an offline check-out without the offline copies (b34),
   the correction (`self_correct`: a late save, but no screen calls it), and the ASK rows (leave, chat, mail, a
   manager's done on someone else's task) until the owner decides. Cleanup row 2.78. Only a phone shows the camera's step and the
@@ -433,7 +445,8 @@ tap leads to a finished screen. This folder currently holds the foundation every
   answer per capture). An offline check-out, `self_correct` and one's own task add / start / wait / done go once they
   carry their late signature; an online check-in or check-out and `save_capture` are not taken by the token, so they
   are never copied. Each goes with the token in `X-Unformat-Send-Token` alone (never `Authorization`, a
-  cookie or the waiting check-in's header), asks `request_status` first after a lost answer, follows Retry-After and
+  cookie or the waiting check-in's header), asks `request_status` first after a lost answer (an answer to that question
+  that cannot be read, from a busy server, a gateway or a hotspot's page, plans the job again, J8), follows Retry-After and
   the busy hold, and runs one at a time with the open app's sending. The token and the copies are sealed with a second
   key in the chip that needs no fingerprint (StrongBox where the phone has it; deleted when the chip did not make it in
   hardware, AES-256 and without a fingerprint; usable only after the first unlock since a restart). Every wipe takes that
@@ -599,7 +612,7 @@ tap leads to a finished screen. This folder currently holds the foundation every
     chip does not delete, still lists or does not answer about is a failing step too. While it is not
     finished the person reads "Sign-out is not finished. Close and open the app to finish it.", nobody can sign in, the
     sign-up sends no request and spends no invitation, and the background send job sends nothing. If the storage
-    refuses the note (full), the file of the kept copies and the opened files are deleted first to make room; if it still
+    refuses the note (full), the file of the kept copies, the opened files and the kept site maps (P298) are deleted first to make room; if it still
     refuses, every step runs, nobody signs in on that run, and the note is written after the steps, for the next
     start. Refused then too with less than 1 MB free (`Account.storageFull`), the person reads "This phone's storage
     is full. Free some space, then come back to this app to finish signing out." in place of the first sentence. Known
@@ -674,7 +687,7 @@ tap leads to a finished screen. This folder currently holds the foundation every
   the stand-in (`TasksPreview.kt`). **Drawn to the owner's design of 5 December 2026 (group D):** the title with a
   "New task" capsule beside it; Mine | Team as one segmented switch; the filter chips All, Overdue, Today, To confirm,
   48 dp high (the design's 32 to 40 is below our rule; no "Done" chip, since the server sends open work only); each
-  task a card of 56 dp or more with the title on up to two lines, the status pill at its right and under it the
+  task a card of 56 dp or more with the whole title (as many lines as it needs), the status pill at its right and under it the
   project, the due date and the person; section headings in words, never in capitals; the task's page as one grouped
   card with its pills (how urgent it is, its state where that says more, its kind, its priority), the title, "Given by
   A → B", where and when, the description, what finishing needs, then "What happened so far" and the server's buttons
@@ -809,10 +822,10 @@ tap leads to a finished screen. This folder currently holds the foundation every
   in on a computer (the owner wants it seen, 5 December): where the route is offered it opens "Sign in on a computer";
   where it cannot run a tap shows only a notice with why (a build without a sign-in host: "Sign in on a computer comes
   in a later build."; a tablet; a phone without Bluetooth LE advertising): a 28 dp rounded card with a 44 dp tile and the heading "Computer sign-in", that sentence and one 48 dp "Close" capsule, as wide as the card from 1.5 times the phone's font
-  size; cleanup row 2.74). The first line is one line: the site is cut with an ellipsis where it must be, the date
+  size; cleanup row 2.74). The first line is one line where the site and the date fit side by side, and neither is ever cut; the date
   ("5 Dec 2026") never breaks; "Cockpit" is 24 sp; the QR button is 48 dp with a line, the account circle 44 dp in a 48
-  dp slot, 8 dp apart; from 1.3 times the phone's font size the line is over the title and the buttons, at the page's
-  width, and when the site would still be left with less than 64 dp the date goes on its own line under it (tested at double font size on 360 and 320 dp). The notice is 340 dp wide at most on a
+  dp slot, 8 dp apart; from 1.3 times the phone's font size, and wherever the site and the date do not fit beside the buttons, the line is over the title and the buttons, at the page's
+  width (with more than two lines of sites it is under them, so the buttons stay at the top); where the two do not fit side by side the site takes the lines it needs and the date goes on its own line under it (tested on 360 dp, and at double font size on 411, 360 and 320 dp). The notice is 340 dp wide at most on a
   phone and 400 on a tablet, over a 64% scrim, and scrolls. Under it "Online" or "Offline" (a pill of 36 dp or more) and the
   status line at 15 sp. The page's clock moves on every minute: the date turns at midnight and what is due
   that day becomes urgent without a new reading. Then
@@ -1161,7 +1174,7 @@ tap leads to a finished screen. This folder currently holds the foundation every
   the same on every try, one call at a time with the check-ins: when it arrives, at each start answer and at each
   check-in, while the app is open; messages an earlier version kept go at the next start answer. Every start answer
   without `number_receiver`, every wipe and sign-out empty the file. The page says only how many wait. A sealed list that cannot be read is never replaced by the
-  next message: the page asks before it is removed, and new ones are sealed beside it until then (P370). Not yet: check-ins and hand-overs while the app is
+  next message: the page asks before it is removed, and new ones are sealed beside it until then; one message that cannot be read stays in the list the same way (P370). Not yet: check-ins and hand-overs while the app is
   closed or locked, and `receiver_wake` (cleanup 3.58). Without signal a list read before stays on screen "As of 10:42,
   no connection". "Block this person now" (`person_block`, MD-3) on a phone's page: a reason of 5 to 1,000
   characters, the fingerprint, one request ID; each of its three steps is said in words, and "Partly done. See what
@@ -1457,14 +1470,19 @@ tap leads to a finished screen. This folder currently holds the foundation every
 - **The app's own sign-in key (P82, the owner's contract d6097fb):** `core` `WebAuthn` writes the WebAuthn bytes (client
   data, authenticator data with user present and verified and never backed up, counter 0, the COSE P-256 key, the
   `android-key` attestation object, strict canonical CBOR); `AppKey` makes one key per account in the phone's chip
-  under the lock's rules. **Enrolment** (`core` `AuthFlow`, `app` `KeyFlow.kt`, path table FL1-FL16): on the first
+  under the lock's rules. **Enrolment** (`core` `AuthFlow`, `app` `KeyFlow.kt`, path table FL1-FL20): on the first
   `approved` answer with `invitation_url` (or the verified App Link `/erp-mobile-invite` on the ERP host, only for a
   request this phone sent), the token is read from the link's fragment and the flow `erp-mobile-enrollment` runs at
   the app's own sign-in address through the flow API, in its own cookie jar (`X-authentik-CSRF` on every POST, no
   redirect followed): the registration, the key (origin exactly `https://<sign-in host>`, its rp ID, the challenge
   as received), the WebAuthn answer (`transports` ["internal"], `authenticatorAttachment` "platform"), the same
   attestation again in the prompt step, then `xak-flow-redirect`: the key is confirmed. `APP_KEY_REFUSED` deletes
-  the key; every refusal has its sentence. **The app's own sign-in (3a):** PKCE S256 as before, each redirect taken
+  the key; every refusal has its sentence. **A lost answer or a second start (P395, FL20, SU18, SU19):** after the key was
+  sent, a step without an answer is read again by the app itself (a GET, three times), and nothing is sent twice by
+  itself. A new start keeps a key nobody confirmed until the service asks for a new one or says it does not hold it, or the
+  person asks for access again ("Request access", "I had the app before", "Ask again", "Start again"). After
+  "Invalid invite" the page names that key's account and offers "Sign in with fingerprint" with it (`SignupDesk.tryKey`):
+  only the person's tap and fingerprint start it. **The app's own sign-in (3a):** PKCE S256 as before, each redirect taken
   by the app itself on the ERP or the sign-in host only, the flow API at `/if/flow/<slug>/` (identification with the
   user name the key was made for, the passkey step signed with the fingerprint), up to the return address, which goes
   through the same checks and token exchange as before. `APP_KEY_SIGNIN_REFUSED` offers the sign-up again. "Ask for a

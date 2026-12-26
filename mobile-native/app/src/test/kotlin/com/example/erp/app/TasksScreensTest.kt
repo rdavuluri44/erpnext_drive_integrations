@@ -207,6 +207,37 @@ class TasksScreensTest {
         assertTrue(compose.onNode(hasText("New task") and hasClickAction()).fetchSemanticsNode().boundsInRoot.height >= 48 * compose.density.density - 1)
     }
 
+    /** A long title is read in full in the list, however many lines it needs, with the pill's words whole beside or under it. */
+    private fun aLongTitleIsReadInFull(scale: Float) {
+        val title = "Clear the drain at the Site A gate before the evening shift, then check the pump and tell the store what is missing"
+        compose.setContent {
+            ErpTheme(Palettes.LIGHT) {
+                androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(androidx.compose.ui.platform.LocalDensity.current.density, scale)) {
+                    TasksScreen(
+                        TaskPerson("worker-a", Level.MEMBER), TaskLists(listOf(oneTask.copy(title = title)), emptyList(), emptyList(), null), mapOf("worker-a" to "Worker A"), listOf("worker-a"), shownNow, online = true,
+                        TasksActions(sign = { _, done -> done(true, null) }, act = { _, _, _, _, _ -> }, add = { _, _ -> }, open = { _, _ -> }),
+                        TaskDraft(), smallStepsSigned,
+                    )
+                }
+            }
+        }
+        val node = compose.onNodeWithText(title, useUnmergedTree = true).fetchSemanticsNode()
+        val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        node.config[SemanticsActions.GetTextLayoutResult].action!!(layouts)
+        val laid = layouts.single()
+        val last = laid.lineCount - 1
+        assertTrue("the title is cut after ${last + 1} lines",
+            (0..last).none { laid.isLineEllipsized(it) || laid.getLineRight(it) > laid.size.width + 1 } && laid.size.height >= laid.getLineBottom(last) - 1 && laid.getLineEnd(last) == title.length)
+        val card = compose.onNode(hasText(title) and hasClickAction()).fetchSemanticsNode().boundsInRoot
+        assertTrue("$card ${node.boundsInRoot}", card.height >= 48 * compose.density.density - 1 && node.boundsInRoot.bottom <= card.bottom && node.boundsInRoot.right <= card.right)
+    }
+
+    @Test @Config(qualifiers = "w360dp-h640dp") fun aLongTitleIsReadInFullOn360() = aLongTitleIsReadInFull(1f)
+
+    @Test @Config(qualifiers = "w360dp-h640dp") fun aLongTitleIsReadInFullAtDoubleFontSizeOn360() = aLongTitleIsReadInFull(2f)
+
+    @Test @Config(qualifiers = "w840dp-h1200dp") fun aLongTitleIsReadInFullOnATablet() = aLongTitleIsReadInFull(1f)
+
     /** A second task due another day: "Today" narrows the list, so the chips are there. */
     @Test
     fun theChipsStayWhenTheyNarrowTheList() {

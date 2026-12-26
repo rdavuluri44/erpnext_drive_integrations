@@ -40,6 +40,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.matrix.rustcomponents.sdk.Client
 import org.matrix.rustcomponents.sdk.ClientBuilder
 import org.matrix.rustcomponents.sdk.ClientDelegate
+import org.matrix.rustcomponents.sdk.ClientException
 import org.matrix.rustcomponents.sdk.ClientSessionDelegate
 import org.matrix.rustcomponents.sdk.DateDividerMode
 import org.matrix.rustcomponents.sdk.EmbeddedEventDetails
@@ -56,7 +57,9 @@ import org.matrix.rustcomponents.sdk.PushFormat
 import org.matrix.rustcomponents.sdk.PusherIdentifiers
 import org.matrix.rustcomponents.sdk.PusherKind
 import org.matrix.rustcomponents.sdk.RoomMessageEventContentWithoutRelation
+import org.matrix.rustcomponents.sdk.RoomSendQueueUpdate
 import org.matrix.rustcomponents.sdk.RoomType
+import org.matrix.rustcomponents.sdk.SendQueueRoomUpdateListener
 import org.matrix.rustcomponents.sdk.SendTarget
 import org.matrix.rustcomponents.sdk.Session
 import org.matrix.rustcomponents.sdk.SlidingSyncVersion
@@ -298,6 +301,59 @@ class MatrixChat internal constructor(
         }
     }
 
+    /** P370: the transactions of the library's send queue that the chat server does not have yet, from every room. */
+    private val waiting = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    /** The library handed over its whole queue ([waiting]); before that nothing is known. */
+    @Volatile private var counted = false
+
+    /** The library's word on its send queue: first what waits in the store, then each change; returns nothing to it (uniffi workaround). */
+    private val queueChanges = object : SendQueueRoomUpdateListener {
+        override fun onUpdate(roomId: String, update: RoomSendQueueUpdate) {
+            when (update) {
+                is RoomSendQueueUpdate.NewLocalEvent -> {
+                    waiting += update.transactionId // first here, then no longer on its way: never counted too few
+                    entered()
+                }
+                is RoomSendQueueUpdate.SentEvent -> waiting -= update.transactionId
+                is RoomSendQueueUpdate.CancelledLocalEvent -> waiting -= update.transactionId
+                else -> return // given up, tried again, changed: still not sent
+            }
+            scope.launch { note() } // never on the library's own thread
+        }
+    }
+
+    /** P370: messages handed to the library ([queue]) that it has not named in [waiting] yet. */
+    private val entering = java.util.concurrent.atomic.AtomicInteger()
+
+    private fun entered() = entering.updateAndGet { maxOf(0, it - 1) }
+
+    /** What [note] wrote last; [noteDone]: the take-down wrote the last one, nothing follows it into a folder of someone else. */
+    private var noted: String? = null
+    private var noteDone = false
+
+    /**
+     * P370: the number of unsent messages kept on the phone ([ChatStore.note]), written before a message enters the
+     * library's queue and again when one leaves. An app stopped in between, or chat closed while a message is handed over,
+     * leaves it too high, never too low; chat's next opening counts anew. Nothing known and nothing sent: an earlier run's number stands. Writes a small file: never on
+     * the main thread.
+     */
+    private fun note(last: Boolean = false): Unit = synchronized(entering) {
+        if (noteDone) return
+        noteDone = last
+        val coming = entering.get() // before [queued]: a message named meanwhile is then counted twice, never left out
+        val now = queued?.plus(coming)
+        if ((now == null && coming == 0) || now.toString() == noted) return
+        noted = now.toString().takeIf { ChatStore.note(open.dir, now) }
+    }
+
+    private var queueHandle: TaskHandle? = null
+
+    /** The queue and what the timelines still show as not sent: the same transaction counts once. */
+    override val queued: Int? get() = if (!counted) null else (
+        waiting + (rooms.values + threads.values).flatMap { w -> synchronized(w.items) { w.items.mapNotNull { it?.message?.takeIf { m -> m.mine && !m.sent }?.clientId } } }
+        ).size
+
     private val errors = object : ClientDelegate {
         override fun didReceiveAuthError(isSoftLogout: Boolean) = open.ended()
 
@@ -384,6 +440,12 @@ class MatrixChat internal constructor(
         delegateHandle = held(c, errors) { c.setDelegate(errors) }
         val restore = current
         held(c, restore) { c.restoreSession(restore) }
+        // Before the sync: what an earlier run left in the queue is counted before it can go. Not told: chat goes on, uncounted.
+        tried({}) {
+            queueHandle = held(c, queueChanges) { c.subscribeToSendQueueUpdates(queueChanges) }
+            counted = true
+            note() // puts right what an app stopped in between left
+        }
         pushing = scope.launch { pushers(c) }
         val builder = held(c) { c.syncService() }
         val s = try {
@@ -406,6 +468,7 @@ class MatrixChat internal constructor(
                 snapshot = next
                 version.value++
             }
+            note()
             // M1: what failed is tried again only while the Chat screen is in front; otherwise at the next change.
             if (ok || !inFront) changed.receive() else withTimeoutOrNull(retryMs()) { changed.receive() }
         }
@@ -598,8 +661,13 @@ class MatrixChat internal constructor(
                 val target = if (kept.threadId == null) rooms[kept.roomId] else threads[kept.threadId]
                 val queued = !down && target != null && tried(::failed) {
                     val made = content(kept.text)
+                    entering.incrementAndGet()
+                    note() // P370: before the library has it; not written: the message goes all the same
                     try {
                         held(target.timeline, made) { target.timeline.send(made) }.close()
+                    } catch (e: ClientException) {
+                        entered() // refused: it stays in [ChatStore.unsent]. Any other end (chat closes now): the library may have stored it, so it stays counted
+                        throw e
                     } finally {
                         made.close()
                     }
@@ -695,6 +763,7 @@ class MatrixChat internal constructor(
     /** In the main job's `finally`: the sync stopped, every timeline, room and handle closed, the client last. */
     private suspend fun takeDown(): Unit = guard.withLock {
         down = true
+        note(last = true) // P370: while the rooms still show what is not sent
         pushing?.cancelAndJoin() // before the client closes
         // SF3: text not queued yet stays as "Not sent" for the next client (memory only; gone with the lock and every wipe).
         for (kept in ChatStore.unsent.values) kept.failed = true
@@ -714,6 +783,11 @@ class MatrixChat internal constructor(
             it.close()
         }
         service?.close()
+        queueHandle?.let {
+            it.cancel()
+            it.close()
+        }
+        queueHandle = null
         spacesHandle = null
         service = null
         delegateHandle?.let {

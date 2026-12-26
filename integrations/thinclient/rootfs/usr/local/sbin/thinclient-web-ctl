@@ -326,7 +326,8 @@ class Ctl:
         self.window.on_open = self.open_from_strip
         # P276: a Web page tried to open an address of the Desk: it opens in the Desk
         self.window.on_desk = self.open_in_desk
-        # 20 December 2026: Ctrl+Tab in a Web window goes to the Desk, whose page shows its own Ctrl+Tab switcher
+        # 20 December 2026: Ctrl+` in a Web window (Ctrl+Tab 24-25 December 2026, Alt+Tab before) goes to the Desk,
+        # whose page owns the switching between apps
         self.switched = 0           # how many times; /web/status "switched", for the Desk page
         self.window.on_switch = self.switch_to_desk
         self.desk_origin = desk_origin
@@ -571,17 +572,17 @@ class Ctl:
         return True
 
     def switch_to_desk(self):
-        """20 December 2026 (Alt+Tab until 24 December 2026, then Ctrl+Tab, P198): Ctrl+Tab in a Web window (the Web
-        extension's keys.js, through the strip's title): the Web window is hidden, its pages kept, and the Desk gets the
-        keyboard with Ctrl still held. "switched" in the status
-        goes up by one, so the Desk page knows the Web window left by Ctrl+Tab (not by its own buttons) and opens its
-        Ctrl+Tab switcher, with "Web" as the most recent app."""
+        """20 December 2026 (Alt+Tab until 24 December 2026, then Ctrl+Tab, P198; Ctrl+` from 25 December 2026, the
+        agreed list): Ctrl+` in a Web window (the Web extension's keys.js, through the strip's title): the Web window is
+        hidden, its pages kept, and the Desk gets the keyboard with Ctrl still held. "switched" in the status goes up by
+        one, so the Desk page knows the Web window left by the key (not by its own buttons) and goes on with its
+        switching between apps, with "Web" as the app just left."""
         with self.lock:
             if not self.browser:
                 return False
             self.window.show_desk()
             self.switched += 1
-        log('switch: Ctrl+Tab in the Web window: the Desk is in front')
+        log('switch: Ctrl+` in the Web window: the Desk is in front')
         return True
 
     def show(self, site=None, top=None):

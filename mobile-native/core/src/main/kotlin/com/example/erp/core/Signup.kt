@@ -53,6 +53,13 @@ import java.util.Base64
  * |      |                                                           | minutes in which the server hands a lost link to this install   |
  * |      |                                                           | once more (the owner's P1, 4b916c8); after that the admin approves    |
  * |      |                                                           | again                                                           |
+ * | SU18 | a new start (a link opened again, a second approval) while| the key stays: the service may hold it. It is deleted when the  |
+ * |      | the phone holds a key nobody confirmed (P395)             | service asks for a new one, names other keys at the sign-in, or |
+ * |      |                                                           | refuses it; the person's own "Request access", "I had the app   |
+ * |      |                                                           | before", "Ask again" and "Start again" delete it too            |
+ * | SU19 | "Invalid invite" while the phone holds such a key (P395)  | `status` for an own request; the sign-in with that key is       |
+ * |      |                                                           | offered by its account's name: the person's tap, then the       |
+ * |      |                                                           | fingerprint, never by itself; not over another person's data    |
  *
  * The re-key (P172, round 8 "The re-key"): a person who had a key proves it is them with a live face check the server
  * issues and checks itself, then their project manager confirms, and the invitation comes as after an approval. Rows

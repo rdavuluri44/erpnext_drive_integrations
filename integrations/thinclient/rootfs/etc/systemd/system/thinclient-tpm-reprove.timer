@@ -1,0 +1,20 @@
+# P394 (CONTRACT.md section 14: the ERP keeps a session key for thinclient_key_days; "prove again at least daily while
+# running"): every 12 hours after the start, a PC with a TPM proves itself again (thinclient-tailnet prove).
+[Unit]
+Description=Thin client proves itself with its TPM again while it runs
+
+ConditionKernelCommandLine=!tc_mode=install
+ConditionKernelCommandLine=!tc_mode=remove
+ConditionKernelCommandLine=!tc_mode=makestick
+ConditionKernelCommandLine=!tc_mode=erase
+ConditionKernelCommandLine=!tc_mode=reset
+ConditionKernelCommandLine=!tc_mode=check
+ConditionPathExists=!/run/thinclient-menu
+
+[Timer]
+OnBootSec=12h
+OnUnitActiveSec=12h
+RandomizedDelaySec=10min
+
+[Install]
+WantedBy=timers.target

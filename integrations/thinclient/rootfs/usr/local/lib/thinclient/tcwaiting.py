@@ -85,10 +85,12 @@ def announce_url(desk):
     return urllib.parse.urlunsplit(('https', parts.netloc, ANNOUNCE_PATH, '', ''))
 
 
-def announce_fields(code, fingerprint, name, tpm=''):
+def announce_fields(code, fingerprint, name, tpm='', renew_key=''):
     """The form the ERP takes, or None when a part is missing or not what the thin client makes (then nothing is
     sent; the typed code on the screen still works with the administrator's command). tpm (P366): the six characters
-    from the PC's TPM that its page adds to the code; left out when it is not in that form."""
+    from the PC's TPM that its page adds to the code; left out when it is not in that form. renew_key (P394,
+    CONTRACT.md section 14): this start's session key, 64 lower-case hex, the same in every message of a code, with or
+    without tpm; the administrator's approval makes it count. Left out when it is not in that form."""
     code = re.sub(r'\s+', '', code or '')
     if code.startswith('hskey-authreq-'):
         code = code[len('hskey-authreq-'):]
@@ -98,13 +100,15 @@ def announce_fields(code, fingerprint, name, tpm=''):
     out = {'code': code, 'machine_key': fingerprint, 'name': name}
     if re.fullmatch(r'[A-Z2-7]{6}', tpm or ''):
         out['tpm'] = tpm
+    if re.fullmatch(r'[0-9a-f]{64}', renew_key or ''):
+        out['renew_key'] = renew_key
     return out
 
 
-def announce(desk, code, fingerprint, name, opener=None, tpm=''):
+def announce(desk, code, fingerprint, name, opener=None, tpm='', renew_key=''):
     """Send the message once; True when the ERP took it. Never raises: the screen and the typed code do not depend on
     it."""
-    url, fields = announce_url(desk), announce_fields(code, fingerprint, name, tpm)
+    url, fields = announce_url(desk), announce_fields(code, fingerprint, name, tpm, renew_key)
     if not (url and fields):
         return False
     request = urllib.request.Request(url, data=urllib.parse.urlencode(fields).encode(), method='POST',

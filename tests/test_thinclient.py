@@ -24,6 +24,8 @@ PUBLIC_HOSTS = {'snapshot.debian.org', 'pkgs.tailscale.com', 'deb.debian.org', '
                 'raw.githubusercontent.com', 'api.github.com',
                 # P279: the build VM's pinned Android command-line tools (buildvm/builder-lock.json)
                 'dl.google.com',
+                # THINCLIENT-24: Debian's packaging repository, named in our tpm2-tss source package (Vcs-Git)
+                'salsa.debian.org',
                 'www.w3.org'}   # the SVG namespace in the built-in logo
 DOC_NETS = [ipaddress.IPv4Network(n) for n in ('192.0.2.0/24', '198.51.100.0/24', '203.0.113.0/24', '127.0.0.0/8',
                                                 '0.0.0.0/32', '255.255.255.0/24', '1.1.1.1/32')]
@@ -150,6 +152,10 @@ class RenderedFiles(unittest.TestCase):
 
     def test_the_module_itself_names_no_real_address_or_host(self):
         for path in MODULE.rglob('*'):
+            # Our own Debian packages and their source tarballs (THINCLIENT-24) are binary, pinned by SHA-256
+            # (test_own_debs_are_in_the_repository_as_pinned); their text files are scanned.
+            if path.is_file() and path.suffix in ('.deb', '.gz', '.xz') and 'packages' in path.relative_to(MODULE).parts:
+                continue
             if path.is_file() and path.suffix != '.pyc':
                 found = leaks(path.read_text(encoding='utf-8'))
                 if path.name == 'builder-lock.json':   # P279: four-part JDK versions (17.0.21.1) are not addresses
@@ -253,6 +259,28 @@ class RenderedFiles(unittest.TestCase):
                          'no whole internal scheme is ever allowed')
         self.assertFalse([u for u in allow if u.startswith(('devtools:', 'view-source:'))])
         self.assertEqual(policy['DeveloperToolsAvailability'], 2, 'developer tools: never')
+
+    def test_own_debs_are_in_the_repository_as_pinned(self):
+        """Our own Debian packages (THINCLIENT-24): every pinned .deb is in its folder with its pinned SHA-256 and in
+        the folder's SHA256SUMS, and the pins reach stage 1 through build.env."""
+        import hashlib
+        import tcbase
+        self.assertEqual(tc.OWN_DEBS['tpm2-tss']['version'], '4.1.7-0unformat1~deb13')
+        for source, own in tc.OWN_DEBS.items():
+            folder = MODULE / own['folder']
+            sums = dict(line.split()[::-1] for line in (folder / 'SHA256SUMS').read_text().splitlines() if line)
+            self.assertTrue(own['files'], source)
+            for name, sha in own['files'].items():
+                self.assertIn('_' + own['version'] + '_', name)
+                self.assertEqual(hashlib.sha256((folder / name).read_bytes()).hexdigest(), sha, name)
+                self.assertEqual(sums.get(name), sha, name)
+        _, rendered = render()
+        env = tcbase.read_env(rendered / 'build.env')
+        self.assertEqual(env['TC_OWN_DEBS_VERSIONS'], 'tpm2-tss=4.1.7-0unformat1~deb13')
+        lines = env['TC_OWN_DEBS'].split('\n')
+        self.assertEqual(len(lines), len(tc.OWN_DEBS['tpm2-tss']['files']))
+        self.assertTrue(all(re.fullmatch(r'[0-9a-f]{64}  packages/tpm2-tss/libtss2-[a-z0-9.-]+_4\.1\.7-0unformat1~deb13_amd64\.deb', x)
+                            for x in lines), lines)
 
     def test_build_env_is_shell_quoted_and_pinned(self):
         _, folder = render()

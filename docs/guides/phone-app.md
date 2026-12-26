@@ -146,6 +146,13 @@ colleague signs the app and we exchange the keys after the development", 1 Decem
   running, chat alerts stop until the person opens Chat again. The build needs two private values, the alert
   gateway's address as the chat server calls it (`erpChatAlertsUrl`) and the app's ID there (`erpChatAlertsApp`, the
   stack's `ALERTS_APP_ID`); without them there are no chat alerts and nothing else changes.
+- **A new role shows while the app is open** (owner and MD, 25 December 2026; P396): when a person's role, place in a site's
+  team or account changed, their phone is told, and the open app reads the start answer again. New pages appear at once and
+  one line says "Your access has changed. The app is up to date."; what is typed on the open page stays. A page they may no longer
+  use closes with a sentence. A fingerprint question, a face capture or a save on its way is finished first. If the alert is
+  lost, the app finds the change by one number that comes with a call it makes anyway: at the return to the front and at most
+  every 5 minutes. The alert and the number give nothing: only the start answer decides what is shown, and the server
+  checks every call, as before.
 - **The app asks for alerts by itself, once per install** (owner and MD, 24 December 2026; P382): on the first open after
   sign-in its own page says why and "Allow alerts" opens the phone's question; while approvals cannot ring on the phone,
   Cockpit shows everybody a line with the button that repairs it. Alerts come before the battery question.
@@ -220,13 +227,20 @@ colleague signs the app and we exchange the keys after the development", 1 Decem
   window gets one more message at the next minute's run, so the last change always reaches the phone. Notices
   marked read on the Desk (the business system's own bell) are at most 60 seconds old in the app.
 - **The sign-out names the unsent work it erases, and damaged work is said or asked about** (owner, 23 December 2026;
-  P370): the question before the sign-out names what waits (not yet unsent chat messages): the outbox, a kept site
-  walk, a leave request kept as a draft, site entry and exit times, number-check messages and team marks refused for
-  good, also what cannot be read (past the offline hours only how many). While the outbox cannot be read, a line says
-  so on every screen; it is left as it is. A walk or the receiver's messages that cannot be read stay until the person
+  P370): the question before the sign-out names what waits: the outbox, how many chat messages, a kept site
+  walk, signed fences drawn on the map, a leave request kept as a draft, site entry and exit times, number-check
+  messages, and team marks and drawn fences refused for good, also what cannot be read (past the offline hours only how
+  many). While the outbox cannot be read, a line says
+  so on every screen; it is left as it is. The same line shows while a site entry or exit time cannot be read; the others
+  are sent. A walk, a leave request or the receiver's messages that cannot be read stay until the person
   removes them after a question, or until this phone is no longer a receiver (the messages) or is signed out. One team
-  result that cannot be read never takes the others with it. After "account disabled" or "no access" work that cannot
-  be read is erased too, at the next unlock if the app is locked. A locked app is never taken for damaged work.
+  result that cannot be read never takes the others with it, and is said until OK. After "account disabled" or "no
+  access" a kept site walk, signed fences drawn on the map, a leave request kept as a draft and work that cannot be read
+  are erased too, at the next unlock if the app is locked; the person is told how many things went, with the site times and unsent chat messages, or,
+  when a part is not known, only that work was erased. Let in again before they read it, they read it once inside the app.
+  The question reads what waits first ("Loading…", at most 5 seconds); "Sign out" can be tapped after that. Chat messages are named by how many, also when Chat was not opened since the app
+  started (chat keeps that number on the phone, never a word); only when the number is missing or cannot be read, for
+  example before Chat was opened once after this update, the question says they could not be counted. A locked app is never taken for damaged work.
 - **The admin's start page** (MD, 22 December 2026; P338): "All admin jobs" under More, for the admin only, says what
   waits for this admin and leads to every admin job; it decides nothing and keeps nothing on the phone. "Needs you"
   counts access requests this admin must approve now (owner, 22 December 2026; the others stay on their page), site zones (from the Inbox's waiting list), attendance problems not done yet that this admin
@@ -283,7 +297,7 @@ For the first 3 months the release app sends the app team a report of its own st
   what waits (P321) neither asks nor rings, and the reports
   no longer carry the waiting check-in that every other call has in a header. Chat is closed too; its library stops in the
   background, so a message may still go in the first moments. Otherwise only a call already on its way ends. The person was told that this work is
-  erased; the question before the sign-out does not name unsent chat messages. If the wipe failed and the same person
+  erased; the question before the sign-out names unsent chat messages by how many (P370). If the wipe failed and the same person
   signs in again, that sign-in finishes the wipe first or does not start (P323), so their new work is neither held back nor erased later.
 - **The app closed during the try** (swiped away, the phone switched off): the sign-out was marked on the phone first, so
   the next start of the app wipes everything before any screen, job or alert, and sends nothing. The server was not told

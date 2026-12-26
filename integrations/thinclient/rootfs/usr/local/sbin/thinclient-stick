@@ -95,6 +95,7 @@ import tcfwentry  # noqa: E402  the firmware boot entry named "Thin Client" (15 
 import tcothers  # noqa: E402  P265/P266: the other systems on the PC, for the start menu
 import tcown  # noqa: E402  P274: the partitions of the device this start came from
 import tcshort  # noqa: E402  P296 follow-up: the short numbers (v1.N) the start screens show
+import tcphoneupdate  # noqa: E402  an update approved on an administrator's phone (off unless the image turns it on)
 
 CONF = os.environ.get('THINCLIENT_UPDATE_CONF', '/etc/thinclient/update.json')
 KEYRING = os.environ.get('THINCLIENT_UPDATE_KEYRING', '/etc/thinclient/update-keyring.gpg')
@@ -739,6 +740,13 @@ def update(conf=None):
                     handle.write(chunk)
         if not verify_manifest(manifest, signature):
             print('update refused: the list of files is not signed by our key', file=sys.stderr)
+            return 3
+        # The phone's approval (tcphoneupdate): a second check after the key's, never instead of it, and only when
+        # the image carries /etc/thinclient/update-approval.json with mode "key-and-phone". Off in every image so far.
+        with open(manifest, 'rb') as handle:
+            refused = tcphoneupdate.stick_gate(base, handle.read(), lambda url: b''.join(fetch(url, 0)))
+        if refused:
+            print(f'update refused: no administrator\'s phone approved this list of files ({refused})', file=sys.stderr)
             return 3
         with open(manifest, encoding='utf-8') as handle:
             info = json.load(handle)

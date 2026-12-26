@@ -663,9 +663,9 @@ class WalkScreenTest {
         assertTrue(sent.isEmpty())
     }
 
-    /** P370 row 5: a kept walk that cannot be read (damaged, or not opened: [Safe.read]'s "") is asked about, never replaced by a start. */
+    /** P370 row 8: a kept walk that cannot be read (damaged, or not opened: [Safe.read]'s "") is asked about, never replaced by a start. */
     @Test
-    fun p300_aKeptWalkThatCannotBeReadIsAskedAboutBeforeItIsReplaced() {
+    fun p370_row8_aKeptWalkThatCannotBeReadIsAskedAboutBeforeItIsReplaced() {
         stored = ""
         show()
         shown(WALK_UNREADABLE)

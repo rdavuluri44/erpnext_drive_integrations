@@ -265,6 +265,10 @@ class OneDeskSecondMonitor(unittest.TestCase):
         self.assertFalse(tchost.onedesk_wanted({'mode': tchost.HOST}, 'boot=live'), 'a host has its own texts')
         self.assertFalse(tchost.onedesk_wanted({'mode': tchost.NATIVE}, 'boot=live tc_desk=2'), 'a desk VM')
         self.assertFalse(tchost.onedesk_wanted({'mode': tchost.NATIVE}, 'boot=live tc_mode=install'), 'an install start')
+        # Next to Windows (the desktop option): one desk, and nothing on the other monitors (screens table, 24 December
+        # 2026); the stick start keeps the text.
+        self.assertFalse(tchost.onedesk_wanted({'mode': tchost.NATIVE}, 'boot=live tc_route=desktop'), 'next to Windows')
+        self.assertTrue(tchost.onedesk_wanted({'mode': tchost.NATIVE}, 'boot=live tc_route=stick'), 'a stick start')
 
     def test_one_monitor_shows_nothing(self):
         commands, added, shown, _ = tchost.onedesk_plan([self.out('eDP-1')], [{'name': 'desk', 'output': 'eDP-1'}])

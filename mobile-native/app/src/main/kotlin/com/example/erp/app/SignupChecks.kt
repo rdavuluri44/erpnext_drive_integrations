@@ -109,7 +109,7 @@ class ServerSignups(private val reader: Transport, writer: Transport, tracer: Tr
         val saved = result.outcome == Outcome.SAVED || result.outcome == Outcome.STORED_DIFFERENTLY
         // SD6: kept on the phone with its signature; it sends by itself.
         if (result.kept) return SignupSaid(if (decision == SignupDecision.UNDO) SignupChecks.UNDO_KEPT else result.sentence, keepId = true, kept = true)
-        return SignupChecks.said(decision, result.outcome, if (saved) result.fields["code"] else codes.take(id), result.sentence, result.fields["confirmer_role"]?.takeIf { saved })
+        return SignupChecks.said(decision, result.outcome, if (saved) result.fields["code"] else codes.take(id), result.sentence, result.fields["confirmer_role"]?.takeIf { saved }, result.fields["state"]?.takeIf { saved })
     }
 }
 

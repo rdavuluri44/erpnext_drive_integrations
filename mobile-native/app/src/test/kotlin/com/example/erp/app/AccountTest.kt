@@ -17,6 +17,7 @@ import com.example.erp.core.SignInConfig
 import com.example.erp.core.SignInFailure
 import com.example.erp.core.Tokens
 import com.example.erp.core.Tracer
+import com.example.erp.core.Transport
 import com.example.erp.core.Welcome
 import com.example.erp.face.FaceLine
 import com.example.erp.face.OwnFaceKeep
@@ -90,6 +91,9 @@ class AccountTest {
 
         /** DA-1: the code of a refused token's 401 (`account_disabled`, the owner's PR #286); null: none. */
         @Volatile var tokenCode: String? = null
+
+        /** P396: the person's number as the server has it now, answered to a call that asks; null: a server without it. */
+        @Volatile var access: String? = null
 
         /** One header line sent with every 401 (Opus M-1: `WWW-Authenticate: Bearer error="invalid_token"`); null: none. */
         @Volatile var refusalHeader: String? = null
@@ -195,7 +199,8 @@ class AccountTest {
                     else -> 400 to """{"error": "unsupported_grant_type"}"""
                 }
             }
-            if (method == "frappe.ping") pingGate?.await(5, java.util.concurrent.TimeUnit.SECONDS)
+            // A hold that ran out is a 503, never a usual answer: else a slow machine plays another story than the test's.
+            if (method == "frappe.ping" && pingGate?.await(60, java.util.concurrent.TimeUnit.SECONDS) == false) return 503 to refused
             // A held call was accepted when it arrived; it is answered when the gate opens.
             val accepted = request.bearer in valid && (expires[request.bearer] ?: Long.MAX_VALUE) > clock()
             gate?.let { (held, latch) -> if (method.substringBefore('?') == held) { gateWaits.incrementAndGet(); latch.await(gateS, java.util.concurrent.TimeUnit.SECONDS) } }
@@ -264,7 +269,8 @@ class AccountTest {
                     val (status, body) = answer(request)
                     if (status < 0) return@use // the whole request was read, and its answer is lost
                     val bytes = body.toByteArray()
-                    val extra = refusalHeader?.takeIf { status == 401 }?.let { "$it\r\n" }.orEmpty()
+                    val extra = refusalHeader?.takeIf { status == 401 }?.let { "$it\r\n" }.orEmpty() +
+                        access?.takeIf { status == 200 && "X-Unformat-Access: 1" in request.head }?.let { "X-Unformat-Access: $it\r\n" }.orEmpty()
                     client.getOutputStream().apply { write("HTTP/1.1 $status Answer\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n$extra\r\n".toByteArray() + bytes); flush() }
                 } }
             }
@@ -374,8 +380,12 @@ class AccountTest {
     private fun screen(key: KeyState, open: Boolean, account: Account) = SignIn.screen(key, null, open, account.door, account.waiting, standIn = false)
     private val nothing = emptyMap<String, Any?>()
 
+    /** A busy computer never turns an exact number into "not counted"; [neverHeldUp] waits as the app does. */
+    private val countWaitBefore = Account.countWaitMs.also { Account.countWaitMs = 60_000 }
+
     @After
     fun restore() {
+        Account.countWaitMs = countWaitBefore
         DECISIONS.forget()
         Session.lock()
         SettingsInUse.now = settingsBefore
@@ -2067,8 +2077,7 @@ class AccountTest {
         server.pingGate = gate
         var reply: Reply? = null
         val call = thread { reply = account.transport.call(ping, mapOf("photo" to "A's selfie"), callId) }
-        val until = System.currentTimeMillis() + 5_000
-        while (ping !in server.asked && System.currentTimeMillis() < until) Thread.sleep(10)
+        until("A's call is on its way", 30_000) { ping in server.asked }
         // While A's call is on its way, A signs out and B signs in: the server now accepts only B's token.
         account.signOut(null)
         server.user = "b@example.com"
@@ -2076,7 +2085,7 @@ class AccountTest {
         assertEquals("b@example.com", person(account.door))
         server.pingGate = null
         gate.countDown() // A's call is answered 401
-        call.join(5_000)
+        call.join(30_000)
         assertFalse("A's call was not resent with B's token", server.requests.any { it.path.endsWith(ping) && it.bearer == "access-2" })
         assertEquals(1, server.requests.count { it.path.endsWith(ping) })
         assertEquals("A's call answers as A's: refused, not \"no connection\" to try again", Reply.Answer(401), (reply as Reply.Answer).let { Reply.Answer(it.status) })
@@ -2657,8 +2666,8 @@ class AccountTest {
         assertEquals("nothing more", 3, crashes(server).size)
     }
 
-    private fun until(what: String, check: () -> Boolean) {
-        val end = System.currentTimeMillis() + 5_000
+    private fun until(what: String, ms: Long = 5_000, check: () -> Boolean) {
+        val end = System.currentTimeMillis() + ms
         while (!check()) {
             assertTrue("waited for: $what", System.currentTimeMillis() < end)
             Thread.sleep(10)
@@ -3076,9 +3085,9 @@ class AccountTest {
         }
     }
 
-    /** P370 row 6 (the owner, 23 Dec 2026): switched off, and the outbox cannot be read: it goes all the same, the team's waiting marks with it, and the person is told. */
+    /** P370 row 7 (the owner, 23 Dec 2026): switched off, and the outbox cannot be read: it goes all the same, the team's waiting marks with it, and the person is told. */
     @Test
-    fun p300_switchedOffErasesWorkThatCannotBeReadToo() = Pretend().use { server ->
+    fun p370_row7_switchedOffErasesWorkThatCannotBeReadToo() = Pretend().use { server ->
         OutboxStoreTest.newStore()
         com.example.erp.face.TeamMarks.wipe(app)
         val account = signedInAndOpen(server)
@@ -3090,13 +3099,13 @@ class AccountTest {
         assertEquals(401, (account.reader.call(ping, emptyMap(), callId) as Reply.Answer).status)
         assertNull("the outbox goes", Safe(app).sealed(OutboxStore.NAME))
         assertFalse("the marks with the workers' photos go", com.example.erp.face.TeamMarks.anyWaiting(app))
-        assertFalse("nothing is left due", app.getSharedPreferences(Account.FILE, Context.MODE_PRIVATE).getBoolean("outbox-erase-due", false))
+        assertFalse("nothing is left due", eraseDue())
         assertEquals(Door.Out(SignInFailure.NOT_ALLOWED.sentence + " " + com.example.erp.core.Outbox.erasedWords(com.example.erp.core.Outbox.UNCOUNTED)), account.door)
     }
 
-    /** P370 row 6: `no_access` at a start while the app is open. */
+    /** P370 row 7: `no_access` at a start while the app is open. */
     @Test
-    fun p300_noAccessAtAStartErasesWorkThatCannotBeReadToo() = Pretend().use { server ->
+    fun p370_row7_noAccessAtAStartErasesWorkThatCannotBeReadToo() = Pretend().use { server ->
         OutboxStoreTest.newStore()
         com.example.erp.face.TeamMarks.wipe(app)
         val account = signedInAndOpen(server)
@@ -3109,12 +3118,12 @@ class AccountTest {
         assertEquals(Door.Stuck(SignInFailure.NOT_ALLOWED.sentence + " " + com.example.erp.core.Outbox.erasedWords(com.example.erp.core.Outbox.UNCOUNTED), retry = false), account.door)
         assertNull("the outbox goes", Safe(app).sealed(OutboxStore.NAME))
         assertFalse("the marks with the workers' photos go", com.example.erp.face.TeamMarks.anyWaiting(app))
-        assertFalse("nothing is left due", app.getSharedPreferences(Account.FILE, Context.MODE_PRIVATE).getBoolean("outbox-erase-due", false))
+        assertFalse("nothing is left due", eraseDue())
     }
 
-    /** P370 row 6: an erase left due by a deactivation found while locked (the mark is set by hand here): nothing goes while locked, all of it at the next opening. */
+    /** P370 row 7: an erase left due by a deactivation found while locked (the mark is set by hand here): nothing goes while locked, all of it at the next opening. */
     @Test
-    fun p300_anEraseDueWhileLockedTakesWorkThatCannotBeReadAtTheNextOpening() = Pretend().use { server ->
+    fun p370_row7_anEraseDueWhileLockedTakesWorkThatCannotBeReadAtTheNextOpening() = Pretend().use { server ->
         OutboxStoreTest.newStore()
         com.example.erp.face.TeamMarks.wipe(app)
         val account = signedInAndOpen(server)
@@ -3130,7 +3139,957 @@ class AccountTest {
         account.opened()
         assertNull(Safe(app).sealed(OutboxStore.NAME))
         assertFalse(com.example.erp.face.TeamMarks.anyWaiting(app))
-        assertFalse(prefs.getBoolean("outbox-erase-due", false))
+        assertFalse(eraseDue())
+    }
+
+    private val keptWalk = """{"label":"Site B","points":[[1,2,3,"t"]],"signed":null}"""
+    private val keptLeave = """{"request_id":"req-leave-0000000001","leave_type":"Casual Leave","from_date":"2026-12-28","to_date":"2026-12-29"}"""
+
+    /** As MainActivity gives the walk's and the leave request's pages their writes. */
+    private fun kept(account: Account, name: String, text: String) = account.whileIn { Safe(app).put(name, text) }
+
+    /** A site walk and a leave request kept outside the outbox, as their pages keep them. */
+    private fun keepWalkAndLeave(account: Account) {
+        assertTrue(kept(account, ServerWalk.KEPT, keptWalk))
+        assertTrue(kept(account, ServerHr.DRAFT, keptLeave))
+    }
+
+    private fun walkAndLeave() = listOf(ServerWalk.KEPT, ServerHr.DRAFT).map { Safe(app).sealed(it) != null }
+
+    /** Due, unless the safe says that every erase noted is done; as the app reads it. */
+    private fun eraseDue() = (plain(Account.FILE)["outbox-erase-due"]?.toString()?.split(" ").orEmpty() - stored("outbox-erase-done")?.split(" ").orEmpty().toSet()).isNotEmpty()
+
+    private fun erased(count: Int) = SignInFailure.NOT_ALLOWED.sentence + " " + com.example.erp.core.Outbox.erasedWords(count)
+
+    /** P370, the owner's C3 of 23 Dec 2026, point 3: switched off: the kept site walk and the leave draft go too, after the team's marks and the outbox, counted; a page still open puts nothing back. */
+    @Test
+    fun p370_c3_switchedOffTakesTheKeptWalkAndTheLeaveDraftToo() = Pretend().use { server ->
+        OutboxStoreTest.newStore()
+        val account = signedInAndOpen(server)
+        until("the start answer is used") { account.door is Door.In }
+        assertTrue(OutboxStore.of(app).keep(waitingCheckIn()))
+        keepWalkAndLeave(account)
+        val before = OutboxStore.of(app).senders
+        var first: List<Boolean>? = null
+        OutboxStore.of(app).senders = mapOf("team" to object : OutboxStore.Sender {
+            override fun send(item: com.example.erp.core.Pending, writer: Transport) = com.example.erp.core.Settled.Keep(stop = true)
+            override fun forget() { first = walkAndLeave() }
+        })
+        try {
+            server.valid.clear()
+            server.tokenCode = "account_disabled"
+            assertEquals(401, (account.reader.call(ping, emptyMap(), callId) as Reply.Answer).status)
+        } finally {
+            OutboxStore.of(app).senders = before
+        }
+        assertEquals("the team's marks go first", listOf(true, true), first)
+        assertEquals(listOf(false, false), walkAndLeave())
+        assertFalse(eraseDue())
+        assertEquals(Door.Out(erased(3)), account.door)
+        assertFalse("a page still open", kept(account, ServerWalk.KEPT, keptWalk))
+        assertEquals(listOf(false, false), walkAndLeave())
+    }
+
+    /** The same after `no_access` at a start; one that cannot be read goes and counts as one. */
+    @Test
+    fun p370_c3_noAccessTakesTheKeptWalkAndTheLeaveDraftToo() = Pretend().use { server ->
+        OutboxStoreTest.newStore()
+        val account = signedInAndOpen(server)
+        until("the start answer is used") { account.door is Door.In }
+        assertTrue(kept(account, ServerWalk.KEPT, "not a walk"))
+        assertTrue(kept(account, ServerHr.DRAFT, keptLeave))
+        server.bootstrapStatus = 403
+        server.bootstrapCode = "no_access"
+        account.start()
+        assertEquals(listOf(false, false), walkAndLeave())
+        assertEquals(Door.Stuck(erased(2), retry = false), account.door)
+        assertFalse(kept(account, ServerHr.DRAFT, keptLeave))
+    }
+
+    /** P370 with SD22: an admin change the server takes only within minutes goes with the erase and is counted; its page's next try sends nothing. */
+    @Test
+    fun p370_anAdminChangeBetweenItsTriesGoesWithTheEraseAndIsNotSentAgain() {
+        val method = com.example.erp.core.AdminLists.BLOCK
+        for (code in listOf("account_disabled", "no_access")) Pretend().use { server ->
+            OutboxStoreTest.newStore()
+            val account = signedInAndOpen(server)
+            until("the start answer is used") { account.door is Door.In }
+            keepWalkAndLeave(account)
+            armedNow()
+            server.scripted[method] = ArrayDeque(listOf(409 to """{"code": "busy"}""", 200 to """{"message": {"code": "done"}}"""))
+            onBusyPause = {
+                assertTrue("$code: kept before the wait, as one that is refused late", com.example.erp.core.SignedDecision.late(OutboxStore.of(app).waiting.single()))
+                if (code == "no_access") {
+                    server.bootstrapStatus = 403
+                    server.bootstrapCode = code
+                    account.start()
+                } else {
+                    server.valid.clear()
+                    server.tokenCode = code
+                    account.reader.call(ping, emptyMap(), callId)
+                }
+            }
+            val said = try {
+                Saver(Tracer(), account.transport).save(callId, "Block this person now", method, mapOf("user" to "w@example.com", "reason" to "x", "request_id" to callId))
+            } finally {
+                onBusyPause = {}
+            }
+            assertFalse("$code: not kept again", said.kept)
+            assertEquals("$code: sent once, before the erase", 1, server.requests.count { it.path.endsWith(method) })
+            assertTrue("$code: nothing waits or is told", OutboxStore.of(app).waiting.isEmpty() && OutboxStore.of(app).told.isEmpty())
+            assertEquals(code, listOf(false, false), walkAndLeave())
+            assertFalse(code, eraseDue())
+            assertEquals(if (code == "no_access") Door.Stuck(erased(3), retry = false) else Door.Out(erased(3)), account.door)
+        }
+    }
+
+    /** The same found while locked with an empty outbox: nothing goes until the next opening; stopped half way, the next opening goes on. */
+    @Test
+    fun p370_c3_whileLockedTheKeptWalkAndTheLeaveDraftWaitForTheNextOpening() = Pretend().use { server ->
+        OutboxStoreTest.newStore()
+        val account = signedInAndOpen(server)
+        until("the start answer is used") { account.door is Door.In }
+        keepWalkAndLeave(account)
+        server.valid.clear()
+        server.tokenCode = "account_disabled"
+        server.gate = ping to java.util.concurrent.CountDownLatch(1)
+        val call = thread { account.reader.call(ping, emptyMap(), callId) }
+        until("the call is held") { server.gateWaits.get() == 1 }
+        Session.lock()
+        server.gate!!.second.countDown()
+        call.join(5_000)
+        assertTrue("the erase is due", eraseDue())
+        assertEquals("locked: nothing goes", listOf(true, true), walkAndLeave())
+        // Stopped half way at the opening: the walk is gone already, the mark still stands.
+        Safe(app).remove(ServerWalk.KEPT)
+        Session.open(ByteArray(32) { 7 })
+        account.opened()
+        assertEquals(listOf(false, false), walkAndLeave())
+        assertFalse(eraseDue())
+        assertEquals(Door.Out(erased(1)), account.door)
+    }
+
+    /** While the erase runs the leave draft cannot move into the outbox ([ServerHr.adoptUnsent] waits for it, then finds nothing). */
+    @Test
+    fun p370_c3_theLeaveDraftNeverMovesIntoTheOutboxDuringTheErase() = Pretend().use { server ->
+        OutboxStoreTest.newStore()
+        val account = signedInAndOpen(server)
+        until("the start answer is used") { account.door is Door.In }
+        val store = OutboxStore.of(app)
+        val movable = """{"request_id":"req-leave-0000000001","employee":"EMP-A","account":"${store.user()}","made":${System.currentTimeMillis()},"offset_s":0,"leave_type":"Casual Leave","from_date":"2026-12-28","to_date":"2026-12-29"}"""
+        assertTrue(kept(account, ServerHr.DRAFT, movable))
+        val hr = ServerHr(account.reader, account.transport, outbox = store, loadDraft = { Safe(app).read(ServerHr.DRAFT) }, saveDraft = { if (it == null) Safe(app).remove(ServerHr.DRAFT); true })
+        val before = store.senders
+        var moved: Boolean? = null
+        var other: Thread? = null
+        store.senders = mapOf("team" to object : OutboxStore.Sender {
+            override fun send(item: com.example.erp.core.Pending, writer: Transport) = com.example.erp.core.Settled.Keep(stop = true)
+            override fun forget() {
+                // In the middle of the erase: another thread asks for the move, as the app's own background work does.
+                other = thread { moved = hr.adoptUnsent() }
+                until("the move waits for the erase", 30_000) { other!!.state == Thread.State.BLOCKED }
+            }
+        })
+        try {
+            server.valid.clear()
+            server.tokenCode = "account_disabled"
+            assertEquals(401, (account.reader.call(ping, emptyMap(), callId) as Reply.Answer).status)
+        } finally {
+            store.senders = before
+        }
+        other!!.join(30_000)
+        assertEquals("nothing left to move", false, moved)
+        assertNull(Safe(app).sealed(ServerHr.DRAFT))
+        assertNull(Safe(app).sealed(OutboxStore.NAME))
+        assertEquals(Door.Out(erased(1)), account.door)
+    }
+
+    @Test
+    fun p370_c3_aLeaveDraftTheOutboxHoldsAlreadyIsCountedOnceByTheErase() = Pretend().use { server ->
+        OutboxStoreTest.newStore()
+        val account = signedInAndOpen(server)
+        until("the start answer is used") { account.door is Door.In }
+        assertTrue(OutboxStore.of(app).keep(waitingCheckIn().copy(id = "req-leave-0000000001")))
+        assertTrue(kept(account, ServerHr.DRAFT, keptLeave))
+        server.valid.clear()
+        server.tokenCode = "account_disabled"
+        account.reader.call(ping, emptyMap(), callId)
+        assertEquals(listOf(false, false), walkAndLeave())
+        assertEquals(Door.Out(erased(1)), account.door)
+    }
+
+    /** A phone whose safe cannot be written while [run] runs, as Android's own: the open app's copy changes, the file does not, and the write says so. */
+    private fun fullPhone(owner: Any, run: () -> Unit) {
+        val safe = owner.javaClass.getDeclaredField("safe").apply { isAccessible = true }.get(owner)
+        val field = Safe::class.java.getDeclaredField("prefs").apply { isAccessible = true }
+        val real = field.get(safe) as android.content.SharedPreferences
+        field.set(safe, object : android.content.SharedPreferences by real {
+            override fun edit(): android.content.SharedPreferences.Editor {
+                val edit = real.edit()
+                return object : android.content.SharedPreferences.Editor by edit {
+                    override fun commit() = false.also { edit.commit() }
+                }
+            }
+        })
+        try {
+            run()
+        } finally {
+            field.set(safe, real)
+        }
+    }
+
+    /** `no_access` keeps the tokens, so the server is asked again right after the unlock that finishes the erase: its refusal says how many went. */
+    @Test
+    fun p370_c3_theNextRefusalSaysHowManyWentAtTheUnlock() = Pretend().use { server ->
+        OutboxStoreTest.newStore()
+        val account = signedInAndOpen(server)
+        until("the start answer is used") { account.door is Door.In }
+        keepWalkAndLeave(account)
+        server.bootstrapStatus = 403
+        server.bootstrapCode = "no_access"
+        fullPhone(account) { account.start() }
+        assertTrue("still due", eraseDue())
+        assertEquals("not said to be done", Door.Stuck(SignInFailure.NOT_ALLOWED.sentence, retry = false), account.door)
+        assertTrue("the server is asked again", account.opened())
+        assertFalse(eraseDue())
+        account.start()
+        assertEquals(Door.Stuck(erased(2), retry = false), account.door)
+        account.start()
+        assertEquals("said once", Door.Stuck(SignInFailure.NOT_ALLOWED.sentence, retry = false), account.door)
+    }
+
+    /** The erase could not be written and the same person is let in again (with room again, or still without): the next unlock never takes what they keep since. */
+    @Test
+    fun p370_c3_anEraseStillDueNeverTakesWorkKeptAfterANewSignIn() {
+        for (room in listOf(true, false)) Pretend().use { server ->
+            OutboxStoreTest.newStore()
+            val account = signedInAndOpen(server)
+            until("the start answer is used") { account.door is Door.In }
+            keepWalkAndLeave(account)
+            fullPhone(account) {
+                server.valid.clear()
+                server.tokenCode = "account_disabled"
+                account.reader.call(ping, emptyMap(), callId)
+                assertTrue("still due", eraseDue())
+                server.tokenCode = null
+                if (!room) signIn(account, server)
+            }
+            if (room) signIn(account, server)
+            until("let in again", 30_000) { account.door is Door.In }
+            assertFalse("room $room: finished before the door opened", eraseDue())
+            assertEquals("the old work is gone", listOf(false, false), walkAndLeave())
+            keepWalkAndLeave(account)
+            assertTrue(OutboxStore.of(app).keep(waitingCheckIn()))
+            Session.lock()
+            assertTrue(open(account))
+            assertEquals("room $room: the new work is still there", listOf(true, true), walkAndLeave())
+            assertEquals(1, OutboxStore.of(app).waiting.size)
+            // They read once, inside the app, what went before they were let in again.
+            val line = OutboxStore.of(app).told.single()
+            assertEquals("room $room", com.example.erp.core.Outbox.erasedWords(2) to false, line.sentence to line.ok)
+            assertEquals(0, unsaid())
+            OutboxStore.of(app).dismiss(line.id)
+            account.start()
+            assertEquals("said once", emptyList<Any>(), OutboxStore.of(app).told)
+            account.signOut(null)() // the next round starts with an empty phone
+        }
+    }
+
+    /** The storage is full for these files: Android's own store keeps each change in the memory of the app only. What the returned step leaves is what stood on the storage before. */
+    private fun storageFull(vararg names: String): () -> Unit {
+        val before = names.associateWith { prefsFile(it).readBytes() }
+        val ends = names.map { refusing(it) }
+        return {
+            ends.forEach { it() }
+            before.forEach { (name, bytes) -> prefsFile(name).writeBytes(bytes) }
+        }
+    }
+
+    /** The app ends and starts again: only what reached the storage is left. */
+    private fun appEndsAndStarts(server: Pretend): Account {
+        Session.lock()
+        for (name in listOf(Safe.FILE, Account.FILE)) {
+            val stored = prefsFile(name).readBytes()
+            app.deleteSharedPreferences(name) // Android drops its copy in memory only this way
+            prefsFile(name).writeBytes(stored)
+        }
+        OutboxStoreTest.newStore()
+        return account(server)
+    }
+
+    /** Access is refused while the app is locked: the erase is due. */
+    private fun refusedWhileLocked(server: Pretend, account: Account) {
+        server.valid.clear()
+        server.tokenCode = "account_disabled"
+        val gate = java.util.concurrent.CountDownLatch(1)
+        val before = server.gateWaits.get()
+        server.gate = ping to gate
+        val call = thread { account.reader.call(ping, emptyMap(), callId) }
+        until("the call is held") { server.gateWaits.get() > before }
+        Session.lock()
+        gate.countDown()
+        call.join(5_000)
+        server.gate = null
+        server.tokenCode = null
+        assertTrue("the erase is due", eraseDue())
+        assertEquals("locked: nothing goes", listOf(true, true), walkAndLeave())
+    }
+
+    /** The owner's review of #523 (8032160299): refused while locked, let in again on a full phone, then new work: no later start answer of the open app takes it. */
+    @Test
+    fun p370_c3_workKeptAfterBeingLetInOnAFullPhoneIsNeverErasedByALaterStartAnswer() = letInOnAFullPhone(appEnds = false)
+
+    /** The same, and the app ends before a later start answer: nor does the next unlock. */
+    @Test
+    fun p370_c3_workKeptAfterBeingLetInOnAFullPhoneIsNeverErasedAtTheNextUnlock() = letInOnAFullPhone(appEnds = true)
+
+    private fun letInOnAFullPhone(appEnds: Boolean) = Pretend().use { server ->
+        OutboxStoreTest.newStore()
+        val first = signedInAndOpen(server)
+        until("the start answer is used") { first.door is Door.In }
+        keepWalkAndLeave(first)
+        refusedWhileLocked(server, first)
+        val room = storageFull(Safe.FILE, Account.FILE)
+        open(first)
+        signIn(first, server)
+        until("let in again", 30_000) { first.door is Door.In }
+        assertEquals("the old work is gone", listOf(false, false), walkAndLeave())
+        room()
+        keepWalkAndLeave(first)
+        assertTrue(OutboxStore.of(app).keep(waitingCheckIn()))
+        val account = if (appEnds) appEndsAndStarts(server).also { assertTrue("still signed in", open(it)) } else first
+        repeat(2) { account.start() } // as every 5 minutes while the app is open
+        assertTrue(account.door is Door.In)
+        assertEquals("the new work is still there", listOf(true, true), walkAndLeave())
+        assertEquals(1, OutboxStore.of(app).waiting.size)
+        assertFalse(eraseDue())
+    }
+
+    /**
+     * The note of an erase that is done still stands (a full phone). The app locks just before a start answer asks for it and
+     * is unlocked while the count is read: nothing goes, for nobody could tell then that it is done. The note goes once
+     * the storage surely says so, never on a full phone.
+     */
+    @Test
+    fun p370_c3_aLockWhileADoneEraseIsAskedForNeverTakesTheNewWork() = Pretend().use { server ->
+        OutboxStoreTest.newStore()
+        val account = signedInAndOpen(server)
+        until("the start answer is used") { account.door is Door.In }
+        app.getSharedPreferences(Account.FILE, Context.MODE_PRIVATE).edit().putString("outbox-erase-due", "erase-0").commit()
+        assertTrue(Safe(app).put("outbox-erase-done", "erase-0 erase-1"))
+        keepWalkAndLeave(account)
+        timesAndChat(twoTimes, 0) {
+            (SendSafe.chip as PlayedChip).onUnwrap = { Session.open(ByteArray(32) { 7 }) }
+            Session.lock()
+            assertNull(Account::class.java.getDeclaredMethod("finishErase").apply { isAccessible = true }.invoke(account))
+            Session.open(ByteArray(32) { 7 })
+            assertEquals("the new work is still there", listOf(true, true), walkAndLeave())
+            assertTrue("the new times too", SendSafe.has(app, SendSafe.FENCE_EVENTS))
+            fullPhone(account) { account.start() }
+            assertEquals("not surely on the storage: the note stays", "erase-0", plain(Account.FILE)["outbox-erase-due"])
+            account.start()
+            assertNull("the note goes", plain(Account.FILE)["outbox-erase-due"])
+            assertEquals(listOf(true, true), walkAndLeave())
+        }
+    }
+
+    /** The other way round: the storage took everything but the erase itself, and the app ended: the old work is on the phone again and still goes before the door opens. */
+    @Test
+    fun p370_c3_oldWorkWhoseErasureNeverReachedTheStorageStillGoes() = Pretend().use { server ->
+        OutboxStoreTest.newStore()
+        val account = signedInAndOpen(server)
+        until("the start answer is used") { account.door is Door.In }
+        keepWalkAndLeave(account)
+        assertTrue(OutboxStore.of(app).keep(waitingCheckIn()))
+        refusedWhileLocked(server, account)
+        val room = storageFull(Safe.FILE)
+        open(account)
+        signIn(account, server)
+        until("let in again", 30_000) { account.door is Door.In }
+        room()
+        val next = appEndsAndStarts(server)
+        assertEquals("on the phone again", listOf(true, true), walkAndLeave())
+        open(next)
+        signIn(next, server)
+        until("let in once more", 30_000) { next.door is Door.In }
+        assertEquals(listOf(false, false), walkAndLeave())
+        assertEquals("nothing of it is left to send", 0, OutboxStore.of(app).waiting.size)
+        assertFalse(eraseDue())
+    }
+
+    /**
+     * The owner's review of #523 (24 December 2026): refused twice while locked, and the storage refuses the second note, so it
+     * keeps the first one's number. The one erase that follows is the erase of both: after a restart the first number never
+     * takes the work kept since.
+     */
+    @Test
+    fun p370_c3_anEarlierNumberTheStorageKeptNeverErasesNewWork() = Pretend().use { server ->
+        OutboxStoreTest.newStore()
+        val account = signedInAndOpen(server)
+        until("the start answer is used") { account.door is Door.In }
+        keepWalkAndLeave(account)
+        fun note() = plain(Account.FILE)["outbox-erase-due"]?.toString()
+        refusedWhileLocked(server, account)
+        val first = note()!!
+        val room = storageFull(Account.FILE)
+        signIn(account, server)
+        Session.open(ByteArray(32) { 7 }) // unlocked, and locked again before the opening's own erase ran ([Account.opened])
+        refusedWhileLocked(server, account)
+        assertNotEquals("the second refusal is noted, in the app's memory only", first, note())
+        signIn(account, server)
+        open(account)
+        assertEquals("the erase ran", listOf(false, false), walkAndLeave())
+        account.start()
+        assertTrue("let in again", account.door is Door.In)
+        keepWalkAndLeave(account)
+        assertTrue(OutboxStore.of(app).keep(waitingCheckIn()))
+        room()
+        val next = appEndsAndStarts(server)
+        assertEquals("the storage kept the first number", first, note())
+        assertTrue("still signed in", open(next))
+        next.start()
+        assertTrue(next.door is Door.In)
+        assertEquals("the new work is still there", listOf(true, true), walkAndLeave())
+        assertEquals(1, OutboxStore.of(app).waiting.size)
+        assertFalse(eraseDue())
+    }
+
+    /**
+     * Opus review of 2b391d2c9: the erase ran, and the storage refused to take its note away. The key is erased and made anew,
+     * and the safe's word that the erase is done goes with the old one. After a restart that note never takes the work kept
+     * since; also when one more refusal was noted in between ([again]).
+     */
+    @Test
+    fun p370_c3_aNoteTheStorageKeptNeverErasesWorkKeptUnderANewKey() {
+        for (again in listOf(false, true)) Pretend().use { server ->
+            OutboxStoreTest.newStore()
+            val account = signedInAndOpen(server)
+            until("the start answer is used") { account.door is Door.In }
+            keepWalkAndLeave(account)
+            refusedWhileLocked(server, account)
+            val first = plain(Account.FILE)["outbox-erase-due"]
+            val room = storageFull(Account.FILE)
+            fun letIn() {
+                signIn(account, server)
+                open(account)
+                account.start()
+                assertTrue("again $again: let in", account.door is Door.In)
+                assertFalse("no erase holds up a signed decision", eraseDue())
+            }
+            letIn()
+            assertEquals("the erase ran", listOf(false, false), walkAndLeave())
+            if (again) {
+                keepWalkAndLeave(account)
+                refusedWhileLocked(server, account)
+            }
+            var erased = false
+            repeat(20) { if (!erased) erased = PhoneLock(app).countMiss() }
+            assertTrue("the key went", erased)
+            assertNull("the safe's word with it", Safe(app).sealed("outbox-erase-done"))
+            letIn() // the same person, a new key
+            keepWalkAndLeave(account)
+            assertTrue(OutboxStore.of(app).keep(waitingCheckIn()))
+            account.start()
+            room()
+            val next = appEndsAndStarts(server)
+            assertEquals("the storage kept the note", first, plain(Account.FILE)["outbox-erase-due"])
+            assertTrue("still signed in", open(next))
+            next.start()
+            assertTrue(next.door is Door.In)
+            assertEquals("again $again: the new work is still there", listOf(true, true), walkAndLeave())
+            assertEquals(1, OutboxStore.of(app).waiting.size)
+            assertNull("the note goes once the storage takes it", plain(Account.FILE)["outbox-erase-due"])
+            next.signOut(null)() // the next round starts with an empty phone
+        }
+    }
+
+    /** A note stands already, an earlier build's plain yes or one whose erase is done: a refusal while locked is due under a number of its own beside it, and one erase finishes both. */
+    @Test
+    fun p370_c3_aRefusalWhileLockedIsDueBesideTheNoteThatStands() {
+        for (isDone in listOf(false, true)) Pretend().use { server ->
+            OutboxStoreTest.newStore()
+            val account = signedInAndOpen(server)
+            until("the start answer is used") { account.door is Door.In }
+            app.getSharedPreferences(Account.FILE, Context.MODE_PRIVATE).edit().putBoolean("outbox-erase-due", true).commit()
+            if (isDone) assertTrue(Safe(app).put("outbox-erase-done", "true"))
+            keepWalkAndLeave(account)
+            refusedWhileLocked(server, account)
+            val noted = (plain(Account.FILE)["outbox-erase-due"] as String).split(" ")
+            assertEquals("done $isDone", "true" to 2, noted.first() to noted.size)
+            open(account)
+            assertEquals("done $isDone: the work goes", listOf(false, false), walkAndLeave())
+            assertEquals("each number once", noted, stored("outbox-erase-done")?.split(" "))
+            assertNull("the note goes", plain(Account.FILE)["outbox-erase-due"])
+            account.signOut(null)() // the next round starts with an empty phone
+        }
+    }
+
+    private fun unsaid() = app.getSharedPreferences(Account.FILE, Context.MODE_PRIVATE).getInt("outbox-erase-unsaid", 0)
+
+    /** What an erase took is the earlier person's: the next person never reads it, nor does it outlive a sign-out. */
+    @Test
+    fun p370_c3_howManyWentIsNeverSaidToAnotherPerson() {
+        for (signOut in listOf(true, false)) Pretend().use { server ->
+            OutboxStoreTest.newStore()
+            val account = signedInAndOpen(server)
+            until("the start answer is used") { account.door is Door.In }
+            app.getSharedPreferences(Account.FILE, Context.MODE_PRIVATE).edit().putInt("outbox-erase-unsaid", 2).commit()
+            if (signOut) {
+                account.signOut(null)()
+                assertEquals("a sign-out leaves no count", 0, unsaid())
+            }
+            server.user = "b@example.com"
+            signIn(account, server)
+            assertEquals("b@example.com", person(account.door))
+            open(account)
+            account.start()
+            assertEquals(emptyList<Any>(), OutboxStore.of(app).told)
+            assertEquals(0, unsaid())
+        }
+    }
+
+    /** B's sign-in is refused before the server named them: the earlier person's number is not said to B, and waits for A. */
+    @Test
+    fun p370_c3_aRefusedSignInNobodyIsNamedForNeverReadsTheEarlierNumber() = Pretend().use { server ->
+        OutboxStoreTest.newStore()
+        val account = signedInAndOpen(server)
+        until("the start answer is used") { account.door is Door.In }
+        serverEndsIt(server, account)
+        assertTrue(account.door is Door.Out)
+        app.getSharedPreferences(Account.FILE, Context.MODE_PRIVATE).edit().putInt("outbox-erase-unsaid", 2).commit()
+        server.user = "b@example.com"
+        server.bootstrapStatus = 403
+        server.bootstrapCode = "no_access"
+        signIn(account, server)
+        assertEquals(Door.Stuck(SignInFailure.NOT_ALLOWED.sentence, retry = false), account.door)
+        assertEquals("kept for the person it belongs to", 2, unsaid())
+        server.user = "a@example.com"
+        server.bootstrapStatus = 200
+        server.bootstrapCode = null
+        signIn(account, server)
+        assertEquals("a@example.com", person(account.door))
+        assertEquals(com.example.erp.core.Outbox.erasedWords(2), OutboxStore.of(app).told.single().sentence)
+        assertEquals(0, unsaid())
+    }
+
+    /** A full phone cannot keep the line: each start answer tries again, and there is only ever one line. */
+    @Test
+    fun p370_c3_aFullPhoneNeverSaysTheNumberTwice() = Pretend().use { server ->
+        OutboxStoreTest.newStore()
+        val account = signedInAndOpen(server)
+        until("the start answer is used") { account.door is Door.In }
+        app.getSharedPreferences(Account.FILE, Context.MODE_PRIVATE).edit().putInt("outbox-erase-unsaid", 2).commit()
+        fullPhone(OutboxStore.of(app)) {
+            repeat(2) { account.start() }
+            assertEquals("not written: tried again", 2, unsaid())
+        }
+        account.start()
+        assertEquals(listOf(com.example.erp.core.Outbox.erasedWords(2)), OutboxStore.of(app).told.map { it.sentence })
+        assertEquals(0, unsaid())
+    }
+
+    @Test
+    fun p370_c3_aHeldChatStoreNeverHoldsUpTheErase() = neverHeldUp("chat")
+
+    @Test
+    fun p370_c3_aChipThatDoesNotAnswerNeverHoldsUpTheErase() = neverHeldUp("chip")
+
+    /**
+     * Review of 8ba3a7768: the erase never waits on a number for its sentence. The chat store's lock is held, or the send
+     * key's chip does not answer ([stuck]): the outbox, the walk, the draft, the site times and the tokens or the start answer go all
+     * the same, and no number is said. The late count changes nothing afterwards.
+     */
+    private fun neverHeldUp(stuck: String) {
+        Account.countWaitMs = countWaitBefore
+        for (code in listOf("account_disabled", "no_access")) Pretend().use { server ->
+            val round = "$stuck $code"
+            OutboxStoreTest.newStore()
+            val account = signedInAndOpen(server)
+            until("the start answer is used") { account.door is Door.In }
+            assertTrue(OutboxStore.of(app).keep(waitingCheckIn()))
+            keepWalkAndLeave(account)
+            timesAndChat(twoTimes, 3) {
+                val (held, go) = java.util.concurrent.CountDownLatch(1) to java.util.concurrent.CountDownLatch(1)
+                val holder = thread { if (stuck == "chat") synchronized(ChatStore) { held.countDown(); go.await() } else held.countDown() }
+                held.await()
+                if (stuck == "chip") (SendSafe.chip as PlayedChip).onUnwrap = { go.await() }
+                val call = if (code == "no_access") {
+                    server.bootstrapStatus = 403
+                    server.bootstrapCode = code
+                    thread { account.start() }
+                } else {
+                    server.valid.clear()
+                    server.tokenCode = code
+                    thread { account.reader.call(ping, emptyMap(), callId) }
+                }
+                try {
+                    until("$round: the work goes", 20_000) { Safe(app).sealed(OutboxStore.NAME) == null && walkAndLeave() == listOf(false, false) && !SendSafe.has(app, SendSafe.FENCE_EVENTS) }
+                    until("$round: the sign-in or its start answer goes", 20_000) { Safe(app).sealed(if (code == "no_access") Account.START else Account.TOKENS) == null }
+                } finally {
+                    go.countDown()
+                    holder.join()
+                    call.join(20_000)
+                }
+                val says = erased(com.example.erp.core.Outbox.UNCOUNTED)
+                assertEquals(round, if (code == "no_access") Door.Stuck(says, retry = false) else Door.Out(says), account.door)
+                assertFalse(ChatStore.dir(app).exists())
+                assertFalse(eraseDue())
+                assertEquals(0, unsaid())
+            }
+        }
+    }
+
+    /** [times] site entry and exit times and [chat] unsent chat messages (null: their number is missing), as the app keeps them; the played chip goes after [run]. */
+    private fun timesAndChat(times: String, chat: Int?, run: () -> Unit) {
+        val chip = SendSafe.chip
+        SendSafe.chip = PlayedChip()
+        try {
+            assertTrue(SendSafe.ready(app))
+            assertTrue(SendSafe.put(app, SendSafe.FENCE_EVENTS, times))
+            assertTrue(Safe(app).put(ChatStore.SESSION, "a chat session"))
+            assertTrue(ChatStore.note(ChatStore.dir(app).apply { mkdirs() }, chat))
+            run()
+        } finally {
+            ChatStore.forget(app)
+            SendSafe.wipe(app)
+            SendSafe.chip = chip
+        }
+    }
+
+    private val twoTimes = """[{"id":"e-1"},{"id":"e-2"}]"""
+
+    /** The owner's agent's review of 3de434d2b: the site times and the chat messages go too, so they are counted; one not known: no number is claimed. The erase itself is the same. */
+    @Test
+    fun p370_c3_theErasedCountHoldsTheSiteTimesAndTheChatMessages() {
+        val unknown = com.example.erp.core.Outbox.UNCOUNTED
+        for ((times, chat, says) in listOf(Triple(twoTimes, 3, 7), Triple("[]", 0, 2), Triple(twoTimes, null, unknown), Triple("not a list", 3, unknown), Triple("[]", null, unknown))) {
+            for (code in listOf("account_disabled", "no_access")) Pretend().use { server ->
+                OutboxStoreTest.newStore()
+                val account = signedInAndOpen(server)
+                until("the start answer is used") { account.door is Door.In }
+                // The last one: nothing kept, only Chat not opened since the update: no number either (row 12 of the texts).
+                if (times != "[]" || chat != null) keepWalkAndLeave(account)
+                timesAndChat(times, chat) {
+                    if (code == "no_access") {
+                        server.bootstrapStatus = 403
+                        server.bootstrapCode = code
+                        account.start()
+                        assertEquals("$code $says", Door.Stuck(erased(says), retry = false), account.door)
+                    } else {
+                        server.valid.clear()
+                        server.tokenCode = code
+                        account.reader.call(ping, emptyMap(), callId)
+                        assertEquals("$code $says", Door.Out(erased(says)), account.door)
+                    }
+                    assertEquals(listOf(false, false), walkAndLeave())
+                    assertFalse(SendSafe.has(app, SendSafe.FENCE_EVENTS))
+                    assertFalse(ChatStore.dir(app).exists())
+                    assertEquals(0, unsaid())
+                    assertFalse(eraseDue())
+                }
+            }
+        }
+    }
+
+    /** Locked: the site times and chat go at once and the rest at the next unlock, also in a restarted app: all of it is counted there, once. */
+    @Test
+    fun p370_c3_whatWentWhileLockedIsCountedAtTheNextUnlock() = Pretend().use { server ->
+        OutboxStoreTest.newStore()
+        val account = signedInAndOpen(server)
+        until("the start answer is used") { account.door is Door.In }
+        keepWalkAndLeave(account)
+        timesAndChat(twoTimes, 3) {
+            server.valid.clear()
+            server.tokenCode = "account_disabled"
+            val gate = java.util.concurrent.CountDownLatch(1)
+            val before = server.gateWaits.get()
+            server.gate = ping to gate
+            val call = thread { account.reader.call(ping, emptyMap(), callId) }
+            until("the call is held") { server.gateWaits.get() > before }
+            Session.lock()
+            gate.countDown()
+            call.join(5_000)
+            server.gate = null
+            assertTrue("the erase is due", eraseDue())
+            assertFalse("the times go at once", SendSafe.has(app, SendSafe.FENCE_EVENTS))
+            assertFalse("chat too", ChatStore.dir(app).exists())
+            assertEquals("kept as a number for the next unlock", 5, unsaid())
+            assertEquals("nothing claimed yet", Door.Out(SignInFailure.NOT_ALLOWED.sentence), account.door)
+            val restarted = account(server)
+            Session.open(ByteArray(32) { 7 })
+            restarted.opened()
+            assertFalse(eraseDue())
+            assertEquals(Door.Out(erased(7)), restarted.door)
+            assertEquals(0, unsaid())
+        }
+    }
+
+    /** A full phone does not write the removal: the erase is not said to be done and stays due; the next opening does it and says how much went. */
+    @Test
+    fun p370_c3_anEraseThePhoneCouldNotWriteStaysDue() = Pretend().use { server ->
+        OutboxStoreTest.newStore()
+        val account = signedInAndOpen(server)
+        until("the start answer is used") { account.door is Door.In }
+        keepWalkAndLeave(account)
+        fullPhone(account) {
+            server.valid.clear()
+            server.tokenCode = "account_disabled"
+            account.reader.call(ping, emptyMap(), callId)
+            assertTrue("still due", eraseDue())
+            assertEquals("not said to be done", Door.Out(SignInFailure.NOT_ALLOWED.sentence), account.door)
+            account.opened()
+            assertTrue("still full: still due", eraseDue())
+            assertFalse("the note does not grow", " " in plain(Account.FILE)["outbox-erase-due"] as String)
+        }
+        account.opened()
+        assertFalse(eraseDue())
+        assertEquals(listOf(false, false), walkAndLeave())
+        assertEquals("said once it is done", Door.Out(erased(2)), account.door)
+    }
+
+    /** Point 3 is about a switched-off account only: every other ending keeps the walk and the draft for the next sign-in. */
+    @Test
+    fun p370_c3_anotherEndingKeepsTheKeptWalkAndTheLeaveDraft() = Pretend().use { server ->
+        OutboxStoreTest.newStore()
+        val account = signedInAndOpen(server)
+        until("the start answer is used") { account.door is Door.In }
+        keepWalkAndLeave(account)
+        server.valid.clear()
+        server.acceptsWhatItIssues = false // else the renewal works and the person rightly stays in
+        server.tokenCode = "sign_in_ended"
+        assertEquals(401, (account.reader.call(ping, emptyMap(), callId) as Reply.Answer).status)
+        assertTrue("signed out", account.door is Door.Out)
+        assertEquals(listOf(true, true), walkAndLeave())
+        assertFalse(eraseDue())
+    }
+
+    private fun fence(name: String, more: String = "") = """{"site":"SITE-A","name":"$name","reason":"","args":{"request_id":"draw-request-$name","label":"$name"},"corners":[]$more}"""
+    private val twoFences = """{"draw-request-Yard":${fence("Yard")},"draw-request-Gate":${fence("Gate")}}"""
+
+    private fun drawn() = Safe(app).sealed(ServerWalk.DRAWN)
+
+    /** The drawn fences' page and sending pass, wired as MainActivity wires them. */
+    private fun fences(account: Account) = ServerWalk(
+        account.reader, account.transport, Tracer(), user = { account.user }, grants = { emptyList() }, load = { null }, save = { true }, sign = { _, _, _ -> },
+        loadDrawn = { Safe(app).get(ServerWalk.DRAWN) },
+        saveDrawn = { text -> if (text == null) true.also { Safe(app).remove(ServerWalk.DRAWN) } else kept(account, ServerWalk.DRAWN, text) },
+        drawnStored = { drawn() != null }, sessionOpen = { Session.isOpen },
+        drawnWriter = { account.signedInAs()?.let { (made, _) -> account.transportFor(made) } }, drawnLock = account,
+    )
+
+    /** The server says [code]: `account_disabled` to a call, `no_access` to a start. */
+    private fun refuse(server: Pretend, account: Account, code: String) {
+        if (code == "no_access") {
+            server.bootstrapStatus = 403
+            server.bootstrapCode = code
+            account.start()
+        } else {
+            server.valid.clear()
+            server.tokenCode = code
+            account.reader.call(ping, emptyMap(), callId)
+        }
+    }
+
+    private fun refusedDoor(code: String, says: String) = if (code == "no_access") Door.Stuck(says, retry = false) else Door.Out(says)
+
+    /** The owner, 25 December 2026 (#225): a signed fence not sent yet goes with the kept walk, counted in the same sentence; a page still open puts nothing back and sends nothing. */
+    @Test
+    fun p370_fence_bothAnswersTakeTheSignedFencesAndCountThem() {
+        for (code in listOf("account_disabled", "no_access")) Pretend().use { server ->
+            OutboxStoreTest.newStore()
+            val account = signedInAndOpen(server)
+            until("the start answer is used") { account.door is Door.In }
+            assertTrue(OutboxStore.of(app).keep(waitingCheckIn()))
+            keepWalkAndLeave(account)
+            assertTrue(kept(account, ServerWalk.DRAWN, twoFences))
+            val page = fences(account)
+            assertTrue(page.drawnKept() is DrawnStore.Kept)
+            assertEquals(2, DrawnWaiting.count)
+            refuse(server, account, code)
+            assertNull("$code: the fences go", drawn())
+            assertEquals(listOf(false, false), walkAndLeave())
+            assertEquals("$code: nothing is said to wait", 0, DrawnWaiting.count)
+            assertEquals(refusedDoor(code, erased(5)), account.door)
+            assertFalse(eraseDue())
+            server.requests.clear()
+            assertFalse("a page still open", page.keepDrawn("draw-request-Shed", org.json.JSONObject(fence("Shed"))))
+            page.proposeDrawn(mapOf("request_id" to "draw-request-Yard", "label" to "Yard"))
+            page.sendDrawn()
+            assertFalse("$code: nothing is sent afterwards", com.example.erp.core.DrawnFence.PROPOSE in server.asked)
+            assertNull(drawn())
+        }
+    }
+
+    /** What is counted: never one the company system refused (it is no unsent work, as in the sign-out question); one that cannot be read: no number is claimed. All of them go. */
+    @Test
+    fun p370_fence_refusedOnesAreNotCountedAndUnreadableOnesClaimNoNumber() {
+        val refused = """"b":${fence("Gate", ""","refused":"No."""")}"""
+        val unknown = com.example.erp.core.Outbox.UNCOUNTED
+        val cases = listOf(
+            """{"a":${fence("Yard")},$refused}""" to 1, "{$refused}" to 0,
+            "not the fences" to unknown, """{"a":${fence("Yard")},"c":{"name":"Pit","args":"x"}}""" to unknown, null to unknown,
+        )
+        for (code in listOf("account_disabled", "no_access")) for ((text, says) in cases) Pretend().use { server ->
+            OutboxStoreTest.newStore()
+            val account = signedInAndOpen(server)
+            until("the start answer is used") { account.door is Door.In }
+            // Null: sealed with another key, so it does not open with the open one.
+            if (text != null) assertTrue(Safe(app).put(ServerWalk.DRAWN, text))
+            else app.getSharedPreferences(Safe.FILE, Context.MODE_PRIVATE).edit().putString(ServerWalk.DRAWN, "AAAA").commit()
+            refuse(server, account, code)
+            assertNull("$code $text", drawn())
+            assertEquals("$code $text", refusedDoor(code, if (says == 0) SignInFailure.NOT_ALLOWED.sentence else erased(says)), account.door)
+        }
+    }
+
+    /** Refused while locked and the app ends: the fence stays sealed, is not sent, and goes at the next start's unlock, counted. */
+    @Test
+    fun p370_fence_whileLockedItWaitsForTheUnlockOfTheNextStart() = Pretend().use { server ->
+        OutboxStoreTest.newStore()
+        val account = signedInAndOpen(server)
+        until("the start answer is used") { account.door is Door.In }
+        assertTrue(kept(account, ServerWalk.DRAWN, twoFences))
+        keepWalkAndLeave(account)
+        refusedWhileLocked(server, account)
+        assertNotNull("locked: nothing goes", drawn())
+        val next = appEndsAndStarts(server)
+        assertNotNull(drawn())
+        open(next)
+        assertNull(drawn())
+        assertFalse(eraseDue())
+        assertEquals(Door.Out(erased(4)), next.door)
+        assertFalse(com.example.erp.core.DrawnFence.PROPOSE in server.asked)
+    }
+
+    /** A full phone: the erase is not said to be done and stays due; what the storage brings back goes before the door opens and is never sent; a fence kept after that stays. */
+    @Test
+    fun p370_fence_aFullPhoneNeverKeepsNorSendsTheOldOneNorTakesANewOne() = Pretend().use { server ->
+        OutboxStoreTest.newStore()
+        val account = signedInAndOpen(server)
+        until("the start answer is used") { account.door is Door.In }
+        assertTrue(kept(account, ServerWalk.DRAWN, twoFences))
+        fullPhone(account) {
+            refuse(server, account, "account_disabled")
+            assertTrue("still due", eraseDue())
+            assertEquals("not said to be done", Door.Out(SignInFailure.NOT_ALLOWED.sentence), account.door)
+            assertEquals(2, unsaid())
+        }
+        account.opened()
+        assertFalse(eraseDue())
+        assertEquals(Door.Out(erased(2)), account.door)
+        // Once more, and the app ends before the storage took it.
+        server.tokenCode = null
+        signIn(account, server)
+        until("let in again", 30_000) { account.door is Door.In }
+        assertTrue(kept(account, ServerWalk.DRAWN, twoFences))
+        val room = storageFull(Safe.FILE)
+        refuse(server, account, "account_disabled")
+        assertNull(drawn())
+        room()
+        val next = appEndsAndStarts(server)
+        assertNotNull("on the phone again", drawn())
+        server.tokenCode = null
+        open(next)
+        signIn(next, server)
+        until("let in once more", 30_000) { next.door is Door.In }
+        assertNull("gone before the door opened", drawn())
+        assertFalse(fences(next).sendDrawn())
+        assertFalse(com.example.erp.core.DrawnFence.PROPOSE in server.asked)
+        assertTrue(fences(next).keepDrawn("draw-request-Shed", org.json.JSONObject(fence("Shed"))))
+        Session.lock()
+        assertTrue(open(next))
+        next.start()
+        assertNotNull("the new one stays", drawn())
+    }
+
+    /** One fence is on its way when the refusal comes: its answer (taken, or refused in words) writes nothing back, and the next fence is not sent. */
+    @Test
+    fun p370_fence_aSendingUnderWayPutsNothingBackAndSendsNoMore() {
+        val propose = com.example.erp.core.DrawnFence.PROPOSE
+        for (code in listOf("account_disabled", "no_access")) for (taken in listOf(true, false)) Pretend().use { server ->
+            OutboxStoreTest.newStore()
+            val account = signedInAndOpen(server)
+            until("the start answer is used") { account.door is Door.In }
+            assertTrue(kept(account, ServerWalk.DRAWN, twoFences))
+            if (!taken) server.scripted[propose] = ArrayDeque(listOf(417 to """{"exc_type":"ValidationError","code":"area_too_small"}"""))
+            server.gateS = 60
+            server.gate = propose to java.util.concurrent.CountDownLatch(1)
+            val pass = thread { fences(account).sendDrawn() }
+            until("one is on its way", 30_000) { server.gateWaits.get() == 1 }
+            refuse(server, account, code)
+            server.gate!!.second.countDown()
+            pass.join(30_000)
+            assertFalse(pass.isAlive)
+            assertNull("$code $taken", drawn())
+            assertEquals("$code $taken: only the one on its way", 1, server.asked.count { it == propose })
+            assertEquals(0, DrawnWaiting.count)
+            assertEquals(refusedDoor(code, erased(2)), account.door)
+        }
+    }
+
+    /** How many fences went is the earlier person's: B never reads it, let in or refused before the server named them. */
+    @Test
+    fun p370_fence_theNextPersonNeverReadsTheNumber() {
+        for (letIn in listOf(true, false)) Pretend().use { server ->
+            OutboxStoreTest.newStore()
+            val account = signedInAndOpen(server)
+            until("the start answer is used") { account.door is Door.In }
+            assertTrue(kept(account, ServerWalk.DRAWN, twoFences))
+            fullPhone(account) { refuse(server, account, "account_disabled") }
+            assertEquals("not said yet", 2, unsaid())
+            server.tokenCode = null
+            server.user = "b@example.com"
+            if (!letIn) {
+                server.bootstrapStatus = 403
+                server.bootstrapCode = "no_access"
+            }
+            signIn(account, server)
+            assertNull(drawn())
+            assertEquals(emptyList<Any>(), OutboxStore.of(app).told)
+            if (letIn) {
+                assertEquals("b@example.com", person(account.door))
+                assertEquals(0, unsaid())
+            } else {
+                assertEquals(Door.Stuck(SignInFailure.NOT_ALLOWED.sentence, retry = false), account.door)
+                assertEquals("kept for the person it belongs to", 2, unsaid())
+            }
+            account.signOut(null)() // the next round starts with an empty phone
+        }
+    }
+
+    /** Only these two answers erase: a pause, a plain 401, a 403 of anything else and every other ending keep the fences. */
+    @Test
+    fun p370_fence_everyOtherAnswerKeepsTheFences() {
+        fun start(status: Int, code: String?): (Pretend, Account) -> Unit = { server, account ->
+            server.bootstrapStatus = status
+            server.bootstrapCode = code
+            account.start()
+        }
+        fun renewal(status: Int, code: String?): (Pretend, Account) -> Unit = { server, account ->
+            server.valid.clear()
+            server.renewStatus = status
+            server.renewCode = code
+            account.reader.call(ping, emptyMap(), callId)
+        }
+        val answers = mapOf(
+            "a start's 503" to start(503, null), "a start's paused 503" to start(503, SignIn.CLIENT_REVOKED),
+            "a 403 without a code" to start(403, null), "a 403 with another code" to start(403, "not_allowed"), "a 429" to start(429, null),
+            "client_revoked" to renewal(401, SignIn.CLIENT_REVOKED), "a 503 to the renewal" to renewal(503, null),
+            "a plain 401" to { server, account -> serverEndsIt(server, account) }, "an ending code" to renewal(401, "sign_in_ended"),
+        )
+        val lost = answers.filter { (_, answer) ->
+            Pretend().use { server ->
+                OutboxStoreTest.newStore()
+                val account = signedInAndOpen(server)
+                until("the start answer is used") { account.door is Door.In }
+                assertTrue(kept(account, ServerWalk.DRAWN, twoFences))
+                answer(server, account)
+                val gone = Safe(app).get(ServerWalk.DRAWN) != twoFences || eraseDue() || unsaid() != 0
+                account.signOut(null)() // the next round starts with an empty phone
+                gone
+            }
+        }
+        assertEquals("these took the fences", emptySet<String>(), lost.keys)
     }
 
     /** Opus S-2: switched off while locked: the unsent work is erased at the next opening, counted and told; sign-out clears the mark. */
@@ -3150,18 +4109,18 @@ class AccountTest {
         Session.lock()
         server.gate!!.second.countDown()
         call.join(5_000)
-        assertTrue("the erase is due", prefs.getBoolean("outbox-erase-due", false))
+        assertTrue("the erase is due", eraseDue())
         assertNotNull("nothing erased uncounted", Safe(app).sealed(OutboxStore.NAME))
         // The next opening erases it, clears the mark and says how much went.
         Session.open(ByteArray(32) { 7 })
         account.opened()
         assertNull(Safe(app).sealed(OutboxStore.NAME))
-        assertFalse(prefs.getBoolean("outbox-erase-due", false))
+        assertFalse(eraseDue())
         assertEquals(Door.Out(SignInFailure.NOT_ALLOWED.sentence + " " + com.example.erp.core.Outbox.erasedWords(1)), account.door)
         // Sign-out clears a mark still due.
         prefs.edit().putBoolean("outbox-erase-due", true).commit()
         account.signOut(null)()
-        assertFalse(prefs.getBoolean("outbox-erase-due", false))
+        assertFalse(eraseDue())
     }
 
     /** Opus M1: a write's bare 401 whose read says no code: the usual renewal, one read only, never a loop. */
@@ -3675,11 +4634,12 @@ class AccountTest {
         }
     }
 
-    /** Chat C19: a chat store, its key and the chat session on the phone, as a chat sign-in leaves them. */
+    /** Chat C19: a chat store, its key and the chat session on the phone, with the number chat keeps of its unsent messages (P370): none. */
     private fun chatHeld(): java.io.File {
         assertTrue(Safe(app).put(ChatStore.SESSION, "a chat session"))
         assertTrue(Safe(app).put(ChatStore.STORE_KEY, "a store key"))
-        return java.io.File(ChatStore.dir(app).apply { mkdirs() }, "store.sqlite3").apply { writeText("x") }
+        assertTrue(ChatStore.note(ChatStore.dir(app).apply { mkdirs() }, 0))
+        return java.io.File(ChatStore.dir(app), "store.sqlite3").apply { writeText("x") }
     }
 
     private fun chatGone(store: java.io.File) {
@@ -4264,7 +5224,7 @@ class AccountTest {
         fun asked() = tracer.all().count { it.action == "Start" }
 
         /** A question is not over with its answer: the answer is still used, and the screen told ([OneAtATime]). */
-        private fun onItsWay(): Boolean {
+        fun onItsWay(): Boolean {
             val starting = MainActivity::class.java.getDeclaredMethod("getStarting").apply { isAccessible = true }.invoke(screen.get())
             return synchronized(starting) { OneAtATime::class.java.getDeclaredField("busy").apply { isAccessible = true }.getBoolean(starting) }
         }
@@ -5106,23 +6066,24 @@ class AccountTest {
 
     /**
      * P323 (Opus review of cfa697fe8, 2 and 5): a refused note is tried again at once, and once more after the kept copies'
-     * file and the opened files are deleted to make room; taken then, the sign-out ends as any other.
+     * file, the opened files and the kept site maps (P298) are deleted to make room; taken then, the sign-out ends as any other.
      */
     @Test
     fun p323_aRefusedNoteIsTriedAgainAndOnceMoreAfterMakingRoom() = Pretend().use { server ->
         val account = signedInAndOpen(server)
         assertTrue(Safe(app, Safe.COPIES).put("copy-1", "{}"))
         val opened = File(DriveOpen.root(app), "one/plan.pdf").apply { parentFile!!.mkdirs(); writeText("x") }
-        val there = mutableListOf<Pair<Boolean, Boolean>>()
+        val maps = keptSiteMap()
+        val there = mutableListOf<List<Boolean>>()
         var mark = true // the sign-out's own mark (P331) is written first
         Account.noteWritten = { writing, run ->
             if (!writing || mark) run().also { mark = false } else {
-                there += prefsFile(Safe.COPIES).exists() to opened.exists()
+                there += listOf(prefsFile(Safe.COPIES).exists(), opened.exists(), maps.exists())
                 there.size == 3 && run()
             }
         }
         account.signOut(null)
-        assertEquals("the copies' file and the opened file at each try", listOf(true to true, true to true, false to false), there)
+        assertEquals("the copies' file, the opened file and the site maps at each try", listOf(true, true, false).map { kept -> List(3) { kept } }, there)
         assertEquals("taken before the steps: an ordinary sign-out", Account.SIGNED_OUT, (account.door as Door.Out).why)
         assertFalse(Account.wipeDue(app))
     }
@@ -6635,5 +7596,328 @@ class AccountTest {
             reading.join(5_000)
             noReportLeft(lock)
         }
+    }
+
+    // P396: a new role shows while the app is open (core `AccessWatch`).
+
+    /** A start answer with this number: with [hr], the person is HR as well. */
+    private fun bootWith(number: Int?, hr: Boolean) = serverBoot("a@example.com", hr = hr, sites = supervisorSite).dropLast(1) + number?.let { ", \"access_number\": $it" }.orEmpty() + ", \"decision_windows\": ${TestWindows.JSON}}"
+
+    private fun hrNow(account: Account) = (account.door as Door.In).facts!!.hr
+
+    /** The app's open screen, its access as number 7 without HR; [shown]: what the frame was last given. */
+    private fun onTheOpenScreenWithAccess(test: OpenScreen.(shown: () -> Door.In) -> Unit) = onTheOpenScreen {
+        server.boot = bootWith(7, hr = false)
+        account.start()
+        Recover.network(true)
+        later(10_000)
+        ended("the app's own question at the network's return")
+        later(3_000)
+        test { MainActivity::class.java.getDeclaredMethod("getDoor").apply { isAccessible = true }.invoke(screen.get()) as Door.In }
+    }
+
+    /** No question is on its way any more; the phone's time goes on meanwhile, as the waits of [OPEN_WORK] need it. */
+    private fun OpenScreen.ended(what: String) = until(what) { later(100); !onItsWay() }
+
+    /** [count] questions went and their end reached the screen. */
+    private fun OpenScreen.went(count: Int, what: String) {
+        val end = System.currentTimeMillis() + 10_000
+        while (asked() < count || onItsWay()) {
+            assertTrue("waited for: $what; asked ${asked()} of $count, owed ${account.accessOwed}, open ${Session.isOpen}, network ${Recover.online}, busy ${OPEN_WORK.busy}, on its way ${onItsWay()}, " +
+                "front ${screen.get().lifecycle.currentState}, door ${account.door::class.simpleName}", System.currentTimeMillis() < end)
+            Thread.sleep(10)
+            later(100)
+        }
+        Thread.sleep(200)
+        later(1)
+        assertEquals(what, count, asked())
+    }
+
+    private fun accessPush(vararg more: Pair<String, String>) = org.robolectric.Robolectric.setupService(AlertService::class.java).onMessageReceived(
+        com.google.firebase.messaging.RemoteMessage.Builder("x@fcm.googleapis.com").setData(mapOf("v" to "2", "kind" to "access_changed", *more)).build(),
+    )
+
+    private fun rounds(open: OpenScreen) = MainActivity::class.java.getDeclaredField("accessRounds").apply { isAccessible = true }.getInt(open.screen.get())
+
+    /** Point 2: the alert reads the start answer again at once and the open screen follows it; the alert itself gives nothing. */
+    @Test
+    fun p396_theAlertMakesTheOpenAppFollowTheServer() = onTheOpenScreenWithAccess { shown ->
+        val first = asked()
+        assertFalse(shown().facts!!.hr)
+        accessPush("role" to "HR Manager", "hr" to "true", "access_number" to "8")
+        went(first + 1, "the start answer is read again")
+        later(5_000)
+        assertFalse("the server says as before: nothing changes, whatever the alert carries", shown().facts!!.hr)
+        assertEquals("and nothing is said", 0, rounds(this))
+        server.boot = bootWith(8, hr = true)
+        accessPush()
+        went(first + 2, "read again")
+        later(5_000)
+        assertTrue("the pages follow", shown().facts!!.hr)
+        assertEquals("said once", 1, rounds(this))
+        later(5 * minute)
+        assertEquals(first + 2, asked())
+    }
+
+    /** Two changes in a row that look the same on the screen: each is said once, whatever else tells the screen meanwhile. */
+    @Test
+    fun p396_twoChangesThatLookTheSameAreSaidOnceEach() = onTheOpenScreenWithAccess { shown ->
+        for ((round, number) in listOf(8, 9).withIndex()) {
+            val before = asked()
+            server.boot = bootWith(number, hr = true)
+            accessPush()
+            went(before + 1, "change ${round + 1}")
+            later(5_000)
+            assertTrue(shown().facts!!.hr)
+            assertEquals(round + 1, rounds(this))
+            repeat(3) {
+                account.onChange()
+                later(3_000)
+            }
+            assertEquals("nothing new: not said again", round + 1, rounds(this))
+        }
+    }
+
+    /** Point 3: the alert was lost: at the return to the front the next call asks for the number; no call is added for it. */
+    @Test
+    fun p396_aLostAlertIsFoundByTheNumberAtTheFront() = onTheOpenScreenWithAccess { shown ->
+        val first = asked()
+        server.boot = bootWith(8, hr = true)
+        server.access = "8"
+        account.transport.call(ping, emptyMap(), callId)
+        assertFalse("not asked for within the few minutes", "X-Unformat-Access" in server.requests.last { it.path.endsWith(ping) }.head)
+        assertFalse(account.accessOwed)
+        account.accessFront()
+        account.transport.call(ping, emptyMap(), callId)
+        assertTrue("X-Unformat-Access: 1" in server.requests.last { it.path.endsWith(ping) }.head)
+        went(first + 1, "another number: the start answer is read again")
+        later(5_000)
+        assertTrue(shown().facts!!.hr)
+        assertEquals(1, rounds(this))
+        assertFalse(account.accessOwed)
+    }
+
+    /** Point 3: every few minutes while the app is open, with a call it makes anyway; the same number is nothing. */
+    @Test
+    fun p396_everyFewMinutesACallAsksForTheNumber() = onTheOpenScreenWithAccess { _ ->
+        server.access = "7"
+        fun asks() = server.requests.count { "X-Unformat-Access: 1" in it.head }
+        account.accessFront()
+        account.transport.call(ping, emptyMap(), callId)
+        val before = asks()
+        val first = asked()
+        repeat(3) { account.transport.call(ping, emptyMap(), callId) }
+        assertEquals(before, asks())
+        running += 5 * minute
+        repeat(3) { account.transport.call(ping, emptyMap(), callId) }
+        assertEquals("one of the calls", before + 1, asks())
+        later(3_000)
+        assertEquals("the same access: nothing is read again", first, asked())
+    }
+
+    /** No signal when the alert came (or the server could not answer): it stays owed and goes by itself at the passes. */
+    @Test
+    fun p396_withoutAnAnswerItStaysOwedAndGoesByItself() = onTheOpenScreenWithAccess { shown ->
+        val first = asked()
+        Recover.network(false)
+        accessPush()
+        later(3_000)
+        assertEquals("no network: nothing is asked", first, asked())
+        assertTrue(account.accessOwed)
+        server.boot = null
+        server.bootstrapStatus = 503
+        Recover.network(true)
+        later(3_000)
+        went(first + 1, "the network is back")
+        assertTrue("no answer: the same screen, still owed", account.accessOwed && !shown().facts!!.hr)
+        server.boot = bootWith(8, hr = true)
+        later(8_000)
+        went(first + 2, "again by itself")
+        later(5_000)
+        assertTrue(shown().facts!!.hr)
+        assertFalse(account.accessOwed)
+    }
+
+    /** Point 4: what is open is finished first: nothing is read for the alert, and an answer that comes meanwhile waits. */
+    @Test
+    fun p396_whatIsOpenIsFinishedFirst() = onTheOpenScreenWithAccess { shown ->
+        val first = asked()
+        fun question(open: Boolean) = MainActivity::class.java.getDeclaredMethod("setAsking", Boolean::class.java).apply { isAccessible = true }.invoke(screen.get(), open)
+        server.boot = bootWith(8, hr = true)
+        question(true)
+        accessPush()
+        later(minute)
+        assertEquals("a fingerprint question is open", first, asked())
+        account.start(byItself = true) // the app's own question, on its way before the fingerprint's opened
+        later(5_000)
+        assertTrue(hrNow(account))
+        assertFalse("the page under the question stays", shown().facts!!.hr)
+        assertEquals(0, rounds(this))
+        question(false)
+        later(1_000)
+        assertFalse("nor right after it: its save follows", shown().facts!!.hr)
+        later(3_000)
+        assertTrue(shown().facts!!.hr)
+        assertEquals(1, rounds(this))
+    }
+
+    /** Point 4: a decision on its way ends before the pages follow. */
+    @Test
+    fun p396_aDecisionBeingSentIsFinishedFirst() = onTheOpenScreenWithAccess { _ ->
+        later(3_000)
+        assertFalse(OPEN_WORK.busy)
+        val held = java.util.concurrent.CountDownLatch(1)
+        server.gate = com.example.erp.core.OtherApprovals.DECIDE to held
+        val sending = thread { account.transport.call(com.example.erp.core.OtherApprovals.DECIDE, mapOf("name" to "PO-1", "action" to "Approve", "request_id" to callId), callId) }
+        until("it is on its way") { server.gateWaits.get() == 1 }
+        val first = asked()
+        accessPush()
+        later(10_000)
+        assertTrue(OPEN_WORK.busy)
+        assertEquals(first, asked())
+        held.countDown()
+        sending.join(5_000)
+        later(3_000)
+        went(first + 1, "after it")
+    }
+
+    /** Point 4 with P370: a drawn fence its page sends is bound to the sign-in and is still finished first; the recovery pass holds nothing back. */
+    @Test
+    fun p396_aDrawnFenceItsPageSendsIsFinishedFirst() = onTheOpenScreenWithAccess { _ ->
+        val propose = com.example.erp.core.DrawnFence.PROPOSE
+        server.gateS = 30 // a slow computer: the held send never goes by itself
+        for (page in listOf(false, true)) {
+            later(3_000)
+            assertFalse(OPEN_WORK.busy)
+            val held = java.util.concurrent.CountDownLatch(1)
+            val waited = server.gateWaits.get()
+            server.gate = propose to held // before the fence is kept: the open screen's own pass may send it too
+            if (!page) assertTrue(kept(account, ServerWalk.DRAWN, """{"draw-request-Yard":${fence("Yard")}}"""))
+            val sending = thread { if (page) fences(account).proposeDrawn(mapOf("request_id" to "draw-request-Yard", "label" to "Yard")) else fences(account).sendDrawn() }
+            until("it is on its way") { server.gateWaits.get() > waited }
+            assertEquals("sent by its page: $page", page, OPEN_WORK.busy)
+            val first = asked()
+            if (page) {
+                accessPush()
+                later(10_000)
+                assertEquals(first, asked())
+            }
+            held.countDown()
+            sending.join(30_000)
+            assertFalse(sending.isAlive)
+            if (page) {
+                later(3_000)
+                went(first + 1, "after it")
+            } else until("sent, so nothing of it is left for the next round") { drawn() == null }
+        }
+    }
+
+    /**
+     * The access is taken away while nobody touches the open app: the alert alone makes the phone erase everything unsent as P370
+     * says (the outbox, the walk, the leave request, the signed drawn fences, the site times, the chat messages), counted in one
+     * sentence, and the pages go at once.
+     */
+    @Test
+    fun p396_anAccessTakenAwayErasesAndCountsAllUnsentWork() {
+        for (code in listOf("account_disabled", "no_access")) {
+            OutboxStoreTest.newStore() // of this test's app: an earlier test's store would empty that one's files
+            onTheOpenScreenWithAccess { _ ->
+                later(3_000)
+                val first = asked()
+                // The open screen's own pass never sends a fence away before the refusal: it would wait at the server.
+                val held = java.util.concurrent.CountDownLatch(1)
+                server.gateS = 30
+                server.gate = com.example.erp.core.DrawnFence.PROPOSE to held
+                timesAndChat(twoTimes, 3) {
+                    assertTrue(OutboxStore.of(app).keep(waitingCheckIn()))
+                    keepWalkAndLeave(account)
+                    assertTrue(kept(account, ServerWalk.DRAWN, twoFences))
+                    if (code == "no_access") {
+                        server.boot = null
+                        server.bootstrapStatus = 403
+                        server.bootstrapCode = code
+                    } else {
+                        server.valid.clear()
+                        server.tokenCode = code
+                    }
+                    accessPush()
+                    went(first + 1, "the alert asks the server")
+                    later(1)
+                    assertEquals(code, refusedDoor(code, erased(10)), account.door)
+                    assertEquals("$code: the screen too", account.door, MainActivity::class.java.getDeclaredMethod("getDoor").apply { isAccessible = true }.invoke(screen.get()))
+                    assertNull(Safe(app).sealed(OutboxStore.NAME))
+                    assertEquals(listOf(false, false), walkAndLeave())
+                    assertNull(drawn())
+                    assertFalse(SendSafe.has(app, SendSafe.FENCE_EVENTS))
+                    assertFalse(ChatStore.dir(app).exists())
+                    assertFalse(eraseDue())
+                    assertEquals(0, unsaid())
+                }
+                held.countDown()
+            }
+        }
+    }
+
+    /** A role taken away takes nothing that waits on the phone: a kept decision stays in the outbox and goes; the server decides it. */
+    @Test
+    fun p396_unsentWorkStaysWhenARoleIsTakenAway() = Pretend().use { server ->
+        OutboxStoreTest.newStore()
+        server.boot = bootWith(8, hr = true)
+        val account = signedInAndOpen(server)
+        until("in") { account.door is Door.In }
+        armedNow()
+        val method = com.example.erp.core.OtherApprovals.DECIDE
+        server.scripted[method] = ArrayDeque(listOf(503 to "{}", 403 to """{"exc_type": "PermissionError", "code": "not_allowed"}"""))
+        assertTrue(Saver(Tracer(), account.transport).save(callId, "Decide approval", method, mapOf("name" to "PO-1", "action" to "Approve", "request_id" to callId)).kept)
+        server.boot = bootWith(7, hr = false)
+        account.accessAlert()
+        account.start(byItself = true)
+        assertTrue((account.door as Door.In).accessChanged && !hrNow(account))
+        val box = OutboxStore.of(app)
+        assertNotNull("still there", box.keptDecision(callId))
+        server.scripted[com.example.erp.core.Requests.STATUS] = ArrayDeque(listOf(200 to """{"message": {"received": false, "state": "not_received", "keep_days": 90}}"""))
+        box.flush(account.transportFor(account.signInNumber), account.readerFor(account.signInNumber), Tracer(), pause = {})
+        assertEquals("sent to the server, which refused it", 2, server.requests.count { it.path.endsWith(method) })
+        assertEquals("and the person is told: ${box.told}", 1, box.told.size)
+        box.forget()
+        Unit
+    }
+
+    /** Locked: nothing is asked for the alert; the start answer of the unlock does it, and it is said then. Signed out: nothing at all. */
+    @Test
+    fun p396_aLockedAppAndASignedOutOneAskNothing() = Pretend().use { server ->
+        server.boot = bootWith(7, hr = false)
+        val account = signedInAndOpen(server)
+        until("in") { account.door is Door.In }
+        Session.lock()
+        val before = server.requests.size
+        account.accessAlert()
+        account.transport.call(ping, emptyMap(), callId)
+        assertEquals("a locked app sends nothing", before, server.requests.size)
+        server.boot = bootWith(8, hr = true)
+        Session.open(ByteArray(32) { 7 })
+        assertTrue(account.opened())
+        account.start()
+        assertTrue((account.door as Door.In).accessChanged)
+        assertFalse(account.accessOwed)
+        account.start()
+        assertFalse("said once", (account.door as Door.In).accessChanged)
+        account.accessAlert()
+        account.signOut(null)()
+        assertFalse(account.accessOwed)
+    }
+
+    /** A server without the number (before this release) is compared with nothing: no header, nothing said. */
+    @Test
+    fun p396_aServerWithoutTheNumberIsAskedNothing() = Pretend().use { server ->
+        server.boot = bootWith(null, hr = false)
+        val account = signedInAndOpen(server)
+        until("in") { account.door is Door.In }
+        account.accessFront()
+        account.transport.call(ping, emptyMap(), callId)
+        assertTrue(server.requests.none { "X-Unformat-Access" in it.head })
+        server.boot = bootWith(null, hr = true)
+        account.start()
+        assertFalse((account.door as Door.In).accessChanged)
     }
 }

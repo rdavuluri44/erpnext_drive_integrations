@@ -52,7 +52,7 @@ object ReceiverInbox : HeardQueue {
     var count by mutableIntStateOf(0)
         private set
 
-    /** Compose state (P370): the sealed copy cannot be read although the app is open; it stays until the person removes it, or [forget] or the grant's end clears all. */
+    /** Compose state (P370): the sealed copy, or a message in it, cannot be read although the app is open; it stays until the person removes it, or [forget] or the grant's end clears all. */
     var unreadable by mutableStateOf(false)
         private set
 
@@ -71,6 +71,9 @@ object ReceiverInbox : HeardQueue {
 
     /** P370: which of [NAME] and [LATER] cannot be read: never written over. [unreadable] only shows it. */
     private var damaged = emptyList<String>()
+
+    /** P370: the rows that cannot be read of a list that can, as they are: written back with every write until the person removes them. */
+    private var badRows = emptyList<Any>()
 
     /** One thread sends; the receiver's own lock keeps it apart from the page's check-ins. */
     private val worker = Executors.newSingleThreadExecutor()
@@ -162,8 +165,9 @@ object ReceiverInbox : HeardQueue {
         }
         val lists = texts.mapValues { decode(it.value) }
         damaged = lists.filterValues { it == null }.keys.toList()
-        unreadable = damaged.isNotEmpty()
-        val kept = lists.values.filterNotNull().flatten().distinctBy { it.requestId }
+        badRows = lists.values.filterNotNull().flatMap { it.second }.distinctBy { it.toString() }
+        unreadable = damaged.isNotEmpty() || badRows.isNotEmpty()
+        val kept = lists.values.filterNotNull().flatMap { it.first }.distinctBy { it.requestId }
         if (kept.isNotEmpty()) items = NumberReceiver.keep(kept.filter { k -> items.none { it.requestId == k.requestId } } + items, null, now(context), keepMs(context))
         loaded = true
     }
@@ -177,7 +181,7 @@ object ReceiverInbox : HeardQueue {
         if (!loaded || !Session.isOpen) return
         // ponytail: both unreadable: the new ones wait in memory only; a third name if that is ever seen.
         val free = listOf(NAME, LATER) - damaged
-        val to = free.firstOrNull()?.takeIf { items.isNotEmpty() }
+        val to = free.firstOrNull()?.takeIf { items.isNotEmpty() || badRows.isNotEmpty() }
         Safe(context, FILE).put(if (to == null) emptyMap() else mapOf(to to encode(items)), free - listOfNotNull(to)) // one write
     }
 
@@ -186,6 +190,7 @@ object ReceiverInbox : HeardQueue {
     fun dropUnreadable(context: Context) {
         damaged.forEach { Safe(context, FILE).remove(it) }
         damaged = emptyList()
+        badRows = emptyList()
         unreadable = false
         keep(context)
     }
@@ -200,27 +205,32 @@ object ReceiverInbox : HeardQueue {
         items = emptyList()
         loaded = false
         damaged = emptyList()
+        badRows = emptyList()
         unreadable = false
         count = 0
         answeredKeep = null
         Safe.clear(context, FILE)
     }
 
-    private fun encode(list: List<Heard>): String = JSONArray(list.map {
+    /** The rows that cannot be read first ([badRows]), then the messages. */
+    private fun encode(list: List<Heard>): String = JSONArray(badRows + list.map {
         JSONObject().put("sender", it.sender).put("text", it.text).put("received_at", it.receivedAt).put("request_id", it.requestId).put("heard_ms", it.heardMs)
     }).toString()
 
-    /** Read strictly: only a row that cannot be read is left out (P370); null when the copy is no list, or none of its rows can be read. */
-    private fun decode(text: String): List<Heard>? = try {
+    /** Read strictly, row by row (P370): the messages, and the rows that cannot be read; null when the copy is no list, or none of its rows can be read. */
+    private fun decode(text: String): Pair<List<Heard>, List<Any>>? = try {
         val rows = JSONArray(text)
-        (0 until rows.length()).mapNotNull { i ->
+        val bad = mutableListOf<Any>()
+        val good = (0 until rows.length()).mapNotNull { i ->
             try {
                 val row = rows.getJSONObject(i)
                 Heard(row.getString("sender"), row.getString("text"), row.getString("received_at"), row.getString("request_id"), row.getLong("heard_ms"))
             } catch (e: JSONException) {
-                null // no log: this file writes none
+                bad += rows.get(i) // no log: this file writes none
+                null
             }
-        }.takeIf { it.isNotEmpty() || rows.length() == 0 }
+        }
+        (good to bad).takeIf { good.isNotEmpty() || rows.length() == 0 }
     } catch (e: JSONException) {
         null
     }

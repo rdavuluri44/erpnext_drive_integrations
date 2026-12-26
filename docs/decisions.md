@@ -24,7 +24,7 @@ discussion that led to a decision is not repeated here.
 - **Decided (owner):** "all good now. / pl record everything at the necessary places / and start building.. full mast all soldiers". One entry per
   decision follows; "design" marks what the owner did not say.
 - **State:** built on branches, **nothing released and nothing run on our servers.** Tried with unit tests, stand-ins and GitHub's computers. Not joined yet: links in mail (P397). Not built: ~~the administrator's page for updates~~ (built 26 December 2026); the phone app's screens; the thin clients' image.
-- **Where:** the guides and procedures named in each entry; [the Windows client](guides/desktop-client.md), [thin clients](guides/thin-clients.md) section 30.
+- **Where:** the guides and procedures named in each entry; [the Windows client](guides/desktop-client.md), [thin clients](guides/thin-clients.md) sections 30 to 33.
 
 ### One owner; only the owner names administrators; an emergency pause between them (owner, 25 December 2026, P398)
 
@@ -128,7 +128,7 @@ A review of our own code by an AI agent, not an outside audit. Nothing was relea
 - **Settled while building (design):** the switch `thinclient_ticket_proof`, off, watch, on; **off by default**. On when every remaining `none` is a known PC and an administrator is there, not "when none is left",
   because during watch such a PC never asks for a new code. Every desk has a key of its own. The PC's older name is signed too, and only the key's holder can end its approval by a failed proof (security review).
 - **Not tried** on a thin client; its part comes with the next image. The text for a refused person is to be agreed first.
-- **Where:** [thin clients](guides/thin-clients.md) section 30; [the TPM procedure](sop/thin-client-tpm.md), section E.
+- **Where:** [thin clients](guides/thin-clients.md) sections 31 and 33; [the TPM procedure](sop/thin-client-tpm.md), section E.
 
 ### Signing out on the phone ends the person's computers (owner, 25 December 2026, P198)
 
@@ -448,6 +448,53 @@ affected. The points are design, not the owner's words.
   register WINCLIENT-1 to WINCLIENT-4; code `integrations/desktop-client/` (`CONTRACT.md` first). AI-assisted by Claude
   Code.
 
+### Who may view a thin client's screen: the owner's list in the ERP, asked by the thin client; a tag no longer counts (P198, owner, 25 December 2026)
+
+- **Decided (owner, 25 December 2026, the agreed list of the Windows client and the thin client, section 6: the
+  setting "Who may view screens for support"; the shared contract `integrations/desktop-client/CONTRACT.md` section
+  15):** the owner's list holds for thin clients too. Before the person at the thin client is asked, the support gate
+  refuses a caller whose node has any tag (`tag:admin` included) or no sign-in name, and asks the ERP
+  (`support_viewers.may_view`), signed with this start's session key (P394) under the first line `tc-support-v1`;
+  only a yes lets the person be asked. While the prompt is open and the view runs it asks every 20 seconds; a no or
+  `not_known` ends the view at once, a last yes 50 seconds old ends it too. The person still allows or declines.
+- **Replaces** for thin clients with this update: "a signed-in administrator looks" (P348, 21 December 2026, the entry
+  "the support screen is viewed with UltraVNC's viewer"): a person on the owner's list looks, and a computer joined
+  with a tag can no longer view by its tag alone. The private network's rules still decide who reaches the port.
+- **Why:** one list, kept by the owner, decides who may see a person's screen, on the Windows client and the thin
+  client alike; a tag names a computer, not a person.
+- **Before such an image goes out:** the list is empty by default, so nobody can view a thin client until the owner
+  fills it; a thin client whose key the ERP did not keep cannot be viewed until its next proof or approval.
+- **Our reading, beside the contract:** the gate also asks while the prompt is open (the contract says while the view
+  runs), so a slow "Allow" does not start a view whose last yes is already 50 seconds old.
+- **Not checked:** a real thin client asking the real ERP over the private network (only unit tests with the contract's
+  test values).
+- **Where:** guide `docs/guides/thin-clients.md` (section 32, and the support bullets at the top), SOP
+  `docs/sop/thin-client-image.md` ("Support with the person's consent"), `integrations/thinclient/README.md`
+  ("Who may view: the owner's list in the ERP"), `rootfs/usr/local/lib/thinclient/tcsupport.py`,
+  `rootfs/usr/local/sbin/thinclient-vnc-gate`. AI-assisted by Claude Code.
+
+### The thin client's keys of 25 December 2026: Ctrl+\` between the apps, Ctrl+Tab between the tabs (P198, owner, 25 December 2026)
+
+- **Decided (owner, 25 December 2026, the agreed list of the Windows client and the thin client, section 1; "4= go"):**
+  Ctrl+\` (the key above Tab, by its place) switches the apps in rotation; Ctrl+Tab / Ctrl+Shift+Tab switch the tabs
+  of the app in front; Ctrl+PageUp / Ctrl+PageDown are left to the pages (the editor's sheets); Alt+PageUp /
+  Alt+PageDown have no job from us; Alt+F4 and Ctrl+N do nothing ("we dont need this anywhere"); Alt+Tab and Win+L do
+  nothing on the thin client ("not set by us"); F5 and Ctrl+R keep working in the Web window.
+- **Replaces:** Ctrl+Tab between the apps (24 December 2026, the entry below; Alt+Tab of 20 December 2026 before it);
+  Ctrl+PageUp / Ctrl+PageDown between the Web window's tabs (owner, 20 December 2026: "keep Ctrl+Pg.up/down on image
+  to change between tabs of one app"); Win+L locks (owner, 21 December 2026: "setup win+L for locking"); "Alt+F4
+  closes a blocked page's window" (P194, 11 December 2026). The lock stays: **Lock** in the person's menu and the idle
+  lock. A blocked window closes by itself (another part of the same update).
+- **Why:** one set of keys on the Windows client and the thin client; Ctrl+Tab is what people know from browsers for
+  tabs, and the editor gets its sheet keys back.
+- **How (image side):** the Web extension's `keys.js` reads Ctrl+\` by `KeyboardEvent.code` "Backquote" (any keyboard
+  layout) and asks for the Desk (`to-desk`, as before), and Ctrl+Tab / Ctrl+Shift+Tab step the tab strip (`step`).
+  sway's default mode binds only Alt+F4 and Ctrl+N, to `nop`, so they never reach Chromium (whose Alt+F4 a page cannot
+  cancel); Win+L's binding is gone; the lock's own mode is unchanged.
+- **Not checked:** a real keyboard on a real thin client.
+- **Where:** guide `docs/guides/thin-clients.md` (section 18.12.6; sections 18.12.3 and 25 marked), SOP
+  `docs/sop/thin-client-image.md`, `integrations/thinclient/README.md` ("Keys"). AI-assisted by Claude Code.
+
 ### A production render refuses an ERP without a private route to the mail server (P261, owner, 15 and 19 December 2026)
 
 - **Why:** production sent no mail for about a month: the ERP roles resolved the mail server's name to its public
@@ -750,6 +797,89 @@ affected. The points are design, not the owner's words.
 - **Where:** guide `docs/guides/desktop-client.md`; `integrations/desktop-client/` (README; the browser window
   in `shell/`, the node in `node/`); `integrations/headscale/policy.hujson`; `modules.json`;
   `docs/open-source.json`; tests `tests/test_desktop_client.py`, `tests/test_headscale_module.py`.
+### The sign-up survives a second tap and a late answer — P395 (25 December 2026)
+
+- **Decided:** agreed: owner, 25 December 2026 (#225, comment 8062644230: "Yes: P395"), points 1 to 4 of comment 8023865377,
+  with a security review of its own; the MD, 25 December 2026 (#225, 8062444766: "sign-up repair yes").
+- **Why:** on 24 December an invitation was started twice on a phone. The second start deleted the phone's unconfirmed key,
+  although the sign-in service had accepted it and only its answer was lost. The person could not go on without an admin.
+- **1. A new start keeps an unconfirmed key.** The app deletes it when the service asks for a new one (just before that one is
+  made), or says that it does not hold this one: at the sign-in it names other keys, or refuses this key by its own code. The
+  person's own "Request access", "I had the app before", "Ask again" and "Start again" delete it too, as before.
+  This replaces the owner's earlier rule (b1b67a5) that a new start deletes the unfinished key.
+  The test that held the old rule, `aNewInvitationDeletesTheKeyOfTheUnfinishedAttempt`, is changed openly: it is now
+  `aNewInvitationDeletesTheOldKeyWhenTheServiceAsksForANewOne`, and `p395_aSecondStartKeepsTheKeyTheServiceMayHold` holds the new one.
+- **2. After "Invalid invite"** with an unconfirmed key on the phone, the app offers the sign-in with that key. The page names the
+  account. Nothing starts before the person taps "Sign in with fingerprint" and uses the finger. With an own request `status` is
+  asked as before, and the offer stands beside it. No offer after a refused or expired request, after a wipe, or while the phone
+  holds another person's data. The key counts as the person's own once a sign-in made with exactly this key succeeded.
+- **3. After a lost answer** to the key, the app reads the session's step again by itself (a GET, nothing sent), after 2, 5 and 10
+  seconds. It goes on when the service has finished, refuses, or waits for the second step and that was never sent: then the app
+  sends the second step by itself, once. It never sends the key or its second step twice by itself and makes no new key by
+  itself: when the service still waits for one of them, the person is told and taps Make my key, as before. A wipe or a lost
+  key ends the reading. **The price is time:** each read may itself wait 60 seconds. With a silent service that is about 4
+  minutes 20 seconds at worst (about 5 minutes 20 if the second step also goes out and is lost). The page then shows "Talking
+  to the login service…" and its main buttons are off. After the first minute a second line stands under it: "No answer yet.
+  The app keeps trying for a few minutes. Please keep it open." (agreed in wording with the owner's agent, 25 December 2026,
+  #225, 8066260730; for the owner).
+- **4. The app's own log** gets the class name of the connection error ("no answer: SocketTimeoutException"), never its message.
+- **The approver's page (agreed by the owner on 25 December 2026, relayed by his agent):** when an admin approves again although the person's phone already
+  has its key, a later server answers `enrolled` and makes no new link. The app then says "This person's phone is set up
+  already. Nothing more to do." A server without that change answers as before, and the app says what it said before.
+- **Not changed:** the key stays in the phone's chip behind the fingerprint; one key at a time; the wipe of an earlier person's
+  data (a key is never offered while the phone holds another person's data; otherwise the page names its account, and only a
+  tap and a fingerprint use it); an unconfirmed key signs no document; a refused key is deleted at once; "Ask again", "Request access" and "I had the
+  app before" give up a key nobody confirmed ("Start again" on an open request asks `status` first).
+- **Left out:** the offer after the service's other refusal of an invitation (`APP_KEY_INVITATION_REFUSED`): the agreed text
+  names "Invalid invite" only. The key is kept there too.
+- **Where:** `mobile-native` `SignUp.kt` (`start`, `make`, `stopped`, `tryKey`), `KeyFlow.kt` (`readAgain`), `HttpTransport.kt`
+  (`hop`), `WelcomeScreen.kt` (`tryKeyWords`), the test builds' `InvitedKey.kt`; path tables in core `Signup.kt` (SU18, SU19) and
+  `AuthFlow.kt` (FL18, FL20); tests `SignUpTest` (`p395_*`), `ScreensTest`; guide `docs/guides/sign-in.md`, SOP
+  `docs/sop/onboarding-identity-and-biometrics.md`; the approver's page: core `SignupCheck.kt` (SC7b), `SignupChecks.kt`. No
+  server change here, no manual step. AI-assisted by Claude Code.
+
+### A new role shows while the app is open — P396 (25 December 2026)
+
+- **Decided:** the MD's wish of 24 December 2026 (the app should follow a new role by itself while it is open, and tell the
+  person); the plan's points 1 to 4 on #225 (comment 8022592288); the owner's yes, 25 December 2026 (comment 8062644230: "Yes:
+  P396"), with two sentences: "Your access in the app has changed." and "Your access has changed. The app is up to date."
+- **1. The server tells the person once.** After a role, a place in a site's team or an account changed, one alert
+  (`access_changed`) goes to that person's phone, whoever changed it and wherever: it follows the save of the User or the
+  Field Site. It carries nothing but its kind. An account that was just switched off gets one last alert; its phone's record
+  is switched off with the save itself, so no other alert reaches it, and is deleted right after.
+- **2. The open app follows.** The alert is only a hint: the app reads the start answer again, and that answer alone decides
+  what is shown. The page on screen stays with all that is typed on it; one the person may no longer use closes with a
+  sentence that stays until it is read. What waits to be sent stays in the outbox and goes; the server decides it, as always.
+  *Except in two cases, by the rules agreed before:* the account is switched off (`account_disabled`), or the person's last tie
+  to the app is gone (`no_access`). Then the phone erases the unsent work, the faces and the kept copies, and tells the person how
+  much went. New is only the time: an open app that nobody touched erased nothing until its next call; now it asks within
+  seconds. So a wrong switch-off, or a move done in two saves that leaves the person without any place in between, costs the
+  unsent work at once. *What to do:* give the new place or role first, then take the old one.
+  **A site switched off is the bigger case:** its whole team is told, and everybody whose only tie to the app was that site (no
+  active Employee record, no HR or admin role) meets this at the same moment. *What to do:* let the team send first (no phone
+  says "Saved on this phone, ... waiting to send." any more), then switch the site off.
+- **3. A lost alert is found.** The start answer carries one number for what the person may do (`access_number`: their roles,
+  their places in the teams, the teams they lead, their Employee record; it names nothing). When the app comes to the front, and at most
+  every 5 minutes, one call it makes anyway asks for the number in the header `X-Unformat-Access`; another number: the start answer is
+  read again. No call is added. *So an open app that nobody touches may make no call and compare nothing:* there the alert does it, else
+  the next call. (On the key phone the heartbeats of the same-network rule, where it is on, ask for the number too.)
+- **4. What is open is finished first:** a fingerprint question, a face capture, a save on its way, and two seconds after.
+- **An older app** drops the alert it does not know and reads its access at the next opening, as before. An older server
+  sends no number, and the app then compares nothing. The contract's fingerprint does not change: no covered function did.
+- **Exception to P108** ("The notification service: one trigger, one record per person and thing"): `access_changed` does not go through
+  the service. It has no record, no mail and no Inbox entry; the number finds a lost one.
+- **A hint stops nothing:** an error while queueing the alert (the queue is down) is written to the server's log; the save goes through.
+- **Also told:** the person who made the change, when it is their own access; the whole team of a site that is new or switched
+  on or off; an account switched on again, if it has a phone; an engineer whom a supervisor is given to or taken from.
+- **Not told by an alert, but found by the number:** the role Request Approver, which the system gives and takes by itself
+  (P291), and any other role row written directly, without a save of the User; an engineer's first own team; the person's Employee record
+  (linked, unlinked, no longer Active); their own worker assignment; a Field Site that is deleted. A module or a setting switched for everybody is not a person's access.
+- **For the owner's yes:** the sentence of a page that closes, "You can no longer use this page, so it was closed. If you typed
+  something or took a photo and did not send it, it was not sent."
+- **Where:** `mobile_push/events.py`, `mobile_push/sender.py` (`last_alert`), `custom_hr/access_number.py`; the app's core
+  `AccessWatch.kt`, `Account.kt`, `MainActivity.kt`, `AppFrame.kt`; tests `test_access_changed`, `AccessWatchTest`, `AccountTest`,
+  `AccessFrameTest`; guides `docs/guides/notifications-and-phone-alerts.md`, `docs/guides/phone-app.md`,
+  `docs/guides/device-and-presence.md`; the pages `docs/architecture/modules/mobile-push.md` and `sign-in-and-keys.md`.
   AI-assisted by Claude Code.
 
 ### The load test plays a morning of 200 phones on ten made-up sites, from another computer (P144, 24 December 2026)
@@ -8505,6 +8635,7 @@ replaced by its default, so the service never stops over a setting.
   "inform" yet (admin alerts and document notices will); the portal's older opt-in browser alerts keep their own
   triggers for now.
 - **Where:** `erpnext_drive_integrations/notifications/`, `erpnext_drive_integrations/mobile_push/`.
+- **Exception, 25 December 2026:** the alert that a person's own access changed; P396, see there.
 - **Replaced in part on 29 November 2026** by "The phone app has five places" (three kinds of notice, only a decision rings) and "No personal Notices room in chat; notices are in the Inbox": inform no longer goes to a Notices room in chat. The rest of this entry stands.
 - **Where (SOP, guide):** `docs/guides/notifications-and-phone-alerts.md`; no manual step: the service runs by itself; its settings are on its admin page (P162).
 
@@ -16848,8 +16979,12 @@ check themselves in keep their existing workflows.
 - **The question before the sign-out** now also names: a site walk kept on the phone (signed, or not finished), a leave
   request still kept as a draft (one the outbox holds already is named once), waiting site entry and exit times, how
   many number-check messages wait, and each of these that cannot be read; and, in a sentence of its own, how many team
-  marks were refused for good. Past the offline hours it says only how many, never what. Unsent chat messages are still
-  not named (P331's entry).
+  marks were refused for good. Past the offline hours it says only how many, never what.
+- **Fences drawn on the map** (P298; added 23 December 2026) are named the same way: each signed fence not sent yet by its
+  name, fences that cannot be read, and, in a sentence of its own, how many the company system refused and the person has
+  not seen yet; past the offline hours only how many, never what. The question reads them from the phone's encrypted
+  storage when it opens. Before, it asked a count kept in memory, which is empty after a restart until the first sending:
+  a fence signed without signal could be erased unnamed when the app was opened again past the offline hours.
 - **"Cannot be read" is never said of a locked app:** the safe now tells three things apart: nothing stored or locked,
   readable, and stored but not opened by the open key (`Safe.read`). Only the last counts as damage; while the app is
   locked nothing is erased, replaced or called damaged. A damaged outbox is still never written over.
@@ -16859,14 +16994,81 @@ check themselves in keep their existing workflows.
 - **The receiver's messages:** a sealed list that cannot be read stays until the person removes it on "Receive number
   checks", after a question, or until this phone is no longer a receiver or is signed out; new messages are handed over
   meanwhile and sealed beside it. Before, the next message replaced it, also when the app locked at the wrong moment.
-- **Known limits:** a leave draft that cannot be read is named at the sign-out but still replaced by the next leave
-  request; one site entry or exit time that cannot be read still holds all of them back. Neither was part of the
-  decision.
-- **Texts:** the owner agreed all eleven new sentences on 23 December 2026 ("go as recommended").
-- **Where:** `mobile-native` `Safe.kt` (`read`), `OutboxStore.kt` (`unsentWords`, `otherUnsent`, `OutboxLines`, `forget`),
-  `Parts.kt` (`SignOutDialog`), `WalkScreen.kt`, `ServerHr.kt`, `ReceiverInbox.kt`, `ReceiverScreen.kt`, `Account.kt`,
-  `core` `TeamOffline.rows`, `Outbox`, `NumberReceiver`; guide `docs/guides/phone-app.md`; tests named `p300_...` in
-  `OutboxStoreTest`, `AccountTest`, `PhoneFacesTest`, `WalkScreenTest`, `ReceiverInboxTest`, `ReceiverScreenTest`.
+- **Four more points** (owner, 23 December 2026, on #225: "yes to the four points you left as they are today: a leave
+  draft that cannot be read is asked about first, as for the walk; only the bad site entry or exit time is skipped; after
+  'account disabled' a kept site walk and a leave draft are erased too; unsent chat messages are named at the sign-out"):
+  - **Leave request:** one that cannot be read is never replaced by the next one. The page "Ask for leave" says so and
+    removes it only after a question; until then no new request is sent.
+  - **Site entry and exit times:** the others are sent and new ones are kept, also when the whole sealed list is damaged
+    (`SendSafe.read` tells that from a key that does not answer now). One that cannot be read stays until the sign-out,
+    is named there, and the line for unreadable kept work shows meanwhile. When the server ends the send-only token, the
+    whole list goes at once, as before (P288).
+  - **After "account disabled" or "no access"** the kept site walk and the leave request kept as a draft go too: after the
+    team's waiting marks and the outbox, counted in the same sentence, one that cannot be read as one. Locked, nothing
+    goes until the next unlock. Stopped half way, it goes on: the server refuses again, or the note of the erase still
+    stands. When the phone cannot write the removal (storage full), how many went is said only once the erase is
+    done, with the server's next refusal when the sign-in is still held ("no access"). The note stays until then. Somebody let in again: an erase still due is finished before the app opens, and it
+    never takes work kept after that, also on a full phone (found in the owner's review of #523, 24 December 2026): the note
+    has a number, and the write that takes the work out leaves the same number beside it, in the same file. A due erase
+    whose number stands there is done. The note keeps every number not finished yet, never only the last, and one erase
+    finishes all of them, so a number that a full phone kept on its storage never erases later work. When the storage
+    refuses to let a finished number go and the key is then erased and made anew, which empties the safe, the running app
+    still knows that number is done and writes it into the new safe before the app opens. So when
+    a full phone refuses the write and the app ends, the storage holds either the old
+    work, and it still goes before the app opens, or only what was kept later, and that stays. Not taken: keeping the app
+    closed while the phone is full (a person with signal could not work, and it needs a new sentence), or refusing new
+    work until then (the same). A page still open puts nothing back. Every other ending keeps both for the next sign-in, as
+    before.
+  - **A signed fence drawn on the map and not sent yet** (P298; agreed: owner, 25 December 2026 (#225, 8054966366)) goes the
+    same way after these two answers, in the same write as the kept site walk and the leave draft, and is counted in the same
+    sentence. One the company system had already refused goes too and is not counted, because it is not unsent work (the
+    sign-out question names those apart). When one cannot be read, no number is said. A sending under way at that moment puts
+    nothing back and sends no further fence. Every other answer keeps the fences, as before.
+  - **What that sentence counts** (review of the pull request, 23 December 2026): also the site entry and exit times and the
+    unsent chat messages, which go at the same moment. When one part is not known (chat's number is missing, a list is damaged as
+    a whole), no number is said, only the sentence agreed for work that could not be read. The unsent phone reports go too
+    and are not counted: they are not the person's work. Counting only reads, on a thread of its own and for at most
+    1.5 seconds in all, and it holds no lock the erase needs; what is not counted by then is "not known", and the erase goes on. How many went and was not said yet is kept as a number only, also across a restart: said with
+    the next refusal, or to the same person let in again as a line inside the app, once, until OK. The wipe clears it, and a
+    refusal before the server named who signs in does not say it, so the kept number is never said to another person (see "Known limits" for the work itself).
+  - **The sign-out question** reads what waits off the main thread, each store once. Meanwhile it says "Loading…" and
+    "Sign out" cannot be tapped; "Cancel" can. After 5 seconds without an answer it says that what waits could not be counted
+    or read, and "Sign out" works, so a phone that does not answer never keeps a person signed in.
+  - **Chat messages:** named by how many: what was typed and not queued yet, and the chat library's own queue, never a
+    word of them. Chat's store opens only when the person opens Chat, so the queue's number is also kept on the phone, in
+    chat's own folder: a number only, in the clear, never a word, a room or a person. A message can start to wait only while
+    Chat is open (no reply from an alert, no share into chat), so the number is written before a message enters the queue and
+    again when one was sent or removed. An app stopped in between leaves it too high, never too low, and chat's next opening
+    puts it right. A chat that closes (the app locks) while a message is handed over counts that message too: the library may
+    have stored it. Only a message the library refused is taken off the number. With 0 nothing is said. The question says "could not be counted" only when the number is missing (Chat not
+    opened since this update or since its sign-in) or cannot be read or written. The number goes with the folder, so with
+    every wipe and every ending that erases chat; no step of the wipe was added. Not taken: asking the library at the question.
+    It needs its whole client opened on the store, starts the sending of what waits, and may not run past the offline hours.
+- **A single damaged row** among the receiver's messages stays and is said as a damaged list is, until the person removes
+  it; a damaged result of a team mark becomes a result that says so, until OK. Before, both went unsaid with the next
+  write.
+- **Known limits:** a site time that cannot be read cannot be removed by the person without a sign-out, although the
+  line says not to sign out (its removal is agreed: owner, 24 December 2026, #225; the next pull request brings it). Switched off while locked, or on a full phone: an app that ends between the
+  saved number and the erase of chat or the site times counts those once more at the next refusal. When the
+  server ended a person's sign-in, their unsent work stays for them; another person who then signs in on that phone and is
+  refused ("no access") before the server named them has that work erased and reads how many things went (as before this
+  change, and since 25 December 2026 the signed drawn fences with it; a small rule for it is with the owner, #225). Refused while locked on a phone so full that it refuses the note of the
+  erase too, and the app then ends: after the restart nothing is due until the server refuses again (as before). Site entry
+  and exit times stand in a file of their own: when a full phone refuses only the file of the other work, the person let in
+  again gets new times kept, and the app ends before that file is written, those times go with the old work. When only the safe's file refuses the write and the app
+  then ends, the old work is back until the next unlock erases it: the sentence can then name each thing twice, too many and never too few.
+  Two or more signed fences wait and the sign-in ends while one is on its way: one the server has taken in that moment stays on the phone, is
+  named as unsent, and goes once more at the next sign-in with the same tracking ID, so the server keeps it once. A fence
+  signed at the very moment the app closes its pages (a newer version is needed) is not kept, as a site walk and a leave draft: it is drawn again. That the chat library hands over what an earlier run left in its queue is tested only on a stand-in; a phone round shows it.
+- **Texts:** the owner agreed the first eleven new sentences on 23 December 2026 ("go as recommended"); the ones of the
+  second part (drawn fences and the four points) on 24 December 2026 (#225, 8016488260, point 7).
+- **Where:** `mobile-native` `Safe.kt` and `SendSafe.kt` (`read`), `OutboxStore.kt` (`unsentWords`, `otherUnsent`, `tellErased`, `OutboxLines`, `forget`),
+  `Parts.kt` (`SignOutDialog`, `unsentParts`), `WalkScreen.kt`, `MainActivity.kt`, `ServerHr.kt`, `ReceiverInbox.kt`, `ReceiverScreen.kt`, `Account.kt` (`forgetUnsent`),
+  `FenceWatch.kt` (`unsentCount`), `TeamMarks.kt` (`storedRows`), `ChatLink.kt` (`ChatStore.unsentCount`, `note`), `MatrixChat.kt` (`queued`, `note`),
+  `core` `TeamOffline.rows`, `Outbox`, `NumberReceiver`; guide `docs/guides/phone-app.md`; tests named `p370_...` (the row
+  numbers are those of the agreed table of sentences, `c3` the four points, `fence` the drawn fences) in `OutboxStoreTest`, `AccountTest`,
+  `PhoneFacesTest`, `WalkScreenTest`, `ReceiverInboxTest`, `ReceiverScreenTest`, `ServerHrTest`, `FenceWatchTest`,
+  `MatrixChatTest`.
   AI-assisted by Claude Code.
 
 ### The phone test gets a release build of its own, and no numbered test build goes out without chat and mail (P387, 24 December 2026)
@@ -17246,3 +17448,89 @@ check themselves in keep their existing workflows.
   (`Voice.say`), `FaceCheck.kt`, `core` `Attendance.kt` (`CueJudge.lean`), `tools/make_check_in_sounds.py`; guide
   `docs/guides/phone-app.md`; tests `CheckInScanTest`, `CheckInVoiceTest`, `CalmCheckTest`, `VoiceStartTest`,
   `AttendanceTest`, `tests/test_mobile_native.py`. AI-assisted by Claude Code.
+
+### Thin clients: our own build of tpm2-tss 4.1.7 replaces Debian 13's 4.1.3-1.2 (24 December 2026)
+
+- **Decided:** the owner, 24 December 2026, choosing "b": build the fixed tpm2-tss ourselves, rebuild the image and
+  test again, instead of accepting the open advisories in writing. Why: Debian 13's tpm2-tss 4.1.3-1.2 has 12 upstream
+  advisories (three high: CVE-2026-73987, CVE-2026-73985, CVE-2026-73982), fixed upstream in 4.1.4 and later; Debian
+  has no fixed trixie build, and under our security rule a known high flaw in what we ship blocks the release.
+- **What:** tpm2-tss 4.1.7 (the newest 4.1.x, 30 November 2026) built with Debian's own 4.1.3-1.2 packaging, unchanged
+  but one changelog entry, as `4.1.7-0unformat1~deb13`: the same binary package names and sonames, so tpm2-tools 5.7-1
+  and systemd (the vault seal) use it as they are. Built in the thin client's pinned trixie container from the image's
+  Debian snapshot, from upstream's signed tag (tag, commit and maintainer key pinned; the signed release tarball
+  checked against it), with the package's unit tests and an ABI check against Debian's binaries. The .debs and the
+  source package are kept in the repository (`integrations/thinclient/packages/tpm2-tss/`, as for the MiniFASNet
+  files built by us); the publisher's files are in `deployment/thinclient-tpm2-tss/build-files.json` for our copies
+  (`tools/upstream_copies.py`). The image build installs them in the base over Debian's packages, each checked
+  against the SHA-256 pinned in `thinclient.py` (`OWN_DEBS`, part of the base's key), and stops when any installed
+  package of the source has another version.
+- **Alternative on record:** accept the three high flaws in writing until Debian ships a fix (in our use two are
+  FAPI-only and one needs write access to a TPM context file); not chosen. Retire our build when Debian 13 ships
+  4.1.4 or later (register THINCLIENT-24).
+- **Tracked daily** (the rule: a project we adopt is tracked in the same change): the upstream watch follows
+  `tpm2-tss` (`deployment/upstream-watch.json`) at the version the build-files list pins (`pins`): upstream's
+  releases, advisories and licence; and Debian 13's own tpm2-tss (`debian`, asked of Debian's madison in trixie,
+  -security, -updates and -proposed-updates), reporting any version other than 4.1.3-1.2, because Debian often
+  backports fixes without moving to 4.1.4; the finding says when our build can go.
+- **Where:** guide `docs/guides/thin-clients.md`, section 16 (stage 1 and the base's key); register
+  `docs/upstream-customizations.md` THINCLIENT-24; code `integrations/thinclient/packages/tpm2-tss/build-debs.sh`,
+  `thinclient.py` (`OWN_DEBS`, `build_env`), `tcbase.py` (`BASE_ENV_KEYS`, `key_document`), `build.sh`,
+  `customize-base.sh`, `tools/upstream_watch.py` (`pins`, `debian`); tests `tests/test_thinclient_base.py`,
+  `tests/test_thinclient.py`, `tests/test_upstream_watch.py`. AI-assisted by Claude Code.
+
+### Thin clients: calls in Chat over the private network only; screen sharing from our own sites (P140, 25 December 2026)
+
+- **Decided:** the owner, 25 December 2026: calls only over the private network, the call server's internet relay
+  switched off (replaces "tailnet and relayed internet" of 1 December 2026 in "Calls in chat" above), with screen
+  sharing in the Desk window. This entry is the thin client's part.
+- **What:** the private network's policy lets thin clients reach the call server's UDP port 7882 on the ERP's node, UDP
+  and that port only (the same line as the Windows client's). The Desk window's Chromium refuses screen sharing to every
+  page but the Desk's host and `media.hosts` (`ScreenCaptureAllowed` false, `ScreenCaptureAllowedByOrigins`, the same
+  list as the camera and the microphone); the Web window keeps `ScreenCaptureAllowed` false.
+- **Held:** sharing the screen or a window on sway needs PipeWire, WirePlumber, `xdg-desktop-portal` and
+  `xdg-desktop-portal-wlr` in the image (55 new Debian packages, about 47 MB installed, about 11 MB compressed). Their
+  Debian 13 versions at the image's snapshot have open advisories rated high or critical by CVSS with no fixed trixie
+  build (PipeWire CVE-2026-5674; xdg-desktop-portal CVE-2026-55888 and CVE-2026-55889; GStreamer's base and good
+  plugins, libsoup 3 and glib-networking, which xdg-desktop-portal pulls in; Debian tracker and OSV, 25 December 2026).
+  Under our security rule they are not added until the owner decides (accept in writing, build our own, or wait).
+- **Where:** guide [thin clients](guides/thin-clients.md), section 23b; `integrations/headscale/policy.hujson`;
+  `tcsettings.chromium_policy`; tests `tests/test_headscale_module.py`, `tests/test_thinclient_sound.py`. AI-assisted
+  by Claude Code.
+
+### Thin clients: updates approved on an administrator's phone, the checker built and switched off (25 December 2026)
+
+- **Decided** (owner, 25 December 2026: "7= go, for TC too"): thin-client updates are approved on an administrator's
+  phone with the fingerprint, as the Windows client's are; no signing key of ours outside a phone. The thin client
+  reads the shared update list v2 (`integrations/desktop-client/CONTRACT.md` section 11) with product `thinclient`, its
+  own lists of phones and its package `latest.json`.
+- **Built:** the thin client's reader (`tcphoneupdate.py`) and a switch in `thinclient-stick update`, off unless the
+  image carries `/etc/thinclient/update-approval.json`; when on (`key-and-phone`) it is a second check after today's
+  gpgv, never instead of it. It reads all 78 of the contract's examples as the Windows client's Go reader does.
+- **Not decided:** turning it on, the move off today's key, the check at every start without the key, and the build
+  VM's images; the proposal and the attack by a taken-over ERP server are in the guide.
+- **Where:** guide `docs/guides/thin-clients.md`, section 30; code
+  `integrations/thinclient/rootfs/usr/local/lib/thinclient/tcphoneupdate.py`, `thinclient-stick` (`update`); tests
+  `tests/test_thinclient_phone_update.py`. AI-assisted by Claude Code.
+
+### Thin clients prove themselves for a session's ticket (P394, 25 December 2026)
+
+- **Decided:** the owner, 25 December 2026: "the ERP gives a thin client session only to a TC that proves itself; with
+  a security chip (TPM) by the chip's proof, without a chip the approved private-network key counts"; then "build".
+  The exchange is the shared contract `integrations/desktop-client/CONTRACT.md` section 14, agreed with the ERP's
+  side; the thin client builds its part to it.
+- **What:** an Ed25519 session key per start, vouched for by the TPM's start proof (`session_key`) or by an
+  administrator's approval of the waiting entry that carried it (`renew_key`); each session's one-time challenge
+  signed by the thin client's helper; the session's device is the node's name (the old card-made name goes along as
+  `was`); a desk never joins under a name of its own; with the ERP's switch on, a key that does not count leads to a
+  new code once per start, only while nobody is signed in. Why: a signed-in person in an ordinary browser could get a
+  thin client's work ticket.
+- **Alternatives considered:** a TPM quote for every session (slower sign-in; replaced by a key the TPM vouches for
+  once per start); a direct call from the thin client to the ERP's private address (a new address and setting; not
+  needed); a Python Ed25519 library in the image (a new package; the image's openssl does it).
+- **Where:** guide `docs/guides/thin-clients.md`, section 31 (and section 26 item 6, replaced); code
+  `integrations/thinclient/rootfs/usr/local/lib/thinclient/tcproof.py`, `tctpm.py`, `tcwaiting.py`, `tcsession.py`,
+  `tcdesks.py`, `thinclient-tailnet`, `thinclient-profile-ctl`, `thinclient-web-helper`, units
+  `thinclient-tpm-reprove.timer`, `thinclient-tailnet-new-code.service`; tests
+  `tests/test_thinclient_session_proof.py`, `tests/test_thinclient_desk_screens.py`. No manual step for people; the
+  switch is the owner's. AI-assisted by Claude Code.

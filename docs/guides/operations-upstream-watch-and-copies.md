@@ -29,7 +29,8 @@ every finding gets a decision, and how we keep our own copy of exactly what we p
 ## 3. The workflow
 
 **Every day** the watch compares every pin with public sources only (GitHub releases and advisories, OSV.dev, NVD,
-endoflife.date, the CISA list of exploited flaws) and writes a digest only when something is new, plus a weekly
+endoflife.date, Debian's madison for a Debian package we replaced with our own build, the CISA list of exploited
+flaws) and writes a digest only when something is new, plus a weekly
 roll-up. Each finding has severity, whether our version is affected, exposure, fixed version, release notes, a
 workaround it may retire, and a recommendation (upgrade now, schedule, ignore). It never upgrades, commits or posts.
 

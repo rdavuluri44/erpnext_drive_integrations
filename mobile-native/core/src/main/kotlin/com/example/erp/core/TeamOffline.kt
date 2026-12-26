@@ -237,6 +237,8 @@ object TeamOffline {
     const val ANY_SITE = "?"
     const val UNKNOWN = "This mark was not found. Mark again."
     const val DAMAGED = "A mark saved on this phone could not be read, so it was not sent. Mark the worker again."
+    /** P370: a kept result (of a mark the server has, or one that was not recorded) cannot be read. */
+    const val RESULT_DAMAGED = "The result of a team mark saved on this phone cannot be read. Check the team's marks, and mark a worker again only if the mark is missing."
     const val ABSENT_NEEDS_SIGNAL = "Absent needs a connection."
     /** TM-S7 (the owner, 6 Dec): a capture's photo is at most this many characters. */
     const val MOST_PHOTO = 4_000_000

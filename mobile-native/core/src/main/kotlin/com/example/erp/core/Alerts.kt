@@ -26,8 +26,8 @@ enum class Strength {
     QUIET,
 }
 
-/** One alert per slot on the phone, with its count. [id] is the phone's number for it; [lead] is where a tap goes. */
-enum class Slot(val id: Int, val lead: Lead) {
+/** One alert per slot on the phone, with its count. [id] is the phone's number for it; [lead] is where a tap goes (null: only into the app). */
+enum class Slot(val id: Int, val lead: Lead?) {
     DECIDE(1, Lead.INBOX),
     REJECTED(2, Lead.INBOX),
     MESSAGE(3, Lead.CHAT),
@@ -36,6 +36,9 @@ enum class Slot(val id: Int, val lead: Lead) {
 
     /** Work given to the person, or overdue (the owner's `given` and `overdue`, 29 Nov): Tasks, normal sound, no ring. */
     WORK(6, Lead.TASKS),
+
+    /** P396: the person's own access changed; a tap only opens the app, which then shows what they may do. */
+    ACCESS(7, null),
 }
 
 /**
@@ -122,6 +125,13 @@ object Alerts {
 
     /** S6 (RV-S4): the number-check receiver's wake-up; this app has no receiver module, so it is dropped. */
     const val RECEIVER_WAKE = "receiver_wake"
+
+    /**
+     * P396 (the owner and the MD, 25 Dec 2026): a role, a place in a site's team or the account changed. Nothing in it but its
+     * kind; it gives nothing: the open app reads the start answer again ([AccessWatch]), a closed one at its next opening.
+     */
+    const val ACCESS_CHANGED = "access_changed"
+    const val ACCESS_WORDS = "Your access in the app has changed."
 
     private val MARK = Regex("[0-9a-f]{32}")
 
@@ -394,7 +404,7 @@ object Alerts {
      * fixed words, rings like an approval), `returned` (something came back to its sender, shown
      * as "rejected"), `given` and `overdue` (work for the person, under Tasks), `reminder`, `remove`. `message` and `mail` are for the chat and mail senders. `notice` is
      * not used: the owner said on 28 November 2026 that no notice signal comes from the server; a notice arrives
-     * as a chat alert for the Notices room.
+     * as a chat alert for the Notices room. `access_changed` (P396): the person's own access changed.
      * `test` is the phone's own. `read` (with `what`: chat, mail or notice) says that something was read elsewhere.
      * The chat server's own sender does not use these kinds; its shape is read by [chatPush].
      */
@@ -516,6 +526,8 @@ object Alerts {
                 "notice" -> return state.copy(notices = 0) to AlertAction.Remove(Slot.NOTICE)
                 else -> return state to AlertAction.Ignore
             }
+            // P396: nothing in the signal is read. Information: no sound, as a notice.
+            ACCESS_CHANGED -> return state to AlertAction.Show(Slot.ACCESS, ACCESS_WORDS, Strength.QUIET)
             "test" -> return state to AlertAction.Show(Slot.DECIDE, TEST_WORDS, Strength.RING, test = true)
             else -> return state to AlertAction.Ignore
         }

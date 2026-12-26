@@ -1109,3 +1109,230 @@ class KeptSettingsAreLogged(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+# ---------- P198: Switch off in the person's menu, on a PC with several desks (25 December 2026) ----------
+
+class SwitchOffChannel(unittest.TestCase):
+    """A desk says whether someone is signed in there and asks its host about Switch off; nothing else is taken."""
+
+    def test_the_two_new_messages_and_nothing_looser(self):
+        self.assertEqual(tchost.parse_agent_line('{"signed_in": true}', 2), ('signed_in', True))
+        self.assertEqual(tchost.parse_agent_line('{"signed_in": false}', 1), ('signed_in', False))
+        self.assertEqual(tchost.parse_agent_line('{"switch-off": "ask"}', 1), ('switch-off', 'ask'))
+        self.assertEqual(tchost.parse_agent_line('{"switch-off": "go"}', 1), ('switch-off', 'go'))
+        for bad in ('{"signed_in": 1}', '{"signed_in": "yes"}', '{"switch-off": "now"}', '{"switch-off": true}',
+                    '{"switch-off": "ask", "desk": 2}', '{"poweroff": true}'):
+            self.assertIsNone(tchost.parse_agent_line(bad, 1), bad)
+
+    def test_the_hosts_answer_for_two_desks(self):
+        run = {1: 'run', 2: 'run'}
+        self.assertEqual(tchost.switch_off_answer(1, run, {1: True, 2: False}), 'ok')
+        self.assertEqual(tchost.switch_off_answer(1, run, {1: True, 2: True}), 'other-desk-signed-in')
+        self.assertEqual(tchost.switch_off_answer(1, run, {1: True}), 'failed', 'desk 2 has not said yet')
+        self.assertEqual(tchost.switch_off_answer(1, {1: 'run', 2: 'asleep'}, {1: True, 2: True}), 'ok',
+                         'an asleep desk has nobody signed in')
+        self.assertEqual(tchost.switch_off_answer(1, {1: 'run', 2: 'paused'}, {1: True, 2: True}),
+                         'other-desk-signed-in', 'a paused desk (monitor unplugged) keeps its session')
+        self.assertEqual(tchost.switch_off_answer(1, run, {1: True, 2: False}, 'busy'), 'busy')
+        self.assertEqual(tchost.switch_off_answer(1, run, {1: True, 2: False}, 'kept-on'), 'kept-on')
+        self.assertEqual(tchost.switch_off_answer(1, run, {1: True, 2: True}, 'busy'), 'other-desk-signed-in')
+        self.assertEqual(tchost.SWITCH_OFF_ANSWERS, host_cli.tcpower.HOST_ANSWERS)
+
+
+class SwitchOffHost(unittest.TestCase):
+    def setUp(self):
+        host = object.__new__(host_cli.Host)
+        host.want, host.signed_in, host.switching_off = {1: 'run', 2: 'run'}, {}, None
+        host.told, self.runs = [], []
+        host.tell = lambda desk, kind, value: host.told.append((desk, kind, value))
+        self.host, self.busy = host, None
+        patches = [mock.patch.object(host_cli, 'run', lambda cmd, **k: self.runs.append(cmd)),
+                   mock.patch.object(host_cli, 'log', lambda text: None),
+                   mock.patch.object(host_cli.tcpower, 'busy_reason', lambda units_active: self.busy)]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+
+    def poweroffs(self):
+        return self.runs.count(['systemctl', 'poweroff'])
+
+    def test_desk_1_switches_off_and_the_pc_follows_once_desk_1_has_stopped(self):
+        h = self.host
+        h.message(1, '{"signed_in": true}')
+        h.message(2, '{"signed_in": false}')
+        h.message(1, '{"switch-off": "ask"}')
+        self.assertEqual(h.told, [(1, 'switch-off', 'ok')])
+        h.message(1, '{"switch-off": "go"}')
+        self.assertFalse(h.switch_off_round(), 'desk 1 is still running')
+        h.want[1] = 'asleep'            # it shut down by itself after "go"
+        self.assertTrue(h.switch_off_round())
+        self.assertEqual(self.poweroffs(), 1)
+
+    def test_someone_signed_in_on_desk_2_refuses(self):
+        h = self.host
+        h.message(1, '{"signed_in": true}')
+        h.message(2, '{"signed_in": true}')
+        h.message(1, '{"switch-off": "ask"}')
+        self.assertEqual(h.told, [(1, 'switch-off', 'other-desk-signed-in')])
+        self.assertIsNone(h.switching_off)
+
+    def test_signed_in_on_desk_2_meanwhile_only_desk_1_sleeps(self):
+        h = self.host
+        h.message(2, '{"signed_in": false}')
+        h.message(1, '{"switch-off": "ask"}')
+        h.message(1, '{"switch-off": "go"}')
+        h.message(2, '{"signed_in": true}')
+        h.want[1] = 'asleep'
+        self.assertFalse(h.switch_off_round())
+        self.assertEqual(self.poweroffs(), 0)
+        self.assertIsNone(h.switching_off)
+
+    def test_an_update_being_written_refuses_and_holds(self):
+        h = self.host
+        h.message(2, '{"signed_in": false}')
+        self.busy = 'busy'
+        h.message(1, '{"switch-off": "ask"}')
+        self.assertEqual(h.told, [(1, 'switch-off', 'busy')])
+        self.busy = None
+        h.message(1, '{"switch-off": "ask"}')
+        h.message(1, '{"switch-off": "go"}')
+        self.busy = 'busy'               # began between the ask and the stop
+        h.want[1] = 'asleep'
+        self.assertFalse(h.switch_off_round())
+        self.assertEqual(self.poweroffs(), 0)
+
+    def test_only_the_desk_that_asked_can_say_go(self):
+        h = self.host
+        h.message(2, '{"signed_in": false}')
+        h.message(1, '{"signed_in": false}')
+        h.message(2, '{"switch-off": "go"}')        # never asked
+        self.assertIsNone(h.switching_off)
+        h.message(1, '{"switch-off": "ask"}')
+        h.message(2, '{"switch-off": "go"}')        # desk 2 cannot finish desk 1's ask
+        self.assertFalse(h.switching_off['go'])
+        h.want[2] = 'asleep'
+        self.assertFalse(h.switch_off_round())
+        self.assertEqual(self.poweroffs(), 0)
+
+    def test_a_desk_that_has_not_said_yet_makes_it_failed(self):
+        self.host.message(1, '{"switch-off": "ask"}')
+        self.assertEqual(self.host.told, [(1, 'switch-off', 'failed')])
+
+    def test_an_ask_without_go_lapses(self):
+        h = self.host
+        h.message(2, '{"signed_in": false}')
+        h.message(1, '{"switch-off": "ask"}')
+        h.switching_off['until'] = 0
+        self.assertFalse(h.switch_off_round())
+        self.assertIsNone(h.switching_off)
+        h.want[1] = 'asleep'
+        self.assertFalse(h.switch_off_round())
+        self.assertEqual(self.poweroffs(), 0)
+
+    def test_power_round_runs_it_first_and_a_new_start_forgets_what_a_desk_said(self):
+        source = (RFS / 'usr/local/sbin/thinclient-host').read_text(encoding='utf-8')
+        self.assertIn('    def power_round(self):\n        if self.switch_off_round():\n            return', source)
+        self.assertIn("self.signed_in.pop(desk, None)      # P198", source)
+
+
+class SwitchOffDesk(unittest.TestCase):
+    """The desk's side: what it tells the host about its sign-in, and thinclient-profile-ctl's asks carried over."""
+
+    def test_signed_in_is_told_at_once_on_a_change_and_again_every_resend(self):
+        now, value = [100.0], [False]
+        p = desk_cli.Presence(look=lambda: value[0], clock=lambda: now[0])
+        msg = p.due()
+        self.assertEqual(msg, b'{"signed_in":false}\n')
+        p.was_sent(msg)
+        now[0] += desk_cli.PRESENCE_EVERY
+        self.assertIsNone(p.due(), 'unchanged: not again before RESEND')
+        value[0] = True
+        now[0] += desk_cli.PRESENCE_EVERY
+        msg = p.due()
+        self.assertEqual(msg, b'{"signed_in":true}\n')
+        p.was_sent(msg)
+        value[0] = False                 # signed out again within RESEND: still told at once
+        now[0] += desk_cli.PRESENCE_EVERY
+        self.assertEqual(p.due(), b'{"signed_in":false}\n')
+        p.was_sent(b'{"signed_in":false}\n')
+        now[0] += desk_cli.RESEND
+        self.assertEqual(p.due(), b'{"signed_in":false}\n', 'again every RESEND (the host may have restarted)')
+        value[0] = None
+        now[0] += desk_cli.RESEND
+        self.assertIsNone(p.due(), 'not known: nothing is said')
+
+    def test_signed_in_now_reads_presence(self):
+        self.assertTrue(desk_cli.signed_in_now(lambda: {'signed_in': True, 'idle_seconds': 0}))
+        self.assertIsNone(desk_cli.signed_in_now(lambda: {'available': True}))
+
+        def down():
+            raise desk_cli.tcweb.CtlError('unavailable', 'down', 503)
+        self.assertIsNone(desk_cli.signed_in_now(down))
+
+    def pair(self):
+        import socket
+        a, b = socket.socketpair()
+        self.addCleanup(a.close)
+        self.addCleanup(b.close)
+        return a, b
+
+    def answer(self, sock):
+        sock.settimeout(2)
+        return json.loads(sock.recv(256).split(b'\n', 1)[0])
+
+    def test_an_ask_waits_for_the_hosts_answer(self):
+        now = [0.0]
+        asks = desk_cli.PowerAsks(clock=lambda: now[0])
+        ctl, conn = self.pair()
+        ctl.sendall(b'{"switch-off": "ask"}\n')
+        written = []
+        asks.take(conn, lambda msg: written.append(msg) or True)
+        self.assertEqual(written, [b'{"switch-off":"ask"}\n'])
+        self.assertEqual(len(asks.waiting), 1)
+        asks.from_host(desk_cli.host_switch_off('{"switch-off": "other-desk-signed-in"}'))
+        self.assertEqual(self.answer(ctl), {'switch-off': 'other-desk-signed-in'})
+
+    def test_no_answer_in_time_or_no_channel_is_failed(self):
+        now = [0.0]
+        asks = desk_cli.PowerAsks(clock=lambda: now[0])
+        ctl, conn = self.pair()
+        ctl.sendall(b'{"switch-off": "ask"}\n')
+        asks.take(conn, lambda msg: True)
+        now[0] += desk_cli.HOST_ANSWER_SECONDS
+        asks.expire()
+        self.assertEqual(self.answer(ctl), {'switch-off': 'failed'})
+        ctl2, conn2 = self.pair()
+        ctl2.sendall(b'{"switch-off": "ask"}\n')
+        asks.take(conn2, lambda msg: False)         # the channel is not open
+        self.assertEqual(self.answer(ctl2), {'switch-off': 'failed'})
+
+    def test_a_late_answer_from_the_host_reaches_nobody(self):
+        now = [0.0]
+        asks = desk_cli.PowerAsks(clock=lambda: now[0])
+        ctl, conn = self.pair()
+        ctl.sendall(b'{"switch-off": "ask"}\n')
+        asks.take(conn, lambda msg: True)
+        now[0] += desk_cli.HOST_ANSWER_SECONDS
+        asks.expire()
+        self.assertEqual(self.answer(ctl), {'switch-off': 'failed'})
+        asks.from_host('ok')                         # the host's yes, too late: nobody waits for it
+        self.assertEqual(asks.waiting, [])
+
+    def test_go_is_written_at_once_and_anything_else_refused(self):
+        asks = desk_cli.PowerAsks()
+        ctl, conn = self.pair()
+        ctl.sendall(b'{"switch-off": "go"}\n')
+        written = []
+        asks.take(conn, lambda msg: written.append(msg) or True)
+        self.assertEqual((written, self.answer(ctl)), ([b'{"switch-off":"go"}\n'], {'switch-off': 'sent'}))
+        ctl2, conn2 = self.pair()
+        ctl2.sendall(b'{"poweroff": true}\n')
+        asks.take(conn2, lambda msg: self.fail('nothing goes to the host'))
+        self.assertEqual(self.answer(ctl2), {'switch-off': 'failed'})
+        self.assertIsNone(desk_cli.host_switch_off('{"switch-off": "maybe"}'))
+        self.assertIsNone(desk_cli.host_switch_off('{"bluetooth": "granted"}'))
+
+    def test_the_socket_is_root_only(self):
+        source = (RFS / 'usr/local/sbin/thinclient-desk').read_text(encoding='utf-8')
+        self.assertIn('    sock.bind(path)\n    os.chmod(path, 0o600)', source)

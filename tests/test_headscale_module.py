@@ -163,6 +163,15 @@ class RenderTest(unittest.TestCase):
                                ("tag:desktopclient", "tcp", "tag:desktopclient:53317"),
                                ("tag:thinclient", "tcp", "tag:desktopclient:53317")])
 
+    def test_thin_clients_reach_the_call_server_by_udp_on_its_port_only(self):
+        # P140 (owner, 25 December 2026): calls only over the private network, no internet relay. The call server's UDP
+        # port, on the ERP's node; thin clients reach nothing else of the ERP's node, and the server only answers.
+        policy = _policy((MODULE / "policy.hujson").read_text(encoding="utf-8"))
+        to_erp = [r for r in policy["acls"] if r["src"] == ["tag:thinclient"] and any(d.startswith("tag:erp") for d in r["dst"])]
+        self.assertEqual(to_erp, [{"action": "accept", "src": ["tag:thinclient"], "proto": "udp", "dst": ["tag:erp:7882"]}])
+        self.assertEqual([r for r in policy["acls"] if "tag:erp" in r["src"]], [])
+        self.assertFalse([r for r in policy["acls"] if any(":7882" in d for d in r["dst"]) and r.get("proto") != "udp"])
+
     def test_the_repository_policy_names_nobody(self):
         policy = _policy((MODULE / "policy.hujson").read_text(encoding="utf-8"))
         self.assertEqual(policy["groups"]["group:admins"], ["admin@"])

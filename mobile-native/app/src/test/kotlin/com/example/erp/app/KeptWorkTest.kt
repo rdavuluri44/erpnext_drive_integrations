@@ -171,7 +171,7 @@ class KeptWorkTest {
     }
 
     private fun hr(writer: Transport) = ServerHr(
-        writer, writer, Tracer(), box(), lateDays = { 7 }, clock = { T0 }, loadDraft = { Safe(app).get(ServerHr.DRAFT) },
+        writer, writer, Tracer(), box(), lateDays = { 7 }, clock = { T0 }, loadDraft = { Safe(app).read(ServerHr.DRAFT) },
         saveDraft = { text -> if (text == null) true.also { Safe(app).remove(ServerHr.DRAFT) } else Safe(app).put(ServerHr.DRAFT, text) },
     )
 

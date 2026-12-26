@@ -157,6 +157,7 @@ fun FaceCapture(
         NoCamera(onClose)
         return
     }
+    com.example.erp.app.CaptureOpen()
     val owner = LocalLifecycleOwner.current
     val view = LocalView.current
     // A dialog's own window carries the light and the screen-on flag; the activity's only where there is no dialog.

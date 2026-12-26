@@ -331,8 +331,19 @@ class AlertsTest {
         assertEquals(AlertAction.Show(Slot.MAIL, "New mail", Strength.QUIET), Alerts.handle(signal("mail"), AlertState()).second)
         assertEquals(AlertAction.Show(Slot.NOTICE, "Notice", Strength.QUIET), Alerts.handle(signal("notice"), AlertState()).second)
         assertEquals(AlertAction.Show(Slot.DECIDE, Alerts.TEST_WORDS, Strength.RING, test = true), Alerts.handle(signal("test"), AlertState()).second)
-        assertEquals(listOf(Lead.INBOX, Lead.INBOX, Lead.CHAT, Lead.MAIL, Lead.CHAT, Lead.TASKS), Slot.entries.map { it.lead })
+        assertEquals(listOf(Lead.INBOX, Lead.INBOX, Lead.CHAT, Lead.MAIL, Lead.CHAT, Lead.TASKS, null), Slot.entries.map { it.lead })
         assertEquals(Slot.entries.size, Slot.entries.map { it.id }.toSet().size)
+    }
+
+    /** P396: the person's own access changed: fixed words, no sound, no place; nothing in the signal is read or kept. */
+    @Test
+    fun p396_theAccessAlertSaysItsFixedWordsWhateverIsInIt() {
+        val state = AlertState(deciding = setOf(mark(1)), several = mark(2))
+        val said = AlertAction.Show(Slot.ACCESS, "Your access in the app has changed.", Strength.QUIET)
+        assertEquals(state to said, Alerts.handle(signal("access_changed"), state))
+        assertEquals(state to said, Alerts.handle(signal("access_changed", "role" to "HR Manager", "site" to "Site A", "about" to "payment", "mark" to mark(1), "count" to "9"), state))
+        assertEquals("a repeat of one alert is known", "id:access_changed:ev-1", Alerts.repeatKey(signal("access_changed", "alert_id" to "ev-1")))
+        assertEquals("a kind this app does not know shows nothing (so an older app, this one)", AlertAction.Ignore, Alerts.handle(signal("access_changed_2"), state).second)
     }
 
     /** The owner's S5 (2 Dec): a `remove` lower than the shown alert's `seq` is a late removal of an earlier alert. */

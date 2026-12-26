@@ -1,4 +1,4 @@
-// The consent prompt and the banner (P194), drawn over the page in a closed shadow root. Accept, Decline and
+// The consent prompt and the banner (P194), drawn over the page in a closed shadow root. Allow, Decline and
 // End now count only for a real click by the person (event.isTrusted); a page's own script cannot press them.
 (() => {
   const host = document.createElement('div');
@@ -25,9 +25,9 @@
     const card = document.createElement('div'); card.className = 'card';
     const h = document.createElement('h2'); h.textContent = 'Support wants to see your screen';
     const p = document.createElement('p');
-    p.textContent = `${msg.who} asks to see this screen (${msg.device}). Nothing is shown unless you accept. You can end it at any time.`;
+    p.textContent = `${msg.who} asks to see this screen (${msg.device}). Nothing is shown unless you allow it. You can end it at any time.`;
     const answer = (a) => { chrome.runtime.sendMessage({type: 'answer', id: msg.id, answer: a}); clear(); };
-    card.append(h, p, button('yes', 'Accept', () => answer('accept')), button('no', 'Decline', () => answer('decline')));
+    card.append(h, p, button('yes', 'Allow', () => answer('accept')), button('no', 'Decline', () => answer('decline')));
     box.append(card); root.append(box);
   }
   function banner(msg) {
@@ -80,7 +80,9 @@ chrome.runtime.sendMessage({type: 'web-token'}, (reply) => {
     clearTimeout(timer);
     if (reply && typeof reply.tc_desk === 'string' && typeof reply.tc_version === 'string') {
       done = true;
-      window.postMessage({type: 'thinclient-info', tc_desk: reply.tc_desk, tc_version: reply.tc_version}, location.origin);
+      const info = {type: 'thinclient-info', tc_desk: reply.tc_desk, tc_version: reply.tc_version};
+      if (Array.isArray(reply.can)) info.can = reply.can;   // P198: an older image sends none
+      window.postMessage(info, location.origin);
       return;
     }
     if (failed || (reply && reply.retry === true)) { again(); return; }
@@ -102,6 +104,24 @@ window.addEventListener('message', (e) => {
     const level = ok && Number.isInteger(reply.level) ? reply.level : 0;
     window.postMessage({type: 'thinclient-volume', id: d.id, ok, available: ok && reply.available === true, level},
                        location.origin);
+  });
+});
+
+// P198 (agreed with the Desk's team, 25 December 2026): Lock and Switch off in the person's menu. The Desk page posts
+// window.postMessage({type: 'thinclient-lock-ask' | 'thinclient-switch-off-ask', id}); the answer comes back as
+// {type: 'thinclient-lock' | 'thinclient-switch-off', id, ok, error?} (error: not-signed-in, other-desk-signed-in, busy,
+// kept-on, failed). Only messages the page posts to itself are taken; the background answers the Desk's origin only.
+window.addEventListener('message', (e) => {
+  const d = e.data;
+  if (e.source !== window || !d || typeof d.id !== 'string' || d.id.length > 64) return;
+  const kind = d.type === 'thinclient-lock-ask' ? 'lock' : d.type === 'thinclient-switch-off-ask' ? 'switch-off' : '';
+  if (!kind) return;
+  chrome.runtime.sendMessage({type: kind}, (reply) => {
+    void chrome.runtime.lastError;
+    if (!reply) return;   // not the Desk's page: no answer
+    const out = {type: 'thinclient-' + kind, id: d.id, ok: reply.ok === true};
+    if (!out.ok) out.error = typeof reply.error === 'string' ? reply.error : 'failed';
+    window.postMessage(out, location.origin);
   });
 });
 

@@ -438,8 +438,8 @@ const chrome = {
                                    postMessage: (m) => posted.push(m)}),
             onMessage: {addListener: (f) => { runtime = f; }}, getURL: (x) => x, id: 'x', lastError: undefined},
   tabs: {query: (q, cb) => cb([{id: 1}, {id: 2}]), sendMessage: (id, m) => told.push([id, m.type, m.show]), update: () => {},
-         onCreated: {addListener: () => {}}, onUpdated: {addListener: () => {}}},
-  webNavigation: {onErrorOccurred: {addListener: () => {}}}, webRequest: {onCompleted: {addListener: () => {}}},
+         onCreated: {addListener: () => {}}, onUpdated: {addListener: () => {}}, onRemoved: {addListener: () => {}}},
+  webNavigation: {onErrorOccurred: {addListener: () => {}}, onCommitted: {addListener: () => {}}}, webRequest: {onCompleted: {addListener: () => {}}},
   windows: {onCreated: {addListener: () => {}}},
 };
 let intervals = 0;

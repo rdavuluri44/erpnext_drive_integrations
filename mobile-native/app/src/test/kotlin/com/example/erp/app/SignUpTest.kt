@@ -76,6 +76,9 @@ class SignUpTest {
 
     private class Answer(val status: Int, val body: String = "{}", val headers: List<String> = emptyList())
 
+    /** P395: a request that arrived, and nothing comes back. */
+    private val NO_ANSWER = Answer(0)
+
     /** One loopback server, the ERP or the sign-in service; [route] answers each request. A failed check inside is kept in [errors]. */
     private inner class Pretend : AutoCloseable {
         private val socket = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
@@ -118,6 +121,7 @@ class SignUpTest {
                             errors += e
                             Answer(500)
                         }
+                        if (answer === NO_ANSWER) return@use // the connection ends without a word
                         val bytes = answer.body.toByteArray()
                         val head = "HTTP/1.1 ${answer.status} Answer\r\nContent-Type: application/json\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n" +
                             answer.headers.joinToString("") { h -> "$h\r\n" } + "\r\n"
@@ -146,7 +150,15 @@ class SignUpTest {
         var cancelMaking = false
         var signTrouble: String? = null
         var notNamed = false
+        var gone = false
         var asked = 0
+
+        /** P395: the ID the assertion carries instead of the key's own. */
+        var signsAs: ByteArray? = null
+
+        /** P395: the fingerprint question of a sign-in stays open; its answer, already signed, comes when the test runs this. */
+        var heldSign: (() -> Unit)? = null
+        var holdSign = false
 
         override fun confirm(what: String, done: (Boolean, String?) -> Unit) {
             asked++
@@ -171,7 +183,12 @@ class SignUpTest {
         }
 
         override fun sign(request: GetRequest, done: (KeyOutcome<Asserted>) -> Unit) {
+            if (holdSign) {
+                holdSign = false
+                return sign(request) { outcome -> heldSign = { done(outcome) } }
+            }
             asked++
+            if (gone) return done(KeyOutcome.Gone)
             signTrouble?.let { return done(KeyOutcome.Trouble(it)) }
             if (notNamed) return done(KeyOutcome.NotNamed)
             val (name, pair) = pairs.entries.single().toPair()
@@ -179,7 +196,7 @@ class SignUpTest {
             if (!request.allows(id)) return done(KeyOutcome.Gone)
             val auth = WebAuthn.assertionData(request.rpId, 1)
             val sig = Signature.getInstance("SHA256withECDSA").apply { initSign(pair.private); update(WebAuthn.signedBytes(auth, request.clientData.hash)) }.sign()
-            done(KeyOutcome.Done(Asserted(id, request.clientData.json, auth, sig, handle)))
+            done(KeyOutcome.Done(Asserted(signsAs ?: id, request.clientData.json, auth, sig, handle)))
         }
 
         override fun confirmed(credentialId: ByteArray): Boolean = pairs.containsKey(WebAuthn.b64url(credentialId)).also { if (it) confirmedIds += WebAuthn.b64url(credentialId) }
@@ -228,6 +245,7 @@ class SignUpTest {
     private var consent = false
     private var consented = false
     private var alreadyRegistered = false
+    private var registersFor = "name@example.invalid"
 
     private fun erp(request: Request): Answer = when (request.path.removePrefix("/api/method/")) {
         Signup.REQUEST -> Answer(200, message("signup_id" to signupId, "check_code" to "042517", "state" to "pending_identity", "expires_at" to "2026-12-05T10:00:00Z"))
@@ -260,7 +278,7 @@ class SignUpTest {
         mapOf(
             "component" to "ak-stage-authenticator-webauthn",
             "registration" to mapOf(
-                "rp" to mapOf("id" to rp, "name" to "Sign-in"), "user" to mapOf("id" to WebAuthn.b64url(userHandle), "name" to "name@example.invalid", "displayName" to "Name"),
+                "rp" to mapOf("id" to rp, "name" to "Sign-in"), "user" to mapOf("id" to WebAuthn.b64url(userHandle), "name" to registersFor, "displayName" to "Name"),
                 "challenge" to WebAuthn.b64url(challenge), "pubKeyCredParams" to listOf(mapOf("type" to "public-key", "alg" to -7)),
                 "excludeCredentials" to emptyList<Any>(), "authenticatorSelection" to mapOf("residentKey" to "required", "userVerification" to "required"), "attestation" to "direct",
             ),
@@ -359,8 +377,16 @@ class SignUpTest {
         app.getSharedPreferences(SignupStore.FILE, Context.MODE_PRIVATE).edit().clear().commit()
         app.getSharedPreferences(Account.FILE, Context.MODE_PRIVATE).edit().clear().commit()
         account = Account(app, config, "0.1.0", PhoneLock(app), Tracer())
-        desk = SignupDesk(app, account, HttpTransport(server.base, "0.1.0", sso.base), scope, server.base to sso.base, "erp.example.invalid", main = { it() }, worker = { it() })
+        desk = opened()
     }
+
+    /** P395: the pauses before the app read a step again by itself; no test waits for them. */
+    private val pauses = mutableListOf<Long>()
+    private var atPause: () -> Unit = {}
+
+    /** The app opened (again): only what the phone keeps in its files is there. */
+    private fun opened(invitations: Boolean = true, http: HttpTransport = HttpTransport(server.base, "0.1.0", sso.base)) =
+        SignupDesk(app, account, http, scope, server.base to sso.base, "erp.example.invalid", main = { it() }, worker = { it() }, invitations = invitations, rest = { pauses += it; atPause() })
 
     @After
     fun stop() {
@@ -873,9 +899,9 @@ class SignUpTest {
         assertTrue(account.door is Door.In)
     }
 
-    /** FL18: a new attempt (the session gone) deletes the key of the attempt that never finished. */
+    /** FL18, P395: a new attempt (the session gone) keeps the key of the unfinished one until the service asks for a new key. */
     @Test
-    fun aNewInvitationDeletesTheKeyOfTheUnfinishedAttempt() {
+    fun aNewInvitationDeletesTheOldKeyWhenTheServiceAsksForANewOne() {
         promptFails = 9
         approve()
         assertEquals(1, keys.pairs.size)
@@ -885,8 +911,486 @@ class SignUpTest {
         sentKey = null
         handLink = true
         desk.poll(keys)
-        assertEquals("the unfinished key deleted at the new start", 1, keys.discarded.size)
+        assertEquals("the unfinished key deleted: the service asked for a new one", 1, keys.discarded.size)
         assertTrue(desk.hasKey)
+        assertEquals("one key at a time", 1, keys.pairs.size)
+    }
+
+    // ---- P395: the sign-up survives a second start and a lost answer ----
+
+    private val flowPath = "/api/v3/flows/executor/${Signup.FLOW}/"
+    private fun flowSent(method: String) = sso.requests.filter { it.path == flowPath && it.method == method }
+    private fun components() = flowSent("POST").map { it.json.getString("component") }
+
+    /** The service took the key and finished, and nothing of that ever came back. Answers the key's ID. */
+    private fun takenWithoutAnswer(start: () -> Unit): String {
+        sso.route = { if (it.path == flowPath && sentKey != null) NO_ANSWER else signInService(it) }
+        start()
+        assertEquals(KeyFlow.KEY_SENT_LOST, desk.trouble)
+        val id = WebAuthn.b64url(SignupStore(app).keyId!!)
+        assertEquals("the service holds this key", id, sentKey!!.getString("id"))
+        return id
+    }
+
+    private fun flowRefuses(words: String) {
+        sso.route = { if (it.path == flowPath) Answer(200, JSONObject(mapOf("component" to "ak-stage-access-denied", "error_message" to words)).toString()) else signInService(it) }
+    }
+
+    private val invite get() = Signup.invitation(inviteLink, "erp.example.invalid")!!
+
+    /** The same link opened again after the app was closed: the service says it was used already. */
+    private fun linkOpenedAgain(): String {
+        val key = takenWithoutAnswer { desk.testInvitation(invite, keys) }
+        desk = opened()
+        flowRefuses("Invalid invite/invite not found")
+        assertTrue(desk.link(inviteLink, keys))
+        desk.testInvitation(desk.offered!!, keys)
+        return key
+    }
+
+    /** Point 1: whatever a second start is answered but "make a new key", the key the service may hold stays. */
+    @Test
+    fun p395_aSecondStartKeepsTheKeyTheServiceMayHold() {
+        val key = takenWithoutAnswer { desk.testInvitation(invite, keys) }
+        for (answer in listOf("APP_KEY_INVITATION_REFUSED: expired", "Invalid invite/invite not found", "something else")) {
+            desk = opened()
+            flowRefuses(answer)
+            desk.testInvitation(invite, keys)
+            assertFalse(answer, desk.enrolling)
+            assertEquals(answer, emptyList<String>(), keys.discarded + keys.givenUp)
+            assertEquals(answer, key, SignupStore(app).keyId?.let { WebAuthn.b64url(it) })
+        }
+        assertNull("and it signs no document", SignupStore.enrolledKey(app))
+        assertFalse(desk.hasKey)
+    }
+
+    /** Point 1, an own request: approved once more, no signal at the new start: the server's "enrolled" finds the key. */
+    @Test
+    fun p395_aNewApprovalWithoutSignalKeepsTheKeyAndEnrolledFindsIt() {
+        val key = takenWithoutAnswer { approve() }
+        desk = opened()
+        handLink = true
+        sso.route = { NO_ANSWER }
+        desk.poll(keys)
+        assertEquals(setOf(key), keys.pairs.keys)
+        desk = opened()
+        statusState = "enrolled"
+        desk.poll(keys)
+        assertTrue(desk.hasKey)
+        assertEquals(listOf(key), keys.confirmedIds)
+    }
+
+    /** Point 1: the service names the account's keys and this one is not among them: it goes, and the person is told. */
+    @Test
+    fun p395_aKeyTheServiceDoesNotHoldIsDeleted() {
+        val key = linkOpenedAgain()
+        keys.notNamed = true
+        // It could not be removed this time: never said to be deleted, its name stays, and the next tap tries again.
+        keys.giveUpFails = true
+        desk.signIn(keys)
+        assertEquals(SignupDesk.NOT_GIVEN_UP, desk.trouble)
+        assertEquals(key, SignupStore(app).keyId?.let { WebAuthn.b64url(it) })
+        assertTrue(desk.tryKey)
+        keys.giveUpFails = false
+        desk.signIn(keys)
+        assertEquals(listOf(key), keys.givenUp)
+        assertNull(SignupStore(app).keyId)
+        assertEquals(SignupDesk.NOT_HELD, desk.trouble)
+        assertFalse(desk.tryKey)
+        assertFalse("no new-key question: the account never had this key", desk.newKey)
+        assertTrue(account.door is Door.Out)
+    }
+
+    /** Point 1: a refusal of this very key gives it up; the service's generic "no key" only ends the offer. */
+    @Test
+    fun p395_aRefusedOfferedKeyGoesAndAGenericRefusalOnlyEndsTheOffer() {
+        val key = linkOpenedAgain()
+        signInRefusal = "No (allowed) MFA authenticator configured."
+        desk.signIn(keys)
+        assertEquals(com.example.erp.core.FlowRefusal.NO_KEY.sentence, desk.trouble)
+        assertFalse(desk.tryKey)
+        assertEquals("kept", setOf(key), keys.pairs.keys)
+        signInRefusal = "APP_KEY_SIGNIN_REFUSED: not an enrolled key"
+        desk.signIn(keys)
+        assertEquals(listOf(key), keys.givenUp)
+        assertNull(SignupStore(app).keyId)
+        assertFalse(desk.tryKey)
+    }
+
+    /** Point 2: "Invalid invite" after a link opened again: the account is named, nothing runs, and one tap signs in with that key. */
+    @Test
+    fun p395_afterInvalidInviteTheSignInWithTheKeyIsOfferedAndNeverSilent() {
+        val key = linkOpenedAgain()
+        val before = keys.asked
+        assertTrue("offered", desk.tryKey)
+        assertEquals("the account is named", "name@example.invalid", desk.name)
+        assertNull("no word that the approval ran out", desk.words)
+        assertTrue("nothing went to the sign-in", sso.requests.all { it.path == flowPath } && sent(SignIn.TOKEN).isEmpty())
+        assertFalse("not the person's confirmed key yet", desk.hasKey)
+        desk.signIn(keys)
+        assertEquals("one fingerprint", before + 1, keys.asked)
+        assertTrue(account.door is Door.In)
+        assertTrue(desk.hasKey)
+        assertFalse(desk.tryKey)
+        assertEquals("the same key, confirmed now", listOf(key), keys.confirmedIds)
+        assertArrayEquals(Base64.getUrlDecoder().decode(key), SignupStore.enrolledKey(app))
+        assertTrue(keys.discarded.isEmpty() && keys.givenUp.isEmpty())
+    }
+
+    /** Point 2, an own request: `status` is asked and the sign-in offered beside it; a cancelled fingerprint or no signal keeps the offer. */
+    @Test
+    fun p395_anOwnRequestIsAskedAndTheOfferStaysUntilItIsUsed() {
+        val key = takenWithoutAnswer { approve() }
+        flowRefuses("Invalid invite/invite not found")
+        val asked = sent(Signup.STATUS).size
+        desk.makeAgain(keys)
+        assertEquals(asked + 1, sent(Signup.STATUS).size)
+        assertEquals("still approved", SignupState.APPROVED, desk.record?.state)
+        assertTrue(desk.tryKey)
+        val route = sso.route
+        sso.route = { NO_ANSWER }
+        desk.signIn(keys)
+        assertEquals(com.example.erp.core.SignInFailure.NO_CONNECTION.sentence, desk.trouble)
+        assertTrue("no signal: still offered", desk.tryKey)
+        sso.route = route
+        desk.signIn(keys)
+        assertTrue(account.door is Door.In)
+        assertEquals(listOf(key), keys.confirmedIds)
+        assertNull("the request is done", desk.record)
+    }
+
+    /** A refused or expired request still drops its key: no offer from then on, and "Ask again" gives the key up. */
+    @Test
+    fun p395_aRefusedOrExpiredRequestStillDropsItsKey() {
+        for (end in listOf("refused", "expired")) {
+            sentKey = null
+            keys.givenUp.clear()
+            val key = takenWithoutAnswer { approve() }
+            flowRefuses("Invalid invite/invite not found")
+            statusState = end
+            desk.makeAgain(keys)
+            assertFalse(end, desk.tryKey)
+            assertFalse(end, desk.hasKey)
+            desk.startOver(keys)
+            assertEquals(end, listOf(key), keys.givenUp)
+            assertNull(end, SignupStore(app).keyId)
+            assertTrue(end, desk.form)
+        }
+    }
+
+    /** A wipe wins: after it nothing is offered and nothing signs, also while it cannot finish. */
+    @Test
+    fun p395_aWipeTakesTheOfferAndTheKeyWithIt() {
+        linkOpenedAgain()
+        assertTrue(desk.tryKey)
+        wipeCannotFinish()
+        account.signOut()
+        assertFalse(desk.tryKey)
+        val asked = keys.asked
+        val requests = sso.requests.size
+        desk.signIn(keys)
+        assertEquals("no fingerprint", asked, keys.asked)
+        assertEquals("nothing sent", requests, sso.requests.size)
+        Account.wipeStepFault = {}
+        assertFalse("finished now", account.wipeHolds())
+        assertNull(SignupStore(app).name)
+        assertFalse(desk.tryKey)
+        desk = opened()
+        assertFalse(desk.tryKey)
+    }
+
+    /** A key of another person: never offered over someone else's data, and gone once the service asks for the new person's key. */
+    @Test
+    fun p395_aKeyOfAnotherPersonIsNeverReused() {
+        val key = takenWithoutAnswer { desk.testInvitation(invite, keys) }
+        app.getSharedPreferences(Account.FILE, Context.MODE_PRIVATE).edit().putString("user", "other@example.invalid").commit()
+        desk = opened()
+        flowRefuses("Invalid invite/invite not found")
+        desk.testInvitation(invite, keys)
+        assertFalse("not over the other person's data", desk.tryKey)
+        assertEquals(com.example.erp.core.FlowRefusal.INVITE_UNKNOWN.sentence, desk.words)
+        // The next link is the other person's: the first person's key goes before theirs is made, and never signs.
+        sentKey = null
+        sso.route = ::signInService
+        registersFor = "other@example.invalid"
+        keys.cancelMaking = true
+        val asked = keys.asked
+        desk.testInvitation(invite, keys)
+        assertEquals(listOf("name@example.invalid", "other@example.invalid"), keys.names)
+        assertEquals(listOf(key), keys.discarded)
+        assertNull(SignupStore(app).keyId)
+        assertEquals("only the question for the new key", asked + 1, keys.asked)
+        assertFalse(desk.tryKey)
+    }
+
+    /** A fingerprint answer that comes after a new invitation started goes nowhere, also while that new session lives. */
+    @Test
+    fun p395_aSignatureNeverGoesIntoAnotherSession() {
+        takenWithoutAnswer { approve() }
+        flowRefuses("Invalid invite/invite not found")
+        desk.makeAgain(keys)
+        keys.holdSign = true
+        desk.signIn(keys)
+        // Approved once more: the next status starts a new session while the question is open, and it stays at the key's step.
+        sentKey = null
+        sso.route = ::signInService
+        keys.cancelMaking = true
+        handLink = true
+        desk.poll(keys)
+        assertTrue("the new session lives", desk.enrolling)
+        assertEquals(SignupDesk.NOT_MADE, desk.trouble)
+        val posts = flowSent("POST").size
+        keys.heldSign!!()
+        assertEquals("the late signature is not sent to the enrolment", posts, flowSent("POST").size)
+        assertTrue("and the new session is as it was", desk.enrolling)
+        assertFalse(account.door is Door.In)
+    }
+
+    /** Only the key that signed is confirmed: a sign-in made with another key says nothing about this one. */
+    @Test
+    fun p395_aSignInWithAnotherKeyConfirmsNothing() {
+        val key = linkOpenedAgain()
+        keys.signsAs = ByteArray(32) { 9 }
+        desk.signIn(keys)
+        assertTrue(account.door is Door.In)
+        assertTrue("nothing confirmed", keys.confirmedIds.isEmpty())
+        assertFalse(desk.hasKey)
+        assertNull(SignupStore.enrolledKey(app))
+        assertEquals("the key stays unconfirmed", key, SignupStore(app).keyId?.let { WebAuthn.b64url(it) })
+    }
+
+    /** The service's word on an earlier key says nothing about the next one; without an offer the refusal's own sentence is said. */
+    @Test
+    fun p395_aNewKeyIsOfferedAgainAfterAnEarlierOneWasNot() {
+        linkOpenedAgain()
+        signInRefusal = "No (allowed) MFA authenticator configured."
+        desk.signIn(keys)
+        assertTrue(desk.newKey)
+        desk.testInvitation(invite, keys)
+        assertFalse(desk.tryKey)
+        assertEquals("never silent", com.example.erp.core.FlowRefusal.INVITE_UNKNOWN.sentence, desk.words)
+        sentKey = null
+        takenWithoutAnswer { desk.testInvitation(invite, keys) }
+        flowRefuses("Invalid invite/invite not found")
+        desk.makeAgain(keys)
+        assertTrue(desk.tryKey)
+    }
+
+    /** The phone no longer has the unconfirmed key: said without naming the new-phone check, which is for a key that was in use. */
+    @Test
+    fun p395_anOfferedKeyThatIsGoneSaysWhoHelps() {
+        linkOpenedAgain()
+        keys.gone = true
+        desk.signIn(keys)
+        assertEquals("The key on this phone is gone. Ask your admin to approve your request again.", desk.trouble)
+        assertNull(SignupStore(app).keyId)
+        assertFalse(desk.tryKey)
+    }
+
+    /** The company system no longer knows the request: its key is not offered any more. */
+    @Test
+    fun p395_aForgottenRequestEndsTheOffer() {
+        takenWithoutAnswer { approve() }
+        flowRefuses("Invalid invite/invite not found")
+        desk.makeAgain(keys)
+        assertTrue(desk.tryKey)
+        server.route = { if (it.path == "/api/method/${Signup.STATUS}") Answer(404, """{"exc_type": "DoesNotExistError", "code": "not_found"}""") else erp(it) }
+        desk.poll(keys)
+        assertNull(desk.record)
+        assertFalse(desk.tryKey)
+    }
+
+    /** The service took the key's sign-in and only the start answer was lost: the phone knows it holds the key. */
+    @Test
+    fun p395_theOfferedKeyIsConfirmedAlsoWhenTheStartAnswerIsLost() {
+        val key = linkOpenedAgain()
+        server.route = { if (it.path == "/api/method/${SignIn.BOOTSTRAP}") Answer(502, "<html>") else erp(it) }
+        desk.signIn(keys)
+        assertTrue(account.door is Door.Stuck)
+        assertTrue(desk.hasKey)
+        assertEquals(listOf(key), keys.confirmedIds)
+    }
+
+    /** Point 3: the last answer lost after the service finished: read again by itself, never sent again, and signed in. */
+    @Test
+    fun p395_aLostLastAnswerIsReadAgainByItself() {
+        var lose = 2
+        sso.route = { request ->
+            when {
+                request.path != flowPath || sentKey == null -> signInService(request)
+                request.method == "POST" -> NO_ANSWER.also { finishedAnyway = true } // taken, and the answer lost
+                lose-- > 0 -> Answer(502, "<html>Bad gateway</html>") // a gateway's page is no answer either
+                else -> signInService(request)
+            }
+        }
+        approve()
+        assertEquals("the pauses grow", KeyFlow.READ_PAUSES_MS, pauses)
+        assertEquals("each sent once", listOf("ak-stage-authenticator-webauthn", "ak-stage-prompt"), components())
+        assertTrue("no tap was needed", desk.hasKey)
+        assertEquals(1, keys.names.size)
+        assertTrue(account.door is Door.In)
+    }
+
+    /** Point 3: the second line comes after the first minute of the wait, not before, and goes with the wait. */
+    @Test
+    fun p395_afterTheFirstMinuteTheWaitSaysThatTheAppKeepsTrying() {
+        val long = "Talking to the login service…\nNo answer yet. The app keeps trying for a few minutes. Please keep it open."
+        val seen = mutableListOf<String?>()
+        atPause = { // each pause here: half a minute of waiting
+            later(29)
+            seen += desk.busyWords
+            later(1)
+            seen += desk.busyWords
+        }
+        promptFails = 1
+        approve()
+        assertEquals("29, 30, 59, 60, 89, 90 seconds", listOf(SignupDesk.WORKING, SignupDesk.WORKING, SignupDesk.WORKING, long, long, long), seen)
+        assertNull("gone with the wait", desk.busyWords)
+        assertEquals(KeyFlow.KEY_SENT_LOST, desk.trouble)
+        // The next wait starts its own minute: its answer is there at once.
+        seen.clear()
+        desk.makeAgain(keys)
+        assertTrue(desk.hasKey)
+        later(120)
+        assertNull(desk.busyWords)
+    }
+
+    /** However a long wait ended, the next wait of another kind is said by its own words only. */
+    @Test
+    fun p395_theSecondLineNeverStandsUnderTheNextWait() {
+        for (end in listOf("refused", "the key lost")) {
+            var hold = false
+            desk = SignupDesk(app, account, HttpTransport(server.base, "0.1.0", sso.base), scope, server.base to sso.base, "erp.example.invalid",
+                main = { it() }, worker = { if (hold) jobs += it else it() }, rest = { atPause() })
+            sentKey = null
+            var long: String? = null
+            atPause = {
+                later(61)
+                long = desk.busyWords
+                if (end == "the key lost") desk.keyLost()
+            }
+            enrolRefusal = "APP_KEY_REFUSED"
+            var lose = true
+            sso.route = { request -> signInService(request).let { if (request.path == flowPath && request.method == "POST" && lose) NO_ANSWER.also { lose = false } else it } }
+            approve()
+            assertEquals(end, SignupDesk.WORKING + "\n" + SignupDesk.STILL_TRYING, long)
+            assertFalse(end, desk.enrolling)
+            assertNull(end, desk.busyWords)
+            hold = true
+            desk.send(form, keys, size = 640 to 480)
+            assertEquals(end, SignupDesk.SENDING, desk.busyWords)
+            later(61)
+            assertEquals(end, SignupDesk.SENDING, desk.busyWords)
+            jobs.clear()
+        }
+    }
+
+    /** The line speaks of a key on its way: a long wait of the sign-in, or before a key was made, does not say it. */
+    @Test
+    fun p395_aLongWaitWithoutAKeyOnItsWayHasNoSecondLine() {
+        enrolledThenRefused("APP_KEY_SESSION_REFUSED: ended")
+        val slow = deferredDesk()
+        slow.signIn(keys)
+        later(61)
+        assertEquals(SignupDesk.WORKING, slow.busyWords)
+        jobs.clear()
+        SignupStore.forget(app)
+        val fresh = deferredDesk()
+        fresh.testInvitation(invite, keys)
+        later(61)
+        assertEquals(SignupDesk.WORKING, fresh.busyWords)
+        jobs.clear()
+    }
+
+    /** Point 3: the key's own answer lost, but it arrived: the reading finds the next step, which was not sent yet. */
+    @Test
+    fun p395_aLostKeyAnswerGoesOnWithTheNextStep() {
+        sso.route = { request -> signInService(request).let { if (request.method == "POST" && request.path == flowPath && components().size == 1) NO_ANSWER else it } }
+        approve()
+        assertEquals(1, pauses.size)
+        assertEquals(listOf("ak-stage-authenticator-webauthn", "ak-stage-prompt"), components())
+        assertTrue(desk.hasKey)
+    }
+
+    /** Point 3: a few times only, then the person is told; the service still waiting for a step gets nothing by itself. */
+    @Test
+    fun p395_theReadingEndsAndSendsNothingTwice() {
+        promptFails = 1
+        approve()
+        assertEquals(KeyFlow.READ_PAUSES_MS, pauses)
+        assertEquals(listOf("ak-stage-authenticator-webauthn", "ak-stage-prompt"), components())
+        assertEquals(1 + pauses.size, flowSent("GET").size)
+        assertEquals(KeyFlow.KEY_SENT_LOST, desk.trouble)
+        // The key's step: no second key and no second fingerprint question by itself.
+        desk = opened()
+        pauses.clear()
+        sentKey = null
+        promptFails = 0
+        keyFails = 1
+        handLink = true
+        val made = keys.names.size
+        desk.poll(keys)
+        assertEquals(KeyFlow.READ_PAUSES_MS, pauses)
+        assertEquals("one key for this start", made + 1, keys.names.size)
+        assertNotNull("kept until the person taps", SignupStore(app).keyId)
+        assertTrue(desk.enrolling)
+    }
+
+    /** Point 3: a lost key or a wipe that begins ends the reading. */
+    @Test
+    fun p395_theReadingEndsWithTheSessionOrAWipe() {
+        promptFails = 1
+        atPause = { desk.keyLost() }
+        approve()
+        assertEquals("nothing read after the key was lost", 1, flowSent("GET").size)
+        assertFalse(desk.enrolling)
+        desk = opened()
+        sentKey = null
+        promptFails = 1
+        atPause = { app.getSharedPreferences(Account.WIPING, Context.MODE_PRIVATE).edit().putBoolean(Account.WIPE_STARTED, true).commit() }
+        handLink = true
+        desk.poll(keys)
+        assertEquals("nor once a wipe is due", 2, flowSent("GET").size)
+    }
+
+    /** Point 3: the key lost, or a wipe begun, while a read is on its way: its answer sends no next step. */
+    @Test
+    fun p395_nothingIsSentAfterAKeyLostOrAWipeInsideARead() {
+        val wipe = { app.getSharedPreferences(Account.WIPING, Context.MODE_PRIVATE).edit().putBoolean(Account.WIPE_STARTED, true).commit() }
+        for ((what, inside) in listOf<Pair<String, () -> Unit>>("lost" to { desk.keyLost() }, "wipe" to { wipe() })) {
+            desk = opened()
+            sentKey = null
+            val before = components().size
+            sso.route = { request ->
+                when {
+                    request.path != flowPath || sentKey == null -> signInService(request).let { if (sentKey != null && request.method == "POST") NO_ANSWER else it }
+                    else -> signInService(request).also { if (request.method == "GET") inside() } // the read says: the next step
+                }
+            }
+            approve()
+            assertEquals(what, listOf("ak-stage-authenticator-webauthn"), components().drop(before))
+        }
+    }
+
+    /** Point 4: why no answer came is one line with the error's class name, never its words. */
+    @Test
+    fun p395_theKindOfConnectionErrorIsInTheAppsLog() {
+        fun lines() = ShadowLog.getLogsForTag("KeyFlow").map { it.msg }.filter { it.startsWith("no answer") }
+        val http = HttpTransport(server.base, "0.1.0", sso.base, limit = { _, _ -> 400L })
+        ShadowLog.clear()
+        sso.route = { NO_ANSWER }
+        assertNull(http.hop(CookieManager(), sso.base + flowPath))
+        assertEquals("one line", 1, lines().size)
+        assertTrue(lines().single(), Regex("no answer: [A-Za-z]*Exception").matches(lines().single()))
+        ShadowLog.clear()
+        sso.route = { Thread.sleep(1_500); NO_ANSWER }
+        assertNull(http.hop(CookieManager(), sso.base + flowPath))
+        assertEquals(listOf("no answer: TimeoutException"), lines())
+        ShadowLog.clear()
+        sso.close()
+        assertNull(http.hop(CookieManager(), sso.base + flowPath + "?query=itoken%3D$token"))
+        assertEquals(listOf("no answer: ConnectException"), lines())
+        assertTrue(ShadowLog.getLogs().none { token in it.msg.orEmpty() })
     }
 
     /** FL17, the owner b1b67a5: a consent flow at the own sign-in is run through the executor, never asked for. */

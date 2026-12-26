@@ -64,8 +64,11 @@ internal fun InvitedKeyScreen(here: InviteHere?) {
             }
             if (wrong) Notice(StatusKind.WARN, NOT_AN_INVITATION)
             desk.erases?.let { Notice(StatusKind.WARN, "This phone holds the work of $it. The new key is for ${desk.enrolName ?: "another account"}. Making this key erases everything of $it on this phone, also anything not sent yet, and signs $it out. Go on only if that is right.") }
-            desk.busy?.let { Notice(StatusKind.WAIT, it) }
+            if (desk.tryKey) Notice(StatusKind.INFO, tryKeyWords(desk.name.orEmpty()))
+            desk.busyWords?.let { Notice(StatusKind.WAIT, it) }
             (desk.trouble ?: desk.words.takeIf { !desk.enrolling })?.let { Notice(StatusKind.WARN, it) }
+            // P395: the key of an earlier link whose answer was lost, tried on the person's tap.
+            if (desk.tryKey) MainButton("Sign in with fingerprint", { desk.signIn(here.keys) }, forward = true, enabled = desk.busy == null)
             if (!holds) MainButton("Make my key", {
                 if (desk.enrolling) {
                     desk.makeAgain(here.keys)

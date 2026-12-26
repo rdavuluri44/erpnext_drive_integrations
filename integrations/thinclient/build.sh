@@ -93,6 +93,11 @@ if [ -z "$use_base" ]; then
   [ -f "$base/base.json" ] && [ ! -e "$base/BAD" ] && previous=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["manifest_sha256"])' "$base/base.json")
   rm -rf "$base.tmp"; mkdir -p "$base.tmp"; chmod 700 "$base.tmp"
   base_started=$(date +%s)
+  # Our own Debian packages (thinclient.py OWN_DEBS) go to stage 1 through basework; it checks each SHA-256.
+  mkdir -p "$work/basework/debs"
+  while read -r _ path; do
+    [ -z "$path" ] || cp "$here/$path" "$work/basework/debs/"
+  done <<< "$TC_OWN_DEBS"
   # Stage 1 sees only base.env: its environment holds nothing else, and our files (render/) are hidden behind an
   # empty folder in a private mount namespace while it runs.
   env -i PATH="$PATH" HOME=/root LANG=C.UTF-8 SOURCE_DATE_EPOCH="$base_epoch" TMPDIR="${TMPDIR:-/var/tmp}" \

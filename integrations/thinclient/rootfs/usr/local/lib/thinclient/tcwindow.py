@@ -76,8 +76,9 @@ REPLACE_SECONDS = 0.5     # how long after a refused full screen the Web window 
 STRIP_APP = 'lhoaaknafkhmaobgejemdbnnmagkahfd'      # tcsettings.WEB_EXTENSION_ID
 # P276: a fifth word, "SEQ:PATH" (PATH in base64url), asks for an address of the Desk that a Web page tried to open: it
 # opens in the Desk (thinclient-web-ctl), never in the Web browser. "-" or no fifth word: nothing asked.
-# 20 December 2026: a sixth word, "SEQ", counts Ctrl+Tab presses in the Web windows that ask for the Desk: a new number
-# hides the Web window (thinclient-web-ctl), so the Desk page's own Ctrl+Tab switcher takes over. "-": none yet.
+# 20 December 2026: a sixth word, "SEQ", counts the presses in the Web windows that ask for the Desk (Ctrl+` since
+# 25 December 2026; Ctrl+Tab, Alt+Tab before): a new number hides the Web window (thinclient-web-ctl), so the Desk
+# page's own switching between apps takes over. "-": none yet.
 STRIP_TITLE = re.compile(r'^tcweb-tabs (-|[a-z][a-z0-9-]{0,31}) ([0-9]{1,4}) (-|([a-z][a-z0-9-]{0,31}):([0-9]{1,9}))'
                          r'(?: (-|([0-9]{1,9}):([A-Za-z0-9_-]{1,2800})))?(?: (-|[0-9]{1,9}))?$')
 DESK_PATH_MAX = 2000      # the longest Desk address (path, query and fragment) handed over from the Web browser
@@ -142,7 +143,7 @@ class Compositor:
     # P257: the Web app's tabs (sway only; elsewhere a site has no window of its own to bring to the front)
     on_open = None
     on_desk = None      # P276: an address of the Desk a Web page asked for (thinclient-web-ctl opens it in the Desk)
-    on_switch = None    # 20 December 2026: Ctrl+Tab in a Web window (thinclient-web-ctl hides the Web window)
+    on_switch = None    # 20 December 2026: Ctrl+` in a Web window (thinclient-web-ctl hides the Web window)
 
     def activate(self, site):
         return False
@@ -308,7 +309,7 @@ class Sway(Compositor):
         self.desk_seq = None
         self.desk_link = None
         self.on_desk = None
-        # 20 December 2026: Ctrl+Tab in a Web window asked for the Desk (the strip's title), handed on once
+        # 20 December 2026: Ctrl+` in a Web window asked for the Desk (the strip's title), handed on once
         self.switch_seq = None
         self.switch_wanted = False
         self.on_switch = None
@@ -484,7 +485,7 @@ class Sway(Compositor):
             self.groups[cid] = self.active or None
 
     def take_switch(self):
-        """20 December 2026: True once after Ctrl+Tab in a Web window asked for the Desk."""
+        """20 December 2026: True once after Ctrl+` in a Web window asked for the Desk."""
         with self.lock:
             wanted, self.switch_wanted = self.switch_wanted, False
             return wanted
@@ -510,7 +511,7 @@ class Sway(Compositor):
         self.active = '' if m.group(1) == '-' else m.group(1)
         self.strip_px = int(m.group(2))
         if m.group(9) and m.group(9) != '-' and m.group(9) != self.switch_seq:
-            self.switch_seq = m.group(9)         # Ctrl+Tab in a Web window: to the Desk (once per press)
+            self.switch_seq = m.group(9)         # Ctrl+` in a Web window: to the Desk (once per press)
             self.switch_wanted = True
         if m.group(7) and m.group(7) != self.desk_seq:
             # P276: a Web page tried to open an address of the Desk: it goes to the Desk (once per request)
@@ -922,9 +923,9 @@ class Sway(Compositor):
                                     self.pending.pop(site, None)
                         if change == 'title' and self.take_switch() and self.on_switch:
                             try:
-                                self.on_switch()        # Ctrl+Tab: thinclient-web-ctl hides the Web window
+                                self.on_switch()        # Ctrl+`: thinclient-web-ctl hides the Web window
                             except Exception:           # noqa: BLE001 - the watch must go on
-                                self.log('switch: the Web window could not be hidden for Ctrl+Tab')
+                                self.log('switch: the Web window could not be hidden for Ctrl+`')
                         link = self.take_desk_link() if change == 'title' else None
                         if link and self.on_desk:
                             try:

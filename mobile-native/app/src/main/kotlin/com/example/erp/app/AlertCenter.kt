@@ -194,6 +194,7 @@ object AlertCenter {
         Slot.MAIL -> AlertKind.MAIL
         Slot.NOTICE -> AlertKind.NOTICES
         Slot.WORK -> AlertKind.WORK
+        Slot.ACCESS -> AlertKind.NOTICES
     }
 
     /** The phone's number for the ringing entry of a slot; the quiet entry uses the slot's own number. */
@@ -235,7 +236,7 @@ object AlertCenter {
     /** Opens the app itself at a place; the fingerprint is asked there before anything is shown. */
     fun openApp(context: Context, slot: Slot, item: String? = null, start: InboxJump.Start = InboxJump.Start.ITEM, about: About? = null): Intent = Intent(context, MainActivity::class.java)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        .putExtra(OPEN_PLACE, slot.lead.name)
+        .putExtra(OPEN_PLACE, slot.lead?.name) // P396: none: the app opens where it opens by itself
         // The place counts only with this app's own word (second review of b87ff11), like a shortcut.
         .putExtra(OPEN_TOKEN, token(context))
         // A shortcut names one thing, its sort and, at most, the screen to start on. It decides nothing by itself.
@@ -326,6 +327,8 @@ object AlertCenter {
         val manager = NotificationManagerCompat.from(context)
         val inside = inApp?.takeIf { Session.isOpen }
         if (inside != null) {
+            // P396: the open app follows the change at once and says so itself ([Account.accessAlert]).
+            if (alert.slot == Slot.ACCESS) return
             if (allowed(context)) manager.notify(entryId(alert), entry(context, alert).setSilent(true).build())
             // Something that waits for the person themselves gets a line in the app and one short sound; a chat or a
             // mail only changes its number.
@@ -632,6 +635,9 @@ object AlertCenter {
      */
     fun standInShortcuts(): Boolean =
         BuildConfig.DEBUG && !com.example.erp.core.SignInConfig(BuildConfig.SERVER, BuildConfig.CLIENT_ID, BuildConfig.APP_LINK_HOST, BuildConfig.APP_LINK_PATH).ready
+
+    /** P396: the app shows what the person may do now: the alert that it changed has done its work. */
+    fun accessShown(context: Context) = NotificationManagerCompat.from(context).cancel(Slot.ACCESS.id)
 
     /** A choice was made, or the full page closed: the ringing stops. The quiet entry stays in the list. */
     fun stopRing(context: Context, slot: Slot) = NotificationManagerCompat.from(context).cancel(ringId(slot))
@@ -942,6 +948,8 @@ class AlertService : FirebaseMessagingService() {
         // Contract round 6: `bootstrap` `granted` is read again on a decision's or work's alert (only while the app is
         // open; Account), off this thread; never for chat, mail, `read` or `remove`.
         if (message.data["kind"] in AlertCenter.REGRANT_KINDS) Account.of(this).regrantSoon()
+        // P396: only a hint: the start answer is read again (the open app at once, else at its next opening) and decides.
+        if (message.data["kind"] == Alerts.ACCESS_CHANGED) Account.of(this).accessAlert()
     }
 
     /**

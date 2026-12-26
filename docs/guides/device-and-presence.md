@@ -231,7 +231,14 @@ those of every approval (`no_check_in`, `away_today`, `key_suspended`); for the 
 person, see their roles, give or take one role, switch an account off or on), **Settings** (each setting with its
 value, default and range; change one) and **Sites** (make or change a site, the standard shifts). Each change needs
 the day's check-in, the fingerprint (the phone key signs the request), a reason and is written in the Activity Log
-(subject `admin-phone: ...`). The computer's Desk pages stay as they are.
+(subject `admin-phone: ...`). The computer's Desk pages stay as they are. The person whose role, account or place in a site's
+team changed is told on their phone, and their open app follows at once (P396); nobody has to close and open the app.
+**Switching an account off, or taking a person's last place and role, erases the unsent work on their phone within seconds when
+the app is open** (before, at the app's next call). To move someone, give the new place or role first, then take the old one.
+**Switching a site off does the same to everybody at once** whose only tie to the app is that site (no active Employee record, no
+HR or admin role). First let the team send, until no phone says "Saved on this phone, ... waiting to send." any more. Then switch the site off.
+What goes (P370): the saved work that line counts, and also a kept site walk, a fence drawn on the map ("A fence is waiting to be sent."), a
+leave request kept as a draft, site entry and exit times and unsent chat messages, which that line does not count.
 
 **Logic.** Only roles on the owner's list `phone_admin_roles` (Phone App Settings, owner only; System Manager only if
 the owner adds it; Frappe's own roles never) are given or taken. Nobody changes their own account; Administrator and

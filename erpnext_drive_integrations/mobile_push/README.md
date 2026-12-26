@@ -18,6 +18,9 @@ hours). Never a document type, a document ID, a site or its name, a person's nam
 an amount or other business data: `rules.message` drops those fields whoever passes them. The phone opens the
 details only after the app lock, from ERPNext, as the signed-in person.
 
+**The one alert of this module's own (P396; owner and MD, 25 December 2026):** `access_changed`, "Your access in the app has
+changed.", to the person whose role, place in a site's team or account changed. Nothing but its kind.
+
 ## Contents
 
 - `Native Sign-in Settings` (single DocType, System Manager only; P134): the maximum age of a phone app sign-in,
@@ -34,7 +37,12 @@ details only after the app lock, from ERPNext, as the signed-in person.
 - `api.register_device(token, platform)`, `api.unregister_device(token)`: POST only, for the signed-in person only.
   `register_device` answers `{ok, waiting}`: `waiting` counts the person's alerts waiting for a retry; those last tried
   on another address (a new phone) are made due at once (P353); a count only.
-- `events.py`: a disabled person's phones are removed. **What sends an alert, and to whom, is decided by the
+- `events.py`: a disabled person's phones are removed. P396: `on_user_update` and `on_site_update` follow every save of a User
+  and a Field Site and tell who got, lost or changed a role or a place (once in a request; also the person who made the
+  change, when it is their own); an account just switched off gets one last alert (`sender.last_alert`): its phones are switched
+  off with the save, tried once, then deleted. Not told: a new account, a save that changes neither, a deleted Field Site, an install or a migrate.
+  An error while queueing stops no save: it is in the server's log.
+  **What sends an alert, and to whom, is decided by the
   notification service** (`../notifications/`): it uses this module to reach phones, so an event has one trigger.
 - `Mobile Push Send` (DocType, System Manager read only; P299): an alert Google has not taken yet, per phone: kind,
   tries, first and next try, Google's last answer (a status code or the kind of network trouble), the alert id and
@@ -114,7 +122,7 @@ HTTPS from the workers to `oauth2.googleapis.com` and `fcm.googleapis.com`. A Fi
 
 Any Frappe site can use it: call `sender.send(users, kind, about, marks)`, where `marks` gives each person's
 own mark for the thing. The triggers are in the
-notification service. The phone side is `mobile/` (mobile-app module).
+notification service (but `access_changed`, `events.py`). The phone side is `mobile/` (mobile-app module).
 
 ## Configuration
 
@@ -147,7 +155,7 @@ faked (my phone replaced, deleted for good, another person cannot remove it; Goo
 `UNREGISTERED` answer deletes the phone's record; a bare 404 or a `NOT_FOUND` without that code
 keeps the phone; P299: what is tried again and what is not, the waits, `Retry-After`, the 60-minute cut-off, the
 next try kept in the database, the sweep's job id, the alert id in every try, the alert life, the watchdog). Who is
-alerted and when: `python tests/test_notification_service.py`.
+alerted and when: `python tests/test_notification_service.py`; a changed access (P396): `python tests/test_access_changed.py`.
 
 ## Licenses
 

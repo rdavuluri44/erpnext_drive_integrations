@@ -109,7 +109,7 @@ class ServerHr(
     /** `late_save_max_days` (B68). */
     private val lateDays: () -> Int = { AppSettings.DEFAULTS.lateSaveMaxDays },
     private val clock: () -> Long = System::currentTimeMillis,
-    /** The leave request being sent, sealed in the safe (wiped with it): an app stopped mid-send keeps its request ID. */
+    /** The leave request being sent, sealed in the safe (wiped with it): an app stopped mid-send keeps its request ID. As [Safe.read]: "" does not open. */
     private val loadDraft: () -> String? = { null },
     private val saveDraft: (String?) -> Boolean = { true },
 ) {
@@ -202,7 +202,7 @@ class ServerHr(
     fun ask(form: LeaveForm, requestId: String, me: String): LeaveAnswer {
         val key = "leave|new|$requestId"
         if (outbox?.idOf(key) != null) {
-            saveDraft(null)
+            if (!draftUnreadable()) saveDraft(null)
             return LeaveAnswer(true, Outbox.KEPT, kept = true)
         }
         // Sealed before it leaves the phone, with when it was made: an app stopped before the answer moves it into the
@@ -210,6 +210,8 @@ class ServerHr(
         // While this send is on its way, [adoptUnsent] (its own thread) leaves its sealed copy alone.
         if (!InFlight.ids.add(requestId)) return LeaveAnswer(false, SENDING, lost = true)
         try {
+            // P370 (the owner's C3 of 23 Dec 2026): never sealed over one that cannot be read; the page asks first.
+            if (draftUnreadable()) return LeaveAnswer(false, DRAFT_UNREADABLE)
             val made = clock()
             // The clock offset only when the phone's clock is trusted now; null: never adopted later (Try again here).
             val offset = outbox?.takeIf { !it.unreadable }?.checked(CLOCK_RESTARTED, CLOCK_CHANGED, CLOCK_RESTARTED)?.offsetS
@@ -225,7 +227,8 @@ class ServerHr(
 
     /**
      * The leave request IDs being sent now, for the whole app: [adoptUnsent] never takes one of them. The object is also
-     * the one lock of [adoptUnsent] and [discardUnsent], so a check and its act are never split by the other.
+     * the one lock of [adoptUnsent], [discardUnsent] and the erase after a switched-off account ([Account]), so a check
+     * and its act are never split by the other.
      */
     internal object InFlight {
         val ids: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
@@ -237,16 +240,19 @@ class ServerHr(
     /** A sealed leave request as stored: its form, request ID, people, when it was made and the clock offset then. */
     private class Sealed(val form: LeaveForm, val id: String, val employee: String, val account: String?, val made: Long, val offset: Long?)
 
-    private fun sealed(): Sealed? {
-        val json = loadDraft()?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return null
-        // A copy from before b110's recheck (no employee or time): from test phones only, dropped.
-        if (json.optString("employee").isEmpty() || !json.has("made")) {
-            saveDraft(null)
-            return null
-        }
+    private fun sealed(text: String? = loadDraft()): Sealed? {
+        val json = text?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return null
+        // A copy from before b110's recheck (no employee or time; test phones only) cannot be sent either ([draftUnreadable]).
+        if (json.optString("employee").isEmpty() || !json.has("made")) return null
         val form = draftForm(json) ?: return null
         return Sealed(form, json.getString("request_id"), json.optString("employee"), json.optString("account").takeIf { it.isNotEmpty() }, json.optLong("made"), json.opt("offset_s").let { (it as? Number)?.toLong() })
     }
+
+    /** P370: a leave request is sealed here that this app cannot read, so it can be neither sent nor replaced until the person removes it. False while locked. */
+    fun draftUnreadable(): Boolean = loadDraft()?.let { sealed(it) == null } == true
+
+    /** P370: the person removed the leave request that cannot be read; one that can be read stays. */
+    fun dropUnreadableDraft() = synchronized(InFlight) { if (draftUnreadable()) saveDraft(null) }
 
     /**
      * MD 9 Dec (automatic, no human retry): a leave request sealed before an app stop goes into the outbox as an
@@ -368,6 +374,8 @@ class ServerHr(
             val form = json?.let(::draftForm) ?: return "A leave request that cannot be read"
             return leaveWhat(form).takeUnless { inOutbox(json.getString("request_id")) }
         }
+        /** P370, as the kept site walk's sentence. */
+        const val DRAFT_UNREADABLE = "A leave request saved on this phone cannot be read, so it cannot be sent. To ask for leave, first remove the old one from this phone."
         const val SENT = "Sent. Your leave approver decides it; its state shows under My requests."
         const val CANCELLED = "Cancelled. Your leave approver no longer has it."
         const val SENDING = "This request is being sent now. Wait for its answer."
@@ -492,6 +500,9 @@ fun ServerHrScreen(server: ServerHr, onLeave: () -> Unit, settings: AppSettings,
             server.unsent(me)?.let { (f, id) -> draft.restore(f, id) }
         }
     }
+    // P370: a kept request that cannot be read: the form's page asks first (looked at each time the form opens).
+    var unreadable by remember { mutableStateOf(false) }
+    LaunchedEffect(me, page) { unreadable = withContext(Dispatchers.IO) { server.draftUnreadable() } }
 
     /** The person's own request goes with the fingerprint only where the setting asks for it (B33). */
     fun signed(what: String, go: () -> Unit) {
@@ -571,9 +582,10 @@ fun ServerHrScreen(server: ServerHr, onLeave: () -> Unit, settings: AppSettings,
         page == HrPage.FORM && facts != null && settings.leaveApply && shown.leaveServer -> {
             BackHandler(onBack = back)
             val now = draft.form ?: LeaveForm(from = today, to = today)
+            if (unreadable) UnreadableDraftPage(back) { server.dropUnreadableDraft(); unreadable = false }
             // Sent without an answer (also before the app was stopped): only the same request again, or discarded.
             // Moved into the outbox meanwhile (by itself): it sends by itself; nothing to try again or discard here.
-            if (draft.unanswered && server.keptAlready(draft.requestId)) {
+            else if (draft.unanswered && server.keptAlready(draft.requestId)) {
                 // The outbox holds it now: this phone's draft is done with (a new request gets a new ID).
                 val done = { draft.sent(); back() }
                 Page(done, "Ask for leave") {
@@ -611,6 +623,19 @@ fun ServerHrScreen(server: ServerHr, onLeave: () -> Unit, settings: AppSettings,
             onClaim = if (shown.fenceServer && settings.fenceTimes && asOf == null) ({ page = HrPage.CLAIM }) else null,
         )
     }
+}
+
+/** P370: the kept leave request cannot be read: said, and removed only after a question, as the site walk's page does. */
+@Composable
+private fun UnreadableDraftPage(onBack: () -> Unit, onRemove: () -> Unit) = Page(onBack, "Ask for leave") {
+    var removing by remember { mutableStateOf(false) }
+    Notice(StatusKind.BAD, ServerHr.DRAFT_UNREADABLE)
+    if (removing) {
+        Notice(StatusKind.WARN, "Remove the leave request from this phone? It may have arrived, so look at My requests first.")
+        OutlineButton("Yes, remove it", onRemove, danger = true)
+        OutlineButton("No, keep it", { removing = false })
+    } else OutlineButton("Remove the leave request from this phone", { removing = true }, danger = true)
+    OutlineButton("Back to HR", onBack)
 }
 
 /**

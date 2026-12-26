@@ -77,7 +77,12 @@ class HrWritesScreenTest {
     @Volatile
     private var mayRelink = true
 
+    /** How long the person's leave and attendance take to come, so the rest of their page is there first. */
+    @Volatile
+    private var listsLateMs = 0L
+
     private val reader = Transport { method, args, _ ->
+        if (args["doctype"] == DocLists.LEAVE || args["doctype"] == DocLists.ATTENDANCE) Thread.sleep(listsLateMs)
         when {
             method == HrWrites.CONTACT -> Reply.Answer(
                 200,
@@ -122,7 +127,10 @@ class HrWritesScreenTest {
         ErpTheme(Palettes.LIGHT) { HrPeopleScreen(server, onLeave = {}, onInbox = null, onExceptions = null, sign = sign) }
     }
 
-    private fun waitFor(text: String) = compose.waitUntil(WAIT_MS) { compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
+    private fun count(text: String) = compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().size
+
+    /** Never while a list is being read: rows that come between the scroll and the click push the button off the screen, and the click is lost. */
+    private fun waitFor(text: String) = compose.waitUntil(WAIT_MS) { count("Reading.") == 0 && count(text) > 0 }
     private fun reach(node: SemanticsNodeInteraction) = node.also { runCatching { it.performScrollTo() } }
     private fun tap(label: String) {
         waitFor(label)
@@ -133,7 +141,7 @@ class HrWritesScreenTest {
         waitFor(text)
         reach(compose.onAllNodesWithText(text, substring = true)[0]).assertIsDisplayed()
     }
-    private fun absent(text: String) = assertEquals(text, 0, compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().size)
+    private fun absent(text: String) = assertEquals(text, 0, count(text))
     private fun type(label: String, text: String) {
         reach(compose.onNode(hasSetTextAction() and hasText(label, substring = true))).performTextInput(text)
         compose.waitForIdle()
@@ -277,7 +285,9 @@ class HrWritesScreenTest {
 
     @Test
     fun linkAgain_onlyForTheHrHead_signedWithAReason() {
+        listsLateMs = 500 // the button is the last of the page, under both lists
         openPerson()
+        absent("Reading.")
         tap("Link to this user again")
         shown("A staff record counts for HR's requests only when the HR Head or the admin linked it")
         shown("worker01@x")  // the account the HR Head confirms (review of 4e59b676, point 1)

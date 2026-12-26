@@ -126,6 +126,8 @@ data class WelcomeFacts(
     val faceLocked: Boolean = false,
     /** RK8: the photos of a lost answer wait to be sent again. */
     val photosWaiting: Boolean = false,
+    /** P395: the sign-in with the key made for [keyFor] is offered, although no answer said that the login service took it. */
+    val tryKey: Boolean = false,
     /** b133: the gate after a long time closed is waiting on the server (Working, or Stuck with its automatic tries). */
     val gate: GateView? = null,
 )
@@ -397,6 +399,10 @@ private fun Small(text: String, centre: Boolean = false) {
     Text(text, Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodyMedium, color = Look.Muted, textAlign = if (centre) TextAlign.Center else TextAlign.Start)
 }
 
+/** P395: names the account first; the button under it is the only way it starts, and the fingerprint is asked after the tap. */
+fun tryKeyWords(account: String) = "This phone made a key for $account, but the app does not know if the login service took it. " +
+    "To try this key, tap Sign in with fingerprint."
+
 @Composable
 private fun RequestAccess(facts: WelcomeFacts, actions: WelcomeActions, onHelp: () -> Unit) {
     Page(
@@ -409,12 +415,18 @@ private fun RequestAccess(facts: WelcomeFacts, actions: WelcomeActions, onHelp: 
             RowCard(R.drawable.ic_computer, "Opens your computer too", "Scan a code on the screen with this phone.")
             Notice(StatusKind.INFO, "To start you need: this phone, your ID, and a meeting with your project manager.")
             if (!facts.canSignIn) Notice(StatusKind.BAD, SignInFailure.NOT_SET_UP.sentence)
+            if (facts.tryKey) Notice(StatusKind.INFO, tryKeyWords(facts.keyFor.orEmpty()))
+            facts.busy?.let { Notice(StatusKind.WAIT, it) }
             facts.trouble?.let { Notice(StatusKind.WARN, it) }
         },
         buttons = {
-            if (facts.canSignIn) MainButton("Request access", actions.requestAccess, forward = true)
+            if (facts.tryKey) MainButton("Sign in with fingerprint", actions.signIn, forward = true, enabled = facts.busy == null)
+            // While the offered key signs in, the ways that would start something else are away (as "Ask for a new key").
+            val ways = facts.canSignIn && facts.busy == null
+            if (ways && facts.tryKey) OutlineButton("Request access", actions.requestAccess)
+            else if (ways) MainButton("Request access", actions.requestAccess, forward = true)
             // RK-S3 (the owner, 6 Dec): the full sign-up stays open to people who had a key (the stricter way); the re-key beside it.
-            if (facts.canSignIn) OutlineButton("I had the app before", { actions.rekey(null) })
+            if (ways) OutlineButton("I had the app before", { actions.rekey(null) })
             Small(HAD_THE_APP, centre = true)
             actions.signInBrowser?.let { OutlineButton("Sign in in the browser (test builds)", it) }
         },
@@ -545,10 +557,12 @@ private fun Asked(asked: Welcome.Asked, facts: WelcomeFacts, actions: WelcomeAct
                 asked.words,
             )
             if (!closed) Small("Open until ${Format.dateTime(LocalDateTime.ofInstant(record.expiresAt, ZoneId.systemDefault()), facts.now)}." + if (faceNeeded) "" else " The app asks again by itself while this screen is open.")
+            if (facts.tryKey) Notice(StatusKind.INFO, tryKeyWords(facts.keyFor.orEmpty()))
             facts.busy?.let { Notice(StatusKind.WAIT, it) }
             facts.trouble?.let { Notice(StatusKind.NONE, it) }
         },
         buttons = {
+            if (facts.tryKey && !confirm) MainButton("Sign in with fingerprint", actions.signIn, forward = true, enabled = facts.busy == null)
             when {
                 closed -> MainButton("Ask again", actions.startAgain, forward = true)
                 confirm -> {
@@ -568,7 +582,7 @@ private fun Asked(asked: Welcome.Asked, facts: WelcomeFacts, actions: WelcomeAct
                     OutlineButton("Start again", { confirm = true }, danger = true)
                 }
                 else -> {
-                    MainButton("Check now", actions.checkAgain)
+                    if (facts.tryKey) OutlineButton("Check now", actions.checkAgain) else MainButton("Check now", actions.checkAgain)
                     OutlineButton("Start again", { confirm = true }, danger = true)
                 }
             }

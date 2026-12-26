@@ -138,6 +138,14 @@ DESK_ASKS = ('enrol', 'pcname')
 # A desk also tells its host whether it has joined its private network ({"joined": true}) or shows its approval code
 # ({"joined": false}), so the keyboard prompt says what comes next only on a desk that has not joined yet.
 DESK_JOINED_MARK = 'desk{n}-joined'   # on TC_DESKS: desk N has joined its private network (removed with its disk)
+# P198 "Switch off" from the person's menu on a desk (agreed 25 December 2026). Each desk tells its host whether someone
+# is signed in there ({"signed_in": true | false}, thinclient-profile-ctl's presence, at once when it changes and every
+# RESEND seconds). A desk whose signed-in person chose Switch off asks {"switch-off": "ask"}; the host answers
+# {"switch-off": one of SWITCH_OFF_ANSWERS} (switch_off_answer). After the person's sign-out the desk says
+# {"switch-off": "go"} and shuts itself down; the host then powers the PC off once that desk has stopped, if still no
+# other desk has someone signed in and nothing is being written; otherwise only that desk sleeps (as at P251).
+SWITCH_OFF_ASKS = ('ask', 'go')
+SWITCH_OFF_ANSWERS = ('ok', 'other-desk-signed-in', 'busy', 'kept-on', 'failed')   # = tcpower.HOST_ANSWERS
 PC_NAME_FILE = os.environ.get('THINCLIENT_NODE_NAME', '/run/thinclient/node-name')   # thinclient-tailnet, after a join
 TABLE = 'thinclient_host'
 # LocalSend for desks (P326 with P281; owner, 21 December 2026): one port of the PC forwarded to each desk's own
@@ -168,7 +176,8 @@ TEXT_NO_SECOND_DESK = 'A second desk needs {gb} GB of memory in this PC. Ask IT.
 # On a host that already runs its most desks (host.desks_max, or as many monitors as its graphics drive), the same bar:
 TEXT_ALL_DESKS = 'This PC already runs all the desks it can.'
 # On a PC that runs one desk directly (native: virtualization off, too few cores, too little memory, graphics for one
-# monitor, a stick start, host.enabled off), on every monitor but the Desk's (the kiosk's "onedesk" bar, onedesk_plan):
+# monitor, a stick start, host.enabled off), on every monitor but the Desk's (the kiosk's "onedesk" bar, onedesk_plan).
+# Not next to Windows: there the other monitors show nothing (screens table of 24 December 2026).
 TEXT_ONE_DESK = 'This PC can run one desk only.'
 SPARE_MEMORY, SPARE_FULL = 'memory', 'full'   # why a host's monitor port has no desk (the spare bar's argument)
 HINT_LINE_GAP = 1.5           # the hint's line sits this many line heights below the prompt's
@@ -985,9 +994,11 @@ ONEDESK_SECONDS = 2.0          # how often the kiosk's outputs are looked at
 
 def onedesk_wanted(info, line):
     """True when this start runs the thin client directly on the PC (not a host, not a desk VM, not an install, remove,
-    erase, reset or new-stick start): a monitor other than the Desk's then shows TEXT_ONE_DESK. info: the mode file."""
+    erase, reset or new-stick start) on its own: a monitor other than the Desk's then shows TEXT_ONE_DESK. info: the mode
+    file. Next to Windows (the desktop option, tc_route=desktop) it runs one desk and shows nothing on the other monitors
+    (screens table of the next update, 24 December 2026: "runs one desk; ... nothing is shown")."""
     return (info.get('mode', NATIVE) != HOST and cmdline_value(line, 'tc_desk') is None
-            and cmdline_value(line, 'tc_mode') is None)
+            and cmdline_value(line, 'tc_mode') is None and cmdline_value(line, 'tc_route') != 'desktop')
 
 
 def onedesk_plan(sway_outputs, workspaces, added=()):
@@ -1370,8 +1381,9 @@ def parse_agent_line(line, desk):
     """One message from desk N, as (kind, value) or None when it is not one the host takes: its version (hello), that
     its first page is up (ready), that it is shutting down by itself (stopping), that its sign-in page wants the PC's
     Bluetooth or is done with it (bluetooth: want, done), that it needs the PC's enrolment (enrol: want; P295) or the
-    PC's node name (pcname: want), whether it has joined (joined: true) or shows its approval code (joined: false).
-    Nothing else: the host has its own settings and update address."""
+    PC's node name (pcname: want), whether it has joined (joined: true) or shows its approval code (joined: false),
+    whether someone is signed in on it (signed_in: true, false; P198) and its signed-in person's Switch off
+    (switch-off: ask, go; P198). Nothing else: the host has its own settings and update address."""
     if len(line) > AGENT_LINE_MAX:
         return None
     try:
@@ -1391,6 +1403,10 @@ def parse_agent_line(line, desk):
         return kind, 'want'
     if kind == 'joined' and isinstance(value, bool):   # the desk has joined its private network, or waits for a code
         return 'joined', value
+    if kind == 'signed_in' and isinstance(value, bool):   # P198: someone is signed in on the desk, or nobody
+        return 'signed_in', value
+    if kind == 'switch-off' and value in SWITCH_OFF_ASKS:   # P198: its signed-in person chose Switch off
+        return 'switch-off', value
     if kind == 'hello' and isinstance(value, dict):
         version = value.get('version')
         return 'hello', version if isinstance(version, str) and len(version) <= 64 else ''
@@ -1399,6 +1415,21 @@ def parse_agent_line(line, desk):
 
 def agent_message(kind, value):
     return (json.dumps({kind: value}, separators=(',', ':')) + '\n').encode('utf-8')
+
+
+def switch_off_answer(desk, want, signed_in, busy=None):
+    """P198: the host's answer to desk N's "Switch off". want: each desk's wanted state ('run', 'paused', 'asleep',
+    'off'); signed_in: what each desk last said ({desk: bool}; missing = not said since its start); busy: None, 'busy'
+    or 'kept-on' (tcpower.busy_reason on the host). Another running or paused desk with someone signed in refuses;
+    one that has not said yet makes the answer "failed" (not known: try again); asleep and stopped desks have nobody."""
+    others = [d for d, state in want.items() if d != desk and state in ('run', 'paused')]
+    if any(signed_in.get(d) is True for d in others):
+        return 'other-desk-signed-in'
+    if any(not isinstance(signed_in.get(d), bool) for d in others):
+        return 'failed'
+    if busy in ('busy', 'kept-on'):
+        return busy
+    return 'ok'
 
 
 # ---------- QEMU's control socket ----------

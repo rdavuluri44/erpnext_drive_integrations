@@ -45,6 +45,12 @@ SEND_WAKE = 'send_wake'
 # more than an hour still gets it (Firebase: hours to a day for an actionable alert). Every other kind keeps an hour.
 # `remove` lives a day too (owner's review of #418): else a phone offline 2 to 24 hours gets the alert without its removal.
 DAY = '86400s'
+# P396 (the owner and the MD, 25 December 2026): `access_changed` tells a person that a role, their place in a site's team
+# or their account changed. It carries nothing but its kind: no role, no site, no name. The phone writes the sentence and,
+# while the app is open, asks the server again what the person may do; nothing is granted by the alert itself. It shows
+# something, so it goes at high priority; collapsed, only the newest one matters, and an app that knows no such kind
+# shows nothing.
+ACCESS_CHANGED = 'access_changed'
 TTL = {SEND_WAKE: DAY, 'approval': DAY, 'verify': DAY, 'returned': DAY, 'approve_on_phone': DAY, 'remove': DAY}
 
 

@@ -1402,9 +1402,9 @@ class PhoneFacesTest {
         assertFalse(TeamMarks.anyWaiting(app))
     }
 
-    /** P370 row 4: one row that cannot be read is left out; the supervisor's other results stay, also after the next write. */
+    /** P370: one result that cannot be read never takes the others with it, and is said, once, until OK; also after the next write. */
     @Test
-    fun p300_oneUnreadableRow_neverTakesTheOtherResultsWithIt() {
+    fun p370_oneUnreadableRow_neverTakesTheOtherResultsWithIt() {
         registeredWithFaces()
         assertTrue(keep())
         val id = "capture-0000000000000001"
@@ -1412,10 +1412,18 @@ class PhoneFacesTest {
         val rows = File(marksDir, "rows.sealed")
         val key = ByteArray(32) { 7 }
         val text = String(com.example.erp.core.Seal.open(key, "team-marks/rows", rows.readBytes())!!)
+        val lost = com.example.erp.core.TeamOffline.RESULT_DAMAGED
         rows.writeBytes(com.example.erp.core.Seal.seal(key, "team-marks/rows", ("[{\"state\":\"FROM_A_LATER_APP\"}," + text.drop(1)).toByteArray()))
-        assertEquals(com.example.erp.core.TeamOffline.CHECKING, TeamMarks.shown(app, me).single().words)
+        assertEquals(listOf(com.example.erp.core.TeamOffline.CHECKING, lost), TeamMarks.shown(app, me).map { it.words })
         TeamMarks.settle(app, listOf(com.example.erp.core.CaptureAnswer(id, "FC-1", null, "Matched", null, null, null, null)), PhoneFaces.wipeToken(), clock.wall)
+        assertEquals(listOf("Recorded for Worker E1.", lost), TeamMarks.shown(app, me).map { it.words })
+        TeamMarks.dismiss(app, TeamMarks.shown(app, me).last().captureId)
         assertEquals("Recorded for Worker E1.", TeamMarks.shown(app, me).single().words)
+        // The whole list: said as one, and gone with OK.
+        rows.writeBytes(com.example.erp.core.Seal.seal(key, "team-marks/rows", "not a list".toByteArray()))
+        assertEquals(lost, TeamMarks.shown(app, me).single().words)
+        TeamMarks.dismiss(app, TeamMarks.shown(app, me).single().captureId)
+        assertTrue(TeamMarks.shown(app, me).isEmpty())
     }
 
     @Test

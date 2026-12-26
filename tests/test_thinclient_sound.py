@@ -225,6 +225,22 @@ class TheImage(unittest.TestCase):
         self.assertFalse(web['AudioCaptureAllowed'], 'the Web window (government sites) still has neither')
         self.assertFalse(web['VideoCaptureAllowed'])
 
+    def test_screen_sharing_from_our_own_sites_in_the_desk_window_only(self):
+        # P140 (owner, 25 December 2026): screen sharing in the Desk window, from the same sites as the camera; every
+        # other page refused without a question; the Web window never.
+        s = tcsettings.check({'desk_url': 'https://desk.example.com/', 'allowed_hosts': ['example.com', '*.example.org'],
+                              'media': {'hosts': ['chat.example.org']}})
+        policy = tcsettings.chromium_policy(s)
+        self.assertIs(policy['ScreenCaptureAllowed'], False)
+        self.assertEqual(policy['ScreenCaptureAllowedByOrigins'], ['https://desk.example.com', 'https://chat.example.org'])
+        self.assertEqual(policy['ScreenCaptureAllowedByOrigins'], policy['VideoCaptureAllowedUrls'])
+        for name in ('WindowCaptureAllowedByOrigins', 'TabCaptureAllowedByOrigins', 'SameOriginTabCaptureAllowedByOrigins'):
+            self.assertNotIn(name, policy, 'no second list that would widen or bypass the one above')
+        self.assertEqual(tcsettings.chromium_policy(tcsettings.check({}))['ScreenCaptureAllowedByOrigins'], [])
+        web = tcsettings.web_policy(s)
+        self.assertIs(web['ScreenCaptureAllowed'], False)
+        self.assertFalse([k for k in web if k.endswith('CaptureAllowedByOrigins')])
+
 
     def test_camera_and_microphone_hosts_must_be_ours_and_exact(self):
         base = {'desk_url': 'https://desk.example.com/', 'allowed_hosts': ['example.com']}

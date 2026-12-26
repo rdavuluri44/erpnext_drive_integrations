@@ -17,6 +17,7 @@
   address"). The app offers Mail only to people who reach one, and lists every mailbox its own JMAP session gives.
 * `chat_name` (CH-T2, 10 December 2026): the person's chat name (the User field chat_rooms adds), or null when they have
   none or the site has no such field (no chat): the app opens Chat only with one.
+* `access_number` (P396): one number for what the person may do now (access_number.py); the app compares it later.
 """
 from erpnext_drive_integrations.custom_hr import app_settings, mail_reach
 
@@ -45,7 +46,7 @@ def role_words(roles, admin=False, approver=False, engineer=False, supervisor=Fa
 def extras(user, employee=None, approver=False, engineer=False, supervisor=False):
     import frappe
     from frappe.utils import get_url
-    from erpnext_drive_integrations.custom_hr import app_grants, app_release
+    from erpnext_drive_integrations.custom_hr import access_number, app_grants, app_release
     from erpnext_drive_integrations.custom_hr.access import is_manager
     roles = sorted(set(frappe.get_roles(user)))
     words = role_words(roles, is_manager(user), approver, engineer, supervisor)
@@ -57,7 +58,8 @@ def extras(user, employee=None, approver=False, engineer=False, supervisor=False
            'app_download_url': get_url(DOWNLOAD_PATH), 'has_mailbox': bool(boxes), 'mailboxes': boxes,
            'office_mailbox': boxes[0] if boxes else None,
            # Owner, 5 December 2026: what the admin gave this person's app beyond their roles' modules.
-           'granted': app_grants.granted(user), 'chat_name': chat_name(user)}
+           'granted': app_grants.granted(user), 'chat_name': chat_name(user),
+           'access_number': access_number.for_start(user)}
     release = app_release.current_release()
     if release:
         out['latest_app_version'] = release['version']
