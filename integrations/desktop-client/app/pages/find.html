@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width">
+<title>Find</title>
+<link rel="stylesheet" href="pages.css">
+</head>
+<body class="bar note find">
+<main>
+<input type="text" id="text" maxlength="200" autocomplete="off" spellcheck="false" aria-label="Find">
+<output data-value="code"></output>
+<button type="button" class="other" data-find="find_before">&#8593;</button>
+<button type="button" class="other" data-find="find_next">&#8595;</button>
+<button type="button" class="other" data-find="close" title="Close" aria-label="Close">&#215;</button>
+</main>
+<script src="pages.js"></script>
+<script src="find.js"></script>
+</body>
+</html>

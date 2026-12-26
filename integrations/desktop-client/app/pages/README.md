@@ -18,8 +18,12 @@ from `wcPage.state()`, and says with `wcPage.act()`:
 | `not-set-up` | | `close` |
 | `paused` | `product`: the program's name (`name` in config.json) | `close` |
 | `support-ask` | `name`: who asks | `allow`, `decline` |
-| `support-bar` | `name`: who is viewing; a strip, about 44 pixels high | `end_support` |
-| `download` | `code`: `saved`, `failed`, or `blocked` (no buttons); a strip | `open_file`, `show_file` |
+| `support-bar` | `name`: who helps; `code`: `covered` while they see nothing; a strip, 44 pixels high | `end_support` |
+| `download` | `code`: `failed` or `blocked`; a strip | `close` |
+| `strip` | nothing: the row above the Desk, 22 pixels high | `put_away` |
+| `web` | `tabs`: `[{id, name}]`, `active`, `sites`: `[{id, name}]`: the outside websites' tabs (44 pixels) and, with no site in front, their tiles | `open_site`, `show_site` (`-`: the tiles), `close_site`, each with the site's `id` |
+| `find` | `code`: `2/5`; a strip | `find`, `find_next`, `find_before`, each with the text; `close` |
+| `pick` | `items`: `[{id, title, picture}]`, what can be shared in a call | `pick` with the `id`, `close` |
 | `unsaved` | `items`: a list of the apps' names; before a pause also `until`: its time (`14:30`), and `product` | `keep_working` (also Escape), `close_anyway` |
 
 - Everything the app gives is shown as text, never as HTML, with control characters taken out and cut to a length.

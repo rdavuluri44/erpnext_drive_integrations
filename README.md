@@ -92,26 +92,28 @@ coder/websocket (Go), Playwright for Python, tpm2-tss, TPM makers' certificates 
 QEMU, StevenBlack/hosts, ClamAV, Eclipse Temurin (OpenJDK builds by Adoptium), Podman, rasterio, GDAL, NumPy,
 Pillow, PMTiles (format specification v3), Sentinel-2 Level-2A (Copernicus), through Earth Search, Copernicus
 DEM GLO-30, Microsoft Global ML Building Footprints, OpenStreetMap, Protomaps basemap (daily vector file),
-go-pmtiles (the pmtiles program), LocalSend (its open file-sharing protocol), Chromium Embedded Framework
-(CEF), pion/turn (Go), golang.org/x/sys (Go), py-tree-sitter (Python bindings of Tree-sitter),
-tree-sitter-kotlin, Go (the language and its tools) and Public Suffix List. Used before: Raven (removed from
-the ERP image in P108 (owner, 27 November 2026); Matrix replaces it as the internal chat (P73)), Collabora
-Online (used until November 2026, replaced by ONLYOFFICE Docs, P42), cage (thin clients (P166): the Wayland
-kiosk compositor that showed one full-screen browser; retired 11 December 2026 (P219): it shows one window
-only, so the Web app needs sway, and its Debian package pulls in Xwayland), UltraVNC Viewer (thin clients
-(P348, P194): the viewer an administrator used to see a thin client's screen, view only (1.8.3.2, from 21
-December 2026); retired on 26 December 2026, replaced by "Get help" through our relay (CONTRACT section 17,
-P198, P347)), iPXE (thin clients (P166): the network boot loader served over TFTP by the branch router. Built
-and tried out in a virtual office network, then retired on 7 December 2026: the USB stick and the desktop
-option boot the thin client without a boot server), dnsmasq (thin clients (P166): proxy-DHCP and TFTP on the
-boot server for the network boot; never a normal DHCP server. Built and tried out in the virtual office
-network on the test VM, then retired on 7 December 2026 with network boot), CefSharp (CEF for .NET, used in
-the Windows client's trial only (P198, step 0) and set aside on 24 December 2026: it starts Chromium without
-its sandbox (fixed in its code), and its packages come weeks after CEF's), .NET (the Windows client's trial
-window was written in C# on .NET 10.0.16 (P198, step 0); the first version is C++ and Go), xUnit.net (unit
-tests of the Windows client's trial window (P198, step 0); never shipped). Thank you to their communities.
-Each remains under its own licence; the full list with licences, where each is used, how we track it and what
-we are evaluating is in [docs/open-source.md](docs/open-source.md) (see also LICENSES.md).
+go-pmtiles (the pmtiles program), LocalSend (its open file-sharing protocol), Electron, pion/turn (Go),
+golang.org/x/sys (Go), py-tree-sitter (Python bindings of Tree-sitter), tree-sitter-kotlin, Go (the language
+and its tools) and Public Suffix List. Used before: Raven (removed from the ERP image in P108 (owner, 27
+November 2026); Matrix replaces it as the internal chat (P73)), Collabora Online (used until November 2026,
+replaced by ONLYOFFICE Docs, P42), cage (thin clients (P166): the Wayland kiosk compositor that showed one
+full-screen browser; retired 11 December 2026 (P219): it shows one window only, so the Web app needs sway, and
+its Debian package pulls in Xwayland), UltraVNC Viewer (thin clients (P348, P194): the viewer an administrator
+used to see a thin client's screen, view only (1.8.3.2, from 21 December 2026); retired on 26 December 2026,
+replaced by "Get help" through our relay (CONTRACT section 17, P198, P347)), iPXE (thin clients (P166): the
+network boot loader served over TFTP by the branch router. Built and tried out in a virtual office network,
+then retired on 7 December 2026: the USB stick and the desktop option boot the thin client without a boot
+server), dnsmasq (thin clients (P166): proxy-DHCP and TFTP on the boot server for the network boot; never a
+normal DHCP server. Built and tried out in the virtual office network on the test VM, then retired on 7
+December 2026 with network boot), Chromium Embedded Framework (CEF) (the Windows client's browser engine up to
+its third build (P198), used directly from C++; replaced by Electron in the fourth build, December 2026.
+Nothing with it was released), CefSharp (CEF for .NET, used in the Windows client's trial only (P198, step 0)
+and set aside on 24 December 2026: it starts Chromium without its sandbox (fixed in its code), and its
+packages come weeks after CEF's), .NET (the Windows client's trial window was written in C# on .NET 10.0.16
+(P198, step 0); the first version is C++ and Go), xUnit.net (unit tests of the Windows client's trial window
+(P198, step 0); never shipped). Thank you to their communities. Each remains under its own licence; the full
+list with licences, where each is used, how we track it and what we are evaluating is in
+[docs/open-source.md](docs/open-source.md) (see also LICENSES.md).
 <!-- OPEN-SOURCE:END -->
 
 ## AI-assisted development

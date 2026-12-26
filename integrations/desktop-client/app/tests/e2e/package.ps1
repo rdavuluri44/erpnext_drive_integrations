@@ -43,15 +43,14 @@ try {
     & "$Work\testphone.exe" approve --key "$Work\phone\phone.pem" --release "$Work\pub\release-$kind$version.json" --out "$Work\pub\$list" @more
     if ($LASTEXITCODE) { throw 'the approval' }
   }
-  function Release($version) {
-    # In a program of its own: build.ps1 takes in the compiler's settings.
+  function Release($version, $more = @()) {
     pwsh -NoProfile -File "$module\app\tools\build.ps1" -Work $Built -Version $version -Name $name | Out-Null; if ($LASTEXITCODE) { throw 'the app' }
     & "$module\update\build.ps1" -App "$Built\package" -Config "$Work\config.json" -Version $version -Out "$Work\pub" @trial
-    Approve $version
+    Approve $version $more
   }
   # An engine older than chromium_min makes no release; a trial build has the same parts, but its own names and list.
-  $lock = Get-Content "$module\app\cef.lock.json" -Raw | ConvertFrom-Json
-  $old = [version]($lock.version -replace '.*chromium-') -lt [version]$lock.chromium_min
+  $lock = Get-Content "$module\app\electron.lock.json" -Raw | ConvertFrom-Json
+  $old = [version]$lock.chromium -lt [version]$lock.chromium_min
   $trial = if ($old) { @{ Trial = $true; TrialPhones = "$Work\phone\phones-trial.json" } } else { @{} }
   $kind = if ($old) { 'trial-' } else { '' }; $list = "updates$(if ($old) { '-trial' }).list"
   $wrong = $false
@@ -93,7 +92,7 @@ try {
   Start-Sleep 3; Picture 'package-3-paused'
   (Main '1.1.0')[0].CloseMainWindow() | Out-Null
   Await 'Close puts it away' { (Log) -match '(?s)page: paused.*window: put away' } 20
-  Release '1.2.0'
+  Release '1.2.0' @('--paused-below', '1.2.0')      # a list without a pause would end it at once, as after a false alarm
   $p = Start-Process "$root\versions\1.1.0\update.exe" check -PassThru; $null = $p.Handle; $p.WaitForExit(120000) | Out-Null
   Check 'the version with the fix is ready, and it is still paused' ((Test-Path "$root\update-ready.json") -and (Test-Path "$root\paused.json"))
   Await 'it installs by itself' { (Main '1.2.0').Count -eq 1 -and (Main '1.1.0').Count -eq 0 } 1020

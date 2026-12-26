@@ -74,7 +74,7 @@ them before an upgrade of Frappe, authentik, Drive, Coolify or the host.
 - [Mobile app (Expo, React Native)](#mobile-app-expo-react-native)
 - [Frigate (camera recorder)](#frigate-camera-recorder)
 - [Thin clients (Debian live-boot, Chromium, cage, CUPS, dnsmasq)](#thin-clients-debian-live-boot-chromium-cage-cups-dnsmasq) (sway since P219: THINCLIENT-10)
-- [Windows client (CEF, Tailscale's library, Windows)](#windows-client-cef-tailscales-library-windows)
+- [Windows client (Electron, Tailscale's library, Windows)](#windows-client-electron-tailscales-library-windows)
 - [Headscale (private network control server)](#headscale-private-network-control-server)
 - [FusionPBX and FreeSWITCH (office phone system)](#fusionpbx-and-freeswitch-office-phone-system)
 - [Retired](#retired)
@@ -4560,39 +4560,35 @@ Chromium, cage, CUPS and BlueZ as packaged there, and the dnsmasq in the same De
   menu. **Silent** if it breaks: the running system's screen still shows the line for `boot_menu.stick_seconds`.
 - **Tests:** `tests/test_thinclient_start_key.py` (`FromTheFirstSecond`, with busybox where it is installed).
 
-## Windows client (CEF, Tailscale's library, Windows)
+## Windows client (Electron, Tailscale's library, Windows)
 
 Added 24 December 2026 with P198. Nothing is released yet. We patch no upstream code here; everything below relies on how it
 behaves today.
 
-### WINCLIENT-1 The window relies on CEF's Chrome style, its sandbox starter and some of Chromium's own names
+### WINCLIENT-1 The window relies on Electron's switches, its developer interface and some of Chromium's own names
 
-- **What and why:** `wc.exe` is CEF's own `bootstrap.exe` with our name and icon, because on Windows it holds Chromium's
-  sandbox; our code is `wc.dll`. We rely on: the exported call `RunWinMain`; `OnPreKeyEvent` seeing a key before Chrome does;
-  the numbers of Chrome's commands (`IDC_...`) for the list of commands that may run; giving a key to the page through
-  `Input.dispatchKeyEvent`; every new window and link passing our own handler first, so that only the print view opens one; our window left out of Chrome's list for
-  screen sharing, because its picker photographs every window and ours waited for the picker (it hung); the features `KeyboardLockPrompt`, `HardwareMediaKeyHandling`, `BackForwardCache` and others by name;
-  preferences by name (`proxy`, `credentials_enable_service`, `safebrowsing.enabled` and others); a proxy script that is
-  `pac_mandatory`; the permission `LOOPBACK_NETWORK` for the Desk's calls to this PC.
-  Since 25 December 2026 also: the names of environment variables that the engine and the node's library read (`SSLKEYLOGFILE`, `CHROME_LOG_FILE`, `GODEBUG` and others, cleared by `WeakensUs`); and the engine renaming a
-  downloaded shortcut to "download", which is refused (`ReachesOut`).
-- **How:** `integrations/desktop-client/app/src/client.cc`, `main.cc`, `bridge.cc`, `core/core.cc`; pinned in `app/cef.lock.json`
-  (156.0.35, Chromium 156.0.8078.149).
-- **Upgrade:** **re-check** at every CEF build: `.github/workflows/desktop-client.yml` (unit tests and the window on GitHub's
-  Windows), then by hand phone sign-in, a print and a download. A new branch (160 next): read CEF's and Chrome's release notes. Look for new environment variables.
-  **Silent:** a renamed feature or preference is ignored without an error (the log says `engine: setting refused` for a
-  preference only); the checks for Keyboard Lock, the proxy and the refused permissions are the guard.
-- **Tests:** `integrations/desktop-client/app/tests/unit`, `app/tests/e2e/check.py`.
-
-### WINCLIENT-2 CEF does not mark downloads as coming from another computer
-
-- **What and why:** Office opens files from outside in its protected view only when Windows' mark (`Zone.Identifier`) is on
-  them. Chrome sets it; the CEF version we use was found not to. So we set it ourselves when a download ends. LocalSend files get
-  it from our node.
-- **How:** `app/src/app.cc` (`DownloadEnded`, `MarkForeign`); `node/downloads_windows.go`.
-- **Upgrade:** **re-check:** a downloaded file has the mark once. When CEF sets it by itself, ours can go.
+- **What and why** (rewritten 26 December 2026, when Electron replaced CEF): `wc.exe` is Electron's own program with our name, icon and version; our code is `resources\app.asar`. No file of Electron is patched. We rely on:
+  - **its switches (fuses)** in `wc.exe`, set by us: no Node mode, no inspect arguments, no `NODE_OPTIONS`, only `app.asar`, its fingerprint checked, cookies encrypted; and the fingerprint's place and form in `wc.exe`
+    (resource `Integrity`/`ElectronAsar`);
+  - **the developer interface inside the program** (`webContents.debugger`, no port): `Fetch` gives us a server's file before the engine makes it a download, `Page.setInterceptFileChooserDialog` keeps the window for
+    choosing a file shut. A page without it is closed. `Target.setAutoAttach` also stops workers, which must be let go;
+  - **events and their order:** `before-input-event` before a page hears a key, `system-context-menu` for Alt+Space, `will-frame-navigate`, `will-redirect`, `setWindowOpenHandler`, `did-frame-navigate`;
+  - **names that are Chromium's:** the switches `host-resolver-rules`, `isolate-origins` and the ones against slowing a hidden window; the features `HardwareMediaKeyHandling`, `DocumentPictureInPictureAPI`, `WebBluetooth`;
+    the page features `FileSystemAccess`, `FileSystemAccessLocal`; the environment variables that `weakensUs` clears (`SSLKEYLOGFILE` and others).
+  **Worked around, because Electron does not do it:** pages can call this PC and the private network (Chrome's Local Network Access is missing), so outside websites go through our own filter (`app/src/web.js`); a download that is
+  refused still writes its first bytes, so files are taken before that; `dns-prefetch` asks for names past a proxy, so `host-resolver-rules` stops it.
+- **How:** `integrations/desktop-client/app/src/`, `app/tools/package.py` (switches, fingerprint, name); pinned in `app/electron.lock.json` (45.8.2, Chromium 156.0.8078.159).
+- **Upgrade:** **re-check** at every Electron version: `.github/workflows/desktop-client.yml` (unit tests, the window and the full package on GitHub's Windows), then by hand phone sign-in, a print and a download. For a new
+  main version read Electron's list of breaking changes and look for new switches (fuses) and environment variables. **Silent:** a renamed feature or switch is ignored without an error; the end-to-end checks are the guard. **Loud:** the
+  updater's packer refuses a `wc.exe` with other switches or another fingerprint.
+- **Retire:** the filter's refusal of private addresses stays even if Electron brings Local Network Access. The two others go when Electron refuses a download without a trace and `dns-prefetch` follows the proxy.
 - **Upstream:** not reported yet (P198).
-- **Tests:** the unit test of the file mark, `app/tests/e2e/check.py`.
+- **Tests:** `integrations/desktop-client/app/tests/unit`, `app/tests/e2e/check.py`, `app/tests/e2e/package.ps1`.
+
+### WINCLIENT-2 Retired 26 December 2026: CEF did not mark downloads as coming from another computer
+
+- **What it was:** Office opens files from outside in its protected view only when Windows' mark (`Zone.Identifier`) is on them. The CEF version we used did not set it, so we did, when a download ended.
+- **Why it is gone:** CEF was replaced by Electron, and no file lands on the PC any more: downloads and LocalSend's files go to Drive. Nothing to do at an upgrade. The number is not used again.
 
 ### WINCLIENT-3 The node relies on Tailscale's tsnet library with our own control server
 
@@ -4610,11 +4606,11 @@ behaves today.
 ### WINCLIENT-4 Setup, updates and phone sign-in rely on Windows 11
 
 - **Also relied on** (25 December 2026): Windows' answer whether the session is locked (`WTSQuerySessionInformation`, session info level 1): only a clear "unlocked" shows a picture. **Re-check:** which file types Windows opens or reads
-  when their folder is only shown; a newly known one goes into `ReachesOut` (`app/src/core/core.cc`).
+  when their folder is only shown; a newly known one goes into it (`reachesOut`, `app/src/core.js`).
 - **What and why:** no administrator rights: `HKCU\...\Run` for the start with Windows, a per-user entry in the list of installed
   apps, the app id for notifications, DPAPI for the sealed keys, and
   Windows' own window for sign-in with a phone (Windows 11, 23H2 or newer).
-- **How:** `integrations/desktop-client/update/internal/wcu/windows.go`, `node/state_windows.go`, `app/src/win/`.
+- **How:** `integrations/desktop-client/update/internal/wcu/windows.go`, `node/state_windows.go`, `app/src/win.js`.
 - **Upgrade:** **re-check** on each yearly Windows version, on a test PC before staff get it: install, start with Windows, a
   notification, phone sign-in, an update, removal. **Silent:** Windows may turn a start entry off (Task Manager, Startup apps).
 - **Tests:** `update/tests/e2e.ps1` on GitHub's Windows; phone sign-in by hand only.

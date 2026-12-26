@@ -1,5 +1,5 @@
 # Writes the licence notices of the Go programs in the package into <App>\licences, from what is really built into them:
-# each program carries the list of its modules and the Go version. Stops when a notice is missing, CEF's and ours too.
+# each program carries the list of its modules and the Go version. Stops when a notice is missing, Electron's and ours too.
 #   notices.ps1 -App <package folder> -Programs wc-node.exe, update.exe -Sources <node's folder>, <updater's folder>
 # Written with AI assistance (Claude).
 param([Parameter(Mandatory)][string]$App, [Parameter(Mandatory)][string[]]$Programs, [Parameter(Mandatory)][string[]]$Sources)
@@ -34,7 +34,7 @@ for ($i = 0; $i -lt $Programs.Count; $i++) {
 $to = New-Item -ItemType Directory -Force "$App\licences"
 $all = foreach ($key in $texts.Keys) { ('=' * 80); $key; ('=' * 80); $texts[$key]; '' }
 $all -join "`n" | Set-Content "$to\GO-NOTICES.txt" -Encoding utf8
-foreach ($f in 'LICENSE.txt', 'CEF-LICENSE.txt', 'CEF-CREDITS.html', 'GO-NOTICES.txt') {
+foreach ($f in 'LICENSE.txt', 'ELECTRON-LICENSE.txt', 'CHROMIUM-LICENSES.html', 'GO-NOTICES.txt') {
   if (-not (Test-Path "$to\$f") -or (Get-Item "$to\$f").Length -lt 1000) { throw "licences\$f is missing" }
 }
 "licences: Go and $($texts.Count - 1) modules, $([int]((Get-Item "$to\GO-NOTICES.txt").Length / 1KB)) KB"

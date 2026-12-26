@@ -1,7 +1,7 @@
 # Installing the Windows client on a PC
 
 **Status:** draft, applies when built (P198; not tried on a real PC yet) · **Owner of this SOP:** admin ·
-**Last reviewed:** 25 December 2026
+**Last reviewed:** 27 December 2026
 
 ## Purpose
 
@@ -31,12 +31,12 @@ installs it once).
 5. The window opens and shows a code. The PC makes its signing key now, in its security chip if it has a working one. The admin approves it: [approving](thin-client-approval.md), section A2.
 6. The person signs in with their phone. Windows may ask once whether the app may use passkeys: Yes.
 7. **Try it with the person:** Close puts the window away and the taskbar brings it back; one page prints; one download arrives
-   in Downloads; Ctrl and the key above Tab switches the apps, Ctrl+Tab the tabs, Alt+Space opens the command box; "Lock" in the person's menu locks Windows.
+   in Drive, Personal, Downloads; Ctrl and the key above Tab switches the apps, Ctrl+Tab the tabs, Alt+Space opens the command box; "Lock" in the person's menu locks Windows.
    Say it now: **F5 and Alt+F4 do nothing,** on purpose, and there is only one window. Restart the PC once: the program is on the taskbar again by itself.
 8. Pinning to the taskbar is the person's choice: right-click the taskbar icon. Windows allows no program to do it alone.
 
-**Removing it:** Windows Settings, Apps, Installed apps, the program, Uninstall. The program and its data go; files in
-Downloads stay. If a support session on this PC matters for an open case, copy its record first
+**Removing it:** Windows Settings, Apps, Installed apps, the program, Uninstall. The program and its data go; the person's
+files are in Drive and stay. If a support session on this PC matters for an open case, copy its record first
 ([support viewing](windows-client-support-viewing.md)). **Then the admin removes the PC's device** from the private network
 ([devices](private-network-devices.md)): removing the program does not do it.
 

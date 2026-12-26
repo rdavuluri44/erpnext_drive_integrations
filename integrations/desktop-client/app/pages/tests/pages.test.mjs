@@ -65,7 +65,7 @@ async function open(name, state, {width = 1920, height = 1080, dark = false} = {
   await s('Emulation.setDeviceMetricsOverride', {width, height, deviceScaleFactor: 1, mobile: false});
   await s('Emulation.setEmulatedMedia', {features: [{name: 'prefers-color-scheme', value: dark ? 'dark' : 'light'}]});
   await s('Page.addScriptToEvaluateOnNewDocument', {source: `window.said=[];let st=${JSON.stringify(state)},fn=[];
-    window.wcPage=Object.freeze({state:()=>st,on:(e,f)=>{if(e==='state')fn.push(f)},act:n=>said.push(n)});
+    window.wcPage=Object.freeze({state:()=>st,on:(e,f)=>{if(e==='state')fn.push(f)},act:(n,id)=>said.push(id===undefined?n:n+' '+id)});
     window.tell=n=>{st=n;fn.forEach(f=>f(st))}`});
   await s('Page.navigate', {url: base + name + '.html'});
   const run = async (expression) => {
@@ -90,7 +90,7 @@ async function open(name, state, {width = 1920, height = 1080, dark = false} = {
 }
 
 const WAITS = 1300;     // longer than Allow waits
-const STRIPS = ['support-bar', 'download'];
+const STRIPS = ['support-bar', 'download', 'strip', 'find'];
 const LAST = 'No connection. This is the last copy.';
 // page, state, the exact text shown, the buttons and what each one says to the app
 const table = [
@@ -106,11 +106,12 @@ const table = [
   ['too-old', {}, 'This version is too old. Update it to go on.\nUpdate now', {'Update now': 'update_now'}],
   ['too-old', {code: 'failed'}, 'This version is too old. Update it to go on.\nIt did not work. Nothing was changed.\nTry again', {'Try again': 'retry'}],
   ['not-set-up', {}, 'This program is not set up on this PC. Ask your administrator.\nClose', {Close: 'close'}],
-  ['support-ask', {name: 'A. Person'}, 'Support wants to see your screen\nA. Person asks to see this window. Nothing is shown unless you allow it. You can end it at any time.\nAllow\nDecline', {Allow: 'allow', Decline: 'decline'}],
-  ['support-bar', {name: 'A. Person'}, 'Support (A. Person) is seeing this window.\nEnd now', {'End now': 'end_support'}],
-  ['download', {code: 'saved'}, 'The file is in your downloads.\nOpen\nShow in folder', {Open: 'open_file', 'Show in folder': 'show_file'}],
-  ['download', {code: 'failed'}, 'The file was not downloaded. Try again.', {}],
-  ['download', {code: 'blocked'}, 'This file was blocked. It is not from one of our sites.', {}],
+  ['support-ask', {name: 'A. Person'}, 'A. Person wants to help you and asks to see this window. Nothing is shown unless you allow it. You can end it at any time.\nAllow\nDecline', {Allow: 'allow', Decline: 'decline'}],
+  ['support-bar', {name: 'A. Person'}, 'A. Person is seeing this window.\nEnd now', {'End now': 'end_support'}],
+  ['support-bar', {name: 'A. Person', code: 'covered'}, "A. Person can't see this page.\nEnd now", {'End now': 'end_support'}],
+  ['strip', {}, '\u00d7', {'\u00d7': 'put_away'}],
+  ['download', {code: 'failed'}, 'The file was not downloaded. Try again.\nClose', {Close: 'close'}],
+  ['download', {code: 'blocked'}, 'This file was blocked. It is not from one of our sites.\nClose', {Close: 'close'}],
   ['paused', {product: 'ERP Desktop'}, 'ERP Desktop is paused for a security update. Use your phone for now.\nClose', {Close: 'close'}],
   ['unsaved', {items: ['Document', 'Sheet']}, 'You have unsaved work in Document, Sheet. If you close now, it will be lost.\nKeep working\nClose anyway', {'Keep working': 'keep_working', 'Close anyway': 'close_anyway'}],
   ['unsaved', {items: ['Mail', 'Document'], until: '14:30', product: 'ERP Desktop'}, 'ERP Desktop will pause for a security update at 14:30. Save your work in Mail, Document before then, or it will be lost.\nKeep working\nClose anyway', {'Keep working': 'keep_working', 'Close anyway': 'close_anyway'}],
@@ -213,11 +214,46 @@ test('the start page says after 8 seconds that it waits for the network', async 
   await p.close();
 });
 
+test('the outside websites: tabs and tiles, each by its own name', async () => {
+  const p = await open('web', {active: 'bank', tabs: [{id: 'bank', name: 'Example Bank'}, {id: 'gst', name: '<b>GST</b>'}], sites: [{id: 'bank', name: 'Example Bank'}, {id: 'post', name: 'Post'}]});
+  assert.deepEqual(await p.run(`[...document.querySelectorAll('.tab .name,.tname')].map(e=>e.textContent)`), ['Example Bank', '<b>GST</b>', 'Example Bank', 'Post']);
+  assert.deepEqual(await p.run(`[...document.querySelectorAll('[aria-selected=true]')].map(e=>e.title)`), ['Example Bank']);
+  const press = async (what, button = 'left') => {
+    const [x, y] = await p.run(`(()=>{const r=document.querySelector(${JSON.stringify(what)}).getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]})()`);
+    for (const type of ['mousePressed', 'mouseReleased']) await p.s('Input.dispatchMouseEvent', {type, x, y, button, clickCount: 1});
+  };
+  await press('[data-site=gst] .name');
+  await press('[data-site=gst] .close');
+  await press('[data-site=bank] .name', 'middle');
+  await press('#home');
+  await press('[data-open=post]');
+  assert.deepEqual(await p.run('said'), ['show_site gst', 'close_site gst', 'close_site bank', 'show_site -', 'open_site post']);
+  await p.run(`said.length=0;document.querySelector('[data-open=post]').click()`);
+  assert.deepEqual(await p.run('said'), [], "a script's click must not count");
+  await p.close();
+});
+
+test('the find bar and the picture of what to share', async () => {
+  const f = await open('find', {code: '1/3'}, {width: 340, height: 44});
+  await f.s('Input.insertText', {text: 'two words'});
+  await f.key('Enter', 13);
+  await f.key('Escape', 27);
+  assert.deepEqual(await f.run('said'), ['find two words', 'find_next two words', 'close']);
+  await f.close();
+  const p = await open('pick', {items: [{id: '0', title: 'Screen 1', picture: ''}, {id: '1', title: '<i>x</i>', picture: 'https://example.com/x.png'}]});
+  assert.equal(await p.texts(), 'Screen 1\n<i>x</i>\nClose');
+  assert.equal(await p.run(`document.querySelectorAll('img[src]').length`), 0);
+  await p.click('<i>x</i>');
+  await p.click('Close');
+  assert.deepEqual(await p.run('said'), ['pick 1', 'close']);
+  await p.close();
+});
+
 test('nothing from outside, and no error in any page', () => {
   const own = readdirSync(pages).filter((n) => /\.(html|css|js|svg)$/.test(n));
   for (const n of own.filter((n) => n.endsWith('.html'))) {
     const s = readFileSync(join(pages, n), 'utf8');
-    assert.match(s, /http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'"/, n);
+    assert.match(s, /http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'( data:)?; base-uri 'none'; form-action 'none'"/, n);
     assert.doesNotMatch(s, /https?:|<script>|<style|style="|\son\w+=/, n);
   }
   assert.deepEqual([...new Set(asked)].filter((u) => !own.includes(u.slice(1)) && u !== '/favicon.ico'), []);

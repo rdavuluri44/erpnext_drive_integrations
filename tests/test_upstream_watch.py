@@ -328,65 +328,66 @@ class UpstreamWatchTests(unittest.TestCase):
 
     def test_the_awaited_build_is_reported_the_day_it_appears_in_spite_of_the_decision_to_wait(self):
         """P198: the entry in docs/upstream-findings.json is about the hold, not about the build that ends it."""
-        waits = {'finding': 'minimum:cef@156.0.35:156.0.8078.159', 'decided': '2026-11-23', 'disposition': 'wait',
+        waits = {'finding': 'minimum:electron@45.8.0:156.0.8078.159', 'decided': '2026-11-23', 'disposition': 'wait',
                  'item': 'P198', 'until': '2027-01-07', 'reason': 'with no staff member yet'}
         (self.source / 'docs').mkdir()
         (self.source / 'docs/upstream-findings.json').write_text(json.dumps({'decisions': [waits]}))
-        self.with_cef(self.CEF)
+        self.with_electron(self.ELECTRON)
         day = TODAY + datetime.timedelta(days=1)
 
         def http(*builds):
-            rows = [{'cef_version': '%s+g0000000+chromium-%s' % b[:2], 'chromium_version': b[1], 'channel': b[2]} for b in builds]
-            return FakeHTTP({'cef-builds.spotifycdn.com/index.json': {'windows64': {'versions': rows}}, **answers()})
-        quiet, _ = self.run_watch(http(*self.CEF), today=day)
+            return FakeHTTP({'releases.electronjs.org/releases.json': self.rows(builds), **answers()})
+        quiet, _ = self.run_watch(http(*self.ELECTRON), today=day)
         self.assertFalse((self.out / (str(day) + '.md')).exists(), 'nothing new: no digest')
         before = json.loads((self.out / 'status.json').read_text())['urgent']
-        self.assertFalse([i for i in before if 'cef@' in i])
+        self.assertFalse([i for i in before if 'electron@' in i])
         day += datetime.timedelta(days=1)
-        code, _ = self.run_watch(http(*self.CEF, ('156.0.36', '156.0.8078.159', 'stable')), today=day)
+        code, _ = self.run_watch(http(*self.ELECTRON, ('45.8.2', '156.0.8078.159')), today=day)
         text = (self.out / (str(day) + '.md')).read_text(encoding='utf-8')
-        self.assertIn("URGENT: CEF (the Windows client's browser) 156.0.35: newer build of our branch: 156.0.36", text)
-        self.assertIn('CEF has the fix we wait for', text)
+        self.assertIn("URGENT: Electron (the Windows client's browser) 45.8.0: newer build of our branch: 45.8.2", text)
+        self.assertIn('Electron has the fix we wait for', text)
         self.assertEqual(code, 2, 'an urgent finding: the alert sender tells the admin')
-        self.assertIn('release:cef@156.0.35:156.0.36', json.loads((self.out / 'status.json').read_text())['urgent'])
+        self.assertIn('release:electron@45.8.0:45.8.2', json.loads((self.out / 'status.json').read_text())['urgent'])
 
-    def with_cef(self, builds, pinned='156.0.35+gee5e2fa+chromium-156.0.8078.149'):
+    def with_electron(self, builds, pinned=('45.8.0', '156.0.8078.149')):
         """The sample checkout with the Windows client's browser pinned, and the publisher's list of builds."""
-        lock = self.source / 'integrations/desktop-client/app/cef.lock.json'
+        lock = self.source / 'integrations/desktop-client/app/electron.lock.json'
         lock.parent.mkdir(parents=True, exist_ok=True)
-        lock.write_text(json.dumps({'version': pinned}))
+        lock.write_text(json.dumps({'version': pinned[0], 'chromium': pinned[1]}))
         path = self.source / 'deployment/upstream-watch.json'
         catalog = json.loads(path.read_text())
         real = json.loads((ROOT / 'deployment/upstream-watch.json').read_text(encoding='utf-8'))
-        catalog['sources']['cef'] = {**real['sources']['cef'], 'chromium_minimum': {
+        catalog['sources']['electron'] = {**real['sources']['electron'], 'chromium_minimum': {
             'version': '156.0.8078.159', 'why': 'it fixes CVE-2026-155242 (critical)'}}
         path.write_text(json.dumps(catalog))
-        rows = [{'cef_version': '%s+g0000000+chromium-%s' % (cef, chromium), 'chromium_version': chromium, 'channel': channel}
-                for cef, chromium, channel in builds]
-        self.run_watch(FakeHTTP({'cef-builds.spotifycdn.com/index.json': {'windows64': {'versions': rows}}, **answers()}))
+        self.run_watch(FakeHTTP({'releases.electronjs.org/releases.json': self.rows(builds), **answers()}))
         return (self.out / '2026-11-23-baseline.md').read_text(encoding='utf-8')
 
-    CEF = [('156.0.35', '156.0.8078.149', 'stable'), ('156.0.34', '156.0.8078.129', 'stable'),
-           ('150.0.26', '150.0.7871.323', 'stable'), ('160.1.0', '160.0.8195.19', 'beta')]
+    ELECTRON = [('45.8.0', '156.0.8078.149'), ('45.7.0', '156.0.8078.129'), ('43.10.1', '150.0.7871.323'),
+                ('46.0.0-beta.3', '160.0.8195.19'), ('47.0.0-nightly.20261221', '162.0.8224.0')]
+
+    @staticmethod
+    def rows(builds):
+        return [{'version': version, 'chrome': chromium, 'files': ['linux-x64', 'win32-x64']} for version, chromium in builds]
 
     def test_the_windows_clients_browser_is_held_until_the_fix_is_in(self):
-        text = self.with_cef(self.CEF)
+        text = self.with_electron(self.ELECTRON)
         self.assertIn('Chromium 156.0.8078.149 is below 156.0.8078.159: no release to people', text)
-        self.assertIn('CEF has no build of our branch with it yet', text)
+        self.assertIn('Electron has no build of our branch with it yet', text)
         self.assertIn('CVE-2026-155242', text)
-        self.assertNotIn(':cef@156.0.35:160', text, 'a beta is no newer branch')
+        self.assertNotIn(':electron@45.8.0:46', text, 'a beta is no newer branch')
         self.assertNotIn('newer build of our branch', text)
 
     def test_a_newer_build_of_the_branch_is_named_with_its_chromium(self):
-        text = self.with_cef(self.CEF + [('156.0.36', '156.0.8078.159', 'stable'), ('158.0.7', '158.0.8127.108', 'stable')])
-        self.assertIn('newer build of our branch: 156.0.36 with Chromium 156.0.8078.159 (ours 156.0.8078.149)', text)
-        self.assertIn('CEF has it: 156.0.36', text)
-        self.assertIn('newer branch: 158.0.7 with Chromium 158.0.8127.108', text)
+        text = self.with_electron(self.ELECTRON + [('45.8.2', '156.0.8078.159'), ('46.0.1', '158.0.8127.108')])
+        self.assertIn('newer build of our branch: 45.8.2 with Chromium 156.0.8078.159 (ours 156.0.8078.149)', text)
+        self.assertIn('Electron has it: 45.8.2', text)
+        self.assertIn('newer branch: 46.0.1 with Chromium 158.0.8127.108', text)
 
     def test_the_hold_ends_when_our_pin_has_the_fix_and_a_missing_build_is_said(self):
-        text = self.with_cef(self.CEF, pinned='156.0.36+g0000000+chromium-156.0.8078.159')
+        text = self.with_electron(self.ELECTRON, pinned=('45.8.2', '156.0.8078.159'))
         self.assertNotIn('no release to people', text)
-        self.assertIn('our build 156.0.36 is not listed', text)
+        self.assertIn('our build 45.8.2 is not listed', text)
 
     def test_output_inside_the_checkout_is_refused(self):
         with self.assertRaises(ValueError):
@@ -410,10 +411,9 @@ class RepositoryInventoryTests(unittest.TestCase):
                     'ghcr.io/google/cadvisor']:
             self.assertIn(key, names)
         # P198: the Windows client's browser, from its lock, with the Chromium inside it.
-        lock = json.loads((ROOT / 'integrations/desktop-client/app/cef.lock.json').read_text(encoding='utf-8'))
-        cef = next(c for c in items if c['key'] == 'cef')
-        self.assertTrue(lock['version'].startswith(cef['version'] + '+'))
-        self.assertTrue(lock['version'].endswith('chromium-' + cef['chromium']))
+        lock = json.loads((ROOT / 'integrations/desktop-client/app/electron.lock.json').read_text(encoding='utf-8'))
+        electron = next(c for c in items if c['key'] == 'electron')
+        self.assertEqual((electron['version'], electron['chromium']), (lock['version'], lock['chromium']))
         # P198: a Go library built into our own program takes its version from that program's go.mod.
         relay = next(c for c in items if c['key'] == 'pion/turn')
         self.assertIn('\t' + relay['osv']['name'] + ' ' + relay['version'] + '\n',

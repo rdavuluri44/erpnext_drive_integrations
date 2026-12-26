@@ -31,7 +31,12 @@ for (const t of ['keydown', 'keyup']) document.addEventListener(t, (e) =>
 PAGES = {
     "desk": "<title>Desk</title><button id=ph-home onclick='got.push(\"home\")'>h</button><button id=do style='position:fixed;left:200px;top:20px;width:200px;height:40px'>do</button>"
             "<iframe src=https://app.example.com/frame style='position:fixed;left:20px;top:200px;width:400px;height:200px'></iframe>"
-            "<script>for (const n of ['helper','open','visible','update','key','open-link']) window.desktopClient && desktopClient.on(n, (v) => got.push([n, v === undefined ? null : v]))</script>",
+            "<script>window.files = {}; const note = (n) => async (v) => { let w = v === undefined ? null : v; if (w && w.blob) { const { blob, ...rest } = w; files[w.name] = blob; w = { ...rest, size: blob.size, text: (await blob.slice(0, 40).text()) }; } got.push([n, w]); };"
+            "for (const n of ['helper','open','visible','update','key','open-link','download']) window.desktopClient && desktopClient.on(n, note(n)); if (window.desktopClient) { desktopClient.web.on('web', note('web')); desktopClient.support.on('support', note('support')); }</script>",
+    # Outside websites.
+    "bank": "<title>Bank</title><button id=do style='position:fixed;left:200px;top:20px;width:200px;height:40px'>do</button><input id=file type=file style='position:fixed;left:200px;top:80px;width:200px;height:40px'>",
+    "pay": "<title>Pay</title><p>pay<input id=file type=file style='position:fixed;left:200px;top:80px;width:200px;height:40px'>",
+    "alone": "<title>Pay</title><p>a sign-in that wants no opener",
     "frame": "<title>f</title><button>in the frame</button>",
     "page": "<title>Other page</title><p>page",
     "printview": "<title>For paper</title><p>A page to print",
@@ -82,7 +87,11 @@ class Sites:
         subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=wc check", "-addext",
                         "subjectAltName=DNS:*.example.com,DNS:localhost", "-keyout", key, "-out", cert], check=True, capture_output=True)
         subprocess.run(["certutil", "-f", "-addstore", "Root", cert], check=True, capture_output=True)
+        self.cookies = {}      # host -> every Cookie header it got
         self.jobs, self.loads, self.answers, self.number, self.status = {}, {}, {}, itertools.count(1), 200
+        self.posted = []
+        self.user = "one"      # who is signed in, as the ERP's own cookie says
+        self.signs_in = False      # the Desk's address leads to the sign-in
         sites = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -99,6 +108,7 @@ class Sites:
                 self.wfile.write(body)
 
             def do_GET(self):
+                sites.cookies.setdefault(self.headers.get("Host", "").split(":")[0], set()).add(self.headers.get("Cookie") or "")
                 url = urllib.parse.urlsplit(self.path)
                 ask = dict(urllib.parse.parse_qsl(url.query))
                 if url.path == "/next":
@@ -109,6 +119,19 @@ class Sites:
                         self.give(200, json.dumps(sites.jobs[who].get(timeout=15)).encode(), "application/json")
                     except queue.Empty:
                         self.give(204)
+                elif url.path == "/app" and sites.signs_in:
+                    self.give(302, Location="/login")
+                elif url.path == "/received-file":      # a file somebody sent: here, in the archive, or ended
+                    if ask["id"].startswith("archived"):
+                        self.give(200, b"<!doctype html><title>r</title><p>In the archive")
+                    elif ask["id"].startswith("ended"):
+                        self.give(404, b"<!doctype html><title>r</title><p>This link has ended.")
+                    else:
+                        self.give(302, Location=f"/{ask['id']}.csv")
+                elif url.path == "/sw.js":
+                    self.give(200, b"0", "text/javascript")
+                elif url.path == "/opened":      # an attachment that a page shows; the engine may keep it for a year
+                    self.give(200, b"INSIDE-" + url.query.upper().encode() + b" of the file\r\n" * 4000, "text/plain", Cache_Control="max-age=31536000", ETag='"1"')
                 elif "oauth2_logins" in url.path:
                     self.give(403, b"refused")
                 elif url.path.endswith((".wctest", ".md", ".url", ".lnk", ".library-ms", ".theme")):
@@ -131,14 +154,27 @@ class Sites:
                 elif url.path.endswith("-late.csv"):      # nothing at all for 8 seconds
                     time.sleep(8)
                     self.give(200, b"a,b\r\n", "text/csv", Content_Disposition=f'attachment; filename="{url.path[1:]}"')
+                elif url.query == "broken":      # says more than comes
+                    self.send_response(200)
+                    for line in (("Content-Length", "9999"), ("Content-Type", "text/csv"), ("Content-Disposition", 'attachment; filename="x.csv"')):
+                        self.send_header(*line)
+                    self.end_headers()
+                    self.wfile.write(b"a,b")
+                    self.close_connection = True
                 elif url.path.endswith(".csv"):
                     self.give(200, b"a,b\r\n", "text/csv", Content_Disposition=f'attachment; filename="{url.path[1:]}"')
                 else:
                     who = "desk" if url.path == "/app" else url.path[1:]
-                    self.give(sites.status if who == "desk" else 200, ("<!doctype html>" + AGENT % who + PAGES.get(who, "")).encode())
+                    self.give(sites.status if who == "desk" else 200, ("<!doctype html>" + AGENT % who + PAGES.get(who, "")).encode(),
+                              **({"Set_Cookie": f"user_id={sites.user}; Path=/"} if who == "desk" else {"Cross_Origin_Opener_Policy": "same-origin-allow-popups"} if who == "alone" else {}))
 
             def do_POST(self):
-                answer = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                body = self.rfile.read(int(self.headers["Content-Length"]))
+                if self.path != "/said":
+                    sites.posted.append(body)
+                    self.give(200, b"a,b\r\n", "text/csv", Content_Disposition='attachment; filename="post.csv"')
+                    return
+                answer = json.loads(body)
                 sites.answers.setdefault(answer["id"], queue.Queue()).put(answer["out"])
                 self.give(204)
 
@@ -402,6 +438,44 @@ class Relay:
                 self._say(other, self._message(0x0017, bytes(12), [(0x12, self._place(user["port"])), (0x13, body)]))
         except OSError:
             pass
+
+
+class Main:
+    """The line to checks.js in the running app: run(js) looks into its main program ("it" is the App of src/app.js)."""
+
+    def __init__(self):
+        self.server, self.line, self.answers, self.number = socket.create_server(("127.0.0.1", 0)), None, {}, itertools.count(1)
+        self.port = self.server.getsockname()[1]
+        self.errors = []
+        threading.Thread(target=self._accept, daemon=True).start()
+
+    def _accept(self):
+        while True:
+            line, _ = self.server.accept()
+            threading.Thread(target=self._hear, args=(line,), daemon=True).start()
+
+    def _hear(self, line):
+        try:
+            for text in line.makefile("r", encoding="utf-8"):
+                said = json.loads(text)
+                if "pid" in said:
+                    self.line = line
+                elif "error" in said:
+                    self.errors.append(said["error"])
+                    print("  ERROR in the app:", said["error"], flush=True)
+                else:
+                    self.answers.setdefault(said["id"], queue.Queue()).put(said["out"])
+        except OSError:
+            pass
+
+    def run(self, js, seconds=20):
+        number = next(self.number)
+        waiting = self.answers.setdefault(number, queue.Queue())
+        try:
+            self.line.sendall((json.dumps({"id": number, "js": js}) + "\n").encode())
+            return waiting.get(timeout=seconds)
+        except (queue.Empty, OSError, AttributeError):
+            return "no answer from the app"
 
 
 class Network:

@@ -322,10 +322,10 @@ class RepositoryPlanTests(unittest.TestCase):
         self.assertEqual(len({i['id'] for i in planned}), len(planned))
 
     def test_the_windows_clients_browser_package_is_kept_with_its_checksum(self):
-        lock = json.loads((ROOT / 'integrations/desktop-client/app/cef.lock.json').read_text(encoding='utf-8'))
-        cef = [i for i in uc.plan(ROOT) if i['key'] == 'cef']
-        self.assertEqual([(i['kind'], i['version']) for i in cef], [('models', lock['version'])])
-        self.assertEqual([(f['url'], f['sha256']) for f in cef[0]['files']], [(lock['url'], lock['sha256'])])
+        lock = json.loads((ROOT / 'integrations/desktop-client/app/electron.lock.json').read_text(encoding='utf-8'))
+        electron = [i for i in uc.plan(ROOT) if i['key'] == 'electron']
+        self.assertEqual([(i['kind'], i['version']) for i in electron], [('models', lock['version'])])
+        self.assertEqual([(f['url'], f['sha256']) for f in electron[0]['files']], [(lock['url'], lock['sha256'])])
 
     def test_the_minifasnet_build_files_are_kept_with_their_checksums(self):
         # P135 (owner, 1 December 2026): every package the LiteRT build installed, and the Python it ran on.

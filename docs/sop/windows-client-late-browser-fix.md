@@ -31,7 +31,7 @@ it. The day a release with it is out, it is reported as urgent, whatever was dec
 1. **Read the notice:** the flaw's number, how serious, whether it is used in attacks, the Chromium version that fixes it.
 2. **Compare** with the Chromium version we ship (`integrations/desktop-client/app/electron.lock.json`).
 3. **Tell the owner the same day,** in a few lines: what the flaw lets someone do; that it is or is not used in attacks; how long
-   Electron has taken lately; what protects us meanwhile (only our own sites load, other addresses open in the person's own browser,
+   Electron has taken lately; what protects us meanwhile (only our own sites and the listed websites load,
    Chromium's sandbox is on); what a pause costs. One recommendation:
    - used in attacks, and our own pages could carry it (for example through a mail or a picture): pause;
    - otherwise: go on, look again every day.
