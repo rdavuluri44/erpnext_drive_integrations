@@ -1,10 +1,11 @@
 {
   "manifest_version": 3,
   "name": "Thin client Web app",
-  "description": "Keeps the Web app to one window (and one second window for a site's payment or sign-in page) on the allowed sites (P219); Ctrl+PageUp and Ctrl+PageDown move between its tabs, and an address of the Desk goes to the Desk (P276). On a PC shared by several desks, a site's passkey prompt borrows the PC's Bluetooth (P310). Counts the addresses a listed site's own page asked for and the policy refused, for the admin (P374).",
+  "description": "Keeps the Web app to one window (and one second window for a site's payment or sign-in page) on the allowed sites (P219); Ctrl+PageUp and Ctrl+PageDown move between its tabs, and an address of the Desk goes to the Desk (P276). On a PC shared by several desks, a site's passkey prompt borrows the PC's Bluetooth (P310). Counts the addresses a listed site's own page asked for and the policy refused, for the admin (P374). Uploads and downloads per site: the file chooser, dropped and pasted files, downloads and Ctrl+S only where the admin ticked them, and the Desk is told (P374).",
   "version": "1.0",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwbSsptP9Z0bg3LkQ3XcOx1SOkn4lDyVZGXHKJ7ZvMChpvmqzLMRfuhFmnJPR4FUDC2wy9T/ybq4xgtgMQUr9+eQmV+JGYktDGTTTcyZXnrN0no3saJ5PhJkCCN/WaAG8yPAlUHELqV+tmIBgO/RUYZr0MLeRMeeD+MIbEXJT25vIJxgoV0KI2FEq2nBLAn7rP78QnRyecye9ElwpzxumFfiHsPW6cHmW12zCJW024qEWkHhITdbFN/r+S67wsbtLSA/FvT4VQ6g14KogeO2ClnZjNS/Jf3HrmTL8d8Sv+m8cU/0ehoGfUF1LoM5t5DCBoaJEWtr1lNlE21PQVhmmCQIDAQAB",
   "permissions": [
+    "downloads",
     "nativeMessaging",
     "storage",
     "tabs",
@@ -43,6 +44,17 @@
       ],
       "js": [
         "bluetooth.js"
+      ],
+      "run_at": "document_start",
+      "all_frames": true,
+      "match_origin_as_fallback": true
+    },
+    {
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "files.js"
       ],
       "run_at": "document_start",
       "all_frames": true,

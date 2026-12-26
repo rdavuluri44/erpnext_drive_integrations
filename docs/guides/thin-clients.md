@@ -179,15 +179,21 @@ enrolment bundle. Section 8 and the SOP "Enrolling a company's thin clients" hav
   administrator's device reaches its screen over VNC. ~~No VNC password; the tag is the only gate~~ (6 December 2026),
   replaced on 7 December 2026 (owner: "go for both"):
 - **A support session needs the person's consent** (owner, 7 December 2026). No VNC password: a connection starts only
-  after the person at the thin client allows it, "Support wants to see your screen: Allow / Decline" (the button said
-  "Accept" and the text "unless you accept" until the owner's words of 24 and 25 December 2026, P198); a banner with **End
+  after the person at the thin client allows it, ~~"Support wants to see your screen: Allow / Decline"~~ (the button said
+  "Accept" and the text "unless you accept" until the owner's words of 24 and 25 December 2026, P198; the question and the
+  banner's texts were replaced on 26 December 2026 by "Get help", section 33); a banner with **End
   now** shows while it runs; declined or unanswered is refused; every request and answer is logged (who, device, when,
   the answer). ~~The tag (`tag:admin` only) and the private network stay the outer gates.~~ (replaced 21 December
   2026, below: the administrator's own sign-in and the private network are the outer gates). Why: the person is the
   lock and it protects their privacy; a password in a disk image would be copied everywhere. Accepted trade-off: nobody
   can look at a thin client nobody is sitting at; for those the answer is a reload of the image.
-- **Who looks, with what, and view-only** (owner, 21 December 2026, P348; decision log "the support screen is viewed
-  with UltraVNC's viewer"): a signed-in administrator looks, on whatever computer they use; what they reach comes from
+- **Who looks: a helper, inside their own Desk, through our relay** (owner, 26 December 2026; contract section 17;
+  section 34): the person asks for help in the Desk; a manager above them, or an administrator, takes it in the ERP and
+  sees the screen in their own Desk; only our relay (`tag:support-relay`) connects to the thin client, for a view the ERP
+  allowed, and a page the helper may not open is grey. View only stays the baseline (wayvnc's input disabled, and the
+  gate drops keys, clicks and clipboard). UltraVNC Viewer and every other direct viewer are retired. Replaced:
+- ~~**Who looks, with what, and view-only**~~ (replaced on 26 December 2026 by the bullet above; owner, 21 December 2026,
+  P348; decision log "the support screen is viewed with UltraVNC's viewer"): a signed-in administrator looks, on whatever computer they use; what they reach comes from
   their own sign-in to the private network through the sign-in service (`group:admins`), not from the computer, which
   carries no tag ("dont go by devices. its always the logged user and his previleges"). Administrators view for now; a
   support role with a narrower privilege comes later. The viewer is the UltraVNC Viewer (Windows, "Viewer Only"),
@@ -1098,8 +1104,9 @@ client](../sop/thin-client-approval.md).
 | `integrations/headscale/approve-thinclient.sh`, `expire_thinclients.py` | On the control server: approve a waiting stick by its code; thin-client nodes expire after `HEADSCALE_THINCLIENT_EXPIRY_DAYS` (30, 1 to 365) (P194) |
 | `rootfs/usr/local/sbin/thinclient-tailnet` (`on_trial`, `cmd_weak_wipe`, `ids_line`, `note_ids`, `STICK_ID`, `stick_serial`, `fingerprint`), `thinclient-stick` (`trial`, `trial_kind`, the end of `good`), `thinclient-support-report` (`hardware_ids`) | P227 follow-up (14 December 2026): a weak PC's old vault is kept untouched during a trial (`/run/thinclient/weak-vault-kept`) and wiped once the start is marked good; `thinclient-stick trial` exits 0 (a trial), 1 (not one) or 3 (cannot tell: nothing is wiped); the IDs found, by label, in the start log and `/run/thinclient/hardware-ids`; the stick's USB serial (`stick_serial`) on a stick PC short of two IDs; tests `tests/test_thinclient_tailnet.py`, `tests/test_thinclient_seal.py`, `tests/test_thinclient_report.py` |
 | `integrations/headscale/duplicate_nodes.py` (+ `systemd/headscale-duplicate-nodes.*`) | On the control server, every minute: a critical alert when one node holds two or more connections for `HEADSCALE_DUPLICATE_MINUTES` (5, 2 to 60), naming the node; changes nothing (P227) |
-| `rootfs/usr/local/sbin/thinclient-vnc-gate` (+ `thinclient-vnc.service`) | The consent gate on the private-network address only: asks the person, logs, then joins the connection to wayvnc (P194) |
-| `rootfs/usr/local/lib/thinclient/tcsupport.py` | P198: who may view, asked of the ERP (CONTRACT.md section 15; guide section 32) |
+| `rootfs/usr/local/sbin/thinclient-vnc-gate` (+ `thinclient-vnc.service`) | The consent gate on the private-network address only: asks the person, logs, then joins the connection to wayvnc (P194); since 26 December 2026 the "Get help" gate: the ERP's view, the person's click, the relay only (section 34) |
+| `rootfs/usr/local/lib/thinclient/tcsupport.py` | P198: ~~who may view, asked of the ERP (CONTRACT.md section 15; guide section 32)~~; since 26 December 2026 the ERP's `view` and `answer` of "Get help" (CONTRACT.md section 17; guide section 34) |
+| `rootfs/usr/local/lib/thinclient/tcrfb.py`, `tccover.py` | "Get help": the RFB proxy between wayvnc and the relay (input dropped, Raw only, grey boxes painted in) and what is covered (the Desk's boxes, sway's focus) (section 34) |
 | `rootfs/usr/local/sbin/thinclient-vnc` | wayvnc as the kiosk user on a private socket, started by the gate only after consent |
 | `rootfs/usr/share/thinclient/consent-extension/`, `thinclient-consent-host` | The prompt and banner over the page, the return to the Desk from a refused page and from the sign-in gateway's empty 400 (P252), and the Ctrl+N rule (our extension, loaded from the image; no other can arrive), and its native-messaging link to the gate |
 | `rootfs/usr/local/lib/thinclient/tcsettings.py`, `rootfs/usr/local/sbin/thinclient-settings` (+ two services) | The signed settings file: checks, signature (gpgv), last good copy, serial, what each setting becomes on the PC |
@@ -1116,7 +1123,7 @@ Settings (all in the private profile; defaults and ranges in the module README):
 `locale` (section 24), `language`, `timezone`, `keyboard_layout`, `ntp_servers`, `display_scale`, `silent_printing`, `bluetooth`,
 `printers`, `default_printer`, `printer_retry_seconds` (60, 15 to 3600), `time_wait_seconds` (15, 0 to 120),
 `debian.*`, `firmware_packages`, `extra_packages`, `compression`, `drop_module_dirs`, `boot.*`, `tailnet.login_server`
-("" = never joins), `tailnet.hostname_prefix` (`thinclient`), `tailnet.vnc_port` (5900, 1024 to 65535). The operator
+("" = never joins), `tailnet.hostname_prefix` (`thinclient`), `tailnet.vnc_port` (5900; fixed at 5900 since the "Get help" image, section 34). The operator
 changes them through the private profile and a new image; the owner decides on printers, hosts and packages.
 **With `settings.url` (P194)** the operational ones (`desk_url`, `allowed_hosts`, `locale`, `language`, `timezone`,
 `keyboard_layout`,
@@ -1147,7 +1154,7 @@ than tailscaled's `mem:`: still memory, still gone at the next start, but readab
 `tests/test_thinclient_waiting.py`.
 
 Tests: `tests/test_thinclient.py`, `tests/test_thinclient_tailnet.py`, `tests/test_headscale_expiry.py`,
-`tests/test_thinclient_consent.py`, `tests/test_thinclient_support_viewers.py` (P198: the owner's list), `tests/test_thinclient_settings.py` (P194), `tests/test_thinclient_stick.py` (updates,
+`tests/test_thinclient_consent.py`, `tests/test_thinclient_support_help.py` and `tests/test_thinclient_support_rfb.py` ("Get help", section 34; they replace `tests/test_thinclient_support_viewers.py`, P198's owner's list), `tests/test_thinclient_settings.py` (P194), `tests/test_thinclient_stick.py` (updates,
 sticks and desktops), `tests/test_thinclient_desktop.py` (the desktop menu and installers), `tests/test_thinclient_report.py`
 (the support report), `tests/test_thinclient_touchpad.py` (P247: the touchpad), `tests/test_thinclient_start_screen.py` (the built-in logo), `tests/test_thinclient_install.py`
 (P218: TC_INSTALL, its refresh, the install mode, the menu settings; P249: the hidden menus and Space; P250: the signed-list check and `status`), `tests/test_thinclient_sdboot.py` (P223, P249: systemd-boot's lines), `tests/test_thinclient_stick_xz.py` (P239: the
@@ -1436,7 +1443,8 @@ Refusal codes of the helper: `not-allowed` (403: wrong host, origin, user or tok
 `no-room` (507, the folder is full), `not-running` (503), `failed` (500).
 
 Settings (in the signed file; who changes them: the operator, with the owner's approval for sites):
-`web.sites` (`[]`, 0 to 20 sites, 1 to 20 hosts each, 100 in all), `web.idle_minutes` (60, 5 to 240; 15 until the session lock),
+`web.sites` (`[]`, 0 to 100 sites, 1 to 20 hosts each, 400 in all; 20 and 100 until P374, section 23c), `web.media_sites`,
+`web.upload_sites` and `web.download_sites` (0 to 100 ids each; section 23c), `web.idle_minutes` (60, 5 to 240; 15 until the session lock),
 `web.save_seconds` (60, 10 to 300), `web.handover_mb` (256, 32 to 1024), `web.memory_max_mb` (1200, 400 to 3000),
 `web.ports` (`[80, 443]`, 1 to 10 ports), `web.pdf_download` (`true`).
 
@@ -4732,6 +4740,9 @@ now, Later; section 10) stays. With nobody signed in, the PC switches at its nex
   `PUBLISH_ALLOW_FROM` (the ERP's private address or addresses, required), `PUBLISH_PER_HOUR_MAX` (120, 1 to 600),
   `THINCLIENT_PROFILE`, `SETTINGS_FOLDER`, `SIGNING_KEY` (key id; the key stays in that host's `GNUPGHOME`),
   `TAILSCALE`. The private network's policy lets `tag:server` reach `tag:thinclient:53317` over UDP only, for the nudge.
+  `POST /publish` takes `sites`, `media_sites` and, since section 23c, `upload_sites` and `download_sites`; its limits
+  are the thin client's own (`tcsettings.LIMITS`: 100 sites, 20 hosts a site, 400 hosts together, 100 ids a list), and a
+  body may be 512 KB (`BODY_MAX`; the largest valid list is about 216 KB, see section 23c).
 - Thin client: `tclocalsend.py` (`make_nudge`, `nudge_datagram`, `nudge_parts`, `nudge_message`, `NudgeGate`,
   `touch_nudge`), `thinclient-localsend` (`on_nudge`, `nudge_signed`: gpgv with `/etc/thinclient/settings-keyring.gpg`),
   `thinclient-settings` (`wait`, `interval_seconds`), `thinclient-update-nudge.path`; `tcsettings.py`
@@ -4817,6 +4828,132 @@ stack (`integrations/chat/README.md`); the Windows client's line (`tag:desktopcl
   picture, and (once the packages are in) a shared screen.
 - Whether Chromium's picker offers the Desk's own tab in the Desk window, and its texts (Chromium's, not agreed with
   the owner).
+
+## 23c. Uploads and downloads per site, never-allowed hosts, longer lists (P374, P219; 26 December 2026)
+
+**State:** code on branch `tc/next-1226-web` (26 December 2026), unit-tested; not yet in an image, on the test site or on
+a PC. Decided by the owner, 26 December 2026 (CONTRACT section 16, "Outside websites and files"): the same rules on the
+thin client and the Windows client; files of ours never land on the PC, and an outside website gets one only where an
+administrator allowed it; "Upload files" and "Download files" ticks per site, off for a new site; the sites already
+listed keep both on when the ticks are introduced. The texts the person sees were agreed the same day; the Desk draws
+them (the thin client only tells the Desk what happened). Written with AI assistance (Claude).
+
+### Workflow
+
+| Who | Does |
+|:--|:--|
+| Admin (System Manager) | on the ERP page **Web sites on thin clients**, ticks **Upload files** and **Download files** per site, beside **Camera and microphone**; the ERP writes `web_never.json` (the hosts no site may have) |
+| The ERP and the settings publisher | put the ticks into the signed settings as `web.upload_sites` and `web.download_sites` (ids of `web.sites`). The ERP always sends both lists, also empty; the publisher signs a list it is sent as sent (`[]` stays `[]`) and leaves out a list it is not sent (an ERP from before the ticks), also when the company's profile has one: never `[]` in its place |
+| Thin client (`thinclient-settings`) | writes them into the Web browser's policy, the Web extension's `sites.json` and `thinclient-web-ctl`'s `web.json`, as for the other Web settings |
+| The person, on a site that may | uploads (file chooser, drop, paste) and downloads as before; the Desk hears of each upload (`uploaded`: the site, the file's name and size) |
+| The person, on a site that may not | the file chooser does not open, a dropped or pasted file does nothing, a download is cancelled, Ctrl+S does nothing; the Desk shows the agreed text ("You cannot upload files to this site. Ask your administrator if your work needs it." or "You cannot download files from this site. Ask your administrator if your work needs it.") |
+| The person, on a page that is not allowed | the page is refused as before (closed, or back); the Desk hears `blocked` with the host only (today's Desk only for a site's tab that closed, as before; see "Messages to the Desk") and decides, with the ERP's `ask`, whether the person may ask for it ("This site is not on our list. Why do you need it?") or reads "This site is not allowed." |
+
+**The settings, absent and present.** `web.upload_sites` and `web.download_sites` are keys of the `web` group:
+- **absent** (a settings file from an ERP that does not know them yet): every listed site keeps both on, as before;
+- **present, `[]` included**: only the sites in the list may (`[]` = none).
+
+The signing tool leaves a key out only while it is absent, so `[]` reaches the thin client as "none". An image older than
+this one ignores both keys (P222) and keeps its former behaviour: every site may upload and download.
+
+**The settings publisher** (`integrations/thinclient/settings_publisher.py`) keeps the same difference all the way:
+`POST /publish` may leave `upload_sites` or `download_sites` out (an older ERP still works); a list left out is left
+out of the merged profile, the signed settings file, the kept list (`web-sites.json`) and `GET /sites`; a list sent,
+`[]` included, is kept and answered as sent. Before the ERP's first save, `GET /sites` answers the profile's own lists
+only when the profile has them. The ERP reads that answer the same way (a list left out: every site has the tick).
+
+**Deploy order: the settings publisher goes out before the ERP release.** The ERP with the ticks always sends
+`upload_sites` and `download_sites`; a publisher from before them refuses a body with keys it does not know, so every
+save on the Websites page would answer "Not saved. Nothing was changed. Try again." The new publisher takes the former
+body too, so it can go out first at any time.
+
+**Longer lists.** 100 sites, 400 host names together, 100 ids in each of `web.media_sites`, `web.upload_sites` and
+`web.download_sites`, 20 host names per site (20 sites and 100 hosts before); the settings file may be 2 MB (256 KB
+before). An older image refuses a whole settings file with a value out of its range, so the ERP keeps the former limits
+until every thin client runs an image with these (its own setting, default the former).
+
+**Never-allowed hosts.** `erpnext_drive_integrations/thinclient_sessions/web_never.json`,
+`{"version": 1, "hosts": {"mail": [], "transfer": [], "storage": [], "social": []}}`, written by the ERP, copied into
+the image at the build (`/usr/share/thinclient/web-never.json`). An entry covers the host and everything below it and
+wins over every listed site: a listed `example.com` never opens a refused `mail.example.com`. A site whose own address
+is under an entry is not offered at all. **No image goes out without the list:** a build whose file is missing, or
+whose four lists are all empty, stops (`thinclient.py render` and `build_in_container.sh`). Only a test build may go
+on, with `TC_WEB_NEVER_ALLOW_EMPTY=1`: it prints a loud warning ("TEST BUILD ... Never roll it out") and writes
+`"web_never_empty": true` into the image's build info (`/etc/thinclient/build.json`), so such an image is recognisable.
+
+**Messages to the Desk** (the existing blocked-message path, section 10 of the contract): the Web extension hands the
+consent mark `/.thinclient/blocked` over as before, now with one message in its fragment (never sent to the Desk's
+server): `type=blocked&host=...`, `type=upload-off&site=...`, `type=download-off&site=...`,
+`type=uploaded&site=...&name=...&size=...`. The consent extension checks it and posts `{source: "thinclient", type, ...}`
+to the Desk's page, each type only when the Desk announced it in its `hello` (`can`); the plain mark stays the
+`blocked` of before. One message per 1.2 s, the same one again within 10 s once.
+
+**Today's Desk sees what it saw before.** Before P374 the Desk was told `blocked` only when a site's tab that never
+showed a page was closed. That case is sent as before. Every other refused page (a page that went back, a site's second
+window, a page's new window) carries `extra=1` in the fragment; `desk-link.js` posts it (without the mark) only when the
+Desk's `can` contains `upload-off`, that is, a Desk that knows the new types. A Desk that announces only `open-link`
+and `blocked` (today's production Desk) gets nothing new until the ERP release.
+
+### Logic
+
+| Rule | Who, when, why |
+|:--|:--|
+| Upload and download are ticks per site; a new site has both off. | Owner, 26 December 2026 (CONTRACT section 16). |
+| Absent keys keep both on for every listed site; a present list, `[]` included, allows only its sites. | Owner, 26 December 2026: "sites already on the list keep upload and download on"; the coordinator's precision the same day: `[]` means none, never absent. |
+| Ticks are keys of the group, not of each site. | P222: an older image leaves an unknown key of a group out and takes the file; an unknown key inside a site refuses it. |
+| A never-allowed entry wins over every listed site and covers everything below it. | Owner, 26 December 2026 (CONTRACT section 16). |
+| The Desk is told the host only, never a path; for an upload only the file's name and size. | CONTRACT section 16. |
+| An older Desk gets `blocked` only in the case it got before (a site's tab that closed); the other refused pages only reach a Desk whose `can` has `upload-off`. | The coordinator, 26 December 2026: what staff see on today's Desk does not change before the ERP release. |
+| A missing or empty never-list stops the image build; only `TC_WEB_NEVER_ALLOW_EMPTY=1` (a test build) goes on, loudly, and says so in the build info. | The coordinator, 26 December 2026: no image goes out without the list. Replaces the warning-only build of the same day. |
+| What the person reads is drawn by the Desk, not the thin client. | CONTRACT section 16 ("It tells the Desk, and the Desk shows the texts"). |
+| Printing stays off for every site, so there is no print to PDF. | P219 (`PrintingEnabled` false), unchanged. |
+
+### Code
+
+- `rootfs/usr/local/lib/thinclient/tcsettings.py`: `DEFAULTS['web']` (`upload_sites`, `download_sites`: `None`),
+  `LIMITS` (`web.sites` 100, `web.hosts_total` 400, `web.media_sites`, `web.upload_sites`, `web.download_sites` 100),
+  `web_errors`, `SETTINGS_MAX_BYTES` (2 MB), `WEB_NEVER_FILE`, `web_never`, `never_hosts`, `never_covers`,
+  `web_open_sites` (each site's `upload` and `download`), `web_hosts`, `web_file_blocks`; `web_policy`
+  (`URLBlocklist` with the never-allowed hosts, `DownloadRestrictions` 3 while no site may download,
+  `FileSystemReadBlockedForUrls`, `ClipboardBlockedForUrls`, `FileSystemWriteBlockedForUrls`), `web_settings` and
+  `sites.json` (`upload`, `download`, `never`).
+- `rootfs/usr/local/sbin/thinclient-settings` and `thinclient-enrol`: the 2 MB fetch.
+- `rootfs/usr/share/thinclient/web-extension/files.js` (new; every frame, the extension's own world, from the document's
+  start): the file chooser (click and the box's `input` and `change`), drag and drop, paste, Ctrl+S; `background.js`:
+  `filesFor`, `fileMessage`, `checkDownload` (`chrome.downloads.onDeterminingFilename` and `onCreated`), `never`,
+  `tellBlocked`, `deskMessage` (`DESK_GAP_MS` 1.2 s, `DESK_SAME_MS` 10 s, at most 20 waiting, names cut to 120
+  characters); `manifest.json` (`downloads`, `files.js`).
+- `rootfs/usr/share/thinclient/consent-extension/background.js` (`blockedMark`, `blockedInfo`, `handedBlocked`,
+  `tellDeskBlocked`) and `desk-link.js` (`webInfo`).
+- `rootfs/usr/local/sbin/thinclient-web-ctl`: `downloads_allowed`, and `scan` deletes a finished download while no site
+  may download.
+- `thinclient.py` (`WEB_NEVER_SOURCE`, `WEB_NEVER_ALLOW_EMPTY`, `web_never_text`, `render`: stops on a missing or
+  empty list, or writes `web_never_empty` into `build.json` under the test switch), `build_in_container.sh` (mounts the
+  file as `TC_WEB_NEVER`; stops without it unless `TC_WEB_NEVER_ALLOW_EMPTY=1`, which it passes on).
+- `integrations/thinclient/settings_publisher.py`: `web_list` (takes `upload_sites` and `download_sites`, each optional;
+  `SITES_MAX`, `SITE_HOSTS_MAX`, `HOSTS_TOTAL_MAX`, `LIST_MAX` read from `tcsettings.LIMITS`, and the refusals name
+  them: "sites is a list of at most 100 sites", "a site has a list of at most 20 hosts", "at most 400 hosts together",
+  "upload_sites is a list of at most 100 site ids"), `merged_profile` and `in_force` (a list left out stays left out),
+  `BODY_MAX` 512 KB (128 KB before). The largest valid body: 100 sites, each with an id of 32, a name of 40 letters
+  written as 12 bytes each by JSON, the ERP's longest address (`https://`, a host of 253, a path of 201: 462), 400
+  hosts of 253 together, and the three lists with all 100 ids: 215 666 bytes, measured by
+  `test_the_largest_valid_body_fits`; the ERP reads `GET /sites`, the same list, up to 256 KB.
+- Tests that render an image use `tests/fixtures/thinclient_web_never.json` (example names only).
+- Tests: `tests/test_thinclient_web_files.py`; `tests/test_thinclient_web.py` (the blocked scenarios now carry the host);
+  `tests/test_thinclient_web_sites.py` (the publisher: both lists present, left out and `[]` through the merge, the
+  signed file and `GET /sites`; 100 sites and 400 hosts taken, 101 and 401 refused; the largest valid body within
+  `BODY_MAX`, through the real request handler).
+
+**Not covered by the unit tests** (to try on a PC): a real file chooser, a file dragged from another window, a picture
+pasted from the Desk, "save page" from the page's menu (whether Chromium makes it a download the extension sees), and a
+download from a site with the tick off. A file box inside a closed shadow root is not seen by `files.js` (its events are
+retargeted); the download check and the policy do not depend on it.
+
+**Setup checklist:** (1) an image with this on every thin client before the ERP raises its limits; (2) `web_never.json`
+in the repository at the build, with at least one host (else the build stops); (3) the ticks on the ERP page; (4) on one thin client: a site with
+both ticks (an upload and a download as before, `uploaded` reaches the Desk), a site with both off (chooser, drop, paste,
+download, Ctrl+S refused, the Desk shows its texts), an unlisted link (`blocked` with its host), a never-allowed host
+under a listed domain (refused).
 
 ## 24. The locale: India by default; dates as dd-MMM-yy (owner, 22 December 2026)
 
@@ -5451,13 +5588,14 @@ approved yet: the page shows).
   `sealed_for_next`, `boot_sealed`), `tcseal.py` (`initrd_digest`); tests `tests/test_thinclient_menu.py`,
   `tests/test_thinclient_install.py`, `tests/test_thinclient_seal.py`.
 
-## 30. Updates approved on an administrator's phone (owner, 25 December 2026: "7= go, for TC too"; built, switched off)
+## 30. Updates approved on an administrator's phone (owner, 25 December 2026: "7= go, for TC too"; built, switched off; switched on through the signed settings, one way)
 
 An administrator approves each thin-client update on their phone with the fingerprint, once for all PCs; any one
 administrator is enough, and no key of ours outside a phone signs updates any more. The thin client reads the same
 update list v2 as the Windows client (`integrations/desktop-client/CONTRACT.md` section 11, fixed on 25 December 2026).
-This build carries the checker, switched off. Turning it on, and dropping today's key, are separate steps for the owner
-(see "Moving over" below).
+This build carries the checker, switched off. It is switched on through the signed settings, one way (owner,
+25 December 2026, option B; see "The switch" below); dropping today's key is a separate step for the owner (see
+"Moving over" below).
 
 ### What the thin client trusts today (looked up on 25 December 2026, branch `tc/next-1224`)
 
@@ -5493,12 +5631,36 @@ This build carries the checker, switched off. Turning it on, and dropping today'
   approved a list with it. A phone approved for the Windows client does not count for the thin client.
 - **What the thin client cannot carry out is refused:** `paused`, `paused_below` and `too_old_after` (it has no pause
   and no last day). A list with any of them is refused (`list_invalid`), because the administrator approved it.
-- **The switch:** `/etc/thinclient/update-approval.json` in the image, `{"mode", "channel", "trusted_phones"}`. Without
-  the file the mode is `off` and nothing is fetched. `key-and-phone`: after today's gpgv check held,
-  `thinclient-stick update` also fetches `<update_url>/latest.list` and needs a phone's approval of this very
-  `latest.json`; both must hold. A mode without the key is refused on purpose. A file that is there but damaged
-  refuses updates (`config_damaged`, `config_phones`): it comes from the build, never from the PC. No image carries
-  the file yet.
+- **The switch:** off unless one of two files is there, both `{"mode", "channel", "trusted_phones"}`. Without either
+  the mode is `off` and nothing is fetched. `key-and-phone`: after today's gpgv check held, `thinclient-stick update`
+  also fetches `<update_url>/latest.list` and needs a phone's approval of this very `latest.json`; both must hold. A
+  mode without the key is refused on purpose. A file that is there but damaged refuses updates (`config_damaged`,
+  `config_phones`).
+  - `/etc/thinclient/update-approval.json` in the image. When an image carries it, it wins and the settings' key is
+    left out (journal line). No image carries it.
+  - **From the signed settings, one way** (owner, 25 December 2026, option B). The image comes with the switch off.
+    After the ERP release the administrator puts the thin client's first list of phones and the switch into the
+    company's settings profile, and signs the settings as usual:
+    `"update": {"phone_approval": {"mode": "key-and-phone", "trusted_phones": <list>}}`, where `<list>` is the
+    `trusted_phones` the ERP's `desktop_updates` first list of phones answers for product `thinclient`, exactly as it
+    gives it (`v` 1, `product` `thinclient`, `channel` `stable` or `trial`, `serial`, 1 to 20 `phones`; no `prev`).
+    `{"mode": "off"}` and leaving the key out are off. Any other value refuses the whole settings file, as other bad
+    settings do (`tcsettings.phone_approval_errors`). While off the key is left out of the signed file, so older
+    images still take it.
+  - The first applied settings file that switches it on writes `update-approval.json` on TC_DATA
+    (`/run/thinclient-data/update-approval.json`, beside the kept links; also at the start from the last good copy),
+    so it holds after a restart. **From then on it is one way:** a settings file that leaves the key out, switches it
+    off or carries another first list changes nothing; that key is left out with one journal line ("update.phone_approval
+    left out of settings serial N: phone approval of updates is on for good on this PC ...") and the rest of the file is
+    applied. Later lists of phones come only through the phone-approved chain (CONTRACT.md section 11).
+  - **Why one way:** the settings are signed with the company's settings key, not the update key. Without the latch,
+    whoever held that key could switch the phone check off again, or put their own phone in as the first list.
+  - **What it does not cover:** whoever can write TC_DATA can delete the kept switch (as they can drop kept links); the
+    next settings file that carries the key switches it on again. A damaged kept switch refuses updates
+    (`config_damaged`) until settings that switch it on write it again. A PC without TC_DATA keeps the switch in memory
+    only, as its settings. The contract's "new beginning" (all phones lost: a first list with a higher serial) cannot
+    reach a thin client through its settings once it is on: that PC needs its kept switch removed or a fresh stick.
+    How to handle it is for the owner.
 - **What the PC keeps:** the links of the chain it took and the highest serial, in
   `/run/thinclient-data/update-phones.json` (TC_DATA). They are checked again from the image's first list at every
   read: whoever can write the stick can drop links (go back to older phones), never add one.
@@ -5514,8 +5676,10 @@ This build carries the checker, switched off. Turning it on, and dropping today'
 ### Moving over from today's key (proposal, for the owner; nothing decided)
 
 1. **The bridge update,** signed with today's key: images in the field (v1.13, v1.14) check gpgv only, so the first
-   update that carries the phone check can reach them only with the key's signature. It carries the checker, the
-   thin client's first list of phones (the owner's phone) and the switch at `key-and-phone`.
+   update that carries the phone check can reach them only with the key's signature. It carries the checker, switched
+   off. After the ERP release the thin client's first list of phones (the owner's phone) and the switch at
+   `key-and-phone` come in the signed settings, one way (owner, 25 December 2026, option B; see "The switch"). Before,
+   this step had the bridge image carry the list and the switch.
 2. **Both, for a while:** every later update is signed with the key and approved on a phone. A PC still on an older
    image takes it by the key alone, so no PC is stranded while some are behind. The support report shows which
    version each PC runs.
@@ -5556,18 +5720,30 @@ checked here: the app's side of P364 is not on this branch.) What still protects
 ### Code
 
 - `rootfs/usr/local/lib/thinclient/tcphoneupdate.py`: the reader (`read_list`, `check_tc_update`), the switch
-  (`approval_settings`, `stick_gate`), what the PC keeps (`kept`, `keep`).
+  (`approval_settings`: the image's file, else the kept one; `stick_gate`), the settings' value (`settings_switch`) and
+  the one-way switch on TC_DATA (`settings_latch`, `APPROVAL_LATCH`), what the PC keeps (`kept`, `keep`).
+- `rootfs/usr/local/lib/thinclient/tcsettings.py`: `DEFAULTS['update']['phone_approval']` (`None`, off),
+  `LIMITS['update.phone_approval.phones']` (1 to 20), `phone_approval_errors`; left out of `update-notice.json`.
+- `rootfs/usr/local/sbin/thinclient-settings`: `phone_approval`, after every applied file and at the start from the
+  last good copy; its journal line once, not at every round.
 - `rootfs/usr/local/sbin/thinclient-stick`: `update` calls `stick_gate` after `verify_manifest`.
-- Tests: `tests/test_thinclient_phone_update.py`, with the contract's 78 examples (a copy of the Windows client's
+- Tests: `tests/test_thinclient_phone_update.py` (also the settings' switch: off by default, on, after a restart, a
+  switch-off and another first list left out, bad values refused, the image's file wins, a damaged kept switch), with
+  the contract's 78 examples (a copy of the Windows client's
   `update/internal/wcu/testdata/list-v2.json` at commit 82adc9185, `tests/fixtures/tc_phone_update/list-v2.json`):
   all 78 read as for the Go reader, same code and same phones kept. A new copy of that file replaces ours.
 
 ### Setup checklist (when the owner turns it on)
 
-1. The owner's phone's public key (its SubjectPublicKeyInfo, base64) goes into the build profile as the thin client's
-   first list of phones; the build writes `/etc/thinclient/update-approval.json` (not built yet).
-2. The ERP's `desktop_updates` serves the `thinclient` product and publishes `latest.list` at the update address.
-3. Each release: the build prints the code of `latest.json`; the administrator compares it with the phone before
+1. The ERP's `desktop_updates` serves the `thinclient` product and publishes `latest.list` at the update address.
+2. The owner makes the thin client's first list of phones on the ERP (`desktop_updates` first list of phones, product
+   `thinclient`, on their own signed-in computer) and compares the phone's code it answers with the code on their
+   phone.
+3. The answer's `trusted_phones` goes, unchanged, into the company's settings profile as
+   `"update": {"phone_approval": {"mode": "key-and-phone", "trusted_phones": ...}}`; the settings are signed and
+   published as usual. **This cannot be undone through the settings:** check the list first. Each thin client's journal
+   then says "phone approval of updates switched on for good".
+4. Each release: the build prints the code of `latest.json`; the administrator compares it with the phone before
    approving.
 
 ## 31. The thin client proves itself for a session's ticket (P394; owner, 25 December 2026)
@@ -5665,6 +5841,10 @@ new name at its next start.
 
 ## 32. Who may view a thin client's screen: the owner's list in the ERP (P198; owner, 25 December 2026)
 
+**Replaced on 26 December 2026 by section 34** ("Get help", CONTRACT.md section 17): the owner's list, `may_view` and
+every direct viewer are gone from the thin client. What stays: the road to the ERP, the session key, the codes and the
+times (20 and 50 seconds). Kept below so the history can be read.
+
 The owner's list "Who may view screens for support" (the agreed list of the Windows client and the thin client of 25
 December 2026, section 6) holds for thin clients too. **The exchange is the shared contract,
 `integrations/desktop-client/CONTRACT.md` section 15**; where this section and the contract differ, section 15 counts.
@@ -5682,8 +5862,8 @@ The ERP's side is `erpnext_drive_integrations/private_network/support_viewers.py
   2. a sign-in name over 140 characters, or with a control or invisible formatting character: refused;
   3. it asks the ERP, waiting at most 10 seconds. Only a yes lets the person be asked; anything else closes the
      connection, and the person sees nothing.
-- **The person at the thin client** still allows or declines ("Support wants to see your screen: Allow / Decline", as
-  before); the banner with **End now** and both time limits stay.
+- **The person at the thin client** still allows or declines (~~"Support wants to see your screen: Allow / Decline", as
+  before~~; replaced on 26 December 2026 by the texts of section 33); the banner with **End now** and both time limits stay.
 - **While the prompt is open and while the view runs** the thin client asks the ERP again every 20 seconds, beside the
   copying of the picture: a no (or the ERP no longer knowing this thin client's key) ends the view at once; with any
   other answer, or none, the view goes on and ends when the last yes is 50 seconds old. A name the owner takes off the
@@ -5733,7 +5913,7 @@ The ERP's side is `erpnext_drive_integrations/private_network/support_viewers.py
   `session over (no answer from the ERP)`. The line's `erp` field holds the ERP's answer. A refused name is escaped in
   the journal line, so it cannot forge another line.
 - **No new text on any screen.**
-- Tests: `tests/test_thinclient_support_viewers.py` (the contract's test values, the signature recomputed, the call's
+- Tests: ~~`tests/test_thinclient_support_viewers.py`~~ (removed with section 34; the contract's test values, the signature recomputed, the call's
   form, refusals, time-outs, the empty list, replays, an end by the list), `tests/test_thinclient_consent.py`.
 
 ### Setup checklist
@@ -5748,7 +5928,238 @@ site's name resolving to its private address on the thin client), its TLS check,
 or an approval, `tailscale whois` naming a tagged node and a person on a real control server, and a view ended by the
 list on a real viewer.
 
-## 33. The business system's part: a session only for a thin client that proves itself, desks, and who may view for support (P394, P198; owner, 25 December 2026)
+## 33. Get help, the extension's part: the question, the strip and the road to the gate (P198; owner, 26 December 2026)
+
+"Get help" lets a helper see the person's window inside the Desk, view only. **The exchange is the shared contract,
+`integrations/desktop-client/CONTRACT.md` section 17**; where this section and the contract differ, section 17 counts. This
+section covers the thin client's own browser extension (the consent extension) and its native helper. The support gate
+(`thinclient-vnc-gate`, `tcsupport.py`), the ERP's `support_help/` and the Desk's page are described with their own parts.
+
+### Workflow
+
+- **The Desk's page** shows "Get help" only on an image whose `tc-info` lists `support` in `can` (agreed for section 17,
+  26 December 2026); an older image sends no `support`, and the Desk then offers nothing.
+- **The Desk's page** (the person's Desk, once a helper has taken the request) posts `support-open` with the request's id,
+  and while the view runs `cover` messages with what the picture must hide, then `support-close`. It never draws the
+  question or the strip.
+- **The extension** takes these only from the Desk's own page, passes them through its native helper to the gate, and
+  hands the gate's answers (`cover-ok`, `support-state`, `support-ended`) back to the Desk's page only.
+- **The person** sees the question, drawn by the extension over the page with the ERP's helper name:
+
+  | Situation | Text | What the person can do |
+  |---|---|---|
+  | A helper asks to see the window | "{helper} wants to help you and asks to see this window. Nothing is shown unless you allow it. You can end it at any time." | **Allow** or **Decline** |
+  | The helper is seeing the window | "{helper} is seeing this window." (a strip at the top) | **End now** |
+  | The page is covered (the helper sees grey) | "{helper} can't see this page." (the same strip) | **End now** |
+
+  The question and the strip go when the gate says the request was withdrawn or the view ended. Every other message
+  ("ended", "connection lost" and so on) is the Desk's, not the extension's.
+
+### Logic
+
+- **The question and the strip are ours, never the page's** (agreed between the thin-client and Windows-client sessions, 26 December 2026; contract section 17, step 5; the texts are the owner's of 26 December). They
+  are drawn in a closed shadow root that the page cannot reach. **Only a real click counts** (`event.isTrusted`) for
+  Allow, Decline and End now, so a page's script cannot press them. A page's script that removes our element, changes its
+  style, sets it hidden or adds an element after it gets it back at once: while the question or the strip shows, our
+  element is put back and kept the page's last element, with its own style. These texts replace the support texts of
+  section 32 and the top of this guide ("Support wants to see your screen", "Support (…) is seeing your screen.").
+- **The strip's text follows the gate.** The gate sends `strip {covered: true|false}`; the strip shows "can't see this
+  page" only when the gate says so, otherwise "is seeing this window", so the person is never told the helper sees nothing
+  when it might see something. A page opened during the view shows the strip as it stands.
+- **Only the Desk's own page reaches the gate**, and only from its top frame: the page posts to its own window
+  (`event.source` is the window and `event.origin` its own address), the content script runs in the top frame only, and
+  the background checks again that the sender is the Desk's address (`desk.json`, written from the signed settings by
+  `tcsettings.own_hosts`) and frame 0. A message from any other page, from a frame, or from another extension is dropped
+  and reaches nothing. The page can never answer the question or end a view through this road: `answer` and `end` come
+  only from our own buttons.
+- **The shapes are checked three times** (content script, background, native helper), and each message is rebuilt with
+  its own fields only: `support-open {view}` (the request's id: letters, digits, `_ . : -`, at most 140); `cover {seq,
+  all, boxes}` (`seq` a whole number from 0, `all` true or false, `boxes` at most 32, each four numbers, width and height
+  not below 0, no number beyond 100000; with `all: true` the boxes are dropped); `support-close`. Anything else is
+  dropped, and the Desk then gets no `cover-ok`: the gate's 2-second rule ends the view (`cover_failed`), the safe side.
+- **The gate's answers go to the Desk's page only**: `cover-ok {seq}`, `support-state {state, helper}` (the state a lower
+  case word, the name at most 140 characters) and `support-ended {reason}` reach the top frame of the tab that shows the
+  Desk's address, never another page. A gate message of any other kind reaches no page (before, every unknown message
+  was shown to every page).
+
+### Code
+
+- `integrations/thinclient/rootfs/usr/share/thinclient/consent-extension/content.js`: the question and the strip
+  (`ask`, `banner`, `stripText`, `show`), the `isTrusted` check, the guard that puts our element back.
+- `.../consent-extension/desk-support.js` (new; top frame, document start): `fromDesk` (the page's three messages),
+  `toDesk` (the gate's three answers). Registered in `manifest.json` with `all_frames: false`.
+- `.../consent-extension/background.js`: `SCREEN` (`request`, `withdrawn`, `active`, `strip`, `ended`: to every page),
+  `DESK_ONLY` (`cover-ok`, `support-state`, `support-ended`: `toDeskPage`), `SUPPORT_FROM_DESK` with `supportShape` (the
+  Desk's address and frame 0 only), and `answer` / `end` rebuilt with their own fields.
+- `integrations/thinclient/rootfs/usr/local/sbin/thinclient-consent-host`: `CAN` has `support` (in `tc-info`'s `can`);
+  `support_shape` and `gate_line` (what goes to
+  `/run/thinclient/consent.sock`); the gate's lines come back unchanged and the extension decides which page gets them.
+- **The messages on `consent.sock`**: to the gate `answer {id, answer: accept|decline}`, `end`, `support-open {view}`,
+  `cover {seq, all, boxes}`, `support-close`; from the gate `request {id, who, device, timeout}` (`who` is the ERP's
+  helper name), `withdrawn`, `active {who}`, `strip {covered}`, `ended`, `cover-ok {seq}`, `support-state {state,
+  helper}`, `support-ended {reason}`.
+- **On the page's window**: the page posts `{source: "desk", type: "support-open" | "cover" | "support-close", ...}`; the
+  extension posts `{source: "thinclient", type: "cover-ok" | "support-state" | "support-ended", ...}` to the page's own
+  address.
+- **Numbers** (constants, the contract's, not settings): at most 32 boxes; a coordinate at most 100000; a helper name at
+  most 140 characters; a request id exactly 32 lower-case hex (contract section 17, "Exact forms"; ~~at most 140
+  characters~~ until 26 December 2026).
+- **No setting**, and no text on the screen beyond the three of the table.
+- Tests: `tests/test_thinclient_get_help_extension.py` (the three texts and the buttons, `isTrusted`, hiding, each
+  message both ways, the address and top-frame checks, the shapes, the native helper's line);
+  `tests/test_thinclient_consent.py` (the existing prompt checks).
+
+### Setup checklist
+
+1. The image carries this extension (it is in every image; nothing to switch on).
+2. `desk.json` names the Desk's address (the signed settings' `desk`), as for the Web app's token.
+3. The gate (`thinclient-vnc-gate`) speaks the messages above; the Desk's page posts its three.
+
+**Not shown yet, only on a real PC with the test site:** the question and the strip drawn by a real Chromium over the real
+Desk (only a fake page in Node so far), the road Desk page to gate and back with the real gate, and a hostile page's
+attempts on a real browser.
+
+## 34. Get help, the support gate's part: the ERP's view, the relay and the grey boxes (P198, P347; owner, 26 December 2026)
+
+A helper sees the person's screen inside their own Desk, through our relay on the server. View only, private network
+only. **The exchange is the shared contract, `integrations/desktop-client/CONTRACT.md` section 17** (with sections 13 to
+15 for the road to the ERP); where this section and the contract differ, section 17 counts. It replaces section 32 (the
+owner's list, `may_view`) and the direct viewers of the SOP (UltraVNC on an administrator's computer). This section is
+the thin client's support gate (`thinclient-vnc-gate`); the question and the strip the person sees are the consent
+extension's (its own section), the ERP's `support_help/`, the relay and the Desk's page are described with their parts.
+
+### Workflow
+
+1. **The person** asks for help in the Desk. **A helper** (everyone above the person by `reports_to`, or an
+   administrator; the ERP decides) takes it.
+2. **The person's Desk** hands the view's id to the gate: `support-open {view}` on the consent channel.
+3. **The gate** asks the ERP itself, `view`. Only `allowed: true` with a helper name goes on; anything else ends here
+   (`support-ended`), and the person sees nothing.
+4. **The consent extension** asks the person with the ERP's helper name (`request`); 30 seconds by default; only a real
+   click counts.
+5. **The gate** sends the ERP `answer`: `allow`, `decline` or `no_answer`. Only after the ERP took `allow` does it accept
+   the relay's connection.
+6. **The relay** dials port 5900 on the thin client's private-network address and writes `support-v1 <view> <secret>`;
+   the gate checks the relay's tag and the secret, starts wayvnc (view only) and passes the picture through its proxy,
+   with the grey boxes painted in.
+7. **While the view runs** the gate asks `view` every 20 seconds. It ends when the ERP says no (at once), when the ERP
+   has given no usable answer for 50 seconds after the last yes, at the earlier of the ERP's `seconds` (the time left)
+   and 60 minutes, when the person presses **End now**,
+   when the Desk sends `support-close`, or when the ERP names another helper. The gate tells the ERP `ended:<reason>`
+   where it decided the end itself (`ended_person` for **End now**, `time_limit`, `lost`).
+8. **Asked again:** after `no_answer` the helper may ask again with the same id (the ERP makes a new secret and
+   challenge). The gate takes a `support-open` for an id it has had before as a new view: the ERP is asked again and
+   the person is asked anew.
+
+### Logic
+
+- **The device believes no page** (contract section 17). The Desk only names the id; who may help, the helper's name,
+  the one-time secret's hash and the challenge come from the ERP's signed exchange. Without this start's session key
+  (section 31): no view.
+- **Only the relay connects** (owner, 26 December 2026): a connection is accepted only from a node with the tag
+  `tag:support-relay` (`tailscale whois`), only while an allowed view is open and not yet connected, and only with the
+  first line `support-v1 <view> <secret>\n` for that view, the secret's SHA-256 (over its text as sent) compared in
+  constant time with the ERP's `secret_sha256`. The secret counts once. Everything else is refused and closed, and
+  logged. Administrators' devices, `may_view` and the owner's list are gone.
+- **The port is fixed at 5900** (contract section 17). `tailnet.vnc_port` is still accepted in a signed file so an
+  earlier file passes, but its value is not used.
+- **View only, twice**: wayvnc runs with `--disable-input` (the baseline of 21 December 2026), and the proxy drops
+  `KeyEvent`, `PointerEvent` and `ClientCutText`; the person's clipboard (`ServerCutText`) never leaves either. Any
+  message the proxy does not know ends the view, because its length is not known.
+- **Raw pictures only**: the viewer's `SetEncodings` is rewritten to Raw, so the gate can paint grey into every row.
+  A compressed rectangle ends the view. `SetPixelFormat` passes only before the first picture is asked for (a later one
+  could leave a picture in the old format on its way) and only for true colour at 8, 16 or 32 bits.
+- **A view starts covered.** The Desk sends `cover {seq, all, boxes}`; boxes are `[x, y, w, h]` in screen pixels, at most
+  32, rounded outwards; `all: true` covers everything, `[]` shows everything. The proxy paints each row while holding
+  the cover's lock and `cover` takes the same lock, so `cover-ok {seq}` goes out once no row without the boxes can leave;
+  the wait is at most one row. An old `seq` gets no ok; a cover that cannot be read covers everything and gets no ok (the
+  Desk then ends the view with `cover_failed` after 2 seconds).
+- **The screen itself covers all**: another window of any program (the Web window, a page the Desk opened, a dialog),
+  the locked screen, and the Desk put away. The gate watches sway (window and workspace events, and a look every half
+  second for the lock); the Desk's own window must be the only window on the screen and have the keyboard. When sway
+  cannot be asked, everything is covered.
+- **The relay is told what is covered** (contract section 17, "Exact forms"): an RFB `ServerCutText` with exactly
+  `support-covered-v1 all`, `support-covered-v1 part` or `support-covered-v1 none`, at the start of the first picture
+  update it is about (and only when it changes). Every row of that update keeps the boxes it started with as well as
+  any newer ones, so nothing the notice calls covered is shown before the next notice. The relay takes these out and
+  passes no `ServerCutText` on, so the helper's viewer never sees the person's clipboard or the notice.
+- **Exact forms** (contract section 17): the view's id is exactly 32 lower-case hex (the gate, the consent extension
+  and its native helper refuse anything else), a challenge and the relay's secret exactly 64; `secret_sha256` is over
+  the secret's text as sent; `until` is seconds since 1970 (0 before the Allow) and `seconds` the time left, counted
+  here on the monotonic clock from when its question was sent, so a PC with a wrong clock still ends in time.
+- **The strip follows the cover**: `strip {covered: true}` while the whole picture is grey (the helper sees nothing),
+  `false` while any part is shown, so the person is never told the helper sees nothing when they might see something.
+- **The record**: one line per event in the journal and `support-log.jsonl` (the view's id, the helper's name, the
+  device, the relay's node, the time, the answer, and the ERP's answer in `erp`). No picture and no page name.
+
+### The consent channel's messages (the extension builds to exactly this list)
+
+| Direction | Message | Meaning |
+|---|---|---|
+| into the gate | `support-open {view}` | the Desk hands over the view's id |
+| into the gate | `cover {seq, all, boxes}` | what to cover |
+| into the gate | `support-close {}` | the Desk ends the view (it tells the ERP itself) |
+| into the gate | `answer {id, answer}` | the person's click: `accept` or `decline` (as before) |
+| into the gate | `end {}` | the person's **End now** (as before) |
+| out of the gate | `request {id, who, device, timeout}` | ask the person; `who` is the ERP's helper name |
+| out of the gate | `withdrawn {id}` | the question is taken away |
+| out of the gate | `active {who}` | the view runs |
+| out of the gate | `ended {}` | the view ended |
+| out of the gate | `cover-ok {seq}` | no picture without this cover can leave any more |
+| out of the gate | `support-state {state, helper}` | the ERP's state of the view and its helper, when either changes |
+| out of the gate | `support-ended {reason}` | the view ended, with one of the ERP's reasons |
+| out of the gate | `strip {covered}` | whether the whole picture is grey |
+
+`support-ended` reasons the gate uses: `not_allowed` (the ERP said no, or named another helper), `lost` (no usable
+answer, the relay or the screen closed, the picture's protocol broke), `declined`, `no_answer` (no click in time, or
+nobody at the screen), `ended_person` (**End now**, or `support-close`), `time_limit`.
+
+### Code
+
+- `integrations/thinclient/rootfs/usr/local/sbin/thinclient-vnc-gate`: `Screen` (the consent channel), `Gate.open` and
+  `_run` (the order), `_view` (the relay, wayvnc, the proxy, the ends), `Gate.relay` (the tag, the first line, the
+  secret), `read_first_line`, `secret_matches`, `PORT` 5900, `RELAY_TAG`.
+- `integrations/thinclient/rootfs/usr/local/lib/thinclient/tcsupport.py`: `view_text`, `answer_text`, `Asker.view`,
+  `Asker.answer`, `read_view`, `read_reply`, `Watch` (every 20 seconds, the 50-second rule, `take_challenge`).
+- `integrations/thinclient/rootfs/usr/local/lib/thinclient/tcrfb.py`: `Proxy` (the opening, `from_viewer`,
+  `from_screen`), `paint_row`, `grey_pixel`, `covered_message`.
+- `integrations/thinclient/rootfs/usr/local/lib/thinclient/tccover.py`: `read_cover`, `Cover`, `desk_alone`, `FocusWatch`.
+- **The calls:** `POST https://<site>/api/method/erpnext_drive_integrations.support_help.device_api.view`
+  `{machine_key, name, view, signature}` (signed: `tc-support-view-v1`, the site, machine_key, name, view) and
+  `...device_api.answer` `{machine_key, name, view, challenge, answer, signature}` (signed: `tc-support-answer-v1`, the
+  site, machine_key, name, view, challenge, answer), joined by line feeds, none at the end; Ed25519 by this start's
+  session key; JSON, no cookie, the normal TLS check, no redirect, 10 seconds. Codes: `bad_request`, `not_known`,
+  `bad_proof`, `too_many`, `not_available`; another status, a time-out or an unreadable text is no usable answer.
+- **Numbers** (the contract's, constants, not settings): `ASK_SECONDS` 10, `EVERY_SECONDS` 20, `GRACE_SECONDS` 50,
+  `CHALLENGE_SECONDS` 60 (a challenge is used only while younger than `CHALLENGE_USE` 45), `VIEW_MINUTES` 60 (or the
+  ERP's `seconds`, whichever ends first), at most 32 boxes. **Settings:** `support.consent_timeout_seconds` (30, 10 to 120) and `support.max_session_minutes` (60, 5 to 480,
+  never more than 60 here), owner-set in the signed settings file.
+- **Log words** (`answer`, on no screen): `refused: not allowed`, `refused: no answer from the ERP`, `refused: no helper
+  name`, `refused: busy`, `refused: not a view id`, `allow`, `decline`, `no_answer`, `closed by the Desk`,
+  `refused: the ERP did not take the allow`, `refused: not the relay`, `refused: no view open`, `refused: not this
+  view`, `refused: wrong secret`, `relay connected`, `session over (...)`.
+- **No text on any screen from the gate**: the extension draws the question and the strip.
+- Tests: `tests/test_thinclient_support_help.py` (the calls and their signatures, the ERP's answers, the 20- and
+  50-second rules, the 60-minute limit and the ERP's `seconds`, the order, asking again with the same id, the tag, the
+  one-time secret, the exact forms, the consent channel),
+  `tests/test_thinclient_support_rfb.py` (fake RFB streams: the opening, the Raw rewrite, grey painting, dropped input,
+  unknown messages, the order of `cover-ok`, the covered notice to the relay, covers rounded outwards, sway's focus).
+
+### Setup checklist
+
+1. The ERP's `support_help/` (`device_api.view` and `answer`) is on the site the thin clients use, and their keys are
+   kept there (section 31).
+2. The relay runs as a node tagged `tag:support-relay`, and the control server's policy opens TCP 5900 of
+   `tag:thinclient` to that tag only (and no longer to `group:admins` or `tag:admin`).
+3. The thin clients run the image with this gate; the SOP `thin-client-image.md`, "Support with the person's consent",
+   describes the helper's steps.
+
+**Not shown yet, only on a real PC with the test site:** the calls to the real ERP and its signature check, a real
+relay's connection and tag, wayvnc's real picture through the proxy into a real viewer, the speed of Raw pictures over
+the private network, sway's real focus events, and the short moment between another window appearing and its event
+(a picture taken in that moment may show the other window before it is covered).
+
+## 35. The business system's part: a session only for a thin client that proves itself, desks, and who may view for support (P394, P198; owner, 25 December 2026)
 
 **State:** the server's part is built and off by default, not released. The thin client's part comes with its next image. Tried with stand-ins and made-up keys, not on a
 real TPM and not with a real control server.

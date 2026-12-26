@@ -19,7 +19,7 @@
 // storage, in memory: the strip draws itself from it, and the worker may be stopped and started again at any time.
 // The browser's policy is the wall for where a page may go; this extension decides only which windows stay.
 // Written with AI assistance (Claude).
-let cfg = {hosts: [], tiles: '', sites: [], strip: '', desk: ''};
+let cfg = {hosts: [], tiles: '', sites: [], strip: '', desk: '', never: []};
 let cfgText = '';
 const loaded = fetch(chrome.runtime.getURL('sites.json'), {cache: 'no-store'}).then((r) => r.text())
   .then((text) => { cfgText = text; cfg = Object.assign(cfg, JSON.parse(text) || {}); }).catch(() => {});
@@ -35,7 +35,7 @@ function reloadSites() {
     if (!text || text === cfgText) return;
     const fresh = JSON.parse(text) || {};
     cfgText = text;
-    cfg = Object.assign({hosts: [], tiles: '', sites: [], strip: '', desk: ''}, fresh);
+    cfg = Object.assign({hosts: [], tiles: '', sites: [], strip: '', desk: '', never: []}, fresh);
     if (!cfg.tiles) return;
     chrome.tabs.query({}, (tabs) => {
       for (const tab of tabs || []) if (tab.url && tab.url.startsWith(cfg.tiles)) chrome.tabs.reload(tab.id);
@@ -43,6 +43,9 @@ function reloadSites() {
   }).catch(() => {});
 }
 setInterval(reloadSites, SITES_SECONDS * 1000);
+
+// P374 (CONTRACT section 16): an entry of the never-allowed list covers the host and everything below it.
+function never(h) { return (cfg.never || []).some((d) => h === d || h.endsWith('.' + d)); }
 
 function stripUrl() { return cfg.strip || chrome.runtime.getURL('tabs.html'); }
 
@@ -52,6 +55,7 @@ function allowed(url) {
     if (u.protocol === 'file:') return !!cfg.tiles && url.startsWith(cfg.tiles.replace(/[^/]*$/, ''));
     if (u.protocol !== 'https:') return false;
     const h = u.hostname.toLowerCase();
+    if (never(h)) return false;     // P374: a never-allowed host, even under a listed site's domain
     return cfg.hosts.some((d) => h === d || h.endsWith('.' + d));
   } catch (e) {
     return false;
@@ -219,7 +223,7 @@ function decide(tab, url) {
   if (tab.openerTabId === undefined && (!url || url === 'about:blank' || !allowed(url))) { closeTab(tab.id); return; }
   if (!url || url === 'about:blank') { waiting.add(tab.id); return; }   // its address comes with the next update
   waiting.delete(tab.id);
-  if (!allowed(url)) { closeTab(tab.id); return; }
+  if (!allowed(url)) { closeTab(tab.id); tellBlocked(url, true); return; }   // P374: the Desk may let the person ask
   if (tab.openerTabId === undefined) {
     // From outside: thinclient-web-ctl opened a site (the Desk's menu, or a tile or tab of the strip).
     chrome.windows.get(tab.windowId, {populate: true}, (w) => {
@@ -259,6 +263,7 @@ chrome.tabs.onUpdated.addListener((tabId, change, tab) => ready.then(() => {
   // The second window may only stay on the allowed sites.
   if (st.second && tabId === st.second.tab && change.url && change.url !== 'about:blank' && !allowed(change.url)) {
     closeTab(tabId);
+    tellBlocked(change.url, true);     // P374
   }
 }));
 chrome.windows.onRemoved.addListener((id) => ready.then(() => {
@@ -313,6 +318,10 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     askBluetooth(msg.ask, sender, reply);
     return true;   // the answer comes later
   }
+  if (FILE_CMDS.has(msg.cmd)) {   // P374: files.js in a site's page
+    ready.then(() => reply(fileMessage(msg, sender)));
+    return true;
+  }
   ready.then(() => {
     if (msg.cmd === 'activate' && (msg.site === '' || st.tabs.some((t) => t.site === msg.site))) activate(msg.site);
     else if (msg.cmd === 'open' && typeof msg.site === 'string') requestOpen(msg.site);
@@ -344,11 +353,63 @@ chrome.webNavigation.onCommitted.addListener((e) => ready.then(() => {
   save();
 }));
 
-function tellDeskBlocked() {
+// P374 (owner, 26 December 2026; CONTRACT section 16): what the Desk is told, on the same way: the consent mark with a
+// fragment (never sent to the Desk's server) that carries one message, {type: 'blocked', host} (the host name only, never
+// a path), {type: 'upload-off', site}, {type: 'download-off', site} or {type: 'uploaded', site, name, size}. The consent
+// extension reads it and posts it to the Desk's page; the Desk shows the texts. One message per DESK_GAP_MS, so each
+// reaches the strip's title; the same message again within DESK_SAME_MS is sent once.
+const DESK_GAP_MS = 1200;
+const DESK_SAME_MS = 10000;
+const DESK_QUEUE_MAX = 20;
+const NAME_MAX = 120;          // characters of a file name (the Desk address handed over stays under 2000 bytes)
+const deskQueue = [];
+const deskSent = new Map();    // message key -> when
+let deskBusy = false;
+
+function deskMessage(fields) {
   if (!cfg.desk) return;
+  const key = JSON.stringify(fields);
+  const now = Date.now();
+  if (now - (deskSent.get(key) || 0) < DESK_SAME_MS) return;
+  deskSent.set(key, now);
+  if (deskSent.size > 200) deskSent.delete(deskSent.keys().next().value);
+  if (deskQueue.length >= DESK_QUEUE_MAX) return;
+  deskQueue.push(BLOCKED_PATH + '#' + new URLSearchParams(fields).toString());
+  nextDesk();
+}
+
+function nextDesk() {
+  if (deskBusy || !deskQueue.length) return;
+  deskBusy = true;
   st.dseq = (st.dseq || 0) + 1;
-  st.desk = {seq: st.dseq, path: BLOCKED_PATH};
+  st.desk = {seq: st.dseq, path: deskQueue.shift()};
   save();
+  setTimeout(() => { deskBusy = false; nextDesk(); }, DESK_GAP_MS);
+}
+
+function hostOf(url) {
+  try {
+    let u = new URL(url);
+    if (u.protocol === 'blob:') u = new URL(u.pathname);
+    return /^(https?|wss?):$/.test(u.protocol) ? u.hostname.toLowerCase() : '';
+  } catch (e) {
+    return '';
+  }
+}
+
+// A page that is not allowed: the host only, a name (never an address of this or the office network). `extra`: a case
+// the Desk was not told of before P374 (a page that went back, a site's second window, a page's new window); the
+// consent extension passes it on only to a Desk that announced the new types, so today's Desk shows what it showed
+// before (only a site's tab that closed).
+function tellBlocked(url, extra) {
+  const host = hostOf(url);
+  if (!host || !host.includes('.') || /^[0-9.]+$/.test(host) || host.includes(':') || deskPath(url)) return;
+  deskMessage(extra ? {type: 'blocked', host, extra: '1'} : {type: 'blocked', host});
+}
+
+function tellDeskBlocked(url, extra) {
+  if (url && hostOf(url)) tellBlocked(url, extra);
+  else if (!extra) deskMessage({type: 'blocked'});
 }
 
 const backs = new Map();
@@ -370,6 +431,9 @@ chrome.webNavigation.onErrorOccurred.addListener((e) => ready.then(() => {
   const handed = toDesk(e.url);      // P276: refused because it is the Desk's: it opens in the Desk
   const wasShown = (st.shown || []).includes(e.tabId);
   const entry = st.tabs.find((t) => t.tab === e.tabId);
+  // P374: the Desk hears of every refused page with its host (it may let the person ask for the site); every case but
+  // a site's tab that closes (the one told before) is marked extra.
+  if (!handed) tellDeskBlocked(e.url, !(entry && !wasShown));
   if (!entry) {
     if (st.second && e.tabId === st.second.tab && wasShown && withinThree(e.tabId)) {
       chrome.tabs.goBack(e.tabId, () => { if (chrome.runtime.lastError) closeTab(e.tabId); });
@@ -380,7 +444,6 @@ chrome.webNavigation.onErrorOccurred.addListener((e) => ready.then(() => {
   }
   if (!wasShown) {
     closeSite(entry.site);
-    if (!handed) tellDeskBlocked();
     return;
   }
   if (!withinThree(e.tabId)) return;
@@ -445,3 +508,86 @@ setInterval(() => {
   blocked.clear();
   chrome.runtime.sendNativeMessage('in.unformat.thinclient_webbt', {type: 'blocked', items}, () => void chrome.runtime.lastError);
 }, BLOCKED_SECONDS * 1000);
+
+// P374 (owner, 26 December 2026: "sites already on the list keep upload and download on"; CONTRACT section 16): uploads
+// and downloads per site. sites.json gives each site `upload` and `download` (thinclient-settings, from
+// web.upload_sites and web.download_sites: an absent key means on for every listed site, a list only the sites in it);
+// anything else counts as off. The window's site decides (its tab, else the site whose hosts cover its address).
+//   uploads: files.js in every frame of a site's page (the file chooser, a file dropped, a file pasted), and the policy
+//            for the File System Access pickers and the async clipboard (FileSystemReadBlockedForUrls,
+//            ClipboardBlockedForUrls);
+//   downloads: here, every download is checked before it gets its name and cancelled when its site may not download
+//            ("save page" too, when Chromium makes it a download); Ctrl+S in files.js; printing is off for every site
+//            (PrintingEnabled false), so there is no print to PDF; the File System Access save picker by the policy
+//            (FileSystemWriteBlockedForUrls); and while no site may download, the policy refuses every download
+//            (DownloadRestrictions 3) and thinclient-web-ctl deletes what lands anyway.
+// The Desk is told: upload-off and download-off with the site, uploaded with the site, the file's name and its size.
+const FILE_CMDS = new Set(['files', 'upload-off', 'download-off', 'uploaded']);
+
+function siteOf(id) { return (cfg.sites || []).find((s) => s.id === id) || null; }
+
+function filesFor(sender) {
+  const tab = sender.tab;
+  const id = (tab && siteOfTab(tab.id)) || siteFor((tab && tab.url) || sender.url || '') || '';
+  const s = siteOf(id);
+  return {site: s ? s.id : '', upload: !!s && s.upload === true, download: !!s && s.download === true};
+}
+
+function cleanName(name) {
+  if (typeof name !== 'string') return '';
+  const base = name.split(/[\\/]/).pop().replace(/[\u0000-\u001f\u007f]/g, '').trim();
+  return Array.from(base).slice(0, NAME_MAX).join('');
+}
+
+function fileMessage(msg, sender) {
+  const may = filesFor(sender);
+  if (msg.cmd === 'files') return may;
+  if (!may.site) return may;
+  if (msg.cmd === 'upload-off' && !may.upload) deskMessage({type: 'upload-off', site: may.site});
+  else if (msg.cmd === 'download-off' && !may.download) deskMessage({type: 'download-off', site: may.site});
+  else if (msg.cmd === 'uploaded' && may.upload && Array.isArray(msg.files)) {
+    for (const f of msg.files.slice(0, 10)) {
+      const name = cleanName(f && f.name);
+      const size = f && Number.isSafeInteger(f.size) && f.size >= 0 ? f.size : -1;
+      if (name && size >= 0) deskMessage({type: 'uploaded', site: may.site, name, size: String(size)});
+    }
+  }
+  return may;
+}
+
+// A download's site: the page it came from (its referrer), else its own address (a blob: address carries its page's
+// origin), else the site in front (a data: address). Allowed when one of those sites may download.
+function downloadSites(item) {
+  const cover = (host) => (cfg.sites || []).filter((s) => (s.hosts || []).some((d) => host === d || host.endsWith('.' + d)));
+  for (const url of [item.referrer, item.finalUrl, item.url]) {
+    const host = hostOf(url || '');
+    const found = host ? cover(host) : [];
+    if (found.length) return found;
+  }
+  const front = siteOf(st.active);
+  return front ? [front] : [];
+}
+
+const refused = new Set();     // downloads already cancelled (both listeners may see one)
+function checkDownload(item) {
+  if (!item || refused.has(item.id)) return true;
+  const sites = downloadSites(item);
+  if (sites.some((s) => s.download === true)) return true;
+  refused.add(item.id);
+  if (refused.size > 500) refused.delete(refused.values().next().value);
+  chrome.downloads.cancel(item.id, () => {
+    void chrome.runtime.lastError;
+    chrome.downloads.erase({id: item.id}, () => void chrome.runtime.lastError);
+  });
+  if (sites.length) deskMessage({type: 'download-off', site: sites[0].id});
+  return false;
+}
+
+if (chrome.downloads) {
+  // Before the file gets its name (Chromium waits for suggest), so a refused download never lands under its name.
+  chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {
+    ready.then(() => { checkDownload(item); suggest(); });
+    return true;
+  });
+  chrome.downloads.onCreated.addListener((item) => ready.then(() => checkDownload(item)));
+}
