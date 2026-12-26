@@ -483,8 +483,7 @@ class ScreensTest {
         shown("Sign in with your fingerprint.")
         go(Situation.UPDATE)
         shown("Update the app")
-        shown("version 0.1.0")
-        shown("version 0.2.0 or newer")
+        shown("This version of the app is too old, and the new one is not ready yet. Please ask your admin.")
         assertEquals("update offers nothing", around, buttons())
     }
 

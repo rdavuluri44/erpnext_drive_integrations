@@ -67,6 +67,8 @@ fun PhoneScreen(
     background: (@Composable () -> Unit)? = null,
     /** P288: site entry and exit times (app `fence`); draws nothing for a person it does not apply to. */
     fence: (@Composable () -> Unit)? = null,
+    /** P384: the update's card, where the app can update itself: in place of [updateNotice]. */
+    update: UpdateDesk? = null,
 ) {
     var confirm by rememberSaveable { mutableStateOf(false) }
     // One centred column, so text lines stay readable on a tablet.
@@ -96,7 +98,7 @@ fun PhoneScreen(
             fence?.invoke()
             background?.invoke()
             Text("App version $version", style = MaterialTheme.typography.bodyMedium, color = Look.Muted)
-            updateNotice?.let { Notice(StatusKind.INFO, it) }
+            if (update?.shown == true) UpdateCard(update) else updateNotice?.let { Notice(StatusKind.INFO, it) }
             if (onSignOut != null) {
                 OutlineButton("Sign out", { confirm = true }, danger = true)
                 if (confirm) SignOutDialog(onSignOut = { confirm = false; onSignOut() }, onCancel = { confirm = false })

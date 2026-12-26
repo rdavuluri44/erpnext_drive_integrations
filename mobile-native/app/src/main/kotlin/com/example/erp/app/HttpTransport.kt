@@ -7,7 +7,9 @@ import com.example.erp.core.FaceAddon
 import com.example.erp.core.FilePiece
 import com.example.erp.core.MailReply
 import com.example.erp.core.Page
+import com.example.erp.core.PrivateNetwork
 import com.example.erp.core.Reply
+import com.example.erp.core.SelfUpdate
 import com.example.erp.core.SignedDecision
 import com.example.erp.core.SlowDown
 import com.example.erp.core.SpeedRecord
@@ -111,13 +113,14 @@ open class HttpTransport(
      * b94: every connection is opened here. Through the private network's proxy only for the one host it carries; the
      * address keeps the server's own name, so TLS and the certificate rules check that name inside the tunnel.
      * P336: [times] (null: not recorded) is told here that the call goes through it, by the one answer it is opened with.
+     * [verb]: the request's method, named only by [release], whose one address the hold lets pass (PN25).
      */
     @androidx.annotation.VisibleForTesting
-    internal open fun open(uri: URI, signIn: Boolean = false, times: CallTimes? = null): HttpURLConnection {
+    internal open fun open(uri: URI, signIn: Boolean = false, times: CallTimes? = null, verb: String? = null): HttpURLConnection {
         val proxy = route(uri.host)
         // b108 (PN19-PN21): not joined and no fallback: held as "no connection", never a silent switch to the normal route.
         // [signIn]: a step of the sign-in itself ([hop], [form]), which keeps the public address (#225 3f).
-        if (proxy == null && !signIn && held(uri)) throw PrivateLink.NotJoined()
+        if (proxy == null && !signIn && !PrivateNetwork.publicFile(verb, uri) && held(uri)) throw PrivateLink.NotJoined()
         if (proxy == null) return uri.toURL().openConnection() as HttpURLConnection
         times?.tunnelled()
         // b108 (PN17, PN18): through the node, the certificate must also match one of the company system's pins.
@@ -471,6 +474,70 @@ open class HttpTransport(
             gate.times.failed(e, unsafe(e))
             if (unsafe(e)) return Fetched.Unsafe(clockWrong(e))
             return Fetched.Lost(e.javaClass.simpleName)
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    /**
+     * P384 (core [SelfUpdate] U5, U10 to U14): the new release's file into [part], going on where it stopped (HTTP Range).
+     * Always the one server's fixed [SelfUpdate.PATH], never an address from an answer. The page is public: no token, no
+     * tracking number, no app version goes with it, and a phone that has not joined the private network may load it (PN25).
+     * The same rules as every call: encrypted, the same certificates, no redirect, a total limit (the longest a file has).
+     * [more] is asked before the first byte and after each [PROGRESS_STEP], with what is here and the whole size; false
+     * ends it, the part kept. The caller checks the file.
+     */
+    open fun release(part: File, more: (done: Long, total: Long) -> Boolean): Fetched {
+        val connection = try {
+            open(root.resolve(SelfUpdate.PATH), verb = "GET")
+        } catch (e: IOException) {
+            return Fetched.Lost(e.javaClass.simpleName)
+        }
+        val ms = fileLimit(SelfUpdate.PATH, SelfUpdate.MAX_BYTES)
+        return bounded(ms, connection, { Fetched.Lost(PAST_LIMIT) }, urgent = false) { gate -> releaseOn(connection, gate, part, more) }
+    }
+
+    private fun releaseOn(connection: HttpURLConnection, gate: Gate, part: File, more: (Long, Long) -> Boolean): Fetched {
+        try {
+            val from = part.length()
+            connection.requestMethod = "GET" // what [open] was told
+            connection.instanceFollowRedirects = false
+            connection.connectTimeout = CONNECT_MS
+            connection.readTimeout = READ_MS
+            connection.useCaches = false
+            FaceAddon.range(from)?.let { connection.setRequestProperty("Range", it) }
+            connection.setRequestProperty("Accept-Encoding", "identity")
+            connection.connect()
+            gate.pass(body = false)
+            val status = connection.responseCode
+            if (status == 416) return Fetched.RangeRefused
+            if (status != 200 && status != 206) return Fetched.Refused(status, null)
+            val total = SelfUpdate.total(status, connection.getHeaderField("Content-Range"), connection.contentLengthLong, from) ?: return Fetched.Damaged
+            var have = if (status == 200) 0L else from
+            if (!gate.unlessEnded { more(have, total) }) return Fetched.Lost(STOPPED)
+            gate.unlessEnded { java.io.FileOutputStream(part, have > 0) }.use { out ->
+                connection.inputStream.use { input ->
+                    val buffer = ByteArray(FILE_CHUNK)
+                    var told = have
+                    while (true) {
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        if (have + n > total) return Fetched.Damaged
+                        gate.unlessEnded { out.write(buffer, 0, n) }
+                        have += n
+                        if (have - told >= PROGRESS_STEP) {
+                            if (!gate.unlessEnded { more(have, total) }) return Fetched.Lost(STOPPED)
+                            told = have
+                        }
+                    }
+                    out.fd.sync()
+                    return if (have == total) Fetched.Whole else Fetched.Lost("cut short")
+                }
+            }
+        } catch (e: IOException) {
+            return if (unsafe(e)) Fetched.Unsafe(clockWrong(e)) else Fetched.Lost(e.javaClass.simpleName)
+        } catch (e: RuntimeException) {
+            return if (unsafe(e)) Fetched.Unsafe(clockWrong(e)) else Fetched.Lost(e.javaClass.simpleName)
         } finally {
             connection.disconnect()
         }
@@ -849,6 +916,7 @@ open class HttpTransport(
     private companion object {
         const val PAST_LIMIT = "past the call's time limit"
         const val PAST = "past_limit"
+        const val STOPPED = "stopped by the caller"
 
         /** Marks that go nowhere: of no epoch, so [Speed] keeps no row of them (P336). */
         fun unrecorded() = CallTimes(SpeedRecord.OTHER, null, startedIn = -1)

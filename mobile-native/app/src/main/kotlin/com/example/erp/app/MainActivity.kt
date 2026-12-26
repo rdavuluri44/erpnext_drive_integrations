@@ -41,6 +41,7 @@ import androidx.core.net.toUri
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.example.erp.core.Spread
 import com.example.erp.core.Access
 import com.example.erp.core.ChatConnect
@@ -492,6 +493,7 @@ class MainActivity : FragmentActivity() {
         val changed = account.door
         runOnUiThread {
             followDoor()
+            updates.news = account.update
             // A tap waiting for the unlock goes with its person: signed out, or someone else. Not by the door alone: it is
             // Out also in a just started app that still waits for the same person's fingerprint.
             if (account.user != wishOf) wentThere()
@@ -666,6 +668,38 @@ class MainActivity : FragmentActivity() {
 
     /** P334: Android's battery question and the maker's card, each once per install. */
     private val battery by lazy { BatteryAsk(this) }
+
+    /** P384: the update's card and page. */
+    private val updates by lazy {
+        val waiting = UnsentWork(::unsentNow, { runOnUiThread { sendWaiting(); drawnPass() } }, { outbox.sending }, { Session.isOpen })
+        UpdateDesk(this, { pages -> AlertCenter.openFirst(pages, ::startActivity) }, ask = ::askUpdate) { offer, mobileData, anyway -> account.updateApp(offer, waiting, mobileData, anyway) }
+    }
+
+    /** P384 (U40); another start on its way: as no answer, the person taps again. */
+    private fun askUpdate(then: (Boolean) -> Unit) {
+        val goes = starting {
+            var fresh = false
+            try {
+                fresh = account.askUpdate()
+            } finally {
+                runOnUiThread { updates.news = account.update; then(fresh) }
+            }
+        }
+        if (!goes) then(false)
+    }
+
+    /** P384: how much waits to be sent ([unsentForUpdate]), and what was last seen of it while the app was open. */
+    @Volatile private var unsentSeen = 0
+    private fun unsentNow(): Int = unsentForUpdate(this, outbox, unsentSeen).also { if (Session.isOpen) unsentSeen = it }
+
+    /**
+     * P384, in front: an update the person began goes on; the page "Update the app" asks the company system again
+     * ([again]: also when it asked a moment ago). A locked app asks nothing: its sign-in cannot be read.
+     */
+    private fun updatesInFront(again: Boolean) {
+        updates.goOn()
+        if (again && door is Door.Update && !AppUpdate.busy && Session.isOpen && Recover.online != false) starting { account.start(byItself = true) }
+    }
 
     private fun readAlerts() {
         val blocked = AlertCenter.blocked(this)
@@ -922,6 +956,7 @@ class MainActivity : FragmentActivity() {
         followPrivateNetwork() // first: its hold rule is kept before anything goes (PN20)
         if (Session.isOpen) sendWaiting()
         PhoneBeat.of(this).run()
+        updatesInFront(again = true)
         // RK5: a re-key's cue that ended while the phone slept closes now.
         desk.checkCue()
         // The daily path: arrive, touch the sensor. After the person closed the question it waits for a tap.
@@ -946,6 +981,7 @@ class MainActivity : FragmentActivity() {
         Recover.mark(drawnToken, false)
         // A re-key's camera and photos never wait in the background.
         desk.left()
+        if (updates.news?.offer != null) unsentNow() // P384: seen while it can still be read; without a release to offer nobody asks
         DecisionReminder.left(this) // b137: approvals still waiting to send: one plain entry (no details)
         Session.left()
         Speed.flush() // P336
@@ -982,6 +1018,16 @@ class MainActivity : FragmentActivity() {
         companyNetwork = PrivateLink.shown()
         door = account.door
         accessSaid = door as? Door.In
+        updates.news = account.update
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                var minutes = 0
+                while (true) {
+                    kotlinx.coroutines.delay(60_000)
+                    updatesInFront(again = ++minutes % 5 == 0)
+                }
+            }
+        }
         noticeDue = account.reportsNoticeDue()
         planStartAgain(door) // P308: a stuck start from before this screen is tried at its front (StartTimer)
         getSystemService(ConnectivityManager::class.java)?.registerDefaultNetworkCallback(network)
@@ -1073,6 +1119,7 @@ class MainActivity : FragmentActivity() {
                         // "Name (Supervisor)" (P142): never the user ID, which is a mail address (handbook 7).
                         signedIn = (now as? Door.In)?.let { "${it.person.label}, on ${account.config.host}" },
                         updateNotice = (now as? Door.In)?.let { SignIn.updateNotice(BuildConfig.VERSION_NAME, it.person, account.config.server) },
+                        update = if (now is Door.In) updates else null,
                         // What this person may be shown (piece 2): the server's facts, the face files, the modules.
                         screens = (now as? Door.In)?.let { Access.screens(it.facts, com.example.erp.face.FaceKit.available(this), SettingsInUse.now.modules.toSet()) },
                         attendance = if (now is Door.In) serverAttendance else null,
@@ -1228,6 +1275,7 @@ class MainActivity : FragmentActivity() {
                 faceLocked = desk.faceLocked,
                 photosWaiting = desk.photosWaiting,
                 tryKey = desk.tryKey,
+                update = updates,
             ),
             WelcomeActions(
                 requestAccess = { desk.startOver(keys) },

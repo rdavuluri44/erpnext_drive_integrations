@@ -226,4 +226,32 @@ class LanesTest {
         busy(10)
         assertEquals("held", lanes.slot({ "held" }) { "read" })
     }
+
+    @Test
+    fun l12_theUpdateIsToldThatAnotherFileWaitsAndWaitsOnlyWhileWanted() {
+        val until = System.currentTimeMillis() + 10_000
+        fun wait(what: () -> Boolean) { while (!what() && System.currentTimeMillis() < until) Thread.sleep(10); assertEquals(true, what()) }
+        assertEquals(false, lanes.bigTaken || lanes.bigWanted)
+        // The update has the place; a face file asks for it: seen, and served as soon as the update ends.
+        val done = AtomicInteger()
+        var other: Thread? = null
+        assertEquals("part", lanes.bigWhile({ true }, { false }) {
+            other = Thread { lanes.big({ false }) { done.incrementAndGet() } }.apply { start() }
+            wait { lanes.bigWanted }
+            "part"
+        })
+        other!!.join(10_000)
+        assertEquals(1, done.get())
+        // The other way round: the update waits, and "Stop" ends the wait although the place is still taken.
+        val gate = CountDownLatch(1)
+        val face = Thread { lanes.big({ false }) { gate.await(10, TimeUnit.SECONDS) } }.apply { start() }
+        wait { lanes.bigTaken }
+        var asked = 0
+        assertEquals(null, lanes.bigWhile<String>({ asked++ == 0 }, { false }) { error("sent although stopped") })
+        gate.countDown()
+        face.join(10_000)
+        // Stopped while unsent marks pause it: not sent either.
+        assertEquals(null, lanes.bigWhile<String>({ false }, { true }, { error("paused although stopped") }) { error("sent although stopped") })
+        assertEquals(false, lanes.bigTaken)
+    }
 }

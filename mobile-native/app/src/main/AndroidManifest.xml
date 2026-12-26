@@ -44,6 +44,10 @@
     <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
 
+    <!-- P384: the app gives a newer version of itself, from its own server and checked (SHA-256, same app, same signing
+         key, higher version), to Android's installer. Android asks the person to allow it once. Used for nothing else. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
     <!-- The phone's own voice (the face guide's fallback, copied from the face trial): Android 11 and newer show the
          text-to-speech engines only when asked for. -->
     <queries>
@@ -157,6 +161,13 @@
         <receiver android:name=".fence.FenceReceiver" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+        <!-- P384: Android's answer to the app's own update, and the app replaced by it (the downloaded file goes). Not open to
+             other apps: only the phone reaches it, its installer through the session's own address. -->
+        <receiver android:name=".UpdateReceiver" android:exported="false">
+            <intent-filter>
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>

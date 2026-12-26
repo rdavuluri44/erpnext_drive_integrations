@@ -574,10 +574,10 @@ tap leads to a finished screen. This folder currently holds the foundation every
   our server PR S4 every other person a row names too, from `<field>_name` and `<field>_role_word`, `core`
   `Format.person`: "Meena (HR Exec)", the name alone without a word, today's words without a name: faces to check,
   captures, approvals' "Marked by", exceptions, face phones),
-  `latest_app_version` and `app_download_url` (a newer release: one line on This phone with the download address as
-  text, never opened by the app), `has_mailbox` and `mailboxes` (Mail only with a mailbox), `contract` and
+  `latest_app_version`, `latest_app_sha256` and `app_download_url` (a newer release: the app updates itself, P384; without
+  the SHA-256 one line on This phone with the download address as text, never opened by the app), `has_mailbox` and `mailboxes` (Mail only with a mailbox), `contract` and
   `minimum_app_version`. An app older
-  than the minimum shows "Update the app" and nothing else; an unknown `contract` lets the person in with one line
+  than the minimum shows "Update the app" (P384) and nothing else; an unknown `contract` lets the person in with one line
   that the server is newer. The three lock numbers are kept unsealed (the door needs them before the fingerprint),
   each the **stricter** of the kept and the sent value. Without a connection the app opens from the last start
   answer, kept in the safe.
@@ -635,6 +635,39 @@ tap leads to a finished screen. This folder currently holds the foundation every
   - **Not tested until the server's sign-in client exists on the test site (P105 part 4):** a real passkey sign-in,
     the App Link's verification on a phone (Chrome and Samsung Internet), the gateway with the app's own token,
     revoke, and how long the server's tokens and the browser session last.
+
+- **The app updates itself** (P384; `core` `SelfUpdate`, whose path table lists every way in and out, and `UpdateWords`, the
+  owner's agreed sentences; `app` `AppUpdate.kt` the download, the checks and Android's installer, `UpdateCard.kt` the card,
+  its buttons and what goes on by itself). When `latest_app_version` is newer and `latest_app_sha256` is there, a card on
+  Cockpit and on This phone offers "Update now" and "Later" (back the next day; This phone keeps it). Below
+  `minimum_app_version` the page "Update the app" has the same update, without a way around. Without a SHA-256 the old line
+  with the page's address stays.
+  - **The file** comes from `/app-download/app.apk` on the build's own server only (never an address from an answer, no
+    sign-in token, no redirect, the app's certificate rules), into the app's own no-backup folder, going on where it stopped
+    after a lost signal or a closed app. On mobile data only after a yes.
+  - **Before Android gets it:** the owner's SHA-256, the same package, the same signing certificates, a higher versionCode; a
+    file that fails one is deleted. The bytes given to Android's installer are hashed once more while they are given.
+  - **Work not sent yet** goes first; after a minute the person is told that at least so many things wait, and decides
+    (`unsentForUpdate`: the outbox's items and each kind of `otherUnsent`, P370, so one of them may stand for several).
+    While the app is locked most of it cannot be read: then the last count seen, or the send copies with what is known
+    without the key if that is more; nothing can be sent either, so the question comes at once.
+  - **A release refused for good** (`SelfUpdate.FOR_GOOD`) is remembered by its SHA-256 (with the reason and the Android version,
+    beside the display settings, gone with a wipe) and not loaded again; its sentence stays, without a button. A required
+    release that was unreadable or did not work on the phone is offered again after OK (`SelfUpdate.forGood`): that may have
+    been a passing problem, and the page "Update the app" has no other way on. A release that passes every check after all is no
+    longer called refused. After a file that was not the owner's,
+    "Try again" asks for the start answer first (`Account.askUpdate`).
+  - **Nothing opens by itself:** Android's settings page and Android's question come only after a tap. An update erases
+    nothing. The app downloads only while Android lets it run (no background permission); it goes on when it is opened again.
+  - **One big file at a time** (lane 4): the update gives the place up at the next megabyte when another file waits, and goes
+    on from there; while it waits itself, its row and "Stop" stay. A sign-out or another wipe ends it and deletes its folder.
+  - **The private network:** a phone that has not joined it loads the file all the same: exactly GET `/app-download/app.apk` is
+    exempt from the hold (`PrivateNetwork.publicFile`, core row PN25; decision P384), with no sign-in token and every check of
+    the file unchanged. Every other address and method stays held. A joined phone loads it through the node; after the app's lock, or before the join is done, over the public address.
+  - **Limits:** a locked app cannot ask for the start answer again; with the Cockpit module off the card is only on This phone; a locked app on the page "Update the app" with no
+    release to offer asks the server again only after it was closed and unlocked.
+  - **Never tried on a phone:** the install itself, Android 9 to 12 reading the file's certificates, the makers' own
+    installers, a phone that closes the app when "Allow from this source" is switched on.
 
 - **Chat screens** (`core` `Chat`, `app` `ChatScreen.kt`), to the owner's layout (P73, draft #171): spaces, then
   the department rooms of a space, then conversations (open first; archived after 72 hours without a message, by
@@ -1628,7 +1661,7 @@ check it, a signed step means the phone asked for the fingerprint, nothing more.
   none from the default or a change on this phone; no pins: never joined; no match: "unsafe",
   never a fallback); while the node is not joined, the server's calls use the normal route only when
   `private_network_fallback` (B73, yes by default) allows it, otherwise they are held as "no connection" (sign-in, the
-  start answer and the join excepted; the rule read at every call, and kept on the phone for a background send and the
+  start answer, the join and exactly GET `/app-download/app.apk` (PN25) excepted; the rule read at every call, and kept on the phone for a background send and the
   time before the start answer), unsent work stays and goes by itself once joined. More → This phone shows
   "Company network: Off / Joining / On / Not joined" (mark and words, with the reason) and "Background running" (the
   maker's steps and the settings button, as under Alerts). Waiting for the owner (`OWNER-AGENT` in the code, #225
@@ -1651,7 +1684,7 @@ check it, a signed step means the phone asked for the fingerprint, nothing more.
   ours moves to another certificate authority, the app cannot reach it until it is updated.
   A refused certificate (or one for another name) is its own reply, `Reply.Unsafe`: "This app cannot connect
   safely. Update the app.", never "no signal", so the offline copies and offline rules never see it (sign-in steps:
-  cleanup 2.84).
+  cleanup 2.84). Only the app's own update says it in words of its own (P384, `UpdateWords`).
 
 ## Requirements
 
@@ -1803,6 +1836,7 @@ service, also not from a library: Google Play Protect then blocks the install fr
 | `android.permission.BLUETOOTH` | Signing in on a computer: the phone announces itself nearby (Android 11 and older) |
 | `android.permission.BLUETOOTH_ADMIN` | The same (Android 11 and older) |
 | `android.permission.BLUETOOTH_ADVERTISE` | The same (Android 12 and newer, "Nearby devices") |
+| `android.permission.REQUEST_INSTALL_PACKAGES` | The app's own update (P384): a newer version of itself, from its own server and checked, given to Android's installer; Android asks the person to allow it once |
 | `android.permission.WAKE_LOCK` | Google's alerts library: an alert is handled while the phone sleeps |
 | `com.google.android.c2dm.permission.RECEIVE` | Google's alerts library: receiving alerts |
 | `APP.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` | AndroidX: the app's own in-app receivers stay closed to other apps |
@@ -1842,7 +1876,7 @@ cb0); one signed check-in makes 4 (step, check-in, then the start answer and the
 when the signal returns are sent one at a time. Verify my number and a sign-up's waiting screen ask again only while
 shown, every 20 s +-20 % (core `PollSpread`), and the tasks are no longer read at midnight by a timer.
 
-**The lanes and the busy hold** (core `Lanes`, b58; path table L1-L10): attendance and the outbox (lane 1) pass no
+**The lanes and the busy hold** (core `Lanes`, b58; path table L1-L12): attendance and the outbox (lane 1) pass no
 lane and wait only for their own call's "slow down"; the person's tap (lane 2: a screen opened, Try again there) waits
 in no lane either, one try (both take their turn among the 4 ordinary calls, P333; a signed decision has the 2 kept ones); background reads (lane 3: Cockpit's readings and the bar's numbers, marked by `OfflineReads.background`
 and decided in `KeptCopies.around`, where every screen read passes) go at most two at a time, are not sent during the

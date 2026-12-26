@@ -31,11 +31,14 @@ import com.example.erp.core.Saver
 import com.example.erp.core.SignIn
 import com.example.erp.core.SignInConfig
 import com.example.erp.core.SignInFailure
+import com.example.erp.core.SelfUpdate
 import com.example.erp.core.SignedDecision
 import com.example.erp.core.Start
 import com.example.erp.core.TokenAnswer
 import com.example.erp.core.Tokens
 import com.example.erp.core.Tracer
+import com.example.erp.core.UpdateNews
+import com.example.erp.core.UpdateOffer
 import com.example.erp.core.UseMark
 import com.example.erp.core.Transport
 import java.security.SecureRandom
@@ -453,6 +456,27 @@ class Account(
 
     /** Every call of the app: it carries the token, and a refusal is one renewal away from "signed out" (S11 to S15). */
     val transport = Transport { method, args, trackingId -> signedCall(method, args, trackingId, read = false) }
+
+    /** P384: what the last start answer says about updates of the app; about the app, not the person. */
+    @Volatile
+    var update: UpdateNews? = null
+        private set
+
+    /** P384: the release's file over this app's one connection; the page is public, so no token goes with it. */
+    internal fun updateApp(offer: UpdateOffer, work: UnsentWork, mobileData: Boolean, anyway: Boolean) {
+        http?.let { AppUpdate.start(app, it, offer, work, mobileData, anyway) }
+    }
+
+    /**
+     * P384 (U40): the start answer asked for again, for what it says about updates. True: there is one now, in [update]; also
+     * while the app is locked, where nothing can be asked and the last one is all there is.
+     */
+    internal fun askUpdate(): Boolean {
+        if (!Session.isOpen) return true
+        val before = update
+        start(byItself = true)
+        return update !== before // every start answer makes its own, also when it says the same
+    }
 
     /** The same for calls that only read: sent as GET (see [HttpTransport.callAs]). */
     val reader = Transport { method, args, trackingId -> signedCall(method, args, trackingId, read = true) }
@@ -1362,6 +1386,8 @@ class Account(
             putInt(ANSWER_BOOT, now.boot)
             (answer["time_zone"] as? String)?.let { putString(SITE_ZONE, it) } ?: remove(SITE_ZONE)
         }
+        if (who != null) update = SelfUpdate.news(answer, appVersion, config.server) // P384
+        if (firstHand && who != null && update?.offer == null) AppUpdate.tidy(app)
         when (val start = SignIn.start(answer, appVersion, keptLock)) {
             Start.Unreadable -> if (door !is Door.In && door !is Door.Update) show(Door.Stuck(SignInFailure.WHO_UNKNOWN.sentence, retry = true))
             is Start.Update -> show(Door.Update(start.have, start.need))
@@ -1558,6 +1584,9 @@ class Account(
  *     `ServerSiteMaps.wipe`; `Safe.wipe` does it too). Signed fences not sent yet are in the safe and go with item 3.
  * 17. the person's own face kept for the check-in hint (P349, `OwnFaceKeep`): the sealed copy with its times, the yes
  *     (in the safe) and the role answer. `FaceKit.forget` and `Safe.wipe` delete it and say whether it went.
+     * 18. the app's own update (P384, `AppUpdate.wipe`): a download on its way stops; its folder (`noBackupFilesDir/update`)
+     *     goes, and its entries beside the display settings: the release asked for, its size, the day of "Later", "updated",
+     *     and the release this phone refused.
      * Not wiped: the two Outdoor switches and the text size of Display, and whether the battery question and card were
      * answered (P334, [BatteryAsk]), and the page about alerts (P382, [AlertAsk]), which are the phone's and say nothing about a person.
      * Whichever piece adds another kept list adds it here.
@@ -1640,6 +1669,7 @@ class Account(
             },
             // P298: the kept site maps and their open copies (`Safe.wipe` does it too); false when a file stays.
             { check(ServerSiteMaps.wipe(app)) },
+            { check(AppUpdate.wipe(app)) }, // P384, item 18
             // Last: a sign-out's mark ([SIGN_OUT_DUE], P331) is in this file. It stays, alone, while something above failed
             // (Opus review of 9cd367587): the next start then wipes again, also without the note, and says when it is done.
             // The file keeps its time, from which [finishWipe] counts [ERASE_AFTER_MS]: else each failed start began the day anew.

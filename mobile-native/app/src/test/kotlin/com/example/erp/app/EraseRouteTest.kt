@@ -60,11 +60,11 @@ class EraseRouteTest {
 
     private fun main() = Robolectric.buildActivity(MainActivity::class.java)
 
-    /** The account's own file cannot be cleared either (step 19, the last), so the earlier person's name is still on the phone. */
+    /** The account's own file cannot be cleared either (step 20, the last), so the earlier person's name is still on the phone. */
     @Before
     fun stuck() {
         app.getSharedPreferences(Account.FILE, Context.MODE_PRIVATE).edit().putString("user", "a@example.com").putString("name", NAME).commit()
-        Account.wipeStepFault = { if (it == 3 || it == 19) error("still broken") }
+        Account.wipeStepFault = { if (it == 3 || it == 20) error("still broken") }
         note(true)
     }
 

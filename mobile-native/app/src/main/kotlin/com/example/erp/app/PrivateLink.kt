@@ -172,7 +172,7 @@ object PrivateLink {
     /**
      * PN19-PN21: a connection to [uri] that must not go out: the node does not carry the server, the fallback is no and
      * the call is not one of the sign-in, start or join calls. Every other address of the server is held too (a page or
-     * file outside `/api/method/`); the sign-in's own pages are exempt by their caller ([HttpTransport.hop]), not here. [HttpTransport] then answers "no connection", so unsent
+     * file outside `/api/method/`); the sign-in's own pages ([HttpTransport.hop]) and the app's update file (PN25, [HttpTransport.release]) are exempt by their caller, not here. [HttpTransport] then answers "no connection", so unsent
      * work stays and is sent by itself once joined.
      */
     fun holds(uri: URI): Boolean {

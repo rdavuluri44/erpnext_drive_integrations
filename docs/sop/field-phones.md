@@ -62,8 +62,9 @@ part is taken away at its next contact and by the daily check; marks it took bef
 
 ### E. "Update needed"
 
-An app older than the site's minimum version (`mobile_minimum_app_version`) shows "update needed": install the newer
-build. The server does not refuse calls by version; the admin raises the minimum when a release needs it.
+An app older than the site's minimum version (`mobile_minimum_app_version`) shows the page "Update the app": the
+person taps "Update now" and the app updates itself (P384). An app from before P384 has no such button: install the newer
+build by hand once. The server does not refuse calls by version; the admin raises the minimum when a release needs it.
 
 ### F. After the server was restored
 

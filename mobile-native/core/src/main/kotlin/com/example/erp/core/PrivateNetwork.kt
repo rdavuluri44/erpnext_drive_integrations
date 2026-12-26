@@ -35,13 +35,16 @@ package com.example.erp.core
  * | PN18| no key in the chain matches, an empty chain, or no pins     | refused: the connection fails as unsafe (fail closed) |
  * | PN19| not joined, the fallback (B73) yes (the default)            | the normal route, and This phone says so           |
  * | PN20| not joined, the fallback no, signed in                      | the server's calls held (no connection; unsent work |
- * |     |                                                             | stays and goes by itself), except sign-in, start, join |
+ * |     |                                                             | stays and goes by itself), except sign-in, start,   |
+ * |     |                                                             | join, and the app's own update (PN25)               |
  * | PN21| signed out, or the setting off                              | never held: sign-in uses the public address (3f)    |
  * | PN22| This phone's row                                            | Off / Joining / On / Not joined, with a fixed line  |
  * | PN23| `pn_join` refused with one of the server's codes            | the app's own sentence for that code; else FAILED;  |
  * |     |                                                             | a phone's clock ahead (P311): the server's sentence |
  * | PN24| the join is a signed decision: no fingerprint yet, or one   | nothing sent / not sent again: This phone offers    |
  * |     | used, expired or too old                                    | "Join", one fingerprint, a new request ID           |
+ * | PN25| not joined, the fallback no, signed in, the app's own update | not held: GET of [SelfUpdate.PATH], exactly that     |
+ * |     | ([publicFile])                                              | method and address; every other one stays held       |
  */
 object PrivateNetwork {
     enum class Want { OFF, NOT_IN_BUILD, NO_PINS, JOIN }
@@ -91,12 +94,22 @@ object PrivateNetwork {
 
     /**
      * PN19-PN21: whether a call of [method] to the server is held because the node does not carry it. [method] null: an
-     * address outside `/api/method/` (a page, a file): held too; the sign-in's own pages are exempt by their caller.
+     * address outside `/api/method/` (a page, a file): held too; the sign-in's own pages and the app's update file
+     * ([publicFile]) are exempt by their caller.
      * OWNER-AGENT: this is enforced on the phone only; for the switch-on, the server or its gateway should also refuse
      * every call but the sign-in's from phones that must use the private network (#225 3f, rule 4).
      */
     fun held(on: Boolean, fallback: Boolean, signedIn: Boolean, joined: Boolean, method: String?): Boolean =
         on && !fallback && signedIn && !joined && (method == null || !publicAlways(method))
+
+    /**
+     * PN25 (the owner, 25 Dec 2026; the MD, 26 Dec 2026): the one file a phone that has not joined may load over the public
+     * address, the app's own new release. [verb] exactly GET and the address exactly [SelfUpdate.PATH] as it is sent: compared
+     * undecoded, with no query, so nothing that only looks like it passes. The file is public, the request carries no
+     * sign-in token, and every check of the file stays. Null [verb]: the caller named none, held.
+     */
+    fun publicFile(verb: String?, address: java.net.URI): Boolean =
+        verb == "GET" && address.rawPath == SelfUpdate.PATH && address.rawQuery == null && address.rawFragment == null && address.rawUserInfo == null
 
     /** PN22: the four states of This phone's row. */
     enum class Status(val words: String) { OFF("Off"), JOINING("Joining"), ON("On"), NOT_JOINED("Not joined") }

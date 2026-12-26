@@ -34,6 +34,8 @@ import java.util.concurrent.Semaphore
  * | L10 | the phone's clock is changed during the hold                | the hold keeps its length (the steady clock)           |
  * | L11 | a background read of several calls with its own answer      | the same cap and hold as L3 and L4 ([slot]); never     |
  * |     | (Mail's repeat every minute, b80)                           | handed out again (no L5)                               |
+ * | L12 | the app's own update (P384): a transfer that can go on      | waits for lane 4 only as long as it is wanted, and is  |
+ * |     | where it stopped                                            | told when another file waits, to give the place up     |
  */
 class Lanes(private val slowDown: SlowDown, private val clock: () -> Long = { System.nanoTime() / 1_000_000 }) {
     private val reads = Semaphore(READS, true)
@@ -99,9 +101,28 @@ class Lanes(private val slowDown: SlowDown, private val clock: () -> Long = { Sy
     fun <T> big(marks: () -> Boolean, pause: (Long) -> Unit = { Thread.sleep(it) }, send: () -> T): T {
         big.acquireUninterruptibly()
         try {
-            val from = clock()
-            while ((marks() || slowDown.busyMs() > 0) && clock() - from < PAUSE_MAX_MS) pause(STEP_MS)
+            rest(marks, pause)
             return send()
+        } finally {
+            big.release()
+        }
+    }
+
+    private inline fun rest(marks: () -> Boolean, pause: (Long) -> Unit, go: () -> Boolean = { true }) {
+        val from = clock()
+        while (go() && (marks() || slowDown.busyMs() > 0) && clock() - from < PAUSE_MAX_MS) pause(STEP_MS)
+    }
+
+    /** L12: a big transfer has the place now; another one waits for it. */
+    val bigTaken: Boolean get() = big.availablePermits() == 0
+    val bigWanted: Boolean get() = big.hasQueuedThreads()
+
+    /** L12: as [big], but waiting only while [go]; null: it was not wanted any more. [send] ends early on [bigWanted]. */
+    fun <T : Any> bigWhile(go: () -> Boolean, marks: () -> Boolean, pause: (Long) -> Unit = { Thread.sleep(it) }, send: () -> T): T? {
+        while (!big.tryAcquire(STEP_MS, java.util.concurrent.TimeUnit.MILLISECONDS)) if (!go()) return null
+        try {
+            rest(marks, pause, go)
+            return if (go()) send() else null
         } finally {
             big.release()
         }

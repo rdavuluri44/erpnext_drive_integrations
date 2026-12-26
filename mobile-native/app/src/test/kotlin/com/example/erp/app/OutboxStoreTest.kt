@@ -2067,6 +2067,18 @@ class OutboxStoreTest {
         assertEquals(listOf("Site entry and exit times"), otherUnsent(app, emptyList()))
     }
 
+    /** P384 with P370: before an update every kind of unsent work counts; locked, what was seen or what is known without the key. */
+    @Test
+    fun p384_beforeAnUpdateTheWorkOutsideTheOutboxCountsToo() = keptElsewhere {
+        store().keep(checkIn())
+        assertEquals("a check-in, a walk, a leave request, site times, messages", 5, unsentForUpdate(app, store(), 0))
+        drawnKept("""{"a":${fence("Yard")}}""") { assertEquals("a drawn fence, also before a pass has counted it", 6, unsentForUpdate(app, store(), 0)) }
+        ReceiverInbox.forget(app)
+        Session.lock()
+        assertEquals("locked: what was last seen", 5, unsentForUpdate(app, store(), 5))
+        assertEquals("locked in a just started app: the site times are known without the key", 1, unsentForUpdate(app, store(), 0))
+    }
+
     /** P370: all five kinds at the largest text: the list scrolls, so the question is reached and both answers stay on screen. */
     @Test
     @Config(sdk = [35], fontScale = 2.0f)

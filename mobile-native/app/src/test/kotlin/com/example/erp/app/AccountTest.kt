@@ -2642,6 +2642,87 @@ class AccountTest {
         assertFalse(java.io.File(app.noBackupFilesDir, "crash-report.txt").exists())
     }
 
+    /** P384, item 18 of the wipe, and U37: a left-over goes with a start answer that offers nothing, and everything at sign-out. */
+    @Test
+    fun updateALeftOverGoesWithoutAnOfferAndEverythingOfItAtSignOut() = Pretend().use { server ->
+        val left = java.io.File(app.noBackupFilesDir, "update/${"a".repeat(64)}.apk")
+        fun leave() { left.parentFile!!.mkdirs(); left.writeText("part") }
+        leave()
+        val account = signedInAndOpen(server)
+        until("the left-over is gone") { account.door is Door.In && !left.parentFile!!.exists() }
+        leave()
+        displaySettings(app).edit().putString("update-wanted", "a".repeat(64)).putBoolean(AppUpdate.DONE, true).putLong(UpdateDesk.LATER, 5).putString("update-refused", "${"a".repeat(64)} OTHER_KEY 35").commit()
+        account.signOut()
+        assertFalse(left.parentFile!!.exists())
+        for (entry in listOf("update-wanted", AppUpdate.DONE, UpdateDesk.LATER, "update-refused")) assertFalse(entry, displaySettings(app).contains(entry))
+    }
+
+    /** U40: what the company system names now; without an answer the last one stays, and it is said that none came. */
+    @Test
+    fun updateTheReleaseIsAskedForAgain() = Pretend().use { server ->
+        val account = signedInAndOpen(server)
+        fun names(sum: String) { server.boot = """{"user": "a@example.com", "minimum_app_version": "0.0.0", "latest_app_version": "0.2.0", "latest_app_sha256": "$sum"}""" }
+        names("a".repeat(64))
+        // The pretend server is not encrypted, so no release is offered from it (U4): only that there is a new answer is looked at.
+        val before = account.update
+        assertTrue(account.askUpdate())
+        assertTrue("a new answer, though it says the same", before !== account.update)
+        val last = account.update
+        server.boot = null
+        server.bootstrapStatus = 503
+        assertFalse("no answer", account.askUpdate())
+        assertTrue(last === account.update)
+        server.bootstrapStatus = 200
+        val asked = server.asked.size
+        Session.lock()
+        assertTrue("locked: the last one is all there is", account.askUpdate())
+        assertEquals("and nothing is asked", asked, server.asked.size)
+    }
+
+    /**
+     * U39: the private network's hold (PN20) and the update. A signed-in phone that has not joined: its calls are held, and
+     * only the update's file is asked for, with no token (PN25). On the page "Update the app" nobody counts as signed in.
+     */
+    @Test
+    fun updateTheHoldOfThePrivateNetworkLetsOnlyTheFilePass() = Pretend().use { server ->
+        val phone = object : UpdatePhone by RealPhone {
+            override fun mayInstall(app: Context) = true
+            override fun abandon(app: Context) = Unit
+            override fun free(dir: File) = Long.MAX_VALUE
+            override fun metered(context: Context) = false
+        }
+        val waits = mutableListOf<Long>()
+        fun load() = AppUpdate.run(app, HttpTransport(server.base, route = { null }), com.example.erp.core.UpdateOffer("0.2.0", "a".repeat(64)), UnsentWork({ 0 }, {}, { false }), phone = phone, pause = { waits += it })
+        fun loads() = server.requests.count { it.path == com.example.erp.core.SelfUpdate.PATH }
+        server.settings = """{"private_network": "yes", "private_network_fallback": "no"}"""
+        val account = signedInAndOpen(server)
+        AppUpdate.stopped = false
+        PrivateLink.server = "127.0.0.1"
+        PrivateLink.signedIn = { account.signedIn }
+        try {
+            account.start()
+            assertTrue("${account.door}", account.door is Door.In)
+            val before = server.requests.size
+            val http = HttpTransport(server.base, route = { null }) { "token-abc" }
+            assertTrue("a call is held", http.call(ping, emptyMap(), callId) is com.example.erp.core.Reply.NoConnection)
+            assertEquals("held: nothing was sent", before, server.requests.size)
+            load()
+            assertEquals("only the file is asked for", listOf(com.example.erp.core.SelfUpdate.PATH), server.requests.drop(before).map { it.path })
+            assertEquals("without a token", null, server.requests.last().bearer)
+            assertTrue("and no waiting for a signal: $waits", waits.isEmpty())
+            server.minimum = "0.2.0"
+            account.start()
+            assertTrue("${account.door}", account.door is Door.Update)
+            load()
+            assertEquals("a required update is asked for", 2, loads())
+        } finally {
+            PrivateLink.server = null
+            PrivateLink.signedIn = { true }
+            PrivateLink.keep(app, false)
+            AppUpdate.forget(app)
+        }
+    }
+
     /** C7, C8, C9: kept while it may still go, the same report under the same ID; gone once refused for good. */
     @Test
     fun crashAReportThatCouldNotGoIsKeptAndOneRefusedForGoodGoes() = Pretend().use { server ->
@@ -5626,6 +5707,15 @@ class AccountTest {
         for (name in listOf("state", "pause", "1-5-rows.bin", "batch-1-5.bin")) File(dir, name).writeText("x")
     }
 
+    /** P384: where the app's own update is loaded, and a begun one. */
+    private val updateFolder get() = File(app.noBackupFilesDir, "update")
+
+    private fun begunUpdate() {
+        updateFolder.mkdirs()
+        File(updateFolder, "${"a".repeat(64)}.apk").writeText("part")
+        assertTrue(displaySettings(app).edit().putString("update-wanted", "a".repeat(64)).putString("update-refused", "${"b".repeat(64)} OTHER_KEY 35").commit())
+    }
+
     /** P349: where the person's own face is kept; beside it the plain files with its times and with the role answer. */
     private val ownFace get() = File(app.noBackupFilesDir, "own-face/own.sealed")
 
@@ -5764,6 +5854,9 @@ class AccountTest {
         assertFalse("$why: the kept site maps are gone (P298)", ServerSiteMaps.dir(app).exists())
         assertEquals("$why: no drawn fence is said to wait (P298)", 0, DrawnWaiting.count)
         assertNoOwnFace(why)
+        assertFalse("$why: the update's folder is gone (P384)", updateFolder.exists())
+        assertFalse("$why: no update is asked for (P384)", displaySettings(app).contains("update-wanted"))
+        assertFalse("$why: nor one called refused (P384)", displaySettings(app).contains("update-refused"))
         // Condition 2: the stored sign-in is never taken up again, even with the fingerprint matched.
         assertFalse("$why: no sign-in resumes", open(next))
         assertTrue("$why: the door is out", next.door is Door.Out)
@@ -5782,6 +5875,7 @@ class AccountTest {
             assertTrue(Safe(app).put(ServerWalk.DRAWN, "[]")) // P298: a signed fence that still waits
             DrawnWaiting.count = 1
             keepOwnFace(server, account)
+            begunUpdate()
             Account.afterWipeStep = { if (it == stop) throw Stopped() }
             assertTrue("stopped after step $stop", runCatching { account.signOut(null) }.exceptionOrNull() is Stopped)
             Account.afterWipeStep = {}
@@ -5861,6 +5955,7 @@ class AccountTest {
             assertTrue(Safe(app).put(ServerWalk.DRAWN, "[]")) // P298: a signed fence that still waits
             DrawnWaiting.count = 1
             keepOwnFace(server, account)
+            begunUpdate()
             val ran = mutableListOf<Int>()
             Account.afterWipeStep = { ran += it }
             Account.wipeStepFault = { if (it == bad) throw Broken() }
@@ -7759,6 +7854,37 @@ class AccountTest {
         later(3_000)
         assertTrue(shown().facts!!.hr)
         assertEquals(1, rounds(this))
+    }
+
+    /**
+     * P384 with P396: the changed access comes with a minimum version this app does not have. "Update the app" is shown at once,
+     * also over an open question, and nothing is said of the access; it is said once, when the app may go on.
+     */
+    @Test
+    fun p396_aRequiredUpdateGoesBeforeTheChangedAccess() = onTheOpenScreenWithAccess { shown ->
+        fun door() = MainActivity::class.java.getDeclaredMethod("getDoor").apply { isAccessible = true }.invoke(screen.get())
+        fun question(open: Boolean) = MainActivity::class.java.getDeclaredMethod("setAsking", Boolean::class.java).apply { isAccessible = true }.invoke(screen.get(), open)
+        val first = asked()
+        val none = "\"minimum_app_version\": \"0.0.0\""
+        server.boot = bootWith(8, hr = true).also { assertTrue(none in it) }.replace(none, "\"minimum_app_version\": \"0.2.0\"")
+        question(true)
+        accessPush()
+        account.start(byItself = true) // on its way before the question opened
+        later(1)
+        assertEquals("not held back", Door.Update("0.1.0", "0.2.0"), door())
+        question(false)
+        later(minute)
+        assertEquals("the page asks at its own times, not for the access", first + 1, asked())
+        assertEquals(Door.Update("0.1.0", "0.2.0"), door())
+        assertEquals(0, rounds(this))
+        assertTrue("still owed", account.accessOwed)
+        server.boot = bootWith(8, hr = true)
+        account.start(byItself = true)
+        later(5_000)
+        assertTrue(shown().facts!!.hr)
+        assertEquals("said once", 1, rounds(this))
+        assertFalse(account.accessOwed)
+        assertEquals(first + 2, asked())
     }
 
     /** Point 4: a decision on its way ends before the pages follow. */

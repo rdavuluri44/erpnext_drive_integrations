@@ -17,6 +17,8 @@ phone and, by QR code, on a computer. The same fingerprint opens the locked app.
   `Seal.kt` (how things are sealed), `Hybrid.kt` (QR sign-in).
 - App, Android: `Account.kt` (sign-in, renewal, start answer, wipe), `AppKey.kt` (the passkey), `KeyFlow.kt`,
   `SignUp.kt`, `PhoneLock.kt` (the lock and its key), `Safe.kt` (sealed storage), `SendSafe.kt` (the second, smaller one).
+- The app's own update (P384): core `SelfUpdate.kt` (its rules, path table and sentences), app `AppUpdate.kt` (the
+  download, the checks, Android's installer) and `UpdateCard.kt` (the card and its buttons).
 - Server: `portal/sso.py` (sessions, sign-out), `portal/mobile.py` (the app's tokens tied to the passkey session),
   `portal/native_app.py` (the app's client and link file), `custom_hr/presence.py` with `custom_hr/presence_rules.py`
   (which device may do what), `custom_hr/signin_service.py`, `custom_hr/kill_switch.py`, `custom_hr/app_start.py` and

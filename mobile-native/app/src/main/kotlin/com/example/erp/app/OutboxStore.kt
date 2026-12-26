@@ -915,3 +915,17 @@ internal fun otherUnsent(context: Context, waiting: List<Pending>, chat: Int? = 
     ServerHr.draftWords(Safe(context).read(ServerHr.DRAFT)) { id -> waiting.any { it.id == id } },
 ) + com.example.erp.app.fence.FenceWatch.unsentWords(context) + ReceiverInbox.unsentWords(context) +
     listOfNotNull(chat?.takeIf { it > 0 }?.let { "Chat messages: $it" })
+
+/**
+ * P384: how much is not sent yet, asked before the app updates itself: the outbox's items and each kind of [otherUnsent].
+ * Locked, most of it cannot be read: then what was last [seen], or the send copies with what is known without the key, if
+ * that is more.
+ */
+internal fun unsentForUpdate(context: Context, outbox: OutboxStore, seen: Int): Int {
+    if (Session.isOpen) {
+        val waiting = outbox.waiting
+        val count = waiting.size + otherUnsent(context, waiting).size
+        if (Session.isOpen) return count // else locked while it was read
+    }
+    return maxOf(seen, (SendBox.ids(context)?.size ?: 1) + otherUnsent(context, emptyList()).size)
+}

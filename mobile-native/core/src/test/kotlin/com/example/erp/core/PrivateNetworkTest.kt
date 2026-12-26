@@ -239,4 +239,22 @@ class PrivateNetworkTest {
         assertEquals(200, (PrivateNetwork.joinOrAsk(PrivateNetwork.JOIN_WHAT, call) as Reply.Answer).status)
         assertEquals(1, sent)
     }
+
+    /** PN25: exactly GET, exactly that address, as it is sent; what only looks like it is not the public file. */
+    @Test
+    fun pn25OnlyGetOfExactlyTheUpdateFileIsPublic() {
+        val server = "https" + "://erp.example.com"
+        val file = "/app-download/app.apk"
+        fun open(verb: String?, address: String) = PrivateNetwork.publicFile(verb, java.net.URI(address))
+        assertTrue(open("GET", server + file))
+        for (verb in listOf(null, "", "get", "GET ", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")) assertFalse("$verb", open(verb, server + file))
+        for (near in listOf(
+            "", "/", "/app-download", "/app-download/", "$file/", "$file/x", "$file/../../api/resource/Task", "/app-download/./app.apk", "/app-download//app.apk",
+            "//app-download/app.apk", "/x$file", "/app-download/other.apk", "/app-download/app.apk.sig", "/app-download/app.ap", "/APP-DOWNLOAD/APP.APK",
+            "/app-download/App.apk", "/app-download%2Fapp.apk", "/app-download/app%2Eapk", "$file%00", "$file%20", "$file;x=1", "$file?", "$file?x=1", "$file?cmd=frappe.ping", "$file#x",
+        )) assertFalse(near, open("GET", server + near))
+        assertFalse("a name in the address", open("GET", "https" + "://someone@erp.example.com" + file))
+        // The rule of the calls is as before: a page or a file is held; only the caller of this one file asks [publicFile].
+        assertTrue(PrivateNetwork.held(on = true, fallback = false, signedIn = true, joined = false, method = null))
+    }
 }

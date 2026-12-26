@@ -228,7 +228,9 @@ class SigningOutTest {
         assertTrue("no answer past the offline hours: still there", shows("typed-and-not-kept"))
         for ((closes, says) in listOf(
             Reply.Answer(403, "No access.", mapOf("code" to "no_access")) to com.example.erp.core.SignInFailure.NOT_ALLOWED.sentence,
-            answer("minimum_app_version" to "0.2.0") to "0.2.0",
+            answer("minimum_app_version" to "0.2.0") to "the new one is not ready yet",
+            // P384: with a release the app can check, its own update.
+            answer("minimum_app_version" to "0.2.0", "latest_app_version" to "0.2.0", "latest_app_sha256" to "a".repeat(64)) to "Update it to go on.",
         )) {
             asked(closes)
             assertFalse("$says: the form is closed", shows("typed-and-not-kept"))

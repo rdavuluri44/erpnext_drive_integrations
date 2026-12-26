@@ -1470,7 +1470,7 @@ class HttpTransportTest {
         Hang(trickle = true).use { server ->
             val opened = java.util.concurrent.CopyOnWriteArrayList<java.net.HttpURLConnection>()
             val transport = object : HttpTransport(server.base, limit = short(roomy)) {
-                override fun open(uri: URI, signIn: Boolean, times: com.example.erp.core.CallTimes?): java.net.HttpURLConnection = super.open(uri, signIn, times).also { opened += it }
+                override fun open(uri: URI, signIn: Boolean, times: com.example.erp.core.CallTimes?, verb: String?): java.net.HttpURLConnection = super.open(uri, signIn, times, verb).also { opened += it }
             }
             transport.hop(java.net.CookieManager(), server.base + "/api/v3/flows/executor/x/", enrol = true)
             transport.hop(java.net.CookieManager(), server.base + "/api/v3/flows/executor/x/")
@@ -1559,7 +1559,7 @@ class HttpTransportTest {
             HttpTransport(gone, held = { true }).call("frappe.ping", emptyMap(), uuid())
             // A certificate this phone does not trust.
             val untrusted = object : HttpTransport(gone) {
-                override fun open(uri: URI, signIn: Boolean, times: com.example.erp.core.CallTimes?): java.net.HttpURLConnection = throw javax.net.ssl.SSLHandshakeException("no").apply { initCause(java.security.cert.CertificateException("CN=a.host")) }
+                override fun open(uri: URI, signIn: Boolean, times: com.example.erp.core.CallTimes?, verb: String?): java.net.HttpURLConnection = throw javax.net.ssl.SSLHandshakeException("no").apply { initCause(java.security.cert.CertificateException("CN=a.host")) }
             }
             untrusted.call("frappe.ping", emptyMap(), uuid())
             // The server asked to wait: nothing was asked.
@@ -1606,7 +1606,7 @@ class HttpTransportTest {
         SpeedCatcher(org.robolectric.RuntimeEnvironment.getApplication()).use { speed ->
             speed.lock.during = { throw IllegalStateException("broken") }
             val http = object : HttpTransport("https" + "://erp.invalid") {
-                override fun open(uri: URI, signIn: Boolean, times: com.example.erp.core.CallTimes?): java.net.HttpURLConnection = throw java.io.IOException("no")
+                override fun open(uri: URI, signIn: Boolean, times: com.example.erp.core.CallTimes?, verb: String?): java.net.HttpURLConnection = throw java.io.IOException("no")
             }
             assertTrue(http.call("frappe.ping", emptyMap(), uuid()) is Reply.NoConnection)
             Speed.flush(waitMs = 5_000)

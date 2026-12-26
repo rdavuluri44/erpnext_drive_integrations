@@ -693,9 +693,18 @@ object SignIn {
      * as text for the person to open in the phone's browser; the app never opens it by itself. An address that is not
      * https is not shown.
      */
-    fun updateNotice(appVersion: String, person: SignedIn, server: String): String? {
-        val latest = person.latestAppVersion?.trim()?.takeIf { it.length <= 40 } ?: return null
+    fun updateNotice(appVersion: String, person: SignedIn, server: String): String? = updateNotice(appVersion, person.latestAppVersion, person.appDownloadUrl, server)
+
+    /** The same from the start answer's own fields, for a person whose app is too old to go on (P384). */
+    fun updateNotice(appVersion: String, latestVersion: String?, url: String?, server: String): String? {
+        val latest = latestVersion?.trim()?.takeIf { it.length <= 40 } ?: return null
         if (!newerRelease(appVersion, latest)) return null
+        return "A newer version of the app is ready ($latest)." +
+            (downloadAddress(url, server)?.let { " Download it in the phone's browser from $it" } ?: " Ask your admin where to download it.")
+    }
+
+    /** The download page's address as it may be shown, or null. */
+    fun downloadAddress(url: String?, server: String): String? {
         // Only an https address on the app's own server (second review of 04187cb), never another host.
         fun authority(address: String): String? = try {
             URI(address).takeIf { it.scheme == "https" && it.rawUserInfo == null }?.rawAuthority
@@ -703,9 +712,7 @@ object SignIn {
             null
         }
         val own = authority(server)
-        val address = person.appDownloadUrl?.trim()?.takeIf { url -> own != null && url.length <= 300 && url.none { c -> c <= ' ' } && authority(url) == own }
-        return "A newer version of the app is ready ($latest)." +
-            (address?.let { " Download it in the phone's browser from $it" } ?: " Ask your admin where to download it.")
+        return url?.trim()?.takeIf { own != null && it.length <= 300 && it.none { c -> c <= ' ' } && authority(it) == own }
     }
 
     /** S34: the same start of the phone (the same known boot count, the time since boot not smaller). */

@@ -20,15 +20,17 @@ number being copied from the signed build, not from the file on the server.
 
 ## When
 
-Every new release of the app, and to go back to an earlier release.
+Every new release of the app. An earlier release can be named again for new installs only: a phone that has the newer one
+never goes back to an older release (P384).
 
 ## Steps
 
 1. Get the signed file, its version (for example `1.4.0`) and its SHA-256 from the owner, who signed it
    ([app signing](app-signing.md)), by a private channel. Compute the SHA-256 of the file you received yourself and compare: they must be the same.
 2. Copy the file to the site's private folder `app-release/`, named `app-<version>.apk` (for example
-   `app-1.4.0.apk`). Where that folder is on each server: see the private companion. Do not remove older files: an
-   older release is the way back.
+   `app-1.4.0.apk`). Where that folder is on each server: see the private companion. Do not remove older files: a new
+   install can still get one. For phones that already have the newer release an older one is no way back; they need a newer,
+   repaired release.
 3. In the Desk, open **Phone App Settings** (`/app/phone-app-settings`), section "The app release". Enter the version
    in **The current app release**. The owner enters the SHA-256 in **SHA-256 of the current release file**. Save.
    The page refuses a version without its SHA-256, or the other way round.
@@ -54,7 +56,8 @@ the release (version, SHA-256, date, who published it) in the private release re
 - **The page offers nothing:** check the file name and compute its SHA-256 again on the server. Never change the
   SHA-256 in the settings to match a file you did not check against the signed build.
 - **A bad release:** set **The current app release** and its SHA-256 back to the previous release (its file is still
-  in the folder). Tell the owner.
+  in the folder). Tell the owner. This helps new installs only: a phone that already has the bad release never goes back to
+  an older one (P384); it needs a newer, repaired release.
 - **Many downloads refused at a site on its first day:** everyone at a site may share one internet address. Raise
   **Downloads of the release an hour from one address** (`app_download_per_hour`, 30 to 3,000) for that day.
 

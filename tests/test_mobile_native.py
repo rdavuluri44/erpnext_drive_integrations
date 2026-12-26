@@ -151,7 +151,7 @@ class MobileNativeTests(unittest.TestCase):
         manifest = (APP / 'AndroidManifest.xml').read_text(encoding='utf-8')
         # b144: MapLibre's Wi-Fi state permission is removed from the merged manifest (the fence map reads only a file).
         self.assertEqual(re.findall(r'uses-permission android:name="android\.permission\.(\w+)" tools:node="remove"', manifest), ['ACCESS_WIFI_STATE'])
-        self.assertEqual(re.findall(r'uses-permission android:name="android\.permission\.(\w+)"(?! tools:node="remove")', manifest), ['INTERNET', 'ACCESS_NETWORK_STATE', 'POST_NOTIFICATIONS', 'USE_FULL_SCREEN_INTENT', 'SYSTEM_ALERT_WINDOW', 'REQUEST_IGNORE_BATTERY_OPTIMIZATIONS', 'RECEIVE_BOOT_COMPLETED', 'USE_BIOMETRIC', 'ACCESS_FINE_LOCATION', 'ACCESS_COARSE_LOCATION', 'ACCESS_BACKGROUND_LOCATION', 'CAMERA', 'BLUETOOTH', 'BLUETOOTH_ADMIN', 'BLUETOOTH_ADVERTISE'])
+        self.assertEqual(re.findall(r'uses-permission android:name="android\.permission\.(\w+)"(?! tools:node="remove")', manifest), ['INTERNET', 'ACCESS_NETWORK_STATE', 'POST_NOTIFICATIONS', 'USE_FULL_SCREEN_INTENT', 'SYSTEM_ALERT_WINDOW', 'REQUEST_IGNORE_BATTERY_OPTIMIZATIONS', 'RECEIVE_BOOT_COMPLETED', 'USE_BIOMETRIC', 'ACCESS_FINE_LOCATION', 'ACCESS_COARSE_LOCATION', 'ACCESS_BACKGROUND_LOCATION', 'CAMERA', 'BLUETOOTH', 'BLUETOOTH_ADMIN', 'BLUETOOTH_ADVERTISE', 'REQUEST_INSTALL_PACKAGES'])
         # Photos stay in memory; the one provider removed is a library's. The one provider of our own hands a project
         # file opened from Drive to another app (test_drive_files_never_leave_the_apps_private_storage).
         # b120: Firebase's automatic start (no settings file here) goes too; the alerts start their own FirebaseApp.
@@ -1341,9 +1341,11 @@ class MobileNativeTests(unittest.TestCase):
                       '                        faces = (if (facesOffline) Reading<FaceWork>(true, null) else facesRead).takeIf { facesServer != null },\n'
                       '                        onReload = { inboxRead = Reading(); tasksRead = Reading(); facesRead = Reading(); facesOffline = false; reload++ }, person = state.person, onAccount = toMore,\n'
                       '                        onComputer = toComputer, computerNote = computerNote, onList = { cardList = it }, admin = state.adminLists != null,\n', frame)
-        # P334: the maker's battery card is the frame's own, handed in the same call. P382: the alerts line wins its place.
-        self.assertIn('notice = if (cannotRing != null) ({ AlertLine(cannotRing, state.alerts, alertActions) })\n'
-                      '                        else if (state.battery == BatteryStep.CARD) ({ BatteryCard(state.alerts, alertActions) }) else null,\n                    ) }', frame)
+        # P334: the maker's battery card is the frame's own, handed in the same call. P382: the alerts line wins its place. P384: the update below.
+        self.assertIn('notice = {\n'
+                      '                            if (cannotRing != null) AlertLine(cannotRing, state.alerts, alertActions)\n'
+                      '                            else if (state.battery == BatteryStep.CARD) BatteryCard(state.alerts, alertActions)\n'
+                      '                            state.update?.let { UpdateNoticeCard(it) }\n                        },\n                    ) }', frame)
         self.assertIn('val cannotRing = alertLine(state.alerts)', frame)
         # The QR button is drawn in every build (the owner, 5 Dec). It opens "Sign in on a computer" only where the route
         # is offered (the tool is listed); elsewhere it says one fixed sentence, why not, and nothing else (cleanup 2.74).
@@ -2862,7 +2864,7 @@ class MobileNativeTests(unittest.TestCase):
         self.assertIn('### Permissions in the release', readme)
         self.assertIn('check(asked == reasons)', build)
         self.assertIn('elements("uses-permission-sdk-23")', build)
-        # RC8: every PendingIntent immutable (the app's and the face part's code), but the one the phone's geofencing must
+        # RC8: every PendingIntent immutable (the app's and the face part's code), but two (P384's is below): the one the phone's geofencing must
         # fill in (P288): explicit, to the app's own receiver that is not open to other apps.
         fence = 'FenceWatch.kt'
         for path in (APP / 'kotlin').rglob('*.kt'):
@@ -2872,6 +2874,12 @@ class MobileNativeTests(unittest.TestCase):
                 self.assertIn('private const val FLAGS = PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT', text)
                 self.assertIn('PendingIntent.getBroadcast(context, 0, Intent(context, FenceReceiver::class.java).setAction(ACTION), FLAGS)', text)
                 self.assertIn('<receiver android:name=".fence.FenceReceiver" android:exported="false">', (APP / 'AndroidManifest.xml').read_text(encoding='utf-8'))
+                continue
+            # P384: Android's installer adds its answer to the update's receiver, named by class and closed to other apps.
+            if path.name == 'AppUpdate.kt':
+                self.assertEqual(text.count('FLAG_MUTABLE'), 1)
+                self.assertIn('context, 0, Intent(context, UpdateReceiver::class.java),\n            PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0),', text)
+                self.assertIn('<receiver android:name=".UpdateReceiver" android:exported="false">', (APP / 'AndroidManifest.xml').read_text(encoding='utf-8'))
                 continue
             self.assertNotIn('FLAG_MUTABLE', text, path.name)
             for call in re.findall(r'PendingIntent\.get\w+\([^\n]*', text):
@@ -2962,7 +2970,7 @@ class MobileNativeTests(unittest.TestCase):
         # (KeptCopies.around); the busy hold goes with every wipe; attendance and the outbox never pass a lane.
         lanes = (NATIVE / 'core/src/main/kotlin/com/example/erp/core/Lanes.kt').read_text(encoding='utf-8')
         rows = sorted(set(re.findall(r'^ \* \| (L\d+) ', lanes, re.M)), key=lambda r: int(r[1:]))
-        self.assertEqual(rows, [f'L{n}' for n in range(1, 12)])
+        self.assertEqual(rows, [f'L{n}' for n in range(1, 13)])
         tests = (NATIVE / 'core/src/test/kotlin/com/example/erp/core/LanesTest.kt').read_text(encoding='utf-8')
         for row in rows:
             self.assertRegex(tests, r'fun ' + row.lower() + r'_\w+\(', row)
@@ -3167,6 +3175,36 @@ class MobileNativeTests(unittest.TestCase):
         self.assertIn('if (door is Door.In && Session.isOpen) SendJob.issue(app, me, transport)', account)
         self.assertIn('http.callWithSendToken(it.token, com.example.erp.core.BackgroundSend.REVOKE, emptyMap(), id())', account)
         self.assertIn('private val UNSIGNED = setOf("signed", "signature", LATE_SIGNED, LATE_SIGNATURE, "photo")', rules)
+
+    def test_the_self_update_comes_only_from_the_own_server_and_is_checked_before_android_gets_it(self):
+        # P384: the fixed path on the one server, no token, no redirect; every check before the installer's session.
+        transport = (KOTLIN / 'HttpTransport.kt').read_text(encoding='utf-8')
+        release = transport[transport.index('open fun release('):transport.index('One picture the server answers as an image')]
+        self.assertIn('open(root.resolve(SelfUpdate.PATH), verb = "GET")', release)
+        self.assertIn('connection.requestMethod = "GET"', release)
+        # PN25: no other call of the app names a method to the private network's hold, so none but this one can pass it.
+        named = [path.name for path in KOTLIN.parent.rglob('*.kt') for _ in re.findall(r'\bverb = "', path.read_text(encoding='utf-8'))]
+        self.assertEqual(named, ['HttpTransport.kt'])
+        self.assertEqual(transport.count('PrivateNetwork.publicFile('), 1)
+        self.assertIn('connection.instanceFollowRedirects = false', release)
+        for never in ('Authorization', 'X-App-Version', 'X-Request-ID', 'token('):
+            self.assertNotIn(never, release)
+        update = (KOTLIN / 'AppUpdate.kt').read_text(encoding='utf-8')
+        steps = update[update.index('private fun steps('):update.index('private fun fetch(')]
+        order = [steps.index(part) for part in ('SelfUpdate.problem(sum(), offer, phone.installed(app)) { phone.read(app, file) }', 'phone.stage(app, file)', 'if (given != offer.sha256)', 'phone.commit(app, id)')]
+        self.assertEqual(order, sorted(order))
+        self.assertEqual(update.count('phone.commit('), 1)
+        self.assertIn('File(context.applicationContext.noBackupFilesDir, DIR)', update)
+        self.assertIn('setAppPackageName(app.packageName)', update)
+        # Never handed to another app, never in shared storage; the receiver is closed to other apps.
+        for never in ('ACTION_INSTALL_PACKAGE', 'ACTION_VIEW', 'FileProvider', 'getExternal'):
+            self.assertNotIn(never, update)
+        # What goes on by itself never opens a page or a window: those come only after a tap.
+        card = (KOTLIN / 'UpdateCard.kt').read_text(encoding='utf-8')
+        self.assertNotIn('open(', card[card.index('fun goOn()'):card.index('companion object')])
+        self.assertNotIn('startActivity', card)
+        self.assertIn('{ check(AppUpdate.wipe(app)) }', (KOTLIN / 'Account.kt').read_text(encoding='utf-8').split('private fun wipe(): Boolean {')[1].split('\n    }\n')[0])
+        self.assertIn('<receiver android:name=".UpdateReceiver" android:exported="false">', (APP / 'AndroidManifest.xml').read_text(encoding='utf-8'))
 
     def test_hr_is_offered_the_cancel_on_this_repositorys_own_server(self):
         # P24: a known contract that the list leaves out hides "Approved days" without a word, so a renewal must add itself.

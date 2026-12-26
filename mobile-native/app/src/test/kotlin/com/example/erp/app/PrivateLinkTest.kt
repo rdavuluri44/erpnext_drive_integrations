@@ -599,4 +599,32 @@ class PrivateLinkTest {
         assertTrue("the sign-in's own page", http.open(java.net.URI("$base/login"), signIn = true) is javax.net.ssl.HttpsURLConnection)
         assertTrue("the start answer", http.open(java.net.URI("$base/api/method/${com.example.erp.core.SignIn.BOOTSTRAP}")) is javax.net.ssl.HttpsURLConnection)
     }
+
+    /**
+     * PN25 (the owner, 25 Dec 2026; the MD, 26 Dec 2026): exactly GET of the app's own update file passes for a phone that has not
+     * joined; every other address and method stays held. The real hold rule, and the one place every connection is opened.
+     */
+    @Test
+    fun onlyGetOfTheUpdateFilePassesTheHold() {
+        PrivateLink.server = server
+        settings(fallback = false)
+        val base = "https://" + server
+        val file = "/app-download/app.apk"
+        val http = HttpTransport(base, route = { null })
+        fun held(path: String, verb: String?) = runCatching { http.open(java.net.URI(base + path), verb = verb) }.exceptionOrNull() is PrivateLink.NotJoined
+        assertFalse("the update file", held(file, "GET"))
+        for (verb in listOf(null, "get", "HEAD", "POST", "PUT", "DELETE", "OPTIONS")) assertTrue("$verb", held(file, verb))
+        for (path in listOf(
+            // What the tests above list as held, and the update page itself.
+            "/files/a.pdf", "/private/files/b.jpg", "/app/home", "/api/resource/Task", "/login", "/api/method/custom_hr.api.anything", "/", "/app-download",
+            // The file's own function behind the gateway, and the near misses.
+            "/api/method/erpnext_drive_integrations.custom_hr.app_release.file", "/app-download/", "$file/", "$file/x", "/app-download/other.apk", "/APP-DOWNLOAD/APP.APK",
+            "/app-download/App.apk", "/app-download%2Fapp.apk", "/app-download/app%2Eapk", "/app-download//app.apk", "/app-download/../app-download/app.apk", "$file?", "$file?x=1", "$file;x=1",
+        )) for (verb in listOf(null, "GET", "HEAD", "POST")) assertTrue("$verb $path", held(path, verb))
+        // Joined, the file goes through the node with its pins, as every call does: the exemption is no way around it.
+        val proxied = HttpTransport(base, route = { java.net.Proxy(java.net.Proxy.Type.HTTP, java.net.InetSocketAddress(loopback, 1)) }).open(java.net.URI(base + file), verb = "GET") as javax.net.ssl.HttpsURLConnection
+        assertTrue(proxied.hostnameVerifier === PrivateLink.check())
+        // Not through it: the phone's own certificate rules, unchanged.
+        assertTrue((http.open(java.net.URI(base + file), verb = "GET") as javax.net.ssl.HttpsURLConnection).hostnameVerifier === javax.net.ssl.HttpsURLConnection.getDefaultHostnameVerifier())
+    }
 }

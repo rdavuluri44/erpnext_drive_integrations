@@ -218,6 +218,63 @@ discussion that led to a decision is not repeated here.
   `tests/test_admin_computer_page.py`; guide [device and presence](guides/device-and-presence.md); SOP
   [admin work on a computer](sop/admin-on-a-computer.md). AI-assisted by Claude Code.
 
+### Phone app: the app updates itself (P384, 24 December 2026)
+
+- **Decided:** agreed: owner, 24 December 2026 (#225, 8032500598 and 8033295542). The first is the yes to the piece and its
+  order; the second is the table of every situation and its sentence (comment 8032969484): "Yes, as written". The texts
+  changed since then are agreed: owner, 25 December 2026 (#572).
+- **What it does:** when the server names a newer release and its SHA-256, the app offers it on a card. After "Update now" it
+  downloads the file from our own download page, checks it and hands it to Android, which asks the person. An app below
+  `mobile_minimum_app_version` offers the same on the page "Update the app".
+- **Three checks, each refusing:** the SHA-256 the owner entered, the same signing certificate as the running app, a higher
+  versionCode (and the same package). A refused file is deleted. Without a SHA-256 the app installs nothing and shows the
+  line with the page's address, as before.
+- **One new permission:** `REQUEST_INSTALL_PACKAGES`, which lets the app hand a file to Android's installer. The person must
+  also switch it on once in the phone's settings. `UPDATE_PACKAGES_WITHOUT_USER_ACTION` is not used (the owner's answer to
+  question 2: A), so Android asks at every update.
+- **Nothing is erased:** the sign-in, the key and unsent work stay. Unsent work is sent first, or the person is told how much
+  waits and decides. A locked app sends nothing, so there the question comes at once.
+- **What counts as unsent:** what waits in the outbox, each by itself, and what is kept outside it, as in the sign-out
+  question (P370): a kept site walk (signed or not finished), a leave request kept as a draft, site entry and exit times,
+  number-check messages and chat messages, each kind once, and each signed fence drawn on the map by itself. What of this
+  cannot be read counts too. One of them may stand for several, so the question says "at least". Not counted: what the company
+  system refused, chat messages whose number is not known, an outbox that cannot be read, and a page's own save that is still
+  on its way. While the app is locked most of it cannot be read: then the last count seen is used, or what is known without
+  the key if that is more.
+- **Two sentences changed** (agreed: owner, 25 December 2026, #572):
+  - *Unsent work:* "At least 3 things on this phone are not sent yet. They stay on this phone after the update."; for one, "At
+    least 1 thing on this phone is not sent yet. It stays on this phone after the update." The older sentence said that all of
+    it is sent after the update; a kept site walk goes on only when the person opens the walk page.
+  - *The connection is not safe:* "The new version was not downloaded, because the connection is not safe. Try again later, or
+    tell your admin.", with "Try again". Only the update says this; everywhere else "This app cannot connect safely. Update the
+    app." stays.
+- **Three points from the review by the owner's agent** (#225, 25 December 2026, 8066173693):
+  - *The release was replaced on the server:* when a file was not the one the owner entered, "Try again" asks for the start
+    answer first and loads the release it names; without an answer nothing is loaded.
+  - *A release this phone refused for good* (not our app, another key, not newer, unreadable, or it does not work on the
+    phone) is remembered by its SHA-256, with the reason and the phone's Android version. It is not loaded again; its
+    sentence stays on "This phone" and on "Update the app". A release with another SHA-256 is offered as ever. A *required*
+    release that was unreadable or did not work on the phone is offered again after OK, and loaded only after a tap: a passing
+    problem of the phone may be behind it, and "Update the app" has no other way on (security review, 25 December 2026). Once
+    the release passes every check after all, the refusal is forgotten.
+  - *"Later"* is not offered for a required update.
+- **Sign-out and every other wipe** delete the update folder and the few entries about it, and stop a download. One more step
+  of the wipe; agreed: the MD, 25 December 2026. The other steps are unchanged.
+- **A test build and a release** never offer each other, and no phone goes back to an older release.
+- **The private network** (`private_network` on with `private_network_fallback` "no"): the app holds the calls of a signed-in
+  phone that has not joined. **Exempt from the hold: exactly GET `/app-download/app.apk`** (agreed: owner, 25 December 2026,
+  8073148533; the MD, 26 December 2026, 8085244528; both on #225). The address is compared as it is sent: no other method, no
+  query, nothing below or beside it. No sign-in token goes with it, every check of the file is unchanged, and a test checks
+  the near misses (other methods, and addresses beside, below or spelled another way), which all stay held. So an optional update loads as well, and the proposed sentence for a phone that has not
+  joined is not needed. A *required* update was never held: on the page "Update the app" nobody counts as signed in. While a
+  phone is joined, the file comes through the private network like every call; after the app's lock, or before the join
+  is done, it comes over the public address like on a phone that has not joined, with the same checks of the file. No server or gateway change: the gateway
+  already let exactly this file pass without a sign-in (P143).
+- **Why not a store or a library:** the release is on our own page already (P143) and Android's own installer does the rest.
+- **Where:** `mobile-native` `core` `SelfUpdate.kt` and `PrivateNetwork.kt` (`publicFile`), `app` `AppUpdate.kt`,
+  `UpdateCard.kt` and `HttpTransport.kt`; no server change;
+  guide `docs/guides/phone-app.md`; SOPs `docs/sop/app-release.md` and `docs/sop/field-phones.md`.
+
 ### Phone app: Chat and Mail open again by themselves when the signal is back (24 December 2026)
 
 - **Decided:** the proposal of 23 December 2026 on #225 (comment 8007498679). The owner, 24 December 2026, on our open items,

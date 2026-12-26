@@ -16,6 +16,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -41,6 +42,7 @@ import com.example.erp.core.Signup
 import com.example.erp.core.SignupForm
 import com.example.erp.core.SignupState
 import com.example.erp.core.StartWait
+import com.example.erp.core.UpdateWords
 import com.example.erp.core.Welcome
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -130,6 +132,8 @@ data class WelcomeFacts(
     val tryKey: Boolean = false,
     /** b133: the gate after a long time closed is waiting on the server (Working, or Stuck with its automatic tries). */
     val gate: GateView? = null,
+    /** P384: "Update the app": the update itself; null: none can be offered. */
+    val update: UpdateDesk? = null,
 )
 
 /** b133 (core `StartWait`): how many tries failed at the gate, whether the phone has a network (null: not known), and whether the last try got no answer at all (`Door.Stuck.noAnswer`). */
@@ -173,7 +177,7 @@ fun WelcomeScreen(welcome: Welcome, facts: WelcomeFacts, actions: WelcomeActions
         is Welcome.NeedsSignIn -> NeedsSignIn(welcome, facts, actions)
         Welcome.Working -> Working(facts.checking, gateLine)
         is Welcome.Stuck -> Stuck(welcome, actions, gateLine)
-        is Welcome.UpdateApp -> UpdateApp(welcome)
+        is Welcome.UpdateApp -> UpdateApp(facts.update)
     }
 }
 
@@ -351,18 +355,22 @@ private fun Stuck(stuck: Welcome.Stuck, actions: WelcomeActions, gateLine: Strin
     )
 }
 
-/** The server accepts only a newer app. Nothing else is offered here: no way into the app, and no way around. */
+/**
+ * The server accepts only a newer app. Nothing else is offered here: no way into the app, and no way around. The update
+ * itself (P384); without a release the app can check, today's line with the page's address; without a newer one, so said.
+ */
 @Composable
-private fun UpdateApp(update: Welcome.UpdateApp) {
+private fun UpdateApp(desk: UpdateDesk?) {
+    val now by AppUpdate.now.collectAsState()
+    val said = desk?.said(now)
     Page(
         content = {
             TopBar()
             Eyebrow("This app")
             Title("Update the app")
-            Notice(StatusKind.BAD, "This copy of the app (version ${update.have}) is too old for the company system, which accepts version ${update.need} or newer.")
-            Lead("Get the new version from whoever gave you the app. What you already sent is safe in the company system.")
+            if (said != null) UpdateWordsOf(desk.stepOf(now.step), said) else Notice(StatusKind.BAD, desk?.news?.line ?: UpdateWords.NOT_READY)
         },
-        buttons = {},
+        buttons = { if (said != null) UpdateButtons(said, desk) },
     )
 }
 
