@@ -647,7 +647,19 @@ def leaves_nothing(wc):
     """The next person at this PC finds nothing of the one before: not on the disk, not in the pages."""
     text, mine = secrets.token_hex(8), secrets.token_hex(8)
     profile = root / "data" / "browser"
-    on_disk = lambda what: [str(p.relative_to(profile)) for p in profile.rglob("*") if p.is_file() and any(w in p.read_bytes() for w in (what.encode(), what.encode("utf-16-le")))]
+    shut = set()      # files that the engine lets nobody read while it runs
+
+    def on_disk(what):
+        found = []
+        for p in profile.rglob("*"):
+            try:
+                if p.is_file() and any(w in p.read_bytes() for w in (what.encode(), what.encode("utf-16-le"))):
+                    found.append(str(p.relative_to(profile)))
+            except FileNotFoundError:
+                pass
+            except PermissionError:
+                shut.add(p.name)
+        return found
     desk("{const f = document.createElement('iframe'); f.src = '/opened?%s'; document.body.append(f)} 0" % text)
     check("an attachment is opened", desk(f"fetch('/opened?{text}').then((r) => r.text()).then((t) => t.slice(0, 7))") == "INSIDE-")
     time.sleep(3)
@@ -694,6 +706,71 @@ def leaves_nothing(wc):
     sites.signs_in = False
     again.session_ends()
     check("it ends in order", again.ended() == 0)
+    shut.clear()
+    check("nor when every file can be read", not on_disk(mine) and not on_disk(text.upper()) and not shut, (on_disk(mine), on_disk(text.upper()), shut))
+
+
+def support_leaves(wc):
+    """The Desk's page goes away while a helper looks on: the picture is covered at once, then the view is closed."""
+    view = iter(range(1, 99))
+
+    def begins():
+        name = f"g{next(view)}"
+        until(lambda: main.run("it.state.deskReady") is True, 40)
+        time.sleep(1)
+        node.say(t="support_ask", id=name, name="Support person")
+        node.say(t="support_started", id=name, name="Support person")
+        until(lambda: win.named(wc.window, "End now"), 15)
+        time.sleep(1)
+        desk("desktopClient.support.cover({seq: 1, all: false, boxes: []}); 0")
+        check(f"{name}: the Desk is seen", until(lambda: node.said("support_cover") and node.said("support_cover")[-1]["all"] is False, 5), node.said("support_cover")[-2:])
+        return name, len(node.heard)
+
+    said = lambda since: [m["all"] if m["t"] == "support_cover" else "close" for m in list(node.heard)[since:] if m.get("t") in ("support_cover", "support_close")]
+
+    def over(name):
+        node.say(t="support_ended", id=name, reason="lost")
+        check(f"{name}: the strip goes", until(lambda: not win.named(wc.window, "End now"), 10))
+
+    name, since = begins()
+    desk("history.pushState(1, '', '/app/other'); location.hash = 'x'; history.back(); 0")
+    time.sleep(3)
+    check("another address in the same page: still seen, nothing is closed", said(since) == [], said(since))
+    desk("setTimeout(() => { location.href = '/x.csv' }, 100); 0")
+    time.sleep(5)
+    check("a download: seen again after it at the latest", "close" not in said(since) and said(since)[-1:] in ([], [False]), said(since))
+    over(name)
+
+    ways = {"a new document": lambda: desk("setTimeout(() => { location.href = '/page' }, 100); 0"),
+            "the same page again": lambda: desk("setTimeout(() => location.reload(), 100); 0"),
+            "a page whose process crashes": lambda: main.run("it.desk.webContents.forcefullyCrashRenderer()"),
+            "a page that is closed": lambda: main.run("it.desk.webContents.close()"),
+            "a page that does not answer": lambda: desk("setTimeout(() => { const end = Date.now() + 45000; while (Date.now() < end); }, 100); 0")}
+    for way, leave in ways.items():
+        name, since = begins()
+        load = sites.loads.get("desk")
+        leave()
+        got = until(lambda: "close" in said(since) and said(since), 60) or said(since)
+        first = got[: got.index("close")] if "close" in got else got
+        check(f"{way}: covered at once, then closed", "close" in got and first[-1:] == [True] and got.count("close") == 1 and False not in got[got.index(True):], got)
+        time.sleep(2)
+        check(f"{way}: nothing is seen after it, and it is closed once", False not in said(since)[len(first):] and said(since).count("close") == 1, said(since))
+        over(name)
+        if way == "a new document":
+            main.run("it.loadDesk()")
+        if way == "a page that does not answer":
+            time.sleep(20)
+        else:
+            check(f"{way}: the Desk is back", until(lambda: sites.loads.get("desk") != load, 60), log()[-400:])
+        time.sleep(3)
+
+    since = len(node.heard)
+    desk("desktopClient.support.open('v9'); 0")
+    until(lambda: any(m.get("id") == "v9" for m in node.said("support_open")), 5)
+    desk("setTimeout(() => location.reload(), 100); 0")
+    check("a helper whose own page goes: closed too", until(lambda: "close" in said(since), 10), said(since))
+    node.say(t="support_ended", id="v9", reason="lost")
+    time.sleep(4)
 
 
 def print_closes(wc):
@@ -1826,7 +1903,7 @@ def too_long():
 
 
 PARTS = {"window": (bridge, keys, held_keys, find_and_zoom, sites_rule, elsewhere, sign_in_failed, print_closes, printing, away_and_back, update_ready, outside_link, quit_it),
-         "links": (one_window, ends_in_print), "files": (files, pdf, files_and_sign_out, node_ends, support, lock_windows, leaves_nothing), "web": (outside,), "calls": (calls, sign_outs, processes), "paused": (), "fix": (), "wait": (), "node": ()}
+         "links": (one_window, ends_in_print), "files": (files, pdf, files_and_sign_out, node_ends, support, support_leaves, lock_windows, leaves_nothing), "web": (outside,), "calls": (calls, sign_outs, processes), "paused": (), "fix": (), "wait": (), "node": ()}
 parts = sys.argv[5:] or list(PARTS)
 work.mkdir(parents=True, exist_ok=True)
 watch = threading.Timer(1500 * len(parts) if len(parts) < 3 else 2400, too_long)
