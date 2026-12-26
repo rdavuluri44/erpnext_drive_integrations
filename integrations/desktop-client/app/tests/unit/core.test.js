@@ -371,6 +371,58 @@ test('the Desk hears where a file came from, without what follows the question m
   assert.equal(c.fromOf('no address'), '');
 });
 
+test('after a sign-out: whose cookies go', () => {
+  const at = (name, at) => ({ name, domain: '.example.com', path: '/', at }), all = [at('sid', 0), at('sid2', 90), at('new', 100), at('later', 150), at('unformat_client', 0), at('cloud_logout_epoch', 0), at('cloud_signed_out_elsewhere', 5)];
+  same(c.cookiesToGo(all, 100).map(x => x.name), ['sid', 'sid2']);
+  yes(c.reaches({ domain: '.example.com' }, 'https://sso.example.com/x') && c.reaches({ domain: 'sso.example.com' }, 'https://sso.example.com/x'));
+  not(c.reaches({ domain: 'mail.example.com' }, 'https://sso.example.com/x') || c.reaches({ domain: 'xample.com' }, 'https://sso.example.com/') || c.reaches({ domain: '.o.example.com' }, 'https://sso.example.com/'));
+});
+
+test('which page is the Desk with somebody in it', () => {
+  const config = read({});
+  for (const x of ['/app', '/', '/desk/x']) yes(c.isDeskPage(config, 'https://erp.example.com' + x), x);
+  for (const x of ['/login', '/login/x', '/signed-out', '/logout', '/?cmd=web_logout', '/api/method/finish_logout', '/outpost.goauthentik.io/sign_out']) not(c.isDeskPage(config, 'https://erp.example.com' + x), x);
+  not(c.isDeskPage(config, 'https://sso.example.com/app') || c.isDeskPage(config, 'about:blank'));
+});
+
+test('the boxes of a view, moved down: whole pixels, never smaller than the page', () => {
+  same(c.moveBoxes([[10, 20, 100, 50]], 66), [[10, 86, 100, 50]]);
+  same(c.moveBoxes([[10, 20, 100, 50]], 82.5), [[10, 102, 100, 51]]);      // 66 at 125 %
+  same(c.moveBoxes([[0, 1, 5, 5], [0, 3, 5, 5]], 27.5), [[0, 28, 5, 6], [0, 30, 5, 6]]);
+});
+
+test("the Desk's page during a view: covered while it may leave, closed when it has", () => {
+  const w = new c.DeskWatch(), now = () => [w.covered, w.gone];
+  w.begins();
+  same(now(), [false, false]);
+  w.goes();
+  same(now(), [true, false]);
+  w.answered();      // the old page still answers: it is leaving all the same
+  yes(w.covered);
+  w.stays();      // a download
+  same(now(), [false, false]);
+  w.goes();
+  yes(w.left());
+  not(w.left(), 'once');
+  w.stays();
+  w.answered();
+  same(now(), [true, true]);
+  w.begins();
+  // A page that does not answer.
+  same(w.tick(0), 'ask');
+  same(w.tick(1000), '');
+  not(w.covered);
+  same(w.tick(2000), '');
+  yes(w.covered);
+  w.answered();
+  not(w.covered);
+  same(w.tick(3000), 'ask');
+  same(w.tick(32999), '');
+  same(w.tick(33000), 'gone');
+  yes(w.left());
+  same(w.tick(34000), '');
+});
+
 test('the sign-in service learns which program asks, at its own host only', () => {
   assert.deepEqual(c.clientCookie({ sign_in_site: 'https://sso.example.com' }), { url: 'https://sso.example.com/', name: 'unformat_client', value: 'desktop', secure: true, httpOnly: true, sameSite: 'lax' });      // no domain: not for the hosts beside it
   assert.equal(c.clientCookie({ sign_in_site: '' }), null);

@@ -97,6 +97,7 @@ belong to Windows.
     for it, 30 minutes at most. **The fix then installs itself**, without a question, and the window comes back as it was.
 11. **Quit, sign-out or restart.** The last copy of the Inbox and tasks is gone. With unsaved work, Quit and the Desk's sign-out ask first. **A sign-out from
     the phone or the server does not ask.** ~~A sign-out closes the windows for Files, Mail and the editor without asking~~ (one window since 25 December 2026).
+    A sign-out also deletes what our sites kept on this PC, sign-ins and drafts too; the next person finds nothing of the last one.
 12. **The phone's sign-out signs this PC out too,** at once ([sign-in](sign-in.md)).
 13. **One window.** A link to one of our own pages opens in the running Desk, without a reload and without a question. Only the print view, and Windows' own
     phone sign-in, are windows of their own; a report the business system prints "from a new window" opens the print window too. An empty new window of Mail, Drive or Chat is refused, there
@@ -167,6 +168,9 @@ unless a line says otherwise.
 | Support sees no picture before the strip with "End now" is on the person's screen. Not there within 5 seconds, or gone while the window is shown: the view ends (design, security review, 25 December 2026) | Nobody is watched without seeing it |
 | When Windows does not say clearly whether the PC is locked, it counts as locked and the picture is blank (design) | The safe side |
 | Every sign-out gives the calls a new password; only a page of Chat made afterwards gets it (design, security review, 25 December 2026) | The page of the person who left cannot call again, however slow it goes |
+| **At a sign-out everything our own sites kept in this program is deleted** (sign-ins, lists, drafts, work without a connection), as on a thin client. What pages load, opened files too, never comes to the disk at all (security review, 27 December 2026) | Several people may use one PC. Three cookies stay that hold nobody's data: which program this is, a random number that marks the sign-out, and "signed out by a sign-in elsewhere" |
+| An outside website never gets the picture of the screen, also not with the camera ticked. Its PDF counts as a download, and it cannot print (security review, 27 December 2026) | The Desk would be in the picture; the PDF reader's own buttons could save and print |
+| No spell checking (security review, 27 December 2026) | Its word lists would come from an outside server |
 | At a sign-out every outside website closes, and Chat ends (security review, 25 December 2026) | Otherwise a chat window could go on, or call, for the person who left |
 | The Desk and Chat each have page processes of their own (security review, 25 December 2026) | Chromium would put all sites under one domain together; what takes over one page would then be in the others too |
 | Updates come over the ordinary internet, never through the private network | The network's part of a pause closes the ERP; the fix must still arrive |
@@ -330,7 +334,9 @@ counted apart for Windows clients) are the thin clients' settings, shared
 | The support strip must be reported | within 5 seconds of the start, and of the window coming back |
 | Keys held after Alt+Space or a switch of applications | 1.5 seconds at most |
 | After a sign-out | no page may open a window for 5 seconds, longer while Chat is not gone yet; a chat still in the Desk after 2 seconds: the Desk loads again (up to 10 seconds later while the Desk is leaving for the server's sign-out) |
+| What our sites kept is deleted | 3 seconds after the page that follows a sign-out has loaded, or before the Desk loads again, or at the next start if the program ended first |
 | A new version is accepted | when its window stayed 5 seconds, within 90; after two failed starts the previous version is back |
+| Support viewing: the Desk's page went away | another document, closed, crashed: covered at once, and the view ends; no answer from it: covered after 2 seconds, the end after 30 |
 | Support viewing: the owner's list is asked | before the question, after Allow and every 20 seconds; a no ends the view at once, no usable answer 50 seconds after the last yes |
 | The Desk tells when the updater last looked | once an hour |
 | "No connection" appears | after 5 seconds without the private network, once the Desk has been open |
@@ -355,13 +361,16 @@ Desk's calls to the node on this PC.
 **Limits to know:**
 - **One click or key asks for at most one outside address, and a script may choose it.** Chromium counts what a page does in
   the 5 seconds after a click or a key as the person's own step. A double click counts as one. Further ones are blocked and logged.
-- **A blocked address inside a page** (a picture, a frame) shows no message; only the log has it. A clicked one is told to the Desk.
+- **A blocked address inside a page** (a picture, a frame) shows no message; only the log has it. Only a page that a person would go to is told to the Desk.
   (Alt+click, or a server that passes it on to another site); an ordinary link to another site is treated as a link.
 - ~~Files, Mail and the editor in windows of their own close without a question.~~ There is one window now, and its unsaved work is asked about.
 - **A link that waits for unsaved work shows nothing** until it opens. A text for that is to be agreed.
 - **If a page's own script leaves the Desk after a click while work is unsaved,** the engine's own "Leave?" may still come first. The work stays either way.
 - **At every sign-out running downloads stop:** nothing of them is left. Files that Drive has are safe; for others the Desk asks first.
 - **A file on its way is held in memory,** 500 MB at most for one; a larger one does not come through.
+- **Until the program starts again, the engine's own files can still hold remains of what was deleted at a sign-out.** Pages cannot read them; the next start deletes the whole folder.
+- **A sign-in page can load once more** a few seconds after a sign-out, when it had begun with something of the last person.
+- **A website that sends a file as plain bytes, without a file's name, is refused without a message:** page statistics look the same.
 - **A click on a website's upload box shows nothing** when no file was picked in the Desk first ("Add a file from Drive").
 - **Printing shows Windows' own dialog,** without a preview (Chrome's was there until the third build).
 - **A file inside a zip is not looked at,** also not one of a refused type.

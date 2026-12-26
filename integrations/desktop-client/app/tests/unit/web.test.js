@@ -87,8 +87,15 @@ test('files in answers and in requests', () => {
   const h = (type, disposition) => ({ 'Content-Type': [type], ...(disposition ? { 'content-disposition': [disposition] } : {}) });
   for (const x of [h('text/html', 'Attachment; filename=x'), h('application/zip'), h('application/octet-stream'), h('application/vnd.ms-excel')]) assert.ok(w.isFileAnswer(x));
   for (const x of [h('text/html; charset=utf-8'), h('application/pdf'), h('image/png', 'inline'), {}, undefined]) assert.ok(!w.isFileAnswer(x));
+  // An outside website's PDF counts as a file: the engine's reader could save and print it.
+  assert.ok(w.isFileAnswer(h('application/pdf'), true) && w.isFileAnswer(h('application/pdf; x=1', 'inline'), true) && !w.isFileAnswer(h('text/html'), true));
   const bytes = s => [{ type: 'rawData', bytes: Buffer.from(s) }];
-  assert.ok(w.carriesFile(bytes('--x\r\nContent-Disposition: form-data; name="f"; filename="a.txt"\r\n\r\nabc')) && w.carriesFile([{ file: 'C:\\x' }]) && w.carriesFile([{ blobUUID: '1' }]));
-  assert.ok(!w.carriesFile(bytes('--x\r\nContent-Disposition: form-data; name="filename"\r\n\r\nabc')) && !w.carriesFile(bytes('{"filename":"x"}')) && !w.carriesFile(undefined));
+  const field = name => `--x\r\nContent-Disposition: form-data; name="f"; filename="${name}"\r\nContent-Type: application/octet-stream\r\n\r\n`, blob = { blobUUID: '1' };
+  for (const x of [bytes(field('a.txt') + 'abc'), [{ file: 'C:\\x' }], [...bytes(field('a.txt')), blob], [...bytes(field('')), blob, ...bytes(field('b.txt')), blob]]) assert.equal(w.carried(x), 'file');
+  // A file field left empty, sent by a form or by a script.
+  for (const x of [bytes(field('') + '\r\n--x--'), [...bytes(field('')), blob, ...bytes('\r\n--x--')], bytes('--x\r\nContent-Disposition: form-data; name="filename"\r\n\r\nabc'), bytes('{"filename":"x"}'), undefined]) assert.equal(w.carried(x), '');
+  // Page statistics: bytes without a file's name.
+  assert.equal(w.carried([blob]), 'blob');
+  assert.equal(w.carried([...bytes(field('')), blob, blob]), 'blob');
   assert.ok(!w.SANDBOX.includes('allow-downloads'));
 });

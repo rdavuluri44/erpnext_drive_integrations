@@ -4,14 +4,14 @@
 const path = require('node:path');
 const { WebContentsView, session, ipcMain } = require('electron');
 const { fileName, originOf, parseAddress } = require('./core.js');
-const { Sites, Filter, readNever, isFileAnswer, carriesFile, SANDBOX } = require('./web.js');
+const { Sites, Filter, readNever, isFileAnswer, carried, SANDBOX } = require('./web.js');
 const { Files, again } = require('./files.js');
 const { readWhole } = require('./win.js');
 
 const HAND_MOST = 60000;      // milliseconds a page has to take a file
 const GIVEN_FOR = 10 * 60000;      // milliseconds a file picked from Drive waits for the website's question, and the other way round
 
-// app: {config, tell(event, bytes), log, layout(), front(view), onKey(wc, e, input), pickScreen(...), hasClick(wc)}
+// app: {config, tell(event, bytes), log, layout(), front(view), onKey(wc, e, input), hasClick(wc)}
 class Outside {
   #tabs = []; #active = ''; #given = null; #wants = null; #file = Promise.resolve();
   shown = false;
@@ -34,12 +34,13 @@ class Outside {
     s.webRequest.onBeforeRequest((d, answer) => {
       if (/^(?:devtools|data|blob|about|chrome-extension):/i.test(d.url)) return answer({});
       const page = d.resourceType === 'mainFrame' || d.resourceType === 'subFrame';
-      if (!this.sites.of(d.url.replace(/^ws/i, 'http'))) { if (page) this.#blocked(d.url); return answer({ cancel: true }); }
+      if (!this.sites.of(d.url.replace(/^ws/i, 'http'))) { if (page) this.#blocked(d.url, d.resourceType === 'mainFrame'); return answer({ cancel: true }); }
       if (!d.uploadData) return answer({});
       const from = this.#siteOfFrame(d);
       if (from && from.upload) return answer({});
-      if (!carriesFile(d.uploadData)) return answer({});
-      this.#uploadOff(from);
+      const what = carried(d.uploadData);
+      if (!what) return answer({});
+      if (what === 'file') this.#uploadOff(from); else this.app.log('web: bytes of a page were not sent');
       answer({ cancel: true });
     });
     // Without the tick a file is stopped before the engine takes it for a download, and the page has every right but that one.
@@ -47,7 +48,7 @@ class Outside {
       if (d.resourceType !== 'mainFrame' && d.resourceType !== 'subFrame') return answer({});
       const site = this.sites.of(d.url), headers = { ...d.responseHeaders };
       if (site && site.download) return answer({});
-      if (isFileAnswer(headers) && d.statusCode < 300) { this.#downloadOff(site); return answer({ statusLine: 'HTTP/1.1 204 No Content', responseHeaders: {} }); }
+      if (isFileAnswer(headers, true) && d.statusCode < 300) { this.#downloadOff(site); return answer({ statusLine: 'HTTP/1.1 204 No Content', responseHeaders: {} }); }
       const name = Object.keys(headers).find(k => k.toLowerCase() === 'content-security-policy') || 'Content-Security-Policy';
       headers[name] = [...[].concat(headers[name] || []), SANDBOX];
       answer({ responseHeaders: headers });
@@ -55,12 +56,13 @@ class Outside {
     const may = (permission, address, media) => {
       const site = this.sites.of(address);
       if (!site) return false;
-      if (permission === 'media') return site.media && media.every(m => m === 'audio' || m === 'video');
-      return permission === 'display-capture' || permission === 'speaker-selection' ? site.media : permission === 'fullscreen' || permission === 'clipboard-sanitized-write';
+      // An empty list is a picture of the screen, asked for the old way. The screen is for our own Chat only.
+      if (permission === 'media') return site.media && media.length > 0 && media.every(m => m === 'audio' || m === 'video');
+      return permission === 'speaker-selection' ? site.media : permission === 'fullscreen' || permission === 'clipboard-sanitized-write';
     };
     s.setPermissionRequestHandler((wc, permission, answer, d) => answer(may(permission, d.requestingUrl || '', d.mediaTypes || [])));
     s.setPermissionCheckHandler((wc, permission, origin, d) => may(permission, (d && d.requestingUrl) || origin || '', d && d.mediaType ? [d.mediaType] : []));
-    s.setDisplayMediaRequestHandler((q, answer) => { const site = q.frame && this.sites.of(q.frame.url); if (site && site.media) this.app.pickScreen(answer); else answer(null); });
+    s.setDisplayMediaRequestHandler((q, answer) => { this.app.log('web: the screen was refused'); answer(null); });
     s.on('will-download', (e, item, wc) => {
       const address = item.getURL(), name = item.getFilename(), site = wc ? this.sites.of(wc.getURL()) : null;
       e.preventDefault();
@@ -78,7 +80,8 @@ class Outside {
   #siteOfFrame(d) { return this.sites.of((d.frame && d.frame.url) || d.referrer || '') || (d.webContents ? this.sites.of(d.webContents.getURL()) : null); }
 
   // Only ever a host name: an address carries names and tokens.
-  #blocked(address) { const a = parseAddress(address.replace(/^ws/i, 'http')); this.app.log('web: blocked'); if (a) this.app.tell({ type: 'blocked', host: a.host }); }
+  // A frame inside a page is refused without a word: nobody asked for it.
+  #blocked(address, main) { const a = parseAddress(address); this.app.log(main ? 'web: blocked' : 'web: a frame was refused'); if (a && main) this.app.tell({ type: 'blocked', host: a.host }); }
   #uploadOff(site) { this.app.log('web: an upload was refused'); this.app.tell({ type: 'upload-off', site: site ? site.id : '' }); }
   #downloadOff(site) { this.app.log('web: a download was refused'); this.app.tell({ type: 'download-off', site: site ? site.id : '' }); }
   #took(site, name, bytes) { this.app.log('web: a file for the Desk'); this.app.tell({ type: 'download', site: site.id, name: fileName(name) }, bytes); }
@@ -121,24 +124,25 @@ class Outside {
 
   #view(tab, given) {
     const view = new WebContentsView({ ...(given || {}), webPreferences: { ...((given && given.webPreferences) || {}), session: this.session, sandbox: true, contextIsolation: true, nodeIntegration: false, nodeIntegrationInSubFrames: true,
-      webSecurity: true, focusOnNavigation: false, plugins: true, safeDialogs: true, disableBlinkFeatures: 'FileSystemAccess,FileSystemAccessLocal,DocumentPictureInPictureAPI' } });
+      webSecurity: true, focusOnNavigation: false, plugins: false, safeDialogs: true, disableBlinkFeatures: 'FileSystemAccess,FileSystemAccessLocal,DocumentPictureInPictureAPI' } });
     tab.views.push(view);
     const wc = view.webContents;
     wc.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
     wc.files = new Files(wc, {
+      pdf: true,
       may: address => { const site = this.sites.of(address); if (site && site.download) return true; this.#downloadOff(site); return false; },
       file: f => { const site = this.sites.of(f.address); if (site) this.#took(site, f.name, f.bytes); },
       failed: () => this.app.log('web: a file did not come through'),
       chooser: fill => this.#choose(wc, fill),
       lost: () => { this.app.log('web: a page was closed, its file questions could not be watched'); this.#drop(view); },
     });
-    const stay = e => { if (e.url !== 'about:blank' && e.url !== 'about:srcdoc' && !/^blob:/i.test(e.url) && !this.sites.of(e.url)) { e.preventDefault(); this.#blocked(e.url); } };
+    const stay = e => { if (e.url !== 'about:blank' && e.url !== 'about:srcdoc' && !/^blob:/i.test(e.url) && !this.sites.of(e.url)) { e.preventDefault(); this.#blocked(e.url, e.isMainFrame); } };
     wc.on('will-frame-navigate', stay);
     wc.on('will-redirect', stay);
     wc.on('will-attach-webview', e => e.preventDefault());
     wc.setWindowOpenHandler(d => {
       // A payment or sign-in page the site opens: over its own page, in its tab.
-      if (d.url && d.url !== 'about:blank' && !this.sites.of(d.url)) { this.#blocked(d.url); return { action: 'deny' }; }
+      if (d.url && d.url !== 'about:blank' && !this.sites.of(d.url)) { this.#blocked(d.url, true); return { action: 'deny' }; }
       if (tab.views.length >= 5) return { action: 'deny' };
       return { action: 'allow', createWindow: options => { const v = this.#view(tab, options); this.#ready(v.webContents); this.#changed(); return v.webContents; } };
     });

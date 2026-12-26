@@ -12,6 +12,8 @@ for (const name of ['dragenter', 'dragover', 'drop', 'paste', 'beforeinput'])
   }, true);
 contextBridge.executeInMainWorld({ func: () => {
   Object.defineProperty(window, 'print', { value: () => {}, writable: false, configurable: false });
+  const { apply } = Reflect, command = Document.prototype.execCommand;
+  Object.defineProperty(Document.prototype, 'execCommand', { value: function execCommand(name, ...more) { name = String(name); return name.toLowerCase() === 'print' ? false : apply(command, this, [name, ...more]); }, writable: false, configurable: false });
   delete HTMLVideoElement.prototype.requestPictureInPicture;
   Object.defineProperty(Document.prototype, 'pictureInPictureEnabled', { value: false, enumerable: true });
 } });

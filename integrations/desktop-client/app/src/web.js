@@ -129,19 +129,25 @@ const SANDBOX = 'sandbox allow-scripts allow-same-origin allow-forms allow-popup
   'allow-top-navigation-by-user-activation allow-storage-access-by-user-activation';
 const headerOf = (headers, name) => { const k = Object.keys(headers || {}).find(x => x.toLowerCase() === name); return k ? String([].concat(headers[k])[0] || '') : ''; };
 const SHOWN = /^(?:text\/(?:html|plain|css|javascript|xml)|application\/(?:xhtml\+xml|xml|json|javascript|pdf)|image\/|audio\/|video\/)/i;
-// Whether the answer to a page load is a file: it says so, or the engine could not show it.
-function isFileAnswer(headers) {
+// Whether the answer to a page load is a file: it says so, or the engine could not show it. pdf: an outside website's PDF is one too, because the
+// engine's reader has buttons to save and to print.
+function isFileAnswer(headers, pdf) {
   if (/^\s*attachment/i.test(headerOf(headers, 'content-disposition'))) return true;
   const type = headerOf(headers, 'content-type').trim();
-  return !!type && !SHOWN.test(type);
+  return !!type && (!SHOWN.test(type) || (!!pdf && /^application\/(?:x-)?pdf/i.test(type)));
 }
-// A request body that carries a file. The page itself made it; a file of the PC never reaches a page.
-function carriesFile(uploadData) {
-  const parts = uploadData || [];
-  if (parts.some(p => p.file || p.blobUUID)) return true;
-  let text = '';
-  for (const p of parts) { if (p.bytes) text += Buffer.from(p.bytes).subarray(0, 65536).toString('latin1'); if (text.length > 262144) break; }
-  return /content-disposition:\s*form-data;[^\r\n]*\bfilename\*?=/i.test(text);
+// What a request body carries: 'file' (a form's field with a named file), 'blob' (bytes a page made, as page statistics do), or ''. The page itself made
+// it; a file of the PC never reaches a page. A file field that was left empty has an empty name, and is nothing.
+const PART = /content-disposition:\s*form-data;[^\r\n]*\bfilename\*?=(?:"([^"\r\n]*)"|([^;\r\n]*))[^\r\n]*/ig;
+function carried(uploadData) {
+  let text = '', blob = false;
+  for (const p of uploadData || []) {
+    if (p.file) return 'file';
+    if (p.bytes) text = (text + Buffer.from(p.bytes).subarray(0, 65536).toString('latin1')).slice(-262144);
+    for (const m of text.matchAll(PART)) if (m[1] || m[2]) return 'file';
+    if (p.blobUUID) { if (!/filename=""[^\r\n]*\r\n(?:[^\r\n]+\r\n)*\r\n$/i.test(text)) blob = true; text = ''; }
+  }
+  return blob ? 'blob' : '';
 }
 
-module.exports = { LIMITS, readNever, readSites, Sites, isInside, Filter, SANDBOX, headerOf, isFileAnswer, carriesFile, under };
+module.exports = { LIMITS, readNever, readSites, Sites, isInside, Filter, SANDBOX, headerOf, isFileAnswer, carried, under };

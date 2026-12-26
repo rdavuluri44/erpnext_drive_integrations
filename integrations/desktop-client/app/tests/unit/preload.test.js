@@ -6,21 +6,22 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-function desk() {
-  const sent = [], heard = {};
+function desk(turn = 0, kept = new Map()) {
+  const sent = [], heard = {}, left = [];
   class RTC { setConfiguration() {} getConfiguration() {} get signalingState() { return ''; } }
   class Look { observe() {} unobserve() {} }
   const page = { Blob, performance, setTimeout, URL, atob, console, process: { argv: ['--wc=' + btoa(JSON.stringify({ desk: 'https://erp.example.com', chat: '', version: '1.2.3' }))], isMainFrame: true },
-    HTMLVideoElement: class {}, Document: class {}, RTCPeerConnection: RTC, ResizeObserver: Look, addEventListener() {}, setInterval() {}, origin: 'https://erp.example.com',
+    HTMLVideoElement: class {}, Document: class {}, RTCPeerConnection: RTC, ResizeObserver: Look, addEventListener: (name, fn) => { if (name === 'pagehide') left.push(fn); }, setInterval() {}, origin: 'https://erp.example.com',
     document: { hasFocus: () => true, getElementById: () => null, querySelector: () => null }, open() {} };
+  page.sessionStorage = { getItem: k => (kept.has(k) ? kept.get(k) : null), setItem: (k, v) => { kept.set(k, String(v)); }, clear: () => kept.clear() };
   page.window = page.self = page.top = page;
   page.require = name => {
     assert.equal(name, 'electron');
-    return { contextBridge: { executeInMainWorld: ({ func, args }) => func(...args) }, ipcRenderer: { send: (...x) => sent.push(x), sendSync: () => false, on: (name, fn) => { heard[name] = fn; } } };
+    return { contextBridge: { executeInMainWorld: ({ func, args }) => func(...args) }, ipcRenderer: { send: (...x) => sent.push(x), sendSync: name => (name === 'wc-turn' ? turn : false), on: (name, fn) => { heard[name] = fn; } } };
   };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../src/preload-desk.js'), 'utf8'), page);
   const settle = () => new Promise(done => setTimeout(done, 20));
-  return { api: page.desktopClient, sent, tell: (name, value, bytes) => heard.wc(null, name, JSON.stringify(value), bytes), settle };
+  return { api: page.desktopClient, sent, tell: (name, value, bytes) => heard.wc(null, name, JSON.stringify(value), bytes), settle, leave: () => left.forEach(f => f()) };
 }
 const plain = x => JSON.parse(JSON.stringify(x));
 
@@ -36,6 +37,20 @@ test('files that come before the page listens all wait for it, in their order an
   d.tell('download', { name: 'e.pdf' }, Buffer.from('e'));
   await d.settle();
   assert.deepEqual([got.length, later.map(f => f.name)], [5, ['e.pdf']]);
+});
+
+test('what a page keeps for this window ends with the sign-in it was made in', () => {
+  const kept = new Map();
+  let d = desk(3, kept);
+  kept.set('who', 'one');
+  d.leave();
+  d = desk(3, kept);
+  assert.equal(kept.get('who'), 'one', 'the same person, another page');
+  kept.clear();      // a page may empty it itself
+  kept.set('who', 'one');
+  d.leave();
+  desk(4, kept);
+  assert.equal(kept.get('who'), undefined, 'after a sign-out');
 });
 
 test('a link that comes before the page listens: the last one, once', async () => {

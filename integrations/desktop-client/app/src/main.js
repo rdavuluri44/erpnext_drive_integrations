@@ -63,6 +63,7 @@ function start(autostart) {
   let up = null;
   process.on('uncaughtException', e => { if (checks.error) checks.error(e); if (!up) cannot(e); else log.write(`program: an error, ${e && e.name} ${String((e && e.stack) || '').split('\n').slice(1, 3).map(x => x.trim().replace(/\(?.*[\\/]([^\\/]+\.js:\d+).*$/, '$1')).join(' ')}`); });
   process.on('unhandledRejection', e => { if (checks.error) checks.error(e); log.write('program: a promise failed, ' + String(e && e.name)); });
+  const holds = win.clearLeft(data, t => log.write(t));
   const kept = core.pauseTry.read(win.readWhole(path.join(data, 'pause.json'), 4096) || '');
   // After an update that the app started by itself (paused) the window is as it was before.
   const away = autostart || (!!kept && core.pauseTry.startsAway(kept, Math.floor(Date.now() / 1000)));
@@ -73,7 +74,7 @@ function start(autostart) {
   app.on('web-contents-created', (e, wc) => wc.on('will-attach-webview', x => x.preventDefault()));
   app.whenReady().then(async () => {
     const { App } = require('./app.js');
-    const it = new App({ config, root, version, folder, pages: path.join(folder, 'pages'), away, checks });
+    const it = new App({ config, root, version, folder, pages: path.join(folder, 'pages'), away, checks, holds });
     it.icon = await app.getFileIcon(process.execPath, { size: 'normal' }).catch(() => nativeImage.createEmpty());
     await it.run();
     up = it;

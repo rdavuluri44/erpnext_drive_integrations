@@ -198,6 +198,14 @@ return (port, password) => {
 };
 };
 
+// What pages keep for this window alone ends with the sign-in it was made in: a page that starts after a sign-out finds nothing of before.
+try {
+  const turn = String(ipcRenderer.sendSync('wc-turn')), before = sessionStorage.getItem('wc-turn');
+  if (before !== null && before !== turn) sessionStorage.clear();
+  const mark = () => { try { sessionStorage.setItem('wc-turn', turn); } catch (_) { /* full */ } };
+  mark();
+  addEventListener('pagehide', mark);      // a page may have emptied it itself
+} catch (_) { /* a frame without an origin has none */ }
 put(noVideoWindow);
 put(links, (to, whole) => ipcRenderer.sendSync('wc-taken', to, whole) === true);
 if (self.origin === START.desk) {

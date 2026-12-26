@@ -117,12 +117,14 @@ even a site's name (only "desk", "own site 2", "outside"), a password, a key, a 
   sign-out, no bridge and none of our sites. Their only way out is a filter in this program: it takes https to listed hosts only, looks the name up itself and refuses every
   address on this PC or a private network. The list comes from the Desk; `web_never.json` in the package wins over it, and without that file nothing opens.
   Not ticked: no download (the server's file is answered away before the engine sees it, and the page loses the right to save), no upload (the window to
-  choose a file never opens, dropped and pasted files do not arrive). Ticked: a file goes to the Desk as `web` `{type: "download"}`; for an upload the page
+  choose a file never opens, dropped and pasted files do not arrive; `carried` stops a named file in what a page sends and tells the Desk, and stops bare bytes, such as page statistics, without a word). A PDF is a file here. No printing, and never the screen's picture, whatever is ticked. Ticked: a file goes to the Desk as `web` `{type: "download"}`; for an upload the page
   gets what the Desk gives from Drive, for up to 10 minutes before or after its question, never a file of the PC. While nothing was given, its upload box does nothing.
   `web.open` answers `{ok: true}` or `{ok: false, code}`: `not_listed`, `never_allowed`; `web.give`: `no_file`, `upload_off` (no open site may upload), `failed` (the page did not take it within a minute). When the watch over the file questions ends, the page closes. A page that a site opens on a listed address stands over it in its tab.
 - **Help** (CONTRACT.md 17). The question and the strip are pages of ours, above everything a page can draw, also when a page fills the screen. Allow counts only after the question
-  has been in front for a second. The Desk names what must be covered; the app moves those boxes to where the Desk stands in the window, covers everything while a page of ours or an outside website
-  is in front, and covers everything again when the Desk moves. The strip then says that the helper can't see the page. Without the strip on the screen the node sends nothing.
+  has been in front for a second. The Desk names what must be covered; the app moves those boxes to where the Desk stands in the window, covers everything while a page of ours, the find bar or an outside website
+  is in front, and covers everything again when the Desk moves. When the Desk's page goes away (another document, closed, crashed, no answer for 30 seconds),
+  the picture is covered at once and the node gets `support_close` (`pageGone`, `DeskWatch`); a download or a new address in the same page only covers until it is clear that the page stays, and so do 2 seconds without an answer.
+  The strip then says that the helper can't see the page. Without the strip on the screen the node sends nothing.
 - **The sign-in service learns which program asks** (`clientCookie`): the cookie `unformat_client=desktop`, for `sign_in_site`'s host only, set before the first page and again whenever it goes. It chooses
   the text of a refusal and decides nothing. The outside websites' session never has it.
 - **Own sites** (`decide`). Only `desk` and `sites` load. **Scripts, pictures and connections from elsewhere are not blocked** in them: that is for each site's own content security policy.
@@ -131,6 +133,10 @@ even a site's name (only "desk", "own site 2", "outside"), a password, a key, a 
   through `top.desktopClient`: a script hole anywhere in the ERP gives all of them, and no more than the list in `../CONTRACT.md`, section 3.
 - **Private network** (`src/node.js`, `ProxyRule`). The node's secrets are new at each start and go to it on stdin; it ends with the app. While it is absent its hosts fail; they never go another
   way, and their names are never looked up outside. It is started again after 1, 2, 5, 15, 30, then 60 seconds.
+- **What stays on the disk.** The Desk's session keeps no copy of what pages load (`cache: false`), only what they store themselves, so that a sign-in lasts over a restart. A sign-out deletes that
+  (`leaves`, `settle`, `wipe` in `src/app.js`): not at once, because the server's sign-out still needs its cookies, but 3 seconds after the page that follows has loaded, when nothing can be reached, or before
+  the Desk comes again. Cookies set after the Desk was left belong to the next sign-in and stay, and so do the three in `KEPT_COOKIES`, which hold nobody's data. `data\signed-out` marks a sign-out until
+  somebody is in the Desk again; a start that finds it deletes the whole folder before the engine opens it (`clearLeft` in `src/win.js`).
 - **Last copy** (`OfflineCopy`). In memory only; gone after `offline_hours` (sleep counts), at sign-out and at the end.
 - **Notifications.** Only while put away and only the agreed texts, from the icon beside the clock. They name nobody.
 - **No Bluetooth** (`atSignIn`). The page comes only over `sign_in_site`; whether Bluetooth is on is asked of Windows every few seconds there. When Windows does not say, nothing is shown.
@@ -144,7 +150,7 @@ even a site's name (only "desk", "own site 2", "outside"), a password, a key, a 
 - **Variables left in the person's environment** (`weakensUs`, `SSLKEYLOGFILE` among them) are cleared first, and the node inherits none of them. This stops a setting somebody left behind, not a
   program that runs as the same person.
 
-- **The first start after CEF** begins with an empty `data\browser`, so people sign in once more. CEF's `data\profile` is deleted when the Desk has loaded once: until then the version before is the way back.
+- **The first start after CEF** begins with an empty `data\browser`, so people sign in once more. CEF's `data\profile` is deleted when the Desk itself has loaded after a sign-in, not at the sign-in page: until then the version before is the way back.
 
 ### Lessons worth keeping
 

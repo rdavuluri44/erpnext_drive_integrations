@@ -7,7 +7,7 @@ const { isFileAnswer } = require('./web.js');
 
 const FILE_MOST = 500 * 1024 * 1024;      // bytes kept in memory for one file
 
-// ask: may(address) -> whether a file from there is taken (else the answer goes its way); file({name, bytes, address}); failed();
+// ask: may(address) -> whether a file from there is taken (else it is refused); what it says comes back with that file, as file's second value; pdf: a PDF is a file too; file({name, bytes, address}); failed();
 // chooser(fill) -> only for outside websites: a page wants a file; fill({name, bytes}) gives it one; lost(): the interface is gone.
 class Files {
   #d; #ask; #gone = false;
@@ -54,14 +54,14 @@ class Files {
   async #answer(p, session) {
     const headers = Object.fromEntries((p.responseHeaders || []).map(h => [h.name.toLowerCase(), h.value])), address = p.request.url;
     const ok = p.responseStatusCode >= 200 && p.responseStatusCode < 300 && p.responseStatusCode !== 204;
-    if (!ok || !isFileAnswer(headers)) { await this.#send('Fetch.continueRequest', { requestId: p.requestId }, session); return; }
+    if (!ok || !isFileAnswer(headers, this.#ask.pdf)) { await this.#send('Fetch.continueRequest', { requestId: p.requestId }, session); return; }
     let bytes = null;
     const may = this.#ask.may(address);
     try { if (may) bytes = await this.#read(p.requestId, session);
       // One that broke off ends like a whole one; its length says so.
       if (bytes && headers['content-length'] && !headers['content-encoding'] && bytes.length < Number(headers['content-length'])) bytes = null; } finally { await this.#send('Fetch.failRequest', { requestId: p.requestId, errorReason: 'Aborted' }, session).catch(() => {}); }
     if (!may) return;
-    if (bytes) this.#ask.file({ name: nameFrom(headers['content-disposition'], address), bytes, address }); else this.#ask.failed();
+    if (bytes) this.#ask.file({ name: nameFrom(headers['content-disposition'], address), bytes, address }, may); else this.#ask.failed();
   }
 
   async #read(requestId, session) {

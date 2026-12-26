@@ -565,6 +565,42 @@ function fromOf(address) { try { const u = new URL(address); return /^https?:$/.
 const CLIENT_COOKIE = 'unformat_client';
 const clientCookie = config => (config.sign_in_site ? { url: config.sign_in_site + '/', name: CLIENT_COOKIE, value: 'desktop', secure: true, httpOnly: true, sameSite: 'lax' } : null);
 
-module.exports = { fromOf, CLIENT_COOKIE, clientCookie, PAGES, parseAddress, isAppAddress, ipv4, isPrivateNetwork, isHostName, isLoopback, parseConfig, decide, isOurs, originOf, kindOf, mayDownload, linkOf, leavesDesk, takenLink, atSignIn, signInFailed,
+// What stays on the PC when a person has signed out: the name of this program (above), and two of the ERP's that hold nobody's data: a random number
+// by which open pages see that a sign-out happened, and the mark for "signed out by a sign-in on another computer", which the sign-in page shows.
+const KEPT_COOKIES = [CLIENT_COOKIE, 'cloud_logout_epoch', 'cloud_signed_out_elsewhere'];
+// cookies: [{name, domain, path, at (when it was set last, 0: before this start)}]; since: when the person's page was left. What was set after
+// that belongs to the sign-in that comes next.
+const cookiesToGo = (cookies, since) => cookies.filter(c => !KEPT_COOKIES.includes(c.name) && !(c.at >= since));
+const cookieKey = c => `${c.name}\n${c.domain}\n${c.path}`;
+const reaches = (cookie, address) => { const a = parseAddress(address), d = String(cookie.domain).replace(/^\./, ''); return !!a && (a.host === d || a.host.endsWith('.' + d)); };
+// Whether a page is the Desk with a person in it, and not a step of a sign-in or a sign-out.
+function isDeskPage(config, address) {
+  const a = parseAddress(address);
+  return !!a && a.origin === config.deskOrigin && !isLogin(a.path) && !address.includes('cmd=web_logout') && !/^\/(?:api|logout|signed-out|outpost\.goauthentik\.io)(?:\/|$)/.test(a.path);
+}
+
+// Whether the Desk's page is still the one that says what a helper may not see. While it may be leaving, or has not answered for 2 seconds, everything is
+// covered; once it is gone the view is closed. A page that a dialog of its own stops does not answer either: hence 30 seconds until that counts as gone.
+class DeskWatch {
+  static SLOW = 2000; static GONE = 30000;
+  covered = false; gone = false; #going = false; #asked = null;
+  begins() { Object.assign(this, { covered: this.#going, gone: false }); this.#asked = null; }      // a new view
+  goes() { this.#going = this.covered = true; }                      // a new document was asked for
+  stays() { this.#going = false; this.#asked = null; if (!this.gone) this.covered = false; }      // it did not come: a download, or a no
+  left() { const first = !this.gone; this.#going = false; this.covered = this.gone = true; return first; }      // true once in each view
+  // Every second of a view: 'ask' the page something, 'gone', or ''.
+  tick(now) {
+    if (this.gone) return '';
+    if (this.#asked === null) { this.#asked = now; return 'ask'; }
+    if (now - this.#asked >= DeskWatch.SLOW) this.covered = true;
+    return now - this.#asked >= DeskWatch.GONE ? 'gone' : '';
+  }
+  answered() { this.#asked = null; if (!this.gone && !this.#going) this.covered = false; }
+}
+
+// The Desk's boxes, moved down to where its page stands. `down` need not be whole (125 and 150 %): up and down to whole pixels, never smaller.
+const moveBoxes = (boxes, down) => boxes.map(([x, y, w, h]) => { const top = Math.floor(y + down); return [x, top, w, Math.ceil(y + down + h) - top]; });
+
+module.exports = { fromOf, KEPT_COOKIES, cookiesToGo, cookieKey, reaches, isDeskPage, moveBoxes, DeskWatch, CLIENT_COOKIE, clientCookie, PAGES, parseAddress, isAppAddress, ipv4, isPrivateNetwork, isHostName, isLoopback, parseConfig, decide, isOurs, originOf, kindOf, mayDownload, linkOf, leavesDesk, takenLink, atSignIn, signInFailed,
   keyOf, deskWord, route, KeyHold, FileRequests, ProxyRule, resolverRules, isChat, mayCapture, nodeHello, parseNodeLine, restartPause, noticeText, parseDeskCall, isCount, CALL_MOST, coverOf, isPage, parsePageCall,
   pageFileType, SupportQuestion, Notices, OfflineCopy, fileName, fileType, reachesOut, nameFrom, weakensUs, badArguments, compareVersions, isTooOld, readyVersion, lastGood, PauseWait, pauseTry, STARTS_AWAY_SECONDS };

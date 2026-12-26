@@ -64,4 +64,16 @@ const lock = () => runQuietly(path.join(SYSTEM, 'rundll32.exe'), ['user32.dll,Lo
 
 const today = () => { const d = new Date(), two = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`; };
 
-module.exports = { up, cleanEnv, Log, readWhole, writeWhole, runQuietly, bluetooth, lock, today };
+// The mark "nobody's data is wanted here": made at a sign-out, gone once somebody is in the Desk again. A start that finds it deletes what the engine
+// kept for our sites, before the engine opens it: also what a sign-out had no time for. Returns whether something of a person may still be there.
+const markOf = data => path.join(data, 'signed-out');
+const markOut = data => { try { fs.writeFileSync(markOf(data), ''); } catch { /* the wipe itself goes on */ } };
+const markIn = data => { try { fs.rmSync(markOf(data), { force: true }); } catch { /* then the next start begins with a sign-in */ } };
+function clearLeft(data, log = () => {}) {
+  const kept = path.join(data, 'browser', 'Partitions', 'desk'), remove = d => { try { fs.rmSync(d, { recursive: true, force: true, maxRetries: 3 }); } catch (e) { log(`files: something of the last person stays, ${e.code}`); } };
+  // Versions before 27 December 2026 kept what pages loaded, opened files too.
+  if (fs.existsSync(markOf(data))) remove(kept); else for (const d of ['Cache', 'Code Cache']) remove(path.join(kept, d));
+  return fs.existsSync(kept);
+}
+
+module.exports = { markOut, markIn, clearLeft, up, cleanEnv, Log, readWhole, writeWhole, runQuietly, bluetooth, lock, today };
