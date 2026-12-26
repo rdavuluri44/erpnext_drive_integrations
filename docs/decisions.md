@@ -31,7 +31,7 @@ discussion that led to a decision is not repeated here.
 - **Differs from what was agreed, still to be settled:** an owner who is not an administrator cannot start or approve an update. Section 6 of the guide.
 - **Settled after the review (design):** no database backup leaves through a request, only the server's own backup job makes and moves them; Insights, System Console and reports cannot read the tables of
   sessions, tokens and passwords; no record type is called `Sessions`. A new site is set up in a fixed order: install, wizard, configure, name the owner.
-- **Decided (owner, 26 December 2026, P398):** nobody downloads the archive of private files in a browser; like the database backup it stays on the server. ~~An administrator can still download it.~~
+- **Decided (owner, 26 December 2026, P398):** nobody downloads the archive of private files in a browser; like the database backup it stays on the server. A copy made by hand on the server needs a written reason and two administrators ([SOP](sop/copy-of-company-files.md)). ~~An administrator can still download it.~~
 - **Not tried** on a real site, with real phones, or with the real sign-in service.
 - **Where:** [the owner and the administrators](guides/owner-and-administrators.md); [set-up and passing on](sop/owner-setup-and-passing-on.md), [the pause](sop/administrator-emergency-pause.md);
   register FRAPPE-43.

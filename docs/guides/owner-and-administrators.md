@@ -119,6 +119,8 @@ larger number of administrators, of the start and of now, so removing people doe
 
 **Known:** a copy of such a table that Insights imported into its own store earlier stays there until somebody deletes it.
 
+**A copy made by hand on the server** (moving to another system) needs a written reason and a second administrator: [SOP](../sop/copy-of-company-files.md). People keep this rule; no program can.
+
 **What cannot be closed:** full access to the server. Whoever has it can name another owner. Keep that access with as few people as possible.
 
 ## 5. In the code
