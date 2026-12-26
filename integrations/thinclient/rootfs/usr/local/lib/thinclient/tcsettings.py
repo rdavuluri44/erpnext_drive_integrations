@@ -57,6 +57,9 @@ DEFAULTS = {
     'tailnet': {
         'login_server': '',          # the control server (Headscale), https://; '' = the node never joins
         'hostname_prefix': 'thinclient',
+        # The support screen's port. Fixed at 5900 from the "Get help" image on (CONTRACT.md section 17, owner,
+        # 26 December 2026): the relay dials 5900 on every client. Still accepted and checked, so an earlier signed file
+        # that carries it passes, but its value is no longer used (tailnet.json always says VNC_PORT).
         'vnc_port': 5900,
         # P193 (owner, 9 December 2026): the "thin client only" group signs in only through our thin clients. Once
         # the node has joined, these sign-in host names are sent to the sign-in gate's private address (the hosts
@@ -373,6 +376,7 @@ LIMITS = {
     'localsend.max_mb': (1, 100), 'localsend.allowed_types': (1, 5),
     'usb.allow_classes': (2, 16), 'usb.allow_ids': (0, 32),
 }
+VNC_PORT = 5900      # CONTRACT.md section 17: the support port, fixed (tailnet.vnc_port is accepted, never used)
 GROUPS = ('tailnet', 'support', 'start_screen', 'boot_menu', 'web', 'personal', 'touchpad', 'power', 'update',
           'builds', 'admin', 'host', 'localsend', 'usb', 'clock', 'lock', 'media')
 TOUCHPAD_SCROLL = ('natural', 'traditional')
@@ -1360,8 +1364,8 @@ def files(s, build=None):
             (f"[Timer]\nOnUnitInactiveSec=\nOnBootSec={PRINTERS_FIRST_SECONDS}s\n"
              f"OnUnitInactiveSec={s['printer_retry_seconds']}s\n", 'printers'),
         'etc/thinclient/tailnet.json': (json.dumps(
-            {k: s['tailnet'][k] for k in ('login_server', 'hostname_prefix', 'vnc_port', 'signin_address',
-                                          'signin_hosts')}, indent=2) + '\n', 'tailnet'),
+            dict({k: s['tailnet'][k] for k in ('login_server', 'hostname_prefix', 'signin_address', 'signin_hosts')},
+                 vnc_port=VNC_PORT), indent=2) + '\n', 'tailnet'),
         'etc/thinclient/support.json': (json.dumps(s['support'], indent=2) + '\n', 'support'),
         'etc/systemd/system/thinclient-support-report.timer.d/interval.conf':
             (f"[Timer]\nOnUnitActiveSec=\nOnBootSec={REPORT_FIRST_SECONDS}s\n"

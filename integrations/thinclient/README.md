@@ -264,7 +264,7 @@ default (in `thinclient.py`, `DEFAULTS`) and a range checked before anything is 
 | `HEADSCALE_THINCLIENT_EXPIRY_DAYS` (on the control server, `/etc/headscale-thinclient.env`) | `30` | 1 to 365: a thin-client node must be approved again after this many days; the hourly job `integrations/headscale/expire_thinclients.py` sets it (owner, 7 December 2026). |
 | `tailnet.login_server` | `""` = the node never joins | The private network's control server (Headscale), a plain `https://` address. The node joins only when this is set **and** it has saved state or a single-use key (see "The private network and the support screen"). |
 | `tailnet.hostname_prefix` | `thinclient` | A lower-case letter, then letters, digits or `-` (up to 31): the node's name is this plus six hex digits, so each PC keeps its own name: the end of the wired card's address; without one (most laptops; P287) the end of the built-in Wi-Fi card's permanent address; without either, the end of a hash of the PC's first strong ID (product UUID, board serial, internal disk serial, or a stick PC's USB serial; never the ID itself); else a random end kept on `TC_DATA` (`node-name-suffix`). Never the bare prefix. Where the name came from is in the log and the support report (`name from:`). |
-| `tailnet.vnc_port` | `5900` | 1024 to 65535, not 41641 (the node's own port): the support screen's port, on the private-network address only. |
+| `tailnet.vnc_port` | `5900` | **Fixed at 5900 from the "Get help" image on** (CONTRACT.md section 17, owner, 26 December 2026: the relay dials 5900 on every client). Still accepted (1024 to 65535, not 41641) so an earlier signed file passes, but its value is no longer used. The support port listens on the private-network address only. |
 | `tailnet.signin_address` | `""` = off | P193 (owner, 9 December 2026): the sign-in gate's private-network IPv4 address (100.64/10). Once the node has joined, `tailnet.signin_hosts` are sent there through a marked block in the hosts file, so the sign-in service sees the request come through the gate, which only thin clients reach; members of the "thin client only" group are refused anywhere else. Not joined: the block is removed and sign-in uses the public address. Set together with `tailnet.signin_hosts` (in the file; older images refuse it, so the signing tool leaves both out while empty). |
 | `tailnet.signin_hosts` | `[]` | Up to 10 host names (no addresses), normally the single sign-on host only. |
 | `settings.url` | `""` | **The image's only operational address** (P194, owner, 7 December 2026): where the thin client fetches its signed settings file (`http://` or `https://`; the signature is the check, so plain HTTP would do too). With it, the Desk address, hosts, printers, control server, consent rules and update address are **not** in the image but in the file (see "The signed settings file"). `""` (development only) writes the profile's values into the image. |
@@ -272,8 +272,8 @@ default (in `thinclient.py`, `DEFAULTS`) and a range checked before anything is 
 | `settings.spare_keyring_b64` | `""` | P222: the same for the settings file: a spare public key, private half offline, in the same keyring as `settings.keyring_b64`. Needs `settings.keyring_b64`. |
 | `settings_interval_minutes` | `5` | 1 to 60: how often a running thin client fetches the settings file again (in the file). Also on images with P374 until the PC has heard a nudge since it started. |
 | `settings_safety_minutes` | `60` | 5 to 240 (P374, 24 December 2026): once a PC has heard the server's signed nudge (LS_broadcast) since it started, it fetches at once on each nudge and every this many minutes as a safety net instead (in the file; older images ignore it). |
-| `support.consent_timeout_seconds` | `30` | 10 to 120: a support request the person has not answered by then is refused (in the file). |
-| `support.max_session_minutes` | `60` | 5 to 480: a support session ends by itself after this (in the file). |
+| `support.consent_timeout_seconds` | `30` | 10 to 120: how long the "Get help" question waits for the person's click; unanswered, the gate sends the ERP `no_answer` (in the file). |
+| `support.max_session_minutes` | `60` | 5 to 480: a view ends by itself after this, counted from the ERP's taking of the allow; never more than the contract's 60 minutes, so a value above 60 counts as 60 (in the file). |
 | `support.report_minutes` | `60` | 0 to 1440: how often the support report is sent (see "Support report"); 0 = never. Left out of the signed file while it is the default, so images built before 10 December 2026 still take the file. |
 | `start_screen.logo_file` | `""` = the built-in logo | The first screen at every start shows a logo coming together from thin vertical lines that flip in from left to right, then the Desk (owner, 7 and 8 December 2026). The logo is **not in the image**: this is a path on the signing computer (relative to the profile) to an `.svg` or `.png` of at most 2 MB. `sign_settings.py` publishes it next to `settings.json` as `logo.svg` or `logo.png` and signs its SHA-256 into the file, so a new logo needs no new image. A logo that does not match is refused and the last good one (or the built-in logo) shows. **The same file is built into the image** (owner, 10 December 2026: "replace the initial unformat splash image"): `thinclient.py render` copies it into the start page's folder as `builtin-logo.svg` or `builtin-logo.png`, so a new or rewritten stick shows the deployment's logo from the first second, before its first settings arrive. Without it, ours (`default-logo.svg`, Unformat) is the built-in one. Keep a client's logo in the private profile, never here. |
 | `start_screen.style` | `flip` | `flip`: vertical lines flip in from left to right (owner, 8 December 2026: "60 lines, flip left to right"); `tiles`: square tiles in random order (in the file). |
@@ -640,7 +640,9 @@ switch** (owner: "i decided against switchable"). They are off until the profile
   retired or lost (the admin desk, P196, or by hand).
 - **The tag comes from the key**, never from the PC: the control server's policy decides what a `tag:thinclient`
   node may reach (only the servers' web ports) and who may reach it (only `tag:admin`).
-- **The support screen needs the person's consent** (owner, 7 December 2026, replacing "the tag as the only gate").
+- **The support screen needs the person's consent** (owner, 7 December 2026, replacing "the tag as the only gate";
+  who connects and how was replaced on 26 December 2026 by "Get help" below: only our relay connects, for a view the
+  ERP allowed; the consent, the view-only share, the banner, the log and the extension stay).
   `thinclient-vnc-gate` holds the support port on the node's private-network address only (a firewall rule, `nft`,
   table `thinclient_vnc`, also drops it on every interface but `tailscale0`). For each connection it names who asks
   (the connecting node and user, from the private network) and shows the person a prompt over the page: "Support
@@ -661,7 +663,7 @@ switch** (owner: "i decided against switchable"). They are off until the profile
   buttons count only for a real click (`isTrusted`), so a web page can neither see nor press them. The same extension
   closes a second ordinary window opened from the keyboard (Ctrl+N: a "normal" window no page opened; P194,
   11 December 2026); the Desk's own pop-up windows and links stay. It needs no further permission.
-- **Who may view: the owner's list in the ERP** (P198, owner, 25 December 2026; `integrations/desktop-client/CONTRACT.md`
+- ~~**Who may view: the owner's list in the ERP**~~ (replaced on 26 December 2026 by "Get help", below; P198, owner, 25 December 2026; `integrations/desktop-client/CONTRACT.md`
   section 15; `rootfs/usr/local/lib/thinclient/tcsupport.py`). Before the person is asked, the gate refuses a caller
   whose node has any tag (`tag:admin` included: a tag names no person) or no sign-in name, or a name over 140 characters
   or with a control or invisible formatting character, and asks the ERP
@@ -677,6 +679,23 @@ switch** (owner: "i decided against switchable"). They are off until the profile
   screen): `refused: tagged device`, `refused: no person`, `refused: not on the list`, `refused: no answer from the
   ERP`, `session over (not on the list)`, `session over (no answer from the ERP)`, with the ERP's answer in `erp`. No
   new text on any screen. See the guide, section 32.
+- **Get help: a helper sees the person's screen inside their own Desk** (P198, P347; owner, 26 December 2026;
+  `integrations/desktop-client/CONTRACT.md` section 17; replaces the owner's list, `may_view` and every direct viewer:
+  administrators' devices no longer reach the support port). View only, private network only. The person asks in the
+  Desk, a helper (a manager above them, or an administrator) takes it in the ERP, and the person's Desk hands the view's
+  id to the gate over the consent channel (`support-open`). The gate believes no page: it asks the ERP itself
+  (`erpnext_drive_integrations.support_help.device_api.view`, signed with this start's session key over
+  `tc-support-view-v1`, the site, the machine key, the node name and the view; no key, no view), then the consent
+  extension asks the person with the ERP's helper name, and the gate sends `answer` (`allow`, `decline`, `no_answer` or
+  `ended:<reason>`, seven signed lines under `tc-support-answer-v1` with the ERP's one-time challenge). Only after the
+  ERP took `allow` does it accept a connection on port 5900, and only from a node tagged `tag:support-relay`, with the
+  first line `support-v1 <view> <secret>` whose SHA-256 matches the ERP's `secret_sha256` (constant time, once).
+  The picture goes through an RFB proxy (`tcrfb.py`): keys, pointer and clipboard dropped, Raw pictures only, an
+  unknown message ends the view, and the Desk's grey boxes (`cover`, answered `cover-ok` once no picture without them
+  can leave) painted in. A view starts covered; another window, the locked screen or a window put away covers it all
+  (sway's IPC socket, `tccover.py`). `view` is asked every 20 seconds: `allowed: false` ends the view at once, no usable
+  answer ends it 50 seconds after the last yes; 60 minutes at most. No picture and no page name is logged. The gate's
+  consent-channel messages are listed in its docstring and in the guide, section 34.
 - **The signed settings file** (owner, 7 December 2026): the image holds only `settings.url` and the key that signs
   it. `thinclient-settings once` (before the kiosk and the private network) applies the last good copy and fetches;
   `thinclient-settings-watch` fetches again every `settings_interval_minutes` (5), and at once when the server's

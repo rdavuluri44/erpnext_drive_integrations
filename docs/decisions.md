@@ -4,8 +4,34 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### Get help on the thin client: only our relay connects, for a view the ERP allowed, and grey boxes are painted in (P198, P347, owner, 26 December 2026)
+
+- **Decided (owner, 26 December 2026; the shared contract `integrations/desktop-client/CONTRACT.md` section 17):** a
+  helper sees the person's screen inside their own Desk, through our relay. The thin client's support gate believes no
+  page: on `support-open {view}` it asks the ERP's `support_help.device_api.view` (signed with this start's session
+  key, `tc-support-view-v1`), asks the person with the ERP's helper name, and sends `answer` (`tc-support-answer-v1`,
+  the ERP's one-time challenge). Only after the ERP took `allow` does it accept a connection on port 5900, only from a
+  node tagged `tag:support-relay`, with the first line `support-v1 <view> <secret>` whose SHA-256 matches the ERP's
+  `secret_sha256` (constant time, once). The picture goes through an RFB proxy: input and clipboard dropped, Raw only,
+  the Desk's boxes painted grey; a view starts covered and another window, the lock or a put-away Desk covers all.
+  `view` every 20 seconds, the 50-second rule, 60 minutes at most. The port is fixed at 5900 (`tailnet.vnc_port` is
+  accepted, not used).
+- **Replaces** the entry below (the owner's list, `may_view`, 25 December 2026) and, for thin clients, direct viewers
+  such as UltraVNC on an administrator's computer (21 December 2026).
+- **Why:** the helper works in the Desk they already use; the ERP decides who may help from the reporting line; a page
+  the helper could not open is never shown.
+- **Our reading, beside the contract:** a different helper name from the ERP during a view ends it (`not_allowed`);
+  `SetPixelFormat` passes only before the first picture is asked for; `support-close` is not reported to the ERP by
+  the gate (the Desk reports it); the secret's SHA-256 is taken over its hex text as sent.
+- **Not checked:** a real thin client with the real ERP, relay and viewer (only unit tests with fake RFB streams).
+- **Where:** guide `docs/guides/thin-clients.md` (section 34; section 32 marked replaced), SOP
+  `docs/sop/thin-client-image.md` ("Support with the person's consent: Get help"), `integrations/thinclient/README.md`,
+  `rootfs/usr/local/sbin/thinclient-vnc-gate`, `rootfs/usr/local/lib/thinclient/tcsupport.py`, `tcrfb.py`,
+  `tccover.py`. AI-assisted by Claude Code.
+
 ### Who may view a thin client's screen: the owner's list in the ERP, asked by the thin client; a tag no longer counts (P198, owner, 25 December 2026)
 
+- **Replaced on 26 December 2026** by "Get help" (the entry above).
 - **Decided (owner, 25 December 2026, the agreed list of the Windows client and the thin client, section 6: the
   setting "Who may view screens for support"; the shared contract `integrations/desktop-client/CONTRACT.md` section
   15):** the owner's list holds for thin clients too. Before the person at the thin client is asked, the support gate

@@ -1,33 +1,62 @@
 #!/usr/bin/python3
-"""The support screen's gate: no screen is shared without the person's consent (P194; owner, 7 December 2026).
+"""The support screen's gate: "Get help" (P198, P347; owner, 26 December 2026; integrations/desktop-client/CONTRACT.md,
+section 17). A helper (a manager above the person, or an administrator) sees the person's screen inside their own Desk,
+through our relay on the server. View only, private network only, never without the person's click, and a page the
+helper may not open is covered with a grey box.
 
-The VNC server (wayvnc) has no prompt of its own, so this small gate holds the support port on the private-network
-address (and nowhere else; a firewall rule also drops the port on every other interface). For each connection:
+Order (section 17):
+1. The person asks for help in the Desk; a helper takes it in the ERP. The person's Desk hands the view's id over:
+   `support-open {view}` on the consent channel (page, our consent extension, thinclient-consent-host, this gate).
+2. The gate believes no page: it asks the ERP itself, `view` (tcsupport; signed with this start's session key; no key,
+   no view). Only `allowed: true` with a helper name goes on.
+3. The consent extension asks the person, with the ERP's helper name (`request`; 30 seconds by default,
+   support.consent_timeout_seconds; only a real click counts; the extension draws the question and its texts).
+4. The gate sends `answer` (allow, decline or no_answer) with the ERP's fresh challenge. Only after the ERP took
+   `allow` does it accept the relay's connection.
+5. The relay dials port 5900 on the private-network address. The gate accepts it only from a node with the tag
+   `tag:support-relay` (tailscale whois), only while an allowed view is open, and only with the first line
+   `support-v1 <view> <secret>\n`, the secret's SHA-256 compared once, in constant time, with the ERP's
+   `secret_sha256`. The secret counts once. Everything else is refused and closed.
+6. wayvnc (thinclient-vnc, `--disable-input`, the kiosk user, a private unix socket) is started and the picture goes
+   through the RFB proxy (tcrfb): input and clipboard dropped, Raw pictures only, the grey boxes painted in.
+7. `view` is asked every 20 seconds: `allowed: false` (or `not_known`) ends the view at once; without a usable
+   answer it ends 50 seconds after the last yes. 60 minutes at most (support.max_session_minutes, never more than 60).
+   A different helper name from the ERP than the one the person allowed ends it too.
 
-1. It names who is asking (the connecting node's name and user, from the private network) and asks the person at the
-   thin client through the browser's consent prompt ("Support wants to see your screen: Allow / Decline"), over a
-   socket only the kiosk user can open (/run/thinclient/consent.sock).
-2. Declined, unanswered within consent_timeout_seconds, nobody at the screen to ask, or a session already running:
-   refused, and the connection is closed.
-3. Accepted: wayvnc is started as the kiosk user on a private socket, the connection is joined to it, and the
-   person sees a banner with "End now". The session ends when they press it, when the administrator disconnects, or
-   after max_session_minutes.
+Covering (tccover): a view starts covered; the Desk's `cover` boxes, its `all`, and the screen itself (another window,
+the locked screen, a window put away: watched over sway's IPC socket) decide what is grey. `cover-ok {seq}` is sent
+once no picture without those boxes can leave any more.
 
-Who may ask at all (P198; owner, 25 December 2026; CONTRACT.md section 15, tcsupport): before the person is asked,
-a caller with any tag (`tag:admin` included) or without a sign-in name is refused, and the ERP is asked whether this
-person is on the owner's list "Who may view screens for support" (empty until the owner fills it). Only its yes lets
-the person be asked; anything else closes the connection and the person sees nothing. While the prompt is open and
-the view runs, the ERP is asked again every 20 seconds: a no ends the view at once, and so does a last yes that is 50
-seconds old.
+Messages on the consent channel (/run/thinclient/consent.sock, JSON lines; only the kiosk user's group may open it).
+The consent extension and its host carry exactly these:
 
-Every request and its answer is logged (who, which device, when, the answer): one line in the journal and one JSON
-line in support-log.jsonl on the stick's or desktop's TC_DATA partition (in memory on a network-booted PC), also a
-refusal before the prompt and an end by the list. No password: the person is the lock, and the owner's list and the
-private network are the outer gates.
+  into the gate
+    support-open  {view}                  the Desk hands over a view's id (the ERP's Help Request)
+    cover         {seq, all, boxes}       what to cover: all, or boxes [[x, y, w, h], ...] in screen pixels, at
+                                          most 32; [] shows everything; seq rises
+    support-close {}                      the Desk ends the view (it tells the ERP itself)
+    answer        {id, answer}            the person's click on the request: accept or decline (as before)
+    end           {}                      the person's "End now" (as before)
+  out of the gate
+    request       {id, who, device, timeout}   ask the person; who = the ERP's helper name (as before)
+    withdrawn     {id}                    the request is taken away (no answer in time, or the view ended)
+    active        {who}                   the view runs (the banner with "End now")
+    ended         {}                      the view ended (the banner goes)
+    cover-ok      {seq}                   no picture without this cover can leave any more
+    support-state {state, helper}         the ERP's state of the view (waiting, taken, allowed, ended) and helper
+    support-ended {reason}                the view ended, with one of the ERP's reasons (section 17)
+    strip         {covered}               true while the whole picture is grey (the helper sees nothing), false
+                                          while any part of the screen is shown
+
+Every event is logged (who, which device, when, the answer): one line in the journal and one JSON line in
+support-log.jsonl on the stick's or desktop's TC_DATA partition. No picture and no page name is ever logged.
+Written with AI assistance (Claude).
 """
+import hashlib
+import hmac
 import json
 import os
-import selectors
+import queue
 import socket
 import subprocess
 import sys
@@ -36,12 +65,18 @@ import time
 import uuid
 
 sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient'))
-import tcsupport  # noqa: E402  P198: who may view, asked of the ERP (CONTRACT.md section 15)
+import tccover  # noqa: E402  what the helper may see (CONTRACT.md section 17, "Covering")
+import tcrfb  # noqa: E402  the picture's protocol, filtered and painted
+import tcsupport  # noqa: E402  the ERP's view and answer (CONTRACT.md section 17)
 
 RUN = os.environ.get('THINCLIENT_RUN', '/run/thinclient')
 DATA = os.environ.get('THINCLIENT_DATA', '/run/thinclient-data')
 SUPPORT_CONF = os.environ.get('THINCLIENT_SUPPORT_CONF', '/etc/thinclient/support.json')
-TAILNET_CONF = os.environ.get('THINCLIENT_TAILNET_CONF', '/etc/thinclient/tailnet.json')
+PORT = 5900               # section 17: fixed on both clients from this version on (tailnet.vnc_port is no longer read)
+RELAY_TAG = 'tag:support-relay'
+FIRST_LINE = 'support-v1'
+FIRST_LINE_MAX = 256
+FIRST_LINE_SECONDS = 5
 DEFAULTS = {'consent_timeout_seconds': 30, 'max_session_minutes': 60}
 LIMITS = {'consent_timeout_seconds': (10, 120), 'max_session_minutes': (5, 480)}
 
@@ -70,19 +105,22 @@ def support_settings(path=None):
     return out
 
 
+def view_minutes(settings):
+    """The longest view: the setting, never more than the contract's 60 minutes."""
+    return min(settings['max_session_minutes'], tcsupport.VIEW_MINUTES)
+
+
 def whois(peer_ip):
-    """The connecting node's name, user (its sign-in name, `UserProfile.LoginName`) and tags, from the private network
-    (user '' and no tags when it cannot be told: such a caller names no person)."""
+    """The connecting node's name and tags, from the private network (no tags when it cannot be told)."""
     try:
         done = subprocess.run(['tailscale', 'whois', '--json', peer_ip], capture_output=True, text=True, timeout=5)
         info = json.loads(done.stdout) if done.returncode == 0 else {}
     except (OSError, ValueError, subprocess.SubprocessError):
         info = {}
-    node = (info.get('Node') or {})
-    user = (info.get('UserProfile') or {})
+    node = (info.get('Node') or {}) if isinstance(info, dict) else {}
     name = node.get('ComputedName') or (node.get('Name') or '').split('.')[0]
     tags = node.get('Tags')
-    return {'node': name or peer_ip, 'user': user.get('LoginName') or '', 'address': peer_ip,
+    return {'node': name or peer_ip, 'address': peer_ip,
             'tags': [str(t) for t in tags] if isinstance(tags, list) else []}
 
 
@@ -96,15 +134,15 @@ def log_path():
 
 
 def shown(text):
-    """A caller's name for the journal line: printable ASCII as it is, everything else as an escape (a refused name may
-    carry a line break or an invisible character; the JSON line escapes them by itself)."""
+    """A name for the journal line: printable ASCII as it is, everything else as an escape (a name may carry a line
+    break or an invisible character; the JSON line escapes them by itself)."""
     return ''.join(ch if ' ' <= ch <= '~' else ch.encode('unicode_escape').decode('ascii') for ch in str(text))
 
 
 def record(entry, path=None):
     entry = dict(entry, time=time.strftime('%Y-%m-%dT%H:%M:%S%z'))
-    log(f"support request from {shown(entry.get('node'))} ({shown(entry.get('user') or 'no user')}): "
-        f"{entry.get('answer')}")
+    log(f"support view {shown(entry.get('view') or '-')} for {shown(entry.get('helper') or 'no helper')} "
+        f"({shown(entry.get('node') or '-')}): {entry.get('answer')}")
     target = path or log_path()
     os.makedirs(os.path.dirname(target), exist_ok=True)
     with open(target, 'a', encoding='utf-8') as handle:
@@ -113,13 +151,15 @@ def record(entry, path=None):
 
 
 class Screen:
-    """The browser side: consent hosts connected over the socket. ask() sends a request and waits for the answer."""
+    """The browser side: consent hosts connected over the socket. ask() sends a request and waits for the answer;
+    the Desk's support messages go to `gate` (set by the Gate)."""
 
     def __init__(self):
         self.clients = []
         self.lock = threading.Lock()
         self.answers = {}
         self.ended = threading.Event()
+        self.gate = None
 
     def add(self, conn):
         with self.lock:
@@ -137,6 +177,8 @@ class Screen:
                 while b'\n' in buffer:
                     line, buffer = buffer.split(b'\n', 1)
                     self.handle(line)
+                if len(buffer) > 65536:     # no line is that long
+                    break
         except OSError:
             pass
         finally:
@@ -152,13 +194,16 @@ class Screen:
             return
         if not isinstance(msg, dict):
             return
-        if msg.get('type') == 'answer' and msg.get('answer') in ('accept', 'decline'):
+        kind = msg.get('type')
+        if kind == 'answer' and msg.get('answer') in ('accept', 'decline'):
             event = self.answers.get(msg.get('id'))
             if event is not None:
                 event['answer'] = msg['answer']
                 event['done'].set()
-        elif msg.get('type') == 'end':
+        elif kind == 'end':
             self.ended.set()
+        elif kind in ('support-open', 'cover', 'support-close') and self.gate is not None:
+            self.gate.message(msg)
 
     def present(self):
         with self.lock:
@@ -173,8 +218,8 @@ class Screen:
                 except OSError:
                     pass
 
-    def ask(self, who, device, timeout):
-        """'accept', 'decline', 'timeout' or 'nobody' (no screen to ask)."""
+    def ask(self, who, device, timeout, abort=None):
+        """'accept', 'decline', 'timeout', 'nobody' (no screen to ask) or 'withdrawn' (abort() said so)."""
         if not self.present():
             return 'nobody'
         rid = uuid.uuid4().hex
@@ -182,36 +227,19 @@ class Screen:
         self.answers[rid] = event
         self.send({'type': 'request', 'id': rid, 'who': who, 'device': device, 'timeout': timeout})
         try:
-            if event['done'].wait(timeout):
+            until = time.monotonic() + timeout
+            while time.monotonic() < until:
+                if event['done'].wait(min(0.2, max(0.0, until - time.monotonic()))):
+                    return event['answer']
+                if abort is not None and abort():
+                    self.send({'type': 'withdrawn', 'id': rid})
+                    return 'withdrawn'
+            if event['done'].is_set():
                 return event['answer']
             self.send({'type': 'withdrawn', 'id': rid})
             return 'timeout'
         finally:
             self.answers.pop(rid, None)
-
-
-def join(a, b, stop, deadline, over=None):
-    """Copy bytes both ways until either side closes, stop is set, the deadline passes, or over() names why the view
-    must end (P198: the owner's list, tcsupport.Watch.reason)."""
-    sel = selectors.DefaultSelector()
-    sel.register(a, selectors.EVENT_READ, b)
-    sel.register(b, selectors.EVENT_READ, a)
-    try:
-        while not stop.is_set() and time.monotonic() < deadline:
-            why = over() if over else ''
-            if why:
-                return why
-            for key, _ in sel.select(timeout=0.5):
-                try:
-                    chunk = key.fileobj.recv(65536)
-                except OSError:
-                    return 'closed'
-                if not chunk:
-                    return 'closed'
-                key.data.sendall(chunk)
-        return 'ended' if stop.is_set() else 'time limit'
-    finally:
-        sel.close()
 
 
 def start_share(socket_path):
@@ -247,78 +275,328 @@ def connect_share(socket_path):
     return local
 
 
+def read_first_line(conn, seconds=FIRST_LINE_SECONDS):
+    """The relay's first line (without its line feed), read byte by byte so nothing of the picture's protocol is
+    taken; None when it does not come whole, in time, as ASCII."""
+    conn.settimeout(seconds)
+    data = b''
+    try:
+        while len(data) < FIRST_LINE_MAX:
+            byte = conn.recv(1)
+            if not byte:
+                return None
+            if byte == b'\n':
+                return data.decode('ascii')
+            data += byte
+    except (OSError, UnicodeDecodeError):
+        return None
+    return None
+
+
+def secret_matches(secret, secret_sha256):
+    """The secret's SHA-256 (over its text as sent) compared in constant time with the ERP's hash."""
+    if not secret_sha256:
+        return False
+    digest = hashlib.sha256(secret.encode('ascii', 'replace')).hexdigest()
+    return hmac.compare_digest(digest, secret_sha256)
+
+
+class Session:
+    """One view, from `support-open` to its end."""
+
+    def __init__(self, view, on_cover_change=None):
+        self.view = view
+        self.lock = threading.Lock()
+        self.state = 'asking'        # asking, prompt, allowed, connected, over
+        self.helper = ''
+        self.secret_sha256 = ''
+        self.used = False            # the secret counted once already
+        self.relay = None
+        self.node = ''
+        self.connected = threading.Event()
+        self.closed = threading.Event()   # support-close from the Desk
+        self.cover = tccover.Cover(on_cover_change)
+        self.covers = queue.Queue()
+        self.proxy = None
+        self.told = ('', '')         # the last support-state sent
+
+
 class Gate:
-    def __init__(self, screen, settings, device, whois_fn=whois, share_fn=start_share, record_fn=record,
-                 socket_path=None, connect_fn=connect_share, desk_fn=show_desk, ask_fn=None,
-                 every=tcsupport.EVERY_SECONDS, grace=tcsupport.GRACE_SECONDS):
+    def __init__(self, screen, settings, device, asker=None, whois_fn=whois, share_fn=start_share,
+                 record_fn=record, socket_path=None, connect_fn=connect_share, desk_fn=show_desk, focus_fn=None,
+                 every=tcsupport.EVERY_SECONDS, grace=tcsupport.GRACE_SECONDS, clock=time.monotonic):
         self.screen, self.settings, self.device = screen, settings, device
-        self.ask = ask_fn or tcsupport.Asker()
-        self.every, self.grace = every, grace
+        self.asker = asker or tcsupport.Asker()
+        self.every, self.grace, self.clock = every, grace, clock
         self.desk = desk_fn
         self.whois, self.share, self.record, self.connect = whois_fn, share_fn, record_fn, connect_fn
-        self.busy = threading.Lock()
+        self.focus = focus_fn            # focus_fn(cover) -> an object with start() and stop(), or None
         self.socket_path = socket_path or os.path.join(RUN, 'vnc-share.sock')
+        self.view_seconds = view_minutes(settings) * 60     # counted from the ERP's taking of the allow
+        self.lock = threading.Lock()
+        self.session = None
+        self.threads = []
+        screen.gate = self
 
-    def handle(self, conn, peer_ip):
-        """One support connection, from request to end. Returns the logged entry."""
-        if not self.busy.acquire(blocking=False):
-            conn.close()
-            return self.record({'node': peer_ip, 'user': '', 'device': self.device, 'answer': 'refused: busy'})
+    # ---------- the Desk's messages ----------
+
+    def message(self, msg):
+        kind = msg.get('type')
+        if kind == 'support-open':
+            self.open(msg.get('view'))
+        elif kind == 'cover':
+            with self.lock:
+                session = self.session
+            if session is not None:
+                session.covers.put(msg)
+        elif kind == 'support-close':
+            with self.lock:
+                session = self.session
+            if session is not None:
+                session.closed.set()
+                proxy = session.proxy
+                if proxy is not None:
+                    proxy.stop('closed by the Desk')
+
+    def open(self, view):
+        """Start a view for this id on its own thread; returns the thread (None when refused at once)."""
+        base = {'view': view if isinstance(view, str) else '', 'device': self.device}
+        if not tcsupport.view_ok(view):
+            self.record(dict(base, view='', answer='refused: not a view id'))
+            return None
+        with self.lock:
+            if self.session is not None:
+                if self.session.view != view:
+                    self.record(dict(base, answer='refused: busy'))
+                return None
+            session = Session(view, self._cover_changed)
+            self.session = session
+        thread = threading.Thread(target=self._run, args=(session,), daemon=True)
+        self.threads.append(thread)
+        thread.start()
+        threading.Thread(target=self._covers, args=(session,), daemon=True).start()
+        return thread
+
+    def _covers(self, session):
+        """The Desk's covers, applied in order; the `ok` goes out once the painter can only use the new boxes. Its
+        own thread, so the consent channel is never held up by a slow picture."""
+        while True:
+            msg = session.covers.get()
+            if msg is None:
+                return
+            got = tccover.read_cover(msg)
+            if got is None:
+                session.cover.cover_all()
+                continue
+            seq, everything, boxes = got
+            if session.cover.set(seq, everything, boxes):
+                self.screen.send({'type': 'cover-ok', 'seq': seq})
+
+    def _cover_changed(self, state):
+        with self.lock:
+            session = self.session
+        if session is not None and session.state == 'connected':
+            self.screen.send({'type': 'strip', 'covered': state == 'all'})
+
+    # ---------- one view ----------
+
+    def _ended(self, session, reason, entry, tell_erp, watch):
+        """The view ends: the Desk is told, the ERP too where the gate decided it, and the line is logged."""
+        if tell_erp and watch is not None:
+            self._answer(session, watch, 'ended:' + reason)
+        self.screen.send({'type': 'support-ended', 'reason': reason})
+        return self.record(entry)
+
+    def _answer(self, session, watch, answer):
+        """Send `answer` with a fresh challenge (asking `view` again for one if needed); the ERP's reply."""
+        reply = tcsupport.NONE
+        for _ in range(2):
+            challenge = watch.take_challenge()
+            if not challenge:
+                watch.question()
+                challenge = watch.take_challenge()
+            if not challenge:
+                return tcsupport.NONE
+            reply = self.asker.answer(session.view, challenge, answer)
+            if reply != 'bad_proof':     # a used or old challenge: once more with a new one
+                return reply
+        return reply
+
+    def _state(self, session, view):
+        """support-state to the Desk whenever the ERP's state or helper of the view changes."""
+        now = (view.get('state', ''), view.get('helper', ''))
+        if now[0] and now != session.told:
+            session.told = now
+            self.screen.send({'type': 'support-state', 'state': now[0], 'helper': now[1]})
+
+    def _run(self, session):
         watch = None
+        base = {'view': session.view, 'device': self.device}
         try:
-            who = self.whois(peer_ip)
-            base = {'node': who['node'], 'user': who.get('user', ''), 'address': peer_ip, 'device': self.device}
-            # P198 (CONTRACT.md section 15): a caller that names no person, or one the ERP does not say yes for, is
-            # refused before the person at the thin client is asked; they see nothing.
-            refused = tcsupport.refusal(who)
-            if refused:
-                conn.close()
-                return self.record(dict(base, answer=refused))
-            watch = tcsupport.Watch(lambda: self.ask(who['user']), self.every, self.grace)
+            watch = tcsupport.Watch(lambda: self.asker.view(session.view), self.every, self.grace, self.clock,
+                                    on_answer=lambda v: self._state(session, v))
             first, sent = watch.question()
-            if first != tcsupport.ALLOWED:
-                conn.close()
-                return self.record(dict(base, answer='refused: ' + tcsupport.ended_by(first), erp=first))
+            result = first['result']
+            if result != tcsupport.ALLOWED:
+                return self._ended(session, tcsupport.erp_reason(result),
+                                   dict(base, answer='refused: ' + tcsupport.log_reason(result), erp=result),
+                                   False, None)
+            helper = first['helper']
+            base['helper'] = helper
+            if not helper:
+                return self._ended(session, 'lost', dict(base, answer='refused: no helper name', erp=result),
+                                   False, None)
+            session.helper = helper
             watch.start(sent)
-            label = who['node'] + (f" ({who['user']})" if who.get('user') else '')
+            session.state = 'prompt'
             if self.screen.present():
                 self.desk()
-            answer = self.screen.ask(label, self.device, self.settings['consent_timeout_seconds'])
-            entry = self.record(dict(base, answer=answer))
-            if answer != 'accept':
-                conn.close()
-                return entry
-            why = watch.reason()   # the list changed, or the ERP fell silent, while the prompt was open
-            if why:
-                conn.close()
-                return self.record(dict(entry, answer='refused: ' + why, erp=watch.last))
-            proc = self.share(self.socket_path)
-            if proc is None:
-                conn.close()
-                return self.record(dict(entry, answer='accepted, but the screen could not be shared'))
-            local = None
-            try:
-                local = self.connect(self.socket_path)
-                self.screen.ended.clear()
-                self.screen.send({'type': 'active', 'who': label})
-                how = join(conn, local, self.screen.ended,
-                           time.monotonic() + self.settings['max_session_minutes'] * 60, watch.reason)
-            except OSError:
-                how = 'the screen could not be shared'
-            finally:
-                if local is not None:
-                    local.close()
-                conn.close()
-                proc.terminate()
-                self.screen.send({'type': 'ended'})
-            over = dict(entry, answer=f'session over ({how})')
-            if how in (tcsupport.NOT_LISTED, tcsupport.NO_ANSWER):
-                over['erp'] = watch.last
-            return self.record(over)
+            clicked = self.screen.ask(helper, self.device, self.settings['consent_timeout_seconds'],
+                                      abort=lambda: session.closed.is_set() or bool(watch.reason()))
+            if clicked == 'withdrawn':
+                if session.closed.is_set():
+                    return self._ended(session, 'ended_person', dict(base, answer='closed by the Desk'), False, None)
+                why = watch.reason()
+                return self._ended(session, 'not_allowed' if why == tcsupport.NOT_ALLOWED else 'lost',
+                                   dict(base, answer='refused: ' + why, erp=watch.result), False, None)
+            answer = {'accept': 'allow', 'decline': 'decline'}.get(clicked, 'no_answer')
+            if answer != 'allow':
+                reply = self._answer(session, watch, answer)
+                return self._ended(session, 'declined' if answer == 'decline' else 'no_answer',
+                                   dict(base, answer=answer, person=clicked, erp=reply), False, None)
+            entry = self.record(dict(base, answer=answer, person=clicked))
+            why = watch.reason()   # the ERP said no, or fell silent, while the prompt was open
+            if why or watch.helper != helper:
+                why = why or tcsupport.NOT_ALLOWED
+                return self._ended(session, 'not_allowed' if why == tcsupport.NOT_ALLOWED else 'lost',
+                                   dict(entry, answer='refused: ' + why, erp=watch.result), False, None)
+            reply = self._answer(session, watch, 'allow')
+            if reply != tcsupport.OK:
+                return self._ended(session, 'lost', dict(entry, answer='refused: the ERP did not take the allow',
+                                                         erp=reply), False, None)
+            with session.lock:
+                session.secret_sha256 = watch.secret_sha256
+                session.state = 'allowed'
+            return self._view(session, watch, entry)
         finally:
             if watch is not None:
                 watch.stop()
-            self.busy.release()
+            session.covers.put(None)
+            with self.lock:
+                if self.session is session:
+                    self.session = None
+            session.state = 'over'
+
+    def _over(self, session, watch, deadline):
+        """Why the view must end now (reason, log words, tell the ERP), or None."""
+        why = watch.reason()
+        if why:
+            return ('not_allowed' if why == tcsupport.NOT_ALLOWED else 'lost'), why, why != tcsupport.NOT_ALLOWED
+        if watch.helper != session.helper:
+            return 'not_allowed', 'another helper', False
+        if session.closed.is_set():
+            return 'ended_person', 'closed by the Desk', False
+        if self.screen.ended.is_set():
+            return 'ended_person', 'ended by the person', True
+        if self.clock() >= deadline:
+            return 'time_limit', 'time limit', True
+        return None
+
+    def _view(self, session, watch, entry):
+        deadline = self.clock() + self.view_seconds
+        self.screen.ended.clear()
+        while not session.connected.wait(0.2):
+            over = self._over(session, watch, deadline)
+            if over:
+                reason, words, tell = over
+                return self._ended(session, reason, dict(entry, answer=f'session over ({words})', erp=watch.result),
+                                   tell, watch)
+        with session.lock:
+            session.state = 'connected'
+            relay, node = session.relay, session.node
+        entry = dict(entry, node=node)
+        focus = self.focus(session.cover) if self.focus else None
+        proc = None
+        local = None
+        try:
+            proc = self.share(self.socket_path)
+            if proc is None:
+                relay.close()
+                return self._ended(session, 'lost', dict(entry, answer='session over (the screen could not be shared)'),
+                                   True, watch)
+            if focus is not None:
+                focus.start()
+            try:
+                local = self.connect(self.socket_path)
+            except OSError:
+                relay.close()
+                return self._ended(session, 'lost', dict(entry, answer='session over (the screen could not be shared)'),
+                                   True, watch)
+            proxy = tcrfb.Proxy(relay, local, session.cover)
+            session.proxy = proxy
+            self.screen.send({'type': 'active', 'who': session.helper})
+            self.screen.send({'type': 'strip', 'covered': session.cover.state() == 'all'})
+            worker = threading.Thread(target=proxy.run, daemon=True)
+            worker.start()
+            over = None
+            while worker.is_alive():
+                over = self._over(session, watch, deadline)
+                if over:
+                    proxy.stop(over[1])
+                    break
+                worker.join(0.2)
+            worker.join(5)
+            if over is None:
+                over = self._over(session, watch, deadline)
+            if over is None:
+                over = ('lost', proxy.reason or 'closed', True)
+            reason, words, tell = over
+            return self._ended(session, reason, dict(entry, answer=f'session over ({words})', erp=watch.result),
+                               tell, watch)
+        finally:
+            if focus is not None:
+                focus.stop()
+            for sock in (local, relay):
+                if sock is not None:
+                    try:
+                        sock.close()
+                    except OSError:
+                        pass
+            if proc is not None:
+                proc.terminate()
+            self.screen.send({'type': 'ended'})
+
+    # ---------- the relay's connection ----------
+
+    def relay(self, conn, peer_ip):
+        """One connection on the support port: accepted only from the relay, for the open view, with its secret."""
+        who = self.whois(peer_ip)
+        with self.lock:
+            session = self.session
+        base = {'node': who.get('node', peer_ip), 'address': peer_ip, 'device': self.device,
+                'view': session.view if session else '', 'helper': session.helper if session else ''}
+        if RELAY_TAG not in who.get('tags', []):
+            conn.close()
+            return self.record(dict(base, answer='refused: not the relay'))
+        if session is None or session.state != 'allowed' or session.used:
+            conn.close()
+            return self.record(dict(base, answer='refused: no view open'))
+        line = read_first_line(conn)
+        parts = line.split(' ') if line is not None else []
+        if len(parts) != 3 or parts[0] != FIRST_LINE or not hmac.compare_digest(parts[1].encode(), session.view.encode()):
+            conn.close()
+            return self.record(dict(base, answer='refused: not this view'))
+        with session.lock:
+            ok = not session.used and session.state == 'allowed' and secret_matches(parts[2], session.secret_sha256)
+            if ok:
+                session.used = True
+                session.relay, session.node = conn, base['node']
+        if not ok:
+            conn.close()
+            return self.record(dict(base, answer='refused: wrong secret'))
+        conn.settimeout(None)
+        session.connected.set()
+        return self.record(dict(base, answer='relay connected'))
 
 
 def device_name():
@@ -329,8 +607,17 @@ def device_name():
         return socket.gethostname()
 
 
+def focus_watch(kiosk_uid):
+    """The screen watch of a running view (sway's IPC socket, the session lock's state file)."""
+    import tclock
+    import tcwindow
+
+    def make(cover):
+        return tccover.FocusWatch(cover, kiosk_uid, lambda: tcwindow.SwayIPC(tcwindow.SWAYSOCK), tclock.locked_pid)
+    return make
+
+
 def main():
-    port = int(read_json(TAILNET_CONF, {}).get('vnc_port', 5900))
     ip_file = os.path.join(RUN, 'tailnet-ip')
     while not (os.path.exists(ip_file) and open(ip_file, encoding='utf-8').read().strip()):
         time.sleep(5)
@@ -350,15 +637,15 @@ def main():
     os.chmod(sock_path, 0o660)
     ui.listen(4)
     threading.Thread(target=lambda: [screen.add(ui.accept()[0]) for _ in iter(int, 1)], daemon=True).start()
-    gate = Gate(screen, support_settings(), device_name())
+    gate = Gate(screen, support_settings(), device_name(), focus_fn=focus_watch(kiosk.pw_uid))
     server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    server.bind((ip, port))
+    server.bind((ip, PORT))
     server.listen(2)
-    log(f'waiting for support requests on the private-network address, port {port}')
+    log(f'waiting for the support relay on the private-network address, port {PORT}')
     while True:
         conn, (peer, _port) = server.accept()
-        threading.Thread(target=gate.handle, args=(conn, peer), daemon=True).start()
+        threading.Thread(target=gate.relay, args=(conn, peer), daemon=True).start()
 
 
 if __name__ == '__main__':
