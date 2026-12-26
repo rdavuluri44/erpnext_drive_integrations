@@ -122,9 +122,9 @@ def host_ok(host):
     return not (host == 'localhost' or host.endswith(PRIVATE_SUFFIXES))
 
 
-def parse_address(text):
-    """What the admin typed ("zoom.us", "https://zoom.us/signin") as (url, host): https only, a host name with a
-    domain, no address, no user name or port. Invalid('not_address', text) otherwise."""
+def _parts(text):
+    """(host, the address' parts, the address as shown): https only, a host name with a domain, no address, no user name or
+    port. Invalid('not_address', text) otherwise."""
     raw = (text or '').strip() if isinstance(text, str) else ''
     shown = raw[:200]
     if not raw or len(raw) > 300 or any(c.isspace() or not c.isprintable() or c == '\\' for c in raw):
@@ -138,11 +138,18 @@ def parse_address(text):
     # A user name, a port or a bracketed address leaves a sign in the host that no host name has.
     if parts.scheme.lower() != 'https' or not host_ok(host):
         raise Invalid('not_address', shown)
+    return host, parts, shown
+
+
+def parse_address(text):
+    """What the admin typed ("zoom.us", "https://zoom.us/signin") as (url, host). The path is one the thin client takes
+    (tcsettings.plain_url: no question mark, no fragment, no quote or dollar sign): one site it refuses makes the settings
+    publisher refuse the whole list (tests/test_thinclient_web_sites.py holds the two together)."""
+    host, parts, shown = _parts(text)
     path = parts.path or '/'
-    if not re.fullmatch(r'/[A-Za-z0-9._~!$&\'()*+,;=:@%/-]{0,200}', path) or parts.fragment:
+    if not re.fullmatch(r'/[A-Za-z0-9._~!&()*+,;=:@%/-]{0,200}', path) or parts.query or parts.fragment:
         raise Invalid('not_address', shown)
-    url = f'https://{host}{path}' + (f'?{parts.query}' if parts.query else '')
-    return url, host
+    return f'https://{host}{path}', host
 
 
 # ---------- the never list ----------
@@ -193,9 +200,26 @@ def public_suffix(host):
     return host in rules or '*.' + host in rules or '*.' + host.partition('.')[2] in rules
 
 
+def own_domain(host):
+    """The domain a host is registered under (files.example.co.in: example.co.in)."""
+    labels = host.split('.')
+    for n in range(1, len(labels)):
+        if public_suffix('.'.join(labels[n:])):
+            return '.'.join(labels[n - 1:])
+    return '.'.join(labels[-2:])
+
+
+def refused_hosts(words, hosts, own):
+    """The hosts a refusal of the settings publisher is about. Everything else it checks is checked here first, so what is
+    left is the Desk's own domains (the company's profile, allowed_hosts), which only it knows: the hosts its answer names,
+    else the ones under this site's own domain."""
+    named = set(re.findall(r'[a-z0-9.-]+', words or ''))
+    return [h for h in hosts if h in named] or [h for h in hosts if own and _under(h, own_domain(own))]
+
+
 def parse_host(text):
-    """An address beneath a site: a host name (a typed https:// address gives its host)."""
-    return parse_address(text)[1]
+    """An address beneath a site: a host name (a typed or pasted https:// address gives its host, whatever follows it)."""
+    return _parts(text)[0]
 
 
 def make_id(name, host, taken):
@@ -257,7 +281,7 @@ def clean(sites, most=FORMER_LIMITS, had=(), own='', had_own=()):
             if public_suffix(h) and h not in had:
                 raise Invalid('not_address', h)
             if own and (_under(h, own) or _under(own, h)):
-                raise Invalid('not_saved')
+                raise Invalid('not_address', h)
         if len(hosts) > HOSTS_PER_SITE_MAX:
             raise Invalid('not_saved')
         total += len(hosts)

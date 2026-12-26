@@ -271,17 +271,18 @@ Fixed in code: 20 addresses per site; a reason of 1 to 300 characters; 600 files
 
 | Code | When |
 |:--|:--|
-| `not_address` | not a public host name (an IP address in any form, a port, a user name, letters outside a to z; punycode is taken), or a public suffix |
+| `not_address` | not a public host name, or an address the thin client does not take: one with `?`, `#`, `'` or `$`, or one of our own hosts, also those only the settings profile knows (`allowed_hosts`: the publisher refuses the list, and the page names the new addresses under our own domain) (an IP address in any form, a port, a user name, letters outside a to z; punycode is taken), or a public suffix |
 | `never` | the address, or one beneath the site, is on the never list |
 | `no_reason` | no reason, or a longer one than 300 characters |
 | `too_many` | more requests than `asks_per_day` |
 | `needs_answers` | the three questions are not answered |
 | `needs_why` | it breaks a guideline (`broken`: `not_work`, `personal_send_out`) and no reason is written |
 | `changed` | the list was saved from an older page |
-| `not_saved` | a limit, a name that is not allowed, our own address, the same address twice, the list in force is not known, or the settings publisher did not take the list; nothing is kept. When the publisher gave no clear answer it may have taken the list: the hourly job then sends the stored one again |
+| `not_saved` | a limit, a name that is not allowed, the same address twice, the list in force is not known, or the settings publisher did not take the list; nothing is kept. When the publisher gave no clear answer it may have taken the list: the hourly job then sends the stored one again |
 | `not_found`, `decided`, `bad_request` | no such request, or no such site (`record`); decided already; a value that makes no sense |
 | `not_allowed` | a file against the site's tick (it is written into the log all the same) |
 | `list_in_force_refused` (alert inbox) | the first reading of the publisher's list found an entry our rules refuse; the line says which. Put it right in the settings profile or at the publisher; the next opening of the page reads it again |
+| `list_refused` (alert inbox) | the publisher refuses the stored list, because its rules or the settings profile changed; the line names our own hosts in the list. Remove that site |
 | `public_suffix` (alert inbox) | a public suffix listed from before; remove it, and add the exact sites instead |
 | `web_list_only_on_its_page`, `web_setting_out_of_range`, `web_list_too_long` | a save of the record type itself |
 

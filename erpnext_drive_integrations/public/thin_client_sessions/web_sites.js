@@ -212,7 +212,8 @@
     stored = JSON.stringify(listed());
     draw();
   }
-  async function loadSites() { show(await call('get')); }
+  // A message here: the list in force has an address that cannot be taken over; it says which.
+  async function loadSites() { const page = await call('get'); show(page); if (page.message) say(page.message, true); }
 
   async function load() {
     try { await loadSites(); await loadRequests(); } catch (e) { say(NOT_SAVED, true); }
