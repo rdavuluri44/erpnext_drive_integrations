@@ -10,9 +10,9 @@ DESK = (ROOT / 'erpnext_drive_integrations/www/place_holder.html').read_text(enc
 DRIVE = (ROOT / 'integrations/drive/workspace.js').read_text(encoding='utf-8')
 BLOCK = DESK[DESK.index('/* P190: downloads on a thin client.'):]
 BLOCK = BLOCK[:BLOCK.index(')();{% endraw %}</script>')]
-# P190's block ends where the Desk bar's tray begins (22 December 2026); the tray draws its icons with the SVG namespace
+# P190's block ends where the archive's notes begin (26 December 2026; before, the Desk bar's tray, 22 December 2026); the tray draws its icons with the SVG namespace
 # address, which is not a call to another machine.
-BLOCK = BLOCK.split("/* The Desk bar's tray", 1)[0]
+BLOCK = BLOCK[:BLOCK.index('/* P198-ARCHIVE-BEGIN */')]
 
 
 class DeskHandsFilesToDrive(unittest.TestCase):
