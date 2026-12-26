@@ -188,6 +188,8 @@ class Publisher(unittest.TestCase):
         with self.assertRaises(pub.Refused) as got:
             pub.check(self.config, self.listing(media_sites=['nope']))
         self.assertEqual(got.exception.code, 'refused')
+        self.assertIn(' | web.media_sites', got.exception.message)
+        self.assertTrue(all(x.startswith('web.') for x in got.exception.message.split(' | ')[1:]), 'nothing else of the profile')
         desk = {'sites': [{'id': 'erp', 'name': 'ERP', 'url': 'https://erp.example.com/', 'hosts': ['erp.example.com']}],
                 'media_sites': []}
         with self.assertRaises(pub.Refused):
@@ -252,6 +254,15 @@ class Publisher(unittest.TestCase):
         self.assertEqual(got.exception.code, 'refused')
         self.assertEqual(web_sites.refused_hosts(got.exception.message, ['zoom.us', 'files.example.com'], 'erp.example.com'),
                          ['files.example.com'])
+
+    def test_an_own_host_on_another_domain_is_named(self):
+        profile = json.loads(self.profile.read_text())
+        self.profile.write_text(json.dumps({**profile, 'allowed_hosts': ['*.example.com', '*.other.example']}))
+        rows = web_sites.clean([site(), site('Files', 'files.other.example')], own='erp.example.com')
+        with self.assertRaises(pub.Refused) as got:
+            pub.check(self.config, web_sites.signed(rows))
+        self.assertEqual(web_sites.refused_hosts(got.exception.message, ['zoom.us', 'files.other.example'], 'erp.example.com'),
+                         ['files.other.example'], got.exception.message)
 
     def test_nothing_is_kept_when_the_signing_fails(self):
         with self.assertRaises(pub.Refused) as got:
