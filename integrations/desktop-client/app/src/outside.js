@@ -142,8 +142,8 @@ class Outside {
     wc.on('before-input-event', (e, input) => this.app.onKey(wc, e, input));
     wc.on('render-process-gone', () => { this.app.log('web: a page ended by itself'); this.#drop(view); });
     wc.on('destroyed', () => this.#forget(view));
-    wc.on('enter-html-full-screen', () => this.app.full(view));
-    wc.on('leave-html-full-screen', () => this.app.full(null));
+    // A video fills the site's own area, not the screen: with the tabs gone, a site could pass for the Desk.
+    wc.on('leave-html-full-screen', () => this.app.fit());
     wc.on('page-title-updated', () => this.#changed());
     wc.on('content-bounds-updated', e => e.preventDefault());
     return view;

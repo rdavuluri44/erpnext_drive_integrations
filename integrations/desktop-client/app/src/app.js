@@ -123,7 +123,7 @@ class App {
     const out = this.outside, front = out && this.deskInFront() ? out.front : null, shown = !!out && out.shown && this.deskInFront(), from = top + this.state.bar;
     put(slots.web && slots.web.view, 0, from, width, front ? BAR : bottom - from);
     if (slots.web) slots.web.view.setVisible(shown);
-    if (out) for (const v of out.views) { v.setVisible(v === front); if (v === front) { if (whole === v) put(v, 0, top, width, height - top); else put(v, 0, from + BAR, width, bottom - from - BAR); } }
+    if (out) for (const v of out.views) { v.setVisible(v === front); if (v === front) put(v, 0, from + BAR, width, bottom - from - BAR); }
     if (slots.find) put(slots.find.view, width - FIND - 20, (front ? from + BAR : top) + 4, FIND, BAR);
     this.stack(front, whole);
     this.coverAgain();
@@ -281,7 +281,7 @@ class App {
 
     this.outside = new Outside({
       config, log: t => this.log(t), layout: () => { this.layout(); this.webPage(); }, tell: (event, bytes) => this.tellDesk('web', event, bytes), removeView: v => this.removeView(v),
-      onKey: (wc, e, input) => this.onKey(wc, e, input, 'web'), pickScreen: answer => this.pickScreen(answer), emptyDrop: () => this.emptyDrop(), filter: this.checks.filter, full: v => { this.full = v; if (!v) this.fit(); this.layout(); },
+      onKey: (wc, e, input) => this.onKey(wc, e, input, 'web'), pickScreen: answer => this.pickScreen(answer), emptyDrop: () => this.emptyDrop(), filter: this.checks.filter, fit: () => { this.fit(); this.layout(); },
     }, { never: path.join(__dirname, 'web_never.json'), dropFolder: this.drop });
     await this.outside.start();
   }
