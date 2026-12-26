@@ -3505,23 +3505,24 @@ not away). The owner's own calls do not hang on them, so nobody can lock the own
    - `voting` (`votes`, `needed`); `waiting` (`text`, `accepted_from`); `stopped` (`text`);
    - `accepted`: go on with `status`, which gives the invitation.
 3. The ways: on the **old phone** the owner calls `owner_new_phone_accept` (signed). `owner_recover_password`
-   (`master_password`): at once; five wrong ones close it for an hour. `owner_recover_code_send`, then
+   (`master_password`): then 24 hours (`waiting`, with `text`; since 26 December 2026, at once before; `request_running`
+   while another way runs); five wrong ones close it for an hour. `owner_recover_code_send`, then
    `owner_recover_code` (`code`, 8 digits, 15 minutes, five tries, five mails a day): then 24 hours.
    `owner_recover_vote_ask`: the administrators are asked; enough votes start the 24 hours. After a lost answer the app
    asks `owner_recover_state` first and never sends a password or a code again by itself.
 4. **An administrator, or the owner's old phone:** `owner_recovery_pending` (GET): `running`, `state`, `text`,
    `accepted_from`, `votes`, `needed`, `may_vote`, `may_stop`, and always `stops`, the last ten stops, newest first
    (`by`, `by_name`, `at`): show them, so nobody stops the owner unseen. For an administrator `running` is also false
-   while a phone waits that the old phone or the master password accepted. `owner_recovery_vote` (approval): `votes`, `needed`,
+   while a phone waits that the old phone accepted. `owner_recovery_vote` (approval): `votes`, `needed`,
    `reached`. `owner_recovery_stop`: `code` `stopped`, `text`; also between the acceptance and the new phone's key. An
-   administrator stops only a request with 24 hours; one accepted at once answers `nothing_to_stop` to everybody but the
+   administrator stops only a request with 24 hours; one the old phone accepted at once answers `nothing_to_stop` to everybody but the
    owner. No administrator, project manager or HR refuses or undoes the owner's re-key (`actions` is empty).
    Nothing here names the way, nor that there is a master password.
 
 ### Refusals
 
-With an agreed text: `password_weak`, `password_common`, `password_wrong`, `password_locked`, `owner_phone_needed`.
-Without one yet: `owner_only`, `not_allowed`, `phone_only`, `signature_needed`, `phone_not_confirmed`, `owner_exists`,
+Each has its agreed text as the message, beside the `code` (`owner_rules.TEXTS`; the texts and their groups are in the guide "The owner and
+the administrators"): `password_weak`, `password_common`, `password_wrong`, `password_locked`, `owner_phone_needed`, `owner_only`, `not_allowed`, `phone_only`, `signature_needed`, `phone_not_confirmed`, `owner_exists`,
 `owner_named_already`, `not_named`, `no_owner`, `several_owners`, `own_request`, `not_found`, `person_inactive`,
 `already_admin`, `not_admin`, `last_admin`, `role_profile`, `already_paused`, `not_paused`, `admin_paused`,
 `password_needed`, `mail_invalid`, `mail_not_outside`, `mail_not_sent`, `code_wrong`, `code_expired`, `code_limit`,

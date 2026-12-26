@@ -110,21 +110,53 @@ server ended it, the person's thin-client, Windows-client and browser sessions e
   browser sign-in it came from ended); a new phone that took the old one's place.
 - **It does not count:** an empty battery, no network, a closed app, a tablet or second device, a renewal of the app's tokens, and the end of a sign-in
   that a newer one of the same phone app has already replaced.
-- **Drive, mail and chat** end with the session at the sign-in service: the business system asks for that at once, then after 2 and 8 seconds; when all three fail it is
-  written to the error log and those apps stay signed in on the computer until their own session ends.
+- **Drive, mail and chat on those computers** (26 December 2026; tested with stand-ins, not on a server yet): ending a session at the sign-in service is not enough, because Drive and
+  mail hold a refresh token of 30 days and chat a session of its own. So the business system asks the sign-in service (`browser-block-commands`, action `end`) to end each of these
+  sessions with its refresh tokens, and to tell chat by that session's own name. Drive and mail stop when their last access token runs out (5 minutes by default). Chat on the
+  phone and on a tablet, and the app's mail, are not touched.
+- **The documents** follow as soon as the Desk of that computer shows its sign-in page. Opened in a browser without the Desk, they stay until their own session ends.
+- **What fails is asked again:** at once, after 2 and 8 seconds, then every minute for an hour and every hour for a day (`phone_signout.retry`); then the error log says so. A sign-in made
+  in the meantime is not ended by it.
+- **Needs** the check of `integrations/authentik/browser-block` set up at the sign-in service (it may stay off, with nobody listed). Without it only the sessions end, and the error log says
+  so once an hour.
+- **Not covered:** a session that ended at the sign-in service before (it ran out, or somebody deleted it there) may have left a refresh token nobody can assign to a computer; and a computer
+  signed in before the sign-in service named its sessions is found by its browser's system (every session that is not on a phone or tablet system ends).
+- **"End all sessions"** (an administrator [blocks a person](../sop/block-a-person-now.md) or pauses an administrator) ends everything of the person in the same way: every session and token, all their chat
+  sign-ins, the phone's and a tablet's too.
 - The phone's own question at the sign-out, a tablet's, and a phone without signal are the phone app's side and not agreed yet.
 
-**Browser sign-in on PCs can be blocked** (owner, 25 December 2026, P198; built and **off**; "only after the WC is in production"): for a person on the list, a sign-in in
-an ordinary browser on a PC is refused with "Use ERP Desktop on this PC to sign in. Ask your administrator if you do not have it." Phones and thin clients are not affected.
-1. The owner switches `browser_signin_block` on once the Windows client is in production. Before, nobody is blocked, also when listed.
-2. The administrator reads `report` (30 days: who signs in how), then puts a person on the list "PC Browser Block" once their PC has the client and they have used it. The
-   list refuses a person who would be locked out (`no_windows_client`, `thin_client_not_ready`, `last_administrator`).
-3. Somebody without their PC: the administrator gives a pass of at most 24 hours with a reason. **The pass was built as a proposal; the owner has not agreed it.**
-4. Everybody locked out: the operator, on the server, `browser_block.off` (all), `on_again`, or `let_in` for one person
-   (`bench --site <site> execute erpnext_drive_integrations.portal.browser_block.let_in --kwargs "{'user': '...', 'hours': 4}"`).
+**An ordinary browser can be blocked for a person** (owner, 25 and 26 December 2026, P198; built and **off**; not tried with a real sign-in service yet): a person on the list signs in
+only on a thin client, in ERP Desktop on a PC, or with our phone app, in the business system, Drive, mail and chat alike.
 
-**What the block does not stop:** a browser that says it is a phone; Drive, mail and chat opened at their own addresses. It keeps people on the client; it is not a wall against somebody
-who tries.
+| Situation | What the person sees |
+|:--|:--|
+| a browser on a PC | "Use ERP Desktop on this PC to sign in. Ask your administrator if you do not have it." |
+| a browser on a phone | "Use our phone app to sign in. Ask your administrator if you do not have it." |
+| their pass ended in the last 24 hours | "Your pass has ended. Use ERP Desktop on your PC to sign in." |
+| while ERP Desktop is being checked | "Signing you in…" |
+| ERP Desktop, but the PC did not prove itself, or it is outside its gate | "This PC could not be confirmed. Close ERP Desktop and open it again. If it still fails, tell your administrator." and [Try again] |
+| a thin client without its gate, in every application | "This thin client could not be confirmed. Switch it off and on again. If it still fails, tell your administrator." and [Try again] |
+
+1. The operator sets up the second gate and the check at the sign-in service (`integrations/authentik/browser-block/README.md`) and sees every line of its test list. The owner then
+   switches `browser_signin_block` on, once the Windows client is in production. Before, nobody is blocked, also when listed.
+2. The administrator reads `report` (30 days: who signs in how, whether ERP Desktop came through its gate, whether the sign-in service was told), then puts a person on the list
+   "PC Browser Block" ([SOP](../sop/browser-block-and-pass.md)). The list refuses a person who would be locked out (`no_windows_client`, `thin_client_not_ready`, `last_administrator`).
+3. Somebody without their PC: a **pass** of at most 24 hours, with a reason of its own (also when a running pass is made longer). It ends by itself, and with it the sign-ins made in
+   an ordinary browser: the business system at the next click, chat within about a minute, Drive and mail within minutes. The same happens when a person is listed. The owner is told at
+   once; if nobody could be told, the administrator sees `owner_not_told`.
+4. Taking somebody off the list needs a reason, and the owner is told at once.
+5. Everybody locked out: the operator, on the server, `browser_block.off` (all, here and at the sign-in service), `on_again`, or `let_in` for one person
+   (`bench --site <site> execute erpnext_drive_integrations.portal.browser_block.let_in --kwargs "{'user': '...', 'hours': 4}"`). With the business system down:
+   `off()` in the sign-in service itself.
+
+**What stops for a listed person:** Drive's own desktop and phone programs (they sign in through an ordinary browser), and the QR code in an ordinary browser. The QR code in ERP Desktop
+and on a thin client works.
+
+**What the person notices on the phone, once at the listing and once at each pass's end:** chat asks for a sign-in again, and mail too unless the sign-in service recognises the app's
+mail sign-in (see its README). Attendance and the rest of the app go on.
+
+**What the block does not stop:** an application without a logout address may stay signed in until its own session ends (`check` at the sign-in service names them; the documents end with the Desk, but not where they were opened without it); a cookie copied out of ERP Desktop and used behind the same gate; an administrator who gives a pass again and again (the owner is told each time); an
+administrator's own device, which reaches every node of the private network.
 
 **One computer session per person (P172; owner, 24 December 2026, built in the next ERP release):** "we dont want to
 keep people signedin in more than one sessions, not counting mobile client".
@@ -293,6 +325,7 @@ works end to end on the test site and the owner decides. Steps for people: SOP
 | One passkey prompt per sign-in: the business system accepts an authentication from the last 10 minutes. | Owner, 20 November 2026 (P56): with "0 seconds" a one-second-old sign-in counted as too old and the person was asked twice. | "Logout ends on the website; one passkey prompt per sign-in (P56)" |
 | The sign-in screen shows the logo and one line, "Log in to continue", never an app's name; the passkey screens say "Set up your passkey" and "Replace your passkeys"; the browser tab carries the deployment's `brand_name`. authentik's own line "Log in to continue to <app>." is hidden by a marked block in the brand's style sheet (register AUTHENTIK-19). | Owner, 10 December 2026 (P206): "keep a single line as 'Log in to continue'"; "tomorrow we're not sure what will be hosted in the apps, lets keep it generic". Replaces "Sign in to <our name>" and "Log in to continue to <app>". | "One line on the sign-in screen, and the deployment's name on the boot menu and the tab (P206)" |
 | A sign-in that comes back to the sign-in gateway after its cookie expired starts again by itself (at most twice a minute per tab, then a "Sign in again" button), at the page asked for when it is on the same site, otherwise the Desk; never the bare "HTTP ERROR 400". The gateway's 5-minute access token validity stays as it is. | Owner, 14 December 2026 (P252), after people saw "HTTP ERROR 400" when the passkey prompt had waited; the test site had a 1-hour validity, so test never showed it, and now uses production's 5 minutes. Register AUTHENTIK-21. | "A sign-in that waited too long starts again instead of an empty 400 (P252)" |
+| A listed person signs in only through the thin clients' gate, the Windows clients' own gate, with the phone app's own key, or with a pass of at most 24 hours; checked at the common sign-in service and again in the business system. | Owner, 26 December 2026 (P198). It replaces the check in the business system alone, which let through a browser that called itself a phone, and Drive, mail and chat at their own addresses. | "The browser block at the common sign-in service" |
 | What a call may do without a session, or on a kept path, is decided by **the method the path runs** (`portal/sso.py`, `method_of`), never by how the path ends; a kept path carries no second call. | Design, security review, 25 December 2026 (P198); tests in `tests/test_browser_block.py`. | "Browser sign-ins on PCs can be blocked" |
 | Every sign-out ends on the company website. | Owner, 20 November 2026 (P56); on the test site too from 1 December 2026 (P133). | "Logout ends on the website…", "Sign-out ends on the landing page on the test site too (P133)" |
 | Mail and chat are used only in the Desk and our phone app; the servers refuse other apps. | Owner, 29 November 2026 (P18, P73): "both access is controlled by passkeys". | "Mail only in our own clients: the server refuses other mail apps (P18)" |
@@ -378,17 +411,24 @@ works end to end on the test site and the owner decides. Steps for people: SOP
 | Setting or claim | Default | Allowed | Who |
 |:--|:--|:--|:--|
 | `browser_signin_block` (Phone App Settings) | no | yes or no | owner |
-| list "PC Browser Block" | empty | people with a Windows client of their own | administrators |
+| list "PC Browser Block" | empty | people with a Windows client of their own; a pass of at most 24 hours; reasons for a pass and for a way off | administrators; the owner is told |
+| `thin_gate_addresses`, `desktop_gate_addresses` (the sign-in service's profile, `browser-block`) | none; both needed | the addresses of the two gates, never the same | operator |
+| `chat`, `ends_otherwise`, `uncounted_administrators` (the same profile) | none, none, `akadmin` | where chat is told; applications without a logout address and how they end; administrator accounts that do not count | operator |
+| `unformat_client` (cookie) | absent | `thin` (set by the business system on a thin client), `desktop` (set by ERP Desktop): chooses a text, decides nothing | the clients |
+| `desktop_gate_addresses` (the profile of `login-claim`) | none: nobody can then be listed | the address of the Windows clients' gate | operator |
 | `gate_addresses` (the sign-in service's profile, `login-claim`) | none: thin clients are then not known as such | the addresses of the thin clients' sign-in gate | operator |
 | `unformat_session` (claim) | always there once `login-claim` is applied | the sign-in service's name for this session, not its key; the business system ends exactly this one | operator |
 | `unformat_gate` (claim) | absent | `true`: this sign-in came through the thin clients' gate | operator |
+| `unformat_desktop_gate` (claim) | absent | `true`: it came through the Windows clients' own gate | operator |
 
 **Code:** `portal/phone_signout.py` (also stands in front of Frappe's `revoke_token`), `portal/browser_block.py`, the way of each sign-in in the registry's `sessions.way`
 (a session from before this release has none: it ends at its next request once the block holds for that person, unless proven). Codes: `browser_signin_blocked`, `wc_not_proven`,
-`bad_challenge`, `not_needed`. Tests: `tests/test_phone_signout.py`, `tests/test_browser_block.py`, with stand-ins; **not tried with the real sign-in service.**
+`bad_challenge`, `not_needed`; at the list `no_windows_client`, `thin_client_not_ready`, `last_administrator`, `pass_too_long`, `pass_needs_reason`, `off_needs_reason`, `owner_not_told`; in `report`: `told`, `not_told`, `refused`, `unavailable`, `chat_open`. At the sign-in service:
+`integrations/authentik/browser-block/`; `browser_block.sync` tells it who is listed, at once and every minute, `compare` checks it every hour. Tests: `tests/test_phone_signout.py`,
+`tests/test_browser_block.py`, `tests/test_browser_block_signin.py`, with stand-ins; **not tried with the real sign-in service.**
 
 **Setup checklist:** (1) apply `login-claim` with `gate_addresses`; (2) release the business system; (3) sign out on a phone and see a thin client and a PC end; (4) leave the block off
-until the Windows client is in production and `report` shows nobody who still needs a browser.
+until the Windows client is in production, the list in `integrations/authentik/browser-block/README.md` was seen on the test site, and `report` shows nobody who still needs a browser.
 
 **Phone sign-up settings** (Phone Sign-up Settings, the admin; ranges checked on save, changes in the versions):
 
