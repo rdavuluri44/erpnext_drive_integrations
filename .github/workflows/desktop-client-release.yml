@@ -69,7 +69,8 @@ jobs:
           $said
           $code = @($said) -cmatch '^Code [0-9A-Z-]{19}$'
           if ($code.Count -ne 1) { throw 'no code' }
-          "# $env:VERSION$(if ($env:TRIAL_PHONES) { ', a trial build' })", '', "## $($code[0])", '', "Commit $env:COMMIT", '', 'Files:', '' >> $env:GITHUB_STEP_SUMMARY
+          $electron, $chromium = (Get-Content "$env:RUNNER_TEMP\release\release-*.json" -Raw | ConvertFrom-Json).engine -split '/'
+          "# $env:VERSION$(if ($env:TRIAL_PHONES) { ', a trial build' })", '', "## $($code[0])", '', "Commit $env:COMMIT", "Electron $electron, Chromium $chromium", '', 'Files:', '' >> $env:GITHUB_STEP_SUMMARY
           Get-ChildItem "$env:RUNNER_TEMP\release" -File | ForEach-Object { "- $($_.Name), $($_.Length) bytes, SHA-256 $((Get-FileHash $_).Hash.ToLower())" } >> $env:GITHUB_STEP_SUMMARY
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

@@ -146,8 +146,28 @@ func windowsOf(pid uint32) (window, box bool) {
 }
 
 type running struct {
-	pid  uint32
-	path string
+	pid    uint32
+	path   string
+	helper bool // one of the programs that the app itself starts (--type=...): it has no window and works for nobody alone
+}
+
+// isHelper reads the words a program was started with. When Windows does not give them, it counts as the app itself.
+func isHelper(h windows.Handle) bool {
+	buf := make([]uint64, 8200) // on an 8-byte border, and it stays where it is; a command line has at most 64 KB
+	var n uint32
+	if windows.NtQueryInformationProcess(h, windows.ProcessCommandLineInformation, unsafe.Pointer(&buf[0]), uint32(len(buf)*8), &n) != nil {
+		return false
+	}
+	words, err := windows.DecomposeCommandLine((*windows.NTUnicodeString)(unsafe.Pointer(&buf[0])).String())
+	if err != nil || len(words) == 0 {
+		return false
+	}
+	for _, word := range words[1:] {
+		if strings.HasPrefix(word, "--type=") {
+			return true
+		}
+	}
+	return false
 }
 
 func programsFrom(dir string) (out []running) {
@@ -169,17 +189,19 @@ func programsFrom(dir string) (out []running) {
 		buf := make([]uint16, 32768)
 		n := uint32(len(buf))
 		err = windows.QueryFullProcessImageName(h, 0, &buf[0], &n)
-		windows.CloseHandle(h)
 		if path := windows.UTF16ToString(buf[:n]); err == nil && strings.HasPrefix(strings.ToLower(path), inside) {
-			out = append(out, running{e.ProcessID, path})
+			out = append(out, running{e.ProcessID, path, isHelper(h)})
 		}
+		windows.CloseHandle(h)
 	}
 	return out
 }
 
+// Running counts the app itself. Electron's helpers are the same wc.exe: one that is left after a crash must not keep an
+// update from being finished, or a new version from being watched. Stop ends them all.
 func (Windows) Running(dir string) (n int) {
 	for _, p := range programsFrom(dir) {
-		if strings.EqualFold(filepath.Base(p.path), "wc.exe") {
+		if !p.helper && strings.EqualFold(filepath.Base(p.path), "wc.exe") {
 			n++
 		}
 	}

@@ -21,7 +21,8 @@
     "list_text",
     "approval",
     "approved_key",
-    "change_id"
+    "change_id",
+    "people"
   ],
   "fields": [
     {
@@ -124,6 +125,15 @@
       "permlevel": 1,
       "hidden": 1,
       "description": "The one-time ID of the change on the computer while it waits."
+    },
+    {
+      "fieldname": "people",
+      "label": "Whose phones",
+      "fieldtype": "Long Text",
+      "read_only": 1,
+      "permlevel": 1,
+      "hidden": 1,
+      "description": "Of a list of phones: the person of each phone code, so that a phone keeps its name when the person has left. Read by the server only; not in what is published."
     }
   ],
   "permissions": [
