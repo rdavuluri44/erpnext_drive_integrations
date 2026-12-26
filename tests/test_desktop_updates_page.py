@@ -3,7 +3,8 @@ its files, and its script run in Node with a small stand-in for the browser and 
 
 These checks fail if a text differs from the table the owner agreed on 26 December 2026; if "Nothing was changed" is said
 before the page knows it; if anybody but an administrator gets more than the refusal; if a name or a version is written as
-HTML; if a window or a dialog of the browser is opened; or if the page calls anything but its six calls. Written with AI
+HTML; if a window or a dialog of the browser is opened; if a person approves something
+else than the page showed; or if the page calls anything but its calls. Written with AI
 assistance (Claude).
 """
 import json
@@ -13,12 +14,15 @@ import subprocess
 import sys
 import types
 import unittest
+import urllib.parse
 from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_presence_gates as gates  # noqa: E402
+
+from erpnext_drive_integrations.desktop_updates import rules  # noqa: E402
 
 fake = gates.fake
 APP = ROOT / 'erpnext_drive_integrations'
@@ -38,11 +42,23 @@ ADD = "Add Ravi's phone? Call them first and compare the code on their phone."
 PAUSE = 'Pause ERP Desktop on all PCs? People have to stop working in it.'
 FAILED = 'It did not work. Nothing was changed. Try again.'
 APPROVE = 'Approve on my phone'
+FIRST = 'Use your phone to approve updates? It will be the first one that counts.'
+SET_UP = 'Your phone can approve updates now. Give this file to the person who builds the setup file.'
+NONE = 'No version has been approved yet.'
+FILE = 'Add the release file of a finished build.'
+WRONG_FILE = 'This is not a release file of ERP Desktop. Nothing was changed.'
+ADDED = "Ravi's phone can approve updates now."
+REMOVE = "Remove Ravi's phone? It can no longer approve updates."
+REMOVED = "Ravi's phone can no longer approve updates."
+PAUSED = 'ERP Desktop is paused. PCs stop at their next check.'
+END = 'End the pause? Do this only if version 1.4 is safe after all.'
+ENDED = 'The pause has ended. PCs start again at their next check.'
+LOST = 'No phone on the list can approve any more. Start again with your phone? Every PC then needs a visit with a new setup file.'
+CHOOSE = 'Choose file'
 # Agreed for other pages, used here where the table has no word.
 REASON = 'Reason (5 to 1,000 characters)'
 WHY = 'Write why, in at least 5 characters.'
 OFFLINE = 'No connection. Look on your phone to see if it was saved. This page looks again by itself.'
-PAUSED = 'ERP Desktop is paused for a security update. Use your phone for now.'
 NOT_ADMIN = 'Only the admin can do this.'
 SIGN_IN = 'You signed in a long time ago. Sign in again to go on.'
 NO_PHONES = 'No phone counts for updates yet. The owner adds the first one.'
@@ -96,8 +112,9 @@ class TheFiles(unittest.TestCase):
         self.assertEqual(re.findall(r'(?:https?:)?//[\w-]+\.\w+[^\s\'"]*', JS + HTML), [], 'nothing from another place')
 
     def test_only_its_calls_and_only_the_windows_product(self):
-        self.assertEqual(set(re.findall(r"UPDATES \+ '(\w+)'|method: '(\w+)'|look\('(\w+)'", JS)),
-                         {('overview', '', ''), ('', 'start_release', ''), ('', 'start_phones', ''), ('', '', 'change_cancel'), ('', '', 'change_status')})
+        found = re.findall(r"(?:UPDATES \+ |CHANGES \+ |method: |look\(|simple\()'(\w+)'", JS)
+        self.assertEqual(set(found), {'overview', 'first_phones', 'add_release', 'start_release', 'start_phones', 'restart_phones',
+                                      'change_cancel', 'change_status'})
         self.assertEqual(re.findall(r"PRODUCT = '(\w+)'", JS), ['windows'])
         self.assertNotIn('ERP Desktop', JS + HTML, 'the name comes from the setting')
 
@@ -110,7 +127,8 @@ const [script, given] = process.argv.slice(1);
 const {answers, steps} = JSON.parse(given);
 class Text { constructor(text) { this.text = String(text); } get textContent() { return this.text; } }
 class Node {
-  constructor(tag) { this.tag = tag; this.children = []; this.value = ''; }
+  constructor(tag) { this.tag = tag; this.children = []; this.value = ''; this.files = []; }
+  click() { if (this.type === 'file') pickers.push(this); }     // the browser's own window to choose a file: a step answers it
   append(...all) { this.children.push(...all.map((c) => (typeof c === 'string' ? new Text(c) : c))); }
   replaceChildren(...all) { this.children = []; this.append(...all); }
   get textContent() { return this.children.map((c) => c.textContent).join(''); }
@@ -118,9 +136,19 @@ class Node {
   focus() {}
   * all() { for (const c of this.children) if (c instanceof Node) { yield c; yield* c.all(); } }
 }
+let current = null;
+function signed(method, args) {
+  if (method !== 'start_release') {
+    const phones = method === 'restart_phones' ? [current.you.phone] : current.phones.map((p) => p.code).filter((c) => c !== args.remove)
+      .concat(current.others.filter((p) => p.user === args.add).map((p) => p.code));
+    return ['Phones that approve updates of x', 'Channel stable', ...phones.map((c) => 'Phone ' + c), 'List 0'].join('\n');
+  }
+  const build = [current.out, ...current.releases].filter((r) => r && r.version === args.version)[0];
+  return ['x ' + args.version, 'Code ' + build.code, 'Channel stable', 'Pause: ' + (args.paused ? 'every version' : 'none'), 'List 0'].join('\n');
+}
 let now = Date.parse('2027-02-10T06:00:00Z'), ticker = null;
 class Clock extends Date { static now() { return now; } }
-const calls = [], main = new Node('main'), note = new Node('div');
+const calls = [], pickers = [], main = new Node('main'), note = new Node('div');
 const all = (test) => [...main.all()].filter(test);
 const context = {
   document: {createElement: (t) => new Node(t), querySelector: () => ({content: 'csrf-1'}), addEventListener() {},
@@ -131,6 +159,9 @@ const context = {
     calls.push({method, http: options.method || 'GET', token: options.headers['X-Frappe-CSRF-Token'] || null,
       args: options.body ? JSON.parse(options.body) : Object.fromEntries(new URLSearchParams(url.split('?')[1]))});
     const queue = answers[method], answer = queue.length > 1 ? queue.shift() : queue[0];
+    if (method === 'overview' && answer.releases) current = answer;
+    // The server's own words of what will be signed, unless a test says that it answers with something else.
+    if (answer.change && answer.value === undefined) answer.value = signed(method, calls[calls.length - 1].args);
     if (answer === 'down') throw new TypeError('no connection');
     if (answer === 'broken') return {status: 500, json: async () => ({exc_type: 'x'})};
     return {status: answer.code || answer.status ? answer.status || 417 : 200, json: async () => (answer.code || answer.status ? {code: answer.code,
@@ -143,7 +174,7 @@ const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(setI
   const seen = [];
   const look = () => seen.push({say: note.textContent, texts: all((x) => x.tag === 'p').map((x) => x.textContent), all: main.textContent,
     buttons: all((x) => ['button', 'a'].includes(x.tag)).map((x) => x.textContent), qr: all((x) => x.tag === 'img').map((x) => x.src),
-    unsaved: context.window.cloudUnsaved()});
+    links: all((x) => x.tag === 'a').map((x) => [x.href, x.download || null]), unsaved: context.window.cloudUnsaved()});
   look();
   for (const [what, a, b] of steps) {
     if (what === 'press') {
@@ -151,6 +182,12 @@ const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(setI
       if (!at) throw new Error('no button ' + a);
       if (at.onclick) at.onclick();
       else all((x) => x.tag === 'form' && [...x.all()].includes(at))[0].onsubmit({preventDefault() {}});
+    }
+    if (what === 'file') {      // {size, text} of what the person chose, or null: closed without a file
+      const field = pickers.pop();
+      if (!field) throw new Error('no file was asked for');
+      field.files = a ? [{size: a.size === undefined ? Buffer.byteLength(a.text) : a.size, text: async () => { if (a.text === undefined) throw new Error('x'); return a.text; }}] : [];
+      field.onchange();
     }
     if (what === 'type') all((x) => x.tag === 'textarea')[b || 0].value = a;
     if (what === 'wait') for (let s = 0; s < a; s++) { now += 1000; ticker(); await settle(); }
@@ -169,9 +206,14 @@ NOW = {'version': '1.4', 'code': V14['code'], 'issued': '2026-12-25T06:00:00Z', 
 STARTED = {'change': 'ID-1', 'qr': '<svg onload="x()"></svg>', 'state': 'waiting', 'because': None, 'expires_in_s': 300}
 
 
+NAMES = {'P1': 'Priya', RAVI['code']: 'Ravi'}
+OWNER = {'you': {'owner': True, 'phone': 'P1'}}
+
+
 def view(out=None, releases=(V14,), others=(), phones=('P1',), **more):
     return {'product': 'windows', 'name': 'ERP Desktop', 'releases': list(releases), 'out': dict(NOW, **out) if out is not None else None,
-            'phones': [{'code': code} for code in phones], 'others': list(others), 'config': {'product': 'x'}, 'pcs': [], **more}
+            'you': {'owner': False, 'phone': 'P1'}, 'lost': False,
+            'phones': [{'code': code, 'name': NAMES.get(code)} for code in phones], 'others': list(others), 'config': {'product': 'x'}, 'pcs': [], **more}
 
 
 def state(name, because=None):
@@ -181,13 +223,17 @@ def state(name, because=None):
 IS_OUT = view({})
 IS_READY = view({}, [V14, V15])
 NEW_OUT = view({'version': '1.5', 'issued': '2027-02-10T06:01:00Z'}, [V14, V15])
+PAUSED_14 = view({'paused': True, 'issued': 'later'})
+WITH_RAVI = view({}, phones=('P1', RAVI['code']))
+BUILD_FILE = json.dumps({'v': 1, 'version': '1.5'})
 GO = [('type', 'a new version'), ('press', APPROVE)]
 
 
 @unittest.skipUnless(shutil.which('node'), 'needs node')
 class TheScript(unittest.TestCase):
     def run_page(self, steps, *overview, **answers):
-        answers = {'overview': list(overview), 'start_release': [STARTED], 'start_phones': [STARTED],
+        answers = {'overview': list(overview), 'start_release': [STARTED], 'start_phones': [STARTED], 'restart_phones': [STARTED],
+                   'first_phones': [{'trusted_phones': {}, 'code': None}], 'add_release': [{'version': '1.5', 'state': 'added'}],
                    'computer_change_status': [state('waiting')], 'computer_change_cancel': [state('cancelled', 'cancelled')], **answers}
         done = subprocess.run(['node', '-e', HARNESS, str(SCRIPT), json.dumps({'answers': answers, 'steps': steps})],
                               capture_output=True, text=True, encoding='utf-8', timeout=60)
@@ -203,7 +249,8 @@ class TheScript(unittest.TestCase):
         self.assertEqual((seen['all'], seen['buttons'], seen['say']), (FAILED + 'Try againClose', ['Try again', 'Close'], ''))
 
     def is_out(self, seen):
-        self.assertEqual((seen['all'], seen['buttons'], seen['say']), (OUT + 'Pause', ['Pause'], ''))
+        self.assertEqual((seen['texts'], seen['buttons'][:2], seen['say']), ([OUT, FILE], ['Pause', CHOOSE], ''))
+        self.assertTrue(seen['all'].startswith(OUT + 'Pause' + FILE + CHOOSE))
 
     # ---------- the table ----------
     def test_nothing_new(self):
@@ -212,12 +259,12 @@ class TheScript(unittest.TestCase):
 
     def test_a_new_version_waiting_and_approved(self):
         seen = self.run_page(GO + [('wait', 4), ('press', 'Close')], IS_READY, NEW_OUT, computer_change_status=[state('done', 'saved')])
-        self.assertEqual((seen[0]['all'], seen[0]['buttons']), (READY + REASON + APPROVE, [APPROVE]))
+        self.assertEqual((seen[0]['all'], seen[0]['buttons']), (READY + REASON + APPROVE + 'Pause' + FILE + CHOOSE, [APPROVE, 'Pause', CHOOSE]))
         self.assertEqual((seen[2]['texts'][0], seen[2]['buttons'], len(seen[2]['qr'])), (WAITING, ['Cancel'], 1))
         self.assertTrue(seen[2]['qr'][0].startswith('data:image/svg+xml,%3Csvg'))
         self.assertIn('Time left: 5:00', seen[2]['all'])
         self.assertEqual((seen[3]['all'], seen[3]['buttons']), (APPROVED + 'Close', ['Close']))
-        self.assertEqual(seen[4]['all'], 'All approved. Version 1.5 is out.Pause')
+        self.assertEqual(seen[4]['all'], 'All approved. Version 1.5 is out.Pause' + FILE + CHOOSE)
         self.assertEqual(self.calls[1], {'method': 'start_release', 'http': 'POST', 'token': 'csrf-1',
                                          'args': {'product': 'windows', 'version': '1.5', 'reason': 'a new version'}})
 
@@ -233,14 +280,14 @@ class TheScript(unittest.TestCase):
         self.assertEqual(self.calls[-1]['args'], {'product': 'windows', 'version': '1.4', 'paused': 0, 'too_old_after': '2027-03-01', 'reason': 'a new version'})
         self.assertEqual(seen['texts'][0], WAITING)
         seen = self.last([], view({'ending': True}))
-        self.assertEqual((seen['all'], seen['buttons']), (ENDING + REASON + APPROVE, [APPROVE]))
+        self.assertEqual((seen['all'], seen['buttons']), (ENDING + REASON + APPROVE + 'Pause' + FILE + CHOOSE, [APPROVE, 'Pause', CHOOSE]))
         both = self.last([('type', 'a new version', 1), ('press', APPROVE, 1)], view({'ending': True}, [V14, V15]))
         self.assertEqual((both['texts'][0], self.calls[-1]['args']['version']), (WAITING, '1.4'))
 
     def test_an_approval_the_pcs_refuse_now_is_asked_for_like_a_new_one(self):
         for why in ('over', 'phone_removed'):
             seen = self.last([], view({why: True}))
-            self.assertEqual(seen['all'], READY.replace('1.5', '1.4').replace(V15['code'], V14['code']) + REASON + APPROVE)
+            self.assertEqual(seen['all'], READY.replace('1.5', '1.4').replace(V15['code'], V14['code']) + REASON + APPROVE + 'Pause' + FILE + CHOOSE)
 
     def test_this_phone_does_not_count(self):
         seen = self.run_page(GO + [('press', 'Close')], IS_READY, start_release=[{'code': 'phone_not_trusted', 'says': 'x'}])
@@ -249,25 +296,140 @@ class TheScript(unittest.TestCase):
 
     def test_a_phone_is_added(self):
         before = view({}, others=[RAVI])
-        seen = self.run_page([('press', "Add Ravi's phone?"), ('type', 'she asked me'), ('press', APPROVE), ('wait', 4)], before, view({}, phones=('P1', RAVI['code'])),
+        seen = self.run_page([('press', "Add Ravi's phone?"), ('type', 'she asked me'), ('press', APPROVE), ('wait', 4), ('press', 'Close')], before, WITH_RAVI,
                              computer_change_status=[state('done')])
-        self.assertEqual(seen[0]['buttons'], ['Pause', "Add Ravi's phone?"])
+        self.assertEqual(seen[0]['buttons'], ['Pause', CHOOSE, "Add Ravi's phone?"], 'the only phone cannot be removed')
         self.assertEqual((seen[1]['texts'], seen[1]['buttons']), ([ADD, RAVI['code']], [APPROVE, 'Cancel']))
         self.assertEqual(self.calls[1]['args'], {'product': 'windows', 'add': 'ravi@example.com', 'reason': 'she asked me'})
-        self.is_out(seen[4])
+        self.assertEqual((seen[4]['all'], seen[4]['buttons']), (ADDED + 'Close', ['Close']))
+        self.is_out(seen[5])
+        self.assertEqual(seen[5]['buttons'][2:], ["Remove Priya's phone?", "Remove Ravi's phone?"])
         self.is_out(self.last([('press', "Add Ravi's phone?"), ('press', 'Cancel')], before, IS_OUT))
         self.assertEqual({call['method'] for call in self.calls}, {'overview'}, 'Cancel asks for nothing')
 
+    def test_a_phone_is_removed(self):
+        ask = [('press', "Remove Ravi's phone?")]
+        go = ask + [('type', 'he has left'), ('press', APPROVE)]
+        seen = self.run_page(go + [('wait', 4), ('press', 'Close')], WITH_RAVI, IS_OUT, computer_change_status=[state('done')])
+        self.assertEqual((seen[1]['texts'], seen[1]['buttons']), ([REMOVE, RAVI['code']], [APPROVE, 'Cancel']))
+        self.assertEqual(self.calls[1]['args'], {'product': 'windows', 'remove': RAVI['code'], 'reason': 'he has left'})
+        self.assertEqual((seen[4]['all'], seen[4]['buttons']), (REMOVED + 'Close', ['Close']))
+        self.assertEqual(seen[5]['buttons'], ['Pause', CHOOSE])
+        self.last(ask + [('press', 'Cancel')], WITH_RAVI)
+        self.assertEqual({call['method'] for call in self.calls}, {'overview'})
+        self.assertEqual(self.last(go + [('wait', 320)], WITH_RAVI, IS_OUT, computer_change_status=[state('expired')])['texts'], [REMOVED])
+        # nobody knows whose it is: its code is its name
+        self.assertIn("Remove 9999-X's phone?", self.last([], view({}, phones=('P1', '9999-X')))['buttons'])
+
     def test_a_pause(self):
-        paused = view({'paused': True, 'issued': 'later'})
+        paused = PAUSED_14
         seen = self.run_page([('press', 'Pause'), ('type', 'a flaw'), ('press', APPROVE), ('wait', 4)], IS_OUT, paused, computer_change_status=[state('done')])
         self.assertEqual((seen[1]['all'], seen[1]['buttons']), (PAUSE + REASON + APPROVE + 'Cancel', [APPROVE, 'Cancel']))
         self.assertEqual(self.calls[1]['args'], {'product': 'windows', 'version': '1.4', 'paused': 1, 'reason': 'a flaw'})
-        self.assertEqual((seen[4]['all'], seen[4]['buttons']), (PAUSED, []))
+        self.assertEqual((seen[4]['texts'], seen[4]['buttons']), ([PAUSED, FILE], ['End the pause', CHOOSE]))
         self.is_out(self.last([('press', 'Pause'), ('press', 'Cancel')], IS_OUT))
         self.last(GO, view({'paused': True, 'ending': True}))
         self.assertEqual(self.calls[-1]['args']['paused'], 1, 'approved again it stays paused')
+        # also while a new version waits, and it is the version that is out that is paused
+        for more in ({}, {'ending': True}, {'over': True}, {'phone_removed': True}):
+            self.last([('press', 'Pause'), ('type', 'a flaw'), ('press', APPROVE)], view(more, [V14, V15]))
+            self.assertEqual(self.calls[-1]['args'], {'product': 'windows', 'version': '1.4', 'paused': 1, 'reason': 'a flaw'}, more)
+        self.assertEqual(self.last([], view({'paused': True}, [V14, V15]))['buttons'], ['End the pause', APPROVE, CHOOSE], 'the fix can be approved')
         self.assertIn('Pause Other name on all PCs?', self.last([('press', 'Pause')], dict(IS_OUT, name='Other name'))['all'])
+
+    def test_the_end_of_a_pause(self):
+        paused = view({'paused': True, 'paused_below': '1.3', 'too_old_after': '2027-03-01'})
+        go = [('press', 'End the pause'), ('type', 'a false alarm'), ('press', APPROVE)]
+        seen = self.run_page(go + [('wait', 4), ('press', 'Close')], paused, view({'issued': 'later'}), computer_change_status=[state('done')])
+        self.assertEqual((seen[1]['all'], seen[1]['buttons']), (END + REASON + APPROVE + 'Cancel', [APPROVE, 'Cancel']))
+        self.assertEqual(self.calls[1]['args'], {'product': 'windows', 'version': '1.4', 'paused': 0, 'false_alarm': 1, 'too_old_after': '2027-03-01',
+                                                 'reason': 'a false alarm'})
+        self.assertEqual((seen[4]['all'], seen[4]['buttons']), (ENDED + 'Close', ['Close']))
+        self.is_out(seen[5])
+        self.assertEqual(self.last(go + [('wait', 320)], paused, view({'issued': 'later'}), computer_change_status=[state('expired')])['texts'], [ENDED])
+        self.last([('press', 'End the pause'), ('press', 'Cancel')], paused)
+        self.assertEqual({call['method'] for call in self.calls}, {'overview'})
+
+    # ---------- the first day, files and lost phones ----------
+    def test_the_first_phone_of_the_owner(self):
+        config = {'v': 1, 'product': 'x-y', 'phones': ['A/b+c=']}
+        empty, begun = view(None, [], [], [], config=None, **OWNER), view(None, [], [], config=config, **OWNER)
+        seen = self.run_page([('press', 'Use my phone')], empty, begun)
+        self.assertEqual((seen[0]['all'], seen[0]['buttons']), (FIRST + 'Use my phoneCancel', ['Use my phone', 'Cancel']))
+        self.assertEqual(self.calls[1], {'method': 'first_phones', 'http': 'POST', 'token': 'csrf-1', 'args': {'product': 'windows'}})
+        self.assertEqual((seen[1]['texts'], seen[1]['buttons']), ([SET_UP, NONE], ['Download', CHOOSE]))
+        (address, name), = seen[1]['links']
+        head, _comma, body = address.partition(',')
+        self.assertEqual((head, name), ('data:application/json;charset=utf-8', 'trusted_phones.json'))
+        self.assertEqual(json.loads(urllib.parse.unquote(body)), config)
+        self.assertEqual(self.last([('press', 'Cancel')], empty)['all'], NO_PHONES)
+        self.assertEqual([call['method'] for call in self.calls], ['overview'])
+        self.is_failed(self.last([('press', 'Use my phone')], empty, first_phones=[{'code': 'release_phones', 'says': 'x'}]))
+        self.assertEqual(self.last([('press', 'Use my phone')], empty, begun, first_phones=['down'])['texts'], [SET_UP, NONE], 'a lost answer is looked up')
+        # another administrator neither begins nor gets the file
+        self.assertEqual(self.last([], view(None, [], [], [], config=None))['all'], NO_PHONES)
+        self.assertEqual(self.last([], view(None, []))['all'], NONE + CHOOSE)
+        # once a build knows the list, the file has been used
+        self.assertEqual(self.last([], view(None, [V15], **OWNER))['links'], [])
+
+    def test_a_release_file_is_added(self):
+        pick = lambda file: [('press', CHOOSE), ('file', file)]
+        empty = view(None, [])
+        seen = self.run_page(pick({'text': BUILD_FILE}), empty, view(None, [V15]))
+        self.assertEqual(self.calls[1], {'method': 'add_release', 'http': 'POST', 'token': 'csrf-1', 'args': {'product': 'windows', 'release': BUILD_FILE}})
+        self.assertTrue(seen[2]['all'].startswith(READY), 'its code is compared before anybody approves it')
+        for refused in ('release_invalid', 'release_trial', 'product_invalid'):
+            seen = self.last(pick({'text': 'MZ'}), empty, add_release=[{'code': refused, 'says': 'x'}])
+            self.assertEqual((seen['all'], seen['buttons'], seen['say']), (WRONG_FILE + CHOOSE, [CHOOSE], ''))
+        self.assertTrue(self.last(pick({'text': 'MZ'}) + pick({'text': BUILD_FILE}), empty, view(None, [V15]),
+                                  add_release=[{'code': 'release_invalid'}, {'version': '1.5'}])['all'].startswith(READY))
+        # too large or unreadable: it is not even sent
+        for file in ({'text': ' ' * 4097}, {'size': 2 ** 40}, {'size': 5}):
+            self.assertEqual(self.last(pick(file), empty)['texts'], [WRONG_FILE])
+            self.assertEqual([call['method'] for call in self.calls], ['overview'])
+        self.assertEqual(self.last(pick(None), empty)['texts'], [NONE], 'closed without a file')
+        for refused in ('release_phones', 'release_exists', 'limit_reached'):
+            self.is_failed(self.last(pick({'text': BUILD_FILE}), empty, add_release=[{'code': refused}]))
+        self.assertEqual(self.last(pick({'text': BUILD_FILE}), empty, add_release=[{'code': 'not_allowed', 'says': NOT_ADMIN}])['say'], NOT_ADMIN)
+        self.assertTrue(self.last(pick({'text': BUILD_FILE}), empty, view(None, [V15]), add_release=['down'])['all'].startswith(READY))
+
+    def test_every_phone_is_lost(self):
+        lost = view({}, phones=('P8', 'P9'), lost=True, **OWNER)
+        again = view(None, [], config={'v': 1}, **OWNER)
+        seen = self.run_page([('type', 'both are gone'), ('press', APPROVE), ('wait', 4)], lost, again, computer_change_status=[state('done')])
+        self.assertEqual((seen[0]['all'], seen[0]['buttons']), (LOST + REASON + APPROVE + 'Cancel', [APPROVE, 'Cancel']))
+        self.assertEqual((self.calls[1]['method'], self.calls[1]['args']), ('restart_phones', {'product': 'windows', 'reason': 'both are gone'}))
+        self.assertEqual((seen[3]['texts'], seen[3]['buttons']), ([SET_UP, NONE], ['Download', CHOOSE]))
+        self.is_out(self.last([('press', 'Cancel')], lost))
+        self.is_out(self.last([], dict(lost, you={'owner': False, 'phone': 'P1'})))
+
+    def test_only_what_the_page_showed_goes_to_the_phone(self):
+        """The text that will be signed is the server's; when it is not about what the person read here, its code is never shown."""
+        good = 'x 1.5\nCode ' + V15['code'] + '\nChannel stable\nPause: {}\nList 0'
+        for pause in ('none', 'every version older than 1.4'):
+            self.assertEqual(self.last(GO, IS_READY, start_release=[dict(STARTED, value=good.format(pause))])['texts'][0], WAITING)
+        for wrong in (good.replace(V15['code'], V14['code']), good.replace('x 1.5', 'x 1.4'), good.replace('{}', 'every version'),
+                      good.replace('{}', 'every version, and later still every version older than 1.3'), '', None):
+            seen = self.last(GO, IS_READY, start_release=[dict(STARTED, value=wrong and wrong.format('none'))])
+            self.is_failed(seen)
+            self.assertEqual((self.calls[-1]['method'], self.calls[-1]['args'], seen['qr']), ('computer_change_cancel', {'change': 'ID-1'}, []))
+        pause = [('press', 'Pause'), ('type', 'a flaw'), ('press', APPROVE)]
+        line = 'x 1.4\nCode ' + V14['code'] + '\nChannel stable\nPause: '
+        self.is_failed(self.last(pause, IS_OUT, start_release=[dict(STARTED, value=line + 'every version older than 1.4')]))
+        self.assertEqual(self.last(pause, IS_OUT, start_release=[dict(STARTED, value=line + 'every version, and later still every version older than 1.3')])['texts'][0], WAITING)
+        phones = 'Phones that approve updates of x\nChannel stable\nPhone P1'
+        self.is_failed(self.last([('press', "Add Ravi's phone?"), ('type', 'he asked'), ('press', APPROVE)], view({}, others=[RAVI]),
+                                 start_phones=[dict(STARTED, value=phones + '\nPhone 5555')]))
+        self.is_failed(self.last([('press', "Remove Ravi's phone?"), ('type', 'he left'), ('press', APPROVE)], WITH_RAVI,
+                                 start_phones=[dict(STARTED, value=phones + '\nPhone ' + RAVI['code'])]))
+
+    def test_the_page_reads_the_servers_own_words(self):
+        package = {'url': 'https://updates.example.com/a.zip', 'size': 5, 'sha256': 'ab' * 32}
+        for paused, below in ((False, None), (False, '1.4'), (True, None), (True, '1.4')):
+            data = {'product': 'x', 'version': '1.5', 'package': package, 'channel': 'stable', 'paused': paused, 'paused_below': below}
+            page = view({'version': '1.5', 'code': rules.code(package['sha256']), 'paused': paused, 'ending': True}, [])
+            seen = self.last(GO, page, start_release=[dict(STARTED, value=rules.shown_release(data))])
+            self.assertEqual(seen['texts'][0], WAITING, (paused, below))
 
     # ---------- it did not work ----------
     def test_a_refusal_changed_nothing(self):
@@ -335,7 +497,7 @@ class TheScript(unittest.TestCase):
 
     def test_no_phone_counts_yet(self):
         self.assertEqual(self.last([], view(None, [], [RAVI], [], config=None))['all'], NO_PHONES)
-        self.assertEqual(self.last([], view(None, []))['all'], '', 'nothing approved and nothing to approve: no agreed word')
+        self.assertEqual(self.last([], view(None, []))['all'], NONE + CHOOSE)
 
     def test_a_reason_is_needed_and_counts_as_unsaved(self):
         seen = self.run_page([('press', APPROVE), ('type', ' abcd '), ('press', APPROVE)], IS_READY)
