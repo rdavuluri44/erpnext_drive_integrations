@@ -175,10 +175,7 @@ def main():
     if "checks.js" in files:
         sys.exit("src/checks.js: the build machine's own part does not belong there")
     never = REPO / "erpnext_drive_integrations" / "thinclient_sessions" / "web_never.json"
-    if never.exists():
-        files["web_never.json"] = never.read_bytes()
-    else:
-        print("NOTE: web_never.json is not in the repository, so this build opens no outside website", file=sys.stderr)
+    files["web_never.json"] = never.read_bytes()
     if a.checks:
         files["checks.js"] = (APP / "tests" / "e2e" / "checks.js").read_bytes()
         files["web_never.json"] = json.dumps({"version": 1, "hosts": {"mail": [], "transfer": ["never.example.com"], "storage": [], "social": []}}).encode()

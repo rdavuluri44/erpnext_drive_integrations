@@ -8,6 +8,11 @@ const w = require('../../src/web.js');
 const NEVER = JSON.stringify({ version: 1, hosts: { mail: ['mail.example.com', 'mailer.example'], transfer: ['send.example'], storage: [], social: [] } });
 const site = (id, more) => ({ id, name: id, url: `https://${id}.example.com/`, hosts: [`${id}.example.com`], ...more });
 
+test("the repository's own list of what is never allowed reads", () => {
+  const all = w.readNever(require('node:fs').readFileSync(require('node:path').join(__dirname, '../../../../../erpnext_drive_integrations/thinclient_sessions/web_never.json'), 'utf8'));
+  assert.ok(all && all.length > 100, 'every group, every host in its form');
+});
+
 test('the list of what is never allowed is read exactly, or nothing opens', () => {
   assert.deepEqual(w.readNever(NEVER), ['mail.example.com', 'mailer.example', 'send.example']);
   for (const bad of ['', '{}', '{"version":2,"hosts":{"mail":[],"transfer":[],"storage":[],"social":[]}}', '{"version":1,"hosts":{"mail":[]}}', '{"version":1,"hosts":{"mail":["A B"],"transfer":[],"storage":[],"social":[]}}',
