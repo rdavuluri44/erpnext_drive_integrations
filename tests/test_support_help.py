@@ -71,7 +71,7 @@ class Site(unittest.TestCase):
         f = self.frappe = types.ModuleType('frappe')
         f.conf = {'host_name': SITE, 'cloud_support_relay': {'key': RELAY_KEY}}
         f.session = types.SimpleNamespace(user=ASKER)
-        f.local = types.SimpleNamespace(flags=types.SimpleNamespace(), response={})
+        f.local = types.SimpleNamespace(site='site1', flags=types.SimpleNamespace(), response={})
         f.whitelist = lambda **_: lambda fn: fn
         f._ = lambda text: text
         f.PermissionError = Denied
@@ -112,6 +112,12 @@ class Site(unittest.TestCase):
         sso = types.ModuleType('sso')
         sso.computer_session = lambda: self.session(f.session.user) if (self.session(f.session.user), f.session.user) in self.live else None
         sso.current_record = lambda: {'way': self.way}
+        registry = sqlite3.connect(':memory:', check_same_thread=False)
+        self.addCleanup(registry.close)
+        registry.row_factory = sqlite3.Row
+        registry.execute('CREATE TABLE sessions (site TEXT, hash TEXT, client TEXT)')
+        registry.execute('INSERT INTO sessions VALUES(?,?,NULL)', ('site1', SESSION))
+        sso.registry = lambda: registry
         sso.computer_session_live = lambda session, user: (session, user) in self.live
         for package, name, fake in (('custom_hr', 'presence', presence), ('portal', 'sso', sso)):
             for each in (mock.patch.dict(sys.modules, {f'{APP}.{package}.{name}': fake}),
@@ -633,6 +639,31 @@ class Relay(Site):
                     'a@b.example.com', 7):
             conf['host'] = bad
             self.assertEqual(self.ticket(id_)['code'], 'not_available', bad)
+
+    def test_only_a_host_the_desk_takes_is_given_out(self):
+        """The same rule as the Desk's own check (helpRelay): its name, one below it, or one beside it."""
+        page = (ROOT / 'erpnext_drive_integrations/www/place_holder.html').read_text(encoding='utf-8')
+        check = page[page.index('function helpRelay('):page.index('/* P347-MODEL-END */')]
+        pairs, tail = [], 'c' * 32 + '/1-' + '0' * 64 + '-' + '0' * 64
+        for site, good, bad in (
+                (SITE, ('help.example.com', 'a.b.example.com', 'help.desk.example.com', 'desk.example.com'),
+                 ('example.com', 'help.example.net', 'example.com.evil.net', 'helpexample.com', 'desk.example.com.evil.net')),
+                ('https://example.com', ('help.example.com',), ('help.com', 'other.com')),
+                ('https://desk.example.com:8443', ('desk.example.com:8443',), ('help.example.com', 'desk.example.com'))):
+            for host in (*good, *bad):
+                self.frappe.conf['cloud_support_relay']['host'] = host
+                self.errors.clear()
+                url = self.relay_api.address(site, 'c' * 32, 1, '1' * 64)
+                self.assertEqual(url is not None, host in good, (site, host))
+                self.assertEqual(len(self.errors), int(host in bad))
+                if host in bad:
+                    self.assertIn('cloud_support_relay', self.errors[0][0])
+                    self.assertIn(host, self.errors[0][1])
+                pairs.append((f'wss://{host}/support-relay/{tail}', site, host in good))
+        if shutil.which('node'):
+            out = subprocess.run(['node', '-e', check + f'console.log(JSON.stringify({json.dumps(pairs)}.map(x=>!!helpRelay(x[0],x[1]))))'],
+                                 capture_output=True, text=True, timeout=60)
+            self.assertEqual(json.loads(out.stdout), [each[2] for each in pairs], out.stderr)
 
     def test_the_relays_own_key(self):
         id_ = self.allowed()

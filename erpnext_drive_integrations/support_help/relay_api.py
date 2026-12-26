@@ -33,12 +33,24 @@ def key():
     return value if isinstance(value, str) and len(value) >= KEY_MIN else None
 
 
+def _near(host, own):
+    """Whether the Desk takes this name for the relay's: the same rule as `helpRelay` in www/place_holder.html."""
+    if not isinstance(host, str) or not HOST.fullmatch(host) or ':' in own:
+        return False
+    _, _, parent = own.partition('.')
+    return host.endswith('.' + own) or '.' in parent and host.endswith('.' + parent)
+
+
 def address(origin, view, attempt, ticket):
     """Where the helper's Desk connects. The pass at the end, made with the relay's key, holds the ticket's hash: so the relay
     knows an address the ERP gave from a made-up one before it spares a place, and a ticket from a guess before it asks.
     None: the setting names no usable host."""
-    host = (frappe.conf.get(CONF) or {}).get('host') or origin[len('https://'):]
-    if host != origin[len('https://'):] and (not isinstance(host, str) or not HOST.fullmatch(host)):
+    own = origin[len('https://'):]
+    host = (frappe.conf.get(CONF) or {}).get('host') or own
+    if host != own and not _near(host, own):
+        frappe.log_error(title='Help: the host in cloud_support_relay cannot be used; no helper gets a picture', message=(
+            f"The site configuration names {host!r} as cloud_support_relay.host. The Desk connects to its own name ({own}), a name below it, "
+            'or a name beside it under the same parent domain, without a port. Correct it, or leave it empty for the Desk\'s own name.'))
         return None
     what = f'{view}/{int(attempt)}-{hashlib.sha256(ticket.encode("ascii")).hexdigest()}'
     signed = hmac.new(key().encode('utf-8'), f'support-relay-v1 {what}'.encode('ascii'), 'sha256').hexdigest()
