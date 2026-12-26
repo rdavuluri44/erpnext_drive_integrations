@@ -655,6 +655,8 @@ ERP module `file_links/` (`file_requests.py`, `incoming.py`, `request_rules.py`)
   settings), deleted together with it; no earlier change or deletion, by nobody.
 - Calls for Mail's page: `file_requests.state(message_id)`, `file_requests.ask(message_id)`: `asked`, `asked_before`, `confirm` (unknown sender), `not_a_file_link`.
 - Upload: at most `file_request_max_mb` (100; 1 to 500), `file_request_days` (7; 1 to 30).
+- **In the webmail.** The mail's frame posts `{source: "cloud-session", type: "file-request", id, call: "state"|"ask", message_id, link, confirmed}` to the Desk's page, which relays it to `file_links.file_requests.state` or `.ask` and answers
+  `{source: "cloud-desk", type: "file-request", id, state}`: `not_a_file_link`, `not_asked`, `asked`, `received`, `ended`, or null when it failed. Only from the webmail's own frame and origin. The guide: `docs/guides/file-requests.md`.
 
 ## 20. The archive for old files
 
