@@ -1013,7 +1013,7 @@ class App {
   }
 
   get pauseFile() { return path.join(this.data, 'pause.json'); }
-  // Only a version with the fix ends a pause, and that needs a restart: nobody has work open on the page "paused".
+  // Nobody has work open on the page "paused". A list without a pause ends it too, without a restart (readUpdateFiles).
   applyWhilePaused() {
     const s = this.state;
     if (!s.paused || !s.ready || s.ending) return;
