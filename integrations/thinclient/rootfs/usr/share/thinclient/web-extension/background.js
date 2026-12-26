@@ -355,7 +355,8 @@ chrome.webNavigation.onCommitted.addListener((e) => ready.then(() => {
 
 // P374 (owner, 26 December 2026; CONTRACT section 16): what the Desk is told, on the same way: the consent mark with a
 // fragment (never sent to the Desk's server) that carries one message, {type: 'blocked', host} (the host name only, never
-// a path), {type: 'upload-off', site}, {type: 'download-off', site} or {type: 'uploaded', site, name, size}. The consent
+// a path), {type: 'upload-off', site}, {type: 'download-off', site}, {type: 'uploaded', site, name, size} or
+// {type: 'download', site, name, size} (a finished download a site may make; the file's name only, never a path). The consent
 // extension reads it and posts it to the Desk's page; the Desk shows the texts. One message per DESK_GAP_MS, so each
 // reaches the strip's title; the same message again within DESK_SAME_MS is sent once.
 const DESK_GAP_MS = 1200;
@@ -521,7 +522,8 @@ setInterval(() => {
 //            (PrintingEnabled false), so there is no print to PDF; the File System Access save picker by the policy
 //            (FileSystemWriteBlockedForUrls); and while no site may download, the policy refuses every download
 //            (DownloadRestrictions 3) and thinclient-web-ctl deletes what lands anyway.
-// The Desk is told: upload-off and download-off with the site, uploaded with the site, the file's name and its size.
+// The Desk is told: upload-off and download-off with the site, uploaded with the site, the file's name and its size,
+// and download the same way once a download a site may make has finished (CONTRACT section 16: the Desk records it).
 const FILE_CMDS = new Set(['files', 'upload-off', 'download-off', 'uploaded']);
 
 function siteOf(id) { return (cfg.sites || []).find((s) => s.id === id) || null; }
@@ -590,4 +592,20 @@ if (chrome.downloads) {
     return true;
   });
   chrome.downloads.onCreated.addListener((item) => ready.then(() => checkDownload(item)));
+  // A finished download: the Desk records it (one message per file; none for a refused one, which never finishes).
+  chrome.downloads.onChanged.addListener((delta) => {
+    if (!delta || !delta.state || delta.state.current !== 'complete' || refused.has(delta.id)) return;
+    ready.then(() => chrome.downloads.search({id: delta.id}, (items) => {
+      void chrome.runtime.lastError;
+      const item = items && items[0];
+      if (item) tellDownloaded(item);
+    }));
+  });
+}
+
+function tellDownloaded(item) {
+  const site = downloadSites(item).find((s) => s.download === true);
+  const name = cleanName(item.filename);
+  const size = [item.fileSize, item.totalBytes, item.bytesReceived].find((n) => Number.isSafeInteger(n) && n >= 0);
+  if (site && name && size !== undefined) deskMessage({type: 'download', site: site.id, name, size: String(size)});
 }

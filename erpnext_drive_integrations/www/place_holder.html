@@ -191,7 +191,9 @@ const inside=(app,path)=>{if(!app||typeof path!=='string'||!/^\/(?!\/)[^\s\\]*$/
    "?open=", "#drive:/files/…", a link handed over by the Windows client or the thin client, and the administrators'
    commands. Our own pages: only /desk/… and /insights, read as the browser reads them (so /desk/../api is not one), or a
    page that an application of this person's own list names; another site: only its own address. */
-function linkRule(path){if(typeof path!=='string'||path.length>4000||!/^\/(desk\/|insights(?=[\/?#]|$))[^\s\\]*$/.test(path))return'';
+/* The page of a file somebody sent us (P397; the mail "The file you were sent is ready"): this address with its id, nothing else. */
+const FILE_LINK=/^\/received-file\?id=[A-Za-z0-9_-]{20,140}$/,fileLink=path=>typeof path==='string'&&FILE_LINK.test(path);
+function linkRule(path){if(fileLink(path))return path;if(typeof path!=='string'||path.length>4000||!/^\/(desk\/|insights(?=[\/?#]|$))[^\s\\]*$/.test(path))return'';
  let u;try{u=new URL(path,'https://desk.invalid');}catch(_){return'';}
  return u.origin==='https://desk.invalid'&&/^\/(desk\/|insights(\/|$))/.test(u.pathname)?u.pathname+u.search+u.hash:'';}
 /* The Desk's own address ("/", "/place_holder", with or without a place in it): never loaded again, see openLink. */
@@ -237,7 +239,7 @@ strip.addEventListener('scroll',edges,{passive:true});addEventListener('resize',
 new MutationObserver(edges).observe(strip,{subtree:true,childList:true,attributes:true,attributeFilter:['hidden']});edges();}
 /* The address after # names the application, and after a colon a path inside it: "#drive:/files/…". */
 const fromHash=()=>{const h=location.hash.slice(1),i=h.indexOf(':');let id=h,path='';if(i>0){id=h.slice(0,i);path=h.slice(i+1);}try{id=decodeURIComponent(id);}catch(_){}return{id,path};};
-addEventListener('popstate',()=>{const h=fromHash();if(!h.path||h.path==='/'){show(h.id,false);return;}const l=deskLink({path:'/'+location.hash},apps,location.origin);history.replaceState({app:l?l.id:''},'',location.pathname+(l?'#'+encodeURIComponent(l.id):''));if(l)openIn(l.id,l.path,false);else show('',false);});
+addEventListener('popstate',()=>{const h=fromHash();if(!h.path||h.path==='/'){show(h.id,false);return;}const l=deskLink({path:'/'+location.hash},apps,location.origin);history.replaceState({app:l?l.id:''},'',location.pathname+(l?'#'+encodeURIComponent(l.id):''));if(l&&fileLink(l.path)){show(l.id,false);archiveOpen(l.path);}else if(l)openIn(l.id,l.path,false);else show('',false);});
 /* Popovers: search results, the person's menu, the test refresh panel. One at a time. */
 const pops=[['ph-user','ph-user-menu'],['ph-notice-open','ph-notices'],['ph-web','ph-web-menu'],['ph-refresh-toggle','ph-test-refresh'],['ph-vol','ph-vol-menu'],['ph-clock','ph-cal']].filter(p=>$(p[0])&&$(p[1]));
 function closePops(except){for(const[b,p]of pops)if(p!==except){$(p).hidden=true;$(b).setAttribute('aria-expanded','false');}}
@@ -387,7 +389,7 @@ function openIn(id,path,push=true){const app=manifest.get(id);if(!app)return;con
 setInterval(()=>{for(const[id,w]of[...waiting]){if(w.tab){if(deskTabs&&deskTabs.room(id)){waiting.delete(id);deskTabs.openIn(id,w.path);}continue;}const known=frames.get(id);if(!known)waiting.delete(id);else void goWhenSaved(id,w.path,w.href,known);}},2000);
 /* A link to one of our own pages, handed over by the Windows client or the thin client: true when it is ours. The Desk's
    own address brings the Desk to the front as it is and opens the place it names, if that is one of ours. */
-function openLink(d){const l=deskLink(d,apps,location.origin);if(ownWindow)return false;if(!l){if(!deskOwn(d,location.origin))return false;show(fromHash().id,false);return true;}if(l.path)openIn(l.id,l.path);else show(l.id);return true;}
+function openLink(d){const l=deskLink(d,apps,location.origin);if(ownWindow)return false;if(!l){if(!deskOwn(d,location.origin))return false;show(fromHash().id,false);return true;}if(fileLink(l.path))archiveOpen(l.path);else if(l.path)openIn(l.id,l.path);else show(l.id);return true;}
 const NO_APP='You do not have the app for this link. Nothing was opened.';
 const row=(title,detail,act)=>{const b=document.createElement('button');b.type='button';b.className='ph-row';b.textContent=title;if(detail){const s=document.createElement('small');s.textContent=detail;b.append(s);}b.addEventListener('click',act);return b;};
 /* Universal search: the business system is asked directly; every other application searches in its own page
@@ -484,7 +486,7 @@ deskTabs={add(id,o){owners.set(id,o);paint(false);},holds:id=>!!owners.get(id)?.
  step:dir=>{const o=owners.get(front);return!!(o&&body.classList.contains('ph-active')&&o.step(dir));}};}
 /* Deep links. "/?open=/desk/…" and "#open:/desk/…" open a page of the business system inside the Desk;
    "#drive:/files/…" opens a path of another application (P112: applications are not opened on their own). */
-{const place=!!new URLSearchParams(location.search).get('open')||/^#open:/.test(location.hash),first=fromHash(),link=deskLink({path:'/'+location.search+location.hash},apps,location.origin);if(link){first.id=link.id;if(link.href)pendingOpen={id:link.id,path:link.href};}else if(first.id==='open')first.id='';
+{const place=!!new URLSearchParams(location.search).get('open')||/^#open:/.test(location.hash),first=fromHash(),link=deskLink({path:'/'+location.search+location.hash},apps,location.origin);if(link){first.id=link.id;if(fileLink(link.path))setTimeout(()=>archiveOpen(link.path),0);else if(link.href)pendingOpen={id:link.id,path:link.href};}else if(first.id==='open')first.id='';
 if(first.id&&manifest.has(first.id))history.replaceState({app:first.id},'',location.pathname+'#'+encodeURIComponent(first.id));show(manifest.has(first.id)?first.id:'',false);
 if(!ownWindow&&!link&&((first.id&&!manifest.has(first.id))||place))setTimeout(()=>sayIt(NO_APP),0);}
 /* P277 (owner, 16 December 2026, agreed table): tabs for the files open at once, on thin clients only (corrected by
@@ -825,7 +827,7 @@ box.addEventListener('pointerdown',e=>{if(e.target===box){const r=box.getBoundin
 wcCall('on','open-link',d=>{if(!openLink(d))sayIt(NO_APP);});
 /* The thin client closed a window whose page is not allowed (its message "blocked", without an address);
    the Desk says so (text agreed 25 December 2026). */
-if(thinClient&&!ownWindow){const hello=()=>window.postMessage({source:'desk',type:'hello',can:['open-link','blocked','upload-off','download-off','uploaded']},location.origin);
+if(thinClient&&!ownWindow){const hello=()=>window.postMessage({source:'desk',type:'hello',can:['open-link','blocked','upload-off','download-off','uploaded','download']},location.origin);
  addEventListener('message',e=>{const d=e.data;if(e.source!==window||e.origin!==location.origin||d?.source!=='thinclient')return;if(d.type==='hello')hello();else if(['blocked','upload-off','download-off','download','uploaded'].includes(d.type)){if(webForSwitch.event)webForSwitch.event(d);else if(d.type==='blocked')sayIt('That page is not allowed on this thin client.');}else if(d.type==='open-link'){
   /* answered at once, before anything is opened or waits: without an answer in 2 seconds the thin client loads the Desk again */
   const ok=!!deskLink(d,apps,location.origin)||deskOwn(d,location.origin);window.postMessage({source:'desk',type:'open-link',ok},location.origin);if(ok)openLink(d);else sayIt(NO_APP);}});hello();}
@@ -1350,12 +1352,12 @@ async function archiveNotes(kind,rows,still){if(!rows.size)return;const ids=[...
   const box=document.createElement('span'),t=document.createElement('small');box.className='ph-arch';t.textContent=st==='coming'?'Coming from the archive':'In the archive';if(small)small.replaceWith(t);else x.row.append(t);
   if(st==='archived'){const b=document.createElement('button');b.type='button';b.textContent='Ask for it';b.addEventListener('click',async()=>{b.disabled=true;const r=await archiveErp('ask',{kind,id:x.it.id});if(r&&r.ok===true){box.remove();if(r.state==='here'){x.away=false;x.row.removeAttribute('aria-disabled');t.textContent='';return;}paint(x,'coming');sayIt(x.it.name+' is in the archive. It will be here within 24 hours. We will tell you.');}else{b.disabled=false;sayIt('Could not send. Nothing was sent.');}});box.append(b);x.row.after(box);}};
  for(const[id,x]of rows)if(['archived','coming'].includes(states[id]))paint(x,states[id]);}
-/* m.open: where the file opens: the file page of this host with its id, nothing else. Such a page gives the file as a download, which a quiet frame takes like any other of
+/* m.open, and a link in a mail: the file page of this host with its id, nothing else (fileLink). Such a page gives the file as a download, which a quiet frame takes like any other of
    our own; a page instead of a file (it went away again, a sign-in) is shown in the business system's place. */
 function archiveOpen(path){const f=document.createElement('iframe'),end=()=>{clearTimeout(t);f.remove();},t=setTimeout(end,600000);f.hidden=true;f.title='';f.addEventListener('load',()=>{end();openIn(erpId(),path);});f.src=path;document.body.append(f);}
 /* Told until seen; the ERP keeps them until then. An ERP without the archive is asked once a load. */
 if(!ownWindow){let known=true;const seen=new Set();async function archiveNews(){if(document.hidden||!known)return;const a=await archiveErp('news');if(!a)return;if(!Array.isArray(a.news)){known=false;return;}
- for(const m of a.news.slice(0,20)){/* one request may be late first and arrive later */const text=archiveText(m),key='archive:'+(m&&m.id)+':'+(m&&m.event);if(!text||m.id==null||seen.has(key)||notices.has(key))continue;const gone=()=>{seen.add(key);void archiveErp('seen',{id:m.id}).then(r=>{if(!r)seen.delete(key);});},here=m.event==='arrived',open=here&&typeof m.open==='string'&&/^\/received-file\?id=[A-Za-z0-9_-]{20,140}$/.test(m.open)&&m.open;
+ for(const m of a.news.slice(0,20)){/* one request may be late first and arrive later */const text=archiveText(m),key='archive:'+(m&&m.id)+':'+(m&&m.event);if(!text||m.id==null||seen.has(key)||notices.has(key))continue;const gone=()=>{seen.add(key);void archiveErp('seen',{id:m.id}).then(r=>{if(!r)seen.delete(key);});},here=m.event==='arrived',open=here&&fileLink(m.open)&&m.open;
   notices.put({key,text,stay:'seen',bad:!here,gone,actions:here?(open?[{label:'Open',main:true,run:()=>archiveOpen(open)}]:[]):[{label:'OK',run(){}}]});}}
  setTimeout(()=>void archiveNews(),9000);setInterval(()=>void archiveNews(),300000);}
 /* P347 (owner, 26 December 2026): help. A person asks ("Get help", first in their menu); a helper sees this window inside their own

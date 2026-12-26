@@ -485,7 +485,8 @@ function ownSite(url) {
 // kiosk browser process); here it is never loaded: its window closes and the Desk is told, as for a window of its own.
 // P374 (owner, 26 December 2026; CONTRACT section 16): the Web window's messages come the same way, in the mark's
 // fragment (never sent to the Desk's server): {type: 'blocked', host}, {type: 'upload-off', site},
-// {type: 'download-off', site} or {type: 'uploaded', site, name, size}. Anything else in it is dropped; the mark alone
+// {type: 'download-off', site}, {type: 'uploaded', site, name, size} or {type: 'download', site, name, size}. Anything
+// else in it is dropped; the mark alone
 // is the plain "blocked" of before. A "blocked" marked extra (a refused page the Desk was not told of before P374)
 // reaches only a Desk that announced the new types (desk-link.js).
 const BLOCKED_PATH = '/.thinclient/blocked';
@@ -506,7 +507,7 @@ function blockedInfo(url) {
     return q.get('extra') === '1' ? {type, host, extra: true} : {type, host};   // extra: see desk-link.js
   }
   if (type === 'upload-off' || type === 'download-off') return WEB_SITE.test(site) ? {type, site} : null;
-  if (type === 'uploaded') {
+  if (type === 'uploaded' || type === 'download') {
     const name = q.get('name') || '', size = q.get('size') || '';
     if (!WEB_SITE.test(site) || !name || name.length > 255 || /[\u0000-\u001f\u007f\\/]/.test(name) ||
         !/^[0-9]{1,15}$/.test(size)) return null;

@@ -9,11 +9,13 @@ Order (section 17):
    `support-open {view}` on the consent channel (page, our consent extension, thinclient-consent-host, this gate).
 2. The gate believes no page: it asks the ERP itself, `view` (tcsupport; signed with this start's session key; no key,
    no view). Only `allowed: true` with a helper name goes on.
-3. The consent extension asks the person, with the ERP's helper name (`request`; 30 seconds by default,
-   support.consent_timeout_seconds; only a real click counts; the extension draws the question and its texts).
+3. The consent extension asks the person, with the ERP's helper name (`request`; for the ERP's `answer_seconds` when
+   it is given and within 10 to 120, otherwise support.consent_timeout_seconds, 30 by default; only a real click
+   counts; the extension draws the question and its texts).
 4. The gate sends `answer` (allow, decline or no_answer) with the ERP's fresh challenge. Only after the ERP took
    `allow` does it accept the relay's connection; a relay that dials once the Allow is on its way is held, at most
-   HOLD_SECONDS (10), and judged when the ERP's reply is in. While the question is open the ERP's helper name and its
+   HOLD_SECONDS (10), and judged when the ERP's reply is in. Once the ERP took the Allow, `view` is asked again at
+   once, so the Desk hears `support-state allowed` (and uncovers) without waiting for the next 20-second question. While the question is open the ERP's helper name and its
    secret's hash must stay those the person was asked about (two people can share a name).
 5. The relay dials port 5900 on the private-network address. The gate accepts it only from a node with the tag
    `tag:support-relay` (tailscale whois), only while an allowed view is open, and only with the first line
@@ -333,6 +335,7 @@ class Session:
         self.covers = queue.Queue()
         self.proxy = None
         self.told = ('', '')         # the last support-state sent
+        self.ended_told = False      # support-ended was sent
 
 
 class Gate:
@@ -428,6 +431,7 @@ class Gate:
         """The view ends: the Desk is told, the ERP too where the gate decided it, and the line is logged."""
         if tell_erp and watch is not None:
             self._answer(session, watch, 'ended:' + reason)
+        session.ended_told = True
         self.screen.send({'type': 'support-ended', 'reason': reason})
         return self.record(entry)
 
@@ -476,7 +480,7 @@ class Gate:
             session.state = 'prompt'
             if self.screen.present():
                 self.desk()
-            clicked = self.screen.ask(helper, self.device, self.settings['consent_timeout_seconds'],
+            clicked = self.screen.ask(helper, self.device, self._question_seconds(first),
                                       abort=lambda: session.closed.is_set() or bool(watch.reason()))
             if clicked == 'withdrawn':
                 if session.closed.is_set():
@@ -514,9 +518,15 @@ class Gate:
             if not same:
                 return self._ended(session, 'not_allowed', dict(entry, answer='refused: another helper',
                                                                 erp=watch.result), False, None)
+            # The ERP took the Allow: ask `view` now, so the Desk hears `allowed` (support-state) and uncovers at once,
+            # not up to 20 seconds later at the next question.
+            watch.question()
             return self._view(session, watch, entry)
         finally:
             session.decided.set()
+            if not session.ended_told:   # an end the gate did not foresee still reaches the Desk, with a reason
+                session.ended_told = True
+                self.screen.send({'type': 'support-ended', 'reason': 'lost'})
             if watch is not None:
                 watch.stop()
             session.covers.put(None)
@@ -524,6 +534,15 @@ class Gate:
                 if self.session is session:
                     self.session = None
             session.state = 'over'
+
+    def _question_seconds(self, view):
+        """How long the question waits: the ERP's `answer_seconds` when given and within the gate's limits (10 to 120),
+        otherwise support.consent_timeout_seconds."""
+        low, high = LIMITS['consent_timeout_seconds']
+        given = view.get('answer_seconds')
+        if isinstance(given, (int, float)) and not isinstance(given, bool) and low <= given <= high:
+            return int(given)
+        return self.settings['consent_timeout_seconds']
 
     @staticmethod
     def _same_helper(watch, helper, secret_sha256):

@@ -349,13 +349,39 @@ class SessionsFromBefore(Case):
         fields = self.proof(got['challenge'])
         self.assertEqual(block.prove_session(**dict(fields, signature='00' * 64)), {'ok': False, 'code': 'wc_not_proven'})
         self.assertEqual(block.prove_session(**fields), {'ok': False, 'code': 'bad_challenge'}, 'used up by the try')
-        with mock.patch.object(devices, 'keep') as keep:
-            self.assertEqual(block.prove_session(**self.proof(block.challenge()['challenge'])), {'ok': True})
-        keep.assert_called_once_with(sso.computer_session(), MKEY)
+        self.assertEqual(block.prove_session(**self.proof(block.challenge()['challenge'])), {'ok': True})
+        self.assertEqual(devices.kept(sso.computer_session()), MKEY)
         self.assertEqual(block.challenge(), {'ok': False, 'code': 'not_needed'})
         self.on = 'yes'
         self.open()
         self.assertEqual(fake.session.user, 'pm@x')
+
+    def test_the_client_stays_with_the_session_whatever_happens_to_the_cache(self):
+        self.on = 'no'
+        self.sign_in()
+        self.assertTrue(block.prove_session(**self.proof(block.challenge()['challenge']))['ok'])
+        fake.cache.data.clear()      # a migrate empties it, and so does every restart of the cache
+        self.assertEqual(devices.kept(sso.computer_session()), MKEY)
+
+    def test_a_proven_session_without_its_client_is_asked_again(self):
+        """Proven before the client was kept with it, or keeping it failed once. Until then it is as proven as before."""
+        self.on = 'no'
+        self.sign_in()
+        self.assertTrue(block.prove_session(**self.proof(block.challenge()['challenge']))['ok'])
+        with sso.registry() as db:
+            db.execute('UPDATE sessions SET client=NULL')
+        self.on = 'yes'
+        self.open()
+        self.assertEqual(fake.session.user, 'pm@x')
+        got = block.challenge()
+        self.assertTrue(got['ok'])
+        self.assertEqual(block.prove_session(**dict(self.proof(got['challenge']), signature='00' * 64))['code'], 'wc_not_proven')
+        self.assertIsNone(devices.kept(sso.computer_session()))
+        self.assertTrue(block.prove_session(**self.proof(block.challenge()['challenge']))['ok'])
+        self.assertEqual((devices.kept(sso.computer_session()), block.challenge()['code']), (MKEY, 'not_needed'))
+        with sso.registry() as db:
+            db.execute("UPDATE sessions SET client=NULL, way='thin-client'")
+        self.assertEqual(block.challenge()['code'], 'not_needed')
 
     def test_a_proof_of_one_session_is_none_for_another(self):
         self.on = 'no'

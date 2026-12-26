@@ -84,6 +84,7 @@ class FakeERP:
         self.secret_sha256 = SECRET_SHA256
         self.allow_after = None  # an Event: the reply to `answer` waits for it (a slow ERP)
         self.refuse_allow = False
+        self.answer_seconds = None   # the ERP's time for the question; None leaves it out
         self.lock = threading.Lock()
 
     def __call__(self, url, body, timeout):
@@ -108,7 +109,8 @@ class FakeERP:
                 challenge = f'{self.n:064x}'
                 self.issued.add(challenge)
                 allowed = bool(self.answers) and self.answers[-1] == 'allow'
-                return 200, json.dumps({'message': {
+                extra = {} if self.answer_seconds is None else {'answer_seconds': self.answer_seconds}
+                return 200, json.dumps({'message': {**extra,
                     'ok': True, 'allowed': self.allowed, 'state': 'allowed' if allowed else 'taken',
                     'helper': self.helper, 'kind': 'work', 'until': 1798000000 if allowed else 0,
                     'seconds': max(0.0, self.seconds - (time.monotonic() - self.allowed_at)) if allowed else 0,
@@ -668,6 +670,54 @@ class GateFlow(unittest.TestCase):
         self.assertEqual(session.cover.state(), 'all', 'grey at once, while the view is still ending')
         thread.join(5)
         self.assertEqual(self.answers()[-1], 'session over (closed by the Desk)')
+
+    def test_after_the_allow_the_desk_hears_allowed_at_once(self):
+        # Review finding (27 December 2026): support-state allowed waited for the next question, up to 20 seconds.
+        erp = FakeERP()
+        desk = self.desk(click='accept')
+        g = self.gate(erp, every=30, grace=60)
+        thread = g.open(VIEW)
+        self.wait_state(g, 'allowed')
+        until = time.monotonic() + 2
+        while time.monotonic() < until and not any(m.get('state') == 'allowed' for m in desk.wait_for('support-state')):
+            time.sleep(0.02)
+        self.assertIn({'type': 'support-state', 'state': 'allowed', 'helper': HELPER}, desk.wait_for('support-state'))
+        self.assertEqual(len(erp.views()), 2, 'the first question, then one right after the ERP took the Allow')
+        g.message({'type': 'support-close'})
+        thread.join(5)
+
+    def test_an_end_before_the_first_allowed_state_still_reaches_the_desk(self):
+        erp = FakeERP()
+        erp.refuse_allow = True
+        desk = self.desk(click='accept')
+        g = self.gate(erp)
+        g.open(VIEW).join(5)
+        self.assertEqual(desk.wait_for('support-ended')[0], {'type': 'support-ended', 'reason': 'lost'})
+        self.assertNotIn('allowed', [m['state'] for m in desk.wait_for('support-state')])
+        # an end the gate did not foresee (here a broken call) is told too, once
+        erp2 = FakeERP()
+        desk.seen.clear()
+        g2 = self.gate(erp2)
+
+        def broken(*_args):
+            raise RuntimeError('broken')
+        g2.asker.answer = broken
+        thread = g2.open(VIEW)
+        thread.join(5)
+        self.assertEqual(desk.wait_for('support-ended'), [{'type': 'support-ended', 'reason': 'lost'}])
+        self.assertIsNone(g2.session)
+
+    def test_the_question_waits_for_the_erps_answer_seconds_when_within_the_limits(self):
+        # Review finding (27 December 2026): one question time, the ERP's, with the gate's setting as the fallback.
+        for given, expected in ((15, 15), (None, 2), (5, 2), (121, 2), (True, 2), ('30', 2), (120, 120), (10, 10)):
+            with self.subTest(answer_seconds=given):
+                erp = FakeERP()
+                erp.answer_seconds = given
+                desk = self.desk(click='decline')
+                g = self.gate(erp, timeout=2)
+                g.open(VIEW).join(5)
+                self.assertEqual(desk.wait_for('request')[0]['timeout'], expected)
+                desk.conn.close()
 
     def test_allowed_false_while_viewing_ends_at_once(self):
         erp = FakeERP()

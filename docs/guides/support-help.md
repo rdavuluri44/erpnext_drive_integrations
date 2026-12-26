@@ -90,11 +90,11 @@ Decided while building, with the reason:
 | Setting | Default | Range | Who |
 |:--|:--|:--|:--|
 | `support_help_minutes` (Phone App Settings) | 60 | 5 to 60 minutes | owner |
-| `support_help_answer_seconds` (Phone App Settings) | 30 | 10 to 120 seconds | owner |
+| `support_help_answer_seconds` (Phone App Settings): the time to answer the question. Both clients use it. A thin client with an image from before 27 December 2026 uses its own signed setting `support.consent_timeout_seconds` (30, 10 to 120), a newer one only when the ERP names no usable time | 30 | 10 to 120 seconds | owner |
 | `support_help_wait_minutes` (Phone App Settings) | 10 | 1 to 60 minutes | owner |
 | `support_help_keep_days` (Phone App Settings) | 365 | 30 to 3650 days | owner |
 | `support_help` in `cloud_features` | on | on or off | operator |
-| `cloud_support_relay` (site configuration) | none: no picture | a `key` of 32 characters or more; `host`, the relay's own name (empty: the Desk's) | operator |
+| `cloud_support_relay` (site configuration) | none: no picture | a `key` of 32 characters or more; `host`, the relay's own name (empty: the Desk's), below the Desk's or beside it under the same parent domain | operator |
 | The relay's own settings | | [its README](../../integrations/support-relay/README.md) | operator |
 
 Fixed in the code: 10 requests an hour for each person; a ticket is good for 30 seconds and once; the device's challenge for 60

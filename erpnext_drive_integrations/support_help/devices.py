@@ -2,7 +2,8 @@
 
 * A thin client: the person's open Work session whose ticket was given against the thin client's own proof (`Thin Client
   Session.proof`). While the setting `thinclient_ticket_proof` is off the ERP holds no proof: no help from there.
-* A Windows client: the approved client this session proved (`keep`, for the sign-in's proof to call); without that, the one
+* A Windows client: the approved client this session proved (`keep`, for the sign-in's proof to call). It stands with the session
+  in the sign-in's registry: a cache would lose it at every migrate, and before the session ends. Without it, the one
   approved client recorded as this person's, because its key signed for them (`client_renewal`).
 
 A wrong device here shows nothing to anybody: the device itself signs its questions (`device_api`), and only the request's own
@@ -16,14 +17,22 @@ from erpnext_drive_integrations.private_network import client_renewal, thinclien
 from erpnext_drive_integrations.private_network import thinclient_approval as rules
 
 THIN, WINDOWS = 'thin-client', 'windows-client'      # portal.browser_block's words for how a sign-in was made
-KEPT = 'support-help:device:'
-KEPT_SECONDS = 7 * 86400
 SEEN_MINUTES = 30        # an open thin client session not heard from for longer is closed by the hourly job
 
 
 def keep(session, machine_key):
     """This signed-in session (the registry's key) proved itself as this approved Windows client."""
-    frappe.cache.set_value(KEPT + session, machine_key, expires_in_sec=KEPT_SECONDS)
+    from erpnext_drive_integrations.portal import sso
+    with sso.registry() as db:
+        db.execute('UPDATE sessions SET client=? WHERE site=? AND hash=?', (machine_key, frappe.local.site, session))
+
+
+def kept(session):
+    """The machine key `keep` was told, or None; also before the migrate that adds the column."""
+    from erpnext_drive_integrations.portal import sso
+    with sso.registry() as db:
+        row = db.execute('SELECT * FROM sessions WHERE site=? AND hash=?', (frappe.local.site, session)).fetchone()
+    return row['client'] if row and 'client' in row.keys() else None
 
 
 def _windows(name):
@@ -49,7 +58,7 @@ def _thin(user):
 def of(session, user, way=None):
     """{device, machine_key} of this session, or None. way: how the sign-in was made (`portal.browser_block`)."""
     if way != THIN:
-        found = _windows(frappe.cache.get_value(KEPT + session))
+        found = _windows(kept(session))
         if found:
             return found
     thin = _thin(user) if way != WINDOWS else None

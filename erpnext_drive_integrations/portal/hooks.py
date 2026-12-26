@@ -18,8 +18,8 @@ override_whitelisted_methods = {
     # P198: the phone app revokes its token at sign-out; the person's computers are signed out with it.
     "frappe.integrations.oauth2.revoke_token": "erpnext_drive_integrations.portal.phone_signout.revoke_token",
 }
-app_include_js = ['/assets/erpnext_drive_integrations/push-client.js?v=20261106-push2', '/assets/erpnext_drive_integrations/session.js?v=20261225-p198typed']
-web_include_js = ['/assets/erpnext_drive_integrations/push-client.js?v=20261106-push2', '/assets/erpnext_drive_integrations/session.js?v=20261225-p198typed']
+app_include_js = ['/assets/erpnext_drive_integrations/push-client.js?v=20261106-push2', '/assets/erpnext_drive_integrations/session.js?v=20261227-p397file']
+web_include_js = ['/assets/erpnext_drive_integrations/push-client.js?v=20261106-push2', '/assets/erpnext_drive_integrations/session.js?v=20261227-p397file']
 
 after_request = ['erpnext_drive_integrations.portal.sso.after_request',
                  'erpnext_drive_integrations.portal.trace.after_request']  # TR-1: the admin's trace

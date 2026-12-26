@@ -89,7 +89,8 @@ def init_state():
         # P172: the device the sign-in service says the session is on (`unformat_device`), and a second device's last
         # use and address (idle time, hard cap, the network rule).
         for column in ('sub TEXT', 'device TEXT', 'last_seen INTEGER', 'last_address TEXT', 'apple_group INTEGER',
-                       'auth_time INTEGER', 'amr TEXT', 'login TEXT', 'login_at INTEGER', 'idp TEXT', 'way TEXT', 'gate INTEGER'):
+                       'auth_time INTEGER', 'amr TEXT', 'login TEXT', 'login_at INTEGER', 'idp TEXT', 'way TEXT', 'gate INTEGER',
+                       'client TEXT'):      # P347: which of our Windows clients it proved to be (support_help.devices)
             add_column(db, 'sessions', column)
         # P172 (one computer session per person): why a browser was ended (ENDED_BY_NEWER_SIGNIN), so the computer it
         # was on can say so on its sign-in page.
@@ -1054,7 +1055,7 @@ def after_request(response, request):
         response.headers["Clear-Site-Data"] = '"cache", "storage"'
     if enabled() and response.content_type and "text/html" in response.content_type and not response.direct_passthrough:
         html = response.get_data(as_text=True)
-        script = '<script defer src="/assets/erpnext_drive_integrations/session.js?v=20261225-p198typed"></script>'
+        script = '<script defer src="/assets/erpnext_drive_integrations/session.js?v=20261227-p397file"></script>'
         if "</head>" in html and "/assets/erpnext_drive_integrations/session.js" not in html:
             html = html.replace("</head>", script + "</head>", 1)
         # P172: the sign-in page of a computer signed out by a newer sign-in elsewhere shows the agreed line.
