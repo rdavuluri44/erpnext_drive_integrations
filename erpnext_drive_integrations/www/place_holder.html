@@ -1001,7 +1001,7 @@ function place(force){const want=current&&!covered();if(!force&&want===sent)retu
 /* While a helper sees this window: covered before the Web window shows, and until it is gone. */
 if(!helpCover.on()){void go();return;}if(want)void helpCover.covered().then(()=>{if(sent)void go();});else{hiding++;void go().then(()=>{hiding--;helpCover.changed();});}}
 const notOpen=e=>'The web browser did not open'+(e.message?': '+e.message:'.');
-async function openWeb(site){current=true;mark(true);closePops();if(typeof webForSwitch==='object')webForSwitch.shown?.();sent=true;openedAt=Date.now();if(helpCover.on())await helpCover.covered();try{await post('/web/show',Object.assign(site?{site}:{},{top:barTop()}));state.open=true;}catch(e){sent=false;say(notOpen(e),true);}}
+async function openWeb(site){current=true;mark(true);closePops();if(typeof webForSwitch==='object')webForSwitch.shown?.();sent=true;openedAt=Date.now();if(helpCover.on()){await helpCover.covered();/* the person went on meanwhile */if(!current||!sent||covered())return;}try{await post('/web/show',Object.assign(site?{site}:{},{top:barTop()}));state.open=true;}catch(e){sent=false;say(notOpen(e),true);}}
 appShown.push(()=>{if(!current)return;current=false;mark(false);place();});
 /* P277: the Web app in the Desk's Alt+Tab switcher (block P277-SWITCH): it is listed while its window is open; choosing
    it shows the window as the "Web" button does; a key that reaches the Desk while it was in front means the thin
@@ -1102,7 +1102,7 @@ if(x.state==='approved')notices.put({key,stay:'seen',gone,text:'You can open '+h
 else if(x.state==='refused')notices.put({key,stay:'seen',gone,text:'Your request for '+host+' was refused. Reason: '+String(x.reason||'').slice(0,300),actions:[{label:'OK',run(){}}]});}}
 const askedSeen=new Set();
 function webEvent(d){if(!d||typeof d!=='object')return;
-if(d.type==='blocked'){const host=webHost(d.host),id=current?'':webSiteOf(host,webSites);if(id)void openWeb(id);else if(host)void askSite(host);else notAllowed('');}
+if(d.type==='blocked'){/* the ERP first, for a host of a listed site too: it may be one that is never allowed */const host=webHost(d.host);if(host)void askSite(host);else notAllowed('');}
 else if(d.type==='upload-off')sayIt(OFF_UP);else if(d.type==='download-off')sayIt(OFF_DOWN);
 else if(d.type==='tabs'&&wc){wcOpen=Array.isArray(d.tabs)&&d.tabs.length>0;if(!wcOpen){wcShown=false;openedAt=0;}void tick(true);}
 /* it only went into the page's file box: on record, and never told as received by the site */
@@ -1339,10 +1339,13 @@ async function archiveNotes(kind,rows,still){if(!rows.size)return;const ids=[...
   const box=document.createElement('span'),t=document.createElement('small');box.className='ph-arch';t.textContent=st==='coming'?'Coming from the archive':'In the archive';if(small)small.replaceWith(t);else x.row.append(t);
   if(st==='archived'){const b=document.createElement('button');b.type='button';b.textContent='Ask for it';b.addEventListener('click',async()=>{b.disabled=true;const r=await archiveErp('ask',{kind,id:x.it.id});if(r&&r.ok===true){box.remove();if(r.state==='here'){x.away=false;x.row.removeAttribute('aria-disabled');t.textContent='';return;}paint(x,'coming');sayIt(x.it.name+' is in the archive. It will be here within 24 hours. We will tell you.');}else{b.disabled=false;sayIt('Could not send. Nothing was sent.');}});box.append(b);x.row.after(box);}};
  for(const[id,x]of rows)if(['archived','coming'].includes(states[id]))paint(x,states[id]);}
+/* m.open: where the file opens, a path on this host. Such a page gives the file as a download, which a quiet frame takes like any other of
+   our own; a page instead of a file (it went away again, a sign-in) is shown in the business system's place. */
+function archiveOpen(path){const f=document.createElement('iframe'),end=()=>{clearTimeout(t);f.remove();},t=setTimeout(end,600000);f.hidden=true;f.title='';f.addEventListener('load',()=>{end();openIn(erpId(),path);});f.src=path;document.body.append(f);}
 /* Told until seen; the ERP keeps them until then. An ERP without the archive is asked once a load. */
 if(!ownWindow){let known=true;const seen=new Set();async function archiveNews(){if(document.hidden||!known)return;const a=await archiveErp('news');if(!a)return;if(!Array.isArray(a.news)){known=false;return;}
- for(const m of a.news.slice(0,20)){/* one request may be late first and arrive later */const text=archiveText(m),key='archive:'+(m&&m.id)+':'+(m&&m.event);if(!text||m.id==null||seen.has(key)||notices.has(key))continue;const gone=()=>{seen.add(key);void archiveErp('seen',{id:m.id}).then(r=>{if(!r)seen.delete(key);});},here=m.event==='arrived',open=here&&m.kind==='drive'&&manifest.has('drive')&&typeof m.file==='string'&&m.file;
-  notices.put({key,text,stay:'seen',bad:!here,gone,actions:here?(open?[{label:'Open',main:true,run:()=>openIn('drive','/f/'+encodeURIComponent(m.file))}]:[]):[{label:'OK',run(){}}]});}}
+ for(const m of a.news.slice(0,20)){/* one request may be late first and arrive later */const text=archiveText(m),key='archive:'+(m&&m.id)+':'+(m&&m.event);if(!text||m.id==null||seen.has(key)||notices.has(key))continue;const gone=()=>{seen.add(key);void archiveErp('seen',{id:m.id}).then(r=>{if(!r)seen.delete(key);});},here=m.event==='arrived',open=here&&typeof m.open==='string'&&/^\/(?!\/)[^\s\\]{1,2000}$/.test(m.open)&&m.open;
+  notices.put({key,text,stay:'seen',bad:!here,gone,actions:here?(open?[{label:'Open',main:true,run:()=>archiveOpen(open)}]:[]):[{label:'OK',run(){}}]});}}
  setTimeout(()=>void archiveNews(),9000);setInterval(()=>void archiveNews(),300000);}
 /* P347 (owner, 26 December 2026): help. A person asks ("Get help", first in their menu); a helper sees this window inside their own
    Desk, view only (CONTRACT.md, section 17). This page asks, says what the ERP says, and covers. The question "Allow / Decline" and the
@@ -1359,7 +1362,7 @@ function helpBox(r,dpr,at,width,height){const x=Math.max(0,Math.floor((at.x+Math
    failed(), later(fn, ms), never(timer). */
 function helpCovering(io){const WAIT=2000,QUIET=250,MOST=32;let v=null;
  const release=w=>{for(const f of w.waiting.splice(0))f();};
- async function send(w,m){const seq=++w.seq;let t;const ok=await Promise.race([Promise.resolve().then(()=>io.cover(Object.assign({seq,all:false,boxes:[]},m))).catch(()=>false),new Promise(r=>{t=io.later(()=>r(false),WAIT);})]);io.never(t);if(v!==w)return false;if(ok!==true){stop();io.failed();return false;}return true;}
+ async function send(w,m){const seq=++w.seq;let t;const ok=await Promise.race([Promise.resolve().then(()=>io.cover(Object.assign({seq,all:false,boxes:[]},m))).catch(()=>false),new Promise(r=>{t=io.later(()=>r(false),WAIT);})]);io.never(t);if(v!==w)return false;/* closed first (io.failed), painted after */if(ok!==true){io.failed();if(v===w)stop();return false;}return true;}
  function plan(w){io.never(w.timer);w.timer=io.later(()=>void uncover(w),QUIET);}
  async function uncover(w){const at=w.change;if(v!==w||!w.covered)return;w.next=io.same();let boxes=null;try{boxes=await io.boxes();}catch(_){}if(v!==w||w.change!==at)return;await io.painted();if(v!==w||w.change!==at||!Array.isArray(boxes)||boxes.length>MOST)return;
   w.covered=false;w.same=io.same();await send(w,{boxes});}
@@ -1370,6 +1373,16 @@ function helpCovering(io){const WAIT=2000,QUIET=250,MOST=32;let v=null;
  return{on:()=>!!v,start(){if(v)return;v={seq:0,covered:true,covering:false,change:0,timer:0,same:'',next:null,waiting:[]};plan(v);},stop,changed:sure=>void changed(sure),
   /* for what this page does not paint itself */
   covered(){const w=v;if(!w)return Promise.resolve();void changed(true);return w.covered?Promise.resolve():new Promise(f=>w.waiting.push(f));}};}
+/* Frappe changes the address first and keeps the page before on the screen until the new record has come. True only when what it has drawn
+   is what the address names: the route, the page on the screen and, for a form, a report and a workspace, what is in it. w: the window
+   (frappe, cur_frm). A page whose content hangs on more than its name, and everything that cannot be read, is not known: false. */
+function helpDrawn(w,path){try{const F=w.frappe,r=F.router,at=r.current_route,shown=F.container.page,label=shown.label;if(!/^\/desk\/./.test(path)||!Array.isArray(at)||!at[0]||!shown.getClientRects().length)return false;
+ const seg=String(r.path_on_screen()).replace(/^\/desk\//,'').replace(/\/$/,'').split('/').map(decodeURIComponent),[a,...rest]=seg,doctype=r.routes[a]&&r.routes[a].doctype,low=x=>x.join('/').toLowerCase();
+ if(at[0]==='Form'){const f=w.cur_frm,name=at.slice(2).join('/');return doctype===at[1]&&(rest.length?rest.join('/')===name:name===doctype)&&shown.frm===f&&f.doctype===doctype&&f.docname===name&&f.doc.name===name&&f.layout.doc.name===name;}
+ if(at[0]==='List'||at[0]==='Tree')return doctype===at[1]&&label===at.join('/')&&(!rest.length||(rest[0]==='view'&&low(rest.slice(1))===low(at[0]==='Tree'?['tree']:at.slice(2))));
+ if(at[0]==='Workspaces'){const own=at[1]==='private',name=at[own?2:1],page=own?(a==='private'&&rest.length===1&&r.private_workspace(rest[0])):(!rest.length&&F.workspaces[a]);return!!name&&!!page&&page.name===name&&label==='Workspaces'&&F.workspace._page.name===name&&!shown.querySelector('.workspace-skeleton');}
+ if(at[0]==='query-report'){const q=F.query_report,name=at.slice(1).join('/');return!!name&&a==='query-report'&&rest.join('/')===name&&label===a&&q.report_name===name&&q.report_doc.name===name&&(!!q.datatable||!shown.querySelector('.datatable'));}
+ return at.length===1&&!rest.length&&at[0]===a&&label===a;}catch(_){return false;}}
 /* What the person reads in the fixed place for a request. remind: the ERP says that nobody answered for the time it is set to. */
 const HELP_ENDED='The help has ended. Your screen is no longer shown.',HELP_LOST='The connection was lost. Your screen is no longer shown.';
 const helpWaiting=(state,remind)=>state!=='waiting'?'':remind===true?'Nobody has answered yet.':'You asked for help. Waiting for someone to answer.';
@@ -1391,14 +1404,27 @@ if(thinClient)addEventListener('message',e=>{const d=e.data;if(e.source!==window
    helper could open it. Home (the Inbox has mail, chat and what waits for a decision), every other site, the Web window, a page that is
    still loading and a page with the other person's screen are covered without asking. */
 const watched=new WeakSet(),settled=new WeakSet(),view=$('ph-help-view');
+/* A page of the business system counts once Frappe has drawn it (helpDrawn), nothing is loading and it is quiet for STILL ms; from then on until
+   the address or what is drawn changes. */
+const drawn=new WeakMap(),STILL=300;
+/* What opens over a page (a box, a list under a field, a menu, a note, a panel) may name anything: while one is open the page is covered.
+   Every part that stands beside Frappe's own page in the document counts too, known or not. */
+const OVER='dialog[open],[role=dialog],[role=alertdialog],[role=menu],[role=listbox],[role=tooltip],[popover],.modal,.modal-backdrop,.awesomplete>ul,.dropdown-menu,.popover,.tooltip,.datepicker,.duration-picker,.grid-row-open,.side-panel,.sidebar-panel,.attachment-preview,.overlay-sidebar.opened,.es-toast,.desk-alert,.search-dialog,#freeze',
+ BESIDE='.main-section,frappe-mobile-nav,.desk-back-to-top,script,style,link,template,noscript';
+function openOver(w){const d=w.document,on=x=>[...x.getClientRects()].some(r=>r.width>2&&r.height>2&&r.right>0&&r.bottom>0&&r.left<w.innerWidth&&r.top<w.innerHeight)&&w.getComputedStyle(x).visibility!=='hidden';
+ return[...d.querySelectorAll(OVER)].some(on)||[...d.body.children].some(x=>!x.matches(BESIDE)&&w.getComputedStyle(x).display!=='none'&&(on(x)||[...x.querySelectorAll('*')].some(on)));}
+function erpStands(w,at){const key=at.pathname+at.hash,now=Date.now();let d=drawn.get(w);if(!d||d.key!==key)drawn.set(w,d={key,moved:now,ok:false});
+ if(!helpDrawn(w,at.pathname)){d.ok=false;d.moved=now;return false;}if(!d.ok){if(w.frappe.request.ajax_count!==0)d.moved=now;if(now-d.moved<STILL)return false;d.ok=true;}return!openOver(w);}
 function watch(f){let w;try{if(originOf(f)!==location.origin)return;w=f.contentWindow;if(!w||!w.document||watched.has(w.document))return;watched.add(w.document);if(w.document.readyState==='complete'&&w.document.URL!=='about:blank')settled.add(f);
   /* the address changes before the page is drawn */
-  for(const m of['pushState','replaceState']){const was=w.history[m];w.history[m]=function(...a){const out=was.apply(this,a);covering.changed();return out;};}
-  w.addEventListener('popstate',()=>covering.changed(),true);w.addEventListener('hashchange',()=>covering.changed(),true);w.addEventListener('pagehide',()=>{settled.delete(f);covering.changed(true);});}catch(_){}}
+  const moved=()=>{drawn.delete(w);covering.changed();};for(const m of['pushState','replaceState']){const was=w.history[m];w.history[m]=function(...a){const out=was.apply(this,a);moved();return out;};}
+  w.addEventListener('popstate',moved,true);w.addEventListener('hashchange',moved,true);w.addEventListener('pagehide',()=>{settled.delete(f);drawn.delete(w);covering.changed(true);});
+  /* right after the change and before it is painted */
+  new MutationObserver(()=>{if(!covering.on())return;const d=drawn.get(w);if(d&&!d.ok)d.moved=Date.now();covering.changed();}).observe(w.document,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['class','style','hidden','open']});}catch(_){}}
 container.addEventListener('load',e=>{const f=e.target;if(f.tagName!=='IFRAME'||!covering.on())return;watch(f);settled.add(f);covering.changed(true);},true);
 function pageNow(){if(!view.hidden)return{key:'help'};if(webForSwitch.over?.())return{key:'web'};if(!body.classList.contains('ph-active'))return{key:'home'};
  const shown=[...container.querySelectorAll('iframe')].filter(f=>!f.hidden),f=shown[0];if(shown.length!==1||originOf(f)!==location.origin||!settled.has(f))return{key:'other'};
- try{const at=f.contentWindow.location,app=appOf(f.contentWindow);if(at.origin!==location.origin||!app)return{key:'other'};const route=at.pathname+at.hash;return{key:app+' '+route,app,route};}catch(_){return{key:'other'};}}
+ try{const at=f.contentWindow.location,app=appOf(f.contentWindow);if(at.origin!==location.origin||!app)return{key:'other'};if(!erpStands(f.contentWindow,at))return{key:'other'};const route=at.pathname+at.hash;return{key:app+' '+route,app,route};}catch(_){return{key:'other'};}}
 /* Menus and boxes that name nothing but applications, dates and numbers. Every other one is covered; so is the fixed place, unless it
    holds only the help's own messages. */
 const PLAIN_BOXES=new Set(['ph-user-menu','ph-cal','ph-vol-menu','ph-calc','ph-about','ph-help','ph-leave','ph-off','ph-web-ask']);
@@ -1407,40 +1433,46 @@ const where=()=>thinClient?{x:Math.max(0,window.screenX||0),y:Math.max(0,window.
 const boxOf=r=>helpBox(r,window.devicePixelRatio||1,where(),innerWidth,innerHeight);
 const pageRect=()=>({left:0,top:$('ph-top').getBoundingClientRect().bottom,right:innerWidth,bottom:innerHeight});
 let maySee='';
-const same=()=>{const p=pageNow();return JSON.stringify([p.key,boxOf(pageRect()),named().map(x=>boxOf(x.getBoundingClientRect()))]);};
-async function boxes(){if(document.hidden)return null;const p=pageNow();maySee='';if(p.app&&request){const a=await helpErp('may_show',{id:request.id,app:p.app,route:p.route});if(a&&a.ok===true&&a.show===true&&pageNow().key===p.key)maySee=p.key;}
+/* made bigger with two fingers: the boxes would stand in the wrong place */
+const bigger=()=>!!window.visualViewport&&visualViewport.scale!==1;
+const same=()=>{const p=pageNow();return JSON.stringify([bigger(),p.key,boxOf(pageRect()),named().map(x=>boxOf(x.getBoundingClientRect()))]);};
+async function boxes(){if(document.hidden||bigger())return null;const p=pageNow();maySee='';if(p.app&&request){const a=await helpErp('may_show',{id:request.id,app:p.app,route:p.route});if(a&&a.ok===true&&a.show===true&&pageNow().key===p.key)maySee=p.key;}
  return[...(maySee?[]:[pageRect()]),...named().map(x=>x.getBoundingClientRect())].map(boxOf).filter(Boolean);}
 const frame=()=>new Promise(r=>{const t=setTimeout(r,150);requestAnimationFrame(()=>requestAnimationFrame(()=>{clearTimeout(t);r();}));});
-const covering=helpCovering({cover:m=>host.cover(m),hold:on=>root.classList.toggle('ph-view-hold',on),boxes,same,painted:frame,failed:()=>{const id=request&&request.id;over('cover_failed');try{host.close();}catch(_){}if(id)void helpErp('end',{id});},later:(f,ms)=>setTimeout(f,ms),never:t=>clearTimeout(t)});
+const covering=helpCovering({cover:m=>host.cover(m),hold:on=>root.classList.toggle('ph-view-hold',on),boxes,same,painted:frame,failed:()=>{const id=request&&request.id;over('cover_failed');if(id)void helpErp('end',{id});},later:(f,ms)=>setTimeout(f,ms),never:t=>clearTimeout(t)});
 Object.assign(helpCover,{on:covering.on,changed:covering.changed,covered:covering.covered});
 /* Before the browser paints: these run right after the change, in the same turn. */
 new MutationObserver(()=>covering.changed()).observe(body,{subtree:true,childList:true,attributes:true,attributeFilter:['hidden','open','class','style','aria-current']});
-addEventListener('resize',()=>covering.changed(true));document.addEventListener('visibilitychange',()=>covering.changed(true));appShown.push(()=>covering.changed());
+addEventListener('resize',()=>covering.changed(true));for(const e of['resize','scroll'])window.visualViewport?.addEventListener(e,()=>covering.changed(true));/* what changes without a word: a style, a page gone quiet */setInterval(()=>{if(covering.on())covering.changed();},400);document.addEventListener('visibilitychange',()=>covering.changed(true));appShown.push(()=>covering.changed());
 /* The page goes (a reload, a sign-out): nothing may be seen of the next one. */
 addEventListener('pagehide',()=>{if(!covering.on())return;try{void host.cover({seq:1e9,all:true,boxes:[]});}catch(_){}try{host.close();}catch(_){}});
 /* ---- the person's side */
 /* One request may be shown more than once: a helper asks again after no answer or a lost connection, and the ERP counts it
    (attempt). Each attempt is handed to the client once, and its end is told once. */
-let request=null,opened='',seenBy=false,first=true,nextMine=0,asking=false;const ended=new Set(),turn=r=>r.id+' '+(Number(r.attempt)||0);
-function over(reason){covering.stop();const at=request&&turn(request),kind=request&&request.kind,text=helpEnd(reason,seenBy);if(reason==='cancelled'&&request)ended.add(request.id);seenBy=false;opened='';request=null;notices.drop('help');if(!at||ended.has(at))return;ended.add(at);if(!text)return;
+let request=null,opened='',seenBy=false,first=true,nextMine=0,asking=false,soon=0,soonFor='';const ended=new Set(),turn=r=>r.id+' '+(Number(r.attempt)||0);
+/* The picture ends first, then the covering. */
+function shut(){if(opened)try{Promise.resolve(host.close()).catch(()=>{});}catch(_){}opened='';covering.stop();}
+/* No answer or a lost connection: the helper may ask again at once, so the ERP is asked every few seconds for ten minutes. */
+function mayComeBack(at,reason){if(!['no_answer','lost'].includes(reason)||!at||soonFor===at)return;soonFor=at;soon=Date.now()+600000;nextMine=Math.min(nextMine,Date.now()+3500);}
+function over(reason){shut();if(request)mayComeBack(turn(request),reason);const at=request&&turn(request),kind=request&&request.kind,text=helpEnd(reason,seenBy);if(reason==='cancelled'&&request)ended.add(request.id);seenBy=false;request=null;notices.drop('help');if(!at||ended.has(at))return;ended.add(at);if(!text)return;
  notices.put({key:'help',plain:true,stay:'seen',bad:reason==='lost',text,actions:reason==='lost'?[{label:'Ask again',main:true,run:()=>void ask(kind)}]:[]});}
 function waitingNotice(){const text=helpWaiting(request.state,request.remind),id=request.id;if(!text){notices.drop('help');return;}if(notices.all().some(n=>n.key==='help'&&n.text===text))return;
  const cancel={label:'Cancel request',run:async()=>{const r=await helpErp('cancel',{id});if(r&&r.ok===true){if(request&&request.id===id)over('cancelled');}else void mine(true);}};
  notices.put({key:'help',plain:true,stay:'act',text,actions:text==='Nobody has answered yet.'?[{label:'Keep waiting',main:true,run:()=>{if(request)request.remind=false;waitingNotice();void helpErp('keep_waiting',{id}).then(()=>mine(true));}},cancel]:[cancel]});}
-async function mine(now){if(!host||!hostCan('support')||asking||(!now&&Date.now()<nextMine))return;nextMine=Date.now()+(request?3500:60000);asking=true;const a=await helpErp('mine');asking=false;const r=a&&a.request,begun=!first;if(!a||!('request'in a))return;first=false;
+async function mine(now){if(!host||!hostCan('support')||asking||(!now&&Date.now()<nextMine))return;nextMine=Date.now()+(request||Date.now()<soon?3500:60000);asking=true;const a=await helpErp('mine');asking=false;const r=a&&a.request,begun=!first;if(!a||!('request'in a))return;first=false;
  if(!r||typeof r.id!=='string'){if(request)over('ended');return;}
- if(r.state==='ended'){if(request&&request.id===r.id)over(String(r.reason||''));return;}if(ended.has(r.id)||(r.state!=='waiting'&&ended.has(turn(r))))return;
+ if(r.state==='ended'){if(request)over(request.id===r.id?String(r.reason||''):'ended');mayComeBack(turn(r),r.reason);return;}if(ended.has(r.id)||(r.state!=='waiting'&&ended.has(turn(r))))return;
  if(request&&request.id!==r.id)over('ended');request=Object.assign({},r);nextMine=Math.min(nextMine,Date.now()+3500);
- if(r.state==='waiting'){if(opened){opened='';covering.stop();try{host.close();}catch(_){}}waitingNotice();return;}
+ if(r.state==='waiting'){if(opened)shut();waitingNotice();return;}
  notices.drop('help');/* a view this page did not cover from its start is not taken over */if(r.state==='allowed'&&!begun){void helpErp('end',{id:r.id});try{host.close();}catch(_){}return;}
- if(r.state==='taken'&&r.reason!=='no_answer'&&opened!==turn(r)){opened=turn(r);try{await host.open(r.id);}catch(_){}}}
+ if(r.state==='taken'&&r.reason!=='no_answer'&&opened!==turn(r)){if(opened)shut();opened=turn(r);try{await host.open(r.id);}catch(_){}}}
 async function ask(kind){const a=await helpErp('ask',{kind});if(a&&(a.ok===true||a.code==='already')){first=false;await mine(true);return;}
  sayIt(a&&a.code==='device_unknown'?(wc?'This PC could not be confirmed. Close ERP Desktop and open it again. If it still fails, tell your administrator.':'This thin client could not be confirmed. Switch it off and on again. If it still fails, tell your administrator.'):'Could not send. Nothing was sent.');}
 if(host){host.on(d=>{if(!d||!opened)return;if(d.type==='state'&&d.state==='allowed'){seenBy=true;for(const f of container.querySelectorAll('iframe'))watch(f);covering.start();}else if(d.type==='ended')over(String(d.reason||'ended'));});
  const box=$('ph-help'),button=$('ph-help-open'),paint=()=>{button.hidden=!hostCan('support')||!!(wc&&!wc.support);};paint();addEventListener('thinclient-info',()=>{paint();void mine(true);});
  button.addEventListener('click',()=>{closePops();if(!box.open)box.showModal();});$('ph-help-cancel').addEventListener('click',()=>box.close());for(const b of box.querySelectorAll('[data-help]'))b.addEventListener('click',()=>{box.close();void ask(b.dataset.help);});
  setTimeout(()=>void mine(true),3000);setInterval(()=>void mine(),2000);
- signoutEnds.push(()=>{covering.stop();if(opened)try{host.close();}catch(_){}});}
+ signoutEnds.push(shut);}
 /* ---- the helper's side: in every Desk, a plain browser too. The ERP lists only the requests this person may take. */
 const offered=new Map();let helping=null,nextList=0,misses=0,listing=false,told=0;
 const EVERY_MS=20000,TAKEN='cloud-desk-help',forWhat=k=>k==='computer'?'their computer':'their work';

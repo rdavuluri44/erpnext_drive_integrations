@@ -56,7 +56,30 @@ c.changed();await run(400);out.push(cut());c.changed(true);await run(400);out.pu
 
     def test_no_answer_ends_the_view_and_never_holds_the_person_longer(self):
         out = self.cover("""c.start();await run(300);cut();slow=-1;page='b';c.changed();await run(1900);out.push(cut(),c.on());await run(200);out.push(cut(),c.on());""")
-        self.assertEqual(out, [['hold', 'all'], True, ['free', 'failed'], False])
+        self.assertEqual(out, [['hold', 'all'], True, ['failed', 'free'], False], 'the view is closed first')
+
+    def test_when_frappe_has_drawn_the_address(self):
+        """Frappe 16's own objects, one kind of page after the other; `path` is the address without the shell in front."""
+        out = wc.node(part('P347-MODEL') + r"""
+const page=(label,more)=>Object.assign({label,getClientRects:()=>[1],querySelector:()=>null},more);
+const F=(at,shown,more)=>({frappe:Object.assign({router:{current_route:at,routes:{item:{doctype:'Item'},'stock-settings':{doctype:'Stock Settings'}},private_workspace:s=>s==='mine'?{name:'Mine-a'}:null},container:{page:shown},workspaces:{home:{name:'Home'}},workspace:{_page:{name:'Home'}}},more&&more.frappe),cur_frm:more&&more.frm});
+const t=(path,w)=>{w.frappe.router.path_on_screen=()=>path;return helpDrawn(w,path);};
+const frm=(doctype,docname,drawn=docname)=>({doctype,docname,doc:{name:docname},layout:{doc:{name:drawn}}});
+const form=(path,at,f)=>t(path,F(at,page(f.doctype,{frm:f}),{frm:f}));
+const rep=(q,shown)=>t('/desk/query-report/Stock%20Ledger',F(['query-report','Stock Ledger'],page('query-report',shown),{frappe:{query_report:q}}));
+console.log(JSON.stringify([
+[form('/desk/item/A%2F1/2',['Form','Item','A/1/2'],frm('Item','A/1/2')),form('/desk/stock-settings',['Form','Stock Settings','Stock Settings'],frm('Stock Settings','Stock Settings'))],
+[form('/desk/item/B',['Form','Item','A'],frm('Item','A')),form('/desk/item/B',['Form','Item','B'],frm('Item','A')),form('/desk/item/B',['Form','Item','B'],frm('Item','B','A')),form('/desk/user/B',['Form','User','B'],frm('User','B')),t('/desk/item/B',F(['Form','Item','B'],page('User'),{frm:frm('Item','B')}))],
+[t('/desk/item',F(['List','Item','List'],page('List/Item/List'))),t('/desk/item/view/kanban/Mine',F(['List','Item','Kanban','Mine'],page('List/Item/Kanban/Mine'))),t('/desk/item/view/tree',F(['Tree','Item'],page('Tree/Item')))],
+[t('/desk/item',F(['List','Item','List'],page('Form/Item'))),t('/desk/item/view/kanban/Pay',F(['List','Item','Kanban','Mine'],page('List/Item/Kanban/Mine')))],
+[t('/desk/home',F(['Workspaces','Home'],page('Workspaces'))),t('/desk/private/mine',F(['Workspaces','private','Mine-a'],page('Workspaces'),{frappe:{workspace:{_page:{name:'Mine-a'}}}}))],
+[t('/desk/home',F(['Workspaces','Home'],page('Workspaces'),{frappe:{workspace:{_page:{name:'Pay'}}}})),t('/desk/home',F(['Workspaces','Home'],page('Workspaces',{querySelector:()=>({})})))],
+[rep({report_name:'Stock Ledger',report_doc:{name:'Stock Ledger'},datatable:{}}),rep({report_name:'Stock Ledger',report_doc:{name:'Stock Ledger'},datatable:null})],
+[rep({report_name:'Salary Register',report_doc:{name:'Salary Register'},datatable:{}}),rep({report_name:'Stock Ledger',report_doc:{name:'Salary Register'},datatable:null}),rep({report_name:'Stock Ledger',report_doc:{name:'Stock Ledger'},datatable:null},{querySelector:()=>({})})],
+[t('/desk/leaderboard',F(['leaderboard'],page('leaderboard')))],
+[t('/desk/print/Item/A',F(['print','Item','A'],page('print'))),t('/desk',F([],page('home'))),t('/insights',F(['insights'],page('insights'))),helpDrawn({},'/desk/home'),t('/desk/leaderboard',F(['leaderboard'],page('leaderboard',{getClientRects:()=>[]})))]]));""")
+        for i, kind in enumerate(('form', 'list', 'workspace', 'report', 'page')):
+            self.assertEqual((set(out[2 * i]), set(out[2 * i + 1])), ({True}, {False}), (kind, out[2 * i], out[2 * i + 1]))
 
     def test_a_change_while_the_erp_is_asked_keeps_the_cover(self):
         out = self.cover("""let answer;list=()=>new Promise(r=>answer=r);c.start();await run(300);page='b';c.changed();answer([]);await run(100);out.push(cut());
@@ -107,9 +130,20 @@ console.log(JSON.stringify([b([0,44,1000,600],1,0,0),b([10.2,44.5,20.1,50],1.25,
 # ---------- the whole page
 
 SUPPORT = """window.CAN=['lock','keys-1225','support','web'];window.COVERS=[];window.OPENED_VIEWS=[];window.OK=true;window.GIVEN=[];window.WEB=[];
-window.EXTRA={support:{open:id=>{OPENED_VIEWS.push(id);return Promise.resolve();},cover:m=>{COVERS.push(m);return OK?Promise.resolve({ok:true}):new Promise(()=>{});},close:()=>{OPENED_VIEWS.push('close');},on:(e,f)=>{window.VIEW=f;}},
+window.EXTRA={support:{open:id=>{OPENED_VIEWS.push(id);return Promise.resolve();},cover:m=>{COVERS.push(Object.assign({held:document.documentElement.classList.contains('ph-view-hold')},m));return OK?Promise.resolve({ok:true}):new Promise(()=>{});},close:()=>{OPENED_VIEWS.push('close');},on:(e,f)=>{window.VIEW=f;}},
 web:{sites:l=>{WEB.push(['sites',l.map(s=>s.id)]);},open:id=>{WEB.push(['open',id]);return Promise.resolve({ok:true});},show:()=>Promise.resolve(),hide:()=>{WEB.push(['hide']);return Promise.resolve();},give:x=>{GIVEN.push(x.name);return Promise.resolve();},on:(e,f)=>{window.OUTSIDE=f;}}};"""
 SITE = {'id': 'tax', 'name': 'Tax', 'url': 'https://tax.example.net/', 'hosts': ['tax.example.net'], 'media': False, 'upload': False, 'download': True}
+# The business system's page: the parts of Frappe 16 the covering reads (the router, the page on screen, the form, the workspace), drawn when a test says so.
+ERP = """<!doctype html><title>x</title><style>.modal,.awesomplete ul[hidden]{display:none}.modal.show{display:block;position:fixed;inset:50px}</style>
+<div class="main-section"><div id="body"></div></div><div id="alerts" style="position:fixed;right:0;bottom:0"></div><div class="modal">box</div><script>
+window.DRAW=true;const pages={},body=document.getElementById('body');
+const page=label=>pages[label]||(pages[label]=Object.assign(document.createElement('div'),{label,hidden:true}),body.append(pages[label]),pages[label]);
+window.frappe={request:{ajax_count:0},workspaces:{home:{name:'Home'}},workspace:{_page:null},container:{page:null},router:{current_route:null,
+ routes:{'salary-slip':{doctype:'Salary Slip'},item:{doctype:'Item'}},path_on_screen:()=>location.pathname.replace('/desk/setup/','/desk/')}};
+window.draw=()=>{const at=frappe.router.current_route,label=at[0]==='Form'?at[1]:at[0]==='Workspaces'?'Workspaces':at.join('/'),p=page(label);if(frappe.container.page)frappe.container.page.hidden=true;p.hidden=false;frappe.container.page=p;
+ if(at[0]==='Form'){const name=at.slice(2).join('/'),doc={name};window.cur_frm=p.frm={doctype:at[1],docname:name,doc,layout:{doc}};}if(at[0]==='Workspaces')frappe.workspace._page={name:at[1]};p.textContent=at.join(' ');};
+window.go=()=>{const s=frappe.router.path_on_screen().split('/').slice(2).map(decodeURIComponent),r=frappe.router;r.current_route=frappe.workspaces[s[0]]?['Workspaces',frappe.workspaces[s[0]].name]:r.routes[s[0]]?(s[1]?['Form',r.routes[s[0]].doctype,...s.slice(1)]:['List',r.routes[s[0]].doctype,'List']):s;if(DRAW)draw();};
+window.visit=p=>{history.pushState(null,'',p);go();};addEventListener('popstate',go);go();</script>"""
 ENDED = 'The help has ended. Your screen is no longer shown.'
 VIEWER = """export async function open(url,ticket,element,{onCovered,onEnded}){window.PICTURE={url,ticket,onCovered,onEnded,closed:0};element.textContent='picture';return{close(){window.PICTURE.closed++;}};}"""
 
@@ -276,6 +310,15 @@ accept:[...document.querySelectorAll('#ph-notice-acts button')].every(b=>{const 
             self.run_on(page, 3000)
         self.assertLessEqual(opened(), 2)
 
+    def test_a_host_of_a_listed_site_that_is_never_allowed(self):
+        self.answers('web_sites_api.sites', {'sites': [SITE]})
+        self.answers('web_sites_api.ask', {'ok': True, 'state': 'never'})
+        page = self.client()
+        self.outside(page, {'type': 'blocked', 'host': 'bad.tax.example.net'})
+        self.assertEqual(self.called('ask'), [{'host': 'bad.tax.example.net', 'reason': ''}])
+        self.assertEqual(page.evaluate("WEB.filter(x=>x[0]==='open').length"), 0)
+        self.assertEqual(self.notice(page), 'This site is not allowed.')
+
     def test_uploads_and_downloads(self):
         self.answers('web_sites_api.sites', {'sites': [SITE, dict(SITE, id='shop', download=False, hosts=['shop.example.net'])]})
         self.answers('web_sites_api.record', {'ok': True})
@@ -423,7 +466,7 @@ accept:[...document.querySelectorAll('#ph-notice-acts button')].every(b=>{const 
         self.run_on(page, 2000)
 
     def test_what_is_covered(self):
-        page = self.person(own='<!doctype html><title>x</title><p>erp</p>')
+        page = self.person(own=ERP)
         whole = [[0, 44, 1280, 756]]
         self.viewed(page)
         covers = lambda: page.evaluate('COVERS')
@@ -443,18 +486,18 @@ accept:[...document.querySelectorAll('#ph-notice-acts button')].every(b=>{const 
         self.assertTrue(covers()[0]['all'])
 
     def test_a_page_the_helper_may_not_see_a_menu_and_a_message(self):
-        page = self.person(own='<!doctype html><title>x</title><p>erp</p>')
+        page = self.person(own=ERP)
         self.viewed(page)
         page.evaluate("document.querySelector('[data-app-id=erpnext]').click()")
         self.run_on(page, 3000)
         erp = next(f for f in page.frames if '/desk/setup' in f.url)
         page.evaluate('COVERS.length=0')
-        erp.evaluate("history.pushState(null,'','/desk/salary-slip/1')")
+        erp.evaluate("visit('/desk/salary-slip/1')")
         self.run_on(page, 2000)
         covers = lambda: page.evaluate('COVERS.splice(0)')
         got = covers()
         self.assertEqual((got[0]['all'], got[-1]['boxes']), (True, [[0, 44, 1280, 756]]))
-        erp.evaluate("history.pushState(null,'','/desk/setup/home')")
+        erp.evaluate("visit('/desk/setup/home')")
         self.run_on(page, 2000)
         self.assertEqual(covers()[-1]['boxes'], [])
         page.evaluate("ON.download({name:'x.exe',blocked:true})")      # a message: it could name something
@@ -475,9 +518,137 @@ accept:[...document.querySelectorAll('#ph-notice-acts button')].every(b=>{const 
         self.assertEqual(covers()[-1]['boxes'], [[0, 44, 1280, 756], [0, 44, 1280, 34]], 'Drive with its tab row, never asked')
         self.assertFalse([b for b in self.called('may_show') if b['app'] != 'erpnext'])
 
+    WHOLE = [[0, 44, 1280, 756]]
+
+    def erp_shown(self, page):
+        """The helper sees the business system's first page; the ERP allows everything but pay."""
+        self.answers('support_help.api.may_show', lambda b: {'ok': True, 'show': 'salary' not in b['route']})
+        self.viewed(page)
+        page.evaluate("document.querySelector('[data-app-id=erpnext]').click()")
+        self.assertEqual(self.covers(page, 3000), [])
+        return next(f for f in page.frames if '/desk/setup' in f.url)
+
+    def before_painted(self, page, erp, change):
+        """In the same turn as the change, so before the browser can paint it: the page is held and all of the picture is asked to be covered."""
+        page.evaluate('COVERS.length=0')
+        self.assertEqual(erp.evaluate("async()=>{%s;for(let i=0;i<20;i++)await null;return parent.COVERS.slice(0,1).map(c=>[c.held,c.all]);}" % change), [[True, True]], change)
+
+    def covers(self, page, ms=2000):
+        """What the picture is covered with at the end (True: all of it). Watching the page is real time, the clock is not."""
+        for _ in range(4):
+            self.run_on(page, ms // 4)
+            page.wait_for_timeout(30)
+        last = page.evaluate('COVERS[COVERS.length-1]')
+        return last and (last['all'] or last['boxes'])
+
+    def test_the_page_before_stays_covered_until_the_new_one_is_drawn(self):
+        page = self.person(own=ERP)
+        erp = self.erp_shown(page)
+        erp.evaluate("visit('/desk/salary-slip/1')")
+        self.assertEqual(self.covers(page), self.WHOLE)
+        # the address is the allowed one at once; the pay slip stays on the screen until the record has come
+        erp.evaluate("DRAW=false;visit('/desk/item/A')")
+        asked = len(self.called('may_show'))
+        self.assertEqual(self.covers(page, 8000), self.WHOLE)
+        self.assertEqual(len(self.called('may_show')), asked, 'not even asked')
+        # Frappe names the new record in the form before the fields are drawn
+        erp.evaluate("frappe.router.current_route=['Form','Item','A'];draw();cur_frm.layout.doc={name:'B'}")
+        self.assertEqual(self.covers(page), self.WHOLE)
+        erp.evaluate("draw();frappe.request.ajax_count=1")
+        self.assertEqual(self.covers(page), self.WHOLE, 'still loading')
+        erp.evaluate("frappe.request.ajax_count=0")
+        self.assertEqual(self.covers(page), [])
+        # another page on the screen under the same address
+        self.before_painted(page, erp, "frappe.container.page={label:'Salary Slip',getClientRects:()=>[1]};document.getElementById('body').append('x')")
+        self.assertEqual(self.covers(page), self.WHOLE)
+        erp.evaluate("draw()")
+        self.assertEqual(self.covers(page), [])
+        erp.evaluate("window.frappe=undefined")
+        self.assertEqual(self.covers(page), self.WHOLE, 'cannot be read: covered')
+
+    def test_a_page_with_a_part_that_is_not_known_stays_covered(self):
+        page = self.person(own=ERP)
+        erp = self.erp_shown(page)
+        for path, seen in (('/desk/item', []), ('/desk/print/Item/A', self.WHOLE), ('/desk/leaderboard', []), ('/received-file', self.WHOLE)):
+            erp.evaluate("p=>visit(p)", path)
+            self.assertEqual(self.covers(page), seen, path)
+
+    def test_what_opens_over_the_erp_page_covers_it(self):
+        page = self.person(own=ERP)
+        erp = self.erp_shown(page)
+        for opens, closes in (("document.querySelector('.modal').classList.add('show')", "document.querySelector('.modal').classList.remove('show')"),
+                              ("document.getElementById('body').insertAdjacentHTML('beforeend','<div class=awesomplete><ul role=listbox><li>Asha</li></ul></div>')", "document.querySelector('.awesomplete ul').hidden=true"),
+                              ("document.getElementById('alerts').innerHTML='<p>Asha was paid</p>'", "document.getElementById('alerts').innerHTML=''"),
+                              ("document.body.insertAdjacentHTML('beforeend','<div id=new style=position:fixed;top:9px>a mail</div>')", "document.getElementById('new').remove()"),
+                              ("document.body.insertAdjacentHTML('beforeend','<dialog id=d>x</dialog>');document.getElementById('d').showModal()", "document.getElementById('d').close()")):
+            self.before_painted(page, erp, opens)
+            self.assertEqual(self.covers(page), self.WHOLE, opens)
+            erp.evaluate(closes)
+            self.assertEqual(self.covers(page), [], closes)
+        # closed by a style only, nothing in the page's text changes: seen by looking again
+        erp.evaluate("document.head.insertAdjacentHTML('beforeend','<style id=s>.modal{display:block!important}</style>')")
+        self.assertEqual(self.covers(page), self.WHOLE)
+
+    def test_a_page_made_bigger_by_two_fingers_is_covered(self):
+        page = self.person(own=ERP)
+        self.erp_shown(page)
+        cdp = page.context.new_cdp_session(page)
+        cdp.send('Emulation.setPageScaleFactor', {'pageScaleFactor': 2})
+        for _ in range(50):
+            if page.evaluate('visualViewport.scale') == 2:
+                break
+            page.wait_for_timeout(50)
+        self.assertEqual(page.evaluate('visualViewport.scale'), 2)
+        page.evaluate('COVERS.length=0')
+        page.evaluate("visualViewport.dispatchEvent(new Event('resize'))")
+        self.assertIs(self.covers(page), True)
+        cdp.send('Emulation.setPageScaleFactor', {'pageScaleFactor': 1})
+        page.wait_for_timeout(300)
+        self.assertEqual(self.covers(page), [])
+
+    ORDER = """()=>{window.ORDER=[];const was=EXTRA.support.close;EXTRA.support.close=()=>{ORDER.push('close, held: '+document.documentElement.classList.contains('ph-view-hold'));return was();};
+new MutationObserver(l=>ORDER.push(document.documentElement.classList.contains('ph-view-hold')?'held':'free')).observe(document.documentElement,{attributes:true,attributeFilter:['class']});}"""
+
+    def test_the_view_is_closed_before_the_page_is_free_again(self):
+        page = self.person(own=ERP)
+        self.erp_shown(page)
+        page.evaluate(self.ORDER)
+        page.evaluate("OK=false;document.querySelector('[data-app-id=drive]').click()")
+        self.run_on(page, 3000)
+        order = page.evaluate('ORDER')
+        self.assertEqual([x for x in order if x != 'held'], ['close, held: true', 'free'])
+
+    def test_an_end_only_the_erp_knows_closes_the_view(self):
+        for says in (lambda: dict(self.mine, state='ended', reason='time_limit'), lambda: None, lambda: dict(self.mine, id='HR-2', state='waiting')):
+            page = self.person(own=ERP)
+            self.erp_shown(page)
+            self.mine = says()
+            self.run_on(page, 6000)
+            self.assertEqual(page.evaluate('OPENED_VIEWS'), ['HR-1', 'close'])
+            before = page.evaluate('COVERS.length')
+            page.evaluate("document.querySelector('[data-app-id=drive]').click()")
+            self.run_on(page, 1000)
+            self.assertEqual(page.evaluate('COVERS.length'), before, 'and only then covers no more')
+            page.close()
+
+    def test_the_web_window_is_not_shown_when_the_person_went_on_meanwhile(self):
+        self.answers('web_sites_api.sites', {'sites': [SITE]})
+        self.answers('web_sites_api.ask', {'ok': True, 'state': 'allowed'})
+        page = self.person(own=ERP)
+        self.erp_shown(page)
+        page.evaluate("WEB.length=0;window.HELD=[];EXTRA.support.cover=m=>{COVERS.push(m);return new Promise(f=>HELD.push(()=>f({ok:true})));};0")
+        page.evaluate("OUTSIDE({type:'blocked',host:'tax.example.net'})")
+        self.run_on(page, 1000)
+        self.assertEqual(page.evaluate('HELD.length'), 1, 'waits for the cover')
+        page.evaluate("document.querySelector('[data-app-id=erpnext]').click()")
+        page.evaluate("HELD.splice(0).forEach(f=>f())")
+        self.run_on(page, 1000)
+        self.assertNotIn('open', [x[0] for x in page.evaluate('WEB')])
+
     def test_the_web_window_waits_for_the_cover(self):
         self.answers('web_sites_api.sites', {'sites': [SITE]})
-        page = self.person(own='<!doctype html><title>x</title><p>erp</p>')
+        self.answers('web_sites_api.ask', {'ok': True, 'state': 'allowed'})
+        page = self.person(own=ERP)
         self.viewed(page)
         page.evaluate("document.querySelector('[data-app-id=erpnext]').click()")
         self.run_on(page, 3000)
@@ -488,7 +659,7 @@ accept:[...document.querySelectorAll('#ph-notice-acts button')].every(b=>{const 
         self.assertEqual((got[0]['all'], got[-1]['boxes']), (True, [[0, 44, 1280, 756]]))
 
     def test_without_the_clients_ok_the_view_ends_and_the_work_goes_on(self):
-        page = self.person(own='<!doctype html><title>x</title><p>erp</p>')
+        page = self.person(own=ERP)
         self.viewed(page)
         page.evaluate("OK=false;document.querySelector('[data-app-id=erpnext]').click()")
         self.assertTrue(page.evaluate("document.documentElement.classList.contains('ph-view-hold')"))
@@ -523,15 +694,16 @@ accept:[...document.querySelectorAll('#ph-notice-acts button')].every(b=>{const 
         page.evaluate("VIEW({type:'ended',reason:'lost'})")
         self.run_on(page, 1000)
         self.mine = dict(self.mine, state='taken', reason='', attempt=2)
-        self.run_on(page, 65000)
-        self.assertEqual(page.evaluate('OPENED_VIEWS'), ['HR-1', 'HR-1'], 'the person is asked anew, once')
+        self.run_on(page, 6000)
+        self.assertEqual([x for x in page.evaluate('OPENED_VIEWS') if x != 'close'], ['HR-1', 'HR-1'], 'the person is asked anew, once, within seconds')
         self.assertEqual(self.notice(page), '')
         page.evaluate("VIEW({type:'ended',reason:'no_answer'})")
         self.mine = dict(self.mine, reason='no_answer')
-        self.run_on(page, 65000)
-        self.assertEqual(len(page.evaluate('OPENED_VIEWS')), 2)
-        self.mine = dict(self.mine, state='waiting', reason='')       # the helper let go
-        self.run_on(page, 65000)
+        self.run_on(page, 6000)
+        self.assertEqual(len([x for x in page.evaluate('OPENED_VIEWS') if x != 'close']), 2)
+        self.run_on(page, 500000)                                     # eight minutes later the helper lets go
+        self.mine = dict(self.mine, state='waiting', reason='')
+        self.run_on(page, 6000)
         self.assertEqual(self.notice(page), 'You asked for help. Waiting for someone to answer.')
 
     THIN = """window.POSTED=[];window.ANSWERS=true;addEventListener('message',e=>{const d=e.data;if(!d||d.source!=='desk'||!['support-open','cover','support-close'].includes(d.type))return;POSTED.push(d);
@@ -710,7 +882,7 @@ if(ANSWERS&&d.type==='cover')postMessage({source:'thinclient',type:'cover-ok',se
         self.answers('web_sites_api.sites', {'sites': [SITE]})
         self.answers('file_archive.api.state', {'ok': True, 'files': {'f1': {'state': 'archived', 'until': None}, 'f2': {'state': 'coming', 'until': None}, 'f3': {'state': 'here', 'until': None}}})
         self.answers('file_archive.api.ask', {'ok': True, 'state': 'asked'})
-        self.answers('file_archive.api.news', [{'ok': True, 'news': [{'id': 'm1', 'kind': 'drive', 'file': 'x!1', 'name': 'Old.pdf', 'event': 'arrived', 'until': '2027-03-14 00:00:00'}]}, {'ok': True, 'news': []}])
+        self.answers('file_archive.api.news', [{'ok': True, 'news': [{'id': 'm1', 'kind': 'drive', 'file': 'x!1', 'name': 'Old.pdf', 'event': 'arrived', 'until': '2027-03-14 00:00:00', 'open': '/received-file?id=x'}]}, {'ok': True, 'news': []}])
         self.answers('file_archive.api.seen', {'ok': True})
         page = self.client()
         self.assertEqual((self.notice(page), self.buttons(page)), ('Old.pdf is back from the archive. You can open it until 14 March.', ['Open']))
@@ -731,18 +903,28 @@ items:['f1','f2','f3',''].map((id,i)=>({id,name:'Plan'+i+'.pdf',folder:false,siz
         self.assertEqual(self.called('ask')[-1], {'kind': 'drive', 'id': 'f1'})
 
     def test_a_file_back_from_the_archive_opens(self):
-        came = {'id': 'm1', 'kind': 'drive', 'file': 'x!1', 'name': 'Old.pdf', 'event': 'arrived', 'until': '2027-03-14'}
+        came = {'id': 'm1', 'kind': 'links', 'file': 'KMF-1', 'name': 'Old.pdf', 'event': 'arrived', 'until': '2027-03-14', 'open': '/received-file?id=abc'}
         self.answers('file_archive.api.news', [{'ok': True, 'news': [came]}, {'ok': True, 'news': []}])
         self.answers('file_archive.api.seen', {'ok': True})
         page = self.client()
         self.press(page, 'Open')
         for _ in range(20):
             self.run_on(page, 1000)
-            if [f for f in page.frames if f.url == 'https://drive.example.com/f/x!1']:
+            if page.evaluate("getComputedStyle(document.getElementById('ph-frames')).display!=='none'&&location.hash.includes('erpnext')"):
                 break
             page.wait_for_timeout(100)
-        self.assertIn('https://drive.example.com/f/x!1', [f.url for f in page.frames])
+        # the stand-in answers with a page, not with a file: it is shown, not lost
+        self.assertIn('https://erp.example.com/received-file?id=abc', [f.url for f in page.frames])
         self.assertEqual(self.called('seen'), [{'id': 'm1'}])
+
+    def test_only_a_path_on_our_own_host_opens(self):
+        for path in ('', None, 'https://evil.example.net/x', '//evil.example.net/x', '/\\\\evil.example.net', 'javascript:1'):
+            self.answers('file_archive.api.news', {'ok': True, 'news': [{'id': 'm1', 'kind': 'links', 'file': 'K', 'name': 'Old.pdf', 'event': 'arrived', 'until': '2027-03-14', 'open': path}]})
+            page = self.base(client=False)
+            self.run_on(page, 6000)
+            self.assertIn('is back from the archive', self.notice(page))
+            self.assertNotIn('Open', self.buttons(page), path)
+            page.close()
 
     # ---- file requests in mail
 

@@ -663,7 +663,7 @@ image says `support`, and in the Windows client when its `can` has `support`. No
 <name> to allow it."; then the picture inside the Desk, view only, with "End". Another application may be opened meanwhile: the fixed
 place keeps "You are seeing <name>'s window…", and a click on it in the list goes back.
 
-**Outside websites.** A link to a listed site opens in Web. For another site the Desk asks "This site is not on our list. Why do you
+**Outside websites.** A link to a listed site opens in Web, after the ERP was asked: a part of a listed site may be one that is never allowed. For another site the Desk asks "This site is not on our list. Why do you
 need it?", or says "This site is not allowed." The answer comes in the fixed place. An older thin client does not name
 the address: then the Desk only says "This site is not allowed." The same site never fills the place: its message is replaced, and the
 question opens by itself once in ten minutes, after that it waits in the fixed place with "Ask" (a page may be refused without a click).
@@ -673,6 +673,7 @@ Downloads, on both clients: "Saved to Drive → Downloads: <file>". A file alrea
 2026: on the Windows client a received file went to the PC's own Downloads folder.)
 
 **The archive.** In "Add a file from Drive" a file in the archive says "In the archive" with "Ask for it", then "Coming from the archive".
+"Open" beside "… is back from the archive" fetches the file from the address the ERP gives (`open`, a path on our own host only); without one there is no "Open".
 
 **File requests in mail.** The Desk shows nothing itself. It hands Mail's question about a file link to the ERP and the answer back
 ([file requests](file-requests.md)); without an answer the mail looks as before.
@@ -685,6 +686,12 @@ Downloads, on both clients: "Saved to Drive → Downloads: <file>". A file alrea
 |---|---|
 | A view starts covered. Before anything new is painted the client covers the whole picture and says ok; then the ERP is asked `may_show`; only then the page is uncovered | the helper sees only what they could open themselves; not sure is covered |
 | No ok in 2 seconds: the view ends and the page is painted | the person's work never waits for a view |
+| A page of the business system counts only once Frappe has drawn it: the route, the page on the screen, and for a form, a report and a workspace what is in it belong to the address; nothing is loading; it was quiet for 0.3 seconds. Until then, and when Frappe's parts cannot be read, it is covered (`helpDrawn`, `erpStands`) | Frappe changes the address first and keeps the page before on the screen until the new record has come |
+| Never shown for now: pages of the business system whose content hangs on more than their name (the print page, a dashboard, a profile) and pages outside `/desk/` | the Desk cannot tell whose content is on the screen |
+| While a box, a list under a field, a menu, a note, a side panel or anything else stands over the business system's page, the whole page is covered (`openOver`) | it may name anything; it is covered before it is painted |
+| While the Desk is made bigger with two fingers everything is covered | the boxes would stand in the wrong place |
+| At every end the view is closed on the device first and the page is released after that, also when only the ERP knows that it ended | nothing is shown uncovered |
+| After no answer or a lost connection the Desk asks the ERP every 3.5 seconds for 10 minutes, otherwise every 60 seconds | "Ask again" reaches the person within seconds |
 | Always covered without asking: Home, Mail, Chat, Drive, the editor, the Web window, a page still loading, another site's page, the page with somebody else's screen | none of them is a page of the business system the helper could open |
 | Also covered: the tab row, the fixed place unless it holds only the help's own messages, and every menu or box that could name something | names of files and people |
 | More than 32 boxes: everything stays covered | the contract's limit |
