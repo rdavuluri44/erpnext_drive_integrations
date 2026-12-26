@@ -94,7 +94,7 @@ function readConfig(json) {
   };
   number('offline_hours', 0, 12, 12);
   number('support_consent_seconds', 10, 120, 30);
-  number('support_session_minutes', 5, 480, 60);
+  number('support_session_minutes', 5, 60, 60);
   c.hostNames = [...new Set(c.hosts.map(h => h.split(':')[0].toLowerCase()))];
   if (!c.hasNode) { if (c.hosts.length) no('hosts without control_url'); return c; }
   if (!isAppAddress(c.control_url)) no('control_url is not https');

@@ -151,7 +151,7 @@ test('settings', () => {
     yes(!config && problem && !problem.includes('private') && !problem.includes('pw'), s);
   }
   for (const more of [{ sites: ['https://a.example/x'] }, { sites: ['http://a.example'] }, { sites: [null] }, { sites: 'https://a.example' }, { offline_hours: 13 }, { offline_hours: -1 }, { offline_hours: '12' },
-    { offline_hours: 1.5 }, { support_consent_seconds: 9 }, { support_session_minutes: 481 }, { support_admins: 'x' }, { hosts: ['a.example:443=100.64.0.1:443'] }, { control_url: 'https://net.example.com' },
+    { offline_hours: 1.5 }, { support_consent_seconds: 9 }, { support_session_minutes: 61 }, { support_admins: 'x' }, { hosts: ['a.example:443=100.64.0.1:443'] }, { control_url: 'https://net.example.com' },
     { control_url: 'http://net.example.com', hosts: ['a.example:443=100.64.0.1:443'] }]) not(read(more), JSON.stringify(more));
   const node = (entry, approval_url) => !!read({ control_url: 'https://net.example.com', approval_url, hosts: [entry] });
   const announce = 'https://erp.example.com/announce', first = 'ERP.example.com:443=100.64.0.1:443';

@@ -47,7 +47,7 @@ Missing or not valid: the page "not set up" and nothing else; the log says which
 | `offline_hours` | 12 | 0 (off) to 12: how long the last copy may be shown without a connection |
 | `support_admins` | none | no longer used: the ERP says who may view (CONTRACT.md, section 13); an older config with it is still accepted |
 | `support_consent_seconds` | 30 | 10 to 120: how long the question waits for an answer |
-| `support_session_minutes` | 60 | 5 to 480 |
+| `support_session_minutes` | 60 | 5 to 60 |
 | `product` | empty | Windows' app id; the updater's setting too |
 | `name` | empty | the program's name beside the clock; the updater's setting too |
 
