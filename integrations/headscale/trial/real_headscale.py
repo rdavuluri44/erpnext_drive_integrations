@@ -36,7 +36,8 @@ import yaml
 MODULE = Path(__file__).resolve().parents[1]
 PAUSE = ('"src": ["tag:desktopclient"], "proto": "tcp", "dst": ["tag:erp:443"]',
          '"src": ["tag:desktopclient"], "proto": "udp", "dst": ["tag:erp:7882"]')
-WC, OTHER, ERP = 'wc-0a1b2c3d', 'wc-1a2b3c4d', 'erp'
+WC, OTHER, ERP, RELAY, ADMIN = 'wc-0a1b2c3d', 'wc-1a2b3c4d', 'erp', 'support-relay', 'admin-pc'
+TAGS = {ERP: ['tag:server', 'tag:erp'], RELAY: ['tag:support-relay'], ADMIN: ['tag:admin']}
 DAYS = 30
 KEY = 'p256:04' + 'cd' * 64                 # a signing key's public half; the service only compares it
 TCP, UDP = 6, 17
@@ -160,14 +161,15 @@ class RealHeadscale(unittest.TestCase):
             'STATE_DIRECTORY': str(cls.dir / 'state')})
         until('the service answers', lambda: cls.answers(cls.service_url + '/healthz'))
 
-        # Two Windows clients, approved by the service, and the ERP's node, tagged by the administrator.
+        # Two Windows clients, approved by the service, and the ERP's node, the support relay's and an administrator's
+        # device, tagged by the administrator.
         cls.ids, cls.machine = {}, {}
-        for name in (WC, OTHER, ERP):
+        for name in (WC, OTHER, *TAGS):
             code = cls.join(name)
-            if name == ERP:
+            if name in TAGS:
                 node = cls.api('POST', 'auth/register', {'user': 'thinclient-approvals', 'authId': 'hskey-authreq-' + code})[1]['node']
                 cls.ids[name] = str(node['id'])
-                cls.api('POST', f'node/{node["id"]}/tags', {'tags': ['tag:server', 'tag:erp']})
+                cls.api('POST', f'node/{node["id"]}/tags', {'tags': TAGS[name]})
             else:
                 status, answer = cls.service('/approve-desktopclient', code=code, machine_key=cls.machine[name], name=name, renew_key=KEY)
                 if status != 200:
@@ -372,6 +374,19 @@ class RealHeadscale(unittest.TestCase):
             self.server.send_signal(signal.SIGHUP)
         until('the pause is over', lambda: self.allowed(WC, ERP) == rules)
         until('the ERP answers again', lambda: self.reach(WC, ERP, 'tcp', 443))
+
+    def test_3b_only_the_support_relay_reaches_the_viewing_port(self):
+        """P347 (owner, 26 December 2026): Headscale's own rules, and real connections."""
+        self.assertEqual(self.allowed(RELAY, WC), {((TCP,), 5900, 5900)})
+        for target in (ERP, ADMIN):
+            self.assertEqual(self.allowed(RELAY, target), set(), target)
+        for source in (ADMIN, ERP, OTHER):
+            rules = self.allowed(source, WC)
+            self.assertFalse([rule for rule in rules if rule[1] <= 5900 <= rule[2]], (source, rules))
+        self.assertTrue([rule for rule in self.allowed(ADMIN, WC) if rule[1] <= 22 <= rule[2]], 'the other ports stay')
+        self.node(WC, 'listen', ports=[{'proto': 'tcp', 'port': str(port)} for port in (5900, 5901)])
+        self.assertEqual([self.reach(RELAY, WC, 'tcp', port) for port in (5900, 5901)], [True, False])
+        self.assertEqual([self.reach(ADMIN, WC, 'tcp', port) for port in (5900, 5901)], [False, True])
 
     # ---------- 2. an administrator between the service's check and its write ----------
 

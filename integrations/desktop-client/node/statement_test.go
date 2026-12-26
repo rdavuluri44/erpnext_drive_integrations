@@ -18,7 +18,7 @@ const testStatement = "St4tement_0123456789-abcdefghijk"
 // checked, and is gone at the sign-out.
 func TestStatements(t *testing.T) {
 	const windows, thin, stranger = "100.100.0.9", "100.100.0.8", "100.100.0.7"
-	l, recorded, _ := startLocalSend(t)
+	l, recorded := startLocalSend(t)
 	now := time.Now()
 	l.now = func() time.Time { return now }
 	l.setOurs(map[string]string{windows: tagWindows, thin: tagThin})
@@ -100,7 +100,7 @@ func TestStatementsAndTheDisk(t *testing.T) {
 	dir := t.TempDir()
 	store, _ := openSealed(dir, localSendFile)
 	out := openOutbox(store, "pc", "https://erp.example.test", func(string, []byte) (int, []byte, error) { return 0, nil, errors.New("down") })
-	l, _, _ := startLocalSend(t)
+	l, _ := startLocalSend(t)
 	l.record = out.add
 	st := out.status()
 	if _, err := out.begin(st["next_id"].(string), testTicket, "work", "asha.k@example.test"); err != nil {

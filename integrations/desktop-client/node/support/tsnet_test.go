@@ -4,6 +4,7 @@ package support
 // process and on 127.0.0.1 (no UDP socket, as in the node's own tests).
 
 import (
+	"io"
 	"net"
 	"net/http/httptest"
 	"os"
@@ -68,26 +69,13 @@ func TestOverThePrivateNetwork(t *testing.T) {
 		t.Cleanup(func() { c.Close() })
 		return &viewer{c: c}
 	}
-	var user string // the desk's user, as the control server names it
-	{
-		c := make(chan net.Conn, 1)
-		go func() { a, _ := ln.Accept(); c <- a }()
-		dial()
-		a := <-c
-		w, err := lc.WhoIs(t.Context(), a.RemoteAddr().String())
-		if err != nil || w.UserProfile == nil || w.UserProfile.LoginName == "" {
-			t.Fatal(w, err)
-		}
-		user = w.UserProfile.LoginName
-		a.Close()
-	}
-
-	r := &rig{t: t, win: &fakeWindow{ok: true}, msgs: make(chan Message, 100)}
+	erp := &fakeERP{s: State{Allowed: true, State: "taken", Helper: "Priya", SecretSHA256: hashOf(secret)}}
+	r := &rig{t: t, win: &fakeWindow{ok: true}, erp: erp, msgs: make(chan Message, 100)}
 	r.win.size(300, 200)
-	s, err := newSupport(Options{MayView: list("someone@example.com"), WhoIs: lc.WhoIs,
+	s, err := newSupport(Options{ERP: erp, WhoIs: lc.WhoIs,
 		Send:   func(m Message) { r.msgs <- m },
 		Record: func(e Entry) { r.mu.Lock(); r.log = append(r.log, e); r.mu.Unlock() }},
-		func() (source, error) { return r.win, nil })
+		func() (source, error) { return r.win, nil }, func(uintptr) (int, int) { return 300, 200 })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,39 +83,49 @@ func TestOverThePrivateNetwork(t *testing.T) {
 	defer s.Close()
 	s.Window(7, true)
 	go s.Serve(ln)
-
-	dial().closed(t) // on the network, but not an administrator
-	r.wantLog("refused: not on the list")
-	r.quiet()
-	s.o.MayView = list(user)
-
+	r.allowed()
+	s.Bar(viewID, true)
+	line := "support-v1 " + viewID + " " + secret + "\n"
 	v := dial()
-	m := r.next("support_ask")
-	if !strings.HasPrefix(m.Name, "desk-test") || !strings.Contains(m.Name, user) {
-		t.Fatal("name", m.Name)
+	io.WriteString(v.c, line)
+	v.closed(t) // on the network, but without the relay's tag
+	r.wantLog("accept, refused: not the relay")
+
+	tagged := false
+	for _, n := range control.AllNodes() {
+		if n.ComputedName == "desk-test" || strings.HasPrefix(n.Name, "desk-test") {
+			n.Tags = []string{RelayTag}
+			control.UpdateNode(n)
+			tagged = true
+		}
 	}
-	s.Answer(m.ID, true)
-	r.next("support_started")
-	s.Bar(m.ID, true)
+	if !tagged {
+		t.Fatal("the other node was not found")
+	}
+	for range 100 {
+		ip, _ := desk.TailscaleIPs()
+		if w, err := lc.WhoIs(t.Context(), ip.String()); err == nil && len(w.Node.Tags) == 1 {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	v = dial()
+	io.WriteString(v.c, line)
 	if err := v.handshake(); err != nil {
 		t.Fatal(err)
 	}
+	r.covered(false)
 	v.encodings(16, -223)
 	v.request(false)
-	if err := v.update(10 * time.Second); err != nil || !v.same(r.win) {
+	if err := v.settle(); err != nil || !v.same(r.win) {
 		t.Fatal("the picture differs", err)
 	}
 	s.Window(7, false)
 	v.request(true)
-	if err := v.update(10 * time.Second); err != nil || !v.blank() {
-		t.Fatal("not blank", err)
+	if err := v.settle(); err != nil || !v.blank() {
+		t.Fatal("not grey", err)
 	}
-	s.End(m.ID)
+	s.End("")
 	v.ends(t)
-	r.next("support_ended")
-
-	v = dial()
-	r.next("support_ask")
-	v.c.Close() // the viewer leaves during the question
 	r.next("support_ended")
 }

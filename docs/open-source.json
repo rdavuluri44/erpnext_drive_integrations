@@ -447,13 +447,14 @@
         "P194",
         "P198",
         "thinclient",
-        "desktop-client"
+        "desktop-client",
+        "support-relay"
       ],
       "status": "adopted",
       "watch": [
         "tailscale"
       ],
-      "note": "Thin clients (P194): the publisher's static build 1.104.4, pinned by version and the SHA-256 the publisher lists, built into the image. The Windows client (P198): its Go library, tsnet, v1.106.4, in our own wc-node.exe"
+      "note": "Thin clients (P194): the publisher's static build 1.104.4, pinned by version and the SHA-256 the publisher lists, built into the image. The Windows client (P198): its Go library, tsnet, v1.106.4, in our own wc-node.exe. The support relay (P347): the same library and version"
     },
     {
       "name": "Headscale",
@@ -1434,12 +1435,33 @@
     {
       "name": "noVNC",
       "repo": "https://github.com/novnc/noVNC",
-      "licence": "MPL-2.0 for the core (LICENSE.txt; other parts under their own licences, listed there; read 21 December 2026)",
+      "licence": "MPL-2.0 for the core we ship; pako in it MIT, DES code BSD (LICENSE.txt; read 26 December 2026)",
       "used_in": [
-        "P348"
+        "P198",
+        "P347",
+        "support-help"
       ],
-      "status": "evaluating",
-      "note": "thin clients (P348): a VNC viewer in the browser, considered 21 December 2026 and set aside: it needs a web page and a WebSocket bridge to be served and kept, where a viewer on the administrator's computer needs nothing on our servers. 1.7.0 (28 April 2026). Not installed"
+      "status": "adopted",
+      "note": "the picture in a helper's Desk (P198, P347; owner, 26 December 2026: a helper sees the screen inside the Desk): 1.7.0 (28 April 2026), core/ and vendor/pako unchanged in erpnext_drive_integrations/public/support_help/novnc/ with their licence texts, behind our own wrapper viewer.js, view only. The npm archive's SHA-512 was checked, and a test compares every byte. Advisories: none open at 1.7.0 (GitHub, OSV, 26 December 2026; CVE-2017-18635 was fixed in 0.6.2). Before: considered 21 December 2026 for the thin clients and set aside, because it needs a page and a bridge; now the Desk is the page and support-relay the bridge",
+      "watch": [
+        "novnc"
+      ]
+    },
+    {
+      "name": "coder/websocket (Go)",
+      "repo": "https://github.com/coder/websocket",
+      "licence": "ISC (LICENSE.txt, read 26 December 2026)",
+      "used_in": [
+        "P198",
+        "P347",
+        "support-relay",
+        "desktop-client"
+      ],
+      "status": "adopted",
+      "watch": [
+        "coder/websocket"
+      ],
+      "note": "the helper's side of the support relay (P198, P347): v1.8.17; the Windows client's node has it through Tailscale, moved to the same version. GHSA-33vc-2298-wqj8 (high, memory use of a crafted handshake, fixed in 1.8.16) is not in it; the phone app's private-network library still has 1.8.15"
     },
     {
       "name": "iPXE",
@@ -2295,6 +2317,22 @@
       "status": "evaluating",
       "not_watched": "Debian 13 packages from the thin-client image's pinned snapshot, not an image or a lock entry: their Debian security tracker and OSV entries are read whenever the snapshot moves (thin-client image SOP)",
       "note": "thin clients (P140): the portal's screen-sharing part for sway (wlroots' screencopy), xdg-desktop-portal-wlr 0.7.1-2, Debian 13; would run with chooser_type none (the one screen, no chooser program). Open in trixie: none (Debian tracker, 25 December 2026). Owner, 25 December 2026: calls only over the private network, with screen sharing in the Desk window. Already covered? No: Chromium on Wayland shares the screen or a window only through PipeWire and the desktop portal, none of which is in the image. Not added: open advisories rated high or critical by CVSS at Debian 13's versions, no fixed trixie build (Debian tracker https://security-tracker.debian.org/tracker/ and OSV https://osv.dev, read 25 December 2026); held for the owner's decision (guide thin-clients, section 23b)."
+    },
+    {
+      "name": "Go (the language and its tools)",
+      "repo": "https://github.com/golang/go",
+      "licence": "BSD-3-Clause (LICENSE, read 26 December 2026)",
+      "used_in": [
+        "P198",
+        "P347",
+        "support-relay",
+        "desktop-client"
+      ],
+      "status": "adopted",
+      "watch": [
+        "golang"
+      ],
+      "note": "builds our own programs: the Windows client's setup, updater and node, and the support relay; 1.27.5 everywhere, checked against the publisher's SHA-256 or pinned by the image's digest. Its standard library is inside each program: a security release of Go means new builds"
     },
     {
       "name": "Public Suffix List",

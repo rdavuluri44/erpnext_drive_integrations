@@ -125,6 +125,19 @@ func (s *winSource) grab(hwnd uintptr) (frame, bool) {
 	return frame{w: w, h: h, pix: s.pix}, true
 }
 
+// windowSize is the size grab would give now: a cover is made for one size of the window. 0, 0 when it cannot be told.
+func windowSize(hwnd uintptr) (int, int) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	old, _, _ := pSetDPI.Call(perMonitorV2)
+	defer pSetDPI.Call(old)
+	var r struct{ left, top, right, bottom int32 }
+	if ok, _, _ := pClientRect.Call(hwnd, uintptr(unsafe.Pointer(&r))); ok == 0 || r.right <= 0 || r.bottom <= 0 {
+		return 0, 0
+	}
+	return min(int(r.right), maxSide), min(int(r.bottom), maxSide)
+}
+
 func (s *winSource) resize(w, h int) bool {
 	s.drop()
 	info := struct { // BITMAPINFOHEADER

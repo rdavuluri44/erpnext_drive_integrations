@@ -2,7 +2,7 @@ import frappe
 from frappe.model.document import Document
 
 from erpnext_drive_integrations.custom_hr import app_settings
-from erpnext_drive_integrations.custom_hr.access import ADMIN_ROLE, holds_role, is_owner
+from erpnext_drive_integrations.custom_hr.access import is_owner
 
 
 class PhoneAppSettings(Document):
@@ -27,15 +27,11 @@ class PhoneAppSettings(Document):
         roles = set(frappe.get_all('Role', pluck='name'))
         try:
             values = app_settings.validate(stored, previous, is_owner(), roles, held)
-            for key in ('hr_link_trusted_users', 'speed_record_people_off', 'support_viewers'):
+            for key in ('hr_link_trusted_users', 'speed_record_people_off'):
                 named = values[key]
                 app_settings.trusted_users_problem(named, app_settings.effective(
                     app_settings.BY_KEY[key], previous.get(key)),
                     set(frappe.get_all('User', filters={'name': ['in', named or ['']], 'enabled': 1}, pluck='name')), key)
-            viewers = values['support_viewers']
-            app_settings.viewers_problem(viewers, app_settings.effective(
-                app_settings.BY_KEY['support_viewers'], previous.get('support_viewers')),
-                [user for user in viewers if holds_role(user, ADMIN_ROLE)])
             seen = set()
             for row in self.get(app_settings.MODULE_RULES) or []:
                 role, modules = app_settings.module_rule(row.role, row.modules, roles)

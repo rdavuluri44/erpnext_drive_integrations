@@ -55,12 +55,14 @@ type config struct {
 	StateDir      string   `json:"state_dir"`
 	Hosts         []string `json:"hosts"` // "name:port=100.x.y.z:port", see parseHosts
 	DeviceName    string   `json:"device_name"`
-	DownloadsDir  string   `json:"downloads_dir"`
 	ApprovalURL   string   `json:"approval_url"` // where a waiting node says so; its origin is the Desk's
 
-	SupportAdmins         []string `json:"support_admins"`          // not used any more (viewing.go); an app that sends it still starts
-	SupportConsentSeconds int      `json:"support_consent_seconds"` // missing or out of range: the default (support/)
-	SupportSessionMinutes int      `json:"support_session_minutes"`
+	// Not used any more; an app that sends them still starts. The ERP says who may view and for how long, and a received
+	// file is never written to the PC.
+	DownloadsDir          json.RawMessage `json:"downloads_dir"`
+	SupportAdmins         json.RawMessage `json:"support_admins"`
+	SupportConsentSeconds json.RawMessage `json:"support_consent_seconds"`
+	SupportSessionMinutes json.RawMessage `json:"support_session_minutes"`
 
 	CallServer   string `json:"call_server"` // 100.x.y.z:port; with call_password, or neither: then there is no call relay
 	CallPassword string `json:"call_password"`
@@ -160,15 +162,20 @@ func (a *app) state(state, code string) {
 // line handles one message after the first. One that is damaged or of an unknown type is ignored.
 func (a *app) line(raw []byte) {
 	var m struct {
-		T       string `json:"t"`
-		HWND    string `json:"hwnd"`
-		Visible bool   `json:"visible"`
-		ID      string `json:"id"`
-		Allow   bool   `json:"allow"`
-		Shown   bool   `json:"shown"`
-		Calls   string `json:"call_password"`
+		T       string  `json:"t"`
+		HWND    string  `json:"hwnd"`
+		Visible bool    `json:"visible"`
+		ID      string  `json:"id"`
+		Allow   bool    `json:"allow"`
+		Shown   bool    `json:"shown"`
+		Calls   string  `json:"call_password"`
+		Seq     int64   `json:"seq"`
+		All     *bool   `json:"all"`
+		Boxes   [][]int `json:"boxes"`
 	}
-	if json.Unmarshal(raw, &m) != nil {
+	// A cover that cannot be read rightly covers everything; any other damaged line is ignored.
+	bad := json.Unmarshal(raw, &m)
+	if bad != nil && m.T != "support_cover" {
 		return
 	}
 	a.mu.Lock()
@@ -182,6 +189,27 @@ func (a *app) line(raw []byte) {
 		a.hwnd, a.visible = uintptr(h), m.Visible
 		if a.support != nil {
 			a.support.Window(a.hwnd, a.visible)
+		}
+	case "support_open":
+		if a.support != nil {
+			a.support.Open(m.ID)
+		}
+	case "support_cover":
+		boxes := make([][4]int, 0, len(m.Boxes))
+		all := bad != nil || m.All == nil || *m.All
+		for _, b := range m.Boxes {
+			if len(b) != 4 {
+				all = true
+				continue
+			}
+			boxes = append(boxes, [4]int(b))
+		}
+		if a.support != nil {
+			a.support.Cover(m.Seq, all, boxes)
+		}
+	case "support_close":
+		if a.support != nil {
+			a.support.PageGone()
 		}
 	case "support_answer":
 		if a.support != nil {
@@ -213,7 +241,7 @@ func readConfig(line []byte, ok checks) (config, map[string]string, string, erro
 	dec := json.NewDecoder(bytes.NewReader(line))
 	dec.DisallowUnknownFields()
 	if dec.Decode(&in) != nil || in.T != "config" || in.V != 1 || len(in.ProxyPassword) < minSecret || len(in.HelperToken) < minSecret ||
-		ok.control(in.ControlURL) != nil || ok.approval(in.ApprovalURL) != nil || checkStateDir(in.StateDir) != nil || !filepath.IsAbs(in.DownloadsDir) {
+		ok.control(in.ControlURL) != nil || ok.approval(in.ApprovalURL) != nil || checkStateDir(in.StateDir) != nil {
 		return in, nil, "", errConfig
 	}
 	hosts, err := parseHosts(in.Hosts)
@@ -279,7 +307,7 @@ func (a *app) serve(stdin io.Reader, ok checks) error {
 	erp := erpPoster(hosts, n.dial)
 	out := openOutbox(store, hostname(), desk, erp)
 	defer out.save()
-	ls := newLocalSend(cert, n.dial, func(name string, data []byte) (string, error) { return saveDownload(in.DownloadsDir, name, data) }, out.add)
+	ls := newLocalSend(cert, n.dial, out.add)
 	ls.own = n.ownAddress
 
 	proxyLn, err := net.Listen("tcp", "127.0.0.1:0")
@@ -326,7 +354,7 @@ func (a *app) serve(stdin io.Reader, ok checks) error {
 			calls.renew(callPassword)
 		}
 	}
-	if s, err := startSupport(n, in, mayView(renew, erp), a.send); err == nil {
+	if s, err := startSupport(n, in, viewCalls{renew, erp}, a.send); err == nil {
 		defer s.Close()
 		a.support = s
 		s.Window(a.hwnd, a.visible) // what the app said before this was ready

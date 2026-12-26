@@ -22,7 +22,7 @@ App to node:
 - `{"t":"config","v":1,"proxy_password","helper_token","control_url","state_dir","hosts":[...],"device_name","downloads_dir","approval_url","support_admins":[...],"support_consent_seconds","support_session_minutes","call_server","call_password"}`
   first, once. Both secrets are new at each start, 32 characters or more. `support_admins` is accepted and not
   used any more (section 13); the two support limits are optional
-  (defaults 30 s and 60 min, ranges 10-120 s and 5-480 min). `call_server` (`100.x.y.z:port`, the call server's address on
+  (defaults 30 s and 60 min, ranges 10-120 s and 5-60 min). `call_server` (`100.x.y.z:port`, the call server's address on
   the private network, from 100.64.0.0/10) and `call_password` (new at each start, 32 characters or more) come together or not
   at all, else `bad_config`; without them the node opens no call relay (section 7). The app makes the password (64 hex digits)
   and sends both only when `chat_site` is set too.
@@ -631,7 +631,9 @@ with `{type: "state", state, helper}` and `{type: "ended", reason}`. App and nod
 - **Asked again.** After `no_answer` the helper may ask again: the same id with a new secret and a new challenge. So a device takes `support-open` for an id it has had before, and asks the person anew.
 - **Who reports an end.** The ERP takes `ended:` with any reason of this section; the first one it has stands. The thin client's gate reports the ends it decides itself: `ended_person` (End now), `time_limit`, `lost`; nothing after
   the ERP's no. For `support-close` the Desk tells the ERP and the gate answers `support-ended {reason: "ended_person"}`; the Windows client's node asks `view` first and reports `lost` when the ERP has no reason yet. A broken connection is noticed by the relay too, which tells the ERP.
-- Another helper's name in the middle of a view ends it (`not_allowed`).
+- Another helper's name in the middle of a view ends it (`not_allowed`). `secret_sha256` is the same from the question to the end of a view: the ERP makes a new secret only when a helper takes or asks
+  again. So another hash, during the question or the view, is another helper or another attempt and ends the running one; an empty hash alone ends nothing.
+- When the Desk's page goes away (another document, a closed tab, a lost connection to it), the device covers everything at once and ends the view.
 
 **Who sees "Get help".** Only where the device can be viewed: a thin client whose `tc-info` lists `support` in `can`, or a Windows client whose `desktopClient.can` has it. An older image and a plain browser do not
 show it. Taking a request and seeing the picture needs neither: every helper's Desk has that.

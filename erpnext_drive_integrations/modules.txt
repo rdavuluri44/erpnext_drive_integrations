@@ -9,4 +9,5 @@ Admin Alerts
 Phone App
 File Links
 Outside Chat
+Support Help
 File Archive

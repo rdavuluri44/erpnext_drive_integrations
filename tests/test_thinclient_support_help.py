@@ -81,10 +81,15 @@ class FakeERP:
         self.public = Ed25519PublicKey.from_public_bytes(bytes.fromhex(KEY))
         self.calls, self.answers, self.issued, self.n = [], [], set(), 0
         self.allowed_at = None   # `seconds` counts down from the allow, as the ERP's time left does
+        self.secret_sha256 = SECRET_SHA256
+        self.allow_after = None  # an Event: the reply to `answer` waits for it (a slow ERP)
+        self.refuse_allow = False
         self.lock = threading.Lock()
 
     def __call__(self, url, body, timeout):
         fields = json.loads(body)
+        if url == API + 'answer' and self.allow_after is not None:
+            self.allow_after.wait(5)
         with self.lock:
             self.calls.append((url, fields))
             if self.silent:
@@ -107,11 +112,13 @@ class FakeERP:
                     'ok': True, 'allowed': self.allowed, 'state': 'allowed' if allowed else 'taken',
                     'helper': self.helper, 'kind': 'work', 'until': 1798000000 if allowed else 0,
                     'seconds': max(0.0, self.seconds - (time.monotonic() - self.allowed_at)) if allowed else 0,
-                    'secret_sha256': SECRET_SHA256,
+                    'secret_sha256': self.secret_sha256,
                     'challenge': challenge}}).encode()
             if fields['challenge'] not in self.issued:
                 return 200, json.dumps({'message': {'ok': False, 'code': 'bad_proof'}}).encode()
             self.issued.discard(fields['challenge'])
+            if self.refuse_allow:
+                return 200, json.dumps({'message': {'ok': False, 'code': 'not_allowed'}}).encode()
             self.answers.append(fields['answer'])
             if fields['answer'] == 'allow':
                 self.allowed_at = time.monotonic()
@@ -532,6 +539,135 @@ class GateFlow(unittest.TestCase):
         self.assertFalse(gate_module.secret_matches(SECRET, ''))
         source = GATE.read_text(encoding='utf-8')
         self.assertIn('hmac.compare_digest(digest, secret_sha256)', source)
+
+    def held_relay(self, g):
+        """The relay dials while the ERP's reply to the Allow is on its way: Gate.relay runs on its own thread."""
+        out = {}
+        ours, theirs = socket.socketpair()
+        self.addCleanup(ours.close)
+        ours.sendall(f'support-v1 {VIEW} {SECRET}\n'.encode())
+        worker = threading.Thread(target=lambda: out.update(entry=g.relay(theirs, 'relay-peer'), viewer=ours),
+                                  daemon=True)
+        worker.start()
+        return worker, out
+
+    def test_a_relay_faster_than_the_erps_reply_is_held_and_then_accepted(self):
+        # Review finding (27 December 2026): a relay that dialled before the ERP's reply was refused, its secret spent.
+        erp = FakeERP()
+        erp.allow_after = threading.Event()
+        self.desk(click='accept')
+        gate_end, wayvnc = socket.socketpair()
+        server_side(gate_end)
+        g = self.gate(erp, wayvnc=wayvnc)
+        thread = g.open(VIEW)
+        self.wait_state(g, 'allowing')
+        worker, out = self.held_relay(g)
+        time.sleep(0.3)
+        self.assertTrue(worker.is_alive(), 'held while the reply is on its way')
+        erp.allow_after.set()
+        worker.join(3)
+        self.assertEqual(out['entry']['answer'], 'relay connected')
+        out['viewer'].settimeout(3)
+        self.assertEqual(out['viewer'].recv(12), b'RFB 003.008\n')
+        g.message({'type': 'support-close'})
+        thread.join(5)
+        self.assertEqual(self.answers()[:2], ['allow', 'relay connected'])
+
+    def test_a_held_relay_is_refused_when_the_erp_does_not_take_the_allow(self):
+        erp = FakeERP()
+        erp.allow_after, erp.refuse_allow = threading.Event(), True
+        self.desk(click='accept')
+        g = self.gate(erp)
+        thread = g.open(VIEW)
+        self.wait_state(g, 'allowing')
+        worker, out = self.held_relay(g)
+        time.sleep(0.2)
+        erp.allow_after.set()
+        worker.join(5)
+        thread.join(5)
+        self.assertEqual(out['entry']['answer'], 'refused: the allow was not taken')
+        self.assertNotIn('relay connected', self.answers())
+
+    def test_a_held_relay_is_refused_when_the_time_runs_out(self):
+        erp = FakeERP()
+        erp.allow_after = threading.Event()
+        self.desk(click='accept')
+        g = self.gate(erp)
+        g.hold_seconds = 0.3
+        thread = g.open(VIEW)
+        self.wait_state(g, 'allowing')
+        worker, out = self.held_relay(g)
+        worker.join(3)
+        self.assertEqual(out['entry']['answer'], 'refused: the allow was not taken in time')
+        erp.allow_after.set()
+        self.wait_state(g, 'allowed')
+        _again, again = self.relay(g)
+        self.assertEqual(again['answer'], 'refused: no view open', 'the secret was shown once; it counts once')
+        g.message({'type': 'support-close'})
+        thread.join(5)
+
+    def test_a_relay_before_the_persons_allow_is_refused_at_once(self):
+        erp = FakeERP()
+        self.desk(click=None)
+        g = self.gate(erp, timeout=5)
+        thread = g.open(VIEW)
+        self.wait_state(g, 'prompt')
+        _v, entry = self.relay(g)
+        self.assertEqual(entry['answer'], 'refused: no view open', 'not held: the person has not allowed')
+        g.message({'type': 'support-close'})
+        thread.join(5)
+
+    def test_the_same_name_with_another_secret_during_the_question_is_another_helper(self):
+        # Review finding (27 December 2026): two people can share a name; the secret's hash tells them apart.
+        erp = FakeERP()
+        desk = self.desk(click=None)
+        g = self.gate(erp, timeout=1)
+        thread = g.open(VIEW)
+        desk.wait_for('request')
+        erp.secret_sha256 = hashlib.sha256(('cd' * 32).encode('ascii')).hexdigest()
+        time.sleep(0.3)
+        desk.send({'type': 'answer', 'id': desk.wait_for('request')[0]['id'], 'answer': 'accept'})
+        thread.join(5)
+        self.assertEqual(desk.wait_for('support-ended')[0]['reason'], 'not_allowed')
+        self.assertEqual(erp.answers, [], 'no allow is sent for a helper the person was not asked about')
+        self.assertEqual(self.answers()[-1], 'refused: another helper')
+
+    def test_the_consent_connection_dropping_covers_everything_at_once(self):
+        # Review finding (27 December 2026): a page gone (sign-out, reload, crash) left the last boxes in place.
+        erp = FakeERP()
+        desk = self.desk(click=None)
+        g = self.gate(erp, timeout=5)
+        thread = g.open(VIEW)
+        session = self.wait_state(g, 'prompt')
+        desk.send({'type': 'cover', 'seq': 1, 'all': False, 'boxes': []})
+        desk.wait_for('cover-ok')
+        self.assertEqual(session.cover.state(), 'none')
+        desk.conn.shutdown(socket.SHUT_RDWR)   # Linux: a close() while another thread is in recv() sends nothing
+        desk.conn.close()
+        until = time.monotonic() + 2
+        while session.cover.state() != 'all' and time.monotonic() < until:
+            time.sleep(0.01)
+        self.assertEqual(session.cover.state(), 'all')
+        g.message({'type': 'support-close'})
+        thread.join(5)
+
+    def test_support_close_covers_everything_before_the_view_ends(self):
+        erp = FakeERP()
+        self.desk(click='accept')
+        gate_end, wayvnc = socket.socketpair()
+        server_side(gate_end)
+        g = self.gate(erp, wayvnc=wayvnc)
+        thread = g.open(VIEW)
+        session = self.wait_state(g, 'allowed')
+        viewer, _entry = self.relay(g)
+        self.addCleanup(viewer.close)
+        self.wait_state(g, 'connected')
+        session.cover.set(1, False, ())
+        self.assertEqual(session.cover.state(), 'none')
+        g.message({'type': 'support-close'})
+        self.assertEqual(session.cover.state(), 'all', 'grey at once, while the view is still ending')
+        thread.join(5)
+        self.assertEqual(self.answers()[-1], 'session over (closed by the Desk)')
 
     def test_allowed_false_while_viewing_ends_at_once(self):
         erp = FakeERP()

@@ -22,7 +22,8 @@ STACKS = {p.name.replace('.compose.json', '') for p in (ROOT / 'deployment/stack
 STACKS = {'editor' if s == 'editor-onlyoffice' else s for s in STACKS}
 # headscale: a stack run from its own compose file in its host folder (integrations/headscale, P29), not from
 # deployment/stacks; its running commit is the rendered-from.json record its renderer writes (P201).
-PSEUDO = {'proxy', 'host', 'test', 'mobile', 'headscale'}
+# support-relay: the same (integrations/support-relay, P347); whoever starts it writes the commit beside it.
+PSEUDO = {'proxy', 'host', 'test', 'mobile', 'headscale', 'support-relay'}
 
 
 def tracked():

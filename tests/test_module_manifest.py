@@ -131,6 +131,9 @@ CROSSED = {
     ('onboarding', 'custom-hr'): ("an approval needs the key phone and the day's check-in", 'onboarding/amendment.py onboarding/vendor.py'),
     ('onboarding', 'phone-app-server'): ("a vendor's number is checked there", 'onboarding/mobile_check.py'),
     ('onboarding', 'portal-sso'): ("dates in the form the site's locale says", 'onboarding/respond.py'),
+    ('portal-sso', 'support-help'): (
+        'P347: a Windows client that proved itself at the sign-in is remembered for a request for help; a failure stops nothing.',
+        'portal/browser_block.py'),
     ('portal-sso', 'admin-board'): (DESK_PAGE, 'www/place_holder.py'),
     ('portal-sso', 'cameras'): (DESK_PAGE, 'www/place_holder.py'),
     ('portal-sso', 'custom-hr'): (
@@ -145,7 +148,7 @@ CROSSED = {
     ('private-network-devices', 'admin-alerts'): (ALERT, 'private_network/api.py private_network/tpm.py private_network/waiting.py'),
     ('private-network-devices', 'custom-hr'): (
         "a change needs the key phone and the day's check-in; its limits are phone app settings",
-        'private_network/api.py private_network/phone.py private_network/support_viewers.py '
+        'private_network/api.py private_network/phone.py '
         'private_network/thinclient_keys.py private_network/tpm.py private_network/waiting.py www/thinclient_approvals.py'),
     ('team-tasks', 'notifications'): (
         "the notice of a cancelled day is known by its word and its record in the notices' rules: the worker may not open "

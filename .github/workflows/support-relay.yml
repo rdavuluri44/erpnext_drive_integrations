@@ -1,0 +1,46 @@
+# The support relay (P198, P347): its tests with a look for data races, both directions of the protocol under fuzzing, the
+# Desk's viewer (noVNC) in a real browser against it, and its image. Read-only, nothing private.
+name: Support relay
+on:
+  workflow_dispatch:      # by hand, when the path filters below skip a commit
+  push:
+    branches: ['p198/**', main]
+    paths: &paths ['integrations/support-relay/**', 'erpnext_drive_integrations/public/support_help/**', '.github/workflows/support-relay.yml']
+  pull_request:
+    paths: *paths
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: integrations/support-relay
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Go, the version of go.mod, checksum checked
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/go.tar.gz" https://go.dev/dl/go1.27.5.linux-amd64.tar.gz
+          echo "174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91  $RUNNER_TEMP/go.tar.gz" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/sdk" && tar -C "$RUNNER_TEMP/sdk" -xzf "$RUNNER_TEMP/go.tar.gz"
+          echo "$RUNNER_TEMP/sdk/go/bin" >> "$GITHUB_PATH"
+      - run: go vet . && go vet -tags "$(cat tags.txt)" .
+      - run: go test -race -count=1 -v .
+        env:
+          RELAY_CHROME: google-chrome
+      - run: go test -run xxx -fuzz FuzzFromTheDevice -fuzztime 40s . && go test -run xxx -fuzz FuzzFromTheHelper -fuzztime 40s .
+      - name: The image
+        run: |
+          docker build -q -t support-relay:check .
+          test "$(docker image inspect -f '{{.Config.User}}' support-relay:check)" = 65532:65532
+          if docker run --rm --entrypoint /bin/sh support-relay:check -c true; then echo 'it has a shell'; exit 1; fi
+          if docker run --rm support-relay:check > out.txt 2>&1; then echo 'it runs without settings'; exit 1; fi
+          grep 'must be https' out.txt
+          if docker run --rm support-relay:check healthcheck; then echo 'healthy with nothing running'; exit 1; fi
+          docker image inspect -f '{{.Size}} bytes' support-relay:check

@@ -17,6 +17,7 @@ import (
 	"time"
 	"unsafe"
 
+	"example.com/erp/wc-node/support"
 	"golang.org/x/sys/windows"
 )
 
@@ -262,59 +263,78 @@ func realStore(t *testing.T, store keyStore) {
 	}
 }
 
-// The question of CONTRACT.md, section 13, with the ERP side's own vector.
-func TestMayView(t *testing.T) {
+// The questions of CONTRACT.md, section 17, with the ERP side's own values (tests/test_support_help.py).
+func TestViewCalls(t *testing.T) {
 	r := newRenewal(t, t.TempDir(), noChip{})
-	r.origin, r.node = "https://desk.example.com", func() string { return strings.Repeat("a", 32) }
-	r.Now = &signingKey{Seed: bytes.Repeat([]byte{1}, 32)}
+	r.origin, r.node = "https://desk.example.com", func() string { return strings.Repeat("b", 32) }
+	r.Now = &signingKey{Seed: bytes.Repeat([]byte{7}, 32)}
+	view, challenge := strings.Repeat("c", 32), strings.Repeat("d", 64)
+	if got, _ := r.signed("wc-support-view-v1", r.origin, r.node(), "wc-0123abcd", view); got != "e8fb8b963a4ff688ed28e612e221a60b8e888c89e7ae7609b2f558e3b56fd9d26ac8097f021cb1f9b9400fa05d864bb2515811b9dd15d0815fd6246edbc7f104" {
+		t.Error("view:", got)
+	}
+	if got, _ := r.signed("wc-support-answer-v1", r.origin, r.node(), "wc-0123abcd", view, challenge, "allow"); got != "5255728d9f9c541f781f0462d33c7101dc6d4a8066d3eeb17b66c58b6b56d8c2b0e20bc225169355876446a9fcd3b0ec3e3ef8612c6b4bc83568792a377bd90f" {
+		t.Error("answer:", got)
+	}
 	var answer string
 	status, asked := 200, 0
 	var fail error
-	may := mayView(r, func(url string, body []byte) (int, []byte, error) {
+	calls := viewCalls{r, func(url string, body []byte) (int, []byte, error) {
 		asked++
 		var q map[string]string
-		if json.Unmarshal(body, &q) != nil || len(q) != 4 || url != r.origin+"/api/method/erpnext_drive_integrations.private_network.support_viewers.may_view" ||
-			q["viewer"] != "boss@example.com" || q["machine_key"] != r.node() || q["name"] != hostname() ||
-			!verified(r.Now.public(), "wc-support-v1\nhttps://desk.example.com\n"+r.node()+"\n"+hostname()+"\nboss@example.com", q["signature"]) {
+		if json.Unmarshal(body, &q) != nil || q["machine_key"] != r.node() || q["name"] != hostname() || q["view"] != view {
 			t.Errorf("asked %s %s", url, body)
 		}
+		word, more, n := "wc-support-view-v1", "", 4
+		if url == r.origin+answerMethod {
+			word, more, n = "wc-support-answer-v1", "\n"+challenge+"\nallow", 6
+		} else if url != r.origin+viewMethod {
+			t.Error(url)
+		}
+		if len(q) != n || !verified(r.Now.public(), word+"\nhttps://desk.example.com\n"+r.node()+"\n"+hostname()+"\n"+view+more, q["signature"]) {
+			t.Errorf("signed otherwise: %s", body)
+		}
 		return status, []byte(answer), fail
-	})
-	const yes, no, unknown = 1, 2, 3
-	try := func(want int, viewer string) {
-		t.Helper()
-		ok, err := may(t.Context(), viewer)
-		got := no
-		if err != nil {
-			got = unknown
-		} else if ok {
-			got = yes
-		}
-		if got != want || ok && err != nil {
-			t.Error(answer, status, fail, "gave", ok, err)
-		}
+	}}
+	answer = `{"message":{"ok":true,"allowed":true,"state":"taken","helper":"Priya","secret_sha256":"x","challenge":"y","seconds":5,"answer_seconds":30,"reason":""}}`
+	if s, err := calls.View(t.Context(), view); err != nil || s != (support.State{Allowed: true, State: "taken", Helper: "Priya", SecretSHA256: "x", Challenge: "y", Seconds: 5, AnswerSeconds: 30}) {
+		t.Fatalf("%+v %v", s, err)
 	}
-	for a, want := range map[string]int{
-		`{"message":{"ok":true,"allowed":true}}`: yes, `{"message":{"ok":true,"allowed":false}}`: no, `{"message":{"ok":false,"code":"not_known"}}`: no,
-		`{"message":{"ok":false,"code":"bad_proof"}}`: unknown, `{"message":{"ok":false,"allowed":true}}`: unknown, `{"message":{"ok":true}}`: unknown,
-		`{"message":{"ok":true,"allowed":"yes"}}`: unknown, `{"ok":true,"allowed":true}`: unknown, `<html>`: unknown, ``: unknown,
+	for a, usable := range map[string]bool{
+		`{"message":{"ok":true,"allowed":false,"state":"ended","reason":"lost"}}`: true, `{"message":{"ok":false,"code":"not_known"}}`: true,
+		`{"message":{"ok":false,"code":"bad_proof"}}`: false, `{"message":{"ok":false,"allowed":true}}`: false, `{"message":{"ok":true}}`: false,
+		`{"message":{"ok":true,"allowed":"yes"}}`: false, `{"ok":true,"allowed":true}`: false, `<html>`: false, ``: false, `{"message":null}`: false,
 	} {
 		answer = a
-		try(want, "boss@example.com")
+		if s, err := calls.View(t.Context(), view); s.Allowed || (err == nil) != usable {
+			t.Error(a, "gave", s, err)
+		}
+		if ok, _ := calls.Answer(t.Context(), view, challenge, "allow"); ok && !strings.Contains(a, `"ok":true,`) && !strings.Contains(a, `{"ok":true}`) {
+			t.Error(a, "was taken as done")
+		}
 	}
 	answer, status = `{"message":{"ok":true,"allowed":true}}`, 500
-	try(unknown, "boss@example.com")
+	if _, err := calls.View(t.Context(), view); err == nil {
+		t.Error("status 500 counted")
+	}
 	status, fail = 200, errors.New("down")
-	try(unknown, "boss@example.com")
+	if _, err := calls.View(t.Context(), view); err == nil {
+		t.Error("a failure counted")
+	}
 	fail = nil
 	before := asked
-	for _, bad := range []string{"boss@example.com\nx", "a\x00", "\xff", strings.Repeat("a", 141)} {
-		try(no, bad)
+	for _, bad := range []string{"", view + "\nx", strings.ToUpper(view), view[1:]} {
+		if _, err := calls.View(t.Context(), bad); err == nil {
+			t.Error("asked for", bad)
+		}
+		if ok, err := calls.Answer(t.Context(), bad, challenge, "allow"); ok || err == nil {
+			t.Error("answered", bad)
+		}
 	}
+	calls.Answer(t.Context(), view, "x\ny", "allow")
 	r.node = func() string { return "" }
-	try(unknown, "boss@example.com")
+	calls.View(t.Context(), view)
 	if asked != before {
-		t.Error("asked for a name that cannot be signed, or without a place on the network")
+		t.Error("asked for what cannot be signed, or without a place on the network")
 	}
 }
 

@@ -106,7 +106,7 @@ class RenderTest(unittest.TestCase):
     def test_policy_names_the_admins_from_the_profile_and_lets_them_reach_every_node(self):
         policy = _policy(render.render_policy(PROFILE))
         self.assertEqual(policy["groups"]["group:admins"], ["admin@", "admin-person@example.com"])
-        self.assertIn({"action": "accept", "src": ["group:admins"], "dst": ["*:*"]}, policy["acls"])
+        self.assertIn({"action": "accept", "src": ["group:admins"], "dst": ["*:1-5899", "*:5901-65535"]}, policy["acls"])
         self.assertEqual([r for r in policy["acls"] if "tag:phone" in r["src"]][0]["dst"], ["tag:erp:443"])
 
     def test_the_build_vm_is_reached_only_by_the_developer_pc_on_ssh(self):
@@ -131,21 +131,42 @@ class RenderTest(unittest.TestCase):
         self.assertNotIn("./signin-gate/", body)
         self.assertNotIn("ports:", body)
 
-    def test_the_windows_client_reaches_the_erp_and_localsend_and_never_the_signin_gate(self):
-        # P198 (owner, 24 December 2026): the WC's own tag, never the thin clients' sign-in gate.
+    def test_the_windows_client_reaches_the_erp_and_localsend_and_never_the_thin_clients_gate(self):
+        # P198 (owner, 24 December 2026): the WC's own tag, never the thin clients' sign-in gate; its own one since 26 December.
+        own_gate = {"action": "accept", "src": ["tag:desktopclient"], "proto": "tcp", "dst": ["tag:signin-gate-desktop:443"]}
         policy = _policy((MODULE / "policy.hujson").read_text(encoding="utf-8"))
         self.assertEqual(policy["tagOwners"]["tag:desktopclient"], ["group:admins"])
         mine = [r for r in policy["acls"] if any("desktopclient" in s or s == "*" for s in r["src"])]
         self.assertEqual(mine, [
             {"action": "accept", "src": ["tag:desktopclient"], "proto": "tcp", "dst": ["tag:erp:443"]},
             {"action": "accept", "src": ["tag:desktopclient"], "proto": "udp", "dst": ["tag:erp:7882"]},
+            own_gate,
             {"action": "accept", "src": ["tag:desktopclient"], "proto": "tcp",
              "dst": ["tag:desktopclient:53317", "tag:thinclient:53317"]}])
-        # The gate: thin clients only, besides the administrators' rule for every node.
+        self.assertEqual(policy["tagOwners"]["tag:signin-gate-desktop"], ["group:admins"])
+        # Each gate has its own kind of device, besides the administrators' rule for every node.
         everything = (["group:admins"], ["tag:admin"])
         self.assertEqual([r for r in policy["acls"] if any(d.startswith("tag:signin-gate") for d in r["dst"])],
-                         [{"action": "accept", "src": ["tag:thinclient"], "dst": ["tag:signin-gate:443"]}])
+                         [{"action": "accept", "src": ["tag:thinclient"], "dst": ["tag:signin-gate:443"]}, own_gate])
         self.assertEqual([r["src"] for r in policy["acls"] if any(d.startswith("*") for d in r["dst"])], list(everything))
+
+    def test_only_the_support_relay_reaches_a_viewing_port(self):
+        # P347 (owner, 26 December 2026): a screen is seen inside the Desk only; no viewer of an administrator connects.
+        policy = _policy(render.render_policy(PROFILE))
+        self.assertEqual(policy["tagOwners"]["tag:support-relay"], ["group:admins"])
+
+        def holds(ports, port):
+            return ports == "*" or any(int(p.split("-")[0]) <= port <= int(p.split("-")[-1]) for p in ports.split(","))
+        reach = [(r["src"], r.get("proto"), d) for r in policy["acls"] for d in r["dst"] if holds(d.rpartition(":")[2], 5900)]
+        self.assertEqual(reach, [(["tag:support-relay"], "tcp", "tag:thinclient:5900"),
+                                 (["tag:support-relay"], "tcp", "tag:desktopclient:5900")])
+        self.assertEqual([r["dst"] for r in policy["acls"] if "tag:support-relay" in r["src"]],
+                         [["tag:thinclient:5900", "tag:desktopclient:5900"]], "nothing else of any node")
+        self.assertFalse([d for r in policy["acls"] for d in r["dst"] if d.startswith("tag:support-relay")])
+        for src in (["group:admins"], ["tag:admin"]):
+            mine = [d.rpartition(":")[2] for r in policy["acls"] if r["src"] == src for d in r["dst"] if d.startswith("*")]
+            for port in (1, 22, 443, 5899, 5901, 53317, 65535):
+                self.assertTrue(any(holds(p, port) for p in mine), (src, port))
 
     def test_calls_from_thin_and_windows_clients_only_and_one_way(self):
         # P140, P198 (owner, 25 December 2026): the call server's UDP port, on the ERP's node; nobody else's rule names it.
@@ -167,12 +188,12 @@ class RenderTest(unittest.TestCase):
                          [r for r in policy["acls"] if r["src"] == ["tag:desktopclient"] and r["dst"][0].startswith("tag:erp:")])
 
     def test_who_reaches_a_windows_client(self):
-        # LocalSend from Windows clients and thin clients; support viewing from the administrators' devices only.
+        # LocalSend from Windows clients and thin clients; its screen from the support relay only.
         policy = _policy((MODULE / "policy.hujson").read_text(encoding="utf-8"))
         got = sorted((s, r.get("proto"), d) for r in policy["acls"] for s in r["src"] for d in r["dst"]
                      if d.startswith("tag:desktopclient"))
-        self.assertEqual(got, [("tag:admin", "tcp", "tag:desktopclient:5900"),
-                               ("tag:desktopclient", "tcp", "tag:desktopclient:53317"),
+        self.assertEqual(got, [("tag:desktopclient", "tcp", "tag:desktopclient:53317"),
+                               ("tag:support-relay", "tcp", "tag:desktopclient:5900"),
                                ("tag:thinclient", "tcp", "tag:desktopclient:53317")])
 
     def test_thin_clients_reach_the_call_server_by_udp_on_its_port_only(self):

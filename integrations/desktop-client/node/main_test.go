@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"net"
@@ -248,34 +249,25 @@ func TestEndToEnd(t *testing.T) {
 	}))
 	defer desk.Close()
 
-	// The ERP's list for support viewing, over the private network: it checks the question as the ERP does.
-	var mayView atomic.Bool
-	lists, err := server.Listen("tcp", ":8443")
+	// The ERP's word on a view, over the private network: it checks each question as support_help/device_api.py does.
+	erp := &viewERP{state: "ended"}
+	calls, err := server.Listen("tcp", ":8443")
 	if err != nil {
 		t.Fatal(err)
 	}
-	go http.Serve(lists, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var q map[string]string
-		if r.URL.Path != mayViewMethod || json.NewDecoder(r.Body).Decode(&q) != nil {
-			w.WriteHeader(404)
-			return
-		}
+	go http.Serve(calls, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		saidMu.Lock()
 		known := slices.Collect(maps.Keys(renewKeys))
 		saidMu.Unlock()
-		text := strings.Join([]string{"wc-support-v1", desk.URL, q["machine_key"], q["name"], q["viewer"]}, "\n")
-		if len(q) != 4 || len(known) != 1 || !verified(known[0], text, q["signature"]) || !strings.Contains(q["viewer"], "@") {
-			io.WriteString(w, `{"message":{"ok":false,"code":"bad_proof"}}`)
-			return
-		}
-		io.WriteString(w, `{"message":{"ok":true,"allowed":`+strconv.FormatBool(mayView.Load())+`}}`)
+		erp.answer(w, r, desk.URL, known)
 	}))
 
-	dir, downloads := filepath.Join(t.TempDir(), "node"), t.TempDir()
+	dir := filepath.Join(t.TempDir(), "node")
 	in := config{T: "config", V: 1, ProxyPassword: testPassword, HelperToken: testToken, ControlURL: control.HTTPTestServer.URL, StateDir: dir, DeviceName: "Front office",
 		CallServer: serverIP + ":7882", CallPassword: testCallPassword,
-		SupportAdmins: []string{"admin@example.test"}, SupportConsentSeconds: 20,
-		DownloadsDir: downloads, ApprovalURL: desk.URL + "/announce", Hosts: []string{
+		// What an app of before may still send.
+		SupportAdmins: json.RawMessage(`["admin@example.test"]`), SupportConsentSeconds: json.RawMessage("20"), DownloadsDir: json.RawMessage(`"Downloads"`),
+		ApprovalURL: desk.URL + "/announce", Hosts: []string{
 			"erp.example.test:443=" + serverIP + ":443",
 			strings.TrimPrefix(desk.URL, "http://") + "=" + serverIP + ":8443",
 			"gone.example.test:443=100.127.255.250:443", // an address no peer has: never tried over the PC's own network
@@ -327,8 +319,8 @@ func TestEndToEnd(t *testing.T) {
 	}
 	loopbackOnly(t, uint32(c.cmd.Process.Pid), addr)
 
-	localSendOverTheNetwork(t, c, control, server, desk.URL, helperAddr, downloads)
-	supportOverTheNetwork(t, c, control, server, filepath.Join(dir, supportRecordFile), &mayView)
+	localSendOverTheNetwork(t, c, control, server, desk.URL, helperAddr)
+	supportOverTheNetwork(t, c, control, server, filepath.Join(dir, supportRecordFile), erp)
 	callsOverTheNetwork(t, c, server, serverIP)
 
 	// A second one on the same state folder.
@@ -446,7 +438,7 @@ func renewalOverTheHelper(t *testing.T, desk, helperAddr string, keys func() []s
 
 // localSendOverTheNetwork: the running program and a "thin client" on the private network send each other a file, as
 // the Desk's page asks for it.
-func localSendOverTheNetwork(t *testing.T, c *child, control *testcontrol.Server, other *tsnet.Server, desk, helperAddr, downloads string) {
+func localSendOverTheNetwork(t *testing.T, c *child, control *testcontrol.Server, other *tsnet.Server, desk, helperAddr string) {
 	call := func(method, path, body string) (int, map[string]any) {
 		t.Helper()
 		r, _ := http.NewRequest(method, "http://"+helperAddr+path, strings.NewReader(body))
@@ -488,8 +480,8 @@ func localSendOverTheNetwork(t *testing.T, c *child, control *testcontrol.Server
 	if err != nil {
 		t.Fatal(err)
 	}
-	theirs, theirDir := &reports{}, t.TempDir()
-	peer := newLocalSend(cert, dial, func(name string, data []byte) (string, error) { return saveDownload(theirDir, name, data) }, theirs.add)
+	theirs := &reports{}
+	peer := newLocalSend(cert, dial, theirs.add)
 	peer.setOurs(map[string]string{me: tagWindows})
 	peer.begin("ravi@example.test")
 	peer.setFullName("Ravi Kumar")
@@ -536,7 +528,10 @@ func localSendOverTheNetwork(t *testing.T, c *child, control *testcontrol.Server
 		}
 		return len(in) == 1
 	})
-	theirs.wants(t, "received accepted out.txt")
+	until(t, "their file", func() bool {
+		in := peer.status()["received"].([]map[string]any)
+		return len(in) == 1 && in[0]["name"] == "out.txt"
+	})
 
 	if _, err := peer.ask(t.Context(), me, lsPort); err != nil {
 		t.Fatal(err)
@@ -553,8 +548,26 @@ func localSendOverTheNetwork(t *testing.T, c *child, control *testcontrol.Server
 		return len(in) == 1
 	})
 	theirs.wants(t, "sent sent in.txt")
-	if b, _ := os.ReadFile(filepath.Join(downloads, "in.txt")); string(b) != "to the WC" {
-		t.Fatalf("in Downloads: %q", b)
+	_, st = call("GET", "/localsend/status", "")
+	got, _ := st["received"].([]any)
+	if len(got) != 1 {
+		t.Fatal(st)
+	}
+	id := got[0].(map[string]any)["id"].(string)
+	r, _ := http.NewRequest("GET", "http://"+helperAddr+"/localsend/received/"+id, nil)
+	r.Header.Set("Origin", desk)
+	r.Header.Set(helperToken, testToken)
+	resp, err := http.DefaultClient.Do(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if string(b) != "to the WC" || resp.Header.Get("Content-Type") != "application/octet-stream" || resp.Header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("the Desk got %q %v", b, resp.Header)
+	}
+	if status, m := call("POST", "/localsend/received/"+id+"/saved", `{"result":"accepted","drive_path":"/x"}`); status != 200 || m["saved"] != true {
+		t.Fatal(status, m)
 	}
 
 	c.say(`{"t":"something new"}`)
@@ -590,85 +603,156 @@ func loopbackOnly(t *testing.T, pid uint32, addr string) {
 	}
 }
 
-// supportOverTheNetwork: the running program asks the person before a viewer gets a byte, and hears persons on the ERP's list only.
-// No real window: what a viewer sees is tested in support/.
-func supportOverTheNetwork(t *testing.T, c *child, control *testcontrol.Server, viewer *tsnet.Server, record string, mayView *atomic.Bool) {
+// viewERP is the ERP's side of one view after another.
+type viewERP struct {
+	mu        sync.Mutex
+	view      string
+	state     string
+	challenge string
+	answers   []string
+}
+
+const viewSecret = "abababababababababababababababababababababababababababababababab"
+
+func (e *viewERP) taken(view string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.view, e.state = view, "taken"
+}
+
+func (e *viewERP) said() string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return strings.Join(e.answers, ", ")
+}
+
+func (e *viewERP) answer(w http.ResponseWriter, r *http.Request, site string, known []string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	var q map[string]string
+	if json.NewDecoder(r.Body).Decode(&q) != nil {
+		w.WriteHeader(400)
+		return
+	}
+	lines := []string{"wc-support-view-v1", site, q["machine_key"], q["name"], q["view"]}
+	want := 4
+	if r.URL.Path == answerMethod {
+		lines, want = append(lines, q["challenge"], q["answer"]), 6
+		lines[0] = "wc-support-answer-v1"
+	} else if r.URL.Path != viewMethod {
+		w.WriteHeader(404)
+		return
+	}
+	if len(q) != want || len(known) != 1 || q["view"] != e.view || !verified(known[0], strings.Join(lines, "\n"), q["signature"]) {
+		io.WriteString(w, `{"message":{"ok":false,"code":"bad_proof"}}`)
+		return
+	}
+	if r.URL.Path == answerMethod {
+		if q["challenge"] != e.challenge {
+			io.WriteString(w, `{"message":{"ok":false,"code":"bad_proof"}}`)
+			return
+		}
+		e.challenge = ""
+		e.answers = append(e.answers, q["answer"])
+		if e.state = "ended"; q["answer"] == "allow" {
+			e.state = "allowed"
+		}
+		io.WriteString(w, `{"message":{"ok":true}}`)
+		return
+	}
+	e.challenge = randomHex(32)
+	reply, _ := json.Marshal(map[string]any{"message": map[string]any{"ok": true, "allowed": e.state != "ended", "state": e.state, "helper": "Priya",
+		"secret_sha256": sha256Hex([]byte(viewSecret)), "challenge": e.challenge, "seconds": 3600, "answer_seconds": 20, "reason": ""}})
+	w.Write(reply)
+}
+
+// supportOverTheNetwork: the running program asks the ERP and the person before the relay gets a byte, and hears the relay only.
+// No real window: what a helper sees is tested in support/.
+func supportOverTheNetwork(t *testing.T, c *child, control *testcontrol.Server, relay *tsnet.Server, record string, erp *viewERP) {
 	me := ""
 	for _, n := range control.AllNodes() {
 		if n.Hostinfo.Hostname() == hostname() {
 			me = n.Addresses[0].Addr().String()
 		}
 	}
+	view := strings.Repeat("c", 32)
 	dial := func() net.Conn {
 		t.Helper()
-		conn, err := viewer.Dial(t.Context(), "tcp", net.JoinHostPort(me, strconv.Itoa(support.Port)))
+		conn, err := relay.Dial(t.Context(), "tcp", net.JoinHostPort(me, strconv.Itoa(support.Port)))
 		if err != nil {
 			t.Fatal(err)
 		}
 		conn.SetDeadline(time.Now().Add(30 * time.Second))
+		io.WriteString(conn, "support-v1 "+view+" "+viewSecret+"\n")
 		return conn
 	}
-	c.say(`{"t":"window","hwnd":"1","visible":true}`)
-	conn := dial() // a thin client
-	if b, _ := io.ReadAll(conn); len(b) != 0 {
-		t.Fatalf("a thin client got %q", b)
+	nothing := func(what string, conn net.Conn) {
+		t.Helper()
+		if b, _ := io.ReadAll(conn); len(b) != 0 {
+			t.Fatalf("%s got %q", what, b)
+		}
 	}
+	ended := func(want string) {
+		t.Helper()
+		if m := c.next(t, "support_ended", ""); m["id"] != view || m["reason"] != want {
+			t.Fatal(m)
+		}
+	}
+	c.say(`{"t":"window","hwnd":"1","visible":true}`)
+	open := `{"t":"support_open","id":"` + view + `"}`
+	c.say(open) // the page says so, the ERP does not
+	ended("lost")
+	nothing("a thin client", dial())
 	for _, n := range control.AllNodes() {
 		if n.Hostinfo.Hostname() != hostname() {
-			n.Tags = nil // a person's own device
+			n.Tags = []string{support.RelayTag}
 			control.UpdateNode(n)
 		}
 	}
 	time.Sleep(time.Second) // until the node has heard of it
-	conn = dial()
-	if b, _ := io.ReadAll(conn); len(b) != 0 {
-		t.Fatalf("a person who is not on the list got %q", b)
-	}
-	if b, _ := os.ReadFile(record); !strings.Contains(string(b), "refused: not on the list") {
+	nothing("the relay with nothing open", dial())
+	if b, _ := os.ReadFile(record); !strings.Contains(string(b), "refused: not the relay") {
 		t.Fatalf("the record: %q", b)
 	}
-	mayView.Store(true)
-	conn = dial()
-	id := c.next(t, "support_ask", "")["id"].(string)
-	c.say(`{"t":"support_answer","id":"` + id + `","allow":false}`)
-	if b, _ := io.ReadAll(conn); len(b) != 0 {
-		t.Fatalf("after Decline the viewer got %q", b)
-	}
-	if m := c.next(t, "support_ended", ""); m["id"] != id {
+	erp.taken(view)
+	c.say(open)
+	if m := c.next(t, "support_ask", ""); m["id"] != view || m["name"] != "Priya" {
 		t.Fatal(m)
 	}
-	conn = dial()
-	before := id
-	id = c.next(t, "support_ask", "")["id"].(string)
-	// Allow for the question before this one, or for none, is not Allow for this one.
-	c.say(`{"t":"support_answer","id":"` + before + `","allow":true}`)
-	c.say(`{"t":"support_answer","allow":true}`)
-	conn.SetReadDeadline(time.Now().Add(2 * time.Second))
-	var late net.Error
-	if n, err := conn.Read(make([]byte, 1)); n != 0 || !errors.As(err, &late) || !late.Timeout() {
-		t.Fatal("another question's answer counted:", n, err)
-	}
-	conn.SetDeadline(time.Now().Add(30 * time.Second))
-	c.say(`{"t":"support_answer","id":"` + id + `","allow":true}`)
+	nothing("the relay before Allow", dial())
+	c.say(`{"t":"support_answer","id":"` + view + `","allow":false}`)
+	ended("declined")
+	erp.taken(view)
+	c.say(open)
+	c.next(t, "support_ask", "")
+	c.say(`{"t":"support_answer","allow":true}`) // for no question
+	c.say(`{"t":"support_answer","id":"` + view + `","allow":true}`)
 	c.next(t, "support_started", "")
+	conn := dial()
 	conn.SetReadDeadline(time.Now().Add(time.Second))
+	var late net.Error
 	if n, err := conn.Read(make([]byte, 1)); n != 0 || !errors.As(err, &late) || !late.Timeout() {
 		t.Fatal("something was sent before the bar was shown:", n, err)
 	}
 	conn.SetDeadline(time.Now().Add(30 * time.Second))
-	c.say(`{"t":"support_bar","id":"` + id + `","shown":true}`)
+	c.say(`{"t":"support_bar","id":"` + view + `","shown":true}`)
 	hello := make([]byte, 12)
 	if _, err := io.ReadFull(conn, hello); err != nil || !strings.HasPrefix(string(hello), "RFB 003.") {
 		t.Fatalf("after Allow: %q %v", hello, err)
 	}
-	c.say(`{"t":"signed_out","call_password":"` + testCallPassword + `"}`)
-	if m := c.next(t, "support_ended", ""); m["id"] != id {
+	c.say(`{"t":"support_cover","seq":3,"all":false,"boxes":[]}`)
+	if m := c.next(t, "support_cover_ok", ""); m["seq"] != 3.0 {
 		t.Fatal(m)
 	}
+	c.say(`{"t":"signed_out","call_password":"` + testCallPassword + `"}`)
+	ended("signed_out")
 	io.ReadAll(conn)
+	if got := erp.said(); got != "decline, allow, ended:signed_out" {
+		t.Fatal(got)
+	}
 	until(t, "the record", func() bool {
 		b, _ := os.ReadFile(record)
-		return strings.Contains(string(b), `"decline"`) && strings.Contains(string(b), `"accept"`) && strings.Contains(string(b), "session over (signed out)")
+		return strings.Contains(string(b), `"declined"`) && strings.Contains(string(b), `"accept"`) && strings.Contains(string(b), "session over (signed_out)")
 	})
 }
 
@@ -728,7 +812,7 @@ func TestEndsWhenStdinClosesWhileStarting(t *testing.T) {
 	}
 	defer silent.Close()
 	c := startChild(t, asLine(t, config{T: "config", V: 1, ProxyPassword: testPassword, HelperToken: testToken, ControlURL: "http://" + silent.Addr().String(),
-		ApprovalURL: "http://" + silent.Addr().String(), DownloadsDir: t.TempDir(), StateDir: filepath.Join(t.TempDir(), "node"), Hosts: []string{"a.example.test:443=100.100.0.5:443"}}))
+		ApprovalURL: "http://" + silent.Addr().String(), StateDir: filepath.Join(t.TempDir(), "node"), Hosts: []string{"a.example.test:443=100.100.0.5:443"}}))
 	time.Sleep(3 * time.Second)
 	c.stdin.Close()
 	if code, last := c.ended(t, 10*time.Second); code != 0 || last["t"] != "ports" {
@@ -739,7 +823,7 @@ func TestEndsWhenStdinClosesWhileStarting(t *testing.T) {
 func TestBadInput(t *testing.T) {
 	base, _ := localAppData()
 	good := config{T: "config", V: 1, ProxyPassword: testPassword, HelperToken: testToken, ControlURL: "https://control.example.test", ApprovalURL: "https://erp.example.test/x",
-		DownloadsDir: base, StateDir: filepath.Join(base, "wc-node-test-never-made"), Hosts: []string{"a.example.test:443=100.100.0.5:443"}}
+		StateDir: filepath.Join(base, "wc-node-test-never-made"), Hosts: []string{"a.example.test:443=100.100.0.5:443"}}
 	change := func(f func(*config)) string { in := good; f(&in); return asLine(t, in) }
 	for what, line := range map[string]string{
 		"not JSON":              "secret-looking-text",
@@ -753,7 +837,6 @@ func TestBadInput(t *testing.T) {
 		"the vendor's server":   change(func(i *config) { i.ControlURL = "https://controlplane.tailscale.com" }),
 		"approval http":         change(func(i *config) { i.ApprovalURL = "http://erp.example.test/x" }),
 		"no hosts":              change(func(i *config) { i.Hosts = nil }),
-		"relative downloads":    change(func(i *config) { i.DownloadsDir = "Downloads" }),
 		"relative folder":       change(func(i *config) { i.StateDir = "node" }),
 		"folder elsewhere":      change(func(i *config) { i.StateDir = `C:\wc-node-test-never-made` }),
 		"folder climbing out":   change(func(i *config) { i.StateDir = base + `\..\x` }),
@@ -791,18 +874,38 @@ func (f *fakeSupport) Answer(id string, allow bool) {
 func (f *fakeSupport) Bar(id string, shown bool) {
 	f.said = append(f.said, "bar "+id+" "+strconv.FormatBool(shown))
 }
-func (f *fakeSupport) End(id string) { f.said = append(f.said, "end "+id) }
-func (f *fakeSupport) SignedOut()    { f.said = append(f.said, "signed out") }
+func (f *fakeSupport) End(id string)  { f.said = append(f.said, "end "+id) }
+func (f *fakeSupport) SignedOut()     { f.said = append(f.said, "signed out") }
+func (f *fakeSupport) Open(id string) { f.said = append(f.said, "open "+id) }
+func (f *fakeSupport) PageGone()      { f.said = append(f.said, "page gone") }
+func (f *fakeSupport) Cover(seq int64, all bool, boxes [][4]int) {
+	f.said = append(f.said, fmt.Sprint("cover ", seq, all, boxes))
+}
 
 func TestSupportGetsItsMessages(t *testing.T) {
 	f := &fakeSupport{}
 	a := &app{support: f}
 	for _, line := range []string{`{"t":"window","hwnd":"1234","visible":true}`, `{"t":"window","hwnd":"x","visible":true}`, `{"t":"support_answer","id":"a","allow":true}`,
-		`{"t":"support_answer","id":"b"}`, `{"t":"support_bar","id":"a","shown":true}`, `{"t":"support_bar","id":"a"}`, `{"t":"support_end","id":"a"}`, `{"t":"signed_out"}`, `{"t":"support_answer","id":5,"allow":true}`} {
+		`{"t":"support_answer","id":"b"}`, `{"t":"support_bar","id":"a","shown":true}`, `{"t":"support_bar","id":"a"}`, `{"t":"support_end","id":"a"}`, `{"t":"support_open","id":"a"}`, `{"t":"support_close"}`, `{"t":"signed_out"}`, `{"t":"support_answer","id":5,"allow":true}`} {
 		a.line([]byte(line))
 	}
-	if got := strings.Join(f.said, ", "); got != "window 1234 true, window 0 false, answer a true, answer b false, bar a true, bar a false, end a, signed out" {
+	if got := strings.Join(f.said, ", "); got != "window 1234 true, window 0 false, answer a true, answer b false, bar a true, bar a false, end a, open a, page gone, signed out" {
 		t.Error(got)
+	}
+}
+
+// A cover that is not understood covers everything, it is never read as fewer boxes.
+func TestCoverIsReadStrictly(t *testing.T) {
+	for line, want := range map[string]string{
+		`"seq":1,"all":true`: "1 true []", `"seq":1,"all":false,"boxes":[]`: "1 false []", `"seq":1,"all":false,"boxes":[[1,-2,3,4],[5,6,7,8]]`: "1 false [[1 -2 3 4] [5 6 7 8]]",
+		`"seq":1`: "1 true []", `"seq":1,"boxes":[[1,2,3,4]]`: "1 true", `"seq":1,"all":false,"boxes":[[1,2,3]]`: "1 true", `"seq":1,"all":false,"boxes":[[1,2,3,4,5]]`: "1 true",
+		`"seq":1,"all":false,"boxes":[[1.5,2,3,4]]`: "1 true", `"seq":1,"all":false,"boxes":"none"`: "1 true", `"seq":1,"all":"no","boxes":[]`: "1 true", `"seq":1,"all":false,"boxes":[null]`: "1 true",
+	} {
+		f := &fakeSupport{}
+		(&app{support: f}).line([]byte(`{"t":"support_cover",` + line + `}`))
+		if got := strings.Join(f.said, ", "); !strings.HasPrefix(got, "cover "+want) {
+			t.Errorf("%s: %q, want %q", line, got, want)
+		}
 	}
 }
 

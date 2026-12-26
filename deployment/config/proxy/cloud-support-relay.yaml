@@ -1,0 +1,33 @@
+# The support relay (P198, P347; integrations/support-relay): the helper's Desk connects by WebSocket on the Desk's own
+# address, over the private network only (CONTRACT.md, section 17). The relay checks the page's origin and the one-time ticket
+# itself; the proxy refuses every other network and slows down somebody who tries.
+# 192.0.2.10 is a placeholder (documentation range, reaches nothing): replace it with the private network's address range when
+# installing (`prefix_v4` of the Headscale profile); left as it is, the route refuses everyone. On the test site
+# tools/prepare_ingress.py builds the route with `admin_networks` of the profile, as every other private route there.
+http:
+  routers:
+    cloud-support-relay:
+      rule: Host(`erp.example.com`) && PathRegexp(`^/support-relay/[0-9a-f]{32}$`) && Method(`GET`)
+      entryPoints:
+      - https
+      priority: 320
+      service: cloud-support-relay
+      middlewares:
+      - cloud-support-relay-private
+      - cloud-support-relay-rate
+      tls: {}
+  middlewares:
+    cloud-support-relay-private:
+      ipAllowList:
+        sourceRange:
+        - 192.0.2.10/32
+    cloud-support-relay-rate:
+      rateLimit:
+        average: 20
+        period: 1m
+        burst: 10
+  services:
+    cloud-support-relay:
+      loadBalancer:
+        servers:
+        - url: http://support-relay:8080

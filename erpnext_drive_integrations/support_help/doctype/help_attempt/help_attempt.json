@@ -1,0 +1,90 @@
+{
+ "doctype": "DocType",
+ "name": "Help Attempt",
+ "module": "Support Help",
+ "custom": 0,
+ "autoname": "prompt",
+ "in_create": 1,
+ "sort_field": "taken_at",
+ "sort_order": "DESC",
+ "description": "P198, P347: one time somebody took a request for help: who, when, allowed, over and why. Written only by support_help, never overwritten.",
+ "field_order": [
+  "request",
+  "attempt",
+  "person",
+  "helper",
+  "taken_at",
+  "allowed_at",
+  "ended_at",
+  "reason"
+ ],
+ "fields": [
+  {
+   "fieldname": "request",
+   "fieldtype": "Link",
+   "label": "Request",
+   "read_only": 1,
+   "options": "Help Request",
+   "search_index": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "attempt",
+   "fieldtype": "Int",
+   "label": "Time",
+   "read_only": 1
+  },
+  {
+   "fieldname": "person",
+   "fieldtype": "Link",
+   "label": "Person",
+   "read_only": 1,
+   "options": "User",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "helper",
+   "fieldtype": "Link",
+   "label": "Helper",
+   "read_only": 1,
+   "options": "User",
+   "in_list_view": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "taken_at",
+   "fieldtype": "Datetime",
+   "label": "Taken",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "allowed_at",
+   "fieldtype": "Datetime",
+   "label": "Allowed",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "ended_at",
+   "fieldtype": "Datetime",
+   "label": "Over",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "reason",
+   "fieldtype": "Data",
+   "label": "Why it was over",
+   "read_only": 1,
+   "in_list_view": 1
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "report": 1
+  }
+ ]
+}

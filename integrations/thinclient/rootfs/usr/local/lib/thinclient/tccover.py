@@ -91,7 +91,7 @@ class Cover:
         return True
 
     def cover_all(self):
-        """A cover that could not be read: everything is covered until a good one comes."""
+        """Everything grey until a good cover comes: one that could not be read, the Desk gone, or support-close."""
         with self.lock:
             self.desk_all, self.boxes = True, ()
         self._changed()

@@ -542,9 +542,9 @@
       "title": "Archive for old files",
       "summary": "Files older than three years move to slow storage and leave their entry (P397): sealed copies in two places, read back and compared before the original goes; a person asks for a file and has it within 24 hours. Every kind of file is off by default; mail and Drive have no adapter, with the trials that show why.",
       "readme": "erpnext_drive_integrations/file_archive/README.md",
-      "paths": ["erpnext_drive_integrations/file_archive/**", "integrations/file-archive/**", "tests/test_file_archive.py"],
+      "paths": ["erpnext_drive_integrations/file_archive/**", "integrations/file-archive/**", "tests/test_file_archive.py", "tests/test_file_archive_links.py"],
       "depends_on": ["erp-addon-shell", "admin-alerts", "file-links"],
-      "tests": ["tests/test_file_archive.py"],
+      "tests": ["tests/test_file_archive.py", "tests/test_file_archive_links.py"],
       "upstream": [
         {"name": "Frappe Framework", "license": "MIT", "url": "https://github.com/frappe/frappe"}
       ]
@@ -993,7 +993,6 @@
         "tests/test_windows_client_renewal.py",
         "tests/test_thinclient_tpm_proof.py",
         "tests/test_thinclient_tpm_erp.py",
-        "tests/test_support_viewers.py",
         "tests/test_thinclient_tpm_makers.py"
       ],
       "depends_on": [
@@ -1015,6 +1014,41 @@
           "name": "Headscale",
           "license": "BSD-3-Clause",
           "url": "https://github.com/juanfont/headscale"
+        }
+      ]
+    },
+    {
+      "id": "support-help",
+      "title": "Help inside the Desk",
+      "summary": "A person asks for help on their thin client or Windows client; someone above them or an administrator sees that screen inside the Desk, view only, after the person allowed it on the device itself. The ERP's side: the request, who may help, the device's and the relay's questions, and which pages a helper may see (P198, P347).",
+      "readme": "erpnext_drive_integrations/support_help/README.md",
+      "paths": [
+        "erpnext_drive_integrations/support_help/**",
+        "erpnext_drive_integrations/public/support_help/**",
+        "tests/test_support_help.py",
+        "tests/test_support_viewer_page.py"
+      ],
+      "depends_on": [
+        "erp-addon-shell",
+        "portal-sso",
+        "custom-hr",
+        "private-network-devices",
+        "thinclient-sessions"
+      ],
+      "tests": [
+        "tests/test_support_help.py",
+        "tests/test_support_viewer_page.py"
+      ],
+      "upstream": [
+        {
+          "name": "noVNC",
+          "license": "MPL-2.0",
+          "url": "https://github.com/novnc/noVNC"
+        },
+        {
+          "name": "Frappe Framework",
+          "license": "MIT",
+          "url": "https://github.com/frappe/frappe"
         }
       ]
     },
@@ -1599,6 +1633,34 @@
           "name": "Headscale",
           "license": "BSD-3-Clause",
           "url": "https://github.com/juanfont/headscale"
+        }
+      ]
+    },
+    {
+      "id": "support-relay",
+      "title": "Support relay",
+      "summary": "One small container that joins a helper's Desk (WebSocket on the site's own address) to the screen of a thin client or a Windows client over the private network, after the ERP said yes; it passes the picture and drops every key, click and clipboard (P198, P347).",
+      "readme": "integrations/support-relay/README.md",
+      "paths": [
+        "integrations/support-relay/**",
+        "tests/test_support_relay.py"
+      ],
+      "depends_on": [
+        "headscale"
+      ],
+      "tests": [
+        "tests/test_support_relay.py"
+      ],
+      "upstream": [
+        {
+          "name": "Tailscale (tsnet)",
+          "license": "BSD-3-Clause",
+          "url": "https://github.com/tailscale/tailscale"
+        },
+        {
+          "name": "coder/websocket",
+          "license": "ISC",
+          "url": "https://github.com/coder/websocket"
         }
       ]
     },

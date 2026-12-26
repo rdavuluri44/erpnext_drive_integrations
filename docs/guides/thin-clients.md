@@ -201,7 +201,7 @@ enrolment bundle. Section 8 and the SOP "Enrolling a company's thin clients" hav
   shared. remote admin can't operate or execute any commands in the remote session. thats the baseline"); the thin
   client itself refuses keys and clicks (wayvnc with its input disabled) from the next thin-client update, so the
   baseline does not rest on the viewer's switch. Steps: SOP `thin-client-image.md`, "Support with the person's
-  consent".
+  consent". **Replaced** 26 December 2026: the helper sees it inside the Desk, no viewer program ([guide](support-help.md)).
 - **A support session is view-only** (owner, 21 December 2026: "only the screen is shared. remote admin can't operate
   or execute any commands in the remote session. thats the baseline"). The thin client itself refuses the viewer's
   keys, clicks and pasted text (wayvnc `--disable-input`), so it does not depend on the viewer. See section 20.
@@ -5973,10 +5973,16 @@ section covers the thin client's own browser extension (the consent extension) a
   and reaches nothing. The page can never answer the question or end a view through this road: `answer` and `end` come
   only from our own buttons.
 - **The shapes are checked three times** (content script, background, native helper), and each message is rebuilt with
-  its own fields only: `support-open {view}` (the request's id: letters, digits, `_ . : -`, at most 140); `cover {seq,
+  its own fields only: `support-open {view}` (the request's id: exactly 32 lower-case hex); `cover {seq,
   all, boxes}` (`seq` a whole number from 0, `all` true or false, `boxes` at most 32, each four numbers, width and height
   not below 0, no number beyond 100000; with `all: true` the boxes are dropped); `support-close`. Anything else is
   dropped, and the Desk then gets no `cover-ok`: the gate's 2-second rule ends the view (`cover_failed`), the safe side.
+- **When the Desk's page goes away, the view is closed** (review finding, 27 December 2026): a sign-out, a reload, a
+  crash or the tab closing used to say nothing, and the gate kept the last boxes, so the next page in that tab could be
+  seen until the ERP's next no. Now the content script sends `support-close` on `pagehide` when its page handed a view
+  over, and the background sends it when the Desk tab's top frame commits a new document (a load or reload, whatever
+  the address) or the tab closes. An in-page history change keeps the page and its covers, so it closes nothing; a frame
+  inside the page changes nothing. Whichever comes first counts; a second one changes nothing at the gate.
 - **The gate's answers go to the Desk's page only**: `cover-ok {seq}`, `support-state {state, helper}` (the state a lower
   case word, the name at most 140 characters) and `support-ended {reason}` reach the top frame of the tab that shows the
   Desk's address, never another page. A gate message of any other kind reaches no page (before, every unknown message
@@ -6038,7 +6044,8 @@ extension's (its own section), the ERP's `support_help/`, the relay and the Desk
 4. **The consent extension** asks the person with the ERP's helper name (`request`); 30 seconds by default; only a real
    click counts.
 5. **The gate** sends the ERP `answer`: `allow`, `decline` or `no_answer`. Only after the ERP took `allow` does it accept
-   the relay's connection.
+   the relay's connection. A relay that dials once the person's Allow is on its way to the ERP is held, at most 10
+   seconds, and judged when the ERP's reply is in.
 6. **The relay** dials port 5900 on the thin client's private-network address and writes `support-v1 <view> <secret>`;
    the gate checks the relay's tag and the secret, starts wayvnc (view only) and passes the picture through its proxy,
    with the grey boxes painted in.
@@ -6061,6 +6068,19 @@ extension's (its own section), the ERP's `support_help/`, the relay and the Desk
   first line `support-v1 <view> <secret>\n` for that view, the secret's SHA-256 (over its text as sent) compared in
   constant time with the ERP's `secret_sha256`. The secret counts once. Everything else is refused and closed, and
   logged. Administrators' devices, `may_view` and the owner's list are gone.
+- **A fast relay is held, not refused** (review finding, 27 December 2026): the relay may dial before the ERP's reply to
+  the Allow reaches the gate, and its secret is good only once. From the moment the Allow is sent, a connection with the
+  right view and secret is held up to 10 seconds (`HOLD_SECONDS`) and accepted once the ERP took the Allow; it is
+  refused when the ERP did not take it (`refused: the allow was not taken`) or the time runs out (`refused: the allow
+  was not taken in time`; the secret then counts as used). Before the person's Allow, a relay is refused at once.
+- **The helper is the same person, by name and secret** (review finding, 27 December 2026): two people can share a
+  name, so while the question is open and when the Allow is sent the gate compares both the ERP's helper name and its
+  `secret_sha256` with those the person was asked about. A difference ends the view (`not_allowed`, logged as
+  `refused: another helper`) and no Allow is sent for it.
+- **Any doubt about the Desk's page means grey** (review finding, 27 December 2026): when a consent connection drops
+  (the browser, the extension or its helper went away) the gate covers everything at once; a new `cover` with a higher
+  `seq` from a Desk that is there again shows it again. On `support-close` the gate covers everything at once, before
+  the view ends.
 - **The port is fixed at 5900** (contract section 17). `tailnet.vnc_port` is still accepted in a signed file so an
   earlier file passes, but its value is not used.
 - **View only, twice**: wayvnc runs with `--disable-input` (the baseline of 21 December 2026), and the proxy drops
@@ -6194,14 +6214,14 @@ real TPM and not with a real control server.
   the helper's calls are `POST /session/proof` (`bad-request` 400, `not-this-session` and `no-key` 409) and `/session/proof-refused`. Refusal of the business system: `tc_not_proven` (403; text to be agreed).
 - At a start with a session key the PC sends `key_signature` with `tpm.prove` (`tc-start-v1`). It is read only when the proof fails; without it an approval given before stays.
 - A desk is a name of its own, `<PC>-d<number>`, and sends its key itself.
-- `private_network/support_viewers.py`, `may_view`: `allowed`, or the codes `bad_request`, `not_known`, `bad_proof`, `too_many`, `not_available`. A device with a tag names no person and is refused.
+- ~~`private_network/support_viewers.py`, `may_view`~~ (gone, 26 December 2026): `allowed`, or the codes `bad_request`, `not_known`, `bad_proof`, `too_many`, `not_available`. A device with a tag names no person and is refused.
 - Interface: `integrations/desktop-client/CONTRACT.md`, sections 14 and 15.
 
 | Setting (Phone App Settings) | Default | Allowed | Who |
 | --- | --- | --- | --- |
 | `thinclient_ticket_proof` | `off` | `off`, `watch`, `on` | owner |
 | `thinclient_key_days`: how long a key vouched for by the chip counts | 7 | 1 to 30 days | owner |
-| `support_viewers`, "Who may view screens for support" | empty: nobody | accounts of administrators | owner |
+| ~~`support_viewers`~~ gone, 26 December 2026: [help inside the Desk](support-help.md) | | | |
 
 ### Setup checklist
 
