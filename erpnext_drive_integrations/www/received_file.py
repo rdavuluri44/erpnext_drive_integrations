@@ -1,6 +1,6 @@
 """The link in "The file you were sent is ready" (P397): `/received-file?id=<id>`. A signed-in colleague gets the file as
 a download (`file_links.file_requests.received`, which records the opening); a guest signs in first. A file in the
-archive shows the archive's own note and button."""
+archive shows the archive's own note and button, and the trail notes who came with its link: only they may ask for it."""
 import re
 from urllib.parse import quote
 
@@ -13,8 +13,10 @@ no_cache = 1
 
 def get_context(context):
     frappe.local.response_headers['Content-Security-Policy'] = "frame-ancestors 'self'"
-    link_id = str(frappe.form_dict.get('id') or '')
-    link_id = link_id if re.fullmatch(r'[A-Za-z0-9_-]{43}', link_id) else ''
+    # Frappe's logs keep a failed call's values and the page it came from.
+    frappe.local.response_headers['Referrer-Policy'] = 'no-referrer'
+    link_id = str(frappe.form_dict.pop('id', None) or '')
+    link_id = link_id if re.fullmatch(f'{kept_files.LINK}|{kept_files.PERSONAL}', link_id) else ''
     if frappe.session.user == 'Guest':
         back = f'/received-file?id={link_id}' if link_id else '/received-file'
         frappe.local.flags.redirect_location = '/login?redirect-to=' + quote(back, safe='')
@@ -26,6 +28,8 @@ def get_context(context):
     if row and not int(row.get('in_archive') or 0):
         frappe.local.flags.redirect_location = f'/api/method/{file_requests.__name__}.received?id={link_id}'
         raise frappe.Redirect
+    if row:
+        kept_files.came(row, frappe.session.user)
     context.file_name = row.get('file_name') if row else ''
     context.file = row.get('name') if row else ''
     context.code = code or ''

@@ -16,6 +16,7 @@ import os
 import re
 import shutil
 import socketserver
+import sqlite3
 import sys
 import tempfile
 import threading
@@ -33,6 +34,8 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_phone_signup as base  # noqa: E402  (the small Frappe; imported as a module, so its tests run once, there)
 
+from erpnext_drive_integrations.file_archive.kinds import links  # noqa: E402
+from erpnext_drive_integrations.www import received_file  # noqa: E402
 from erpnext_drive_integrations.file_links import (file_requests, guards, incoming, intake, kept_files, old_files,  # noqa: E402
                                                    request_mail, request_public, request_rules as asks, rules, service)
 
@@ -243,6 +246,11 @@ def token():
     """The secret of the newest request, from the mail to the sender."""
     return re.findall(r'/file-request#([A-Za-z0-9_-]{43})"', next(
         m['message'] for m in reversed(MAILS) if '/file-request#' in m['message']))[0]
+
+
+def link_in(mail):
+    """The id of a kept file, from the only place that has it: the mail to one of ours."""
+    return re.search(r'/received-file\?id=([A-Za-z0-9_-]{43})', mail['message']).group(1)
 
 
 def the_code():
@@ -1016,7 +1024,7 @@ class Sender(Case):
         self.assertEqual(len(base.TABLES[asks.KEPT]), 2)
         self.assertEqual([n.rpartition('.')[2] for n in stored()], ['file', 'file'])
         for row in base.TABLES[asks.KEPT].values():
-            kept_files.open_file(row['link_id'], OURS[0])[1].close()
+            self.assertTrue(os.path.exists(kept_files.path(row['name'])))
 
     def test_the_page_never_takes_more_than_the_scanner_reads(self):
         base.TABLES[rules.SETTINGS_DOCTYPE][rules.SETTINGS_DOCTYPE]['file_request_max_mb'] = 500
@@ -1116,7 +1124,7 @@ class Kept(Case):
         base.as_user('Guest')
         upload(token())
         self.row = next(iter(base.TABLES[asks.KEPT].values()))
-        self.link = self.row['link_id']
+        self.link = link_in(MAILS[-1])
 
     def test_any_colleague_opens_it_and_each_opening_is_recorded(self):
         user('new@example.com')
@@ -1126,6 +1134,90 @@ class Kept(Case):
                 self.assertEqual(stream.read(), b'%PDF-1.7 plan')
         opened = [e for e in base.TABLES[asks.EVENT].values() if e['kind'] == 'Opened']
         self.assertEqual([e['by'] for e in opened], ['new@example.com', OURS[0]])
+
+    def test_no_record_shows_what_opens_a_file(self):
+        """A System Manager reads every field of a record through /api/resource, hidden ones too."""
+        everything = json.dumps(base.TABLES, default=str)
+        self.assertNotIn(self.link, everything)
+        for doctype in TYPES:
+            for row in base.TABLES[doctype].values():
+                for value in map(str, row.values()):
+                    self.assertEqual(kept_files.open_file(value, OURS[0])[0], None, value)
+        self.assertNotIn('Opened', kinds())
+
+    def test_every_mail_of_a_request_leaves_the_queue_empty_once_sent(self):
+        self.assertGreater(len(MAILS), 4)
+        self.assertEqual({bool(m['redact_message_after_send']) for m in MAILS}, {True})
+
+    def test_the_name_of_the_record_is_no_way_through_the_archive(self):
+        """An administrator reads the record's name in a list. The archive speaks only to who held the link."""
+        user('admin@example.com')
+        name, kind = self.row['name'], links.Links()
+        self.assertFalse(kind.may_open(name, 'admin@example.com'))
+        kept_files.open_file(self.link, OURS[0])[1].close()
+        self.assertTrue(kind.may_open(name, OURS[0]))
+        self.assertFalse(kind.may_open(name, 'admin@example.com'))
+        base.as_user('admin@example.com')
+        self.assertEqual(kind.open_path(name), '')
+        base.as_user(OURS[0])
+        mine = kind.open_path(name)
+        self.assertRegex(mine, r'^/received-file\?id=[A-Za-z0-9_-]{20,140}$')
+        mine = mine.partition('=')[2]
+        self.assertNotIn(self.link, mine)
+        kept_files.open_file(mine, OURS[0])[1].close()
+        for who, link in (('admin@example.com', mine), (OURS[0], mine[:-1] + ('0' if mine[-1] != '0' else '1')),
+                          (OURS[0], name + '_' + '0' * 64), (OURS[0], 'other_' + mine.partition('_')[2])):
+            self.assertEqual(kept_files.open_file(link, who), (None, 'file_not_found'))
+        # They leave: their own address ends with their account.
+        base.TABLES['User'][OURS[0]]['enabled'] = 0
+        self.assertEqual(kept_files.open_file(mine, OURS[0]), (None, 'not_company'))
+        self.assertFalse(kind.may_open(name, OURS[0]))
+
+    def page(self, who, ident):
+        base.as_user(who)
+        fake.local.response_headers = {}
+        fake.local.form_dict = fake.form_dict = {'id': ident}
+        fake.sessions = types.SimpleNamespace(get_csrf_token=lambda: 'csrf')
+        context = types.SimpleNamespace()
+        return received_file.get_context(context)
+
+    def test_who_comes_with_the_link_while_the_file_is_away_may_ask_for_it(self):
+        old_files.leave_entry(self.row['name'], self.row['sha256'], self.row['size'])
+        self.assertFalse(old_files.may_open(self.row['name'], OURS[1]))
+        self.assertEqual(self.page(OURS[1], 'x' * 43).code, 'file_not_found')
+        self.assertFalse(old_files.may_open(self.row['name'], OURS[1]))
+        transactions(self)
+        self.assertEqual(self.page(OURS[1], self.link).file, self.row['name'])
+        fake.db.rollback()          # what Frappe does after a GET: only what was committed stays
+        self.assertTrue(old_files.may_open(self.row['name'], OURS[1]))
+        self.page(OURS[1], self.link)
+        mine = [e for e in base.TABLES[asks.EVENT].values() if e.get('by') == OURS[1] and e['kind'] == 'Link opened']
+        self.assertEqual(len(mine), 1, 'noted once')
+        self.assertEqual(fake.local.response_headers['Referrer-Policy'], 'no-referrer')
+        self.assertNotIn('id', fake.form_dict, 'an error log of this call shows no id')
+
+    def test_rows_with_a_readable_id_are_converted_and_their_links_still_work(self):
+        from erpnext_drive_integrations.file_links.patches import link_digests
+        db = sqlite3.connect(':memory:')
+        self.addCleanup(db.close)
+        db.execute('CREATE TABLE `tabKept Mail File` (name TEXT, link_id TEXT UNIQUE, link_digest TEXT UNIQUE, modified TEXT)')
+        db.execute('CREATE TABLE `tabEmail Queue` (name TEXT, reference_doctype TEXT, status TEXT, message TEXT)')
+        db.executemany('INSERT INTO `tabKept Mail File` VALUES (?,?,?,?)', [
+            ('a', self.link, None, 'm1'), ('b', 'B' * 43, None, 'm2'), ('c', None, 'c' * 64, 'm3')])
+        db.executemany('INSERT INTO `tabEmail Queue` VALUES (?,?,?,?)', [
+            ('1', asks.DOCTYPE, 'Sent', self.link), ('2', asks.DOCTYPE, 'Not Sent', self.link), ('3', 'Other', 'Sent', 'text')])
+        columns = ['name', 'link_id', 'link_digest']
+        with mock.patch.object(fake.db, 'sql', lambda q, v=(): db.execute(q.replace('%s', '?'), v).fetchall(), create=True), \
+                mock.patch.object(fake.db, 'get_table_columns', lambda doctype: columns, create=True):
+            for _ in range(2):
+                link_digests.execute()
+                self.assertEqual(db.execute('SELECT * FROM `tabKept Mail File` ORDER BY name').fetchall(), [
+                    ('a', None, self.row['link_digest'], 'm1'), ('b', None, kept_files.digest('B' * 43), 'm2'),
+                    ('c', None, 'c' * 64, 'm3')])
+                self.assertEqual([r[0] for r in db.execute('SELECT message FROM `tabEmail Queue` ORDER BY name')],
+                                 ['', self.link, 'text'], 'a mail that waits still needs its text')
+            columns.remove('link_id')
+            link_digests.execute()      # a new site never had the field
 
     def test_nobody_else_does(self):
         user('left@example.com', enabled=0)
@@ -1214,7 +1306,8 @@ class Kept(Case):
         old_files.put_back(name, iter([content[:4], content[4:]]), sha, size)
         kept_files.open_file(self.link, OURS[0])[1].close()
         self.assertIsNone(old_files.look('gone'))
-        self.assertTrue(old_files.may_open(name, OURS[1]))
+        self.assertTrue(old_files.may_open(name, OURS[0]))
+        self.assertFalse(old_files.may_open(name, OURS[1]), 'has not come with the link yet')
         self.assertFalse(old_files.may_open(name, CUSTOMER))
 
     def test_nobody_changes_or_deletes_around_the_steps(self):

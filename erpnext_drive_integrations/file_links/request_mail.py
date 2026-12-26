@@ -5,6 +5,8 @@ a virus" to each of our recipients. The texts are the owner's (`request_rules.py
   subject). Frappe threads only to its own Communication records, so `ThreadedMail` writes the two headers itself.
 * Every mail says that a machine sent it (`Auto-Submitted`): another automatic system does not answer it, and the mail
   server's script does not take it for a mail one of us wrote (so asking a stranger never makes them "known").
+* Every mail's text leaves Frappe's Email Queue once it is sent (`redact_message_after_send`): it holds the address that
+  opens a file, the sender's upload address or the code, and administrators read that list.
 * The mails are queued in the same transaction as the record, so both exist or neither. The code's mail is sent at
   once: the sender waits for it on the page. One that cannot go now never goes: Frappe's queue would send it when the
   code is long over.
@@ -41,7 +43,7 @@ def thread_of(doc):
 def send(doc, to, text, kind, message_id=None, reply_to=None, now=False):
     mail = _builder()(recipients=[to], subject=asks.subject(doc.get('subject')), message=text, auto_submitted=kind,
                       message_id=message_id, reply_to=reply_to, add_unsubscribe_link=0, reference_doctype=asks.DOCTYPE,
-                      reference_name=doc.name, redact_message_after_send=now)
+                      reference_name=doc.name, redact_message_after_send=True)
     mail.thread = thread_of(doc)
     row = mail.process()
     if now:

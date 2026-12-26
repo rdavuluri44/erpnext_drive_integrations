@@ -29,7 +29,7 @@
   "size",
   "sha256",
   "in_archive",
-  "link_id"
+  "link_digest"
  ],
  "fields": [
   {
@@ -86,9 +86,9 @@
    "search_index": 1
   },
   {
-   "fieldname": "link_id",
+   "fieldname": "link_digest",
    "fieldtype": "Data",
-   "label": "Id of its link",
+   "label": "SHA-256 of its link's id",
    "read_only": 1,
    "unique": 1,
    "hidden": 1,
