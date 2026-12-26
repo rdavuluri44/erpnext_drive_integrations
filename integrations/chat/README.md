@@ -72,6 +72,7 @@ Settings are in `deployment/stacks/inputs.json` as `CI_CHAT_CONFIGURE_*`:
 
 - **Names:** `CHAT_SERVER_NAME`, `CHAT_PUBLIC_URL`, `CHAT_AUTH_URL` (defaults follow the `chat` and `chat-auth` hosts).
 - **Sign-in service:** `UPSTREAM_ISSUER`, `UPSTREAM_CLIENT_ID`, `UPSTREAM_CLIENT_SECRET` (required, never generated), `UPSTREAM_ID` (a fixed ULID; it is part of the redirect address), `UPSTREAM_NAME`.
+- **Logout from the sign-in service** (P198): MAS takes `POST https://<chat-auth host>/upstream/backchannel-logout/<UPSTREAM_ID>` and ends the browser's sign-in and the chat tokens given through it (`on_backchannel_logout: logout_all`). The browser block sends it (`integrations/authentik/browser-block`). The provider in the sign-in service keeps an empty logout address: authentik would send its own message only within the 5 minutes an access token lives, and then for everybody.
 - **`LOCALPART_TEMPLATE`:** how a person's chat name is made from what the sign-in service says about them. It must give a valid Matrix name (lower-case letters, digits and `._=-/+`) that never changes for that person. The default is the `chat_name` claim (owner, 27 November 2026: `firstname.initial`, with a number on a clash, made once at onboarding), because sign-in user names are mail addresses, which Matrix does not accept. A person without a chat name cannot sign in to chat.
 - **`CHAT_WEB_URL`:** the chat screen's own address (default: the `chat-web` host), the one place the Desk's
   chat screen may receive a sign-in.

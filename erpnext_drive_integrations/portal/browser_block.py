@@ -57,6 +57,7 @@ SETTING = 'browser_signin_block'
 OFF_KEY = 'cloud_browser_block_off'     # site config: the way back
 LIST = 'PC Browser Block'
 LIST_CACHE = 'p198:pc-browser-block'
+CLIENT_COOKIE = 'unformat_client'      # 'thin' or 'desktop': the sign-in service chooses its text by it, nothing else
 GATE_CLAIM, DESKTOP_GATE_CLAIM = 'unformat_gate', 'unformat_desktop_gate'
 OWN_KEY = ('phone', 'tablet')     # the phone app signed in on that very device (P173); never 'apple' or 'qr'
 PHONE, PHONE_BROWSER, APP, THIN, WINDOWS, BROWSER = 'phone', 'phone-browser', 'app', 'thin-client', 'windows-client', 'browser'
@@ -323,7 +324,24 @@ for(const[k,v]of Object.entries({challenge:D.challenge,csrf_token:D.csrf,machine
 document.body.append(f);HTMLFormElement.prototype.submit.call(f);})();</script><noscript>""" + html.escape(text) + '</noscript>')
 
 
+def mark_client(response, request):
+    """A thin client's browser carries `unformat_client=thin` to the sign-in service too, which then shows the thin client's
+    text. ERP Desktop sets `desktop` itself. The Domain is what the two addresses share; without one it is not set."""
+    if request.cookies.get(sso.THINCLIENT_COOKIE, '') != '1' or request.cookies.get(CLIENT_COOKIE):
+        return
+    from urllib.parse import urlsplit
+    here = (urlsplit(frappe.conf.get('host_name') or '').hostname or '').split('.')
+    there = (urlsplit(frappe.db.get_value('Social Login Key', 'authentik', 'base_url') or '').hostname or '').split('.')
+    shared = []
+    while here and there and here[-1] == there[-1]:
+        shared.insert(0, here.pop())
+        there.pop()
+    if len(shared) > 1:
+        response.set_cookie(CLIENT_COOKIE, 'thin', domain='.'.join(shared), secure=True, httponly=True, samesite='Lax')
+
+
 # ---------- telling the sign-in service ----------
+
 
 def wanted():
     """{user: what the sign-in service must hold}: '' refused, 'pass <until>', 'ended <until>' (for a day, for its text). It
@@ -364,12 +382,19 @@ def _command(user, action, until, reason):
                        'reason': signin_service.reason_text(reason)})
     found = signin_service._client_call('GET', f'core/applications/{COMMANDS}/check_access/?{query}') or {}
     if found.get('passing') is not True:
+        if any(str(said).endswith(' chat') for said in found.get('messages') or []):
+            raise signin_service.Unavailable('chat')     # the person is marked; only chat did not answer, and is asked again in a minute
         raise signin_service.Refused('refused')
 
 
 def sync():
-    """Every minute, and at once after a change of the list: what the sign-in service holds is made what it must hold.
-    Answers the people it could not be told about. A pass that has ended loses its reason, so the next needs its own."""
+    """Every minute, and at once after a change of the list. Answers the people the sign-in service could not be told about."""
+    return tell_signin_service()[1]
+
+
+def tell_signin_service():
+    """What the sign-in service holds is made what it must hold: (`done`, `partly`, `not_read` or `not_set_up`, the people it
+    could not be told about). A pass that has ended loses its reason, so the next needs its own."""
     from erpnext_drive_integrations.custom_hr import signin_service
     try:
         want, told = wanted(), _told()
@@ -378,13 +403,11 @@ def sync():
                 frappe.db.set_value(LIST, user, 'pass_reason', None, update_modified=False)
     except Exception:  # noqa: BLE001 - what cannot be read changes nothing
         _once_an_hour('The browser block could not be read; the sign-in service keeps what it has')
-        return []
-    if not want and not told:
-        return []
+        return 'not_read', []
     try:
         signin_service.config()
     except signin_service.Unavailable:
-        return sorted(want)          # not set up on this site: the check here stands alone, and `report` says so
+        return 'not_set_up', sorted({*want, *told})     # not set up on this site: the check here stands alone, and `report` says so
     failed = []
     for user in sorted({*want, *told}):
         state, before = want.get(user), told.get(user)
@@ -399,11 +422,11 @@ def sync():
             _command(user, 'unblock' if state is None else 'block', until, 'pass' if left and left > 0 else 'list')
             _keep(user, state, until)
         except signin_service.Unavailable as error:     # Refused is one of them
-            problem = 'refused' if isinstance(error, signin_service.Refused) else 'unavailable'
+            problem = 'refused' if isinstance(error, signin_service.Refused) else 'chat_open' if str(error) == 'chat' else 'unavailable'
             _keep(user, state if state is not None else before['state'], until, problem)
             _once_an_hour(f'The sign-in service was not told about {user} ({problem})')
             failed.append(user)
-    return failed
+    return 'partly' if failed else 'done', failed
 
 
 def compare():
@@ -439,8 +462,10 @@ def _once_an_hour(what):
 
 
 def changed():
-    """After a change of the list: forget it, and tell the sign-in service once the change is kept."""
+    """After a change of the list: forget it, now and once the change is kept (another request may have read the old list in
+    between), and then tell the sign-in service."""
     forget_list()
+    frappe.db.after_commit.add(forget_list)
     frappe.enqueue(JOB, queue='short', enqueue_after_commit=True)
 
 
@@ -449,7 +474,10 @@ def changed():
 def tell_owner(code, user, **values):
     """The owner hears at once who let whom use any browser, and why."""
     from erpnext_drive_integrations.custom_hr import ownership
-    return ownership.tell(ownership.users(), code, by=ownership.full_name(frappe.session.user), name=ownership.full_name(user), **values)
+    if not ownership.tell(ownership.users(), code, by=ownership.full_name(frappe.session.user), name=ownership.full_name(user), **values):
+        # No owner is named, or no notice could be sent: whoever did it must know. No text is agreed yet, so the code.
+        frappe.local.response['code'] = 'owner_not_told'
+        frappe.msgprint('owner_not_told')
 
 
 def refuse_admin(code, user):
@@ -470,8 +498,10 @@ def why_not(user):
             now_datetime(), -REPORT_DAYS)]}):
         return 'thin_client_not_ready'
     if 'System Manager' in frappe.get_roles(user):
+        # Read and locked in the table itself: two administrators who list each other at once wait for one another.
+        on_the_list = {row[0] for row in frappe.db.sql(f'SELECT user FROM `tab{LIST}` FOR UPDATE')}
         others = {row for row in frappe.get_all('Has Role', filters={'role': 'System Manager', 'parenttype': 'User'}, pluck='parent')
-                  if row not in ('Administrator', 'Guest', user) and row not in listed()
+                  if row not in ('Administrator', 'Guest', user) and row not in on_the_list
                   and frappe.db.get_value('User', row, 'enabled')}
         if not others:
             return 'last_administrator'
@@ -491,7 +521,8 @@ def sign_ins(user):
 def report(everyone=0):
     """The dry run: for each person on the list (or everyone who signed in lately) what the block does or would do.
     `refused`: how many of their sign-ins it would not have let in; `not_known`: made before ways were kept; `desktop_gate`:
-    a sign-in through the Windows clients' gate was seen; `signin_service`: `told`, `not_told`, `refused` or `unavailable`."""
+    a sign-in through the Windows clients' gate was seen; `signin_service`: `told`, `not_told`, `refused`, `unavailable`, or
+    `chat_open`: marked there, but chat did not answer and may still be open."""
     frappe.only_for('System Manager')
     from erpnext_drive_integrations.private_network import client_renewal
     people = set(listed())
@@ -518,10 +549,12 @@ def off():
     from frappe.installer import update_site_config
     update_site_config(OFF_KEY, 1)
     frappe.conf[OFF_KEY] = 1
-    left = sync()
-    return 'The browser block is off on this site' + (
-        '. The sign-in service still holds ' + ', '.join(left) + ': it is asked again every minute, or use off() there.' if left
-        else ' and at the sign-in service.')
+    how, left = tell_signin_service()
+    return 'The browser block is off on this site' + {
+        'done': ' and at the sign-in service.',
+        'partly': '. The sign-in service still holds ' + ', '.join(left) + ': it is asked again every minute, or use off() there.',
+        'not_read': '. What the sign-in service holds could not be read and was not changed: use off() there.',
+        'not_set_up': '. The sign-in service is not set up on this site and was not asked: if it blocks anybody, use off() there.'}[how]
 
 
 def on_again():
@@ -535,7 +568,8 @@ def let_in(user, hours=4):
     """From the command line: a pass for one person (`PC Browser Block` checks it as from the Desk)."""
     from frappe.utils import add_to_date, now_datetime
     doc = frappe.get_doc(LIST, user)
-    doc.pass_until, doc.pass_reason = add_to_date(now_datetime(), hours=int(hours)), 'From the command line'
+    now = now_datetime()
+    doc.pass_until, doc.pass_reason = add_to_date(now, hours=int(hours)), f'From the command line at {now:%H:%M:%S}'
     doc.save(ignore_permissions=True)
     frappe.db.commit()
     sync()

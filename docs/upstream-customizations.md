@@ -1638,6 +1638,8 @@ clean upload 200, the EICAR test file 400).
   one upstream OAuth2 provider; people cannot change name or mail address or deactivate their account. One passkey
   sign-in for everything (P73).
 - **How:** `integrations/chat/configure.py` (`homeserver`, `mas`), `deployment/stacks/chat.compose.json`.
+- **Since P198:** `on_backchannel_logout: logout_all`: a logout message signed by the sign-in service ends the browser's sign-in and the tokens
+  given through it. Read in MAS 1.31.1's source (`upstream_oauth2/backchannel_logout.rs`): `sub` alone means every sign-in of the person.
 - **Upgrade:** **re-check:** **loud** if a key is renamed (the service refuses to start); **silent** if a new
   sign-in or registration path is added upstream with a default of "on". Read both release notes for new
   account, registration and login options.
@@ -2605,7 +2607,9 @@ every authentik upgrade.**
   `check_access`, so the ERP's token needs no right to write people). Nobody is marked unless the ERP's switch is on.
 - **Relies on (2026.8.7):** a flow's own policies being evaluated before the plan cache; `negate` and `failure_result` of a binding; the deny
   stage's text from the plan's `deny_message`; `ReevaluateMarker`; `ak_client_ip`; the session's login event with `client_ip` and
-  `auth_method_args.unformat_device` (P173); `check_access` answering `passing`; the models of sessions and of access, refresh and device tokens.
+  `auth_method_args.unformat_device` (P173); `create_logout_token`, `IDToken()._resolve_sub` and a stored token's `_id_token` with `claims`;
+  that authentik's own logout message goes only to applications whose access token still lives (`providers/oauth2/signals.py`), which is why chat is
+  told from the policy; `check_access` answering `passing` and `messages`; the models of sessions and of access, refresh and device tokens.
 - **Upgrade:** **re-check**: `test_native.py` in `ak shell` on the test site, `check(profile)` is `[]`, then lines 2 to 5 of the list in the tool's README.
 - **Workaround to retire:** none.
 - **Files:** `integrations/authentik/browser-block/`, `erpnext_drive_integrations/portal/browser_block.py` (`sync`, `compare`),

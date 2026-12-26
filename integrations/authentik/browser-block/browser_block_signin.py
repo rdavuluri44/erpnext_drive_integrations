@@ -23,7 +23,11 @@ The profile (private: it holds the deployment's addresses and names; no secret):
      "thin_gate_addresses": ["10.0.1.250"],       # as gate_addresses in thinclient-only/
      "desktop_gate_addresses": ["10.0.1.251"],    # the Windows clients' own gate; never one of the above
      "caller_group": "<the group of the ERP's service account, as for the phone sign-up>",
-     "name": "browser-block"}                     # optional: the start of every object's name
+     "name": "browser-block",                     # optional: the start of every object's name
+     "chat": {"client_id": "...", "issuer": "<MAS's UPSTREAM_ISSUER>",      # chat keeps a session of its own: it is told
+              "logout_uri": "https://<chat-auth host>/upstream/backchannel-logout/<UPSTREAM_ID>"},
+     "ends_otherwise": {"<client id>": "why"},    # applications without a logout address that were looked at
+     "uncounted_administrators": ["akadmin"]}     # accounts nobody uses: they do not count as the administrator who is left
 
 What apply makes:
 1. A deny stage right before the login stage of every flow that logs somebody in, with a policy evaluated when it runs.
@@ -34,9 +38,11 @@ What apply makes:
    `caller_group` or an administrator is heard. No permission is given to anyone. The last active administrator who is
    not marked can never be marked.
 
-The mark is `attributes.unformat_browser_block` on the person: {since, until, by, reason}. How a login was made is read from
+The mark is `attributes.unformat_browser_block` on the person: {since, until, by, reason, ended, chat}; the last two: what
+was open at the listing or at a pass's end is ended here, and in chat. How a login was made is read from
 authentik's own login event (its address), and from `auth_method_args.unformat_device`, which the app-keys rule (P173) writes
-from the counter inside the key's signature. A User-Agent only chooses which text is shown.
+from the counter inside the key's signature. A User-Agent and the cookie `unformat_client` (`thin`
+or `desktop`) only choose which text is shown.
 
 An error never locks out everybody: a mark that cannot be read counts as none, and every binding lets pass when the policy
 breaks. Only for a person whose mark was read does an error refuse. Written with AI assistance (Claude).
@@ -55,6 +61,9 @@ TEXTS = {
     'desktop': 'Use ERP Desktop on this PC to sign in. Ask your administrator if you do not have it.',
     'phone': 'Use our phone app to sign in. Ask your administrator if you do not have it.',
     'pass': 'Your pass has ended. Use ERP Desktop on your PC to sign in.',
+    # Our own clients outside their gate: they are told apart by a cookie that decides nothing else.
+    'thin-client': 'This thin client could not be confirmed. Switch it off and on again. If it still fails, tell your administrator.',
+    'erp-desktop': 'This PC could not be confirmed. Close ERP Desktop and open it again. If it still fails, tell your administrator.',
 }
 
 # What the policies run. SETTINGS and ACTIVE stand before it. Everything is read by the server from its own records.
@@ -94,10 +103,13 @@ def gate_of(address):
     return None
 
 
-def text_for(mark, agent, now):
+def text_for(mark, http, now):
     import re
-    if re.search(r"Android|iPhone|iPad|iPod", str(agent or "")):
+    if re.search(r"Android|iPhone|iPad|iPod", str(http.META.get("HTTP_USER_AGENT") or "")):
         return SETTINGS["texts"]["phone"]
+    ours = {"thin": "thin-client", "desktop": "erp-desktop"}.get(str(getattr(http, "COOKIES", {}).get("unformat_client")))
+    if ours:
+        return SETTINGS["texts"][ours]
     if 0 <= now - until_of(mark) < 86400:
         return SETTINGS["texts"]["pass"]
     return SETTINGS["texts"]["desktop"]
@@ -115,10 +127,39 @@ def login_allowed(event):
     return bool(gate_of(getattr(event, "client_ip", None))) or own_key(context.get("auth_method_args"))
 
 
-def end_what_is_not_allowed(user):
-    """End every session of the person that no gate and no key of the phone app made, and the tokens given through it.
-    authentik tells the applications (back-channel logout); it keeps refresh and device tokens, so they go here first,
-    also those whose session is over."""
+def app_made(token):
+    """Whether the phone app got this token with its own key: the claim this service wrote into it itself. Only an application
+    with the claim's scope mapping (P173) has it."""
+    import json
+    try:
+        return json.loads(token._id_token)["claims"].get("unformat_device") in OWN_KEY
+    except Exception:
+        return False
+
+
+def tell_chat(user, session_key=None):
+    """Chat's sign-in service ends what this session opened, or without one everything of the person, the phone's chat too:
+    which chat sign-in is the phone's cannot be told once its session here is over. authentik's own message goes out only
+    while the application's access token lives (5 minutes), so it is sent from here."""
+    chat = SETTINGS["chat"]
+    if not chat:
+        return True
+    try:
+        from authentik.lib.utils.http import get_http_session
+        from authentik.providers.oauth2.id_token import IDToken
+        from authentik.providers.oauth2.models import OAuth2Provider
+        from authentik.providers.oauth2.utils import create_logout_token
+        provider = OAuth2Provider.objects.get(client_id=chat["client_id"])
+        token = create_logout_token(provider, chat["issuer"], IDToken()._resolve_sub(provider, user), session_key)
+        return get_http_session().post(chat["logout_uri"], data={"logout_token": token}, timeout=5, allow_redirects=False).status_code == 200
+    except Exception:
+        return False
+
+
+def end_what_is_not_allowed(user, everything=False):
+    """End every session of the person that no gate and no key of the phone app made, and the tokens given through it: authentik
+    keeps refresh and device tokens, so they go here first. `everything` (at the listing and at a pass's end): also the tokens
+    whose session is over; the web mail's and the phone app's mail are then the same client, so only `app_made` ones stay."""
     from authentik.core.models import AuthenticatedSession
     from authentik.events.signals import get_login_event
     from authentik.providers.oauth2.models import AccessToken, DeviceToken, RefreshToken
@@ -131,10 +172,16 @@ def end_what_is_not_allowed(user):
             pass
         for model in (RefreshToken, DeviceToken):
             model.objects.filter(session=auth).delete()
+        key = getattr(getattr(auth, "session", None), "session_key", None)
         auth.delete()
         ended += 1
-    for model in (RefreshToken, DeviceToken, AccessToken):
-        model.objects.filter(user=user, session__isnull=True).delete()
+        if key and not everything:
+            tell_chat(user, key)
+    if everything:
+        for model in (RefreshToken, DeviceToken, AccessToken):
+            for token in list(model.objects.filter(user=user, session__isnull=True)):
+                if not app_made(token):
+                    token.delete()
     return ended
 
 
@@ -166,7 +213,7 @@ def refuse_login(request):
         plan = context.get("flow_plan")
         if own_key((plan.context if plan is not None else context).get("auth_method_args")):
             return False
-        text = text_for(mark, http.META.get("HTTP_USER_AGENT"), now)
+        text = text_for(mark, http, now)
         plan.context["deny_message"] = text
     except Exception:
         pass
@@ -194,7 +241,7 @@ def refuse_application(request, message):
             # A session made behind a gate works only behind the same gate: a cookie carried elsewhere opens nothing.
             if gate is None or gate == gate_of(ClientIPMiddleware.get_client_ip(http)):
                 return False
-        text = text_for(mark, http.META.get("HTTP_USER_AGENT"), now)
+        text = text_for(mark, http, now)
     except Exception:
         pass
     message(text)
@@ -209,11 +256,11 @@ def refuse_application(request, message):
 
 
 def last_administrator(person):
-    """Whether no other active administrator would be left without a mark."""
+    """Whether no other active administrator, one that somebody uses, would be left without a mark."""
     from authentik.core.models import User
     if not person.is_superuser:
         return False
-    others = (u for u in User.objects.filter(is_active=True, type="internal").exclude(pk=person.pk) if u.is_superuser)
+    others = (u for u in User.objects.filter(is_active=True, type="internal").exclude(pk=person.pk) if u.is_superuser and u.username not in SETTINGS["uncounted"])
     return not any(not (u.attributes or {}).get(ATTRIBUTE) for u in others)
 
 
@@ -254,14 +301,28 @@ def command(request, message):
                 code = "last-administrator"
             else:
                 attributes = dict(person.attributes or {})
-                attributes.pop(ATTRIBUTE, None)
+                before = attributes.pop(ATTRIBUTE, None)
+                before = before if isinstance(before, dict) else {}
+                live = pass_lives({"until": int(until)}, now)
                 if action == "block":
-                    attributes[ATTRIBUTE] = {"since": datetime.now(timezone.utc).isoformat(), "until": int(until),
-                                             "by": caller.username, "reason": reason}
+                    mark = attributes[ATTRIBUTE] = {"since": datetime.now(timezone.utc).isoformat(), "until": int(until), "by": caller.username,
+                                                    "reason": reason, "ended": not live and before.get("ended") is True,
+                                                    "chat": not live and before.get("chat") is True}
                 person.attributes = attributes
                 person.save(update_fields=["attributes"])
-        if code is None and action == "block" and ACTIVE and not pass_lives({"until": int(until)}, now):
-            ended = end_what_is_not_allowed(person)
+        if code is None and action == "block" and ACTIVE and not live:
+            # Once, at the listing and at each pass's end; a chat that did not answer is asked again by the ERP's next call.
+            ended = end_what_is_not_allowed(person, everything=not mark["ended"])
+            done = {"ended": True, "chat": mark["chat"] or tell_chat(person)}
+            with transaction.atomic():
+                person = User.objects.select_for_update().filter(pk=person.pk).first()
+                attributes = dict(person.attributes or {})
+                if attributes.get(ATTRIBUTE) == mark:
+                    attributes[ATTRIBUTE] = {**mark, **done}
+                    person.attributes = attributes
+                    person.save(update_fields=["attributes"])
+            if not done["chat"]:
+                code = "chat"
     if code:
         message("BROWSER_BLOCK_REFUSED " + code)
         note(http, person or caller, result="refused", where="command", code=code, command=action[:20])
@@ -286,13 +347,14 @@ def names(profile):
 
 def expression(profile, kind, active=True):
     settings = {'thin': sorted(profile['thin_gate_addresses']), 'desktop': sorted(profile['desktop_gate_addresses']),
-                'caller_group': profile['caller_group'], 'app': names(profile)['app'], 'texts': TEXTS}
+                'caller_group': profile['caller_group'], 'app': names(profile)['app'], 'texts': TEXTS,
+                'chat': profile['chat'], 'uncounted': sorted(profile['uncounted_administrators'])}
     return f'{HEAD}ACTIVE = {bool(active)!r}\nSETTINGS = {settings!r}\n{RULE}\n{CALLS[kind]}'
 
 
 def checked(profile):
     """The profile, or ValueError naming every problem."""
-    problems, p = [], {'name': 'browser-block', **profile}
+    problems, p = [], {'name': 'browser-block', 'chat': None, 'ends_otherwise': {}, 'uncounted_administrators': ['akadmin'], **profile}
     if not isinstance(p.get('expect_base_url'), str) or not p['expect_base_url'].startswith('https://'):
         problems.append('expect_base_url: the https address of the sign-in service this profile is for')
     for key in ('thin_gate_addresses', 'desktop_gate_addresses'):
@@ -307,6 +369,14 @@ def checked(profile):
         problems.append('desktop_gate_addresses: never a thin clients\' gate, or "thin client only" would let Windows clients in')
     if not isinstance(p.get('caller_group'), str) or not p['caller_group'].strip():
         problems.append('caller_group: the group of the ERP\'s service account')
+    chat = p['chat']
+    if chat is not None and not (isinstance(chat, dict) and set(chat) == {'client_id', 'issuer', 'logout_uri'} and all(isinstance(v, str) and v for v in chat.values())
+                                 and re.fullmatch(r'https://[^/?#]+/upstream/backchannel-logout/[0-9A-HJKMNP-TV-Z]{26}', chat['logout_uri'])):
+        problems.append('chat: client_id, issuer and logout_uri (https://<chat-auth host>/upstream/backchannel-logout/<UPSTREAM_ID>)')
+    if not isinstance(p['ends_otherwise'], dict) or not all(isinstance(v, str) and v.strip() for v in p['ends_otherwise'].values()):
+        problems.append('ends_otherwise: {client id: why}')
+    if not isinstance(p['uncounted_administrators'], list) or not all(isinstance(v, str) and v for v in p['uncounted_administrators']):
+        problems.append('uncounted_administrators: a list of user names')
     if not isinstance(p['name'], str) or not NAME.fullmatch(p['name']):
         problems.append('name: small letters, digits and "-"')
     if problems:
@@ -418,6 +488,20 @@ def _look(profile):
     return problems, changes
 
 
+def _keeps_its_own_session(profile):
+    """The applications this sign-in service cannot tell that a session is over. Not a fault of ours, so apply goes on; look at
+    how each one ends and write that into `ends_otherwise`."""
+    from authentik.providers.oauth2.models import OAuth2Provider
+    chat, out = (profile['chat'] or {}).get('client_id'), []
+    providers = list(OAuth2Provider.objects.all())
+    if chat and chat not in [p.client_id for p in providers]:
+        out.append('chat: no application has this client_id')
+    for provider in providers:
+        if not provider.logout_uri and provider.client_id != chat and provider.client_id not in profile['ends_otherwise']:
+            out.append(f'{provider.name} ({provider.client_id}): no logout address; a browser signed in there may stay so')
+    return out
+
+
 def _policy_cache_seconds():
     from authentik.lib.config import CONFIG
     return CONFIG.get_int('cache.timeout_policies')
@@ -436,14 +520,16 @@ def _flow_binding_ok(policy, flow):
 
 
 def plan(profile):
-    problems, changes = _look(checked(profile))
-    return {'problems': problems, 'changes': changes}
+    profile = checked(profile)
+    problems, changes = _look(profile)
+    return {'problems': problems, 'changes': changes, 'stay_signed_in': _keeps_its_own_session(profile)}
 
 
 def check(profile):
     """[] when everything is in place. Run it after every change of a flow, a provider or authentik's version."""
-    problems, changes = _look(checked(profile))
-    return problems + changes
+    profile = checked(profile)
+    problems, changes = _look(profile)
+    return problems + changes + _keeps_its_own_session(profile)
 
 
 # ---------- changing it ----------
@@ -505,7 +591,7 @@ def apply(profile, receipt_path):
         PolicyBinding.objects.filter(target=app).delete()
         PolicyBinding.objects.create(target=app, policy=policies['command'], order=0, enabled=True, negate=False, failure_result=False)
         _forget_plans()
-        left = check(p)
+        left = sum(_look(p), [])
         if left:
             raise RuntimeError('not in place, nothing was changed: ' + '; '.join(left))
     _forget_plans()
@@ -605,7 +691,8 @@ def let_in(username, hours=4):
     def change(attributes):
         if attributes.get(ATTRIBUTE):
             mark = attributes[ATTRIBUTE] if isinstance(attributes[ATTRIBUTE], dict) else {}
-            attributes[ATTRIBUTE] = {**mark, 'until': until, 'by': 'server', 'reason': 'From the command line'}
+            attributes[ATTRIBUTE] = {**mark, 'until': until, 'by': 'server', 'reason': 'From the command line',
+                                     'ended': False, 'chat': False}
     _change(username, change)
     return f'{username} may use any browser for {hours} hours'
 

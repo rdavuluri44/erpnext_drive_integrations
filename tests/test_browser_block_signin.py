@@ -30,7 +30,9 @@ spec.loader.exec_module(bb)
 
 BASE = 'https://signin.example.com'
 THIN, DESKTOP, OUTSIDE = '10.0.1.250', '10.0.1.251', '203.0.113.7'
-PROFILE = {'expect_base_url': BASE, 'thin_gate_addresses': [THIN], 'desktop_gate_addresses': [DESKTOP], 'caller_group': 'Issuers'}
+CHAT = {'client_id': 'chat', 'issuer': BASE + '/application/o/chat/',
+        'logout_uri': 'https://chat-auth.example.com/upstream/backchannel-logout/01KBCHATSS0PR0V1DERAAAAAAA'}
+PROFILE = {'chat': CHAT, 'expect_base_url': BASE, 'thin_gate_addresses': [THIN], 'desktop_gate_addresses': [DESKTOP], 'caller_group': 'Issuers'}
 PC = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/140'
 ANDROID = 'Mozilla/5.0 (Linux; Android 16) Chrome/140 Mobile'
 MARK = {'since': 'x', 'until': 0, 'by': 'erp', 'reason': 'x'}
@@ -128,7 +130,7 @@ class Authentik(unittest.TestCase):
             User=Rows(), Group=Rows(), Application=Rows(provider=None, policy_engine_mode='any'), Provider=Rows(), Session=Rows(), Flow=Rows(policy_engine_mode='any'),
             Bound=Rows(evaluate_on_plan=False, re_evaluate_policies=True, policy_engine_mode='any'), Policy=Rows(execution_logging=False),
             PolicyBinding=Rows(enabled=True, negate=False, failure_result=False), Deny=Rows(), Login=Rows(), Other=Rows(),
-            Access=Rows(session=None), Refresh=Rows(session=None), Device=Rows(session=None))
+            OAuth=Rows(logout_uri=''), Access=Rows(session=None), Refresh=Rows(session=None), Device=Rows(session=None))
         cascade = lambda table, key: lambda gone: [r.delete() for r in list(table) if getattr(r, key, None) is gone]
         t.Bound.gone.append(cascade(t.PolicyBinding, 'target'))
         t.Policy.gone.append(cascade(t.PolicyBinding, 'policy'))
@@ -139,7 +141,14 @@ class Authentik(unittest.TestCase):
         class Application(Row):
             objects = t.Application
         self.app_class = Application
-        self.events, self.left, self.cache_seconds = [], [], 0
+        self.events, self.left, self.cache_seconds, self.chat, self.chat_says = [], [], 0, [], 200
+        t.OAuth.create(client_id='chat', name='Chat')
+
+        def post(url, data, timeout, allow_redirects):
+            if self.chat_says is None:
+                raise OSError('down')
+            self.chat.append((url, *data['logout_token']))
+            return types.SimpleNamespace(status_code=self.chat_says)
         put = {
             'authentik.core.models': dict(User=manager(t.User), Group=manager(t.Group), Provider=manager(t.Provider), Application=Application,
                                           AuthenticatedSession=manager(t.Session)),
@@ -148,7 +157,11 @@ class Authentik(unittest.TestCase):
             'authentik.policies.expression.models': dict(ExpressionPolicy=manager(t.Policy)),
             'authentik.stages.deny.models': dict(DenyStage=manager(t.Deny)),
             'authentik.stages.user_login.models': dict(UserLoginStage=manager(t.Login)),
-            'authentik.providers.oauth2.models': dict(AccessToken=manager(t.Access), RefreshToken=manager(t.Refresh), DeviceToken=manager(t.Device)),
+            'authentik.providers.oauth2.models': dict(AccessToken=manager(t.Access), RefreshToken=manager(t.Refresh), DeviceToken=manager(t.Device),
+                                                        OAuth2Provider=manager(t.OAuth)),
+            'authentik.providers.oauth2.id_token': dict(IDToken=lambda: types.SimpleNamespace(_resolve_sub=lambda provider, user: 'sub-' + user.username)),
+            'authentik.providers.oauth2.utils': dict(create_logout_token=lambda provider, iss, sub, key=None: (provider.client_id, iss, sub, key)),
+            'authentik.lib.utils.http': dict(get_http_session=lambda: types.SimpleNamespace(post=post)),
             'authentik.events.models': dict(Event=types.SimpleNamespace(new=lambda action, **kw: types.SimpleNamespace(
                 from_http=lambda http, user: self.events.append(kw), save=lambda: self.events.append(kw)))),
             'authentik.events.signals': dict(get_login_event=lambda what: what.event),
@@ -198,8 +211,8 @@ class Authentik(unittest.TestCase):
     def mark(self, user, **over):
         user.attributes = {**user.attributes, bb.ATTRIBUTE: {**MARK, **over}}
 
-    def http(self, address=OUTSIDE, agent=PC, event=None, path='', user=None, **get):
-        return types.SimpleNamespace(address=address, META={'HTTP_USER_AGENT': agent}, event=event, path=path, GET=get, user=user)
+    def http(self, address=OUTSIDE, agent=PC, event=None, path='', user=None, cookie=None, **get):
+        return types.SimpleNamespace(COOKIES={'unformat_client': cookie} if cookie else {}, address=address, META={'HTTP_USER_AGENT': agent}, event=event, path=path, GET=get, user=user)
 
     def run_policy(self, kind, request, profile=PROFILE, active=True):
         """The policy's text as authentik runs it: the body of a function with the request as its argument."""
@@ -210,11 +223,11 @@ class Authentik(unittest.TestCase):
         exec(compile(code, 'policy', 'exec'), space)
         return bool(space['result']), said
 
-    def login(self, user, address=OUTSIDE, agent=PC, device=None, **kw):
+    def login(self, user, address=OUTSIDE, agent=PC, device=None, cookie=None, **kw):
         """(refused, the text on the screen) at the end of a sign-in."""
         context = {'pending_user': user, 'auth_method_args': {'unformat_device': device} if device else {}}
         plan = types.SimpleNamespace(context=context)
-        request = types.SimpleNamespace(user=None, http_request=self.http(address, agent), context={'flow_plan': plan, **context}, obj=None)
+        request = types.SimpleNamespace(user=None, http_request=self.http(address, agent, cookie=cookie), context={'flow_plan': plan, **context}, obj=None)
         return self.run_policy('login', request, **kw)[0], plan.context.get('deny_message')
 
     def event(self, address=OUTSIDE, device=None, **over):
@@ -297,6 +310,19 @@ class ThePersonWithIt(Authentik):
         self.mark(self.staff, until=now - 5)
         self.assertEqual(self.login(self.staff, agent=ANDROID)[1], bb.TEXTS['phone'])
 
+    def test_our_own_clients_outside_their_gate_read_their_own_text_and_no_more(self):
+        for cookie, agent, text in (('thin', PC, 'thin-client'), ('desktop', PC, 'erp-desktop'), ('phone', PC, 'desktop'), ('thin', ANDROID, 'phone')):
+            self.assertEqual(self.login(self.staff, agent=agent, cookie=cookie), (True, bb.TEXTS[text]), cookie)
+        self.assertEqual(self.login(self.anna, cookie='thin'), (False, None))
+
+    def test_a_refused_application_ends_only_that_session_in_chat_and_no_other_token(self):
+        gone = self.t.Session.create(user=self.staff, event=self.event(), session=types.SimpleNamespace(session_key='k1'))
+        self.t.Refresh.create(user=self.staff, session=gone)
+        phone_mail = self.t.Refresh.create(user=self.staff, session=None)
+        self.assertTrue(self.application(self.staff, self.event()))
+        self.assertEqual((list(self.t.Session), list(self.t.Refresh)), ([], [phone_mail]))
+        self.assertEqual(self.chat, [(CHAT['logout_uri'], 'chat', CHAT['issuer'], 'sub-staff', 'k1')])
+
     def test_an_error_refuses_only_this_person(self):
         self.modules['authentik.root.middleware'].ClientIPMiddleware.get_client_ip = lambda http: 1 / 0
         self.assertTrue(self.login(self.staff)[0])
@@ -313,8 +339,11 @@ class ThePersonWithIt(Authentik):
         self.assertEqual(bb.TEXTS, {
             'desktop': 'Use ERP Desktop on this PC to sign in. Ask your administrator if you do not have it.',
             'phone': 'Use our phone app to sign in. Ask your administrator if you do not have it.',
-            'pass': 'Your pass has ended. Use ERP Desktop on your PC to sign in.'})
+            'pass': 'Your pass has ended. Use ERP Desktop on your PC to sign in.',
+            'thin-client': 'This thin client could not be confirmed. Switch it off and on again. If it still fails, tell your administrator.',
+            'erp-desktop': 'This PC could not be confirmed. Close ERP Desktop and open it again. If it still fails, tell your administrator.'})
         erp = (ROOT / 'erpnext_drive_integrations/portal/browser_block.py').read_text(encoding='utf-8')
+        self.assertEqual(len(bb.TEXTS), 5)
         for text in bb.TEXTS.values():
             self.assertIn(f"'{text}'", erp)
 
@@ -335,7 +364,8 @@ class TheErpsCall(Authentik):
             self.assertEqual({r.session for r in table if r.user is self.staff}, {sessions['thin'], sessions['phone']})
         self.assertEqual(len([r for r in self.t.Refresh if r.user is self.anna]), 1)
         mark = self.staff.attributes[bb.ATTRIBUTE]
-        self.assertEqual((mark['until'], mark['by'], mark['reason']), (0, 'erp', 'ERP'))
+        self.assertEqual((mark['until'], mark['by'], mark['reason'], mark['ended'], mark['chat']), (0, 'erp', 'ERP', True, True))
+        self.assertEqual([c[1:] for c in self.chat], [('chat', CHAT['issuer'], 'sub-staff', None)], 'all of the person: old chat sign-ins too')
         self.assertTrue(self.login(self.staff)[0])
         self.assertEqual(self.call(self.staff, 'unblock'), (True, 'BROWSER_BLOCK_OK'))
         self.assertEqual(self.staff.attributes, {'mail': 'staff', 'app_keys': {'1': 'kept'}})
@@ -348,6 +378,39 @@ class TheErpsCall(Authentik):
         self.assertEqual(len(self.t.Session), 1)
         self.assertTrue(self.call(self.staff, until=now - 1)[0])
         self.assertEqual(len(self.t.Session), 0)
+
+    def test_tokens_without_a_session_go_once_at_the_listing_and_at_each_passs_end(self):
+        def again():
+            return self.t.Refresh.create(user=self.staff, session=None)
+        app = self.t.Refresh.create(user=self.staff, session=None, _id_token=json.dumps({'claims': {'unformat_device': 'phone'}}))
+        self.t.Refresh.create(user=self.staff, session=None, _id_token=json.dumps({'claims': {'unformat_device': 'qr'}}))
+        now = int(time.time())
+        self.call(self.staff)
+        self.assertEqual(list(self.t.Refresh), [app], "the phone app's own, where the service wrote the device into it")
+        kept = again()
+        self.call(self.staff)
+        self.assertIn(kept, self.t.Refresh, 'the same call again: nothing')
+        self.call(self.staff, until=now + 600)
+        self.assertIn(kept, self.t.Refresh, 'a pass')
+        self.call(self.staff, until=now - 1)
+        self.assertNotIn(kept, self.t.Refresh, 'its end')
+        kept = again()
+        self.call(self.staff, until=now - 1), self.call(self.staff, until=0)
+        self.assertIn(kept, self.t.Refresh, 'and a day after it')
+        self.assertEqual(len(self.chat), 2)
+        bb.let_in('staff', 1)
+        self.call(self.staff)
+        self.assertNotIn(kept, self.t.Refresh, 'after a pass from the command line too')
+
+    def test_a_chat_that_does_not_answer_is_said_and_asked_again(self):
+        for says in (None, 400):
+            self.chat_says = says
+            self.assertEqual(self.call(self.staff), (False, 'chat'))
+            self.assertTrue(self.login(self.staff)[0], 'marked all the same')
+        kept = self.t.Refresh.create(user=self.staff, session=None)
+        self.chat_says = 200
+        self.assertEqual(self.call(self.staff), (True, 'BROWSER_BLOCK_OK'))
+        self.assertIn(kept, self.t.Refresh)
 
     def test_who_and_what_is_refused(self):
         now = int(time.time())
@@ -374,6 +437,10 @@ class TheErpsCall(Authentik):
         self.assertTrue(self.call(self.anna, 'unblock')[0])
         self.bina.is_active = False
         self.assertEqual(self.call(self.anna), (False, 'last-administrator'))
+        self.person('akadmin', True)
+        self.assertEqual(self.call(self.anna), (False, 'last-administrator'), 'an account nobody uses')
+        self.person('other', True)
+        self.assertTrue(self.call(self.anna)[0])
 
 
 class TheTool(Authentik):
@@ -447,6 +514,15 @@ class TheTool(Authentik):
         self.p173.expression = 'return True'
         self.assertIn('no sign-in flow names the device', '; '.join(bb.check(PROFILE)))
 
+    def test_applications_without_a_logout_address_are_reported(self):
+        self.t.OAuth.create(client_id='erp', name='ERP', logout_uri='https://erp.example.com/x')
+        self.t.OAuth.create(client_id='dms', name='Documents')
+        bb.apply(PROFILE, self.receipt)
+        self.assertEqual(bb.check(PROFILE), ['Documents (dms): no logout address; a browser signed in there may stay so'])
+        self.assertEqual(bb.check({**PROFILE, 'ends_otherwise': {'dms': 'its own session of a day'}}), [])
+        self.assertEqual(len(bb.plan({**PROFILE, 'chat': None})['stay_signed_in']), 2)
+        self.assertIn('chat: no application has this client_id', bb.check({**PROFILE, 'chat': {**CHAT, 'client_id': 'x'}}))
+
     def test_it_stops_before_anything_changes(self):
         for says, over in (('not the one', {'expect_base_url': 'https://other.example.com'}), ('no group', {'caller_group': 'Nobody'})):
             with self.assertRaises(RuntimeError) as why:
@@ -454,6 +530,8 @@ class TheTool(Authentik):
             self.assertIn(says, str(why.exception))
         for says, over in (('desktop_gate_addresses: never', {'desktop_gate_addresses': [THIN]}), ('could not sign in', {'desktop_gate_addresses': []}),
                            ('no networks', {'thin_gate_addresses': ['10.0.1.0/24']}), ('no networks', {'thin_gate_addresses': [7]}), ('caller_group', {'caller_group': ''}),
+                           ('chat: client_id', {'chat': {**CHAT, 'logout_uri': 'http://chat/upstream/backchannel-logout/x'}}), ('chat: client_id', {'chat': 'x'}),
+                           ('ends_otherwise', {'ends_otherwise': {'dms': ' '}}), ('uncounted', {'uncounted_administrators': 'akadmin'}),
                            ('name', {'name': "x'y"})):
             with self.assertRaises(ValueError) as why:
                 bb.plan(dict(PROFILE, **over))

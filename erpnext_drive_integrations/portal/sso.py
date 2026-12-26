@@ -1031,6 +1031,12 @@ def session_status():
 def after_request(response, request):
     for name, value, httponly, max_age in frappe.flags.get("cloud_cookies") or []:
         response.set_cookie(name, value, domain=None if host_only_cookie() else "example.com", secure=True, httponly=httponly, samesite="Lax", max_age=max_age)
+    if enabled() and request.path in ("/login", "/place_holder"):
+        from . import browser_block
+        try:
+            browser_block.mark_client(response, request)
+        except Exception:  # noqa: BLE001 - it only chooses a text
+            pass
     if frappe.flags.get("cloud_logout_cleanup"):
         response.headers["Clear-Site-Data"] = '"cache", "storage"'
     if enabled() and response.content_type and "text/html" in response.content_type and not response.direct_passthrough:

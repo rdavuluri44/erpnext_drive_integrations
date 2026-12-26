@@ -61,7 +61,7 @@ class Case(gates.Site):
     def setUp(self):
         super().setUp()
         fake.conf = Bag(cloud_sso_enforced=True, host_name=ORIGIN, cloud_native_mobile_enabled=1, cloud_native_mobile_clients=['app'])
-        self.people, self.on, self.jar, self.jobs, self.tokens = {'pm@x': ''}, 'yes', {}, [], 0
+        self.people, self.on, self.jar, self.jobs, self.tokens, self.after = {'pm@x': ''}, 'yes', {}, [], 0, []
         self.client = Bag(machine_key=MKEY, node_name=NAME, until='2027-01-24', renew_key=KEY.public_key().public_bytes_raw().hex())
         real_exists, real_get, real_all = fake.db.exists, fake.get_doc, fake.get_all
 
@@ -80,6 +80,8 @@ class Case(gates.Site):
                 mock.patch.object(sso, 'remember_signin_username', create=True), mock.patch.object(sso, 'create_oauth_state', side_effect=lambda to: to),
                 mock.patch.object(sso, 'native_client_id', return_value='app'),
                 mock.patch.object(sso, 'redirect', side_effect=lambda url: (_ for _ in ()).throw(Redirected(url))),
+                mock.patch.object(fake.db, 'after_commit', types.SimpleNamespace(add=lambda what: self.after.append(what)), create=True),
+                mock.patch.object(fake.db, 'sql', side_effect=lambda query, *a, **k: [(u,) for u in self.people] if 'tabPC Browser Block' in query else [], create=True),
                 mock.patch.object(block, 'answer', side_effect=lambda html, status: (_ for _ in ()).throw(Page(html, status))),
                 mock.patch.object(fake, 'enqueue', side_effect=lambda method, **kw: self.jobs.append((method, kw))),
                 mock.patch.object(fake.db, 'exists', side_effect=lambda doctype, what=None: (
@@ -219,6 +221,19 @@ class AtTheSignIn(Case):
         self.assertIn('>Try again</a>', said)
         for bad in ('//evil.example', '/\\evil.example', 'https://evil.example', None):
             self.assertEqual(block.once_more(bad), '/login?redirect-to=%2Fplace_holder')
+
+    def test_a_thin_clients_cookie_reaches_the_sign_in_service_and_decides_nothing(self):
+        def given(jar, base='https://signin.example.com', path='/login'):
+            put = []
+            request = types.SimpleNamespace(path=path, cookies=jar)
+            response = types.SimpleNamespace(set_cookie=lambda *a, **k: put.append((a, k)), headers={}, content_type='', direct_passthrough=True)
+            with mock.patch.object(fake.db, 'get_value', return_value=base):
+                sso.after_request(response, request)
+            return put
+        thin = {sso.THINCLIENT_COOKIE: '1'}
+        self.assertEqual(given(thin), [(('unformat_client', 'thin'), dict(domain='example.com', secure=True, httponly=True, samesite='Lax'))])
+        for case in (dict(jar={}), dict(jar={**thin, 'unformat_client': 'desktop'}), dict(jar=thin, base='https://signin.other.com'), dict(jar=thin, base=None), dict(jar=thin, path='/x')):
+            self.assertEqual(given(**case), [])
 
     def test_no_other_word_is_the_gate_or_the_client(self):
         for given in ({'unformat_gate': 'true'}, {'unformat_gate': 1}, {'unformat_desktop_gate': True}, {'unformat_device': 'apple'}, {'unformat_device': 'qr'}, {'unformat_device': 'Phone'},
@@ -469,7 +484,7 @@ class TheSignInService(Case):
             if isinstance(self.answer, Exception):
                 raise self.answer
             self.calls.append({k: v[0] for k, v in parse_qs(path.partition('?')[2]).items()} | {'path': path.partition('?')[0]})
-            return {'passing': self.answer}
+            return {'passing': self.answer is True, 'messages': ['BROWSER_BLOCK_REFUSED chat'] if self.answer == 'chat' else []}
         for patch in (mock.patch.object(fake.db, 'get_singles_dict', return_value={}, create=True),
                       mock.patch.object(signin_service, 'config', return_value=('https://signin.example.com', 'x' * 20)),
                       mock.patch.object(signin_service, 'person_pk', side_effect=lambda user: user),
@@ -521,6 +536,10 @@ class TheSignInService(Case):
             self.told()
             self.answer = signin_service.Unavailable('down')
             self.assertIn('still holds pm@x', block.off())
+            with mock.patch.object(block, '_told', side_effect=OSError):
+                self.assertIn('could not be read', block.off())
+            with mock.patch.object(signin_service, 'config', side_effect=signin_service.Unavailable('no')):
+                self.assertIn('was not asked', block.off())
         self.answer = True
         block.sync()
         self.assertEqual(self.told(), [('unblock', 'pm@x', False)], 'asked again until it is done')
@@ -550,6 +569,21 @@ class TheSignInService(Case):
         self.answer = True
         self.assertEqual(block.sync(), [])
         self.assertIsNone(block._told()['pm@x']['problem'])
+
+    def test_a_chat_that_stays_open_is_shown_and_asked_again_each_minute(self):
+        self.answer = 'chat'
+        for _ in range(2):
+            self.assertEqual(block.sync(), ['pm@x'])
+            self.assertEqual(len(self.told()), 1)
+        self.assertEqual(block._told()['pm@x']['problem'], 'chat_open')
+
+    def test_a_list_read_before_the_commit_is_forgotten_after_it(self):
+        block.changed()
+        block.listed()                     # another request, between the save and its commit
+        self.people['hr@x'] = ''
+        self.assertNotIn('hr@x', block.listed())
+        [step() for step in self.after]
+        self.assertIn('hr@x', block.listed())
 
     def test_a_site_without_the_sign_in_services_part(self):
         with mock.patch.object(signin_service, 'config', side_effect=signin_service.Unavailable('no')):
@@ -583,19 +617,21 @@ class TheSignInService(Case):
             sys.modules.pop(ROW, None)
             made = importlib.import_module(ROW).PCBrowserBlock()
             sys.modules.pop(ROW, None)
-        made.__dict__.update({'user': 'pm@x', 'pass_until': None, 'pass_reason': None, 'off_reason': None, 'flags': Bag(), 'is_new': lambda: new,
-                              'has_value_changed': lambda key: changed, **values})
+        made.__dict__.update({'user': 'pm@x', 'pass_until': None, 'pass_reason': None, 'off_reason': None, 'flags': Bag(), 'is_new': lambda: new, 'modified': '2026-12-02 10:30:00',
+                              'has_value_changed': lambda key: key in changed if isinstance(changed, tuple) else changed, **values})
         return made
 
     def test_the_lists_record(self):
         fake.session = Bag(user='admin@x')
         notes = []
-        with mock.patch.object(ownership, 'tell', side_effect=lambda people, code, **v: notes.append((people, owner_rules.text(code, **v)))), \
+        with mock.patch.object(ownership, 'tell', side_effect=lambda people, code, **v: notes.append((people, owner_rules.text(code, **v))) or 1), \
                 mock.patch.object(ownership, 'users', return_value=['owner@x']), \
                 mock.patch.object(ownership, 'full_name', side_effect=lambda u: {'admin@x': 'Ravi', 'pm@x': 'Priya'}[u]), \
                 mock.patch.object(fake, 'throw', side_effect=lambda text, *_: (_ for _ in ()).throw(ValueError(text))):
             for code, row, step in (('pass_too_long', self.row(pass_until='2026-12-03 11:00:01', pass_reason='x'), 'validate'),
                                     ('pass_needs_reason', self.row(pass_until='2026-12-02 14:30:00', pass_reason=' '), 'validate'),
+                                    ('pass_needs_reason', self.row(pass_until='2026-12-02 14:30:00', pass_reason='old', changed=('pass_until',)), 'validate'),
+                                    ('off_needs_reason', self.row(off_reason='old', modified='2026-12-02 09:59:00'), 'on_trash'),
                                     ('off_needs_reason', self.row(off_reason=' \n'), 'on_trash')):
                 with self.assertRaises(ValueError):
                     getattr(row, step)()
@@ -609,6 +645,14 @@ class TheSignInService(Case):
             same = self.row(pass_until='2026-12-02 14:30:00', changed=False)
             same.validate(), same.on_update()
             self.assertEqual(notes, [], 'saved again, nothing new')
+            emptied = self.row(pass_reason='old', off_reason='old', changed=('pass_until',))
+            emptied.validate()
+            self.assertEqual((emptied.pass_reason, emptied.off_reason), (None, None), 'an old reason serves nothing new')
+            with mock.patch.object(ownership, 'tell', return_value=0), mock.patch.object(fake, 'msgprint', create=True) as shown:
+                given.validate(), given.on_update()
+            shown.assert_called_once_with('owner_not_told')
+            self.assertEqual(fake.local.response['code'], 'owner_not_told')
+            self.jobs.pop()
             gone = self.row(off_reason='left the field')
             gone.on_trash(), gone.after_delete()
             self.assertEqual(notes, [(['owner@x'], 'Ravi took Priya off the list. Priya can use any browser now. Reason: left the field.')])

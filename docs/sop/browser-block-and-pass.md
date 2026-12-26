@@ -18,10 +18,11 @@ A person has ERP Desktop and has used it; somebody on the list has no PC for a d
 ## Steps
 
 1. **List a person:** look at `report` first: they use ERP Desktop, and nothing they need is under `browser`. Tell them that ordinary browsers, a phone's too, and Drive's own
-   programs stop. Then add them to the list "PC Browser Block". Their open browser sign-ins end within about a minute.
+   programs stop, and that chat, and perhaps mail, on their phone will ask for a sign-in once. Then add them to the list "PC Browser Block". Open browser sign-ins end: chat within
+   about a minute, Drive and mail within minutes; the documents page may stay open until its own session ends, so ask them to sign out there.
 2. **Give a pass:** make sure it is really that person who asks (see or call them; a mail or a chat message is not enough). In their row write until when (at most 24 hours) and why.
-   It ends by itself; do nothing afterwards.
-3. **Take a person off:** write why in "Why off the list", save, then delete the row.
+   A longer pass needs a new reason. It ends by itself; at its end the phone's chat, and perhaps its mail, ask for a sign-in once more: tell the person.
+3. **Take a person off:** write why in "Why off the list", save, then delete the row within the hour (later, write it again).
 
 ## Checks
 
@@ -33,6 +34,8 @@ The row's versions keep who, when and why. The owner has the notice.
 
 ## When it goes wrong
 
+- **`owner_not_told` appears:** the change counts, but the owner has not heard of it (no owner is named, or the notice failed). Tell the owner yourself.
+- **`report` shows `chat_open`:** chat did not answer; it is asked every minute. If it stays, the operator looks at chat's sign-in service.
 - **The list refuses the person:** its text says what is missing. Do not work round it.
 - **"This PC could not be confirmed":** ERP Desktop closed and opened again; then the PC's approval in the waiting list.
 - **Everybody is locked out:** the operator, on the server (guide, step 5 of the browser block).

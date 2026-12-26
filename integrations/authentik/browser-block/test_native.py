@@ -114,7 +114,16 @@ try:
         check(module['plan'](profile)['problems'] == [], 'plan finds no problem on this authentik')
         receipt = Path(tempfile.mkdtemp()) / 'receipt.json'
         module['apply'](profile, receipt)
-        check(module['check'](profile) == [], 'apply, then check is clean')
+        left = module['check'](profile)
+        check(all('no logout address' in line for line in left), 'apply, then check names only applications without a logout address')
+        print(json.dumps({'look at how each of these ends': left}, indent=1))
+        # What chat is told (tell_chat): the parts of authentik it is made of. Whether chat takes it: README, line 7.
+        from authentik.providers.oauth2.id_token import IDToken
+        from authentik.providers.oauth2.models import OAuth2Provider
+        from authentik.providers.oauth2.utils import create_logout_token
+        client = OAuth2Provider.objects.exclude(signing_key=None).first()
+        if client is not None:
+            check(create_logout_token(client, 'https://x.invalid/', IDToken()._resolve_sub(client, listed)).count('.') == 2, 'a logout message for chat')
         stage = DenyStage.objects.get(name=f'bb-{tag}-refused')
         ours = FlowStageBinding.objects.get(target=flow, stage=stage)
         check(ours.order == 99, 'the refusal stands right before the login stage')
