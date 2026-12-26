@@ -542,9 +542,9 @@
       "title": "Archive for old files",
       "summary": "Files older than three years move to slow storage and leave their entry (P397): sealed copies in two places, read back and compared before the original goes; a person asks for a file and has it within 24 hours. Every kind of file is off by default; mail and Drive have no adapter, with the trials that show why.",
       "readme": "erpnext_drive_integrations/file_archive/README.md",
-      "paths": ["erpnext_drive_integrations/file_archive/**", "integrations/file-archive/**", "tests/test_file_archive.py"],
+      "paths": ["erpnext_drive_integrations/file_archive/**", "integrations/file-archive/**", "tests/test_file_archive.py", "tests/test_file_archive_links.py"],
       "depends_on": ["erp-addon-shell", "admin-alerts", "file-links"],
-      "tests": ["tests/test_file_archive.py"],
+      "tests": ["tests/test_file_archive.py", "tests/test_file_archive_links.py"],
       "upstream": [
         {"name": "Frappe Framework", "license": "MIT", "url": "https://github.com/frappe/frappe"}
       ]
