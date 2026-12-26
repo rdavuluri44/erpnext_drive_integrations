@@ -1161,16 +1161,19 @@ def outside(wc):
         check(f"{combo}: no window of Windows'", not windows() and len(win.windows(wc.process.pid)) == 1, [win.text_of(h) for h in windows()])
     bank_js("print(); 0")
     check("nor by the page's own print", not windows())
-    ways = {"execCommand": "document.execCommand('print')", "execCommand, another spelling": "document.execCommand({toString: () => 'PRINT'})",
-            "a new frame's print": "{const f = document.createElement('iframe'); document.body.append(f); f.contentWindow.print()}",
-            "a new frame's execCommand": "{const f = document.createElement('iframe'); document.body.append(f); f.contentDocument.execCommand('print')}",
-            "a print of the page through a new frame": "{const f = document.createElement('iframe'); document.body.append(f); f.contentWindow.Document.prototype.execCommand.call(document, 'print')}"}
-    for name, js in ways.items():
+    prints = {"execCommand": "document.execCommand('print')", "execCommand, another spelling": "document.execCommand({toString: () => 'PRINT'})",
+              "a new frame's print": "{const f = document.createElement('iframe'); document.body.append(f); f.contentWindow.print()}",
+              "a new frame's execCommand": "{const f = document.createElement('iframe'); document.body.append(f); f.contentDocument.execCommand('print')}",
+              "a print of the page through a new frame": "{const f = document.createElement('iframe'); document.body.append(f); f.contentWindow.Document.prototype.execCommand.call(document, 'print')}",
+              "a frame of its own text": "{const f = document.createElement('iframe'); f.srcdoc = '<script>print(); document.execCommand(`print`)</' + 'script>'; document.body.append(f)}",
+              "a frame found by its number": "{document.body.append(document.createElement('iframe')); window[window.length - 1].print()}"}
+    for name, js in prints.items():
         bank_js(js + "; 0", 5)
         time.sleep(1.5)
         if not check(f"nor by {name}", not windows(), [(win.class_of(h), win.text_of(h)) for h in windows()]):
-            win.press("escape")
-            time.sleep(1)
+            for h in windows():
+                win.user32.PostMessageW(h, 0x10, 0, 0)
+            time.sleep(2)
 
     give({**bank, "download": True, "upload": True}, more, bad)
     bank_js("setTimeout(() => location.reload(), 100); 0")
@@ -1504,6 +1507,7 @@ def sign_outs(wc):
             desk("setTimeout(() => { location.href = '/login' }, 100); 0")
             check(f"{name}: what our sites kept is wiped", logged("sign-out: what our sites kept is wiped", at), log()[at:])
             until(lambda: "login" in sites.jobs)
+            time.sleep(6)      # for 5 seconds after a sign-out no page may open a window
         here = "login" if "desktopClient.signedOut(); 0" == leave else re.search(r"/(login|page|signin)'", leave)[1]
 
 
@@ -1641,7 +1645,10 @@ def real_node():
             sites.jobs.pop(who, None)
         load = sites.loads.get("desk")
         desk("setTimeout(() => { location.href = 'https://desk.example.com/app' }, 100); 0")
-        if until(lambda: sites.loads.get("desk") != load) and open_chat():
+        there = until(lambda: sites.loads.get("desk") != load)
+        until(lambda: main.run("!it.due && it.state.deskReady && it.holds") is True, 20)      # it comes twice: what the last person left goes first
+        time.sleep(1)
+        if there and open_chat():
             win.click(300, strip(wc) + 40)
             got = sites.run("call", f"window.callServer = ['{network.ip}', '7882']; call()", 60)
             check("real node: a call of the next person works", got == ["connected", "connected"], got)

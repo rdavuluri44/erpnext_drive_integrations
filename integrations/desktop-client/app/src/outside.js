@@ -4,7 +4,7 @@
 const path = require('node:path');
 const { WebContentsView, session, ipcMain } = require('electron');
 const { fileName, originOf, parseAddress } = require('./core.js');
-const { Sites, Filter, readNever, isFileAnswer, carried, SANDBOX } = require('./web.js');
+const { Sites, Filter, readNever, isFileAnswer, carried, LOCKS, SANDBOX } = require('./web.js');
 const { Files, again } = require('./files.js');
 const { readWhole } = require('./win.js');
 
@@ -130,6 +130,7 @@ class Outside {
     wc.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
     wc.files = new Files(wc, {
       pdf: true,
+      locks: LOCKS,
       may: address => { const site = this.sites.of(address); if (site && site.download) return true; this.#downloadOff(site); return false; },
       file: f => { const site = this.sites.of(f.address); if (site) this.#took(site, f.name, f.bytes); },
       failed: () => this.app.log('web: a file did not come through'),

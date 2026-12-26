@@ -718,7 +718,7 @@ class App {
     wc.on('enter-html-full-screen', () => { this.full = view; this.layout(); });
     wc.on('leave-html-full-screen', () => { this.full = null; this.fit(); this.layout(); });
     wc.on('content-bounds-updated', e => e.preventDefault());
-    wc.on('destroyed', () => { if (this.desk !== view || s.ending) return; this.pageGone(); this.desk = null; Object.assign(s, { deskLoaded: false, deskTrying: false, deskReady: false, retryAt: up() + 1000 }); this.refresh(); });
+    wc.on('destroyed', () => { if (this.desk !== view || s.ending) return; this.desk = null; this.pageGone(); Object.assign(s, { deskLoaded: false, deskTrying: false, deskReady: false, retryAt: up() + 1000 }); this.refresh(); });
   }
 
   // The question the engine would ask when a page wants to stay; its answer is needed at once, so it is Windows' own box.

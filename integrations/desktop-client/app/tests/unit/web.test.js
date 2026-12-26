@@ -83,6 +83,15 @@ test('the filter: password, listed hosts, port 443, no address inside', async ()
   far.close();
 });
 
+test('an outside page cannot print', () => {
+  const vm = require('node:vm'), called = [], page = vm.createContext({ called });
+  vm.runInContext("var window = globalThis, print = () => called.push('print'); class Document { execCommand(...a) { called.push(a.join()); return true; } } class HTMLVideoElement { requestPictureInPicture() {} }", page);
+  vm.runInContext('globalThis.Document = Document; globalThis.HTMLVideoElement = HTMLVideoElement', page);
+  vm.runInContext(w.LOCKS, page);
+  vm.runInContext("print = null; let n = 0; const d = new Document(); print(); d.execCommand('print'); d.execCommand({ toString: () => (n++ ? 'print' : 'PRINT') }); d.execCommand({ toString: () => (n++ > 1 ? 'print' : 'copy') }); d.execCommand('bold', false, 'x')", page);
+  assert.deepEqual(called, ['copy', 'bold,false,x']);
+});
+
 test('files in answers and in requests', () => {
   const h = (type, disposition) => ({ 'Content-Type': [type], ...(disposition ? { 'content-disposition': [disposition] } : {}) });
   for (const x of [h('text/html', 'Attachment; filename=x'), h('application/zip'), h('application/octet-stream'), h('application/vnd.ms-excel')]) assert.ok(w.isFileAnswer(x));

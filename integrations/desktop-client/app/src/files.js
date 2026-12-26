@@ -7,7 +7,7 @@ const { isFileAnswer } = require('./web.js');
 
 const FILE_MOST = 500 * 1024 * 1024;      // bytes kept in memory for one file
 
-// ask: may(address) -> whether a file from there is taken (else it is refused); what it says comes back with that file, as file's second value; pdf: a PDF is a file too; file({name, bytes, address}); failed();
+// ask: may(address) -> whether a file from there is taken (else it is refused); what it says comes back with that file, as file's second value; pdf: a PDF is a file too; locks: a script that every frame runs first; file({name, bytes, address}); failed();
 // chooser(fill) -> only for outside websites: a page wants a file; fill({name, bytes}) gives it one; lost(): the interface is gone.
 class Files {
   #d; #ask; #gone = false;
@@ -33,6 +33,7 @@ class Files {
   // A frame of another site is an area of its own in there, and waits until it is armed too.
   async #arm(session) {
     await this.#send('Page.enable', {}, session);
+    if (this.#ask.locks) await this.#send('Page.addScriptToEvaluateOnNewDocument', { source: this.#ask.locks, runImmediately: true }, session);
     if (this.#ask.chooser) await this.#send('Page.setInterceptFileChooserDialog', { enabled: true }, session);
     await this.#send('Fetch.enable', { patterns: [{ requestStage: 'Response', resourceType: 'Document' }] }, session);
     await this.#send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true, filter: [{ type: 'browser', exclude: true }, { type: 'tab', exclude: true }, {}] }, session);

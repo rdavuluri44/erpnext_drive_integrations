@@ -150,4 +150,14 @@ function carried(uploadData) {
   return blob ? 'blob' : '';
 }
 
-module.exports = { LIMITS, readNever, readSites, Sites, isInside, Filter, SANDBOX, headerOf, isFileAnswer, carried, under };
+// In every frame of an outside website, before anything can use it, also in an empty one that a page has just made (a preload script comes too late
+// there): nothing is printed, because Windows' print dialog could make a file, and no picture leaves the window.
+const LOCKS = `(() => {
+  const { apply, defineProperty } = Reflect, command = Document.prototype.execCommand;
+  defineProperty(window, 'print', { value: () => {}, writable: false, configurable: false });
+  defineProperty(Document.prototype, 'execCommand', { value: function execCommand(name, ...more) { name = String(name); return name.toLowerCase() === 'print' ? false : apply(command, this, [name, ...more]); }, writable: false, configurable: false });
+  delete HTMLVideoElement.prototype.requestPictureInPicture;
+  defineProperty(Document.prototype, 'pictureInPictureEnabled', { value: false, enumerable: true });
+})()`;
+
+module.exports = { LOCKS, LIMITS, readNever, readSites, Sites, isInside, Filter, SANDBOX, headerOf, isFileAnswer, carried, under };
