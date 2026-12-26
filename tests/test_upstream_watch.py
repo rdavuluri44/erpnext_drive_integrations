@@ -380,7 +380,7 @@ class UpstreamWatchTests(unittest.TestCase):
 
     def test_a_newer_build_of_the_branch_is_named_with_its_chromium(self):
         text = self.with_electron(self.ELECTRON + [('45.8.2', '156.0.8078.159'), ('46.0.1', '158.0.8127.108')])
-        self.assertIn('newer build of our branch: 156.0.36 with Chromium 156.0.8078.159 (ours 156.0.8078.149)', text)
+        self.assertIn('newer build of our branch: 45.8.2 with Chromium 156.0.8078.159 (ours 156.0.8078.149)', text)
         self.assertIn('Electron has it: 45.8.2', text)
         self.assertIn('newer branch: 46.0.1 with Chromium 158.0.8127.108', text)
 
