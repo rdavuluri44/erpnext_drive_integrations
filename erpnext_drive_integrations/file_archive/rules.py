@@ -73,7 +73,7 @@ def checked(values):
             raise ValueError(f"{spec['label']}: {spec['low']} to {spec['high']}.")
         out[spec['key']] = value
     for spec in TIMES:
-        value = minutes(values.get(spec['key']))
+        value = minutes(values.get(spec['key']) or spec['default'])     # an empty box takes its default
         if value is None:
             raise ValueError(f"{spec['label']}: a time such as {spec['default']}.")
         out[spec['key']] = f'{value // 60:02d}:{value % 60:02d}'

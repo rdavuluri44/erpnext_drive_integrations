@@ -207,6 +207,7 @@ class TheFill(unittest.TestCase):
 def code_defaults():
     """{doctype: {field: the code's default}} from each module's default table, where one exists."""
     from erpnext_drive_integrations.custom_hr import app_settings, approval_rules, exception_rules, face_settings
+    from erpnext_drive_integrations.file_archive import rules as archive_rules
     from erpnext_drive_integrations.file_links import rules as file_rules
     from erpnext_drive_integrations.notifications import mail_rules, rules as notice_rules
     from erpnext_drive_integrations.notifications.patches import mail_alert_defaults
@@ -222,6 +223,7 @@ def code_defaults():
         'Field Face Settings': dict(face_settings.DEFAULTS),
         'Field Approval Settings': {approval_rules.field(k): v for k, v in approval_rules.DEFAULTS.items()},
         'Field Attendance Exception Settings': {s['key']: s['default'] for s in exception_rules.SETTINGS},
+        'File Archive Settings': {s['key']: s['default'] for s in (*archive_rules.SETTINGS, *archive_rules.SWITCHES)},
         'File Link Settings': dict(file_rules.DEFAULTS),
         'Phone Sign-up Settings': dict(signup_rules.DEFAULTS),
         'Outside Chat Settings': {k: s['default'] for k, s in outside_rules.SETTING.items()},
