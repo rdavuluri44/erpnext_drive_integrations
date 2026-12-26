@@ -625,6 +625,8 @@ with `{type: "state", state, helper}` and `{type: "ended", reason}`. App and nod
 **Exact forms.**
 - A view's id is 32 lower-case hex; a challenge and the one-time secret are 64 lower-case hex. `secret_sha256` is over the secret's text as the relay sends it, not over the bytes it stands for.
 - `until` is in seconds since 1970, 0 before the Allow; `seconds` is the time left, for a device whose clock is wrong; the device ends at the earlier of `seconds` and its own 60 minutes.
+- `answer_seconds` (10 to 120, the ERP's setting `support_help_answer_seconds`): how long the person has for the question, on both devices. Without a usable number the device takes its own setting.
+- After the ERP took an Allow the device asks `view` again at once, so that the Desk hears `allowed` without waiting for the next look.
 - Both sides speak RFB 3.8, security type None. Pictures: Raw on the thin client; Raw or ZRLE on the Windows client, whose node paints the boxes before it packs. The relay passes both.
 - **What is covered** goes from the device to the relay in the protocol's `ServerCutText`: exactly `support-covered-v1 all`, `support-covered-v1 part` or `support-covered-v1 none`, before the first picture it is about.
   The relay takes it out, tells the helper's Desk `{"covered": ...}`, and passes no `ServerCutText` on, whatever it says.
