@@ -674,6 +674,9 @@ Downloads, on both clients: "Saved to Drive → Downloads: <file>". A file alrea
 
 **The archive.** In "Add a file from Drive" a file in the archive says "In the archive" with "Ask for it", then "Coming from the archive".
 
+**File requests in mail.** The Desk shows nothing itself. It hands Mail's question about a file link to the ERP and the answer back
+([file requests](file-requests.md)); without an answer the mail looks as before.
+
 **Links.** "This link opens when your work in Mail is saved." and "You do not have the app for this link. Nothing was opened."
 
 ### Logic
@@ -690,6 +693,7 @@ Downloads, on both clients: "Saved to Drive → Downloads: <file>". A file alrea
 | A file from a website is kept only when the ERP's list, read again when in doubt, lets that site hand files out | the tick may have been taken away meanwhile |
 | A site is opened by its message or link at most once a minute after a refusal | no going round in circles |
 | An upload is written down as put into the page's file box, without a fingerprint, and never told as received | the Desk cannot know what the site did with it |
+| A file request is taken only from Mail's own frame and address, only `state` and `ask` with their own fields, at most 10 at a time; the answer goes to that frame only | no other page may ask in the person's name |
 | At sign-out, files not yet in Drive are asked about first, also in the Windows client | nothing is lost unseen |
 
 ### Code
@@ -699,7 +703,7 @@ and downloads), `P198-ARCHIVE`, `P347-MODEL` (boxes, the covering, texts) and th
 picture is `public/support_help/viewer.js`, loaded only when a view opens.
 
 Calls to the ERP: `support_help.api` (`ask`, `cancel`, `keep_waiting`, `mine`, `end`, `list`, `take`, `drop`, `viewer`, `may_show`),
-`thinclient_sessions.web_sites_api` (`sites`, `ask`, `answers`, `seen`, `record`), `file_archive.api` (`state`, `ask`, `news`, `seen`).
+`file_links.file_requests` (`state`, `ask`, for Mail), `thinclient_sessions.web_sites_api` (`sites`, `ask`, `answers`, `seen`, `record`), `file_archive.api` (`state`, `ask`, `news`, `seen`).
 
 | Refusal | What the person reads |
 |---|---|

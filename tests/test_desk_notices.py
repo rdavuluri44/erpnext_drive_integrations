@@ -744,6 +744,57 @@ items:['f1','f2','f3',''].map((id,i)=>({id,name:'Plan'+i+'.pdf',folder:false,siz
         self.assertIn('https://drive.example.com/f/x!1', [f.url for f in page.frames])
         self.assertEqual(self.called('seen'), [{'id': 'm1'}])
 
+    # ---- file requests in mail
+
+    def test_mails_file_requests(self):
+        states = {'<a@x>': 'not_asked', '<b@x>': 'made up'}
+        self.answers('file_links.file_requests.state', lambda b: {'state': states.get(b['message_id'], 'not_a_file_link')})
+        self.answers('file_links.file_requests.ask', lambda b: {'state': 'asked' if b['confirmed'] else 'confirm'})
+        page = self.base(client=False)
+        frame = lambda host: next(f for f in page.frames if f.url.startswith('https://%s.example.com' % host))
+        listen = "window.GOT=[];addEventListener('message',e=>{if(e.data&&e.data.type==='file-request')GOT.push([e.origin,e.data]);})"
+        frame('mail').evaluate(listen)
+        frame('chat').evaluate(listen)
+        def say(host, **data):
+            frame(host).evaluate("d=>parent.postMessage(Object.assign({source:'cloud-session',type:'file-request'},d),'https://erp.example.com')", data)
+            self.run_on(page, 1000)
+        link = 'https://files.example.net/f/1'
+        say('mail', id='1', call='state', message_id='<a@x>', user='someone@example.com')
+        say('mail', id='2', call='ask', message_id='<a@x>', link=link, confirmed='yes')
+        say('mail', id='3', call='ask', message_id='<a@x>', link=link, confirmed=True)
+        say('mail', id='4', call='state', message_id='<b@x>')
+        for wrong in ({'call': 'delete', 'message_id': '<a@x>'}, {'call': '../x', 'message_id': '<a@x>'}, {'call': 'state'}, {'call': 'constructor', 'message_id': '<a@x>'},
+                      {'call': 'ask', 'message_id': '<a@x>', 'link': 'javascript:1'}, {'call': 'state', 'message_id': ['<a@x>']}):
+            say('mail', id='w', **wrong)
+        say('chat', id='5', call='state', message_id='<a@x>')
+        got = frame('mail').evaluate('GOT')
+        self.assertEqual({o for o, _ in got}, {'https://erp.example.com'})
+        self.assertEqual(got[0][1], {'source': 'cloud-desk', 'type': 'file-request', 'id': '1', 'state': 'not_asked'})
+        self.assertEqual([(d['id'], d['state']) for _, d in got], [('1', 'not_asked'), ('2', 'confirm'), ('3', 'asked'), ('4', None)] + [('w', None)] * 6)
+        self.assertEqual(self.calls, [('state', {'message_id': '<a@x>'}), ('ask', {'message_id': '<a@x>', 'link': link, 'confirmed': False}),
+                                      ('ask', {'message_id': '<a@x>', 'link': link, 'confirmed': True}), ('state', {'message_id': '<b@x>'})])
+        self.assertEqual(frame('chat').evaluate('GOT'), [], 'only Mail may ask')
+        self.assertEqual(self.notice(page), '')
+
+    def test_without_the_erps_answer_mail_gets_null(self):
+        page = self.base(client=False)
+        mail = next(f for f in page.frames if 'mail.example' in f.url)
+        mail.evaluate("window.GOT=[];addEventListener('message',e=>{if(e.data&&e.data.type==='file-request')GOT.push(e.data.state);});parent.postMessage({source:'cloud-session',type:'file-request',id:'1',call:'state',message_id:'<a@x>'},'https://erp.example.com')")
+        self.run_on(page, 1000)
+        self.assertEqual(mail.evaluate('GOT'), [None])
+
+    def test_an_uploaded_file_back_from_the_archive(self):
+        self.answers('file_archive.api.news', [{'ok': True, 'news': [{'id': 'm2', 'kind': 'links', 'file': 'KMF-1', 'name': 'Plan.pdf', 'event': 'late', 'until': None}]},
+                                               {'ok': True, 'news': [{'id': 'm2', 'kind': 'links', 'file': 'KMF-1', 'name': 'Plan.pdf', 'event': 'arrived', 'until': '2027-03-14 00:00:00'}]}])
+        self.answers('file_archive.api.seen', {'ok': True})
+        page = self.base(client=False)
+        self.run_on(page, 6000)
+        self.assertEqual((self.notice(page), self.buttons(page)), ('Plan.pdf is taking longer than 24 hours. Your administrator has been told.', ['OK']))
+        self.press(page, 'OK')
+        page.clock.fast_forward(300000)
+        self.run_on(page, 2000)
+        self.assertEqual(self.notice(page), 'Plan.pdf is back from the archive. You can open it until 14 March.', 'late first, then here: both are told')
+
     # ---- three places, one page
 
     def test_a_plain_browser_has_no_client_parts(self):
