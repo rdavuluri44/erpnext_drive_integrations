@@ -403,6 +403,7 @@ class Gaps(unittest.TestCase):
         'Team Task Step',
         'File Request', 'File Request Event', 'Kept Mail File', 'Mail Written To',  # P397: work, with a trail of its own
         'Desktop Release', 'Desktop Update List',  # P198: each approved list is itself the record
+        'Archived File', 'Archive Request',  # P397: written by the archive only
         'Owner Record',  # P398: one sealed text; every change of it is a line in the Activity Log
         'Thin Client Key',  # written by its proof or its approval
         'Thin Client Released Start'}  # the last: registered by the release itself

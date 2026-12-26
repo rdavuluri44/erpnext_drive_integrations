@@ -1,0 +1,30 @@
+# Trial of the archive for old files (P397): the Drive release we pin, on 127.0.0.1 of the runner, with generated files; what
+# happens to an entry whose bytes lie elsewhere. Read-only, nothing private, no server of ours.
+name: File archive trial
+on:
+  workflow_dispatch:
+  push:
+    branches: ['p198/**', main]
+    paths: &paths ['integrations/file-archive/**', '.github/workflows/file-archive-trial.yml']
+  pull_request:
+    paths: *paths
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  drive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Drive (the version we pin), its checksum checked
+        run: |
+          grep -q '"9.0.0-rc.3"' deployment/upstream-watch.json   # another version there: change it here too
+          curl -fsSL -o "$RUNNER_TEMP/ocis" https://github.com/owncloud/ocis/releases/download/v9.0.0-rc.3/ocis-9.0.0-rc.3-linux-amd64
+          echo "439fb06befcea7c8af2114ab556c0a245fbef510a5904e5fea7a902504b62d6b  $RUNNER_TEMP/ocis" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/ocis"
+      - run: python3 -u integrations/file-archive/drive_trial.py "$RUNNER_TEMP/ocis"

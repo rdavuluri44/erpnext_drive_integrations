@@ -124,7 +124,8 @@
           "aliases": [
             "erp-backend"
           ]
-        }
+        },
+        "scanner": {}
       },
       "ports": []
     },
@@ -225,7 +226,8 @@
           "aliases": [
             "erp-queue-short"
           ]
-        }
+        },
+        "scanner": {}
       },
       "ports": []
     },
@@ -252,7 +254,8 @@
           "aliases": [
             "erp-queue-long"
           ]
-        }
+        },
+        "scanner": {}
       },
       "ports": []
     },
@@ -291,6 +294,10 @@
     },
     "default": {
       "internal": true
+    },
+    "scanner": {
+      "external": true,
+      "name": "${SCANNER_NETWORK:?Render with tools/prepare_runtime.py}"
     }
   },
   "volumes": {

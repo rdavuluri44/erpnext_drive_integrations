@@ -19,9 +19,9 @@ asked by mail to upload the file on our own page; the file is checked for viruse
 Nothing here has been run on a server yet: do it on the test site first.
 
 1. **Before you start:** mail retention is in place (`integrations/mail/retention.py status` lists no problem), the
-   virus scanner runs and the ERP's web and worker containers reach it at `clamav:3310` (other place:
-   `CLOUD_SCANNER_HOST` and `CLOUD_SCANNER_PORT` in the ERP's environment; **the ERP stack does not join the scanner
-   network yet, and until it does no file can be taken**), and `company_mail_domains` in File Link Settings lists all our mail
+   scanner stack runs and was among the profile's `projects` when the ERP was rendered, so that the ERP's `backend`,
+   `queue-short` and `queue-long` reach it at `clamav:3310` ([virus scanning](virus-scanning.md); without it every
+   upload waits a day and is dropped), and `company_mail_domains` in File Link Settings lists all our mail
    domains. **With an empty `company_mail_domains` nobody is noticed as ours and nothing happens.**
 2. **On the mail host**, add this to the private profile of `retention.py`:
 
@@ -71,8 +71,10 @@ Nothing here has been run on a server yet: do it on the test site first.
    `keep_days` must be the `retention_days` of the mail archive, so a file goes when its mail goes.
 5. **Proxy:** the routers `cloud-native-file-request-*` in `deployment/config/proxy/cloud-native-clients.yaml` let the
    page and its four calls through without a sign-in, and nothing else.
-6. **Backup:** the files lie in the site's private folder `private/file_requests` (not in `private/files`); the
-   site's backup must include that folder.
+6. **Backup:** the files lie in the site's private folder `private/file_requests` (not in `private/files`). The nightly
+   backup takes the ERP's whole sites volume (`paths` in `integrations/backup/backup-production.example.json`), so they
+   are in it; check that the host's own profile names that volume. `bench backup` does not take them, and neither does
+   the copy for the test site, where the records then stand without their files.
 7. **Check at the end:** the list under "Not tested yet", one by one.
 
 **After a list of file-sharing hosts changed** (`erpnext_drive_integrations/thinclient_sessions/web_never.json`,

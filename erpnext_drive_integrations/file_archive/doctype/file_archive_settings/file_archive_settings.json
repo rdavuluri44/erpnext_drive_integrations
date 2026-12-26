@@ -1,0 +1,162 @@
+{
+ "doctype": "DocType",
+ "name": "File Archive Settings",
+ "module": "File Archive",
+ "engine": "InnoDB",
+ "creation": "2026-12-26 23:30:00.000000",
+ "modified": "2026-12-26 23:30:00.000000",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "states": [],
+ "issingle": 1,
+ "track_changes": 1,
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1
+  }
+ ],
+ "description": "The archive for old files (P397): which kinds go there, after how long, when it works and how much of the server it may use. Administrators only; limits checked on save; every change is kept in the versions (who, what, when). The two stores and the key are in the deployment profile.",
+ "field_order": [
+  "kinds_section",
+  "archive_links",
+  "archive_mail",
+  "archive_drive",
+  "when_section",
+  "archive_after_days",
+  "archive_back_days",
+  "archive_quiet_from",
+  "archive_quiet_to",
+  "limits_section",
+  "archive_night_gb",
+  "archive_speed_mb",
+  "archive_asks_per_day",
+  "archive_check_days",
+  "store_1",
+  "store_2"
+ ],
+ "fields": [
+  {
+   "fieldname": "kinds_section",
+   "fieldtype": "Section Break",
+   "label": "What goes to the archive"
+  },
+  {
+   "fieldname": "archive_links",
+   "fieldtype": "Check",
+   "label": "Files that came in through a file request",
+   "default": "0",
+   "description": "Off by default. Needs the two stores (docs/sop/file-archive.md)."
+  },
+  {
+   "fieldname": "archive_mail",
+   "fieldtype": "Check",
+   "label": "Files in mail",
+   "default": "0",
+   "read_only": 1,
+   "description": "Cannot be switched on (docs/guides/file-archive.md)."
+  },
+  {
+   "fieldname": "archive_drive",
+   "fieldtype": "Check",
+   "label": "Files in Drive and chat",
+   "default": "0",
+   "read_only": 1,
+   "description": "Cannot be switched on (docs/guides/file-archive.md)."
+  },
+  {
+   "fieldname": "when_section",
+   "fieldtype": "Section Break",
+   "label": "When"
+  },
+  {
+   "fieldname": "archive_after_days",
+   "fieldtype": "Int",
+   "label": "Days after which a file goes to the archive",
+   "default": "1095",
+   "reqd": 1,
+   "description": "365 to 3650; default 1095 (three years)."
+  },
+  {
+   "fieldname": "archive_back_days",
+   "fieldtype": "Int",
+   "label": "Days a file stays here after it was brought back",
+   "default": "30",
+   "reqd": 1,
+   "description": "1 to 365; default 30."
+  },
+  {
+   "fieldname": "archive_quiet_from",
+   "fieldtype": "Data",
+   "label": "Quiet hours from",
+   "default": "22:00",
+   "reqd": 1,
+   "description": "A time such as 22:00; the quiet hours last at least one hour."
+  },
+  {
+   "fieldname": "archive_quiet_to",
+   "fieldtype": "Data",
+   "label": "Quiet hours to",
+   "default": "06:00",
+   "reqd": 1,
+   "description": "A time such as 06:00; the quiet hours last at least one hour."
+  },
+  {
+   "fieldname": "limits_section",
+   "fieldtype": "Section Break",
+   "label": "Limits"
+  },
+  {
+   "fieldname": "archive_night_gb",
+   "fieldtype": "Int",
+   "label": "Most GB moved in one night",
+   "default": "20",
+   "reqd": 1,
+   "description": "1 to 500; default 20."
+  },
+  {
+   "fieldname": "archive_speed_mb",
+   "fieldtype": "Int",
+   "label": "Most MB read or written in a second",
+   "default": "20",
+   "reqd": 1,
+   "description": "1 to 200; default 20. Keeps the server and the line free for others."
+  },
+  {
+   "fieldname": "archive_asks_per_day",
+   "fieldtype": "Int",
+   "label": "Files one person may ask for in a day",
+   "default": "50",
+   "reqd": 1,
+   "description": "1 to 500; default 50."
+  },
+  {
+   "fieldname": "archive_check_days",
+   "fieldtype": "Int",
+   "label": "Days after which both copies of a file are read and compared again",
+   "default": "180",
+   "reqd": 1,
+   "description": "30 to 730; default 180. A damaged copy is made anew from the other one."
+  },
+  {
+   "fieldname": "store_1",
+   "fieldtype": "Data",
+   "label": "Id of store 1 (written at the set-up)",
+   "read_only": 1,
+   "hidden": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "store_2",
+   "fieldtype": "Data",
+   "label": "Id of store 2 (written at the set-up)",
+   "read_only": 1,
+   "hidden": 1,
+   "no_copy": 1
+  }
+ ]
+}

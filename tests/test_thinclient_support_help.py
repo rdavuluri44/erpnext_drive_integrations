@@ -718,5 +718,27 @@ class GateFlow(unittest.TestCase):
             self.assertEqual(gate_module.support_settings(path)['consent_timeout_seconds'], expected, value)
 
 
+# The ERP side's test values for section 17 (p198/v4-support 83c7ad95d): the same key as section 14's (32 bytes 07).
+C17_KEY = 'ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c'
+C17 = ('https://desk.example.com', 'b' * 32, 'thinclient-a1b2c3', 'c' * 32)
+C17_VIEW = ('f93bd4225500f39fa71302e5fc77feaee6dedb39bac827997c546c6c087d6b01'
+            '8b6c4191895efbf10a74fef8c6b180c655241b651120d691cf91172053562607')
+C17_ALLOW = ('6cd25fa9f43cbbf60feb3e0e2950cc35ba08ce03bd1e2634f964f311b45af80a'
+             '700ba3275830f39ac5c4c24d88dc619631dc6b91f1c04da0c06d7fb9c1765d06')
+
+
+@unittest.skipUnless(shutil.which('openssl'), 'openssl (the image has it; CI has it)')
+class ContractValues(unittest.TestCase):
+    def test_view_and_answer_signatures_match_the_erp(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(tcproof, 'OPENSSL', shutil.which('openssl')):
+            key = os.path.join(d, 'session.key')
+            with open(key, 'wb') as f:
+                f.write(tcproof.pem_from_raw(b'\x07' * 32))
+            os.chmod(key, 0o600)
+            self.assertEqual(tcproof.public_key(key), C17_KEY)
+            self.assertEqual(tcproof.sign(key, tcsupport.view_text(*C17)), C17_VIEW)
+            self.assertEqual(tcproof.sign(key, tcsupport.answer_text(*C17, 'd' * 64, 'allow')), C17_ALLOW)
+
+
 if __name__ == '__main__':
     unittest.main()
