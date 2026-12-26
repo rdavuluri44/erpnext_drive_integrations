@@ -196,13 +196,74 @@ class NeverAllowed(unittest.TestCase):
         self.assertEqual(tcsettings.never_hosts({'version': 1, 'hosts': {'mail': ['192.0.2.1', 'nodot', 'A.Example']}}),
                          ['a.example'])
 
-    def test_the_image_build_copies_the_file_or_warns(self):
+    def allow_empty(self, value):
+        old = os.environ.get(tc.WEB_NEVER_ALLOW_EMPTY)
+        if value is None:
+            os.environ.pop(tc.WEB_NEVER_ALLOW_EMPTY, None)
+        else:
+            os.environ[tc.WEB_NEVER_ALLOW_EMPTY] = value
+        self.addCleanup(lambda: os.environ.__setitem__(tc.WEB_NEVER_ALLOW_EMPTY, old) if old is not None
+                        else os.environ.pop(tc.WEB_NEVER_ALLOW_EMPTY, None))
+
+    def test_a_missing_or_empty_list_stops_the_build(self):
+        # The coordinator, 26 December 2026: no image goes out without the list.
+        self.allow_empty(None)
+        empty = {'version': 1, 'hosts': {'mail': [], 'transfer': [], 'storage': [], 'social': []}}
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / 'web_never.json'
+            with self.assertRaises(tc.ProfileError) as caught:
+                tc.web_never_text(path)
+            self.assertIn('TC_WEB_NEVER_ALLOW_EMPTY=1', str(caught.exception))
+            for doc in (empty, {'version': 1, 'hosts': {}}):
+                path.write_text(json.dumps(doc))
+                with self.subTest(doc=doc), self.assertRaises(tc.ProfileError) as caught:
+                    tc.web_never_text(path)
+                self.assertIn('all four lists are empty', str(caught.exception))
+            # the render stops before it writes anything
+            old = os.environ.get('TC_WEB_NEVER')
+            os.environ['TC_WEB_NEVER'] = str(path)
+            self.addCleanup(lambda: os.environ.__setitem__('TC_WEB_NEVER', old) if old is not None
+                            else os.environ.pop('TC_WEB_NEVER', None))
+            with self.assertRaises(tc.ProfileError):
+                tc.render(tc.check_profile({}), Path(d) / 'render', 'v1')
+            self.assertFalse((Path(d) / 'render').exists())
+            self.assertEqual(tc.main(['render', '--profile', str(web.MODULE / 'profile.example.json'),
+                                      '--out', str(Path(d) / 'render2')]), 2)
+
+    def test_a_test_build_may_go_on_with_a_loud_warning_and_says_so_in_its_build_info(self):
+        self.allow_empty('1')
+        empty = {'version': 1, 'hosts': {'mail': [], 'transfer': [], 'storage': [], 'social': []}}
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / 'web_never.json'
+            text, warning = tc.web_never_text(path)
+            self.assertEqual(json.loads(text), empty)
+            self.assertIn('TEST BUILD', warning)
+            self.assertIn('missing', warning)
+            path.write_text(json.dumps(empty))
+            self.assertIn('empty', tc.web_never_text(path)[1])
+            old = os.environ.get('TC_WEB_NEVER')
+            os.environ['TC_WEB_NEVER'] = str(path)
+            self.addCleanup(lambda: os.environ.__setitem__('TC_WEB_NEVER', old) if old is not None
+                            else os.environ.pop('TC_WEB_NEVER', None))
+            err = io.StringIO()
+            real, sys.stderr = sys.stderr, err
+            try:
+                tc.render(tc.check_profile({}), Path(d) / 'render', 'v1')
+            finally:
+                sys.stderr = real
+            self.assertIn('!' * 78, err.getvalue())
+            self.assertIn('Never roll it out', err.getvalue())
+            info = json.loads((Path(d) / 'render/rootfs/etc/thinclient/build.json').read_text(encoding='utf-8'))
+            self.assertIs(info['web_never_empty'], True)
+            self.assertEqual(info['compositor'], 'sway')          # the rest of the build info as before
+        script = (web.MODULE / 'build_in_container.sh').read_text(encoding='utf-8')
+        self.assertIn('die "web_never.json was not found', script)
+        self.assertIn('never_mount+=(-e TC_WEB_NEVER_ALLOW_EMPTY=1)', script)
+
+    def test_the_image_build_copies_the_file(self):
+        self.allow_empty(None)
         with tempfile.TemporaryDirectory() as d:
             missing = Path(d) / 'web_never.json'
-            text, warning = tc.web_never_text(missing)
-            self.assertEqual(json.loads(text), {'version': 1, 'hosts': {'mail': [], 'transfer': [], 'storage': [],
-                                                                        'social': []}})
-            self.assertIn('was not found', warning)
             missing.write_text(json.dumps({'version': 1, 'hosts': {'mail': ['Mail.Example.org', 'a.example'],
                                                                     'social': ['b.example']}}))
             text, warning = tc.web_never_text(missing)
@@ -228,6 +289,8 @@ class NeverAllowed(unittest.TestCase):
                     os.environ['TC_WEB_NEVER'] = old
             got = json.loads((out / 'rootfs' / tcsettings.WEB_NEVER_IMAGE.lstrip('/')).read_text(encoding='utf-8'))
             self.assertEqual(got['hosts']['storage'], ['c.example'])
+            info = json.loads((out / 'rootfs/etc/thinclient/build.json').read_text(encoding='utf-8'))
+            self.assertNotIn('web_never_empty', info, 'a real list: nothing said')
         self.assertEqual(tc.WEB_NEVER_SOURCE.parts[-3:], ('erpnext_drive_integrations', 'thinclient_sessions',
                                                           'web_never.json'))
         script = (web.MODULE / 'build_in_container.sh').read_text(encoding='utf-8')
@@ -425,8 +488,11 @@ class WebExtensionFiles(unittest.TestCase):
             {'refuse': {'tabId': 2, 'url': 'https://erp.example.com/desk'}},
         ])
         self.assertEqual(out['removed'][:2], [7, 8])
+        # a page's new window and the like are cases today's Desk was never told of: marked extra (desk-link.js passes
+        # them on only to a Desk that announced the new types); a site's tab that closed is told as before
         self.assertEqual([p for p in out['desk'] if p.startswith(MARK)],
-                         [MARK + 'type=blocked&host=unlisted.example', MARK + 'type=blocked&host=mail.sales.example.net',
+                         [MARK + 'type=blocked&host=unlisted.example&extra=1',
+                          MARK + 'type=blocked&host=mail.sales.example.net&extra=1',
                           MARK + 'type=blocked&host=other.example'])
         self.assertFalse([p for p in out['desk'] if 'secret' in p or '/x/y' in p or '10.1.2.3' in p])
         self.assertIn('/desk', out['desk'])          # P276: the Desk's own address goes to the Desk, as before
@@ -564,14 +630,15 @@ class DeskMessages(unittest.TestCase):
         base = 'https://erp.example.com/.thinclient/blocked'
         urls = [base, base + '#type=blocked&host=unlisted.example', base + '#type=upload-off&site=gst',
                 base + '#type=download-off&site=tax', base + '#type=uploaded&site=tax&name=Plan+2026.pdf&size=1234',
-                base + '#type=blocked&host=a/b', base + '#type=uploaded&site=tax&name=..%2Fx&size=1',
+                base + '#type=blocked&host=a/b', base + '#type=blocked&host=unlisted.example&extra=1', base + '#type=uploaded&site=tax&name=..%2Fx&size=1',
                 base + '#type=other&site=tax', base + '?type=blocked', 'https://evil.example/.thinclient/blocked']
         out = node(CONSENT_HARNESS, str(CONSENT / 'background.js'), json.dumps(urls))
         self.assertEqual(out, [
             [True, None], [True, {'type': 'blocked', 'host': 'unlisted.example'}],
             [True, {'type': 'upload-off', 'site': 'gst'}], [True, {'type': 'download-off', 'site': 'tax'}],
             [True, {'type': 'uploaded', 'site': 'tax', 'name': 'Plan 2026.pdf', 'size': 1234}],
-            [True, None], [True, None], [True, None], [False, None], [False, None]])
+            [True, None], [True, {'type': 'blocked', 'host': 'unlisted.example', 'extra': True}],
+            [True, None], [True, None], [False, None], [False, None]])
         script = (CONSENT / 'background.js').read_text(encoding='utf-8')
         self.assertIn('handedBlocked(tab, blockedInfo(url))', script)
         self.assertIn("askDesk(deskTab.id, info ? {type: 'desk-blocked', info} : {type: 'desk-blocked'}", script)
@@ -592,6 +659,15 @@ class DeskMessages(unittest.TestCase):
         out = self.run_link(['blocked', 'uploaded', 'upload-off'], up)
         self.assertEqual(out['posted'][1:], [[{'source': 'thinclient', 'type': 'uploaded', 'site': 'tax', 'name': 'a.pdf',
                                                'size': 3}, 'https://desk.example.com']])
+        # today's Desk (it announces open-link and blocked): a site's tab that closed is told as before, the extra
+        # cases are not (the coordinator, 26 December 2026: what staff see does not change before the ERP release)
+        extra = {'type': 'blocked', 'host': 'unlisted.example', 'extra': True}
+        out = self.run_link(['open-link', 'blocked'], extra)
+        self.assertEqual((out['posted'][1:], out['replies']), ([], [{'told': False}]))
+        # a Desk that announced the new types gets them too, without the mark
+        out = self.run_link(['open-link', 'blocked', 'upload-off', 'download-off', 'uploaded'], extra)
+        self.assertEqual(out['posted'][1:], [[{'source': 'thinclient', 'type': 'blocked', 'host': 'unlisted.example'},
+                                              'https://desk.example.com']])
         out = self.run_link(['blocked'], None)          # the plain mark, as before
         self.assertEqual(out['posted'][1:], [[{'source': 'thinclient', 'type': 'blocked'}, 'https://desk.example.com']])
 

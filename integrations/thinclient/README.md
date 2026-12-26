@@ -693,9 +693,10 @@ switch** (owner: "i decided against switchable"). They are off until the profile
   (the ERP writes it), `{"version": 1, "hosts": {"mail": [], "transfer": [], "storage": [], "social": []}}`. An entry
   covers the host and everything below it and wins over every listed site: it is added to the Web browser's
   `URLBlocklist`, taken out of every site's hosts, a site whose own address is under one is not offered, and the Web
-  extension refuses it too (`sites.json` `never`). A missing file: the build goes on with empty lists and prints a
-  warning (`thinclient.py render`, `build_in_container.sh`, which mounts the file as `TC_WEB_NEVER`); a file in another
-  form stops the build.
+  extension refuses it too (`sites.json` `never`). A missing file, a file whose four lists are all empty, or a file in
+  another form stops the build (`thinclient.py render`, `build_in_container.sh`, which mounts the file as
+  `TC_WEB_NEVER`), so no image goes out without the list. Only a test build may go on with empty lists, with
+  `TC_WEB_NEVER_ALLOW_EMPTY=1`: a loud warning, and `"web_never_empty": true` in the image's `/etc/thinclient/build.json`.
 - The DNS of the private network is not taken (`--accept-dns=false`), nor its routes: the browser keeps using the
   office network for the Desk.
 

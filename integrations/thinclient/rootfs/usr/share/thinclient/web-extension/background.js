@@ -223,7 +223,7 @@ function decide(tab, url) {
   if (tab.openerTabId === undefined && (!url || url === 'about:blank' || !allowed(url))) { closeTab(tab.id); return; }
   if (!url || url === 'about:blank') { waiting.add(tab.id); return; }   // its address comes with the next update
   waiting.delete(tab.id);
-  if (!allowed(url)) { closeTab(tab.id); tellBlocked(url); return; }   // P374: the Desk may let the person ask
+  if (!allowed(url)) { closeTab(tab.id); tellBlocked(url, true); return; }   // P374: the Desk may let the person ask
   if (tab.openerTabId === undefined) {
     // From outside: thinclient-web-ctl opened a site (the Desk's menu, or a tile or tab of the strip).
     chrome.windows.get(tab.windowId, {populate: true}, (w) => {
@@ -263,7 +263,7 @@ chrome.tabs.onUpdated.addListener((tabId, change, tab) => ready.then(() => {
   // The second window may only stay on the allowed sites.
   if (st.second && tabId === st.second.tab && change.url && change.url !== 'about:blank' && !allowed(change.url)) {
     closeTab(tabId);
-    tellBlocked(change.url);     // P374
+    tellBlocked(change.url, true);     // P374
   }
 }));
 chrome.windows.onRemoved.addListener((id) => ready.then(() => {
@@ -397,16 +397,19 @@ function hostOf(url) {
   }
 }
 
-// A page that is not allowed: the host only, a name (never an address of this or the office network).
-function tellBlocked(url) {
+// A page that is not allowed: the host only, a name (never an address of this or the office network). `extra`: a case
+// the Desk was not told of before P374 (a page that went back, a site's second window, a page's new window); the
+// consent extension passes it on only to a Desk that announced the new types, so today's Desk shows what it showed
+// before (only a site's tab that closed).
+function tellBlocked(url, extra) {
   const host = hostOf(url);
   if (!host || !host.includes('.') || /^[0-9.]+$/.test(host) || host.includes(':') || deskPath(url)) return;
-  deskMessage({type: 'blocked', host});
+  deskMessage(extra ? {type: 'blocked', host, extra: '1'} : {type: 'blocked', host});
 }
 
-function tellDeskBlocked(url) {
-  if (url && hostOf(url)) tellBlocked(url);
-  else deskMessage({type: 'blocked'});
+function tellDeskBlocked(url, extra) {
+  if (url && hostOf(url)) tellBlocked(url, extra);
+  else if (!extra) deskMessage({type: 'blocked'});
 }
 
 const backs = new Map();
@@ -428,9 +431,9 @@ chrome.webNavigation.onErrorOccurred.addListener((e) => ready.then(() => {
   const handed = toDesk(e.url);      // P276: refused because it is the Desk's: it opens in the Desk
   const wasShown = (st.shown || []).includes(e.tabId);
   const entry = st.tabs.find((t) => t.tab === e.tabId);
-  // P374: the Desk hears of every refused page with its host (it may let the person ask for the site), not only of a
-  // tab that closed.
-  if (!handed) tellDeskBlocked(e.url);
+  // P374: the Desk hears of every refused page with its host (it may let the person ask for the site); every case but
+  // a site's tab that closes (the one told before) is marked extra.
+  if (!handed) tellDeskBlocked(e.url, !(entry && !wasShown));
   if (!entry) {
     if (st.second && e.tabId === st.second.tab && wasShown && withinThree(e.tabId)) {
       chrome.tabs.goBack(e.tabId, () => { if (chrome.runtime.lastError) closeTab(e.tabId); });

@@ -189,8 +189,12 @@ discussion that led to a decision is not repeated here.
   policy refuses the File System Access pickers and the async clipboard per site, and every download while no site may
   download (with `thinclient-web-ctl` deleting what lands anyway); printing stays off everywhere. The Desk is told
   `blocked` (host only), `upload-off`, `download-off` and `uploaded` (name and size) on the existing blocked-message
-  path, in the consent mark's fragment. The image carries `web_never.json` from the ERP's module (empty lists and a
-  warning when it is missing at the build). Limits: 100 sites, 400 hosts, 100 ids per list; the settings file up to
+  path, in the consent mark's fragment; a Desk that announces only `open-link` and `blocked` (today's) gets `blocked`
+  only in the case it got before (a site's tab that closed), the other refused pages only when its `can` has
+  `upload-off` (the coordinator, 26 December 2026: what staff see does not change before the ERP release). The image
+  carries `web_never.json` from the ERP's module; a missing or empty list stops the build, except a test build with
+  `TC_WEB_NEVER_ALLOW_EMPTY=1`, which warns loudly and writes `web_never_empty` into its build info (the coordinator,
+  26 December 2026: no image goes out without the list; replaces the warning-only build of the same day). Limits: 100 sites, 400 hosts, 100 ids per list; the settings file up to
   2 MB (256 KB before).
 - **Why this way:** keys of the group, not of each site, so an older image ignores them (P222) instead of refusing the
   file; Chromium has no per-site form of the file dialog or of downloads, so the extension decides by the window's

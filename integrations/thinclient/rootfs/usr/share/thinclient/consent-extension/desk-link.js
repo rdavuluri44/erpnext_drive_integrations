@@ -18,6 +18,9 @@
 //   P374 (CONTRACT section 16), from the Web window: {type: 'blocked', host} (the host name only, never a path), when
 //       the Desk's can has "blocked"; {type: 'upload-off', site}, {type: 'download-off', site} and
 //       {type: 'uploaded', site, name, size}, each only when the Desk's can has its type. The Desk shows the texts.
+//       A "blocked" the background marks extra (a page that went back, a site's second window, a page's new window: the
+//       cases today's Desk was never told of) is posted only when the Desk's can has "upload-off", so a Desk from before
+//       P374 shows exactly what it showed before (coordinator, 26 December 2026). Posted without the mark.
 // A message counts only when it comes from this window (event.source) and from the Desk's origin (event.origin).
 // Written with AI assistance (Claude).
 (() => {
@@ -78,7 +81,8 @@
     }
     if (msg.type === 'desk-blocked') {
       const info = webInfo(msg.info);
-      const told = !!can && can.includes(info ? info.type : 'blocked');
+      const extra = !!info && info.type === 'blocked' && msg.info.extra === true;
+      const told = !!can && can.includes(extra ? 'upload-off' : (info ? info.type : 'blocked'));
       if (told) post(info || {type: 'blocked'});
       reply({told});
       return false;

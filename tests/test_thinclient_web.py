@@ -31,6 +31,7 @@ sys.path.insert(0, str(MODULE))
 sys.path.insert(0, str(LIB))
 sys.dont_write_bytecode = True
 import thinclient as tc  # noqa: E402
+os.environ.setdefault('TC_WEB_NEVER', str(ROOT / 'tests/fixtures/thinclient_web_never.json'))  # P374: an image needs its never-list
 import tcsettings  # noqa: E402
 import tcweb  # noqa: E402
 import tcwindow  # noqa: E402
@@ -1403,8 +1404,10 @@ class WebExtensionWindows(unittest.TestCase):
         self.assertTrue(out['closed5'])
         self.assertEqual(out['desk2'], {'seq': 2, 'path': '/desk/sales-invoice/X?a=1'})
         self.assertEqual(out['tabsAfter'], [['tax', 2], ['gst', 3]])
-        # P374: another host is not the Desk: the Desk is told the page was refused, with its host only
-        self.assertEqual(out['desk3'], {'seq': 3, 'path': '/.thinclient/blocked#type=blocked&host=erp.example.com.evil.example'})
+        # P374: another host is not the Desk: the Desk is told the page was refused, with its host only; the tab had shown
+        # a page (it goes back), a case today's Desk was never told of: marked extra (desk-link.js gates it)
+        self.assertEqual(out['desk3'], {'seq': 3, 'path': '/.thinclient/blocked#type=blocked&host=erp.example.com.evil.example'
+                                                          '&extra=1'})
 
     def test_p198_refused_pages_close_or_go_back(self):
         out = self.run_scenario('p198-blocked')

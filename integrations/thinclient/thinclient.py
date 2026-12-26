@@ -951,15 +951,27 @@ def builtin_logo(profile, profile_path):
 WEB_NEVER_SOURCE = HERE.parents[1] / 'erpnext_drive_integrations' / 'thinclient_sessions' / 'web_never.json'
 
 
+# The coordinator, 26 December 2026: no image goes out without the list. A missing file, or one whose four lists are all
+# empty, stops the build; only a test build may go on, with TC_WEB_NEVER_ALLOW_EMPTY=1: a loud warning, and the image's
+# build info (etc/thinclient/build.json) says "web_never_empty": true.
+WEB_NEVER_ALLOW_EMPTY = 'TC_WEB_NEVER_ALLOW_EMPTY'
+EMPTY_NEVER_WARNING = ('WARNING: TEST BUILD: {name} is {what}; this image carries EMPTY never-allowed lists '
+                       '(TC_WEB_NEVER_ALLOW_EMPTY=1; build.json "web_never_empty": true). Never roll it out.')
+
+
 def web_never_text(path=None):
-    """(the file for the image, a warning or None). A missing file gives empty lists and a warning (the build goes
-    on); a file that is not {"version": 1, "hosts": {"mail": [...], "transfer": [...], "storage": [...],
-    "social": [...]}} with host names stops the build."""
+    """(the file for the image, a warning or None). A file that is not {"version": 1, "hosts": {"mail": [...],
+    "transfer": [...], "storage": [...], "social": [...]}} with host names stops the build; so does a missing file or one
+    with every list empty, unless TC_WEB_NEVER_ALLOW_EMPTY=1 (then empty lists and a loud warning)."""
     path = Path(path or os.environ.get('TC_WEB_NEVER') or WEB_NEVER_SOURCE)
     groups = {g: [] for g in tcsettings.WEB_NEVER_GROUPS}
+    allow_empty = os.environ.get(WEB_NEVER_ALLOW_EMPTY) == '1'
+    empty = json.dumps({'version': 1, 'hosts': groups}, indent=2) + '\n'
     if not path.is_file():
-        return (json.dumps({'version': 1, 'hosts': groups}, indent=2) + '\n',
-                f'warning: {path.name} was not found; the image carries empty never-allowed lists')
+        if allow_empty:
+            return empty, EMPTY_NEVER_WARNING.format(name=path.name, what='missing')
+        raise ProfileError(f'{path.name} was not found ({path}): the image needs the never-allowed hosts '
+                           f'(the ERP writes the file); a test build only: {WEB_NEVER_ALLOW_EMPTY}=1')
     try:
         data = json.loads(path.read_text(encoding='utf-8'))
     except (OSError, ValueError) as exc:
@@ -976,12 +988,19 @@ def web_never_text(path=None):
                     [h.lower().rstrip('.')]:
                 raise ProfileError(f'{path.name}: hosts.{group}: {h!r} is not a host name')
         groups[group] = sorted({h.lower().rstrip('.') for h in hosts})
+    if not any(groups.values()):
+        if allow_empty:
+            return empty, EMPTY_NEVER_WARNING.format(name=path.name, what='empty')
+        raise ProfileError(f'{path.name}: all four lists are empty: the image needs the never-allowed hosts; '
+                           f'a test build only: {WEB_NEVER_ALLOW_EMPTY}=1')
     return json.dumps({'version': 1, 'hosts': groups}, indent=2) + '\n', None
 
 
 def render(s, out, version, logo=None):
     if not VERSION.match(version):
         raise ProfileError('version: letters, digits, dot, dash or underscore (up to 64)')
+    # P374: the never-allowed hosts first, so a build without them stops before anything is written
+    never, warning = web_never_text()
     out = Path(out)
     for rel, text in rootfs_files(s).items():
         path = out / 'rootfs' / rel
@@ -1002,12 +1021,15 @@ def render(s, out, version, logo=None):
     shorts.parent.mkdir(parents=True, exist_ok=True)
     shorts.write_bytes((HERE / 'versions.txt').read_bytes().replace(b'\r\n', b'\n'))
     # P374: the never-allowed hosts (the Web window and thinclient-settings read them)
-    never, warning = web_never_text()
-    if warning:
-        print(warning, file=sys.stderr)
     target = out / 'rootfs' / tcsettings.WEB_NEVER_IMAGE.lstrip('/')
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(never, encoding='utf-8', newline='\n')
+    if warning:     # a test build allowed to go on with empty lists: loud, and said in the image's build info
+        print('\n' + '!' * 78 + '\n' + warning + '\n' + '!' * 78 + '\n', file=sys.stderr)
+        info = out / 'rootfs' / 'etc/thinclient/build.json'
+        data = json.loads(info.read_text(encoding='utf-8'))
+        data['web_never_empty'] = True
+        info.write_text(json.dumps(data, indent=2) + '\n', encoding='utf-8', newline='\n')
     if logo:   # the deployment's own logo, shown until (or without) a signed one
         blob, name = logo
         pages = out / 'rootfs' / tcsettings.PAGES_DIR.lstrip('/')
