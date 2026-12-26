@@ -575,8 +575,9 @@ const KEPT_COOKIES = [CLIENT_COOKIE, 'cloud_logout_epoch', 'cloud_signed_out_els
 const cookiesToGo = (cookies, since) => cookies.filter(c => !KEPT_COOKIES.includes(c.name) && !(c.at >= since));
 const cookieKey = c => `${c.name}\n${c.domain}\n${c.path}`;
 const reaches = (cookie, address) => { const a = parseAddress(address), d = String(cookie.domain).replace(/^\./, ''); return !!a && (a.host === d || a.host.endsWith('.' + d)); };
-// Whether the one who comes back to the Desk is the one who left it: only when the ERP names the same user both times.
-const samePerson = (before, now) => !!before && before !== 'Guest' && before === now;
+// Whether the one who is in the Desk now is the one of before: only when the ERP's sign-in is the same one (sid), or names the same user both times
+// (user; that cookie is gone after a restart). Not known counts as another person.
+const samePerson = (before, now) => ['sid', 'user'].some(k => !!before[k] && before[k] !== 'Guest' && before[k] === now[k]);
 // Whether a page is the Desk with a person in it, and not a step of a sign-in or a sign-out.
 function isDeskPage(config, address) {
   const a = parseAddress(address);

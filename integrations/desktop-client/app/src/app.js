@@ -47,7 +47,7 @@ class App {
     this.deskTop = 0;
     this.watch = new core.DeskWatch();
     this.opened = this.allowed = this.tooLate = '';      // the view that the Desk opened as a helper; the question that got a yes and has no view yet; one whose page left in between
-    this.who = '';      // the user that the ERP named when the Desk was there last
+    this.who = {};      // the ERP's sign-in and user when the Desk was there last: {sid, user}, only in memory
     this.wiping = null;
     this.incomplete = false;      // the last wipe did not finish: its mark stays
     this.touched = false;      // somebody has clicked or typed in this page
@@ -77,7 +77,7 @@ class App {
       this.taken.add('Space');      // its keyUp still comes, and no page hears it
       if (!again && f) this.deskKey('commands', web ? 'web' : f === this.desk ? 'desk' : 'page');
     });
-    w.on('minimize', () => this.awayChanged(true));
+    w.on('minimize', () => { this.awayChanged(true); if (this.outside) this.outside.look(); });
     w.on('restore', () => { this.fit(); this.awayChanged(false); });
     w.on('show', () => { if (!w.isMinimized() && !this.firstAt) this.awayChanged(false); });
     w.on('focus', () => { this.focus(); this.questionShown(); });
@@ -298,7 +298,7 @@ class App {
 
     this.outside = new Outside({
       config, log: t => this.log(t), layout: () => { this.layout(); this.webPage(); }, tell: (event, bytes) => this.tellDesk('web', event, bytes), removeView: v => this.removeView(v),
-      onKey: (wc, e, input) => this.onKey(wc, e, input, 'web'), window: () => this.window, emptyDrop: () => this.emptyDrop(), filter: this.checks.filter, fit: () => { this.fit(); this.layout(); },
+      onKey: (wc, e, input) => this.onKey(wc, e, input, 'web'), window: () => this.window, calm: () => this.window.isVisible() && !this.window.isMinimized() && this.deskInFront() && !this.pageNow()[0] && !this.question.open && !this.stopped && !s.ending, emptyDrop: () => this.emptyDrop(), filter: this.checks.filter, fit: () => { this.fit(); this.layout(); },
     }, { never: path.join(__dirname, 'web_never.json'), dropFolder: this.drop });
     await this.outside.start();
   }
@@ -516,13 +516,16 @@ class App {
     clearTimeout(this.settling);
     if (this.due && this.due.since !== null) this.settling = setTimeout(() => this.wipe(), SETTLED);
   }
-  async person() { const [c] = await this.session.cookies.get({ url: this.config.deskOrigin, name: 'user_id' }).catch(() => []); return c && c.value !== 'Guest' ? c.value : ''; }
+  async person() {
+    const of = async name => { const [c] = await this.session.cookies.get({ url: this.config.deskOrigin, name }).catch(() => []); return c ? c.value : ''; };
+    return { sid: await of('sid'), user: await of('user_id') };
+  }
   // Somebody is in the Desk. When no page said that the last one signed out, and the ERP names the same user, only a sign-in was renewed. Anybody
   // else gets the Desk again, after the wipe.
   async arrived() {
     const before = this.wiping, who = await this.person(), wiping = before || this.wiping;
     if (this.state.ending) return;
-    if (!this.due && !wiping && this.holds && this.who && who && who !== this.who) { win.markOut(this.data); this.due = { told: true, since: this.navAt }; this.loadDesk(); return; }      // by redirects alone
+    if (!this.due && !wiping && this.holds && !core.samePerson(this.who, who)) { win.markOut(this.data); this.due = { told: true, since: this.navAt }; this.loadDesk(); return; }      // by redirects alone
     const due = this.due;
     if (wiping) { await wiping; if (!this.state.ending) this.loadDesk(); return; }
     if (due && due.told) return;
@@ -542,7 +545,7 @@ class App {
     clearTimeout(this.settling);
     if (!due) return;
     this.holds = false;
-    this.who = '';
+    this.who = {};
     const since = due.since === null ? up() : due.since, at = lives(this.desk) ? this.desk.webContents.getURL() : '';
     const kept = async () => core.cookiesToGo((await s.cookies.get({})).map(c => ({ ...c, at: this.cookieAt.get(core.cookieKey(c)) || 0 })), since);
     const go = await kept().catch(() => []);
@@ -642,6 +645,7 @@ class App {
     if (s.noteLeft) this.showPage('note', 'download', { code: s.note }); else this.hidePage('note');
     this.webPage();
     this.layout();
+    if (this.outside) this.outside.look();
   }
   webPage() { if (this.outside && (this.outside.shown || (this.slots.web && this.slots.web.page))) this.showPage('web', 'web', this.outside.state); }
 
@@ -688,13 +692,14 @@ class App {
 
   loadDesk() {
     const s = this.state;
+    if (s.ending || this.stopped) return;      // whoever asks, also after waiting for something
     s.deskTrying = true;
     if (this.due && this.due.told) { this.wipe().then(() => { if (!s.ending) this.loadDesk(); }); return; }
     s.deskFailed = s.signInFailed = false;
     s.retryAt = 0;
     const fresh = !this.desk;
     if (fresh) this.makeDesk();
-    const wc = this.desk.webContents, go = () => { if (!wc.isDestroyed()) wc.loadURL(this.config.desk).catch(() => {}); };
+    const wc = this.desk.webContents, go = () => { if (!wc.isDestroyed() && !s.ending && !this.stopped) wc.loadURL(this.config.desk).catch(() => {}); };
     if (fresh) wc.files.start(true).catch(() => this.log('download: files cannot be watched')).then(go); else go();
     this.layout();
   }

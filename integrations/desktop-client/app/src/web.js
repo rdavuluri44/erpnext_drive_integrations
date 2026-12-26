@@ -159,12 +159,13 @@ const LOCKS = `(() => {
   Object.defineProperty(Document.prototype, 'pictureInPictureEnabled', { value: false, enumerable: true });
 })()`;
 
-// How often in a row a site may stop the window with a question of its own: three, then none for 10 seconds.
+// How often a site may stop the window with a question of its own (alert, confirm): three times, then not before the person has clicked in it.
 class Questions {
-  static MOST = 3; static CALM = 10000;
-  #number = 0; #last = -Infinity;
-  may(now) { if (now - this.#last > Questions.CALM) this.#number = 0; return this.#number < Questions.MOST; }
-  over(now) { this.#number++; this.#last = now; }
+  static MOST = 3;
+  #number = 0;
+  get may() { return this.#number < Questions.MOST; }
+  asked() { this.#number++; }
+  clicked() { this.#number = 0; }
 }
 
 module.exports = { Questions, LOCKS, LIMITS, readNever, readSites, Sites, isInside, Filter, SANDBOX, headerOf, isFileAnswer, carried, under };

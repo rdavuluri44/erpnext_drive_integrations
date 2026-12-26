@@ -383,9 +383,10 @@ test('after a sign-out: whose cookies go', () => {
   not(c.reaches({ domain: 'mail.example.com' }, 'https://sso.example.com/x') || c.reaches({ domain: 'xample.com' }, 'https://sso.example.com/') || c.reaches({ domain: '.o.example.com' }, 'https://sso.example.com/'));
 });
 
-test('the same person comes back only when the ERP names the same user twice', () => {
-  yes(c.samePerson('one', 'one'));
-  for (const [a, b] of [['one', 'two'], ['', ''], ['', 'one'], ['one', ''], ['Guest', 'Guest']]) not(c.samePerson(a, b), a + b);
+test('the same person: the same sign-in at the ERP, or the same user named twice', () => {
+  yes(c.samePerson({ sid: 'a', user: 'one' }, { sid: 'b', user: 'one' }) && c.samePerson({ sid: 'a', user: '' }, { sid: 'a', user: 'one' }));
+  for (const [a, b] of [[{ sid: 'a', user: 'one' }, { sid: 'b', user: 'two' }], [{ sid: 'a', user: '' }, { sid: 'b', user: 'one' }], [{ sid: '', user: '' }, { sid: '', user: '' }], [{}, { sid: 'a', user: 'one' }],
+    [{ sid: 'Guest', user: 'Guest' }, { sid: 'Guest', user: 'Guest' }]]) not(c.samePerson(a, b), JSON.stringify([a, b]));
 });
 
 test('which page is the Desk with somebody in it', () => {

@@ -370,7 +370,7 @@ Desk's calls to the node on this PC.
 - **A file on its way is held in memory,** 500 MB at most for one; a larger one does not come through.
 - **Until the program starts again, the engine's own files can still hold remains of what was deleted at a sign-out.** Pages cannot read them; the next start deletes the whole folder if nobody has signed in since, or if the deletion did not finish.
 - **A sign-in page can load once more** a few seconds after a sign-out, when it had begun with something of the last person.
-- **Outside websites:** their own "Leave this page?" does not come; a question of theirs (OK, Cancel) comes at most three times in a row; a window they open cannot lead the page that opened it to another address; they do not work without a connection.
+- **Outside websites:** their own "Leave this page?" does not come; a question of theirs (OK, Cancel; the title is the website's host) comes at most three times until the person clicks in the page, and never while the window is put away or a page of ours is in front; a window they open cannot lead the page that opened it to another address; they do not work without a connection.
 - **A website that sends a file as plain bytes, without a file's name, is refused without a message:** page statistics look the same.
 - **A click on a website's upload box shows nothing** when no file was picked in the Desk first ("Add a file from Drive").
 - **Printing shows Windows' own dialog,** without a preview (Chrome's was there until the third build).

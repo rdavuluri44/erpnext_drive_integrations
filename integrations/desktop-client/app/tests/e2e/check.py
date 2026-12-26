@@ -1432,6 +1432,7 @@ def outside(wc):
     until(lambda: main.run("it.outside.views.length") == 0, 5)
     desk("desktopClient.web.open('bank'); 0")
     until(lambda: "bank" in sites.jobs, 20)
+    bank_js("window.again = 7; 0")
     clear()
 
     sites.jobs.pop("page", None)
@@ -1458,7 +1459,7 @@ def outside(wc):
     desk("desktopClient.web.hide(); 0")
     check("hidden: the Desk is in front again", until(lambda: main.run("it.outside.front") is None, 5) and typed_now("b"))
     desk("desktopClient.web.open('bank'); 0")
-    check("opened again it is as it was", bank_js("document.getElementById('file').files.length") == 1)
+    check("opened again it is as it was", bank_js("window.again") == 7)
     give(more)
     check("a site that leaves the list closes", until(lambda: main.run("it.outside.state.tabs.map((t) => t.id)") == ["post"], 5), main.run("it.outside.state.tabs"))
 

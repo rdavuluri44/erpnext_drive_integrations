@@ -87,10 +87,12 @@ test('the engine prints nothing for an outside page, nor for a window it opens',
   assert.ok(!/allow-modals|allow-popups-to-escape-sandbox/.test(w.SANDBOX) && w.SANDBOX.split(' ').includes('allow-popups'));
 });
 
-test('a site may stop the window three times in a row', () => {
+test('a site may stop the window three times, then only after a click', () => {
   const q = new w.Questions();
-  for (let i = 0; i < 3; i++) { assert.ok(q.may(i * 1000)); q.over(i * 1000); }
-  assert.ok(!q.may(3000) && !q.may(12000) && q.may(12001));
+  for (let i = 0; i < 3; i++) { assert.ok(q.may); q.asked(); }
+  assert.ok(!q.may);
+  q.clicked();
+  assert.ok(q.may);
 });
 
 test('files in answers and in requests', () => {

@@ -6,7 +6,7 @@ const { WebContentsView, dialog, session, ipcMain } = require('electron');
 const { fileName, originOf, parseAddress } = require('./core.js');
 const { Sites, Filter, readNever, isFileAnswer, carried, Questions, LOCKS, SANDBOX } = require('./web.js');
 const { Files, again } = require('./files.js');
-const { readWhole, up } = require('./win.js');
+const { readWhole } = require('./win.js');
 
 const HAND_MOST = 60000;      // milliseconds a page has to take a file
 const GIVEN_FOR = 10 * 60000;      // milliseconds a file picked from Drive waits for the website's question, and the other way round
@@ -15,7 +15,7 @@ const GIVEN_FOR = 10 * 60000;      // milliseconds a file picked from Drive wait
 class Outside {
   #tabs = []; #active = ''; #given = null; #wants = null; #file = Promise.resolve();
   shown = false;
-  #questions = new Questions(); #talk = null;
+  #talk = null;
   constructor(app, { never, dropFolder }) {
     this.app = app;
     this.dropFolder = dropFolder;
@@ -78,21 +78,31 @@ class Outside {
       if (!/^blob:/i.test(address) && !this.sites.of(address)) return this.#downloadOff(site);
       again(s, address, wc).then(f => { if (f && this.#tabs.includes(tab)) this.#took(site, name, f.bytes); }, () => {});
     });
-    ipcMain.on('wc-dialog', (e, kind, text) => { this.#ask(e.sender, kind === 'confirm', String(text)).then(yes => { try { e.returnValue = yes; } catch { /* the page has gone */ } }); });
+    ipcMain.on('wc-dialog', (e, kind, text) => { this.#ask(e.sender, e.senderFrame, kind === 'confirm', String(text)).then(yes => { try { e.returnValue = yes; } catch { /* the page has gone */ } }); });
     ipcMain.on('wc-upload-stopped', e => { if (e.senderFrame && this.#has(e.sender)) this.#uploadOff(this.sites.of(e.senderFrame.url)); });
   }
 
-  // alert and confirm of the page in front, as the engine shows them: its text, OK, Cancel.
-  async #ask(wc, confirm, text) {
-    const front = this.front;
-    if (this.#talk || !front || front.webContents !== wc || !this.#questions.may(up())) return false;
-    const talk = this.#talk = new AbortController(), gone = () => talk.abort();
+  // alert and confirm of the page in front, as the engine shows them: its text, OK, Cancel. The title says which website speaks: the host of the
+  // page's real origin (a page that a site made itself has none in its address), else of the site that the administrator listed.
+  #host(wc, frame) {
+    const tab = this.#tabOf(wc), site = tab && this.sites.get(tab.site), a = parseAddress((frame && frame.origin) || '') || parseAddress((site && site.url) || '');
+    return a ? a.host : '';
+  }
+  #mayAsk(wc) { const front = this.front; return !!front && front.webContents === wc && this.app.calm(); }
+  async #ask(wc, frame, confirm, text) {
+    const tab = this.#tabOf(wc), title = this.#host(wc, frame);
+    if (this.#talk || !tab || !title || !tab.questions.may || !this.#mayAsk(wc)) return false;
+    const stop = new AbortController(), gone = () => stop.abort();
+    this.#talk = { wc, stop };
+    tab.questions.asked();
     wc.once('destroyed', gone);
     try {
-      const r = await dialog.showMessageBox(this.app.window(), { type: 'none', title: (parseAddress(wc.getURL()) || { host: '' }).host, message: text.slice(0, 2000), buttons: confirm ? ['OK', 'Cancel'] : ['OK'], defaultId: 0, cancelId: confirm ? 1 : 0, noLink: true, signal: talk.signal });
-      return r.response === 0 && !talk.signal.aborted;
-    } catch { return false; } finally { this.#talk = null; this.#questions.over(up()); if (!wc.isDestroyed()) wc.off('destroyed', gone); }
+      const r = await dialog.showMessageBox(this.app.window(), { type: 'none', title, message: text.slice(0, 2000), buttons: confirm ? ['OK', 'Cancel'] : ['OK'], defaultId: 0, cancelId: confirm ? 1 : 0, noLink: true, signal: stop.signal });
+      return r.response === 0 && !stop.signal.aborted;
+    } catch { return false; } finally { this.#talk = null; if (!wc.isDestroyed()) wc.off('destroyed', gone); }
   }
+  // Something of ours came to the front, or the window went away: the site's question goes, and the site hears no.
+  look() { if (this.#talk && !this.#mayAsk(this.#talk.wc)) this.#talk.stop.abort(); }
 
   #has(wc) { return this.#tabs.some(t => t.views.some(v => v.webContents === wc)); }
   has(wc) { return !!wc && this.#has(wc); }
@@ -132,7 +142,7 @@ class Outside {
     if (!this.sites.of(site.url)) { this.app.log('web: that site is never allowed'); return 'never_allowed'; }
     this.shown = true;
     if (!this.#tabs.some(t => t.site === id)) {
-      const tab = { site: id, views: [] };
+      const tab = { site: id, views: [], questions: new Questions() };
       this.#tabs.push(tab);
       const view = this.#view(tab);
       const wc = view.webContents;
@@ -169,6 +179,7 @@ class Outside {
       return { action: 'allow', createWindow: options => { const v = this.#view(tab, options); this.#ready(v.webContents); this.#changed(); return v.webContents; } };
     });
     wc.on('before-input-event', (e, input) => this.app.onKey(wc, e, input));
+    wc.on('input-event', (e, input) => { if (/^(?:mouseDown|touchStart|pointerDown)$/.test(input.type)) tab.questions.clicked(); });
     wc.on('render-process-gone', () => { this.app.log('web: a page ended by itself'); this.#drop(view); });
     wc.on('destroyed', () => this.#forget(view));
     // A video fills the site's own area, not the screen: with the tabs gone, a site could pass for the Desk.
@@ -238,6 +249,7 @@ class Outside {
   #said = '';
   #changed() {
     this.app.layout();
+    this.look();
     const tabs = this.#tabs.map(t => ({ site: t.site, active: t.site === this.#active })), now = JSON.stringify(tabs);
     if (now !== this.#said) { this.#said = now; this.app.tell({ type: 'tabs', tabs }); }
   }
