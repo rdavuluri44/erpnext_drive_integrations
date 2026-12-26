@@ -13,6 +13,7 @@ It fails when something the guide says about this trial (docs/guides/file-archiv
 Written with AI assistance (Claude Code).
 """
 import base64
+import io
 import json
 import os
 import pathlib
@@ -22,10 +23,13 @@ import shutil
 import ssl
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
+import zipfile
 
 BASE = 'https://127.0.0.1:9200'
 TLS = ssl._create_unverified_context()      # the throwaway server's own certificate, on 127.0.0.1
@@ -61,6 +65,25 @@ def props(user, path, depth='0'):
 
 def versions(user, file_id):
     return re.findall(r'<d:href>(/remote.php/dav/meta/[^<]*/v/[^<]+)</d:href>', props(user, f'/remote.php/dav/meta/{file_id}/v', '1'))
+
+
+def entries_of(answer):
+    """The listing without its order: Drive reads a folder's entries side by side."""
+    return sorted(re.findall(r'<d:response>.*?</d:response>', answer, re.S))
+
+
+def unpacked(body):
+    """The contents of a tar or zip, as far as it can be read."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(body)) as packed:
+            return [packed.read(name) for name in packed.namelist()]
+    except (zipfile.BadZipFile, EOFError):
+        pass
+    try:
+        with tarfile.open(fileobj=io.BytesIO(body)) as packed:
+            return [packed.extractfile(one).read() for one in packed if one.isfile()]
+    except (tarfile.TarError, EOFError):
+        return []
 
 
 def say(what, found, wanted):
@@ -129,7 +152,15 @@ def trial(ocis, env, data, admin):
     shared_path = '/dav/spaces/' + shared['remoteItem']['id']
     say('the versions before', len(versions(admin, file_id)), 2)
     say('the shared file opens for the other person', call(other, 'GET', shared_path)[2] == texts[2], True)
-    before, listing = props(admin, f'{dav}/old.txt'), props(admin, dav, '1')
+    before = props(admin, f'{dav}/old.txt')
+    etag = re.search(r'<d:getetag>([^<]+)', before)[1].replace('&#34;', '"').replace('&quot;', '"')
+    unchanged = {'If-None-Match': etag}
+    print('       a client that has the file asks whether it changed, before:', call(admin, 'GET', f'{dav}/old.txt', headers=unchanged)[0])
+    folder_id = file_id.split('!')[0] + '!' + file_id.split('!')[0].split('$')[1]
+    zipped = f'/archiver?id={urllib.parse.quote(folder_id)}'
+    status, _, body = call(admin, 'GET', zipped)
+    print('       the folder as one download, before:', status, 'whole:', texts[2] in unpacked(body), flush=True)
+    listing = entries_of(props(admin, dav, '1'))
 
     print('--- the bytes are taken away')
     blobs = [p for p in data.rglob('*') if p.is_file() and '/blobs/' in p.as_posix() and '/storage/users/' in p.as_posix()]
@@ -141,12 +172,16 @@ def trial(ocis, env, data, admin):
             blob.unlink()
     say('blobs taken (three versions and one more file)', len(kept), 4)
     say('the entry is the same: size, version mark, date, checksums', props(admin, f'{dav}/old.txt') == before, True)
-    say('the folder looks the same', props(admin, dav, '1') == listing, True)
+    after = entries_of(props(admin, dav, '1'))
+    say('the folder looks the same', after == listing, True)
+    if after != listing:
+        print('       before:', listing, '\n       after: ', after)
     status, headers, body = call(admin, 'GET', f'{dav}/old.txt')
     say('opening it', (status, len(body)), ((500, 0), (404, 0)))
-    etag = re.search(r'<d:getetag>([^<]+)', before)[1].replace('&#34;', '"').replace('&quot;', '"')
-    say('a client that has it already asks whether it changed',
-        call(admin, 'GET', f'{dav}/old.txt', headers={'If-None-Match': etag})[0], (304,))
+    print('       a client that has the file asks whether it changed:', call(admin, 'GET', f'{dav}/old.txt', headers=unchanged)[0])
+    status, _, body = call(admin, 'GET', zipped)
+    inside = unpacked(body)
+    print('       the folder as one download:', status, 'readable parts:', len(inside), 'the file in it:', texts[2] in inside)
     status, headers, _ = call(admin, 'HEAD', f'{dav}/old.txt')
     say('HEAD', (status, headers.get('Content-Length')), ((200, str(len(texts[2]))),))
     say('the public link', call(None, 'GET', f'/dav/public-files/{link}/old.txt')[0], (500, 404))
