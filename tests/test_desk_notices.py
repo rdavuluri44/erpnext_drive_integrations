@@ -354,6 +354,68 @@ accept:[...document.querySelectorAll('#ph-notice-acts button')].every(b=>{const 
             if host.startswith('bad'):
                 self.assertEqual(self.notice(page), 'This site is not allowed.')
 
+    FRONT = """()=>[document.getElementById('ph-web').getAttribute('aria-current')==='page',
+[...document.querySelectorAll('a[data-app-id][aria-current],#ph-home[aria-current]')].map(a=>a.dataset.appId||'home'),document.activeElement.tagName==='IFRAME'?document.activeElement.src.includes('/desk/setup'):false]"""
+
+    def test_a_refused_web_window_leaves_the_application_that_shows_in_front(self):
+        self.answers('web_sites_api.sites', {'sites': [SITE, dict(SITE, id='shop', hosts=['shop.example.net'], url='https://shop.example.net/')]})
+        self.answers('web_sites_api.ask', {'ok': True, 'state': 'allowed'})
+        opens = lambda host: page.evaluate("host=>OUTSIDE({type:'blocked',host})", host)
+        for refusal in ("Promise.resolve({ok:false})", "Promise.reject(new Error('x'))"):
+            page = self.client()
+            page.evaluate("document.querySelector('[data-app-id=erpnext]').click();window.OPEN=EXTRA.web.open;EXTRA.web.open=()=>%s;0" % refusal)
+            self.run_on(page, 1000)
+            opens('tax.example.net')
+            self.run_on(page, 2000)
+            self.assertEqual(page.evaluate(self.FRONT), [False, ['erpnext'], True], refusal)
+            self.assertIn('The web browser did not open', self.notice(page))
+            # it opens, and then another site is refused: the first one still shows
+            page.evaluate('EXTRA.web.open=OPEN;0')
+            opens('tax.example.net')
+            self.run_on(page, 2000)
+            self.assertEqual(page.evaluate(self.FRONT)[:2], [True, []])
+            page.evaluate("EXTRA.web.open=()=>%s;0" % refusal)
+            opens('shop.example.net')
+            self.run_on(page, 2000)
+            self.assertEqual(page.evaluate(self.FRONT)[:2], [True, []], 'the first site still shows')
+            page.close()
+
+    def test_a_web_window_that_does_not_come_back_after_a_menu(self):
+        self.answers('web_sites_api.sites', {'sites': [SITE]})
+        self.answers('web_sites_api.ask', {'ok': True, 'state': 'allowed'})
+        page = self.client()
+        page.evaluate("document.querySelector('[data-app-id=erpnext]').click();OUTSIDE({type:'blocked',host:'tax.example.net'})")
+        self.run_on(page, 2000)
+        page.click('#ph-user')
+        self.run_on(page, 1000)
+        page.evaluate("EXTRA.web.show=()=>Promise.resolve({ok:false});0")
+        page.keyboard.press('Escape')
+        self.run_on(page, 2000)
+        page.evaluate("document.getElementById('ph-user-menu').hidden=true")
+        self.run_on(page, 2000)
+        self.assertEqual(page.evaluate(self.FRONT)[:2], [False, ['erpnext']])
+
+    def test_a_refused_web_window_on_the_thin_client(self):
+        web = """window.thinclientWebToken='t';window.WEBNOW={show:404,shown:false};{const was=window.fetch;window.fetch=(u,o)=>{u=String(u);if(!u.includes(':8768'))return was(u,o);
+const say=(status,x)=>Promise.resolve(new Response(JSON.stringify(x),{status,headers:{'Content-Type':'application/json'}}));if(u.endsWith('/web/show')){if(WEBNOW.show===200)WEBNOW.shown=true;return say(WEBNOW.show,WEBNOW.show===200?{ok:true}:{error:'unknown-site'});}
+if(u.endsWith('/web/status'))return say(200,{available:true,open:WEBNOW.shown,shown:WEBNOW.shown,sites:[],unsaved:[]});return say(200,u.includes('/downloads')?[]:{ok:true});};}"""
+        page = self.base(client=False, query='?thinclient=1', first=web)
+        page.evaluate("document.querySelector('[data-app-id=erpnext]').click()")
+        for _ in range(20):
+            self.run_on(page, 1000)
+            if page.locator('#ph-web').is_visible():
+                break
+        page.click('#ph-web')
+        self.run_on(page, 2000)
+        self.assertEqual(page.evaluate(self.FRONT)[:2], [False, ['erpnext']])
+        page.evaluate('WEBNOW.show=200')
+        page.click('#ph-web')
+        self.run_on(page, 2000)
+        self.assertEqual(page.evaluate(self.FRONT)[:2], [True, []])
+        page.evaluate("WEBNOW.show=404;dispatchEvent(new Event('resize'))")
+        self.run_on(page, 2000)
+        self.assertEqual(page.evaluate(self.FRONT)[:2], [True, []], 'it still shows')
+
     def test_a_host_of_a_listed_site_that_is_never_allowed(self):
         self.answers('web_sites_api.sites', {'sites': [SITE]})
         self.answers('web_sites_api.ask', {'ok': True, 'state': 'never'})

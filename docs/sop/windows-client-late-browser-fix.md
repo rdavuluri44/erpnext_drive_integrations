@@ -62,8 +62,9 @@ Two things together, **in this order:**
    reason. It does not hinder the list: updates come over the ordinary internet.
 
 When the flaw is being used in attacks, do not wait for the PCs' checks between the two. **Before both:** tell people, and that
-**calls in Chat stop too**, running ones as well. Ask them to save **now, also in Files, Mail and the editor**: those windows
-close without a question.
+**calls in Chat stop too**, running ones as well. Ask them to save **now, also in Files, Mail and the editor**. The pause
+itself asks about unsaved work first and waits for it, 30 minutes at most; then it comes anyway and what is not saved is lost. But
+once the private network's policy has cut the ERP off, saving can fail. So people save **before** the policy.
 
 The list alone is not enough either: an update server, or whoever stands in front of it, can hold a pause back (but cannot make
 one). The policy does not depend on it.
