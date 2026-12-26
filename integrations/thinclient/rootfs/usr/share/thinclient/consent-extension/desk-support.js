@@ -1,0 +1,66 @@
+// "Get help" (owner, 26 December 2026; CONTRACT section 17, "Channels"): the road between the Desk's page and the support
+// gate. The page cannot open consent.sock; it posts to its own window and this script, in the top frame only, passes the
+// message to the background, which passes it to the native helper and so to the gate. The way back is the same.
+//
+//   the Desk posts  {source: 'desk', type: 'support-open', view}                 a helper took the person's request
+//                   {source: 'desk', type: 'cover', seq, all, boxes}            what the picture must hide
+//                   {source: 'desk', type: 'support-close'}
+//   this script     {source: 'thinclient', type: 'cover-ok', seq}               no picture without these boxes leaves now
+//   posts back      {source: 'thinclient', type: 'support-state', state, helper}
+//                   {source: 'thinclient', type: 'support-ended', reason}
+//
+// A message counts only when the page posted it to itself (event.source and event.origin), in the top frame, and only
+// in the shape below (seq a whole number, at most 32 boxes of four numbers); anything else is dropped here, and the
+// background checks again that it came from the Desk's own address (desk.json) and its top frame. The question, the
+// strip and their buttons are content.js's, never the page's. Written with AI assistance (Claude).
+(() => {
+  if (window.top !== window) return;
+  const MAX_BOXES = 32;         // CONTRACT section 17
+  const MAX_COORD = 100000;     // pixels; far beyond any screen, so a stray number cannot overflow the gate
+  const VIEW = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,139}$/;   // the Help Request's id, as the ERP names it
+  const WORD = /^[a-z][a-z0-9_]{0,31}$/;
+
+  const num = (n) => typeof n === 'number' && Number.isFinite(n) && Math.abs(n) <= MAX_COORD;
+  const seqOk = (n) => Number.isSafeInteger(n) && n >= 0;
+
+  // The Desk's message, checked and rebuilt with only its own fields, or null.
+  function fromDesk(d) {
+    if (d.type === 'support-open') return typeof d.view === 'string' && VIEW.test(d.view) ? {type: 'support-open', view: d.view} : null;
+    if (d.type === 'support-close') return {type: 'support-close'};
+    if (d.type !== 'cover' || !seqOk(d.seq) || typeof d.all !== 'boolean') return null;
+    if (d.all) return {type: 'cover', seq: d.seq, all: true, boxes: []};
+    if (!Array.isArray(d.boxes) || d.boxes.length > MAX_BOXES) return null;
+    const boxes = [];
+    for (const b of d.boxes) {
+      if (!Array.isArray(b) || b.length !== 4 || !b.every(num) || b[2] < 0 || b[3] < 0) return null;
+      boxes.push([b[0], b[1], b[2], b[3]]);
+    }
+    return {type: 'cover', seq: d.seq, all: false, boxes};
+  }
+
+  // The gate's message for the page, checked and rebuilt, or null.
+  function toDesk(m) {
+    if (m.type === 'cover-ok') return seqOk(m.seq) ? {type: 'cover-ok', seq: m.seq} : null;
+    if (m.type === 'support-state') {
+      if (typeof m.state !== 'string' || !WORD.test(m.state)) return null;
+      return {type: 'support-state', state: m.state, helper: typeof m.helper === 'string' ? m.helper.slice(0, 140) : ''};
+    }
+    if (m.type === 'support-ended') return typeof m.reason === 'string' && WORD.test(m.reason) ? {type: 'support-ended', reason: m.reason} : null;
+    return null;
+  }
+
+  window.addEventListener('message', (e) => {
+    const d = e.data;
+    if (e.source !== window || e.origin !== location.origin || !d || typeof d !== 'object' || d.source !== 'desk') return;
+    const out = fromDesk(d);
+    if (out) chrome.runtime.sendMessage(out, () => void chrome.runtime.lastError);
+  });
+
+  chrome.runtime.onMessage.addListener((msg, sender) => {
+    if (!msg || sender.id !== chrome.runtime.id || msg.type !== 'support-to-desk' || msg.origin !== location.origin ||
+        !msg.message || typeof msg.message !== 'object') return false;
+    const out = toDesk(msg.message);
+    if (out) window.postMessage(Object.assign({source: 'thinclient'}, out), location.origin);
+    return false;
+  });
+})();

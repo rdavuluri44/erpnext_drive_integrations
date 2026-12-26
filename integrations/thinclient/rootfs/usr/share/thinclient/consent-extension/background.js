@@ -34,6 +34,44 @@ function tellTabs(msg) {
   chrome.tabs.query({}, (tabs) => tabs.forEach((t) => chrome.tabs.sendMessage(t.id, msg, () => void chrome.runtime.lastError)));
 }
 
+// Get help (owner, 26 December 2026; CONTRACT section 17). From the gate: the question ("request"), "withdrawn",
+// "active" (the strip), "strip" {covered} (its text), "ended" go to every page (content.js draws them); "cover-ok",
+// "support-state" and "support-ended" go to the Desk's own page only (desk-support.js hands them to it). From the Desk's
+// page: "support-open", "cover" and "support-close", to the gate. Nothing else from the gate reaches a page.
+const SCREEN = ['request', 'withdrawn', 'active', 'strip', 'ended'];
+const DESK_ONLY = ['cover-ok', 'support-state', 'support-ended'];
+const SUPPORT_FROM_DESK = ['support-open', 'cover', 'support-close'];
+const MAX_BOXES = 32;
+const MAX_COORD = 100000;
+// The Desk's message for the gate, checked and rebuilt with only its own fields, or null (as desk-support.js checks it).
+function supportShape(m) {
+  if (m.type === 'support-open') {
+    return typeof m.view === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,139}$/.test(m.view) ? {type: 'support-open', view: m.view} : null;
+  }
+  if (m.type === 'support-close') return {type: 'support-close'};
+  if (m.type !== 'cover' || !Number.isSafeInteger(m.seq) || m.seq < 0 || typeof m.all !== 'boolean') return null;
+  if (m.all) return {type: 'cover', seq: m.seq, all: true, boxes: []};
+  if (!Array.isArray(m.boxes) || m.boxes.length > MAX_BOXES) return null;
+  const num = (n) => typeof n === 'number' && Number.isFinite(n) && Math.abs(n) <= MAX_COORD;
+  const boxes = [];
+  for (const b of m.boxes) {
+    if (!Array.isArray(b) || b.length !== 4 || !b.every(num) || b[2] < 0 || b[3] < 0) return null;
+    boxes.push([b[0], b[1], b[2], b[3]]);
+  }
+  return {type: 'cover', seq: m.seq, all: false, boxes};
+}
+// A gate message for the Desk's page: to the top frame of every tab that shows the Desk's address.
+function toDeskPage(msg) {
+  deskReady.then(() => {
+    if (!deskOrigin) return;
+    chrome.tabs.query({}, (tabs) => (tabs || []).forEach((t) => {
+      if (!(t.url || '').startsWith(deskOrigin + '/') && t.url !== deskOrigin) return;
+      chrome.tabs.sendMessage(t.id, {type: 'support-to-desk', origin: deskOrigin, message: msg}, {frameId: 0},
+        () => void chrome.runtime.lastError);
+    }));
+  });
+}
+
 function connect() {
   port = chrome.runtime.connectNative('in.unformat.thinclient_consent');
   port.onMessage.addListener((msg) => {
@@ -77,8 +115,16 @@ function connect() {
       if (msg.ok) askUpdate();
       return;
     }
-    last = (msg.type === 'ended' || msg.type === 'withdrawn') ? null : msg;
-    chrome.tabs.query({}, (tabs) => tabs.forEach((t) => chrome.tabs.sendMessage(t.id, msg, () => void chrome.runtime.lastError)));
+    if (msg && DESK_ONLY.includes(msg.type)) { toDeskPage(msg); return; }   // Get help: the Desk's page only
+    if (!msg || !SCREEN.includes(msg.type)) return;   // nothing else reaches a page
+    if (msg.type === 'strip') {
+      // Get help: the page was covered or shown again; the strip switches its text, and a page opened meanwhile too
+      if (typeof msg.covered !== 'boolean') return;
+      if (last && last.type === 'active') last = Object.assign({}, last, {covered: msg.covered});
+    } else {
+      last = (msg.type === 'ended' || msg.type === 'withdrawn') ? null : msg;
+    }
+    tellTabs(msg);
   });
   port.onDisconnect.addListener(() => {
     port = null;
@@ -180,7 +226,23 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     deskReady.then(() => reply(deskOrigin && origin === deskOrigin && !sender.frameId ? {desk: true, origin} : null));
     return true;   // the answer comes later
   }
-  if (port && msg && (msg.type === 'answer' || msg.type === 'end')) port.postMessage(msg);
+  if (msg && SUPPORT_FROM_DESK.includes(msg.type)) {
+    // Get help (CONTRACT section 17): from the Desk's own page (desk.json's address) and its top frame only, checked
+    // again here in its shape, then to the gate. Any other page or frame is dropped and the helper never sees it.
+    let origin = sender.origin || '';
+    try { origin = origin || new URL(sender.url).origin; } catch (e) { origin = ''; }
+    deskReady.then(() => {
+      const out = supportShape(msg);
+      if (port && out && deskOrigin && origin === deskOrigin && sender.frameId === 0) port.postMessage(out);
+    });
+    return;
+  }
+  // The person's answer and End now (content.js sends them only for a real click), rebuilt with their own fields only.
+  if (port && msg && msg.type === 'answer' && (msg.answer === 'accept' || msg.answer === 'decline')) {
+    port.postMessage({type: 'answer', id: msg.id, answer: msg.answer});
+  } else if (port && msg && msg.type === 'end') {
+    port.postMessage({type: 'end'});
+  }
 });
 
 connect();

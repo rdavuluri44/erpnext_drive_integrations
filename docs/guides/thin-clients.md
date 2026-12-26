@@ -179,8 +179,9 @@ enrolment bundle. Section 8 and the SOP "Enrolling a company's thin clients" hav
   administrator's device reaches its screen over VNC. ~~No VNC password; the tag is the only gate~~ (6 December 2026),
   replaced on 7 December 2026 (owner: "go for both"):
 - **A support session needs the person's consent** (owner, 7 December 2026). No VNC password: a connection starts only
-  after the person at the thin client allows it, "Support wants to see your screen: Allow / Decline" (the button said
-  "Accept" and the text "unless you accept" until the owner's words of 24 and 25 December 2026, P198); a banner with **End
+  after the person at the thin client allows it, ~~"Support wants to see your screen: Allow / Decline"~~ (the button said
+  "Accept" and the text "unless you accept" until the owner's words of 24 and 25 December 2026, P198; the question and the
+  banner's texts were replaced on 26 December 2026 by "Get help", section 33); a banner with **End
   now** shows while it runs; declined or unanswered is refused; every request and answer is logged (who, device, when,
   the answer). ~~The tag (`tag:admin` only) and the private network stay the outer gates.~~ (replaced 21 December
   2026, below: the administrator's own sign-in and the private network are the outer gates). Why: the person is the
@@ -5670,8 +5671,8 @@ The ERP's side is `erpnext_drive_integrations/private_network/support_viewers.py
   2. a sign-in name over 140 characters, or with a control or invisible formatting character: refused;
   3. it asks the ERP, waiting at most 10 seconds. Only a yes lets the person be asked; anything else closes the
      connection, and the person sees nothing.
-- **The person at the thin client** still allows or declines ("Support wants to see your screen: Allow / Decline", as
-  before); the banner with **End now** and both time limits stay.
+- **The person at the thin client** still allows or declines (~~"Support wants to see your screen: Allow / Decline", as
+  before~~; replaced on 26 December 2026 by the texts of section 33); the banner with **End now** and both time limits stay.
 - **While the prompt is open and while the view runs** the thin client asks the ERP again every 20 seconds, beside the
   copying of the picture: a no (or the ERP no longer knowing this thin client's key) ends the view at once; with any
   other answer, or none, the view goes on and ends when the last yes is 50 seconds old. A name the owner takes off the
@@ -5735,3 +5736,90 @@ The ERP's side is `erpnext_drive_integrations/private_network/support_viewers.py
 site's name resolving to its private address on the thin client), its TLS check, a real session key from a TPM proof
 or an approval, `tailscale whois` naming a tagged node and a person on a real control server, and a view ended by the
 list on a real viewer.
+
+## 33. Get help, the extension's part: the question, the strip and the road to the gate (P198; owner, 26 December 2026)
+
+"Get help" lets a helper see the person's window inside the Desk, view only. **The exchange is the shared contract,
+`integrations/desktop-client/CONTRACT.md` section 17**; where this section and the contract differ, section 17 counts. This
+section covers the thin client's own browser extension (the consent extension) and its native helper. The support gate
+(`thinclient-vnc-gate`, `tcsupport.py`), the ERP's `support_help/` and the Desk's page are described with their own parts.
+
+### Workflow
+
+- **The Desk's page** (the person's Desk, once a helper has taken the request) posts `support-open` with the request's id,
+  and while the view runs `cover` messages with what the picture must hide, then `support-close`. It never draws the
+  question or the strip.
+- **The extension** takes these only from the Desk's own page, passes them through its native helper to the gate, and
+  hands the gate's answers (`cover-ok`, `support-state`, `support-ended`) back to the Desk's page only.
+- **The person** sees the question, drawn by the extension over the page with the ERP's helper name:
+
+  | Situation | Text | What the person can do |
+  |---|---|---|
+  | A helper asks to see the window | "{helper} wants to help you and asks to see this window. Nothing is shown unless you allow it. You can end it at any time." | **Allow** or **Decline** |
+  | The helper is seeing the window | "{helper} is seeing this window." (a strip at the top) | **End now** |
+  | The page is covered (the helper sees grey) | "{helper} can't see this page." (the same strip) | **End now** |
+
+  The question and the strip go when the gate says the request was withdrawn or the view ended. Every other message
+  ("ended", "connection lost" and so on) is the Desk's, not the extension's.
+
+### Logic
+
+- **The question and the strip are ours, never the page's** (owner, 26 December 2026; contract section 17, step 5). They
+  are drawn in a closed shadow root that the page cannot reach. **Only a real click counts** (`event.isTrusted`) for
+  Allow, Decline and End now, so a page's script cannot press them. A page's script that removes our element, changes its
+  style, sets it hidden or adds an element after it gets it back at once: while the question or the strip shows, our
+  element is put back and kept the page's last element, with its own style. These texts replace the support texts of
+  section 32 and the top of this guide ("Support wants to see your screen", "Support (…) is seeing your screen.").
+- **The strip's text follows the gate.** The gate sends `strip {covered: true|false}`; the strip shows "can't see this
+  page" only when the gate says so, otherwise "is seeing this window", so the person is never told the helper sees nothing
+  when it might see something. A page opened during the view shows the strip as it stands.
+- **Only the Desk's own page reaches the gate**, and only from its top frame: the page posts to its own window
+  (`event.source` is the window and `event.origin` its own address), the content script runs in the top frame only, and
+  the background checks again that the sender is the Desk's address (`desk.json`, written from the signed settings by
+  `tcsettings.own_hosts`) and frame 0. A message from any other page, from a frame, or from another extension is dropped
+  and reaches nothing. The page can never answer the question or end a view through this road: `answer` and `end` come
+  only from our own buttons.
+- **The shapes are checked three times** (content script, background, native helper), and each message is rebuilt with
+  its own fields only: `support-open {view}` (the request's id: letters, digits, `_ . : -`, at most 140); `cover {seq,
+  all, boxes}` (`seq` a whole number from 0, `all` true or false, `boxes` at most 32, each four numbers, width and height
+  not below 0, no number beyond 100000; with `all: true` the boxes are dropped); `support-close`. Anything else is
+  dropped, and the Desk then gets no `cover-ok`: the gate's 2-second rule ends the view (`cover_failed`), the safe side.
+- **The gate's answers go to the Desk's page only**: `cover-ok {seq}`, `support-state {state, helper}` (the state a lower
+  case word, the name at most 140 characters) and `support-ended {reason}` reach the top frame of the tab that shows the
+  Desk's address, never another page. A gate message of any other kind reaches no page (before, every unknown message
+  was shown to every page).
+
+### Code
+
+- `integrations/thinclient/rootfs/usr/share/thinclient/consent-extension/content.js`: the question and the strip
+  (`ask`, `banner`, `stripText`, `show`), the `isTrusted` check, the guard that puts our element back.
+- `.../consent-extension/desk-support.js` (new; top frame, document start): `fromDesk` (the page's three messages),
+  `toDesk` (the gate's three answers). Registered in `manifest.json` with `all_frames: false`.
+- `.../consent-extension/background.js`: `SCREEN` (`request`, `withdrawn`, `active`, `strip`, `ended`: to every page),
+  `DESK_ONLY` (`cover-ok`, `support-state`, `support-ended`: `toDeskPage`), `SUPPORT_FROM_DESK` with `supportShape` (the
+  Desk's address and frame 0 only), and `answer` / `end` rebuilt with their own fields.
+- `integrations/thinclient/rootfs/usr/local/sbin/thinclient-consent-host`: `support_shape` and `gate_line` (what goes to
+  `/run/thinclient/consent.sock`); the gate's lines come back unchanged and the extension decides which page gets them.
+- **The messages on `consent.sock`**: to the gate `answer {id, answer: accept|decline}`, `end`, `support-open {view}`,
+  `cover {seq, all, boxes}`, `support-close`; from the gate `request {id, who, device, timeout}` (`who` is the ERP's
+  helper name), `withdrawn`, `active {who}`, `strip {covered}`, `ended`, `cover-ok {seq}`, `support-state {state,
+  helper}`, `support-ended {reason}`.
+- **On the page's window**: the page posts `{source: "desk", type: "support-open" | "cover" | "support-close", ...}`; the
+  extension posts `{source: "thinclient", type: "cover-ok" | "support-state" | "support-ended", ...}` to the page's own
+  address.
+- **Numbers** (constants, the contract's, not settings): at most 32 boxes; a coordinate at most 100000; a helper name and
+  a request id at most 140 characters.
+- **No setting**, and no text on the screen beyond the three of the table.
+- Tests: `tests/test_thinclient_get_help_extension.py` (the three texts and the buttons, `isTrusted`, hiding, each
+  message both ways, the address and top-frame checks, the shapes, the native helper's line);
+  `tests/test_thinclient_consent.py` (the existing prompt checks).
+
+### Setup checklist
+
+1. The image carries this extension (it is in every image; nothing to switch on).
+2. `desk.json` names the Desk's address (the signed settings' `desk`), as for the Web app's token.
+3. The gate (`thinclient-vnc-gate`) speaks the messages above; the Desk's page posts its three.
+
+**Not shown yet, only on a real PC with the test site:** the question and the strip drawn by a real Chromium over the real
+Desk (only a fake page in Node so far), the road Desk page to gate and back with the real gate, and a hostile page's
+attempts on a real browser.
