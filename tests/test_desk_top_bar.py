@@ -78,7 +78,7 @@ class TheBar(unittest.TestCase):
         self.assertIn('#ph-top #ph-user::before{content:"";position:absolute;inset:5px;border:1.6px solid currentColor;border-radius:50%}', PAGE)
 
     def test_its_menu_has_about_font_size_mode_and_the_ways_out(self):
-        self.assertEqual(re.findall(r'<button class="ph-row" id="([a-z-]+)"', MENU), ['ph-about-open', 'ph-commands-open', 'ph-lock', 'ph-signout', 'ph-switch-off'])
+        self.assertEqual(re.findall(r'<button class="ph-row" id="([a-z-]+)"', MENU), ['ph-help-open', 'ph-about-open', 'ph-commands-open', 'ph-lock', 'ph-signout', 'ph-switch-off'])
         self.assertEqual(re.findall(r'data-font="([0-9.]+)"', MENU), ['0.9', '1', '1.15'])
         self.assertEqual(re.findall(r'data-theme-choice="([a-z]+)"', MENU), ['light', 'dark', 'auto'])
         self.assertLess(MENU.index('data-theme-choice'), MENU.index('id="ph-signout"'))
