@@ -77,9 +77,13 @@ class Rules(unittest.TestCase):
         with self.assertRaises(web_sites.Invalid) as got:
             web_sites.clean([site(addresses=['not an address'])])
         self.assertEqual(got.exception.code, 'not_address')
-        self.assertEqual((web_sites.SITES_MAX, web_sites.HOSTS_PER_SITE_MAX, web_sites.HOSTS_TOTAL_MAX),
-                         (tcsettings.LIMITS['web.sites'][1], tcsettings.LIMITS['web.site_hosts'][1],
-                          tcsettings.LIMITS['web.hosts_total'][1]))
+        # P374 (owner, 26 December 2026; CONTRACT section 16): the thin client takes 100 sites and 400 hosts; the ERP
+        # keeps the former limits until every thin client runs an image with them (an older image refuses the whole
+        # file on a value out of its range). Never above what the thin client takes.
+        erp = (web_sites.SITES_MAX, web_sites.HOSTS_PER_SITE_MAX, web_sites.HOSTS_TOTAL_MAX)
+        thin = (tcsettings.LIMITS['web.sites'][1], tcsettings.LIMITS['web.site_hosts'][1],
+                tcsettings.LIMITS['web.hosts_total'][1])
+        self.assertTrue(all(e <= c for e, c in zip(erp, thin)), (erp, thin))
         self.assertEqual(web_sites.SITE_NAME.pattern, tcsettings.SITE_NAME.pattern)
 
     def test_blocked_addresses(self):

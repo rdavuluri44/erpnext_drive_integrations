@@ -22,6 +22,7 @@ sys.path.insert(0, str(MODULE))
 sys.path.insert(0, str(MODULE / 'rootfs/usr/local/lib/thinclient'))
 import tcsettings  # noqa: E402
 import thinclient as tc  # noqa: E402
+os.environ.setdefault('TC_WEB_NEVER', str(ROOT / 'tests/fixtures/thinclient_web_never.json'))  # P374: an image needs its never-list
 import sign_settings  # noqa: E402
 
 PAGES = MODULE / 'rootfs/usr/share/thinclient/pages'

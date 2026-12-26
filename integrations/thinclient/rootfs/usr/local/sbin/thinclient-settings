@@ -179,9 +179,9 @@ def fetch(url):
         parts = []
         for address in (url, url + '.sig'):
             with urllib.request.urlopen(address, timeout=FETCH_TIMEOUT) as answer:
-                parts.append(answer.read(256 * 1024 + 1))
-        if any(len(p) > 256 * 1024 for p in parts):
-            log('the settings file is larger than 256 KB; refused')
+                parts.append(answer.read(tcsettings.SETTINGS_MAX_BYTES + 1))
+        if any(len(p) > tcsettings.SETTINGS_MAX_BYTES for p in parts):     # P374: 2 MB (256 KB before)
+            log('the settings file is larger than 2 MB; refused')
             return None
         return parts[0], parts[1]
     except OSError as exc:

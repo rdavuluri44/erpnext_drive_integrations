@@ -24,6 +24,8 @@ handover folder and the internet. This service owns everything around it:
   Web extension counts (host name, site, count, time; never a person's name): taken from the Web browser's runtime
   folder every few seconds and sent to the ERP with the Work session's ticket (tcblocked.py), for the admin's page
   "Web sites on thin clients";
+- P374 (owner, 26 December 2026): downloads per site; while no site may download, a file that lands in the handover
+  folder anyway is deleted, never offered to the Desk (the Web extension cancels downloads per site);
 - the end: the Desk's sign-out, idle (no input in the Web window for web.idle_minutes), the Web browser ending by
   itself (its last window closed), and every kiosk start. There is no Close button (owner, 12 December 2026).
 
@@ -432,10 +434,17 @@ class Ctl:
 
     # ---------- files ----------
 
+    def downloads_allowed(self):
+        """P374: False when no site may download (web.download_sites lists none): the policy then refuses every download
+        (DownloadRestrictions 3) and a file that lands anyway is deleted here, never offered to the Desk. Per site, the
+        Web extension cancels the download (its window's site)."""
+        return any(site.get('download', True) for site in self.settings()['sites'])
+
     def scan(self):
         """Bring the record up to date with the folder: new finished downloads get an id; files gone are dropped."""
         now = self.clock()
         seen = set()
+        allowed = self.downloads_allowed()
         by_key = {(e['name'], e['ino']): i for i, e in self.ledger.items()}
         for name, st in self.folder.entries():
             if tcweb.PARTIAL.search(name):
@@ -446,6 +455,10 @@ class Ctl:
                 continue                # (a file changed after it was listed is another download: a new id)
             if now - st.st_mtime < SETTLE_SECONDS:
                 continue                # still being written
+            if not allowed:
+                self.folder.unlink(name)
+                log('a download was deleted: no site may download files')
+                continue
             self.counter += 1
             fid = f'd{self.counter}'
             self.ledger[fid] = {'name': name, 'ino': st.st_ino, 'mtime_ns': st.st_mtime_ns, 'kind': 'download',

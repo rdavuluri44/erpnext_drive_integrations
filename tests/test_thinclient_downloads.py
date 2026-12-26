@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MODULE = ROOT / 'integrations' / 'thinclient'
 sys.path.insert(0, str(MODULE))
 import thinclient as tc  # noqa: E402
+os.environ.setdefault('TC_WEB_NEVER', str(ROOT / 'tests/fixtures/thinclient_web_never.json'))  # P374: an image needs its never-list
 
 HELPER = MODULE / 'rootfs/usr/local/sbin/thinclient-downloads'
 ORIGIN = 'https://desk.example.com'
