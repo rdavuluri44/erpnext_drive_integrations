@@ -228,7 +228,7 @@ def refused(kept, code):
     from . import phone_signout
     session = sso.claim_session(kept['claims'])
     if session:
-        frappe.enqueue(phone_signout.JOB, queue='short', enqueue_after_commit=False, user=kept['email'], sessions=[session])
+        phone_signout.end_later(kept['email'], [session])
     try:
         frappe.logger('browser_block').info(f"{code}: {kept['email']}")
     except Exception:  # noqa: BLE001
@@ -376,15 +376,21 @@ def _keep(user, state, until=0, problem=None):
                        (frappe.local.site, user, state, until, problem, int(time.time())))
 
 
+def ask(user, action, reason, **values):
+    """One call of the sign-in service's part: yes or no. authentik gives this account no reason."""
+    from erpnext_drive_integrations.custom_hr import signin_service
+    query = urlencode({'person': signin_service.person_pk(user), 'action': action, **values, 'reason': signin_service.reason_text(reason)})
+    return (signin_service._client_call('GET', f'core/applications/{COMMANDS}/check_access/?{query}') or {}).get('passing') is True
+
+
 def _command(user, action, until, reason):
     from erpnext_drive_integrations.custom_hr import signin_service
-    query = urlencode({'person': signin_service.person_pk(user), 'action': action, 'until': until,
-                       'reason': signin_service.reason_text(reason)})
-    found = signin_service._client_call('GET', f'core/applications/{COMMANDS}/check_access/?{query}') or {}
-    if found.get('passing') is not True:
-        if any(str(said).endswith(' chat') for said in found.get('messages') or []):
-            raise signin_service.Unavailable('chat')     # the person is marked; only chat did not answer, and is asked again in a minute
-        raise signin_service.Refused('refused')
+    if ask(user, action, reason, until=until):
+        return
+    mark = (signin_service.person(user)[1].get('attributes') or {}).get('unformat_browser_block') if action == 'block' else None
+    if isinstance(mark, dict) and mark.get('until') == until and mark.get('ended') is True and mark.get('chat') is False:
+        raise signin_service.Unavailable('chat')     # the person is marked; only chat did not answer, and is asked again in a minute
+    raise signin_service.Refused('refused')
 
 
 def sync():

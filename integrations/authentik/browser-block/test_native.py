@@ -84,9 +84,9 @@ def refused_at_application(flow, user, made_from, used_from, device=None):
         return True
 
 
-def call(app, caller, person, action, until=0, reason='test'):
+def call(app, caller, person, action, until=0, reason='test', **more):
     path = f'/api/v3/core/applications/{app.slug}/check_access/'
-    engine = PolicyEngine(app, caller, request_from('127.0.0.1', caller, path=path, person=str(person.pk), action=action, until=str(until), reason=reason))
+    engine = PolicyEngine(app, caller, request_from('127.0.0.1', caller, path=path, person=str(person.pk), action=action, until=str(until), reason=reason, **more))
     engine.use_cache = False
     engine.build()
     return engine.result.passing
@@ -132,6 +132,8 @@ try:
         for who in (listed, other):
             check(refused_at_login(ours, who, OUTSIDE) == (False, None), f'{who.name}: nobody is stopped by apply')
         check(not call(app, other, listed, 'block'), 'a person cannot mark')
+        check(not call(app, other, other, 'end', sessions='all', at='1'), 'a person cannot end sessions')
+        check(call(app, erp, other, 'end', sessions='all', at='1') and call(app, erp, other, 'end', sessions=str(uuid4())), 'the ERP\'s account ends sessions of anybody')
         check(call(app, erp, listed, 'block'), 'the ERP\'s account marks')
         listed = User.objects.get(pk=listed.pk)
         check(listed.attributes.get('keep') == 1 and listed.attributes.get(module['ATTRIBUTE']), 'the mark, beside what was there')

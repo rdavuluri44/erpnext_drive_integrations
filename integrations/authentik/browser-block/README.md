@@ -24,8 +24,11 @@ made behind a gate works only behind that gate.
   once its session here is over. The person signs in to chat on the phone once more. If chat does not answer, the ERP asks again every minute (`chat_open` in its report).
 - **The phone app's mail** uses the same client as the web mail. Its sign-in ends too, once each time, unless the device claim of the app-keys rule (P173) is
   among that client's scope mappings (then the app's tokens are recognised and stay). At any other time no token of the phone app is touched.
-- **Other applications without a logout address** (the documents, for example) may keep a browser signed in until their own session ends. `check` names each one; look
+- **Other applications without a logout address** (the documents, for example, where they are open without the Desk) may keep a browser signed in until their own session ends. `check` names each one; look
   at it and write how it ends into `ends_otherwise`.
+
+**The same part ends sessions for anybody, listed or not,** when the ERP asks (`action=end`), also after `off()`: a phone's sign-out names the computers' sessions, and each ends with its
+refresh tokens and with the chat sign-in made through it; "end all sessions" ends everything of the person. So this tool is applied also where nobody is to be blocked.
 
 So a new sign-in at Drive, mail, chat and the ERP is covered, and Drive's desktop and phone programs stop for
 people on the list: they sign in through an ordinary browser. The QR sign-in works in ERP Desktop and on a thin client, not in another browser.
@@ -83,4 +86,9 @@ On the test site, in this order; every line must be seen, not assumed:
 8. A pass of a few minutes: lets in at once, ends by itself, ends the browser's sessions, and the next try shows "Your pass has ended...".
 9. The last administrator cannot be put on the list, and taking the switch back frees everybody within a minute. Then `off()` here with the ERP stopped.
 10. The sign-in service stopped while the ERP marks somebody: the ERP says so in its report and does it later.
-11. After an update of authentik or a new application: `check` again.
+11. Nobody listed: a person has Drive, mail, chat and the documents open on a PC and on a thin client, chat and mail in the phone app, and chat on a tablet. They sign out on the phone:
+    on both computers chat ends within seconds, Drive and mail within the life of their access token, the documents with the Desk; **the tablet's chat stays**. Look here that the refresh
+    tokens of those two sessions are gone and the tablet's are not. Sign in on the phone again: chat there works.
+12. The same with chat's sign-in service stopped, and started again after five minutes: the rest ends at once, chat within a minute of its return.
+13. An administrator blocks a test person: everything ends, the phone and the tablet too. A renewal of the app, a phone without network and an empty battery end nothing.
+14. After an update of authentik or a new application: `check` again.

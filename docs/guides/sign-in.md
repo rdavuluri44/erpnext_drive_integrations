@@ -110,9 +110,19 @@ server ended it, the person's thin-client, Windows-client and browser sessions e
   browser sign-in it came from ended); a new phone that took the old one's place.
 - **It does not count:** an empty battery, no network, a closed app, a tablet or second device, a renewal of the app's tokens, and the end of a sign-in
   that a newer one of the same phone app has already replaced.
-- **Drive, mail and chat in a browser may stay signed in** (found by reading authentik 2026.8.7, 26 December 2026; not tried on a server): the business system ends the session at
-  the sign-in service (at once, then after 2 and 8 seconds; three failures are written to the error log), but a refresh token of Drive or mail (30 days) outlives that session, and chat
-  keeps a session of its own. For a person on the browser block's list both are ended, below; for everybody else this is still open.
+- **Drive, mail and chat on those computers** (26 December 2026; tested with stand-ins, not on a server yet): ending a session at the sign-in service is not enough, because Drive and
+  mail hold a refresh token of 30 days and chat a session of its own. So the business system asks the sign-in service (`browser-block-commands`, action `end`) to end each of these
+  sessions with its refresh tokens, and to tell chat by that session's own name. Drive and mail stop when their last access token runs out (5 minutes by default). Chat on the
+  phone and on a tablet, and the app's mail, are not touched.
+- **The documents** follow as soon as the Desk of that computer shows its sign-in page. Opened in a browser without the Desk, they stay until their own session ends.
+- **What fails is asked again:** at once, after 2 and 8 seconds, then every minute for an hour and every hour for a day (`phone_signout.retry`); then the error log says so. A sign-in made
+  in the meantime is not ended by it.
+- **Needs** the check of `integrations/authentik/browser-block` set up at the sign-in service (it may stay off, with nobody listed). Without it only the sessions end, and the error log says
+  so once an hour.
+- **Not covered:** a session that ended at the sign-in service before (it ran out, or somebody deleted it there) may have left a refresh token nobody can assign to a computer; and a computer
+  signed in before the sign-in service named its sessions is found by its browser's system (every session that is not on a phone or tablet system ends).
+- **"End all sessions"** (an administrator [blocks a person](../sop/block-a-person-now.md) or pauses an administrator) ends everything of the person in the same way: every session and token, all their chat
+  sign-ins, the phone's and a tablet's too.
 - The phone's own question at the sign-out, a tablet's, and a phone without signal are the phone app's side and not agreed yet.
 
 **An ordinary browser can be blocked for a person** (owner, 25 and 26 December 2026, P198; built and **off**; not tried with a real sign-in service yet): a person on the list signs in
@@ -145,7 +155,7 @@ and on a thin client works.
 **What the person notices on the phone, once at the listing and once at each pass's end:** chat asks for a sign-in again, and mail too unless the sign-in service recognises the app's
 mail sign-in (see its README). Attendance and the rest of the app go on.
 
-**What the block does not stop:** an application without a logout address, such as the documents, may stay signed in until its own session ends (`check` at the sign-in service names them); a cookie copied out of ERP Desktop and used behind the same gate; an administrator who gives a pass again and again (the owner is told each time); an
+**What the block does not stop:** an application without a logout address may stay signed in until its own session ends (`check` at the sign-in service names them; the documents end with the Desk, but not where they were opened without it); a cookie copied out of ERP Desktop and used behind the same gate; an administrator who gives a pass again and again (the owner is told each time); an
 administrator's own device, which reaches every node of the private network.
 
 **One computer session per person (P172; owner, 24 December 2026, built in the next ERP release):** "we dont want to

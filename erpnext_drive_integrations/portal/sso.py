@@ -563,6 +563,17 @@ def require_signin_after_end(bid, claims, redirect_to):
     redirect(urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), parts.fragment)))
 
 
+def documents_follow(bid):
+    """P198: the documents (DMS) keep a session of their own that ends when this cookie changes. A computer that was ended from
+    elsewhere gets a new value on the page it lands on, always the same one, so two open tabs do not chase each other. Not
+    earlier: the Desk must first leave in its own way (session.js)."""
+    with registry() as db:
+        row = db.execute("SELECT revoked FROM browsers WHERE id=?", (bid,)).fetchone()
+    value = digest("signed-out:" + bid)[:32]
+    if row and row["revoked"] and frappe.request.cookies.get("cloud_logout_epoch", "") != value:
+        cookie("cloud_logout_epoch", value, httponly=False, max_age=604800)
+
+
 def signed_out_elsewhere():
     """P172: this browser shows the line on its sign-in page (the mark set now, or already there)."""
     request = getattr(frappe, "request", None)
@@ -837,6 +848,8 @@ def before_request():
     bid = browser_id()
     method = method_of(path)
     callback_call = is_callback(path)
+    if bid and path in ("/login", "/signed-out") and frappe.request.method == "GET" and not frappe.request.cookies.get(PENDING_COOKIE):
+        documents_follow(bid)
     if (bid and not callback_call and method != BACKCHANNEL
             and ended_by_newer_signin(bid)):
         if frappe.session.user != "Guest":

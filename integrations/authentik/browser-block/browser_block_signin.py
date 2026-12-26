@@ -37,6 +37,8 @@ What apply makes:
    ?person=<pk>&action=block|unblock&until=<epoch or 0>&reason=<why>`, answered `passing` or not. Only a member of
    `caller_group` or an administrator is heard. No permission is given to anyone. The last active administrator who is
    not marked can never be marked.
+   `&action=end&sessions=<uuid,uuid or all>&at=<epoch>` ends these sessions of anybody, marked or not, also after off(): the
+   phone's sign-out and "end all sessions" of the ERP. Not `passing` means: ask again.
 
 The mark is `attributes.unformat_browser_block` on the person: {since, until, by, reason, ended, chat}; the last two: what
 was open at the listing or at a pass's end is ended here, and in chat. How a login was made is read from
@@ -156,9 +158,59 @@ def tell_chat(user, session_key=None):
         return False
 
 
+def end_session(auth):
+    """One session and the tokens given through it: authentik keeps refresh and device tokens, so they go first, while they can
+    still be told by their session. Answers its key, by which chat knows it."""
+    from authentik.providers.oauth2.models import DeviceToken, RefreshToken
+    for model in (RefreshToken, DeviceToken):
+        model.objects.filter(session=auth).delete()
+    key = getattr(getattr(auth, "session", None), "session_key", None)
+    auth.delete()
+    return key
+
+
+def end_named(user, names):
+    """End these sessions of the person, and what each opened in chat. (how many, whether chat was told of all of them.) The key
+    of an ended session, worth nothing any more, waits a day in the cache until chat has answered: asking again is enough."""
+    from authentik.core.models import AuthenticatedSession
+    from django.core.cache import cache
+    ended, told = 0, True
+    slots = {name: f"unformat-chat-{user.pk}-{name}" for name in names}
+    for name, slot in slots.items():
+        auth = AuthenticatedSession.objects.filter(user=user, uuid=name).select_related("session").first()
+        if auth is not None:
+            cache.set(slot, getattr(getattr(auth, "session", None), "session_key", None), 86400)
+            end_session(auth)
+            ended += 1
+    for slot in slots.values():
+        key = cache.get(slot)
+        if key and told:                      # after one failure the rest waits for the next call
+            told = tell_chat(user, key)
+            if told:
+                cache.delete(slot)
+    return ended, told
+
+
+def end_everything(user, at):
+    """Every session and token of the person, the phone's too, and all their chat sign-ins. Asked again with the same `at`, only
+    chat is told: a sign-in made since then stays here."""
+    from authentik.core.models import AuthenticatedSession
+    from authentik.providers.oauth2.models import AccessToken, DeviceToken, RefreshToken
+    from django.core.cache import cache
+    ended, slot = 0, f"unformat-all-{user.pk}-{at}"
+    if not cache.get(slot):
+        for auth in list(AuthenticatedSession.objects.filter(user=user).select_related("session")):
+            end_session(auth)
+            ended += 1
+        for model in (RefreshToken, DeviceToken, AccessToken):
+            model.objects.filter(user=user).delete()
+        cache.set(slot, True, 2 * 86400)
+    return ended, tell_chat(user)
+
+
 def end_what_is_not_allowed(user, everything=False):
-    """End every session of the person that no gate and no key of the phone app made, and the tokens given through it: authentik
-    keeps refresh and device tokens, so they go here first. `everything` (at the listing and at a pass's end): also the tokens
+    """End every session of the person that no gate and no key of the phone app made, and the tokens given through it.
+    `everything` (at the listing and at a pass's end): also the tokens
     whose session is over; the web mail's and the phone app's mail are then the same client, so only `app_made` ones stay."""
     from authentik.core.models import AuthenticatedSession
     from authentik.events.signals import get_login_event
@@ -170,10 +222,7 @@ def end_what_is_not_allowed(user, everything=False):
                 continue
         except Exception:
             pass
-        for model in (RefreshToken, DeviceToken):
-            model.objects.filter(session=auth).delete()
-        key = getattr(getattr(auth, "session", None), "session_key", None)
-        auth.delete()
+        key = end_session(auth)
         ended += 1
         if key and not everything:
             tell_chat(user, key)
@@ -265,7 +314,9 @@ def last_administrator(person):
 
 
 def command(request, message):
-    """The ERP's call. Anything else that evaluates the application (a library, a policy test) is refused."""
+    """The ERP's call. Anything else that evaluates the application (a library, a policy test) is refused. The ERP's account is
+    answered `passing` only; authentik shows the messages to administrators."""
+    import re
     import time
     from datetime import datetime, timezone
     from django.db import transaction
@@ -281,8 +332,9 @@ def command(request, message):
         return False
     action, reason, until = str(query.get("action", "")), str(query.get("reason", "")).strip(), str(query.get("until", "0"))
     number = str(query.get("person", ""))
+    sessions, at = str(query.get("sessions", "")), str(query.get("at", ""))
     code, ended, person, now = None, 0, None, int(time.time())
-    if action not in ("block", "unblock"):
+    if action not in ("block", "unblock", "end"):
         code = "action"
     elif not reason or len(reason) > 280:
         code = "reason"
@@ -290,6 +342,17 @@ def command(request, message):
         code = "until"
     elif not (number.isascii() and number.isdigit() and len(number) < 12):
         code = "person"
+    elif action == "end":
+        one = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+        everything = sessions == "all" and at.isascii() and at.isdigit() and len(at) < 12
+        person = User.objects.filter(pk=int(number)).first()
+        if person is None or person.type not in ("internal", "external"):
+            code = "person"
+        elif not everything and not re.fullmatch(one + "(?:," + one + "){0,49}", sessions):
+            code = "sessions"
+        else:
+            ended, told = end_everything(person, at) if everything else end_named(person, sessions.split(","))
+            code = None if told else "chat"
     else:
         with transaction.atomic():
             # Every change waits for the one before it, so two of them at once cannot mark the last two administrators.

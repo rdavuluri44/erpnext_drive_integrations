@@ -19,7 +19,7 @@ A person has ERP Desktop and has used it; somebody on the list has no PC for a d
 
 1. **List a person:** look at `report` first: they use ERP Desktop, and nothing they need is under `browser`. Tell them that ordinary browsers, a phone's too, and Drive's own
    programs stop, and that chat, and perhaps mail, on their phone will ask for a sign-in once. Then add them to the list "PC Browser Block". Open browser sign-ins end: chat within
-   about a minute, Drive and mail within minutes; the documents page may stay open until its own session ends, so ask them to sign out there.
+   about a minute, Drive and mail within minutes; the documents end with the Desk; opened without it they may stay open, so ask them to sign out there.
 2. **Give a pass:** make sure it is really that person who asks (see or call them; a mail or a chat message is not enough). In their row write until when (at most 24 hours) and why.
    A longer pass needs a new reason. It ends by itself; at its end the phone's chat, and perhaps its mail, ask for a sign-in once more: tell the person.
 3. **Take a person off:** write why in "Why off the list", save, then delete the row within the hour (later, write it again).

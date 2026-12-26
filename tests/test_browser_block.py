@@ -476,7 +476,7 @@ class TheSignInService(Case):
     """What the sign-in service is told (`sync`, `compare`), and the list's own record."""
     def setUp(self):
         super().setUp()
-        self.calls, self.answer, self.rows = [], True, []
+        self.calls, self.answer, self.rows, self.mark = [], True, [], None
         real = fake.db.get_value
         self.reasons = {}
 
@@ -484,7 +484,10 @@ class TheSignInService(Case):
             if isinstance(self.answer, Exception):
                 raise self.answer
             self.calls.append({k: v[0] for k, v in parse_qs(path.partition('?')[2]).items()} | {'path': path.partition('?')[0]})
-            return {'passing': self.answer is True, 'messages': ['BROWSER_BLOCK_REFUSED chat'] if self.answer == 'chat' else []}
+            if path.startswith('core/users/'):
+                self.calls.pop()
+                return {'attributes': {'unformat_browser_block': self.mark}}
+            return {'passing': self.answer is True}         # authentik gives the ERP's account nothing more
         for patch in (mock.patch.object(fake.db, 'get_singles_dict', return_value={}, create=True),
                       mock.patch.object(signin_service, 'config', return_value=('https://signin.example.com', 'x' * 20)),
                       mock.patch.object(signin_service, 'person_pk', side_effect=lambda user: user),
@@ -571,7 +574,7 @@ class TheSignInService(Case):
         self.assertIsNone(block._told()['pm@x']['problem'])
 
     def test_a_chat_that_stays_open_is_shown_and_asked_again_each_minute(self):
-        self.answer = 'chat'
+        self.answer, self.mark = False, {'until': 0, 'ended': True, 'chat': False}
         for _ in range(2):
             self.assertEqual(block.sync(), ['pm@x'])
             self.assertEqual(len(self.told()), 1)

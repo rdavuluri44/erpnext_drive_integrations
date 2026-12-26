@@ -38,7 +38,8 @@ fixtures = [{"dt": "Role", "filters": [["name", "=", "Mailbox Administrator"]]}]
 auth_hooks = ["erpnext_drive_integrations.portal.mobile.validate"]
 doc_events.update({"OAuth Authorization Code": {"after_insert": "erpnext_drive_integrations.portal.mobile.code_created"}, "OAuth Bearer Token": {"after_insert": "erpnext_drive_integrations.portal.mobile.token_created", "on_update": "erpnext_drive_integrations.portal.phone_signout.token_changed", "on_trash": "erpnext_drive_integrations.portal.phone_signout.token_changed"}})
 scheduler_events = {"cron": {"* * * * *": ["erpnext_drive_integrations.portal.mobile.cleanup", "erpnext_drive_integrations.portal.push.cleanup",
-                                           "erpnext_drive_integrations.portal.browser_block.sync"]},  # P198
+                                           "erpnext_drive_integrations.portal.browser_block.sync",
+                                           "erpnext_drive_integrations.portal.phone_signout.retry"]},  # P198
                     "hourly": ["erpnext_drive_integrations.portal.browser_block.compare"],
                     "daily": ["erpnext_drive_integrations.portal.trace.sweep"]}  # TR-1: the trace's keep time
 

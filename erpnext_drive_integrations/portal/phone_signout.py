@@ -2,8 +2,10 @@
 
 When the sign-in of the phone app ends, wanted or by the server, every computer the person is signed in on (a thin
 client, our Windows client, a PC browser) is signed out too: here on its next request, and at the sign-in service by a
-job queued at once, which ends Drive, mail and chat there as an ordinary sign-out does. The app needs no change: it
-already revokes its token when a person signs out.
+job queued at once, which also ends what those sessions opened: the refresh tokens of Drive and mail, and chat's own
+session (`end_there`; the work is done by integrations/authentik/browser-block, one piece for the browser block, this and
+"end all sessions"). What could not be ended is asked for again every minute (`retry`). The app needs no change: it already
+revokes its token when a person signs out.
 
 What counts as a sign-out (`ended`), and what does not:
 
@@ -30,6 +32,9 @@ from . import mobile, sso
 NOT_THE_PHONE = ('tablet', 'qr')
 JOB = 'erpnext_drive_integrations.portal.phone_signout.end_signin_sessions'
 WAITS = (0, 2, 8)          # seconds before each try at the sign-in service
+EVERYTHING = 'all'
+DONE, OPEN, ABSENT = 'done', 'open', 'absent'
+KEEP_TRYING = 86400        # `retry`: every minute for an hour, then every hour, for a day
 PHONE_SYSTEMS = ('android', 'ios', 'ipados')
 LINE = '''WITH RECURSIVE up(hash,parent) AS (
     SELECT hash,parent FROM mobile_tokens WHERE hash=:hash
@@ -107,24 +112,130 @@ def end_computers(user):
         rows = db.execute(f'SELECT DISTINCT idp FROM sessions WHERE site=? AND user=? AND browser IN ({marks})',
                           (frappe.local.site, user, *browsers)).fetchall() if browsers else []
     if browsers:
-        frappe.enqueue(JOB, queue='short', enqueue_after_commit=False, user=user,
-                       sessions=sorted({r['idp'] for r in rows if r['idp']}), unknown=any(not r['idp'] for r in rows))
+        end_later(user, {r['idp'] for r in rows if r['idp']}, any(not r['idp'] for r in rows))
     return browsers
 
 
-def end_signin_sessions(user, sessions=(), unknown=False):
-    """Background job: end these sessions of the person at the sign-in service (it tells Drive, mail, chat and us).
-    `unknown`: one was made before the sign-in service named its session; then every session of the person that is not
-    on a phone or tablet system ends."""
+# ---------- at the sign-in service ----------
+
+def _ends(query=None, *values):
+    """The ends that are not done yet, in the sign-in registry; the table is made here, so no migrate is needed."""
+    with sso.registry() as db:
+        db.execute('CREATE TABLE IF NOT EXISTS signin_ends (site TEXT NOT NULL, user TEXT NOT NULL, sessions TEXT NOT NULL,'
+                   ' at INTEGER NOT NULL, tried INTEGER NOT NULL, PRIMARY KEY(site, user, sessions, at))')
+        return [dict(row) for row in db.execute(query, values).fetchall()] if query else []
+
+
+def _remember(user, sessions):
+    """Kept before the first try, so a job that is lost is made up for by `retry`. Answers when."""
+    now = int(time.time())
+    _ends()
+    _ends('INSERT OR REPLACE INTO signin_ends(site,user,sessions,at,tried) VALUES(?,?,?,?,?)', frappe.local.site, user, sessions, now, now)
+    return now
+
+
+def _forget(user, sessions, at):
+    _ends('DELETE FROM signin_ends WHERE site=? AND user=? AND sessions=? AND at=?', frappe.local.site, user, sessions, at)
+
+
+def end_later(user, sessions, unknown=False):
+    """A job ends these sessions (their uuids) at the sign-in service, with everything they opened."""
+    sessions = sorted(sessions)
+    at = _remember(user, ','.join(sessions)) if sessions else None
+    frappe.enqueue(JOB, queue='short', enqueue_after_commit=False, user=user, sessions=sessions, unknown=unknown, at=at)
+
+
+def end_there(user, sessions, at, plainly=True):
+    """One try. `sessions`: uuids with commas, or EVERYTHING. DONE; OPEN: ask again (chat did not answer, or it was refused);
+    ABSENT: that part of the sign-in service is not set up, so the sessions ended but not what they opened. `plainly`: where
+    it cannot be done in full, at least the sessions end through authentik's own call."""
     from erpnext_drive_integrations.custom_hr import signin_service
+
+    from . import browser_block
+    result, names = OPEN, sessions.split(',')
+    try:
+        # 50 at a time, as many as one call takes; every part is asked for, whatever the one before it answered
+        if all([browser_block.ask(user, 'end', 'end sessions', sessions=','.join(names[i:i + 50]), at=at) for i in range(0, len(names), 50)]):
+            return DONE
+    except signin_service.Unavailable as error:
+        if error.status != 404:
+            raise       # not `plainly` now: a session ended that way leaves its tokens, which nobody could tell any more
+        result = ABSENT
+        browser_block._once_an_hour('Sessions were ended, but Drive, mail and chat may stay open: the sign-in service has no '
+                                    'application ' + browser_block.COMMANDS)
+    if plainly:
+        signin_service.end_sessions(user, None if sessions == EVERYTHING else set(names))
+    return result
+
+
+def end_signin_sessions(user, sessions=(), unknown=False, at=None):
+    """Background job: end these sessions of the person at the sign-in service, and what they opened. `unknown`: one was made
+    before the sign-in service named its session; then every session of the person that is not on a phone or tablet system
+    ends."""
+    from erpnext_drive_integrations.custom_hr import signin_service
+    names = ','.join(sorted(sessions))
     for number, wait in enumerate(WAITS, 1):
         if wait:
             time.sleep(wait)
         try:
-            return signin_service.end_sessions(user, None if unknown else set(sessions), PHONE_SYSTEMS)
+            if unknown:
+                found = ','.join(sorted({*sessions, *signin_service.session_names(user, PHONE_SYSTEMS)}))
+                if at:
+                    _forget(user, names, at)
+                names, unknown, at = found, False, _remember(user, found) if found else None
+            if not names or end_there(user, names, at or 0) != OPEN:
+                if names and at:
+                    _forget(user, names, at)
+                return True
         except signin_service.Unavailable as error:
-            if number == len(WAITS):
-                frappe.log_error(title='P198: a phone sign-out did not reach the sign-in service', message=str(error))
+            if number < len(WAITS):
+                continue
+            frappe.log_error(title='P198: a phone sign-out did not reach the sign-in service', message=str(error))
+            try:
+                if names:       # the last try of this job: at least the sessions, should only the rest be broken
+                    signin_service.end_sessions(user, set(names.split(',')))
+            except signin_service.Unavailable:
+                pass
+    return False
+
+
+def end_everything(user):
+    """"End all sessions": every session and token of the person at the sign-in service, the phone's and a tablet's too, and all
+    their chat sign-ins. One try now; False: not all of it yet, and `retry` goes on."""
+    from erpnext_drive_integrations.custom_hr import signin_service
+    at = _remember(user, EVERYTHING)
+    try:
+        if end_there(user, EVERYTHING, at) == OPEN:
+            return False
+    except signin_service.Unavailable:
+        return False
+    _forget(user, EVERYTHING, at)
+    return True
+
+
+def retry():
+    """Every minute: the ends that did not succeed. A sign-in made since then is never ended by it: sessions are named by their
+    uuid, and "everything" is known at the sign-in service by its time."""
+    from erpnext_drive_integrations.custom_hr import signin_service
+    _ends()
+    now, failed = int(time.time()), 0
+    for row in _ends('SELECT * FROM signin_ends WHERE site=? AND tried<=? ORDER BY tried', frappe.local.site, now - 50):
+        key = (row['user'], row['sessions'], row['at'])
+        if now - row['at'] > KEEP_TRYING:
+            _forget(*key)
+            frappe.log_error(title='P198: a sign-out was not finished', message=f'{row["user"]}: end their sessions at the sign-in '
+                             'service and in chat by hand')
+            continue
+        if now - row['at'] > 3600 and now - row['tried'] < 3600:
+            continue
+        _ends('UPDATE signin_ends SET tried=? WHERE site=? AND user=? AND sessions=? AND at=?', now, frappe.local.site, *key)
+        try:
+            if end_there(*key, plainly=row['sessions'] != EVERYTHING) != OPEN:
+                _forget(*key)
+        except signin_service.Unavailable:
+            failed += 1
+            if failed == 3:     # it is down: the others wait for the next minute
+                return
 
 
 # ---------- where a sign-in of the app ends ----------

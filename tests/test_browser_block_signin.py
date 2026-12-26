@@ -142,6 +142,7 @@ class Authentik(unittest.TestCase):
             objects = t.Application
         self.app_class = Application
         self.events, self.left, self.cache_seconds, self.chat, self.chat_says = [], [], 0, [], 200
+        self.kept = {}
         t.OAuth.create(client_id='chat', name='Chat')
 
         def post(url, data, timeout, allow_redirects):
@@ -168,7 +169,8 @@ class Authentik(unittest.TestCase):
             'authentik.root.middleware': dict(ClientIPMiddleware=types.SimpleNamespace(get_client_ip=lambda http: http.address)),
             'authentik.lib.config': dict(CONFIG=types.SimpleNamespace(get_int=lambda key: self.cache_seconds)),
             'django.db': dict(transaction=types.SimpleNamespace(atomic=contextlib.nullcontext)),
-            'django.core.cache': dict(cache=types.SimpleNamespace(keys=lambda pattern: ['plan'], delete_many=lambda keys: self.left.append('plans'))),
+            'django.core.cache': dict(cache=types.SimpleNamespace(keys=lambda pattern: ['plan'], delete_many=lambda keys: self.left.append('plans'), get=self.kept.get,
+                                                                  set=lambda key, value, seconds: self.kept.update({key: value}), delete=lambda key: self.kept.pop(key, None))),
             'django.contrib.auth': dict(logout=lambda http: self.left.append('session')),
         }
         for name in list(put):
@@ -411,6 +413,65 @@ class TheErpsCall(Authentik):
         self.chat_says = 200
         self.assertEqual(self.call(self.staff), (True, 'BROWSER_BLOCK_OK'))
         self.assertIn(kept, self.t.Refresh)
+
+    def opened(self, user, name, **over):
+        """A session as the ERP names it, with a token of each kind."""
+        session = self.t.Session.create(user=user, uuid=f'{name * 8}-{name * 4}-{name * 4}-{name * 4}-{name * 12}', event=self.event(),
+                                        session=types.SimpleNamespace(session_key='key-' + name))
+        for table in (self.t.Refresh, self.t.Device, self.t.Access):
+            table.create(user=user, session=session)
+        return session
+
+    def left_of(self, user):
+        return [len(table.filter(user=user)) for table in (self.t.Session, self.t.Refresh, self.t.Device, self.t.Access)]
+
+    def test_named_sessions_end_with_what_they_opened_and_nothing_else(self):
+        for active in (True, False):        # nobody here is marked, and off() is about the block only
+            pc, phone, hers = self.opened(self.staff, 'a'), self.opened(self.staff, 'b'), self.opened(self.anna, 'c')
+            loose = self.t.Refresh.create(user=self.staff, session=None)
+            self.chat.clear()
+            with mock.patch.object(bb, 'expression', lambda *a, real=bb.expression: real(a[0], a[1], active)):
+                self.assertEqual(self.call(self.staff, 'end', sessions=f'{pc.uuid},{hers.uuid}'), (True, 'BROWSER_BLOCK_OK'))
+            self.assertEqual((self.left_of(self.staff), self.left_of(self.anna)), ([1, 2, 1, 1], [1, 1, 1, 1]))
+            self.assertIn(loose, self.t.Refresh, 'whose session is over: nobody can tell whose it was')
+            self.assertEqual([c[3:] for c in self.chat], [('sub-staff', 'key-a')], "chat by the ended session's own name: the phone's stays")
+            self.assertEqual((self.kept, self.staff.attributes), ({}, {'mail': 'staff'}))
+            [row.delete() for table in (self.t.Refresh, self.t.Device, self.t.Access, self.t.Session) for row in list(table)]
+
+    def test_a_chat_that_fails_stops_no_end_and_is_asked_again_by_the_same_call(self):
+        names = ','.join(self.opened(self.staff, c).uuid for c in 'ab')
+        for says in (None, 500):
+            self.chat_says = says
+            self.chat.clear()
+            self.assertEqual(self.call(self.staff, 'end', sessions=names), (False, 'chat'))
+            self.assertEqual(self.left_of(self.staff), [0, 0, 0, 0])
+            self.assertLessEqual(len(self.chat), 1, 'one failure is enough to wait')
+        self.chat_says = 200
+        self.chat.clear()
+        for _ in range(2):
+            self.assertEqual(self.call(self.staff, 'end', sessions=names)[0], True)
+        self.assertEqual([c[4] for c in self.chat], ['key-a', 'key-b'], 'each once')
+
+    def test_everything_ends_once_and_later_only_chat_is_told(self):
+        self.opened(self.staff, 'a'), self.opened(self.anna, 'c')
+        self.t.Refresh.create(user=self.staff, session=None, _id_token=json.dumps({'claims': {'unformat_device': 'phone'}}))
+        self.chat_says = None
+        self.assertEqual(self.call(self.staff, 'end', sessions='all', at=100), (False, 'chat'))
+        self.assertEqual((self.left_of(self.staff), self.left_of(self.anna)), ([0, 0, 0, 0], [1, 1, 1, 1]))
+        self.opened(self.staff, 'b')
+        self.chat_says = 200
+        self.assertTrue(self.call(self.staff, 'end', sessions='all', at=100)[0])
+        self.assertEqual((self.left_of(self.staff), self.chat[-1][3:]), ([1, 1, 1, 1], ('sub-staff', None)))
+        self.assertTrue(self.call(self.staff, 'end', sessions='all', at=200)[0])
+        self.assertEqual(self.left_of(self.staff), [0, 0, 0, 0])
+
+    def test_an_end_that_names_nothing_right_is_refused(self):
+        good = self.opened(self.staff, 'a').uuid
+        for sessions, at in (('', ''), ('all', ''), ('all', 'x'), ('all', '-1'), (good + ',', ''), (good.upper(), ''), (good + '\n', ''), (good + ',all', '1'), ("x' or 1", '')):
+            self.assertEqual(self.call(self.staff, 'end', sessions=sessions, at=at), (False, 'sessions'), sessions)
+        self.assertEqual(self.call(self.erp, 'end', sessions=good), (False, 'person'))
+        self.assertEqual(self.call(self.staff, 'end', caller=self.staff, sessions=good), (False, 'caller'))
+        self.assertEqual(self.left_of(self.staff), [1, 1, 1, 1])
 
     def test_who_and_what_is_refused(self):
         now = int(time.time())

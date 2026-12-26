@@ -42,6 +42,7 @@ def _with_names(rows, field='captured_by', site=None, cache=None, site_of=None):
 service.with_names = _with_names
 service.sole_site = lambda user, cache=None: None
 service.role_word = lambda user, site=None, cache=None: WORDS.get(user)  # the request trace's person (S9)
+from erpnext_drive_integrations.portal import phone_signout  # noqa: E402
 from erpnext_drive_integrations.custom_hr import (access, admin_tools, app_settings, request_log, send_token,  # noqa: E402
                                                        signin_service)
 
@@ -66,6 +67,7 @@ class AdminTools(gates.Site):
         super().setUp()
         self.records, self.alerts, self.admins = [], [], {ADMIN, ADMIN2}
         self.revoked, self.enrolled = [], {ADMIN, ADMIN2}
+        self.everything, self.everything_done = [], True
         self.roles = {}  # user -> ERPNext roles besides the admin's (access.is_manager is patched)
         self.phones = {k: dict(v) for k, v in PHONES.items()}
         self.suspend_error = self.end_error = self.revoke_error = self.tablets_error = None
@@ -87,6 +89,7 @@ class AdminTools(gates.Site):
             mock.patch.object(face_phone, 'revoke', side_effect=self.revoke),
             mock.patch.object(signin_service, 'suspend_key', side_effect=self.suspend),
             mock.patch.object(signin_service, 'end_other_sessions', side_effect=self.end_other),
+            mock.patch.object(phone_signout, 'end_everything', side_effect=self.end_everything),
             mock.patch.object(signin_service, 'phone_public_key', side_effect=self.key),
             mock.patch.object(signin_service, 'blocked_tablets', side_effect=self.blocked),
         ]
@@ -130,6 +133,12 @@ class AdminTools(gates.Site):
         if self.suspend_error:
             raise signin_service.Unavailable('down')
         self.calls.append(('suspend', user, reason))
+
+    def end_everything(self, user):
+        self.everything.append(user)
+        if isinstance(self.everything_done, Exception):
+            raise self.everything_done
+        return self.everything_done
 
     def end_other(self, user, reason=None):
         if self.end_error:
@@ -447,6 +456,14 @@ class AdminTools(gates.Site):
         self.assertEqual([c[0] for c in self.calls], ['suspend', 'end_other'])
         self.assertEqual(answer['steps']['sessions'],
                          {'outcome': 'failed', 'code': 'send_token_not_ended', 'ended_here': False}, 'not known is not ended')
+
+    def test_drive_mail_and_chat_end_too_and_what_is_left_is_said(self):
+        for done, off, outcome in ((True, None, 'done'), (False, None, 'failed'), (OSError('registry'), None, 'failed'),
+                                   (True, signin_service.Unavailable('off'), 'failed')):
+            self.everything_done, self.everything = done, []
+            with mock.patch.object(signin_service, 'end_other_sessions', side_effect=off):
+                step = admin_tools._end_sessions(PERSON, 'x')
+            self.assertEqual((step['outcome'], self.everything), (outcome, [PERSON]), 'asked whatever the call before it did')
 
     def test_the_token_is_looked_at_after_the_sign_in_service_was_asked(self):
         self.as_admin()

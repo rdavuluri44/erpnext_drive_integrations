@@ -213,6 +213,10 @@ def _end_sessions(user, reason):
             signin_service.end_second_device_sessions(user, RECORD)
     except signin_service.Unavailable:
         unavailable = True
+    # P198: and what the sessions there had opened (Drive, mail, chat), the phone's too; what is left is asked for again.
+    from erpnext_drive_integrations.portal import phone_signout
+    if not phone_signout.safely(phone_signout.end_everything, user):
+        unavailable = True
     left = _send_token_left(user)
     if unavailable:
         return {'outcome': FAILED, 'code': 'signin_service_error', 'ended_here': not left}
