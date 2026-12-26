@@ -79,4 +79,11 @@ def put_back(item, source, sha256, size):
 
 
 def may_open(item, user):
-    return bool(_row(item)) and kept_files.colleague(user)
+    """Only a colleague who came with the file's link before. The name of a record, which administrators read, opens
+    nothing and asks the archive for nothing."""
+    return bool(kept_files.personal(item, user))
+
+
+def link_for(item, user):
+    """The id that opens this file for this person alone, or ''. The link's own id is kept nowhere."""
+    return kept_files.personal(item, user)

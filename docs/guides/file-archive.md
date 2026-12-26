@@ -113,7 +113,7 @@ read in its source (7.2.0), not tried.
 | `entries(start)` | administrators: 50 at a time; for a private file no name, only the person and the date |
 
 `open` is the path on our own host where this person opens the file (a file that came in through a file request:
-`/received-file?id=…`), or empty when it is not here or its kind has none.
+`/received-file?id=…`, with an id that works for this person only), or empty when it is not here or its kind has none.
 
 **Refusals:** `not_available` (this kind has no archive), `not_found` (no such file, or not theirs to open: one answer for
 both), `too_many`, `not_allowed`.

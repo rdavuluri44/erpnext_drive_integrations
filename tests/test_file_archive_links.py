@@ -41,6 +41,11 @@ frappe.get_doc = get_doc
 real_all = t.get_all
 frappe.get_all = lambda doctype, limit=None, **k: real_all(doctype, **{**k, **({'limit_page_length': limit} if limit else {})})
 from erpnext_drive_integrations.file_links import kept_files, old_files  # noqa: E402
+import erpnext_drive_integrations.file_links as package  # noqa: E402
+
+# `kept_files` needs the site's key only, for an address of one person.
+package.service = sys.modules['erpnext_drive_integrations.file_links.service'] = t.types.SimpleNamespace(
+    secret=lambda: 'the site key')
 
 
 class Bytes(MutableMapping):
@@ -89,7 +94,11 @@ class RealFileRequests(t.Case):
 
     def add(self, item, content):
         frappe.db.table(KEPT)[item] = t.Row(name=item, file_name='Plan.pdf', sha256=t.hashlib.sha256(content).hexdigest(),
-                                            size=len(content), received_at=t.NOW[0] - timedelta(days=1200), in_archive=0)
+                                            size=len(content), received_at=t.NOW[0] - timedelta(days=1200), in_archive=0,
+                                            request='request-1')
+        # Who asks has opened it before: the archive speaks to nobody else.
+        frappe.db.table('File Request Event')[item] = t.Row(
+            name=item, request='request-1', kind='Opened', by='ravi@example.com', sha256=frappe.db.table(KEPT)[item]['sha256'])
         self.bytes[item] = content
         frappe.db.commit()
 
@@ -100,9 +109,14 @@ class RealFileRequests(t.Case):
         self.assertEqual(t.service.work().moved, 1)
         self.assertEqual((list(self.bytes), self.mark()), ([], 1))
         self.assertEqual(old_files.look('file-1'), {'here': False, 'name': 'Plan.pdf', 'sha256': t.hashlib.sha256(self.TEXT).hexdigest()})
+        self.assertEqual(self.bring('file-1', user='admin@example.com')['code'], 'not_found', 'only knows the name')
         self.bring('file-1')
         self.assertEqual(t.service.work().returned, 1)
         self.assertEqual((self.bytes['file-1'], self.mark()), (self.TEXT, 0))
+        arrived = t.api.news()['news'][0]['open']
+        self.assertRegex(arrived, r'^/received-file\?id=file-1_[0-9a-f]{64}$')
+        self.assertEqual(kept_files.find(arrived.partition('=')[2], 'ravi@example.com')[0]['name'], 'file-1')
+        self.assertEqual(kept_files.find(arrived.partition('=')[2], 'admin@example.com'), (None, 'file_not_found'))
         # damaged while it was here
         self.bytes['file-1'] = b'X' + self.TEXT[1:]
         t.NOW[0] += timedelta(days=31)

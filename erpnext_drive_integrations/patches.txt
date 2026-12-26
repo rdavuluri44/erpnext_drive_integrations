@@ -19,3 +19,4 @@ erpnext_drive_integrations.portal.patches.locale_defaults
 erpnext_drive_integrations.custom_hr.patches.date_format_new_default
 erpnext_drive_integrations.operations.patches.decided_settings_values
 erpnext_drive_integrations.thinclient_sessions.patches.web_ticks
+erpnext_drive_integrations.file_links.patches.link_digests

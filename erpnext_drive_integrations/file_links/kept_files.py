@@ -4,11 +4,17 @@
   name in the site's private folder `file_requests`, which the web server hands out to nobody.
 * **The link** holds an unguessable id (256 random bits) and works only for a signed-in colleague: an ERP user of the
   desk or an active employee. A colleague who left cannot sign in. Nothing is copied into Drive.
+* **The id is in the mail to our recipients and nowhere else.** The record has its SHA-256 only, so an administrator who
+  reads records sees which files there are and opens none. A plain hash is enough for 256 random bits, and unlike one
+  with the site's key it still fits after that key was changed.
+* **Who held the link** (`held`) is read from the trail. The archive deals with nobody else, whoever knows a record's
+  name, and gives them an address that opens the file for them alone (`personal`).
 * **Kept** for `file_request_keep_days` (the mail archive's keeping time), then removed with its record and trail by
   the hourly job. No call, form or person removes one earlier.
 * **The archive** (CONTRACT section 20, kind `links`) moves the bytes of old files through `old_files.py`. The record
   and the link stay.
 """
+import hashlib
 import os
 import re
 import secrets
@@ -18,9 +24,10 @@ from datetime import timedelta
 import frappe
 from frappe.utils import get_url, now_datetime
 
-from erpnext_drive_integrations.file_links import incoming, request_rules as asks
+from erpnext_drive_integrations.file_links import incoming, request_rules as asks, rules
 
-FIELDS = ['name', 'request', 'link_id', 'file_name', 'size', 'sha256', 'received_at', 'in_archive']
+FIELDS = ['name', 'request', 'file_name', 'size', 'sha256', 'received_at', 'in_archive']
+LINK, PERSONAL = r'[A-Za-z0-9_-]{43}', r'([A-Za-z0-9-]{4,70})_([0-9a-f]{64})'      # the two ids a page may bring
 
 
 def place(name, ending='', make=False):
@@ -79,15 +86,16 @@ def event(request, kind, outcome='ok', by=None, **more):
 
 
 def keep(request, path, name, found, source):
-    """Keep a clean file (`found` is what `incoming.check` answered): puts it in its place as well and answers its record,
-    or None when this request has the same file already. The caller removes `path`, and only after the commit when it
+    """Keep a clean file (`found` is what `incoming.check` answered): puts it in its place as well and answers its link's
+    id, which is kept nowhere, or None when this request has the same file already. The caller removes `path`, and only after the commit when it
     is the only copy; a rollback takes the new one away again."""
     if found.problem:
         raise ValueError('only a clean file is kept')
     if frappe.db.exists(asks.KEPT, {'request': request, 'sha256': found.sha256}):
         return None
+    link = secrets.token_urlsafe(32)
     doc = write(frappe.get_doc({
-        'doctype': asks.KEPT, 'request': request, 'link_id': secrets.token_urlsafe(32), 'file_name': name,
+        'doctype': asks.KEPT, 'request': request, 'link_digest': digest(link), 'file_name': name,
         'size': found.size, 'sha256': found.sha256, 'received_at': now_datetime(), 'source': source, 'in_archive': 0}))
     target = place(doc.name, '.file', make=True)
     frappe.db.after_rollback.add(lambda: remove(target))
@@ -102,11 +110,15 @@ def keep(request, path, name, found, source):
             os.fsync(out.fileno())
     sync_folder(target)
     event(request, 'Kept', name, sha256=found.sha256, size=found.size)
-    return doc
+    return link
 
 
-def address(doc):
-    return f"{get_url()}/received-file?id={doc.link_id}"
+def digest(link):
+    return hashlib.sha256(link.encode()).hexdigest()
+
+
+def address(link):
+    return f"{get_url()}/received-file?id={link}"
 
 
 # ---------- opening ----------
@@ -122,19 +134,48 @@ def colleague(user):
         frappe.db.exists('Employee', {'user_id': user, 'status': 'Active'}))
 
 
-def find(link_id, user):
+def _mark(name, user):
+    from erpnext_drive_integrations.file_links import service
+    return asks.digest(service.secret(), 'opens-for', name, str(user).lower())
+
+
+def personal(name, user):
+    """An id that opens this file for this person only, for somebody who held its link; else ''."""
+    row = frappe.db.get_value(asks.KEPT, name, FIELDS, as_dict=True)
+    return f"{name}_{_mark(name, user)}" if row and colleague(user) and held(row, user) else ''
+
+
+def held(row, user):
+    """Whether this person has come with the file's link before: the trail says so, and nobody writes there by hand."""
+    return bool(frappe.db.exists(asks.EVENT, {'request': row.get('request'), 'sha256': row.get('sha256'), 'by': user,
+                                              'kind': ['in', ('Opened', 'Link opened')]}))
+
+
+def came(row, user):
+    """This person came with the link while the file is in the archive: from now on they may ask for it."""
+    if not held(row, user):
+        event(row.get('request'), 'Link opened', 'in_archive', by=user, sha256=row.get('sha256'),
+              size=int(row.get('size')))
+        frappe.db.commit()      # a page is a GET, and Frappe keeps what a GET wrote only when it is told to
+
+
+def find(ident, user):
     """(record, None) or (None, code). A wrong id and an account that is not a colleague's tell nothing more."""
     if not colleague(user):
         return None, 'not_company'
-    row = isinstance(link_id, str) and re.fullmatch(r'[A-Za-z0-9_-]{43}', link_id) and frappe.db.get_value(
-        asks.KEPT, {'link_id': link_id}, FIELDS, as_dict=True)
+    row = None
+    if isinstance(ident, str) and re.fullmatch(LINK, ident):
+        row = frappe.db.get_value(asks.KEPT, {'link_digest': digest(ident)}, FIELDS, as_dict=True)
+    elif isinstance(ident, str) and (own := re.fullmatch(PERSONAL, ident)):
+        if rules.same(own.group(2), _mark(own.group(1), user)):
+            row = frappe.db.get_value(asks.KEPT, own.group(1), FIELDS, as_dict=True)
     return (row, None) if row else (None, 'file_not_found')
 
 
-def open_file(link_id, user):
+def open_file(ident, user):
     """(record, open file) for the answer, or (None, code): `not_company`, `file_not_found`, `in_archive`,
     `file_changed`. The bytes are compared with the scanned ones first; the opening is recorded."""
-    row, code = find(link_id, user)
+    row, code = find(ident, user)
     if code:
         return None, code
     if int(row.get('in_archive') or 0):
