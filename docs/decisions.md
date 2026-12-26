@@ -15950,6 +15950,24 @@ check themselves in keep their existing workflows.
   `integrations/thinclient/rootfs/usr/local/lib/thinclient/tcphoneupdate.py`, `thinclient-stick` (`update`); tests
   `tests/test_thinclient_phone_update.py`. AI-assisted by Claude Code.
 
+### Thin clients: phone approval of updates is switched on through the signed settings, one way (25 December 2026)
+
+- **Decided** (owner, 25 December 2026, option B of two): the image comes with phone-approved updates switched off.
+  After the ERP release the thin client's first list of phones and the switch come in the signed settings
+  (`update.phone_approval`), not built into an image. Once switched on it stays on: no later settings file can switch
+  it off or replace the first list; later lists of phones come only through the phone-approved chain (CONTRACT.md
+  section 11). This replaces the guide's earlier step 1 (the bridge image carrying the first list and the switch).
+- **Why one way:** the settings are signed with another key (the company's settings key) than the update key. Without
+  the latch, whoever held that key, or a taken-over publishing side, could switch the phone check off again or put
+  their own phone in as the first list, and the phone check would protect nothing.
+- **What it does not cover:** someone who can write the stick's or desktop's TC_DATA can delete the kept switch (as
+  they can drop kept links); the next settings file that carries the key then switches it on again. A "new beginning"
+  of the contract (all phones lost, a first list with a higher serial) cannot reach a thin client through its settings
+  once it is on: such a PC needs its TC_DATA's switch removed by hand or a fresh stick. Not decided yet.
+- **Where:** guide `docs/guides/thin-clients.md`, section 30; `tcphoneupdate.py` (`settings_switch`, `settings_latch`,
+  `approval_settings`), `tcsettings.py` (`DEFAULTS['update']['phone_approval']`, `phone_approval_errors`),
+  `thinclient-settings` (`phone_approval`); tests `tests/test_thinclient_phone_update.py`. AI-assisted by Claude Code.
+
 ### Thin clients prove themselves for a session's ticket (P394, 25 December 2026)
 
 - **Decided:** the owner, 25 December 2026: "the ERP gives a thin client session only to a TC that proves itself; with
