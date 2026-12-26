@@ -18,7 +18,8 @@ node on the private network and is found there like any thin client.
 **With Windows clients too (owner, 24 December 2026, P198; being built, nothing released):** our Windows app
 ([guide](desktop-client.md)) speaks the same LocalSend, and files go both ways between Windows clients and thin clients over
 the private network. The person sees the same questions in the same Desk. What differs on the Windows client:
-- received files go to the **PC's Downloads folder**, not to Drive, and the Desk says "The file is in your downloads.";
+- received files went to the PC's Downloads folder in the first builds; since 26 December 2026 (owner) they go to **Drive, Personal, Downloads**, as on the
+  thin client;
 - it talks only to devices the control server has tagged `tag:desktopclient` or `tag:thinclient`, and does not listen for
   LS_broadcast;
 - its limits are fixed: 10 MB, documents and images;
