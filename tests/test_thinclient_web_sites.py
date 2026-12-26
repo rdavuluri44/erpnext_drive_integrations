@@ -346,6 +346,7 @@ class Publisher(unittest.TestCase):
     def test_the_service_takes_the_largest_body_and_refuses_a_larger_one(self):
         """Through the real request handler: the largest valid body reaches the publish; one over BODY_MAX does not."""
         import hashlib
+        import http.client
         import threading
         import urllib.error
         import urllib.request
@@ -371,8 +372,16 @@ class Publisher(unittest.TestCase):
                 body = self.largest_valid_body()
                 self.assertEqual(post(json.dumps(body).encode()), (200, {'ok': True, 'serial': 7, 'nudged': 0}))
                 self.assertEqual(published[0]['upload_sites'], body['upload_sites'])
-                status, answer = post(b' ' * (pub.BODY_MAX + 1))
-                self.assertEqual((status, answer['code']), (400, 'bad_request'))
+                # Refused by the announced length, before a byte of it is read: only the announcement is sent, because
+                # a client that is still sending when the refusal comes may see a broken pipe instead.
+                line = http.client.HTTPConnection('127.0.0.1', server.server_port, timeout=20)
+                self.addCleanup(line.close)
+                line.putrequest('POST', '/publish')
+                line.putheader('Authorization', 'Bearer the-token')
+                line.putheader('Content-Length', str(pub.BODY_MAX + 1))
+                line.endheaders()
+                refused = line.getresponse()
+                self.assertEqual((refused.status, json.loads(refused.read())['code']), (400, 'bad_request'))
                 self.assertEqual(len(published), 1)
         finally:
             server.shutdown()
