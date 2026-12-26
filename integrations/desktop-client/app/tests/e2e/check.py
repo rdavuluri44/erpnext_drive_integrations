@@ -458,6 +458,13 @@ def one_window(wc):
         at, name = len(log()), "wc-" + secrets.token_hex(4)
         got = link(who, f"https://desk.example.com/api/method/pdf?{name}", "_blank")
         check(f"{who}: a PDF goes to the Desk as a file", until(lambda: came(name) == [[f"{name}.pdf", "https://desk.example.com", 15]]) and got == [] and safe(), (came(), log()[at:]))
+        sent = "wc-" + secrets.token_hex(12)
+        got = link(who, f"https://desk.example.com/received-file?id={sent}", "_blank")
+        check(f"{who}: a file somebody sent goes to the Desk as a file", until(lambda: came(sent) == [[f"{sent}.csv", "https://desk.example.com", 5]]) and got == [] and safe(), (came(), got))
+        for state in ("archived", "ended"):
+            path = f"/received-file?id={state}-{secrets.token_hex(12)}"
+            link(who, "https://desk.example.com" + path, "_blank")
+            check(f"{who}: one that is {state} opens its page in the Desk", until(lambda: [g[1] for g in desk("got") if g[0] == "open-link"] == [{"path": path}], 5) and safe(), desk("got"))
         at = len(log())
         link(who, "https://other.example.com/x", "_blank")
         check(f"{who}: another website: the Desk hears its host", until(lambda: ["web", {"type": "blocked", "host": "other.example.com"}] in desk("got"), 5) and safe(), (desk("got"), log()[at:]))
@@ -808,6 +815,19 @@ def support_leaves(wc):
         else:
             check(f"{way}: the Desk is back", until(lambda: sites.loads.get("desk") != load, 60), log()[-400:])
         time.sleep(3)
+
+    for way, leave in {"the Desk's own sign-out": "desktopClient.signedOut(); 0", "a session that ended": "setTimeout(() => { location.href = '/login' }, 100); 0"}.items():
+        name, since = begins()
+        load = sites.loads.get("desk")
+        desk(leave)
+        check(f"{way} during help: the node hears of the sign-out, and first of all", until(lambda: node.said("signed_out"), 10) and not time.sleep(1)
+              and [m["t"] for m in node.heard[since:] if m.get("t") in ("support_answer", "support_end", "support_close", "signed_out")][:1] == ["signed_out"], [m["t"] for m in node.heard[since:]])
+        node.say(t="support_ended", id=name, reason="signed_out")
+        until(lambda: not win.named(wc.window, "End now"), 10)
+        main.run("it.loadDesk()")
+        until(lambda: sites.loads.get("desk") != load, 20)
+        until(lambda: main.run("!it.due && it.state.deskReady && it.holds") is True, 20)
+        node.heard[:] = [m for m in node.heard if m.get("t") != "signed_out"]
 
     name, since = begins()
     main.run("it.desk.webContents.emit('unresponsive')")

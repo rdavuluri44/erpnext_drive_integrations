@@ -121,6 +121,13 @@ class Sites:
                         self.give(204)
                 elif url.path == "/app" and sites.signs_in:
                     self.give(302, Location="/login")
+                elif url.path == "/received-file":      # a file somebody sent: here, in the archive, or ended
+                    if ask["id"].startswith("archived"):
+                        self.give(200, b"<!doctype html><title>r</title><p>In the archive")
+                    elif ask["id"].startswith("ended"):
+                        self.give(404, b"<!doctype html><title>r</title><p>This link has ended.")
+                    else:
+                        self.give(302, Location=f"/{ask['id']}.csv")
                 elif url.path == "/sw.js":
                     self.give(200, b"0", "text/javascript")
                 elif url.path == "/opened":      # an attachment that a page shows; the engine may keep it for a year
