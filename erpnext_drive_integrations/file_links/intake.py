@@ -258,7 +258,17 @@ def _batch(box, rows, key):
     for pair, found in slips.items():
         for slip, row in found:
             if slip.user:
-                file_requests.written(slip)
+                try:
+                    file_requests.written(slip)
+                    frappe.db.commit()
+                except Exception as error:  # noqa: BLE001 - as above
+                    frappe.db.rollback()
+                    if _age(row) > RETRY_FOR:
+                        _drop(row, done, error)
+                    else:
+                        log('File requests: a mail could not be handled yet', error)
+                        stay += 1
+                    continue
             elif pair not in used and _age(row) < (RETRY_FOR if _waits(copies, pair) else SLIP_WAIT):
                 stay += 1
                 continue

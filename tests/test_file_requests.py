@@ -1380,6 +1380,21 @@ class Mailbox(Case):
         self.assertFalse(any(b'deep@' in raw for raw in left), 'the same bytes fail every time: it goes at once')
         self.assertTrue(any('could not be read or handled' in str(entry) for entry in base.LOGGED))
 
+    def test_a_slip_that_cannot_be_noted_does_not_stop_the_others(self):
+        for n in range(3):
+            self.put(raw_slip(sender=OURS[0], to=(f'p{n}@x.example',), user=OURS[0], ident=f'{n}@example.com'))
+        real = file_requests.written
+
+        def written(slip):
+            if slip.id.startswith('1'):
+                raise RuntimeError('broken')
+            real(slip)
+        with mock.patch.object(file_requests, 'written', written):
+            intake.poll()
+        self.assertEqual((list(self.server.mails), len(base.TABLES[asks.WRITTEN])), ([2], 2))
+        intake.poll()
+        self.assertEqual((self.server.mails, len(base.TABLES[asks.WRITTEN])), ({}, 3))
+
     def test_a_mail_the_server_does_not_hand_over_is_dropped_after_a_day(self):
         know()
         self.put(raw_mail(ident='gone@x.example'))
