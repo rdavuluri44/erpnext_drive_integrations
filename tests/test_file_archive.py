@@ -235,11 +235,18 @@ class Files:
         if item in self.bytes:
             if hashlib.sha256(self.bytes[item]).hexdigest() != sha256:
                 raise kinds.Changed(item)
-            del self.bytes[item]
+        self.mark(item, 1)
+        self.bytes.pop(item, None)
 
     def put_back(self, item, source, sha256, size):
-        content = b''.join(source)
-        self.bytes[item] = content
+        self.bytes[item] = b''.join(source)
+        self.mark(item, 0)
+
+    @staticmethod
+    def mark(item, away):
+        """As `file_links` does it: the file's own record says so too, in the transaction the engine commits; the bytes
+        know nothing of a transaction."""
+        frappe.db.table('mark')[item] = {'name': item, 'away': away}
 
     def may_open(self, item, user):
         return item in self.rows and user not in self.refuse
@@ -533,6 +540,7 @@ class CutOff(Case):
     def test_on_the_way_out(self):
         def check():
             self.assertEqual((self.entry('f1').state, self.files.bytes), (rules.AWAY, {}))
+            self.assertEqual(frappe.db.table('mark')['f1']['away'], 1)
             self.assertTrue(self.safe())
             self.assertEqual((len(self.copies('a')), len(self.copies('b'))), (1, 1))
         self.run_with_cuts(lambda: None, service.work, check, least=12)
@@ -544,6 +552,7 @@ class CutOff(Case):
 
         def check():
             self.assertEqual((self.entry('f1').state, self.files.bytes.get('f1')), (rules.HERE, self.TEXT))
+            self.assertEqual(frappe.db.table('mark')['f1']['away'], 0)
             [request] = frappe.db.table(rules.REQUEST).values()
             self.assertEqual(request['state'], rules.SERVED)
         self.run_with_cuts(prepare, service.work, check, least=6)

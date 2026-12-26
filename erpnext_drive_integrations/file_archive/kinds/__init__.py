@@ -7,9 +7,10 @@
   rule has deleted it. **None makes the engine delete both copies**, so any doubt is an error, never None.
 * `read(id)`: the bytes in pieces. `Gone` when there is nothing.
 * `leave_entry(id, sha256, size)`: remove the bytes and leave the entry, only if the bytes are these; `Changed` when they
-  are others, `Busy` when somebody works on the file now. Whole or not at all, and fine when it was done already.
+  are others, `Busy` when somebody works on the file now. Whole or not at all. Called again after a step that was cut off, also when the
+  bytes have gone already: then only the kind's own mark is set.
 * `put_back(id, source, sha256, size)`: put the bytes in their place, whole or not at all; the file's date, name and
-  rights stay. Fine when they are there already.
+  rights stay. Called again after a step that was cut off: the bytes are there already, and are the source.
 * `may_open(id, user)`: whether this person may open the file; only they may ask for it.
 * `name(id)`: the file's name, for the person's own message.
 

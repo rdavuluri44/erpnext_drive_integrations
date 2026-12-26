@@ -160,6 +160,7 @@ class Engine:
             if not file['here']:
                 # The step was cut off after the original had gone. It can only have gone from LEAVING.
                 if entry['state'] == rules.LEAVING:
+                    adapter.leave_entry(entry['item'], entry['sha256'], entry['size'])      # its own mark may be missing
                     self.ledger.move(entry, rules.AWAY, away_at=self.clock())
                 else:       # taken away by something else: no "nothing was lost" for this one
                     self._undelivered(entry, 'original_missing', False)
@@ -229,6 +230,8 @@ class Engine:
                 self.ledger.move(entry, rules.DELETING)
                 return
             if file['here'] and self._same(adapter, entry):     # cut off after it was put back, or it never left
+                # Its own mark may be missing; given its own bytes, so that no store is needed for it.
+                adapter.put_back(entry['item'], adapter.read(entry['item']), entry['sha256'], entry['size'])
                 self._here(entry)
                 return
             if not self.ledger.move(entry, rules.RETURNING):
