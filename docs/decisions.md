@@ -227,7 +227,7 @@ discussion that led to a decision is not repeated here.
   pasted files and Ctrl+S where the site may not; the background cancels downloads before they get their name; the
   policy refuses the File System Access pickers and the async clipboard per site, and every download while no site may
   download (with `thinclient-web-ctl` deleting what lands anyway); printing stays off everywhere. The Desk is told
-  `blocked` (host only), `upload-off`, `download-off` and `uploaded` (name and size) on the existing blocked-message
+  `blocked` (host only), `upload-off`, `download-off`, `uploaded` and `download` (a finished download; name and size) on the existing blocked-message
   path, in the consent mark's fragment; a Desk that announces only `open-link` and `blocked` (today's) gets `blocked`
   only in the case it got before (a site's tab that closed), the other refused pages only when its `can` has
   `upload-off` (the coordinator, 26 December 2026: what staff see does not change before the ERP release). The image

@@ -17,7 +17,8 @@
 //       "That page is not allowed on this thin client." (owner, 25 December 2026).
 //   P374 (CONTRACT section 16), from the Web window: {type: 'blocked', host} (the host name only, never a path), when
 //       the Desk's can has "blocked"; {type: 'upload-off', site}, {type: 'download-off', site} and
-//       {type: 'uploaded', site, name, size}, each only when the Desk's can has its type. The Desk shows the texts.
+//       {type: 'uploaded', site, name, size} and {type: 'download', site, name, size} (a finished download a site may
+//       make; the Desk records it), each only when the Desk's can has its type. The Desk shows the texts.
 //       A "blocked" the background marks extra (a page that went back, a site's second window, a page's new window: the
 //       cases today's Desk was never told of) is posted only when the Desk's can has "upload-off", so a Desk from before
 //       P374 shows exactly what it showed before (coordinator, 26 December 2026). Posted without the mark.
@@ -29,7 +30,8 @@
   const waiting = [];          // open-link answers awaited, oldest first
   const post = (msg) => window.postMessage(Object.assign({source: 'thinclient'}, msg), location.origin);
   // P374: only the agreed fields of the Web window's messages (the background checked them already).
-  const FIELDS = {'blocked': ['host'], 'upload-off': ['site'], 'download-off': ['site'], 'uploaded': ['site', 'name', 'size']};
+  const FIELDS = {'blocked': ['host'], 'upload-off': ['site'], 'download-off': ['site'], 'uploaded': ['site', 'name', 'size'],
+                  'download': ['site', 'name', 'size']};
   const webInfo = (info) => {
     if (!info || typeof info !== 'object' || !Object.prototype.hasOwnProperty.call(FIELDS, info.type)) return null;
     const out = {type: info.type};
