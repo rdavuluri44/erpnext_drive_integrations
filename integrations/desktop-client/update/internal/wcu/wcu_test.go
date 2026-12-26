@@ -854,7 +854,7 @@ func TestASlowNoBringsTheAppBack(t *testing.T) {
 	os.WriteFile(filepath.Join(w.store.version("1.1.0"), "pages", "start.html"), []byte("other"), 0o600)
 	old := slowAnswer
 	defer func() { slowAnswer = old }()
-	slowAnswer = 0 // the app has ended itself already
+	slowAnswer = -1 // the app has ended itself already; not 0, because Windows' clock may not have moved on
 	code(t, "a changed file", do(w.store, w.fetch, "apply"), "version_damaged")
 	if w.starts() != "starter" {
 		t.Error("the app stays away")
@@ -1006,7 +1006,7 @@ func TestPowerCuts(t *testing.T) {
 			first(w)
 			w.say("1.0.0", true)
 			w.must("check")
-			w.publish("1.1.0", app)
+			w.offer(w.fix("1.1.0", app))
 			w.must("check")
 			return "launch"
 		}, func(w *world, step int, job string) {
