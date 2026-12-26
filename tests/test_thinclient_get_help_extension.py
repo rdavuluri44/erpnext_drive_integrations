@@ -210,15 +210,16 @@ class QuestionAndStrip(unittest.TestCase):
 
 
 # desk-support.js in a fake Desk page. "steps": JavaScript snippets with post(data, {origin, other}) (a message posted
-# to the page's window, from this window unless other) and back(msg, {from, origin}) (a message from the background);
+# to the page's window, from this window unless other), back(msg, {from, origin}) (a message from the background) and
+# hide() (the page goes away: pagehide);
 # reports what it sent the background and what it posted to the page.
 BRIDGE_HARNESS = r"""
 const fs = require('fs'), vm = require('vm');
 const [script, stepsJson, notTop] = process.argv.slice(1);
 const steps = JSON.parse(stepsJson);
 const ORIGIN = 'https://desk.example.com';
-const sent = [], posted = [], pageListeners = [], extListeners = [];
-const window = {addEventListener: (t, f) => { if (t === 'message') pageListeners.push(f); },
+const sent = [], posted = [], pageListeners = [], extListeners = [], hideListeners = [];
+const window = {addEventListener: (t, f) => { if (t === 'message') pageListeners.push(f); if (t === 'pagehide') hideListeners.push(f); },
                 postMessage: (data, target) => posted.push([data, target])};
 window.top = notTop === '1' ? {} : window;
 const chrome = {runtime: {id: 'x', lastError: undefined, sendMessage: (m) => sent.push(m),
@@ -227,7 +228,8 @@ vm.runInNewContext(fs.readFileSync(script, 'utf8'), {window, chrome, location: {
 const post = (data, o = {}) => pageListeners.forEach((f) => f({source: o.other ? {} : window, origin: o.origin || ORIGIN, data}));
 const back = (message, o = {}) => extListeners.forEach((f) => f({type: 'support-to-desk', origin: o.origin || ORIGIN, message},
                                                                 {id: o.from || 'x'}));
-for (const s of steps) vm.runInNewContext(s, {post, back, Number});
+const hide = () => hideListeners.forEach((f) => f({persisted: false}));   // the page goes away
+for (const s of steps) vm.runInNewContext(s, {post, back, hide, Number});
 console.log(JSON.stringify({sent, posted, listeners: pageListeners.length + extListeners.length}));
 """
 
@@ -253,6 +255,15 @@ class DeskBridge(unittest.TestCase):
 
     def test_support_close(self):
         self.assertEqual(self.sent("{source: 'desk', type: 'support-close', view: 'x'}"), [{'type': 'support-close'}])
+
+    def test_the_page_going_away_closes_the_view_it_opened(self):
+        # Review finding (27 December 2026): a sign-out, reload or crash said nothing, and the next page could be seen.
+        opened = "post({source: 'desk', type: 'support-open', view: '0123456789abcdef0123456789abcdef'})"
+        self.assertEqual(self.bridge(opened, 'hide()', 'hide()')['sent'][1:], [{'type': 'support-close'}],
+                         'once, when the page that handed a view over goes away')
+        self.assertEqual(self.bridge('hide()')['sent'], [], 'a page that opened no view sends nothing')
+        closed = self.bridge(opened, "post({source: 'desk', type: 'support-close'})", 'hide()')['sent']
+        self.assertEqual([m['type'] for m in closed], ['support-open', 'support-close'], 'already closed by the Desk')
 
     def test_cover_all_and_boxes_rebuilt(self):
         self.assertEqual(self.sent("{source: 'desk', type: 'cover', seq: 4, all: true, boxes: [[1, 2, 3, 4]], x: 1}"),
@@ -334,7 +345,8 @@ class DeskBridge(unittest.TestCase):
 
 
 # background.js with a fake chrome API. "steps": JavaScript snippets with gate(msg) (a line from the native helper),
-# page(msg, sender) (a content script's message; sender defaults to the Desk's top frame) and hello(); reports what
+# page(msg, sender) (a content script's message; sender defaults to the Desk's top frame), hello(), commit(tab, frame,
+# url) (a new document committed) and closeTab(tab); reports what
 # went to the native helper, what went to which tab and frame, and the answers to hello.
 BACKGROUND_HARNESS = r"""
 const fs = require('fs'), vm = require('vm');
@@ -342,7 +354,7 @@ const [script, stepsJson] = process.argv.slice(1);
 const steps = JSON.parse(stepsJson);
 const DESK = 'https://desk.example.com/app/home';
 const native = [], toTabs = [], hellos = [];
-let fromNative = null, onMsg = null;
+let fromNative = null, onMsg = null, onCommit = null, onRemoved = null;
 const ev = () => ({addListener: () => {}});
 const tabs = [{id: 1, url: 'https://desk.example.com/app/home'}, {id: 2, url: 'https://files.example.com/x'},
               {id: 3, url: 'https://desk.example.com.evil.example/'}];
@@ -351,8 +363,8 @@ const chrome = {
                                    postMessage: (m) => native.push(m)}),
             onMessage: {addListener: (f) => { onMsg = f; }}, getURL: (x) => x, id: 'x', lastError: undefined},
   tabs: {query: (q, cb) => cb(tabs), sendMessage: (id, msg, opts, cb) => toTabs.push([id, msg, typeof opts === 'function' ? null : opts]),
-         update: () => {}, onCreated: ev(), onUpdated: ev(), onRemoved: ev()},
-  webNavigation: {onErrorOccurred: ev(), onCommitted: ev()},
+         update: () => {}, onCreated: ev(), onUpdated: ev(), onRemoved: {addListener: (f) => { onRemoved = f; }}},
+  webNavigation: {onErrorOccurred: ev(), onCommitted: {addListener: (f) => { onCommit = f; }}},
   webRequest: {onCompleted: ev()},
   windows: {onCreated: ev(), getAll: () => {}},
 };
@@ -363,9 +375,11 @@ const gate = (m) => fromNative(m);
 const DESK_TOP = {tab: {id: 1}, id: 'x', origin: 'https://desk.example.com', url: DESK, frameId: 0};
 const page = (m, s = {}) => onMsg(m, Object.assign({}, DESK_TOP, s), () => {});
 const hello = () => onMsg({type: 'hello'}, DESK_TOP, (r) => hellos.push(r));
+const commit = (tabId, frameId = 0, url = DESK) => onCommit({tabId, frameId, url});
+const closeTab = (tabId) => onRemoved(tabId);
 (async () => {
   native.splice(0);   // the update notice's first question
-  for (const s of steps) { vm.runInNewContext(s, {gate, page, hello}); for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); }
+  for (const s of steps) { vm.runInNewContext(s, {gate, page, hello, commit, closeTab}); for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); }
   console.log(JSON.stringify({native: native.filter((m) => m.type !== 'update-status'), toTabs, hellos}));
 })();
 """
@@ -423,6 +437,19 @@ class BackgroundRoutes(unittest.TestCase):
                       "page({type: 'support-open', view: '../x'})",
                       "page({type: 'support-open', view: 'HR-0001'})")
         self.assertEqual(out['native'], [])
+
+    def test_a_new_document_or_a_closed_tab_closes_the_view(self):
+        # Review finding (27 December 2026): when the Desk's page goes away, the gate covers everything and ends the view.
+        opened = "page({type: 'support-open', view: '0123456789abcdef0123456789abcdef'})"
+        closes = lambda out: [m for m in out['native'] if m['type'] == 'support-close']
+        self.assertEqual(closes(self.bg(opened, 'commit(1)', 'commit(1)')), [{'type': 'support-close'}],
+                         'a load or reload of the Desk tab, once')
+        self.assertEqual(closes(self.bg(opened, "commit(1, 0, 'https://www.example.org/signed-out')")),
+                         [{'type': 'support-close'}], 'whatever the new address')
+        self.assertEqual(closes(self.bg(opened, 'closeTab(1)')), [{'type': 'support-close'}], 'the tab closed')
+        self.assertEqual(closes(self.bg(opened, 'commit(1, 4)', 'commit(2)', 'closeTab(2)')), [],
+                         'a frame inside the page, or another tab, changes nothing')
+        self.assertEqual(closes(self.bg('commit(1)', 'closeTab(1)')), [], 'no view handed over, nothing to close')
 
     def test_answer_and_end_rebuilt_with_their_own_fields(self):
         out = self.bg("page({type: 'answer', id: 'r1', answer: 'accept', x: 1})", "page({type: 'answer', id: 'r1', answer: 'yes'})",

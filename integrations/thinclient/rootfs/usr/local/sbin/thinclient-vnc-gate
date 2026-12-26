@@ -12,7 +12,9 @@ Order (section 17):
 3. The consent extension asks the person, with the ERP's helper name (`request`; 30 seconds by default,
    support.consent_timeout_seconds; only a real click counts; the extension draws the question and its texts).
 4. The gate sends `answer` (allow, decline or no_answer) with the ERP's fresh challenge. Only after the ERP took
-   `allow` does it accept the relay's connection.
+   `allow` does it accept the relay's connection; a relay that dials once the Allow is on its way is held, at most
+   HOLD_SECONDS (10), and judged when the ERP's reply is in. While the question is open the ERP's helper name and its
+   secret's hash must stay those the person was asked about (two people can share a name).
 5. The relay dials port 5900 on the private-network address. The gate accepts it only from a node with the tag
    `tag:support-relay` (tailscale whois), only while an allowed view is open, and only with the first line
    `support-v1 <view> <secret>\n`, the secret's SHA-256 compared once, in constant time, with the ERP's
@@ -32,7 +34,8 @@ before the first picture it is about (tcrfb; the relay takes it out and tells th
 
 Covering (tccover): a view starts covered; the Desk's `cover` boxes, its `all`, and the screen itself (another window,
 the locked screen, a window put away: watched over sway's IPC socket) decide what is grey. `cover-ok {seq}` is sent
-once no picture without those boxes can leave any more.
+once no picture without those boxes can leave any more. Any doubt means grey: a consent connection that drops (the
+page, the browser or the helper gone) and `support-close` cover everything at once.
 
 Messages on the consent channel (/run/thinclient/consent.sock, JSON lines; only the kiosk user's group may open it).
 The consent extension and its host carry exactly these:
@@ -84,6 +87,7 @@ RELAY_TAG = 'tag:support-relay'
 FIRST_LINE = 'support-v1'
 FIRST_LINE_MAX = 256
 FIRST_LINE_SECONDS = 5
+HOLD_SECONDS = 10         # a relay that dials while the ERP's reply to the Allow is on its way is held this long
 DEFAULTS = {'consent_timeout_seconds': 30, 'max_session_minutes': 60}
 LIMITS = {'consent_timeout_seconds': (10, 120), 'max_session_minutes': (5, 480)}
 
@@ -193,6 +197,8 @@ class Screen:
                 if conn in self.clients:
                     self.clients.remove(conn)
             conn.close()
+            if self.gate is not None:
+                self.gate.lost_desk()   # the Desk's road went away (sign-out, reload, a crash): everything grey
 
     def handle(self, line):
         try:
@@ -314,13 +320,14 @@ class Session:
     def __init__(self, view, on_cover_change=None):
         self.view = view
         self.lock = threading.Lock()
-        self.state = 'asking'        # asking, prompt, allowed, connected, over
+        self.state = 'asking'        # asking, prompt, allowing, allowed, refused, connected, over
         self.helper = ''
         self.secret_sha256 = ''
         self.used = False            # the secret counted once already
         self.relay = None
         self.node = ''
         self.connected = threading.Event()
+        self.decided = threading.Event()  # the ERP's reply to the Allow is in (state allowed or refused), or the end
         self.closed = threading.Event()   # support-close from the Desk
         self.cover = tccover.Cover(on_cover_change)
         self.covers = queue.Queue()
@@ -340,6 +347,7 @@ class Gate:
         self.focus = focus_fn            # focus_fn(cover) -> an object with start() and stop(), or None
         self.socket_path = socket_path or os.path.join(RUN, 'vnc-share.sock')
         self.view_seconds = view_minutes(settings) * 60     # counted from the ERP's taking of the allow
+        self.hold_seconds = HOLD_SECONDS
         self.lock = threading.Lock()
         self.session = None
         self.threads = []
@@ -360,10 +368,19 @@ class Gate:
             with self.lock:
                 session = self.session
             if session is not None:
+                session.cover.cover_all()   # grey at once, before the view ends
                 session.closed.set()
                 proxy = session.proxy
                 if proxy is not None:
                     proxy.stop('closed by the Desk')
+
+    def lost_desk(self):
+        """A consent connection dropped: the page that sent the covers may be gone, so the whole picture is grey at
+        once (fail closed). A new `cover` with a higher seq, from a Desk that is there again, shows it again."""
+        with self.lock:
+            session = self.session
+        if session is not None:
+            session.cover.cover_all()
 
     def open(self, view):
         """Start a view for this id on its own thread; returns the thread (None when refused at once)."""
@@ -454,6 +471,7 @@ class Gate:
                 return self._ended(session, 'lost', dict(base, answer='refused: no helper name', erp=result),
                                    False, None)
             session.helper = helper
+            asked_sha = watch.secret_sha256   # two helpers can share a name; the secret's hash tells them apart
             watch.start(sent)
             session.state = 'prompt'
             if self.screen.present():
@@ -472,20 +490,33 @@ class Gate:
                 return self._ended(session, 'declined' if answer == 'decline' else 'no_answer',
                                    dict(base, answer=answer, person=clicked, erp=reply), False, None)
             entry = self.record(dict(base, answer=answer, person=clicked))
-            why = watch.reason()   # the ERP said no, or fell silent, while the prompt was open
-            if why or watch.helper != helper:
-                why = why or tcsupport.NOT_ALLOWED
-                return self._ended(session, 'not_allowed' if why == tcsupport.NOT_ALLOWED else 'lost',
+            why = watch.reason()   # the ERP said no, or fell silent, or named another helper while the prompt was open
+            if not why and not self._same_helper(watch, helper, asked_sha):
+                why = 'another helper'
+            if why:
+                return self._ended(session, 'lost' if why == tcsupport.NO_ANSWER else 'not_allowed',
                                    dict(entry, answer='refused: ' + why, erp=watch.result), False, None)
-            reply = self._answer(session, watch, 'allow')
+            # From here a relay that dials early is held (Gate.relay) until the ERP's reply is in, at most HOLD_SECONDS.
+            with session.lock:
+                session.secret_sha256 = asked_sha
+                session.state = 'allowing'
+            reply = tcsupport.NONE
+            try:
+                reply = self._answer(session, watch, 'allow')
+                same = self._same_helper(watch, helper, asked_sha)
+                with session.lock:
+                    session.state = 'allowed' if reply == tcsupport.OK and same else 'refused'
+            finally:
+                session.decided.set()
             if reply != tcsupport.OK:
                 return self._ended(session, 'lost', dict(entry, answer='refused: the ERP did not take the allow',
                                                          erp=reply), False, None)
-            with session.lock:
-                session.secret_sha256 = watch.secret_sha256
-                session.state = 'allowed'
+            if not same:
+                return self._ended(session, 'not_allowed', dict(entry, answer='refused: another helper',
+                                                                erp=watch.result), False, None)
             return self._view(session, watch, entry)
         finally:
+            session.decided.set()
             if watch is not None:
                 watch.stop()
             session.covers.put(None)
@@ -493,6 +524,11 @@ class Gate:
                 if self.session is session:
                     self.session = None
             session.state = 'over'
+
+    @staticmethod
+    def _same_helper(watch, helper, secret_sha256):
+        """The ERP still names the helper the person was asked about: the same name and the same secret's hash."""
+        return watch.helper == helper and hmac.compare_digest(watch.secret_sha256, secret_sha256)
 
     def _over(self, session, watch, deadline):
         """Why the view must end now (reason, log words, tell the ERP), or None."""
@@ -585,7 +621,7 @@ class Gate:
         if RELAY_TAG not in who.get('tags', []):
             conn.close()
             return self.record(dict(base, answer='refused: not the relay'))
-        if session is None or session.state != 'allowed' or session.used:
+        if session is None or session.state not in ('allowing', 'allowed') or session.used:
             conn.close()
             return self.record(dict(base, answer='refused: no view open'))
         line = read_first_line(conn)
@@ -593,15 +629,25 @@ class Gate:
         if len(parts) != 3 or parts[0] != FIRST_LINE or not hmac.compare_digest(parts[1].encode(), session.view.encode()):
             conn.close()
             return self.record(dict(base, answer='refused: not this view'))
+        if not (tcsupport.SECRET.fullmatch(parts[2]) and secret_matches(parts[2], session.secret_sha256)):
+            conn.close()
+            return self.record(dict(base, answer='refused: wrong secret'))
+        # A relay faster than the ERP's reply to the Allow is held, not refused: its secret is good only once.
+        if not session.decided.wait(self.hold_seconds):
+            with session.lock:
+                session.used = True   # the secret was shown; it counts once, even when it came too early
+            conn.close()
+            return self.record(dict(base, answer='refused: the allow was not taken in time'))
         with session.lock:
-            ok = (not session.used and session.state == 'allowed' and bool(tcsupport.SECRET.fullmatch(parts[2]))
-                  and secret_matches(parts[2], session.secret_sha256))
+            used, state = session.used, session.state
+            ok = not used and state == 'allowed' and secret_matches(parts[2], session.secret_sha256)
             if ok:
                 session.used = True
                 session.relay, session.node = conn, base['node']
         if not ok:
             conn.close()
-            return self.record(dict(base, answer='refused: wrong secret'))
+            return self.record(dict(base, answer='refused: no view open' if used or state != 'refused'
+                                    else 'refused: the allow was not taken'))
         conn.settimeout(None)
         session.connected.set()
         return self.record(dict(base, answer='relay connected'))

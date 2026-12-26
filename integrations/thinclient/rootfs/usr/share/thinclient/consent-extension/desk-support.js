@@ -12,7 +12,12 @@
 // A message counts only when the page posted it to itself (event.source and event.origin), in the top frame, and only
 // in the shape below (seq a whole number, at most 32 boxes of four numbers); anything else is dropped here, and the
 // background checks again that it came from the Desk's own address (desk.json) and its top frame. The question, the
-// strip and their buttons are content.js's, never the page's. Written with AI assistance (Claude).
+// strip and their buttons are content.js's, never the page's.
+//
+// When the page goes away (a full load, a reload, sign-out, the tab closing) after it handed a view over, this script
+// sends support-close itself (pagehide), so the gate covers everything and ends the view before the next page shows;
+// the page may not have said so (a crash, a reload). The background does the same when the tab's top frame commits a
+// new document or the tab closes. Written with AI assistance (Claude).
 (() => {
   if (window.top !== window) return;
   const MAX_BOXES = 32;         // CONTRACT section 17
@@ -49,11 +54,21 @@
     return null;
   }
 
+  let open = false;   // this page handed a view over and has not closed it
   window.addEventListener('message', (e) => {
     const d = e.data;
     if (e.source !== window || e.origin !== location.origin || !d || typeof d !== 'object' || d.source !== 'desk') return;
     const out = fromDesk(d);
-    if (out) chrome.runtime.sendMessage(out, () => void chrome.runtime.lastError);
+    if (!out) return;
+    if (out.type === 'support-open') open = true;
+    if (out.type === 'support-close') open = false;
+    chrome.runtime.sendMessage(out, () => void chrome.runtime.lastError);
+  });
+  // The page goes away (also into the back-forward cache): the view must not see the next page.
+  window.addEventListener('pagehide', () => {
+    if (!open) return;
+    open = false;
+    chrome.runtime.sendMessage({type: 'support-close'}, () => void chrome.runtime.lastError);
   });
 
   chrome.runtime.onMessage.addListener((msg, sender) => {
