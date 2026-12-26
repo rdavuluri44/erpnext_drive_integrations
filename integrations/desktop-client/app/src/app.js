@@ -879,7 +879,8 @@ class App {
     let sources = [];
     try { sources = await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 320, height: 180 } }); } catch { /* nothing to pick */ }
     if (this.state.picking !== pick) return;
-    pick.sources = sources.filter(x => x.id.split(':')[1] !== own.split(':')[1] || x.id.startsWith('screen:')).slice(0, 60);
+    const isScreen = x => x.id.startsWith('screen:');      // the engine gives them in any order: screens first
+    pick.sources = sources.sort((a, b) => isScreen(b) - isScreen(a)).filter(x => x.id.split(':')[1] !== own.split(':')[1] || isScreen(x)).slice(0, 60);
     if (!pick.sources.length) return this.cancelPick();
     pick.items = pick.sources.map((x, i) => ({ id: String(i), title: x.name, picture: x.thumbnail.isEmpty() ? '' : x.thumbnail.toDataURL() }));
     this.refresh();

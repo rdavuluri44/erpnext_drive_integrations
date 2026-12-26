@@ -1356,9 +1356,10 @@ def screen(wc, top):
             got = until(lambda: (s := sites.run("call", "window.shared")) != "asked" and s, 10)
             check("without a pick nothing is shared", str(got).startswith("no: "), got)
             continue
-        wc.press_button(offered[0])
+        kind = "window" if turn == 2 and len(offered) > 1 else "monitor"
+        wc.press_button(offered[0 if kind == "monitor" else -1])
         got = until(lambda: (s := sites.run("call", "window.shared")) != "asked" and s, 15)
-        check("what was picked is shared", got == "monitor", got)
+        check(f"what was picked is shared, a {kind}", got == kind, got)
         alive(wc, "after a pick")
         time.sleep(1)
         sites.run("call", "window.shown && window.shown.getTracks().forEach((t) => t.stop()); 0")
