@@ -891,7 +891,7 @@ func TestRemoval(t *testing.T) {
 	w.must("remove")
 	left, _ := os.ReadDir(w.dir)
 	for _, e := range left {
-		if !strings.HasPrefix(e.Name(), "setup-") {
+		if !strings.HasPrefix(e.Name(), "setup-") && e.Name() != "stopped" { // the test's own
 			t.Errorf("%s is left", e.Name())
 		}
 	}
