@@ -36,6 +36,7 @@ PAGES = {
     # Outside websites.
     "bank": "<title>Bank</title><button id=do style='position:fixed;left:200px;top:20px;width:200px;height:40px'>do</button><input id=file type=file style='position:fixed;left:200px;top:80px;width:200px;height:40px'>",
     "pay": "<title>Pay</title><p>pay",
+    "alone": "<title>Pay</title><p>a sign-in that wants no opener",
     "frame": "<title>f</title><button>in the frame</button>",
     "page": "<title>Other page</title><p>page",
     "printview": "<title>For paper</title><p>A page to print",
@@ -89,6 +90,7 @@ class Sites:
         self.cookies = {}      # host -> every Cookie header it got
         self.jobs, self.loads, self.answers, self.number, self.status = {}, {}, {}, itertools.count(1), 200
         self.posted = []
+        self.user = "one"      # who is signed in, as the ERP's own cookie says
         self.signs_in = False      # the Desk's address leads to the sign-in
         sites = self
 
@@ -119,6 +121,8 @@ class Sites:
                         self.give(204)
                 elif url.path == "/app" and sites.signs_in:
                     self.give(302, Location="/login")
+                elif url.path == "/sw.js":
+                    self.give(200, b"0", "text/javascript")
                 elif url.path == "/opened":      # an attachment that a page shows; the engine may keep it for a year
                     self.give(200, b"INSIDE-" + url.query.upper().encode() + b" of the file\r\n" * 4000, "text/plain", Cache_Control="max-age=31536000", ETag='"1"')
                 elif "oauth2_logins" in url.path:
@@ -154,7 +158,8 @@ class Sites:
                     self.give(200, b"a,b\r\n", "text/csv", Content_Disposition=f'attachment; filename="{url.path[1:]}"')
                 else:
                     who = "desk" if url.path == "/app" else url.path[1:]
-                    self.give(sites.status if who == "desk" else 200, ("<!doctype html>" + AGENT % who + PAGES.get(who, "")).encode())
+                    self.give(sites.status if who == "desk" else 200, ("<!doctype html>" + AGENT % who + PAGES.get(who, "")).encode(),
+                              **({"Set_Cookie": f"user_id={sites.user}; Path=/"} if who == "desk" else {"Cross_Origin_Opener_Policy": "same-origin-allow-popups"} if who == "alone" else {}))
 
             def do_POST(self):
                 body = self.rfile.read(int(self.headers["Content-Length"]))

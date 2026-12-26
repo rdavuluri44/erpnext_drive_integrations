@@ -675,6 +675,51 @@ def leaves_nothing(wc):
     until(lambda: sites.loads.get("desk") != load)
     time.sleep(4)
     check("they stay while the person works, also when the Desk loads again", desk(has)[:2] == [mine, mine] and main.run("it.holds && !it.due") is True, desk(has))
+    def comes_back(js="location.href = '/login'"):
+        """The Desk is left without a word and comes back within the 3 seconds."""
+        sites.jobs.pop("login", None)
+        desk("setTimeout(() => { %s }, 100); 0" % js)
+        until(lambda: "login" in sites.jobs)
+        load = sites.loads.get("desk")
+        sites.run("login", "setTimeout(() => { location.href = 'https://desk.example.com/app' }, 100); 0")
+        until(lambda: sites.loads.get("desk") != load)
+        time.sleep(5)
+
+    comes_back()
+    check("the same person comes back by the sign-in: everything stays", desk(has)[0] == mine and main.run("it.holds && !it.due") is True, desk(has))
+    sites.user = "two"
+    comes_back()
+    check("another person comes back, and nobody said that the first one left: wiped", desk(has)[0] == "" and main.run("it.holds && !it.due") is True, desk(has))
+
+    # A wipe that the engine does not finish.
+    mark = root / "data" / "signed-out"
+    desk(keep)
+    main.run("(() => { it.session.clearStorageData = () => Promise.reject(new Error('no')) })()")
+    comes_back("desktopClient.signedOut(); location.href = '/login'")
+    check("a wipe that did not finish: its mark stays, also with somebody in the Desk", "not all of it" in log() and main.run("it.holds") is True and mark.exists(), (mark.exists(), log()[-300:]))
+    main.run("(() => { delete it.session.clearStorageData })()")
+    comes_back("desktopClient.signedOut(); location.href = '/login'")
+    check("after one that did, the mark goes", main.run("it.holds && !it.due") is True and not mark.exists() and desk(has)[0] == "", (mark.exists(), desk(has)))
+
+    # The sign-in page had begun with a cookie of before: it begins again, unless somebody is at it.
+    for touch in (True, False):
+        main.run("it.session.cookies.set({url: 'https://sso.example.com/', name: 'old', value: '1', expirationDate: Date.now() / 1000 + 9999})")
+        sites.jobs.pop("signin", None)
+        time.sleep(0.5)
+        at, load = len(log()), sites.loads.get("desk")
+        desk("desktopClient.signedOut(); setTimeout(() => { location.href = 'https://sso.example.com/signin' }, 100); 0")
+        until(lambda: "signin" in sites.jobs)
+        if touch:
+            win.click(700, strip(wc) + 400)
+        logged("sign-out: what our sites kept is wiped", at)
+        time.sleep(3)
+        check("the sign-in page stays when somebody has clicked in it" if touch else "and begins again when nobody has", (sites.loads.get("desk") == load) is touch)
+        if touch:
+            sites.run("signin", "setTimeout(() => { location.href = 'https://desk.example.com/app' }, 100); 0")
+            until(lambda: sites.loads.get("desk") != load)
+        time.sleep(4)
+    desk(keep)
+
     sites.jobs.pop("login", None)
     desk("desktopClient.signedOut(); 0")
     time.sleep(1.5)
@@ -763,6 +808,12 @@ def support_leaves(wc):
         else:
             check(f"{way}: the Desk is back", until(lambda: sites.loads.get("desk") != load, 60), log()[-400:])
         time.sleep(3)
+
+    name, since = begins()
+    main.run("it.desk.webContents.emit('unresponsive')")
+    check("the engine calls the page slow: covered, not closed", until(lambda: said(since)[:1] == [True], 5) and "close" not in said(since), said(since))
+    check("it answers again: seen again", until(lambda: said(since)[-1:] == [False], 5) and "close" not in said(since), said(since))
+    over(name)
 
     since = len(node.heard)
     desk("desktopClient.support.open('v9'); 0")
@@ -1207,6 +1258,59 @@ def outside(wc):
     picture("18-pay")
     sites.run("pay", "window.close(); 0")
     check("it closes itself, and the first page is there", until(lambda: main.run("it.outside.views.length") == 1, 5) and bank_js("window.other.closed") is True)
+
+    # What a page keeps of a new window before that window has a page of its own.
+    keep = "const w = window.open(%s, 'p'), f = w.document.createElement('iframe'); w.document.documentElement.append(f); window.kept = {w, print: w.print, exec: w.document.execCommand, inner: f.contentWindow.print, f}"
+    ways = {"its print": "kept.print.call(kept.w)", "its execCommand": "kept.exec.call(kept.w.document, 'print')", "its print, for this page": "kept.print.call(window)",
+            "its execCommand, for this page": "kept.exec.call(document, 'print')", "a print of a frame in it": "kept.inner.call(kept.f.contentWindow)"}
+    for name, where in (("an empty window", "'about:blank'"), ("a window with an address", "'/page'")):
+        sites.jobs.pop("page", None)
+        click(keep % where)
+        if not check(f"{name} comes", until(lambda: main.run("it.outside.views.length") == 2, 5), main.run("it.outside.views.length")):
+            continue
+        if "address" in name:
+            until(lambda: "page" in sites.jobs, 10)
+        else:
+            bank_js("kept.w.document.write('<title>w</title><p>A page to print'); kept.w.document.close(); 0")
+        time.sleep(1)
+        for way, js in ways.items():
+            bank_js(f"try {{ {js} }} catch (e) {{}} 0", 5)
+            time.sleep(1.5)
+            if not check(f"{name}: {way} prints nothing", not windows(), [win.text_of(h) for h in windows()]):
+                for h in windows():
+                    win.user32.PostMessageW(h, 0x10, 0, 0)
+                time.sleep(2)
+        bank_js("kept.w.close(); 0")
+        until(lambda: main.run("it.outside.views.length") == 1, 5)
+
+    click("window.other = window.open('https://pay.example.com/alone', 'y')")
+    check("a sign-in page that wants no opener loads too", until(lambda: "alone" in sites.jobs, 10), log()[-300:])
+    main.run("it.outside.close('bank')")
+    until(lambda: main.run("it.outside.views.length") == 1, 5)
+    # The watch over its files is slow to begin: the page waits for it.
+    main.run("(() => { const F = Object.getPrototypeOf(it.outside.front.webContents.files), was = F.start; F.start = function (b) { return new Promise((d) => setTimeout(d, 4000)).then(() => was.call(this, b)) }; it.unslow = () => { F.start = was } })()")
+    sites.jobs.pop("pay", None)
+    click("window.other = window.open('https://pay.example.com/pay', 'z')")
+    time.sleep(2.5)
+    check("a new window does not load before its files are watched", "pay" not in sites.jobs)
+    check("but then", until(lambda: "pay" in sites.jobs, 10))
+    main.run("it.unslow()")
+    main.run("it.outside.close('bank')")
+    until(lambda: main.run("it.outside.views.length") == 1, 5)
+    clear()
+    click("window.other = window.open('/paper.csv', 'v')")
+    check("a new window that is a file: the Desk gets it once, and nothing stays", until(lambda: events("download"), 10) and not time.sleep(2) and len(events("download")) == 1 and not list(folder.iterdir()), (events(), list(folder.iterdir())))
+    if main.run("it.outside.views.length") == 2:
+        main.run("it.outside.close('bank')")
+        until(lambda: main.run("it.outside.views.length") == 1, 5)
+
+    got = bank_js("navigator.serviceWorker.register('/sw.js').then(() => 'yes', () => 'no')")
+    check("no worker of a site answers in the server's place", got == "no", got)
+    for key, want in (("enter", True), ("escape", False)):
+        bank_js("setTimeout(() => { window.sure = 'open'; window.sure = confirm('Really?') }, 100); 0")
+        if check("a site's own question comes", until(windows, 5)):
+            win.press(key)
+        check(f"and hears {want}", until(lambda: bank_js("window.sure", 3) is want, 5), bank_js("window.sure", 3))
 
     sites.jobs.pop("page", None)
     desk("desktopClient.web.open('post'); 0")
