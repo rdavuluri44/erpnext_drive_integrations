@@ -1,7 +1,7 @@
 # The phones that approve updates: adding and removing one
 
-**Status:** draft, applies when built (P198: the calls are built, the administrator's page is not) · **Owner of this SOP:** owner ·
-**Last reviewed:** 25 December 2026
+**Status:** draft, applies when built (P198: adding a phone is on the page `/admin-updates`, the rest are calls) · **Owner of this SOP:** owner ·
+**Last reviewed:** 26 December 2026
 
 The rules are in the guide [updates approved on a phone](../guides/updates-approved-on-a-phone.md).
 
@@ -17,7 +17,7 @@ count already. The person of the new phone only sits beside them.
 
 ## When
 
-A: once per product. B: a new administrator or a new phone of an old one. C: a phone is lost, or an administrator is removed, leaves or is paused.
+A: once per product. B: production's second phone, a new administrator or a new phone of an old one. C: a phone is lost, or an administrator is removed, leaves or is paused.
 **The system does not do C by itself;** it tells the administrators every day until it is done. D: every phone on the list is lost.
 
 ## Steps
@@ -30,7 +30,7 @@ The owner, signed in on their own computer, makes the first list (`first_phones`
 ### B. Adding a phone
 
 1. The two people sit together. The new phone's person is an administrator and has set up their key phone.
-2. You, whose phone counts, start it on your own computer (`start_phones`, `add`) and approve on your phone with the fingerprint. **A request on your phone that you did not start
+2. You, whose phone counts, open `/admin-updates` on your own computer, choose the person, and approve on your phone with the fingerprint. **A request on your phone that you did not start
    just now: "Not me".**
 3. Never approve a phone for somebody who asked by mail or chat.
 
@@ -41,7 +41,8 @@ The owner, signed in on their own computer, makes the first list (`first_phones`
    another ([release](windows-client-release.md), C), or the PCs get no update from it any more.
 3. The new list goes to the update server by itself. Until a PC has read it, the old phone still counts there.
 
-**Always keep two people's phones on the list.** The last one cannot be removed. When all are lost, every PC needs a visit (D).
+**How many phones** (owner, 26 December 2026): a test site's list holds only the owner's phone; production has two people's, and either one approves alone, not both together. The system does
+not enforce it. ~~Always two~~ (replaced 26 December 2026). The last one cannot be removed. When all are lost, every PC needs a visit (D); on a test site one lost phone is enough for that.
 
 ### D. Every phone on the list is lost
 
@@ -50,7 +51,7 @@ The owner, signed in on their own computer, makes the first list (`first_phones`
 3. On their own computer the owner starts `restart_phones` with a reason, and approves on the new phone.
 4. The operator puts the new `trusted_phones` into the private `config.json`, builds a **higher version** ([release](windows-client-release.md), A); it is approved on the new phone. A build made for the old
    phones is refused (`release_phones`).
-5. Add a second person's phone now (B), before the visits.
+5. In production add a second person's phone now (B), before the visits.
 6. **Visit every PC:** start the new setup file there, as the person's own Windows user. It installs over the old version; what the program keeps stays. Tick off a list of all PCs. A PC not visited goes on working but
    gets no update, also no urgent one.
 

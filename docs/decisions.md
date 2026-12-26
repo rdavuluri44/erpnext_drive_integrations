@@ -4,11 +4,26 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### The administrators' page for the Windows client's updates; how many phones approve (owner, 26 December 2026, P198)
+
+- **Decided (owner):** the page is built, with the table of texts in the guide. A test site's list of phones holds only the owner's; production has two, and either one approves alone, not both
+  together. **Replaces** "two at least" everywhere.
+- **Why:** on a test site one person approves; in production one phone may be lost without a visit to every PC.
+- **Settled while building (design):**
+  - `/admin-updates` in the look of `/admin-computer`, for the Windows client only. It adds no check and removes none: the server refuses, the phone decides. The number of phones is not enforced.
+  - "Nothing was changed" is said only after a refusal or after reading how things are. A lost answer is looked up first.
+  - It asks for an approval again 15 days before its end (`update_approval_remind_days`, 7 to 30): day 45, when the release procedure approves again. The shown name is `windows_client_name`.
+  - An approval that the PCs refuse now (its phone was removed, or its days are over) is asked for like a new version.
+- **Not on the page, because no text is agreed:** the first phone, the release file, ending a pause as a false alarm, removing a phone, a new beginning, PCs without a good check.
+- **Not tried** on a site, in the Windows client or with a real phone.
+- **Where:** [updates approved on a phone](guides/updates-approved-on-a-phone.md) sections 2 and 3; [the phones that approve](sop/update-approval-phones.md); `www/admin-updates.html`,
+  `public/desktop_updates/admin-updates.js`. AI-assisted by Claude Code.
+
 ### The third build of the Windows client, the thin clients' sessions, and the owner: how the entries below belong together (owner, 25 December 2026, P198, P394, P398)
 
 - **Decided (owner):** "all good now. / pl record everything at the necessary places / and start building.. full mast all soldiers". One entry per
   decision follows; "design" marks what the owner did not say.
-- **State:** built on branches, **nothing released and nothing run on our servers.** Tried with unit tests, stand-ins and GitHub's computers. Not joined yet: links in mail (P397). Not built: the administrator's page for updates; the phone app's screens; the thin clients' image.
+- **State:** built on branches, **nothing released and nothing run on our servers.** Tried with unit tests, stand-ins and GitHub's computers. Not joined yet: links in mail (P397). Not built: ~~the administrator's page for updates~~ (built 26 December 2026); the phone app's screens; the thin clients' image.
 - **Where:** the guides and procedures named in each entry; [the Windows client](guides/desktop-client.md), [thin clients](guides/thin-clients.md) section 30.
 
 ### One owner; only the owner names administrators; an emergency pause between them (owner, 25 December 2026, P398)

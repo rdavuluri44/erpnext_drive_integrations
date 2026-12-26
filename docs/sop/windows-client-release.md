@@ -28,7 +28,7 @@ other keys apart from the one stored on the user phone". There is no key to keep
 
 ## Before the first release
 
-1. The phones that count are set up, two at least ([SOP](update-approval-phones.md)), and `trusted_phones` is in the private `config.json`.
+1. The phones that count are set up: on a test site the owner's, in production two, either one approves alone ([SOP](update-approval-phones.md)), and `trusted_phones` is in the private `config.json`.
 2. **`update_url` is an address on the ordinary internet, at a name of its own:** not one of `hosts`, not a private address. A paused PC has lost the private
    way to the ERP and must still get the fix. Packing refuses the wrong kind; it cannot see what a name resolves to, so open it from a computer that is not
    on the private network.
@@ -37,7 +37,7 @@ other keys apart from the one stored on the user phone". There is no key to keep
 
 ## Steps
 
-**There is no page for this in the business system yet;** steps 7 and 8 are calls (guide, section 5) until it exists.
+**The approval is on the page `/admin-updates`** (guide, section 3). Adding the release file is still a call, `add_release` (guide, section 5): the page has no agreed text for it.
 
 ### A. A release
 
@@ -56,7 +56,7 @@ other keys apart from the one stored on the user phone". There is no key to keep
 6. **The operator puts `wc-1.2.3.zip` on the update server first** and checks from outside that it downloads and its size fits. After the approval the list goes out by itself; the other way
    round PCs are told of a package that is not there (`package_missing`).
 7. **The administrator opens the run on GitHub itself,** by typing the address or from their own bookmark, never by a link the business system or a message
-   gave, and writes down **version and code**. Then, on their own signed-in computer, adds `release-1.2.3.json` and starts the approval with a reason. The
+   gave, and writes down **version and code**. Then, on their own signed-in computer, adds `release-1.2.3.json` and starts the approval on `/admin-updates` with a reason. The
    reason stays in the business system; the published list always says "Approval of updates".
 8. **On the phone:** compare the version, the code (all 16 characters) and the line "Pause" with the note. The same: fingerprint. **Anything different: "Not me", and
    nothing else.** Then treat the business system's server as broken into.

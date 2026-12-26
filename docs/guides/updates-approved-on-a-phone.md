@@ -1,7 +1,7 @@
 # Updates approved on a phone (P198)
 
-**State:** built on the server and in the updater (25 December 2026), not released. **There is no page for it yet:** the calls exist, the
-administrator's page waits for the owner's word on its texts. The Windows client's updates use it; the thin client's part is there but switched
+**State:** built on the server and in the updater (25 December 2026), not released. The administrators' page is `/admin-updates`
+(26 December 2026); some steps are still calls (section 3). The Windows client's updates use it; the thin client's part is there but switched
 off. Tried with made-up keys and the same example files on both sides; not with a real phone (section 7). Development is assisted by AI agents.
 
 ## 1. What it is for, and who uses it
@@ -17,29 +17,51 @@ once for all PCs. No signing key of ours lies on a server, on GitHub or on a com
 
 ## 2. Setting it up from scratch
 
-1. Two people have key phones: the owner and at least one administrator.
+1. **How many phones** (owner, 26 December 2026): a test site's list holds only the owner's phone. Production has two, the owner's and one administrator's, and **either one
+   approves alone, not both together.** Nothing enforces it: the system takes 1 to 20 phones. ~~Two people have key phones, everywhere~~ (replaced 26 December 2026).
 2. The owner, on their own signed-in computer, calls `first_phones` for the product `windows`. **Today only an owner who is an administrator too can do
    this** (section 6).
 3. The answer, `trusted_phones`, goes into `config.json` in the private deployment profile. It reaches the PCs with the setup file.
-4. The owner adds an administrator's phone and approves that on their own ([SOP](../sop/update-approval-phones.md)). From then on two
-   phones count, and one may be lost.
+4. **Production only:** the owner adds an administrator's phone on `/admin-updates` and approves that on their own ([SOP](../sop/update-approval-phones.md)). From then on two
+   phones count, and one may be lost. On a test site leave this out; when that one phone is lost, every test PC needs a visit.
 5. The update server has a name of its own on the ordinary internet ([release SOP](../sop/windows-client-release.md)). The operator names the
    folder `desktop_updates_folder` in the site config, serves it there (or a copy of it), and starts `write_published` every 5 minutes by the server's timer (section 5). Try it once: it answers
    `nothing approved`.
 6. The first version is built, approved and published by the same SOP.
 
-Check at the end: `overview` shows two phones and the version that is out; a test PC installs it, and its `update-status.json` says `"reason": "ok"`.
+Check at the end: `overview` shows the phones of step 1 and the version that is out; a test PC installs it, and its `update-status.json` says `"reason": "ok"`.
 
 ## 3. The workflow
 
 1. A build on GitHub makes the package, the setup file and `release-<version>.json`, and prints a **code** like `7F3K-92QM-4T6P-XW2H`.
 2. An administrator opens that build **on GitHub itself**, not through the business system, and notes the version and the code.
-3. On their own signed-in computer they add the release file and start the approval with a reason.
+3. On their own signed-in computer they add the release file (still a call, `add_release`), open `/admin-updates` and start the approval with a reason.
 4. Their phone shows what will be signed. They compare version, code and pause with the note, then give the fingerprint.
 5. The server checks the approval as a PC would and the list is out. The server's timer writes it into the update server's folder. **So the package must lie
    there before the approval.** No call gives the list to a guest.
 6. Every PC checks everything again by itself before it installs.
 7. **Before 60 days are over** the version that is out is approved again. The code stays the same.
+
+**On the computer, `/admin-updates`** (texts: owner, 26 December 2026; versions, codes, names and dates are examples; the name is the setting `windows_client_name`):
+
+| Situation | Text | Buttons |
+|:--|:--|:--|
+| Nothing new | "All approved. Version 1.4 is out." | Pause |
+| A new version; or the one that is out needs a phone again, because its phone was removed or its days are over | "Version 1.5 is ready. Code: 7F3K-92QM-4T6P-XW2H. Compare it with the code on the build's page on GitHub. If they differ, do not approve." | Approve on my phone |
+| Waiting | "Open the request on your phone and approve it with your fingerprint." with the QR code, how to scan it and the time left, as on `/admin-computer` | Cancel |
+| Approved | "Version 1.5 is approved. PCs get it at their next check." | Close |
+| The approval ends within `update_approval_remind_days` | "Approve version 1.4 again before 23 February. After that, PCs stop getting updates." | Approve on my phone |
+| This phone does not count (`phone_not_trusted`) | "Your phone cannot approve updates yet. Ask an administrator whose phone can." | Close |
+| Add a phone | "Add Ravi's phone? Call them first and compare the code on their phone." and the code | Approve on my phone, Cancel |
+| Pause | "Pause ERP Desktop on all PCs? People have to stop working in it." | Approve on my phone, Cancel |
+| Failure, and a request that ended without the phone | "It did not work. Nothing was changed. Try again." | Try again, Close |
+
+- **"Nothing was changed" is said only when it is known.** A refusal is known. When an answer is lost, the page says "No connection. Look on your phone to see if it was saved. This page
+  looks again by itself." and reads the overview until it has it; then it says what holds.
+- **The page only asks.** The server checks each request, the phone decides, and approving the same version again keeps its pause and its last day for older versions.
+- **Not on the page, because no text is agreed:** the first phone, adding the release file, ending a pause without a newer version (a false alarm), removing a phone, a new beginning, and the
+  PCs without a good check. These are calls. While a new version waits or an approval is about to end, there is no Pause button: only "Nothing new" has one.
+- **The phone app shows no code of its own phone yet,** so "compare the code on their phone" cannot be done until it does.
 
 **On the phone** (the lines are built; **their headings and names are text to be agreed**):
 
@@ -72,6 +94,8 @@ who can (removed, switched off, paused, or changed to a new phone). Its sentence
 | Rule | Who, when, why |
 |:--|:--|
 | An administrator approves each update with the fingerprint, once for all PCs; any one is enough | Owner, 25 December 2026 |
+| A test site's list holds only the owner's phone; production has two, and either one approves alone. Not enforced | Owner, 26 December 2026. *Replaced* "two at least" everywhere |
+| The page asks for an approval again 15 days before its end; the number is the administrators' (design) | Day 45, when the release procedure approves again |
 | No key outside a phone. ~~An Ed25519 key and a spare, kept by the operator~~ | Owner, 25 December 2026: "i dont want any other keys apart from the one stored on the user phone". *Replaced* the key of 24 December 2026 |
 | A new administrator's phone counts only after a phone that counts already has approved it; the owner's counts from the start | Owner, 25 December 2026: nobody lets themselves in |
 | A list counts for 60 days | Owner, 25 December 2026. A list held back by somebody else ends by itself |
@@ -96,6 +120,7 @@ rights, so such a program can change its files, the updater and the phones it tr
 | Where | What |
 |:--|:--|
 | [`erpnext_drive_integrations/desktop_updates/`](../../erpnext_drive_integrations/desktop_updates/README.md) | lists, texts, approvals, the PCs' last checks; the calls with who may use them |
+| `www/admin-updates.html`, `www/admin_updates.py`, `public/desktop_updates/admin-updates.js` | the administrators' page, in the look of `/admin-computer`; `tests/test_desktop_updates_page.py` |
 | Record types **Desktop Release**, **Desktop Update List** | the builds; the lists with their approvals |
 | `custom_hr/computer_changes.py` (P364) | "started on the computer, approved on the phone": the QR code, the screen, "Not me" |
 | [`integrations/desktop-client/update/`](../../integrations/desktop-client/update/README.md) | the reader on the PC, packing, the codes on the PC's side |
@@ -106,6 +131,8 @@ rights, so such a program can change its files, the updater and the phones it tr
 | Setting | Default | Range | Who |
 |:--|:--|:--|:--|
 | `windows_update_alert_days` (Phone App Settings) | 7 | 3 to 30 | the administrators |
+| `update_approval_remind_days` (Phone App Settings) | 15 | 7 to 30 | the administrators |
+| `windows_client_name` (Phone App Settings) | ERP Desktop | up to 60 characters; the same as `name` in `config.json` | the administrators |
 | `desktop_updates_folder` (site config) | none: nothing is written | a whole path that exists and that only the business system can write to | the operator |
 | `trusted_phones` (`config.json`) | none, needed | 1 to 20 phones, as `first_phones` gives them | the operator, with a new setup file |
 | the product `thinclient` (`products.py`) | off | on or off | the developer, after the owner's decision |
@@ -136,11 +163,11 @@ These wait for the owner's decision (P198):
 - **The approving person's sign-in name is in the public list.** Today's phone app signs it. A small change in the app and the server can put a mark of the phone's key there instead. Lists approved before
   keep the name, so it is to be decided before the first real approval.
 - ~~A PC that never had a good check raises no alert.~~ *Closed 25 December 2026.* Still not told: a PC whose Desk no longer opens.
-- **Not agreed yet:** a reminder before the 60 days end, and a notice to the owner when a phone is added. Neither exists.
+- **Not agreed yet:** an alert before the 60 days end (the page says it, but only to somebody who opens it), and a notice to the owner when a phone is added. Neither exists.
 
 ## 7. Not tried yet
 
-The approval's text on a real phone; the migrate; a real update server and the timer that fills its folder.
+The page on a real site, in the Windows client and with a real phone; the approval's text on a real phone; the migrate; a real update server and the timer that fills its folder.
 
 ## 8. SOPs and related guides
 

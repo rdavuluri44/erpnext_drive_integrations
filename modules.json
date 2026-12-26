@@ -102,6 +102,9 @@
         "erpnext_drive_integrations/desktop_updates/**",
         "erpnext_drive_integrations/cloud_integrations/doctype/desktop_release/**",
         "erpnext_drive_integrations/cloud_integrations/doctype/desktop_update_list/**",
+        "erpnext_drive_integrations/public/desktop_updates/**",
+        "erpnext_drive_integrations/www/admin-updates.html",
+        "erpnext_drive_integrations/www/admin_updates.py",
         "tests/test_desktop_updates*.py",
         "tests/desktop_update_vectors.py"
       ],
@@ -110,7 +113,8 @@
       ],
       "tests": [
         "tests/test_desktop_updates.py",
-        "tests/test_desktop_updates_service.py"
+        "tests/test_desktop_updates_service.py",
+        "tests/test_desktop_updates_page.py"
       ],
       "upstream": []
     },

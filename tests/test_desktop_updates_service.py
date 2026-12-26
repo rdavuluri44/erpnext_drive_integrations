@@ -42,7 +42,8 @@ class Site(changes.Computer):
         utc = mock.patch.object(service, '_utc', side_effect=lambda: gates.NOW[0].replace(
             microsecond=0, tzinfo=datetime.timezone.utc))
         cint = mock.patch.object(gates.utils, 'cint', lambda v: int(v or 0), create=True)
-        ini = mock.patch.dict(gates.SETTINGS, {'windows_update_alert_days': 7})
+        ini = mock.patch.dict(gates.SETTINGS, {'windows_update_alert_days': 7, 'update_approval_remind_days': 15,
+                                               'windows_client_name': 'Example Desktop'})
         for patch in (utc, cint, ini):
             patch.start()
             self.addCleanup(patch.stop)
@@ -300,6 +301,30 @@ class AnUpdate(Site):
         self.computer(ADMIN)
         shown, _answer = self.release('1.2.0', self.config)     # again before its 60 days end: the same code
         self.assertIn('Code ' + rules.code(rules.digest(b'1.2.0')), shown['value'])
+
+    def test_what_the_page_is_told(self):
+        seen = lambda: self.request(updates.overview, 'windows')
+        self.assertEqual((seen()['name'], seen()['out'], seen()['releases']), ('Example Desktop', None, []))
+        self.assertEqual([(each['user'], each['code']) for each in seen()['others']],
+                         [(ADMIN2, rules.phone_code(rules.plain_key(changes.KEYS[ADMIN2][1])))], 'not the person who asks')
+        self.release('1.0.0', self.config)
+        self.assertEqual([(r['version'], r['known'], 'release_text' in r) for r in seen()['releases']], [('1.0.0', True, False)])
+        told = lambda: (seen()['out']['ending'], seen()['out']['over'])
+        self.assertEqual(told(), (False, False))
+        for days, wanted in ((44, (False, False)), (1, (True, False)), (14, (True, False)), (1, (False, True))):
+            self.later(days=days)
+            self.computer(ADMIN)
+            self.assertEqual(told(), wanted, days)
+        with mock.patch.dict(self.tables[service.RELEASES]['windows-1.0.0'], release_text=build('1.0.0', dict(self.config, serial=5))):
+            self.assertFalse(seen()['releases'][0]['known'])
+
+    def test_the_settings_of_the_page(self):
+        days, name = (app_settings.BY_KEY[key] for key in ('update_approval_remind_days', 'windows_client_name'))
+        self.assertEqual((days.default, days.low, days.high, days.owner_only, days.phone), (15, 7, 30, False, False))
+        self.assertEqual((name.default, name.owner_only, name.phone, name.range_text()), ('ERP Desktop', False, False, 'up to 60 characters'))
+        for bad in ('x' * 61, 'a<b', 'a' + chr(10) + 'b'):
+            with self.assertRaises(app_settings.SettingError):
+                app_settings.check(name, bad)
 
     def test_two_at_the_same_moment(self):
         self.request(updates.start_phones, 'windows', WHY, add=ADMIN2)
