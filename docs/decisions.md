@@ -4,6 +4,99 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### The fourth build of the Windows client: how the entries below belong together (owner, 26 December 2026, P198, P347, P374, P397, P398)
+
+- **Decided (owner):** every open point was settled one by one, then "build faster with several agents". One entry per decision follows; "design" marks what the owner did not say.
+- **State (27 December 2026):** all parts are joined on one branch. **Nothing is merged to main, released or run on our servers.** Tried with unit tests, stand-ins and GitHub's computers, the app on real Windows there.
+  Not tried together: a real Desk, sign-in service, mail server, scanner, relay, phone and thin client.
+- **How it was checked:** each part by a reader who had not built it, then the places where two parts meet. The second look found what no part's own tests could, for example an address for the help picture that one side made and the other refused.
+- **Tests:** one check is red on purpose until the owner has answered whether approving a website also needs the phone.
+
+### The Windows client runs on Electron; thin clients stay on Chromium (owner, 26 December 2026, P198)
+
+- **Decided (owner):** Electron for the whole client, the Desk and outside websites. **Replaces** CEF (24 December 2026).
+- **Why:** one browser for Windows, and later Mac and Linux; open source; security fixes within days. A trial signed in with a phone first.
+- **Compared:** CEF, Microsoft's WebView2 (faster fixes on Windows, no Linux), Electron.
+- **Settled while building (design):**
+  - Outside websites live in a session of their own, in memory, behind a filter of ours: only listed hosts, port 443, no private addresses. They never get the screen.
+  - They cannot print: "Print to PDF" would go around a download that is not allowed. The engine's own switch does it, so "Leave this page?" and working offline are lost there.
+  - Nothing of ours stays on the PC: no disk cache, received files stay in memory until they are in Drive, and a sign-out wipes what our sites kept. No spell checking: its dictionary would come from another company's server.
+- **Known costs:** Windows' own print window without a preview, no computer sound in a shared screen, one more sign-in after the change.
+- **Where:** [the Windows client](guides/desktop-client.md); [releasing it](sop/windows-client-release.md), [a late browser fix](sop/windows-client-late-browser-fix.md).
+
+### Outside websites only after approval; upload and download off unless ticked (owner, 26 December 2026, P374)
+
+- **Decided (owner):** "we dont restrict real work but dont allow unrestricted info exchange". The same rules on both clients. A person asks for a site, an administrator approves it; three questions and a warning when a guideline is
+  broken; some categories are never allowed. Sites that were on the list keep upload and download.
+- **Why:** a file sent to or fetched from a website by hand leaves no trace with us.
+- **Settled while building (design):** uploads and downloads are recorded (site, name, size). An address beneath an approved site takes its ticks. An address the thin client would refuse is refused by name when it is typed.
+- **Open:** whether an approval also needs the phone. Until then the check for it stays red.
+- **Where:** [the Web app](guides/thin-client-web.md); [approving a website](sop/website-approval.md).
+
+### A file link in a mail becomes an upload to us (owner, 26 December 2026, P397)
+
+- **Decided (owner):** the sender is asked to upload the file to our server; no download services. Somebody the person has written to before is asked at once, automatically; anybody else only when the person clicks.
+  Five safeguards: a sender who may be forged counts as unknown; one reply for each mail; none to automatic mail; none to spam; at most three a day to one sender. Our request goes to the sender only.
+- **Who gets the file:** each of our recipients gets a link in the same mail thread. Anyone in the company with the link may open it after signing in, "we dont diferentiate an attachment from a link". It is kept as long as mail.
+- **Why:** files arrive where we scan, keep and find them, and there is proof of who sent what.
+- **Where:** [file requests](guides/file-requests.md); [file links](sop/file-links.md).
+
+### An archive for files older than three years (owner, 26 December 2026, P397)
+
+- **Decided (owner):** one mechanism: copy to slow storage in two places, compare, only then remove the original. The name stays where it was; one click asks for the file and it is back within 24 hours. Links first, then mail, then
+  Drive with chat, each after its own trial.
+- **What the trials showed (27 December 2026):** uploaded files can be archived. Mail cannot safely: a stored mail can only be replaced as a whole, which breaks signatures. Drive, and chat's files in it, cannot at the version we run:
+  opening, links, old versions and folder downloads answer with errors. Both stay where they are and their switches stay off. To be tried again at each upgrade of the mail server and of Drive.
+- **Settled while building (design):** the switches cannot be turned on while a store or the key is missing. A store that does not answer is tried again; nobody is told that a file is lost before every copy is known to be.
+- **Where:** [the archive](guides/file-archive.md); [its procedure](sop/file-archive.md).
+
+### Help inside the Desk: who helps, what they see, and how the picture travels (owner, 26 December 2026, P198, P347)
+
+- **Decided (owner):** "for functional support, let anyone from higher heirarchy jump in to help the junior person". Help with work goes to everybody above the person, a problem with the computer to all administrators; the first to
+  answer takes it. The person allows it and can end it at any time; the helper only looks, inside their own Desk. A page the helper could not open with their own sign-in is covered. At most 60 minutes, over the private network only.
+- **Replaces** the owner's list of people who may view screens (25 December 2026), and UltraVNC's viewer (21 December 2026).
+- **Why:** an administrator has no business seeing, for example, salaries.
+- **Settled while building (design):**
+  - Not sure means covered: a page not fully drawn, an open dialog, an unsaved record, a custom report, a page zoomed with two fingers. Dashboards, print views, profiles and Insights are always covered, so there is less help there.
+  - Our relay passes the picture on and keeps none. The business system signs each address; an unsigned one gets no place. The picture is shown with noVNC.
+  - A helper at a thin client reaches the relay through the thin clients' gate, by a name of the relay's own; nothing else of their traffic moves.
+  - One record for each attempt, never overwritten. The view ends with either person's sign-in, and when the person's Desk page goes away.
+- **Where:** [help inside the Desk](guides/support-help.md); [viewing](sop/windows-client-support-viewing.md).
+
+### One fixed place for messages in the Desk's top bar (owner, 26 December 2026, P198)
+
+- **Decided (owner):** "let us have a fixed area for notifications so the user wouldn't miss them. and ofcourse, no option to swtich them off". Only messages without a number of their own appear there. One that needs an answer stays until it has one.
+- **Replaces** "no bell" (29 November 2026) and the messages at the bottom right.
+- **Limit:** Windows' own notifications can be silenced in Windows while the client is put away.
+- **Where:** [the Desk](guides/desk-portal.md).
+
+### Browser sign-ins: one check at the common sign-in page, and a pass for 24 hours (owner, 26 December 2026, P198)
+
+- **Decided (owner):** the check moves to the sign-in service, so it covers the business system, Drive, mail and chat. On phones only our phone app is let in. An administrator may give a pass of at most 24 hours with a reason; the owner is
+  told at once. Taking somebody off the list needs a reason too. Still built and **off**.
+- **Replaces** "phones are not affected" and the open point about the pass (25 December 2026).
+- **Settled while building (design):** the Windows clients have a private way in of their own, never the thin clients' one. The computer a session was proven on is stored with the session, not in a cache that each release empties.
+- **Before it is switched on:** PCs approved with an earlier test build are approved again, or they cannot sign in.
+- **Where:** [sign-in](guides/sign-in.md); [the block and the pass](sop/browser-block-and-pass.md).
+
+### The master password waits 24 hours too (owner, 26 December 2026, P398)
+
+- **Decided (owner):** a new owner's phone set up with the master password and the face check counts after 24 hours. Everybody concerned is told, and the old phone or any administrator can stop it. **Replaces** "at once" (25 December 2026).
+- **Why:** a stolen password alone must not be enough before somebody notices.
+- **Where:** [the owner](guides/owner-and-administrators.md); [getting ownership back](sop/ownership-recovery.md).
+
+### The update page: pause at any time, end a false alarm, one phone more or less (owner, 26 December 2026, P198)
+
+- **Decided (owner):** a pause is offered whenever a version is out; a false alarm is ended with an approval on a phone; a reminder before an approval runs out also goes to the administrators; every request keeps its typed reason. The first
+  phone, the release file and adding or removing a phone are on the page now.
+- **Replaces** "Not on the page, because no text is agreed" in the entry of 26 December 2026 below.
+- **Where:** [updates approved on a phone](guides/updates-approved-on-a-phone.md); [the phones that approve](sop/update-approval-phones.md).
+
+### Files received with LocalSend on the Windows client go to Drive (owner, 26 December 2026, P198)
+
+- **Decided (owner):** to Downloads in the person's Drive, as on a thin client, not to the PC; a failed save leaves nothing on the PC. **Replaces** "The file is in your downloads." (24 December 2026).
+- **Where:** [the Windows client](guides/desktop-client.md), [LocalSend](guides/thin-client-localsend.md).
+
 ### Get help on the thin client: only our relay connects, for a view the ERP allowed, and grey boxes are painted in (P198, P347, owner, 26 December 2026)
 
 - **Decided (owner, 26 December 2026; the shared contract `integrations/desktop-client/CONTRACT.md` section 17):** a
@@ -139,6 +232,8 @@ A review of our own code by an AI agent, not an outside audit. Nothing was relea
 
 ### Before and during a pause, a PC that gets no updates, and who may view a screen (owner, 25 December 2026, P198)
 
+> The list of people who may view screens was replaced on 26 December 2026: "Help inside the Desk", above.
+
 - **Decided (owner):** before a pause "ERP Desktop will pause for a security update at 14:30. Save your work in Mail before then, or it will be lost."; paused "ERP Desktop is paused for a security update.
   Use your phone for now." (**replaces** "Use the ERP in your browser for now."). The administrators are told when a PC in use had no update check for 7 days, their setting. The people who may
   view screens for support are a list in the business system, "Who may view screens for support" (**replaces** `support_admins` in the program's settings).
@@ -178,6 +273,8 @@ A review of our own code by an AI agent, not an outside audit. Nothing was relea
 - **Where:** [sign-in](guides/sign-in.md); [lost phone](sop/lost-phone-end-all-sessions.md); register FRAPPE-44, AUTHENTIK-22.
 
 ### Browser sign-ins on PCs can be blocked: built now, and off (owner, 25 December 2026, P198)
+
+> Where the check is made, phones, and the pass were changed on 26 December 2026: "Browser sign-ins: one check", above.
 
 - **Decided (owner):** the block is built now and is off, "only after the WC is in production"; switched on for each person once their PC has the client. Phones and thin clients are not affected.
   Text: "Use ERP Desktop on this PC to sign in. Ask your administrator if you do not have it."
@@ -435,6 +532,8 @@ affected. The points are design, not the owner's words.
   browser fix](sop/windows-client-late-browser-fix.md), [LocalSend](guides/thin-client-localsend.md).
 
 ### The Windows client's first version: what is in it, its window, its engine and its updates (owner, 24 December 2026, P198)
+
+> The browser engine was changed from CEF to Electron on 26 December 2026: "The Windows client runs on Electron", above.
 
 - **Replaced in part (owner, 25 December 2026, P198):** Alt+F4 does nothing; updates are approved on a phone instead of signed with our own
   key; one window. See the entries of that day above.
@@ -814,6 +913,8 @@ affected. The points are design, not the owner's words.
   `tests/test_thinclient_install.py`. AI-assisted by Claude Code.
 
 ### The Windows client ("WC"): our own desktop app, module `desktop-client` (owner, 24 December 2026, P198)
+
+> The browser engine was changed from CEF to Electron on 26 December 2026: "The Windows client runs on Electron", above.
 
 - **Decided (owner):** we build a Windows app with its own browser window and its own private-network node. It is one
   more module of this repository, as the entry "One repository, with the phone app, the thin client and the Windows
@@ -2252,6 +2353,8 @@ affected. The points are design, not the owner's words.
   `tests/test_site_map.py`, `tests/test_site_map_maker.py`.
 
 ### Thin clients: the support screen is viewed with UltraVNC's viewer, view-only, by a signed-in administrator; TigerVNC is the alternative — P348 (owner, 21 December 2026)
+
+> Replaced on 26 December 2026: "Help inside the Desk", above.
 
 - **Decision (owner, 21 December 2026: "ok, go" to "Do you want UltraVNC as the viewer, with TigerVNC as the
   alternative?"):** the viewer for the thin clients' support screen (P194, "Support with the person's consent") is the
