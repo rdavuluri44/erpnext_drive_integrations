@@ -12,7 +12,8 @@ For all of them the helper reads every permission level the person reads, no fie
 need the right to all pay. A manager therefore sees a payslip only when it is their own.
 
 Everything else is covered: a record not saved yet (Duplicate and "Create" open it already filled from another record), reports made
-by a script and custom reports (they may choose their rows by who asks), mail, chat, Drive, the web windows, the editor, custom pages (they show what the person may see, and
+by a script and custom reports (they may choose their rows by who asks), mail, chat, Drive, the web windows, the editor,
+custom pages (they show what the person may see, and
 no rule tells what that is), prints, dashboards, calendars, kanban boards, and every address that is not written exactly as the
 Desk writes it. The parts of an address are read as Frappe's own router reads them (`frappe/public/js/frappe/router.js`, v16):
 where two readings are possible, both must be allowed. Written with AI assistance (Claude).
@@ -132,7 +133,9 @@ def _record(doctype, name, helper, person):
     if meta.issingle:
         return name == doctype and not _pay(meta.module, doctype) and bool(frappe.has_permission(doctype, 'read', user=helper))
     found = frappe.db.get_value(doctype, name, 'name')
-    if found is None or str(found) != name:  # not saved yet: it may be filled from a record the helper cannot open. And the database finds a name in any case; only the very name is this record
+    # Not saved yet: it may be filled from a record the helper cannot open. And the database finds a name in any case; only the
+    # very name is this record.
+    if found is None or str(found) != name:
         return False
     if not frappe.has_permission(doctype, 'read', doc=name, user=helper):
         return False
