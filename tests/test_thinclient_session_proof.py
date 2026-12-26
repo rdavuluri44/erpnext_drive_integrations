@@ -323,9 +323,10 @@ class ProfileCtl(unittest.TestCase):
             with mock.patch.object(tcproof, 'proof', return_value={'key': KEY, 'signature': SIGNATURE}) as proof, \
                     mock.patch.object(self.ctl, '_desk_url', return_value='https://erp.example.com/app'):
                 got = self.ctl.dispatch(1000, {'verb': 'proof', 'args': {'challenge': CHALLENGE}})
+            was = self.ctl.was()    # while the node's name is patched: without it, it is this computer's own
         self.assertEqual(got, {'key': KEY, 'signature': SIGNATURE})
         self.assertEqual(proof.call_args[0][1:], (DEVICE, self.ctl.next_id, 'https://erp.example.com/app'))
-        self.assertEqual(proof.call_args[1], {'was': self.ctl.was()})   # the helper's own `was`, as in /session/status
+        self.assertEqual(proof.call_args[1], {'was': was})   # the helper's own `was`, as in /session/status
 
     def test_a_refusal_keeps_its_code_and_status(self):
         with mock.patch.object(tcproof, 'node_device', return_value=DEVICE):
