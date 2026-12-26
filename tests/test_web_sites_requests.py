@@ -530,7 +530,7 @@ class Page(Site):
             got = self.save(*bad)
             self.assertEqual((got['error'], got['message']), ('never', W.TEXT_NEVER))
         for own in ('erp.example.com', 'example.com', 'x.erp.example.com'):
-            self.assertEqual(self.save(site('Own', own, **YES))['error'], 'not_saved')
+            self.assertEqual(self.save(site('Own', own, **YES))['message'], f'This is not a web address: {own}.')
 
     def test_an_older_page_does_not_undo_a_decision(self):
         old = self.api.get()
@@ -573,9 +573,11 @@ class Page(Site):
         for bad in ('https://b.example:8443/', 'https://b.example/{x'):
             self.in_force('https://a.example/', bad)
             before = FAKE.single
-            self.assertEqual(self.api.get()['sites'], [])
+            page, says = self.api.get(), f'This is not a web address: {bad}.'
+            self.assertEqual((page['sites'], page['message']), ([], says))
             self.api.publish_if_behind()
-            self.assertEqual(self.save(site(**YES))['error'], 'not_saved')
+            got = self.save(site(**YES))
+            self.assertEqual((got['error'], got['message']), ('not_saved', says))
             self.assertEqual((FAKE.single, FAKE.sent), (before, []))
             [line] = FAKE.committed[2].values()
             self.assertEqual((line['state'], line['title']), ('open', 'Websites: list_in_force_refused'))
@@ -583,6 +585,45 @@ class Page(Site):
         self.in_force('https://a.example/')
         self.assertEqual(len(self.api.get()['sites']), 1)
         self.assertEqual([a['state'] for a in FAKE.alerts.values()], ['resolved'])
+
+    REFUSED = (400, {'ok': False, 'code': 'refused', 'message': 'the thin-client settings have problems:'})
+
+    def test_an_address_of_ours_only_the_publisher_knows_is_named(self):
+        self.add()
+        FAKE.committed, FAKE.publisher = FAKE.state(), self.REFUSED
+        got = self.save(self.listed()['tax'], site('Bank', 'bank.example', **YES), site('Files', 'files.example.com', **YES))
+        self.assertEqual((got['error'], got['message']), ('not_address', 'This is not a web address: files.example.com.'))
+        self.assertEqual(list(self.listed()), ['tax'])
+        self.assertEqual(self.save(self.listed()['tax'], site('Bank', 'bank.example', **YES))['message'], W.TEXT_NOT_SAVED,
+                         'not known which: no address is blamed')
+        FAKE.publisher = (400, {'code': 'refused', 'message': "web.sites[1].hosts: bank.example is the Desk's own domain"})
+        self.assertEqual(self.save(self.listed()['tax'], site('Bank', 'bank.example', **YES))['message'],
+                         'This is not a web address: bank.example.')
+
+    def test_a_stored_site_the_publisher_refuses_later_is_named(self):
+        self.add(address='files.example.com')
+        FAKE.single['published'], FAKE.publisher = '', self.REFUSED
+        self.api.publish_if_behind()
+        [line] = FAKE.alerts.values()
+        self.assertEqual((line['state'], line['title'], line['detail']), ('open', 'Websites: list_refused', 'files.example.com'))
+        FAKE.publisher = (200, {'ok': True})
+        self.api.publish_if_behind()
+        self.assertEqual([a['state'] for a in FAKE.alerts.values()], ['resolved'])
+
+    def test_a_stored_address_from_before_is_named_at_the_next_save(self):
+        self.add()
+        FAKE.single['sites'][0]['url'] = 'https://tax.example/a?x=1'
+        got = self.save(*self.api.get()['sites'], site('Bank', 'bank.example', **YES))
+        self.assertEqual((got['error'], got['message']), ('not_address', 'This is not a web address: https://tax.example/a?x=1.'))
+        self.assertTrue(self.save()['ok'], 'it can be removed')
+
+    def test_our_own_domain(self):
+        for host, domain in (('erp.example.com', 'example.com'), ('example.com', 'example.com'), ('a.b.example.co.in', 'example.co.in'),
+                             ('me.github.io', 'me.github.io')):
+            self.assertEqual(W.own_domain(host), domain)
+
+    def test_a_pasted_address_still_gives_its_host(self):
+        self.assertEqual(self.ask("https://shop.example/a'b?x=1#y"), {'ok': True, 'state': 'sent'})
 
     def test_a_list_in_force_that_cannot_be_read_now_is_not_wiped(self):
         self.in_force('https://a.example/')
@@ -1021,6 +1062,11 @@ class InABrowser(unittest.TestCase):
         page.wait_for_timeout(200)
         self.assertEqual(self.sent[-1], ('decide', {'id': 'r2', 'approve': True, 'name': 'Our bank', 'work': False, 'personal': True,
                                                     'send_out': False, 'download': True}))
+
+    def test_a_list_in_force_that_cannot_be_taken_over_is_named(self):
+        said = 'This is not a web address: https://b.example:8443/.'
+        page = self.page({'get': [{'version': 'v0', 'sites': [], 'message': said}], 'requests': [{'requests': []}]})
+        self.assertEqual(page.inner_text('#ws-status'), said)
 
     def test_refuse_and_never(self):
         page = self.page({'get': [self.LIST], 'requests': [self.ASKED],

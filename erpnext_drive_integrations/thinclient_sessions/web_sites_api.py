@@ -118,15 +118,17 @@ def _call(method, path, body=None, opener=None):
 
 
 def _publish(rows):
-    """The list to the settings publisher; True when it took it, False when it refused it, None when that is not known (no
-    answer, or an error on its side: it may have signed the list all the same). A publisher from before the two file ticks refuses it,
+    """The list to the settings publisher: (taken, refused). taken: True, False when it refused the list, None when that is
+    not known (no answer, or an error on its side: it may have signed the list all the same). refused: its words when a
+    rule of the thin client refuses a site, else None. A publisher from before the two file ticks refuses it,
     and it is never sent without them: a thin client would then let every site upload and download."""
     body = web_sites.signed(rows)
     status, answer = _call('POST', '/publish', body)
     if status == 200 and answer.get('ok'):
         frappe.db.set_single_value(DOCTYPE, 'published', web_sites.digest(body), update_modified=False)
-        return True
-    return False if 400 <= status < 500 else None
+        return True, None
+    return (False if 400 <= status < 500 else None), (
+        str(answer.get('message') or '') if status == 400 and answer.get('code') == 'refused' else None)
 
 
 def publish_if_behind():
@@ -136,7 +138,12 @@ def publish_if_behind():
         return
     doc, sites_, _blocked = _load()
     if (_seeded(doc) or sites_) and doc.get('published') != web_sites.digest(web_sites.signed(sites_)):
-        _publish(sites_)
+        taken, refused = _publish(sites_)
+        if taken:
+            _try_alert(web_sites.code_alert('list_refused', state='resolved'))
+        elif refused is not None:         # its rules changed since: the administrators must learn which site it is
+            _try_alert(web_sites.code_alert('list_refused', detail=', '.join(
+                web_sites.refused_hosts(refused, _hosts(sites_), _own_host()))))
 
 
 # ---------- stored rows <-> the page ----------
@@ -204,6 +211,7 @@ def _load():
                 frappe.log_error(f'the list in force is not taken over: {exc.code} {exc.text}', 'Websites')
                 _try_alert(web_sites.code_alert('list_in_force_refused', detail=f'{exc.code} {exc.text}'.strip()))
                 frappe.db.commit()
+                doc.flags.web_refused = str(exc) if exc.text else ''      # for the page: which one it is
                 return doc, [], blocked_
             doc.seeded, doc.ticks = '1', 'set'        # from_signed has read the ticks: the patch has nothing to do
             _store(doc, rows, blocked_)
@@ -213,6 +221,10 @@ def _load():
             doc = frappe.get_single(DOCTYPE)
             rows, blocked_ = _rows(doc)
     return doc, rows, blocked_
+
+
+def _hosts(rows):
+    return [h for r in rows for h in [r['host'], *r['addresses']]]
 
 
 def _page(rows, blocked_):
@@ -277,10 +289,10 @@ def _change(doc, old, blocked_, new, given):
     and published. (rows, None), or (None, the refusal) with nothing changed."""
     not_saved = {'ok': False, 'error': 'not_saved', 'message': web_sites.TEXT_NOT_SAVED}
     if not _seeded(doc) and not old:       # the list in force is not known here: a save would wipe it
-        return None, not_saved
+        return None, dict(not_saved, message=doc.flags.get('web_refused') or web_sites.TEXT_NOT_SAVED)
     try:
         rows = web_sites.clean(new, web_sites.limits(doc.get('all_thin_clients_new')),
-                               had={h for r in old for h in [r['host'], *r['addresses']]}, own=_own_host(),
+                               had=set(_hosts(old)), own=_own_host(),
                                had_own=[r['host'] for r in old])
         earlier = frappe.get_all(LOG, filters={'action': 'answers', 'host': ['in', [r['host'] for r in rows]]},
                                  fields=['host', 'detail'], limit=0) if rows else []
@@ -300,13 +312,19 @@ def _change(doc, old, blocked_, new, given):
             _alert(web_sites.guideline_alert(row, sessions._full_name(frappe.session.user), now), read=True)
     _answer_listed(rows)
     _tell_suffixes(rows, old)
-    taken = _publish(rows)
+    taken, refused = _publish(rows)
     if not taken:
         frappe.db.rollback()           # nothing stored: the clients keep what they have
         frappe.log_error('the settings publisher did not take the list', 'Websites not saved')
         if taken is None:              # it may have taken it: the hourly job sends the stored list again
             frappe.db.set_single_value(DOCTYPE, 'published', '', update_modified=False)
             frappe.db.commit()
+        # The publisher took the old list, so it refuses something new: say which address, when that is known.
+        hosts = [h for h in _hosts(rows) if h not in _hosts(old)]
+        hosts = web_sites.refused_hosts(refused, hosts, _own_host()) if refused is not None else []
+        if hosts:
+            return None, {'ok': False, 'error': 'not_address',
+                          'message': web_sites.TEXT_NOT_ADDRESS.format(text=', '.join(hosts)[:500])}
         return None, not_saved
     return rows, None
 
@@ -338,8 +356,8 @@ def _answer_listed(rows):
 @frappe.whitelist(methods=['GET'])
 def get():
     _admin()
-    _doc, rows, blocked_ = _load()
-    return _page(rows, blocked_)
+    doc, rows, blocked_ = _load()
+    return {**_page(rows, blocked_), 'message': doc.flags.get('web_refused') or ''}
 
 
 @frappe.whitelist(methods=['POST'])

@@ -207,6 +207,52 @@ class Publisher(unittest.TestCase):
                          'the profile itself is not changed')
         self.assertEqual(pub.in_force(self.config), self.listing())
 
+    def test_what_the_erp_takes_the_publisher_takes(self):
+        """The ERP's real list through the publisher's real rules: one address the thin client refuses fails the whole list,
+        so the ERP must refuse it first, by itself."""
+        signs = [chr(c) for c in range(32, 127)]
+        odd = [*(f'https://tax.example/a{c}b' for c in signs), *(f'https://tax.example{c}' for c in signs),
+               *(f'https://t{c}x.example/' for c in signs), *(f'https://tax.example/{c}' for c in signs),
+               'https://tax.example/path?x=1', 'https://tax.example?x=1', 'https://tax.example/?', "https://tax.example/it's",
+               'https://tax.example/$x', 'https://tax.example/#a', 'https://tax.example//a', 'https://tax.example/a/../b',
+               'https://tax.example/%2e%2e/', 'https://tax.example/' + 'p' * 200, 'https://tax.example/' + 'p' * 201,
+               'https://tax.example/\u00fc', 'https://t\u00e4x.example/', 'xn--tx-uia.example', 'tax.example.', 'TAX.example',
+               'tax.example:443', 'tax.example:8443', 'a@tax.example', '1.2.3.4', '0x7f.1', '127.1', 'tax', 'tax.local', 'tax.lan',
+               'x.ts.net', 'localhost', 'a_b.example', '-a.example', 'a-.example', 'a..example', 'a' * 64 + '.example',
+               '.'.join(['a' * 60] * 4) + '.example', '.'.join(['a' * 63] * 4), 'http://tax.example', 'tax.example\n', '9.example']
+        taken = {}
+        for address in odd:
+            for listed in (site(address=address), site(address='zoom.us', addresses=[address])):
+                try:
+                    body = web_sites.signed(web_sites.clean([listed]))
+                except web_sites.Invalid:
+                    continue
+                taken[address] = body['sites'][0]['url']
+                with self.subTest(address=address, beneath=bool(listed['addresses'])):
+                    pub.check(self.config, pub.web_list(json.loads(json.dumps(body))))
+        for name in ('A', '9 Lives', '\u0915\u094d\u0937', 'a' * 40, *(f'A{c}' for c in signs)):
+            try:
+                body = web_sites.signed(web_sites.clean([site(name=name)]))
+            except web_sites.Invalid:
+                continue
+            with self.subTest(name=name):
+                pub.check(self.config, pub.web_list(body))
+        self.assertGreater(len(taken), 100)
+        for refused in ('https://tax.example/path?x=1', "https://tax.example/it's", 'https://tax.example/$x', 'https://tax.example/#a'):
+            with self.assertRaises(web_sites.Invalid) as got:
+                web_sites.clean([site(address=refused)])
+            self.assertEqual(str(got.exception), f'This is not a web address: {refused}.')
+
+    def test_an_own_host_only_the_profile_knows(self):
+        profile = json.loads(self.profile.read_text())
+        self.profile.write_text(json.dumps({**profile, 'allowed_hosts': ['*.example.com']}))
+        rows = web_sites.clean([site(), site('Files', 'files.example.com')], own='erp.example.com')
+        with self.assertRaises(pub.Refused) as got:
+            pub.check(self.config, web_sites.signed(rows))
+        self.assertEqual(got.exception.code, 'refused')
+        self.assertEqual(web_sites.refused_hosts(got.exception.message, ['zoom.us', 'files.example.com'], 'erp.example.com'),
+                         ['files.example.com'])
+
     def test_nothing_is_kept_when_the_signing_fails(self):
         with self.assertRaises(pub.Refused) as got:
             pub.publish(self.config, self.listing(), run_sign=lambda argv: 3)
