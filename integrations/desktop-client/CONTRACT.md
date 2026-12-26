@@ -7,7 +7,7 @@ The agreed behaviour is in `docs/guides/desktop-client.md`. AI-assisted by Claud
 
 | Part | Folder | What it is |
 |:--|:--|:--|
-| App | `app/` | C++ on CEF (Chrome style, sandbox on): `wc.exe` is CEF's `bootstrap.exe` renamed, our code is `wc.dll`. Window, tray, keys, own-sites rule, downloads, printing, notifications. Replaces the step 0 trial in `shell/` |
+| App | `app/` | Electron (section 21; before 26 December 2026 C++ on CEF). Window, tray, keys, own-sites rule, downloads, printing, notifications. Replaces the step 0 trial in `shell/` |
 | Pages | `app/pages/` | Our own local pages, HTML, CSS and plain JS, no outside files, served by the app as `https://wc.invalid/<page>` |
 | Node | `node/` | Go, `wc-node.exe`: private network, password proxy, approval, LocalSend, support viewing |
 | Updater | `update/` | Install, autostart, update, removal, signature check |
@@ -358,7 +358,7 @@ PC the new setup file, started over the old version, is the visit; before it, th
 - The end of the person's phone sign-in ends their thin client and Windows client sessions at once (ERP side; the app sees its usual ended session).
 - The browser block is a setting that is off, and a list of persons. The app proves itself at the sign-in the way the ERP part defines here; its User-Agent
   is no proof.
-- **Who may ask to view a screen** is a person on the ERP's list. The node asks the ERP itself, over the private network, not the approval
+- **Replaced on 26 December 2026 by section 17:** who may ask to view a screen is a person on the ERP's list. The node asks the ERP itself, over the private network, not the approval
   service: that one holds the control server's key, hears the ERP only, and a Windows client has no way to it.
   - `POST /api/method/erpnext_drive_integrations.private_network.support_viewers.may_view` `{machine_key, name, viewer, signature}`, without a
     cookie. `viewer` is the sign-in name the control server gives for the viewer's device, unchanged. `signature` is the renewal key's (either
@@ -457,6 +457,8 @@ rule above applies, until a good proof or an approval. Without a proof sent, the
 
 ## 15. Who may view a thin client's screen (P198)
 
+**Replaced on 26 December 2026 by section 17** (the list, `may_view` and direct viewers). What stays from here: the road to the ERP, the key, the codes, the times.
+
 The owner's list "Who may view screens for support" (section 13) holds for thin clients too. The support gate (`thinclient-vnc-gate`) asks the ERP
 whether this person may view, signed with the key of section 14; there is no second key. The ERP's side is
 `private_network/support_viewers.py`. An older image does not ask, so nothing changes on it.
@@ -512,8 +514,8 @@ comes in through `announce` under its own name `x-d<N>`, and its key is kept und
 The same rules on the thin client and the Windows client (owner, 26 December 2026). Files of ours never land on the PC, and an outside website gets
 one only where an administrator allowed it.
 
-**The list.** A site is `{id, name, url, hosts, media, upload, download}`; `upload` and `download` are off for a new site. What the sites
-already listed get when the ticks are introduced is not decided yet. In the thin client's signed settings: `web.upload_sites` and `web.download_sites`, lists of site ids like
+**The list.** A site is `{id, name, url, hosts, media, upload, download}`; `upload` and `download` are off for a new site. The sites
+already listed keep both on when the ticks are introduced (owner, 26 December 2026). In the thin client's signed settings: `web.upload_sites` and `web.download_sites`, lists of site ids like
 `web.media_sites`; absent means off; an older image ignores them and keeps its former behaviour. Limits: 100 sites, 400 hosts, 100 ids per list, 20
 hosts per site. Until every thin client runs an image with these limits the ERP keeps the former ones (20 sites, 100 hosts): site setting, default former.
 
@@ -549,3 +551,106 @@ Drive, Personal, Downloads, as on the thin client; the bytes stay in memory, nev
 for any other the person confirms. The request carries our own upload link; the upload needs a code sent to the sender's address, and is scanned. Then a mail
 arrives for the person in the same thread, and they download the file themselves: nothing is saved into Drive by itself, and the sender gets no
 receipt (owner, 26 December 2026). The trail (mail id, request, upload, scan result, SHA-256, times) is kept.
+
+## 17. Help: a helper sees the person's screen inside the Desk (P198, P347)
+
+Replaces section 15's list and direct viewers, and section 13's `may_view` (owner, 26 December 2026). View only, private network only. UltraVNC and every other
+direct viewer go: administrators' devices no longer reach the viewing port.
+
+**The request.** ERP module `support_help/` (record "Help Request"). `kind` is `work` or `computer`. States: `waiting`, `taken`, `allowed`, then `ended` with
+a `reason`: `cancelled`, `declined`, `no_answer`, `ended_person`, `ended_helper`, `lost`, `time_limit`, `not_allowed`, `cover_failed`, `signed_out`.
+
+Who may help, checked at every step and every 20 seconds of a view: `work`: everyone above the person by `Employee.reports_to`, up the line (a loop or a switched-off
+account ends the walk), none: the administrators; `computer`: administrators. A paused administrator does not count. Never the person themselves.
+
+Calls (`support_help/api.py`, POST unless named, the ERP session of the Desk; refusals `{ok: false, code}`):
+
+| Call | Who | In | Out |
+|---|---|---|---|
+| `ask` | the person, on a proven thin client or Windows client | `kind` | `{ok, id}`; `already`, `device_unknown`, `nobody`, `too_many` |
+| `cancel`, `keep_waiting`, `end` | the person | `id` | `{ok}` |
+| `mine` GET | the person | - | `{request: {id, kind, state, helper, asked_at, reason} or null}` |
+| `list` GET | a helper | - | `{requests: [{id, name, kind, state}]}`, only those this person may take, and those another took a moment ago (`taken_by_other`) |
+| `take`, `drop`, `end` | a helper | `id` | `take`: `{ok}` or `taken_by_other`, `not_allowed`; `drop`: back to `waiting` |
+| `viewer` | the helper, after Allow | `id` | `{ok, url, ticket}`: the relay's address on this site and a ticket good once, for 30 seconds |
+| `may_show` | the person's Desk, before it draws a page | `id`, `app`, `route` | `{ok, show: true or false}`; anything unsure is false |
+
+`ask` binds the request to the device whose proof the ERP holds for this session (sections 13 and 14), never to one the page names.
+`may_show` answers with the **helper's** own rights: an ERP list, form, report or page they could open. Mail, chat, Drive, the web windows, the editor, pay pages without
+payroll rights and everything unknown are always false.
+
+**Device and ERP.** The gate (thin client) or the node (Windows client) believes no page. The Desk only names the view's `id`; the device asks the ERP itself, as
+section 15 describes the road (same site, TLS, no cookie, no redirects, 10 seconds, the key of section 13 or 14). Without that key: no view.
+Module `support_help/device_api.py`:
+- `view` `{machine_key, name, view, signature}`. Signed: five lines joined by `\n`: `tc-support-view-v1` or `wc-support-view-v1`, the site, `machine_key`, `name`, `view`.
+  In `message`: `{ok: true, allowed, state, helper, kind, until, secret_sha256, challenge}` or `{ok: false, code}` with section 15's codes. Only for this device's
+  own view. `challenge` is fresh at each answer, good once, for 60 seconds.
+- `answer` `{machine_key, name, view, challenge, answer, signature}`. Signed: seven lines: `tc-support-answer-v1` or `wc-support-answer-v1`, the site, `machine_key`, `name`,
+  `view`, `challenge`, `answer`. `answer`: `allow`, `decline`, `no_answer`, or `ended:<reason>`. `{ok: true}` or a code; a used or old challenge is `bad_proof`.
+
+**Order.** 1 the person asks. 2 A helper takes it; the ERP makes the one-time secret (32 random bytes, hex; it keeps the SHA-256 for the device). 3 The person's Desk sees
+`taken` and hands the id over: thin client `support-open` on the consent channel, Windows client `desktopClient.support.open(id)`. 4 The device asks `view`. 5 The question
+is drawn by the thin client's own extension or the Windows client's own window, **never by the Desk's page**, with the ERP's helper name; only a real click counts; 30 seconds. 6 The device sends
+`answer`. 7 Only then the ERP gives the relay the secret and the helper a ticket. 8 The relay dials the device. The device asks `view` every 20 seconds; `allowed: false` ends the
+view at once, no usable answer ends it 50 seconds after the last yes. 60 minutes at most.
+
+**The relay** (`integrations/support-relay/`, Go, one small container): a node of the private network with the tag `tag:support-relay`. The policy opens TCP 5900 of `tag:thinclient` and
+`tag:desktopclient` to this tag only. The helper's Desk connects by WebSocket on the site's own address, `/support-relay/<id>`, Origin checked, with the ticket in the first message, never in the
+address. The relay asks the ERP (`support_help/relay_api.py`, `redeem` and `still`, a secret from its environment) which device it is, dials that node by name, checks
+its tag, and writes one line, `support-v1 <view> <secret>\n`, before the picture's protocol (RFB, no password). It passes only the viewer's messages that ask for a picture; keys, clicks and clipboard are
+dropped here, and at the device again. It keeps no picture and logs no content.
+The device accepts a connection only from a node with this tag, only while an allowed view is open, the secret once, compared by its SHA-256 in constant time.
+
+**Covering.** A view **starts covered**. The Desk sends `cover` with a rising `seq`: either `all: true`, or `boxes: [[x, y, w, h], ...]` in device pixels of our window (at most 32), and the
+device answers `ok` with that `seq` once no picture without these boxes can leave any more. An empty `boxes` shows everything. Before a page is drawn the Desk
+asks `may_show`; until the yes it is covered. A page that may not be shown: its area, its tab's name and any message naming it are boxes. Scrolling, resizing, zooming or a lost message: `all` first, then the new boxes.
+No `ok` within 2 seconds: the view ends (`cover_failed`) and the page is drawn; the person's own work never waits for a view. Another window of any program, the locked screen and a window put away
+count as `all`. The box is flat grey; its text is drawn by the helper's Desk, not into the picture: the relay passes `{"covered": "all" | "part" | "none"}` as a text message.
+
+**Channels.** Thin client: `consent.sock`, beside today's messages: to the gate `support-open {view}`, `cover {seq, all, boxes}`, `support-close`; from it `cover-ok {seq}`, `support-state {state, helper}`,
+`support-ended {reason}`. Windows client: `desktopClient.can` has `support`; `desktopClient.support` has `open(id)`, `cover({seq, all, boxes})` (a promise of the `ok`), `close()`, `on("support", fn)`
+with `{type: "state", state, helper}` and `{type: "ended", reason}`. App and node carry the same as `support_open`, `support_cover`, `support_cover_ok`, `support_close`, `support_ended`; `support_ask`,
+`support_answer`, `support_bar` stay, with the ERP's helper name.
+
+**Record.** Who asked, who took it, the answers, start, end and reason, in the ERP; the device keeps its own lines as before. No picture and no page name is kept.
+
+## 18. The Desk's fixed place for messages
+
+One place in the top bar, `#ph-notice`, beside `#ph-status`; no switch turns it off. It shows the newest message with its button, `+N` for more, and a click opens the list. Only messages without a number of
+their own. The Desk has one function, `notices.put({key, text, actions, stay})` and `notices.drop(key)`; `stay` is `act` (until acted on or dropped), `seen` (until opened or closed) or
+`short` (6 seconds). The same `key` replaces. Every `#ph-saved` message goes through it. The Windows client's `notify` has one more `kind`: `help` ("Someone is seeking help.").
+
+## 19. File requests in mail (P397), the rest of section 16's last part
+
+ERP module `file_links/` (`file_requests.py`, `incoming.py`, `request_rules.py`).
+- **Automatic**, on arrival, when the sender is known (one of our recipients has written to that address before) and all of these hold: the sender's address passed the mail server's checks (else: unknown);
+  not marked as spam; not an automatic mail (`Auto-Submitted`, `Precedence`, `List-*`, an empty return path); no request yet for this Message-ID; fewer than `file_request_auto_per_day` (3; 0 to 20) today for this sender.
+- The request goes **to the sender only**, once per mail, with `Auto-Submitted: auto-replied`, in the thread.
+- When the file has arrived and is clean, or had a virus, **every recipient of ours of the first mail** gets their own mail in the same thread, whomever the sender included; nobody outside does; a blind
+  copy is never named to others. The same when the sender answers the request with the file attached.
+- **The file's link** opens for everybody signed in to the ERP, for nobody else; each opening is recorded (who, when). The link holds an unguessable id. Kept as long as mail (`retention_days` of the mail
+  settings), deleted together with it; no earlier change or deletion, by nobody.
+- Calls for Mail's page: `file_requests.state(message_id)`, `file_requests.ask(message_id)`: `asked`, `asked_before`, `confirm` (unknown sender), `not_a_file_link`.
+- Upload: at most `file_request_max_mb` (100; 1 to 500), `file_request_days` (7; 1 to 30).
+
+## 20. The archive for old files
+
+ERP module `file_archive/`: one engine, one adapter for each kind (`links`, `mail`, `drive`; chat files are Drive files). A kind works only while `archive_<kind>` is on; each is off by default until its trial has passed.
+- **Night job:** files older than `archive_after_days` (1095; 365 to 3650) are copied to two stores (`stores` in the deployment profile: two S3 addresses or folders, never the same one), both copies are read back
+  and compared by SHA-256 and size, and only then the adapter removes the original and leaves the entry. Any failure leaves the original and raises one alert.
+- **Ask:** `archive.ask(kind, id)`: `{ok, state}`: `asked`, `coming`, `here`. Brought back at the next quiet time (`archive_quiet_from`, `archive_quiet_to`: 22:00 to 06:00), always within 24 hours, checked by SHA-256, and here
+  for `archive_back_days` (30; 1 to 365). `archive.state(kind, ids)` for the note beside a file. Who may ask: who may open the file.
+- **End:** when the kind's own rule deletes the file, both copies go too.
+- Texts: the agreed table; administrators see names, for private files only the person and the date.
+
+## 21. The Windows client on Electron
+
+The app in `app/` is Electron, one version pinned with its checksum in `app/electron.lock.json`; CEF's files go. Sections 1 to 12 stay as they are where they say "app": same pages, same `window.desktopClient`, same node
+lines, same updater files. What differs:
+- `chromium_min` is read from `electron.lock.json`; the release's engine version is Electron's and Chromium's.
+- No Node.js in any page: sandbox on, context isolation on, no integration, no `remote`; `window.desktopClient` and `window.wcPage` come from preload scripts and only for the exact origin's top frame. Fuses: run-as-node, the inspect
+  arguments and NODE_OPTIONS off, asar integrity and only-load-from-asar on, cookie encryption on. Our start code ends the program when a debugging switch is on the command line.
+- Every session goes through the node's proxy or our own filter proxy; no request goes around it (`host-resolver-rules` for prefetch). The outside window has a session of its own in memory, wiped at the sign-out, and its
+  filter proxy lets only the listed hosts out and nothing into the private network.
+- An outside site's upload and download: refused by default; with the tick the bytes stay in memory and go to the Desk (section 16). A cancelled download must leave no file on the disk.
+- Downloads of our own sites also stay in memory and go into Drive (section 16); LocalSend's received files too (`GET /received/<id>` of the node's helper port, as on the thin client).
