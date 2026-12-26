@@ -201,7 +201,7 @@ enrolment bundle. Section 8 and the SOP "Enrolling a company's thin clients" hav
   shared. remote admin can't operate or execute any commands in the remote session. thats the baseline"); the thin
   client itself refuses keys and clicks (wayvnc with its input disabled) from the next thin-client update, so the
   baseline does not rest on the viewer's switch. Steps: SOP `thin-client-image.md`, "Support with the person's
-  consent".
+  consent". **Replaced** 26 December 2026: the helper sees it inside the Desk, no viewer program ([guide](support-help.md)).
 - **A support session is view-only** (owner, 21 December 2026: "only the screen is shared. remote admin can't operate
   or execute any commands in the remote session. thats the baseline"). The thin client itself refuses the viewer's
   keys, clicks and pasted text (wayvnc `--disable-input`), so it does not depend on the viewer. See section 20.
@@ -6214,14 +6214,14 @@ real TPM and not with a real control server.
   the helper's calls are `POST /session/proof` (`bad-request` 400, `not-this-session` and `no-key` 409) and `/session/proof-refused`. Refusal of the business system: `tc_not_proven` (403; text to be agreed).
 - At a start with a session key the PC sends `key_signature` with `tpm.prove` (`tc-start-v1`). It is read only when the proof fails; without it an approval given before stays.
 - A desk is a name of its own, `<PC>-d<number>`, and sends its key itself.
-- `private_network/support_viewers.py`, `may_view`: `allowed`, or the codes `bad_request`, `not_known`, `bad_proof`, `too_many`, `not_available`. A device with a tag names no person and is refused.
+- ~~`private_network/support_viewers.py`, `may_view`~~ (gone, 26 December 2026): `allowed`, or the codes `bad_request`, `not_known`, `bad_proof`, `too_many`, `not_available`. A device with a tag names no person and is refused.
 - Interface: `integrations/desktop-client/CONTRACT.md`, sections 14 and 15.
 
 | Setting (Phone App Settings) | Default | Allowed | Who |
 | --- | --- | --- | --- |
 | `thinclient_ticket_proof` | `off` | `off`, `watch`, `on` | owner |
 | `thinclient_key_days`: how long a key vouched for by the chip counts | 7 | 1 to 30 days | owner |
-| `support_viewers`, "Who may view screens for support" | empty: nobody | accounts of administrators | owner |
+| ~~`support_viewers`~~ gone, 26 December 2026: [help inside the Desk](support-help.md) | | | |
 
 ### Setup checklist
 

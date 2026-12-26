@@ -106,9 +106,9 @@ and the settings-signing key (it stays on the production host, root-only).
 - **The Windows client has its own tag** (owner, 24 December 2026, P198; not on production): `tag:desktopclient` reaches
   the ERP on TCP 443, the call server beside it on UDP 7882 (calls in Chat, since 25 December 2026) and LocalSend (TCP 53317) on
   Windows clients and thin clients, which reach it there too. It never reaches
-  the thin clients' sign-in gate (so "thin client only" holds) or another server. `tag:admin` devices reach its viewing port
-  (TCP 5900), where the person must allow each session. Since 25 December 2026 the program also asks the business system whether that administrator is on the
-  owner's list and refuses a device with a tag, because a tag names no person: viewing works from an administrator's own sign-in (`group:admins`) only. **Replaced** the same day: "the ERP and nothing else", the trial's
+  the thin clients' sign-in gate (so "thin client only" holds) or another server. Its viewing port
+  (TCP 5900) and the thin clients' are open to the support relay (`tag:support-relay`) and nobody else, and the relay reaches nothing else ([help inside the
+  Desk](support-help.md); owner, 26 December 2026). ~~Administrators' devices reach the viewing port, 25 December 2026.~~ **Replaced** on 24 December: "the ERP and nothing else", the trial's
   rule, before LocalSend and viewing came into the first version. The first rules were tried on the test network; all of them
   on a real Headscale 0.29.8 on GitHub's runner (`.github/workflows/headscale-real.yml`). **A rule without `"proto"` lets UDP
   through as well** (seen there): the client's rule for 443 therefore says `"proto": "tcp"`. The phones' rule for 443 does not.

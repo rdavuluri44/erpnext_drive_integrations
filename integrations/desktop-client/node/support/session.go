@@ -11,39 +11,32 @@ import (
 	"time"
 )
 
-// The view-only server side of RFB 3.8 (RFC 6143): security type None, as on the thin client (the person is the lock),
-// raw and ZRLE pictures, the DesktopSize change. Nothing else is offered, so a viewer has no reason to send more.
+// The view-only server side of RFB 3.8 (RFC 6143): security type None (the person and the one-time secret are the lock),
+// raw and ZRLE pictures, the DesktopSize change. Boxes are painted into the raw picture before either packs it. Nothing else
+// is offered, so a viewer has no reason to send more.
 
 const (
 	msgSetPixelFormat, msgSetEncodings, msgUpdateRequest, msgKey, msgPointer, msgCutText = 0, 2, 3, 4, 5, 6
 
 	encRaw, encZRLE, encDesktopSize = 0, 16, -223
 
-	maxEncodings = 512      // in one message; UltraVNC sends about 40
-	maxText      = 16 << 20 // clipboard, chat or file bytes in one message: thrown away as they come, never kept
+	maxEncodings = 512     // in one message; noVNC sends about 25
+	maxText      = 1 << 20 // clipboard bytes in one message: thrown away as they come, never kept
 	writePiece   = 32 << 10
-)
 
-// ultraMessages are messages UltraVNC's viewer may send although nothing here offers them: type and length after the
-// type byte (rfb/rfbproto.h, 1.8.3.2). They are thrown away.
-var ultraMessages = map[byte]int{
-	8:   3, // SetScale
-	9:   3, // SetServerInput
-	10:  5, // SetSW
-	13:  0, // KeepAlive
-	15:  3, // PalmVNC SetScaleFactor
-	20:  0, // RequestSession
-	21:  1, // SetSession
-	100: 7, // HighResolutionWheel
-}
+	// coveredWord goes to the relay in the protocol's own message for a server's clipboard, before the picture it is about;
+	// the relay turns it into {"covered": ...} for the helper's Desk and passes no other such message.
+	coveredWord = "support-covered-v1 "
+)
 
 // timing is a value of each Support, so the tests can shorten it.
 type timing struct {
-	handshakeWait, messageWait, writeWait, grabWait, fastest, slowest, refresh, idleWait, listEvery, listAge, barWait time.Duration
+	handshakeWait, messageWait, writeWait, grabWait, fastest, slowest, refresh, idleWait, askEvery, yesAge, barWait, coverWait,
+	relayWait, lookEvery, consent time.Duration
 }
 
 var usual = timing{
-	handshakeWait: 60 * time.Second, // the viewer asks the administrator whether to trust a server without a password
+	handshakeWait: 20 * time.Second,
 	messageWait:   10 * time.Second, // from a message's first byte to its last
 	writeWait:     20 * time.Second, // for one piece of a picture
 	grabWait:      2 * time.Second,  // a window that takes longer is shown as blank
@@ -51,12 +44,18 @@ var usual = timing{
 	slowest:       500 * time.Millisecond, // while nothing changes
 	refresh:       15 * time.Second,       // one tile is sent again, so a viewer that is gone is noticed
 	idleWait:      5 * time.Minute,        // a viewer that asks for no picture (minimised, or gone) this long is ended
-	listEvery:     20 * time.Second,       // the list is asked again this often while somebody looks
-	listAge:       50 * time.Second,       // and a yes counts this long: without a new one the view ends
+	askEvery:      20 * time.Second,       // the ERP is asked again this often while a view is open
+	yesAge:        50 * time.Second,       // and a yes counts this long: without a new one the view ends
 	barWait:       5 * time.Second,        // for the app's word that the bar is on the screen
+	coverWait:     2 * time.Second,        // for a cover to hold
+	relayWait:     60 * time.Second,       // from Allow to the relay's connection: the helper's Desk asks every 2 seconds
+	lookEvery:     5 * time.Second,        // while the question is open: whether the helper is still there
 }
 
 const defaultW, defaultH = 1280, 720 // until the window has been seen once
+
+// What a viewer did wrong; the reason of such an end is "lost".
+var errProtocol, errIdle = errors.New("protocol error"), errors.New("viewer idle")
 
 type session struct {
 	s   *Support
@@ -80,8 +79,6 @@ type session struct {
 func (s *Support) session(parent context.Context, c net.Conn) error {
 	ctx, end := context.WithCancelCause(parent)
 	defer end(nil)
-	limit := time.AfterFunc(s.o.SessionLimit, func() { end(errLimit) })
-	defer limit.Stop()
 	defer context.AfterFunc(ctx, func() { c.Close() })() // whatever the reader and the sender are waiting for
 	v := &session{s: s, ctx: ctx, end: end, c: c, wake: make(chan struct{}, 1), pf: ownFormat, asked: time.Now()}
 
@@ -89,7 +86,15 @@ func (s *Support) session(parent context.Context, c net.Conn) error {
 	go g.run()
 	defer close(g.ask)
 
+	if err := s.firstBar(ctx); err != nil {
+		return err
+	}
 	w, h := defaultW, defaultH
+	if hwnd, visible, _, _ := s.view(); visible { // only its size: a view starts covered
+		if nw, nh := s.sizeOf(hwnd); nw > 0 {
+			w, h = nw, nh
+		}
+	}
 	first := v.picture(g, w, h)
 	w, h = first.w, first.h
 
@@ -110,10 +115,26 @@ func (v *session) why(err error) error {
 	if v.ctx.Err() != nil {
 		return context.Cause(v.ctx)
 	}
-	if errors.Is(err, errProtocol) || errors.Is(err, errIdle) {
-		return err
+	return errLost
+}
+
+// firstBar waits for the bar of a view that starts: before it is on the screen the other side gets no byte.
+func (s *Support) firstBar(ctx context.Context) error {
+	for {
+		s.mu.Lock()
+		bar, changed := s.cur != nil && s.cur.bar, s.changed
+		s.mu.Unlock()
+		if ctx.Err() != nil {
+			return context.Cause(ctx)
+		}
+		if bar {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+		case <-changed:
+		}
 	}
-	return errLeft
 }
 
 func (v *session) handshake(r *bufio.Reader, w, h int) error {
@@ -233,25 +254,8 @@ func (v *session) message(t byte, r *bufio.Reader) error {
 			n = -n
 		}
 		return discard(r, n)
-	case 7, 11: // UltraVNC's file transfer and chat: refused by silence
-		head := 7
-		if t == 7 {
-			head = 11
-		}
-		if err := take(head); err != nil {
-			return err
-		}
-		n := binary.BigEndian.Uint32(b[head-4:])
-		if t == 11 && n >= 0xFFFFFFFD { // open, close, finished: no text follows
-			return nil
-		}
-		return discard(r, int64(n))
-	default:
-		n, known := ultraMessages[t]
-		if !known {
-			return errProtocol
-		}
-		return take(n)
+	default: // its length is not known, so nothing after it could be read rightly
+		return errProtocol
 	}
 	return nil
 }
@@ -268,6 +272,7 @@ func discard(r io.Reader, n int64) error {
 func (v *session) send(g *grabber, w, h int) error {
 	defer v.enc.close()
 	shown := make([]byte, w*h*4) // what the viewer has: at first nothing, which is black
+	said := ""                   // the last word on what is covered
 	lastSent := time.Now()
 	idle := v.s.time.fastest
 	var want, full rect // asked for and not yet answered
@@ -289,8 +294,16 @@ func (v *session) send(g *grabber, w, h int) error {
 		}
 
 		start := time.Now()
-		_, visible, changed := v.s.view()
+		_, visible, c, changed := v.s.view()
 		f := v.picture(g, w, h)
+		if f.covered != said {
+			// Before the picture it is about: the words that the helper's Desk puts on a grey box may come a moment early.
+			said = f.covered
+			word := coveredWord + said
+			if err := v.write(append(binary.BigEndian.AppendUint32([]byte{3, 0, 0, 0}, uint32(len(word))), word...)); err != nil {
+				return err
+			}
+		}
 		if (f.w != w || f.h != h) && resize {
 			// The new size alone; the viewer then asks again, and gets everything.
 			w, h = f.w, f.h
@@ -308,15 +321,15 @@ func (v *session) send(g *grabber, w, h int) error {
 			rects = changedRects(f, shown, w, h, want, rect{want.x0, want.y0, want.x0 + 1, want.y0 + 1})
 		}
 		if len(rects) == 0 {
-			if visible {
+			if visible && !c.all {
 				idle = min(idle*5/4, v.s.time.slowest)
 			} else {
-				idle = v.s.time.refresh // blank stays blank: nothing to look at until the window is back
+				idle = v.s.time.refresh // grey stays grey: nothing to look at until that changes
 			}
 			if err := v.wait(changed, max(idle, 4*time.Since(start))); err != nil {
 				return err
 			}
-			if !visible {
+			if !visible || c.all {
 				idle = v.s.time.fastest
 			}
 			continue
@@ -326,14 +339,7 @@ func (v *session) send(g *grabber, w, h int) error {
 			return err
 		}
 		for _, a := range rects {
-			// Put away in the middle of a picture: the rest of it is blank already.
-			select {
-			case <-changed:
-				f = frame{w: w, h: h}
-			default:
-			}
-			copyRect(shown, w, f, a)
-			if err := v.write(v.enc.rect(shown, w, a, pf, zrle)); err != nil {
+			if err := v.piece(f, shown, w, h, a, pf, zrle, changed); err != nil {
 				return err
 			}
 		}
@@ -343,6 +349,21 @@ func (v *session) send(g *grabber, w, h int) error {
 			return err
 		}
 	}
+}
+
+// piece packs and writes one rectangle. Put away or covered anew since the picture was begun: the rest of it is grey. It holds
+// `leaving` from that look to the last byte, so whoever changed the cover and then takes `leaving` knows that nothing older
+// can leave any more (Cover).
+func (v *session) piece(f frame, shown []byte, w, h int, a rect, pf pixelFormat, zrle bool, changed <-chan struct{}) error {
+	v.s.leaving.Lock()
+	defer v.s.leaving.Unlock()
+	select {
+	case <-changed:
+		f = grey(w, h)
+	default:
+	}
+	copyRect(shown, w, f, a)
+	return v.write(v.enc.rect(shown, w, a, pf, zrle))
 }
 
 // wait sleeps for d, or until sooner says so, or until the session ends.
@@ -370,12 +391,13 @@ func (v *session) write(b []byte) error {
 	return nil
 }
 
-// picture is the window as it is now, or a blank one (of the size w, h) when it is put away, cannot be read, takes too
-// long, or was put away while it was being read.
+// picture is the window as it is now with the boxes painted into it, or a grey one (of the size w, h) when everything is
+// covered, or it is put away, cannot be read, takes too long, has another size than the cover was made for, or any of that
+// changed while it was being read.
 func (v *session) picture(g *grabber, w, h int) frame {
-	blank := frame{w: w, h: h}
-	hwnd, visible, changed := v.s.view()
-	if !visible {
+	blank := grey(w, h)
+	hwnd, visible, c, changed := v.s.view()
+	if !visible || c.all {
 		return blank
 	}
 	if g.waiting { // a window that did not answer last time: no second question before it did
@@ -401,8 +423,8 @@ func (v *session) picture(g *grabber, w, h int) frame {
 			return blank
 		default:
 		}
-		if got.ok {
-			return got.f
+		if got.ok && got.f.w == c.w && got.f.h == c.h {
+			return withBoxes(got.f, c.boxes)
 		}
 	}
 	return blank

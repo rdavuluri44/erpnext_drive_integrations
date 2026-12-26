@@ -14,7 +14,8 @@ part is a library inside the program (`tsnet`, from Tailscale's open source), us
 `../CONTRACT.md`, sections 1 and 2: JSON lines on stdin and stdout. What is not said there:
 
 - `control_url` and `approval_url` must be `https://`; the vendor's control server is refused. `state_dir` must be a
-  folder of its own inside `%LOCALAPPDATA%`; `downloads_dir` an absolute path. The origin of `approval_url` is taken as
+  folder of its own inside `%LOCALAPPDATA%`. `downloads_dir`, `support_admins`, `support_consent_seconds` and `support_session_minutes`
+  of an older app are taken and not used. The origin of `approval_url` is taken as
   the Desk's: the helper answers only that origin, and the transfer records go there, through the private network.
 - `hosts` is a list of `"name:port=100.x.y.z:port"`: the name the browser asks for, and the private address it is sent
   to. The address comes with the name because the control server gives out no names (`magic_dns: false`), and looking
@@ -102,11 +103,10 @@ The thin client's rules and calls (`docs/guides/thin-client-localsend.md`), writ
   with the first file's name, the number of files and their size together. At most 20 refused ones a minute from one
   address are recorded; at most 40 of one address and 200 in all wait for the ERP, and when the box is full they are
   dropped before any other record.
-- **Received files go to the PC's Downloads folder** as soon as the person accepted and the bytes are checked. The name is
-  made safe for Windows, an existing file is never overwritten (`name (1).pdf`), the file carries Windows' "from another
-  computer" mark, and nothing opens it. A folder that cannot hold the mark (a FAT disk) counts as "not saved". The
-  Desk's page gets no bytes: `status` lists the file under `received` (`failed: true` when it could not be saved) until the
-  page answers `received/<id>/saved` or `/failed`; `GET received/<id>` answers 404.
+- **A received file never touches the PC's disk.** It waits in this program's memory for the Desk, as on the thin client: `status`
+  lists it under `received`, `GET received/<id>` gives its bytes, and `POST received/<id>/saved` (`{result, drive_path, drive_link}`;
+  `result: "virus"` when Drive found one) or `/failed` (`{reason}`) forgets them and makes the record for the ERP. Nobody takes it for 10
+  minutes, or the person signs out: forgotten, recorded as failed. Files waiting count against the 160 MB of all transfers together.
 - **Sent files** come from the page as bytes with a name; a path in the name is refused.
 
 The helper's calls: `/ping`; `/localsend/...` as the thin client's service on 8770; and `/session/status`, `/session/begin`,
@@ -154,29 +154,36 @@ the call server. TCP on 127.0.0.1, not UDP: the engine binds UDP to the PC's net
 
 ## Support viewing
 
-The package `support/` (its rules are at the top of `support.go`), plugged in at one place, `viewing.go`. It listens on
-TCP 5900 on the private network only, hears only persons on the ERP's list, asks the person each time, and shows only the
-app's own window, view-only. If it cannot start, the node runs without it.
+A helper sees the app's own window inside their Desk (`../CONTRACT.md`, section 17; `docs/guides/support-help.md`). The package `support/`
+(its rules are at the top of `support.go`) is plugged in at one place, `viewing.go`. If it cannot start, the node runs without it.
 
-The viewer gets no byte before the app has said that the bar with End now is on the screen (`support_bar`). The view ends when
-that does not come within 5 seconds, when the bar goes while the window is shown, or when it is not back 5 seconds after the window is;
-in the record: `session over (bar not shown)`. The app's word counts here: the node does not look for the bar itself.
-When Windows does not say whether the PC is locked, it counts as locked and the picture is blank.
+1. The app says `support_open` with the request's id. The node asks the ERP itself (`view`, signed with the approval's key) and asks the
+   person with the ERP's name of the helper. No answer in time is a no.
+2. After Allow it takes one connection on TCP 5900 of the private network: from a node with exactly the tag `tag:support-relay`, with this
+   view's one-time secret. Anything else is closed without a byte.
+3. No byte of the picture's protocol leaves before the app says that the bar with End now is on the screen. The app's word counts here: the node does not look
+   for the bar itself.
+4. The picture is the inside of the app's window (Raw or ZRLE), flat grey at first. `support_cover` says what is grey: everything, or boxes. They are painted into the
+   raw picture before it is packed. `support_cover_ok` with the same `seq` comes once no older picture can leave: the next
+   rectangle of a picture under way is grey already. A cover that cannot be read counts as everything; one with an older `seq` does nothing.
+   Boxes belong to the window's size at that moment: at another size the picture is grey until the next cover.
+5. Put away, the PC locked, or Windows not saying whether it is: grey. Keys, clicks and the clipboard are thrown away; any message we do not know ends
+   the view.
 
-The list is asked for one person at a time (`mayView` in `viewing.go`; `../CONTRACT.md`, section 13): before the person is asked,
-after Allow, and every 20 seconds of a view. Taken off the list: the view ends with the next answer. The ERP gives no answer: the
-view ends 50 seconds after the last yes. A device with a tag names no person and is refused, `tag:admin` too.
-In the record: `refused: not on the list`, `refused: list not reached`, `session over (taken off the list)`, `session over (list not reached)`.
+The word on what is grey goes to the relay as a server's clipboard text, `support-covered-v1 all|part|none`, before the picture it is about.
 
-Each request, answer and end goes into `support-record.jsonl` in `state_dir`, the newest 1000 lines. A refused device is
-recorded once a minute, and refused ones are dropped before the others. It names the
-administrator's device and sign-in name in clear, on purpose (`../CONTRACT.md`, section 6).
+`support_ended` has the id and one `reason` of the contract. The ERP is told too, unless it knew before. The view ends with `lost` when the bar is not
+there within 5 seconds or goes, when the relay leaves, when the page closes (`support_close`: all is covered at once), when the ERP names another helper or another secret (an empty one says nothing), or 50 seconds after the ERP's last yes (it is asked
+every 20); with `cover_failed` when a cover does not hold within 2 seconds.
+
+Each request, answer and end goes into `support-record.jsonl` in `state_dir`, the newest 1000 lines, with the helper's name in clear, on purpose
+(`../CONTRACT.md`, section 6). A refused device is recorded once a minute, and refused ones are dropped before the others.
 
 ## What protects the kept state, and what does not
 
 The node's identity (its private keys) is in `node.sealed` in the state folder, sealed with Windows' data protection
 (DPAPI) for this Windows user. `localsend.sealed`, sealed the same way, holds LocalSend's certificate and the messages for
-the ERP that still wait, with their tickets. Accepted files are in memory until they are written to Downloads.
+the ERP that still wait, with their tickets. Received files are only in memory, until the Desk has stored them.
 
 - **Protected:** another ordinary user of the PC cannot open the folder; a copy of the file on another PC, in a backup
   or on a stolen disk cannot be read without the user's Windows sign-in; a second `wc-node` cannot use it.
@@ -214,7 +221,7 @@ GO-2026-7052); Go 1.27.5 fixes six flaws of 1.27.4 (checked on osv.dev, 24 Decem
 runs as a real child process against Tailscale's own test control server and relay, all on 127.0.0.1. Covered: the code, the
 message to the ERP, the approval; expiry and removal with a new approval; a lost control server; the proxy's refusals;
 listening on 127.0.0.1 only; the end when stdin closes; the next start with the kept state; no key, password, ticket or
-signed-in person readable in the folder; a file each way over the private network; support viewing refused for a person who is not on the ERP's list, asked, declined, allowed; LocalSend's port closed while nobody is signed in; a
+signed-in person readable in the folder; a file each way over the private network; support viewing refused to a device without the relay's tag, declined, allowed, ended by the sign-out; LocalSend's port closed while nobody is signed in; a
 stand-in call through the relay to a node there, not to its other ports nor to an address no device has, ended by the
 sign-out; the proof of a renewal, with the key told while waiting.
 
@@ -247,8 +254,8 @@ many users at once.
 
 ## Settings
 
-From the app, in `config`: `support_consent_seconds` (30; 10 to 120) and `support_session_minutes` (60; 5 to 480); a value
-out of range counts as the default. Fixed in the code:
+The time for the person's answer and the length of a view come from the ERP (Phone App Settings, owner only: `support_help_answer_seconds`, 30, 10 to
+120; `support_help_minutes`, 60, 5 to 60); the node holds to the same limits. Fixed in the code:
 
 | What | Value | Where |
 |:--|:--|:--|
@@ -260,7 +267,7 @@ out of range counts as the default. Fixed in the code:
 | Telling the ERP that it waits | every minute | `approval.go` |
 | LocalSend: a statement is sent for | 10 minutes | `localsend.go` |
 | Renewal: proofs; wait for the chip | 10 a minute; 30 s | `renewal.go` |
-| Support viewing: one answer of the list; asked again; a yes counts; the bar | 8 s; 20 s; 50 s; 5 s | `support/` |
+| Support viewing: one answer of the ERP; asked again; a yes counts; the bar; a cover; the relay | 10 s; 20 s; 50 s; 5 s; 2 s; 60 s | `support/` |
 | Proxy: opening a connection; a request's header; idle | 15 s; 10 s; 60 s | `proxy.go` |
 
 The call relay (`calls.go`, `callDefaults`; the ranges are checked in the code, a value outside is moved to the nearest):

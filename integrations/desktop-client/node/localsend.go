@@ -4,7 +4,8 @@ package main
 // transfers in and out, the list of devices, and one record of each finished transfer. Different here:
 //   - only our own devices are taken or listed: approved Windows clients and thin clients, by the tag the private
 //     network's server gives them, never by what a device says of itself;
-//   - an accepted file goes to the PC's Downloads folder at once, not to the Desk; the Desk is only told.
+//   - only the Desk's page takes a received file, as on the thin client, and stores it in Drive. It waits in this program's
+//     memory: no byte of it is ever written to the PC.
 
 import (
 	"bytes"
@@ -35,7 +36,7 @@ import (
 const (
 	offerWait       = 60 * time.Second  // the person's Accept or Decline
 	sessionIdle     = 120 * time.Second // an accepted transfer whose bytes stop coming is dropped
-	keptFor         = 10 * time.Minute  // finished transfers and saved files stay in the status this long
+	keptFor         = 10 * time.Minute  // finished transfers stay in the status this long, and a received file waits this long for the Desk
 	peerFor         = 15 * time.Minute  // a device not heard of for this long leaves the list
 	probeEvery      = 2 * time.Minute
 	answerWait      = 120 * time.Second // how long the other device's person may take
@@ -113,11 +114,18 @@ type lsSession struct {
 	last        time.Time
 }
 
+// lsReceived is a file that waits for the Desk to store it in Drive.
 type lsReceived struct {
-	id, name, mime, from string
-	size                 int64
-	at                   time.Time
-	failed               bool
+	id, name, mime, sha256 string
+	from                   partner
+	data                   []byte
+	at                     time.Time
+}
+
+// lsNotSaved is a received file that the Desk could not store: its bytes are gone, the Desk can say so.
+type lsNotSaved struct {
+	id, name, reason string
+	at               time.Time
 }
 
 type lsSend struct {
@@ -135,7 +143,6 @@ type localSend struct {
 	print  string // our certificate's fingerprint
 	port   int    // where the other devices reach us
 	dial   dialFunc
-	save   func(name string, data []byte) (string, error)
 	record func(report) // called with mu held, so it only takes note, in memory: it never waits for a disk
 	now    func() time.Time
 
@@ -151,6 +158,7 @@ type localSend struct {
 	offer    *lsOffer
 	session  *lsSession
 	received map[string]*lsReceived
+	notSaved map[string]*lsNotSaved
 	sends    map[string]*lsSend
 	rate     map[string][]time.Time
 	refused  map[string][]time.Time
@@ -159,8 +167,8 @@ type localSend struct {
 	refresh  chan struct{} // the Desk asks for the list now
 }
 
-func newLocalSend(cert tls.Certificate, dial dialFunc, save func(string, []byte) (string, error), record func(report)) *localSend {
-	l := &localSend{set: lsDefaults, cert: cert, port: lsPort, print: sha256Hex(cert.Certificate[0]), dial: dial, save: save, record: record, now: time.Now,
+func newLocalSend(cert tls.Certificate, dial dialFunc, record func(report)) *localSend {
+	l := &localSend{set: lsDefaults, cert: cert, port: lsPort, print: sha256Hex(cert.Certificate[0]), dial: dial, record: record, now: time.Now,
 		own: func() string { return "" }, ours: map[string]string{}, rate: map[string][]time.Time{}, refused: map[string][]time.Time{}, skipped: map[string]int{}, refresh: make(chan struct{}, 1)}
 	l.forget()
 	return l
@@ -168,7 +176,7 @@ func newLocalSend(cert tls.Certificate, dial dialFunc, save func(string, []byte)
 
 func (l *localSend) forget() {
 	l.user, l.alias, l.fullName, l.stated = "", "", "", ""
-	l.peers, l.received, l.sends = map[string]*lsPeer{}, map[string]*lsReceived{}, map[string]*lsSend{}
+	l.peers, l.received, l.notSaved, l.sends = map[string]*lsPeer{}, map[string]*lsReceived{}, map[string]*lsNotSaved{}, map[string]*lsSend{}
 }
 
 func randomHex(n int) string { b := make([]byte, n); rand.Read(b); return hex.EncodeToString(b) }
@@ -242,6 +250,9 @@ func (l *localSend) endLocked() {
 	}
 	l.offer = nil
 	l.dropSession("cancelled", "signed out")
+	for id := range l.received {
+		l.lost(id, "signed out before it was saved in Drive")
+	}
 	for _, t := range l.sends {
 		l.finish(t, "cancelled", "signed out")
 	}
@@ -256,6 +267,8 @@ func (o *lsOffer) decide(answer string) bool {
 		return false // answered already
 	}
 }
+
+func (l *localSend) isFor(user string) bool { l.mu.Lock(); defer l.mu.Unlock(); return l.user == user }
 
 func (l *localSend) active() bool { l.mu.Lock(); defer l.mu.Unlock(); return l.alias != "" }
 
@@ -281,8 +294,12 @@ func (l *localSend) attempt(o *lsOffer, result, detail string) {
 }
 
 func (l *localSend) report(direction, result, name string, size int64, sum string, p partner, detail string) {
+	l.reportIn(direction, result, name, size, sum, p, detail, "", "")
+}
+
+func (l *localSend) reportIn(direction, result, name string, size int64, sum string, p partner, detail, path, link string) {
 	l.record(report{ID: randomHex(16), At: l.now().Unix(), Direction: direction, Result: result, FileName: name, FileSize: size, SHA256: sum,
-		Detail: cleanText(detail, 200), PeerAlias: p.alias, PeerAddress: p.address, PeerPrint: p.fingerprint, PeerOurs: p.verified, PeerName: p.fullName, PeerStated: p.statement})
+		Detail: cleanText(detail, 200), DrivePath: path, DriveLink: link, PeerAlias: p.alias, PeerAddress: p.address, PeerPrint: p.fingerprint, PeerOurs: p.verified, PeerName: p.fullName, PeerStated: p.statement})
 }
 
 func (l *localSend) reportOffer(o *lsOffer, result, detail string) {
@@ -535,6 +552,9 @@ func (l *localSend) inMemory() (n int64) {
 			}
 		}
 	}
+	for _, r := range l.received {
+		n += int64(len(r.data))
+	}
 	for _, t := range l.sends {
 		if t.open() {
 			n += t.size
@@ -543,7 +563,7 @@ func (l *localSend) inMemory() (n int64) {
 	return n
 }
 
-// upload takes the bytes of one accepted file, checks them and saves them in Downloads. length is -1 when not given.
+// upload takes the bytes of one accepted file, checks them and keeps them for the Desk. length is -1 when not given.
 func (l *localSend) upload(q url.Values, address string, body io.Reader, length int64) error {
 	sid, fid, token := q.Get("sessionId"), q.Get("fileId"), q.Get("token")
 	if sid == "" || fid == "" || token == "" {
@@ -592,26 +612,15 @@ func (l *localSend) upload(q url.Values, address string, body io.Reader, length 
 		return refuse(422, "checksum", "")
 	}
 	l.mu.Lock()
-	defer l.mu.Unlock() // a sign-out waits for the file being written: it is either saved and recorded, or not begun
+	defer l.mu.Unlock()
 	if l.session != s {
 		return refuse(403, "cancelled", "")
 	}
-	got := &lsReceived{id: randomHex(8), name: f.name, mime: f.mime, from: s.from.alias, size: f.size, at: l.now()}
-	name, err := l.save(f.name, data.Bytes())
-	if err != nil {
-		got.failed = true
-		l.report("received", "failed", f.name, f.size, sum, s.from, "not saved in the PC's Downloads")
-	} else {
-		got.name = name
-		l.report("received", "accepted", name, f.size, sum, s.from, "saved in the PC's Downloads")
-	}
+	got := &lsReceived{id: randomHex(8), name: f.name, mime: f.mime, sha256: sum, from: s.from, data: data.Bytes(), at: l.now()}
 	l.received[got.id] = got
 	s.done[fid] = true
 	if len(s.done) == len(s.files) {
 		l.session = nil
-	}
-	if err != nil {
-		return refuse(500, "not-saved", "")
 	}
 	return nil
 }
@@ -765,12 +774,13 @@ func (l *localSend) status() map[string]any {
 	}
 	return map[string]any{"available": true, "signed_in": l.alias != "", "alias": l.alias, "fingerprint": l.print, "receive": l.set.Receive,
 		"send": l.set.Send, "max_mb": l.set.MaxMB, "allowed_types": l.set.Types, "peers": "organization", "address": l.own(), "full_name": l.fullName, "incoming": incoming,
-		// Already in Downloads, or failed: the Desk tells the person once and answers saved or failed.
 		"received": rowsOf(l.received, func(a, b *lsReceived) int { return a.at.Compare(b.at) }, func(r *lsReceived) map[string]any {
-			return map[string]any{"id": r.id, "name": r.name, "size": r.size, "type": r.mime, "from_alias": r.from, "time": r.at.Unix(), "failed": r.failed}
+			return map[string]any{"id": r.id, "name": r.name, "size": len(r.data), "type": r.mime, "from_alias": r.from.alias, "time": r.at.Unix()}
 		}),
-		"sending":     rowsOf(l.sends, func(a, b *lsSend) int { return strings.Compare(a.id, b.id) }, (*lsSend).row),
-		"save_failed": []any{}, "refused_not_recorded": l.unheard}
+		"sending": rowsOf(l.sends, func(a, b *lsSend) int { return strings.Compare(a.id, b.id) }, (*lsSend).row),
+		"save_failed": rowsOf(l.notSaved, func(a, b *lsNotSaved) int { return a.at.Compare(b.at) }, func(f *lsNotSaved) map[string]any {
+			return map[string]any{"id": f.id, "name": f.name, "reason": f.reason, "time": f.at.Unix()}
+		}), "refused_not_recorded": l.unheard}
 }
 
 func (l *localSend) peerList() []map[string]any {
@@ -797,15 +807,56 @@ func (l *localSend) answer(id string, accept bool) (map[string]any, error) {
 	return map[string]any{"id": id, "state": state}, nil
 }
 
-// told: the Desk has told the person about a received file; it leaves the status. What happened is on record already.
-func (l *localSend) told(id, word string) (map[string]any, error) {
+var errGone = refuse(404, "unknown", "this file is no longer here")
+
+// file gives the Desk the bytes of a received file.
+func (l *localSend) file(id string) ([]byte, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.received[id] == nil {
-		return nil, refuse(404, "unknown", "this file is no longer here")
+	if r := l.received[id]; r != nil {
+		return r.data, nil
+	}
+	return nil, errGone
+}
+
+// saved: Drive stored the file (path and link say where, for the record), or found a virus in it. It leaves the memory.
+func (l *localSend) saved(id, result, path, link string) (map[string]any, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	r := l.received[id]
+	if r == nil {
+		return nil, errGone
 	}
 	delete(l.received, id)
-	return map[string]any{"id": id, word: true}, nil
+	if result == "virus" {
+		l.report("received", "virus", r.name, int64(len(r.data)), r.sha256, r.from, "Drive found a virus and deleted it")
+	} else {
+		if !strings.HasPrefix(link, "https://") {
+			link = ""
+		}
+		l.reportIn("received", "accepted", r.name, int64(len(r.data)), r.sha256, r.from, "", cleanText(path, 500), cleanText(link, 500))
+	}
+	return map[string]any{"id": id, "saved": true}, nil
+}
+
+// failed: the Desk could not store the file. Its bytes are forgotten at once, and the status says so for a while.
+func (l *localSend) failed(id, reason string) (map[string]any, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	r := l.received[id]
+	if r == nil {
+		return nil, errGone
+	}
+	l.notSaved[id] = &lsNotSaved{id: id, name: r.name, reason: cleanText(reason, 200), at: l.now()}
+	l.lost(id, "not saved in Drive: "+cleanText(reason, 150))
+	return map[string]any{"id": id, "failed": true}, nil
+}
+
+// lost forgets a received file that Drive never got. Called with mu held.
+func (l *localSend) lost(id, detail string) {
+	r := l.received[id]
+	delete(l.received, id)
+	l.report("received", "failed", r.name, int64(len(r.data)), r.sha256, r.from, detail)
 }
 
 func (l *localSend) setFullName(name string) (map[string]any, error) {
@@ -1116,7 +1167,12 @@ func (l *localSend) tick() {
 	}
 	for id, r := range l.received {
 		if now.Sub(r.at) > keptFor {
-			delete(l.received, id)
+			l.lost(id, fmt.Sprintf("not saved in Drive within %d minutes", int(keptFor.Minutes())))
+		}
+	}
+	for id, f := range l.notSaved {
+		if now.Sub(f.at) > keptFor {
+			delete(l.notSaved, id)
 		}
 	}
 	for key, p := range l.peers {

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"strings"
 	"time"
 )
 
@@ -20,6 +21,10 @@ type viewer struct {
 	in    bytes.Buffer
 	z     io.ReadCloser
 	rects int // in the last update
+
+	covered string // the last word on it
+	look    uint32 // a colour to look for in everything that comes
+	saw     bool
 }
 
 func (v *viewer) handshake() error {
@@ -77,8 +82,28 @@ func (v *viewer) update(wait time.Duration) error {
 	v.c.SetReadDeadline(time.Now().Add(wait))
 	defer v.c.SetReadDeadline(time.Time{})
 	var b [12]byte
-	if _, err := io.ReadFull(v.c, b[:4]); err != nil {
+	if _, err := io.ReadFull(v.c, b[:1]); err != nil {
 		return err
+	}
+	v.c.SetReadDeadline(time.Now().Add(10 * time.Second)) // begun: the wait was for its beginning
+	if _, err := io.ReadFull(v.c, b[1:4]); err != nil {
+		return err
+	}
+	for b[0] == 3 { // the word on what is covered
+		if _, err := io.ReadFull(v.c, b[4:8]); err != nil {
+			return err
+		}
+		word := make([]byte, binary.BigEndian.Uint32(b[4:]))
+		if _, err := io.ReadFull(v.c, word); err != nil {
+			return err
+		}
+		var ok bool
+		if v.covered, ok = strings.CutPrefix(string(word), "support-covered-v1 "); !ok {
+			return fmt.Errorf("the clipboard: %q", word)
+		}
+		if _, err := io.ReadFull(v.c, b[:4]); err != nil {
+			return err
+		}
 	}
 	if b[0] != 0 {
 		return fmt.Errorf("message %d", b[0])
@@ -117,7 +142,24 @@ func (v *viewer) update(wait time.Duration) error {
 			return fmt.Errorf("encoding %d", enc)
 		}
 	}
+	for _, p := range v.pix {
+		v.saw = v.saw || v.look != 0 && p == v.look
+	}
 	return nil
+}
+
+// settle takes updates until nothing changes any more.
+func (v *viewer) settle() error {
+	for n := 0; ; n++ {
+		if err := v.update(map[bool]time.Duration{true: 5 * time.Second, false: 150 * time.Millisecond}[n == 0]); err != nil {
+			var ne net.Error
+			if n > 0 && errors.As(err, &ne) && ne.Timeout() {
+				return nil
+			}
+			return err
+		}
+		v.request(true)
+	}
 }
 
 func (v *viewer) zrle(x, y, w, h int) error {

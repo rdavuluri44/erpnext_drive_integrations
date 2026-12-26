@@ -814,7 +814,7 @@ class Address(Site):
         self.assertFalse(enabled('outside_chat', {'outside_chat': False}))
         self.assertTrue(enabled('outside_chat', {'outside_chat': True}))
         self.assertTrue(enabled('phone_app', {}), 'the other features stay on unless switched off')
-        self.assertIn('"outside_chat", "pay", "presence", "owner"):', text)
+        self.assertIn('"outside_chat", "support_help", "pay", "presence", "owner"):', text)
         from erpnext_drive_integrations.outside_chat import hooks as fragment
         for methods in list(fragment.scheduler_events['cron'].values()) + [fragment.scheduler_events['hourly']]:
             for method in methods:

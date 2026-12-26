@@ -13,7 +13,8 @@
     "mail": {"commit_from": {"coolify_service": "mail"}},
     "dms": {"commit_from": {"coolify_service": "dms"}},
     "identity-support": {"commit_from": {"coolify_service": "identity-support"}},
-    "headscale": {"commit_from": {"profile": "/opt/headscale/rendered-from.json", "key": "commit"}}
+    "headscale": {"commit_from": {"profile": "/opt/headscale/rendered-from.json", "key": "commit"}},
+    "support-relay": {"commit_from": {"profile": "/opt/support-relay/rendered-from.json", "key": "commit"}}
   },
   "served": [
     {"url": "https://www.example.com/front/app.js", "file": "/srv/runtime/mounts/website_web_0/front/app.js"},

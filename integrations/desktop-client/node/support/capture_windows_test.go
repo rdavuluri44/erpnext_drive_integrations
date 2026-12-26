@@ -23,6 +23,13 @@ import (
 // The test windows lie far off the screen, never take the focus and have no taskbar button: nobody sees them.
 const offScreen = -30000
 
+// onGitHubOnly: no test opens a window on somebody's own computer, not even one nobody sees.
+func onGitHubOnly(t *testing.T) {
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		t.Skip("windows are opened on GitHub's runner only")
+	}
+}
+
 var (
 	kernel32  = windows.NewLazySystemDLL("kernel32.dll")
 	tModule   = kernel32.NewProc("GetModuleHandleW")
@@ -158,7 +165,7 @@ func painted(t *testing.T, hwnd uintptr, w, h int, color uint32) {
 			if s.resize(w, h) {
 				pPrintWindow.Call(hwnd, s.dc, pwClientOnly|pwFullContent)
 				pFlush.Call()
-				if at(frame{w, h, s.pix}, w-1, h-1) == color {
+				if at(frame{w: w, h: h, pix: s.pix}, w-1, h-1) == color {
 					done <- true
 					return
 				}
@@ -192,6 +199,7 @@ func at(f frame, x, y int) uint32 {
 }
 
 func TestCaptureShowsOnlyTheWindow(t *testing.T) {
+	onGitHubOnly(t)
 	unlocked(t, true)
 	hwnd, child := newWindow(t, "wc-test-own", offScreen, offScreen, 600, 400, 0x1144AA, 0x22CC44)
 	cover, _ := newWindow(t, "wc-test-cover", offScreen, offScreen, 600, 400, 0xFF0000, 0xFF0000) // on top of it, all of it
@@ -242,6 +250,7 @@ func TestCaptureShowsOnlyTheWindow(t *testing.T) {
 }
 
 func TestCaptureRefusesAnotherProcess(t *testing.T) {
+	onGitHubOnly(t)
 	hwnd, _ := newWindow(t, "wc-test-other", offScreen, offScreen, 200, 100, 0x1144AA, 0x22CC44)
 	other := exec.Command(os.Args[0], "-test.run=^TestWaitForStdin$")
 	other.Env = append(other.Environ(), "WC_SUPPORT_CHILD=1")
@@ -273,11 +282,13 @@ func TestWaitForStdin(t *testing.T) {
 
 // The whole way: a real window, New, and our own viewer.
 func TestSessionWithARealWindow(t *testing.T) {
+	onGitHubOnly(t)
 	unlocked(t, true)
 	hwnd, _ := newWindow(t, "wc-test-session", offScreen, offScreen, 600, 400, 0x1144AA, 0x22CC44)
 	msgs := make(chan Message, 10)
 	s, err := New(Options{AppPID: uint32(os.Getpid()), Send: func(m Message) { msgs <- m },
-		WhoIs: func(context.Context, string) (*apitype.WhoIsResponse, error) { return admin(), nil }, MayView: list("boss@example.com")})
+		WhoIs: func(context.Context, string) (*apitype.WhoIsResponse, error) { return relay(RelayTag), nil },
+		ERP:   &fakeERP{s: State{Allowed: true, State: "taken", Helper: "Priya", SecretSHA256: hashOf(secret)}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -288,25 +299,31 @@ func TestSessionWithARealWindow(t *testing.T) {
 	}
 	go s.Serve(ln)
 	s.Window(hwnd, true)
+	s.Open(viewID)
+	id := (<-msgs).ID
+	s.Answer(id, true)
+	<-msgs // support_started
+	s.Bar(id, true)
 	c, err := net.Dial("tcp", ln.Addr().String())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer c.Close()
-	id := (<-msgs).ID
-	s.Answer(id, true)
-	<-msgs // support_started
-	s.Bar(id, true)
+	c.Write([]byte("support-v1 " + viewID + " " + secret + "\n"))
 	v := &viewer{c: c}
 	if err := v.handshake(); err != nil {
 		t.Fatal(err)
 	}
+	s.Cover(1, false, [][4]int{{0, 0, 10, 10}})
+	if m := <-msgs; m.T != "support_cover_ok" {
+		t.Fatal(m)
+	}
 	v.encodings(16, -223)
 	v.request(false)
-	if err := v.update(5 * time.Second); err != nil {
+	if err := v.settle(); err != nil {
 		t.Fatal(err)
 	}
-	if v.w != 600 || v.h != 400 || v.pix[0] != 0x22CC44 || v.pix[600*400-1] != 0x1144AA {
+	if v.w != 600 || v.h != 400 || v.pix[0] != greyPixel || v.pix[600*10+10] != 0x22CC44 || v.pix[600*400-1] != 0x1144AA {
 		t.Fatalf("%dx%d %06x %06x", v.w, v.h, v.pix[0], v.pix[600*400-1])
 	}
 	tShow.Call(hwnd, swHide) // the app has not said so: Windows' own answer is enough
