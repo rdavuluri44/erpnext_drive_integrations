@@ -4,8 +4,45 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### Get help: a plain attempt counter replaces the one-time secret, in this build (P198, P347, owner, 27 December 2026)
+
+- **Decided (owner, 27 December 2026: "no, in this build only"; the shared contract
+  `integrations/desktop-client/CONTRACT.md` section 17):** the ERP's `view` answer carries `attempt`, a whole number
+  from 1 to 9999, while `allowed` is true, and 0 with `allowed: false`; `secret_sha256` is no longer read. The relay's
+  first line is `support-v1 <view> <attempt>\n` (the attempt in decimal, no leading zero). The thin client's gate:
+  - `allowed: true` without a usable attempt (missing, 0, text, a boolean, over 9999) is no usable answer, so the person
+    is not asked and no relay can be let in;
+  - compares the attempt only for "the same as when the person was asked": the ERP raises it whenever a helper takes
+    the request or asks again, also when one helper drops it and another takes it, so it need not be the last one plus
+    1. A different attempt while the question is open takes the question away and nothing is sent to the ERP for it;
+    during a view it ends the view (`not_allowed`), as another helper's name does;
+  - accepts exactly one relay connection per attempt, counted once its first line is right (not when the port opens):
+    a wrong first line uses up nothing, a second right one is refused and closed. A relay that dials while the Allow
+    is on its way is still held, at most 10 seconds. The last 64 attempts that had their connection are remembered, so
+    a later `support-open` for the same view and attempt is not viewed again;
+  - after `no_answer`, a new `support-open` for the same view with a higher attempt starts anew and asks the person
+    anew.
+  Everything else of the entry below stays: `tag:support-relay` by `tailscale whois`, only while an allowed view is
+  open, `view` again right after the Allow and every 20 seconds, the 50-second rule, 60 minutes at most, covering.
+- **Replaces** the one-time secret of the entry below (26 December 2026): the first line `support-v1 <view> <secret>`,
+  its SHA-256 compared in constant time with the ERP's `secret_sha256`, the secret counted once, and the helper told
+  apart by `secret_sha256`. The owner first put the counter on the next build's lists of the thin client and the
+  Windows client, then the same day moved it into this build: "no, in this build only. i'm tired of next builds".
+- **Why:** one plain number, the same on the thin client and the Windows client, does what the secret did here (one
+  relay connection for the request the person allowed, and telling two helpers of the same name apart) without a
+  secret to make, keep and hash on both sides. The relay's tag, the private network's policy and the ERP's signed
+  `view` answer stay the lock.
+- **Not checked:** a real thin client with the real ERP and relay (unit tests with a fake ERP and fake RFB streams
+  only); the ERP and relay sides of the counter are built with the Windows client's branch.
+- **Where:** guide `docs/guides/thin-clients.md` section 34 ("A counter in place of the one-time secret"),
+  `integrations/thinclient/README.md`, SOP `docs/sop/thin-client-image.md`, `rootfs/usr/local/sbin/thinclient-vnc-gate`
+  (`Gate.relay`, `_changed`), `rootfs/usr/local/lib/thinclient/tcsupport.py` (`attempt_ok`, `relay_line`, `read_view`,
+  `Watch`), `tests/test_thinclient_support_help.py`. AI-assisted by Claude Code.
+
 ### Get help on the thin client: only our relay connects, for a view the ERP allowed, and grey boxes are painted in (P198, P347, owner, 26 December 2026)
 
+- **Partly replaced on 27 December 2026** (the entry above): the one-time secret, its `secret_sha256` and "the secret
+  counts once" below are replaced by the ERP's `attempt` and one relay connection per attempt; the rest stands.
 - **Decided (owner, 26 December 2026; the shared contract `integrations/desktop-client/CONTRACT.md` section 17):** a
   helper sees the person's screen inside their own Desk, through our relay. The thin client's support gate believes no
   page: on `support-open {view}` it asks the ERP's `support_help.device_api.view` (signed with this start's session

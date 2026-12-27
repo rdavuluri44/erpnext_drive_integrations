@@ -2,9 +2,9 @@
 17): the gate's two ERP calls (`view` and `answer`, signed with this start's session key; the signatures checked here
 with the contract's key of section 14), the ERP's answers (allowed, not allowed, no answer, the 50-second rule, the
 60-minute limit), the order of a view (support-open, view, the person's click, answer, only then the relay), the relay's
-tag, the one-time secret and the consent channel's messages. The gate, tcsupport and tccover are imported for real from
-the image's own files; only the network, the ERP, the relay and wayvnc are faked. Written with AI assistance (Claude)."""
-import hashlib
+tag, the attempt (a counter in place of the one-time secret; owner, 27 December 2026) and the consent channel's
+messages. The gate, tcsupport and tccover are imported for real from the image's own files; only the network, the ERP,
+the relay and wayvnc are faked. Written with AI assistance (Claude)."""
 import importlib.machinery
 import importlib.util
 import json
@@ -43,8 +43,7 @@ NAME = 'thinclient-a1b2c3'
 VIEW = '0123456789abcdef0123456789abcdef'   # section 17: 32 lower-case hex
 OTHER = 'fedcba9876543210fedcba9876543210'
 HELPER = 'A Helper'
-SECRET = 'ab' * 32
-SECRET_SHA256 = hashlib.sha256(SECRET.encode('ascii')).hexdigest()
+ATTEMPT = 3   # the ERP's attempt (owner, 27 December 2026: a counter in place of the one-time secret)
 API = SITE + '/api/method/erpnext_drive_integrations.support_help.device_api.'
 
 
@@ -81,7 +80,7 @@ class FakeERP:
         self.public = Ed25519PublicKey.from_public_bytes(bytes.fromhex(KEY))
         self.calls, self.answers, self.issued, self.n = [], [], set(), 0
         self.allowed_at = None   # `seconds` counts down from the allow, as the ERP's time left does
-        self.secret_sha256 = SECRET_SHA256
+        self.attempt = ATTEMPT   # sent while `allowed` is true; 0 with `allowed: false`
         self.allow_after = None  # an Event: the reply to `answer` waits for it (a slow ERP)
         self.refuse_allow = False
         self.answer_seconds = None   # the ERP's time for the question; None leaves it out
@@ -114,7 +113,7 @@ class FakeERP:
                     'ok': True, 'allowed': self.allowed, 'state': 'allowed' if allowed else 'taken',
                     'helper': self.helper, 'kind': 'work', 'until': 1798000000 if allowed else 0,
                     'seconds': max(0.0, self.seconds - (time.monotonic() - self.allowed_at)) if allowed else 0,
-                    'secret_sha256': self.secret_sha256,
+                    'attempt': self.attempt if self.allowed else 0,
                     'challenge': challenge}}).encode()
             if fields['challenge'] not in self.issued:
                 return 200, json.dumps({'message': {'ok': False, 'code': 'bad_proof'}}).encode()
@@ -148,7 +147,7 @@ class TheBytes(unittest.TestCase):
         ask = asker(erp)
         got = ask.view(VIEW)
         self.assertEqual(got['result'], 'allowed')
-        self.assertEqual((got['helper'], got['secret_sha256'], got['state']), (HELPER, SECRET_SHA256, 'taken'))
+        self.assertEqual((got['helper'], got['attempt'], got['state']), (HELPER, ATTEMPT, 'taken'))
         url, fields = erp.calls[0]
         self.assertEqual(url, API + 'view')
         self.assertEqual(sorted(fields), ['machine_key', 'name', 'signature', 'view'])
@@ -182,20 +181,50 @@ class TheBytes(unittest.TestCase):
         def body(message):
             return json.dumps({'message': message}).encode()
         self.assertEqual(tcsupport.read_view(200, body({'ok': True, 'allowed': False}))['result'], 'refused')
+        no = tcsupport.read_view(200, body({'ok': True, 'allowed': False, 'attempt': 0}))
+        self.assertEqual((no['result'], no['attempt']), ('refused', 0), 'allowed false: the ERP\'s own no, not an attempt')
         for code in tcsupport.CODES:
             self.assertEqual(tcsupport.read_view(200, body({'ok': False, 'code': code}))['result'], code)
         for status, raw in ((500, body({'ok': True, 'allowed': True})), (200, b'<html>'), (200, body('x')),
                             (200, body({'ok': True})), (200, body({'ok': False, 'code': 'other'})), (302, b'')):
             self.assertEqual(tcsupport.read_view(status, raw)['result'], 'none', (status, raw))
-        odd = tcsupport.read_view(200, body({'ok': True, 'allowed': True, 'helper': 'x\u202ey', 'secret_sha256': 'XY',
+        odd = tcsupport.read_view(200, body({'ok': True, 'allowed': True, 'helper': 'x\u202ey', 'attempt': ATTEMPT,
                                              'challenge': 'a b', 'until': True, 'seconds': -1}))
-        self.assertEqual((odd['result'], odd['helper'], odd['secret_sha256'], odd['challenge'], odd['until'],
-                          odd['seconds']), ('allowed', '', '', '', None, None))
-        good = tcsupport.read_view(200, body({'ok': True, 'allowed': True, 'until': 1798000000, 'seconds': 120}))
-        self.assertEqual((good['until'], good['seconds']), (1798000000, 120))
+        self.assertEqual((odd['result'], odd['helper'], odd['attempt'], odd['challenge'], odd['until'],
+                          odd['seconds']), ('allowed', '', ATTEMPT, '', None, None))
+        good = tcsupport.read_view(200, body({'ok': True, 'allowed': True, 'until': 1798000000, 'seconds': 120,
+                                              'attempt': 9999}))
+        self.assertEqual((good['until'], good['seconds'], good['attempt']), (1798000000, 120, 9999))
         self.assertEqual(tcsupport.read_reply(200, body({'ok': True})), 'ok')
         self.assertEqual(tcsupport.read_reply(200, body({'ok': False, 'code': 'bad_proof'})), 'bad_proof')
         self.assertEqual(tcsupport.read_reply(404, b''), 'none')
+
+    def test_allowed_without_a_usable_attempt_is_no_view(self):
+        # Owner, 27 December 2026: the attempt replaces the one-time secret; without one no relay can be told apart.
+        def body(message):
+            return json.dumps({'message': message}).encode()
+        for attempt in (0, -1, 10000, '3', True, False, 3.0, None, [3]):
+            got = tcsupport.read_view(200, body({'ok': True, 'allowed': True, 'helper': HELPER, 'attempt': attempt}))
+            self.assertEqual((got['result'], got['attempt']), ('none', 0), attempt)
+        missing = tcsupport.read_view(200, body({'ok': True, 'allowed': True, 'helper': HELPER,
+                                                 'secret_sha256': 'ab' * 32}))
+        self.assertEqual(missing['result'], 'none', 'secret_sha256 is no longer read')
+        self.assertNotIn('secret_sha256', missing)
+        for attempt in (1, 2, 9999):
+            self.assertEqual(tcsupport.read_view(200, body({'ok': True, 'allowed': True, 'attempt': attempt}))['attempt'],
+                             attempt)
+
+    def test_the_relays_first_line(self):
+        self.assertEqual(tcsupport.relay_line(f'support-v1 {VIEW} 1'), (VIEW, 1))
+        self.assertEqual(tcsupport.relay_line(f'support-v1 {VIEW} 9999'), (VIEW, 9999))
+        for line in (f'support-v1 {VIEW} 0', f'support-v1 {VIEW} 03', f'support-v1 {VIEW} 10000', f'support-v1 {VIEW} -1',
+                     f'support-v1 {VIEW} +1', f'support-v1 {VIEW}  1', f'support-v1 {VIEW} 1 ', f'support-v1 {VIEW}',
+                     f'support-v1 {VIEW} \u0661', f'support-v1 {VIEW} {"ab" * 32}', f'support-v2 {VIEW} 1',
+                     f'support-v1 {VIEW.upper()} 1', f'support-v1 {VIEW[:31]} 1', f'support-v1  {VIEW} 1', '', None):
+            self.assertIsNone(tcsupport.relay_line(line), line)
+        self.assertTrue(tcsupport.attempt_ok(1) and tcsupport.attempt_ok(9999))
+        for attempt in (0, 10000, True, '1', 1.0, None):
+            self.assertFalse(tcsupport.attempt_ok(attempt), attempt)
 
     def test_a_slow_erp_is_no_answer(self):
         def slow(url, body, timeout):
@@ -237,7 +266,7 @@ class Clock:
 def view_answer(result, challenge='c' * 64, helper=HELPER):
     out = tcsupport.empty_view(result)
     if result == 'allowed':
-        out.update(helper=helper, secret_sha256=SECRET_SHA256)
+        out.update(helper=helper, attempt=ATTEMPT)
     out['challenge'] = challenge
     return out
 
@@ -413,7 +442,7 @@ class GateFlow(unittest.TestCase):
         """The relay dials the port: its first line, then the picture's protocol. Returns (our end, the record)."""
         ours, theirs = socket.socketpair()
         if line is not False:
-            ours.sendall((line or f'support-v1 {VIEW} {SECRET}\n').encode())
+            ours.sendall((line or f'support-v1 {VIEW} {ATTEMPT}\n').encode())
         entry = g.relay(theirs, peer)
         return ours, entry
 
@@ -513,48 +542,54 @@ class GateFlow(unittest.TestCase):
         self.assertFalse(g.session.used, 'a refused caller uses up nothing')
         g.message({'type': 'support-close'})
 
-    def test_the_secret_counts_once_and_only_for_this_view(self):
+    def test_one_connection_per_attempt_and_only_for_this_view(self):
         erp = FakeERP()
         self.desk(click='accept')
         gate_end, wayvnc = socket.socketpair()
         server_side(gate_end)
         g = self.gate(erp, wayvnc=wayvnc)
         thread = g.open(VIEW)
-        self.wait_state(g, 'allowed')
-        for line in (f'support-v1 {VIEW} {"cd" * 32}\n', f'support-v1 {OTHER} {SECRET}\n', f'support-v2 {VIEW} {SECRET}\n',
-                     f'support-v1 {VIEW}\n', 'x' * 300):
+        session = self.wait_state(g, 'allowed')
+        for line, why in ((f'support-v1 {VIEW} {ATTEMPT + 1}\n', 'refused: another attempt'),
+                          (f'support-v1 {VIEW} {ATTEMPT - 1}\n', 'refused: another attempt'),
+                          (f'support-v1 {VIEW} 0{ATTEMPT}\n', 'refused: not this view'),
+                          (f'support-v1 {VIEW} {"ab" * 32}\n', 'refused: not this view'),
+                          (f'support-v1 {OTHER} {ATTEMPT}\n', 'refused: not this view'),
+                          (f'support-v2 {VIEW} {ATTEMPT}\n', 'refused: not this view'),
+                          (f'support-v1 {VIEW}\n', 'refused: not this view'), ('x' * 300, 'refused: not this view')):
             _v, entry = self.relay(g, line)
-            self.assertIn(entry['answer'], ('refused: wrong secret', 'refused: not this view'), line)
+            self.assertEqual(entry['answer'], why, line)
         _v, silent = self.relay(g, False)
         self.assertEqual(silent['answer'], 'refused: not this view', 'no first line in time')
+        self.assertFalse(session.used, 'a wrong first line uses up nothing')
         viewer, entry = self.relay(g)
         self.assertEqual(entry['answer'], 'relay connected')
         _again, again = self.relay(g)
-        self.assertEqual(again['answer'], 'refused: no view open', 'the secret counted once')
+        self.assertEqual(again['answer'], 'refused: the attempt was used', 'one connection per attempt')
         g.message({'type': 'support-close'})
         thread.join(5)
         self.assertEqual(erp.answers, ['allow'], 'a view the Desk closed is told to the ERP by the Desk')
 
-    def test_secret_compared_by_its_hash(self):
-        self.assertTrue(gate_module.secret_matches(SECRET, SECRET_SHA256))
-        self.assertFalse(gate_module.secret_matches(SECRET.upper(), SECRET_SHA256))
-        self.assertFalse(gate_module.secret_matches(SECRET, ''))
+    def test_the_gate_reads_no_secret_any_more(self):
         source = GATE.read_text(encoding='utf-8')
-        self.assertIn('hmac.compare_digest(digest, secret_sha256)', source)
+        self.assertNotIn('secret_sha256', source)
+        self.assertNotIn('hashlib', source)
+        self.assertFalse(hasattr(gate_module, 'secret_matches'))
+        self.assertNotIn("get('secret_sha256')", (LIB / 'tcsupport.py').read_text(encoding='utf-8'))
 
     def held_relay(self, g):
         """The relay dials while the ERP's reply to the Allow is on its way: Gate.relay runs on its own thread."""
         out = {}
         ours, theirs = socket.socketpair()
         self.addCleanup(ours.close)
-        ours.sendall(f'support-v1 {VIEW} {SECRET}\n'.encode())
+        ours.sendall(f'support-v1 {VIEW} {ATTEMPT}\n'.encode())
         worker = threading.Thread(target=lambda: out.update(entry=g.relay(theirs, 'relay-peer'), viewer=ours),
                                   daemon=True)
         worker.start()
         return worker, out
 
     def test_a_relay_faster_than_the_erps_reply_is_held_and_then_accepted(self):
-        # Review finding (27 December 2026): a relay that dialled before the ERP's reply was refused, its secret spent.
+        # Review finding (27 December 2026): a relay that dialled before the ERP's reply was refused, its attempt spent.
         erp = FakeERP()
         erp.allow_after = threading.Event()
         self.desk(click='accept')
@@ -606,7 +641,7 @@ class GateFlow(unittest.TestCase):
         erp.allow_after.set()
         self.wait_state(g, 'allowed')
         _again, again = self.relay(g)
-        self.assertEqual(again['answer'], 'refused: no view open', 'the secret was shown once; it counts once')
+        self.assertEqual(again['answer'], 'refused: the attempt was used', 'its first line was right; it counted')
         g.message({'type': 'support-close'})
         thread.join(5)
 
@@ -621,20 +656,92 @@ class GateFlow(unittest.TestCase):
         g.message({'type': 'support-close'})
         thread.join(5)
 
-    def test_the_same_name_with_another_secret_during_the_question_is_another_helper(self):
-        # Review finding (27 December 2026): two people can share a name; the secret's hash tells them apart.
+    def test_the_same_name_with_another_attempt_during_the_question_ends_it(self):
+        # Review finding (27 December 2026): two people can share a name; the attempt tells them apart. It may rise by
+        # more than 1 (a helper dropped the request and another took it): only "the same" counts.
         erp = FakeERP()
         desk = self.desk(click=None)
-        g = self.gate(erp, timeout=1)
+        g = self.gate(erp, timeout=3)
         thread = g.open(VIEW)
         desk.wait_for('request')
-        erp.secret_sha256 = hashlib.sha256(('cd' * 32).encode('ascii')).hexdigest()
-        time.sleep(0.3)
+        erp.attempt = ATTEMPT + 4
+        self.assertTrue(desk.wait_for('withdrawn'), 'the question is taken away at once')
         desk.send({'type': 'answer', 'id': desk.wait_for('request')[0]['id'], 'answer': 'accept'})
         thread.join(5)
         self.assertEqual(desk.wait_for('support-ended')[0]['reason'], 'not_allowed')
-        self.assertEqual(erp.answers, [], 'no allow is sent for a helper the person was not asked about')
-        self.assertEqual(self.answers()[-1], 'refused: another helper')
+        self.assertEqual(erp.answers, [], 'nothing is sent for an attempt the person was not asked about')
+        self.assertEqual(self.answers()[-1], 'refused: another attempt')
+        _v, entry = self.relay(g, f'support-v1 {VIEW} {ATTEMPT + 4}\n')
+        self.assertEqual(entry['answer'], 'refused: no view open')
+
+    def test_another_attempt_while_viewing_ends_the_view(self):
+        erp = FakeERP()
+        desk = self.desk(click='accept')
+        gate_end, wayvnc = socket.socketpair()
+        server_side(gate_end)
+        g = self.gate(erp, wayvnc=wayvnc)
+        thread = g.open(VIEW)
+        self.wait_state(g, 'allowed')
+        viewer, _entry = self.relay(g)
+        self.addCleanup(viewer.close)
+        self.wait_state(g, 'connected')
+        erp.attempt = ATTEMPT + 1
+        thread.join(3)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(desk.wait_for('support-ended')[0]['reason'], 'not_allowed')
+        self.assertEqual(self.answers()[-1], 'session over (another attempt)')
+        self.assertEqual(erp.answers, ['allow'])
+
+    def test_a_second_relay_for_the_same_attempt_is_refused_while_the_first_is_held(self):
+        erp = FakeERP()
+        erp.allow_after = threading.Event()
+        self.desk(click='accept')
+        gate_end, wayvnc = socket.socketpair()
+        server_side(gate_end)
+        g = self.gate(erp, wayvnc=wayvnc)
+        thread = g.open(VIEW)
+        self.wait_state(g, 'allowing')
+        worker, out = self.held_relay(g)
+        time.sleep(0.2)
+        _second, second = self.relay(g)
+        self.assertEqual(second['answer'], 'refused: the attempt was used', 'counted once its first line was right')
+        self.assertTrue(worker.is_alive())
+        erp.allow_after.set()
+        worker.join(3)
+        self.assertEqual(out['entry']['answer'], 'relay connected')
+        g.message({'type': 'support-close'})
+        thread.join(5)
+
+    def test_an_attempt_that_had_its_relay_is_never_viewed_again(self):
+        erp = FakeERP()
+        desk = self.desk(click='accept')
+        gate_end, wayvnc = socket.socketpair()
+        server_side(gate_end)
+        g = self.gate(erp, wayvnc=wayvnc)
+        thread = g.open(VIEW)
+        self.wait_state(g, 'allowed')
+        viewer, entry = self.relay(g)
+        self.addCleanup(viewer.close)
+        self.assertEqual(entry['answer'], 'relay connected')
+        g.message({'type': 'support-close'})
+        thread.join(5)
+        asked = len(desk.wait_for('request'))
+        g.open(VIEW).join(5)
+        self.assertEqual(len(desk.wait_for('request')), asked, 'the person is not asked again for the same attempt')
+        self.assertEqual(self.answers()[-1], 'refused: the attempt was used')
+
+    def test_allowed_without_an_attempt_the_person_sees_nothing(self):
+        for attempt in (None, 0, True, 10000, '3'):
+            with self.subTest(attempt=attempt):
+                self.screen = gate_module.Screen()
+                erp = FakeERP()
+                erp.attempt = attempt
+                desk = self.desk(click='accept')
+                g = self.gate(erp)
+                g.open(VIEW).join(3)
+                self.assertNotIn('request', desk.types())
+                self.assertEqual(desk.wait_for('support-ended')[0]['reason'], 'lost')
+                self.assertEqual(erp.answers, [])
 
     def test_the_consent_connection_dropping_covers_everything_at_once(self):
         # Review finding (27 December 2026): a page gone (sign-out, reload, crash) left the last boxes in place.
@@ -816,15 +923,23 @@ class GateFlow(unittest.TestCase):
     def test_after_no_answer_the_helper_asks_again_with_the_same_id(self):
         erp = FakeERP()
         desk = self.desk(click=None)
-        g = self.gate(erp, timeout=0.3)
+        gate_end, wayvnc = socket.socketpair()
+        server_side(gate_end)
+        g = self.gate(erp, timeout=0.3, wayvnc=wayvnc)
         g.open(VIEW).join(4)
         self.assertEqual(erp.answers, ['no_answer'])
         desk.click = 'accept'
+        erp.attempt = ATTEMPT + 1
         again = g.open(VIEW)
         self.assertIsNotNone(again, 'an id the gate has had before starts anew')
         self.wait_state(g, 'allowed')
         self.assertEqual(len(desk.wait_for('request')), 2, 'the person is asked anew')
         self.assertEqual(erp.answers, ['no_answer', 'allow'], 'with a new challenge from the ERP')
+        _old, old = self.relay(g)
+        self.assertEqual(old['answer'], 'refused: another attempt', 'the earlier attempt does not count')
+        viewer, entry = self.relay(g, f'support-v1 {VIEW} {ATTEMPT + 1}\n')
+        self.addCleanup(viewer.close)
+        self.assertEqual(entry['answer'], 'relay connected')
         g.message({'type': 'support-close'})
         again.join(4)
 

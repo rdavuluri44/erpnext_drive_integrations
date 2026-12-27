@@ -6037,37 +6037,53 @@ extension's (its own section), the ERP's `support_help/`, the relay and the Desk
    the relay's connection. A relay that dials once the person's Allow is on its way to the ERP is held, at most 10
    seconds, and judged when the ERP's reply is in. Once the ERP took the Allow the gate asks `view` again at once, so
    the Desk hears `support-state allowed` and uncovers without waiting for the next 20-second question.
-6. **The relay** dials port 5900 on the thin client's private-network address and writes `support-v1 <view> <secret>`;
-   the gate checks the relay's tag and the secret, starts wayvnc (view only) and passes the picture through its proxy,
-   with the grey boxes painted in.
+6. **The relay** dials port 5900 on the thin client's private-network address and writes `support-v1 <view> <attempt>`;
+   the gate checks the relay's tag, the view and the attempt, starts wayvnc (view only) and passes the picture through
+   its proxy, with the grey boxes painted in.
 7. **While the view runs** the gate asks `view` every 20 seconds. It ends when the ERP says no (at once), when the ERP
    has given no usable answer for 50 seconds after the last yes, at the earlier of the ERP's `seconds` (the time left)
    and 60 minutes, when the person presses **End now**,
-   when the Desk sends `support-close`, or when the ERP names another helper. The gate tells the ERP `ended:<reason>`
+   when the Desk sends `support-close`, or when the ERP names another helper or another attempt. The gate tells the ERP `ended:<reason>`
    where it decided the end itself (`ended_person` for **End now**, `time_limit`, `lost`).
-8. **Asked again:** after `no_answer` the helper may ask again with the same id (the ERP makes a new secret and
-   challenge). The gate takes a `support-open` for an id it has had before as a new view: the ERP is asked again and
-   the person is asked anew.
+8. **Asked again:** after `no_answer` the helper may ask again with the same id (the ERP raises the attempt and makes a
+   new challenge). The gate takes a `support-open` for an id it has had before as a new view: the ERP is asked again and
+   the person is asked anew. An attempt that already had its relay connection is never viewed again (`refused: the
+   attempt was used`, and the person is not asked).
 
 ### Logic
 
 - **The device believes no page** (contract section 17). The Desk only names the id; who may help, the helper's name,
-  the one-time secret's hash and the challenge come from the ERP's signed exchange. Without this start's session key
+  the attempt and the challenge come from the ERP's signed exchange. Without this start's session key
   (section 31): no view.
 - **Only the relay connects** (owner, 26 December 2026): a connection is accepted only from a node with the tag
   `tag:support-relay` (`tailscale whois`), only while an allowed view is open and not yet connected, and only with the
-  first line `support-v1 <view> <secret>\n` for that view, the secret's SHA-256 (over its text as sent) compared in
-  constant time with the ERP's `secret_sha256`. The secret counts once. Everything else is refused and closed, and
-  logged. Administrators' devices, `may_view` and the owner's list are gone.
+  first line `support-v1 <view> <attempt>\n` for that view and the attempt the person was asked about. Everything else
+  is refused and closed, and logged. Administrators' devices, `may_view` and the owner's list are gone.
+- **A counter in place of the one-time secret** (owner, 27 December 2026, "no, in this build only"; contract section
+  17): the ERP's `view` answer carries `attempt`, a whole number from 1 to 9999, while `allowed` is true, and 0 with
+  `allowed: false`. `secret_sha256` is no longer read. `allowed: true` without a usable attempt (missing, 0, text, a
+  boolean, over 9999) is no usable answer: the person is not asked and no relay is let in. The ERP raises the attempt
+  whenever a helper takes the request or asks again, also when a helper drops it and another takes it, so the gate
+  compares it only for "the same as when the person was asked", never for "the last one plus 1". The relay's first
+  line carries it in decimal without a leading zero. **Exactly one relay connection counts per attempt**, and it counts
+  once its first line is right, not when the port opens: a wrong first line uses up nothing (`refused: not this view`,
+  `refused: another attempt`), a second connection with a right one is refused and closed (`refused: the attempt was
+  used`). The gate remembers the last 64 attempts that had their connection, so a `support-open` for the same view
+  and attempt later is never viewed again. The forms are read in one place, `tcsupport.relay_line` and
+  `tcsupport.attempt_ok`. *Replaces* the one-time secret of 26 December 2026 (the first line `support-v1 <view>
+  <secret>`, its SHA-256 compared in constant time with the ERP's `secret_sha256`, the secret counted once).
 - **A fast relay is held, not refused** (review finding, 27 December 2026): the relay may dial before the ERP's reply to
-  the Allow reaches the gate, and its secret is good only once. From the moment the Allow is sent, a connection with the
-  right view and secret is held up to 10 seconds (`HOLD_SECONDS`) and accepted once the ERP took the Allow; it is
-  refused when the ERP did not take it (`refused: the allow was not taken`) or the time runs out (`refused: the allow
-  was not taken in time`; the secret then counts as used). Before the person's Allow, a relay is refused at once.
-- **The helper is the same person, by name and secret** (review finding, 27 December 2026): two people can share a
-  name, so while the question is open and when the Allow is sent the gate compares both the ERP's helper name and its
-  `secret_sha256` with those the person was asked about. A difference ends the view (`not_allowed`, logged as
-  `refused: another helper`) and no Allow is sent for it.
+  the Allow reaches the gate. From the moment the Allow is sent, a connection with the right view and attempt is held
+  up to 10 seconds (`HOLD_SECONDS`) and accepted once the ERP took the Allow; it is refused when the ERP did not take
+  it (`refused: the allow was not taken`) or the time runs out (`refused: the allow was not taken in time`). Its first
+  line was right, so it is the attempt's one connection either way.
+- **The helper is the same person, by name and attempt** (review finding, 27 December 2026; the attempt since the
+  owner's counter of the same day): two people can share a name, so while the question is open, when the person
+  answers and when the Allow is sent the gate compares both the ERP's helper name and its `attempt` with those the
+  person was asked about. A difference while the question is open takes the question away at once (`withdrawn`) and
+  nothing is sent to the ERP for it, because its request may now belong to another attempt; later it ends the view.
+  Either way the end is `not_allowed`, logged as `refused: another helper` or `refused: another attempt` (`session
+  over (another helper)` or `session over (another attempt)` during a view).
 - **The Desk hears the Allow at once** (review finding, 27 December 2026): `support-state` comes only from a `view`
   answer, and the next question was up to 20 seconds away, so the helper saw grey that long. The gate now asks `view`
   right after the ERP took the Allow. Every end reaches the Desk as `support-ended` with its reason, also one before
@@ -6102,8 +6118,8 @@ extension's (its own section), the ERP's `support_help/`, the relay and the Desk
   any newer ones, so nothing the notice calls covered is shown before the next notice. The relay takes these out and
   passes no `ServerCutText` on, so the helper's viewer never sees the person's clipboard or the notice.
 - **Exact forms** (contract section 17): the view's id is exactly 32 lower-case hex (the gate, the consent extension
-  and its native helper refuse anything else), a challenge and the relay's secret exactly 64; `secret_sha256` is over
-  the secret's text as sent; `until` is seconds since 1970 (0 before the Allow) and `seconds` the time left, counted
+  and its native helper refuse anything else), a challenge exactly 64, the attempt 1 to 9999 (owner, 27 December 2026;
+  it replaces the secret of 64 and its `secret_sha256`); `until` is seconds since 1970 (0 before the Allow) and `seconds` the time left, counted
   here on the monotonic clock from when its question was sent, so a PC with a wrong clock still ends in time.
 - **The strip follows the cover**: `strip {covered: true}` while the whole picture is grey (the helper sees nothing),
   `false` while any part is shown, so the person is never told the helper sees nothing when they might see something.
@@ -6128,7 +6144,8 @@ extension's (its own section), the ERP's `support_help/`, the relay and the Desk
 | out of the gate | `support-ended {reason}` | the view ended, with one of the ERP's reasons |
 | out of the gate | `strip {covered}` | whether the whole picture is grey |
 
-`support-ended` reasons the gate uses: `not_allowed` (the ERP said no, or named another helper), `lost` (no usable
+`support-ended` reasons the gate uses: `not_allowed` (the ERP said no, or named another helper or attempt, or the
+attempt already had its relay connection), `lost` (no usable
 answer, the relay or the screen closed, the picture's protocol broke), `declined`, `no_answer` (no click in time, or
 nobody at the screen), `ended_person` (**End now**, or `support-close`), `time_limit`.
 
@@ -6136,9 +6153,11 @@ nobody at the screen), `ended_person` (**End now**, or `support-close`), `time_l
 
 - `integrations/thinclient/rootfs/usr/local/sbin/thinclient-vnc-gate`: `Screen` (the consent channel), `Gate.open` and
   `_run` (the order), `_view` (the relay, wayvnc, the proxy, the ends), `Gate.relay` (the tag, the first line, the
-  secret), `read_first_line`, `secret_matches`, `PORT` 5900, `RELAY_TAG`.
+  attempt, one connection per attempt), `_changed` (another helper or attempt), `read_first_line`, `PORT` 5900,
+  `RELAY_TAG`, `SPENT_KEEP` 64.
 - `integrations/thinclient/rootfs/usr/local/lib/thinclient/tcsupport.py`: `view_text`, `answer_text`, `Asker.view`,
-  `Asker.answer`, `read_view`, `read_reply`, `Watch` (every 20 seconds, the 50-second rule, `take_challenge`).
+  `Asker.answer`, `read_view`, `read_reply`, `attempt_ok`, `relay_line` (the attempt's forms, in one place), `Watch`
+  (every 20 seconds, the 50-second rule, `take_challenge`).
 - `integrations/thinclient/rootfs/usr/local/lib/thinclient/tcrfb.py`: `Proxy` (the opening, `from_viewer`,
   `from_screen`), `paint_row`, `grey_pixel`, `covered_message`.
 - `integrations/thinclient/rootfs/usr/local/lib/thinclient/tccover.py`: `read_cover`, `Cover`, `desk_alone`, `FocusWatch`.
@@ -6155,11 +6174,12 @@ nobody at the screen), `ended_person` (**End now**, or `support-close`), `time_l
 - **Log words** (`answer`, on no screen): `refused: not allowed`, `refused: no answer from the ERP`, `refused: no helper
   name`, `refused: busy`, `refused: not a view id`, `allow`, `decline`, `no_answer`, `closed by the Desk`,
   `refused: the ERP did not take the allow`, `refused: not the relay`, `refused: no view open`, `refused: not this
-  view`, `refused: wrong secret`, `relay connected`, `session over (...)`.
+  view`, `refused: another attempt`, `refused: another helper`, `refused: the attempt was used`, `refused: the allow
+  was not taken`, `refused: the allow was not taken in time`, `relay connected`, `session over (...)`.
 - **No text on any screen from the gate**: the extension draws the question and the strip.
 - Tests: `tests/test_thinclient_support_help.py` (the calls and their signatures, the ERP's answers, the 20- and
   50-second rules, the 60-minute limit and the ERP's `seconds`, the order, asking again with the same id, the tag, the
-  one-time secret, the exact forms, the consent channel),
+  attempt and its one connection, the exact forms, the consent channel),
   `tests/test_thinclient_support_rfb.py` (fake RFB streams: the opening, the Raw rewrite, grey painting, dropped input,
   unknown messages, the order of `cover-ok`, the covered notice to the relay, covers rounded outwards, sway's focus).
 

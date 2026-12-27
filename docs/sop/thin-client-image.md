@@ -750,7 +750,7 @@ the owner to decide (not decided here).
    in time, or after 60 minutes (`support.max_session_minutes`, never more than 60).
 
 **What is checked by the system, not by a person:** the helper's right (the ERP), the thin client's own key (no key, no
-view), the relay's tag (`tag:support-relay`) and its one-time secret, view only, the grey boxes. Nothing to tick.
+view), the relay's tag (`tag:support-relay`) and the attempt it names (one connection per attempt), view only, the grey boxes. Nothing to tick.
 
 **Record:** the ERP keeps who asked, who took it, the answers, start, end and reason (the request's record). The thin
 client keeps one line per event in its journal and `support-log.jsonl` (on a stick's or desktop's `TC_DATA` partition):
@@ -764,7 +764,8 @@ record.
   the ERP did not keep (no TPM proof and no approval since its start, guide section 31) cannot be viewed until its next
   proof or approval.
 - The question was allowed but no picture comes: the log shows whether the relay connected (`relay connected`) or was
-  refused (`refused: not the relay`, `refused: wrong secret`, `refused: no view open`). Check that the relay runs, is
+  refused (`refused: not the relay`, `refused: another attempt`, `refused: the attempt was used`, `refused: no view
+  open`). Check that the relay runs, is
   tagged `tag:support-relay`, and that the private network's policy opens TCP 5900 of the thin clients to that tag.
 - The view ends at once with every page grey: the thin client could not confirm a cover in time (`cover_failed` in the
   ERP's record); try again, and if it repeats, open a work item with the PC's log lines.

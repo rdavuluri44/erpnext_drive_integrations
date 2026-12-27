@@ -678,13 +678,15 @@ switch** (owner: "i decided against switchable"). They are off until the profile
   extension asks the person with the ERP's helper name, and the gate sends `answer` (`allow`, `decline`, `no_answer` or
   `ended:<reason>`, seven signed lines under `tc-support-answer-v1` with the ERP's one-time challenge). Only after the
   ERP took `allow` does it accept a connection on port 5900, and only from a node tagged `tag:support-relay`, with the
-  first line `support-v1 <view> <secret>` whose SHA-256 matches the ERP's `secret_sha256` (constant time, once).
+  first line `support-v1 <view> <attempt>`, the attempt the same as the ERP's `attempt` (1 to 9999) when the person
+  was asked; exactly one connection per attempt, counted once its first line is right (owner, 27 December 2026: the
+  counter replaces the one-time secret and its `secret_sha256`).
   The picture goes through an RFB proxy (`tcrfb.py`): keys, pointer and clipboard dropped, Raw pictures only, an
   unknown message ends the view, and the Desk's grey boxes (`cover`, answered `cover-ok` once no picture without them
   can leave) painted in. A view starts covered; another window, the locked screen or a window put away covers it all
   (sway's IPC socket, `tccover.py`). `view` is asked every 20 seconds: `allowed: false` ends the view at once, no usable
   answer ends it 50 seconds after the last yes; it ends at the earlier of the ERP's `seconds` (time left) and 60
-  minutes. Exact forms: the view's id is 32 lower-case hex, the challenge and the secret 64; RFB 3.8, security None.
+  minutes. Exact forms: the view's id is 32 lower-case hex, the challenge 64, the attempt 1 to 9999; RFB 3.8, security None.
   What is covered goes to the relay as an RFB `ServerCutText` (`support-covered-v1 all|part|none`) before the first
   picture it is about. After `no_answer` the helper may ask again with the same id, and the person is asked anew. No picture and no page name is logged. The gate's
   consent-channel messages are listed in its docstring and in the guide, section 34.

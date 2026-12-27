@@ -16,21 +16,26 @@ Order (section 17):
    `allow` does it accept the relay's connection; a relay that dials once the Allow is on its way is held, at most
    HOLD_SECONDS (10), and judged when the ERP's reply is in. Once the ERP took the Allow, `view` is asked again at
    once, so the Desk hears `support-state allowed` (and uncovers) without waiting for the next 20-second question. While the question is open the ERP's helper name and its
-   secret's hash must stay those the person was asked about (two people can share a name).
+   attempt must stay those the person was asked about (two people can share a name); a change takes the question away
+   at once, and nothing is sent to the ERP for it.
 5. The relay dials port 5900 on the private-network address. The gate accepts it only from a node with the tag
    `tag:support-relay` (tailscale whois), only while an allowed view is open, and only with the first line
-   `support-v1 <view> <secret>\n`, the secret's SHA-256 compared once, in constant time, with the ERP's
-   `secret_sha256`. The secret counts once. Everything else is refused and closed.
+   `support-v1 <view> <attempt>\n` (owner, 27 December 2026: a counter in place of the one-time secret), the attempt
+   the same as the ERP's `attempt` when the person was asked. Exactly one connection counts per attempt, and it counts
+   only once its first line is right: a wrong first line uses up nothing, a second right one is refused. Everything
+   else is refused and closed.
 6. wayvnc (thinclient-vnc, `--disable-input`, the kiosk user, a private unix socket) is started and the picture goes
    through the RFB proxy (tcrfb): input and clipboard dropped, Raw pictures only, the grey boxes painted in.
 7. `view` is asked every 20 seconds: `allowed: false` (or `not_known`) ends the view at once; without a usable
    answer it ends 50 seconds after the last yes. It ends at the earlier of the ERP's `seconds` (the time left) and 60
-   minutes (support.max_session_minutes, never more than 60). A different helper name from the ERP than the one the
-   person allowed ends it too (`not_allowed`).
-8. After `no_answer` the helper may ask again with the same id (a new secret and challenge): a `support-open` for an id
-   the gate has had before starts anew, with the ERP asked again and the person asked anew.
+   minutes (support.max_session_minutes, never more than 60). A different helper name or attempt from the ERP than the
+   one the person allowed ends it too (`not_allowed`).
+8. After `no_answer` the helper may ask again with the same id (a higher attempt and a new challenge): a `support-open`
+   for an id the gate has had before starts anew, with the ERP asked again and the person asked anew. An attempt that
+   already had its relay connection is never viewed again.
 
-Exact forms (section 17): the view's id is 32 lower-case hex, the challenge and the secret 64; RFB 3.8, security None.
+Exact forms (section 17): the view's id is 32 lower-case hex, the challenge 64, the attempt 1 to 9999 (tcsupport keeps
+these forms in one place); RFB 3.8, security None.
 What is covered goes to the relay as an RFB `ServerCutText`, exactly `support-covered-v1 all`, `... part` or `... none`,
 before the first picture it is about (tcrfb; the relay takes it out and tells the helper's Desk).
 
@@ -64,7 +69,6 @@ Every event is logged (who, which device, when, the answer): one line in the jou
 support-log.jsonl on the stick's or desktop's TC_DATA partition. No picture and no page name is ever logged.
 Written with AI assistance (Claude).
 """
-import hashlib
 import hmac
 import json
 import os
@@ -86,10 +90,10 @@ DATA = os.environ.get('THINCLIENT_DATA', '/run/thinclient-data')
 SUPPORT_CONF = os.environ.get('THINCLIENT_SUPPORT_CONF', '/etc/thinclient/support.json')
 PORT = 5900               # section 17: fixed on both clients from this version on (tailnet.vnc_port is no longer read)
 RELAY_TAG = 'tag:support-relay'
-FIRST_LINE = 'support-v1'
 FIRST_LINE_MAX = 256
 FIRST_LINE_SECONDS = 5
 HOLD_SECONDS = 10         # a relay that dials while the ERP's reply to the Allow is on its way is held this long
+SPENT_KEEP = 64           # attempts that had their relay connection, remembered so none is viewed twice
 DEFAULTS = {'consent_timeout_seconds': 30, 'max_session_minutes': 60}
 LIMITS = {'consent_timeout_seconds': (10, 120), 'max_session_minutes': (5, 480)}
 
@@ -308,14 +312,6 @@ def read_first_line(conn, seconds=FIRST_LINE_SECONDS):
     return None
 
 
-def secret_matches(secret, secret_sha256):
-    """The secret's SHA-256 (over its text as sent) compared in constant time with the ERP's hash."""
-    if not secret_sha256:
-        return False
-    digest = hashlib.sha256(secret.encode('ascii', 'replace')).hexdigest()
-    return hmac.compare_digest(digest, secret_sha256)
-
-
 class Session:
     """One view, from `support-open` to its end."""
 
@@ -324,8 +320,8 @@ class Session:
         self.lock = threading.Lock()
         self.state = 'asking'        # asking, prompt, allowing, allowed, refused, connected, over
         self.helper = ''
-        self.secret_sha256 = ''
-        self.used = False            # the secret counted once already
+        self.attempt = 0             # the ERP's attempt the person was asked about (set when the Allow is sent)
+        self.used = False            # this attempt's one relay connection was counted already
         self.relay = None
         self.node = ''
         self.connected = threading.Event()
@@ -353,6 +349,7 @@ class Gate:
         self.hold_seconds = HOLD_SECONDS
         self.lock = threading.Lock()
         self.session = None
+        self.spent = []                  # (view, attempt) that had their relay connection, the newest SPENT_KEEP
         self.threads = []
         screen.gate = self
 
@@ -475,39 +472,51 @@ class Gate:
                 return self._ended(session, 'lost', dict(base, answer='refused: no helper name', erp=result),
                                    False, None)
             session.helper = helper
-            asked_sha = watch.secret_sha256   # two helpers can share a name; the secret's hash tells them apart
+            asked = watch.attempt   # two helpers can share a name; the attempt tells them apart
+            if self._spent(session.view, asked):
+                return self._ended(session, 'not_allowed', dict(base, answer='refused: the attempt was used',
+                                                                erp=result), False, None)
             watch.start(sent)
             session.state = 'prompt'
             if self.screen.present():
                 self.desk()
             clicked = self.screen.ask(helper, self.device, self._question_seconds(first),
-                                      abort=lambda: session.closed.is_set() or bool(watch.reason()))
+                                      abort=lambda: (session.closed.is_set() or bool(watch.reason())
+                                                     or bool(self._changed(watch, helper, asked))))
             if clicked == 'withdrawn':
                 if session.closed.is_set():
                     return self._ended(session, 'ended_person', dict(base, answer='closed by the Desk'), False, None)
-                why = watch.reason()
-                return self._ended(session, 'not_allowed' if why == tcsupport.NOT_ALLOWED else 'lost',
+                # The ERP said no or fell silent, or named another helper or attempt while the question was open: the
+                # question is taken away, and nothing is sent to the ERP (its request may now be another attempt).
+                why = watch.reason() or self._changed(watch, helper, asked) or tcsupport.NO_ANSWER
+                return self._ended(session, 'lost' if why == tcsupport.NO_ANSWER else 'not_allowed',
                                    dict(base, answer='refused: ' + why, erp=watch.result), False, None)
             answer = {'accept': 'allow', 'decline': 'decline'}.get(clicked, 'no_answer')
+            changed = self._changed(watch, helper, asked)
+            if answer != 'allow' and changed:   # the person's answer was about another attempt: not sent
+                return self._ended(session, 'not_allowed', dict(base, answer='refused: ' + changed, person=clicked,
+                                                                erp=watch.result), False, None)
             if answer != 'allow':
                 reply = self._answer(session, watch, answer)
                 return self._ended(session, 'declined' if answer == 'decline' else 'no_answer',
                                    dict(base, answer=answer, person=clicked, erp=reply), False, None)
             entry = self.record(dict(base, answer=answer, person=clicked))
             why = watch.reason()   # the ERP said no, or fell silent, or named another helper while the prompt was open
-            if not why and not self._same_helper(watch, helper, asked_sha):
-                why = 'another helper'
+            if not why:
+                why = self._changed(watch, helper, asked)
             if why:
                 return self._ended(session, 'lost' if why == tcsupport.NO_ANSWER else 'not_allowed',
                                    dict(entry, answer='refused: ' + why, erp=watch.result), False, None)
             # From here a relay that dials early is held (Gate.relay) until the ERP's reply is in, at most HOLD_SECONDS.
             with session.lock:
-                session.secret_sha256 = asked_sha
+                session.attempt = asked
                 session.state = 'allowing'
             reply = tcsupport.NONE
+            changed = ''
             try:
                 reply = self._answer(session, watch, 'allow')
-                same = self._same_helper(watch, helper, asked_sha)
+                changed = self._changed(watch, helper, asked)
+                same = not changed
                 with session.lock:
                     session.state = 'allowed' if reply == tcsupport.OK and same else 'refused'
             finally:
@@ -516,7 +525,7 @@ class Gate:
                 return self._ended(session, 'lost', dict(entry, answer='refused: the ERP did not take the allow',
                                                          erp=reply), False, None)
             if not same:
-                return self._ended(session, 'not_allowed', dict(entry, answer='refused: another helper',
+                return self._ended(session, 'not_allowed', dict(entry, answer='refused: ' + changed,
                                                                 erp=watch.result), False, None)
             # The ERP took the Allow: ask `view` now, so the Desk hears `allowed` (support-state) and uncovers at once,
             # not up to 20 seconds later at the next question.
@@ -545,17 +554,33 @@ class Gate:
         return self.settings['consent_timeout_seconds']
 
     @staticmethod
-    def _same_helper(watch, helper, secret_sha256):
-        """The ERP still names the helper the person was asked about: the same name and the same secret's hash."""
-        return watch.helper == helper and hmac.compare_digest(watch.secret_sha256, secret_sha256)
+    def _changed(watch, helper, attempt):
+        """'' while the ERP still names the helper the person was asked about, by the same name and the same attempt;
+        otherwise the log words ('another helper', 'another attempt'). The attempt is compared only for being the same:
+        it also rises when a helper drops the request and another takes it, so it need not be the last one plus 1."""
+        if watch.helper != helper:
+            return 'another helper'
+        if watch.attempt != attempt:
+            return 'another attempt'
+        return ''
+
+    def _spent(self, view, attempt):
+        with self.lock:
+            return (view, attempt) in self.spent
+
+    def _spend(self, view, attempt):
+        with self.lock:
+            self.spent.append((view, attempt))
+            del self.spent[:-SPENT_KEEP]
 
     def _over(self, session, watch, deadline):
         """Why the view must end now (reason, log words, tell the ERP), or None."""
         why = watch.reason()
         if why:
             return ('not_allowed' if why == tcsupport.NOT_ALLOWED else 'lost'), why, why != tcsupport.NOT_ALLOWED
-        if watch.helper != session.helper:
-            return 'not_allowed', 'another helper', False
+        changed = self._changed(watch, session.helper, session.attempt)
+        if changed:
+            return 'not_allowed', changed, False
         if session.closed.is_set():
             return 'ended_person', 'closed by the Desk', False
         if self.screen.ended.is_set():
@@ -631,7 +656,7 @@ class Gate:
     # ---------- the relay's connection ----------
 
     def relay(self, conn, peer_ip):
-        """One connection on the support port: accepted only from the relay, for the open view, with its secret."""
+        """One connection on the support port: accepted only from the relay, for the open view and its attempt, once."""
         who = self.whois(peer_ip)
         with self.lock:
             session = self.session
@@ -640,33 +665,40 @@ class Gate:
         if RELAY_TAG not in who.get('tags', []):
             conn.close()
             return self.record(dict(base, answer='refused: not the relay'))
-        if session is None or session.state not in ('allowing', 'allowed') or session.used:
+        if session is not None and session.used:
+            conn.close()
+            return self.record(dict(base, answer='refused: the attempt was used'))
+        if session is None or session.state not in ('allowing', 'allowed'):
             conn.close()
             return self.record(dict(base, answer='refused: no view open'))
-        line = read_first_line(conn)
-        parts = line.split(' ') if line is not None else []
-        if len(parts) != 3 or parts[0] != FIRST_LINE or not hmac.compare_digest(parts[1].encode(), session.view.encode()):
+        got = tcsupport.relay_line(read_first_line(conn))
+        if got is None or not hmac.compare_digest(got[0].encode(), session.view.encode()):
             conn.close()
             return self.record(dict(base, answer='refused: not this view'))
-        if not (tcsupport.SECRET.fullmatch(parts[2]) and secret_matches(parts[2], session.secret_sha256)):
+        if got[1] != session.attempt:
             conn.close()
-            return self.record(dict(base, answer='refused: wrong secret'))
-        # A relay faster than the ERP's reply to the Allow is held, not refused: its secret is good only once.
+            return self.record(dict(base, answer='refused: another attempt'))
+        # The first line is right: from here this connection counts as the attempt's one connection, so a second one
+        # is refused. A relay faster than the ERP's reply to the Allow is held, not refused.
+        with session.lock:
+            first = not session.used
+            session.used = True
+        if not first:
+            conn.close()
+            return self.record(dict(base, answer='refused: the attempt was used'))
+        self._spend(session.view, session.attempt)
         if not session.decided.wait(self.hold_seconds):
-            with session.lock:
-                session.used = True   # the secret was shown; it counts once, even when it came too early
             conn.close()
             return self.record(dict(base, answer='refused: the allow was not taken in time'))
         with session.lock:
-            used, state = session.used, session.state
-            ok = not used and state == 'allowed' and secret_matches(parts[2], session.secret_sha256)
+            state = session.state
+            ok = state == 'allowed'
             if ok:
-                session.used = True
                 session.relay, session.node = conn, base['node']
         if not ok:
             conn.close()
-            return self.record(dict(base, answer='refused: no view open' if used or state != 'refused'
-                                    else 'refused: the allow was not taken'))
+            return self.record(dict(base, answer='refused: the allow was not taken' if state == 'refused'
+                                    else 'refused: no view open'))
         conn.settimeout(None)
         session.connected.set()
         return self.record(dict(base, answer='relay connected'))

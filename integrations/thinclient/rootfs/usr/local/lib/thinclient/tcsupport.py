@@ -9,7 +9,7 @@ tcproof; `tcproof.sign_with_session_key`). Without that key: no view.
   POST https://<site>/api/method/erpnext_drive_integrations.support_help.device_api.view
   {machine_key, name, view, signature}
       signed: five lines joined by a line feed, none at the end: tc-support-view-v1, the site, machine_key, name, view
-      message: {ok: true, allowed, state, helper, kind, until, seconds, secret_sha256, challenge} or {ok: false, code}
+      message: {ok: true, allowed, state, helper, kind, until, seconds, attempt, challenge} or {ok: false, code}
 
   POST https://<site>/api/method/erpnext_drive_integrations.support_help.device_api.answer
   {machine_key, name, view, challenge, answer, signature}
@@ -19,9 +19,17 @@ tcproof; `tcproof.sign_with_session_key`). Without that key: no view.
 
 Same site, the normal TLS check, no cookie, no redirect followed, 10 seconds in all (section 15's road). The codes are
 section 15's: bad_request, not_known, bad_proof, too_many, not_available. Another HTTP status, a time-out or an
-unreadable text is no usable answer. Exact forms (section 17): the view's id is 32 lower-case hex, a challenge and the
-relay's secret 64; `until` is seconds since 1970 (0 before the Allow) and `seconds` the time left, and the view ends at the
-earlier of `seconds` and the gate's own 60 minutes. After `no_answer` the helper may ask again with the same id.
+unreadable text is no usable answer. Exact forms (section 17): the view's id is 32 lower-case hex, a challenge 64;
+`until` is seconds since 1970 (0 before the Allow) and `seconds` the time left, and the view ends at the earlier of
+`seconds` and the gate's own 60 minutes. After `no_answer` the helper may ask again with the same id.
+
+The attempt (owner, 27 December 2026, "no, in this build only"; it replaces the one-time secret and its
+`secret_sha256`, which is no longer read): `attempt` is a whole number, 1 to 9999, while `allowed` is true, and 0 with
+`allowed: false`. The ERP raises it whenever a helper takes the request or asks again (also when a helper drops it and
+another takes it), so the gate only ever compares it for "the same as when the person was asked". `allowed: true`
+without a usable attempt (missing, 0, text, a boolean, over 9999) is no usable answer. The relay's first line is
+`support-v1 <view> <attempt>\n`, the attempt in decimal without a leading zero (`relay_line` reads it; the forms
+are kept in this one place so they are easy to adjust).
 
 While the prompt is open and while a view runs (Watch), `view` is asked every 20 seconds: `allowed: false` (or
 `not_known`) ends the view at once; without a usable answer it ends when the last `allowed: true` is 50 seconds old,
@@ -63,11 +71,13 @@ HELPER_MAX = 140
 # a helper name with one of them is never shown to the person.
 HIDDEN = ('Cc', 'Cf', 'Cs', 'Zl', 'Zp')
 MACHINE_KEY = re.compile(r'^[0-9a-f]{32}$')
-SHA256 = re.compile(r'^[0-9a-f]{64}$')
-# Section 17, "Exact forms": a view's id is 32 lower-case hex; a challenge and the one-time secret are 64 lower-case hex.
+# Section 17, "Exact forms": a view's id is 32 lower-case hex; a challenge is 64 lower-case hex.
 VIEW_ID = re.compile(r'^[0-9a-f]{32}\Z')
 CHALLENGE = re.compile(r'^[0-9a-f]{64}\Z')
-SECRET = re.compile(r'^[0-9a-f]{64}\Z')
+# The attempt (owner, 27 December 2026): 1 to 9999; in the relay's first line in decimal, without a leading zero.
+ATTEMPT_MIN, ATTEMPT_MAX = 1, 9999
+ATTEMPT_TEXT = re.compile(r'^[1-9][0-9]{0,3}\Z')
+RELAY_LINE = 'support-v1'   # the relay's first line: `support-v1 <view> <attempt>`
 CODES = ('bad_request', 'not_known', 'bad_proof', 'too_many', 'not_available')
 # The ERP's reasons a view ends (section 17); the device sends `ended:<reason>` with one of them.
 REASONS = ('cancelled', 'declined', 'no_answer', 'ended_person', 'ended_helper', 'lost', 'time_limit', 'not_allowed',
@@ -89,6 +99,20 @@ def helper_ok(helper):
 
 def view_ok(view):
     return isinstance(view, str) and bool(VIEW_ID.fullmatch(view))
+
+
+def attempt_ok(attempt):
+    """A usable attempt from the ERP: a whole number, 1 to 9999; never a boolean (Python's bool is an int)."""
+    return isinstance(attempt, int) and not isinstance(attempt, bool) and ATTEMPT_MIN <= attempt <= ATTEMPT_MAX
+
+
+def relay_line(line):
+    """The relay's first line (without its line feed), `support-v1 <view> <attempt>`: (view, attempt), or None when it
+    is not exactly that form (a view's id of 32 lower-case hex, an attempt 1 to 9999 in decimal, no leading zero)."""
+    parts = line.split(' ') if isinstance(line, str) else []
+    if len(parts) != 3 or parts[0] != RELAY_LINE or not view_ok(parts[1]) or not ATTEMPT_TEXT.fullmatch(parts[2]):
+        return None
+    return parts[1], int(parts[2])
 
 
 def answer_ok(answer):
@@ -132,13 +156,14 @@ def _message(status, body):
 
 def empty_view(result):
     return {'result': result, 'state': '', 'helper': '', 'kind': '', 'until': None, 'seconds': None,
-            'answer_seconds': None, 'secret_sha256': '', 'challenge': ''}
+            'answer_seconds': None, 'attempt': 0, 'challenge': ''}
 
 
 def read_view(status, body):
     """The answer of `view`: {'result': 'allowed' | 'refused' | one of CODES | 'none', 'state', 'helper', 'kind',
-    'until', 'seconds', 'answer_seconds', 'secret_sha256', 'challenge'}. A field that cannot be read is empty ('' or None); the gate
-    decides what it needs (a helper name before the prompt, a challenge before an answer, the secret's hash before the relay)."""
+    'until', 'seconds', 'answer_seconds', 'attempt', 'challenge'}. A field that cannot be read is empty ('', None or
+    0); the gate decides what it needs (a helper name before the prompt, a challenge before an answer). `allowed: true`
+    without a usable attempt is no usable answer ('none'): without it no relay could be told apart, so it can never allow one."""
     message = _message(status, body)
     if message is None:
         return empty_view(NONE)
@@ -146,13 +171,14 @@ def read_view(status, body):
         return empty_view(message['code'])
     if message.get('ok') is not True or not isinstance(message.get('allowed'), bool):
         return empty_view(NONE)
+    if message['allowed'] and not attempt_ok(message.get('attempt')):
+        return empty_view(NONE)
     out = empty_view(ALLOWED if message['allowed'] else REFUSED)
+    out['attempt'] = message['attempt'] if message['allowed'] else 0   # with `allowed: false` the ERP sends 0
     for key in ('state', 'kind'):
         value = message.get(key)
         out[key] = value if isinstance(value, str) and re.fullmatch(r'[a-z_]{1,32}', value) else ''
     out['helper'] = message['helper'] if helper_ok(message.get('helper')) else ''
-    secret = message.get('secret_sha256')
-    out['secret_sha256'] = secret if isinstance(secret, str) and SHA256.fullmatch(secret) else ''
     challenge = message.get('challenge')
     out['challenge'] = challenge if isinstance(challenge, str) and CHALLENGE.fullmatch(challenge) else ''
     # `until`: seconds since 1970, 0 before the Allow; `seconds`: the time left, for a device whose clock is wrong
@@ -336,7 +362,7 @@ class Watch:
         self.over = ''
         self.last = empty_view(NONE)
         self.result = ''          # the last answer's result, for the log
-        self.secret_sha256 = ''   # the newest hash of the relay's secret the ERP gave
+        self.attempt = 0          # the newest attempt the ERP gave with `allowed: true`
         self.helper = ''          # the newest helper name the ERP gave
         self.challenge = ('', 0.0, True)   # (challenge, when its question was sent, used)
         self.ends_at = None       # the ERP's end of the view after the Allow (`seconds` from when its question was sent)
@@ -352,8 +378,8 @@ class Watch:
             self.last, self.result = got, got.get('result', NONE)
             if self.result == ALLOWED:
                 self.last_yes = sent if self.last_yes is None else max(self.last_yes, sent)
-                if got.get('secret_sha256'):
-                    self.secret_sha256 = got['secret_sha256']
+                if attempt_ok(got.get('attempt')):
+                    self.attempt = got['attempt']
                 if got.get('helper'):
                     self.helper = got['helper']
                 if got.get('until') and got.get('seconds') is not None:   # after the Allow: until > 0
