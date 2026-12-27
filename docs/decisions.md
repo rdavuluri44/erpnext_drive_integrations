@@ -10,8 +10,8 @@ discussion that led to a decision is not repeated here.
   `integrations/desktop-client/CONTRACT.md` section 17):** the ERP's `view` answer carries `attempt`, a whole number
   from 1 to 9999, while `allowed` is true, and 0 with `allowed: false`; `secret_sha256` is no longer read. The relay's
   first line is `support-v1 <view> <attempt>\n` (the attempt in decimal, no leading zero). The thin client's gate:
-  - `allowed: true` without a usable attempt (missing, 0, text, a boolean, over 9999) is no usable answer, so the person
-    is not asked and no relay can be let in;
+  - `allowed: true` without a usable attempt (missing, 0, text, a boolean, over 9999) means no view: the person is
+    not asked, and a question or a view that is open ends at once (`not_allowed`), not by the 50-second rule;
   - compares the attempt only for "the same as when the person was asked": the ERP raises it whenever a helper takes
     the request or asks again, also when one helper drops it and another takes it, so it need not be the last one plus
     1. A different attempt while the question is open takes the question away and nothing is sent to the ERP for it;

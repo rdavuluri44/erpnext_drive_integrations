@@ -6040,7 +6040,8 @@ extension's (its own section), the ERP's `support_help/`, the relay and the Desk
 6. **The relay** dials port 5900 on the thin client's private-network address and writes `support-v1 <view> <attempt>`;
    the gate checks the relay's tag, the view and the attempt, starts wayvnc (view only) and passes the picture through
    its proxy, with the grey boxes painted in.
-7. **While the view runs** the gate asks `view` every 20 seconds. It ends when the ERP says no (at once), when the ERP
+7. **While the view runs** the gate asks `view` every 20 seconds. It ends when the ERP says no or allows without a
+   usable attempt (at once), when the ERP
    has given no usable answer for 50 seconds after the last yes, at the earlier of the ERP's `seconds` (the time left)
    and 60 minutes, when the person presses **End now**,
    when the Desk sends `support-close`, or when the ERP names another helper or another attempt. The gate tells the ERP `ended:<reason>`
@@ -6062,7 +6063,9 @@ extension's (its own section), the ERP's `support_help/`, the relay and the Desk
 - **A counter in place of the one-time secret** (owner, 27 December 2026, "no, in this build only"; contract section
   17): the ERP's `view` answer carries `attempt`, a whole number from 1 to 9999, while `allowed` is true, and 0 with
   `allowed: false`. `secret_sha256` is no longer read. `allowed: true` without a usable attempt (missing, 0, text, a
-  boolean, over 9999) is no usable answer: the person is not asked and no relay is let in. The ERP raises the attempt
+  boolean, over 9999) means no view (section 17): before the question the person is not asked (`not_allowed`), and
+  during the question or a view it ends at once (`not_allowed`, not told to the ERP, as for another attempt; logged
+  `refused: not allowed` or `session over (not allowed)` with `erp: no attempt`), not by the 50-second rule. The ERP raises the attempt
   whenever a helper takes the request or asks again, also when a helper drops it and another takes it, so the gate
   compares it only for "the same as when the person was asked", never for "the last one plus 1". The relay's first
   line carries it in decimal without a leading zero. **Exactly one relay connection counts per attempt**, and it counts

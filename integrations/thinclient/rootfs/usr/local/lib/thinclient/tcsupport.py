@@ -27,12 +27,13 @@ The attempt (owner, 27 December 2026, "no, in this build only"; it replaces the 
 `secret_sha256`, which is no longer read): `attempt` is a whole number, 1 to 9999, while `allowed` is true, and 0 with
 `allowed: false`. The ERP raises it whenever a helper takes the request or asks again (also when a helper drops it and
 another takes it), so the gate only ever compares it for "the same as when the person was asked". `allowed: true`
-without a usable attempt (missing, 0, text, a boolean, over 9999) is no usable answer. The relay's first line is
+without a usable attempt (missing, 0, text, a boolean, over 9999) means no view (section 17): result 'no attempt',
+which ends a view at once, like `allowed: false`, and before the question lets nobody be asked. The relay's first line is
 `support-v1 <view> <attempt>\n`, the attempt in decimal without a leading zero (`relay_line` reads it; the forms
 are kept in this one place so they are easy to adjust).
 
-While the prompt is open and while a view runs (Watch), `view` is asked every 20 seconds: `allowed: false` (or
-`not_known`) ends the view at once; without a usable answer it ends when the last `allowed: true` is 50 seconds old,
+While the prompt is open and while a view runs (Watch), `view` is asked every 20 seconds: `allowed: false`,
+`not_known` or `allowed: true` without a usable attempt ends the view at once; without a usable answer it ends when the last `allowed: true` is 50 seconds old,
 counted on a monotonic clock from when that question was sent. The challenge of an answer is good once, for 60
 seconds; `Watch.take_challenge` hands out only a fresh, unused one.
 
@@ -84,7 +85,8 @@ REASONS = ('cancelled', 'declined', 'no_answer', 'ended_person', 'ended_helper',
            'cover_failed', 'signed_out')
 ANSWERS = ('allow', 'decline', 'no_answer')
 ALLOWED, REFUSED, NO_KEY, NONE, OK = 'allowed', 'refused', 'no key', 'none', 'ok'
-ENDS_AT_ONCE = (REFUSED, 'not_known')   # these end a view at once
+NO_ATTEMPT = 'no attempt'   # `allowed: true` without a usable attempt: no view (section 17; owner, 27 December 2026)
+ENDS_AT_ONCE = (REFUSED, 'not_known', NO_ATTEMPT)   # these end a view at once
 # Why a view ends, in the gate's log (`answer` in support-log.jsonl and the journal); no screen shows them.
 NOT_ALLOWED, NO_ANSWER = 'not allowed', 'no answer from the ERP'
 
@@ -160,10 +162,11 @@ def empty_view(result):
 
 
 def read_view(status, body):
-    """The answer of `view`: {'result': 'allowed' | 'refused' | one of CODES | 'none', 'state', 'helper', 'kind',
+    """The answer of `view`: {'result': 'allowed' | 'refused' | 'no attempt' | one of CODES | 'none', 'state', 'helper',
+    'kind',
     'until', 'seconds', 'answer_seconds', 'attempt', 'challenge'}. A field that cannot be read is empty ('', None or
     0); the gate decides what it needs (a helper name before the prompt, a challenge before an answer). `allowed: true`
-    without a usable attempt is no usable answer ('none'): without it no relay could be told apart, so it can never allow one."""
+    without a usable attempt is 'no attempt': section 17 says there is no view then, so it ends one at once."""
     message = _message(status, body)
     if message is None:
         return empty_view(NONE)
@@ -172,7 +175,7 @@ def read_view(status, body):
     if message.get('ok') is not True or not isinstance(message.get('allowed'), bool):
         return empty_view(NONE)
     if message['allowed'] and not attempt_ok(message.get('attempt')):
-        return empty_view(NONE)
+        return empty_view(NO_ATTEMPT)
     out = empty_view(ALLOWED if message['allowed'] else REFUSED)
     out['attempt'] = message['attempt'] if message['allowed'] else 0   # with `allowed: false` the ERP sends 0
     for key in ('state', 'kind'):

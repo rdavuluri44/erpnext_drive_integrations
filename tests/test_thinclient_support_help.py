@@ -205,10 +205,10 @@ class TheBytes(unittest.TestCase):
             return json.dumps({'message': message}).encode()
         for attempt in (0, -1, 10000, '3', True, False, 3.0, None, [3]):
             got = tcsupport.read_view(200, body({'ok': True, 'allowed': True, 'helper': HELPER, 'attempt': attempt}))
-            self.assertEqual((got['result'], got['attempt']), ('none', 0), attempt)
+            self.assertEqual((got['result'], got['attempt']), ('no attempt', 0), attempt)
         missing = tcsupport.read_view(200, body({'ok': True, 'allowed': True, 'helper': HELPER,
                                                  'secret_sha256': 'ab' * 32}))
-        self.assertEqual(missing['result'], 'none', 'secret_sha256 is no longer read')
+        self.assertEqual(missing['result'], 'no attempt', 'secret_sha256 is no longer read')
         self.assertNotIn('secret_sha256', missing)
         for attempt in (1, 2, 9999):
             self.assertEqual(tcsupport.read_view(200, body({'ok': True, 'allowed': True, 'attempt': attempt}))['attempt'],
@@ -740,8 +740,41 @@ class GateFlow(unittest.TestCase):
                 g = self.gate(erp)
                 g.open(VIEW).join(3)
                 self.assertNotIn('request', desk.types())
-                self.assertEqual(desk.wait_for('support-ended')[0]['reason'], 'lost')
+                self.assertEqual(desk.wait_for('support-ended')[0]['reason'], 'not_allowed')
                 self.assertEqual(erp.answers, [])
+                self.assertEqual((self.entries()[-1]['answer'], self.entries()[-1]['erp']),
+                                 ('refused: not allowed', 'no attempt'))
+
+    def test_allowed_without_an_attempt_while_viewing_ends_the_view_at_once(self):
+        # Coordinator, 27 December 2026: section 17 says there is no view then; not the 50-second rule.
+        erp = FakeERP()
+        desk = self.desk(click='accept')
+        gate_end, wayvnc = socket.socketpair()
+        server_side(gate_end)
+        g = self.gate(erp, wayvnc=wayvnc, every=0.1, grace=30)
+        thread = g.open(VIEW)
+        self.wait_state(g, 'allowed')
+        viewer, _entry = self.relay(g)
+        self.addCleanup(viewer.close)
+        self.wait_state(g, 'connected')
+        erp.attempt = None
+        started = time.monotonic()
+        thread.join(3)
+        self.assertFalse(thread.is_alive())
+        self.assertLess(time.monotonic() - started, 2, 'at once, not after the grace')
+        self.assertEqual(desk.wait_for('support-ended')[0]['reason'], 'not_allowed')
+        self.assertEqual((self.entries()[-1]['answer'], self.entries()[-1]['erp']),
+                         ('session over (not allowed)', 'no attempt'))
+        self.assertEqual(erp.answers, ['allow'], 'not told to the ERP, as for another attempt')
+
+    def test_allowed_without_an_attempt_ends_the_watch_at_once(self):
+        answers = [view_answer('allowed'), dict(view_answer('no attempt'))]
+        watch = tcsupport.Watch(lambda: answers.pop(0), grace=30)
+        watch.question()
+        self.assertEqual(watch.reason(), '')
+        watch.question()
+        self.assertEqual(watch.reason(), 'not allowed')
+        self.assertEqual(watch.attempt, ATTEMPT, 'the attempt asked about is kept, never replaced by none')
 
     def test_the_consent_connection_dropping_covers_everything_at_once(self):
         # Review finding (27 December 2026): a page gone (sign-out, reload, crash) left the last boxes in place.
