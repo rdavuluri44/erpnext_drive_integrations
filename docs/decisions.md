@@ -21,7 +21,13 @@ discussion that led to a decision is not repeated here.
     is on its way is still held, at most 10 seconds. The last 64 attempts that had their connection are remembered, so
     a later `support-open` for the same view and attempt is not viewed again;
   - after `no_answer`, a new `support-open` for the same view with a higher attempt starts anew and asks the person
-    anew.
+    anew;
+  - takes a connection only from the relay the ERP names (contract section 17 after the Windows client's security
+    review, the same day): the `view` answer carries `relay`, the relay's full name on the private network, and the
+    dialling node's `tailscale whois` `Node.Name` (lower case, one dot at the end taken off) must equal it as well as
+    carry `tag:support-relay`, because a stray node that was given the same tag must not stand in for the relay. A
+    wrong node is refused before its first line and uses up no attempt; `allowed: true` without a usable `relay`
+    means no view, and a different `relay` during the question or a view ends it, as for a missing or another attempt.
   Everything else of the entry below stays: `tag:support-relay` by `tailscale whois`, only while an allowed view is
   open, `view` again right after the Allow and every 20 seconds, the 50-second rule, 60 minutes at most, covering.
 - **Replaces** the one-time secret of the entry below (26 December 2026): the first line `support-v1 <view> <secret>`,

@@ -18,8 +18,9 @@ Order (section 17):
    once, so the Desk hears `support-state allowed` (and uncovers) without waiting for the next 20-second question. While the question is open the ERP's helper name and its
    attempt must stay those the person was asked about (two people can share a name); a change takes the question away
    at once, and nothing is sent to the ERP for it.
-5. The relay dials port 5900 on the private-network address. The gate accepts it only from a node with the tag
-   `tag:support-relay` (tailscale whois), only while an allowed view is open, and only with the first line
+5. The relay dials port 5900 on the private-network address. The gate accepts it only from the node the private
+   network names as the ERP's `relay` (tailscale whois, `Node.Name`) and that has the tag `tag:support-relay`, only
+   while an allowed view is open, and only with the first line
    `support-v1 <view> <attempt>\n` (owner, 27 December 2026: a counter in place of the one-time secret), the attempt
    the same as the ERP's `attempt` when the person was asked. Exactly one connection counts per attempt, and it counts
    only once its first line is right: a wrong first line uses up nothing, a second right one is refused. Everything
@@ -28,8 +29,8 @@ Order (section 17):
    through the RFB proxy (tcrfb): input and clipboard dropped, Raw pictures only, the grey boxes painted in.
 7. `view` is asked every 20 seconds: `allowed: false` (or `not_known`) ends the view at once; without a usable
    answer it ends 50 seconds after the last yes. It ends at the earlier of the ERP's `seconds` (the time left) and 60
-   minutes (support.max_session_minutes, never more than 60). A different helper name or attempt from the ERP than the
-   one the person allowed ends it too (`not_allowed`).
+   minutes (support.max_session_minutes, never more than 60). A different helper name, attempt or relay name from the
+   ERP than the one the person allowed ends it too (`not_allowed`).
 8. After `no_answer` the helper may ask again with the same id (a higher attempt and a new challenge): a `support-open`
    for an id the gate has had before starts anew, with the ERP asked again and the person asked anew. An attempt that
    already had its relay connection is never viewed again.
@@ -128,7 +129,9 @@ def view_minutes(settings):
 
 
 def whois(peer_ip):
-    """The connecting node's name and tags, from the private network (no tags when it cannot be told)."""
+    """The connecting node's name and tags, from the private network (no tags and no name when it cannot be told):
+    `node` (its short name, for the log), `name` (its full `Node.Name`, lower case, one dot at the end taken off, to be
+    compared with the ERP's `relay`) and `tags`."""
     try:
         done = subprocess.run(['tailscale', 'whois', '--json', peer_ip], capture_output=True, text=True, timeout=5)
         info = json.loads(done.stdout) if done.returncode == 0 else {}
@@ -137,7 +140,7 @@ def whois(peer_ip):
     node = (info.get('Node') or {}) if isinstance(info, dict) else {}
     name = node.get('ComputedName') or (node.get('Name') or '').split('.')[0]
     tags = node.get('Tags')
-    return {'node': name or peer_ip, 'address': peer_ip,
+    return {'node': name or peer_ip, 'address': peer_ip, 'name': tcsupport.node_name(node.get('Name')),
             'tags': [str(t) for t in tags] if isinstance(tags, list) else []}
 
 
@@ -321,6 +324,7 @@ class Session:
         self.state = 'asking'        # asking, prompt, allowing, allowed, refused, connected, over
         self.helper = ''
         self.attempt = 0             # the ERP's attempt the person was asked about (set when the Allow is sent)
+        self.relay_name = ''         # the ERP's relay name for that attempt (set with it)
         self.used = False            # this attempt's one relay connection was counted already
         self.relay = None
         self.node = ''
@@ -472,8 +476,8 @@ class Gate:
                 return self._ended(session, 'lost', dict(base, answer='refused: no helper name', erp=result),
                                    False, None)
             session.helper = helper
-            asked = watch.attempt   # two helpers can share a name; the attempt tells them apart
-            if self._spent(session.view, asked):
+            asked = (watch.attempt, watch.relay)   # two helpers can share a name; the attempt tells them apart
+            if self._spent(session.view, asked[0]):
                 return self._ended(session, 'not_allowed', dict(base, answer='refused: the attempt was used',
                                                                 erp=result), False, None)
             watch.start(sent)
@@ -509,7 +513,7 @@ class Gate:
                                    dict(entry, answer='refused: ' + why, erp=watch.result), False, None)
             # From here a relay that dials early is held (Gate.relay) until the ERP's reply is in, at most HOLD_SECONDS.
             with session.lock:
-                session.attempt = asked
+                session.attempt, session.relay_name = asked
                 session.state = 'allowing'
             reply = tcsupport.NONE
             changed = ''
@@ -554,14 +558,17 @@ class Gate:
         return self.settings['consent_timeout_seconds']
 
     @staticmethod
-    def _changed(watch, helper, attempt):
-        """'' while the ERP still names the helper the person was asked about, by the same name and the same attempt;
-        otherwise the log words ('another helper', 'another attempt'). The attempt is compared only for being the same:
-        it also rises when a helper drops the request and another takes it, so it need not be the last one plus 1."""
+    def _changed(watch, helper, asked):
+        """'' while the ERP still names the helper the person was asked about, by the same name, the same attempt and
+        the same relay (asked = (attempt, relay)); otherwise the log words ('another helper', 'another attempt',
+        'another relay'). The attempt is compared only for being the same: it also rises when a helper drops the
+        request and another takes it, so it need not be the last one plus 1."""
         if watch.helper != helper:
             return 'another helper'
-        if watch.attempt != attempt:
+        if watch.attempt != asked[0]:
             return 'another attempt'
+        if watch.relay != asked[1]:
+            return 'another relay'
         return ''
 
     def _spent(self, view, attempt):
@@ -578,7 +585,7 @@ class Gate:
         why = watch.reason()
         if why:
             return ('not_allowed' if why == tcsupport.NOT_ALLOWED else 'lost'), why, why != tcsupport.NOT_ALLOWED
-        changed = self._changed(watch, session.helper, session.attempt)
+        changed = self._changed(watch, session.helper, (session.attempt, session.relay_name))
         if changed:
             return 'not_allowed', changed, False
         if session.closed.is_set():
@@ -656,13 +663,17 @@ class Gate:
     # ---------- the relay's connection ----------
 
     def relay(self, conn, peer_ip):
-        """One connection on the support port: accepted only from the relay, for the open view and its attempt, once."""
+        """One connection on the support port: accepted only from the relay the ERP named (its name on the private
+        network and the tag), for the open view and its attempt, once."""
         who = self.whois(peer_ip)
         with self.lock:
             session = self.session
         base = {'node': who.get('node', peer_ip), 'address': peer_ip, 'device': self.device,
                 'view': session.view if session else '', 'helper': session.helper if session else ''}
-        if RELAY_TAG not in who.get('tags', []):
+        # A stray node that was given the tag is not the relay: the network's own name for it must be the ERP's
+        # `relay` too. Refused before the first line is read, so it uses up no attempt.
+        if RELAY_TAG not in who.get('tags', []) or (
+                session is not None and session.relay_name and who.get('name') != session.relay_name):
             conn.close()
             return self.record(dict(base, answer='refused: not the relay'))
         if session is not None and session.used:

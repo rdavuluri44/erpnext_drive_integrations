@@ -6038,13 +6038,13 @@ extension's (its own section), the ERP's `support_help/`, the relay and the Desk
    seconds, and judged when the ERP's reply is in. Once the ERP took the Allow the gate asks `view` again at once, so
    the Desk hears `support-state allowed` and uncovers without waiting for the next 20-second question.
 6. **The relay** dials port 5900 on the thin client's private-network address and writes `support-v1 <view> <attempt>`;
-   the gate checks the relay's tag, the view and the attempt, starts wayvnc (view only) and passes the picture through
+   the gate checks the relay's name and tag, the view and the attempt, starts wayvnc (view only) and passes the picture through
    its proxy, with the grey boxes painted in.
 7. **While the view runs** the gate asks `view` every 20 seconds. It ends when the ERP says no or allows without a
    usable attempt (at once), when the ERP
    has given no usable answer for 50 seconds after the last yes, at the earlier of the ERP's `seconds` (the time left)
    and 60 minutes, when the person presses **End now**,
-   when the Desk sends `support-close`, or when the ERP names another helper or another attempt. The gate tells the ERP `ended:<reason>`
+   when the Desk sends `support-close`, or when the ERP names another helper, attempt or relay. The gate tells the ERP `ended:<reason>`
    where it decided the end itself (`ended_person` for **End now**, `time_limit`, `lost`).
 8. **Asked again:** after `no_answer` the helper may ask again with the same id (the ERP raises the attempt and makes a
    new challenge). The gate takes a `support-open` for an id it has had before as a new view: the ERP is asked again and
@@ -6060,6 +6060,15 @@ extension's (its own section), the ERP's `support_help/`, the relay and the Desk
   `tag:support-relay` (`tailscale whois`), only while an allowed view is open and not yet connected, and only with the
   first line `support-v1 <view> <attempt>\n` for that view and the attempt the person was asked about. Everything else
   is refused and closed, and logged. Administrators' devices, `may_view` and the owner's list are gone.
+- **Only the relay the ERP names** (contract section 17, the Windows client's security review, 27 December 2026): the
+  ERP's `view` answer carries `relay`, the relay's full name on the private network, lower case, no dot at the end (the
+  site's `cloud_support_relay.node`). The gate takes a connection only from the node whose `tailscale whois --json`
+  `Node.Name` (lower-cased, one dot at the end taken off: the network gives `name.domain.`) equals it **and** that has
+  the tag, so a stray node that was given the same tag cannot stand in for the relay. A wrong node is refused before
+  the first line is read (`refused: not the relay`) and uses up no attempt. `allowed: true` without a usable `relay`
+  (lower-case labels of a-z, 0-9 and '-', 1 to 63 each, at least one dot, 1 to 253 characters, no dot at the end;
+  `tcsupport.relay_ok`) means no view, as a missing attempt does (`erp: no relay` in the log). A different `relay`
+  during the question or a view ends it, as another attempt does.
 - **A counter in place of the one-time secret** (owner, 27 December 2026, "no, in this build only"; contract section
   17): the ERP's `view` answer carries `attempt`, a whole number from 1 to 9999, while `allowed` is true, and 0 with
   `allowed: false`. `secret_sha256` is no longer read. `allowed: true` without a usable attempt (missing, 0, text, a
@@ -6086,7 +6095,8 @@ extension's (its own section), the ERP's `support_help/`, the relay and the Desk
   person was asked about. A difference while the question is open takes the question away at once (`withdrawn`) and
   nothing is sent to the ERP for it, because its request may now belong to another attempt; later it ends the view.
   Either way the end is `not_allowed`, logged as `refused: another helper` or `refused: another attempt` (`session
-  over (another helper)` or `session over (another attempt)` during a view).
+  over (another helper)` or `session over (another attempt)` during a view); the same holds for another `relay`
+  (`refused: another relay`, `session over (another relay)`).
 - **The Desk hears the Allow at once** (review finding, 27 December 2026): `support-state` comes only from a `view`
   answer, and the next question was up to 20 seconds away, so the helper saw grey that long. The gate now asks `view`
   right after the ERP took the Allow. Every end reaches the Desk as `support-ended` with its reason, also one before
@@ -6156,10 +6166,12 @@ nobody at the screen), `ended_person` (**End now**, or `support-close`), `time_l
 
 - `integrations/thinclient/rootfs/usr/local/sbin/thinclient-vnc-gate`: `Screen` (the consent channel), `Gate.open` and
   `_run` (the order), `_view` (the relay, wayvnc, the proxy, the ends), `Gate.relay` (the tag, the first line, the
-  attempt, one connection per attempt), `_changed` (another helper or attempt), `read_first_line`, `PORT` 5900,
+  attempt, one connection per attempt), `whois` (the node's full name and tags), `_changed` (another helper, attempt
+  or relay), `read_first_line`, `PORT` 5900,
   `RELAY_TAG`, `SPENT_KEEP` 64.
 - `integrations/thinclient/rootfs/usr/local/lib/thinclient/tcsupport.py`: `view_text`, `answer_text`, `Asker.view`,
-  `Asker.answer`, `read_view`, `read_reply`, `attempt_ok`, `relay_line` (the attempt's forms, in one place), `Watch`
+  `Asker.answer`, `read_view`, `read_reply`, `attempt_ok`, `relay_line`, `relay_ok`, `node_name` (the forms, in one
+  place), `Watch`
   (every 20 seconds, the 50-second rule, `take_challenge`).
 - `integrations/thinclient/rootfs/usr/local/lib/thinclient/tcrfb.py`: `Proxy` (the opening, `from_viewer`,
   `from_screen`), `paint_row`, `grey_pixel`, `covered_message`.
@@ -6177,7 +6189,7 @@ nobody at the screen), `ended_person` (**End now**, or `support-close`), `time_l
 - **Log words** (`answer`, on no screen): `refused: not allowed`, `refused: no answer from the ERP`, `refused: no helper
   name`, `refused: busy`, `refused: not a view id`, `allow`, `decline`, `no_answer`, `closed by the Desk`,
   `refused: the ERP did not take the allow`, `refused: not the relay`, `refused: no view open`, `refused: not this
-  view`, `refused: another attempt`, `refused: another helper`, `refused: the attempt was used`, `refused: the allow
+  view`, `refused: another attempt`, `refused: another helper`, `refused: another relay`, `refused: the attempt was used`, `refused: the allow
   was not taken`, `refused: the allow was not taken in time`, `relay connected`, `session over (...)`.
 - **No text on any screen from the gate**: the extension draws the question and the strip.
 - Tests: `tests/test_thinclient_support_help.py` (the calls and their signatures, the ERP's answers, the 20- and

@@ -9,7 +9,7 @@ tcproof; `tcproof.sign_with_session_key`). Without that key: no view.
   POST https://<site>/api/method/erpnext_drive_integrations.support_help.device_api.view
   {machine_key, name, view, signature}
       signed: five lines joined by a line feed, none at the end: tc-support-view-v1, the site, machine_key, name, view
-      message: {ok: true, allowed, state, helper, kind, until, seconds, attempt, challenge} or {ok: false, code}
+      message: {ok: true, allowed, state, helper, kind, until, seconds, attempt, relay, challenge} or {ok: false, code}
 
   POST https://<site>/api/method/erpnext_drive_integrations.support_help.device_api.answer
   {machine_key, name, view, challenge, answer, signature}
@@ -32,8 +32,15 @@ which ends a view at once, like `allowed: false`, and before the question lets n
 `support-v1 <view> <attempt>\n`, the attempt in decimal without a leading zero (`relay_line` reads it; the forms
 are kept in this one place so they are easy to adjust).
 
+The relay's name (contract section 17, after the Windows client's security review, 27 December 2026): `relay` is the
+relay's own full name on the private network, lower case, no dot at the end. The gate takes a connection only from the
+node the network itself gives this name (`tailscale whois`, `Node.Name`, compared by `node_name`) and that has the tag,
+so a stray node that was given the same tag cannot stand in for the relay. `allowed: true` without a usable `relay`
+(`relay_ok`: lower-case labels of a-z, 0-9 and '-', 1 to 63 each, at least one dot, 1 to 253 characters, no dot at the
+end) means no view, as a missing attempt does: result 'no relay'.
+
 While the prompt is open and while a view runs (Watch), `view` is asked every 20 seconds: `allowed: false`,
-`not_known` or `allowed: true` without a usable attempt ends the view at once; without a usable answer it ends when the last `allowed: true` is 50 seconds old,
+`not_known` or `allowed: true` without a usable attempt or relay name ends the view at once; without a usable answer it ends when the last `allowed: true` is 50 seconds old,
 counted on a monotonic clock from when that question was sent. The challenge of an answer is good once, for 60
 seconds; `Watch.take_challenge` hands out only a fresh, unused one.
 
@@ -79,6 +86,9 @@ CHALLENGE = re.compile(r'^[0-9a-f]{64}\Z')
 ATTEMPT_MIN, ATTEMPT_MAX = 1, 9999
 ATTEMPT_TEXT = re.compile(r'^[1-9][0-9]{0,3}\Z')
 RELAY_LINE = 'support-v1'   # the relay's first line: `support-v1 <view> <attempt>`
+# The relay's full name on the private network: lower-case DNS labels, at least one dot, none at the end.
+RELAY_LABEL = re.compile(r'^[a-z0-9-]{1,63}\Z')
+RELAY_NAME_MAX = 253
 CODES = ('bad_request', 'not_known', 'bad_proof', 'too_many', 'not_available')
 # The ERP's reasons a view ends (section 17); the device sends `ended:<reason>` with one of them.
 REASONS = ('cancelled', 'declined', 'no_answer', 'ended_person', 'ended_helper', 'lost', 'time_limit', 'not_allowed',
@@ -86,7 +96,8 @@ REASONS = ('cancelled', 'declined', 'no_answer', 'ended_person', 'ended_helper',
 ANSWERS = ('allow', 'decline', 'no_answer')
 ALLOWED, REFUSED, NO_KEY, NONE, OK = 'allowed', 'refused', 'no key', 'none', 'ok'
 NO_ATTEMPT = 'no attempt'   # `allowed: true` without a usable attempt: no view (section 17; owner, 27 December 2026)
-ENDS_AT_ONCE = (REFUSED, 'not_known', NO_ATTEMPT)   # these end a view at once
+NO_RELAY = 'no relay'       # `allowed: true` without a usable relay name: no view (section 17, 27 December 2026)
+ENDS_AT_ONCE = (REFUSED, 'not_known', NO_ATTEMPT, NO_RELAY)   # these end a view at once
 # Why a view ends, in the gate's log (`answer` in support-log.jsonl and the journal); no screen shows them.
 NOT_ALLOWED, NO_ANSWER = 'not allowed', 'no answer from the ERP'
 
@@ -106,6 +117,23 @@ def view_ok(view):
 def attempt_ok(attempt):
     """A usable attempt from the ERP: a whole number, 1 to 9999; never a boolean (Python's bool is an int)."""
     return isinstance(attempt, int) and not isinstance(attempt, bool) and ATTEMPT_MIN <= attempt <= ATTEMPT_MAX
+
+
+def relay_ok(name):
+    """A usable relay name from the ERP: lower-case labels of a-z, 0-9 and '-' (1 to 63 each), at least one dot, 1 to
+    253 characters, no dot at the end."""
+    if not isinstance(name, str) or not 0 < len(name) <= RELAY_NAME_MAX or '.' not in name:
+        return False
+    return all(RELAY_LABEL.fullmatch(label) for label in name.split('.'))
+
+
+def node_name(name):
+    """A node's name as the private network gives it (`whois`, `Node.Name`, "name.domain."), made comparable with the
+    ERP's `relay`: lower case, one dot at the end taken off; '' when there is none."""
+    if not isinstance(name, str):
+        return ''
+    name = name.lower()
+    return name[:-1] if name.endswith('.') else name
 
 
 def relay_line(line):
@@ -158,15 +186,16 @@ def _message(status, body):
 
 def empty_view(result):
     return {'result': result, 'state': '', 'helper': '', 'kind': '', 'until': None, 'seconds': None,
-            'answer_seconds': None, 'attempt': 0, 'challenge': ''}
+            'answer_seconds': None, 'attempt': 0, 'relay': '', 'challenge': ''}
 
 
 def read_view(status, body):
-    """The answer of `view`: {'result': 'allowed' | 'refused' | 'no attempt' | one of CODES | 'none', 'state', 'helper',
-    'kind',
+    """The answer of `view`: {'result': 'allowed' | 'refused' | 'no attempt' | 'no relay' | one of CODES | 'none',
+    'state', 'helper', 'kind', 'relay',
     'until', 'seconds', 'answer_seconds', 'attempt', 'challenge'}. A field that cannot be read is empty ('', None or
     0); the gate decides what it needs (a helper name before the prompt, a challenge before an answer). `allowed: true`
-    without a usable attempt is 'no attempt': section 17 says there is no view then, so it ends one at once."""
+    without a usable attempt is 'no attempt', without a usable relay name 'no relay': section 17 says there is no view
+    then, so either ends one at once."""
     message = _message(status, body)
     if message is None:
         return empty_view(NONE)
@@ -176,8 +205,11 @@ def read_view(status, body):
         return empty_view(NONE)
     if message['allowed'] and not attempt_ok(message.get('attempt')):
         return empty_view(NO_ATTEMPT)
+    if message['allowed'] and not relay_ok(message.get('relay')):
+        return empty_view(NO_RELAY)
     out = empty_view(ALLOWED if message['allowed'] else REFUSED)
     out['attempt'] = message['attempt'] if message['allowed'] else 0   # with `allowed: false` the ERP sends 0
+    out['relay'] = message['relay'] if message['allowed'] else ''
     for key in ('state', 'kind'):
         value = message.get(key)
         out[key] = value if isinstance(value, str) and re.fullmatch(r'[a-z_]{1,32}', value) else ''
@@ -366,6 +398,7 @@ class Watch:
         self.last = empty_view(NONE)
         self.result = ''          # the last answer's result, for the log
         self.attempt = 0          # the newest attempt the ERP gave with `allowed: true`
+        self.relay = ''           # the newest relay name the ERP gave with `allowed: true`
         self.helper = ''          # the newest helper name the ERP gave
         self.challenge = ('', 0.0, True)   # (challenge, when its question was sent, used)
         self.ends_at = None       # the ERP's end of the view after the Allow (`seconds` from when its question was sent)
@@ -383,6 +416,8 @@ class Watch:
                 self.last_yes = sent if self.last_yes is None else max(self.last_yes, sent)
                 if attempt_ok(got.get('attempt')):
                     self.attempt = got['attempt']
+                if relay_ok(got.get('relay')):
+                    self.relay = got['relay']
                 if got.get('helper'):
                     self.helper = got['helper']
                 if got.get('until') and got.get('seconds') is not None:   # after the Allow: until > 0

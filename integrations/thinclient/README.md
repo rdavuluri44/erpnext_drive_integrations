@@ -677,7 +677,8 @@ switch** (owner: "i decided against switchable"). They are off until the profile
   `tc-support-view-v1`, the site, the machine key, the node name and the view; no key, no view), then the consent
   extension asks the person with the ERP's helper name, and the gate sends `answer` (`allow`, `decline`, `no_answer` or
   `ended:<reason>`, seven signed lines under `tc-support-answer-v1` with the ERP's one-time challenge). Only after the
-  ERP took `allow` does it accept a connection on port 5900, and only from a node tagged `tag:support-relay`, with the
+  ERP took `allow` does it accept a connection on port 5900, and only from the node the private network names as the
+  ERP's `relay` (`tailscale whois`, `Node.Name`) that is also tagged `tag:support-relay`, with the
   first line `support-v1 <view> <attempt>`, the attempt the same as the ERP's `attempt` (1 to 9999) when the person
   was asked; exactly one connection per attempt, counted once its first line is right (owner, 27 December 2026: the
   counter replaces the one-time secret and its `secret_sha256`).

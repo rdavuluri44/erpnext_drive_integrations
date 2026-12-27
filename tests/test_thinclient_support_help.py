@@ -44,6 +44,7 @@ VIEW = '0123456789abcdef0123456789abcdef'   # section 17: 32 lower-case hex
 OTHER = 'fedcba9876543210fedcba9876543210'
 HELPER = 'A Helper'
 ATTEMPT = 3   # the ERP's attempt (owner, 27 December 2026: a counter in place of the one-time secret)
+RELAY = 'support-relay.nodes.example.net'   # the ERP's `relay`: the relay's full name on the private network
 API = SITE + '/api/method/erpnext_drive_integrations.support_help.device_api.'
 
 
@@ -81,6 +82,7 @@ class FakeERP:
         self.calls, self.answers, self.issued, self.n = [], [], set(), 0
         self.allowed_at = None   # `seconds` counts down from the allow, as the ERP's time left does
         self.attempt = ATTEMPT   # sent while `allowed` is true; 0 with `allowed: false`
+        self.relay = RELAY       # sent while `allowed` is true
         self.allow_after = None  # an Event: the reply to `answer` waits for it (a slow ERP)
         self.refuse_allow = False
         self.answer_seconds = None   # the ERP's time for the question; None leaves it out
@@ -113,7 +115,7 @@ class FakeERP:
                     'ok': True, 'allowed': self.allowed, 'state': 'allowed' if allowed else 'taken',
                     'helper': self.helper, 'kind': 'work', 'until': 1798000000 if allowed else 0,
                     'seconds': max(0.0, self.seconds - (time.monotonic() - self.allowed_at)) if allowed else 0,
-                    'attempt': self.attempt if self.allowed else 0,
+                    'attempt': self.attempt if self.allowed else 0, 'relay': self.relay if self.allowed else '',
                     'challenge': challenge}}).encode()
             if fields['challenge'] not in self.issued:
                 return 200, json.dumps({'message': {'ok': False, 'code': 'bad_proof'}}).encode()
@@ -147,7 +149,7 @@ class TheBytes(unittest.TestCase):
         ask = asker(erp)
         got = ask.view(VIEW)
         self.assertEqual(got['result'], 'allowed')
-        self.assertEqual((got['helper'], got['attempt'], got['state']), (HELPER, ATTEMPT, 'taken'))
+        self.assertEqual((got['helper'], got['attempt'], got['relay'], got['state']), (HELPER, ATTEMPT, RELAY, 'taken'))
         url, fields = erp.calls[0]
         self.assertEqual(url, API + 'view')
         self.assertEqual(sorted(fields), ['machine_key', 'name', 'signature', 'view'])
@@ -189,11 +191,11 @@ class TheBytes(unittest.TestCase):
                             (200, body({'ok': True})), (200, body({'ok': False, 'code': 'other'})), (302, b'')):
             self.assertEqual(tcsupport.read_view(status, raw)['result'], 'none', (status, raw))
         odd = tcsupport.read_view(200, body({'ok': True, 'allowed': True, 'helper': 'x\u202ey', 'attempt': ATTEMPT,
-                                             'challenge': 'a b', 'until': True, 'seconds': -1}))
+                                             'relay': RELAY, 'challenge': 'a b', 'until': True, 'seconds': -1}))
         self.assertEqual((odd['result'], odd['helper'], odd['attempt'], odd['challenge'], odd['until'],
                           odd['seconds']), ('allowed', '', ATTEMPT, '', None, None))
         good = tcsupport.read_view(200, body({'ok': True, 'allowed': True, 'until': 1798000000, 'seconds': 120,
-                                              'attempt': 9999}))
+                                              'attempt': 9999, 'relay': RELAY}))
         self.assertEqual((good['until'], good['seconds'], good['attempt']), (1798000000, 120, 9999))
         self.assertEqual(tcsupport.read_reply(200, body({'ok': True})), 'ok')
         self.assertEqual(tcsupport.read_reply(200, body({'ok': False, 'code': 'bad_proof'})), 'bad_proof')
@@ -211,8 +213,36 @@ class TheBytes(unittest.TestCase):
         self.assertEqual(missing['result'], 'no attempt', 'secret_sha256 is no longer read')
         self.assertNotIn('secret_sha256', missing)
         for attempt in (1, 2, 9999):
-            self.assertEqual(tcsupport.read_view(200, body({'ok': True, 'allowed': True, 'attempt': attempt}))['attempt'],
-                             attempt)
+            self.assertEqual(tcsupport.read_view(200, body({'ok': True, 'allowed': True, 'attempt': attempt,
+                                                            'relay': RELAY}))['attempt'], attempt)
+
+    def test_allowed_without_a_usable_relay_name_is_no_view(self):
+        # Contract section 17 after the security review (27 December 2026): the relay the ERP names, by its full name.
+        def body(message):
+            return json.dumps({'message': message}).encode()
+        for relay in (None, '', 'relay', 'Support-Relay.nodes.example.net', 'relay.example.net.', 'relay..example.net',
+                      '.relay.example.net', 'relay_1.example.net', 'relay 1.example.net', 'a' * 64 + '.example.net',
+                      ('a' * 60 + '.') * 4 + 'abcdefghijk', True, 7, ['relay.example.net'], 'relay.exam\u0131ple.net'):
+            got = tcsupport.read_view(200, body({'ok': True, 'allowed': True, 'helper': HELPER, 'attempt': ATTEMPT,
+                                                 'relay': relay}))
+            self.assertEqual((got['result'], got['relay']), ('no relay', ''), relay)
+        for relay in (RELAY, 'a.b', 'relay-1.x9', ('a' * 60 + '.') * 4 + 'abcdefghi'):
+            self.assertTrue(tcsupport.relay_ok(relay), relay)
+            got = tcsupport.read_view(200, body({'ok': True, 'allowed': True, 'attempt': ATTEMPT, 'relay': relay}))
+            self.assertEqual((got['result'], got['relay']), ('allowed', relay))
+        no = tcsupport.read_view(200, body({'ok': True, 'allowed': False, 'attempt': 0}))
+        self.assertEqual((no['result'], no['relay']), ('refused', ''), 'allowed false needs no relay')
+
+    def test_whois_gives_the_full_node_name_comparable_with_the_relay(self):
+        done = mock.Mock(returncode=0, stdout=json.dumps({'Node': {
+            'Name': 'Support-Relay.Nodes.Example.Net.', 'ComputedName': 'support-relay', 'Tags': ['tag:support-relay']}}))
+        with mock.patch.object(gate_module.subprocess, 'run', return_value=done):
+            who = gate_module.whois('100.64.0.9')
+        self.assertEqual((who['name'], who['node'], who['tags']), (RELAY, 'support-relay', ['tag:support-relay']))
+        self.assertEqual(tcsupport.node_name('relay.example.net..'), 'relay.example.net.', 'one dot only')
+        self.assertEqual(tcsupport.node_name(None), '')
+        with mock.patch.object(gate_module.subprocess, 'run', side_effect=OSError):
+            self.assertEqual(gate_module.whois('100.64.0.9')['name'], '')
 
     def test_the_relays_first_line(self):
         self.assertEqual(tcsupport.relay_line(f'support-v1 {VIEW} 1'), (VIEW, 1))
@@ -266,7 +296,7 @@ class Clock:
 def view_answer(result, challenge='c' * 64, helper=HELPER):
     out = tcsupport.empty_view(result)
     if result == 'allowed':
-        out.update(helper=helper, attempt=ATTEMPT)
+        out.update(helper=helper, attempt=ATTEMPT, relay=RELAY)
     out['challenge'] = challenge
     return out
 
@@ -401,6 +431,7 @@ class GateFlow(unittest.TestCase):
         self.screen = gate_module.Screen()
         self.shares, self.desks = [], []
         self.tags = ['tag:support-relay']
+        self.relay_name = RELAY   # the network's own name for the dialling node (whois, Node.Name, made comparable)
 
     def desk(self, **kw):
         ours, theirs = socket.socketpair()
@@ -417,7 +448,8 @@ class GateFlow(unittest.TestCase):
             return proc
         g = gate_module.Gate(
             self.screen, {'consent_timeout_seconds': timeout, 'max_session_minutes': 60}, NAME, asker=asker(erp),
-            whois_fn=lambda ip: {'node': 'relay', 'address': ip, 'tags': list(self.tags)}, share_fn=share,
+            whois_fn=lambda ip: {'node': 'relay', 'address': ip, 'name': self.relay_name, 'tags': list(self.tags)},
+            share_fn=share,
             record_fn=lambda e: gate_module.record(e, self.log), connect_fn=lambda _p: wayvnc,
             desk_fn=lambda: self.desks.append('desk'), focus_fn=focus, every=every, grace=grace)
         return g
@@ -541,6 +573,87 @@ class GateFlow(unittest.TestCase):
             self.assertEqual(entry['answer'], 'refused: not the relay', tags)
         self.assertFalse(g.session.used, 'a refused caller uses up nothing')
         g.message({'type': 'support-close'})
+
+    def test_only_the_relay_the_erp_names_connects(self):
+        # Security review (27 December 2026): a stray node that was given the tag is not the relay.
+        erp = FakeERP()
+        self.desk(click='accept')
+        gate_end, wayvnc = socket.socketpair()
+        server_side(gate_end)
+        g = self.gate(erp, wayvnc=wayvnc)
+        thread = g.open(VIEW)
+        session = self.wait_state(g, 'allowed')
+        for name in ('other-node.nodes.example.net', '', 'support-relay', 'support-relay.nodes.example.net.evil'):
+            self.relay_name = name
+            _v, entry = self.relay(g, False)   # refused before any first line is read
+            self.assertEqual(entry['answer'], 'refused: not the relay', name)
+        self.assertFalse(session.used, 'a wrong node uses up no attempt')
+        self.relay_name = RELAY
+        viewer, entry = self.relay(g)
+        self.addCleanup(viewer.close)
+        self.assertEqual(entry['answer'], 'relay connected')
+        g.message({'type': 'support-close'})
+        thread.join(5)
+
+    def test_another_relay_name_ends_the_question_and_the_view(self):
+        erp = FakeERP()
+        desk = self.desk(click=None)
+        g = self.gate(erp, timeout=3)
+        thread = g.open(VIEW)
+        desk.wait_for('request')
+        erp.relay = 'support-relay-2.nodes.example.net'
+        self.assertTrue(desk.wait_for('withdrawn'), 'the question is taken away at once')
+        thread.join(5)
+        self.assertEqual(desk.wait_for('support-ended')[0]['reason'], 'not_allowed')
+        self.assertEqual(self.answers()[-1], 'refused: another relay')
+        self.assertEqual(erp.answers, [])
+        # during a view
+        self.screen = gate_module.Screen()
+        erp = FakeERP()
+        desk = self.desk(click='accept')
+        gate_end, wayvnc = socket.socketpair()
+        server_side(gate_end)
+        g = self.gate(erp, wayvnc=wayvnc)
+        thread = g.open(VIEW)
+        self.wait_state(g, 'allowed')
+        viewer, _entry = self.relay(g)
+        self.addCleanup(viewer.close)
+        self.wait_state(g, 'connected')
+        erp.relay = 'support-relay-2.nodes.example.net'
+        thread.join(3)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(desk.wait_for('support-ended')[0]['reason'], 'not_allowed')
+        self.assertEqual(self.answers()[-1], 'session over (another relay)')
+        self.assertEqual(erp.answers, ['allow'])
+
+    def test_allowed_without_a_relay_name_the_person_sees_nothing_and_a_view_ends(self):
+        erp = FakeERP()
+        erp.relay = None
+        desk = self.desk(click='accept')
+        g = self.gate(erp)
+        g.open(VIEW).join(3)
+        self.assertNotIn('request', desk.types())
+        self.assertEqual(desk.wait_for('support-ended')[0]['reason'], 'not_allowed')
+        self.assertEqual((self.entries()[-1]['answer'], self.entries()[-1]['erp']), ('refused: not allowed', 'no relay'))
+        self.screen = gate_module.Screen()
+        erp = FakeERP()
+        desk = self.desk(click='accept')
+        gate_end, wayvnc = socket.socketpair()
+        server_side(gate_end)
+        g = self.gate(erp, wayvnc=wayvnc, every=0.1, grace=30)
+        thread = g.open(VIEW)
+        self.wait_state(g, 'allowed')
+        viewer, _entry = self.relay(g)
+        self.addCleanup(viewer.close)
+        self.wait_state(g, 'connected')
+        erp.relay = 'Not A Name'
+        started = time.monotonic()
+        thread.join(3)
+        self.assertFalse(thread.is_alive())
+        self.assertLess(time.monotonic() - started, 2, 'at once, not after the grace')
+        self.assertEqual((self.entries()[-1]['answer'], self.entries()[-1]['erp']),
+                         ('session over (not allowed)', 'no relay'))
+        self.assertEqual(erp.answers, ['allow'])
 
     def test_one_connection_per_attempt_and_only_for_this_view(self):
         erp = FakeERP()
