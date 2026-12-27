@@ -17,8 +17,10 @@
     // The ask did not reach the administrator (no answer, nobody signed in to Work, a server error); the button can be
     // pressed again (owner, 27 December 2026: "yes, that text is fine").
     failed: 'Could not send. Nothing was sent. Please try again.',
-    // TODO(owner): not agreed yet. Until then empty: what was typed in the + tab's box is not an address (the box stays).
-    notReadable: '',
+    // What was typed in the + tab's box is not an address and does not go to the search (one of our own names, an IP
+    // address, a mail address, another scheme; or DuckDuckGo is not on the list): under the box, which keeps what was
+    // typed (owner, 27 December 2026: "go with c" agreed the text; "lets go with 'a'" added the search before it).
+    notReadable: 'This is not a website address. Check it and try again.',
   };
   // As the Desk does (p198/v4, askAnswer): `not_address` counts as never allowed ("This site is not allowed."), and
   // `allowed` (allowed meanwhile) opens the site in that tab, with no text.
@@ -50,6 +52,8 @@
     if (a.error === 'too_many') return TEXTS.tooMany;
     if (a.error === 'not_address') return TEXTS.never;
     if (a.result === 'failed') return TEXTS.failed;
+    // 'unsure' (the ask went out, no answer came in time), 'unknown', 'no_reason': no sentence; the question stands
+    // again with the reason kept, and Ask can be pressed again
     return '';           // 'unknown' (the ERP has no such call yet, or refused the ticket), 'no_reason': as it was
   }
 
@@ -71,16 +75,24 @@
     const cancel = el('button', '', TEXTS.cancel);
     cancel.type = 'button';
     acts.append(go, cancel);
-    box.append(lead, address, why, acts);
+    const note = el('p', 'tcb-note');      // "Could not send. Nothing was sent. Please try again." (the question stays)
+    note.setAttribute('role', 'status');
+    note.hidden = true;
+    box.append(lead, address, why, acts, note);
     why.addEventListener('input', () => { go.disabled = !why.value.trim(); });
     cancel.addEventListener('click', () => hooks.cancel());
     go.addEventListener('click', () => {
       go.disabled = cancel.disabled = why.disabled = true;
+      note.hidden = true;
       hooks.send({cmd: 'ask', url: info.url, from: info.from || '', reason: why.value.trim().slice(0, REASON_MAX)},
         (answer) => {
           if (answer && answer.state === 'allowed') { hooks.open(info.url); return; }   // allowed meanwhile: open it
           const text = textFor(answer);
-          if (text) { only(box, text); return; }
+          if (text && text !== TEXTS.failed) { only(box, text); return; }
+          // failed (certain nothing was kept): the sentence under the question; unsure, unknown: no sentence. Either
+          // way the question stands again with the reason kept, and Ask can be pressed again.
+          note.textContent = text;
+          note.hidden = !text;
           cancel.disabled = why.disabled = false;
           go.disabled = !why.value.trim();
         });
@@ -88,8 +100,8 @@
     setTimeout(() => why.focus(), 0);
   }
 
-  // The + tab's box: Enter hands the text to `go(text, reply)`; reply {ok: false}: the box stays (with TEXTS.notReadable
-  // under it, once the owner agrees a text).
+  // The + tab's box: Enter hands the text to `go(text, reply)`; reply {ok: false}: TEXTS.notReadable under the box, which
+  // keeps what was typed.
   function drawBox(box, text, go) {
     box.replaceChildren();
     const input = el('input', 'tcb-box');

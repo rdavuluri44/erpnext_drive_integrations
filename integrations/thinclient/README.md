@@ -804,7 +804,9 @@ SMB share or the office network.
   page (since then a tab that showed a page no longer goes back): the full address, a reason, "Ask admin to allow". The
   ask goes from the extension to `thinclient-web-bt-host` (`asks.json`), `thinclient-web-ctl` sends it to the ERP with
   the Work session's ticket (`web_sites_api.ask_from_pc`) and writes the answer to `answers.json` (`tcask.py`). Our log
-  holds the host only. The texts and the whole flow: guide [Thin clients](../../docs/guides/thin-clients.md), section
+  holds the host only. Words that are not an address open DuckDuckGo's light results page in that tab while it is on
+  the list (owner, 27 December 2026: "lets go with 'a'"); our own names, IP and mail addresses and other schemes are
+  never sent to it (sites.json `own`). The texts and the whole flow: guide [Thin clients](../../docs/guides/thin-clients.md), section
   23d.
 - **The window side** is behind one small interface, `tcwindow.py` (`show_desk`, `show_web(top)`, `web_running`,
   `web_shown`, `web_focused`, `users`, `sandbox_socket`, `watch`); the image names its compositor in

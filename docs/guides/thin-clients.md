@@ -5075,6 +5075,10 @@ the Desk, which was proposed and never built.
 | Situation | What the person sees | Next step |
 |:--|:--|:--|
 | A + at the end of the Web app's tab row | A new tab with a box to type or paste an address (hint: "Type or paste a website address") | Enter |
+| Words that are not an address, e.g. "gst portal" (owner, 27 December 2026: "lets go with 'a'") | DuckDuckGo's light results page for those words, in that tab | Pick a result |
+| A result on the list | The site opens in that tab | — |
+| A result not on the list | Our page, as for any address: "This site is not on our list. Why do you need it?" | "Ask admin to allow" / "Cancel" |
+| Neither an address nor words (another scheme such as `javascript:` or `file:`, name@host or a mail address, an IP address, localhost, one of our own names (the Desk's too), a private network name, a path such as `C:\` or `/etc`), or words while DuckDuckGo is not on the list (the administrator removed it) | "This is not a website address. Check it and try again." under the box; the box keeps what was typed | Correct it, Enter |
 | The address is allowed | The site opens in that tab | — |
 | Not allowed, or a link inside an allowed site leads to one (the page itself, not a picture or a frame in it) | "This site is not on our list. Why do you need it?", the full address, a box for the reason (at most 300 characters) | "Ask admin to allow" (pressable once a reason is typed) / "Cancel" |
 | After Ask | "Sent to your administrator." | — |
@@ -5085,7 +5089,7 @@ the Desk, which was proposed and never built.
 - **The + tab:** the + is the last thing in the strip's row. It opens a tab (a globe icon, no name yet) with the box;
   the tab has an × like any other and Ctrl+Tab / Ctrl+Shift+Tab step through it. What the person types is taken as an
   address: `https://` is put in front when there is no scheme; only http and https count; an address with a space, a
-  user name or a password, or over 2,000 characters is not taken (the box stays as it is). An address of our own ERP
+  user name or a password, or over 2,000 characters is not taken ("This is not a website address. Check it and try again." under the box, which keeps what was typed). An address of our own ERP
   opens in the Desk, as every link to it does (P276). Once its page is open, the tab's name is the page's host.
 - **Our page:** in a + tab whose address is refused, the strip draws it below the row. When a link inside an allowed
   site (or inside a page a + tab opened) leads to a refused address, the tab shows our page in place of Chromium's error
@@ -5105,11 +5109,54 @@ site in that tab (in a site's window our page loads the address; in a + tab with
 thinclient-web-ctl for its window). Until the thin client's list has the site, the browser's policy refuses it and our
 page comes back.
 
-**The ask did not get through** (owner, 27 December 2026: "yes, that text is fine"): "Could not send. Nothing was sent.
-Please try again." (`TEXTS.failed`) when the ask did not reach the administrator (nobody signed in to Work, no answer within 30 seconds, a server error, the ERP's `failed` (500: it could
-not take the request) or 403 `tc_session_ended` (the session ended there, is somebody else's or not known), all treated
-as no connection; `TEXTS.failed`: the page stays as it was and "Ask admin to allow" can be pressed again). **Not agreed yet** (an empty constant, waiting for the owner's word): what was typed in the box is not an address
-(`TEXTS.notReadable`: the box stays as it is). Also not shown: the + button's tooltip (it has only the screen reader's name "New tab"), the page the link
+**The ask did not get through** (owner, 27 December 2026: "yes, that text is fine"):
+"Could not send. Nothing was sent. Please try again." (`TEXTS.failed`), under the question, which stays with the reason
+kept, so "Ask admin to allow" can be pressed again. Only when it is **certain nothing was kept** (coordinator, 27
+December 2026, as the Windows client and the Desk do): nobody signed in to Work (no ticket, nothing sent), no connection
+at all (refused, a name not found, the network down, a connect that timed out, no secure connection), the ERP's 500
+`failed`, 403 `tc_session_ended` (the session ended there, is somebody else's or not known), 429, 503 `ws_unavailable`.
+When it is **not certain** (the ask went out and no usable answer came: no answer within the page's 30 seconds, a read
+that timed out in `tcask.post`, a 502, 504 or other server error from a proxy, a 503 without `ws_unavailable`, an answer
+that is not JSON): **no sentence**; the question stands again with the reason kept and "Ask admin to allow" can be
+pressed again (a second ask for the same site does no harm: the server answers `waiting`). In the code: `tcask.py`
+`{result: 'failed'}` and `{result: 'unsure'}` (`http_answer`), `background.js` `askAdmin` (`unsure` after
+`ASK_WAIT_SECONDS`), `blocked.js` `textFor` and the note under the question.
+
+**Words in the box: DuckDuckGo** (owner, 27 December 2026: "lets change. lets go with 'a' / when she type gst portal,
+load the duckduckgo results automatically with gst portal as the string"; it replaced "go with c", no search, given a
+few minutes before). What is typed is read in one place, `readTyped` in `background.js`, the same way as the Windows
+client: **the shared table** of 27 December 2026 (every case, word for word, is `TYPED` in
+`tests/test_thinclient_web_plustab.py`; a change to it is a change to both clients). It is an **address** (a host with a
+dot, https:// assumed, http or https only, no user name or password; the part after # is dropped), **words** (anything
+else that passes the rules below, for example "gst portal", "gst", "8471", "TDS/TCS", "24/7", "C# course"), or
+**neither**. Words open `https://html.duckduckgo.com/html/?q=<words>` (`SEARCH_URL`, DuckDuckGo's light page; spaces
+run together) in that tab, as the tab's own window, **only while the list this thin client receives has it** (`allowed`):
+the ERP adds html.duckduckgo.com as a default entry (on, upload and download off), which the administrator can remove.
+Results open in that tab through the list as any address: on the list, the site; not on it, our page with "Ask admin to
+allow". Results link to DuckDuckGo's own redirect (`//duckduckgo.com/l/?uddg=<address>`): its address is opened itself
+(`searchTarget`): only from that path, only http and https, decoded once, no user name or password, so the redirect host
+need not be on the list; a redirect without such an address is not followed (back to the results). The search's small
+pictures (external-content.duckduckgo.com) and its counter (duckduckgo.com/t/) are not on the list and never count as
+refused websites (no report to the Desk, no page of ours: `noteBlocked`).
+
+**Neither an address nor words** (coordinator, 27 December 2026, as the Windows client; they would carry something of
+ours outside), when the text or any word of it is: another scheme (`javascript:`, `file:`, `data:`, `mailto:`, `ftp:`,
+`chrome:`, ..., also "javascript: alert(1)"), a user name or name@host (also with a full-width @), an IP address (v4,
+v6, with or without a port), localhost, one of our own names with its subdomains (the Desk and every host the settings
+name: sites.json `own`, from `tcsettings.company_hosts`: the Desk's hosts, the sign-in gate's, the update, settings and
+private network control servers; full stops of other scripts count as dots), a path under the first label of one of our
+names (`erp/app`, `desk/files`; "desk lamp" stays words), a private network name (`PRIVATE_SUFFIXES`: `.ts.net`,
+`.local`, `.internal`, `.lan`, `.home.arpa` and the like), a path of this machine or the office network (`C:\`,
+`\\server`, a text that starts with "/"), an address that does not read as one ("Rs.500"), or words over 500
+characters (`SEARCH_WORDS_MAX`). **Our own names, the Desk's too, are refused in the box**: an address of the Desk typed
+there no longer opens in the Desk (P276 still holds for links). Then, and for words while DuckDuckGo is not on the list:
+"This is not a website address. Check it and try again." (`TEXTS.notReadable`; owner, 27 December 2026, "go with c",
+kept as the fallback) under the box, which keeps what was typed. **The words are never written to our logs**:
+thinclient-web-ctl logs the host only (`html.duckduckgo.com`). **An ask never carries them**: a DuckDuckGo page as the
+asked address or the page a link came from is sent as its host alone, `https://html.duckduckgo.com/` (`withoutWords` in
+the extension, `tcask.without_words` again in thinclient-web-ctl). The name over the Web app covers the results page as
+any tab. Every text on these screens is agreed; none waits for the owner.
+Also not shown: the + button's tooltip (it has only the screen reader's name "New tab"), the page the link
 came from (it is sent to the admin, not shown), and a name on a + tab whose box is still empty.
 
 ### Logic
@@ -5144,8 +5191,10 @@ came from (it is sent to the admin, not shown), and a name on a + tab whose box 
   newest 20, written under a new name and moved in place, never through a link); the extension asks
   `{"type": "ask-answer", id}` every second, for at most 30 seconds. Answers: `{state}` (`sent`, `waiting`, `allowed`,
   `never`), `{error}` (`no_reason`, `too_many`, `not_address`), `{result: "unknown"}` (404, a 403 other than
-  `tc_session_ended`, an unknown answer: the page stays), `{result: "failed"}` (no ticket, no answer, a server error,
-  `failed`, `tc_session_ended`; `tcask.FAILED_ERRORS`). In `tcask.py`. The refusal's `error` is read from the body of
+  `tc_session_ended`, an unknown answer: the page stays), `{result: "failed"}` (certain nothing was kept: no ticket,
+  no connection, 429, 500, `failed`, `tc_session_ended`, 503 `ws_unavailable`; `tcask.FAILED_ERRORS`,
+  `FAILED_STATUS`), `{result: "unsure"}` (the ask went out, no usable answer: a read that timed out, a cut connection,
+  another server error, an answer that is not JSON; the extension's 30 seconds). In `tcask.py`. The refusal's `error` is read from the body of
   a 403 (Frappe's `{"message": {ok: false, error}}`).
 - The sign-out: thinclient-web-ctl's `end` holds `ask_lock` (which every round of asks holds too), sends what still
   waits with the session's ticket (`ASK_END_SECONDS`, 5 s each), then wipes; after it, `answer_asks` finds no session

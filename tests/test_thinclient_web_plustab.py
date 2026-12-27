@@ -14,6 +14,7 @@ import sys
 import tempfile
 import threading
 import unittest
+import urllib.parse
 import urllib.error
 from pathlib import Path
 
@@ -37,6 +38,7 @@ AGREED = {
     'never': 'This site is not allowed.',
     'failed': 'Could not send. Nothing was sent. Please try again.',   # owner, 27 December 2026
     'tooMany': 'You have asked for many sites today. Try again tomorrow, or talk to your administrator.',
+    'notReadable': 'This is not a website address. Check it and try again.',   # owner, 27 December 2026: "go with c"
 }
 
 
@@ -115,7 +117,7 @@ class TheWayToTheErp(unittest.TestCase):
         self.assertEqual(self.post(error=http(404))[0], {'result': 'unknown'})   # the ERP has no such call yet
         self.assertEqual(self.post(error=http(403))[0], {'result': 'unknown'})   # as for `blocked`
         self.assertEqual(self.post(error=http(500))[0], {'result': 'failed'})
-        self.assertEqual(self.post(error=OSError('down'))[0], {'result': 'failed'})
+        self.assertEqual(self.post(error=urllib.error.URLError(OSError('down')))[0], {'result': 'failed'})
         self.assertEqual(tcask.post('https://erp.example.com', '', self.ASK), {'result': 'failed'})
 
 
@@ -335,8 +337,8 @@ PLUS_SCENARIO = r"""
   out.desk = w.store.st.desk || null;
   // the Desk's own address typed: it opens in the Desk
   await w.say({cmd: 'new'});
-  await w.say({cmd: 'go', site: '+2', text: 'https://erp.example.com/desk/todo'});
-  out.toDesk = w.store.st.desk;
+  out.toDeskReply = await w.say({cmd: 'go', site: '+2', text: 'https://erp.example.com/desk/todo'});
+  out.toDesk = w.store.st.desk || null;
   // Ctrl+Tab steps through the + tabs too
   w.chrome.runtime.onMessage.fire({cmd: 'step', by: 1}, {id: 'x'}, () => {});
   await settle();
@@ -360,12 +362,180 @@ PLUS_SCENARIO = r"""
 """
 
 
-def harness():
+# What is typed in the + tab's box, read the same way by the thin client and the Windows client (the shared table of
+# 27 December 2026): an address opened or asked for, 'search:<words>', or 'no' ("This is not a website address.").
+TYPED_OURS = ["erp.example.com", "desk.example.com"]
+TYPED = [
+    ("example.org", "https://example.org/"),
+    ("  www.example.org  ", "https://www.example.org/"),
+    ("Example.ORG/Path?q=1#part", "https://example.org/Path?q=1"),
+    ("http://example.org/a", "http://example.org/a"),
+    ("https://example.org", "https://example.org/"),
+    ("example.org:8443/x", "https://example.org:8443/x"),
+    ("example.org/@name", "https://example.org/@name"),
+    ("example.org/a?mail=a@example.net", "https://example.org/a?mail=a@example.net"),
+    ("gst portal", "search:gst portal"),
+    ("  gst \t  portal ", "search:gst portal"),
+    ("gst", "search:gst"),
+    ("what?", "search:what?"),
+    ("C# course", "search:C# course"),
+    ("8471", "search:8471"),
+    ("rate 18.5 percent", "search:rate 18.5 percent"),
+    ("TDS / TCS rates & dates", "search:TDS / TCS rates & dates"),
+    ("login example.org", "search:login example.org"),
+    ("Meeting: agenda", "search:Meeting: agenda"),
+    ("at 10:30:45", "search:at 10:30:45"),
+    ("जीएसटी पोर्टल", "search:जीएसटी पोर्टल"),
+    ("", "no"),
+    ("   ", "no"),
+    ("javascript:alert(1)", "no"),
+    ("javascript: alert(1)", "no"),
+    ("see JavaScript:alert(1)", "no"),
+    ("file:///c:/x", "no"),
+    ("data:text/html,x", "no"),
+    ("mailto:a@example.org", "no"),
+    ("ftp://example.org/", "no"),
+    ("chrome://settings", "no"),
+    ("https://", "no"),
+    ("https://me:secret@example.org/", "no"),
+    ("me@example.org", "no"),
+    ("mail me@example.org today", "no"),
+    ("me@server", "no"),
+    ("me＠example.org", "no"),
+    ("look at https://example.org/x?token=1", "no"),
+    ("192.168.1.1", "no"),
+    ("http://192.168.1.1/admin", "no"),
+    ("8.8.8.8", "no"),
+    ("127.1", "no"),
+    ("printer 192.168.1.20", "no"),
+    ("printer 192.168.1.20:9100", "no"),
+    ("::1", "no"),
+    ("[::1]", "no"),
+    ("https://[::1]/", "no"),
+    ("ping fe80::1", "no"),
+    ("localhost", "no"),
+    ("localhost:8080", "no"),
+    ("open localhost", "no"),
+    ("erp.example.com", "no"),
+    ("https://erp.example.com/app/x", "no"),
+    ("a.desk.example.com", "no"),
+    ("ERP.example.com. password", "no"),
+    ("(erp.example.com)", "no"),
+    ("erp。example。com", "no"),
+    ("TDS/TCS", "search:TDS/TCS"),
+    ("GST/IGST", "search:GST/IGST"),
+    ("24/7", "search:24/7"),
+    ("27/12/2026", "search:27/12/2026"),
+    ("and/or", "search:and/or"),
+    ("server/share", "search:server/share"),
+    ("erp/app", "no"),
+    ("ERP/app/user", "no"),
+    ("open desk/files now", "no"),
+    ("desk lamp", "search:desk lamp"),
+    ("localhost/x", "no"),
+    ("nas.lan/files", "no"),
+    ("//server/share", "no"),
+    ("/ share", "no"),
+    ("\\\\server\\share", "no"),
+    ("C:\\Users\\x", "no"),
+    ("open C:\\Users\\x now", "no"),
+    ("/etc/hosts", "no"),
+    ("printer.local", "no"),
+    ("nas.lan files", "no"),
+    ("box.internal", "no"),
+    ("pc.name.ts.net", "no"),
+    ("Rs.500", "no"),
+]
+
+TYPED_SCENARIO = r"""
+(async () => {
+  SITES_NOW.text = JSON.stringify(Object.assign({}, SITES, {hosts: SITES.hosts.concat(['html.duckduckgo.com']),
+    own: OURS}));
+  const w = world({}, [{id: 1, windowId: 1, url: STRIP}], {1: 'app'});
+  await settle();
+  const out = [];
+  for (const [text] of CASES) {
+    await w.say({cmd: 'new'});
+    const site = w.store.st.active;
+    const reply = await w.say({cmd: 'go', site, text});
+    const entry = w.store.st.tabs.find((t) => t.site === site);
+    const search = 'https://html.duckduckgo.com/html/?q=';
+    out.push(reply.ok === false ? 'no' : entry.url.startsWith(search)
+      ? 'search:' + decodeURIComponent(entry.url.slice(search.length)) : entry.url);
+    await w.say({cmd: 'close', site});
+  }
+  console.log(JSON.stringify(out));
+})();
+"""
+
+
+SEARCH_SCENARIO = r"""
+(async () => {
+  const out = {};
+  const STRIPTAB = {id: 1, windowId: 1, url: STRIP};
+  const listed = (hosts) => JSON.stringify(Object.assign({}, SITES, {hosts: SITES.hosts.concat(hosts),
+    own: ['erp.example.com', 'login.example.com', 'vpn.example.net']}));
+  SITES_NOW.text = listed(['html.duckduckgo.com']);
+  const w = world({}, [STRIPTAB], {1: 'app'});
+  await settle();
+  const go = async (text) => {
+    await w.say({cmd: 'new'});
+    const site = w.store.st.active;
+    const reply = await w.say({cmd: 'go', site, text});
+    const entry = w.store.st.tabs.find((t) => t.site === site);
+    return {reply, url: entry.url, view: entry.view, text: entry.text, addr: w.store.st.addr && w.store.st.addr.url};
+  };
+  out.words = await go('gst portal');
+  out.oneWord = await go('weather');
+  out.refused = {};
+  for (const text of ['javascript:alert(1)', 'file:///etc/passwd', 'data:text/html,x', 'mailto:a@example.org',
+                      'name@example.org', 'write to name@example.org', '192.168.1.10', 'open 10.0.0.1:8080/x',
+                      'fe80::1', '[::1]', 'localhost', 'localhost:8080', 'printer.local', 'fx.ts.net help',
+                      'erp.example.com', 'erp.example.com login', 'mail.login.example.com', 'vpn.example.net down',
+                      'x'.repeat(501) + ' y']) {
+    const r = await go(text);
+    // not searched: the box stays (ok false), our page for an address, or the Desk's own address goes to the Desk
+    out.refused[text.slice(0, 40)] = (r.url || '').includes('duckduckgo') ? r.url : 'not searched';
+  }
+  // a result through DuckDuckGo's own redirect: the result's address in that tab, through the list
+  await w.say({cmd: 'new'});
+  const site = w.store.st.active;
+  await w.say({cmd: 'go', site, text: 'tax forms'});
+  w.open({id: 7, windowId: 7, url: w.store.st.addr.url}, 'app');
+  await settle();
+  w.chrome.webNavigation.onCommitted.fire({frameId: 0, tabId: 7, url: w.store.st.addr.url});
+  await settle();
+  const redirect = (to) => 'https://duckduckgo.com/l/?uddg=' + encodeURIComponent(to) + '&rut=abc';
+  w.chrome.webNavigation.onErrorOccurred.fire({frameId: 0, tabId: 7, url: redirect('https://www.tax.example.org/forms'),
+                                               error: 'net::ERR_BLOCKED_BY_ADMINISTRATOR'});
+  await settle();
+  out.listedResult = w.T.get(7).url;
+  w.chrome.webNavigation.onErrorOccurred.fire({frameId: 0, tabId: 7, url: redirect('https://tender.example.org/a?b=1'),
+                                               error: 'net::ERR_BLOCKED_BY_ADMINISTRATOR'});
+  await settle();
+  out.unlistedResult = w.T.get(7).url;
+  w.history.add(7);
+  w.chrome.webNavigation.onErrorOccurred.fire({frameId: 0, tabId: 7,
+    url: 'https://duckduckgo.com/l/?uddg=' + encodeURIComponent('javascript:alert(1)'),
+    error: 'net::ERR_BLOCKED_BY_ADMINISTRATOR'});
+  await settle();
+  out.badResult = {url: w.T.get(7).url, back: w.wentBack.includes(7)};
+  // the administrator removed DuckDuckGo from the list: words are not an address, the box stays
+  SITES_NOW.text = listed([]);
+  w.tick();
+  await settle();
+  out.removed = await go('gst portal');
+  console.log(JSON.stringify(out));
+})();
+"""
+
+
+def harness(scenario=None):
     text = web.EXTENSION_HARNESS
     head = text[:text.index('(async () => {')]
     head = head.replace('Map, Set, Promise, JSON, Math, Array};',
                         "Map, Set, Promise, JSON, Math, Array, Uint8Array, crypto: require('crypto').webcrypto};")
-    return head + PLUS_SCENARIO
+    return head + (scenario or PLUS_SCENARIO)
 
 
 @unittest.skipUnless(shutil.which('node'), 'needs node')
@@ -384,7 +554,7 @@ class TheExtension(unittest.TestCase):
         # not on the list: our page in the tab (https assumed), nothing opened
         self.assertEqual(out['refused'], {'ok': True})
         self.assertEqual((out['blocked']['view'], out['blocked']['url'], out['blocked']['host']),
-                         ('blocked', 'https://tender.example.org/notice?id=7#top', 'tender.example.org'))
+                         ('blocked', 'https://tender.example.org/notice?id=7', 'tender.example.org'))   # no # part
         self.assertEqual(out['bad'], {'ok': False}, 'not an address: the box stays as it is')
         self.assertEqual(out['back'], 'box')
         # allowed: thinclient-web-ctl is asked (the strip's title), and the window that comes is that tab
@@ -395,7 +565,8 @@ class TheExtension(unittest.TestCase):
         self.assertEqual(out['page'], 'chrome-extension://x/blocked.html#u=https%3A%2F%2Felsewhere.example%2Fp%3Fq%3D1'
                                       '&f=https%3A%2F%2Fwww.tax.example.org%2Fa%3Fb%3D1')
         self.assertIsNone(out['desk'], 'the Desk is not told: the person asks on our page')
-        self.assertEqual(out['toDesk']['path'], '/desk/todo')
+        # our own names, the Desk too, are neither an address nor words in the box (the shared table)
+        self.assertEqual((out['toDeskReply'], out['toDesk']), ({'ok': False}, None))
         self.assertEqual(out['stepped'], '', 'from the last tab round to the tiles')
         self.assertEqual(out['answer'], {'state': 'sent'})
         ask = out['asks'][0]
@@ -409,6 +580,67 @@ class TheExtension(unittest.TestCase):
         self.assertEqual(out['allowedAgain'], out['allowed']['addr'])
         self.assertEqual(out['closed'], [['tax', 2], ['+1', 5], ['+3', None]])
 
+    def test_words_open_duckduckgo_and_ours_never_go_there(self):
+        """Owner, 27 December 2026: "lets go with 'a' / when she type gst portal, load the duckduckgo results
+        automatically with gst portal as the string"; what is never sent to it (coordinator, 27 December 2026)."""
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / 'search.js'
+            path.write_text(harness(SEARCH_SCENARIO), encoding='utf-8')
+            done = subprocess.run(['node', str(path), str(EXT / 'background.js'), 'search'], capture_output=True,
+                                  text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr[:800])
+        out = json.loads(done.stdout.strip().splitlines()[-1])
+        self.assertEqual(out['words'], {'reply': {'ok': True}, 'url': 'https://html.duckduckgo.com/html/?q=gst%20portal',
+                                        'view': '', 'text': '', 'addr': 'https://html.duckduckgo.com/html/?q=gst%20portal'})
+        self.assertEqual(out['oneWord']['url'], 'https://html.duckduckgo.com/html/?q=weather')
+        for text, got in out['refused'].items():
+            self.assertEqual(got, 'not searched', text)
+        self.assertEqual(len(out['refused']), 19)
+        self.assertEqual(out['listedResult'], 'https://www.tax.example.org/forms')
+        self.assertEqual(out['unlistedResult'], 'chrome-extension://x/blocked.html#u=https%3A%2F%2Ftender.example.org'
+                                                '%2Fa%3Fb%3D1&f=https%3A%2F%2Fhtml.duckduckgo.com%2F')   # the host only
+        self.assertEqual(out['badResult'], {'url': out['unlistedResult'], 'back': True},
+                         'not a result of http or https: not followed, back to the results')
+        self.assertEqual(out['removed']['reply'], {'ok': False}, 'not on the list: "This is not a website address."')
+
+    def test_what_is_typed_reads_as_the_shared_table(self):
+        scenario = TYPED_SCENARIO.replace('OURS', json.dumps(TYPED_OURS)).replace(
+            'CASES', json.dumps([[a] for a, _ in TYPED], ensure_ascii=False))
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / 'typed.js'
+            path.write_text(harness(scenario), encoding='utf-8')
+            done = subprocess.run(['node', str(path), str(EXT / 'background.js'), 'typed'], capture_output=True,
+                                  text=True, timeout=120, encoding='utf-8')
+        self.assertEqual(done.returncode, 0, done.stderr[:800])
+        got = json.loads(done.stdout.strip().splitlines()[-1])
+        wrong = [(text, want, have) for (text, want), have in zip(TYPED, got) if want != have]
+        self.assertEqual(wrong, [])
+        self.assertEqual(len(got), len(TYPED))
+
+    def test_the_extension_knows_our_own_names(self):
+        s = web.settings()
+        ext = json.loads(web.tcsettings.files(s)['usr/share/thinclient/web-extension/sites.json'][0])
+        self.assertEqual(ext['own'], web.tcsettings.company_hosts(s))
+        self.assertIn(urllib.parse.urlsplit(web.DESK).hostname, ext['own'])
+
+    def test_an_ask_never_carries_the_words(self):
+        ask = tcask.clean_ask({'id': 'a' * 16, 'url': 'https://html.duckduckgo.com/html/?q=gst%20portal',
+                               'from_url': 'https://html.duckduckgo.com/html/?q=tax', 'reason': 'work'})
+        self.assertEqual((ask['url'], ask['from_url']), ('https://html.duckduckgo.com/', 'https://html.duckduckgo.com/'))
+        background = (EXT / 'background.js').read_text(encoding='utf-8')
+        self.assertIn("const from = withoutWords(typeof msg.from === 'string'", background)
+        self.assertIn("const url = withoutWords(typeof msg.url === 'string'", background)
+        # the search's pictures and counter are never reported as refused websites
+        self.assertIn("if (host === 'duckduckgo.com' || host.endswith('.duckduckgo.com')) return;".replace(
+            'endswith', 'endsWith'), background)
+
+    def test_the_words_are_never_logged(self):
+        ctl = (RFS / 'usr/local/sbin/thinclient-web-ctl').read_text(encoding='utf-8')
+        self.assertIn("log(f'address: a typed address opens in its own tab ({tcask.host_of(clean)})')", ctl)
+        background = (EXT / 'background.js').read_text(encoding='utf-8')
+        self.assertIn("const SEARCH_URL = 'https://html.duckduckgo.com/html/';", background)
+        self.assertNotIn('console.log', background)
+
     def test_the_texts_are_the_agreed_ones_and_the_answers_map_to_them(self):
         script = r"""
 const fs = require('fs'), vm = require('vm');
@@ -418,7 +650,7 @@ vm.createContext(ctx);
 vm.runInContext(fs.readFileSync(process.argv[2], 'utf8'), ctx);
 const b = ctx.tcBlocked;
 const cases = [{state: 'sent'}, {state: 'waiting'}, {state: 'never'}, {state: 'allowed'}, {error: 'too_many'},
-  {error: 'not_address'}, {error: 'no_reason'}, {result: 'failed'}, {result: 'unknown'}, null];
+  {error: 'not_address'}, {error: 'no_reason'}, {result: 'failed'}, {result: 'unknown'}, {result: 'unsure'}, null];
 console.log(JSON.stringify({texts: b.TEXTS, mapped: cases.map(b.textFor),
   never: [b.never('https://mail.example.com/x', ['example.com']), b.never('https://example.org/', ['example.com'])]}));
 """
@@ -431,15 +663,65 @@ console.log(JSON.stringify({texts: b.TEXTS, mapped: cases.map(b.textFor),
         out = json.loads(done.stdout)
         for key, text in AGREED.items():
             self.assertEqual(out['texts'][key], text)
-        # texts not agreed yet stay empty: the page stays as it was (listed in the guide as waiting for the owner)
-        self.assertEqual({k: v for k, v in out['texts'].items() if k not in AGREED}, {'notReadable': ''})
+        # every text is agreed: none is left waiting for the owner
+        self.assertEqual({k: v for k, v in out['texts'].items() if k not in AGREED}, {})
+        page = (EXT / 'blocked.js').read_text(encoding='utf-8')
+        self.assertNotIn('TODO', page)
+        self.assertIn("note.textContent = reply && reply.ok === false ? TEXTS.notReadable : '';", page)
         # as the Desk does (p198/v4 askAnswer): not_address counts as never; allowed opens the site (no text)
+        # failed (certain nothing was kept) has the agreed sentence; unsure (it went out, no answer in time) has none
         self.assertEqual(out['mapped'], [AGREED['sent'], AGREED['sent'], AGREED['never'], '', AGREED['tooMany'],
-                                         AGREED['never'], '', '', '', ''])
+                                         AGREED['never'], '', AGREED['failed'], '', '', ''])
         page = (EXT / 'blocked.js').read_text(encoding='utf-8')
         self.assertIn("if (answer && answer.state === 'allowed') { hooks.open(info.url); return; }", page)
         self.assertIn('location.replace(address)', page)
         self.assertEqual(out['never'], [True, False])
+
+
+class CertainOrUnsure(unittest.TestCase):
+    """Coordinator, 27 December 2026 (as the Windows client and the Desk do): "Could not send. Nothing was sent. Please
+    try again." only when it is certain nothing was kept; when the ask went out and no answer came, no sentence."""
+    ASK = TheWayToTheErp.ASK
+    post = TheWayToTheErp.post
+
+    def http(self, code, error=None):
+        body = json.dumps({'message': {'ok': False, 'error': error}}).encode() if error else b'<html>bad gateway</html>'
+        return urllib.error.HTTPError('u', code, 'x', {}, io.BytesIO(body))
+
+    def test_certain_nothing_was_kept(self):
+        import socket
+        import ssl
+        for error in (urllib.error.URLError(ConnectionRefusedError(111, 'refused')),
+                      urllib.error.URLError(socket.gaierror(-2, 'Name or service not known')),
+                      urllib.error.URLError(OSError(101, 'Network is unreachable')),
+                      urllib.error.URLError(TimeoutError('timed out')),        # the connect timed out: nothing sent
+                      urllib.error.URLError(ssl.SSLError('handshake')),
+                      self.http(500), self.http(500, 'failed'), self.http(429), self.http(403, 'tc_session_ended'),
+                      self.http(503, 'ws_unavailable')):
+            self.assertEqual(self.post(error=error)[0], {'result': 'failed'}, repr(error))
+        self.assertEqual(tcask.post('https://erp.example.com', '', self.ASK), {'result': 'failed'}, 'no ticket')
+
+    def test_not_certain(self):
+        for error in (TimeoutError('read timed out'), ConnectionResetError(104, 'reset'), self.http(502),
+                      self.http(504), self.http(503), self.http(501), self.http(400)):
+            self.assertEqual(self.post(error=error)[0], {'result': 'unsure'}, repr(error))
+
+    def test_an_answer_that_does_not_come_whole_is_unsure(self):
+        class Cut(Answer):
+            def read(self, *_):
+                raise TimeoutError('read timed out')
+        got = tcask.post('https://erp.example.com', 't', self.ASK, opener=lambda r, timeout: Cut())
+        self.assertEqual(got, {'result': 'unsure'})
+        got = tcask.post('https://erp.example.com', 't', self.ASK, opener=lambda r, timeout: Answer(b'not json'))
+        self.assertEqual(got, {'result': 'unsure'})
+
+    def test_the_page_waits_30_seconds_then_shows_the_question_again(self):
+        background = (EXT / 'background.js').read_text(encoding='utf-8')
+        self.assertIn("if (tries >= ASK_WAIT_SECONDS) { reply({result: 'unsure'}); return; }", background)
+        page = (EXT / 'blocked.js').read_text(encoding='utf-8')
+        # the failed sentence stands under the question; nothing replaces the question for failed or unsure
+        self.assertIn("if (text && text !== TEXTS.failed) { only(box, text); return; }", page)
+        self.assertIn("note.textContent = text;", page)
 
 
 class ThePages(unittest.TestCase):

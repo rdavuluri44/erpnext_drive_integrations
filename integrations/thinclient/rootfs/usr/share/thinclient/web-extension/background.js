@@ -29,7 +29,7 @@
 // storage, in memory: the strip draws itself from it, and the worker may be stopped and started again at any time.
 // The browser's policy is the wall for where a page may go; this extension decides only which windows stay.
 // Written with AI assistance (Claude).
-let cfg = {hosts: [], tiles: '', sites: [], strip: '', desk: '', never: []};
+let cfg = {hosts: [], tiles: '', sites: [], strip: '', desk: '', never: [], own: []};
 let cfgText = '';
 const loaded = fetch(chrome.runtime.getURL('sites.json'), {cache: 'no-store'}).then((r) => r.text())
   .then((text) => { cfgText = text; cfg = Object.assign(cfg, JSON.parse(text) || {}); }).catch(() => {});
@@ -45,7 +45,7 @@ function reloadSites() {
     if (!text || text === cfgText) return;
     const fresh = JSON.parse(text) || {};
     cfgText = text;
-    cfg = Object.assign({hosts: [], tiles: '', sites: [], strip: '', desk: '', never: []}, fresh);
+    cfg = Object.assign({hosts: [], tiles: '', sites: [], strip: '', desk: '', never: [], own: []}, fresh);
     if (!cfg.tiles) return;
     chrome.tabs.query({}, (tabs) => {
       for (const tab of tabs || []) if (tab.url && tab.url.startsWith(cfg.tiles)) chrome.tabs.reload(tab.id);
@@ -255,6 +255,11 @@ function decide(tab, given) {
   if (tab.openerTabId === undefined && (!url || url === 'about:blank' || !allowed(url))) { closeTab(tab.id); return; }
   if (!url || url === 'about:blank') { waiting.add(tab.id); return; }   // its address comes with the next update
   waiting.delete(tab.id);
+  const via = searchTarget(url);
+  if (via) {                     // a search result through DuckDuckGo's redirect: the result's address in that window
+    url = via;
+    if (allowed(via)) chrome.tabs.update(tab.id, {url: via}, () => void chrome.runtime.lastError);
+  }
   const openerEntry = tab.openerTabId === undefined ? null : st.tabs.find((t) => t.tab === tab.openerTabId);
   if (!allowed(url) && openerEntry && !st.second && !deskPath(url)) {
     // 27 December 2026: a link of a site (or a + tab's page) to a new window with a refused address: that window shows
@@ -492,6 +497,14 @@ chrome.webNavigation.onErrorOccurred.addListener((e) => ready.then(() => {
   const wasShown = (st.shown || []).includes(e.tabId);
   const entry = st.tabs.find((t) => t.tab === e.tabId);
   const second = !!st.second && e.tabId === st.second.tab;
+  if (!handed && (entry || second) && searchRedirect(e.url)) {
+    // a search result through DuckDuckGo's redirect: the result's address, through the list; a redirect without a
+    // usable address (another scheme, none at all) is not followed: back to the results
+    const target = searchTarget(e.url);
+    if (target) followTarget(e.tabId, target);
+    else chrome.tabs.goBack(e.tabId, () => void chrome.runtime.lastError);
+    return;
+  }
   // 27 December 2026: our page in that tab, in place of Chromium's error page: a + tab's window, a site's tab that
   // showed a page (a link inside the site), a site's second window. The Desk is not told (the person asks here).
   if (!handed && ((entry && (entry.plus || wasShown)) || second)) {
@@ -559,6 +572,9 @@ function noteBlocked(d) {
   if (!site || !from || !siteCovers(site, from)) return;      // only the listed site's own page
   const host = httpsHost(d.url);
   if (!host || !host.includes('.') || /^[0-9.]+$/.test(host) || host.includes(':')) return;   // names, no addresses
+  // the search's small pictures (external-content.duckduckgo.com) and its counter (duckduckgo.com/t/) are not on the
+  // list and are not websites anyone asked for: never reported
+  if (host === 'duckduckgo.com' || host.endsWith('.duckduckgo.com')) return;
   if (allowed('https://' + host) || deskPath(d.url)) return;  // allowed after all, or our own Desk (P276)
   const key = site + ' ' + host;
   const got = blocked.get(key);
@@ -690,24 +706,24 @@ function pageOf(tabId) {
 // its site's page.
 function fromFor(tabId) {
   const own = pageOf(tabId);
-  if (own || !st.second || st.second.tab !== tabId) return own;
+  if (own || !st.second || st.second.tab !== tabId) return withoutWords(own);
   const opener = st.tabs.find((t) => t.site === st.second.site);
-  return opener ? pageOf(opener.tab) : '';
+  return opener ? withoutWords(pageOf(opener.tab)) : '';
 }
 
-// What the person typed, as an address: https:// when there is no scheme; only http and https, a host, no user name or
-// password, no spaces, at most ADDRESS_MAX characters. '' when it is not such an address.
+// A DuckDuckGo page (the results, the search form) in an ask: its host alone, never the words searched for (as the
+// Windows client: "https://html.duckduckgo.com/").
+function withoutWords(page) {
+  const h = hostOf(page || '');
+  return h && (h === 'duckduckgo.com' || h.endsWith('.duckduckgo.com')) ? 'https://' + h + '/' : page;
+}
+
+// What the person typed, as an address: https:// when there is no scheme; only http and https, a host with a dot, no
+// user name or password, at most ADDRESS_MAX characters, the part after # dropped. '' when it is not such an address
+// (readTyped tells words from neither).
 function typedUrl(text) {
-  let t = typeof text === 'string' ? text.trim() : '';
-  if (!t || /\s/.test(t)) return '';
-  if (!/^[a-z][a-z0-9+.-]*:/i.test(t)) t = 'https://' + t;
-  try {
-    const u = new URL(t);
-    if ((u.protocol !== 'https:' && u.protocol !== 'http:') || !u.hostname || u.username || u.password) return '';
-    return u.href.length <= ADDRESS_MAX ? u.href : '';
-  } catch (e) {
-    return '';
-  }
+  const r = readTyped(text);
+  return r.kind === 'address' ? r.url : '';
 }
 
 function newPlus() {
@@ -719,13 +735,161 @@ function newPlus() {
   save();
 }
 
+// 27 December 2026 (owner: "lets go with 'a' / when she type gst portal, load the duckduckgo results automatically
+// with gst portal as the string"; it replaced "go with c", no search): words that are not an address open DuckDuckGo's
+// light results page in that tab, only while the list this thin client receives has it (the ERP adds it as a default
+// entry the administrator can remove). The words are never written to a log (thinclient-web-ctl logs the host only).
+const SEARCH_URL = 'https://html.duckduckgo.com/html/';
+const SEARCH_WORDS_MAX = 500;      // characters of words searched for
+// What is typed in the box, read the same way by both clients (the shared table of 27 December 2026, kept with the
+// Windows client; tests/test_thinclient_web_plustab.py TYPED): {kind: 'address', url}, {kind: 'search', words} or
+// {kind: 'no'} ("This is not a website address. Check it and try again."). Never an address and never sent to the
+// search, as they would carry something of ours outside (coordinator, 27 December 2026): another scheme
+// (`javascript:`, `file:`, `data:`, `mailto:`, `ftp:`, ...), a user name or name@host, an IP address (v4, v6),
+// localhost, our own names (the Desk and every host the settings name: sites.json `own`), private network names,
+// paths of this machine or the office network (`C:\`, `\\server`, `/etc`, `//server`), and a path under one of our
+// own names' first label (`erp/app`, `desk/files`). One word with a slash ("TDS/TCS", "24/7", "server/share") is words.
+const PRIVATE_SUFFIXES = ['ts.net', 'tailscale.net', 'localhost', 'local', 'localdomain', 'internal', 'intranet', 'lan',
+  'home', 'home.arpa', 'corp', 'private'];
+const SCHEMES = ['http', 'https', 'javascript', 'vbscript', 'data', 'file', 'filesystem', 'blob', 'mailto', 'tel', 'sms',
+  'ftp', 'ftps', 'sftp', 'ssh', 'smb', 'nfs', 'git', 'ldap', 'telnet', 'ws', 'wss', 'chrome', 'chrome-extension',
+  'chrome-untrusted', 'devtools', 'edge', 'about', 'view-source', 'intent', 'jar', 'ms-settings'];
+const DOTS = /[\u3002\uff0e\uff61]/g;   // full stops of other scripts count as dots, as in a host name
+
+function ipLike(word) {
+  const w = word.replace(/^\[/, '').replace(/\](:[0-9]*)?([/?#].*)?$/, '');
+  if (/^[0-9]{1,3}(\.[0-9]{1,3}){3}(:[0-9]*)?([/?#].*)?$/.test(w)) return true;                    // v4
+  if (/^[0-9a-f:.]*::[0-9a-f:.]*(%[0-9a-z]+)?$/i.test(w)) return true;                               // v6 with ::
+  return /^[0-9a-f]{1,4}(:[0-9a-f]{1,4}){7}(%[0-9a-z]+)?$/i.test(w);                                 // v6, 8 groups
+}
+
+// The first label of each of our own names ("erp" of erp.example.com): a word that starts with it and a slash is ours.
+function ourLabel(word) {
+  const head = String(word || '').split('/')[0].toLowerCase();
+  if (!head || !String(word).includes('/')) return false;
+  const own = [hostOf(cfg.desk || '')].concat(Array.isArray(cfg.own) ? cfg.own : []);
+  return own.some((d) => typeof d === 'string' && d && d.toLowerCase().split('.')[0] === head);
+}
+
+function ourName(host) {
+  const h = String(host || '').toLowerCase().replace(DOTS, '.').replace(/\.+$/, '');
+  if (!h) return false;
+  if (h === 'localhost' || PRIVATE_SUFFIXES.some((x) => h.endsWith('.' + x))) return true;
+  const own = [hostOf(cfg.desk || '')].concat(Array.isArray(cfg.own) ? cfg.own : []);
+  return own.some((d) => typeof d === 'string' && d && (h === d.toLowerCase() || h.endsWith('.' + d.toLowerCase())));
+}
+
+function schemeOf(w) {
+  const m = /^([a-z][a-z0-9+.-]*):/i.exec(w);
+  if (!m) return '';
+  return SCHEMES.includes(m[1].toLowerCase()) || w.slice(m[0].length).startsWith('//') ? m[1].toLowerCase() : '';
+}
+
+// One word of words: may it go to the search?
+function wordOk(raw) {
+  const w = raw.replace(/^[(\[<"'`{]+/, '').replace(/[)\]>"'`},;!?.]+$/, '');
+  if (!w) return true;
+  if (w.includes('\\') || w.includes('@') || schemeOf(w)) return false;
+  if (w.length > 1 && w.startsWith('/')) return false;
+  if (ipLike(w) || ourLabel(w)) return false;
+  return !ourName(w.split(/[/?#]/)[0].replace(/:[0-9]*$/, ''));
+}
+
+// The address it is, or null (not an address, or one that is refused here: neither address nor words).
+function addressOf(t) {
+  let u;
+  try { u = new URL(t); } catch (e) { return null; }
+  if ((u.protocol !== 'https:' && u.protocol !== 'http:') || !u.hostname || u.username || u.password) return null;
+  const h = u.hostname;
+  if (!/^[a-z0-9.-]+$/.test(h) || /^[0-9.]+$/.test(h) || !h.includes('.') || ourName(h)) return null;
+  u.hash = '';
+  return u.href.length <= ADDRESS_MAX ? u.href : null;
+}
+
+function search(raw) {
+  const words = raw.replace(/\s+/g, ' ').trim();
+  return words.length <= SEARCH_WORDS_MAX ? {kind: 'search', words} : {kind: 'no'};
+}
+
+function readTyped(text) {
+  const raw = typeof text === 'string' ? text.trim() : '';
+  if (!raw) return {kind: 'no'};
+  const t = raw.normalize('NFKC');
+  if (t.startsWith('/')) return {kind: 'no'};        // a path ("/etc/hosts", "//server/share", "/ share")
+  if (!/\s/.test(t)) {
+    const scheme = schemeOf(t);
+    if (scheme) {
+      const url = scheme === 'http' || scheme === 'https' ? addressOf(t) : null;
+      return url ? {kind: 'address', url} : {kind: 'no'};
+    }
+    const hostPart = t.split(/[/?#]/)[0];
+    if (/^[(\[<"'`{]/.test(t) || ipLike(t) || hostPart.includes('@') || hostPart.includes('\\')) {
+      return wordOk(t) ? search(raw) : {kind: 'no'};
+    }
+    if (hostPart.replace(/:[0-9]*$/, '').replace(DOTS, '.').includes('.')) {
+      const url = addressOf('https://' + t.replace(DOTS, '.'));
+      return url ? {kind: 'address', url} : {kind: 'no'};
+    }
+  }
+  return t.split(/\s+/).every(wordOk) ? search(raw) : {kind: 'no'};
+}
+
+// The results page for the words, or '' (not words, the search not on the list, or too long).
+function searchUrl(text) {
+  const r = readTyped(text);
+  if (r.kind !== 'search') return '';
+  const url = SEARCH_URL + '?q=' + encodeURIComponent(r.words);
+  return url.length <= ADDRESS_MAX && allowed(url) ? url : '';
+}
+
+// A result's address behind DuckDuckGo's own redirect (https://duckduckgo.com/l/?uddg=<address>): only that path, only
+// http and https, decoded once (URLSearchParams), no user name or password. '' for anything else.
+function searchRedirect(url) {
+  try {
+    const u = new URL(url);
+    const h = u.hostname.toLowerCase();
+    return u.protocol === 'https:' && (h === 'duckduckgo.com' || h.endsWith('.duckduckgo.com')) && u.pathname === '/l/';
+  } catch (e) {
+    return false;
+  }
+}
+
+function searchTarget(url) {
+  try {
+    if (!searchRedirect(url)) return '';
+    const u = new URL(url);
+    const target = u.searchParams.get('uddg');
+    if (!target || target.length > ADDRESS_MAX) return '';
+    const v = new URL(target);
+    if ((v.protocol !== 'https:' && v.protocol !== 'http:') || !v.hostname || v.username || v.password) return '';
+    return v.href.length <= ADDRESS_MAX ? v.href : '';
+  } catch (e) {
+    return '';
+  }
+}
+
+// A result's address in that tab: through the list as any address (our page when it is not on it).
+function followTarget(tabId, target) {
+  if (allowed(target)) chrome.tabs.update(tabId, {url: target}, () => void chrome.runtime.lastError);
+  else showBlocked(tabId, target, fromFor(tabId));
+}
+
 // Enter in a + tab's box: an allowed address opens as the tab's own window; a refused one shows our page in the tab; an
-// address of the Desk opens in the Desk (P276); anything else leaves the box as it is.
+// address of the Desk opens in the Desk (P276); words open the search's results (when the list has it); anything else
+// leaves the box as it is (with TEXTS.notReadable under it).
 function go(site, text) {
   const entry = st.tabs.find((t) => t.site === site && t.plus);
   if (!entry || entry.win !== null) return {ok: false};
-  const url = typedUrl(text);
-  if (!url) return {ok: false};
+  const url = typedUrl(text);       // our own names (the Desk too) are neither an address nor words here
+  if (!url) {
+    const search = searchUrl(text);
+    if (!search) return {ok: false};
+    Object.assign(entry, {text: '', url: search, host: hostOf(search), view: ''});   // the words are kept nowhere else
+    st.aseq = (st.aseq || 0) + 1;
+    st.addr = {seq: st.aseq, tab: site, url: search};
+    save();
+    return {ok: true};
+  }
   if (toDesk(url)) return {ok: true};
   Object.assign(entry, {text: String(text).slice(0, ADDRESS_MAX), url, host: hostOf(url)});
   if (allowed(url)) {
@@ -792,10 +956,11 @@ function askId() {
 }
 
 // "Ask admin to allow": to the native helper, then its answer, asked for every second (tcask.py). The page gets
-// {state}, {error} or {result: 'unknown' | 'failed'}.
+// {state}, {error} or {result: 'unknown' | 'failed' | 'unsure'}: 'failed' only when nothing was sent (no native helper,
+// not an address), 'unsure' when the ask went out and no answer came within ASK_WAIT_SECONDS.
 function askAdmin(msg, reply) {
-  const url = typeof msg.url === 'string' ? msg.url.slice(0, ADDRESS_MAX) : '';
-  const from = typeof msg.from === 'string' ? msg.from.slice(0, ADDRESS_MAX) : '';
+  const url = withoutWords(typeof msg.url === 'string' ? msg.url.slice(0, ADDRESS_MAX) : '');
+  const from = withoutWords(typeof msg.from === 'string' ? msg.from.slice(0, ADDRESS_MAX) : '');
   const reason = typeof msg.reason === 'string' ? msg.reason.slice(0, 300) : '';
   if (!/^https?:/.test(url)) { reply({result: 'failed'}); return; }
   const id = askId();
@@ -809,7 +974,7 @@ function askAdmin(msg, reply) {
     const poll = () => native({type: 'ask-answer', id}, (b) => {
       if (b && b.answer && typeof b.answer === 'object') { reply(b.answer); return; }
       tries += 1;
-      if (tries >= ASK_WAIT_SECONDS) { reply({result: 'failed'}); return; }
+      if (tries >= ASK_WAIT_SECONDS) { reply({result: 'unsure'}); return; }
       setTimeout(poll, 1000);
     });
     setTimeout(poll, 1000);

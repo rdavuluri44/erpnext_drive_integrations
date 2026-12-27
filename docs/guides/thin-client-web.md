@@ -58,8 +58,11 @@ an allowed site, shows the thin client's own page in that tab: "This site is not
 full address, a reason, "Ask admin to allow" and "Cancel". The ask goes to the ERP with the Work session's ticket
 (`web_sites_api.ask_from_pc`); the admin decides on **Web sites on thin clients**. This changes the 10 December 2026
 rule "no address bar" (the person types in our tab, never in an address bar of Chromium's) and replaces the separate
-"Ask for a website" button that was never built. The texts, the rules and the code are in [Thin clients](thin-clients.md),
-section 23d.
+"Ask for a website" button that was never built. Words that are not an address (for example "gst portal") open
+DuckDuckGo's light results page in that tab, while html.duckduckgo.com is on the list (a default entry the administrator
+can remove; owner, 27 December 2026: "lets change. lets go with 'a'"); our own names, IP and mail addresses and other
+schemes are never sent to it, and the box then says "This is not a website address. Check it and try again." The texts,
+the rules and the code are in [Thin clients](thin-clients.md), section 23d.
 
 **Its menu:** pressing **Web** while the web window is in front opens a menu:
 - one row per site: the web window shows that site (its tab; a new tab when it is not open, P257);

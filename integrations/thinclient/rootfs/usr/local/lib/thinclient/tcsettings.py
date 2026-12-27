@@ -1498,6 +1498,9 @@ def files(s, build=None):
         WEB_EXTENSION_DIR.lstrip('/') + '/sites.json': (json.dumps(
             {'hosts': web_hosts(s), 'tiles': WEB_TILES, 'strip': WEB_STRIP, 'desk': desk_origin(s),
              'never': web_never(),      # P374: the extension refuses them too, under an allowed domain
+             # 27 December 2026: our own names (the Desk, its hosts, the sign-in gate, the update, settings and private
+             # network's servers): typed in a + tab's box, they are never sent to the search
+             'own': company_hosts(s),
              'sites': [{k: site[k] for k in ('id', 'name', 'url', 'hosts', 'icon', 'upload', 'download')}
                        for site in web_open_sites(s)]})
             + '\n', 'web'),

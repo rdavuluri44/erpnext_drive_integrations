@@ -38,10 +38,17 @@ POLL_SECONDS = 1                    # how often thinclient-web-ctl looks for ask
 STATES = ('sent', 'waiting', 'allowed', 'never')
 ERRORS = ('no_reason', 'too_many', 'not_address')
 # 'unknown': a 404 (the ERP does not have the call yet), a 403 other than `tc_session_ended` (the ticket refused, the
-# account switched off) or an answer we do not know: the page stays as it is. 'failed', treated as no connection (the
-# page's TEXTS.failed): no ticket, no answer, the ERP's `failed` (500: it could not take the request, nothing kept),
-# 403 `tc_session_ended` (the session ended there, is somebody else's or is not known), 429, any other server error.
+# account switched off) or an answer we do not know: the page stays as it is.
+# 'failed' only when it is certain nothing was kept (the page's TEXTS.failed, "Could not send. Nothing was sent."): no
+# ticket (nothing sent), no connection at all (refused, a name not found, the network down, a connect that timed out,
+# the secure connection not made), the ERP's 500 `failed`, 403 `tc_session_ended`, 429 (refused before it was looked
+# at), 503 `ws_unavailable`.
+# 'unsure' when the request went out and no usable answer came (a read that timed out, a connection cut while waiting,
+# a 502, 504 or other server error from a proxy, a 503 without `ws_unavailable`, an answer that is not JSON): no
+# sentence, the question stands again with the reason kept (a second ask for the same site does no harm: the server
+# answers `waiting`). (Coordinator, 27 December 2026, as the Windows client and the Desk do.)
 FAILED_ERRORS = ('failed', 'tc_session_ended', 'ws_unavailable')
+FAILED_STATUS = (429, 500)          # refused or rolled back by the ERP itself: nothing kept, whatever the body says
 
 
 def clean_url(url):
@@ -75,14 +82,21 @@ def clean_reason(text):
     return ''.join(' ' if ord(c) < 32 or ord(c) == 127 else c for c in text)[:REASON_MAX].strip()
 
 
+def without_words(url):
+    """A DuckDuckGo page (results, search form) as its host alone, never the words searched for (27 December 2026, as
+    the extension and the Windows client do)."""
+    host = host_of(url) if url else ''
+    return f'https://{host}/' if host == 'duckduckgo.com' or host.endswith('.duckduckgo.com') else url
+
+
 def clean_ask(item):
     """A well-formed ask from the sandbox, {id, url, from_url, reason}, or None."""
     if not isinstance(item, dict) or not isinstance(item.get('id'), str) or not ID.match(item['id']):
         return None
-    url = clean_url(item.get('url'))
+    url = without_words(clean_url(item.get('url')))
     if not url:
         return None
-    from_url = clean_url(item.get('from_url')) if item.get('from_url') else None
+    from_url = without_words(clean_url(item.get('from_url'))) if item.get('from_url') else None
     return {'id': item['id'], 'url': url, 'from_url': from_url, 'reason': clean_reason(item.get('reason'))}
 
 
@@ -195,21 +209,37 @@ def post(origin, ticket, ask, timeout=10, opener=None):
                                      headers={'Content-Type': 'application/json', 'Accept': 'application/json'})
     try:
         with (opener or urllib.request.urlopen)(request, timeout=timeout) as answer:
-            data = json.loads(answer.read(65536).decode('utf-8') or '{}')
+            try:
+                data = json.loads(answer.read(65536).decode('utf-8') or '{}')
+            except (OSError, ValueError):
+                return {'result': 'unsure'}     # it went out; the answer did not come whole
     except urllib.error.HTTPError as exc:
-        # 404: the ERP has no such call yet; 403: the ticket refused or the account switched off (as for `blocked`),
-        # except `tc_session_ended`, which counts as no connection, as the ERP's 500 `failed` does
-        if exc.code not in (403, 404):
-            return {'result': 'failed'}
-        try:
-            refusal = json.loads(exc.read(65536).decode('utf-8') or '{}')
-        except (OSError, ValueError, AttributeError):
-            refusal = {}
-        answer = read_answer_of(refusal)
-        return answer if answer.get('result') == 'failed' or 'error' in answer else {'result': 'unknown'}
-    except (OSError, ValueError):
+        return http_answer(exc)
+    except urllib.error.URLError:
+        # no connection at all: refused, a name not found, the network down, a connect that timed out, no secure
+        # connection; urllib raises these before the request is sent
         return {'result': 'failed'}
+    except (OSError, ValueError):
+        return {'result': 'unsure'}             # a read that timed out, a connection cut while waiting
     return read_answer_of(data)
+
+
+def http_answer(exc):
+    """An HTTP refusal as the page's answer: 404 and a 403 other than `tc_session_ended` keep the page as it is
+    ('unknown'); 429, 500 and the ERP's own refusals that keep nothing are 'failed'; every other refusal (a proxy's 502
+    or 504, a 503 without `ws_unavailable`) is 'unsure'."""
+    try:
+        refusal = json.loads(exc.read(65536).decode('utf-8') or '{}')
+    except (OSError, ValueError, AttributeError, TypeError):
+        refusal = {}
+    answer = read_answer_of(refusal)
+    if exc.code in FAILED_STATUS:
+        return {'result': 'failed'}
+    if exc.code in (403, 404):
+        return answer if answer.get('result') == 'failed' or 'error' in answer else {'result': 'unknown'}
+    if exc.code == 503 and answer.get('result') == 'failed':
+        return answer                           # 503 `ws_unavailable`: the ERP refused it before keeping anything
+    return {'result': 'unsure'}
 
 
 class Asker:

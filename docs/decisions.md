@@ -22,6 +22,19 @@ discussion that led to a decision is not repeated here.
   person types an address in a tab of our own strip, never in an address bar of Chromium's. **Replaces** the separate
   "Ask for a website" button, proposed and never built, and, for a tab that showed a page, going back from a refused page
   (P198, 25 December 2026).
+- **Words in the + tab open DuckDuckGo** (owner, 27 December 2026: "lets change. lets go with 'a' / when she type gst
+  portal, load the duckduckgo results automatically with gst portal as the string"). **This replaces** "go with c" (no
+  search engine; the same day, a few minutes before), whose text stays as the fallback. Words that are not an address
+  open DuckDuckGo's light results page (html.duckduckgo.com) in that tab, only while it is on the list the thin client
+  receives (the ERP adds it as a default entry, on, upload and download off; the administrator can remove it). Results
+  go through the list as any address (our page and "Ask admin to allow" when not on it); a result behind DuckDuckGo's
+  redirect opens its address directly (only that path, http or https, decoded once). Never sent to it (coordinator, as
+  the Windows client): another scheme, name@host or a mail address, an IP address, localhost, our own names, private
+  network names; then, or when DuckDuckGo is not on the list: "This is not a website address. Check it and try again."
+  under the box (owner, "go with c"), which keeps what was typed. What counts as an address, words or neither follows
+  one table shared with the Windows client (our own names, the Desk's too, are neither). The words are never logged
+  (host only) and never sent in an ask (a DuckDuckGo page goes as its host alone). **Set
+  aside:** no search ("go with c", replaced), a search of our own (SearXNG: one more service to run and keep).
 - **Why:** the full address and the reason let the admin decide at once (allow or refuse, with the other permissions on
   the admin page); a long address is easier to reach by the link that leads there than to type.
 - **Where:** `integrations/thinclient/rootfs/usr/share/thinclient/web-extension/` (`background.js`, `blocked.html`,
