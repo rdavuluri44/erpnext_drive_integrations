@@ -6,14 +6,13 @@ Levels and rights hold for lists, forms and reports. These places read the whole
   everybody reads. No hidden field goes into a name; of a personal record type only the fields in `NAMING`. The preview of a series
   took its example from the last record, whatever it was; it gets none now.
 * **Previews** of a notification or web hook run on the form as it was sent, so the check at saving (`personal_data.guard_about`) never saw it.
-* **Audit Trail** compares two records without asking for a right. A **heatmap** counts past every right, and Frappe keeps the result of
-  a chart for whoever asks next. The **next record** can be asked for by the order of any field. A **workflow**'s condition gets the whole record.
+* **Audit Trail** compares two records without asking for a right. A **heatmap** counts past every right, also through a link, and Frappe keeps
+  the result of a chart for whoever asks next. The **next record** can be asked for by the order of any field. A **workflow**'s condition gets the whole record.
 * **RQ Job** lists the arguments of every job. A **personal data download** can be asked for in another person's name.
 
 Read in Frappe 16.63.1: look again at every upgrade (docs/upstream-customizations.md, FRAPPE-NEW-SITE).
 """
 import hashlib
-import inspect
 import json
 import re
 
@@ -89,6 +88,12 @@ class NamingPreview:
 
 # ---------- previews, comparisons, lists ----------
 
+def _may_read(about, name):
+    """Asked, not thrown by Frappe: its own sentence would stand beside ours."""
+    if not frappe.get_doc(about, name).has_permission('read'):
+        _refuse()
+
+
 def _may_preview(doc, field, name):
     from erpnext_drive_integrations.custom_hr import personal_data
     if _may():
@@ -96,7 +101,7 @@ def _may_preview(doc, field, name):
     personal_data.guard_about(doc)
     if _closed(doc.get(field)):
         _refuse()
-    frappe.get_doc(doc.get(field), name).check_permission('read')
+    _may_read(doc.get(field), name)
 
 
 class NotificationPreview:
@@ -139,24 +144,24 @@ class Comparison:
         self.validate()
         if not _may():
             for name in self.get_amended_documents():
-                frappe.get_doc(about, name).check_permission('read')
+                _may_read(about, name)
         return super().compare_document()
 
 
 class Jobs:
-    """Mixed into RQ Job: a job carries the record, the mail or the person's data it works on."""
+    """Mixed into RQ Job: a job carries the record, the mail or the person's data it works on, and so does the text of its error."""
 
     def load_from_db(self):
         super().load_from_db()
         if not _may():
-            self.arguments = None
+            self.arguments = self.exc_info = None
 
     @classmethod
     def get_list(cls, filters=None, start=0, page_length=20, order_by='creation desc', fields=None, as_list=False, **more):
         rows = super().get_list(filters=filters, start=start, page_length=page_length, order_by=order_by, fields=fields, as_list=False, **more)
         if not _may():
             for row in rows:
-                row['arguments'] = None
+                row['arguments'] = row['exc_info'] = None
         return [[row.get(each) if isinstance(each, str) else None for each in fields or ['name']] for row in rows] if as_list else rows
 
 
@@ -175,14 +180,47 @@ def guard_workflow(doc, method=None):
         _refuse()
 
 
+# What every record has and everybody who reads it may know.
+EVERY_RECORD = frozenset({'name', 'creation', 'modified', 'modified_by', 'owner', 'idx', 'docstatus'})
+
+
+def _readable(about, parent=None):
+    """The fields this person reads, by their exact names: the database takes PAN_NUMBER for pan_number."""
+    return EVERY_RECORD | set(frappe.get_meta(about).get_permitted_fieldnames(parenttype=parent, permission_type='read'))
+
+
 @frappe.whitelist()
 def next_record(doctype, value, prev, filters=None, sort_order='desc', sort_field='creation'):
     """In place of `frappe.desk.form.utils.get_next`."""
-    meta = frappe.get_meta(doctype)
-    if meta.has_field(sort_field) and sort_field not in meta.get_permitted_fieldnames(permission_type='read') and not _sees_all():
+    if not isinstance(sort_field, str) or sort_field not in _readable(doctype) and not (_sees_all() and frappe.get_meta(doctype).has_field(sort_field)):
         _refuse()
     from frappe.desk.form import utils
     return utils.get_next(doctype, value, prev, filters=filters, sort_order=sort_order, sort_field=sort_field)
+
+
+def _plain_filters(about, filters):
+    """Whether these filters name only fields of this record type (or of a table in it) that this person reads. Frappe counts a heatmap past
+    every right, and takes `link.field` for a field of the linked record. A shape we do not know is a no."""
+    try:
+        filters = frappe.parse_json(filters) if isinstance(filters, str) else filters
+    except ValueError:
+        return False
+    if not filters:
+        return True
+    if isinstance(filters, dict):
+        filters = [[field, *(value if isinstance(value, (list, tuple)) else ('=', value))] for field, value in filters.items()]
+    if not isinstance(filters, (list, tuple)):
+        return False
+    tables = {field.get('options') for field in frappe.get_meta(about).fields if field.get('fieldtype') in ('Table', 'Table MultiSelect')}
+    for each in filters:
+        if not isinstance(each, (list, tuple)) or len(each) < 3 or not all(isinstance(part, str) for part in each[:2]):
+            return False
+        kind, field, value = (about, each[0], each[2]) if len(each) == 3 else (each[0], each[1], each[3])
+        if kind != about and kind not in tables or field not in _readable(kind, about if kind != about else None):
+            return False
+        if isinstance(value, dict) or isinstance(value, (list, tuple)) and any(isinstance(one, (dict, list, tuple)) for one in value):
+            return False
+    return True
 
 
 @frappe.whitelist()
@@ -192,16 +230,39 @@ def chart(chart_name=None, chart=None, no_cache=None, filters=None, from_date=No
     from frappe.desk.doctype.dashboard_chart import dashboard_chart
     asked = frappe.get_doc('Dashboard Chart', chart_name) if chart_name else frappe.parse_json(chart) or {}
     about = asked.get('document_type')
-    if asked.get('type') == 'Heatmap' and asked.get('chart_type') != 'Group By':
-        if _closed(about) and not _sees_all():
+    if asked.get('type') == 'Heatmap' and asked.get('chart_type') != 'Group By' and not _sees_all():
+        if _closed(about) or not frappe.has_permission(about, 'read', throw=False):
             _refuse()
-        frappe.has_permission(about, 'read', throw=True)
+        if any(asked.get(each) and asked.get(each) not in _readable(about) for each in ('based_on', 'value_based_on')) \
+                or not all(_plain_filters(about, each) for each in (asked.get('filters_json'), filters)):
+            _refuse()
     given = {key: value for key, value in dict(chart_name=chart_name, chart=chart, no_cache=no_cache, filters=filters, from_date=from_date, to_date=to_date,
                                                timespan=timespan, time_interval=time_interval, heatmap_year=heatmap_year, refresh=refresh).items() if value is not None}
-    if _closed(about):
-        given.pop('refresh', None)
-        return inspect.unwrap(dashboard_chart.get)(**given)      # counted again for everybody, with their own rights
     return dashboard_chart.get(**given)
+
+
+def install():
+    """Once in a process (personal_templates.install): Frappe keeps the result of a chart, also of the charts apps bring, under the chart's name for
+    whoever asks next. Counted with one person's rights, it is shown to all. So each count is kept under a name nobody asks for, and then
+    dropped: everybody's is counted anew, with their own rights."""
+    from frappe.utils import dashboard
+    plain = dashboard.generate_and_cache_results
+    if getattr(plain, 'personal', False):
+        return
+
+    def generate_and_cache_results(args, function, cache_key, chart):
+        once = 'chart-once:' + frappe.generate_hash(length=20)
+        try:
+            return plain(args, function, once, chart)
+        finally:
+            frappe.cache.delete_value(once)
+    generate_and_cache_results.personal = True
+    dashboard.generate_and_cache_results = generate_and_cache_results
+
+
+def forget_charts():
+    """After a migrate: the results kept before this rule."""
+    frappe.cache.delete_keys('chart-data:')
 
 
 # ---------- what is there already ----------

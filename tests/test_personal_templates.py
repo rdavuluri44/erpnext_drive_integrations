@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / 'tests')]
 from owner_site import A, OwnerSite, Row, fake  # noqa: E402
 
+from erpnext_drive_integrations.custom_hr import personal_doors, real_calls  # noqa: E402
 from erpnext_drive_integrations.custom_hr import personal_templates as templates  # noqa: E402
 
 ROWS = {'tabSalary Slip': 'PAY', 'tabEmployee': 'Asha', 'tabCompany': 'Acme'}
@@ -123,6 +124,8 @@ class Templates(OwnerSite):
                       mock.patch.dict(templates._classes, clear=True), mock.patch.object(fake, 'get_jenv', get_jenv, create=True),
                       mock.patch.object(fake, 'get_all', get_all, create=True), mock.patch.object(fake, 'get_meta', get_meta, create=True),
                       mock.patch.object(fake, 'get_installed_apps', lambda: ['a'], create=True),
+                      # the calls and the charts have tests of their own (test_real_calls.py, test_personal_doors.py)
+                      mock.patch.object(real_calls, 'install'), mock.patch.object(real_calls, 'check_request'), mock.patch.object(personal_doors, 'install'),
                       mock.patch.object(fake, 'get_app_path', lambda app: self.app.name, create=True)):
             patch.start()
             self.addCleanup(patch.stop)

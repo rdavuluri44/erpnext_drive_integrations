@@ -281,7 +281,7 @@ def refuse_expired_refresh():
     """before_request, on the token endpoint only: a refresh of a native sign-in older than the maximum age is refused
     with the code `sign_in_expired` (401), and its token pair is revoked and committed before the refusal, so the
     revocation stays although the request fails. Other grants and other OAuth clients are not touched."""
-    if method_path(frappe.request.path)!=TOKEN_METHOD or frappe.request.method!='POST':return
+    if sso.method_run(frappe.request.path)!=TOKEN_METHOD or frappe.request.method!='POST':return
     form=frappe.form_dict
     if form.get('grant_type')!='refresh_token' or not form.get('refresh_token') or not clients():return
     init_state()
@@ -355,7 +355,7 @@ def guard_refresh():
     revoked. Runs after `refuse_expired_refresh`. The first use is claimed in the registry by one atomic UPDATE, so
     two requests with the same token can never both count as the first. Notes `first` or `grace` for
     `token_created`."""
-    if method_path(frappe.request.path)!=TOKEN_METHOD or frappe.request.method!='POST':return
+    if sso.method_run(frappe.request.path)!=TOKEN_METHOD or frappe.request.method!='POST':return
     form=frappe.form_dict
     if form.get('grant_type')!='refresh_token' or not form.get('refresh_token'):return
     init_state();now=int(time.time())
@@ -403,7 +403,7 @@ def renew_stale_browser_sign_in():
     sign-in is older than the maximum age, it is ended here (on this site only, as sso.before_request does for a
     revoked one) and the same address is opened again, so Frappe sends the person to sign-in, where authentik asks
     for the passkey (max_age 600). The app then gets a code counted from that new passkey sign-in."""
-    if method_path(frappe.request.path)!=AUTHORIZE_METHOD or frappe.request.method!='GET':return
+    if sso.method_run(frappe.request.path)!=AUTHORIZE_METHOD or frappe.request.method!='GET':return
     if frappe.session.user in ('Guest',''):return
     if str(frappe.form_dict.get('client_id') or '') not in clients():return
     record=sso.current_record()

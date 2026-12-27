@@ -376,6 +376,7 @@
         "tests/test_personal_data_record.py",
         "tests/test_personal_templates.py",
         "tests/test_personal_doors.py",
+        "tests/test_real_calls.py",
         "tests/test_personal_ways.py",
         "tests/test_record_maker.py",
         "tests/test_owner_recovery.py",

@@ -240,22 +240,43 @@ def functions():
 
 def without_hidden(given):
     """What a foreign text gets, with a record that people read in part (Employee, an account) as this person may read it: a letter head
-    would otherwise print the PAN for whoever may open the employee. A copy; the record itself stays whole."""
-    out = dict(given)
-    for name, value in given.items():
-        about = value.get('doctype') if isinstance(value, dict) else getattr(value, 'doctype', None)
-        if not isinstance(about, str) or about not in rules.HIDDEN:
-            continue
-        if isinstance(value, dict):          # a letter head gets `as_dict()`; a frappe._dict answers to every name, so do not ask it for one
+    would otherwise print the PAN for whoever may open the employee. Also inside lists and other values. A copy; the record itself stays whole."""
+    return _shown(dict(given), {})
+
+
+def _shown(value, seen):
+    """`value`, or a copy where something in it was cut. `seen`: by id, so what holds itself ends."""
+    if id(value) in seen:
+        return seen[id(value)]
+    if isinstance(value, dict):          # before asking for a method: a frappe._dict answers to every name
+        if isinstance(value.get('doctype'), str) and value['doctype'] in rules.HIDDEN:
             shown = frappe.get_doc(dict(value))
             shown.apply_fieldlevel_read_permissions()
-            shown = shown.as_dict()
-        else:
-            shown = object.__new__(type(value))
-            shown.__dict__.update(value.__dict__)
-            shown.apply_fieldlevel_read_permissions()
-        out[name] = shown
-    return out
+            seen[id(value)] = shown = shown.as_dict()
+            return shown
+        shown = seen[id(value)] = value.copy()
+        cut = False
+        for name, each in value.items():
+            new = _shown(each, seen)
+            if new is not each:
+                shown[name], cut = new, True
+    elif isinstance(value, (list, tuple)):
+        shown = seen[id(value)] = list(value)
+        cut = False
+        for place, each in enumerate(value):
+            new = _shown(each, seen)
+            if new is not each:
+                shown[place], cut = new, True
+        if cut and isinstance(value, tuple):
+            shown = tuple(shown)
+    elif hasattr(type(value), 'apply_fieldlevel_read_permissions') and getattr(value, 'doctype', None) in rules.HIDDEN:
+        shown, cut = object.__new__(type(value)), True
+        shown.__dict__.update(value.__dict__)
+        shown.apply_fieldlevel_read_permissions()
+    else:
+        return value
+    seen[id(value)] = shown if cut else value
+    return seen[id(value)]
 
 
 def _guarded(kind):
@@ -318,7 +339,12 @@ def searchable(field):
 
 
 def install():
-    """auth_hooks and before_job: put in place once in a process, before any text is rendered."""
+    """auth_hooks and before_job, first of ours: put in place once in a process, before any text is rendered and before any call. The hook is part
+    of the contract with the phone app, so what else belongs here is called here and is no hook of its own."""
+    from erpnext_drive_integrations.custom_hr import personal_doors, real_calls
+    real_calls.install()
+    personal_doors.install()
+    real_calls.check_request()
     from frappe.utils import jinja
     if getattr(jinja.get_jenv, 'personal', False):
         return

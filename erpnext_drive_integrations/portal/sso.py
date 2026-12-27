@@ -927,6 +927,13 @@ def method_of(path):
     return (match.group(1) or match.group(2)) if match else None
 
 
+def method_run(path):
+    """The method this path runs, under the name it was written with, whatever module it was asked in. For a guard that acts on one call."""
+    from erpnext_drive_integrations.custom_hr import real_calls
+    method = method_of(path)
+    return real_calls.real_name(method) if method else None
+
+
 BACKCHANNEL = "erpnext_drive_integrations.portal.sso.backchannel"
 FINISH_CALL = "erpnext_drive_integrations.portal.sso.finish_logout"
 
@@ -956,7 +963,7 @@ def before_request():
         return
     path = frappe.request.path
     # A sign-out is a GET and the cookies come along with a link, so a link on another site would sign the person out here.
-    if method_of(path) in SIGN_OUTS and from_outside(frappe.request):
+    if method_run(path) in SIGN_OUTS and from_outside(frappe.request):
         redirect("/")
     # Signed-out landing is public and must never silently resume a session.
     # The landing page cannot be framed (frame-ancestors none). A portal frame that
@@ -967,7 +974,7 @@ def before_request():
     # sign-in service and the other computer are not touched), and a page load goes to the sign-in page with the line;
     # a call is refused as for any ended session, and the Desk then leaves for /signed-out, which leads to the same.
     bid = browser_id()
-    method = method_of(path)
+    method = method_run(path)
     callback_call = is_callback(path)
     if bid and path in ("/login", "/signed-out") and frappe.request.method == "GET" and not frappe.request.cookies.get(PENDING_COOKIE):
         documents_follow(bid)

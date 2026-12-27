@@ -273,6 +273,9 @@ Made against: v16.60.2 (`2df0425`).
   `form.utils.get_next` replaced by ours, which ask first and then call theirs; checks on Document Naming Rule, Workflow and Personal Data
   Download Request. Read again: every whitelisted function or form of a new version that calls `get_doc`, `get_last_doc` or `get_query`
   without a right (`get_query` ignores all rights unless told otherwise).
+  `real_calls.py`: `frappe.override_whitelisted_method` and `is_whitelisted` answer for the function behind a path, so an override of ours
+  holds under every import of it. Read again: every place that turns a path into a function (`get_attr` before a call). `personal_doors.install`
+  wraps `frappe.utils.dashboard.generate_and_cache_results`, so no chart result is kept.
 - **Upgrade:** **re-check:** "New site" (`.github/workflows/new-site.yml`) runs by itself when a pin changes and must pass.
 - **Made against:** Frappe 16.63.1, ERPNext 16.62.0, Frappe HR 16.60.2.
 

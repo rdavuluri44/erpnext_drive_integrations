@@ -163,6 +163,7 @@ def look_at(first, user, check, in_the_site, browser):
     EMPLOYEE.append(made['Employee'])
     tick(first, made['Employee'], check, in_the_site)
     doors(first, head, made['Employee'], check)
+    other_names(first, head, made['Employee'], check, in_the_site)
 
 
 TICKED = '''
@@ -179,13 +180,120 @@ if %(tick)r:      # as a site may have them from before: two ticks, and the fiel
     frappe.db.set_value("Employee", %(employee)r, "personal_email", "marked.private@example.com")
     frappe.clear_cache()
     sync_global_search(); rebuild_for_doctype("Employee")
+    frappe.cache.set_value("chart-data:From before", "x")
 frappe.db.commit()
 meta = frappe.get_meta("Employee")
 from erpnext_drive_integrations.custom_hr import personal_doors
-print("LOOK" + json.dumps({"stored": personal_doors.stored(), "told": frappe.db.count("Activity Log", {"subject": ["like", "%%settings from before show hidden%%"]}), "index": "".join(str(r[0]) for r in frappe.db.sql("select content from __global_search where doctype='Employee'")),
+print("LOOK" + json.dumps({"charts": len(frappe.cache.get_keys("chart-data:")), "stored": personal_doors.stored(), "told": frappe.db.count("Activity Log", {"subject": ["like", "%%settings from before show hidden%%"]}), "index": "".join(str(r[0]) for r in frappe.db.sql("select content from __global_search where doctype='Employee'")),
     "ticks": [f.fieldname for f in meta.fields if f.in_global_search], "pan": frappe.db.get_value("Custom Field", "Employee-pan_number", ["in_global_search", "in_preview", "permlevel"]),
     "italy": frappe.get_all("Custom Field", filters={"dt": "Payment Schedule", "fetch_from": ["like", "bank_account.%%"], "fieldname": ["in", ["bank_account_no", "bank_account_iban"]]}, pluck="name")}))
 '''
+
+
+# Every call we replace, under every name it has in any module of the apps, loaded as the server loads them.
+NAMES = """
+import importlib, json, pkgutil, sys, frappe
+frappe.init(site=%r)
+frappe.connect()
+from erpnext_drive_integrations.custom_hr import personal_doors, real_calls
+real_calls.install()
+personal_doors.install()
+for app in frappe.get_installed_apps():
+    for each in pkgutil.walk_packages(importlib.import_module(app).__path__, app + ".", onerror=lambda name: None):
+        if ".doctype." in each.name or ".api" in each.name or ".email." in each.name or ".page." in each.name or ".test" in each.name:
+            try:
+                importlib.import_module(each.name)
+            except BaseException:
+                pass
+hooks = {path: targets[-1] for path, targets in frappe.get_hooks("override_whitelisted_methods").items() if targets[-1].startswith(real_calls.APP)}
+missing, wrong, names, tests = [], [], 0, 0
+for path, target in hooks.items():
+    real = real_calls.function_of(path)
+    if real is None:
+        missing.append(path)
+        continue
+    for module in list(sys.modules.values()):
+        for name, value in list(getattr(module, "__dict__", {}).items()):
+            if value is not real or not getattr(module, "__name__", "").split(".")[0] in frappe.get_installed_apps():
+                continue
+            asked = module.__name__ + "." + name
+            try:
+                got = frappe.override_whitelisted_method(asked)
+                names += 1
+                if got != target:
+                    wrong.append([asked, got])
+            except frappe.PermissionError:
+                tests += 1
+                if not real_calls.of_the_tests(asked):
+                    wrong.append([asked, "refused"])
+print("LOOK" + json.dumps({"calls": len(hooks), "missing": missing, "wrong": wrong, "names": names, "tests": tests}))
+"""
+KEPT = """
+import frappe, json
+frappe.init(site=%r)
+frappe.connect()
+print("LOOK" + json.dumps(len(frappe.cache.get_keys("chart-data:")) + len(frappe.cache.get_keys("chart-once:"))))
+"""
+
+
+def other_names(first, head, employee, check, in_the_site):
+    """The same calls under other names, and what the review of 28 December 2026 found beside them."""
+    def refused(what, answer):
+        check(f'{what}: refused to the administrator', answer.status_code == 403 and 'server_only' in answer.text, (answer.status_code, answer.text[-500:]))
+
+    found = in_the_site(NAMES % SITE)
+    print('    calls we replace:', found['calls'], '| other names that lead to ours:', found['names'], '| names in tests, refused:', found['tests'],
+          '| not in this version:', found['missing'])
+    check('every call we replace is ours under every name it has', not found['wrong'] and found['names'] > found['calls'] - len(found['missing']) and found['tests'] > 20, found['wrong'][:20])
+    after = {'doctype': 'Employee', 'value': employee, 'prev': 0}
+    for start in ('/api/method/', '/api/v1/method/', '/api/v2/method/'):
+        refused(f'the next employee by PAN, under a name in the tests, {start}', first.post(start + 'frappe.desk.form.test_form.get_next', sort_field='pan_number', **after))
+    for start in ('/api/method/', '/api/v2/method/'):
+        refused(f'a test path given to an upload, {start}', first.post(start + 'upload_file', method='frappe.desk.doctype.dashboard_chart.test_dashboard_chart.get'))
+        refused(f'and to the call that makes one record from another, {start}', first.post(
+            start + 'frappe.model.mapper.make_mapped_doc', method='erpnext.accounts.doctype.payment_entry.test_payment_entry.make_payment_request', source_name='x'))
+    heat = {'name': 'x', 'chart_name': 'x', 'type': 'Heatmap', 'chart_type': 'Count', 'document_type': 'ToDo', 'based_on': 'creation', 'filters_json': '[]'}
+    refused('a heatmap of pay by the short way of v2', first.post('/api/v2/method/Dashboard Chart/get', no_cache=1, chart=json.dumps(dict(
+        heat, document_type='Employee', chart_type='Sum', value_based_on='ctc'))))
+    todo = first.rest('POST', 'ToDo', description='Trial', allocated_to=HEAD).json()['data']['name']
+    answer = first.post('/api/method/frappe.email.inbox.set_value', doctype='ToDo', name=todo, fieldname='description', value='Changed')
+    check('an ordinary call under another name still works', answer.status_code == 200 and 'Changed' in answer.text, (answer.status_code, answer.text[-500:]))
+    for field in ('PAN_NUMBER', 'Pan_Number', '`pan_number`'):
+        refused(f'the next employee by {field}', first.post('/api/method/frappe.desk.form.utils.get_next', sort_field=field, **after))
+    chart = '/api/method/frappe.desk.doctype.dashboard_chart.dashboard_chart.get'
+    through = 'allocated_to.birth_date'
+    for what, more in (('a filter', {'filters_json': json.dumps([[through, 'like', '19%']])}), ('a filter with the record type', {'filters_json': json.dumps([['ToDo', through, 'like', '19%']])}),
+                       ('the filter of another record type', {'filters_json': json.dumps([['User', 'birth_date', 'like', '19%']])}),
+                       ('the value', {'chart_type': 'Sum', 'value_based_on': through}), ('the date', {'based_on': through})):
+        refused(f'a heatmap through a link, {what}', first.post(chart, no_cache=1, chart=json.dumps(dict(heat, **more))))
+    refused('a heatmap through a link, a filter beside the chart', first.post(chart, no_cache=1, chart=json.dumps(heat), filters=json.dumps([[through, 'like', '19%']])))
+    answer = first.post(chart, no_cache=1, chart=json.dumps(dict(heat, filters_json=json.dumps([['ToDo', 'description', 'like', 'C%', False]]))))
+    check('a heatmap with an ordinary filter still works', answer.status_code == 200, (answer.status_code, answer.text[-500:]))
+    answer = first.rest('POST', 'Dashboard Chart', chart_name='Trial', chart_type='Count', document_type='ToDo', based_on='creation', timeseries=1, timespan='Last Month',
+                        time_interval='Daily', type='Line', filters_json='[]', is_public=1)
+    check('the administrator makes a chart', answer.status_code == 200, (answer.status_code, answer.text[-500:]))
+    for who, browser in (('the administrator', first), ('the HR Head', head)):
+        answer = browser.post(chart, chart_name='Trial')
+        check(f'the chart opens for {who}', answer.status_code == 200 and 'datasets' in answer.text, (answer.status_code, answer.text[-500:]))
+    check('no result of a chart is kept for the next person', in_the_site(KEPT % SITE) == 0)
+    state = lambda **values: dict({'state': 'Pending', 'doc_status': '0', 'allow_edit': 'System Manager'}, **values)
+    flow = lambda about, **values: first.rest('POST', 'Workflow', workflow_name='Trial ' + about, document_type=about, is_active=0, workflow_state_field='workflow_state', **values)
+    step = {'state': 'Pending', 'action': 'Approve', 'next_state': 'Approved', 'allowed': 'System Manager'}
+    refused('a workflow that asks for the PAN', flow('Employee', states=[state(), state(state='Approved')], transitions=[dict(step, condition="doc.pan_number > 'A'")]))
+    refused('a workflow that copies the birthday of an account', flow('User', states=[state(update_field='bio', update_value='doc.birth_date', evaluate_as_expression=1),
+                                                                                          state(state='Approved')], transitions=[step]))
+    answer = flow('ToDo', states=[state(), state(state='Approved')], transitions=[dict(step, condition="doc.priority == 'High'")])
+    check('a workflow of ordinary records is still made', answer.status_code == 200, (answer.status_code, answer.text[-500:]))
+    for about in ('Employee', 'User'):
+        refused(f'a notification about {about}', first.rest('POST', 'Notification', __newname='Trial ' + about, subject='x', message='x', channel='Email', event='New', document_type=about,
+                                                         recipients=[{'receiver_by_role': 'System Manager'}]))
+        refused(f'an assignment rule about {about}', first.rest('POST', 'Assignment Rule', __newname='Trial ' + about, document_type=about, assign_condition="name > 'A'", rule='Round Robin',
+                                                                description='x', users=[{'user': HEAD}], assignment_days=[{'day': 'Monday'}]))
+        refused(f'a tracker about {about}', first.rest('POST', 'Milestone Tracker', document_type=about, track_field='gender'))
+    answer = first.post('/api/method/frappe.desk.reportview.get', doctype='RQ Job', fields=json.dumps(['name', 'exc_info']))
+    listed = answer.json().get('message') or {}
+    check('the list of jobs shows no text of an error', answer.status_code == 200 and all(row[1] is None for row in (listed.get('values') or [] if isinstance(listed, dict) else [])),
+          (answer.status_code, answer.text[-500:]))
 
 
 def doors(first, head, employee, check):
@@ -250,7 +358,7 @@ EMPLOYEE = []
 def ticked_before(check, in_the_site):
     """A site that has such ticks already, and the fields of Italy that copy."""
     now = in_the_site(TICKED % {'site': SITE, 'employee': EMPLOYEE[0], 'tick': True})
-    check('the trial itself: with the ticks the index does hold the numbers', PAN in now['index'] and AMOUNT in now['index'] and len(now['italy']) == 2, now)
+    check('the trial itself: with the ticks the index does hold the numbers', now['charts'] and PAN in now['index'] and AMOUNT in now['index'] and len(now['italy']) == 2, now)
 
 
 def gone_after(check, in_the_site):
@@ -259,6 +367,7 @@ def gone_after(check, in_the_site):
           and 'Marked' in now['index'], now)
     check('no hidden field is ticked, and the PAN has its level', not {'uan_number', 'pan_number', 'personal_email'} & set(now['ticks']) and list(now['pan']) == [0, 0, 1], now)
     check('the fields of Italy copy no account number any more', now['italy'] == [], now['italy'])
+    check('no result of a chart from before is kept', now['charts'] == 0, now['charts'])
     check('the one setting from before is still there, nothing of the apps is taken for one, and the record was told once',
           now['stored'] == ['Property Setter User-main-search_fields'] and now['told'] == 1, (now['stored'], now['told']))
 
