@@ -229,8 +229,8 @@ is no text or button of its own.
 | The Web window in front, someone signed in to Work, the ERP gives a name | the line over the Web window, at the ERP's strength |
 | Another app, Home, a Desk menu or dialog in front (the Web window hidden) | nothing over the Web window; the Desk draws its own line |
 | The screen locked | nothing (the lock screen stays as it is) |
-| The ERP says off (`name: null`), refuses (403, for example an account switched off) or does not have the call (404) | nothing |
-| The ERP does not answer for a while (network, 429, 5xx) | the last line of the same Work session, its time still going on |
+| The ERP says off (`name: null`), refuses (a 403 such as an account switched off, `tc_bad_ticket`) or does not have the call (404) | nothing |
+| The ERP cannot say while the person is still signed in on the PC: 403 `tc_session_ended` (the ERP counts the session as ended, for example after 30 minutes without hearing from it during a network cut), 500 `failed`, 429, another 5xx, no network | the last line of the same Work session, its time still going on |
 | Sign-out | nothing, at once; the name is forgotten |
 
 **The setting:** none on the thin client. The ERP's owner-only setting in **Desk Web Settings**, "Name on the screen"
@@ -240,7 +240,9 @@ Desk and the Web window alike; see [The Desk](desk-portal.md). A change reaches 
 **How (the code):**
 - `integrations/thinclient/rootfs/usr/local/lib/thinclient/tcmark.py`: the question to the ERP (`fetch`: POST
   `/api/method/erpnext_drive_integrations.thinclient_sessions.web_sites_api.mark_for_pc` with `{"ticket": ...}`, the
-  Work session's ticket, as `tcblocked.py` sends its own; the answer `{ok, name, strength, now}`), when it is asked
+  Work session's ticket, as `tcblocked.py` sends its own; the answer `{ok, name, strength, now}`; the refusals after
+  which the last line stays, `KEEP_ERRORS`: `tc_session_ended`, `failed`, `ws_unavailable`, read from the 403 or 5xx
+  answer's body or a plain answer), when it is asked
   (`Mark`: at each Work session start, then about every 60 seconds while the Web browser runs; forgotten at the
   sign-out), the line (`line`: the Desk's format, the PC's time zone), and the drawing (`Font`, `rasterize`, `tile`:
   the Desk's tile of the text's width + 60 by 210 pixels, the line twice at -20 degrees, 16 px bold, opacity 0.07,
@@ -257,6 +259,10 @@ Desk and the Web window alike; see [The Desk](desk-portal.md). A change reaches 
 - **The time** counts on from the server's `now` with the monotonic clock; the PC's own clock is never read for it.
 - **Never logged:** the log says "name on the screen: on, strength 2" or "off", never the name; the name is in the
   memory of `thinclient-web-ctl` and `thinclient-web-mark` only.
+
+**Keep or remove (the ERP side, 27 December 2026):** while the person is still signed in on the PC, the last name is
+kept and its time counts on; the line goes only at the sign-out or when the answer is `name: null` (and, as before, for
+other refusals and a missing call).
 
 **Why a layer of our own, not inside the pages:** a line put into an outside website's page could be read, moved or
 removed by that website. The overlay is a separate surface of a separate program: the Web browser connects only to its

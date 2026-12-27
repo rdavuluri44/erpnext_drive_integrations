@@ -85,6 +85,7 @@ KIOSK_FLAGS = os.environ.get('THINCLIENT_KIOSK_FLAGS', '/etc/thinclient/browser-
 MARK_BIN = os.environ.get('THINCLIENT_WEB_MARK', '/usr/local/sbin/thinclient-web-mark')   # the name over the Web window
 MARK_DATA_SECONDS = 5       # how often the Work session is looked at (the ERP itself is asked about once a minute)
 MARK_SCREEN_SECONDS = 0.5   # how often the drawing is matched to the screen (the Web window shown, the lock)
+ASK_END_SECONDS = 5         # how long the sign-out waits for the ERP's answer to each ask still waiting
 SEAT_SECONDS_MAX = 600      # the idle hook says how long the seat had been idle already (swayidle's timeout)
 ROOT_ONLY = {'kiosk-start', 'wipe'}
 O_NOFOLLOW = getattr(os, 'O_NOFOLLOW', 0)
@@ -365,6 +366,10 @@ class Ctl:
         self.desk_origin = desk_origin
         self.blocked = tcblocked.Reporter(threading.Lock())    # P374: what a site's page needed and was refused
         self.asker = tcask.Asker(log)   # 27 December 2026: "Ask admin to allow"
+        # Asks are sent before the session ends, never after (the ERP side, 27 December 2026): one round at a time, and
+        # the Desk's sign-out sends what still waits, then wipes, holding this lock throughout.
+        self.ask_lock = threading.Lock()
+        self.ask_ticket = None          # serve(): the Work session's ticket from thinclient-profile-ctl
         # The name and the time over the Web window (owner, 27 December 2026): the ERP's answer, and the program
         # that draws it in its own layer (never inside a page)
         self.mark = tcmark.Mark()
@@ -625,12 +630,16 @@ class Ctl:
 
     def answer_asks(self, ticket_fn, origin):
         """27 December 2026: the person's asks from the Web browser's runtime folder, each sent to the ERP and answered
-        (tcask.py). Nothing while there is no session."""
+        (tcask.py). Nothing while there is no session, and never once the Desk's sign-out has begun."""
+        with self.ask_lock:
+            return self._send_asks(ticket_fn, origin)
+
+    def _send_asks(self, ticket_fn, origin, timeout=None):
         with self.lock:
             if not self.has_session():
                 return 0
             folder = os.path.join(self.session, 'run')
-        return self.asker.run_once(folder, ticket_fn, origin, (self.web_uid, self.web_gid))
+        return self.asker.run_once(folder, ticket_fn, origin, (self.web_uid, self.web_gid), timeout)
 
     def open_in_desk(self, path):
         """P276: an address of the Desk (a path on the Desk's own site, checked by tcwindow) that a Web page tried to
@@ -685,9 +694,17 @@ class Ctl:
             return {'open': True}
 
     def end(self):
-        """The Desk's sign-out (after it asked about unsaved downloads): everything is wiped, the name forgotten."""
-        self.mark.forget()
-        self.wipe()
+        """The Desk's sign-out (after it asked about unsaved downloads): an ask still waiting is sent first, with the
+        session's ticket (at most ASK_END_SECONDS each); then everything is wiped and the name forgotten. The ask lock
+        is held throughout, so no round sends an ask after this."""
+        with self.ask_lock:
+            if self.ask_ticket is not None:
+                try:
+                    self._send_asks(self.ask_ticket, self.desk_origin(), ASK_END_SECONDS)
+                except Exception as exc:   # noqa: BLE001 - the sign-out goes ahead all the same
+                    log(f'asks not sent at the sign-out: {type(exc).__name__}')
+            self.mark.forget()
+            self.wipe()
         return {'open': False}
 
     def seat(self, idle, seconds=0):
@@ -896,6 +913,7 @@ def serve(ctl, system):
             answer, _ = profile.call('work-ticket')
             return answer.get('ticket') if isinstance(answer, dict) else ''
 
+        ctl.ask_ticket = ticket         # the sign-out's last round (Ctl.end)
         while True:
             time.sleep(tcask.POLL_SECONDS)
             try:

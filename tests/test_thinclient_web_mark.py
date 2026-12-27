@@ -24,7 +24,9 @@ LIB = RFS / 'usr/local/lib/thinclient'
 sys.path.insert(0, str(LIB))
 sys.dont_write_bytecode = True
 os.environ.setdefault('TC_WEB_NEVER', str(ROOT / 'tests/fixtures/thinclient_web_never.json'))
+import tcblocked  # noqa: E402
 import tcmark  # noqa: E402
+import tcsession  # noqa: E402
 import tcsettings  # noqa: E402
 import tcwindow  # noqa: E402
 
@@ -119,6 +121,12 @@ class Answer:
         return False
 
 
+def refused(code, error):
+    """An ERP refusal as Frappe sends it: the status, and {"message": {ok: false, error}} in the body."""
+    body = json.dumps({'message': {'ok': False, 'error': error, 'message': 'x'}}).encode()
+    return urllib.error.HTTPError('u', code, 'x', {}, io.BytesIO(body))
+
+
 class Fetch(unittest.TestCase):
     def ask(self, answer):
         seen = []
@@ -148,11 +156,18 @@ class Fetch(unittest.TestCase):
         for code in (400, 401, 403, 404, 410):
             error = urllib.error.HTTPError('u', code, 'x', {}, None)
             self.assertEqual(self.ask(error)[0], ('off', None), code)
+        for refusal in ('tc_bad_ticket', 'tc_old_ticket', 'ws_not_work'):     # an account switched off and the like
+            self.assertEqual(self.ask(refused(403, refusal))[0], ('off', None), refusal)
+        self.assertEqual(self.ask(refused(404, 'tc_session_ended'))[0], ('off', None))
 
     def test_no_answer_waits_for_the_next_round(self):
         for error in (urllib.error.HTTPError('u', 429, 'x', {}, None), urllib.error.HTTPError('u', 502, 'x', {}, None),
-                      urllib.error.URLError('down'), OSError('reset')):
-            self.assertEqual(self.ask(error)[0], ('retry', None))
+                      urllib.error.URLError('down'), OSError('reset'),
+                      refused(403, 'tc_session_ended'),        # the ERP counts the session as ended (30 minutes unheard)
+                      refused(500, 'failed'), refused(503, 'ws_unavailable')):
+            self.assertEqual(self.ask(error)[0], ('retry', None), error)
+        for error in ('tc_session_ended', 'failed'):            # the same refusals in a plain answer
+            self.assertEqual(self.ask({'message': {'ok': False, 'error': error}})[0], ('retry', None), error)
         self.assertEqual(tcmark.fetch('', 'T1'), ('retry', None))
         self.assertEqual(tcmark.fetch('https://desk.example.com', ''), ('retry', None))
 
@@ -225,10 +240,12 @@ class MarkRounds(unittest.TestCase):
     def test_no_answer_keeps_the_last_line_of_the_same_session(self):
         work = {'session_id': 's1', 'ticket': 'T1'}
         self.round(work)
-        self.answer = ('retry', None)
-        self.clock.now += 60
-        self.round(work)
-        self.assertEqual(self.mark.current()['name'], NAME)
+        self.answer = ('retry', None)          # 403 tc_session_ended, 500 failed, 429, 5xx, no network
+        for _ in range(40):                    # for as long as the PC keeps the person signed in (a network cut)
+            self.clock.now += 60
+            self.round(work)
+        current = self.mark.current()
+        self.assertEqual((current['name'], current['now']), (NAME, NOW + 40 * 60))   # the time still going on
         self.round({'session_id': 's2', 'ticket': 'T2'})             # another session: the old name never stays
         self.assertIsNone(self.mark.current())
 
@@ -647,6 +664,110 @@ class WebCtl(unittest.TestCase):
         clock.now += tcmark.RESPAWN_SECONDS
         self.ctl.mark_sync()
         self.assertEqual(len(self.system.procs), 2)
+
+
+class BlockedCountsAfterAnEndedSession(unittest.TestCase):
+    """The ERP side, 27 December 2026: a PC without network for over 30 minutes finds its session closed there; the next
+    beat with the session's own ticket reopens it. The refused-address counts are kept meanwhile, for a limited time."""
+    ITEM = {'site': 'zoom', 'host': 'zoomcdn.com', 'count': 2, 'last': 5}
+
+    def test_the_answers(self):
+        def ask(error=None, reply=None):
+            def opener(request, timeout):
+                if error:
+                    raise error
+                return Answer(reply)
+            return tcblocked.post('https://desk.example.com', 'T1', [self.ITEM], opener=opener)
+        self.assertEqual(ask(refused(403, 'tc_session_ended')), 'ended')
+        self.assertEqual(ask(reply={'message': {'ok': False, 'error': 'tc_session_ended'}}), 'ended')
+        for error in ('tc_bad_ticket', 'tc_old_ticket', 'ws_not_work'):
+            self.assertEqual(ask(refused(403, error)), 'drop', error)            # other 403s: as before
+        self.assertEqual(ask(urllib.error.HTTPError('u', 403, 'x', {}, None)), 'drop')
+        self.assertEqual(ask(refused(500, 'failed')), 'retry')
+        self.assertEqual(ask(reply={'message': {'ok': True, 'new': 0}}), 'ok')
+
+    def test_kept_until_after_the_next_beat_for_at_most_two_hours(self):
+        clock = Clock(0.0)
+        reporter = tcblocked.Reporter(__import__('threading').Lock(), clock)
+        tcblocked.merge(reporter.pending, [self.ITEM])
+        sent = []
+
+        def ended(o, t, items):
+            sent.append(len(items))
+            return 'ended'
+        self.assertEqual(reporter.send('T1', 'https://desk.example.com', ended), 'ended')
+        self.assertEqual(len(reporter.pending), 1, 'kept')
+        clock.now += tcblocked.ENDED_WAIT_SECONDS - 1
+        self.assertEqual(reporter.send('T1', 'https://desk.example.com', ended), 'held')   # waits for the beat
+        self.assertEqual(sent, [1])
+        clock.now += 1
+        self.assertEqual(reporter.send('T1', 'https://desk.example.com', lambda o, t, i: 'ok'), 'ok')
+        self.assertEqual(reporter.pending, {})
+        # refused for longer than the limit: dropped
+        tcblocked.merge(reporter.pending, [self.ITEM])
+        while clock.now < tcblocked.ENDED_KEEP_SECONDS + 3600:
+            clock.now += tcblocked.ENDED_WAIT_SECONDS
+            reporter.send('T1', 'https://desk.example.com', ended)
+        self.assertEqual(reporter.pending, {})
+        self.assertEqual(reporter.hold_until, 0)
+        # the size limit stays
+        for i in range(tcblocked.ITEMS_MAX + 50):
+            tcblocked.merge(reporter.pending, [dict(self.ITEM, host=f'h{i}.example.com')])
+        self.assertEqual(len(reporter.pending), tcblocked.ITEMS_MAX)
+
+    def test_other_refusals_still_drop(self):
+        reporter = tcblocked.Reporter(__import__('threading').Lock(), Clock(0.0))
+        tcblocked.merge(reporter.pending, [self.ITEM])
+        self.assertEqual(reporter.send('T1', 'https://desk.example.com', lambda o, t, i: 'drop'), 'drop')
+        self.assertEqual(reporter.pending, {})
+
+
+class TheBeat(unittest.TestCase):
+    """Found 27 December 2026: the Work session's beat (thinclient-profile-ctl's tick, every tcsession.BEAT_SECONDS for
+    every open session) depends on no answer of the ERP. A refused beat (403 of any kind, an answer it does not know)
+    is dropped from the queue, the session stays open, and the next beat comes as usual; nothing of the ask, the name
+    or the blocked counts touches it."""
+
+    def test_a_refused_or_unknown_beat_ends_nothing_and_the_next_beat_comes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            clock = Clock(1000.0)
+            log = tcsession.Log(tmp, clock)
+            sid = 'a' * 32
+            log.begin(sid, 'v1.t.' + 'x' * 30, 'work', 'ravi')
+            log.send(lambda e: ('ok', {}))
+            for answer in (('drop', None), ('retry', None)):
+                clock.now += tcsession.BEAT_SECONDS
+                log.beat(sid)
+                log.send(lambda e: answer)
+                self.assertIn(sid, log.open, answer)              # still open: nothing ended it
+            clock.now += tcsession.BEAT_SECONDS
+            log.beat(sid)
+            self.assertEqual([e['kind'] for e in log.queue], ['beat'], 'one beat waiting, the newest')
+            self.assertEqual(log.queue[0]['at'], int(clock.now))
+
+    def test_the_answers_of_a_beat(self):
+        event = {'ticket': 'v1.t.s', 'kind': 'beat', 'at': 1, 'reason': None}
+
+        def post(error=None, reply=None):
+            def opener(request, timeout):
+                if error:
+                    raise error
+                return Answer(reply)
+            return tcsession.post_event('https://desk.example.com', event, opener=opener)
+        self.assertEqual(post(refused(403, 'tc_session_ended')), ('drop', None))   # the event only; not an end
+        self.assertEqual(post(reply={'message': {'ok': True, 'reopened': True}}), ('ok', {}))  # a new field: fine
+        self.assertEqual(post(reply={'message': {'state': 'something new'}}), ('drop', None))
+        self.assertEqual(post(urllib.error.URLError('down')), ('retry', None))
+
+    def test_the_tick_beats_every_open_session_unconditionally(self):
+        ctl = (RFS / 'usr/local/sbin/thinclient-profile-ctl').read_text(encoding='utf-8')
+        self.assertIn("""            for sid, entry in list(self.log_.open.items()):
+                if now - entry.get('beat', 0) >= tcsession.BEAT_SECONDS:
+                    self.log_.beat(sid)""", ctl)
+        # a session leaves the open list only by an end the thin client itself writes (never by an ERP answer)
+        session = (LIB / 'tcsession.py').read_text(encoding='utf-8')
+        send = session[session.index('    def send(self, post):'):session.index('def post_event')]
+        self.assertNotIn('self.open', send)
 
 
 class Definitions(unittest.TestCase):

@@ -37,8 +37,11 @@ POLL_SECONDS = 1                    # how often thinclient-web-ctl looks for ask
 # What the page shows for each answer (web-extension/blocked.js maps these to the agreed texts):
 STATES = ('sent', 'waiting', 'allowed', 'never')
 ERRORS = ('no_reason', 'too_many', 'not_address')
-# 'unknown': a 404 (the ERP does not have the call yet), a 403 (the ticket refused, the account switched off) or an
-# answer we do not know: the page stays as it is. 'failed': no ticket, no answer, a server error.
+# 'unknown': a 404 (the ERP does not have the call yet), a 403 other than `tc_session_ended` (the ticket refused, the
+# account switched off) or an answer we do not know: the page stays as it is. 'failed', treated as no connection (the
+# page's TEXTS.failed): no ticket, no answer, the ERP's `failed` (500: it could not take the request, nothing kept),
+# 403 `tc_session_ended` (the session ended there, is somebody else's or is not known), 429, any other server error.
+FAILED_ERRORS = ('failed', 'tc_session_ended', 'ws_unavailable')
 
 
 def clean_url(url):
@@ -179,6 +182,8 @@ def read_answer_of(data):
             return {'state': message['state']}
         if message.get('ok') is False and message.get('error') in ERRORS:
             return {'error': message['error']}
+        if message.get('ok') is False and message.get('error') in FAILED_ERRORS:
+            return {'result': 'failed'}
     return {'result': 'unknown'}
 
 
@@ -192,8 +197,16 @@ def post(origin, ticket, ask, timeout=10, opener=None):
         with (opener or urllib.request.urlopen)(request, timeout=timeout) as answer:
             data = json.loads(answer.read(65536).decode('utf-8') or '{}')
     except urllib.error.HTTPError as exc:
-        # 404: the ERP has no such call yet; 403: the ticket refused or the account switched off (as for `blocked`)
-        return {'result': 'unknown'} if exc.code in (403, 404) else {'result': 'failed'}
+        # 404: the ERP has no such call yet; 403: the ticket refused or the account switched off (as for `blocked`),
+        # except `tc_session_ended`, which counts as no connection, as the ERP's 500 `failed` does
+        if exc.code not in (403, 404):
+            return {'result': 'failed'}
+        try:
+            refusal = json.loads(exc.read(65536).decode('utf-8') or '{}')
+        except (OSError, ValueError, AttributeError):
+            refusal = {}
+        answer = read_answer_of(refusal)
+        return answer if answer.get('result') == 'failed' or 'error' in answer else {'result': 'unknown'}
     except (OSError, ValueError):
         return {'result': 'failed'}
     return read_answer_of(data)
@@ -205,7 +218,8 @@ class Asker:
     def __init__(self, log=print, poster=post):
         self.log, self.poster = log, poster
 
-    def run_once(self, folder, ticket_fn, origin, owner=None):
+    def run_once(self, folder, ticket_fn, origin, owner=None, timeout=None):
+        """timeout: seconds per ask (the sign-out's last round sends what waits with a shorter wait)."""
         asks = take_asks(folder)
         for ask in asks:
             ticket = ''
@@ -213,7 +227,12 @@ class Asker:
                 ticket = ticket_fn() or ''
             except Exception:   # noqa: BLE001 - no ticket: the page says it did not work
                 ticket = ''
-            answer = self.poster(origin, ticket, ask) if ticket else {'result': 'failed'}
+            if not ticket:
+                answer = {'result': 'failed'}
+            elif timeout is None:
+                answer = self.poster(origin, ticket, ask)
+            else:
+                answer = self.poster(origin, ticket, ask, timeout=timeout)
             what = answer.get('state') or answer.get('error') or answer.get('result')
             self.log(f'ask: a person asked for a website ({host_of(ask["url"])}): {what}')
             try:

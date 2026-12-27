@@ -4719,6 +4719,8 @@ now, Later; section 10) stays. With nobody signed in, the PC switches at its nex
 | The Web browser's unit gets the sound and camera devices and the audio and video groups only while at least one site has the tick. | Design: no device for the sandbox that no site may use. |
 | Blocked addresses: only what a listed site's own page asked for (a picture, a script, a frame, a call; never the page itself), and only a host under that site's addresses as the asker. Never an address the person typed or followed off the site; never a person's name; never a full address with its path. | Owner, 24 December 2026 (above). |
 | How the counts reach the ERP: the Work session's ticket path the PC already uses for its session beats and LocalSend's transfer reports (`thinclient-profile-ctl` `work-ticket`, a POST to the Desk's address). A count is sent only while someone is signed in; it waits on the PC otherwise. | Asked to choose the existing status path (24 December 2026); this one already proves "one of our thin clients, in a Work session". |
+| A 403 `tc_session_ended` (the ERP closed the session after 30 minutes without hearing from it, for example during a network cut) keeps the counts: they are sent again after the next beat (5 minutes, `tcblocked.ENDED_WAIT_SECONDS`), for at most 2 hours from the first such refusal (`ENDED_KEEP_SECONDS`: long enough for a cut and the beats that reopen the session, short enough not to carry counts of a session the ERP really ended), within the 200 addresses. Every other refusal drops them, as before. | The ERP side, 27 December 2026: its next beat with the session's own ticket reopens a session that only silence closed. |
+| The Work session's beat (thinclient-profile-ctl, every 5 minutes for every open session) depends on no answer of the ERP: a refused beat (any 403, `tc_session_ended` included, or an answer it does not know, such as a new field) is dropped from the queue, the session stays open and the next beat comes as usual. Nothing of the asks, the name over the Web window or the blocked counts touches it. Checked 27 December 2026; nothing changed. | The ERP side, 27 December 2026: nothing may stop the beat while the person is signed in. |
 | LocalSend announces and answers only on the private network. | Section "LocalSend" in [the LocalSend guide](thin-client-localsend.md). |
 
 ### Code
@@ -4747,8 +4749,10 @@ now, Later; section 10) stays. With nobody signed in, the PC switches at its nex
   `thinclient-settings` (`wait`, `interval_seconds`), `thinclient-update-nudge.path`; `tcsettings.py`
   (`web.media_sites`, `web_media_urls`, `web_media_dropin`, `settings_safety_minutes`); the Web extension's
   `background.js` (`noteBlocked`; flushed every 30 s, at most 200 addresses) and `manifest.json` (`webRequest`,
-  `host_permissions`), `thinclient-web-bt-host` (`blocked`), `tcblocked.py`, `thinclient-web-ctl` (`blocked_reports`,
-  every 60 s).
+  `host_permissions`), `thinclient-web-bt-host` (`blocked`), `tcblocked.py` (`post`: `ended` for 403
+  `tc_session_ended`; `Reporter.send`: `held` until the next beat), `thinclient-web-ctl` (`blocked_reports`, every
+  60 s). Tests for the kept counts and the beat: `tests/test_thinclient_web_mark.py` (`BlockedCountsAfterAnEndedSession`,
+  `TheBeat`).
 - **An open Web window takes a change within a minute, and is never closed for it** (the agreed "Saved. Thin clients
   use it within a minute."). New addresses and the capture lists: Chromium on Linux watches its managed policy folder
   and reads it again about 5 seconds after a change (`ConfigDirPolicyLoader`, and every 15 minutes in any case); the URL
@@ -5004,8 +5008,9 @@ thinclient-web-ctl for its window). Until the thin client's list has the site, t
 page comes back.
 
 **Texts not agreed yet** (empty constants in `blocked.js`, waiting for the owner's word): the ask did not reach the
-administrator (nobody signed in to Work, no answer within 30 seconds, a server error; `TEXTS.failed`: the page stays as
-it was and "Ask admin to allow" can be pressed again); what was typed in the box is not an address
+administrator (nobody signed in to Work, no answer within 30 seconds, a server error, the ERP's `failed` (500: it could
+not take the request) or 403 `tc_session_ended` (the session ended there, is somebody else's or not known), all treated
+as no connection; `TEXTS.failed`: the page stays as it was and "Ask admin to allow" can be pressed again); what was typed in the box is not an address
 (`TEXTS.notReadable`: the box stays as it is). Also not shown: the + button's tooltip (it has only the screen reader's name "New tab"), the page the link
 came from (it is sent to the admin, not shown), and a name on a + tab whose box is still empty.
 
@@ -5019,7 +5024,9 @@ came from (it is sent to the admin, not shown), and a name on a + tab whose box 
 | The address sent: http or https, at most 2,000 characters, no user name or password, without the part after "#"; the ERP takes the host from it. | Shared contract section 16 (27 December 2026). |
 | Our logs hold the host only: never the address's path, its "?" or "#" part, or the reason. | Design, as P374's counts (no person's page in a log). |
 | Nothing is sent before the person presses "Ask admin to allow" (no look-up of the address on its own). | Design: P374's rule "never a page the person typed or followed" holds until the person asks. |
-| A 404 (the ERP has no such call yet), a 403 (the ticket refused or the account switched off) or an answer we do not know keeps the page as it is. | Shared contract section 16. |
+| A 404 (the ERP has no such call yet), a 403 other than `tc_session_ended` (the ticket refused or the account switched off) or an answer we do not know keeps the page as it is. | Shared contract section 16. |
+| The ERP's `failed` (500: it could not take the request, nothing kept) and 403 `tc_session_ended` count as no connection (`TEXTS.failed`). | The ERP side, 27 December 2026 (CONTRACT section 16, p198/v4). |
+| An ask still waiting at the Desk's sign-out is sent first (at most 5 seconds each), then the session is wiped; no ask is sent after the sign-out has begun. | The ERP side, 27 December 2026: asks are sent before the session is ended, not after. |
 
 ### Code
 
@@ -5038,8 +5045,14 @@ came from (it is sent to the admin, not shown), and a name on a + tab whose box 
   `from_url` (only when a link led there), `client` `"thin"`, `reason`. It writes the answer to `answers.json` (the
   newest 20, written under a new name and moved in place, never through a link); the extension asks
   `{"type": "ask-answer", id}` every second, for at most 30 seconds. Answers: `{state}` (`sent`, `waiting`, `allowed`,
-  `never`), `{error}` (`no_reason`, `too_many`, `not_address`), `{result: "unknown"}` (404, 403, an unknown answer: the
-  page stays), `{result: "failed"}` (no ticket, no answer, a server error). In `tcask.py`.
+  `never`), `{error}` (`no_reason`, `too_many`, `not_address`), `{result: "unknown"}` (404, a 403 other than
+  `tc_session_ended`, an unknown answer: the page stays), `{result: "failed"}` (no ticket, no answer, a server error,
+  `failed`, `tc_session_ended`; `tcask.FAILED_ERRORS`). In `tcask.py`. The refusal's `error` is read from the body of
+  a 403 (Frappe's `{"message": {ok: false, error}}`).
+- The sign-out: thinclient-web-ctl's `end` holds `ask_lock` (which every round of asks holds too), sends what still
+  waits with the session's ticket (`ASK_END_SECONDS`, 5 s each), then wipes; after it, `answer_asks` finds no session
+  and sends nothing. Whether the Work session's ticket is still valid at that moment depends on the Desk calling
+  `/web/end` before it ends the session (the Desk's order, not checked here).
 - Tests: `tests/test_thinclient_web_plustab.py`; the changed cases in `tests/test_thinclient_web.py` (refused pages,
   the strip's title) and `tests/test_thinclient_web_files.py`.
 - **Not checked:** on a PC or the test site (how the + tab and our page look, the keyboard focus in the box, Chromium

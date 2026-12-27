@@ -14,9 +14,13 @@ The Web window lies above the Desk, so the thin client draws the same line over 
   not locked. A Desk menu or dialog hides the Web window (the Desk then draws its own line), and the mark with it.
 - **The data:** web_sites_api.mark_for_pc, asked with the Work session's ticket exactly as tcblocked sends its own, at
   each Work session start and about every minute while the Web browser runs. {ok, name, strength 1..3, now}; name
-  null (switched off), 403 (an account switched off) or 404 (an ERP without the call): nothing is drawn. The time is
-  counted on from the server's `now` with the monotonic clock: the PC's own clock is never read for it. It is shown in
-  the PC's time zone, as the Desk does.
+  null (switched off), any other 403 (an account switched off, a ticket not of ours) or 404 (an ERP without the call):
+  nothing is drawn. While the person is still signed in on the PC, the last line is kept and its time goes on when
+  the ERP cannot say: 403 `tc_session_ended` (the ERP counts the session as ended, for example after 30 minutes
+  without hearing from it during a network cut), 500 `failed`, 429, any 5xx, no network (the ERP side, 27 December
+  2026: remove the line only at the sign-out or when the answer is name null). The time is counted on from the
+  server's `now` with the monotonic clock: the PC's own clock is never read for it. It is shown in the PC's time zone,
+  as the Desk does.
 - **The look,** as the Desk's: the line repeated at a slant (-20 degrees) in a tile of (its width + 60) by 210 pixels,
   two lines per tile; 16 px, bold; dark letters with a light edge; strength 1 faint (opacity 0.07), 2 middle (0.13,
   the default), 3 strong (0.22). The font is the image's own DejaVu Sans Bold (fonts-dejavu-core), read here with the
@@ -50,6 +54,9 @@ FONTS = ('/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf',
          '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf')
 RESPAWN_SECONDS = 10        # a drawing program that ended is started again at most this often
 SERVER_TIME_MIN = 1_500_000_000     # a server time before 2017 is no time of ours
+# The ERP's refusals after which the last line of the same Work session stays (CONTRACT section 16; the ERP side,
+# 27 December 2026): the session ended or not known there while the PC still has it signed in, something broke there.
+KEEP_ERRORS = ('tc_session_ended', 'failed', 'ws_unavailable')
 
 
 def log(text):
@@ -74,9 +81,19 @@ def line(name, seconds, localtime=time.localtime):
 
 # ---------- the data from the ERP ----------
 
-def read_answer(data):
-    """The ERP's answer (Frappe wraps it in "message"): ('on', {name, strength, now}) or ('off', None)."""
+def error_of(data):
+    """The `error` of a refusal (Frappe wraps it in "message"), or ''."""
     message = data.get('message') if isinstance(data, dict) else None
+    error = message.get('error') if isinstance(message, dict) else None
+    return error if isinstance(error, str) else ''
+
+
+def read_answer(data):
+    """The ERP's answer (Frappe wraps it in "message"): ('on', {name, strength, now}), ('off', None), or ('retry', None)
+    for a refusal after which the last line stays (KEEP_ERRORS)."""
+    message = data.get('message') if isinstance(data, dict) else None
+    if isinstance(message, dict) and message.get('ok') is False and error_of(data) in KEEP_ERRORS:
+        return 'retry', None
     if not isinstance(message, dict) or message.get('ok') is not True:
         return 'off', None
     name = clean_name(message.get('name'))
@@ -92,8 +109,9 @@ def read_answer(data):
 
 def fetch(origin, ticket, timeout=10, opener=None):
     """One question to the ERP, with the Work session's ticket (as tcblocked.post sends its own): ('on', data),
-    ('off', None) for "draw nothing" (switched off, 403, 404, any other refusal), or ('retry', None) (no answer, a
-    server error, too many questions)."""
+    ('off', None) for "draw nothing" (switched off, a 403 other than `tc_session_ended`, 404, any other refusal), or
+    ('retry', None): the last line of the same Work session stays (403 `tc_session_ended`, 500 `failed`, 429, any 5xx,
+    no answer)."""
     if not origin or not ticket:
         return 'retry', None
     body = json.dumps({'ticket': ticket}).encode('utf-8')
@@ -103,7 +121,13 @@ def fetch(origin, ticket, timeout=10, opener=None):
         with (opener or urllib.request.urlopen)(request, timeout=timeout) as answer:
             data = json.loads(answer.read(65536).decode('utf-8') or '{}')
     except urllib.error.HTTPError as exc:
-        return ('retry', None) if exc.code == 429 or exc.code >= 500 else ('off', None)
+        if exc.code == 429 or exc.code >= 500:
+            return 'retry', None
+        try:
+            refusal = json.loads(exc.read(65536).decode('utf-8') or '{}')
+        except (OSError, ValueError, AttributeError):
+            refusal = {}
+        return ('retry', None) if exc.code == 403 and error_of(refusal) in KEEP_ERRORS else ('off', None)
     except (OSError, ValueError):
         return 'retry', None
     return read_answer(data)

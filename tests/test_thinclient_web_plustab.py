@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 import urllib.error
 from pathlib import Path
@@ -177,6 +178,76 @@ class TheRootService(web.CtlCase):
         self.ctl.asker = tcask.Asker(lambda _l: None, lambda o, t, a: {'error': 'too_many'})
         self.assertEqual(self.ctl.answer_asks(lambda: 't', 'https://erp.example.com'), 1)
         self.assertEqual(tcask.read_answer(run, 'd' * 16), {'error': 'too_many'})
+
+
+class TheErpsRefusals(unittest.TestCase):
+    """The ERP side, 27 December 2026 (CONTRACT section 16): `failed` (500, the server could not take the request) and
+    403 `tc_session_ended` count as no connection (the page's TEXTS.failed); other 403s and 404 change nothing;
+    `not_address` stays "This site is not allowed."."""
+    ASK = TheWayToTheErp.ASK
+    post = TheWayToTheErp.post
+
+    @staticmethod
+    def refused(code, error):
+        body = json.dumps({'message': {'ok': False, 'error': error, 'message': 'x'}}).encode()
+        return urllib.error.HTTPError('u', code, 'x', {}, io.BytesIO(body))
+
+    def test_failed_and_an_ended_session_are_no_connection(self):
+        for error in (self.refused(500, 'failed'), self.refused(403, 'tc_session_ended'),
+                      self.refused(503, 'ws_unavailable'), urllib.error.HTTPError('u', 429, 'x', {}, None)):
+            self.assertEqual(self.post(error=error)[0], {'result': 'failed'}, error)
+        for error in ('failed', 'tc_session_ended'):
+            self.assertEqual(self.post({'message': {'ok': False, 'error': error}})[0], {'result': 'failed'})
+
+    def test_other_refusals_change_nothing(self):
+        for error in (self.refused(403, 'tc_bad_ticket'), self.refused(403, 'tc_old_ticket'),
+                      self.refused(403, 'ws_not_work'), self.refused(404, 'x')):
+            self.assertEqual(self.post(error=error)[0], {'result': 'unknown'}, error)
+        self.assertEqual(self.post(error=self.refused(403, 'not_address'))[0], {'error': 'not_address'})
+
+    def test_the_page_shows_them_as_no_connection(self):
+        page = (EXT / 'blocked.js').read_text(encoding='utf-8')
+        self.assertIn("if (a.result === 'failed') return TEXTS.failed;", page)
+        self.assertIn("if (a.error === 'not_address') return TEXTS.never;", page)
+        self.assertIn("failed: '',", page)          # waits for the owner's text: the page stays as it was
+
+
+class TheSignOut(web.CtlCase):
+    """Asks are sent before the session ends, never after (the ERP side, 27 December 2026)."""
+
+    def test_an_ask_still_waiting_is_sent_before_the_wipe_and_none_after(self):
+        self.kiosk('show')
+        run = os.path.join(self.ctl.session, 'run')
+        tcask.add_ask(run, {'id': 'e' * 16, 'url': 'https://x.example/', 'reason': 'r'})
+        posted = []
+
+        def poster(origin, ticket, ask, timeout=10):
+            posted.append((ticket, ask['id'], timeout, ('stop',) in self.system.calls))
+            return {'state': 'sent'}
+        self.ctl.asker = tcask.Asker(lambda _l: None, poster)
+        self.ctl.ask_ticket = lambda: 'v1.t.s'
+        self.ctl.desk_origin = lambda: 'https://erp.example.com'
+        self.kiosk('end')
+        self.assertEqual(posted, [('v1.t.s', 'e' * 16, web.ctl_mod.ASK_END_SECONDS, False)])   # before the stop
+        self.assertFalse(self.ctl.has_session())
+        self.assertEqual(self.ctl.answer_asks(lambda: 'v1.t.s', 'https://erp.example.com'), 0)  # nothing after
+
+    def test_a_round_in_flight_finishes_before_the_sign_out_goes_ahead(self):
+        self.ctl.ask_lock.acquire()          # a round of asks being sent
+        done = []
+        t = threading.Thread(target=lambda: done.append(self.kiosk('end')))
+        t.start()
+        t.join(0.3)
+        self.assertEqual(done, [], 'the sign-out waits for the round')
+        self.ctl.ask_lock.release()
+        t.join(5)
+        self.assertEqual(len(done), 1)
+
+    def test_without_the_service_the_sign_out_still_wipes(self):
+        self.kiosk('show')
+        self.ctl.ask_ticket = None
+        self.kiosk('end')
+        self.assertFalse(self.ctl.has_session())
 
 
 def b64(text):

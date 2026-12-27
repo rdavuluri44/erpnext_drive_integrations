@@ -8,12 +8,18 @@ native helper (thinclient-web-bt-host, inside the Web browser's sandbox, as tcwe
 Web browser's runtime folder. thinclient-web-ctl (root) takes that file every few seconds, keeps the counts in memory
 and sends them to the ERP with the Work session's ticket, the same way the session's beats and LocalSend's transfer
 reports go (thinclient-profile-ctl's "work-ticket"; the ERP checks the ticket and keeps no name: only the address,
-the site, the count and the time). Nothing is shown to the person. Written with AI assistance (Claude).
+the site, the count and the time). Nothing is shown to the person.
+
+A 403 `tc_session_ended` (the ERP closed the session after 30 minutes without hearing from it, for example during a
+network cut; its next beat with the session's own ticket reopens it, the ERP side, 27 December 2026) keeps the counts:
+they are sent again after the next beat (ENDED_WAIT_SECONDS), for at most ENDED_KEEP_SECONDS from the first such
+refusal, within the usual ITEMS_MAX. Every other refusal drops them, as before. Written with AI assistance (Claude).
 """
 import json
 import os
 import re
 import stat
+import time
 import urllib.error
 import urllib.request
 
@@ -26,6 +32,10 @@ SEND_SECONDS = 60                   # how often waiting counts are sent
 HOST = re.compile(r'^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$')
 SITE = re.compile(r'^[a-z][a-z0-9-]{0,31}$')
 IPV4 = re.compile(r'^[0-9.]+$')
+ENDED_WAIT_SECONDS = 300            # a beat's interval (tcsession.BEAT_SECONDS): the next try comes after the next beat
+# 2 hours: long enough for a network cut and the beats that reopen the session, short enough that counts of a session
+# the ERP really ended are not carried for the rest of the day.
+ENDED_KEEP_SECONDS = 2 * 3600
 
 
 def clean(items):
@@ -101,8 +111,15 @@ def read_file(path, remove=True):
         return []
 
 
+def _error(data):
+    message = data.get('message') if isinstance(data, dict) else None
+    error = message.get('error') if isinstance(message, dict) else None
+    return error if isinstance(error, str) else ''
+
+
 def post(origin, ticket, items, timeout=10, opener=None):
-    """One report to the ERP: 'ok', 'drop' (refused for good) or 'retry' (no answer, a server error)."""
+    """One report to the ERP: 'ok', 'drop' (refused for good), 'ended' (403 `tc_session_ended`: kept for after the next
+    beat) or 'retry' (no answer, a server error)."""
     if not origin or not ticket:
         return 'retry'
     body = json.dumps({'ticket': ticket, 'items': items}).encode('utf-8')
@@ -112,20 +129,31 @@ def post(origin, ticket, items, timeout=10, opener=None):
         with (opener or urllib.request.urlopen)(request, timeout=timeout) as answer:
             data = json.loads(answer.read(65536).decode('utf-8') or '{}')
     except urllib.error.HTTPError as exc:
+        if exc.code == 403:
+            try:
+                refusal = json.loads(exc.read(65536).decode('utf-8') or '{}')
+            except (OSError, ValueError, AttributeError):
+                refusal = {}
+            if _error(refusal) == 'tc_session_ended':
+                return 'ended'
         return 'drop' if exc.code in (400, 403, 404, 409, 410, 417) else 'retry'
     except (OSError, ValueError):
         return 'retry'
     message = data.get('message') if isinstance(data, dict) else None
-    return 'ok' if isinstance(message, dict) and message.get('ok') else 'drop'
+    if isinstance(message, dict) and message.get('ok'):
+        return 'ok'
+    return 'ended' if _error(data) == 'tc_session_ended' else 'drop'
 
 
 class Reporter:
     """thinclient-web-ctl's side: collect() takes the sandbox's file; send() sends what waits, with the Work session's
     ticket. Thread-safe enough for one collecting tick and one sending thread (the dict is swapped under a lock)."""
 
-    def __init__(self, lock):
-        self.lock = lock
+    def __init__(self, lock, clock=time.time):
+        self.lock, self.clock = lock, clock
         self.pending = {}
+        self.ended_since = None     # the first `tc_session_ended` of this run of refusals
+        self.hold_until = 0         # no try before this (after the next beat)
 
     def collect(self, folder):
         items = read_file(os.path.join(folder, FILE_NAME))
@@ -135,12 +163,25 @@ class Reporter:
         return len(items)
 
     def send(self, ticket, origin, poster=post):
+        """The waiting counts to the ERP. 'held' while it waits for the next beat after a `tc_session_ended`."""
+        now = self.clock()
+        if now < self.hold_until:
+            return 'held'
         with self.lock:
             items, self.pending = list(self.pending.values()), {}
         if not items:
             return 'ok'
         result = poster(origin, ticket, items)
-        if result == 'retry':
+        keep = result == 'retry'
+        if result == 'ended':
+            self.ended_since = now if self.ended_since is None else self.ended_since
+            keep = now - self.ended_since < ENDED_KEEP_SECONDS
+            self.hold_until = now + ENDED_WAIT_SECONDS if keep else 0
+            if not keep:
+                self.ended_since = None
+        elif result in ('ok', 'drop'):
+            self.ended_since, self.hold_until = None, 0
+        if keep:
             with self.lock:
                 merge(self.pending, items)
         return result
