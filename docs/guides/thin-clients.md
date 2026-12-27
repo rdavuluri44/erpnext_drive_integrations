@@ -5105,10 +5105,10 @@ site in that tab (in a site's window our page loads the address; in a + tab with
 thinclient-web-ctl for its window). Until the thin client's list has the site, the browser's policy refuses it and our
 page comes back.
 
-**Texts not agreed yet** (empty constants in `blocked.js`, waiting for the owner's word): the ask did not reach the
-administrator (nobody signed in to Work, no answer within 30 seconds, a server error, the ERP's `failed` (500: it could
+**The ask did not get through** (owner, 27 December 2026: "yes, that text is fine"): "Could not send. Nothing was sent.
+Please try again." (`TEXTS.failed`) when the ask did not reach the administrator (nobody signed in to Work, no answer within 30 seconds, a server error, the ERP's `failed` (500: it could
 not take the request) or 403 `tc_session_ended` (the session ended there, is somebody else's or not known), all treated
-as no connection; `TEXTS.failed`: the page stays as it was and "Ask admin to allow" can be pressed again); what was typed in the box is not an address
+as no connection; `TEXTS.failed`: the page stays as it was and "Ask admin to allow" can be pressed again). **Not agreed yet** (an empty constant, waiting for the owner's word): what was typed in the box is not an address
 (`TEXTS.notReadable`: the box stays as it is). Also not shown: the + button's tooltip (it has only the screen reader's name "New tab"), the page the link
 came from (it is sent to the admin, not shown), and a name on a + tab whose box is still empty.
 

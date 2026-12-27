@@ -35,6 +35,7 @@ AGREED = {
     'cancel': 'Cancel',
     'sent': 'Sent to your administrator.',
     'never': 'This site is not allowed.',
+    'failed': 'Could not send. Nothing was sent. Please try again.',   # owner, 27 December 2026
     'tooMany': 'You have asked for many sites today. Try again tomorrow, or talk to your administrator.',
 }
 
@@ -209,7 +210,7 @@ class TheErpsRefusals(unittest.TestCase):
         page = (EXT / 'blocked.js').read_text(encoding='utf-8')
         self.assertIn("if (a.result === 'failed') return TEXTS.failed;", page)
         self.assertIn("if (a.error === 'not_address') return TEXTS.never;", page)
-        self.assertIn("failed: '',", page)          # waits for the owner's text: the page stays as it was
+        self.assertIn("failed: 'Could not send. Nothing was sent. Please try again.',", page)   # owner, 27 December 2026
 
 
 class TheSignOut(web.CtlCase):
@@ -431,7 +432,7 @@ console.log(JSON.stringify({texts: b.TEXTS, mapped: cases.map(b.textFor),
         for key, text in AGREED.items():
             self.assertEqual(out['texts'][key], text)
         # texts not agreed yet stay empty: the page stays as it was (listed in the guide as waiting for the owner)
-        self.assertEqual({k: v for k, v in out['texts'].items() if k not in AGREED}, {'failed': '', 'notReadable': ''})
+        self.assertEqual({k: v for k, v in out['texts'].items() if k not in AGREED}, {'notReadable': ''})
         # as the Desk does (p198/v4 askAnswer): not_address counts as never; allowed opens the site (no text)
         self.assertEqual(out['mapped'], [AGREED['sent'], AGREED['sent'], AGREED['never'], '', AGREED['tooMany'],
                                          AGREED['never'], '', '', '', ''])

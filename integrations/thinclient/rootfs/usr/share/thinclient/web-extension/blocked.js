@@ -14,10 +14,10 @@
     sent: 'Sent to your administrator.',
     never: 'This site is not allowed.',
     tooMany: 'You have asked for many sites today. Try again tomorrow, or talk to your administrator.',
-    // TODO(owner): not in the agreed table yet. Until the owner agrees a text, these stay empty and the page stays as it
-    // was: the ask did not reach the administrator (no answer, nobody signed in to Work, a server error; the button can
-    // be pressed again), and what was typed in the + tab's box is not an address (the box stays as it is).
-    failed: '',
+    // The ask did not reach the administrator (no answer, nobody signed in to Work, a server error); the button can be
+    // pressed again (owner, 27 December 2026: "yes, that text is fine").
+    failed: 'Could not send. Nothing was sent. Please try again.',
+    // TODO(owner): not agreed yet. Until then empty: what was typed in the + tab's box is not an address (the box stays).
     notReadable: '',
   };
   // As the Desk does (p198/v4, askAnswer): `not_address` counts as never allowed ("This site is not allowed."), and
