@@ -46,6 +46,7 @@ function reloadSites() {
     const fresh = JSON.parse(text) || {};
     cfgText = text;
     cfg = Object.assign({hosts: [], tiles: '', sites: [], strip: '', desk: '', never: [], own: []}, fresh);
+    ready.then(closeGone);
     if (!cfg.tiles) return;
     chrome.tabs.query({}, (tabs) => {
       for (const tab of tabs || []) if (tab.url && tab.url.startsWith(cfg.tiles)) chrome.tabs.reload(tab.id);
@@ -53,6 +54,26 @@ function reloadSites() {
   }).catch(() => {});
 }
 setInterval(reloadSites, SITES_SECONDS * 1000);
+
+// A site taken off the list while its page is open closes (a review of 27 December 2026): every window of ours is
+// judged by the address it shows now, not by the site it began with (a search, then a click), and a site's tab whose
+// site is gone closes too. Our own page for a refused address stays (it asks for nothing by itself).
+function closeGone() {
+  chrome.tabs.query({}, (tabs) => {
+    const now = new Map((tabs || []).map((t) => [t.id, t.url || t.pendingUrl || '']));
+    for (const entry of st.tabs.slice()) {
+      if (entry.tab === null || entry.tab === undefined) continue;
+      const url = now.get(entry.tab);
+      const gone = (!entry.plus && !known(entry.site)) ||
+        (url && /^https?:/.test(url) && !allowed(url));
+      if (gone) closeSite(entry.site);
+    }
+    if (st.second) {
+      const url = now.get(st.second.tab);
+      if (url && /^https?:/.test(url) && !allowed(url)) closeTab(st.second.tab);
+    }
+  });
+}
 
 // P374 (CONTRACT section 16): an entry of the never-allowed list covers the host and everything below it.
 function never(h) { return (cfg.never || []).some((d) => h === d || h.endsWith('.' + d)); }
@@ -172,6 +193,7 @@ function deskPath(url) {
   try {
     const u = new URL(url);
     if (u.origin !== cfg.desk) return '';
+    if (deskCommand(u)) return '';         // Frappe's ?cmd= runs a server method: never opened (review, 27 December 2026)
     const path = u.pathname + u.search + u.hash;
     return path.length <= 2000 ? path : '';
   } catch (e) {
@@ -180,6 +202,25 @@ function deskPath(url) {
 }
 
 let lastDesk = {path: '', at: 0};
+// An address of the Desk's own site that carries a `cmd` parameter (in any case), in its query or its fragment.
+function deskCommand(u) {
+  const keys = [...u.searchParams.keys()].concat([...new URLSearchParams(u.hash.replace(/^#/, '').split('?').pop())
+    .keys()]);
+  return keys.some((k) => k.toLowerCase() === 'cmd');
+}
+
+// An address of the Desk's site that may not open anywhere (it carries `cmd`): its window or tab simply closes or goes
+// back, with no page of ours and no ask.
+function deskRefused(url) {
+  if (!cfg.desk || !url) return false;
+  try {
+    const u = new URL(url);
+    return u.origin === cfg.desk && deskCommand(u);
+  } catch (e) {
+    return false;
+  }
+}
+
 function toDesk(url) {
   const path = deskPath(url);
   if (!path) return false;
@@ -275,7 +316,7 @@ function decide(tab, given) {
   let url = given;
   if (st.strip && (tab.id === st.strip.tab)) return;
   if (st.tabs.some((t) => t.tab === tab.id) || (st.second && tab.id === st.second.tab)) return;
-  if (toDesk(url)) { closeTab(tab.id); return; }   // P276: our own ERP opens in the Desk
+  if (toDesk(url) || deskRefused(url)) { closeTab(tab.id); return; }   // P276: our own ERP opens in the Desk
   if (url && url.startsWith(stripUrl())) {
     if (!st.strip) { st.strip = {win: tab.windowId, tab: tab.id}; save(); } else closeTab(tab.id);   // one strip
     return;
@@ -289,7 +330,7 @@ function decide(tab, given) {
   if (!url || url === 'about:blank') { waiting.add(tab.id); return; }   // its address comes with the next update
   waiting.delete(tab.id);
   const via = openerEntry0(tab) && fromSearch(pageOf(openerEntry0(tab).tab)) ? searchTarget(url) : '';
-  if (via && toDesk(via)) { closeTab(tab.id); return; }      // a result that is our Desk: it opens there
+  if (via && (toDesk(via) || deskRefused(via))) { closeTab(tab.id); return; }      // a result that is our Desk: it opens there
   if (via) {                     // a search result through DuckDuckGo's redirect: the result's address in that window
     url = via;
     if (allowed(via)) chrome.tabs.update(tab.id, {url: via}, () => void chrome.runtime.lastError);
@@ -536,6 +577,10 @@ chrome.webNavigation.onErrorOccurred.addListener((e) => ready.then(() => {
     return;
   }
   if (e.error !== 'net::ERR_BLOCKED_BY_ADMINISTRATOR') return;
+  if (deskRefused(e.url)) {                // a Desk address with `cmd`: back, or closed; nothing else
+    chrome.tabs.goBack(e.tabId, () => { if (chrome.runtime.lastError) closeTab(e.tabId); });
+    return;
+  }
   const handed = toDesk(e.url);      // P276: refused because it is the Desk's: it opens in the Desk
   const wasShown = (st.shown || []).includes(e.tabId);
   const entry = st.tabs.find((t) => t.tab === e.tabId);
@@ -803,7 +848,8 @@ const DOTS = /[\u3002\uff0e\uff61]/g;   // full stops of other scripts count as 
 
 function ipLike(word) {
   const w = word.replace(/^\[/, '').replace(/\](:[0-9]*)?([/?#].*)?$/, '');
-  if (/^[0-9]{1,3}(\.[0-9]{1,3}){3}(:[0-9]*)?([/?#].*)?$/.test(w)) return true;                    // v4
+  const v4 = /^([0-9]{1,3}(\.[0-9]{1,3}){3})(:[0-9]*)?([/?#].*)?$/.exec(w);                          // v4
+  if (v4) return v4[1].split('.').every((n) => Number(n) <= 255);
   if (/^[0-9a-f:.]*::[0-9a-f:.]*(%[0-9a-z]+)?$/i.test(w)) return true;                               // v6 with ::
   return /^[0-9a-f]{1,4}(:[0-9a-f]{1,4}){7}(%[0-9a-z]+)?$/i.test(w);                                 // v6, 8 groups
 }
@@ -856,7 +902,7 @@ function addressOf(t) {
   if (!/^[a-z0-9.-]+$/.test(h) || /^[0-9.]+$/.test(h) || !h.includes('.')) return null;
   // a full address of the Desk opens in the Desk, as a link from a site does (P276; coordinator with the Windows
   // client, 27 December 2026); our other names are refused
-  if (ourName(h) && !(cfg.desk && u.origin === cfg.desk)) return null;
+  if (ourName(h) && !(cfg.desk && u.origin === cfg.desk && !deskCommand(u))) return null;
   u.hash = '';
   return u.href.length <= ADDRESS_MAX ? u.href : null;
 }
@@ -866,8 +912,32 @@ function search(raw) {
   return words.length <= SEARCH_WORDS_MAX ? {kind: 'search', words} : {kind: 'no'};
 }
 
+// Words that carry one of our names or a private address anywhere, with anything attached ("site:erp.example.com x",
+// "x=erp.example.com", "erp.example.com's", "ip=192.168.1.20", "files:server/share"): never searched (a review of
+// 27 December 2026, with the Windows client). Invisible characters are taken out before this (readTyped).
+const IPV4_IN = /(^|[^0-9.])([0-9]{1,3}(\.[0-9]{1,3}){3})(?![0-9])/g;
+function ipv4In(t) {
+  return [...t.matchAll(IPV4_IN)].some((m) => m[2].split('.').every((n) => Number(n) <= 255));
+}
+const IPV6_IN = /(^|[^0-9a-z])[0-9a-f]{0,4}::[0-9a-f:.]*|(^|[^0-9a-z:])[0-9a-f]{1,4}(:[0-9a-f]{1,4}){7}(?![0-9a-z])/i;
+function escapeRe(x) { return x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
+function carriesOurs(text) {
+  const t = text.toLowerCase().replace(DOTS, '.');
+  const own = [hostOf(cfg.desk || '')].concat(Array.isArray(cfg.own) ? cfg.own : [])
+    .filter((d) => typeof d === 'string' && d).map((d) => d.toLowerCase());
+  if (own.some((d) => new RegExp('(^|[^a-z0-9])' + escapeRe(d) + '(?![a-z0-9])').test(t))) return true;
+  const labels = own.map((d) => d.split('.')[0]).concat(MACHINE_WORDS);
+  if (labels.some((l) => new RegExp('(^|[^a-z0-9-])' + escapeRe(l) + '/').test(t))) return true;
+  if (/(^|[^a-z0-9-])localhost(?![a-z0-9-])/.test(t)) return true;
+  if (PRIVATE_SUFFIXES.some((x) => new RegExp('[a-z0-9-]\\.' + escapeRe(x) + '(?![a-z0-9-])').test(t))) return true;
+  return ipv4In(t) || IPV6_IN.test(t);
+}
+
 function readTyped(text) {
-  const raw = typeof text === 'string' ? text.trim() : '';
+  // invisible characters (Unicode's "format" characters, such as a zero-width space) are taken out first; the joiners
+  // that some scripts need (U+200C, U+200D) stay in the words searched for, never in what is checked
+  const kept = typeof text === 'string' ? text.replace(/(?![\u200c\u200d])\p{Cf}/gu, '').trim() : '';
+  const raw = kept.replace(/[\u200c\u200d]/g, '');
   if (!raw) return {kind: 'no'};
   const t = raw.normalize('NFKC');
   if (/[\u0000-\u001f\u007f]/.test(raw.replace(/[\t\n\r]/g, ' '))) return {kind: 'no'};
@@ -880,7 +950,7 @@ function readTyped(text) {
     }
     const hostPart = t.split(/[/?#]/)[0];
     if (/^[(\[<"'`{]/.test(t) || ipLike(t) || hostPart.includes('@') || hostPart.includes('\\')) {
-      return wordOk(t) ? search(raw) : {kind: 'no'};
+      return wordOk(t) && !carriesOurs(t) ? search(kept) : {kind: 'no'};
     }
     // one of our names alone ("erp", "Desk"; a machine's name alone is words); another scheme ("x:...")
     if (isOurLabel(t.toLowerCase())) return {kind: 'no'};
@@ -890,7 +960,7 @@ function readTyped(text) {
       return url ? {kind: 'address', url} : {kind: 'no'};
     }
   }
-  return t.split(/\s+/).every(wordOk) ? search(raw) : {kind: 'no'};
+  return t.split(/\s+/).every(wordOk) && !carriesOurs(t) ? search(kept) : {kind: 'no'};
 }
 
 // The results page for the words, or '' (not words, the search not on the list, or too long).
@@ -935,7 +1005,7 @@ function searchTarget(url) {
 
 // A result's address in that tab: through the list as any address (our page when it is not on it).
 function followTarget(tabId, target) {
-  if (toDesk(target)) {                 // our own Desk: it opens there, as any link to it (review, 27 December 2026)
+  if (toDesk(target) || deskRefused(target)) {                 // our own Desk: it opens there, as any link to it (review, 27 December 2026)
     chrome.tabs.goBack(tabId, () => void chrome.runtime.lastError);
     return;
   }

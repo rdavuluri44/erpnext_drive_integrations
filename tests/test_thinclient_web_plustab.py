@@ -474,7 +474,7 @@ TYPED = [
     ("login example.org", "search:login example.org"),
     ("Meeting: agenda", "search:Meeting: agenda"),
     ("at 10:30:45", "search:at 10:30:45"),
-    ("जीएसटी पोर्टल", "search:जीएसटी पोर्टल"),
+    ("\u091c\u0940\u090f\u0938\u091f\u0940 \u092a\u094b\u0930\u094d\u091f\u0932", "search:\u091c\u0940\u090f\u0938\u091f\u0940 \u092a\u094b\u0930\u094d\u091f\u0932"),
     ("", "no"),
     ("   ", "no"),
     ("javascript:alert(1)", "no"),
@@ -490,7 +490,7 @@ TYPED = [
     ("me@example.org", "no"),
     ("mail me@example.org today", "no"),
     ("me@server", "no"),
-    ("me＠example.org", "no"),
+    ("me\uff20example.org", "no"),
     ("look at https://example.org/x?token=1", "no"),
     ("192.168.1.1", "no"),
     ("http://192.168.1.1/admin", "no"),
@@ -518,7 +518,7 @@ TYPED = [
     ("a.desk.example.com", "no"),
     ("ERP.example.com. password", "no"),
     ("(erp.example.com)", "no"),
-    ("erp。example。com", "desk:https://erp.example.com/"),
+    ("erp\u3002example\u3002com", "desk:https://erp.example.com/"),
     ("TDS/TCS", "search:TDS/TCS"),
     ("GST/IGST", "search:GST/IGST"),
     ("24/7", "search:24/7"),
@@ -535,6 +535,32 @@ TYPED = [
     ("host/x", "no"),
     ("pc/files", "no"),
     ("open server/share now", "no"),
+    ("site:erp.example.com invoice", "no"),
+    ("x=erp.example.com y", "no"),
+    ("erp.example.com's login", "no"),
+    ("my_erp.example.com-login page", "no"),
+    ("see a.erp.example.com:8443/x", "no"),
+    ("erp.exam\u200bple.com login", "no"),
+    ("e\u00adrp.example.com login", "no"),
+    ("erp.exam\u200bple.com", "desk:https://erp.example.com/"),
+    ("site:erp/app x", "no"),
+    ("ip=192.168.1.20 down", "no"),
+    ("ip=192.168.1.\u200b20 down", "no"),
+    ("x192.168.1.20y today", "no"),
+    ("ip=fe80::1 down", "no"),
+    ("addr:fe80::1 down", "no"),
+    ("x=nas.lan y", "no"),
+    ("url=localhost:8080 y", "no"),
+    ("files:server/share x", "no"),
+    ("files:ser\u2060ver/share x", "no"),
+    ("my example.com", "search:my example.com"),
+    ("xerp.example.com page", "search:xerp.example.com page"),
+    ("std::vector example", "search:std::vector example"),
+    ("version 1.2.3", "search:version 1.2.3"),
+    ("999.999.999.999 x", "search:999.999.999.999 x"),
+    ("land.language course", "search:land.language course"),
+    ("observer/reader", "search:observer/reader"),
+    ("\u0915\u094d\u200d\u0937 \u0905\u0930\u094d\u0925", "search:\u0915\u094d\u200d\u0937 \u0905\u0930\u094d\u0925"),
     ("printer", "search:printer"),
     ("Router", "search:Router"),
     ("server", "search:server"),
@@ -557,7 +583,7 @@ TYPED = [
     ("nas.lan files", "no"),
     ("box.internal", "no"),
     ("pc.name.ts.net", "no"),
-    ("Rs.500", "no"),
+    ("Rs.500", "no")
 ]
 
 # Beyond the table, as the Windows client's code reads them (web.js typed(): SHORT, WORDS_MOST, another scheme).
@@ -567,6 +593,22 @@ TYPED_MORE = [
     ("@ home", "search:@ home"),
     ("x" * 200, "search:" + "x" * 200),
     ("x" * 100 + " " + "y" * 100, "no"),
+    # a review of 27 December 2026 (with the Windows client): our names and private addresses anywhere, with anything
+    # attached, are never searched; invisible characters are taken out first; a Desk address with `cmd` opens nowhere
+    ("site:erp.example.com invoice", "no"),
+    ("x=erp.example.com y", "no"),
+    ("erp.example.com's login", "no"),
+    ("e\u200brp.example.com invoice", "no"),
+    ("ip=192.168.1.20 down", "no"),
+    ("files:server/share x", "no"),
+    ("see [fe80::1]:80 now", "no"),
+    ("call localhost:3000 x", "no"),
+    ("nas.lan's files", "no"),
+    ("gst\u200b portal", "search:gst portal"),
+    ("\u2060erp.example.com/app/inv", "desk:https://erp.example.com/app/inv"),
+    ("https://erp.example.com/app?cmd=frappe.client.get", "no"),
+    ("erp.example.com/x?CMD=y", "no"),
+    ("https://erp.example.com/app#x?cmd=y", "no"),
 ]
 
 TYPED_SCENARIO = r"""
@@ -576,7 +618,11 @@ TYPED_SCENARIO = r"""
   const w = world({}, [{id: 1, windowId: 1, url: STRIP}], {1: 'app'});
   await settle();
   const out = [];
+  const realNow = Date.now;
+  let later = 0;
   for (const [text] of CASES) {
+    later += 10000;                     // a new case is not the same Desk request as the last one (5 seconds)
+    Date.now = () => realNow() + later;
     await w.say({cmd: 'new'});
     const site = w.store.st.active;
     const desk = w.store.st.desk ? w.store.st.desk.seq : 0;
@@ -707,6 +753,45 @@ REVIEW_SCENARIO = r"""
 """
 
 
+GONE_SCENARIO = r"""
+(async () => {
+  const out = {};
+  const listed = (hosts, sites) => JSON.stringify(Object.assign({}, SITES, {hosts, sites, own: ['erp.example.com']}));
+  SITES_NOW.text = listed(SITES.hosts.concat(['html.duckduckgo.com']), SITES.sites);
+  const w = world({}, [{id: 1, windowId: 1, url: STRIP}, {id: 2, windowId: 2, url: 'https://www.tax.example.org/x'}],
+                  {1: 'app', 2: 'app'});
+  await settle();
+  w.open({id: 2, windowId: 2, url: 'https://www.tax.example.org/x'}, 'app');
+  await settle();
+  // a + tab: a search, then a click to a listed site
+  await w.say({cmd: 'new'});
+  const plus = w.store.st.active;
+  await w.say({cmd: 'go', site: plus, text: 'sales'});
+  w.open({id: 7, windowId: 7, url: w.store.st.addr.url}, 'app');
+  await settle();
+  w.T.get(7).url = 'https://sales.example.net/orders';
+  // B2: a Desk address with cmd, from a link of a site: closed, never to the Desk, no page of ours
+  w.open({id: 8, windowId: 8, url: 'https://erp.example.com/api?cmd=frappe.client.delete', openerTabId: 2}, 'popup');
+  await settle();
+  out.cmdLink = {open: w.T.has(8), desk: w.store.st.desk || null};
+  w.history.add(2);
+  w.chrome.webNavigation.onCommitted.fire({frameId: 0, tabId: 2, url: 'https://www.tax.example.org/x'});
+  w.chrome.webNavigation.onErrorOccurred.fire({frameId: 0, tabId: 2, url: 'https://erp.example.com/app?cmd=x',
+                                               error: 'net::ERR_BLOCKED_BY_ADMINISTRATOR'});
+  await settle();
+  out.cmdNav = {back: w.wentBack.includes(2), page: w.T.get(2).url, desk: w.store.st.desk || null};
+  // B1: the administrator takes tax.example.org and sales.example.net off the list
+  SITES_NOW.text = listed(['pay.example.net', 'html.duckduckgo.com'], []);
+  w.tick();
+  await settle();
+  await settle();
+  out.after = w.store.st.tabs.map((t) => t.site);
+  out.closedWins = w.closedWins;
+  console.log(JSON.stringify(out));
+})();
+"""
+
+
 def harness(scenario=None):
     text = web.EXTENSION_HARNESS
     head = text[:text.index('(async () => {')]
@@ -824,6 +909,20 @@ class TheExtension(unittest.TestCase):
         page = (EXT / 'blocked.js').read_text(encoding='utf-8')
         self.assertIn("{send, cancel, open, back: () => send({cmd: 'blocked-back'})}", page)
         self.assertIn('if (info.from && hooks.back) {', page)
+
+    def test_a_site_off_the_list_closes_and_a_desk_command_opens_nowhere(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / 'gone.js'
+            path.write_text(harness(GONE_SCENARIO), encoding='utf-8')
+            done = subprocess.run(['node', str(path), str(EXT / 'background.js'), 'gone'], capture_output=True,
+                                  text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr[:800])
+        out = json.loads(done.stdout.strip().splitlines()[-1])
+        self.assertEqual(out['cmdLink'], {'open': False, 'desk': None})
+        self.assertEqual(out['cmdNav'], {'back': True, 'page': 'https://www.tax.example.org/x', 'desk': None})
+        self.assertEqual(out['after'], [], 'the site and the + tab that went on to it both closed')
+        self.assertIn(2, out['closedWins'])
+        self.assertIn(7, out['closedWins'])
 
     def test_the_extension_knows_our_own_names(self):
         s = web.settings()

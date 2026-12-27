@@ -5078,7 +5078,7 @@ the Desk, which was proposed and never built.
 | Words that are not an address, e.g. "gst portal" (owner, 27 December 2026: "lets go with 'a'") | DuckDuckGo's light results page for those words, in that tab | Pick a result |
 | A result on the list | The site opens in that tab | — |
 | A result not on the list | Our page, as for any address: "This site is not on our list. Why do you need it?" | "Ask admin to allow" / "Cancel" |
-| Neither an address nor words (another scheme such as `javascript:` or `file:`, name@host or a mail address, an IP address, localhost, one of our own names (a full address of the Desk opens in the Desk), a private network name, a path such as `C:\` or `/etc`), or words while DuckDuckGo is not on the list (the administrator removed it) | "This is not a website address. Check it and try again." under the box; the box keeps what was typed | Correct it, Enter |
+| Neither an address nor words (another scheme such as `javascript:` or `file:`, name@host or a mail address, an IP address, localhost, one of our own names (a full address of the Desk opens in the Desk), a private network name, a path such as `C:\` or `/etc`; also any of these anywhere in words with something attached, such as "site:erp.example.com invoice" or "ip=192.168.1.20 down"; a Desk address with `cmd`), or words while DuckDuckGo is not on the list (the administrator removed it) | "This is not a website address. Check it and try again." under the box; the box keeps what was typed | Correct it, Enter |
 | The address is allowed | The site opens in that tab | — |
 | Not allowed, or a link inside an allowed site leads to one (the page itself, not a picture or a frame in it) | "This site is not on our list. Why do you need it?", the full address, a box for the reason (at most 300 characters) | "Ask admin to allow" (pressable once a reason is typed) / "Cancel"; "Back" when a website is behind the tab (owner, 27 December 2026, "go"): back to it |
 | After Ask | "Sent to your administrator." | — |
@@ -5128,6 +5128,19 @@ does no harm: the server answers `waiting`). "Back" (`TEXTS.back`) shows on our 
 `ASK_WAIT_SECONDS`), `blocked.js` `textFor` and the note under the question.
 
 **Safeguards** (a review of 27 December 2026):
+- Invisible characters (Unicode's format characters, such as a zero-width space) are taken out of what was typed first
+  (the joiners some scripts need, U+200C and U+200D, stay in the words searched for, never in what is checked; an IP
+  address counts only with every part at most 255).
+  Then words are never searched when one of our names (the Desk's host, sites.json `own`), a private network name, an
+  IP address (v4 or v6), localhost, or a machine's name or our names' first label followed by a slash appears
+  **anywhere** in them, with anything attached ("site:erp.example.com invoice", "x=erp.example.com y",
+  "erp.example.com's login", "ip=192.168.1.20 down", "files:server/share x"): `carriesOurs`; the not-an-address text.
+- An address of the Desk's site with a `cmd` parameter (in any case, in its query or its fragment; Frappe runs a server
+  method for it) opens nowhere: not in the Desk, not here, typed or reached by a link or a search result
+  (`deskCommand`, `deskRefused`): a new window closes, a tab goes back (or closes), no page of ours and no ask.
+- A site taken off the list while its page is open closes within 30 seconds (`closeGone`, when sites.json changes):
+  every window of ours is judged by the address it shows now, so a + tab that began with a search and went on to that
+  site closes too; a site's tab whose site is gone closes as well. Our page for a refused address stays.
 - A + tab waiting for its window gets our page back when the window is refused (an `allowed` answer before this thin
   client's list has the site: `plusRefused` in `decide`) or has not come within 15 seconds (`PLUS_WAIT_MS`: the browser
   not running, `open_address` refused); never an empty tab.
