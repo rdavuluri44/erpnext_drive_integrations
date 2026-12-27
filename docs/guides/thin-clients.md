@@ -5134,7 +5134,8 @@ run together) in that tab, as the tab's own window, **only while the list this t
 the ERP adds html.duckduckgo.com as a default entry (on, upload and download off), which the administrator can remove.
 Results open in that tab through the list as any address: on the list, the site; not on it, our page with "Ask admin to
 allow". Results link to DuckDuckGo's own redirect (`//duckduckgo.com/l/?uddg=<address>`): its address is opened itself
-(`searchTarget`): only from that path, only http and https, decoded once, no user name or password, so the redirect host
+(`searchTarget`): only a link of the search page itself, only from that path on duckduckgo.com or
+html.duckduckgo.com, exactly one `uddg`, only http and https, decoded once, no user name or password, so the redirect host
 need not be on the list; a redirect without such an address is not followed (back to the results). The search's small
 pictures (external-content.duckduckgo.com) and its counter (duckduckgo.com/t/) are not on the list and never count as
 refused websites (no report to the Desk, no page of ours: `noteBlocked`).
@@ -5147,10 +5148,13 @@ name: sites.json `own`, from `tcsettings.company_hosts`: the Desk's hosts, the s
 private network control servers; full stops of other scripts count as dots), a path under the first label of one of our
 names (`erp/app`, `desk/files`; "desk lamp" stays words), a private network name (`PRIVATE_SUFFIXES`: `.ts.net`,
 `.local`, `.internal`, `.lan`, `.home.arpa` and the like), a path of this machine or the office network (`C:\`,
-`\\server`, a text that starts with "/"), an address that does not read as one ("Rs.500"), or words over 500
-characters (`SEARCH_WORDS_MAX`). **A full address of the Desk** (its host with a dot, with or without https:// and a
+`\\server`, a text that starts with "/"), an address that does not read as one ("Rs.500"), one word with another scheme ("Meeting:agenda"), an office machine's
+name before a slash ("server/share", "nas/files", "pc/files"; `MACHINE_WORDS`, the shared table's `machines`; alone or
+beside other words, "server" or "printer price", it is words), or words over 200 characters (`SEARCH_WORDS_MAX`, as the
+Windows client). **A full address of the Desk** (its host with a dot, with or without https:// and a
 path) **opens in the Desk**, exactly as a link from a site does (P276; coordinator with the Windows client, 27 December
-2026): never searched, no sentence. The thin client knows one Desk (its origin, `https`, no other port); our other
+2026): never searched, no sentence. The thin client knows its one Desk origin (`https`, no other port; the shared
+table's `ours` for the thin client); our other
 names, and names alone ("erp", "Desk", "erp/app", "server/share", "nas/files"; `MACHINE_WORDS`), are neither. Then, and for words while DuckDuckGo is not on the list:
 "This is not a website address. Check it and try again." (`TEXTS.notReadable`; owner, 27 December 2026, "go with c",
 kept as the fallback) under the box, which keeps what was typed. **The words are never written to our logs**:

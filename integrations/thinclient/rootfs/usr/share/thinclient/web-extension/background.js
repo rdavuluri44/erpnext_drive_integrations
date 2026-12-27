@@ -255,7 +255,7 @@ function decide(tab, given) {
   if (tab.openerTabId === undefined && (!url || url === 'about:blank' || !allowed(url))) { closeTab(tab.id); return; }
   if (!url || url === 'about:blank') { waiting.add(tab.id); return; }   // its address comes with the next update
   waiting.delete(tab.id);
-  const via = searchTarget(url);
+  const via = openerEntry0(tab) && fromSearch(pageOf(openerEntry0(tab).tab)) ? searchTarget(url) : '';
   if (via) {                     // a search result through DuckDuckGo's redirect: the result's address in that window
     url = via;
     if (allowed(via)) chrome.tabs.update(tab.id, {url: via}, () => void chrome.runtime.lastError);
@@ -497,7 +497,7 @@ chrome.webNavigation.onErrorOccurred.addListener((e) => ready.then(() => {
   const wasShown = (st.shown || []).includes(e.tabId);
   const entry = st.tabs.find((t) => t.tab === e.tabId);
   const second = !!st.second && e.tabId === st.second.tab;
-  if (!handed && (entry || second) && searchRedirect(e.url)) {
+  if (!handed && (entry || second) && searchRedirect(e.url) && fromSearch(fromFor(e.tabId))) {
     // a search result through DuckDuckGo's redirect: the result's address, through the list; a redirect without a
     // usable address (another scheme, none at all) is not followed: back to the results
     const target = searchTarget(e.url);
@@ -740,7 +740,7 @@ function newPlus() {
 // light results page in that tab, only while the list this thin client receives has it (the ERP adds it as a default
 // entry the administrator can remove). The words are never written to a log (thinclient-web-ctl logs the host only).
 const SEARCH_URL = 'https://html.duckduckgo.com/html/';
-const SEARCH_WORDS_MAX = 500;      // characters of words searched for
+const SEARCH_WORDS_MAX = 200;      // characters of words searched for (as the Windows client)
 // What is typed in the box, read the same way by both clients (the shared table of 27 December 2026, kept with the
 // Windows client; tests/test_thinclient_web_plustab.py TYPED): {kind: 'address', url}, {kind: 'search', words} or
 // {kind: 'no'} ("This is not a website address. Check it and try again."). Never an address and never sent to the
@@ -749,7 +749,8 @@ const SEARCH_WORDS_MAX = 500;      // characters of words searched for
 // localhost, our own names (the Desk and every host the settings name: sites.json `own`), private network names,
 // paths of this machine or the office network (`C:\`, `\\server`, `/etc`, `//server`), and a path under one of our
 // own names' first label or a machine's usual name (`erp/app`, `desk/files`, `server/share`, `nas/files`), one of our
-// own names' first label alone ("erp", "Desk"; "desk lamp" is words). One word with a slash ("TDS/TCS", "24/7") is words.
+// own names' first label alone ("erp", "Desk"; "desk lamp", "server", "printer price" are words). One word with a slash
+// ("TDS/TCS", "24/7", "printers/scanners") is words.
 const PRIVATE_SUFFIXES = ['ts.net', 'tailscale.net', 'localhost', 'local', 'localdomain', 'internal', 'intranet', 'lan',
   'home', 'home.arpa', 'corp', 'private'];
 const SCHEMES = ['http', 'https', 'javascript', 'vbscript', 'data', 'file', 'filesystem', 'blob', 'mailto', 'tel', 'sms',
@@ -766,7 +767,7 @@ function ipLike(word) {
 
 // The first label of each of our own names ("erp" of erp.example.com), and a machine's usual names: a word that starts
 // with one of them and a slash is a path of ours or of the office network ("erp/app", "server/share").
-const MACHINE_WORDS = ['server', 'nas', 'share', 'fileserver', 'printer', 'router', 'storage', 'backup', 'host', 'pc'];
+const MACHINE_WORDS = ['server', 'nas', 'share', 'fileserver', 'printer', 'router', 'storage', 'backup', 'host', 'pc'];   // only before a slash (the shared table)
 
 function isOurLabel(head) {
   const own = [hostOf(cfg.desk || '')].concat(Array.isArray(cfg.own) ? cfg.own : []);
@@ -797,7 +798,7 @@ function schemeOf(w) {
 function wordOk(raw) {
   const w = raw.replace(/^[(\[<"'`{]+/, '').replace(/[)\]>"'`},;!?.]+$/, '');
   if (!w) return true;
-  if (w.includes('\\') || w.includes('@') || schemeOf(w)) return false;
+  if (w.includes('\\') || /[^@]@[^@]/.test(w) || schemeOf(w)) return false;
   if (w.length > 1 && w.startsWith('/')) return false;
   if (ipLike(w) || ourLabel(w)) return false;
   return !ourName(w.split(/[/?#]/)[0].replace(/:[0-9]*$/, ''));
@@ -826,6 +827,7 @@ function readTyped(text) {
   const raw = typeof text === 'string' ? text.trim() : '';
   if (!raw) return {kind: 'no'};
   const t = raw.normalize('NFKC');
+  if (/[\u0000-\u001f\u007f]/.test(raw.replace(/[\t\n\r]/g, ' '))) return {kind: 'no'};
   if (t.startsWith('/')) return {kind: 'no'};        // a path ("/etc/hosts", "//server/share", "/ share")
   if (!/\s/.test(t)) {
     const scheme = schemeOf(t);
@@ -837,7 +839,9 @@ function readTyped(text) {
     if (/^[(\[<"'`{]/.test(t) || ipLike(t) || hostPart.includes('@') || hostPart.includes('\\')) {
       return wordOk(t) ? search(raw) : {kind: 'no'};
     }
-    if (isOurLabel(t.toLowerCase())) return {kind: 'no'};      // one of our names alone ("erp", "Desk")
+    // one of our names alone ("erp", "Desk"; a machine's name alone is words); another scheme ("x:...")
+    if (isOurLabel(t.toLowerCase())) return {kind: 'no'};
+    if (/^[a-z][a-z0-9+.-]*:/i.test(t) && !hostPart.replace(/:[0-9]*$/, '').includes('.')) return {kind: 'no'};
     if (hostPart.replace(/:[0-9]*$/, '').replace(DOTS, '.').includes('.')) {
       const url = addressOf('https://' + t.replace(DOTS, '.'));
       return url ? {kind: 'address', url} : {kind: 'no'};
@@ -860,18 +864,24 @@ function searchRedirect(url) {
   try {
     const u = new URL(url);
     const h = u.hostname.toLowerCase();
-    return u.protocol === 'https:' && (h === 'duckduckgo.com' || h.endsWith('.duckduckgo.com')) && u.pathname === '/l/';
+    return u.protocol === 'https:' && !u.port && (h === 'duckduckgo.com' || h === 'html.duckduckgo.com') &&
+      u.pathname === '/l/';
   } catch (e) {
     return false;
   }
 }
 
+// Only a link of the search page itself counts as a result (as the Windows client).
+function fromSearch(page) { return hostOf(page || '') === 'html.duckduckgo.com'; }
+function openerEntry0(tab) { return tab.openerTabId === undefined ? null : st.tabs.find((t) => t.tab === tab.openerTabId); }
+
 function searchTarget(url) {
   try {
     if (!searchRedirect(url)) return '';
     const u = new URL(url);
-    const target = u.searchParams.get('uddg');
-    if (!target || target.length > ADDRESS_MAX) return '';
+    const all = u.searchParams.getAll('uddg');      // decoded once; exactly one, as the Windows client
+    if (all.length !== 1 || !/^https?:\/\//i.test(all[0]) || all[0].length > ADDRESS_MAX) return '';
+    const target = all[0];
     const v = new URL(target);
     if ((v.protocol !== 'https:' && v.protocol !== 'http:') || !v.hostname || v.username || v.password) return '';
     return v.href.length <= ADDRESS_MAX ? v.href : '';

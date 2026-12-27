@@ -364,6 +364,7 @@ PLUS_SCENARIO = r"""
 
 # What is typed in the + tab's box, read the same way by the thin client and the Windows client (the shared table of
 # 27 December 2026): an address opened or asked for, 'search:<words>', or 'no' ("This is not a website address.").
+TYPED_MACHINES = ["server", "nas", "share", "fileserver", "printer", "router", "storage", "backup", "host", "pc"]
 TYPED_OURS = ["erp.example.com", "desk.example.com"]
 TYPED = [
     ("example.org", "https://example.org/"),
@@ -418,7 +419,7 @@ TYPED = [
     ("open localhost", "no"),
     ("erp.example.com", "desk:https://erp.example.com/"),
     ("https://erp.example.com/app/x?a=1", "desk:https://erp.example.com/app/x?a=1"),
-    # the shared table says desk: for a second Desk host; the thin client knows one Desk (erp.example.com here)
+    # the table: desk: for the Windows client; the thin client knows its one Desk origin only (erp.example.com here)
     ("https://desk.example.com/desk/task/T-1", "no"),
     ("http://erp.example.com/app/x", "no"),
     ("https://erp.example.com:8443/", "no"),
@@ -437,6 +438,21 @@ TYPED = [
     ("and/or", "search:and/or"),
     ("server/share", "no"),
     ("nas/files", "no"),
+    ("share/x", "no"),
+    ("Fileserver/x", "no"),
+    ("printer/queue", "no"),
+    ("router/setup", "no"),
+    ("storage/x", "no"),
+    ("backup/2026", "no"),
+    ("host/x", "no"),
+    ("pc/files", "no"),
+    ("open server/share now", "no"),
+    ("printer", "search:printer"),
+    ("Router", "search:Router"),
+    ("server", "search:server"),
+    ("backup", "search:backup"),
+    ("printer price", "search:printer price"),
+    ("printers/scanners", "search:printers/scanners"),
     ("erp/app", "no"),
     ("ERP/app/user", "no"),
     ("open desk/files now", "no"),
@@ -454,6 +470,15 @@ TYPED = [
     ("box.internal", "no"),
     ("pc.name.ts.net", "no"),
     ("Rs.500", "no"),
+]
+
+# Beyond the table, as the Windows client's code reads them (web.js typed(): SHORT, WORDS_MOST, another scheme).
+TYPED_MORE = [
+    ("server down", "search:server down"),
+    ("Meeting:agenda", "no"),
+    ("@ home", "search:@ home"),
+    ("x" * 200, "search:" + "x" * 200),
+    ("x" * 100 + " " + "y" * 100, "no"),
 ]
 
 TYPED_SCENARIO = r"""
@@ -615,8 +640,11 @@ class TheExtension(unittest.TestCase):
         self.assertEqual(out['removed']['reply'], {'ok': False}, 'not on the list: "This is not a website address."')
 
     def test_what_is_typed_reads_as_the_shared_table(self):
+        background = (EXT / 'background.js').read_text(encoding='utf-8')
+        self.assertIn('const MACHINE_WORDS = %s;' % json.dumps(TYPED_MACHINES).replace('"', "'"), background)
+        cases = TYPED + TYPED_MORE
         scenario = TYPED_SCENARIO.replace('OURS', json.dumps(TYPED_OURS)).replace(
-            'CASES', json.dumps([[a] for a, _ in TYPED], ensure_ascii=False))
+            'CASES', json.dumps([[a] for a, _ in cases], ensure_ascii=False))
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / 'typed.js'
             path.write_text(harness(scenario), encoding='utf-8')
@@ -624,9 +652,9 @@ class TheExtension(unittest.TestCase):
                                   text=True, timeout=120, encoding='utf-8')
         self.assertEqual(done.returncode, 0, done.stderr[:800])
         got = json.loads(done.stdout.strip().splitlines()[-1])
-        wrong = [(text, want, have) for (text, want), have in zip(TYPED, got) if want != have]
+        wrong = [(text[:40], want[:40], have[:40]) for (text, want), have in zip(cases, got) if want != have]
         self.assertEqual(wrong, [])
-        self.assertEqual(len(got), len(TYPED))
+        self.assertEqual(len(got), len(cases))
 
     def test_the_extension_knows_our_own_names(self):
         s = web.settings()
