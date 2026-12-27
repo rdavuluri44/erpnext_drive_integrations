@@ -47,9 +47,10 @@ keyboard belongs to the desk whose screen asked for it (owner, 18 December 2026:
 things are plugged in): a desk's monitor without a keyboard shows "Desk N: press any key on the keyboard for this
 screen."; a key on a free keyboard binds it, with the mouse and the rest on its hub or receiver, to that desk. Its
 keyboards and mice are passed to its VM only (the VM takes them whole, evdev grab; the host's own screen ignores every
-input); Bluetooth-only USB adapters and USB sound go to the desk whose seat they are on; the PC's own sound goes to
-desk 1. A Wi-Fi + Bluetooth dongle, any USB network adapter and the PC's built-in Bluetooth stay with the PC; the PC's
-Bluetooth is lent to one desk at a time for its phone sign-in (tcbt.py, owner, 18 December 2026).
+input); Bluetooth-only USB adapters, USB sound and USB cameras (with their microphones; since 27 December 2026) go to
+the desk whose seat they are on; the PC's own sound and the PC's own built-in USB camera go to desk 1. A Wi-Fi +
+Bluetooth dongle, any USB network adapter and the PC's built-in Bluetooth stay with the PC; the PC's Bluetooth is lent
+to one desk at a time for its phone sign-in (tcbt.py, owner, 18 December 2026).
 
 Priorities (systemd slices under thinclient-host.slice): desk 1 first (highest processor and disk weight, its memory
 protected), desk 2 next, then desks 3 and 4. The build VM (P279) is not under it: its own top-level tcbuildvm.slice
@@ -808,8 +809,8 @@ def qemu_command(desk, *, mem_mb, cpus, slot_device, kernel, initrd, line, disk,
     runs, input-linux); QEMU's user network (outbound NAT; a firewall rule keeps it off this PC's own services; with
     localsend_port, that one port of the PC forwarded to the desk's LocalSend, which thinclient-localsend's firewall
     opens to the office network only while the desk is announced); a USB
-    controller for the seat's Bluetooth and sound; desk 1 also gets this PC's sound (audio); the desk's channel to the
-    host (virtio-serial, agent), its Bluetooth channel (bt: the PC's controller while the host lends it to this desk,
+    controller for the seat's Bluetooth, sound, signature tokens and cameras (each passed whole, usb-host); desk 1
+    also gets this PC's sound (audio); the desk's channel to the host (virtio-serial, agent), its Bluetooth channel (bt: the PC's controller while the host lends it to this desk,
     tcbt.py) and a control socket (qmp, root only). QEMU drops to the desk's own user once started
     and runs under its seccomp sandbox. Nothing else: -nodefaults leaves out every device not named here (no 9p file
     sharing, SD card, smart card, QXL or sound but desk 1's), VAPIC is off and there is no guest agent. console_log: a virtual PC's test image only (TEST_MARK), the desk's console into
@@ -1194,11 +1195,13 @@ def usb_stays_with_pc(interfaces):
 
 
 def usb_devices(sys_usb=SYS_USB):
-    """USB Bluetooth adapters, USB sound and signature tokens (P309) that may go to a desk: [{'usb': '1-2.3', 'kind':
-    'bluetooth'|'sound'|'token',
-    'bus', 'addr', 'fixed'}]. Never listed, so never passed: a device with any network interface (usb_stays_with_pc: a
-    Wi-Fi + Bluetooth dongle, a USB Ethernet adapter), the PC's own built-in Bluetooth (a fixed port), and a device with
-    any interface the USB block blocks or that is not sound, HID or Bluetooth (P309, tcusb.desk_may_take). A desk gets
+    """USB Bluetooth adapters, USB sound, signature tokens (P309) and USB cameras that may go to a desk: [{'usb':
+    '1-2.3', 'kind': 'bluetooth'|'sound'|'token'|'camera', 'bus', 'addr', 'fixed'}]. A camera (any video interface,
+    class 0e) is one entry of kind 'camera', also when it has a microphone (audio interfaces): QEMU passes the device
+    whole, microphone included, so it is never listed twice and never split between two desks (27 December 2026).
+    Never listed, so never passed: a device with any network interface (usb_stays_with_pc: a Wi-Fi + Bluetooth dongle,
+    a USB Ethernet adapter), the PC's own built-in Bluetooth (a fixed port), and a device with any interface the USB
+    block blocks or that is not sound, HID, smart card, video or Bluetooth (P309, tcusb.desk_may_take). A desk gets
     Bluetooth only from a separate Bluetooth-only USB adapter on its seat."""
     out = []
     try:
@@ -1245,6 +1248,10 @@ def usb_devices(sys_usb=SYS_USB):
                 kinds.add('sound')
             elif klass == '0b' or (klass == 'ff' and token_id):
                 kinds.add('token')
+            elif klass == '0e':
+                kinds.add('camera')
+        if 'camera' in kinds:
+            kinds = {'camera'}        # passed whole with its microphone: one device, one desk
         # A HID-only token (a FIDO key, a signature token that shows as HID) has HID raw devices and no keyboard or
         # mouse (no input device): it goes whole. A device with a keyboard or mouse part (a YubiKey's typing part) goes
         # through its input devices only, as every keyboard does, so its token part stays with the PC.
@@ -1283,18 +1290,19 @@ def pinned_desk(port, pins, desks):
 
 
 def assign_seats(devices, desks, pins=(), previous=None, builtin_seat=False):
-    """{device_key: desk} for keyboards, mice, Bluetooth adapters and USB sound (owner, 18 December 2026: keyboards are
-    bound to desks by a key press, not by the order they are plugged in). In order:
+    """{device_key: desk} for keyboards, mice, Bluetooth adapters, USB sound, tokens and cameras (owner, 18 December
+    2026: keyboards are bound to desks by a key press, not by the order they are plugged in). In order:
       1. a pin (host.seats) always wins;
       2. a device keeps the desk it was bound to while it stays plugged in (previous: a key press bound it, see
          Host.bind; unplugging frees it);
-      3. devices not on USB and the PC's own Bluetooth go to desk 1 (a laptop's own keyboard is desk 1's seat; a
-         desktop's PS/2 keyboard and mouse, often shown though nothing is plugged in, do not count as a seat);
+      3. devices not on USB, the PC's own Bluetooth and the PC's own camera (a built-in one on a fixed USB port, such
+         as a laptop's) go to desk 1 (a laptop's own keyboard is desk 1's seat; a desktop's PS/2 keyboard and mouse,
+         often shown though nothing is plugged in, do not count as a seat);
       4. a hub or receiver with a bound member brings its other devices to that desk;
       5. desk 1 binds by itself when it has no keyboard and exactly one keyboard group (a hub, a receiver or a loose
          keyboard) is plugged in, so a one-monitor host and a first start need no key press;
-      6. a loose mouse, Bluetooth adapter or sound device (not beside a keyboard) goes to the first desk that has a
-         keyboard and none of its kind (desk 1 counts as having the PC's own sound).
+      6. a loose mouse, Bluetooth adapter, sound device or camera (not beside a keyboard) goes to the first desk that
+         has a keyboard and none of its kind (desk 1 counts as having the PC's own sound).
     Every other keyboard stays free (not in the result) until a key on it binds it to the desk that asks."""
     previous = previous or {}
     out = {}
@@ -1306,7 +1314,7 @@ def assign_seats(devices, desks, pins=(), previous=None, builtin_seat=False):
             out[key] = pin
         elif key in previous and 1 <= previous[key] <= desks:
             out[key] = previous[key]
-        elif not dev['usb'] or (dev['kind'] == 'bluetooth' and dev.get('fixed')):
+        elif not dev['usb'] or (dev['kind'] in ('bluetooth', 'camera') and dev.get('fixed')):
             out[key] = 1
 
     groups = {}
@@ -1481,7 +1489,8 @@ def input_object(desk, dev):
 
 
 def usb_device(dev):
-    """QMP device_add arguments that pass one USB Bluetooth adapter, sound device or signature token to a desk's VM."""
+    """QMP device_add arguments that pass one USB Bluetooth adapter, sound device, signature token or camera to a
+    desk's VM, whole (QEMU takes it from the PC's own driver, so the PC can no longer open it while the desk has it)."""
     bus, port = dev['usb'].split('-', 1)
     return {'driver': 'usb-host', 'id': object_id(dev), 'bus': 'usb.0', 'hostbus': int(bus), 'hostport': port}
 

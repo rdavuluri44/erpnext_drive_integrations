@@ -2550,20 +2550,24 @@ table ("agreed, go"); and "The PC joins too": the PC itself stays a thin client 
   - A binding is kept while the device stays plugged in, and on TC_DESKS (`seats.json`) for the next start.
     Unplugging a keyboard frees it; plugged in again on a hub whose other devices are bound, it joins that hub's desk,
     else it is free until a key binds it. `host.seats` pins always win.
-  - A loose mouse, Bluetooth-only adapter or sound device (not beside a keyboard) goes to the first desk that has a
-    keyboard and none of its kind (desk 1 counts as having the PC's own sound). A laptop's own keyboard (not USB) is
+  - A loose mouse, Bluetooth-only adapter, sound device or USB camera (not beside a keyboard) goes to the first desk
+    that has a keyboard and none of its kind (desk 1 counts as having the PC's own sound). A USB camera follows these
+    rules like a headset since 27 December 2026 (section 14.3); the PC's own built-in USB camera is desk 1's. A laptop's own keyboard (not USB) is
     desk 1's; a desktop's PS/2 keyboard and mouse (often shown though nothing is plugged in) go to desk 1 but do not
     count as a keyboard. Touchpads and touch screens are not passed in this version.
   - The PC's shared Bluetooth follows the binding: the desk whose sign-in asks gets it (below).
 - **Bluetooth and sound** (phone sign-in): a Wi-Fi + Bluetooth dongle (one TP-Link dongle per PC, such as 0bda:c820),
   any USB network adapter and the PC's own built-in Bluetooth stay with the PC and are never passed to a desk (passing
   the dongle would take the PC's Wi-Fi, and every desk's network goes through the PC; owner's PCs, 18 December 2026).
-  A Bluetooth-only USB adapter on a desk's seat still goes to that desk whole. USB sound goes the same way. The PC's
-  own sound goes to desk 1 only where the image has sound drivers (the default profile drops them).
+  A Bluetooth-only USB adapter on a desk's seat still goes to that desk whole. USB sound goes the same way, and so
+  does a USB camera with its microphone since 27 December 2026 (section 14.3). The PC's own sound goes to desk 1 only
+  where the image has sound drivers (the default profile drops them).
 - **USB devices and the USB block (P327, section 19):** a desk is given a USB device whole (QEMU `usb-host`) only when
-  every interface of it is sound (01), HID (03), smart card (0b) or Bluetooth (e0), or vendor-specific for a device in
-  `usb.allow_ids`, and none of its interfaces was blocked on the PC (`tcusb.desk_may_take`): a stick, a disk, a phone, a
-  camera, or a headset or token with a storage part never reaches a desk. Signature tokens go to the desk of their seat
+  every interface of it is sound (01), HID (03), smart card (0b), video (0e, a USB camera; since 27 December 2026,
+  section 14.3) or Bluetooth (e0), or vendor-specific for a device in `usb.allow_ids`, and none of its interfaces was
+  blocked on the PC (`tcusb.desk_may_take`): a stick, a disk, a phone, a still camera, or a headset, token or camera
+  with a storage part or a blocked vendor-specific part never reaches a desk. ~~… a camera … never reaches a desk~~
+  (replaced 27 December 2026: a USB camera goes to the desk of its seat, section 14.3). Signature tokens go to the desk of their seat
   like a headset (kind `token`): a smart-card (CCID) token, a vendor token in `usb.allow_ids`, and a HID-only token or
   FIDO key (HID raw devices and no keyboard or mouse part); a key with a typing part (a YubiKey's OTP keyboard) goes
   through its keyboard only, so its FIDO part stays with the PC in this version. Each desk VM runs the same image, so
@@ -2652,7 +2656,9 @@ table ("agreed, go"); and "The PC joins too": the PC itself stays a thin client 
   audio outputs such as PipeWire, USB redirection, the smart-card reader, the other screens, the bridge helper;
   `customize.sh`). Kept because the desks use them: the user network (slirp: the desk's only network), virtio
   graphics with virgl (3D when the PC has a render node; a desk that fails with it starts without), USB host
-  passthrough (each seat's keyboard, mouse, Bluetooth and sound), ALSA sound (desk 1) and the GTK screen.
+  passthrough (each seat's Bluetooth, sound, signature tokens and, since 27 December 2026, cameras; keyboards and
+  mice go by input-linux), ALSA sound (desk 1) and the GTK screen. The camera inside a desk (section 14.3) added no
+  QEMU part.
 - **The screens (agreed with the owner, 17 December 2026; no other text is shown):**
 
 | Situation | Text | Choices |
@@ -2676,7 +2682,8 @@ table ("agreed, go"); and "The PC joins too": the PC itself stays a thin client 
 - **Limits of this version (on record):** the office desktop option (next to Windows) runs one desk; touchpads and touch
   screens are not passed to desks; the host does not turn a monitor off for a desk that is only idle (the desk's own
   power setting powers the desk off after its wait); one desk's sound needs sound drivers in the image and a USB sound
-  device for the other desks; the PC's Bluetooth serves one desk's phone sign-in at a time (the others wait);
+  device for the other desks; a camera reaches a desk only when it is a USB camera (a built-in camera on the PC's own
+  USB goes to desk 1; one on another bus, such as Intel's IPU, reaches no desk; section 14.3); the PC's Bluetooth serves one desk's phone sign-in at a time (the others wait);
   the restart notice after an update (P258) is not shown inside desks (the update starts at the PC's next start);
   3D graphics in a desk (virgl) is used only where the PC has a render node, and a desk that fails with it at once
   starts without it next time; when the host screen itself restarts (or gives way to the PC's own page), the desks
@@ -2924,6 +2931,93 @@ list (23 December 2026); the proposal there was "restart only the screen". Test:
 - Not checked on a real PC yet: every time above. Found, not changed (it is the PC's own start, not the desks'): the
   kiosk waits for `thinclient-profile-ctl`, which waits for the network (`network-online.target`, at most 30 s), so a
   PC without a network shows its first page up to 30 s later.
+
+Written with AI assistance (Claude Code).
+
+### 14.3 Changes of 27 December 2026: the camera and the microphone inside a desk
+
+**Decision.** The owner, 22 December 2026: "make sure cam, mic, speaker work. we might use matrix voice calls and video
+conference in future"; 27 December 2026: everything open goes into this build, which for the thin client includes the
+camera inside a second desk. Until now a camera on a PC with desks stayed with the PC itself, where nothing uses it (the
+kiosk does not run under the desks), so no desk, not even desk 1 on a PC that runs only desk 1, had a camera.
+
+This changes what the owner agreed on 22 December 2026 (decision log, "USB cameras on the PC itself"): "They still never
+pass to desks" -> a USB camera goes to the desk of its seat, whole, with its microphone.
+
+**What happens.** A USB camera is one more device of a desk's seat and follows the rules a USB headset already follows
+(section 14, "Keyboards are bound by a key press"; `tchost.assign_seats`). No new setting, no new text, nothing on any
+screen changes.
+
+| Situation | Which desk gets the camera |
+|---|---|
+| A USB camera on a desk's seat: on the hub or receiver of that desk's keyboard (for example a monitor's USB hub with the keyboard on it) | that desk, with the camera's microphone |
+| A loose USB camera plugged straight into the PC (not beside a keyboard) | the first desk that has a keyboard and no camera yet (usually desk 1); to give it to desk 2, plug it into desk 2's hub, or the administrator pins its port (`host.seats`) |
+| The PC's own built-in camera on the PC's own USB (a laptop's, on a port the PC marks as fixed) | desk 1, like the PC's own keyboard, touchpad and sound; a `host.seats` pin of its port moves it |
+| Two cameras: a built-in one and a loose USB one | the built-in one desk 1, the loose one the next desk with a keyboard and no camera |
+| A camera already given to a desk | stays with it while it stays plugged in, as keyboards do; unplugged, it is free again |
+| A camera with a part the USB block blocks (a vendor-specific part without a network driver, a storage part), or with `0e` taken out of `usb.allow_classes` | stays with the PC; no desk gets it (as a headset with a storage part) |
+| A built-in camera that is not on USB (Intel's IPU and other MIPI cameras) | no desk; it cannot be passed whole (and the image may have no driver for it, section 23) |
+
+- **Microphone.** Desk 1 keeps the PC's own microphone (QEMU's emulated sound card, `hda-duplex` on the ALSA backend,
+  speaker and microphone; unchanged). Desk 2 and up get a microphone from their seat: the camera's own microphone, which
+  comes with the camera, or a USB headset or USB microphone (as since P281). The PC's own microphone (built-in, or the
+  PC's microphone jack) is desk 1's only.
+- **Speaker.** Unchanged: desk 1 plays on the PC's own speaker; desk 2 and up on a USB headset or USB speaker on their
+  seat.
+- **Never open in two places.** On a PC with desks the kiosk runs only before the desks start (the PC's own first-start
+  or approval page) and is stopped before any desk starts. QEMU's `usb-host` takes the whole device from the PC's own
+  drivers (the camera driver and the sound driver of its microphone) while the desk has it, so the PC cannot open it
+  then; when the desk stops or the camera is taken back, the PC's drivers take it again and nothing on the PC opens it.
+- **One device, one desk.** A camera with a microphone is listed once, as a camera (`tchost.usb_devices`), so it is
+  never passed twice and its microphone never goes to another desk than its picture.
+- **Inside the desk** the camera is a USB camera as on any thin client: the desk's own USB block allows it (`0e` is in
+  the default `usb.allow_classes`), its kernel's camera driver takes it, and the Desk's calls use it without Chromium's
+  question on the hosts of section 23 (`VideoCaptureAllowedUrls`, `AudioCaptureAllowedUrls`).
+- **QEMU parts (P281, "Only what the desks use").** Nothing added: QEMU's USB host passthrough (`hw-usb-host`) was
+  already in the image and on each desk's command line through `qemu-xhci`, for the seat's Bluetooth, sound and
+  tokens; the camera is passed the same way (QMP `device_add usb-host` while the desk runs). No new sound part either:
+  desk 2's microphone is a USB device passed whole.
+- **Support report.** The PC's "Desks (P281)" section names the camera among the desk's devices (`camera|<port>|`).
+  The PC's own "Sound and camera devices" section shows a camera that a desk holds with the driver `usbfs` (QEMU) and
+  no camera made for it; the desk's own report shows it with its camera driver (SOP
+  [Thin-client image](../sop/thin-client-image.md), "Sound and camera devices in the support report").
+
+**Code.**
+
+- `tcusb.py`: `DESK_CLASSES` has `0e`; `desk_may_take` (unchanged rule: every interface in it, none blocked here).
+- `tchost.py`: `usb_devices` (kind `camera`, one entry per camera, `fixed` for the PC's own), `assign_seats` (rule 3:
+  the PC's own camera to desk 1; rule 6: a loose camera like a loose headset), `usb_device` (unchanged `usb-host`).
+- `thinclient-host`: `Host.pass_devices`, `Host.hand_over` (unchanged: every device that is not a keyboard or mouse is
+  passed with `device_add usb-host` after its USB node is given to the desk's QEMU user).
+- Tests: `tests/test_thinclient_usb.py` (`test_usb_cameras_on_the_pc_and_on_their_desk`, `Desks`
+  `test_a_usb_camera_is_one_device_for_one_desk`), `tests/test_thinclient_host.py` (`Seats`
+  `test_cameras_follow_the_seat_rule`, `test_cameras_found_with_the_fixed_mark`).
+
+**What the test round on a real PC must check** (a PC with two desks; not done):
+
+1. A USB webcam with a built-in microphone on desk 2's keyboard hub: in desk 2, a call in the Desk's chat shows the
+   picture and sends the voice; desk 1 does not see that camera; the PC's report lists `camera|<port>|` under desk 2.
+2. The same webcam plugged straight into the PC, with desk 1 and desk 2 each having a keyboard: it goes to desk 1;
+   pinned to desk 2 by `host.seats`, it goes to desk 2.
+3. A USB headset on desk 2's hub (no camera): desk 2's call has its microphone and plays on it; desk 1 still plays on
+   and records from the PC's own sound.
+4. A laptop with two desks: its built-in camera (if it is on USB) works in desk 1; a USB webcam on desk 2's hub works
+   in desk 2 at the same time.
+5. Unplug the webcam during a call in desk 2 and plug it in again: the call loses and then finds the camera; nothing
+   else of desk 2 or desk 1 stops.
+6. Speaker: a sound in desk 1 plays on the PC's speaker, a sound in desk 2 on desk 2's USB headset or speaker.
+
+**Not checked:**
+
+- Nothing on a real PC: no camera, microphone or speaker in any desk has been tried. In particular, whether QEMU's
+  `usb-host` on `qemu-xhci` carries a webcam's picture smoothly (a camera sends a steady stream, unlike a keyboard or
+  a headset's small packets), and at which resolution; and whether QEMU, under its sandbox and as the desk's own user,
+  can take the camera from the PC's driver (it does this for headsets today, also not checked on a real PC).
+- Whether laptops mark their built-in camera's port as fixed; a port marked "unknown" makes the built-in camera a loose
+  camera (the first desk with a keyboard and no camera, usually desk 1).
+- Webcams whose extra parts the USB block blocks (some have a vendor-specific part for their own settings): such a
+  camera stays with the PC and reaches no desk; how common that is was not checked.
+- The test round itself (above); no image was built for this change.
 
 Written with AI assistance (Claude Code).
 
@@ -4143,7 +4237,7 @@ signature keys (usb) work".
 | Printer | yes |
 | Wi-Fi / Bluetooth dongle, network adapter | yes |
 | USB digital signature token (smart card / CCID, HID, or a vendor token listed by ID), FIDO security key | yes (its storage part, a driver CD, stays blocked); pcscd, libccid and OpenSC's PKCS#11 module are in the image for Chromium's certificate store |
-| USB camera (webcam, video class 0e) | yes, on the PC itself; never on a desk (owner, 22 December 2026) |
+| USB camera (webcam, video class 0e) | yes, on the PC itself (owner, 22 December 2026), and on a PC with desks on the desk of its seat (27 December 2026, section 14.3; until then never on a desk) |
 | USB stick, USB disk, phone as storage, still camera, anything else | blocked, in the session and on every desk |
 
 The camera line replaces "camera ... blocked" for webcams (video class 0e) of 20 December 2026 (owner, 22 December 2026,
@@ -4180,7 +4274,8 @@ shows nothing to the person; it is noted in the PC's report for the administrato
   - blocked: mass storage 08 and still image 06 (still cameras, phones' PTP/MTP), which no class setting can allow;
     everything else not listed. (Video 0e was in this line until 22 December 2026.)
   - desks: a desk is given a USB device only whole, and only when every interface is sound, HID, smart card or
-    Bluetooth (`tcusb.DESK_CLASSES`), so a USB camera stays with the PC itself and never reaches a desk.
+    Bluetooth (`tcusb.DESK_CLASSES`), so a USB camera stays with the PC itself and never reaches a desk. (Replaced 27
+    December 2026: `DESK_CLASSES` also has video `0e`, so a USB camera goes to the desk of its seat; section 14.3.)
 - **A storage driver bound by ID is taken off again** (review, 20 December 2026): usb-storage and uas (and their
   `ums-*` helpers) also bind by vendor and product ID, whatever class an interface declares (a device that says it is a
   smart card with a storage maker's ID), and a driver-CD interface authorized for usb_modeswitch must never become a
@@ -4621,9 +4716,10 @@ Alt+tab rotation along with other apps". The Desk page's half (the bar, the cale
   so about 13 MB more in the image, estimated, not checked on a build.
 - **USB cameras work on the PC itself** (owner, 22 December 2026, "yes"): video class `0e` is in the default
   `usb.allow_classes` (section 19), replacing the line of the USB table of 20 December 2026 that blocked them; the
-  webcam's microphone (audio class `01`) works as before. A desk never gets a webcam: a desk takes a USB device only
+  webcam's microphone (audio class `01`) works as before. ~~A desk never gets a webcam: a desk takes a USB device only
   whole and only when every interface is sound, HID, smart card or Bluetooth (`tcusb.DESK_CLASSES`), and a webcam has
-  a video interface.
+  a video interface.~~ (Replaced 27 December 2026: a USB camera goes to the desk of its seat, whole, with its
+  microphone; section 14.3.)
 - **Chromium.** The Desk's browser: `VideoCaptureAllowedUrls` and `AudioCaptureAllowedUrls` list the Desk's host and
   the hosts in `media.hosts` (the chat's host), each exactly (`https://<host>`, no `[*.]`). Each host in `media.hosts`
   must be one of ours: the Desk's host or under one of `allowed_hosts` (else the signed file is refused). Review of
@@ -4665,7 +4761,8 @@ Alt+tab rotation along with other apps". The Desk page's half (the bar, the cale
   default is a further change for the owner.
 - A USB headset on a desk 2 seat: the level inside the desk, and the microphone.
 - Desk 1: the PC's microphone through QEMU, and that QEMU's level follows the desk's.
-- A USB webcam on a PC without desks, in a Desk call; and on a PC with desks, that it stays with the PC.
+- A USB webcam on a PC without desks, in a Desk call; ~~and on a PC with desks, that it stays with the PC~~ (replaced
+  27 December 2026: on a PC with desks, that it works in the desk of its seat; section 14.3, its test round).
 - Whether Chromium in the kiosk shows its own question for a page outside the list.
 
 ### Setup checklist
@@ -4675,7 +4772,8 @@ Alt+tab rotation along with other apps". The Desk page's half (the bar, the cale
 2. Nothing to set for webcams: `0e` is in the default `usb.allow_classes` (section 19); a company without webcams may
    leave it out of its list.
 3. After a new image, on a real PC: play a sound on the Desk, move the slider to 0 and back, restart and check that the
-   level stayed; on a PC with desks, the same in desk 1 and with a USB headset on desk 2.
+   level stayed; on a PC with desks, the same in desk 1 and with a USB headset on desk 2, and a USB webcam on desk 2's
+   hub in a call in desk 2 (section 14.3).
 
 Written with AI assistance (Claude).
 

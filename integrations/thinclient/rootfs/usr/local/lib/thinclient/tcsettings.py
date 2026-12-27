@@ -342,9 +342,9 @@ DEFAULTS = {
         # The interface classes allowed besides those rules: 01 audio (headsets), 02 communications and 0a CDC data
         # (network adapters, modems), 03 HID (keyboards, mice, FIDO keys, some signature tokens), 07 printer, 09 hub,
         # 0b smart card / CCID (digital signature tokens; owner, 20 December 2026: "let digital signature keys (usb)
-        # work"), 0e video (USB cameras on the PC itself; owner, 22 December 2026: "yes" to allowing them; a desk never
-        # gets one, tcusb.DESK_CLASSES), e0 wireless controller (Bluetooth, RNDIS). Two lower-case hex digits each; 03
-        # and 09 must stay.
+        # work"), 0e video (USB cameras on the PC itself; owner, 22 December 2026: "yes" to allowing them; since 27
+        # December 2026 also on the desk of their seat, tcusb.DESK_CLASSES), e0 wireless controller (Bluetooth, RNDIS).
+        # Two lower-case hex digits each; 03 and 09 must stay.
         'allow_classes': ['01', '02', '03', '07', '09', '0a', '0b', '0e', 'e0'],
         # USB devices ('vvvv:pppp', lower-case hex) whose vendor-specific (ff) interfaces are allowed: a signature
         # token that has no class of its own. Their storage part (a driver CD) stays blocked. [] = none.
