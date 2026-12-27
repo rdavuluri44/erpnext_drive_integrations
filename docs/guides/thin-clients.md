@@ -5074,17 +5074,19 @@ the Desk, which was proposed and never built.
 
 | Situation | What the person sees | Next step |
 |:--|:--|:--|
-| A + at the end of the Web app's tab row | A new tab with a box to type or paste an address (hint: "Type or paste a website address") | Enter |
+| A + at the end of the Web app's tab row | A new tab named "New tab" (owner, 27 December 2026, "go") with a box to type or paste an address (hint: "Type or paste a website address") | Enter |
 | Words that are not an address, e.g. "gst portal" (owner, 27 December 2026: "lets go with 'a'") | DuckDuckGo's light results page for those words, in that tab | Pick a result |
 | A result on the list | The site opens in that tab | — |
 | A result not on the list | Our page, as for any address: "This site is not on our list. Why do you need it?" | "Ask admin to allow" / "Cancel" |
 | Neither an address nor words (another scheme such as `javascript:` or `file:`, name@host or a mail address, an IP address, localhost, one of our own names (a full address of the Desk opens in the Desk), a private network name, a path such as `C:\` or `/etc`), or words while DuckDuckGo is not on the list (the administrator removed it) | "This is not a website address. Check it and try again." under the box; the box keeps what was typed | Correct it, Enter |
 | The address is allowed | The site opens in that tab | — |
-| Not allowed, or a link inside an allowed site leads to one (the page itself, not a picture or a frame in it) | "This site is not on our list. Why do you need it?", the full address, a box for the reason (at most 300 characters) | "Ask admin to allow" (pressable once a reason is typed) / "Cancel" |
+| Not allowed, or a link inside an allowed site leads to one (the page itself, not a picture or a frame in it) | "This site is not on our list. Why do you need it?", the full address, a box for the reason (at most 300 characters) | "Ask admin to allow" (pressable once a reason is typed) / "Cancel"; "Back" when a website is behind the tab (owner, 27 December 2026, "go"): back to it |
 | After Ask | "Sent to your administrator." | — |
 | Refused by the admin, or never allowed (also when the ERP finds the address not usable, `not_address`) | "This site is not allowed." | — |
 | Allowed meanwhile (the ERP answers `allowed`) | The site opens in that tab, no text | — |
 | Too many asks today | "You have asked for many sites today. Try again tomorrow, or talk to your administrator." | — |
+| Certain nothing was kept (see below) | "Could not send. Nothing was sent. Please try again." under the question; the reason stays | "Ask admin to allow" again |
+| No answer within 20 seconds (it may have gone out; owner, 27 December 2026, "go") | "No answer yet. It may have been sent. Ask again only if nobody answers." under the question; the reason stays | "Ask admin to allow" again |
 
 - **The + tab:** the + is the last thing in the strip's row. It opens a tab (a globe icon, no name yet) with the box;
   the tab has an × like any other and Ctrl+Tab / Ctrl+Shift+Tab step through it. What the person types is taken as an
@@ -5115,12 +5117,34 @@ kept, so "Ask admin to allow" can be pressed again. Only when it is **certain no
 December 2026, as the Windows client and the Desk do): nobody signed in to Work (no ticket, nothing sent), no connection
 at all (refused, a name not found, the network down, a connect that timed out, no secure connection), the ERP's 500
 `failed`, 403 `tc_session_ended` (the session ended there, is somebody else's or not known), 429, 503 `ws_unavailable`.
-When it is **not certain** (the ask went out and no usable answer came: no answer within the page's 30 seconds, a read
+When it is **not certain** (the ask went out and no usable answer came: no answer within the page's 20 seconds, a read
 that timed out in `tcask.post`, a 502, 504 or other server error from a proxy, a 503 without `ws_unavailable`, an answer
-that is not JSON): **no sentence**; the question stands again with the reason kept and "Ask admin to allow" can be
-pressed again (a second ask for the same site does no harm: the server answers `waiting`). In the code: `tcask.py`
+that is not JSON, a round of asks that ran out of time): "No answer yet. It may have been sent. Ask again only if nobody
+answers." (`TEXTS.unsure`; owner, 27 December 2026, "go", for both clients; before, no sentence) under the question,
+which stands again with the reason kept, and "Ask admin to allow" can be pressed again (a second ask for the same site
+does no harm: the server answers `waiting`). "Back" (`TEXTS.back`) shows on our page when a website is behind the tab
+(the page a link came from): it loads the last allowed page that tab showed (`backBlocked`), else acts as Cancel. In the code: `tcask.py`
 `{result: 'failed'}` and `{result: 'unsure'}` (`http_answer`), `background.js` `askAdmin` (`unsure` after
 `ASK_WAIT_SECONDS`), `blocked.js` `textFor` and the note under the question.
+
+**Safeguards** (a review of 27 December 2026):
+- A + tab waiting for its window gets our page back when the window is refused (an `allowed` answer before this thin
+  client's list has the site: `plusRefused` in `decide`) or has not come within 15 seconds (`PLUS_WAIT_MS`: the browser
+  not running, `open_address` refused); never an empty tab.
+- The strip's title asks for a Desk address and a + tab's window only for 5 seconds (`ADDR_KEEP_MS`; then "-"), and the
+  two long words together stay under 3,000 characters (`TITLE_LONG_MAX` in `tabs.js`: a typed address waits while a
+  long Desk address is asked for).
+- The + tab's and the ask's messages (`ask`, `go`, `new`, `box`, `open-allowed`, `blocked-cancel`, `blocked-back`) are
+  taken only from our own pages (`OWN_PAGE_CMDS`: the sender's address is the extension's), never from a script in a
+  site's page.
+- A search result that is an address of the Desk opens in the Desk (`followTarget`, `toDesk`).
+- A round of asks takes `tcask.ROUND_SECONDS` (30) in all; each call runs in a thread of its own, so not even a name
+  lookup holds it longer. The sign-out tells a round under way to stop (what it did not send is answered `failed`; what
+  went out without an answer, `unsure`), then sends what waits in at most `ASK_END_TOTAL` (15) seconds in all, well
+  inside the Desk's 60 seconds. The idle (or closed) end's wipe holds the ask lock too: a round under way is told to
+  stop, and the wipe waits for the next tick when the lock is not free yet; no ask goes out after it.
+- The asks file is moved to a name of its own before it is read and removed (`take_asks`), so one written meanwhile is
+  never deleted.
 
 **Words in the box: DuckDuckGo** (owner, 27 December 2026: "lets change. lets go with 'a' / when she type gst portal,
 load the duckduckgo results automatically with gst portal as the string"; it replaced "go with c", no search, given a

@@ -14,6 +14,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 import urllib.parse
 import urllib.error
 from pathlib import Path
@@ -39,6 +40,8 @@ AGREED = {
     'failed': 'Could not send. Nothing was sent. Please try again.',   # owner, 27 December 2026
     'tooMany': 'You have asked for many sites today. Try again tomorrow, or talk to your administrator.',
     'notReadable': 'This is not a website address. Check it and try again.',   # owner, 27 December 2026: "go with c"
+    'unsure': 'No answer yet. It may have been sent. Ask again only if nobody answers.',   # owner, 27 December, "go"
+    'back': 'Back',                                                                        # owner, 27 December, "go"
 }
 
 
@@ -181,6 +184,91 @@ class TheRootService(web.CtlCase):
         self.ctl.asker = tcask.Asker(lambda _l: None, lambda o, t, a: {'error': 'too_many'})
         self.assertEqual(self.ctl.answer_asks(lambda: 't', 'https://erp.example.com'), 1)
         self.assertEqual(tcask.read_answer(run, 'd' * 16), {'error': 'too_many'})
+
+
+    def test_the_sign_out_stops_a_round_and_sends_what_waits_within_15_seconds(self):
+        """Review of 27 December 2026: a round can no longer hold the sign-out past tcweb.Client's 60 seconds."""
+        import time
+        self.kiosk('show')
+        run = os.path.join(self.ctl.session, 'run')
+        started, sent = threading.Event(), []
+
+        def slow(o, t, a, timeout=None):
+            started.set()
+            time.sleep(30)                     # a name lookup that hangs: no timeout covers it
+            return {'state': 'sent'}
+        self.ctl.asker = tcask.Asker(lambda _l: None, slow)
+        tcask.add_ask(run, {'id': 'e' * 16, 'url': 'https://x.example/', 'reason': 'r'})
+        round_ = threading.Thread(target=self.ctl.answer_asks, args=(lambda: 't', 'https://erp.example.com'))
+        round_.start()
+        self.assertTrue(started.wait(5))
+        self.ctl.ask_ticket = lambda: 't'
+        tcask.add_ask(run, {'id': 'f' * 16, 'url': 'https://y.example/', 'reason': 'r'})
+        begun = time.monotonic()
+        self.ctl.asker.poster = lambda o, t, a, timeout=None: sent.append(a['id']) or {'state': 'sent'}
+        self.ctl.end()
+        self.assertLess(time.monotonic() - begun, 5, 'the round under way stopped at once')
+        round_.join(5)
+        self.assertFalse(round_.is_alive())
+        self.assertEqual(sent, ['f' * 16], "the sign-out's own round sent what waited")
+        self.assertFalse(self.ctl.asker.stop.is_set())
+        self.assertEqual(web.ctl_mod.ASK_END_TOTAL, 15)
+
+    def test_the_idle_wipe_holds_the_ask_lock(self):
+        self.kiosk('show')
+        self.assertTrue(self.ctl.ask_lock.acquire())     # a round under way
+        try:
+            self.assertFalse(self.ctl._wipe_after_asks(show_desk=False), 'waits for the next tick')
+            self.assertTrue(self.ctl.asker.stop.is_set(), 'the round is told to stop')
+            self.assertEqual(self.ctl.answer_asks(lambda: 't', 'https://erp.example.com'), 0, 'no new round')
+            self.assertTrue(self.ctl.has_session())
+        finally:
+            self.ctl.ask_lock.release()
+        self.assertTrue(self.ctl._wipe_after_asks(show_desk=False))
+        self.assertFalse(self.ctl.has_session())
+        self.assertFalse(self.ctl.asker.stop.is_set())
+
+
+class ARound(unittest.TestCase):
+    """Review of 27 December 2026: a round of asks has a deadline in all and stops when told; the asks file is taken by
+    moving it first, so one written meanwhile is never deleted."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.run = self.dir.name
+        for n in 'ab':
+            tcask.add_ask(self.run, {'id': n * 16, 'url': f'https://{n}.example/', 'reason': 'r'})
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def test_a_round_ends_by_its_deadline(self):
+        import time
+        asker = tcask.Asker(lambda _l: None, lambda o, t, a: time.sleep(5) or {'state': 'sent'})
+        begun = time.monotonic()
+        self.assertEqual(asker.run_once(self.run, lambda: 't', 'https://erp.example.com', total=0.3), 2)
+        self.assertLess(time.monotonic() - begun, 2)
+        self.assertEqual(tcask.read_answer(self.run, 'a' * 16), {'result': 'unsure'}, 'it went out, no answer')
+        self.assertEqual(tcask.read_answer(self.run, 'b' * 16), {'result': 'failed'}, 'never sent')
+
+    def test_a_stopped_round_sends_nothing(self):
+        asker = tcask.Asker(lambda _l: None, lambda *a: self.fail('nothing is sent'))
+        asker.stop.set()
+        self.assertEqual(asker.run_once(self.run, lambda: 't', 'https://erp.example.com'), 2)
+        self.assertEqual(tcask.read_answer(self.run, 'a' * 16), {'result': 'failed'})
+
+    def test_an_asks_file_written_meanwhile_stays(self):
+        real = tcask._read
+
+        def meanwhile(path, remove):
+            got = real(path, remove)
+            if path.endswith('.taken'):
+                tcask.add_ask(self.run, {'id': 'c' * 16, 'url': 'https://c.example/', 'reason': 'r'})
+            return got
+        with mock.patch.object(tcask, '_read', meanwhile):
+            self.assertEqual(len(tcask.take_asks(self.run)), 2)
+        self.assertEqual([a['id'] for a in tcask.take_asks(self.run)], ['c' * 16])
+        self.assertEqual([n for n in os.listdir(self.run) if n.endswith('.taken')], [])
 
 
 class TheErpsRefusals(unittest.TestCase):
@@ -353,7 +441,7 @@ PLUS_SCENARIO = r"""
   // Ask admin to allow: to the native helper, then its answer
   out.answer = await new Promise((r) => w.chrome.runtime.onMessage.fire(
     {cmd: 'ask', url: 'https://elsewhere.example/p?q=1', from: 'https://www.tax.example.org/a?b=1', reason: 'tender'},
-    {id: 'x'}, r));
+    {id: 'x', url: 'chrome-extension://x/blocked.html'}, r));
   out.asks = asks;
   await w.say({cmd: 'close', site: '+2'});
   out.closed = summary(w.store.st).tabs;
@@ -566,9 +654,64 @@ SEARCH_SCENARIO = r"""
 """
 
 
+REVIEW_SCENARIO = r"""
+(async () => {
+  const out = {};
+  SITES_NOW.text = JSON.stringify(Object.assign({}, SITES, {hosts: SITES.hosts.concat(['html.duckduckgo.com']),
+    own: ['erp.example.com']}));
+  const w = world({}, [{id: 1, windowId: 1, url: STRIP}], {1: 'app'});
+  await settle();
+  const fire = (msg, sender) => new Promise((r) => w.chrome.runtime.onMessage.fire(msg, Object.assign({id: 'x'}, sender), r));
+  // 6: a script in a site's page may not open a + tab or ask
+  out.fromSite = await fire({cmd: 'new'}, {url: 'https://www.tax.example.org/x', tab: {id: 2}});
+  out.fromSiteAsk = await fire({cmd: 'ask', url: 'https://a.example/', reason: 'r'}, {url: 'https://www.tax.example.org/x'});
+  out.plusAfter = w.store.st.tabs.filter((t) => t.plus).length;
+  // 1: allowed meanwhile, but the list has not come yet: the window is refused, our page comes back in the + tab
+  await w.say({cmd: 'new'});
+  const site = w.store.st.active;
+  await w.say({cmd: 'go', site, text: 'tender.example.org/n'});
+  await w.say({cmd: 'open-allowed', site});
+  out.waiting = w.store.st.tabs.find((t) => t.site === site).view;
+  w.open({id: 9, windowId: 9, url: 'https://tender.example.org/n'}, 'app');
+  await settle();
+  out.afterRefused = w.store.st.tabs.find((t) => t.site === site).view;
+  // 4: a search result that is our Desk opens in the Desk
+  await w.say({cmd: 'new'});
+  const s2 = w.store.st.active;
+  await w.say({cmd: 'go', site: s2, text: 'tax forms'});
+  const results = w.store.st.addr.url;
+  w.open({id: 7, windowId: 7, url: results}, 'app');
+  await settle();
+  w.chrome.webNavigation.onCommitted.fire({frameId: 0, tabId: 7, url: results});
+  await settle();
+  w.history.add(7);
+  w.chrome.webNavigation.onErrorOccurred.fire({frameId: 0, tabId: 7,
+    url: 'https://duckduckgo.com/l/?uddg=' + encodeURIComponent('https://erp.example.com/app/todo'),
+    error: 'net::ERR_BLOCKED_BY_ADMINISTRATOR'});
+  await settle();
+  out.desk = w.store.st.desk && w.store.st.desk.path;
+  out.wentBack = w.wentBack.includes(7);
+  // a refused result, then "Back" on our page: the results again
+  w.chrome.webNavigation.onCommitted.fire({frameId: 0, tabId: 7, url: 'https://tender.example.org/x'});   // its error page
+  w.chrome.webNavigation.onErrorOccurred.fire({frameId: 0, tabId: 7,
+    url: 'https://duckduckgo.com/l/?uddg=' + encodeURIComponent('https://tender.example.org/x'),
+    error: 'net::ERR_BLOCKED_BY_ADMINISTRATOR'});
+  await settle();
+  out.blocked = w.T.get(7).url.startsWith('chrome-extension://x/blocked.html');
+  await fire({cmd: 'blocked-back'}, {url: 'chrome-extension://x/blocked.html#u=x', tab: {id: 7}});
+  await settle();
+  out.back = w.T.get(7).url;
+  out.results = results;
+  console.log(JSON.stringify(out));
+})();
+"""
+
+
 def harness(scenario=None):
     text = web.EXTENSION_HARNESS
     head = text[:text.index('(async () => {')]
+    # our own pages send the + tab's and the ask's messages (the worker refuses them from a site's page)
+    head = head.replace("{id: 'x'}", "{id: 'x', url: 'chrome-extension://x/tabs.html'}")
     head = head.replace('Map, Set, Promise, JSON, Math, Array};',
                         "Map, Set, Promise, JSON, Math, Array, Uint8Array, crypto: require('crypto').webcrypto};")
     return head + (scenario or PLUS_SCENARIO)
@@ -656,6 +799,32 @@ class TheExtension(unittest.TestCase):
         self.assertEqual(wrong, [])
         self.assertEqual(len(got), len(cases))
 
+    def test_the_review_of_27_december(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / 'review.js'
+            path.write_text(harness(REVIEW_SCENARIO), encoding='utf-8')
+            done = subprocess.run(['node', str(path), str(EXT / 'background.js'), 'review'], capture_output=True,
+                                  text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr[:800])
+        out = json.loads(done.stdout.strip().splitlines()[-1])
+        self.assertEqual((out['fromSite'], out['fromSiteAsk'], out['plusAfter']), ({'ok': False}, {'ok': False}, 0))
+        self.assertEqual((out['waiting'], out['afterRefused']), ('', 'blocked'), 'never an empty + tab')
+        self.assertEqual((out['desk'], out['wentBack']), ('/app/todo', True), 'a result that is the Desk opens there')
+        self.assertTrue(out['blocked'])
+        self.assertEqual(out['back'], out['results'], '"Back": the last allowed page, never the refused one')
+        background = (EXT / 'background.js').read_text(encoding='utf-8')
+        # the strip's long words are cleared after use, and a + tab whose window never came gets our page back
+        self.assertIn('if (st.addr && st.addr.seq === seq) { st.addr = null; save(); }', background)
+        self.assertIn('if (st.desk && st.desk.seq === seq) { st.desk = null; save(); }', background)
+        self.assertIn("if (now && now.win === null && now.view === '' && now.url === entry.url) { now.view = 'blocked';",
+                      background)
+        tabs = (EXT / 'tabs.js').read_text(encoding='utf-8')
+        self.assertIn('const TITLE_LONG_MAX = 3000;', tabs)
+        self.assertIn("name.textContent = t.host || 'New tab';", tabs)
+        page = (EXT / 'blocked.js').read_text(encoding='utf-8')
+        self.assertIn("{send, cancel, open, back: () => send({cmd: 'blocked-back'})}", page)
+        self.assertIn('if (info.from && hooks.back) {', page)
+
     def test_the_extension_knows_our_own_names(self):
         s = web.settings()
         ext = json.loads(web.tcsettings.files(s)['usr/share/thinclient/web-extension/sites.json'][0])
@@ -708,9 +877,9 @@ console.log(JSON.stringify({texts: b.TEXTS, mapped: cases.map(b.textFor),
         self.assertNotIn('TODO', page)
         self.assertIn("note.textContent = reply && reply.ok === false ? TEXTS.notReadable : '';", page)
         # as the Desk does (p198/v4 askAnswer): not_address counts as never; allowed opens the site (no text)
-        # failed (certain nothing was kept) has the agreed sentence; unsure (it went out, no answer in time) has none
+        # failed (certain nothing was kept) and unsure (it went out, no answer in 20 seconds) have their sentences
         self.assertEqual(out['mapped'], [AGREED['sent'], AGREED['sent'], AGREED['never'], '', AGREED['tooMany'],
-                                         AGREED['never'], '', AGREED['failed'], '', '', ''])
+                                         AGREED['never'], '', AGREED['failed'], '', AGREED['unsure'], ''])
         page = (EXT / 'blocked.js').read_text(encoding='utf-8')
         self.assertIn("if (answer && answer.state === 'allowed') { hooks.open(info.url); return; }", page)
         self.assertIn('location.replace(address)', page)
@@ -754,12 +923,14 @@ class CertainOrUnsure(unittest.TestCase):
         got = tcask.post('https://erp.example.com', 't', self.ASK, opener=lambda r, timeout: Answer(b'not json'))
         self.assertEqual(got, {'result': 'unsure'})
 
-    def test_the_page_waits_30_seconds_then_shows_the_question_again(self):
+    def test_the_page_waits_20_seconds_then_shows_the_question_again(self):
         background = (EXT / 'background.js').read_text(encoding='utf-8')
         self.assertIn("if (tries >= ASK_WAIT_SECONDS) { reply({result: 'unsure'}); return; }", background)
+        self.assertIn('const ASK_WAIT_SECONDS = 20;', background)
         page = (EXT / 'blocked.js').read_text(encoding='utf-8')
         # the failed sentence stands under the question; nothing replaces the question for failed or unsure
-        self.assertIn("if (text && text !== TEXTS.failed) { only(box, text); return; }", page)
+        self.assertIn("if (text && text !== TEXTS.failed && text !== TEXTS.unsure) { only(box, text); return; }",
+                      page)
         self.assertIn("note.textContent = text;", page)
 
 

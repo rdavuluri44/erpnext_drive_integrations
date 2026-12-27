@@ -20,6 +20,8 @@ import os
 import re
 import secrets
 import stat
+import threading
+import time
 import urllib.error
 import urllib.request
 from urllib.parse import urlsplit
@@ -34,6 +36,7 @@ REASON_MAX = 300                    # the reason box (the agreed screen, and the
 ID = re.compile(r'^[a-f0-9]{16,32}$')
 API = '/api/method/erpnext_drive_integrations.thinclient_sessions.web_sites_api.ask_from_pc'
 POLL_SECONDS = 1                    # how often thinclient-web-ctl looks for asks
+ROUND_SECONDS = 30                  # one round of asks in all (each ask's own wait, the name lookup too, inside it)
 # What the page shows for each answer (web-extension/blocked.js maps these to the agreed texts):
 STATES = ('sent', 'waiting', 'allowed', 'never')
 ERRORS = ('no_reason', 'too_many', 'not_address')
@@ -158,8 +161,14 @@ def add_ask(folder, item):
 
 
 def take_asks(folder):
-    """thinclient-web-ctl: the waiting asks (the file taken away)."""
-    data = _read(os.path.join(folder, ASKS_FILE), remove=True)
+    """thinclient-web-ctl: the waiting asks (the file taken away). It is first moved to a name of its own in the same
+    folder, then read and removed: an asks file written meanwhile is a new file and waits for the next round."""
+    taken = os.path.join(folder, f'.asks-{secrets.token_hex(8)}.taken')
+    try:
+        os.rename(os.path.join(folder, ASKS_FILE), taken)
+    except OSError:
+        return []
+    data = _read(taken, remove=True)
     return [a for a in (clean_ask(x) for x in (data if isinstance(data, list) else [])[:ASKS_MAX]) if a]
 
 
@@ -243,26 +252,49 @@ def http_answer(exc):
 
 
 class Asker:
-    """thinclient-web-ctl's side: every POLL_SECONDS the waiting asks are taken, sent and answered."""
+    """thinclient-web-ctl's side: every POLL_SECONDS the waiting asks are taken, sent and answered. A round ends by
+    `deadline` (ROUND_SECONDS in all) or as soon as `stop` is set (the sign-out, the idle wipe): an ask it did not send
+    is answered 'failed' (nothing sent); one that went out and has no answer yet, 'unsure'."""
 
     def __init__(self, log=print, poster=post):
         self.log, self.poster = log, poster
+        self.stop = threading.Event()
 
-    def run_once(self, folder, ticket_fn, origin, owner=None, timeout=None):
-        """timeout: seconds per ask (the sign-out's last round sends what waits with a shorter wait)."""
+    def _post(self, origin, ticket, ask, timeout, until):
+        """The call in a thread of its own, so nothing (not even the name lookup, which no timeout covers) holds the
+        round past `until` or past `stop`."""
+        got = {}
+
+        def call():
+            try:
+                got['answer'] = self.poster(origin, ticket, ask) if timeout is None else \
+                    self.poster(origin, ticket, ask, timeout=timeout)
+            except Exception:   # noqa: BLE001 - a fault of the call: it may have gone out
+                got['answer'] = {'result': 'unsure'}
+        worker = threading.Thread(target=call, daemon=True)
+        worker.start()
+        while worker.is_alive() and time.monotonic() < until and not self.stop.is_set():
+            worker.join(0.1)
+        return got.get('answer') or {'result': 'unsure'}
+
+    def run_once(self, folder, ticket_fn, origin, owner=None, timeout=None, total=ROUND_SECONDS):
+        """timeout: seconds per ask (the sign-out's last round sends what waits with a shorter wait); total: the whole
+        round."""
+        until = time.monotonic() + total
         asks = take_asks(folder)
         for ask in asks:
+            left = until - time.monotonic()
             ticket = ''
-            try:
-                ticket = ticket_fn() or ''
-            except Exception:   # noqa: BLE001 - no ticket: the page says it did not work
-                ticket = ''
-            if not ticket:
-                answer = {'result': 'failed'}
-            elif timeout is None:
-                answer = self.poster(origin, ticket, ask)
+            if left > 0 and not self.stop.is_set():
+                try:
+                    ticket = ticket_fn() or ''
+                except Exception:   # noqa: BLE001 - no ticket: the page says it did not work
+                    ticket = ''
+            if not ticket or left <= 0 or self.stop.is_set():
+                answer = {'result': 'failed'}        # not sent
             else:
-                answer = self.poster(origin, ticket, ask, timeout=timeout)
+                wait = left if timeout is None else min(timeout, left)
+                answer = self._post(origin, ticket, ask, None if timeout is None else wait, time.monotonic() + wait)
             what = answer.get('state') or answer.get('error') or answer.get('result')
             self.log(f'ask: a person asked for a website ({host_of(ask["url"])}): {what}')
             try:

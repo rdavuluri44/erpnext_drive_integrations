@@ -21,6 +21,10 @@
     // address, a mail address, another scheme; or DuckDuckGo is not on the list): under the box, which keeps what was
     // typed (owner, 27 December 2026: "go with c" agreed the text; "lets go with 'a'" added the search before it).
     notReadable: 'This is not a website address. Check it and try again.',
+    // No answer within 20 seconds (the ask may have gone out): under the question, which stays with the reason kept;
+    // Ask can be pressed again. "Back": our page when a website is behind the tab (owner, 27 December 2026, "go").
+    unsure: 'No answer yet. It may have been sent. Ask again only if nobody answers.',
+    back: 'Back',
   };
   // As the Desk does (p198/v4, askAnswer): `not_address` counts as never allowed ("This site is not allowed."), and
   // `allowed` (allowed meanwhile) opens the site in that tab, with no text.
@@ -52,12 +56,12 @@
     if (a.error === 'too_many') return TEXTS.tooMany;
     if (a.error === 'not_address') return TEXTS.never;
     if (a.result === 'failed') return TEXTS.failed;
-    // 'unsure' (the ask went out, no answer came in time), 'unknown', 'no_reason': no sentence; the question stands
-    // again with the reason kept, and Ask can be pressed again
+    if (a.result === 'unsure') return TEXTS.unsure;
     return '';           // 'unknown' (the ERP has no such call yet, or refused the ticket), 'no_reason': as it was
   }
 
-  // info: {url, from, never: [hosts]}; hooks: {send(msg, cb), cancel(), open(url)}.
+  // info: {url, from, never: [hosts]}; hooks: {send(msg, cb), cancel(), open(url), back()}: "Back" only with a website
+  // behind the tab (info.from and hooks.back).
   function draw(box, info, hooks) {
     box.replaceChildren();
     if (never(info.url, info.never)) { only(box, TEXTS.never); return; }
@@ -75,6 +79,12 @@
     const cancel = el('button', '', TEXTS.cancel);
     cancel.type = 'button';
     acts.append(go, cancel);
+    if (info.from && hooks.back) {
+      const back = el('button', '', TEXTS.back);
+      back.type = 'button';
+      back.addEventListener('click', () => hooks.back());
+      acts.append(back);
+    }
     const note = el('p', 'tcb-note');      // "Could not send. Nothing was sent. Please try again." (the question stays)
     note.setAttribute('role', 'status');
     note.hidden = true;
@@ -88,9 +98,9 @@
         (answer) => {
           if (answer && answer.state === 'allowed') { hooks.open(info.url); return; }   // allowed meanwhile: open it
           const text = textFor(answer);
-          if (text && text !== TEXTS.failed) { only(box, text); return; }
-          // failed (certain nothing was kept): the sentence under the question; unsure, unknown: no sentence. Either
-          // way the question stands again with the reason kept, and Ask can be pressed again.
+          if (text && text !== TEXTS.failed && text !== TEXTS.unsure) { only(box, text); return; }
+          // failed (certain nothing was kept) or unsure (no answer in 20 seconds): its sentence under the question;
+          // unknown: none. The question stands again with the reason kept, and Ask can be pressed again.
           note.textContent = text;
           note.hidden = !text;
           cancel.disabled = why.disabled = false;
@@ -138,5 +148,6 @@
   const cancel = () => { if (history.length > 1) history.back(); else send({cmd: 'blocked-cancel'}); };
   const open = (address) => { if (/^https?:\/\//.test(address)) location.replace(address); };
   fetch(chrome.runtime.getURL('sites.json'), {cache: 'no-store'}).then((r) => r.json()).catch(() => ({}))
-    .then((cfg) => draw(page, {url, from: q.get('f') || '', never: (cfg && cfg.never) || []}, {send, cancel, open}));
+    .then((cfg) => draw(page, {url, from: q.get('f') || '', never: (cfg && cfg.never) || []},
+      {send, cancel, open, back: () => send({cmd: 'blocked-back'})}));
 })();

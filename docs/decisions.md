@@ -22,6 +22,11 @@ discussion that led to a decision is not repeated here.
   person types an address in a tab of our own strip, never in an address bar of Chromium's. **Replaces** the separate
   "Ask for a website" button, proposed and never built, and, for a tab that showed a page, going back from a refused page
   (P198, 25 December 2026).
+- **No answer yet, Back, New tab** (owner, 27 December 2026, "go", agreed in the Windows client's window for both
+  clients): no answer to an ask within 20 seconds (was 30) shows "No answer yet. It may have been sent. Ask again only if
+  nobody answers." under the question (the reason stays; Ask again); "Could not send. Nothing was sent. Please try
+  again." stays for the certain case only; our page has "Back" when a website is behind the tab; an empty + tab is named
+  "New tab".
 - **Words in the + tab open DuckDuckGo** (owner, 27 December 2026: "lets change. lets go with 'a' / when she type gst
   portal, load the duckduckgo results automatically with gst portal as the string"). **This replaces** "go with c" (no
   search engine; the same day, a few minutes before), whose text stays as the fallback. Words that are not an address

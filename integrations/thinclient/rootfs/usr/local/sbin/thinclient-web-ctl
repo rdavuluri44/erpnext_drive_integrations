@@ -86,6 +86,7 @@ MARK_BIN = os.environ.get('THINCLIENT_WEB_MARK', '/usr/local/sbin/thinclient-web
 MARK_DATA_SECONDS = 5       # how often the Work session is looked at (the ERP itself is asked about once a minute)
 MARK_SCREEN_SECONDS = 0.5   # how often the drawing is matched to the screen (the Web window shown, the lock)
 ASK_END_SECONDS = 5         # how long the sign-out waits for the ERP's answer to each ask still waiting
+ASK_END_TOTAL = 15          # the sign-out's last round of asks in all (tcweb.Client waits 60 s for the sign-out)
 SEAT_SECONDS_MAX = 600      # the idle hook says how long the seat had been idle already (swayidle's timeout)
 ROOT_ONLY = {'kiosk-start', 'wipe'}
 O_NOFOLLOW = getattr(os, 'O_NOFOLLOW', 0)
@@ -631,15 +632,26 @@ class Ctl:
     def answer_asks(self, ticket_fn, origin):
         """27 December 2026: the person's asks from the Web browser's runtime folder, each sent to the ERP and answered
         (tcask.py). Nothing while there is no session, and never once the Desk's sign-out has begun."""
+        if self.asker.stop.is_set():        # the session is ending: its own last round sends what waits
+            return 0
         with self.ask_lock:
             return self._send_asks(ticket_fn, origin)
 
-    def _send_asks(self, ticket_fn, origin, timeout=None):
+    def _send_asks(self, ticket_fn, origin, timeout=None, total=tcask.ROUND_SECONDS):
         with self.lock:
             if not self.has_session():
                 return 0
             folder = os.path.join(self.session, 'run')
-        return self.asker.run_once(folder, ticket_fn, origin, (self.web_uid, self.web_gid), timeout)
+        return self.asker.run_once(folder, ticket_fn, origin, (self.web_uid, self.web_gid), timeout, total)
+
+    def _hold_asks(self, wait=True):
+        """The ask lock for the end of a session: a round under way is told to stop (it answers what it did not send),
+        then the lock is taken. wait=False (the idle wipe, under self.lock): only if it is free now."""
+        self.asker.stop.set()
+        if self.ask_lock.acquire(blocking=wait):
+            self.asker.stop.clear()
+            return True
+        return False
 
     def open_in_desk(self, path):
         """P276: an address of the Desk (a path on the Desk's own site, checked by tcwindow) that a Web page tried to
@@ -696,16 +708,31 @@ class Ctl:
     def end(self):
         """The Desk's sign-out (after it asked about unsaved downloads): an ask still waiting is sent first, with the
         session's ticket (at most ASK_END_SECONDS each); then everything is wiped and the name forgotten. The ask lock
-        is held throughout, so no round sends an ask after this."""
-        with self.ask_lock:
+        is held throughout, so no round sends an ask after this; a round under way is stopped first, and the last round
+        takes ASK_END_TOTAL seconds at most in all."""
+        self._hold_asks()
+        try:
             if self.ask_ticket is not None:
                 try:
-                    self._send_asks(self.ask_ticket, self.desk_origin(), ASK_END_SECONDS)
+                    self._send_asks(self.ask_ticket, self.desk_origin(), ASK_END_SECONDS, ASK_END_TOTAL)
                 except Exception as exc:   # noqa: BLE001 - the sign-out goes ahead all the same
                     log(f'asks not sent at the sign-out: {type(exc).__name__}')
             self.mark.forget()
             self.wipe()
+        finally:
+            self.ask_lock.release()
         return {'open': False}
+
+    def _wipe_after_asks(self, show_desk):
+        """The idle (or closed) end's wipe holds the ask lock too, so no ask goes out after it. A round under way is
+        told to stop; when the lock is not free yet, the wipe waits for the next tick (a few seconds)."""
+        if not self._hold_asks(wait=False):
+            return False
+        try:
+            self.wipe(show_desk=show_desk)
+        finally:
+            self.ask_lock.release()
+        return True
 
     def seat(self, idle, seconds=0):
         """swayidle's hooks: the seat went idle (no key or mouse anywhere for `seconds`), or someone is back. The idle
@@ -746,10 +773,10 @@ class Ctl:
                 self.ending = {'reason': 'idle', 'deadline': now + idle['save_seconds']}
             if self.ending:
                 if not self.unsaved():
-                    self.wipe(show_desk=False)
+                    self._wipe_after_asks(show_desk=False)
                 elif self.ending['reason'] == 'idle' and now >= self.ending['deadline']:
-                    log('idle: the Web session is wiped; unsaved downloads are deleted')
-                    self.wipe(show_desk=False)
+                    if self._wipe_after_asks(show_desk=False):
+                        log('idle: the Web session is wiped; unsaved downloads are deleted')
 
     # ---------- the name and the time over the Web window ----------
 

@@ -188,8 +188,12 @@ function toDesk(url) {
   if (lastDesk.path === path && now - lastDesk.at < 5000) return true;
   lastDesk = {path, at: now};
   st.dseq = (st.dseq || 0) + 1;
-  st.desk = {seq: st.dseq, path};
+  const seq = st.dseq;
+  st.desk = {seq, path};
   save();
+  setTimeout(() => ready.then(() => {           // read by then; the strip's title stays short (review, 27 December 2026)
+    if (st.desk && st.desk.seq === seq) { st.desk = null; save(); }
+  }), ADDR_KEEP_MS);
   return true;
 }
 
@@ -212,6 +216,31 @@ function closeSite(site) {
 function plusWaiting(url) {
   const host = hostOf(url);
   return st.tabs.find((t) => t.plus && t.win === null && t.view === '' && t.host && t.host === host);
+}
+
+// A + tab waiting for its window whose address was refused after all (an `allowed` answer before this thin client's
+// list has the site; review of 27 December 2026): our page comes back in that tab, never an empty tab.
+function plusRefused(url) {
+  const entry = plusWaiting(url);
+  if (entry) { entry.view = 'blocked'; save(); }
+}
+
+// The strip's title asks thinclient-web-ctl for a + tab's window (st.addr). The ask is cleared after ADDR_KEEP_MS (the
+// title stays short); a window that has not come within PLUS_WAIT_MS (the browser not running, the address refused)
+// gives the tab our page back.
+const ADDR_KEEP_MS = 5000;
+const PLUS_WAIT_MS = 15000;
+function askWindow(entry) {
+  st.aseq = (st.aseq || 0) + 1;
+  const seq = st.aseq;
+  st.addr = {seq, tab: entry.site, url: entry.url};
+  setTimeout(() => ready.then(() => {
+    if (st.addr && st.addr.seq === seq) { st.addr = null; save(); }
+  }), ADDR_KEEP_MS);
+  setTimeout(() => ready.then(() => {
+    const now = st.tabs.find((t) => t.site === entry.site && t.plus);
+    if (now && now.win === null && now.view === '' && now.url === entry.url) { now.view = 'blocked'; save(); }
+  }), PLUS_WAIT_MS);
 }
 
 function adopt(tab, url, type) {
@@ -252,10 +281,15 @@ function decide(tab, given) {
     return;
   }
   // No page opened it and it has no address of its own (Ctrl+N, Ctrl+Shift+N, Ctrl+T, from any window): closed now.
-  if (tab.openerTabId === undefined && (!url || url === 'about:blank' || !allowed(url))) { closeTab(tab.id); return; }
+  if (tab.openerTabId === undefined && (!url || url === 'about:blank' || !allowed(url))) {
+    if (url && url !== 'about:blank') plusRefused(url);   // a + tab's address the list does not have (yet): our page
+    closeTab(tab.id);
+    return;
+  }
   if (!url || url === 'about:blank') { waiting.add(tab.id); return; }   // its address comes with the next update
   waiting.delete(tab.id);
   const via = openerEntry0(tab) && fromSearch(pageOf(openerEntry0(tab).tab)) ? searchTarget(url) : '';
+  if (via && toDesk(via)) { closeTab(tab.id); return; }      // a result that is our Desk: it opens there
   if (via) {                     // a search result through DuckDuckGo's redirect: the result's address in that window
     url = via;
     if (allowed(via)) chrome.tabs.update(tab.id, {url: via}, () => void chrome.runtime.lastError);
@@ -266,7 +300,7 @@ function decide(tab, given) {
     // our page (it becomes the site's second window, as any window a site opens)
     url = showBlocked(tab.id, url, pageOf(openerEntry.tab));
   }
-  if (!allowed(url)) { closeTab(tab.id); tellBlocked(url, true); return; }   // P374: the Desk may let the person ask
+  if (!allowed(url)) { plusRefused(url); closeTab(tab.id); tellBlocked(url, true); return; }   // P374
   if (tab.openerTabId === undefined) {
     // From outside: thinclient-web-ctl opened a site (the Desk's menu, or a tile or tab of the strip).
     chrome.windows.get(tab.windowId, {populate: true}, (w) => {
@@ -357,8 +391,16 @@ function askBluetooth(ask, sender, reply) {
   });
 }
 
+const OWN_PAGE_CMDS = new Set(['ask', 'go', 'new', 'box', 'open-allowed', 'blocked-cancel', 'blocked-back']);
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (sender.id !== chrome.runtime.id || !msg || typeof msg !== 'object') return false;
+  // the + tab and the ask: only from our own pages (the strip, our page for a refused address), never from a script
+  // in a site's page (review of 27 December 2026)
+  const ownPage = typeof sender.url === 'string' && sender.url.startsWith(chrome.runtime.getURL(''));
+  if (OWN_PAGE_CMDS.has(msg.cmd) && !ownPage) {
+    reply({ok: false});
+    return false;
+  }
   if (msg.type === 'bluetooth') {   // P310
     if (!sender.tab || (msg.ask !== 'want' && msg.ask !== 'done')) { reply(null); return false; }
     askBluetooth(msg.ask, sender, reply);
@@ -383,6 +425,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     else if (msg.cmd === 'box' && typeof msg.site === 'string') toBox(msg.site);  // Cancel on our page in the strip
     else if (msg.cmd === 'open-allowed' && typeof msg.site === 'string') openAllowed(msg.site);
     else if (msg.cmd === 'blocked-cancel' && sender.tab) cancelBlocked(sender.tab.id);
+    else if (msg.cmd === 'blocked-back' && sender.tab) backBlocked(sender.tab.id);
     reply({ok: true});
   });
   return true;
@@ -412,7 +455,7 @@ chrome.webNavigation.onCommitted.addListener((e) => ready.then(() => {
   // 27 December 2026: the page this tab shows, the "page it came from" when a link of it leads to a refused address
   const pages = {};
   for (const id of st.shown) if ((st.pages || {})[id]) pages[id] = st.pages[id];
-  pages[e.tabId] = e.url;
+  if (allowed(e.url)) pages[e.tabId] = e.url;     // never a refused address (its error page commits too)
   st.pages = pages;
   save();
 }));
@@ -694,7 +737,7 @@ function tellDownloaded(item) {
 
 // ---------- + tabs and "Ask admin to allow" (owner, 27 December 2026) ----------
 const ADDRESS_MAX = 2000;          // characters of an address (CONTRACT section 16)
-const ASK_WAIT_SECONDS = 30;       // how long our page waits for the ERP's answer (thinclient-web-ctl waits 10 s for it)
+const ASK_WAIT_SECONDS = 20;       // how long our page waits for the ERP's answer (owner, 27 December 2026, "go")
 const PLUS_MAX = 20;               // + tabs open at once
 
 function pageOf(tabId) {
@@ -892,6 +935,10 @@ function searchTarget(url) {
 
 // A result's address in that tab: through the list as any address (our page when it is not on it).
 function followTarget(tabId, target) {
+  if (toDesk(target)) {                 // our own Desk: it opens there, as any link to it (review, 27 December 2026)
+    chrome.tabs.goBack(tabId, () => void chrome.runtime.lastError);
+    return;
+  }
   if (allowed(target)) chrome.tabs.update(tabId, {url: target}, () => void chrome.runtime.lastError);
   else showBlocked(tabId, target, fromFor(tabId));
 }
@@ -907,8 +954,7 @@ function go(site, text) {
     const search = searchUrl(text);
     if (!search) return {ok: false};
     Object.assign(entry, {text: '', url: search, host: hostOf(search), view: ''});   // the words are kept nowhere else
-    st.aseq = (st.aseq || 0) + 1;
-    st.addr = {seq: st.aseq, tab: site, url: search};
+    askWindow(entry);
     save();
     return {ok: true};
   }
@@ -916,8 +962,7 @@ function go(site, text) {
   Object.assign(entry, {text: String(text).slice(0, ADDRESS_MAX), url, host: hostOf(url)});
   if (allowed(url)) {
     entry.view = '';
-    st.aseq = (st.aseq || 0) + 1;
-    st.addr = {seq: st.aseq, tab: site, url};
+    askWindow(entry);
   } else {
     entry.view = 'blocked';
   }
@@ -931,8 +976,7 @@ function openAllowed(site) {
   const entry = st.tabs.find((t) => t.site === site && t.plus && t.win === null && t.view === 'blocked');
   if (!entry || !typedUrl(entry.url)) return;
   entry.view = '';
-  st.aseq = (st.aseq || 0) + 1;
-  st.addr = {seq: st.aseq, tab: site, url: entry.url};
+  askWindow(entry);
   save();
 }
 
@@ -969,6 +1013,13 @@ function cancelBlocked(tabId) {
   const entry = st.tabs.find((t) => t.tab === tabId);
   if (entry) closeSite(entry.site);
   else if (st.second && st.second.tab === tabId) closeTab(tabId);
+}
+
+// "Back" on our page (owner, 27 December 2026, "go"): the website the tab showed before; none: as Cancel.
+function backBlocked(tabId) {
+  const page = pageOf(tabId);
+  if (page) chrome.tabs.update(tabId, {url: page}, () => void chrome.runtime.lastError);
+  else cancelBlocked(tabId);
 }
 
 function askId() {

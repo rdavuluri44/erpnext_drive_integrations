@@ -42,6 +42,7 @@
     return box;
   }
 
+  const TITLE_LONG_MAX = 3000;
   function title() {
     const h = Math.max(1, Math.ceil(row.getBoundingClientRect().height * (window.devicePixelRatio || 1)));
     const open = st.open && siteOf(st.open.site) ? `${st.open.site}:${st.open.seq}` : '-';
@@ -49,7 +50,10 @@
     const sw = Number.isInteger(st.sw) && st.sw > 0 ? String(st.sw) : '-';   // Ctrl+` asked for the Desk (20 Dec 2026)
     const addr = st.addr && st.addr.url && /^\+[0-9]{1,6}$/.test(st.addr.tab || '')
       ? `${st.addr.seq}:${st.addr.tab}:${b64url(st.addr.url)}` : '-';               // a typed address (27 Dec 2026)
-    const text = `tcweb-tabs ${st.active || '-'} ${h} ${open} ${desk} ${sw} ${addr}`;
+    // the two long words together stay well under 4 KB (review, 27 December 2026): a typed address waits while a long
+    // Desk address is asked for (both are cleared after a few seconds)
+    const both = desk.length + addr.length > TITLE_LONG_MAX;
+    const text = `tcweb-tabs ${st.active || '-'} ${h} ${open} ${desk} ${sw} ${both ? '-' : addr}`;
     if (document.title !== text) document.title = text;
   }
 
@@ -73,7 +77,7 @@
     return box;
   }
 
-  // A + tab (27 December 2026): its page's host as its name (none while the box is empty).
+  // A + tab (27 December 2026): its page's host as its name; "New tab" while it has none (owner, 27 December 2026).
   function plusTab(t) {
     const b = document.createElement('button');
     b.type = 'button';
@@ -81,10 +85,10 @@
     b.setAttribute('role', 'tab');
     b.setAttribute('aria-selected', String(st.active === t.site));
     b.dataset.site = t.site;
-    if (t.host) b.title = t.host;
+    b.title = t.host || 'New tab';
     const name = document.createElement('span');
     name.className = 'name';
-    name.textContent = t.host || '';
+    name.textContent = t.host || 'New tab';
     const x = document.createElement('span');
     x.className = 'close';
     x.textContent = '×';

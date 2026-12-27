@@ -1526,7 +1526,7 @@ class StripPage(unittest.TestCase):
         page = (self.EXT / 'tabs.js').read_text()
         self.assertNotIn('innerHTML', page)
         self.assertNotIn('insertAdjacentHTML', page)
-        self.assertIn("tcweb-tabs ${st.active || '-'} ${h} ${open} ${desk} ${sw} ${addr}", page)
+        self.assertIn("tcweb-tabs ${st.active || '-'} ${h} ${open} ${desk} ${sw} ${both ? '-' : addr}", page)
         html = (self.EXT / 'tabs.html').read_text()
         self.assertIn('<title>tcweb-tabs - 0 - - - -</title>', html)
         self.assertNotIn('<script>', html)                 # no inline script (the extension's page policy)
