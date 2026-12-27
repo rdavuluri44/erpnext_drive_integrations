@@ -10,7 +10,8 @@
 * **What it opens:** reading the tasks and the chat rooms of the area. Directing its tasks stays with the top person.
 * **An own place counts once its top person confirmed it** (`standing`, `on_site`): the department, the level of a designation and the
   site rows that are in the records when the rule is switched on count; what somebody writes later opens nothing until the head or the project
-  manager said yes. A new project manager is confirmed by whoever installs the heads (custom_hr/installed.py). What a room belongs to is kept
+  manager said yes. A new project manager, and a wider level of somebody without a department, is confirmed by the HR Head; of administrators
+  and HR people by whoever installs the heads (custom_hr/installed.py). What a room belongs to is kept
   too (`kept_rooms`): a new department or site of the right name opens no room, and a group stays one, until the HR Head or the owner says so.
   Such a change made by an administrator or HR is a line of the Monday report (`record_changed`).
 * **It ends by itself** when the person leaves, is locked, or their account is no longer the one of their employee record.
@@ -45,8 +46,8 @@ MOST = 200                   # names in one answer to the first day's list
 # `asked`: {area: {account: employee}}, let into an area that was merged into this one. `places`: {area: {account: {employee, as}}}, the own places
 # that count; `refused`: the same, of those that got a no. `rooms`: {address: what it belonged to when it was last confirmed}.
 CHANGES_A_DAY = 50           # lines of one person's changes; more are counted in one line, so nobody pushes older lines out
-OWNERS = (MANAGER, LEVEL)    # what the owner confirms (before the handover the first administrator); nobody is let into these
-HR_CONFIRMS_MANAGERS = False   # the owner has not decided yet; True: the HR Head confirms OWNERS (`_by_hr`)
+OWNERS = (MANAGER, LEVEL)    # what the HR Head confirms, and the owner of administrators and HR people (`_by_hr`); nobody is let into these
+HR_CONFIRMS_MANAGERS = True    # decided by the owner on 27 December 2026; of administrators and HR people the owner is asked (`_by_hr`)
 SITE = 'site:'               # a site of no project is confirmed by the HR Head, as {group:site:NAME}
 PARTS = ('departments', 'projects', 'sites')
 EMPTY = {'v': 0, 'asked': {}, 'places': {}, 'refused': {}, 'rooms': {}, 'on': False, 'open': {}, 'before': None, 'answered': {}, 'lines': []}
@@ -142,7 +143,7 @@ def _line(state, act, key, user, by=None):
     if by:
         values.update(by=ownership.full_name(by), role='owner' if ownership.is_owner_account(by) and kind == GROUP else 'hr_head')
         if kind in OWNERS:
-            values['role'] = 'owner' if ownership.is_owner_account(by) else 'hr_head' if _by_hr(kind) else 'administrator'
+            values['role'] = 'owner' if ownership.is_owner_account(by) else 'hr_head' if _hr_head(by) else 'administrator'
         elif kind != GROUP:
             values.pop('role')   # the sentence says it: head of Accounts, project manager of project A
     state['lines'].append([int(time.time()), f'line_area_{act}_{kind}', values])
@@ -243,6 +244,12 @@ def _writes_rows(user):
     """An administrator or HR may write a designation, its level and a project's row, so they may have made themselves the project manager:
     such a one, by whichever account, lets nobody into a project."""
     return bool(installed.same_person(user, sorted({*installed.holders(owner_rules.ADMIN_ROLE), *installed.holders(installed.HR_ROLE)})))
+
+
+def _owner_asked(user):
+    """Administrators and HR people, by any account: whether they are a project manager or have a wider level the owner says, not the HR Head."""
+    from erpnext_drive_integrations.custom_hr import access
+    return _writes_rows(user) or bool(installed.same_person(user, sorted({each for role in access.HR_ROLES for each in installed.holders(role)})))
 
 
 def _owner(user):
@@ -415,8 +422,8 @@ def _hr_head(user):
 
 
 def _by_hr(kind):
-    """Whether the HR Head confirms this kind, and not the owner: once HR_CONFIRMS_MANAGERS is on, while there is an HR Head who can. Of an HR Head
-    or an administrator, by any account (`_writes_rows`), the owner is asked all the same."""
+    """Whether the HR Head confirms this kind, and not the owner: while there is an HR Head who can. Of administrators and HR people
+    (`_owner_asked`) the owner is asked all the same."""
     return HR_CONFIRMS_MANAGERS and kind in OWNERS and any(_hr_head(user) and _here(user, _employee(user)) for user in _hr_heads())
 
 
@@ -511,7 +518,7 @@ def _top(kind, area, people=()):
     administrator's try is a line of the record of administrators."""
     from erpnext_drive_integrations.custom_hr import access
     by_hr = _by_hr(kind)
-    if kind in OWNERS and (not by_hr or people and all(_writes_rows(each) for each in people)):     # as a head is installed: by the owner, before the handover by the first administrator
+    if kind in OWNERS and (not by_hr or people and all(_owner_asked(each) for each in people)):     # as a head is installed: by the owner, before the handover by the first administrator
         user = installed._actor()[0]
         if not on():
             refuse('area_not_on')
@@ -523,7 +530,7 @@ def _top(kind, area, people=()):
             DOCTYPES[PROJECT if by_hr else kind][0], area)):
         refuse('not_found')
     mine = _hr_head(user) if by_hr else (kind, area) in top_of(user)
-    of_hr_heads = [_writes_rows(each) if by_hr else bool(installed.same_person(each, _hr_heads())) for each in people if kind == GROUP or by_hr]
+    of_hr_heads = [_owner_asked(each) if by_hr else bool(installed.same_person(each, _hr_heads())) for each in people if kind == GROUP or by_hr]
     if any(of_hr_heads):
         if all(of_hr_heads) and access.is_owner(user):
             return user
@@ -616,8 +623,8 @@ def without_top():
 
 @frappe.whitelist(methods=['GET'])
 def areas_list():
-    """For the head of a department, a project manager and the HR Head (the groups), and for the owner the new project managers (kind `manager`), the wider levels of people without a department (kind `level`) and the groups with the HR Heads only, whose
-    own entry the owner decides. `on`: the owner switched the rule on; until then `areas` is empty for everybody, as it is for everybody else later. Each: `kind` (department, project, group), `area`, `label`, `people` (`user`, `name`, `by`, `at`: seconds), `waiting` (`user`, `name`: had access through the old level, yes or no is
+    """For the head of a department, a project manager and the HR Head (the groups), for the HR Head also the new project managers (kind `manager`) and the wider levels of people without a department (kind `level`), and for
+    the owner those two of administrators and HR people, and the groups with the HR Heads only, whose own entry the owner decides. `on`: the owner switched the rule on; until then `areas` is empty for everybody, as it is for everybody else later. Each: `kind` (department, project, group), `area`, `label`, `people` (`user`, `name`, `by`, `at`: seconds), `waiting` (`user`, `name`: had access through the old level, yes or no is
     asked), `placed`
     (`user`, `name`: somebody put them here by a record; it counts after a yes), `history` (`act`: in, off, no, over; `name`, `by`, `at`), newest first. `people`: whom one may let in (`owner_decides`: in a group only
     the owner). `rooms`, for the HR Head and the owner: chat rooms that a new department, project or site would open (`area`, `label`, `departments`,
@@ -639,7 +646,7 @@ def areas_list():
     for key in sorted(claims):
         kind, _, area = key.partition(':')
         if kind in OWNERS and (asked or shared and decides):
-            who = {u for u in _unconfirmed(state, key, claims) if not shared or _writes_rows(u) == bool(asked)}
+            who = {u for u in _unconfirmed(state, key, claims) if not shared or _owner_asked(u) == bool(asked)}
             if who:
                 mine.append((kind, area))
                 only.update({(kind, area): who} if shared else {})
@@ -718,7 +725,8 @@ def _names(value):
 @frappe.whitelist(methods=['POST'])
 def area_answer(kind, area, yes=None, no=None, of='waiting', request_id=None):
     """The list `waiting` of one area, or with `of` = `placed` that one, with one fingerprint: `yes` and `no` are lists of accounts from it; who is in
-    neither waits on. `manager` and `level`: only `placed`, by the owner (before the handover the first administrator; else owner_only).
+    neither waits on. `manager` and `level`: only `placed`, by the HR Head (else area_hr_head_only); of administrators and HR people
+    by the owner (before the handover the first administrator; else owner_only), and of everybody while there is no HR Head.
     All or nothing. Refusals: as area_let_in; request_too_old also when a name no longer waits: read the list again."""
     def act():
         good, bad = _names(yes), _names(no)
@@ -976,7 +984,7 @@ def _sync():
 def _begin(state):
     """The own places of today count, so nobody loses theirs. Not those of administrators and HR, by any account: they may have written them
     themselves the day before, so the top person is asked (for a project manager, and a
-    wider level without a department, the owner). The owner's own count."""
+    wider level without a department, the owner is). The owner's own count."""
     state['places'], claims = {}, _claims()
     writers = {user for user in {user for people in claims.values() for user in people} if _writes_rows(user) and not _owner(user)}
     for key, people in claims.items():

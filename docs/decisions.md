@@ -20,13 +20,14 @@ discussion that led to a decision is not repeated here.
 - **Off until the owner switches it on** (`areas_by_top_person`), because the phone app needs its screen first. That day is the first day: whoever saw an area through the old level is out until its top person says yes.
 - **Being in a chat space opens no room** (design; in force whatever the switch says). A room is entered by the bot's invitation only, except one marked "everyone"; a closed room is not listed in its space. Replaces: every member
   of a space could open its rooms. Alternative: the old join rule with a faster run; dropped, because earlier messages could be read until then.
-- **With the switch on, a record alone opens nothing** (design). A department, level or site written later counts after the area's top person said yes, a new project manager after the owner did (before the handover the first
-  administrator), a room that a new record would open after the HR Head or the owner did; never by the one it lets in. Of administrators and HR nothing counts by itself on the first day. The owner's own places count at once. Why: they can write those records.
+- **With the switch on, a record alone opens nothing** (design). A department, level or site written later counts after the area's top person said yes, a new project manager after the HR Head did (next point), a room that a new record would open after the HR Head or the owner did; never by the one it lets in. Of administrators and HR nothing counts by itself on the first day. The owner's own places count at once. Why: they can write those records.
   Alternative: only report such changes; dropped, because the person would have read everything by Monday.
 - **Known limit:** who reports to whom counts at once, and includes giving tasks. Changes of it by administrators and HR are a line of the Monday report. Its sentences are agreed (owner, 27 December 2026: "yes, these sentences are fine").
-- **Open:** whether the HR Head confirms a new project manager, and a wider level of somebody without a department, instead of the owner; prepared and off (`HR_CONFIRMS_MANAGERS`). Of administrators
-  and HR the owner stays the one who answers. A heading of their own for these lines; until
-  then they stand under "Administrators and heads".
+- **Who confirms a new project manager or site supervisor?** "The HR Head. For administrators and HR people, you" (the owner; decided by the owner, 27 December 2026: "go"; `HR_CONFIRMS_MANAGERS`). In force
+  with the switch above. It covers every wider level of somebody without a department. Replaces, of the same day: the owner confirmed each one. HR people: the roles HR Manager and HR User; they and
+  administrators are recognised by any account of theirs (design). Before the handover the first administrator stands in for the owner; while there is no HR Head who can answer, the owner is asked about
+  everybody (design), so nobody waits for good.
+- **Open:** a heading of their own for these lines; until then they stand under "Administrators and heads".
 - **Where:** guide `docs/guides/team-tasks-and-inbox.md`, 3a; SOPs `docs/sop/team-tasks.md`, 7 and 8, and `docs/sop/chat-spaces-and-rooms.md`; code `team_tasks/areas.py`, `chat_rooms/sync.py`; tests `tests/test_team_areas.py`.
   AI-assisted by Claude Code.
 

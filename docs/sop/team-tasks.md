@@ -88,7 +88,8 @@ closed groups. Nobody else can, and nobody stands in while the post is empty. Al
 5. **HR Head:** your own entry into a group needs the owner's yes.
 6. **When somebody joins or moves** (new department, new site): their record alone opens nothing. The head confirms the department, the project
    manager the site, the HR Head a site of no project. Check that you know the person and expected them; if not, say no and tell the owner.
-7. **New project manager, or a designation with a wider level for somebody without a department:** the owner confirms each one (before the handover the first administrator), after asking whoever wanted it.
+7. **New project manager, or a designation with a wider level for somebody without a department:** the HR Head confirms each one, after asking whoever wanted it.
+   For administrators and HR people the owner does (before the handover the first administrator), and for everybody while there is no HR Head.
 8. **A chat room that a new department, project or site would open:** the HR Head or the owner confirms it, only when the change was wanted.
    A room that was a group stays one until then.
 

@@ -99,9 +99,10 @@ Projects and departments are two dimensions: the project manager is top in their
 7. **No top person, no entry:** nobody stands in. `areas.without_top()` names such projects and departments for the first owner's list.
 8. During implementation and migration nobody gets a message about it; it is recorded and listed all the same.
 9. **Records alone open nothing.** The own places of the day the rule is switched on count. A department, a designation's level or a site row written later
-   counts after the area's top person confirmed it (`placed`); a new project manager after the owner did (before the handover the first
-   administrator). Of administrators and HR, by any account, nothing counts by itself on the first day: they may have written it the day before. Their department, level and sites are asked of the top person, their projects, and a level without a department, of the owner. A no is not asked again until the record changes.
-   A wider level of somebody without a department is asked of the owner. **The owner's own places count at once**, also as project manager: nobody stands above them.
+   counts after the area's top person confirmed it (`placed`); a new project manager after the HR Head did (below). Of administrators and HR, by any account, nothing counts by itself on the first day: they may have written it the day before. Their department, level and sites are asked of the top person, their projects, and a level without a department, of the owner (of HR people who are not the HR Head only what they get later). A no is not asked again until the record changes.
+   **A new project manager, and a wider level of somebody without a department** (a site supervisor, for example), **the HR Head confirms; of administrators and HR people** (HR Manager, HR User), by any account,
+   **the owner** (owner, 27 December 2026; replaces: the owner confirmed each one). Before the handover the first administrator stands in for the owner. Without an HR Head who can answer the owner is asked about
+   everybody. Code: `HR_CONFIRMS_MANAGERS`, `_by_hr`, `_owner_asked`. **The owner's own places count at once**, also as project manager: nobody stands above them.
 10. **What a chat room belongs to is kept too.** A new department, project or site of the right name opens no room, and a group stays a group,
     until the HR Head or the owner confirms it. A change that would let the HR Head in, by any account of theirs, their own record or what a top person let them into, only the owner confirms. This binds only while the
     rule is on; before that the records count as they are.
