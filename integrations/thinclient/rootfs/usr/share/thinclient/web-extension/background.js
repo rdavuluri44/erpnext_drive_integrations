@@ -748,7 +748,8 @@ const SEARCH_WORDS_MAX = 500;      // characters of words searched for
 // (`javascript:`, `file:`, `data:`, `mailto:`, `ftp:`, ...), a user name or name@host, an IP address (v4, v6),
 // localhost, our own names (the Desk and every host the settings name: sites.json `own`), private network names,
 // paths of this machine or the office network (`C:\`, `\\server`, `/etc`, `//server`), and a path under one of our
-// own names' first label (`erp/app`, `desk/files`). One word with a slash ("TDS/TCS", "24/7", "server/share") is words.
+// own names' first label or a machine's usual name (`erp/app`, `desk/files`, `server/share`, `nas/files`), one of our
+// own names' first label alone ("erp", "Desk"; "desk lamp" is words). One word with a slash ("TDS/TCS", "24/7") is words.
 const PRIVATE_SUFFIXES = ['ts.net', 'tailscale.net', 'localhost', 'local', 'localdomain', 'internal', 'intranet', 'lan',
   'home', 'home.arpa', 'corp', 'private'];
 const SCHEMES = ['http', 'https', 'javascript', 'vbscript', 'data', 'file', 'filesystem', 'blob', 'mailto', 'tel', 'sms',
@@ -763,12 +764,19 @@ function ipLike(word) {
   return /^[0-9a-f]{1,4}(:[0-9a-f]{1,4}){7}(%[0-9a-z]+)?$/i.test(w);                                 // v6, 8 groups
 }
 
-// The first label of each of our own names ("erp" of erp.example.com): a word that starts with it and a slash is ours.
+// The first label of each of our own names ("erp" of erp.example.com), and a machine's usual names: a word that starts
+// with one of them and a slash is a path of ours or of the office network ("erp/app", "server/share").
+const MACHINE_WORDS = ['server', 'nas', 'share', 'fileserver', 'printer', 'router', 'storage', 'backup', 'host', 'pc'];
+
+function isOurLabel(head) {
+  const own = [hostOf(cfg.desk || '')].concat(Array.isArray(cfg.own) ? cfg.own : []);
+  return own.some((d) => typeof d === 'string' && d && d.toLowerCase().split('.')[0] === head);
+}
+
 function ourLabel(word) {
   const head = String(word || '').split('/')[0].toLowerCase();
   if (!head || !String(word).includes('/')) return false;
-  const own = [hostOf(cfg.desk || '')].concat(Array.isArray(cfg.own) ? cfg.own : []);
-  return own.some((d) => typeof d === 'string' && d && d.toLowerCase().split('.')[0] === head);
+  return isOurLabel(head) || MACHINE_WORDS.includes(head);
 }
 
 function ourName(host) {
@@ -801,7 +809,10 @@ function addressOf(t) {
   try { u = new URL(t); } catch (e) { return null; }
   if ((u.protocol !== 'https:' && u.protocol !== 'http:') || !u.hostname || u.username || u.password) return null;
   const h = u.hostname;
-  if (!/^[a-z0-9.-]+$/.test(h) || /^[0-9.]+$/.test(h) || !h.includes('.') || ourName(h)) return null;
+  if (!/^[a-z0-9.-]+$/.test(h) || /^[0-9.]+$/.test(h) || !h.includes('.')) return null;
+  // a full address of the Desk opens in the Desk, as a link from a site does (P276; coordinator with the Windows
+  // client, 27 December 2026); our other names are refused
+  if (ourName(h) && !(cfg.desk && u.origin === cfg.desk)) return null;
   u.hash = '';
   return u.href.length <= ADDRESS_MAX ? u.href : null;
 }
@@ -826,6 +837,7 @@ function readTyped(text) {
     if (/^[(\[<"'`{]/.test(t) || ipLike(t) || hostPart.includes('@') || hostPart.includes('\\')) {
       return wordOk(t) ? search(raw) : {kind: 'no'};
     }
+    if (isOurLabel(t.toLowerCase())) return {kind: 'no'};      // one of our names alone ("erp", "Desk")
     if (hostPart.replace(/:[0-9]*$/, '').replace(DOTS, '.').includes('.')) {
       const url = addressOf('https://' + t.replace(DOTS, '.'));
       return url ? {kind: 'address', url} : {kind: 'no'};
@@ -880,7 +892,7 @@ function followTarget(tabId, target) {
 function go(site, text) {
   const entry = st.tabs.find((t) => t.site === site && t.plus);
   if (!entry || entry.win !== null) return {ok: false};
-  const url = typedUrl(text);       // our own names (the Desk too) are neither an address nor words here
+  const url = typedUrl(text);       // a full address of the Desk goes to the Desk below; our other names are neither
   if (!url) {
     const search = searchUrl(text);
     if (!search) return {ok: false};

@@ -32,7 +32,8 @@ discussion that led to a decision is not repeated here.
   the Windows client): another scheme, name@host or a mail address, an IP address, localhost, our own names, private
   network names; then, or when DuckDuckGo is not on the list: "This is not a website address. Check it and try again."
   under the box (owner, "go with c"), which keeps what was typed. What counts as an address, words or neither follows
-  one table shared with the Windows client (our own names, the Desk's too, are neither). The words are never logged
+  one table shared with the Windows client (a full address of the Desk opens in the Desk, as a link does; our other
+  names and names alone are neither). The words are never logged
   (host only) and never sent in an ask (a DuckDuckGo page goes as its host alone). **Set
   aside:** no search ("go with c", replaced), a search of our own (SearXNG: one more service to run and keep).
 - **Why:** the full address and the reason let the admin decide at once (allow or refuse, with the other permissions on

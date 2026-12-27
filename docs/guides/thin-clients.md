@@ -5078,7 +5078,7 @@ the Desk, which was proposed and never built.
 | Words that are not an address, e.g. "gst portal" (owner, 27 December 2026: "lets go with 'a'") | DuckDuckGo's light results page for those words, in that tab | Pick a result |
 | A result on the list | The site opens in that tab | — |
 | A result not on the list | Our page, as for any address: "This site is not on our list. Why do you need it?" | "Ask admin to allow" / "Cancel" |
-| Neither an address nor words (another scheme such as `javascript:` or `file:`, name@host or a mail address, an IP address, localhost, one of our own names (the Desk's too), a private network name, a path such as `C:\` or `/etc`), or words while DuckDuckGo is not on the list (the administrator removed it) | "This is not a website address. Check it and try again." under the box; the box keeps what was typed | Correct it, Enter |
+| Neither an address nor words (another scheme such as `javascript:` or `file:`, name@host or a mail address, an IP address, localhost, one of our own names (a full address of the Desk opens in the Desk), a private network name, a path such as `C:\` or `/etc`), or words while DuckDuckGo is not on the list (the administrator removed it) | "This is not a website address. Check it and try again." under the box; the box keeps what was typed | Correct it, Enter |
 | The address is allowed | The site opens in that tab | — |
 | Not allowed, or a link inside an allowed site leads to one (the page itself, not a picture or a frame in it) | "This site is not on our list. Why do you need it?", the full address, a box for the reason (at most 300 characters) | "Ask admin to allow" (pressable once a reason is typed) / "Cancel" |
 | After Ask | "Sent to your administrator." | — |
@@ -5148,8 +5148,10 @@ private network control servers; full stops of other scripts count as dots), a p
 names (`erp/app`, `desk/files`; "desk lamp" stays words), a private network name (`PRIVATE_SUFFIXES`: `.ts.net`,
 `.local`, `.internal`, `.lan`, `.home.arpa` and the like), a path of this machine or the office network (`C:\`,
 `\\server`, a text that starts with "/"), an address that does not read as one ("Rs.500"), or words over 500
-characters (`SEARCH_WORDS_MAX`). **Our own names, the Desk's too, are refused in the box**: an address of the Desk typed
-there no longer opens in the Desk (P276 still holds for links). Then, and for words while DuckDuckGo is not on the list:
+characters (`SEARCH_WORDS_MAX`). **A full address of the Desk** (its host with a dot, with or without https:// and a
+path) **opens in the Desk**, exactly as a link from a site does (P276; coordinator with the Windows client, 27 December
+2026): never searched, no sentence. The thin client knows one Desk (its origin, `https`, no other port); our other
+names, and names alone ("erp", "Desk", "erp/app", "server/share", "nas/files"; `MACHINE_WORDS`), are neither. Then, and for words while DuckDuckGo is not on the list:
 "This is not a website address. Check it and try again." (`TEXTS.notReadable`; owner, 27 December 2026, "go with c",
 kept as the fallback) under the box, which keeps what was typed. **The words are never written to our logs**:
 thinclient-web-ctl logs the host only (`html.duckduckgo.com`). **An ask never carries them**: a DuckDuckGo page as the

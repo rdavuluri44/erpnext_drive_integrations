@@ -338,7 +338,7 @@ PLUS_SCENARIO = r"""
   // the Desk's own address typed: it opens in the Desk
   await w.say({cmd: 'new'});
   out.toDeskReply = await w.say({cmd: 'go', site: '+2', text: 'https://erp.example.com/desk/todo'});
-  out.toDesk = w.store.st.desk || null;
+  out.toDesk = w.store.st.desk;
   // Ctrl+Tab steps through the + tabs too
   w.chrome.runtime.onMessage.fire({cmd: 'step', by: 1}, {id: 'x'}, () => {});
   await settle();
@@ -416,18 +416,27 @@ TYPED = [
     ("localhost", "no"),
     ("localhost:8080", "no"),
     ("open localhost", "no"),
-    ("erp.example.com", "no"),
-    ("https://erp.example.com/app/x", "no"),
+    ("erp.example.com", "desk:https://erp.example.com/"),
+    ("https://erp.example.com/app/x?a=1", "desk:https://erp.example.com/app/x?a=1"),
+    # the shared table says desk: for a second Desk host; the thin client knows one Desk (erp.example.com here)
+    ("https://desk.example.com/desk/task/T-1", "no"),
+    ("http://erp.example.com/app/x", "no"),
+    ("https://erp.example.com:8443/", "no"),
+    ("https://me:secret@erp.example.com/", "no"),
+    ("see https://erp.example.com/app/x", "no"),
+    ("erp", "no"),
+    ("Desk", "no"),
     ("a.desk.example.com", "no"),
     ("ERP.example.com. password", "no"),
     ("(erp.example.com)", "no"),
-    ("erp。example。com", "no"),
+    ("erp。example。com", "desk:https://erp.example.com/"),
     ("TDS/TCS", "search:TDS/TCS"),
     ("GST/IGST", "search:GST/IGST"),
     ("24/7", "search:24/7"),
     ("27/12/2026", "search:27/12/2026"),
     ("and/or", "search:and/or"),
-    ("server/share", "search:server/share"),
+    ("server/share", "no"),
+    ("nas/files", "no"),
     ("erp/app", "no"),
     ("ERP/app/user", "no"),
     ("open desk/files now", "no"),
@@ -457,11 +466,13 @@ TYPED_SCENARIO = r"""
   for (const [text] of CASES) {
     await w.say({cmd: 'new'});
     const site = w.store.st.active;
+    const desk = w.store.st.desk ? w.store.st.desk.seq : 0;
     const reply = await w.say({cmd: 'go', site, text});
     const entry = w.store.st.tabs.find((t) => t.site === site);
     const search = 'https://html.duckduckgo.com/html/?q=';
-    out.push(reply.ok === false ? 'no' : entry.url.startsWith(search)
-      ? 'search:' + decodeURIComponent(entry.url.slice(search.length)) : entry.url);
+    const toDesk = w.store.st.desk && w.store.st.desk.seq !== desk ? 'desk:' + SITES.desk + w.store.st.desk.path : '';
+    out.push(reply.ok === false ? 'no' : toDesk || (entry.url.startsWith(search)
+      ? 'search:' + decodeURIComponent(entry.url.slice(search.length)) : entry.url));
     await w.say({cmd: 'close', site});
   }
   console.log(JSON.stringify(out));
@@ -565,8 +576,8 @@ class TheExtension(unittest.TestCase):
         self.assertEqual(out['page'], 'chrome-extension://x/blocked.html#u=https%3A%2F%2Felsewhere.example%2Fp%3Fq%3D1'
                                       '&f=https%3A%2F%2Fwww.tax.example.org%2Fa%3Fb%3D1')
         self.assertIsNone(out['desk'], 'the Desk is not told: the person asks on our page')
-        # our own names, the Desk too, are neither an address nor words in the box (the shared table)
-        self.assertEqual((out['toDeskReply'], out['toDesk']), ({'ok': False}, None))
+        # a full address of the Desk opens in the Desk, as a link does
+        self.assertEqual((out['toDeskReply'], out['toDesk']['path']), ({'ok': True}, '/desk/todo'))
         self.assertEqual(out['stepped'], '', 'from the last tab round to the tiles')
         self.assertEqual(out['answer'], {'state': 'sent'})
         ask = out['asks'][0]
