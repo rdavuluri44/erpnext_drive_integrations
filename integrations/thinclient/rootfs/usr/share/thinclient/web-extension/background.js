@@ -839,8 +839,11 @@ const SEARCH_WORDS_MAX = 200;      // characters of words searched for (as the W
 // own names' first label or a machine's usual name (`erp/app`, `desk/files`, `server/share`, `nas/files`), one of our
 // own names' first label alone ("erp", "Desk"; "desk lamp", "server", "printer price" are words). One word with a slash
 // ("TDS/TCS", "24/7", "printers/scanners") is words.
-const PRIVATE_SUFFIXES = ['ts.net', 'tailscale.net', 'localhost', 'local', 'localdomain', 'internal', 'intranet', 'lan',
-  'home', 'home.arpa', 'corp', 'private'];
+// The shared table's `private`: a private name only after a dot ("nas.lan") or directly before a slash ("lan/x"); alone
+// they are everyday words and are searched ("home loan rates"), except localhost; an entry with a dot (home.arpa) is
+// one of them alone too.
+const PRIVATE_SUFFIXES = ['localhost', 'local', 'localdomain', 'internal', 'intranet', 'private', 'lan', 'home', 'corp',
+  'home.arpa', 'ts.net'];
 const SCHEMES = ['http', 'https', 'javascript', 'vbscript', 'data', 'file', 'filesystem', 'blob', 'mailto', 'tel', 'sms',
   'ftp', 'ftps', 'sftp', 'ssh', 'smb', 'nfs', 'git', 'ldap', 'telnet', 'ws', 'wss', 'chrome', 'chrome-extension',
   'chrome-untrusted', 'devtools', 'edge', 'about', 'view-source', 'intent', 'jar', 'ms-settings'];
@@ -866,13 +869,16 @@ function isOurLabel(head) {
 function ourLabel(word) {
   const head = String(word || '').split('/')[0].toLowerCase();
   if (!head || !String(word).includes('/')) return false;
-  return isOurLabel(head) || MACHINE_WORDS.includes(head);
+  // a machine's name with a number after it ("server1", "nas-2") counts as the name itself
+  return isOurLabel(head) || MACHINE_WORDS.includes(head.replace(/-?[0-9]+$/, '')) || PRIVATE_SUFFIXES.includes(head);
 }
 
 function ourName(host) {
   const h = String(host || '').toLowerCase().replace(DOTS, '.').replace(/\.+$/, '');
   if (!h) return false;
-  if (h === 'localhost' || PRIVATE_SUFFIXES.some((x) => h.endsWith('.' + x))) return true;
+  if (h === 'localhost' || PRIVATE_SUFFIXES.some((x) => h.endsWith('.' + x) || (x.includes('.') && h === x))) {
+    return true;
+  }
   const own = [hostOf(cfg.desk || '')].concat(Array.isArray(cfg.own) ? cfg.own : []);
   return own.some((d) => typeof d === 'string' && d && (h === d.toLowerCase() || h.endsWith('.' + d.toLowerCase())));
 }
@@ -926,14 +932,30 @@ function carriesOurs(text) {
   const own = [hostOf(cfg.desk || '')].concat(Array.isArray(cfg.own) ? cfg.own : [])
     .filter((d) => typeof d === 'string' && d).map((d) => d.toLowerCase());
   if (own.some((d) => new RegExp('(^|[^a-z0-9])' + escapeRe(d) + '(?![a-z0-9])').test(t))) return true;
-  const labels = own.map((d) => d.split('.')[0]).concat(MACHINE_WORDS);
+  const labels = own.map((d) => d.split('.')[0]).concat(PRIVATE_SUFFIXES);
   if (labels.some((l) => new RegExp('(^|[^a-z0-9-])' + escapeRe(l) + '/').test(t))) return true;
+  if (MACHINE_WORDS.some((l) => new RegExp('(^|[^a-z0-9-])' + escapeRe(l) + '(-?[0-9]+)?/').test(t))) return true;
+  // a path anywhere: a word that begins with "/" and goes on ("/etc/hosts", "//server/share"), or a drive ("C:/x")
+  if (/(^|\s)\/[^\s]/.test(t) || /(^|[^a-z0-9])[a-z]:\//.test(t)) return true;
   if (/(^|[^a-z0-9-])localhost(?![a-z0-9-])/.test(t)) return true;
   if (PRIVATE_SUFFIXES.some((x) => new RegExp('[a-z0-9-]\\.' + escapeRe(x) + '(?![a-z0-9-])').test(t))) return true;
+  if (PRIVATE_SUFFIXES.some((x) => x.includes('.') && new RegExp('(^|[^a-z0-9])' + escapeRe(x) + '(?![a-z0-9])').test(t))) {
+    return true;
+  }
   return ipv4In(t) || IPV6_IN.test(t);
 }
 
+// Quotes of every kind (straight, curly, angle, apostrophes, backticks): the checks run once more without them, so
+// '"server"/share' or 'erp."example".com' are refused as their plain forms are (the shared table).
+const QUOTES = /["'`\u00b4\u2018\u2019\u201a\u201b\u201c\u201d\u201e\u201f\u00ab\u00bb\u2039\u203a]/g;
 function readTyped(text) {
+  const first = readTypedOnce(text);
+  if (first.kind === 'no' || typeof text !== 'string' || !QUOTES.test(text)) return first;
+  QUOTES.lastIndex = 0;
+  return readTypedOnce(text.replace(QUOTES, '')).kind === 'no' ? {kind: 'no'} : first;
+}
+
+function readTypedOnce(text) {
   // invisible characters (Unicode's "format" characters, such as a zero-width space) are taken out first; the joiners
   // that some scripts need (U+200C, U+200D) stay in the words searched for, never in what is checked
   const kept = typeof text === 'string' ? text.replace(/(?![\u200c\u200d])\p{Cf}/gu, '').trim() : '';

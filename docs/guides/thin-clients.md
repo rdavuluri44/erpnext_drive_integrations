@@ -5130,7 +5130,18 @@ does no harm: the server answers `waiting`). "Back" (`TEXTS.back`) shows on our 
 **Safeguards** (a review of 27 December 2026):
 - Invisible characters (Unicode's format characters, such as a zero-width space) are taken out of what was typed first
   (the joiners some scripts need, U+200C and U+200D, stay in the words searched for, never in what is checked; an IP
-  address counts only with every part at most 255).
+  address counts only with every part at most 255). Every check runs twice: on the text as typed and once with all
+  quotes taken out (straight, curly, angle, apostrophes, backticks), so '"server"/share x' or 'erp."example".com' are
+  refused as their plain forms are; a hit in either makes it neither.
+- The private network's words (`PRIVATE_SUFFIXES`, the shared table's `private`: localhost, local, localdomain,
+  internal, intranet, private, lan, home, corp, home.arpa, ts.net) make a private name only after a dot ("nas.lan",
+  "pc.corp") or directly before a slash ("home/x", "lan/files"). Alone they are everyday words and are searched ("home
+  loan rates", "internal audit", "local news", "LAN cable price"); localhost alone never is, and an entry with a dot
+  (home.arpa, ts.net) is refused alone too. "home/office" is refused, "home / office" is searched.
+- A path anywhere in the text makes it neither: a word that begins with "/" and goes on ("open /etc/hosts now",
+  "//server2/share"), or a drive letter with ":/" ("open C:/Users/x now"). A machine's name with a number after it
+  ("server1", "nas-2") counts as the name itself before a slash. A "/" alone ("home / office"), "and/or" and "km/h" stay
+  words. The shared table (159 cases) is the test's `TYPED`.
   Then words are never searched when one of our names (the Desk's host, sites.json `own`), a private network name, an
   IP address (v4 or v6), localhost, or a machine's name or our names' first label followed by a slash appears
   **anywhere** in them, with anything attached ("site:erp.example.com invoice", "x=erp.example.com y",

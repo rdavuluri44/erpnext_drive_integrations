@@ -452,6 +452,7 @@ PLUS_SCENARIO = r"""
 
 # What is typed in the + tab's box, read the same way by the thin client and the Windows client (the shared table of
 # 27 December 2026): an address opened or asked for, 'search:<words>', or 'no' ("This is not a website address.").
+TYPED_PRIVATE = ["localhost", "local", "localdomain", "internal", "intranet", "private", "lan", "home", "corp", "home.arpa", "ts.net"]
 TYPED_MACHINES = ["server", "nas", "share", "fileserver", "printer", "router", "storage", "backup", "host", "pc"]
 TYPED_OURS = ["erp.example.com", "desk.example.com"]
 TYPED = [
@@ -553,6 +554,37 @@ TYPED = [
     ("url=localhost:8080 y", "no"),
     ("files:server/share x", "no"),
     ("files:ser\u2060ver/share x", "no"),
+    ("home loan rates", "search:home loan rates"),
+    ("private limited company", "search:private limited company"),
+    ("internal audit", "search:internal audit"),
+    ("local news", "search:local news"),
+    ("work from home rules", "search:work from home rules"),
+    ("Home", "search:Home"),
+    ("intranet meaning", "search:intranet meaning"),
+    ("LAN cable price", "search:LAN cable price"),
+    ("Zenith corp.", "search:Zenith corp."),
+    ("\"private\" limited", "search:\"private\" limited"),
+    ("\"gst portal\"", "search:\"gst portal\""),
+    ("what's new in GST", "search:what's new in GST"),
+    ("home/x", "no"),
+    ("open intranet/news now", "no"),
+    ("x=lan/files y", "no"),
+    ("pc.corp login", "no"),
+    ("\"localhost\" down", "no"),
+    ("\"server\"/share x", "no"),
+    ("\"server\"/share", "no"),
+    ("\u201cserver\u201d/share x", "no"),
+    ("'nas'/files x", "no"),
+    ("\"erp\"/app x", "no"),
+    ("erp.\"example\".com login", "no"),
+    ("192.\"168\".1.20 down", "no"),
+    ("open C:/Users/x now", "no"),
+    ("open /etc/hosts now", "no"),
+    ("open //server2/share now", "no"),
+    ("server1/share x", "no"),
+    ("nas-2/files x", "no"),
+    ("home / office", "search:home / office"),
+    ("km/h", "search:km/h"),
     ("my example.com", "search:my example.com"),
     ("xerp.example.com page", "search:xerp.example.com page"),
     ("std::vector example", "search:std::vector example"),
@@ -609,6 +641,15 @@ TYPED_MORE = [
     ("https://erp.example.com/app?cmd=frappe.client.get", "no"),
     ("erp.example.com/x?CMD=y", "no"),
     ("https://erp.example.com/app#x?cmd=y", "no"),
+    # a "/" alone, and words with a slash, stay searched (coordinator with the Windows client's reviewer, 27 December)
+    ("home / office", "search:home / office"),
+    ("and/or", "search:and/or"),
+    ("km/h", "search:km/h"),
+    ("open C:/Users/x now", "no"),
+    ("open /etc/hosts now", "no"),
+    ("open //server2/share now", "no"),
+    ("server1/share x", "no"),
+    ("nas-2/files x", "no"),
 ]
 
 TYPED_SCENARIO = r"""
@@ -870,6 +911,9 @@ class TheExtension(unittest.TestCase):
     def test_what_is_typed_reads_as_the_shared_table(self):
         background = (EXT / 'background.js').read_text(encoding='utf-8')
         self.assertIn('const MACHINE_WORDS = %s;' % json.dumps(TYPED_MACHINES).replace('"', "'"), background)
+        private = background[background.index('const PRIVATE_SUFFIXES = ['):]
+        private = private[private.index('['):private.index('];') + 1]
+        self.assertEqual(json.loads(private.replace("'", '"')), TYPED_PRIVATE, "the table's `private` list")
         cases = TYPED + TYPED_MORE
         scenario = TYPED_SCENARIO.replace('OURS', json.dumps(TYPED_OURS)).replace(
             'CASES', json.dumps([[a] for a, _ in cases], ensure_ascii=False))
