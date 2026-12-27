@@ -4,6 +4,38 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### Thin clients: the camera and the microphone inside a desk, by the seat rule of headsets (P281, P327, owner, 22 and 27 December 2026)
+
+- **Decided (owner):** 22 December 2026: "make sure cam, mic, speaker work. we might use matrix voice calls and video
+  conference in future"; 27 December 2026: everything open goes into this build, which for the thin client includes
+  the camera inside a second desk.
+- **Decision:** on a PC with desks, a USB camera (video class `0e`) goes to a desk whole, with its microphone, by the
+  rule USB headsets already follow (`tchost.assign_seats`): on a desk's seat (the hub or receiver of its keyboard) it
+  is that desk's; a loose one goes to the first desk with a keyboard and no camera; the PC's own built-in camera on a
+  fixed USB port is desk 1's, like the PC's own keyboard, touchpad and sound; a `host.seats` pin wins. A camera with a
+  microphone is one device for one desk, never split. Desk 1 keeps the PC's own microphone and speaker; desk 2 and up
+  take theirs from their seat (the camera's microphone, a USB headset or USB microphone, a USB speaker). Nothing on
+  any screen changes and there is no new setting.
+- **Replaces:** the line of the entry "USB cameras on the PC itself" (owner, 22 December 2026, "yes" to it as
+  recommended): "They still never pass to desks (`tcusb.DESK_CLASSES` has no `0e`, so a desk is never given a webcam
+  whole)". `DESK_CLASSES` now has `0e`. The same entry's camera on the PC itself is unchanged.
+- **Why:** under the desks the kiosk does not run, so a camera kept by the PC was used by nobody: no desk had a camera,
+  not even desk 1 on a PC that runs only desk 1. Following the headset rule needs no new choice for the administrator
+  and no new text. The PC's own built-in camera goes to desk 1 because every other built-in part of the PC (keyboard,
+  touchpad, speaker and microphone) is already desk 1's; a `host.seats` pin can give it to another desk. A camera is
+  never open in two places: the kiosk is stopped before any desk starts, and QEMU's `usb-host` takes the whole device
+  from the PC's drivers while the desk has it. P281's "only what the desks use" holds: no QEMU part is added
+  (`hw-usb-host` and `qemu-xhci` already carry the seat's Bluetooth, sound and tokens).
+- **Where:** `integrations/thinclient/rootfs/usr/local/lib/thinclient/tcusb.py` (`DESK_CLASSES`, `desk_may_take`),
+  `tchost.py` (`usb_devices`, `assign_seats`, `usb_device`), `tcsettings.py` (comment), the module README
+  (`usb.allow_classes`). Guide: `docs/guides/thin-clients.md` sections 14, 14.3, 19 and 23. SOP:
+  `docs/sop/thin-client-image.md` ("Sound and camera devices in the support report": a camera a desk holds shows
+  driver `usbfs` in the PC's own report). Tests: `tests/test_thinclient_usb.py`, `tests/test_thinclient_host.py`.
+- **Not checked (needs a real PC; no image was built):** a webcam's picture and microphone in desk 2 through QEMU's
+  `usb-host` on `qemu-xhci`, and at which resolution; a built-in camera in desk 1; whether laptops mark their built-in
+  camera's port as fixed; how many webcams have a vendor-specific part the USB block blocks (such a camera stays with
+  the PC). The test round is listed in the guide, section 14.3. AI-assisted by Claude Code.
+
 ### Get help: a plain attempt counter replaces the one-time secret, in this build (P198, P347, owner, 27 December 2026)
 
 - **Decided (owner, 27 December 2026: "no, in this build only"; the shared contract

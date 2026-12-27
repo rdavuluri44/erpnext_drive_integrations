@@ -5,7 +5,8 @@ printer, keyboard, mouse, wifi/bt dongle. usb.sticks are specifically restricted
   Keyboard, mouse                                                yes
   Printer                                                        yes
   Wi-Fi / Bluetooth dongle, network adapter                      yes
-  USB camera (video, 0e)                                         yes on the PC itself, never on a desk (22 Dec 2026)
+  USB camera (video, 0e)                                         yes on the PC itself, and on the desk of its seat
+                                                                 (27 Dec 2026; never on a desk until then)
   USB stick, USB disk, phone as storage, still camera, other     blocked, in the session and on every desk
 
 Exceptions: (1) the stick the PC starts from keeps working (it is the system); (2) "Make a new stick" in the start menu,
@@ -42,8 +43,12 @@ The rule, for one interface (decide):
   - the classes in usb.allow_classes (default: 01 audio, 02 communications, 03 HID, 07 printer, 09 hub, 0a CDC data,
     0b smart card / CCID, 0e video: USB cameras, e0 wireless controller: Bluetooth, RNDIS): allowed;
   - anything else: blocked.
-A desk is given a device whole only when every interface is in DESK_CLASSES (desk_may_take), so a USB camera (0e)
-stays with the PC itself and never reaches a desk (owner, 22 December 2026).
+A desk is given a device whole only when every interface is in DESK_CLASSES (desk_may_take): sound, HID, smart card,
+video (0e: a USB camera, with its microphone) and Bluetooth. Until 27 December 2026 a USB camera stayed with the PC
+itself (owner, 22 December 2026); since then it goes to the desk of its seat like a headset (owner, 22 December 2026:
+"make sure cam, mic, speaker work. we might use matrix voice calls and video conference in future"; 27 December 2026:
+the camera inside a second desk in this build). A camera with an interface blocked here (a vendor-specific part
+without a network driver, a storage part) still never reaches a desk.
 
 Written with AI assistance (Claude Code).
 """
@@ -80,7 +85,8 @@ NEVER = ('08', '06')                 # mass storage, still image (cameras, PTP/M
 VENDOR = 'ff'
 HUB = '09'
 NET_DIRS = ('kernel/drivers/net/', 'kernel/drivers/bluetooth/')
-DESK_CLASSES = ('01', '03', '0b', 'e0')   # what a desk may be given whole (tchost): sound, Bluetooth, tokens
+DESK_CLASSES = ('01', '03', '0b', '0e', 'e0')   # what a desk may be given whole (tchost): sound, HID, tokens,
+#                                                 cameras (27 December 2026), Bluetooth
 PORT = re.compile(r'^\d+-\d+(\.\d+)*$')
 INTERFACE = re.compile(r'^(\d+-\d+(\.\d+)*|\d+-0):\d+\.\d+$')
 ROOT_HUB = re.compile(r'^usb\d+$')
@@ -554,9 +560,10 @@ def open_window(pid):
 
 
 def desk_may_take(classes, authorized=('1',), vendor_ok=False):
-    """tchost: a USB device may go to a desk whole only when every interface is sound, HID, smart card or Bluetooth
-    (vendor-specific too for a device in usb.allow_ids: vendor_ok), and none was blocked here: a blocked class never
-    reaches a desk. QEMU passes a device whole, so a token with a storage part (blocked here) stays with the PC."""
+    """tchost: a USB device may go to a desk whole only when every interface is sound, HID, smart card, video (a USB
+    camera, since 27 December 2026) or Bluetooth (vendor-specific too for a device in usb.allow_ids: vendor_ok), and
+    none was blocked here: a blocked class never reaches a desk. QEMU passes a device whole, so a token with a storage
+    part, or a camera with a blocked vendor-specific part, stays with the PC."""
     allowed = DESK_CLASSES + ((VENDOR,) if vendor_ok else ())
     return bool(classes) and all(c in allowed for c in classes) and all(a != '0' for a in authorized)
 

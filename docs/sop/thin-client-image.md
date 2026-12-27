@@ -827,6 +827,13 @@ camera does not work on a thin client. Nothing about it is shown on the PC's scr
    - "no sound or camera device found on the PCI or USB bus": the PC has none, it is switched off in the PC's firmware
      setup, or it is on a bus the report does not read (such as some laptops' built-in cameras); check the firmware
      setup before a work item.
+   - On a PC with desks (27 December 2026): a USB camera or headset that a desk holds shows `driver usbfs` on its line
+     in the PC's own report, and no camera or sound card is made for it there. That is expected, not a failure: QEMU
+     holds it for the desk. Find which desk in the same report's "Desks (P281)" section (`camera|<port>|` or
+     `sound|<port>|` under `desk N`), then read that desk's own support report, where the device has its own driver.
+     A person in desk 2 without a camera: check that the camera is on desk 2's seat (the hub of desk 2's keyboard) or
+     pinned to desk 2 (`host.seats`); a loose camera goes to the first desk with a keyboard and no camera (guide
+     [Thin clients](../guides/thin-clients.md), section 14.3).
 3. Record the PC, what the report said and the work item with the device record.
 
 ### The Web app's sites (P219)
