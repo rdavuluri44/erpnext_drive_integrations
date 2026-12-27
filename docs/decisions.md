@@ -4,6 +4,34 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### Thin client: the name and the time over the Web window, in a layer of our own (owner, 27 December 2026)
+
+- **Decided (owner, 27 December 2026: "yes, add the name on the screen", recorded as "name and time faintly over the
+  whole Desk on both clients"; the same evening the owner said the Web window, the Desk's app that opens outside
+  websites in its own window on the thin client, is part of it and must be covered):** the thin client draws the
+  Desk's line ("Ravi Kumar · 27 Dec 2026 · 14:30", repeated at a slant, dark letters with a light edge, strength 1, 2
+  or 3 from the ERP's owner-only setting) over the whole Web window: every site's tab and our own pages in it.
+- **How:** in a layer of our own above the pages, never inside a page: a wlr-layer-shell surface on sway's overlay
+  layer over the Web window's area, with an empty input region (no click or key reaches it) and no keyboard, drawn by
+  `thinclient-web-mark` as the kiosk user. The ERP's `web_sites_api.mark_for_pc` is asked with the Work session's
+  ticket (as the blocked-address report sends it) at each Work session start and about every minute while the Web
+  browser runs; `name: null`, 403 and 404 draw nothing; the time counts on from the server's `now`, never the PC's
+  clock; nothing after the sign-out. Shown only while the Web window is on the screen and the screen is not locked.
+  The name is never logged.
+- **Why this way:** the ERP's side (CONTRACT section 16, "Name and time over the outside window") forbids putting the
+  name into an outside website's page, which could read or remove it. A separate surface of a separate program cannot
+  be seen by the Web browser: its own Wayland socket has a security context without screen capture or layer-shell.
+  The image has python3 and its fonts but no drawing library, so the program reads the TrueType font and fills the
+  letters itself (no new package). Considered and set aside: a content script in the Web extension (the website
+  could read it); a transparent browser window on top (sway gives a window the clicks; it cannot be click-through);
+  swaybar in overlay mode (click-through, but one line at the screen's edge, not the slanted pattern).
+- **Replaced:** nothing; the Desk's own line (the entry of the Desk's fourth build) stays as it is and the Web window
+  was listed there as not covered.
+- **Where:** guide `docs/guides/thin-client-web.md` (section 7); no manual step: the owner's setting is the ERP's
+  (`docs/guides/desk-portal.md`, "The name and the time over the Desk"). Register THINCLIENT-25. Code `tcmark.py`,
+  `thinclient-web-mark`, `thinclient-web-ctl`, `customize.sh`; tests `tests/test_thinclient_web_mark.py`. AI-assisted
+  by Claude Code.
+
 ### Get help: a plain attempt counter replaces the one-time secret, in this build (P198, P347, owner, 27 December 2026)
 
 - **Decided (owner, 27 December 2026: "no, in this build only"; the shared contract

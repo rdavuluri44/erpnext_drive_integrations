@@ -194,3 +194,74 @@ with node); `tests/test_desk_app_access.py` (Web in the list).
 - **Guides:** [Thin clients](thin-clients.md), [The Desk](desk-portal.md), [Drive and work photos](drive-and-work-photos.md).
 - **Work items:** P219, P231, P257; P190 (downloads from the Desk itself), P189 (Desk App Access).
 - **Register entries:** DRIVE-7a, DRIVE-7d.
+
+## 7. The name and the time over the Web window (thin client, 27 December 2026)
+
+**State:** built 27 December 2026 on the thin client's branch, not in an image yet; tried with unit tests only (the
+look on a real thin client is not checked). It needs the ERP's call `web_sites_api.mark_for_pc`
+(`integrations/desktop-client/CONTRACT.md` section 16, "Name and time over the outside window"); without it nothing is
+drawn.
+
+**Why:** the owner, 27 December 2026: "yes, add the name on the screen", recorded as "name and time faintly over the
+whole Desk on both clients"; the same evening the owner named the Web window part of it. The Desk draws the line over
+its own page ([The Desk](desk-portal.md), "The name and the time over the Desk"); the Web window lies above the Desk,
+so the thin client draws the same line over it.
+
+**What a person sees:** over the whole Web window (the tab row, every site's page, and our own pages in it such as the
+tiles) the line "Ravi Kumar · 27 Dec 2026 · 14:30" repeated at a slant, faintly, dark letters with a light edge, as on
+the Desk. The time goes on every minute. It takes no click, scroll or key (everything goes to the page under it), it
+is not part of any page (a site cannot read, select or print it), and it is never on paper. Nothing else changes; there
+is no text or button of its own.
+
+| Situation | What is drawn |
+| --- | --- |
+| The Web window in front, someone signed in to Work, the ERP gives a name | the line over the Web window, at the ERP's strength |
+| Another app, Home, a Desk menu or dialog in front (the Web window hidden) | nothing over the Web window; the Desk draws its own line |
+| The screen locked | nothing (the lock screen stays as it is) |
+| The ERP says off (`name: null`), refuses (403, for example an account switched off) or does not have the call (404) | nothing |
+| The ERP does not answer for a while (network, 429, 5xx) | the last line of the same Work session, its time still going on |
+| Sign-out | nothing, at once; the name is forgotten |
+
+**The setting:** none on the thin client. The ERP's owner-only setting in **Desk Web Settings**, "Name on the screen"
+(`name_on_screen`, on by default; `name_on_screen_strength`, 1 faint, 2 middle (default), 3 strong) decides it for the
+Desk and the Web window alike; see [The Desk](desk-portal.md). A change reaches an open Web window within about a minute.
+
+**How (the code):**
+- `integrations/thinclient/rootfs/usr/local/lib/thinclient/tcmark.py`: the question to the ERP (`fetch`: POST
+  `/api/method/erpnext_drive_integrations.thinclient_sessions.web_sites_api.mark_for_pc` with `{"ticket": ...}`, the
+  Work session's ticket, as `tcblocked.py` sends its own; the answer `{ok, name, strength, now}`), when it is asked
+  (`Mark`: at each Work session start, then about every 60 seconds while the Web browser runs; forgotten at the
+  sign-out), the line (`line`: the Desk's format, the PC's time zone), and the drawing (`Font`, `rasterize`, `tile`:
+  the Desk's tile of the text's width + 60 by 210 pixels, the line twice at -20 degrees, 16 px bold, opacity 0.07,
+  0.13 or 0.22, a 1.25-pixel light edge; DejaVu Sans Bold from the image, read with the standard library only).
+- `integrations/thinclient/rootfs/usr/local/sbin/thinclient-web-mark`: the layer of our own. A small Wayland client,
+  started by `thinclient-web-ctl` as the kiosk user on sway's main socket: one wlr-layer-shell surface on the overlay
+  layer (above every window), anchored to every side below the Desk bar (the Web window's area, `tcwindow`'s `area()`),
+  with an **empty input region** and no keyboard. It reads one JSON line per change on its standard input
+  (`{name, strength, now, top, show}`) and draws the picture again at each new minute of the server's time.
+- `thinclient-web-ctl`: `spawn_mark`, `mark_sync` (the drawing program while there is a line and a Web browser; shown
+  only while the Web window is on the screen and the screen is not locked), `mark_round`, and two threads (the Work
+  session every 5 seconds; the screen every half second). The Desk's sign-out (`end`) and every kiosk start forget the
+  name.
+- **The time** counts on from the server's `now` with the monotonic clock; the PC's own clock is never read for it.
+- **Never logged:** the log says "name on the screen: on, strength 2" or "off", never the name; the name is in the
+  memory of `thinclient-web-ctl` and `thinclient-web-mark` only.
+
+**Why a layer of our own, not inside the pages:** a line put into an outside website's page could be read, moved or
+removed by that website. The overlay is a separate surface of a separate program: the Web browser connects only to its
+own Wayland socket with a security context (`tcwayland.py`), which hides screen capture and layer-shell from it, so no
+website can see the line, and sway draws it above the Web window and its full-screen pages.
+
+**What it does not cover:**
+- the Desk's own pages (the Desk draws its own line) and the Windows client (its own build);
+- a second screen: the surface goes to the screen sway chooses (the one in use); a thin client with two screens is not
+  checked;
+- characters the image's fonts lack (DejaVu Sans and Liberation: Latin, Greek, Cyrillic) show as boxes; names in
+  Indian scripts are not drawn as written;
+- the Desk's own display scale is not followed exactly: the line follows the screen's scale (sway's), rounded up;
+- a photo still shows only who was signed in, not who held the phone.
+
+**Tests:** `tests/test_thinclient_web_mark.py` (the ERP's answers, the rounds, the line, the font reader with a tiny
+font made in the test, the fill and the tile, the layer's Wayland requests faked at the wire: overlay layer, empty input
+region, no keyboard, under the Desk bar; when `thinclient-web-ctl` shows, hides and ends it; the name never in a log).
+Not checked: the look and the click-through on a real thin client, a real sway, a second screen.

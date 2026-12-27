@@ -4667,3 +4667,25 @@ Found on 26 November 2026 and reported to the owner; none of them is changed by 
   **Upgrade: re-check** at full browser width that only our chevron shows (no up/down glyph) and that opening one
   group closes the others, at desktop and phone width. **Silent** if Paperless renames the heading or draws the
   glyph as the heading's own text.
+
+### THINCLIENT-25 The name over the Web window relies on sway's wlr-layer-shell overlay layer and an empty input region
+
+- **What and why (owner, 27 December 2026: "yes, add the name on the screen"; the Web window part of it the same
+  evening):** the name and the time are drawn over the thin client's Web window in a layer of our own, never inside a
+  page: one wlr-layer-shell surface (`zwlr_layer_shell_v1`) on the overlay layer, which sway draws above every window,
+  full-screen ones included; its input region is empty (`wl_surface.set_input_region` with a region nothing was added
+  to), so sway gives every click, scroll and touch to the window under it; keyboard interactivity none. We rely on sway
+  not offering layer-shell or screen capture to the Web browser's sandboxed socket (`tcwayland.py`, sway's
+  `filter_global`).
+- **How:** `integrations/thinclient/rootfs/usr/local/sbin/thinclient-web-mark` (the Wayland client, the standard
+  library only), started by `thinclient-web-ctl`; `tcmark.py` reads the image's DejaVu Sans Bold (fonts-dejavu-core)
+  itself. Guide: `docs/guides/thin-client-web.md`, section 7.
+- **Upstream version:** sway 1.10.1 (Debian 13), wlr-layer-shell-unstable-v1 as wlroots 0.18 serves it.
+- **Upgrade:** **re-check** at every sway or wlroots upgrade: the overlay layer still above full-screen windows, an
+  empty input region still lets clicks through, and layer-shell still hidden from a security-context socket.
+- **Test:** `tests/test_thinclient_web_mark.py` (the requests at the wire). On a thin client: the line over the Web
+  window and a full-screen video in it; a click on a link under the line opens it; typing in a site's field works; the
+  line goes with another app, the lock and the sign-out.
+- **Upstream issue:** none (documented behaviour).
+- **Workaround to retire:** no.
+

@@ -1,0 +1,396 @@
+#!/usr/bin/python3
+"""The name and the time over the Web window, drawn in a layer of our own (owner, 27 December 2026; tcmark.py says
+why and how).
+
+Started by thinclient-web-ctl as the kiosk user, on sway's main Wayland socket, while there is a line to draw and a
+Web browser. It reads one JSON object per line on its standard input:
+
+    {"name": "...", "strength": 1..3, "now": server seconds, "top": the Desk bar's height (sway's pixels), "show": bool}
+
+and keeps one wlr-layer-shell surface on the overlay layer, anchored to every side of the screen below `top` (the Web
+window's area), with an empty input region (every click and key goes to the window under it) and no keyboard. "show"
+false takes the surface away; the end of the input ends the program. The time counts on from "now" with the monotonic
+clock and the picture is drawn again at each new minute. The name is never written anywhere: nothing it prints holds
+it.
+
+A small Wayland client on the wire protocol with the standard library only (as tcwayland.py): wl_compositor, wl_shm,
+wl_output (the screen's scale) and zwlr_layer_shell_v1. Written with AI assistance (Claude).
+"""
+import json
+import math
+import mmap
+import os
+import select
+import socket
+import struct
+import sys
+import time
+
+sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient'))
+sys.dont_write_bytecode = True
+import tcmark  # noqa: E402
+from tcwayland import _string, message, parse_string  # noqa: E402
+
+NAMESPACE = 'thinclient-mark'
+OVERLAY = 3                 # zwlr_layer_shell_v1.layer: background 0, bottom 1, top 2, overlay 3
+ANCHOR_ALL = 1 | 2 | 4 | 8  # top, bottom, left, right
+ARGB8888 = 0
+INPUT_MAX = 64 * 1024
+TOP_MIN, TOP_MAX = 0, 400
+
+
+def log(text):
+    print(f'thinclient-web-mark: {text}', file=sys.stderr, flush=True)
+
+
+class WireError(RuntimeError):
+    """The compositor refused a request or closed the connection."""
+
+
+class Wire:
+    """The connection to sway: requests out (with file descriptors), events in, read only when select says so."""
+
+    def __init__(self, sock):
+        self.sock = sock
+        self.buffer = b''
+        self.next_id = 2
+
+    @classmethod
+    def connect(cls, path):
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        sock.connect(path)
+        return cls(sock)
+
+    def fileno(self):
+        return self.sock.fileno()
+
+    def new_id(self):
+        oid = self.next_id
+        self.next_id += 1
+        return oid
+
+    def send(self, data, fds=()):
+        if fds:
+            socket.send_fds(self.sock, [data], list(fds))
+        else:
+            self.sock.sendall(data)
+
+    def read(self):
+        """The events that arrived: [(object, opcode, payload)]."""
+        chunk = self.sock.recv(65536)
+        if not chunk:
+            raise WireError('the compositor closed the connection')
+        self.buffer += chunk
+        out = []
+        while len(self.buffer) >= 8:
+            obj, word = struct.unpack_from('=II', self.buffer)
+            size = word >> 16
+            if size < 8:
+                raise WireError('the compositor sent a message this program cannot read')
+            if len(self.buffer) < size:
+                break
+            out.append((obj, word & 0xffff, self.buffer[8:size]))
+            self.buffer = self.buffer[size:]
+        return out
+
+
+def shm_file(size):
+    """A file in memory for one picture (memfd), its descriptor and a writable map of it."""
+    fd = os.memfd_create('thinclient-mark', getattr(os, 'MFD_CLOEXEC', 1))
+    os.ftruncate(fd, size)
+    return fd, mmap.mmap(fd, size)
+
+
+class Layer:
+    """The overlay surface. Every request goes through `wire.send`; events come back through `event()`."""
+
+    def __init__(self, wire, make_file=shm_file):
+        self.wire, self.make_file = wire, make_file
+        self.registry = None
+        self.globals = {}           # interface -> (name, version)
+        self.compositor = self.shm = self.shell = None
+        self.compositor_version = 1
+        self.outputs = {}           # wl_output id -> its scale
+        self.surface = self.layer = None
+        self.size = None            # (width, height) in sway's pixels, from the last configure
+        self.top = 0
+        self.buffer = None          # the wl_buffer on the screen
+        self.pending_sync = None
+        self.synced = False
+
+    # ---------- setup ----------
+
+    def start(self):
+        self.registry = self.wire.new_id()
+        self.wire.send(message(1, 1, struct.pack('=I', self.registry)))      # wl_display.get_registry
+        self.sync()
+
+    def sync(self):
+        self.pending_sync = self.wire.new_id()
+        self.synced = False
+        self.wire.send(message(1, 0, struct.pack('=I', self.pending_sync)))  # wl_display.sync
+
+    def bind(self, interface, version):
+        name, offered = self.globals[interface]
+        oid = self.wire.new_id()
+        self.wire.send(message(self.registry, 0, struct.pack('=I', name) + _string(interface) +
+                               struct.pack('=II', min(version, offered), oid)))
+        return oid, min(version, offered)
+
+    def ready(self):
+        """After the first round trip: the globals this program needs are bound. False when the compositor has no
+        layer shell (nothing can be drawn)."""
+        if self.shell is not None:
+            return True
+        for need in ('wl_compositor', 'wl_shm', 'zwlr_layer_shell_v1'):
+            if need not in self.globals:
+                log(f'the compositor has no {need}: nothing is drawn')
+                return False
+        self.compositor, self.compositor_version = self.bind('wl_compositor', 4)
+        self.shm, _ = self.bind('wl_shm', 1)
+        self.shell, _ = self.bind('zwlr_layer_shell_v1', 3)
+        return True
+
+    def scale(self):
+        return max([s for s in self.outputs.values() if isinstance(s, int) and s > 0] or [1])
+
+    # ---------- the surface ----------
+
+    def mapped(self):
+        return self.layer is not None
+
+    def show(self, top):
+        """The surface over the Web window's area: from `top` down, the screen's whole width."""
+        if self.layer is not None:
+            if top != self.top:
+                self.top = top
+                self.wire.send(message(self.layer, 3, struct.pack('=iiii', top, 0, 0, 0)))   # set_margin
+                self.wire.send(message(self.surface, 6))                                      # commit
+            return
+        self.top, self.size = top, None
+        self.surface = self.wire.new_id()
+        self.wire.send(message(self.compositor, 0, struct.pack('=I', self.surface)))       # create_surface
+        region = self.wire.new_id()
+        self.wire.send(message(self.compositor, 1, struct.pack('=I', region)))             # create_region
+        # The input region stays empty: nothing is added to it, so no click, scroll or touch lands on this surface.
+        self.wire.send(message(self.surface, 5, struct.pack('=I', region)))                # set_input_region
+        self.wire.send(message(region, 0))                                                 # wl_region.destroy
+        self.layer = self.wire.new_id()
+        self.wire.send(message(self.shell, 0, struct.pack('=III', self.layer, self.surface, 0) +
+                               struct.pack('=I', OVERLAY) + _string(NAMESPACE)))           # get_layer_surface
+        self.wire.send(message(self.layer, 0, struct.pack('=II', 0, 0)))                   # set_size: the anchors
+        self.wire.send(message(self.layer, 1, struct.pack('=I', ANCHOR_ALL)))              # set_anchor
+        self.wire.send(message(self.layer, 2, struct.pack('=i', -1)))                      # set_exclusive_zone
+        self.wire.send(message(self.layer, 3, struct.pack('=iiii', top, 0, 0, 0)))         # set_margin
+        self.wire.send(message(self.layer, 4, struct.pack('=I', 0)))                       # keyboard: none
+        if self.compositor_version >= 3:
+            self.wire.send(message(self.surface, 8, struct.pack('=i', self.scale())))      # set_buffer_scale
+        self.wire.send(message(self.surface, 6))                                           # commit (no picture yet)
+
+    def hide(self):
+        if self.layer is not None:
+            self.wire.send(message(self.layer, 7))          # zwlr_layer_surface_v1.destroy
+            self.wire.send(message(self.surface, 0))        # wl_surface.destroy
+        if self.buffer is not None:
+            self.wire.send(message(self.buffer, 0))         # wl_buffer.destroy
+        self.layer = self.surface = self.buffer = self.size = None
+
+    def draw(self, pattern):
+        """The tile over the whole surface (once its size is known)."""
+        if self.layer is None or self.size is None or pattern is None:
+            return False
+        scale = self.scale()
+        width, height = self.size[0] * scale, self.size[1] * scale
+        if width <= 0 or height <= 0:
+            return False
+        stride = width * 4
+        size = stride * height
+        fd, mem = self.make_file(size)
+        try:
+            mem[:size] = tcmark.fill_screen(pattern, width, height)
+            pool = self.wire.new_id()
+            self.wire.send(message(self.shm, 0, struct.pack('=I', pool) + struct.pack('=i', size)), fds=(fd,))
+            buffer = self.wire.new_id()
+            self.wire.send(message(pool, 0, struct.pack('=IiiiiI', buffer, 0, width, height, stride, ARGB8888)))
+            self.wire.send(message(pool, 1))                                                   # pool.destroy
+        finally:
+            mem.close()
+            os.close(fd)
+        if self.compositor_version >= 3:
+            self.wire.send(message(self.surface, 8, struct.pack('=i', scale)))
+        self.wire.send(message(self.surface, 1, struct.pack('=Iii', buffer, 0, 0)))            # attach
+        if self.compositor_version >= 4:
+            self.wire.send(message(self.surface, 9, struct.pack('=iiii', 0, 0, 0x7fffffff, 0x7fffffff)))
+        else:
+            self.wire.send(message(self.surface, 2, struct.pack('=iiii', 0, 0, 0x7fffffff, 0x7fffffff)))
+        self.wire.send(message(self.surface, 6))                                               # commit
+        if self.buffer is not None:
+            # the picture before is never written again, so it may go now (wl_surface.attach)
+            self.wire.send(message(self.buffer, 0))
+        self.buffer = buffer
+        return True
+
+    # ---------- events ----------
+
+    def event(self, obj, opcode, payload):
+        """One event. Returns 'configure' when the surface has (a new) size, 'closed', 'synced', or None."""
+        if obj == 1 and opcode == 0:                    # wl_display.error
+            _o, code = struct.unpack_from('=II', payload)
+            text, _ = parse_string(payload, 8)
+            raise WireError(f'the compositor refused a request (error {code}: {text[:120]})')
+        if obj == self.registry and opcode == 0:        # wl_registry.global
+            (name,) = struct.unpack_from('=I', payload)
+            interface, offset = parse_string(payload, 4)
+            (version,) = struct.unpack_from('=I', payload, offset)
+            if interface == 'wl_output':
+                oid = self.wire.new_id()
+                self.wire.send(message(self.registry, 0, struct.pack('=I', name) + _string(interface) +
+                                       struct.pack('=II', min(version, 2), oid)))
+                self.outputs[oid] = 1
+            else:
+                self.globals.setdefault(interface, (name, version))
+            return None
+        if obj == self.pending_sync and opcode == 0:     # wl_callback.done
+            self.pending_sync, self.synced = None, True
+            return 'synced'
+        if obj in self.outputs and opcode == 3:          # wl_output.scale
+            (scale,) = struct.unpack_from('=i', payload)
+            self.outputs[obj] = scale
+            return 'configure' if self.size else None
+        if self.layer is not None and obj == self.layer:
+            if opcode == 0:                              # configure(serial, width, height)
+                serial, width, height = struct.unpack_from('=III', payload)
+                self.wire.send(message(self.layer, 6, struct.pack('=I', serial)))     # ack_configure
+                self.size = (width, height)
+                return 'configure'
+            if opcode == 1:                              # closed
+                self.hide()
+                return 'closed'
+        return None
+
+
+class Program:
+    """What is drawn, from the lines on standard input, and when."""
+
+    def __init__(self, layer, font, monotonic=time.monotonic, localtime=time.localtime):
+        self.layer, self.font = layer, font
+        self.monotonic, self.localtime = monotonic, localtime
+        self.name = None
+        self.strength = tcmark.STRENGTH_DEFAULT
+        self.base = None            # (server seconds, monotonic) of the last "now"
+        self.top = 0
+        self.show = False
+        self.pattern = None
+        self.pattern_key = None
+
+    def server_now(self):
+        return self.base[0] + (self.monotonic() - self.base[1]) if self.base else None
+
+    def take(self, raw):
+        """One line from thinclient-web-ctl. Anything that cannot be read is ignored."""
+        try:
+            msg = json.loads(raw)
+        except ValueError:
+            return
+        if not isinstance(msg, dict):
+            return
+        name = tcmark.clean_name(msg.get('name'))
+        now = msg.get('now')
+        top = msg.get('top')
+        strength = msg.get('strength')
+        self.name = name
+        self.strength = strength if strength in tcmark.OPACITY and not isinstance(strength, bool) \
+            else tcmark.STRENGTH_DEFAULT
+        if isinstance(now, (int, float)) and not isinstance(now, bool) and math.isfinite(now) and \
+                now >= tcmark.SERVER_TIME_MIN:
+            self.base = (float(now), self.monotonic())
+        elif name is not None:
+            self.name = None        # no server time: nothing is drawn (the PC's clock is never used)
+        if isinstance(top, int) and not isinstance(top, bool):
+            self.top = max(TOP_MIN, min(TOP_MAX, top))
+        self.show = bool(msg.get('show')) and self.name is not None
+        self.apply()
+
+    def wanted_text(self):
+        now = self.server_now()
+        return tcmark.line(self.name, now, self.localtime) if self.name and now is not None else None
+
+    def apply(self, force=False):
+        """Make the screen match: the surface shown or taken away, the picture of the current minute."""
+        if not self.show:
+            if self.layer.mapped():
+                self.layer.hide()
+            return
+        text = self.wanted_text()
+        key = (text, self.strength, self.layer.scale())
+        if key != self.pattern_key:
+            self.pattern = tcmark.tile(self.font, text, self.strength, self.layer.scale())
+            self.pattern_key = key
+            force = True
+        was = self.layer.mapped()
+        self.layer.show(self.top)
+        if was and force:
+            self.layer.draw(self.pattern)
+
+    def on_event(self, what):
+        if what == 'configure' and self.show:
+            self.apply(force=True)
+
+    def seconds_to_minute(self):
+        now = self.server_now()
+        if not self.show or now is None:
+            return None
+        return 60.0 - (now % 60.0) + 0.05
+
+
+def main():
+    display = os.environ.get('WAYLAND_DISPLAY', '')
+    runtime = os.environ.get('XDG_RUNTIME_DIR', '')
+    path = display if display.startswith('/') else os.path.join(runtime, display or 'wayland-1')
+    try:
+        font = tcmark.Font.load()
+    except tcmark.FontError as exc:
+        log(f'no font ({exc}): nothing is drawn')
+        return 2
+    try:
+        wire = Wire.connect(path)
+    except OSError as exc:
+        log(f'sway does not answer ({type(exc).__name__}): nothing is drawn')
+        return 2
+    layer = Layer(wire)
+    program = Program(layer, font)
+    stdin = sys.stdin.fileno()
+    pending = b''
+    try:
+        layer.start()
+        while not layer.synced:
+            for event in wire.read():
+                layer.event(*event)
+        if not layer.ready():
+            return 2
+        layer.sync()                # the outputs' scales arrive before this round trip ends
+        while True:
+            timeout = program.seconds_to_minute()
+            readable, _, _ = select.select([stdin, wire], [], [], timeout)
+            if wire in readable:
+                for event in wire.read():
+                    program.on_event(layer.event(*event))
+            if stdin in readable:
+                chunk = os.read(stdin, INPUT_MAX)
+                if not chunk:
+                    return 0        # thinclient-web-ctl let go: the surface goes with the connection
+                pending += chunk
+                if len(pending) > INPUT_MAX:
+                    pending = b''
+                while b'\n' in pending:
+                    raw, pending = pending.split(b'\n', 1)
+                    program.take(raw.decode('utf-8', 'replace'))
+            if not readable:
+                program.apply()     # a new minute
+    except (WireError, OSError) as exc:
+        log(f'stopped: {exc if isinstance(exc, WireError) else type(exc).__name__}')
+        return 3
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
