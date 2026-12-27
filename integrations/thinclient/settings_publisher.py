@@ -236,7 +236,11 @@ def check(config, listing):
     try:
         sign_settings.make(candidate, int(time.time()))
     except (thinclient.ProfileError, thinclient.tcsettings.SettingsError, ValueError) as exc:
-        raise Refused(400, 'refused', str(exc).splitlines()[0][:300]) from None
+        # The first line only says that there are problems. The ones about the websites follow, so that the ERP can name the
+        # address; a problem elsewhere in the profile stays here.
+        lines = [line.strip() for line in str(exc).splitlines()] or ['']
+        said = [lines[0][:300], *(line for line in lines[1:] if line.startswith('web.'))]
+        raise Refused(400, 'refused', ' | '.join(said)[:1000]) from None
     return candidate
 
 

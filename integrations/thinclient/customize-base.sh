@@ -71,9 +71,9 @@ printf 'Tailscale %s, BSD-3-Clause, https://github.com/tailscale/tailscale (stat
   "$(basename "$TC_TAILSCALE_URL")" > "$root/usr/share/doc/tailscale/copyright"
 rm -rf "$basework/tailscale" "$basework/tailscale.tgz"
 
-echo "== base: QEMU's optional parts (P281, PP23's correction)"
+echo "== base: QEMU's optional parts (P281)"
 # QEMU's optional parts the desks and the build VM never load, taken out so their flaws cannot apply (owner, 18 December
-# 2026, PP23's correction): the other audio outputs (PipeWire, PulseAudio, JACK, SDL, OSS, D-Bus; the desks use ALSA),
+# 2026, the correction of an accepted exception): the other audio outputs (PipeWire, PulseAudio, JACK, SDL, OSS, D-Bus; the desks use ALSA),
 # USB redirection over the network and the smart-card reader (the desks take whole USB devices, hw-usb-host), the other
 # screens (SDL, curses, D-Bus, EGL headless; the desks use GTK), the braille display, s390x and UEFI variables (direct
 # kernel boot), the network bridge helper (setuid; the desks use QEMU's user network) and the external GPU process.
