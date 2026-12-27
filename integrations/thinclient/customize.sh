@@ -65,7 +65,7 @@ in_root usermod --lock --shell /bin/bash root
 mkdir -p "$root/home/kiosk/Downloads"; in_root chown kiosk:kiosk /home/kiosk/Downloads; chmod 700 "$root/home/kiosk/Downloads"
 
 echo "== the Web app (P219): its own user, no home, no shell; its services (off while the settings list no sites)"
-chmod 755 "$root/usr/local/sbin/thinclient-web-ctl" "$root/usr/local/sbin/thinclient-web-helper" \
+chmod 755 "$root/usr/local/sbin/thinclient-web-ctl" "$root/usr/local/sbin/thinclient-web-helper" "$root/usr/local/sbin/thinclient-web-mark" \
   "$root/usr/local/bin/thinclient-web-browser"
 chmod 644 "$root/usr/share/thinclient/sway/config"
 chmod 755 "$root/usr/local/lib/thinclient/tctouchpad"   # P247: sway and thinclient-settings set the touchpad with it

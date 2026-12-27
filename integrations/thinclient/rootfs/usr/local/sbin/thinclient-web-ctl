@@ -31,6 +31,9 @@ handover folder and the internet. This service owns everything around it:
   a site's); the person's "Ask admin to allow" on our page for a refused address is taken from the Web browser's
   runtime folder every second and sent to the ERP with the Work session's ticket, and the answer written back for the
   page (tcask.py). Our log holds the host name only, never the address or the reason;
+- the name and the time over the Web window (owner, 27 December 2026; tcmark.py): asked from the ERP with the Work
+  session's ticket, and drawn by thinclient-web-mark (as the kiosk user) in a layer of its own above the Web window,
+  never inside a page; shown only while the Web window is;
 - the end: the Desk's sign-out, idle (no input in the Web window for web.idle_minutes), the Web browser ending by
   itself (its last window closed), and every kiosk start. There is no Close button (owner, 12 December 2026).
 
@@ -63,6 +66,7 @@ sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient')
 sys.dont_write_bytecode = True
 import tcask  # noqa: E402
 import tcblocked  # noqa: E402  P374
+import tcmark  # noqa: E402  the name and the time over the Web window
 import tcsettings  # noqa: E402
 import tcweb  # noqa: E402
 import tcwindow  # noqa: E402
@@ -78,6 +82,9 @@ TICK_SECONDS = 5
 DESK_ORIGIN = os.environ.get('THINCLIENT_DESK_ORIGIN', '/etc/thinclient/desk-origin')    # thinclient-settings
 PROFILE_SOCK = os.environ.get('THINCLIENT_PROFILE_SOCK', '/run/thinclient/profile-ctl.sock')   # P374: the Work ticket
 KIOSK_FLAGS = os.environ.get('THINCLIENT_KIOSK_FLAGS', '/etc/thinclient/browser-flags')
+MARK_BIN = os.environ.get('THINCLIENT_WEB_MARK', '/usr/local/sbin/thinclient-web-mark')   # the name over the Web window
+MARK_DATA_SECONDS = 5       # how often the Work session is looked at (the ERP itself is asked about once a minute)
+MARK_SCREEN_SECONDS = 0.5   # how often the drawing is matched to the screen (the Web window shown, the lock)
 SEAT_SECONDS_MAX = 600      # the idle hook says how long the seat had been idle already (swayidle's timeout)
 ROOT_ONLY = {'kiosk-start', 'wipe'}
 O_NOFOLLOW = getattr(os, 'O_NOFOLLOW', 0)
@@ -194,6 +201,21 @@ class System:
         if done.returncode != 0:
             log(f'link: the Desk address was not opened (exit {done.returncode})')
         return done.returncode == 0
+
+
+    def spawn_mark(self):
+        """The name and the time over the Web window: thinclient-web-mark as the kiosk user, on sway's main Wayland
+        socket, told on its standard input what to draw (tcmark.Overlay). None when sway is not there."""
+        runtime = f'/run/user/{self.kiosk.pw_uid}'
+        display = tcwindow.wayland_display(runtime)
+        if not display:
+            log('name on the screen: not drawn (no Wayland display)')
+            return None
+        env = {'HOME': self.kiosk.pw_dir, 'XDG_RUNTIME_DIR': runtime, 'WAYLAND_DISPLAY': os.path.basename(display),
+               'PATH': '/usr/bin:/bin', 'THINCLIENT_LIB': os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient')}
+        return subprocess.Popen([MARK_BIN], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, env=env, text=True,
+                                user=self.kiosk.pw_uid, group=self.kiosk.pw_gid, extra_groups=[],
+                                cwd=self.kiosk.pw_dir)
 
 
 def desk_origin(path=DESK_ORIGIN):
@@ -343,6 +365,12 @@ class Ctl:
         self.desk_origin = desk_origin
         self.blocked = tcblocked.Reporter(threading.Lock())    # P374: what a site's page needed and was refused
         self.asker = tcask.Asker(log)   # 27 December 2026: "Ask admin to allow"
+        # The name and the time over the Web window (owner, 27 December 2026): the ERP's answer, and the program
+        # that draws it in its own layer (never inside a page)
+        self.mark = tcmark.Mark()
+        self.mark_overlay = tcmark.Overlay(getattr(system, 'spawn_mark', None))
+        self.mark_top = tcwindow.TOP_DEFAULT
+        self.mark_locked = tcmark.screen_locked
 
     def _reset(self):
         self.ledger = {}            # id -> {'name', 'ino', 'mtime_ns', 'kind' ('in' or 'download'), 'size', 'time',
@@ -419,6 +447,7 @@ class Ctl:
             self.window.reset_tabs()
             if show_desk:
                 self.window.show_desk()
+            self.mark_sync()            # no Web browser: the name's drawing program ends with it
 
     def rotate_token(self, path=None):
         """A new token for the Desk at every kiosk start (only the kiosk user can read it; the kiosk's extension gives it
@@ -651,10 +680,13 @@ class Ctl:
                     raise CtlError('failed', 'the Web browser did not start', 500)
                 self.browser = True
             self.window.show_web(top)
+            self.mark_top = self.web_area_top()
+            self.mark_sync()            # the name over the Web window, as it comes to the front
             return {'open': True}
 
     def end(self):
-        """The Desk's sign-out (after it asked about unsaved downloads): everything is wiped."""
+        """The Desk's sign-out (after it asked about unsaved downloads): everything is wiped, the name forgotten."""
+        self.mark.forget()
         self.wipe()
         return {'open': False}
 
@@ -702,6 +734,42 @@ class Ctl:
                     log('idle: the Web session is wiped; unsaved downloads are deleted')
                     self.wipe(show_desk=False)
 
+    # ---------- the name and the time over the Web window ----------
+
+    def web_area_top(self):
+        """Where the Web window begins, in sway's pixels (the Desk bar's height): the mark's surface starts there."""
+        area = getattr(self.window, 'area', None)
+        try:
+            got = area() if callable(area) else None
+        except Exception:   # noqa: BLE001 - sway not answering: the Desk bar's usual height
+            got = None
+        return got[0] if got else tcwindow.TOP_DEFAULT
+
+    def web_on_screen(self):
+        """The Web window is on the screen: the window side's own record when it keeps one (sway), else it asks."""
+        shown = getattr(self.window, 'shown', None)
+        if shown is None:
+            shown = self.window.web_shown()
+        return bool(self.browser and shown)
+
+    def mark_sync(self):
+        """The drawing matched to now: a program while there is a line and a Web browser; the line shown only while
+        the Web window is on the screen and the screen is not locked."""
+        data = self.mark.current()
+        if not data or not self.browser:
+            self.mark_overlay.update(None)
+            return
+        show = self.web_on_screen() and not self.mark_locked()
+        self.mark_overlay.update(dict(data, top=self.mark_top, show=show))
+
+    def mark_round(self, work, origin):
+        """Every few seconds: the Work session (`work`: thinclient-profile-ctl's "work-ticket" answer); the ERP is
+        asked at its start and about every minute while the Web browser runs."""
+        self.mark.round(work, origin, self.browser)
+        if self.web_on_screen():
+            self.mark_top = self.web_area_top()
+        self.mark_sync()
+
     # ---------- requests ----------
 
     def dispatch(self, uid, header, body):
@@ -734,6 +802,8 @@ class Ctl:
         if verb == 'seat':
             return self.seat(args.get('idle'), args.get('seconds', 0)), None
         if verb in ('kiosk-start', 'wipe'):
+            if verb == 'kiosk-start':
+                self.mark.forget()
             self.wipe()
             if verb == 'kiosk-start':
                 self.rotate_token()
@@ -834,6 +904,32 @@ def serve(ctl, system):
                 log(f'asks not answered: {type(exc).__name__}')
 
     threading.Thread(target=asks, daemon=True).start()
+    def mark_data():
+        """The name and the time over the Web window: the Work session every MARK_DATA_SECONDS, the ERP asked at its
+        start and about once a minute while the Web browser runs (never the name in a log line)."""
+        profile = tcweb.Client(PROFILE_SOCK)
+        while True:
+            try:
+                try:
+                    answer, _ = profile.call('work-ticket')
+                except CtlError:
+                    answer = None       # thinclient-profile-ctl not answering: nothing is known, nothing changes
+                if isinstance(answer, dict):
+                    ctl.mark_round(answer, desk_origin())
+            except Exception as exc:   # noqa: BLE001 - the next round tries again
+                log(f'name on the screen: round failed ({type(exc).__name__})')
+            time.sleep(MARK_DATA_SECONDS)
+
+    def mark_screen():
+        while True:
+            time.sleep(MARK_SCREEN_SECONDS)
+            try:
+                ctl.mark_sync()
+            except Exception as exc:   # noqa: BLE001
+                log(f'name on the screen: not matched ({type(exc).__name__})')
+
+    threading.Thread(target=mark_data, daemon=True).start()
+    threading.Thread(target=mark_screen, daemon=True).start()
     ctl.window.users(system.web.pw_uid, system.kiosk.pw_uid)
     # Every new window where it belongs, by the user its program runs as (tcwindow; nothing to do with cage).
     threading.Thread(target=ctl.window.watch, args=(system.web.pw_uid, system.kiosk.pw_uid, threading.Event()),
