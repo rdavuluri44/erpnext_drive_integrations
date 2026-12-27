@@ -376,6 +376,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     else if (msg.cmd === 'new') newPlus();                                        // the + (27 December 2026)
     else if (msg.cmd === 'go' && typeof msg.site === 'string') { reply(go(msg.site, msg.text)); return; }
     else if (msg.cmd === 'box' && typeof msg.site === 'string') toBox(msg.site);  // Cancel on our page in the strip
+    else if (msg.cmd === 'open-allowed' && typeof msg.site === 'string') openAllowed(msg.site);
     else if (msg.cmd === 'blocked-cancel' && sender.tab) cancelBlocked(sender.tab.id);
     reply({ok: true});
   });
@@ -736,6 +737,17 @@ function go(site, text) {
   }
   save();
   return {ok: true};
+}
+
+// The ERP answered `allowed` (allowed meanwhile, as the Desk does): the + tab opens its address, even before this
+// thin client's list has it (the browser's policy stays the wall: until the new list arrives, our page comes back).
+function openAllowed(site) {
+  const entry = st.tabs.find((t) => t.site === site && t.plus && t.win === null && t.view === 'blocked');
+  if (!entry || !typedUrl(entry.url)) return;
+  entry.view = '';
+  st.aseq = (st.aseq || 0) + 1;
+  st.addr = {seq: st.aseq, tab: site, url: entry.url};
+  save();
 }
 
 function toBox(site) {

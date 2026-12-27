@@ -103,11 +103,13 @@
     pageKey = key;
     if (!t || !t.view) { pageBox.replaceChildren(); return; }
     if (t.view === 'box') {
-      tcBlocked.drawBox(pageBox, t.text, (text) => send({cmd: 'go', site: t.site, text}));
+      tcBlocked.drawBox(pageBox, t.text, (text, reply) => chrome.runtime.sendMessage({cmd: 'go', site: t.site, text},
+        (a) => { void chrome.runtime.lastError; reply(a); }));
     } else {
       tcBlocked.draw(pageBox, {url: t.url, from: '', never: cfg.never || []},
         {send: (msg, cb) => chrome.runtime.sendMessage(msg, (a) => { void chrome.runtime.lastError; cb && cb(a); }),
-         cancel: () => send({cmd: 'box', site: t.site})});
+         cancel: () => send({cmd: 'box', site: t.site}),
+         open: () => send({cmd: 'open-allowed', site: t.site})});   // allowed meanwhile: the tab opens it
     }
   }
 

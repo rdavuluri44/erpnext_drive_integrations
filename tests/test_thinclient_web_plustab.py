@@ -269,6 +269,13 @@ PLUS_SCENARIO = r"""
   w.chrome.runtime.onMessage.fire({cmd: 'step', by: 1}, {id: 'x'}, () => {});
   await settle();
   out.stepped = w.store.st.active;
+  // the ERP answered "allowed" (allowed meanwhile): the + tab opens its address, as the Desk does
+  await w.say({cmd: 'new'});
+  await w.say({cmd: 'go', site: '+3', text: 'tender.example.org/n'});
+  await w.say({cmd: 'open-allowed', site: '+3'});
+  out.allowed = {addr: w.store.st.addr, view: w.store.st.tabs.find((t) => t.site === '+3').view};
+  await w.say({cmd: 'open-allowed', site: '+1'});                 // a tab with its own window: nothing
+  out.allowedAgain = w.store.st.addr;
   // Ask admin to allow: to the native helper, then its answer
   out.answer = await new Promise((r) => w.chrome.runtime.onMessage.fire(
     {cmd: 'ask', url: 'https://elsewhere.example/p?q=1', from: 'https://www.tax.example.org/a?b=1', reason: 'tender'},
@@ -325,7 +332,10 @@ class TheExtension(unittest.TestCase):
                           'from_url': 'https://www.tax.example.org/a?b=1', 'reason': 'tender'})
         self.assertRegex(ask['id'], tcask.ID.pattern)
         self.assertEqual([m['type'] for m in out['asks']], ['ask', 'ask-answer', 'ask-answer'])
-        self.assertEqual(out['closed'], [['tax', 2], ['+1', 5]])
+        self.assertEqual(out['allowed'], {'addr': {'seq': 2, 'tab': '+3', 'url': 'https://tender.example.org/n'},
+                                          'view': ''})
+        self.assertEqual(out['allowedAgain'], out['allowed']['addr'])
+        self.assertEqual(out['closed'], [['tax', 2], ['+1', 5], ['+3', None]])
 
     def test_the_texts_are_the_agreed_ones_and_the_answers_map_to_them(self):
         script = r"""
@@ -350,10 +360,13 @@ console.log(JSON.stringify({texts: b.TEXTS, mapped: cases.map(b.textFor),
         for key, text in AGREED.items():
             self.assertEqual(out['texts'][key], text)
         # texts not agreed yet stay empty: the page stays as it was (listed in the guide as waiting for the owner)
-        self.assertEqual({k: v for k, v in out['texts'].items() if k not in AGREED},
-                         {'failed': '', 'notAddress': '', 'allowed': ''})
+        self.assertEqual({k: v for k, v in out['texts'].items() if k not in AGREED}, {'failed': '', 'notReadable': ''})
+        # as the Desk does (p198/v4 askAnswer): not_address counts as never; allowed opens the site (no text)
         self.assertEqual(out['mapped'], [AGREED['sent'], AGREED['sent'], AGREED['never'], '', AGREED['tooMany'],
-                                         '', '', '', '', ''])
+                                         AGREED['never'], '', '', '', ''])
+        page = (EXT / 'blocked.js').read_text(encoding='utf-8')
+        self.assertIn("if (answer && answer.state === 'allowed') { hooks.open(info.url); return; }", page)
+        self.assertIn('location.replace(address)', page)
         self.assertEqual(out['never'], [True, False])
 
 

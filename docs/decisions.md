@@ -15,7 +15,9 @@ discussion that led to a decision is not repeated here.
   Why do you need it?", the full address, a reason (at most 300 characters), "Ask admin to allow" / "Cancel". The ask
   carries the full address (without the part after "#"), the page the link came from and the reason to the ERP with the
   Work session's ticket (`web_sites_api.ask_from_pc`, shared contract section 16); the page shows the answer: "Sent to
-  your administrator.", "This site is not allowed." or the too-many text. Our logs hold the host only.
+  your administrator.", "This site is not allowed." or the too-many text; as the Desk does (p198/v4, `askAnswer`),
+  `not_address` counts as "This site is not allowed." and `allowed` (allowed meanwhile) opens the site in that tab with
+  no text. Our logs hold the host only.
 - **Changes** the 10 December 2026 decision "no address bar" ("The Web app on thin clients, the Desk's side (P219)"): the
   person types an address in a tab of our own strip, never in an address bar of Chromium's. **Replaces** the separate
   "Ask for a website" button, proposed and never built, and, for a tab that showed a page, going back from a refused page

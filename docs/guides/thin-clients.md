@@ -4976,7 +4976,8 @@ the Desk, which was proposed and never built.
 | The address is allowed | The site opens in that tab | — |
 | Not allowed, or a link inside an allowed site leads to one (the page itself, not a picture or a frame in it) | "This site is not on our list. Why do you need it?", the full address, a box for the reason (at most 300 characters) | "Ask admin to allow" (pressable once a reason is typed) / "Cancel" |
 | After Ask | "Sent to your administrator." | — |
-| Refused by the admin, or never allowed | "This site is not allowed." | — |
+| Refused by the admin, or never allowed (also when the ERP finds the address not usable, `not_address`) | "This site is not allowed." | — |
+| Allowed meanwhile (the ERP answers `allowed`) | The site opens in that tab, no text | — |
 | Too many asks today | "You have asked for many sites today. Try again tomorrow, or talk to your administrator." | — |
 
 - **The + tab:** the + is the last thing in the strip's row. It opens a tab (a globe icon, no name yet) with the box;
@@ -4996,10 +4997,16 @@ the Desk, which was proposed and never built.
 - **Admin:** sees the request on the ERP's page **Web sites on thin clients** and decides there (ERP side, the shared
   contract section 16); an allowed site reaches the thin clients within a minute (section 23a).
 
-**Texts not agreed yet** (they stay empty, so the page stays as it was and "Ask admin to allow" can be pressed again;
-waiting for the owner's word): the ask did not reach the administrator (nobody signed in to Work, no answer within 30
-seconds, a server error); the ERP found the address not usable (`not_address`); the site was allowed meanwhile
-(`allowed`). Also not shown: the + button's tooltip (it has only the screen reader's name "New tab"), the page the link
+**`not_address` and `allowed`** are handled as the Desk handles them (p198/v4, `askAnswer`; coordinator, 27 December 2026,
+so both clients behave alike with no new text): `not_address` shows "This site is not allowed."; `allowed` opens the
+site in that tab (in a site's window our page loads the address; in a + tab without a window, `open-allowed` asks
+thinclient-web-ctl for its window). Until the thin client's list has the site, the browser's policy refuses it and our
+page comes back.
+
+**Texts not agreed yet** (empty constants in `blocked.js`, waiting for the owner's word): the ask did not reach the
+administrator (nobody signed in to Work, no answer within 30 seconds, a server error; `TEXTS.failed`: the page stays as
+it was and "Ask admin to allow" can be pressed again); what was typed in the box is not an address
+(`TEXTS.notReadable`: the box stays as it is). Also not shown: the + button's tooltip (it has only the screen reader's name "New tab"), the page the link
 came from (it is sent to the admin, not shown), and a name on a + tab whose box is still empty.
 
 ### Logic
@@ -5017,7 +5024,7 @@ came from (it is sent to the admin, not shown), and a name on a + tab whose box 
 ### Code
 
 - The Web extension: `background.js` (`newPlus`, `go`, `typedUrl`, `toBox`, `showBlocked`, `blockedUrl`, `fromFor`,
-  `cancelBlocked`, `askAdmin`, `plusWaiting` in `adopt`; `st.pages` remembers each tab's last page in memory, for "the
+  `cancelBlocked`, `askAdmin`, `openAllowed`, `plusWaiting` in `adopt`; `st.pages` remembers each tab's last page in memory, for "the
   page it came from"); `blocked.html`, `blocked.js` (every text in `TEXTS`, the hint in one place; `draw`, `drawBox`,
   `textFor`), `blocked.css`; `tabs.js` (`plusTab`, `renderPage`, the + button) and `tabs.html`.
 - The strip's title has a seventh word: `SEQ:+N:URL` (URL in base64url), the last allowed address typed in the + tab
